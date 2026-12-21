@@ -865,15 +865,13 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       simp [Mx.envReserved, hx.2]
     · simp [Mx.envReserved, hw]
   have hfidx : fidx E a = un.funcs.idxOf fn := by simp [fidx, a, Mx.enter, hu]
-  refine ⟨rfl, rfl, by show pc = _; rw [hpcE, hfidx]; rfl, by show d'.regs.rsp.toNat + 8 = r + 8; omega,
-    fun q hq => ?_, fun j p hj => ?_, fun j p hj => ?_, fun v hv hnp => ?_, ?_⟩
-  · obtain ⟨i, hpi, hsi⟩ := mem_paramSrcs.mp hq
-    replace hpi : fn.params[i]? = some q.1 := hpi
-    replace hsi : (argSrcs fn.pflt)[i]? = some (some q.2) := hsi
-    refine entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) i q.1 _ hpi ?_
-    rw [inXs_get, hpi]
-    simp only [Option.map_some, inVal_src hsi, Option.getD_some]
-  · obtain ⟨i, hpi, hbi, hci⟩ := stackParams_getElem?.mp hj
+  -- each stack parameter's bytes in the caller's frame, below the top, and its value
+  have hsb : ∀ j (p : Bits × Mx.VReg), (stackParams fn.params fn.pflt)[j]? = some p →
+      r + 8 + 8 * j + p.1.bytes ≤ E.I.base.top ∧
+      ∃ bs, readBytes (byte d'.dmem) (r + 8 + 8 * j) p.1.bytes = some bs ∧
+        a.regs p.2 = Val.zext p.1 (Mx.ofBytes bs) ∧ bs.length = p.1.bytes := by
+    intro j p hj
+    obtain ⟨i, hpi, hbi, hci⟩ := stackParams_getElem?.mp hj
     replace hpi : fn.params[i]? = some p := hpi
     replace hbi : fn.pflt[i]? = some false := hbi
     replace hci : (fn.pflt.take i).count false = Backend.X64.argRegs.length + j := hci
@@ -889,25 +887,25 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     have hρ : a.regs p.2 = Val.zext p.1 (Mx.ofBytes bs) :=
       entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) _ p _ hpi
         (by rw [inXs_get, hpi]; simp only [Option.map_some, hy, Option.getD_some])
+    refine ⟨by rw [hr] at hle; omega, bs, by rw [← hr]; exact hbs, hρ, hl⟩
+  refine ⟨rfl, rfl, by show pc = _; rw [hpcE, hfidx]; rfl, by show d'.regs.rsp.toNat + 8 = r + 8; omega,
+    fun q hq => ?_, fun j p hj => ?_, fun j p hj => ?_, fun v hv hnp => ?_, ?_⟩
+  · obtain ⟨i, hpi, hsi⟩ := mem_paramSrcs.mp hq
+    replace hpi : fn.params[i]? = some q.1 := hpi
+    replace hsi : (argSrcs fn.pflt)[i]? = some (some q.2) := hsi
+    refine entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) i q.1 _ hpi ?_
+    rw [inXs_get, hpi]
+    simp only [Option.map_some, inVal_src hsi, Option.getD_some]
+  · obtain ⟨-, bs, hbs, hρ, hl⟩ := hsb j p hj
     rw [hρ, zext_ofBytes hl]
     have htl := hP.topLe
     refine ⟨?_, bs, ?_, rfl⟩
     · show r + 8 + 8 * j + p.1.bytes ≤ 2 ^ 64
-      rw [hr] at hle; omega
+      have := (hsb j p hj).1; omega
     · show readBytes (byte d'.dmem) (r + 8 + 8 * j) p.1.bytes = some bs
-      rw [← hr]; exact hbs
-  · obtain ⟨i, hpi, hbi, hci⟩ := stackParams_getElem?.mp hj
-    replace hpi : fn.params[i]? = some p := hpi
-    replace hbi : fn.pflt[i]? = some false := hbi
-    replace hci : (fn.pflt.take i).count false = Backend.X64.argRegs.length + j := hci
-    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (hall _ p hpi)
-    rw [inVal_stack hbi hci] at hy
-    simp only [stackIn] at hy
-    split at hy
-    case isFalse => cases hy
-    rename_i hle
-    show r + 8 + 8 * j + p.1.bytes ≤ E.I.base.top
-    rw [hr] at hle; omega
+      exact hbs
+  · show r + 8 + 8 * j + p.1.bytes ≤ E.I.base.top
+    exact (hsb j p hj).1
   · have hρv : entryRegs fn.params (inXs fn.params fn.pflt d' (Open.bound E.I ctl)) dflt v = dflt v := entryRegs_other dflt fn.params _ hnp
     refine homeIn_of (fun S hS => ?_) (fun k hk => ?_)
     · have hS' : (E.al fn).loc v = .reg S := hS
