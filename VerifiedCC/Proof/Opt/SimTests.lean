@@ -378,10 +378,11 @@ permitted and its result (a pointer, say, decoded after an allocation of
 the environment's) converted in the resulting memory, is one it makes to
 the output, into related running states. -/
 example (dst : ATemp) {m m₁ m₂ : C.Mem} {r : Option C.AbiVal} {ops} {v : C.Val} {E : C.EnvSpec}
-    (hops : m.EnvOps E.imageArea ops m₁) (habi : OfAbiRet m₁ (some ⟨.ptr, false⟩) r m₂ v) :
+    (hops : m.EnvOps (E.area log) ops m₁) (habi : OfAbiRet m₁ (some ⟨.ptr, false⟩) r m₂ v)
+    (hbr : ¬ C.RetBreach log m₁) :
     ∃ s', Step instrSem [] E log (.wait (pendP (a₁ a) dst) m) (some (.extRet r ops)) s' ∧
       Opt.SRel onlyZero s' (.run [] .trap (a.setDst (some dst) v) [] m₂.popView) :=
-  (pendP_rel a dst).extRet hops habi
+  (pendP_rel a dst).extRet hops habi hbr
 
 /-- A 32-bit integer result has the shape of `int`, on both stacks. -/
 example (dst : ATemp) : RetShape (pend (a₁ a) dst) (some (.mk 32 0)) :=

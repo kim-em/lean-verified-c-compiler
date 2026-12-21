@@ -8,8 +8,9 @@ Theorem 2 chain over any schedule, section 2.1), PR 1b-ii-b (the
 model-only classification, section 2.1; `Opt.BSim` and `Opt.MxBSim`,
 sections 2.1 and 2.5; `Opt.TEq`, section 2.3; the witness plan, section
 2.1; and the compile-time cap calculator, `scripts/compile_caps.py`,
-section 5) and PR 1b-ii-c (totality over any schedule, section 2.4); the
-rest has not (section 8). It fixes
+section 5), PR 1b-ii-c (totality over any schedule, section 2.4) and
+PR 1c (#863: constant folding, M1, the first pass of the schedule; section
+3.3, *M1*); the rest has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -237,8 +238,9 @@ violation, holds when no model-only failure is reachable.
   function's byte extent, not its C-side size.) The
   headers are the target, the ordered symbol list, the string records
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
-  declarations, and for each function its name, signature, slots and
-  parameters, in order. `FuncSymsUnique`, the symbols and their C-side
+  declarations, and for each function its name, signature, slots, object
+  tables (`Func.tables`, which give its slots' declared types, c17-profile
+  PR 3b), dynamic slots (`dyns`, milestone 9) and parameters, in order. `FuncSymsUnique`, the symbols and their C-side
   sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
   (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
   equality carries them to the units after the passes. `Cfg.funcIn` is
@@ -250,8 +252,8 @@ violation, holds when no model-only failure is reachable.
   where a caller gains its callee's slots. It generalises the header
   contract to "the same names, signatures and parameters, and slots whose
   layout facts the frame lemmas re-prove", and the frame, layout and
-  interface lemmas with it. It cannot implement `Opt.Pass.header` as
-  stated below.
+  interface lemmas with it. It cannot implement the contract's `header`
+  field (`Opt.Pass.Correct.header`) as stated below.
 * **F8. Passes and validators are deterministic.** The output depends
   only on the input unit and `Opts`. No iteration order depends on
   addresses or on hashing anything but the IR's own indices, so output
@@ -374,13 +376,15 @@ separate: `Opt.Pass` (`Compile/Opt/Pass.lean`) is the pass's data
 exact forms:
 
 * `header : ∀ g f, Header (P.func g f) = Header f`, where `Header f` is
-  `(f.name, f.sig, f.slots, f.params)` (F7);
+  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params)` (F7; `f.dyns`, the
+  dynamic slots, since milestone 9's PR 1b);
 * `pre`, `refs` (`∀ g k, Refs (P.unit g) k → Refs g k`) and `imports`
   (`∀ g k, Foreign g k → Foreign (P.unit g) k`). `Refs g` is the set of
   `RefKey`s of its blocks: `call (some f) sig` and `call none sig` for
   direct and indirect calls, `sym r` for each symbol named, `slot fn s`
-  for each slot named (in an expression, an `alloc` or a `free`) with
-  the function naming it. `Foreign g` is the pairs `(r, call)` and
+  for each slot named (in an expression, an `alloc`, a `free`, a
+  `dynAlloc`'s slot, or a return's `first`, milestone 9) with the
+  function naming it. `Foreign g` is the pairs `(r, call)` and
   `(r, addr)` of symbols `r` that `g` does not define (no function and
   no object definition with that reference, linkage included; an object
   declaration is not a definition) with a direct call (`call` key) or a
@@ -441,8 +445,10 @@ next instruction or terminator needs (`instrOps`; a jump's arguments, a
 returned value, and for a branch its condition, or the taken edge's
 arguments once the condition has a truth value), whatever else fails
 in the step (the step enters undefined behaviour either way,
-`genuine_step`),
-each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
+`genuine_step`); the instructions counted are the `.op` ones, so a
+dynamic allocation whose size fails (`dynAlloc s (1 / 0)` of a declared
+`s`, `alloca (1 / 0)`) is left out for now and is model-only (milestone
+9, interim), each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
 semantics' operators' undefined cases does not change the reasons (a
 change to operand evaluation or reachability can still change which
 states are genuine, a newly defined inner operand exposing an outer
@@ -498,7 +504,7 @@ from `middle lc` to `middleAt o lc`.
 bridge and SSA construction, and no proof of it reads the schedule. The
 headers the passes keep (F7) carry the rest: `middleAt o lc` is
 `middle lc` with each function replaced by `postFunc o lc f` of the same
-name, signature, slots and parameters (`middleAt_unit`,
+name, signature, slots, object tables and parameters (`middleAt_unit`,
 `postFunc_name`, …; `heads_middles`). From the headers follow the
 symbols and their C-side sizes (`Bridge.symsOf`) and the C side of the
 startup memory's blocks; `FuncSymsUnique` is proved before the passes,
@@ -521,7 +527,7 @@ and the header files they read (`Proof/Opt/Post.lean`,
 `Proof/Iface/Lower.lean`, `Proof/Iface/Mx.lean`) set
 `attribute [local irreducible] Compile.Opt.schedule`, a check of
 ordinary definitional unfolding: no proof there can close a goal by
-unfolding the schedule to the empty list implicitly (`rfl`, `simp`,
+unfolding the schedule to its concrete pass list implicitly (`rfl`, `simp`,
 `congr`). It does not stop an explicit `unfold Compile.Opt.schedule`;
 review catches that, and no proof of the chain or of totality has one.
 Totality (Theorem 1: `Main.total_of_passes`, `Main/Total.lean`,
@@ -593,8 +599,8 @@ emission, from `Placeable.emitUnit_placeable'`, which holds for every
 emitted unit; a later PR that adds an emitted form re-proves it for
 that form.
 *As implemented (PR 1b-ii-c, 2026-12-20):* `Opt.run_refs`
-(`Proof/Opt/Pass.lean`, from each pass's `refs`: `foldl_refs`,
-`runOn_refs`) and `Opt.refs_middleAt` (`Proof/Opt/Post.lean`) carry the
+(`Proof/Opt/Schedule.lean`, from each pass's `refs` through
+`foldl_refs` and `runOn_refs`, `Proof/Opt/Pass.lean`) and `Opt.refs_middleAt` (`Proof/Opt/Post.lean`) carry the
 references through the passes of a level: every reference of the output
 is one of the input's (a pass may drop references, not add them). Emission's facts on the bodies
 are `Proof.Emit.BlockGood` (`Proof/Emit/TotalSource.lean`), and
@@ -698,7 +704,7 @@ The bridge's premises on `gs₁` come from the contract:
 
 | Premise | From |
 |---|---|
-| `ProgOk gs₁` | `Pre.ok` and the pipeline's `progExtra` check of `gs₁` (`Main.progOk_of_pipeline`) |
+| `ProgOk gs₁` | `Pre.ok`, the pipeline's `progExtra` check of `gs₁`, and `Bridge.StaticProg gs₁` (no dynamic form of milestone 9, interim), from its `ShapeExtra` check (`Main.staticProg_of_shapeExtra`; `Main.progOk_of_pipeline`) |
 | `FuncSymsUnique gs₁` | before the passes, from `C.Linked.WF` and the lowering (`Proof.Lower.funcSymsUnique`); the headers (F7) carry it to `gs₁` (`funcSymsUnique_middles`): `Main.funcSymsUnique_of_pipeline` |
 | `InitRel`, `ImageAreaOK`, the layout's well-formedness | derived, as today, for the objects actually emitted at each unit's level (their frames, placement and footprint); the headers carry the `Cfg` facts these derivations use |
 | `FreshAllocs' gs₁ E m₀` | `Pre.slots` of every unit of the link (section 2.2) |
@@ -841,7 +847,11 @@ to be:
   `alloc`s and `free`s, is included in each successor's set;
 * **respected by `alloc`**: `alloc ss` has `ss` without duplicates and
   disjoint from the set at that point, and adds `ss`; `free ss` removes
-  `ss`, which need not be in the set.
+  `ss`, which need not be in the set;
+* **free of dynamic allocations** (interim, milestone 9, PR 1b): a block
+  with a `dynAlloc` or an `alloca` fails the check for every annotation,
+  until milestone 9's PR 1d states the discipline of the new
+  instructions (docs/design/VLA.md section 6).
 
 `Opt.SlotDisc g` holds when every function of `g` has one.
 `Opt.SlotDisc.check` validates an inferred annotation, and a successful
@@ -855,7 +865,8 @@ and why PR 1 proves `Opt.SlotDisc (ssa (linearise lc))` for every
 lowered unit with `Lc.Ok`, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
 construction keeps every `alloc` and `free`. A pass that keeps the
-`alloc` and `free` instructions exactly (none moved or added), adds no path and keeps the entry
+`alloc` and `free` instructions exactly (none moved or added), adds no
+`dynAlloc` or `alloca` (interim, as above), adds no path and keeps the entry
 (seeded by the same parameter slots, which are not the entry block's
 SSA parameters) keeps it; edge consistency covers
 unreachable predecessors too. A pass whose
@@ -870,7 +881,9 @@ included in each successor's set (unreachable predecessors too). An
 `alloc ss` names `ss` without duplicates, none in the set at that point,
 and adds them; `free ss` removes `ss` from the set, with no requirement
 that they are in it (a `free` of a slot whose current binding is not live only
-shrinks the over-approximation). The checked annotation
+shrinks the over-approximation). A `dynAlloc` or an `alloca` fails
+`tailOk` whatever the annotation (interim, milestone 9, PR 1b, until PR
+1d). The checked annotation
 over-approximates the slots whose current binding is live, so inclusion suffices
 for freshness. `FuncDisc f` is the existence of such an annotation and
 `SlotDisc g` (`Opt.SlotDisc`) that every function of `g` has one.
@@ -1070,8 +1083,10 @@ certificate shape check, proved unreachable. `Main.compile_total`
 needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 `Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
 `X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
-end and selection take, `refs` carries emission's body-dependent facts,
-and placeability is re-derived for the output (section 2.1). PR 1 also
+end and selection take, `refs` carries emission's reference-dependent
+facts, `Pre.prog` (`Opt.ProgCommon`: the calls' and returns' typing,
+`Bridge.CallTyped` and `Bridge.RetTyped`, and the slots' positive
+sizes) its typing facts, and placeability is re-derived for the output (section 2.1). PR 1 also
 re-proves `TotalStatement`'s linked part (`Main.Links`, today through
 `mOf`, which selected with `Rules.opt` before PR 1a and since selects
 with `selectFor o`) for the objects emitted with each unit's actual options, and every later stage change carries it. A pass that cannot keep `Pre` for some
@@ -1348,19 +1363,122 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **PR 1, the framework**, its tests:
   * the driver test observes in the emitted code a `Rules.opt` tile
     absent at `-O0` (in 1a if PR 1 splits) and an M1 fold, and checks two
-    units' differing outcome counts against their own reports;
+    units' differing outcome counts against their own reports *(1c:
+    tests/run.sh's time-report block, `6 * 7` an `imul` at `-O0` and `$42`
+    at the other levels; the two-unit fixture's rows at each level other
+    than `-O0`, each equal to its unit's own compilation's, `a.c`'s
+    differing from `b.c`'s)*;
   * the replayed separate link uses level-sensitive code in both units
-    and asserts that the image check ran;
+    and asserts that the image check ran *(1c: two `-O1` units, each with
+    a fold, so that each one's `-O0` and `-O1` assembly differ, linked
+    under `-fvcc-require-image-check`; the report has the `check-image`
+    pass and both replays, each replay's rows its unit's own
+    compilation's)*;
   * the fixtures naming `vcc-unit-4` move to the new word, and one keeps
     the old-format refusal;
   * a test-only pass that always refuses shows fallbacks reaching the
-    report as fallbacks;
+    report as fallbacks *(1b-i: `refusing`, `Proof/Opt/PassTests.lean`,
+    and `tests/lean/DriverTests.lean`'s `timingOutcomes`, through the
+    pipeline's attachment and the written report, a `fallback` of 1)*;
   * each enablement, each lettered entry separately, has its own
-    positive observation (one fixture may assert several).
+    positive observation (one fixture may assert several) *(F3, 1a:
+    tests/run.sh's `level:` block, an `imulq` at `-O0` and the indexed
+    `lea` at `-O1`; M1, 1c: the `6 * 7` fixture above, and
+    `Proof/Opt/FoldTests.lean`'s positive fixtures; B1, 2a: tests/run.sh's
+    `32-bit copies` fixture and `SelectTests.set64_copy`)*.
 * **M1**: folding only where `Expr.eval` is defined; negative fixtures
-  checked on the pass's input and output in Lean.
+  checked on the pass's input and output in Lean. *As implemented (PR
+  1c, 2026-12-20):* `Opt.fold` (`Compile/Opt/Fold.lean`,
+  `Compile/Opt/Pass.lean`) rewrites every expression of a function in
+  place, innermost first (`foldE`): an integer operator (`bin`, `shift`,
+  `un`, `cmp`, `lnot`, `conv`) whose folded operands are constants
+  becomes the constant `Expr.eval` gives it, and stays as it is where
+  `Expr.eval` is undefined on them (signed overflow, a division or
+  remainder by zero or of the most negative value by -1, a shift count
+  out of range); floating operations are not folded, their integer
+  operands are. The rewrite keeps every instruction's and terminator's
+  constructor, its destinations, the blocks, labels, edges and headers,
+  and the type of each replaced expression, so the pass keeps every
+  reference exactly (`fold_refs`: an operand it folds away is a literal,
+  which names none), every slot
+  and every fact `X64Keeps` reads (`fold_x64Keeps`, `Proof/Opt/X64.lean`). A function
+  is reported changed when its expression nodes are fewer (`funcSize`),
+  which a fold always makes them and which also gives `Result.changed`'s
+  inequality; otherwise unchanged; it never falls back. The proof
+  (`fold_correct`, `Proof/Opt/Fold.lean`) is a lockstep simulation for
+  any rewrite in place that keeps each expression's value in every
+  context (`RwOk.sim`, an `Opt.MxBSim` with no escape, so
+  `Opt.Refines` for every model-only marking; `Proof/Opt/ExprMap.lean`),
+  with `eval_foldE`: a folded expression has its input's value,
+  defined or not. The schedule's instances (`schedule_correct`,
+  `run_pre`, `run_refs`, `run_refines`) moved to `Proof/Opt/Schedule.lean`,
+  which imports each pass's proof. **Its place in the global order:**
+  first, at `O1`, `O2`, `O3`, `Os` and `Og` (`Pass.levels`), so that
+  later passes see folded operands; it is the only pass, and its
+  estimate assumes the `-O1` pipeline of the day (`Rules.opt`, no other
+  pass). It folds within one expression only: the lowering puts the
+  result of each arithmetic operator in its own temporary, so
+  `2 * 3 + 4` folds its product and keeps the addition, which waits for
+  propagation (M4a, M5); an operand the lowering already gives as a
+  literal (`sizeof(int)`, say) folds with its operator. Tests: `Proof/Opt/FoldTests.lean` (positive and negative
+  fixtures on expressions, and the pass's input and output on lowered
+  C, each `set` keeping its value, defined or not),
+  `Proof/Opt/PassTests.lean` (the schedule's counts at each level),
+  `tests/lean/DriverTests.lean` (the counts through the pipeline at
+  `-O1`) and tests/run.sh's time-report block (below).
 * **B1**: proved at the operand's width; nothing may take its result as
-  zero-extended; its fixture checks the selected `Mx`.
+  zero-extended; its fixture checks the selected `Mx`. *As implemented
+  (PR 2a, 2026-12-20):* one optional rule, `set64`
+  (`Backend/X64/Rules/Opt.lean`, at each signedness), selects
+  `x := e` at a 32-bit integer type as one 64-bit `Mx` `mov` of the
+  register holding `e`'s value (`copy64Code`), where the baseline gave a
+  32-bit `mov`, emitted (with both in registers; a spilled home is a
+  memory operand) as `movq %rX, %rax; movl %eax, %eax; movq %rax, %rY`. When colouring gives the source and `x` one register the copy
+  is a 64-bit self-move, which destruction drops (`Destruct.dropSelf`),
+  so the three instructions go. The pattern is `?r` rather than a
+  temporary or a conversion of one, so it also covers the copy of a
+  computed value (an ALU result, a `setcc`, a widening `movx`) from its
+  scratch register into its temporary (in collatz at `-O1` most of the
+  instances were of this kind; the producers were not counted
+  separately in section 3.1's measurement). Its side condition (`setRegSide`, by `regTiled`)
+  leaves to the baseline a value whose tile is an immediate (a constant,
+  or a same-width or narrowing conversion of one), which the baseline
+  moves in one `Mx` instruction (emitted through `rax` with its
+  zero-extension, as any 32-bit `mov`). The proof (`set64_sound`,
+  `Proof/Select/OptSound.lean`) is at 32 bits: the copy leaves the
+  source's upper half in `x`'s register, and the selection relation
+  (`Select.RegsOn`) ties a temporary to its register's low bits only,
+  so a 32-bit value, and what the ABI makes of it, depends on those
+  bits alone (the machine may still move all 64, as a 64-bit load of a
+  home or an argument move does). The audit of the consumers found none
+  that reads a 32-bit register as zero-extended: widening is `movx`
+  from the low bits, a `ptrAdd` index is 64-bit by type, the trusted ABI
+  reads the low bytes of each argument and result register
+  (`Abi.piecesBytes`), and emission's result convention (`Seq.lean`) is
+  at each instruction's width, which a 64-bit `mov` keeping all 64 bits
+  meets. `char` and `short` are left to the baseline, by the
+  coordinator's narrowing (2026-12-20), to the measured 32-bit pattern.
+  The de-facto convention that callers extend 8- and 16-bit arguments
+  to 32 bits (outside the trusted ABI) would not have needed it: emission
+  extends each such argument at the call by its type (`Frame.argExt`),
+  whatever its register's upper bits. `SelectTests.set64_narrow_types_baseline`
+  pins their baseline code at `-O1`. Some `movl %eax, %eax` is left at
+  `-O1`, sometimes in the full same-register pattern and sometimes as
+  the single zero-extension of emission's 32-bit sequences, from
+  producers B1 does not touch. Examples: real conversions, a widening
+  of a 32-bit value to 64 bits (`movx .zero .b32`, as in `return
+  (unsigned)a` from a function returning `unsigned long`), which C17
+  6.3.1.3 requires; other 32-bit `Mx` moves, a pointer converted to a
+  32-bit integer (`ptrToIntCode`) and an immediate materialised at 32
+  bits; and emission's redundant zero-extensions after a 32-bit load
+  from memory and of a 32-bit parameter or call result (#894). Tests:
+  `Backend/X64/Mx/SelectTests.lean` (`set64_copy`, `set64_conv`,
+  `set64_computed`, `set64_narrow`, `set64_widen`, `set64_const`,
+  `set64_copy_baseline`, `set64_narrow_types_baseline`, and the `optU`, `incU` and `allU` fixtures at `-O0`
+  and `-O1`) and tests/run.sh's `32-bit copies` fixture (the
+  pattern at `-O0`; at every other level none, and no kept 64-bit
+  self-copy; the same results, upper bits carried through a narrowing
+  included).
 * **B2**: the coordinated migration lands independently; the first pin
   containing the asm library's forced-near form (the migration's, or a
   later pin PR) follows the form's upstream availability and records
@@ -1625,10 +1743,35 @@ removed to pay for it without a measurement.
   decides their discharge and disposition.
 * **Volatile.** No pass changes the volatile accesses an execution
   performs or their order (PLAN.md, *Volatile accesses*); the volatile
-  slice states the obligation in detail.
+  slice states the obligation in detail. Peepholes and every other pass
+  over `Mx` code treat a volatile instruction (`Mx.Instr.vload`,
+  `vstore`) as opaque: none is fused into another instruction's memory
+  operand, merged with another access, removed, duplicated or moved
+  across another memory access. Selection emits each by its fixed rule,
+  outside the table that optional rules match. `SelectTests` checks
+  selection's part: no fusion (`vol_no_fusion`), no merging or dropping
+  (`vol_not_merged`, `vol_not_merged_block`), and no move across an
+  ordinary store (`vol_ordered`); a future `Mx` pass owes its own.
 * **Debug information (milestone 11).** A pass that moves or removes
   where a variable's value lives records it in its PR (PLAN.md, *Testing*
   item 5); milestone 11 designs the mapping.
+* **Source positions (milestone 11, D1b1).** A `Cfg.Func` carries the
+  presumed positions of its code, `pos`, a table by block label with one
+  entry per instruction of a body, index by index, and one for the
+  terminator (`VerifiedCC/IR/Pos.lean`; no semantics reads it). A pass
+  keeps the positions in step with its code, by label and index: a kept
+  instruction or terminator keeps its position, an added one takes the
+  position of the instruction or terminator it replaces or derives from (or none, for
+  code no source construct gives), a removed one takes its position with
+  it, reordered instructions take theirs with them, an added block has
+  its own entry or none, and a deleted block loses its entry. So a pass
+  that rewrites instructions in place, keeping every block's label and
+  its instructions' order (M1's `mapFunc`), keeps the table as it is
+  (`{ f with blocks := ... }`). `Cfg.Func.posAligned` checks the shape;
+  `VerifiedCC/Compile/PosTests.lean` checks it on the schedule's result
+  over the intake's accepted programs that have no preprocessing
+  directive, and that the printed assembly does not change with the
+  positions erased or scrambled.
 * **Interposition.** Only definitions known to bind locally are inlined
   or assumed (M9). No pass assumes anything about a foreign function
   beyond its contract.
@@ -1711,8 +1854,8 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    witness plan and the cap calculator; 1b-ii-c (issue #770) totality
    for any schedule (section 2.4). 1b-ii-b and 1b-ii-c land, in either
    order, before 1c. Status (2026-12-20): 1a (#424), 1b-i (#713),
-   1b-ii-a (#793), 1b-ii-b (#802) and 1b-ii-c (#858, issue #770) have
-   landed; 1c has not. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
+   1b-ii-a (#793), 1b-ii-b (#802), 1b-ii-c (#858, issue #770) and 1c (#863,
+   constant folding, section 3.3, *M1*) have landed. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predated

@@ -36,9 +36,12 @@ then have:
 * the final states equal.
 
 Memory never differs, so every observation of it agrees. A pending
-call's return is a step only if its operations are permitted
-(`Mem.EnvOps`) and its result converts in the resulting memory
-(`OfAbiRet`); `StkRel.extRet` matches it. In `Cfg`, a
+call's ordinary return (`Cfg.Step.extRet`) is a step only if its
+operations are permitted (`Mem.EnvOps`), its result converts in the
+resulting memory (`OfAbiRet`) and, when the innermost call recorded by
+`activeCalls` waits on that call out, no live announcement meets
+`[lo, sp)` after the operations (`RetBreach`); `StkRel.extRet` matches
+it. In `Cfg`, a
 contract sees memory only through the top-level caller's contract on an
 empty stack, at two shared views, the one at the last handoff
 (`Mem.lastView`) and the current one (`Cfg.ContractOK`, `Mem.sharedView`),
@@ -171,13 +174,13 @@ running states (the suspended relation, at the converted value). -/
 theorem StkRel.extRet {K : Corr} {R : InstrSem} {gs : List Cfg.Unit} {E : C.EnvSpec} {log : List C.Event}
     {f args hist rt dst body term a stk m r ops m₁ m₂ v} {stk' : List Frame}
     (h : StkRel K stk' (.pending f args hist rt dst body term a :: stk))
-    (hops : m.EnvOps E.imageArea ops m₁) (habi : OfAbiRet m₁ rt r m₂ v) :
+    (hops : m.EnvOps (E.area log) ops m₁) (habi : OfAbiRet m₁ rt r m₂ v) (hbr : ¬ C.RetBreach log m₁) :
     ∃ s', Step R gs E log (.wait stk' m) (some (.extRet r ops)) s' ∧
       SRel K s' (.run body term (a.setDst dst v) stk m₂.popView) := by
   cases h with
   | cons hf hs =>
     cases hf with
-    | pending hp => exact ⟨_, .extRet hops habi, .run (hp v) hs⟩
+    | pending hp => exact ⟨_, .extRet hops habi hbr, .run (hp v) hs⟩
 
 /-- A related stack is empty exactly when the other is. -/
 theorem StkRel.nil_iff {K : Corr} {stk' stk : List Frame} (h : StkRel K stk' stk) : stk' = [] ↔ stk = [] := by

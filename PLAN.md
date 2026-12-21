@@ -97,6 +97,10 @@ repository:
   text) and a `NOTICE` file with copyright "Lean FRO, LLC" in the first commit. Every file
   in this repository is original work. Third-party material is fetched,
   never committed, and dependencies keep their own notices.
+  *Dated note, 20 Dec 2026 (Kim, ledger 170 Q4):* a freely licensed
+  third-party source that the tracker theorems need to modify may be
+  vendored, i.e. committed with its licence and notices; unmodified
+  third-party sources stay fetched and uncommitted.
 - **Sources.** Work only from this plan and the sources recorded in
   `docs/SOURCES.md`. It starts with:
   - **Standards:**
@@ -537,6 +541,10 @@ reading the proofs. Every constant the statements depend on is reachable
 from `docs/C-SEMANTICS.md` and `docs/TARGET-SEMANTICS.md`. A CI script
 lists that set of constants, and fails if it changes without a matching
 change to the documentation.
+*Dated note, 21 Dec 2026:* the script (`scripts/statement-deps.sh`) now
+compares the set with the committed golden files (`tests/statement-deps`).
+A change that also regenerates the goldens passes it, so the matching
+documentation change is enforced by review, not by the script.
 
 1. **Refinement.**
    - **Environments:** the statements quantify over environments that
@@ -661,6 +669,8 @@ overflow-checking and atomic builtins, `bswap`, `clz`/`ctz`, `sqrt`,
 **Not supported** (rejected by the frontend): `long double` values
 (including `long double _Complex`), `_BitInt` and decimal floating point. `setjmp`/`longjmp` and
 signals compile as external calls outside the theorem; document this.
+*Dated note, 21 Dec 2026:* the pinned frontend now elaborates `long double`
+values; the verified intake is what refuses them (`Slice`, `slice.type`).
 
 ## The compiler
 
@@ -826,6 +836,8 @@ dated exception of *Hardening options* (decision 62:b).
 All of this runs in CI, apart from long runs, which are nightly. Fetch
 third-party code at test time at the versions pinned in `tests/MANIFEST`,
 with checksums, and never commit it.
+*Dated note, 20 Dec 2026:* except freely licensed sources we modify,
+which may be vendored (see *Ground rules*, ledger 170 Q4).
 
 1. **Differential testing.** Compare `lean-cc` output, the frontend
    interpreter and `gcc -O0` on:
@@ -881,9 +893,8 @@ with checksums, and never commit it.
      `<math.h>`), which must
      land before
      it exits. Both stages (the `lean-cc` rebuild and the Lean stage)
-     also need ordinary string literals, whose intake and lowering the
-     compiler lacks (the intake refuses every retained literal,
-     `docs/C-SEMANTICS.md`; the generated `Driver/CheckImage.c`, part of
+     also need ordinary string literals, which have since landed
+     (#175, #226, #636, #741; `docs/C-SEMANTICS.md`) (the generated `Driver/CheckImage.c`, part of
      the `lean-cc` rebuild, calls
      `lean_cstr_to_nat("18446744073709551616")`; `lean-ffi-proofs`
      milestone 3's ByteArray map requests it earlier, through
@@ -896,7 +907,8 @@ with checksums, and never commit it.
      and its `lean_float_array_uget` and `lean_float_array_uset`
      dereference `double *`, which the floats slice refuses
      (`docs/design/FLOATS.md`); the small EmitC fixture does not wait for
-     them. The test does not wait for milestone 14's other parts
+     them. *Dated note, 21 Dec 2026:* the intake now admits `double *`
+     (#869, merged in #927). The test does not wait for milestone 14's other parts
      (frozen-AST replay, Lake's shared-library checks).
    - The emitted C of pinned Lean programs is already a software-tracker
      target (`lean-binarytrees`, `lean-deriv` and `lean-rbmap` in
@@ -1611,6 +1623,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         `AsmContract.allowed` extension); #239 moves `CallSpec` and
         `CallEntry` to the shared view, with the same domain; #238
         owns the contract libraries.
+        *Dated note, 21 Dec 2026:* the 20 Dec 2026 ruling replaced PR F's
+        abstract `va_list` cursor with the concrete layout, so the
+        projection is now the slot-record view, `VaSlotView`
+        (`VerifiedCCSpec/C/Env.lean`).
       - `CImplementsFrom`'s permission premise is per outcome
         (coordinator ruling), while `Inv`, `CallAdmits` and `SymAddr`
         stay obligations of every outcome.
@@ -1627,7 +1643,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       - Open, until #699: a contract that reads a past `retOut`
         snapshot can see private bytes, and `AsmContract.pre` still
         receives `Mem.envView`, both documented exceptions to "no
-        contract sees private memory"; assembly contracts see no memory
+        contract sees private memory"; `AsmContract.allowed` sees no memory
         (`toImage`'s callback coverage from a pending `asmMemory` block
         needs the extension, *Prerequisites*). Preconditions about a
         designated subobject need a designated-range witness, and until
@@ -1754,9 +1770,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       `callIn`'s operations and the memory before them) to the result,
       the memory after the return and the invocation's trace, with
       `ends` and `trap` for permitted process ends and traps. Memory is
-      given as `Mem.envView` (private blocks included, as `Contract.pre`
-      saw it before #237) until #239 moves `CallSpec` and `CallEntry` to
-      #237's shared view (*Memory-aware contracts*). `ImageGuarantee` and
+      given as #237's shared view (`Mem.sharedView`), since #756 moved
+      `CallSpec` and `CallEntry` to it (#239, *Memory-aware contracts*). `ImageGuarantee` and
       `CImplements.toImage` (both forms, with the call-local refinement
       theorem and entry coverage, #240) are designed in
       `docs/design/IMAGE-CHECK.md` (#293, which owns them, sections 3–4;
@@ -1764,8 +1779,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       this section's statements have the shapes its section 3 fixes,
       except where they differ from the landed definitions, which are
       authoritative: `VerifiedCCSpec/C/CallSpec.lean` takes no source
-      `cfg` and gives `CallSpec` `Mem.envView`, where section 3 still
-      has a `cfg` and shared memory (on #697).
+      `cfg`, where section 3 still has one (on #697); both give
+      `CallSpec` the shared view.
       With them, a user's proof about the frozen AST holds of the
       matching source invocation, and the image is related to it through
       the ABI relation: the image's ABI result, events and return
@@ -2092,6 +2107,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         (`-fPIC` is accepted since PIC PR 6a); the slice that accepts
         `-g` makes a successful build with `-g` in the recorded
         invocations its exit criterion.
+        *Dated note, 21 Dec 2026:* the driver now accepts `-g` (#939, M11
+        D1b3a), and `tests/build-systems/run.sh` now requires Meson's
+        default build to succeed, with `-g` in every recorded compile of
+        its C sources.
         CFI is metadata outside the theorem (decision
         63): `docs/TRUST.md` lists it as unverified, and an unwind test
         unwinds through every compiled frame of the test corpus, with

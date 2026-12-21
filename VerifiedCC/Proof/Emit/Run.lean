@@ -95,6 +95,16 @@ theorem SeqWp.cons {Q : MachineData → Prop} {pc : Int64} {c : Kraken.Sized Dir
     {cs : List (Kraken.Sized Directive)} {s : MachineData}
     (h : Step1 I F pc c (SeqWp I F Q (pc + .ofNat c.size) cs) s) : SeqWp I F Q pc (c :: cs) s := h
 
+/-- A label after straight-line code (a volatile access's label, before
+its access instruction) is run as nothing: it has size zero and falls
+through. -/
+theorem SeqWp.snoc_label {Q : MachineData → Prop} {pc : Int64} {a : Code} {l : Kraken.Label} {s : MachineData}
+    (h : SeqWp I F Q pc (sized a) s) : SeqWp I F Q pc (sized (a ++ [.label l])) s := by
+  rw [sized_append]
+  refine SeqWp.append (SeqWp.mono (fun d hd => ?_) h)
+  simp only [sized, List.map, SeqWp, Step1, Directive.interp, WpF, dirSize]
+  exact ⟨trivial, hd⟩
+
 /-- Every directive of `code` laid out from `pc` may execute (the image's
 execute permission covers its span). -/
 def Spans (I : Image) : Int64 → List (Kraken.Sized Directive) → Prop

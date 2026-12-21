@@ -256,7 +256,7 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
     intro u P hP g hg i hi
     rcases u with _ | u <;> simp [LU] at hP
     subst hP; simp [unitU] at hg; subst hg; simp [gv] at hi
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -318,7 +318,7 @@ def unitF : Program where
 def LF : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitF] }
 
 /-- The environment's `f`, at 16. -/
-def fMem : Mem := mem1 (blk0 1 1 (.function none "f") .env (some 16) true)
+def fMem : Mem := mem1 (blk0 .untyped 1 1 (.function none "f") .env (some 16) true)
 
 /-- The call's type is not compatible with the declared one (C11
 6.5.2.2p9): no call, internal or external, is made. -/
@@ -373,7 +373,7 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
 def fnQT : QualType := .mk (.function (.mk intTy [] false true)) {} none
 
 /-- A function `g` of the units, exposed at 4096. -/
-def fnMem : Mem := mem1 (blk0 1 1 (.function (some 0) "g") .unit (some 4096) true)
+def fnMem : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 4096) true)
 
 /-- The environment gives back the address of an exposed function, as a
 function pointer: it designates that function. -/
@@ -433,7 +433,7 @@ byte of the array (C11 6.2.6.1p4, 6.3.2.3p7, 6.5.6p8, 7.24.1p1;
 docs/C-SEMANTICS.md, *Pointer operations*): `(unsigned char *)&a[0] + 5`
 is defined. -/
 theorem char_view_whole_array : Mem.PtrAdd intObj (.blk 0 0) 5 (.blk 0 5) :=
-  .blk (blk := blk0 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (by decide) (by decide)
+  .blk (blk := blk0 (fxInts 2) 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (by decide) (by decide)
 
 /-! ### Alignment at pointer conversions -/
 
@@ -463,7 +463,7 @@ admits since #755 PR 2 (C-SEMANTICS `c17-129`): `buf`'s block has
 recorded alignment 1 and no revealed address, so a permitted placement
 puts it at an odd address, and the conversion has no step, where C17
 defines it in the placements that align `buf` (6.3.2.3p7). -/
-def charArrObj : Mem := mem1 (blk0 8 1 (.object true) .unit none false)
+def charArrObj : Mem := mem1 (blk0 (fxBytes 8) 8 1 (.object true) .unit none false)
 
 def ucharQT : QualType := .mk (.int .uchar) {} none
 
@@ -539,8 +539,8 @@ theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
 /-- A dead `int` object (block 0) and the function `add` of unit 1
 (block 2). -/
 def dangMem : Mem :=
-  { blocks := fun b => if b = 0 then some { blk0 4 4 (.object true) .unit none false with alive := false, died := some 1 }
-      else if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
+  { blocks := fun b => if b = 0 then some { blk0 fxInt 4 4 (.object true) .unit none false with alive := false, died := some 1 }
+      else if b = 2 then some (blk0 .untyped 1 1 (.function (some 1) "add") .unit none false) else none,
     next := 3, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy false
@@ -964,8 +964,8 @@ theorem small_consistent (m : Mem) (h : Small m) : Mem.Consistent m (fun b => 16
       intros; omega
     exact key b b' _ _ hne h₂ h₂'
 
-theorem small_alloc (m : Mem) (n al : Nat) (h : Small m) (hn : m.next < 8) (h₁ : n ≤ 16) (h₂ : al ∣ 16) :
-    Small (m.alloc n al []).1 := by
+theorem small_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (h : Small m) (hn : m.next < 8) (h₁ : n ≤ 16) (h₂ : al ∣ 16) :
+    Small (m.alloc n al ty [] (.object true) .unit false).1 := by
   refine ⟨fun b blk hb => ?_, h.2⟩
   simp only [Mem.alloc, Mem.update] at hb
   split at hb
@@ -990,7 +990,7 @@ theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off 
     · rw [(commit_blocks m p true).1] at hb'; exact h.1 b' blk' hb'
 
 /-- The function `add` of unit 1, as block 2. -/
-def addFn : Block := blk0 1 1 (.function (some 1) "add") .unit none false
+def addFn : Block := blk0 .untyped 1 1 (.function (some 1) "add") .unit none false
 
 def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1002,15 +1002,15 @@ theorem mC_small : Small mC := by
   · cases hb
 
 /-- The block of a parameter, fresh at clock `t`. -/
-def parBlk (t : Nat) : Block :=
+def parBlk (t : Nat) (ty : DeclTy) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := t,
-    died := none, volatile := [] }
+    died := none, volatile := [], kind := .object true, owner := .unit, ty }
 
 /-- After allocating and assigning `a`. -/
-def m1 : Mem := (mC.alloc 4 4 []).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
+def m1 : Mem := (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) [] (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (L2.declTy 1 (param "a").var.type)) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
 
 /-- After allocating and assigning `b`. -/
-def m2 : Mem := (m1.alloc 4 4 []).1.update 6 (Mem.setBytes (parBlk 2) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
+def m2 : Mem := (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) [] (.object true) .unit false).1.update 6 (Mem.setBytes (parBlk 2 (L2.declTy 1 (param "b").var.type)) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
 
 /-- `add(40, 2)` written through the typedef `I f(I, I)` that spells the
 definition's type differently (C11 6.2.7: the same type). -/
@@ -1025,11 +1025,11 @@ theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fram
         c k actA stk mC) none (.stmt addBody.body (.endBlock bs .stop) a' (.internal (.hole []) c k actA :: stk) m') ∧
       a'.unit = 1 ∧ a'.fn = fd "add" .external .external (some addBody) ∧ a'.locals "a" = some 5 ∧
       a'.locals "b" = some 6 ∧ bs = [5, 6] := by
-  have h₁ := small_alloc mC 4 4 mC_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise (mC.alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
+  have h₁ := small_alloc mC 4 4 (L2.declTy 1 (param "a").var.type) mC_small (by decide) (by decide) (by decide)
+  have hs₁ : Mem.Initialise (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  have h₂ := small_alloc m1 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
-  have hs₂ : Mem.Initialise (m1.alloc 4 4 []).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
+  have h₂ := small_alloc m1 4 4 (L2.declTy 1 (param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
+  have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
@@ -1059,17 +1059,17 @@ def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- `p`, the environment's, at 8192, holding the address 4096. -/
 def bp : Block :=
   { size := 8, align := 8, contents := fun i => .int ((bytesOfInt 8 4096).getD i 0), alive := true,
-    addr := some 8192, exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env }
+    addr := some 8192, exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := LE.declTy 0 gEP.type }
 
 /-- `main`, at 12288. -/
 def bm : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 12288, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit }
+    died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
 /-- The foreign component's private `x`, at 4096: no symbol of the units. -/
 def bx : Block :=
   { size := 4, align := 4, contents := fun _ => .int 7, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .object true, owner := .env }
+    died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := .unknown }
 
 def mE₀ : Mem :=
   { blocks := fun b => match b with
@@ -1109,6 +1109,9 @@ theorem env_static_startup : InitMem LE mE := by
     ⟨plE, ?_, ?_, by simp [mE, mE₀]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [mE]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [hs] at h
     match b, h with
@@ -1117,16 +1120,16 @@ theorem env_static_startup : InitMem LE mE := by
       refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_
         (fun d hd' e n he _ => by rw [hd, List.mem_singleton] at hd'; subst hd'; cases he) rfl
         (fun d hd' => by rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _) rfl rfl
-        (by decide) (by rw [hd]; rfl), rfl, rfl, rfl⟩
+        (by decide) (by rw [hd]; rfl) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [hd, List.mem_singleton] at hd'
       subst hd'
       injection hn
-    | 1, h => cases h; exact ⟨bm, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 1, h => cases h; exact ⟨bm, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
   · rw [hs, hst] at h₁
     match b, h₁, h₂ with
-    | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl, by decide, rfl⟩
+    | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
     | _ + 3, _, h₂ => exact absurd h₂ (by simp [mE, mE₀])
   · match b, h with
     | _ + 3, _ => rfl
@@ -1159,7 +1162,7 @@ theorem env_static_zero_size : ¬ InitMem LE mE0 := by
   obtain ⟨blk, hb, hst⟩ := h.envStatic 2 (by rw [hs]; exact Nat.le_refl 2) (by decide)
   simp only [mE0, ↓reduceIte] at hb
   cases hb
-  exact absurd hst.2.2.2.2.2 (by decide)
+  exact absurd hst.2.2.2.2.2.1 (by decide)
 
 /-! ### `__builtin_trap()` (milestone 4)
 

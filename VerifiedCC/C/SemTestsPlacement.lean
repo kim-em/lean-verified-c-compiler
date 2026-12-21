@@ -34,15 +34,20 @@ Mutants: `rf-validaddr-placement`, `rf-validaddr-placement-env`,
 `rf-envalloc-keepsbound`, `rf-envalloc-bounded`, `rf-argsmem-keepsbound`
 (docs/design/MUTATIONS.md). -/
 
+/-- The declared type of the blocks below: `char[size]`, storage of
+`size` bytes. -/
+def bytesTy (size : Nat) : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := .mk (.array (.mk (.int .char) {} none) (.fixed size)) {} none }
+
 /-- A revealed block at `a`, of `size` bytes. -/
 def rblk (a size : Nat) : Block :=
   { size, align := 1, contents := fun _ => .undef, alive := true, addr := some a, exposed := true,
-    born := 0, died := none, volatile := [] }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := bytesTy size }
 
 /-- A live unrevealed block. -/
 def ublk (size align : Nat) : Block :=
   { size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [] }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := bytesTy size }
 
 def memOf (bs : List Block) : Mem :=
   { blocks := fun b => bs[b]?, next := bs.length, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none,
@@ -156,12 +161,12 @@ bytes aligned to 8) is unrevealed. -/
 def mEnv : Mem := memOf [rblk 1 7, rblk 24 (2 ^ 47 - 24), ublk 8 8]
 
 /-- The memory with an environment block of 8 bytes (block 3). -/
-def mEnvA : Mem := (mEnv.alloc 8 1 [] (.object true) .envHeap).1
+def mEnvA : Mem := (mEnv.alloc 8 1 .unknown [] (.object true) .envHeap false).1
 
 /-- The environment block. -/
 def envBlk : Block :=
   { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 1, died := none, kind := .object true, owner := .envHeap, volatile := [] }
+    born := 1, died := none, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
 
 theorem mEnvA_blocks : mEnvA.blocks = (memOf [rblk 1 7, rblk 24 (2 ^ 47 - 24), ublk 8 8, envBlk]).blocks := by
   funext b; rcases b with _ | _ | _ | _ | b <;> simp [mEnvA, mEnv, memOf, Mem.alloc, Mem.update, envBlk]
@@ -241,8 +246,8 @@ theorem mF_bounded : Mem.Bounded mF plF := by unfold mF plF; mem_cases
 /-- The environment's allocation of eight bytes at 8 in `mF` fails
 `Mem.KeepsBound`. -/
 theorem mF_alloc_not_keeps (blk : Block)
-    (hb : (mF.alloc 8 1 [] (.object true) .envHeap).1.blocks mF.next = some blk) :
-    ¬ mF.KeepsBound ((mF.alloc 8 1 [] (.object true) .envHeap).1.update mF.next
+    (hb : (mF.alloc 8 1 .unknown [] (.object true) .envHeap false).1.blocks mF.next = some blk) :
+    ¬ mF.KeepsBound ((mF.alloc 8 1 .unknown [] (.object true) .envHeap false).1.update mF.next
       { blk with addr := some 8, exposed := true, shared := true }) := by
   intro hk
   have hn : mF.next = 3 := rfl
@@ -266,12 +271,12 @@ def mU : Mem := memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 8, ublk 8 8]
 /-- The environment's eight-byte block, as `Mem.alloc` makes it in `mU`. -/
 def envB8 : Block :=
   { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 1, died := none, kind := .object true, owner := .envHeap, volatile := [] }
+    born := 1, died := none, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
 
 /-- `argv` for no arguments, at `a`, as `Mem.allocArg` makes it in `mF`. -/
 def argvB (a : Nat) : Block :=
   { size := 8, align := 8, contents := argvBytes [], alive := true, addr := some a, exposed := true,
-    born := 1, died := none, volatile := [], shared := true, kind := .object true, owner := .env }
+    born := 1, died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := .untyped }
 
 /-- **In `mU`, with no bounded placement, eight bytes at 8 are
 permitted** (see `Mem.KeepsBound`; issue #309). -/
@@ -279,10 +284,10 @@ theorem env_alloc_unbounded_ok : ∃ m', Mem.EnvOps (fun _ => False) mU [.alloc 
   have hn : mU.next = 4 := rfl
   let pl : BlockId → Nat := fun b =>
     if b = 0 then 1 else if b = 1 then 16 else if b = 2 then 2 ^ 47 else if b = 3 then 2 ^ 47 + 8 else 8
-  have hbl : ∀ b, (mU.alloc 8 1 [] (.object true) .envHeap).1.blocks b =
+  have hbl : ∀ b, (mU.alloc 8 1 .unknown [] (.object true) .envHeap false).1.blocks b =
       (memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 8, ublk 8 8, envB8]).blocks b := by
     intro b; rcases b with _ | _ | _ | _ | _ | b <;> simp [mU, memOf, Mem.alloc, Mem.update, envB8]
-  have hc : Mem.Consistent (mU.alloc 8 1 [] (.object true) .envHeap).1 pl := by
+  have hc : Mem.Consistent (mU.alloc 8 1 .unknown [] (.object true) .envHeap false).1 pl := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [mU, memOf, Mem.alloc, Mem.update] at hc⟩
     · rw [hbl] at hb
@@ -291,8 +296,8 @@ theorem env_alloc_unbounded_ok : ∃ m', Mem.EnvOps (fun _ => False) mU [.alloc 
     · rw [hbl] at hb hb'
       rcases b with _ | _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | _ | b' <;>
         simp [memOf] at hb hb' hne <;> subst hb hb' <;> simp [pl, rblk, ublk, envB8]
-  have hno : ¬ ∃ pl, Mem.Consistent (mU.alloc 8 1 [] (.object true) .envHeap).1 pl ∧
-      Mem.Bounded (mU.alloc 8 1 [] (.object true) .envHeap).1 pl := by
+  have hno : ¬ ∃ pl, Mem.Consistent (mU.alloc 8 1 .unknown [] (.object true) .envHeap false).1 pl ∧
+      Mem.Bounded (mU.alloc 8 1 .unknown [] (.object true) .envHeap false).1 pl := by
     exact one_hole (i := 2) (j := 3) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl)
       (by decide) (by decide) (by decide) (by decide) (by decide) rfl rfl rfl rfl
   refine ⟨_, .alloc (blk := envB8) (by decide) (fun _ _ h => h) (by rw [hn, hbl]; rfl)

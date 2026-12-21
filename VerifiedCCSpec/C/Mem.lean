@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Spike.Mem
 import LeanCFrontend.Ast.Types
+import VerifiedCCSpec.C.Layout
 
 /-!
 # The memory model of the C semantics
@@ -84,12 +85,25 @@ structure Block where
   died : Option Nat
   /-- Shared with the environment (as in the spike, `Spike.Block.shared`). -/
   shared : Bool := false
-  kind : BlockKind := .object true
-  owner : Owner := .unit
+  kind : BlockKind
+  owner : Owner
+  /-- The declared type of the object (C17 6.5p6), `untyped` for storage
+  with no declared type and for a function, `unknown` where it is not
+  available (`DeclTy`; docs/design/C17-PROFILE.md, section 4.5, for
+  each allocation site). The per-bit attributes (`Block.ConstAt`,
+  `Block.VolatileAt`, `Block.AtomicAt`, `Block.MemLoc`) are read from
+  it. Set at every allocation, with no default. -/
+  ty : DeclTy
+  /-- The effective type of each byte of storage with no declared type
+  (C17 6.5p6): a type, an offset in it, and the object occurrence the
+  tag belongs to (docs/design/C17-PROFILE.md, section 4.2).
+  Representation only: every allocation sets `fun _ => none`, and no
+  rule reads or sets it until the rule that enforces 6.5p7. -/
+  eff : Nat → Option (ObjType × Nat × Nat) := fun _ => none
   /-- The bytes of the volatile-qualified subobjects of the object, as
   ranges `[lo, hi)` (`C.volRanges` of the type it is defined with;
   milestone 4, volatile). They judge an access through a non-volatile
-  lvalue (C17 6.7.3p6, `RedUB.volObj`, `RedUB.volCopy`) only where its
+  lvalue (C17 6.7.3p7 (N1570's p6), `RedUB.volObj`, `RedUB.volCopy`) only where its
   designation does not (`C.VolTouch`): a named lvalue, `u.i` beside a
   volatile `u.v`, is judged by the object it designates, so a hit on
   these bytes alone is not undefined; an access through a pointer the
@@ -117,6 +131,37 @@ def Block.isObject (blk : Block) : Bool :=
   | .object _ => true
   | .function _ _ => false
 
+/-- Bit `k` of byte `j` of the block is `const` (`C.ConstAt` of its
+declared type), for a byte of the block (a declared type larger than its
+block, as an environment object's can be, says nothing past the block);
+never in storage with no declared type, nor where the type is unknown. -/
+def Block.ConstAt (blk : Block) (j k : Nat) : Prop :=
+  match blk.ty with
+  | .declared O => j < blk.size ∧ C.ConstAt O blk.size j k
+  | .untyped | .unknown => False
+
+/-- Bit `k` of byte `j` of the block is volatile (`C.VolatileAt` of its
+declared type), for a byte of the block; never without a declared type. -/
+def Block.VolatileAt (blk : Block) (j k : Nat) : Prop :=
+  match blk.ty with
+  | .declared O => j < blk.size ∧ C.VolatileAt O blk.size j k
+  | .untyped | .unknown => False
+
+/-- Byte `j` of the block lies in an atomic object (`C.AtomicAt` of its
+declared type), for a byte of the block; never without a declared type. -/
+def Block.AtomicAt (blk : Block) (j : Nat) : Prop :=
+  match blk.ty with
+  | .declared O => j < blk.size ∧ C.AtomicAt O blk.size j
+  | .untyped | .unknown => False
+
+/-- Bit `k` of byte `j` of the block lies in the memory location
+designated by `path` (`C.MemLoc` of its declared type), for a byte of
+the block; none is known without a declared type. -/
+def Block.MemLoc (blk : Block) (path : List LeanCFrontend.Ast.SubobjectStep) (j k : Nat) : Prop :=
+  match blk.ty with
+  | .declared O => j < blk.size ∧ C.MemLoc O blk.size path j k
+  | .untyped | .unknown => False
+
 /-- The block is a writable object. -/
 def Block.isWritable (blk : Block) : Bool :=
   match blk.kind with
@@ -139,18 +184,6 @@ def natOfBytes : List (BitVec 8) → Nat
 (two's complement) or unsigned (C11 6.2.6.2). -/
 def intOfBytes (signed : Bool) (bs : List (BitVec 8)) : Int :=
   if signed then (BitVec.ofNat (8 * bs.length) (natOfBytes bs)).toInt else natOfBytes bs
-
-/-- The floating formats of the dialect: IEEE 754 binary32 (`float`) and
-binary64 (`double`) (C11 F.2; `VerifiedCCSpec/C/Float.lean`). -/
-inductive FFmt where
-  | f32
-  | f64
-  deriving DecidableEq, Repr
-
-/-- The size in bytes of a value of the format. -/
-def FFmt.bytes : FFmt → Nat
-  | .f32 => 4
-  | .f64 => 8
 
 /-- Memory chunks: an integer of `size` bytes (1, 2, 4 or 8), signed or
 not; `_Bool`; a pointer to an object type or `void` (8 bytes); a pointer
@@ -377,13 +410,15 @@ def empty : Mem :=
 def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }
 
-/-- Allocate a fresh block of `size` bytes, alignment `align`, with
-indeterminate contents; `volatile` is the bytes of its volatile-qualified
-subobjects (`Block.volatile`). -/
-def alloc (m : Mem) (size align : Nat) (volatile : List (Nat × Nat)) (kind : BlockKind := .object true)
-    (owner : Owner := .unit) (regLike : Bool := false) : Mem × BlockId :=
+/-- Allocate a fresh block of `size` bytes, alignment `align`, declared
+type `ty` (`Block.ty`), with indeterminate contents and no stored
+effective-type tag (`Block.eff`); `volatile` is the bytes of its volatile-qualified subobjects
+(`Block.volatile`). Every argument is given at each allocation site. -/
+def alloc (m : Mem) (size align : Nat) (ty : DeclTy) (volatile : List (Nat × Nat)) (kind : BlockKind)
+    (owner : Owner) (regLike : Bool) : Mem × BlockId :=
   let blk : Block := { size, align, contents := fun _ => .undef, alive := true, addr := none,
-                       exposed := false, born := m.clock, died := none, kind, owner, volatile, regLike }
+                       exposed := false, born := m.clock, died := none, kind, owner, ty,
+                       eff := fun _ => none, volatile, regLike }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
 /-- End the lifetime of a block. -/

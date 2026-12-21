@@ -30,7 +30,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
-/-- The step lemma of a call instruction ready in C (`StmtFacts.call`). -/
+/-- The step lemma of a call instruction ready in C (the calls of `stmtAt_reach`). -/
 def CallHAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log i dst f sig args K a' stk' m' e c k a stk m l t'},
     MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
@@ -55,14 +55,14 @@ theorem expr_dispatch (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : Ca
       dsimp only at he hms₂ hlt₂; subst he
       have hl₂ : l₂ = log := by simpa using star_log hs₂
       subst hl₂
-      exact Reach.prepend hs₂ (IH (by omega) hms₂ (InvAt.star hS.units hS.objs hs₂ hinv) h)
+      exact Reach.prepend hs₂ (IH (by omega) hms₂ (InvAt.star hS.units hS.objs hS.novol hs₂ hinv) h)
   · rcases F.call hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, hlt₂⟩
     · exact hcall hms hinv hr h
     · obtain ⟨c₂, l₂⟩ := s₂
       dsimp only at he hms₂ hlt₂; subst he
       have hl₂ : l₂ = log := by simpa using star_log hs₂
       subst hl₂
-      exact Reach.prepend hs₂ (IH (by omega) hms₂ (InvAt.star hS.units hS.objs hs₂ hinv) h)
+      exact Reach.prepend hs₂ (IH (by omega) hms₂ (InvAt.star hS.units hS.objs hS.novol hs₂ hinv) h)
 
 /-- **C starts a full expression, the target stays**: C's silent step to
 the expression state, which matches the target's code; then the target's
@@ -75,7 +75,7 @@ theorem start_stay (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallH
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.expr (.src e) c k a stk m) < n) (hinv : InvAt fl ps s₀)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : ReachAt fl (F.EM ps us) ps us E i (s₀, log) l t' := by
-  have hinv' := InvAt.cstep hS.units hS.objs hst hinv
+  have hinv' := InvAt.cstep hS.units hS.objs hS.novol hst hinv
   have hms : MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr (.src e) c k a stk m) :=
     .expr hA hX hV (F.start hS hA hX hinv' hs hm) hi hstk hd
   exact Reach.prepend (cstar1 hst) (expr_dispatch F hS hcall IH hms hinv' hlt h)
@@ -205,7 +205,7 @@ theorem while_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) {log i S K a' s
       (cfg (.seq test (.block b)) (.loop (.seq test (.block b)) K)).2 := by
     simpa [cfg, flatS, kflat] using StartAt.whileCond (G := a'.ctx us) ht hb hk'
   exact reach_step hst (.expr (i := meas (.seq test (.block b)) (.loop (.seq test (.block b)) K)) (X := X.loopBody) hA hX hV
-    (F.start hS hA hX (InvAt.cstep hS.units hS.objs hst hinv) hs hm) (Nat.le_refl _) hstk hd)
+    (F.start hS hA hX (InvAt.cstep hS.units hS.objs hS.novol hst hinv) hs hm) (Nat.le_refl _) hstk hd)
 
 /-- **`do … while`**: the target enters its `loop`, C starts the body;
 the target is then about to enter the `block` around it (`StRAt.enter`). -/
@@ -246,7 +246,7 @@ theorem forTest_run {fi : ForInit} (F : ExprFactsAt fl) (hS : SettingAt fl ps us
       (cfg (.seq test (.seq (.block b) st)) (.loop (.seq test (.seq (.block b) st)) K)).2 := by
     simpa [cfg, flatS, kflat] using StartAt.forCond (G := a'.ctx us) ht hb hst hk'
   exact reach_step hc₀ (.expr (i := meas (.seq test (.seq (.block b) st)) (.loop (.seq test (.seq (.block b) st)) K))
-    (X := X.loopBody) hA hX hV (F.start hS hA hX (InvAt.cstep hS.units hS.objs hc₀ hinv) hs hm) (Nat.le_refl _) hstk hd)
+    (X := X.loopBody) hA hX hV (F.start hS hA hX (InvAt.cstep hS.units hS.objs hS.novol hc₀ hinv) hs hm) (Nat.le_refl _) hstk hd)
 
 /-- **`for` without a condition**: the target enters its `loop`, C
 starts the body; the target is then about to enter the `block` around it

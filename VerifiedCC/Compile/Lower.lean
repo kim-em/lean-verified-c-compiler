@@ -11,6 +11,7 @@ import VerifiedCCSpec.Frontend.Typed
 import VerifiedCC.Frontend.CallTypeFacts
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.IR.Lc
+import VerifiedCC.Compile.LowerPos
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCCSpec.C.Step
 
@@ -497,7 +498,9 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .conv .toTransparentUnion _ _ _, _ => fail "a conversion to a transparent union"
   | .conv _ e _ _, false => do
     -- Integer to integer: promotions, usual arithmetic conversions,
-    -- default argument promotions, assignment conversions and casts.
+    -- default argument promotions, assignment conversions and casts;
+    -- or a cast of a pointer to its own type (`Slice.identityPtrCast`),
+    -- the value itself.
     let v ← needVal (← rvalue X e)
     let t ← styOf X.T ty
     match v.1, t with
@@ -630,12 +633,33 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     rvalue X b fl
   | .addrOf e, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
-  | .assign l r, fl => do
-    let a ← lvalue X l fl
-    let t ← styOf X.T l.ty fl
-    let v ← asTy t (← needVal (← rvalue X r fl))
-    emitI (.store a v (← alignOfQ X.T l.ty))
-    pure (some ⟨t, v⟩)
+  | .assign l r, fl =>
+    match l.ty.ty with
+    | .composite k =>
+      match r with
+      | .mk (.conv .lvalue e _ _) _ _ _ =>
+        -- A structure assignment (`Red.loadAgg` of `e`, then
+        -- `Red.assignAgg`): the two addresses, then a `copy` of the
+        -- structure's bytes. The structure has no padding (`Slice.copyOk`,
+        -- which the intake checks too), so the store keeps them as they
+        -- are (`PadStore`). No value: the slice admits it only where its
+        -- value is discarded.
+        if Frontend.Slice.copyOk X.P.composites k then do
+          let a ← lvalue X l fl
+          let b ← lvalue X e fl
+          match C.objSize X.T X.P.composites l.ty.ty with
+          | some n =>
+            emitI (.copy a b n)
+            pure none
+          | none => fail "a structure assignment of unknown size"
+        else fail "a structure assignment of a structure the slice does not copy"
+      | _ => fail "a structure assignment from a value that is not an lvalue"
+    | _ => do
+      let a ← lvalue X l fl
+      let t ← styOf X.T l.ty fl
+      let v ← asTy t (← needVal (← rvalue X r fl))
+      emitI (.store a v (← alignOfQ X.T l.ty))
+      pure (some ⟨t, v⟩)
   | .compoundAssign op k l r ct _ _ _, false => do
     let a ← lvalue X l
     let vr ← needVal (← rvalue X r)
@@ -952,6 +976,10 @@ def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
   | .exit n => .exit n
   | .ret v => .ret v
   | .trap => .trap
+  | .dynExit ss j => .dynExit ss (setPaths B j)
+  | .dynAlloc sl n => .dynAlloc sl n
+  | .dynFree ss => .dynFree ss
+  | .alloca x n => .alloca x n
 
 /-- A full expression as a statement (its value discarded). -/
 def exprStmt (X : SCtx) (e : Ast.Expr) (floats : Bool := false) : LM Lc.Stmt := do
@@ -1249,25 +1277,32 @@ def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external�
 volatile (`C.volRanges`, which looks only at the structures and unions
 the slot's type holds), one in C17 6.3.2.1p2's case `register`-like
 (`C.regLikeIn`, which gives the condition), of the alignment of the
-object's block (`C.localAlign`). -/
+object's block (`C.localAlign`), of its declared type with the unit's
+tables (`SlotDecl.type`, `Func.tables`, as `C.Linked.declTy`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v } : SlotDecl)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v,
+               type := v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
-    (sigOf? T f.type floats)
+    (sigOf? T (Frontend.Slice.defType f body) floats)
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }
   let b ← run (stmt X body.body floats)
   -- The `goto`s' paths, from the lowered body (`Lc.Func.check`'s `gotosOk`).
   let b := setPaths b b
-  pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b }
+  -- The presumed positions of the body's nodes (`LowerPos.sitePos`),
+  -- which no semantics reads.
+  let d := LowerPos.defPos f
+  pure { name := refOf f.symbol f.linkage, sig, slots,
+         tables := { target := T, comps := P.composites, enums := P.enums }, params, body := b,
+         pos := LowerPos.sitePos d body b, declPos := some d }
 
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a
@@ -1388,10 +1423,11 @@ def sourceCheck (p : Program) : Except CompileError Unit :=
   else .error (.rejected rs)
 
 /-- Lower one translation unit: reject it if the intake does not accept
-it (`sourceCheck`), otherwise lower it for x86-64 Linux. -/
+it (`sourceCheck`), otherwise lower it for x86-64 Linux, with the floats
+slice (#692, S3b). -/
 def lower (p : Program) : Except CompileError Lc.Unit :=
   match sourceCheck p with
-  | .ok () => Lower.unit Target.x86_64_linux p
+  | .ok () => Lower.unit Target.x86_64_linux p true
   | .error e => .error e
 
 end VerifiedCC.Compile

@@ -108,15 +108,18 @@ theorem response_c99_caller_envBad_step (e : RExpr) (c : ExprCont) (k : Cont) (m
   .envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl (response_c99_caller_checked log e c k [] m))⟩⟩
 
 /-- The same response from the C17 unit's call is no violation. -/
-theorem response_c17_caller_no_violation (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem) :
+theorem response_c17_caller_no_violation (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem)
+    (hbr : ¬ RetBreach log m) :
     ¬ EnvViolation Lmix editionSpec log [.pending "f" [] [] intTy e c k actB] m (.extRet (some (.mk 32 1)) []) := by
-  rintro ⟨-, hb | ⟨m₁, hops, hno | hc | ⟨f, args, hist, rt, e', c', k', a, stk', heq, hno⟩⟩⟩
+  rintro ⟨-, hb | ⟨m₁, hops, hno | hc | ⟨f, args, hist, rt, e', c', k', a, stk', heq, hno⟩ | hr⟩⟩
   · cases hb
   · exact hno "f" [] [] intTy e c k actB [] rfl
   · exact hc (response_c17_caller_free log e c k [] m₁).1
   · cases hops
     cases heq
     exact hno ⟨_, _, .val (.int (k := .int) (n := 4) (by decide) rfl rfl)⟩
+  · cases hops
+    exact hbr hr
 
 /-- The return of `main`'s step to the environment, in either link. -/
 theorem main_ret_step (profile : Nat → Profile) (E : EnvSpec) :

@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ProgressCodeOK
 /-!
 # The target's progress
 
-`StmtFacts.progress`: at every related state that is not final, C has
+`BSim.progress` of `bsimAt`: at every related state that is not final, C has
 gone wrong, or C is stuck, or `Lc` has a step.
 
 * `lc_stmt_step`: an `Lc` statement has a step (possibly to undefined
@@ -55,9 +55,15 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
       · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
       · exact ⟨_, _, .callUB hi h⟩
     | false =>
-      by_cases h : ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m'
-      · obtain ⟨ρ', m', h⟩ := h; exact ⟨_, _, .instr h⟩
-      · exact ⟨_, _, .instrUB hi h⟩
+      cases hv : Cfg.isVol i with
+      | true =>
+        by_cases h : ∃ ev ρ' m', VolInstrStep (a.ctx us) a.temps i m ev ρ' m'
+        · obtain ⟨ev, ρ', m', h⟩ := h; exact ⟨_, _, .vol h⟩
+        · exact ⟨_, _, .volUB hv h⟩
+      | false =>
+        by_cases h : ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m'
+        · obtain ⟨ρ', m', h⟩ := h; exact ⟨_, _, .instr h⟩
+        · exact ⟨_, _, .instrUB hi hv h⟩
   | seq => exact ⟨_, _, .seq⟩
   | ite c s₁ s₂ =>
     by_cases h : ∃ v b, c.eval (a.ctx us) a.temps = some v ∧ C.truth m v = some b
@@ -74,7 +80,7 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
     obtain ⟨⟨bs, k'⟩, he⟩ := Option.isSome_iff_exists.1 h
     exact ⟨_, _, .exit he⟩
   | scope ss b =>
-    by_cases h : ∃ σ' m' bs, AllocSlots a.fn.slots a.slots m ss σ' m' bs
+    by_cases h : ∃ σ' m' bs, AllocSlots a.fn.slots (a.fn.tables.declTy a.unit) a.slots m ss σ' m' bs
     · obtain ⟨σ', m', bs, h⟩ := h; exact ⟨_, _, .scope h⟩
     · exact ⟨_, _, .scopeUB (hc (.scope ss b) (kflat K).1 rfl) h⟩
   | ret v =>
@@ -85,6 +91,19 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
       | none => exact ⟨_, _, .retSomeUB he⟩
       | some v => exact ⟨_, _, .retSome he⟩
   | trap => exact ⟨_, _, .trap⟩
+  | dynAlloc s n =>
+    obtain ⟨d, hd⟩ := Option.isSome_iff_exists.1 (show (dynDecl a.fn.dyns s).isSome from hc (.dynAlloc s n) (kflat K).1 rfl)
+    by_cases h : ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧
+        ∃ pl, C.Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl
+    · obtain ⟨sz, h1, h2⟩ := h; exact ⟨_, _, .dynAlloc h1 hd h2⟩
+    · exact ⟨_, _, .dynAllocUB hd h⟩
+  | dynFree ss => exact (hc (.dynFree ss) (kflat K).1 rfl).elim
+  | dynExit ss j => exact (hc (.dynExit ss j) (kflat K).1 rfl).elim
+  | alloca x n =>
+    by_cases h : ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧
+        ∃ pl, C.Mem.Consistent (allocDyn m sz (.object true)).1 pl
+    · obtain ⟨sz, h1, h2⟩ := h; exact ⟨_, _, .alloca h1 h2⟩
+    · exact ⟨_, _, .allocaUB h⟩
   | label => exact ⟨_, _, .labelS⟩
   | case => exact ⟨_, _, .caseS⟩
   | dflt => exact ⟨_, _, .dfltS⟩
@@ -195,7 +214,7 @@ theorem ms_progress (hR : RetsOKAt fl ps)
   | halted => exact absurd trivial hf
   | trapped => exact .inr (.inr (.inl rfl))
 
-/-- **The target's progress** (`StmtFacts.progress`). -/
+/-- **The target's progress** (`BSim.progress` of `bsimAt`). -/
 theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {i t s}
     (h : RelAt (F.EM ps us) ps us fl E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨

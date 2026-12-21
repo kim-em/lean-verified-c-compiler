@@ -56,12 +56,37 @@ theorem void_quals {q : QualType} (h : isVoidTy q = true) : q.quals = {} ∧ q.t
   cases t <;> simp only [isVoidTy, Bool.false_eq_true] at h
   exact ⟨plain_iff.1 h, rfl⟩
 
-/-- A type of the slice or `void`: what the slice admits as the type of a
-value. -/
-def ValTy (q : QualType) : Prop := isVoidTy q = true ∨ (Slice.QualType.slice? q).isSome = true
+/-- A floating type of the floats slice is unqualified `float` or `double`
+(`Slice.QualType.flt?`). -/
+theorem flt_parts {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
+    q.quals = {} ∧ q.ty = .float k ∧ k ≠ .longDouble := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t with
+  | float k' =>
+    cases k' <;> simp only [Slice.QualType.flt?] at h
+    all_goals first
+      | cases h
+      | (split at h <;> cases h; rename_i hp; exact ⟨plain_iff.1 hp, rfl, by decide⟩)
+  | _ => simp [Slice.QualType.flt?] at h
+
+theorem flt_quals {q : QualType} (h : (Slice.QualType.flt? q).isSome = true) : q.quals = {} := by
+  obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+  exact (flt_parts hk).1
+
+/-- A type with no floating form is not a floating type of the slice. -/
+theorem flt_none {q : QualType} (h : ∀ k, q.ty ≠ .float k) : Slice.QualType.flt? q = none := by
+  cases hk : Slice.QualType.flt? q with
+  | none => rfl
+  | some k => exact absurd (flt_parts hk).2.1 (h k)
+
+/-- A type of the slice, a floating type of the floats slice, or `void`:
+what the slice (with `floats`) admits as the type of a value. -/
+def ValTy (q : QualType) : Prop :=
+  isVoidTy q = true ∨ (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true
 
 theorem ValTy.quals {q : QualType} (h : ValTy q) : Slice.sliceQuals q.quals = true :=
-  h.elim (fun h => by rw [(void_quals h).1]; rfl) slice_quals'
+  h.elim (fun h => by rw [(void_quals h).1]; rfl)
+    (fun h => h.elim slice_quals' fun h => by rw [flt_quals h]; rfl)
 
 /-- The slice type of a type depends on its qualifiers only through
 `Slice.sliceQuals`. -/
@@ -101,7 +126,8 @@ theorem qual_elem_erase : ∀ q : QualType, Slice.QualType.elem? q.erase = Slice
     simp only [QualType.erase, CType.erase, Slice.QualType.elem?] at ih ⊢; rw [ih]
   | .mk (.function f) q w => by simp [QualType.erase, CType.erase, Slice.QualType.elem?, Slice.CType.slice?]
   | .mk (.atomic b sz al) q w => by simp [QualType.erase, CType.erase, Slice.QualType.elem?, Slice.CType.slice?]
-  | .mk .void q w | .mk (.int _) q w | .mk (.enum _) q w | .mk (.float _) q w | .mk (.complex _) q w
+  | .mk (.float k) q w => by cases k <;> simp [QualType.erase, CType.erase, Slice.QualType.elem?]
+  | .mk .void q w | .mk (.int _) q w | .mk (.enum _) q w | .mk (.complex _) q w
   | .mk (.composite _) q w | .mk .nullptr q w => by
     simp [QualType.erase, CType.erase, Slice.QualType.elem?]
 end

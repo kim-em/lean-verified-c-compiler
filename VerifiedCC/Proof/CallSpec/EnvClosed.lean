@@ -191,19 +191,19 @@ theorem reach_transfer {m m' : Mem} {x b₀ : BlockId} (hc : m'.choiceOf = m.cho
     · rw [← hB b' e]; exact hb'
 
 theorem envClosed_alloc {m : Mem} {n a : Nat} {blk : Block}
-    (hblk : (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk) (h : m.EnvClosed) :
-    ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+    (hblk : (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk) (h : m.EnvClosed) :
+    ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
       { blk with addr := some a, exposed := true, shared := true }).EnvClosed := by
   have hcont : blk.contents = fun _ => .undef := by
     simp [Mem.alloc, Mem.update] at hblk; rw [← hblk]
   intro b₀ blk₀ hr hb₀
   by_cases e : b₀ = m.next
   · subst e; simp [Mem.update] at hb₀; subst hb₀; rfl
-  · have hB : ∀ b, b ≠ m.next → ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+  · have hB : ∀ b, b ≠ m.next → ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }).blocks b = m.blocks b :=
       fun b e => by simp [Mem.alloc, Mem.update, e]
     rw [hB b₀ e] at hb₀
-    refine h b₀ blk₀ (reach_transfer (m' := (m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+    refine h b₀ blk₀ (reach_transfer (m' := (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) rfl hB (fun blk' i hb _ => ?_) e hr) hb₀
     simp [Mem.update] at hb; subst hb
     simp only [Mem.getBytes, hcont]
@@ -525,9 +525,9 @@ theorem keepsInv_envClosed (stk : List Frame) (m : Mem) (log : List Event) (fa :
 entry premises: this supplies `KeepsInv`, since the baseline invariant
 is the semantics' own (`keepsInv_envClosed`). -/
 theorem cImplements_of_total {sym : Sym} {spec : CallSpec}
-    (h : ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) →
+    (h : ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps (E.area log) ops m₁ → m₁.EnvClosed) →
       SymAddr L E m ops sym fa →
-      (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
+      (∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
       spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ →
       CallAdmits L E m fa args ops → CallInTotal L E spec stk m log fa args ops lo top) :
     CImplements L E sym spec :=

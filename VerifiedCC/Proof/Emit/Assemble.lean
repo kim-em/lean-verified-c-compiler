@@ -108,8 +108,8 @@ theorem termEdges_of_ok {E : ECtx} (hOk : UnitsOk E) :
 moves, the push, the callee's entry or the boundary's call out). -/
 def CallBodySim (E : ECtx) : Prop :=
   ∀ s ctl h a i is term stk m l b k, ((∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret) →
-    a.fn.block l = some b → b.body.drop k = i :: is → term = b.term → a.heap = h → s.data.df = false →
-    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    a.fn.block l = some b → b.body.drop k = i :: is → term = b.term → HeapOK E a stk h → s.data.df = false →
+    MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m →
     OInv E.I (.run s ctl h) → BodyAt E s a l k stk ctl → SimAtI E (.run s ctl h) (.run a (i :: is) term stk m)
 
 /-- **Every body position simulates** (`BodySim`): the instructions
@@ -159,8 +159,8 @@ theorem EmitHyps.entryCont {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EntryCo
   entryCont_of_body hP H.term H.paramsFit H.shape
     (bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.callBody)
 
-/-- **Any position** of a body: `BodySim` there, `EntryCont` at an entry
-or after a call. -/
+/-- **Any position** of a body: `BodySim` there, `EntryCont` at an entry,
+after a call or after a volatile load's access. -/
 theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
     ∀ s ctl h a code term stk m, OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a code term stk m) →
       SimAtI E (.run s ctl h) (.run a code term stk m) := by
@@ -171,9 +171,13 @@ theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
       s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   · exact H.entryCont hP s ctl h a code term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
 
-/-- `WaitFrames` from `GuardBig` (the guard lies below the stack). -/
+/-- The guard lies below the stack (`GuardBig`). -/
+theorem EmitHyps.guardLo {E : ECtx} (H : EmitHyps E) : E.I.base.guardLo ≤ E.I.base.stackLo := by
+  have := H.guardBig; unfold GuardBig at this; omega
+
+/-- `WaitFrames` from `GuardBig` (`EmitHyps.guardLo`). -/
 theorem EmitHyps.waitFrames {E : ECtx} (H : EmitHyps E) : WaitFrames E :=
-  Emit.waitFrames (by have := H.guardBig; unfold GuardBig at this; omega)
+  Emit.waitFrames H.guardLo
 
 /-- **The obligations from the hypotheses.** -/
 
@@ -185,10 +189,10 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
   br := fun s ctl h a w c x y e₁ e₂ stk m => simAt_match hP H s ctl h a _ _ stk m
   ret := fun s ctl h a v stk m => simAt_match hP H s ctl h a _ _ stk m
   trap := fun s ctl h a stk m => simAt_match hP H s ctl h a _ _ stk m
-  extRet := emitSim_extRet hP H.slots H.envAgree H.waitFrames
-  envStep := emitSim_envStep hP.valid H.slots H.envAgree H.waitFrames
-  envEnd := emitSim_envEnd H.envAgree H.waitFrames
-  callIn := emitSim_callIn hP H.slots H.envAgree H.waitFrames H.shape H.entryIface
+  extRet := emitSim_extRet hP H.slots H.envAgree H.waitFrames H.guardLo
+  envStep := emitSim_envStep hP.valid H.slots H.envAgree H.waitFrames H.guardLo
+  envEnd := emitSim_envEnd H.envAgree H.waitFrames H.guardLo
+  callIn := emitSim_callIn hP H.slots H.envAgree H.waitFrames H.guardLo H.shape H.entryIface
   pfault := emitSim_pfault hP H.guardBig
   shape := H.shape
 
@@ -204,11 +208,11 @@ theorem emitCorrect_of_hyps
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → Open.volRangesOf L st F = [] →
       ∃ pl, Placed (ctxOf os ms al objs L st F pl) ∧ EmitHyps (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement :=
-  correct_of_sims writeWZext fun _ prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif =>
-    let ⟨pl, hP, H⟩ := h prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  correct_of_sims writeWZext fun _ prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv =>
+    let ⟨pl, hP, H⟩ := h prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv
     ⟨pl, emitSim_of_hyps hP H⟩
 
 /-! ## The units' foreign functions -/
@@ -334,7 +338,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      stackLo := hlo, guardRW := hRW }
+      stackLo := hlo, top := hEA.top, guardRW := hRW }
     (extIntercepted_of G hAddr hAbi) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf, pfltLen_of (hOk.func hu hf)⟩
   envAgree := hEA
@@ -378,11 +382,11 @@ theorem emitCorrect_of_gaps
       Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
       LinkGaps os ms objs bases L st F ∧ ∀ pl, Placed (ctxOf os ms al objs L st F pl) → EmitGaps (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement :=
-  emitCorrect_of_hyps fun prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif =>
+  emitCorrect_of_hyps fun prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv =>
     let ⟨hLG, hG⟩ := h prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
     let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ :=
       placed_ctxOf he hok hl hb hf hL hld hLG (basesCover_of hbs) (piecesPlaceable_of he hl hf hL hld.link.wf)
-        (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs)) hv
+        (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs)) hv hqv
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
       (have h := guardRW_of hld.link.loaded; h) (have h := stackRW_of_loaded hld.link.loaded; h) hFL (extAddr_ctxOf os ms al objs L st F pl)
       (abiAddr_ctxOf os ms objs L st F pl) (findByAddr_entry_of he hl hFL)

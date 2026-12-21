@@ -392,15 +392,23 @@ theorem step_fconv_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qua
 /-! ### The operand types of the floating conversions -/
 
 /-- The operand of a typed conversion at the flag is of an integer slice
-type or of a floating type. -/
+type, of a pointer slice type (an identity pointer cast, #808), or of a
+floating type. -/
 theorem conv_src_ty {Y : Typed.Ctx} {ck e cf fe ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : SrcTAt Y true (.mk (.conv ck e cf fe) ty c l)) :
-    (∃ ik, Slice.QualType.slice? e.ty = some (.int ik)) ∨ ∃ fk, Slice.QualType.flt? e.ty = some fk := by
+    (∃ ik, Slice.QualType.slice? e.ty = some (.int ik)) ∨ (∃ τ, Slice.QualType.slice? e.ty = some (.ptr τ)) ∨
+      ∃ fk, Slice.QualType.flt? e.ty = some fk := by
   cases hfl : Slice.QualType.flt? e.ty with
-  | some fk => exact .inr ⟨fk, rfl⟩
+  | some fk => exact .inr (.inr ⟨fk, rfl⟩)
   | none =>
+    by_cases hp : ∃ τ, Slice.QualType.slice? e.ty = some (.ptr τ)
+    · exact .inr (.inl hp)
     left
+    have hid : ∀ k, Slice.identityPtrCast k e.ty ty = false := fun k => by
+      cases hb : Slice.identityPtrCast k e.ty ty
+      · rfl
+      · exact absurd (identityPtrCast_spec hb).2.1 hp
     have key : (∀ τ, Slice.QualType.slice? e.ty = some τ → ∀ ik, τ ≠ .int ik) → False := by
       intro hn
       have hi : Typed.isIntTy e = false := by
@@ -414,10 +422,11 @@ theorem conv_src_ty {Y : Typed.Ctx} {ck e cf fe ty c l}
         split
         · rename_i ik h'; exact absurd rfl (hn _ h' ik)
         · rfl
-      rcases h with h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
+      rcases h with h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
       all_goals first
         | (simp [Typed.lvalue] at h; done)
         | (simp [Typed.callee] at h; done)
+        | (simp [AggSrcT] at h; done)
         | (simp only [Typed.expr, Typed.fltNode] at h
            cases hx : (Typed.isFlt e || (Slice.QualType.flt? ty).isSome) <;> simp_all [Typed.nodeF, Typed.node'])
     exact Classical.byContradiction fun hne => key fun τ hτ ik he => hne ⟨ik, he ▸ hτ⟩
@@ -429,7 +438,12 @@ theorem itof_src {Y : Typed.Ctx} {ck e cf fe ty c l w s} {x : Expr (.int w s)}
     (h : SrcTAt Y true (.mk (.conv ck e cf fe) ty c l))
     (hv : ValOk e.ty (some ⟨.int w s, x⟩) ∧ FltOk e.ty (some ⟨.int w s, x⟩)) :
     ∃ k₁, e.ty.ty = .int k₁ ∧ s = Target.x86_64_linux.isSigned k₁ ∧ Target.x86_64_linux.intWidth k₁ ≤ 64 := by
-  rcases conv_src_ty hck h with ⟨ik, hik⟩ | ⟨fk, hfk⟩
+  rcases conv_src_ty hck h with ⟨ik, hik⟩ | ⟨τ, hpt⟩ | ⟨fk, hfk⟩
+  rotate_left
+  · -- A pointer's lowered value is a pointer one, not an integer one.
+    obtain ⟨_, ⟨⟩, hst⟩ := hv.1 _ hpt
+    simp [sty] at hst
+  rotate_right
   · obtain ⟨_, ⟨⟩, hst⟩ := hv.1 _ hik
     have hs := styOf?_slice hik
     obtain ⟨t, qs, w', he, -, ht⟩ := slice_ty hik
@@ -506,6 +520,7 @@ theorem head_fltConv {cf fe : Bool} {ck e ty k n v n₁ t st}
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    (not_aggOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> decide))
   have hs' : styOf? L.target ty.ty true = some t := by rw [hA.LT, ← hA.T]; exact hs
   cases hst with
   | itof =>

@@ -85,7 +85,7 @@ theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
     rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append] at hr
     exact ⟨⟨hr.1.1, ht, hs⟩, hr.1.2, hr.2⟩
   · rintro ⟨⟨h1, ht, hs⟩, h2, hn⟩
-    refine Proof.Lower.sourceCheckAt_of (fl := false) ?_ ht hs
+    refine Proof.Lower.sourceCheckAt_of (fl := true) ?_ ht hs
     unfold Proof.Lower.sourceRejectionsAt
     rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append]
     exact ⟨⟨h1, h2⟩, hn⟩

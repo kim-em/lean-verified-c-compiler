@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Emit.Correct
 
@@ -14,7 +14,7 @@ The pipeline passes `middleAt o lc`, the middle end's output `middle lc`
 after the passes of `o`'s level, to selection. Every pass of the schedule keeps the
 headers (`Pass.Correct.header`), so `middleAt o lc` is `middle lc` with
 each function `middleFunc f` replaced by `postFunc o lc f`, of the same
-name, signature, slots and parameters (`middleAt_unit`, `postFunc_name`,
+name, signature, slots, object tables and parameters (`middleAt_unit`, `postFunc_name`,
 …). The composition (`Main/Compose.lean`) and the lemmas it uses are
 stated for the units after the passes, `middles os lcs` (unit `u` at
 its own options `os[u]`), through these lemmas, so no proof reads the
@@ -61,9 +61,6 @@ theorem refs_middleAt (o : Opts) {lc : Lc.Unit} {k : RefKey} (h : Refs (middleAt
   run_refs o h
 
 /-! ### What the startup facts read: the headers -/
-
-theorem syms_heads (gs : List Cfg.Unit) : Cfg.syms (gs.map unitHead) = Cfg.syms gs := by
-  simp only [Cfg.syms, List.zipIdx_map, List.flatMap_map]; rfl
 
 theorem genvOf_heads (gs : List Cfg.Unit) : Bridge.genvOf (gs.map unitHead) = Bridge.genvOf gs := by
   funext s; simp only [Bridge.genvOf, syms_heads]
@@ -115,8 +112,12 @@ theorem header_postFunc (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : Header (postFu
   congrArg (·.2.1) (header_postFunc o lc f)
 @[simp] theorem postFunc_slots (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).slots = f.slots :=
   congrArg (·.2.2.1) (header_postFunc o lc f)
+@[simp] theorem postFunc_tables (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).tables = f.tables :=
+  congrArg (·.2.2.2.1) (header_postFunc o lc f)
+@[simp] theorem postFunc_dyns (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).dyns = f.dyns :=
+  congrArg (·.2.2.2.2.1) (header_postFunc o lc f)
 @[simp] theorem postFunc_params (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).params = f.params :=
-  congrArg (·.2.2.2) (header_postFunc o lc f)
+  congrArg (·.2.2.2.2.2) (header_postFunc o lc f)
 
 /-- **The middle end's output at options `o`**, as `middle_eq`: the
 unit's fields, and each function after the passes. -/

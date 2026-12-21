@@ -62,14 +62,14 @@ call in there (the middle of a function, or a static function's address
 the environment never saw) with operations the environment keeps is its
 violation, whatever arguments it carries. -/
 theorem callIn_no_target (L : Linked) (E : EnvSpec) {stk m m₁ fa ops lo top}
-    (hops : m.EnvOps E.imageArea ops m₁) (hn : ¬ ∃ u d body, CallInTarget L m₁ fa u d body) (args : List AbiVal) :
+    (hops : m.EnvOps (E.area log) ops m₁) (hn : ¬ ∃ u d body, CallInTarget L m₁ fa u d body) (args : List AbiVal) :
     EnvViolation L E log stk m (.callIn fa args ops lo top) :=
   .inr ⟨m₁, hops, .inl hn, .inr (.inl hn)⟩
 
 /-- **At a covered definition, one argument per parameter**: a call in with
 none to a definition of one parameter is impossible, not a violation. -/
 theorem callIn_arity_impossible (L : Linked) (E : EnvSpec) {stk m fa ops u d body}
-    (ht : OneTarget L m fa u d body) (hops : ∀ m₁, m.EnvOps E.imageArea ops m₁ → OneTarget L m₁ fa u d body)
+    (ht : OneTarget L m fa u d body) (hops : ∀ m₁, m.EnvOps (E.area log) ops m₁ → OneTarget L m₁ fa u d body)
     (hp : body.params.size = 1) :
     ¬ EnvViolation L E log stk m (.callIn fa [] ops 0 0) := by
   have key : ∀ m', OneTarget L m' fa u d body → ¬ CallInShape L m' fa [] := by
@@ -86,11 +86,11 @@ theorem callIn_arity_impossible (L : Linked) (E : EnvSpec) {stk m fa ops u d bod
 the slot, 64 INTEGER bits, and is its violation: no value is read from
 it. -/
 theorem callIn_ptr_unread (L : Linked) (E : EnvSpec) {stk m m₁ fa ops u d body} (q : QualType)
-    (hops : m.EnvOps E.imageArea ops m₁) (ht : CallInTarget L m₁ fa u d body)
+    (hops : m.EnvOps (E.area log) ops m₁) (ht : CallInTarget L m₁ fa u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.pointer q]) :
     EnvViolation L E log stk m (.callIn fa [.unread false 64] ops 0 0) := by
-  refine .inr ⟨m₁, hops, .inr ⟨u, d, body, ht, hcov, ?_⟩, .inr (.inr ⟨u, d, body, ht, ?_⟩)⟩
+  refine .inr ⟨m₁, hops, .inr ⟨u, d, body, ht, hcov, ?_⟩, .inr (.inr (.inl ⟨u, d, body, ht, ?_⟩))⟩
   · rw [show (fun p : Param => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
         tyShape L.target (L.comps u) (L.enums u) ∘ (·.incoming.ty.nonAtomic) from rfl, ← List.map_map, hp]
     rfl
@@ -102,11 +102,11 @@ theorem callIn_ptr_unread (L : Linked) (E : EnvSpec) {stk m m₁ fa ops u d body
 /-- **A `float` argument the environment did not pass** has the shape of
 the slot, 32 SSE bits, and is its violation. -/
 theorem callIn_float_unread (L : Linked) (hT : L.target = T) (E : EnvSpec) {stk m m₁ fa ops u d body}
-    (hops : m.EnvOps E.imageArea ops m₁) (ht : CallInTarget L m₁ fa u d body)
+    (hops : m.EnvOps (E.area log) ops m₁) (ht : CallInTarget L m₁ fa u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .float]) :
     EnvViolation L E log stk m (.callIn fa [.unread true 32] ops 0 0) := by
-  refine .inr ⟨m₁, hops, .inr ⟨u, d, body, ht, hcov, ?_⟩, .inr (.inr ⟨u, d, body, ht, ?_⟩)⟩
+  refine .inr ⟨m₁, hops, .inr ⟨u, d, body, ht, hcov, ?_⟩, .inr (.inr (.inl ⟨u, d, body, ht, ?_⟩))⟩
   · rw [show (fun p : Param => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
         tyShape L.target (L.comps u) (L.enums u) ∘ (·.incoming.ty.nonAtomic) from rfl, ← List.map_map, hp, hT]
     rfl
@@ -134,7 +134,7 @@ theorem callIn_unread_not_respOK (L : Linked) {stk m fa ops u d body} (q : QualT
 /-- **A covered definition's call in is never `callInUncovered`**: that
 event is no violation there, so it is impossible. -/
 theorem callInUncovered_covered (L : Linked) (E : EnvSpec) {stk m fa ops u d body}
-    (ht : OneTarget L m fa u d body) (hops : ∀ m₁, m.EnvOps E.imageArea ops m₁ → OneTarget L m₁ fa u d body)
+    (ht : OneTarget L m fa u d body) (hops : ∀ m₁, m.EnvOps (E.area log) ops m₁ → OneTarget L m₁ fa u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) :
     ¬ EnvViolation L E log stk m (.callInUncovered fa ops) := by
   have key : ∀ m', OneTarget L m' fa u d body →
@@ -152,7 +152,7 @@ theorem callInUncovered_covered (L : Linked) (E : EnvSpec) {stk m fa ops u d bod
 call in is a `callIn` violation (`callIn_no_target`). -/
 theorem callInUncovered_no_target (L : Linked) (E : EnvSpec) {stk m fa ops}
     (hn : ¬ ∃ u d body, CallInTarget L m fa u d body)
-    (hops : ∀ m₁, m.EnvOps E.imageArea ops m₁ → ¬ ∃ u d body, CallInTarget L m₁ fa u d body) :
+    (hops : ∀ m₁, m.EnvOps (E.area log) ops m₁ → ¬ ∃ u d body, CallInTarget L m₁ fa u d body) :
     ¬ EnvViolation L E log stk m (.callInUncovered fa ops) := by
   rintro (⟨⟨u, d, body, h, -⟩, -⟩ | ⟨m₁, h₁, u, d, body, h, -⟩)
   · exact hn ⟨u, d, body, h⟩
@@ -164,7 +164,7 @@ read that disagrees with memory), even at an uncovered definition: no
 of `Step.envPlaceUB`, so such a call in is impossible. -/
 theorem callInUncovered_impossible_ops (L : Linked) (E : EnvSpec) {stk m fa ops u d body}
     (_ht : CallInTarget L m fa u d body) (_hnc : DefCovered L.target (L.comps u) (L.enums u) d.type body = false)
-    (hnb : ¬ m.EnvBadOps E.imageArea ops) (hno : ∀ m₁, ¬ m.EnvOps E.imageArea ops m₁) :
+    (hnb : ¬ m.EnvBadOps (E.area log) ops) (hno : ∀ m₁, ¬ m.EnvOps (E.area log) ops m₁) :
     ¬ EnvViolation L E log stk m (.callInUncovered fa ops) := by
   rintro (⟨-, hb⟩ | ⟨m₁, h, -⟩)
   · exact hnb hb
@@ -174,7 +174,7 @@ theorem callInUncovered_impossible_ops (L : Linked) (E : EnvSpec) {stk m fa ops 
 definition that is not covered, too: the call in goes to `.envWrong`. -/
 theorem callInUncovered_bad_ops (L : Linked) (E : EnvSpec) {stk m fa ops u d body}
     (ht : CallInTarget L m fa u d body) (hnc : DefCovered L.target (L.comps u) (L.enums u) d.type body = false)
-    (hb : m.EnvBadOps E.imageArea ops) :
+    (hb : m.EnvBadOps (E.area log) ops) :
     Step L E log (.wait stk m) (some (.callInUncovered fa ops)) .envWrong :=
   .envBad (.inl ⟨⟨u, d, body, ht, hnc⟩, hb⟩)
 
@@ -186,7 +186,7 @@ environment's violation (`Step.callIn`, `Step.callInVol` and
 theorem callIn_uncovered_no_step (L : Linked) (E : EnvSpec) {stk m fa args ops lo top s}
     (hnc : ∀ u d body, CallInTarget L m fa u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = false)
-    (hnc₁ : ∀ m₁, m.EnvOps E.imageArea ops m₁ → ∀ u d body, CallInTarget L m₁ fa u d body →
+    (hnc₁ : ∀ m₁, m.EnvOps (E.area log) ops m₁ → ∀ u d body, CallInTarget L m₁ fa u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = false)
     (h : Step L E log (.wait stk m) (some (.callIn fa args ops lo top)) s) : s = .envWrong := by
   cases h with
@@ -203,7 +203,7 @@ theorem callIn_uncovered_no_step (L : Linked) (E : EnvSpec) {stk m fa args ops l
 /-- **A `void` call returns no value**: such a return the contract forbids
 is the environment's violation. -/
 theorem extRet_void_violation (L : Linked) (E : EnvSpec) {f args hist rt e c k a stk m m₁ ops}
-    (hrt : rt.ty = .void) (hops : m.EnvOps E.imageArea ops m₁)
+    (hrt : rt.ty = .void) (hops : m.EnvOps (E.area log) ops m₁)
     (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet none ops)) :
     EnvViolation L E log (.pending f args hist rt e c k a :: stk) m (.extRet none ops) := by
   obtain ⟨t, qs, w⟩ := rt
@@ -225,7 +225,7 @@ permits is a violation**, whatever it carries, but an `unread` result
 head of the stack, even above a suspended external call (`RetShape`,
 `EnvViolation`); this test takes the empty stack. -/
 theorem extRet_no_pending_violation (L : Linked) (E : EnvSpec) {m m₁ ops} (r : Option AbiVal)
-    (hr : ∀ v ∈ r.toList, v.isUnread = false) (hops : m.EnvOps E.imageArea ops m₁) :
+    (hr : ∀ v ∈ r.toList, v.isUnread = false) (hops : m.EnvOps (E.area log) ops m₁) :
     EnvViolation L E log [] m (.extRet r ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inl (fun _ _ _ _ _ _ _ _ _ h => by cases h)⟩⟩
   rcases r with _ | ((_ | _) | (_ | _) | _ | _) <;> first | trivial | simp [AbiVal.isUnread] at hr
@@ -234,7 +234,7 @@ theorem extRet_no_pending_violation (L : Linked) (E : EnvSpec) {m m₁ ops} (r :
 from an `_Atomic int` call that the contract forbids is the environment's
 violation. -/
 theorem extRet_atomic_result (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m m₁ ops}
-    (hops : m.EnvOps E.imageArea ops m₁)
+    (hops : m.EnvOps (E.area log) ops m₁)
     (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.mk 32 0)) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.atomic (.int .int) 4 4) {} none) e c k a :: stk) m
       (.extRet (some (.mk 32 0)) ops) := by
@@ -246,7 +246,7 @@ theorem extRet_atomic_result (L : Linked) (hT : L.target = T) (E : EnvSpec) {f a
 /-- **A structure result has the shape of its size**: a return of its 4
 bytes that the contract forbids is the environment's violation. -/
 theorem extRet_agg_violation (L : Linked) (E : EnvSpec) {f args hist e c k a stk m m₁ ops} (cid : Nat)
-    (hsz : objSize L.target (L.comps a.unit) (.composite cid) = some 4) (hops : m.EnvOps E.imageArea ops m₁)
+    (hsz : objSize L.target (L.comps a.unit) (.composite cid) = some 4) (hops : m.EnvOps (E.area log) ops m₁)
     (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.agg [0, 0, 0, 0])) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.composite cid) {} none) e c k a :: stk) m
       (.extRet (some (.agg [0, 0, 0, 0])) ops) := by
@@ -272,7 +272,7 @@ one-byte return from a call of a packed enumeration (compatible type
 violation. -/
 theorem extRet_packed_enum (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m m₁ ops}
     (en : Nat) (info : EnumInfo) (hes : (L.enums a.unit)[en]? = some info) (hco : info.complete = true)
-    (hk : info.compatible = .uchar) (hops : m.EnvOps E.imageArea ops m₁)
+    (hk : info.compatible = .uchar) (hops : m.EnvOps (E.area log) ops m₁)
     (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.mk 8 7)) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.enum en) {} none) e c k a :: stk) m
       (.extRet (some (.mk 8 7)) ops) := by
@@ -299,7 +299,7 @@ theorem extRet_bool_invalid (L : Linked) (hT : L.target = T) (E : EnvSpec) {f ar
       cases h with
       | int hk => exact hk rfl
       | bool hv => cases hav; exact absurd hv (by decide)
-  refine ⟨.envBad ⟨?_, .inr ⟨m, .nil, .inr (.inr ⟨f, args, hist, _, e, c, k, a, stk, rfl, ?_⟩)⟩⟩, ?_⟩
+  refine ⟨.envBad ⟨?_, .inr ⟨m, .nil, .inr (.inr (.inl ⟨f, args, hist, _, e, c, k, a, stk, rfl, ?_⟩))⟩⟩, ?_⟩
   · show tyShape L.target (L.comps a.unit) (L.enums a.unit) (.int .bool) = some (.int 8)
     rfl
   · rintro ⟨m₂, v, h⟩

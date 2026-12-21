@@ -99,11 +99,21 @@ a covered definition, binds the parameter list, so the call is no
 `callInUB`) and `Inv`: the contract need not enforce them. The image
 side establishes the admission checks separately (#241), and `Inv` by
 its own argument through the environment's steps and entry operations
-(docs/design/IMAGE-CHECK.md, the invariant-relative handoff). It quantifies over every
+(docs/design/IMAGE-CHECK.md, the invariant-relative handoff). The
+outcomes of `ContractOK` and `Inv` are those over the area after the
+trace (`E.area log`, as the `callIn` steps take them); `SymAddr`'s and
+`CallAdmits`'s are those over the image's area (`E.imageArea`), which
+include them. A permitted outcome whose layout witness a live
+announcement meets after the operations (`Mem.EnvMeets`) takes no
+`callIn` rule: it is the environment's violation (`envBad`, by the
+`.callIn` arm of `EnvViolation`) when the response meets `CallInShape`
+in that outcome (at the target `SymAddr` gives: a covered definition,
+`DefCovered`, and its parameters' argument shapes), which `CallInTotal`
+excuses, and otherwise no step takes the event through it. It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
 and whose memory is well formed (`MInv`, which every state reachable
 from startup has in a program whose units meet `UnitsAt`, `SInvAt.star`), and every memory after whose call operations satisfies `Inv` (every
-outcome `EnvOps` permits), not only
+outcome `EnvOps` permits over the area after the trace, `E.area log`), not only
 over reachable ones: reachability enters through `StartupEstablishes`
 and what `KeepsInv` re-establishes. A proof therefore needs the facts
 about memory the function relies on, which may come from the
@@ -261,7 +271,11 @@ the contract) and their precedence are `Step.callIn`'s and
 `EnvViolation`'s. In an arbitrary memory another function's
 callable block may be at `fa` too; then `fa` is not `sym`'s address.
 Several blocks of `sym`'s own at `fa`, or blocks there that are no call
-target (dead, unshared), do not matter. -/
+target (dead, unshared), do not matter. The outcomes are those over the
+image's area (`EnvSpec.imageArea`), which include every outcome over
+the area after any trace (`EnvSpec.area`, which only adds the stack of
+the calls in progress), so the premise covers the call in after any
+trace. -/
 def SymAddr (L : Linked) (E : EnvSpec) (m : Mem) (ops : List EnvOp) (sym : Sym) (fa : Nat) : Prop :=
   ∃ u d body, L.funDefs sym = [(u, d, body)] ∧ ∀ m₁, m.EnvOps E.imageArea ops m₁ →
     CallInTarget L m₁ fa u d body ∧
@@ -300,7 +314,9 @@ allocation is taken by that allocation, so the condition holds there
 and fails with `m` in place of `m₁`). The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`, `EnvSpec.topLevel`) does not see: it receives
-only the shared views (`Mem.lastView`, `Mem.sharedView`). -/
+only the shared views (`Mem.lastView`, `Mem.sharedView`). As for `SymAddr`, the outcomes
+are those over the image's area, which include those over the area after
+any trace (`EnvSpec.area`). -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
   ∀ u d body m₁ m₂ vs, CallInTarget L m₁ fa u d body →
     DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →
@@ -340,7 +356,7 @@ the callback fixtures (#519) take it at the entry of a callback
 attempted with a nonempty waiting stack (`ep_nested`). -/
 def EnvPlaceStep (E : EnvSpec) (c₀ : State × List Event) (l : Option Event) : Prop :=
   ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
-    m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁
+    m.EnvPlaceFail (E.area c₀.2) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area c₀.2) ops m₁
 
 /-- **Total correctness of one call in**, at `fa` with `args` and `ops`
 and the layout witness `lo` and `top` (the stack's low end and the
@@ -444,7 +460,8 @@ and `trap` receive, `invView`), (`SymAddr`, judged in every
 outcome of the call's operations, as `Step.callIn` judges the target) from a waiting
 configuration whose top frame is no internal one, whose memory is
 well formed (`MInv`), and every memory after
-whose call operations (every outcome `EnvOps` permits) satisfies `Inv`, whose response the environment's
+whose call operations (every outcome `EnvOps` permits over the area
+after the trace, `E.area log`) satisfies `Inv`, whose response the environment's
 contract permits at some such outcome (`ContractOK`, the same check the
 `callIn` steps of `openLTS` make, on the shared view of the memory after
 the operations), and that satisfies `spec.pre` and the scalar admission
@@ -458,7 +475,13 @@ the contract does not permit can only be the environment's violation
 (`Step.envBad`, to `envWrong`, which `CallInTotal` excuses): the
 `callIn` rules check `ContractOK` on the outcome they take. So the
 guarantee is about the executions through the permitted outcomes, and
-holds as soon as one exists. `Inv` and `CallAdmits` remain obligations
+holds as soon as one exists. A permitted outcome whose layout witness
+a live announcement then meets (`Mem.EnvMeets`) leads to `envWrong`
+when the response meets `CallInShape` there (at the target: a covered
+definition, `DefCovered`, and its parameters' argument shapes; the
+`.callIn` arm of `EnvViolation`), and otherwise starts no execution, so
+the totality obligations about executions through it hold vacuously.
+`Inv` and `CallAdmits` remain obligations
 of every outcome. The configurations are any such, not only reachable ones
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
 (`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return
@@ -473,9 +496,9 @@ stuck; a conflict only in the callee's freed locals does not block it; every `MI
 It holds of every state reachable from startup in a program whose units
 meet `UnitsAt` (`SInvAt.star`), not of arbitrary memories. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
-  ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →
+  ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps (E.area log) ops m₁ → Inv m₁) →
     SymAddr L E m ops sym fa →
-    (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
+    (∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
     spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops lo top ∧ KeepsInv L E Inv stk m log fa args ops lo top
 

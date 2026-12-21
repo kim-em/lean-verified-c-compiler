@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Frontend.CallTypeFacts
 
 /-!
 # The conjuncts of `Typed.check`, by name
@@ -45,17 +46,17 @@ theorem Typed.strStep_facts {X : Typed.Ctx} {ty : QualType} {path : Array Subobj
 theorem Typed.funcsNodup (h : Typed p) : (p.functions.toList.map (·.symbol)).Nodup := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
 theorem Typed.funcs (h : Typed p) : ∀ f ∈ p.functions.toList, (match f.body with
-    | some b => Typed.func Target.x86_64_linux p f b
+    | some b => Typed.func Target.x86_64_linux p f b true
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) = true := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
-theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p = true := by
+theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p true = true := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true] at h; exact h.2
 
 /-- A function `Typed.func` accepts is not variadic (`Typed.funTypeOk`). -/
 theorem Typed.func_noVariadic {T : Target} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func T p d body = true) : d.type.variadic = false := by
   simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
-  exact h.1.1.1.1.1.2.1.1.1
+  exact (Slice.defType_variadic d body).symm.trans h.1.1.1.1.1.2.1.1.1
 
 /-- A function `Typed.func` accepts has no volatile parameter (they are
 of slice types, which are not `volatile`). -/
@@ -98,7 +99,7 @@ theorem Typed.func_noVariadicAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
   cases fl
   · exact Typed.func_noVariadic h
   · simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
-    exact h.1.1.1.1.1.2.1.1.1
+    exact (Slice.defType_variadic d body).symm.trans h.1.1.1.1.1.2.1.1.1
 
 /-- A floating type of the slice is not `volatile` (`QualType.flt?`
 asks plain qualifiers). -/

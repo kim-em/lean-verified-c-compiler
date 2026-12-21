@@ -356,13 +356,22 @@ def dupParam : Func := fn 0
 after it, live at the join with `x`, which one arm assigns. -/
 def fx : Temp (.flt .f64) := ⟨2⟩
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 def mixed : Func :=
   { fn 0
       [(0, blk [] [.op (.load fx (.slot 0) 8 .plain), .op (.set x (c 1))] (.branch (.temp y) ⟨1, []⟩ ⟨2, []⟩)),
        (1, blk [] [.op (.set x (c 2))] (go 3)),
        (2, blk [] [] (go 3)),
        (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, tx⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
 
 def unitOf (f : Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
 
@@ -407,13 +416,13 @@ def floatTwice : Func :=
   { fn 0
       [(0, blk [] [.op (.load fx (.slot 0) 8 .plain)] (go 1)),
        (1, blk [] [.op (.load fx (.slot 0) 8 .plain), .op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, c 0⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
 
 def intTwice : Func :=
   { fn 0
       [(0, blk [] [.op (.load x (.slot 0) 4 .plain)] (go 1)),
        (1, blk [] [.op (.load x (.slot 0) 4 .plain), .op (.store (.slot 0) (.temp x) 4)] (.ret (some ⟨.cint, tx⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
 
 #guard Cfg.checkFunc floatTwice && !Ssa.check (ssaOf floatTwice)
 
@@ -439,7 +448,7 @@ def floatArm : Func :=
        (1, blk [] [.op (.load fx (.slot 0) 8 .plain)] (go 3)),
        (2, blk [] [] (go 3)),
        (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, c 0⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
 
 /-- The definition sites of `t` in `f`. -/
 def siteCount (f : Func) (t : ATemp) : Nat := ((Ssa.defSites f).filter (·.1 == t)).length
@@ -497,5 +506,33 @@ def paramTys (g : Cfg.Unit) : List Sty :=
   | .ok g => Ssa.checkUnit g && ptrParamCount g == 2
   | .error _ => false
 
+
+/-! ### `Term.ret`'s `first` (milestone 9, PR 1a)
+
+The passes that rebuild a return keep its `first` list exactly, in
+order: constant folding (`Opt.mapTerm`, here with an expression that
+folds) and SSA renaming (`Ssa.rwTerm`, with a renamed operand). The
+x86-64 shape check (`ShapeExtra.check`, run by `checkLinearised`)
+refuses a one-block unit whose return has a nonempty `first`, and takes
+the same unit with `first = []`. -/
+
+def firstOf : Term → List SlotId
+  | .ret _ first => first
+  | _ => []
+
+#guard firstOf (Opt.mapTerm Opt.foldE (.ret (some ⟨.cint, .bin .add (c 1) (c 2)⟩) [0, 1])) == [0, 1]
+#guard match Opt.mapTerm Opt.foldE (.ret (some ⟨.cint, .bin .add (c 1) (c 2)⟩) [0, 1]) with
+  | .ret (some ⟨_, .const _⟩) _ => true
+  | _ => false
+#guard firstOf (Ssa.rwTerm 1 (fun _ => []) ((∅ : Ssa.Env).insert ax 5) (.ret (some ⟨.cint, tx⟩) [0, 1])) == [0, 1]
+#guard match Ssa.rwTerm 1 (fun _ => []) ((∅ : Ssa.Env).insert ax 5) (.ret (some ⟨.cint, tx⟩) [0, 1]) with
+  | .ret (some ⟨_, .temp t⟩) _ => t.idx != x.idx
+  | _ => false
+
+def retFirst (first : List SlotId) : Func :=
+  fn 0 [(0, blk [] [] (.ret (some ⟨.cint, c 7⟩) first))]
+
+#guard Backend.X64.Select.ShapeExtra.check (unitOf (retFirst []))
+#guard !Backend.X64.Select.ShapeExtra.check (unitOf (retFirst [0]))
 
 end VerifiedCC.Compile.SsaTests

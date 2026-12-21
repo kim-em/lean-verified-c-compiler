@@ -73,44 +73,106 @@ write, and says nothing of the stream.
 *Premises on `stdout` and the process.* The precondition is `True`:
 every `int` argument is valid, with `stdout` open and of byte or no
 orientation, as at program startup (7.21.3p7, 7.21.2p4), and its buffer
-the library's own storage, not memory the program shares with the
-environment (as a buffer the startup announced would be, were the
-library to use it after `setvbuf` supplied it, which 7.21.5.6p2 allows
-but does not require: the call's writes to it would be operations on
-that memory, which the contract does not allow). And the call returns: a
+not memory the operations model (a block of the semantics' memory: a
+unit's object, an object of foreign code that the units' memory
+includes, such as one a unit's symbol reaches, or storage the
+environment announced, `EnvOp.alloc`). A buffer supplied with
+`setvbuf` or `setbuf` can be such memory: on the open stream, before
+any other operation on it but an unsuccessful `setvbuf`,
+`setvbuf(stdout, buf, mode, size)` with a non-null `buf` pointing to a
+writable array of at least `size` bytes that lives until the stream
+is closed (footnote 277; or `setbuf(stdout, buf)`, the same
+with `_IOFBF` and `BUFSIZ`, 7.21.5.5p2) is defined C17, and may have the
+library use that array as the stream's buffer (7.21.5.6p2: whether it
+does is the library's choice). When that array is modeled memory, the
+accesses of `putchar` to it (storing the new byte, or reading bytes
+stored before to flush them, 7.21.3p3) are reads and writes
+(`EnvOp.read`, `EnvOp.write`) of modeled memory, which the contract does
+not allow: from the first call that makes one, the run is outside the
+contract, and the guarantee ends there. A buffer that is not modeled
+(the library's own, or foreign storage the units' memory does not
+include) meets this premise, whoever installed it. And the call
+returns: a
 signal that ends the process during the call (`SIGPIPE`, at its default
 action, writing to a pipe whose reader has closed; 7.14) is outside the
 contract, and the guarantee ends there. A program that closes `stdout`
-or makes it wide-oriented first (`fclose`, `fwide`, through calls to the
-environment this contract does not cover) is outside it; the programs
-it is used with call no other function of the library.
+or makes it wide-oriented first (`fclose`, `fwide`, through calls to
+the environment this contract does not cover) is outside it; the
+programs it is used with call no other function of the library (no
+`setvbuf` or `setbuf` either).
 
-*No foreign code in the library's callbacks.* The process is the C
-library's own hosted startup, `stdout` and `exit`, with no code of
-anyone else's run inside them: no constructor or `atexit` handler that
-ends the process otherwise (`_Exit(7)` from a handler, 7.22.4.5p2), or
-writes, or reads modeled memory; no signal handler that runs during a
-call (a POSIX `SIGPIPE` handler writing to descriptor 2, then
-returning); no `stdout` replaced by a stream with user callbacks
-(glibc's `fopencookie`). Their effects are not in the contract, which
-lists none, so the guarantee ends where such code runs. The toolchain's
-own startup and exit hooks count as the library's: the C runtime objects
-an ordinary link brings in (GCC's `crtbegin.o` `frame_dummy` in
-`.init_array`, `__do_global_dtors_aux` in `.fini_array`), which call no
-function of the units, return control, and have only private effects.
-This premise stands beside the others, which are independent of it: the
-stream's orientation and buffer (a unit could call `fwide` or `setvbuf`
-before the call, 7.21.2p4, 7.21.5.6p2) and the signals (the kernel ends
-the process on `SIGPIPE` at its default action with no callback run).
-Likewise all the state of the library that
-`putchar` reads or writes is its own, outside the memory the operations
-model: the stream's control object (glibc's `_IO_2_1_stdout_`, which a
-unit could declare and read), its buffer and its error indicator (C17
-7.21.1p2, 7.21.7.3p3); a unit that defines or uses that state (references a
-declaration of it, so that it is one of the unit's symbols, `C.unitSyms`)
-makes it modeled memory, and is outside the contract. An unused
-declaration does not (C17 6.9p5): fib's unit declares glibc's `stdout`,
-through `<stdio.h>`, and never refers to it.
+*Foreign code inside the library's startup, `putchar` and `exit`.*
+Code that is not the library's may run inside the hosted startup and
+`exit` (a constructor, an `atexit` handler, a signal handler), and the
+contracts hold, provided it
+1. reads no modeled memory (lists no `EnvOp.read`: `NoReads`, which
+   `hostedTop` asks of the operations of both its responses, the reads
+   of `exit`'s flush included);
+2. enters no unit (calls no function of the units: `hostedTop` allows
+   one call in, with the empty trace, and no other after it);
+3. changes neither the exit value nor how the process ends, as the
+   contract sees them: the only response after the call in is `.exit`, once `main` has returned,
+   with `main`'s value (`hostedTop`: no `.abort`, no `exit` before
+   `main` returns). Outside the contract, so the guarantee ends there:
+   a constructor's `_Exit`; a handler's `_Exit` with a value other than
+   `main`'s (7.22.4.5p2); an `abort()` that ends the process abnormally
+   (7.22.4.1p2). Within it: a handler's `_Exit` with `main`'s value,
+   which skips the remaining handlers (whether it flushes the streams
+   is implementation-defined, 7.22.4.5p2; glibc's does not): the
+   response is still `.exit` with that value, which the contract
+   accepts when its operations meet 1 and the paragraph below, so the
+   theorems do not require what the skipped handlers or flush would
+   have written.
+
+Its operations must also be ones the environment may make
+(`Mem.EnvOps`, as for any response: it starts no thread and does not
+end the main thread while the process goes on, `EnvBadOps`). An
+`atexit` handler keeps these, whatever it writes to files, when its
+operations, those of any flush its writes trigger included, read no
+modeled memory and are admissible. So do the toolchain's
+own startup and exit hooks in an ordinary link of the programs these
+contracts are used with: the C runtime objects it brings in (GCC's
+`crtbegin.o`, `crtbeginS.o` in a position-independent executable, or
+`crtbeginT.o` in a static one:
+`frame_dummy` in `.init_array`, `__do_global_dtors_aux` in
+`.fini_array`), which call no function of the units and return
+control; any code they dispatch (a destructor `__cxa_finalize` runs) is
+foreign code under the same premise.
+
+Inside a call of `putchar` the premise is stricter, because the
+contract lists the call's response exactly: foreign code that runs
+during the call (a signal handler, or the callbacks of a stream that
+replaced `stdout`, glibc's `fopencookie`) adds no operation the model
+lists to the call's own (no read or write of modeled memory, no
+allocation announced or freed, no input or output: a POSIX `SIGPIPE`
+handler writing to descriptor 2, then returning, is outside it), enters
+no unit, does not end the process, and changes neither the call's
+return value nor the byte it writes. The contract sees only the
+response, which must be one it allows (the argument's byte written and
+returned, or `EOF` with that byte written or nothing). This is the
+requirement the buffer premise above states for the library's own code:
+its accesses to a modeled buffer would be such operations. These
+premises stand beside the signal premise, which is independent of them
+(the kernel ends the process on `SIGPIPE` at its default action with no
+handler run).
+
+The rest of the library's state that `putchar` reads or writes is its
+own, outside the memory the operations model: the pointer object
+`stdout` (glibc's, which `<stdio.h>` declares), the stream's control
+object it points to (on glibc, `_IO_2_1_stdout_` at startup) and its
+error indicator (C17 7.21.1p2, 7.21.7.3p3), and its buffer under the
+premise above. A call of `putchar` that accesses that state while it
+is modeled memory is outside the contract. It is modeled while a block
+of the semantics' memory covers it: from startup, when a unit uses a
+declaration of it (`stdout`; or, on glibc, of the reserved identifier
+`_IO_2_1_stdout_`, 7.1.3p1), referencing it so that it is one of the
+unit's symbols (`C.unitSyms`); or from the point the environment
+announces it (`EnvOp.alloc`; a pointer foreign code hands a unit has a
+block only where one covers its address). An unused declaration does not (C17 6.9p5): fib's
+unit declares glibc's `stdout`, through `<stdio.h>`, and never refers
+to it. That argument is about the units' accesses only: it does not
+cover a buffer that `setvbuf` or `setbuf` supplied, which the library
+itself then accesses, so that exclusion is the buffer premise's.
 
 *Type.* The contract gives `putchar`'s type (`putcharTy`), so a call is
 checked against it (`ExtDefOK`): a unit that declares `putchar` with
@@ -160,11 +222,12 @@ environment announced (an `atexit` handler reading one, C17 7.22.4.2p2,
 7.22.4.4p2, is outside the contract, so the guarantee ends there). The
 library's private state, which no operation lists (its own counters and
 buffers, say), is not modeled, and its exit processing may read it. What
-startup and `exit` write to files is not said. And, as for `putchar`, no
-foreign code runs inside them (`putchar`'s contract, *No foreign code*:
-no constructor, no `atexit` handler but the library's own, so the
-hosted runtime calls `exit` with `main`'s value, which the `.exit`
-response records), and no signal ends the process
+startup and `exit` write to files is not said. Foreign code may run
+inside them only as `putchar`'s contract, *Foreign code*, says: it
+reads no modeled memory, enters no unit, and changes neither the exit
+value nor how the process ends (so the `.exit` response records
+`main`'s value), with operations the environment may make, and no
+signal ends the process
 during startup or `exit` (`SIGPIPE` when `exit` flushes `stdout` to a
 pipe whose reader has closed, at its default action): that too is
 outside the contract. The `.exit` event is the environment's response,

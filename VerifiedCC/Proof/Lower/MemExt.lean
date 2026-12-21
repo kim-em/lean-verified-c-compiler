@@ -76,8 +76,8 @@ theorem MemEq.popView {mC mL : Mem} (h : MemEq mC mL) : MemEq mC.popView mL.popV
 variable (d : String → Option (Nat × Ast.FunType × Bool))
 
 theorem update_ext (m : Mem) (b blk) : (m.update b blk).withExt d = (m.withExt d).update b blk := rfl
-theorem alloc_ext (m : Mem) (n al v k o) :
-    ((m.alloc n al v k o).1.withExt d, (m.alloc n al v k o).2) = (m.withExt d).alloc n al v k o := rfl
+theorem alloc_ext (m : Mem) (n al ty v k o rl) :
+    ((m.alloc n al ty v k o rl).1.withExt d, (m.alloc n al ty v k o rl).2) = (m.withExt d).alloc n al ty v k o rl := rfl
 theorem free_ext (m : Mem) (b blk) : (m.free b blk).withExt d = (m.withExt d).free b blk := rfl
 theorem bumpAmb_ext (m : Mem) : m.bumpAmb.withExt d = (m.withExt d).bumpAmb := rfl
 theorem commit_ext (m : Mem) (p s) : (m.commit p s).withExt d = (m.withExt d).commit p s := by
@@ -318,8 +318,8 @@ theorem Cfg.ToAbiRet.ext {m m' : Mem} {t v a} (h : Cfg.ToAbiRet m t v m' a) :
   | missing h => exact .missing h
   | missingFlt => exact .missingFlt
 
-theorem BindParams.ext {decls σ m ps vs σ' m' bs} (h : BindParams decls σ m ps vs σ' m' bs) :
-    BindParams decls σ (m.withExt d) ps vs σ' (m'.withExt d) bs := by
+theorem BindParams.ext {decls dt σ m ps vs σ' m' bs} (h : BindParams decls dt σ m ps vs σ' m' bs) :
+    BindParams decls dt σ (m.withExt d) ps vs σ' (m'.withExt d) bs := by
   induction h with
   | nil => exact .nil
   | cons h1 h2 h3 _ ih => exact .cons h1 h2 (h3.ext d) ih

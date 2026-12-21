@@ -9,8 +9,9 @@ import VerifiedCC.IR.Lc.LowerTests
 /-!
 # Tests of the pass framework
 
-docs/design/OPT.md, section 2.3, *Reporting*, and F6. Test passes only:
-none is in the schedule (`Opt.schedule`, empty until M1).
+docs/design/OPT.md, section 2.3, *Reporting*, and F6. Test passes, none
+of them in the schedule (`Opt.schedule`, constant folding only; its own
+tests are `Proof/Opt/FoldTests.lean`).
 
 * `refusing` refuses its candidate on every function (a fallback) and
   `idle` finds nothing to do: each returns its input, and `Pass.apply`
@@ -20,8 +21,9 @@ none is in the schedule (`Opt.schedule`, empty until M1).
 * Both test passes meet the contract (`refusing_correct`,
   `idle_correct`): a pass that keeps its input does, so the contract is
   satisfiable as stated.
-* With the empty schedule, the middle end at every level is `middle`,
-  and a compiled unit carries no counts at any level.
+* At `O0` the middle end is `middle`, and a unit carries no counts; at
+  every other level it carries one row, constant folding's, counting
+  each function once.
 -/
 
 namespace VerifiedCC.Proof.Opt.PassTests
@@ -83,8 +85,13 @@ def mixed : Pass where
 #guard (passesAt [refusing, idle] .O1).map (·.name) == ["refusing"]
 #guard (passesAt [refusing, idle] .O2).map (·.name) == ["refusing", "idle"]
 
--- The schedule is empty: no counts at any level.
-#guard [OptLevel.O0, .O1, .O2, .O3, .Os, .Og].all fun l => (Opt.run { unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } unit3).2.isEmpty
+-- No counts at `O0`; at every other level, constant folding's row alone,
+-- counting each of the three functions once.
+#guard (Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := .O0 } unit3).2.isEmpty
+#guard [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
+  match (Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } unit3).2 with
+  | [("fold", c, n, 0)] => c + n == 3
+  | _ => false
 
 /-- Moves every function's entry label to 1: a change wherever it is
 not 1 already. -/
@@ -246,6 +253,9 @@ def unitC : Cfg.Unit :=
   !decide (Refs unitC (.call (some { name := "sh" }) { params := [.cint], ret := some .cint, fnParams := [false] }))
 #guard !foreignCallB unitC { name := "sh", internal := true }
 #guard termRefs fR (.ret none) == [] && termRefs fR .trap == []
+-- A return's `first` slots are references too (milestone 9), after its value's.
+#guard termRefs fR (.ret none [3, 1]) == [.slot fR 3, .slot fR 1]
+#guard termRefs fR (.ret (some ⟨.ptr, .sym { name := "r" }⟩) [3]) == [.sym { name := "r" }, .slot fR 3]
 
 /-- A pass whose every result keeps the input leaves the unit as it is. -/
 theorem unit_of_keeps {P : Pass} (h : ∀ g f, P.func g f = f) (g : Cfg.Unit) : P.unit g = g := by
@@ -282,8 +292,9 @@ example (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
       (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) :=
   (runOn_refines [refusing, idle] (by simp [refusing_correct, idle_correct]) us E m₀ hpre hst).2.1
 
-/-- With the empty schedule the middle end at every level is `middle`. -/
-example (o : Opts) (lc : Lc.Unit) : middleAt o lc = middle lc := rfl
+/-- At `O0` the middle end is `middle`. -/
+example (o : Opts) (lc : Lc.Unit) (h : o.optLevel = .O0) : middleAt o lc = middle lc := by
+  simp [middleAt, Opt.run, h, passesAt_schedule_O0, runPasses]
 
 
 /-! ### The restricted escape (`Opt.Refines` against `Sem.Refines`)

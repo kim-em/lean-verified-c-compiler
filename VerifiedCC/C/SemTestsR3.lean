@@ -292,7 +292,7 @@ theorem const_param_readonly (m : Mem) (a a' : Act) (m' : Mem) (bs : List BlockI
 modification, so it is defined. -/
 theorem const_local_init_ok (E : EnvSpec) (k : Cont) (stk : List Frame) :
     ∃ m', Step L2 E log (.expr (.val (.int 1) []) (.init 0 0 constInt) k actA stk
-      (mem1 (blk0 4 4 (.object false) .unit none false))) none (.stmt .null k actA stk m') :=
+      (mem1 (blk0 fxCInt 4 4 (.object false) .unit none false))) none (.stmt .null k actA stk m') :=
   ⟨_, .initV rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
     rfl rfl)⟩
 
@@ -326,10 +326,10 @@ theorem ptr_main_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : Funct
 /-- `int x` (block 0): its low byte is the low byte of a pointer to the
 `int` block 1, its other bytes `ff ff 7f`. -/
 def fragBlk : Block :=
-  { blk0 4 4 (.object true) .unit none false with
+  { blk0 fxInt 4 4 (.object true) .unit none false with
     contents := fun i => if i = 0 then .frag (.blk 1 0) 0 else if i = 3 then .int 0x7F else .int 0xFF }
 
-def tgtBlk : Block := blk0 4 4 (.object true) .unit none false
+def tgtBlk : Block := blk0 fxInt 4 4 (.object true) .unit none false
 
 def fragMem : Mem :=
   { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }

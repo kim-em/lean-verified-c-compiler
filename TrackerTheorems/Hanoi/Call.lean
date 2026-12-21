@@ -50,7 +50,7 @@ def BodySpec (L : Linked) (E : EnvSpec) (log : List Event) (u bh bm bk N n : Nat
     s < 3 → d < 3 → v < 3 → A < 2 ^ 64 → C < 2 ^ 64 →
     cellVal m bm 8 false 8 = some (A : Int) → cellVal m bk 8 false 8 = some (C : Int) →
     Exec L E log (Post u bm bk m pl n s d v A C stk)
-      (.stmt hanoiBody.body (.endBlock (hBlocks m) .stop) (hAct u m.next) stk (hEntry m n s d v))
+      (.stmt hanoiBody.body (.endBlock (hBlocks m) .stop) (hAct u m.next) stk (hEntry (L.declTy u tInt) m n s d v))
 
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {u bh bm bk N : Nat}
@@ -71,7 +71,7 @@ theorem exec_hanoiCall (hL : Link L u bh bm bk N) [E.PreTrue] {Q : State → Pro
     (hA : A < 2 ^ 64) (hC : C < 2 ^ 64) {a : Act} (ha : a.unit = u) {m : Mem} {pl : BlockId → Nat} {Y : Nat}
     (hp : Pre u bh N m pl Y) (hcm : cellVal m bm 8 false 8 = some (A : Int))
     (hck : cellVal m bk 8 false 8 = some (C : Int)) {es : Array Ast.Expr}
-    (hes : pureVals ⟨L, a⟩ m es.toList = some [(n : Int), (s : Int), (d : Int), (v : Int)])
+    (hes : argVals ⟨L, a⟩ m es.toList = some [.int (n : Int), .int (s : Int), .int (d : Int), .int (v : Int)])
     (hty : es.toList.map (·.ty.ty) = [.int .int, .int .int, .int .int, .int .int])
     {fnT pT : QualType} {lv lf l : SrcPos} {K : Cont} {stk : List Frame}
     (hk : ∀ M, Ends bm bk m pl n s d v A C M → Exec L E log Q (.stmt .null K a stk M)) :

@@ -49,10 +49,11 @@ What a reviewer should check:
 - Core's `Format` parameters for binary32 and binary64 are the IEEE ones:
   8/23 and 11/52 exponent and mantissa bits, and biases 127 and 1023.
 
-lean-cc emits no floating-point instructions yet, so the code it compiles
-never runs these operations. The change matters for what the target
-semantics says about any code that does run them, and it will matter for
-lean-cc's own code once the floating-point slice lands.
+When this repin landed, lean-cc emitted no floating-point instructions,
+so the code it compiled never ran these operations. Since #692's S3b it
+does (`double f(double x) { return x + 1.0; }` gives an SSE signature
+and `addsd`), so the change now matters for lean-cc's own code as well
+as for any other code that runs them.
 
 ## Lifting Kraken's effects (`Target/Lift.lean`)
 
@@ -381,7 +382,8 @@ Steps:
   operand addressing the stack slot it names (`StackAddr`): the address
   Kraken accesses for it, at the instruction's address size, is
   `rsp + disp` at the 64-bit address size (the address of the operand
-  without its index, untruncated). For `btc [m], r` Kraken accesses the
+  without its index, untruncated). For a bit test with a register bit
+  index (`bt`, `bts`, `btr` or `btc [m], r`) Kraken accesses the
   word holding bit `r` counted from `m`: it adds to the operand's address
   the word offset `Operation.wordOffset` (`r`, signed, divided by the
   operand width in bits rounded down, times its width in bytes), modulo
@@ -394,7 +396,15 @@ Steps:
   the registers Kraken uses (`Operation.accessRegs`: `pop` addresses its
   destination after incrementing `rsp`, every other operation before it
   changes a register). The condition is on the address, not the syntax:
-  neither the index, nor the word offset, nor the truncation may move it.
+  it is an equality of the final address with the index-free, untruncated
+  64-bit baseline `rsp + disp`, so the index, the word offset and the
+  truncation may cancel (with `rcx = 1` and `rdx = -1`,
+  `btc qword [rsp + rcx*8 - 8], rdx` adds `8` for the index and `-8` for
+  the word offset, and accesses `rsp - 8`). `StackAddr` uses the base
+  register in both calculations and places no restriction on which
+  register it is (`[rbx + 8]` satisfies it at the 64-bit address size,
+  with no index and a zero word offset); the base `rsp` comes from
+  `OnStack`.
   At the 64-bit address size, for an operand without an index and an
   operation without a word-offset register (`Operation.offsetReg`), it
   always holds, and `StackInstrAt` is `StackInstr` (`StackInstr.at`). So
@@ -407,22 +417,34 @@ Steps:
   reads `rsp - 16`). And `btc qword [rsp - 8], rcx` is a stack access
   when the bit lies in the word at `rsp - 8` (`0 ≤ rcx < 64`: it accesses
   the bytes `btc qword [rsp - 8], 0` does), and not when the word offset
-  moves the address (`rcx = 64` accesses `rsp`). The base must be `rsp`: an access through another
+  moves the address (`rcx = 64` accesses `rsp`). At a narrower address
+  size the same equality of final addresses decides
+  (`X64.StackAddr`, the offset added at the address size by
+  `X64.opAddrOff`): `bt dword [esp - 8], ecx` is a stack access exactly
+  when the 64-bit baseline `rsp - 8` lies below `2^32` and
+  `0 ≤ ecx < 32`. The base must be `rsp`: an explicit access through another
   register (`[rbx]` with `rbx` pointing into the guard) is never a stack
   access, whatever its address, since no stack access of the unit
-  witnesses it. This holds whatever the operation:
+  witnesses it (an instruction's implicit stack access is classified on
+  its own: the return-address push of `call [rax]` is one,
+  `ImplicitStackFault` below). This holds whatever the operation:
   `mov`, `movzx`, `movsx`, `add`, `sub`, `and`, `cmp`, `test`, `xchg`,
-  `inc`, the shifts, `btc`, `push [m]`, `pop [m]`, `call [m]` and
+  `inc`, the shifts, the bit tests, `push [m]`, `pop [m]`, `call [m]` and
   `jmp [m]` (the target is loaded from the stack), the AVX moves, and so
   on.
   `Operation.memOperands` lists each of Kraken's operations' memory
   operands, read off Kraken's `Operation.interp`; an operation that also
-  accesses memory away from its operands is never a stack access this way:
-  `movs` and `stos` (through `rsi` and `rdi`). `btc [m], r` accesses its
-  operand displaced by the word offset; Kraken has no other bit-test
-  operation (`bt`, `bts`, `btr`). `lea` and `prefetch` access no memory. A memory
-  operand is on the stack when its base is `rsp` (any index and
-  displacement; `StackAddr` then checks the address); or the fault is that of the instruction's
+  accesses memory away from its operands, other than the recognised
+  implicit stack accesses of `push`, `pop`, `call` and `ret` (a bit
+  test's register-index displacement is part of its explicit operand's
+  access), is never a stack access this way:
+  `movs` and `stos` (through `rsi` and `rdi`), and `leave` (which reads
+  at `rbp`). The bit tests `bt`, `bts`, `btr` and `btc` with a register
+  bit index access their operand displaced by the word offset. `lea` and
+  `prefetch` access no memory. A memory
+  operand is on the stack when its base is `rsp` and it has no segment
+  override, even one whose segment base is zero (`X64.OnStack`; any index and
+  displacement, and `StackAddr` then checks the address); or the fault is that of the instruction's
   implicit stack access (`ImplicitStackFault`), at any address size and
   whatever the explicit operand (the implicit access uses all of `rsp`; the
   address size governs only the explicit operand):
@@ -433,9 +455,12 @@ Steps:
   - `ret`: a refused read of the span starting at `rsp` (Kraken loads the
     eight-byte return address from all of `rsp` whatever the address size);
 
-  these are all of Kraken's instructions with an implicit stack access
-  (Kraken models no `enter` or `leave`; `movs` and `stos` address through
-  `rsi`/`rdi`, not the stack);
+  these are the implicit stack accesses `ImplicitStackFault` recognises
+  (Kraken models no `enter`; it models `leave`, whose implicit load is
+  at `rbp`,
+  not `rsp`, and which `Operation.memOperands` excludes, so its fault is
+  never a stack access; `movs` and `stos` address through `rsi`/`rdi`,
+  not the stack);
 
   where `rsp` is its value before the instruction. The fault's kind (read
   or write) and the start of its span identify the access, so for `call [rax]` a
@@ -696,7 +721,7 @@ since a foreign definition may win: PR 18's third review); no
 object one of our units may modify (`Component.writable`: those it
 defines or declares that are not read-only, `Obj.writable`) overlaps the
 `.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
-a non-`const` object (C17 6.7.3p6; a declaration and its definition have
+a non-`const` object (C17 6.7.3p7 (N1570's p6); a declaration and its definition have
 one type, 6.2.7p2) must not fault, so a link where such an object's
 extent meets the hull fails (`link`'s `.rodata` check; this check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
 A `PT_GNU_RELRO` range alone leaves an otherwise successful link
@@ -726,8 +751,10 @@ and `(hi ≤ guardLo ∨ top ≤ lo)` is `X64.Loaded.readOnly`'s, part of the
 loader premise); no label is defined twice
 (local labels and static symbols of different units have distinct names);
 instructions only in `.text`; `.bss` only labels and zero fill; foreign
-pieces opaque (`notOpaque`); externals take at most six integer
-arguments; no directive uses a relocation modifier (`modifier`: a
+pieces opaque (`notOpaque`); every external has at most six fixed
+INTEGER-class parameters (its arity, `SymDef.arity`). The bound is on the
+fixed parameters, not on the arguments of a call: a variadic call can pass
+more (`sink(0, 1, …, 8)` to `void sink(int, ...)` passes nine); no directive uses a relocation modifier (`modifier`: a
 `sym@MOD` such as `call helper@PLT` or a `counter@tpoff` word; PR 10's
 third review). Kraken's `usedLabels` omits modified symbols, so
 `Loaded.labels` does not catch them, and since `Linked.exe` resolves no
@@ -931,10 +958,25 @@ a relocation modifier, and data words), `extNames`, and the
 bytes the units' objects may occupy (`visible`: our units' pieces,
 `ourRanges`, and the extent `[addr, addr + size)` of every object symbol
 of the symbol table that the interface declares, `objRanges L
-F.declares`: the foreign objects our units declare, `F.objs` and
-`F.objAligns`). A foreign object no unit declares is not visible, so its
-bytes are the environment's private memory, which it changes unlisted
-(PR 21's sixth review; test `Target/ForeignPrivateTests.lean`).
+F.declares`: the foreign objects our units declare and some unit uses,
+`F.objs` and `F.objAligns`). A foreign object that no unit declares and
+uses (the fixture's `count`, which no unit declares; or one only
+declared) contributes no visible extent under its own name; its bytes
+are the environment's private memory, which it changes unlisted, where
+`Open.Private` holds of them: in the canonical lower half `[0, 2^47)`,
+and outside the code hull (a
+foreign `.rodata` piece between two `.text` pieces is inside it), the
+guard, the stack, our pieces, every other visible extent and every live
+recorded allocation (PR 21's sixth review; test
+`Target/ForeignPrivateTests.lean`).
+Its symbol's extent is still in the footprint (`Open.footprint`) when
+the linked symbol table keeps it with a nonzero size, and it is reserved
+against the environment's allocations by the statements' premise that
+`E.imageArea` covers the footprint (the target's `Open.Ops.alloc` has no
+footprint check, though its mapping and read-only checks still apply;
+the source makes such a response `envBad` when it has an admissible shape
+and its operations before the allocation are permitted, as
+`Open.footprint`'s docstring states).
 
 **Labels** (`Abi.X64Event`). An instruction of ours that makes no data
 access is silent. One that makes data accesses is labelled `.mem xchg
@@ -1179,7 +1221,7 @@ listed operations in order, then unlisted changes again:
   and records `[a, a + n)`; `free a` ends the first recorded
   allocation at `a` if there is one, removing that record (with none it
   changes nothing here; the source counts such a `free` as the
-  environment's violation, `C.EnvBadOps.freeBad`); the later unlisted changes
+  environment's violation, `C.Mem.EnvBadOps.freeBad`); the later unlisted changes
   classify each of its bytes by the resulting heap, the image and the
   current bound: `Private` (which may change and be unmapped),
   `FreeStack` (which may change but stays mapped or unmapped as it was),
@@ -1211,9 +1253,14 @@ six) and legacy `extInj` over the link's externs, until their removal
 from the open path (#552). Besides `Boundary`, `Open.LinkLoaded` asks `objsFit`: every
 object in `objs` whose name the symbol table defines as an object is
 defined at least as large as its declarations (the C semantics gives an
-environment object a block of the declared size, `C.InitBlock.objEnv`;
-a smaller foreign definition makes the declarations incompatible, C11
-6.2.7p2). `objsFit` is decidable, for a link check to establish.
+environment object a block of the declared size, `C.InitBlock.objEnv`,
+and a smaller foreign definition would leave bytes the units may access
+outside the object's visible extent, where `Open.Private` decides
+whether the environment may change them unlisted). `objsFit` compares sizes only: an ELF
+symbol's size establishes nothing about the C types of the declarations
+(C11 6.2.7p2 is a question about types, and a foreign definition may
+have none, in assembly say), so a link it refuses need not be undefined
+C. `objsFit` is decidable, for a link check to establish.
 Each entry of `objs` carries the declarations' size and alignment (the
 frontend's `GlobalVar.align`, `_Alignas` included, as the lowering
 aligns the object). It also asks `declsFit` (integration round 3),
@@ -1262,7 +1309,10 @@ our units refer to that has no arity, and `externs` holds every winning
 foreign function with one. Rejecting an image that fails it is sound,
 since the theorems assume it, but it can refuse a defined program:
 an image failing it need not show incompatible declarations (C17
-6.2.7p2, 6.7.5p7). The section rules, an object in a foreign piece
+6.2.7p2, 6.7.5p8): the checks are on symbol kinds, sizes and addresses,
+not C types, so, for example, an address less aligned than a
+declaration's alignment does not show which alignment specifiers the
+definition was written with. The section rules, an object in a foreign piece
 that is not `.text` (clause (a)) and a function's label in a foreign
 `.text` piece (clause (c)), are the model's restriction: C17 prescribes no ELF section, so a correctly
 declared and aligned foreign `const int` of `F.objs` that a custom linker script
@@ -1278,7 +1328,9 @@ in `F.objAligns` has its alignment checked, clause (d), not its piece
 
 **The loaded image's footprint** (`Open.footprint L st F`): the
 addresses the loaded program occupies, from the link and the loader
-alone: the stack with the 16 bytes below it (`[stackLo - 16, top)`), the
+alone: for an executable the stack with the 16 bytes below it
+(`[stackLo - 16, top)`), for a shared object (`Link.Linked.profile =
+.lib`) only those 16 bytes (`[stackLo - 16, stackLo)`), the
 `.text` hull (`[codeLo, codeHi)`), our pieces of every kind and the
 extent of every object of the symbol table (`ourRanges L ++ objRanges L
 fun _ => true`: wider than `Image.visible`, so it reserves the foreign
@@ -1340,10 +1392,23 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
 ## Volatile accesses (milestone 4; decision 50, `Target/X64/Open.lean`, `Event.lean`, `Abi.lean`)
 
-Every access to a volatile object is an event of the C semantics,
-`C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*).
-An ordinary and a volatile access can use the same instruction, so the
-target cannot tell them apart from the bytes. Since PR C2c the target
+A volatile event of the C semantics is `C.Event.vol write addr v`
+(docs/C-SEMANTICS.md, *Volatile accesses*) or `C.Event.volRMW addr old
+new`, the one event of a volatile scalar atomic exchange of the
+non-buffer form (`C.AtomicVolStep.exchange`, whose premises give the
+rest; docs/C-SEMANTICS.md, *Atomics*). Which accesses make events is
+the profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
+(N1570's p7)), as the step rules define it: in the initialisation of an
+automatic volatile structure or union object, a write into the object
+makes an event only for a scalar subobject whose own type is volatile, explicit or
+implicit zero (`C.Step.initVol`, `C.Step.initZeroVol`; the other
+initialisation rules include `C.Step.initS`, `initAgg`, `initStore` and
+`initAggV`), and a static object's bytes are in the startup memory
+(`C.InitMem`), before the trace starts.
+*Matching* below has no case for `volRMW`, so no machine event matches
+it; the intake refuses every atomic operation (`slice.atomic`, and on
+the source path the driver's `profile.atomics` first). An ordinary and a volatile access
+can use the same instruction, so the target cannot tell them apart from the bytes. Since PR C2c the target
 does not try: every data access of ours is in a machine event (*Labels*
 above), and the trusted relation decides which accesses are the source's
 volatile ones (*Matching*, below), against the static volatile ranges,
@@ -1388,11 +1453,16 @@ symbol the component defines (`ownVols`): a symbol's label is erased when
 its definition is preempted, and the name then resolves to the winner, so
 an entry there would mark another instruction; every other label of the
 link is distinct. Labels are resolved like every other, so the table
-follows the code through relocation. The table is carried by the model
-link only: the linked-image check (`Target.ImageCheck`, the driver's
-`CompiledUnit`) does not carry or check it, so a passing check says
-nothing about a table; until volatile part (c) every compiled unit's
-table is empty (`emit_vols`).
+follows the code through relocation. The linked-image check
+(`Target.ImageCheck`) carries the table it is given (`CompiledUnit.vols`,
+from `Obj.vols` by `CUnit.unitOfObj`) into the components it places,
+but does not validate its entries, so a passing check says nothing about
+a table. The compiler labels each volatile access just before its access
+instruction (`Seq.volLabel`, `SCtx.instrAt`) and builds the table from
+every `Mx.vload` and `Mx.vstore` of every block, in code order (one entry
+each, at its volatile read or final write), with its kind and width
+(`Emit.unitVols`; `emit_vols_eq`: an emitted object's table is it);
+`emit_vols` proves that every entry present labels such an instruction.
 
 **The volatile ranges** (`Iface.vols`, `Open.volsOf`, `Open.volRangesOf`,
 `Abi.Ctx.volRanges`). The interface lists the globals whose type has a
@@ -1448,8 +1518,12 @@ accs` event is matched to a block of the source's events, in order:
   read-modify-write instruction (`add [m], 1`) makes a read and a write,
   and so matches the two events of `v += 1`;
 - an `xchg`'s read and then write of one span match one volatile write
-  of the bytes written, only with the tag set (`xchg`): a volatile atomic
-  store GCC lowers to `xchg`;
+  of the bytes written, only with the tag set (`xchg`): GCC lowers an
+  inline store to a `volatile _Atomic int` to `xchg` when its order is
+  sequentially consistent or not a compile-time constant (with a constant
+  relaxed or release order it emits a plain `mov`; a 16-byte type, a
+  `long double` say, goes to `__atomic_store_16`, and a wider one to the
+  generic `__atomic_store`);
 - an access that performs no event matches when it touches no range of
   `Ctx.volRanges` (`skip`);
 - an access that performs no event and touches a range ends the block
@@ -1475,7 +1549,7 @@ source access is matched in order, and the target may make others.
 bytes, `Open.Ops.read` and `Open.Ops.write`, are its own operations,
 `EnvOp`s, not volatile events.) At the source, an access through a
 non-volatile lvalue that touches an object defined `volatile` is
-undefined (C17 6.7.3p6, `C.RedUB.volObj`, `C.VolTouch`), so an
+undefined (C17 6.7.3p7 (N1570's p6), `C.RedUB.volObj`, `C.VolTouch`), so an
 unmatched target access there, which ends the matched part, is allowed
 for the storage both models track: the objects of our units with static
 storage whose type has a volatile part (here) and whose blocks record
@@ -1497,14 +1571,27 @@ through a non-volatile `_Atomic` lvalue of a volatile object
 (docs/C-SEMANTICS.md, *Atomics*, *Volatile*); the intake refuses atomic
 types and operations, so no accepted program makes one.
 
-Until volatile part (c) the compiler lists no access (`emit_vols`) and
-lowers no object with a volatile part (`Lower.global`; the intake's
-`Bounds.checkGlobal` refuses one, `bounds.volatile`), so the theorems'
-boundary relation has no volatile range (`NoVol`), and every access is
-`skip`ped.
+Until volatile part (c)'s c-2, compiling C through the intake and the
+lowering emits no volatile access, so the tables of objects compiled
+from C are empty (an `Mx` unit with `vload`s and `vstore`s emits a
+nonempty one, as the emission tests' does), and the lowering lowers no
+global object with a volatile part (`Lower.global`; the intake's
+`Bounds.checkGlobal` refuses one, `bounds.volatile`), so for programs
+compiled from C the boundary relation has no volatile range
+(`Main.volRanges_lower`: `Open.volRangesOf` is empty), and every
+ordinary access is `skip`ped. Since c-1c-iii the emission proof runs
+the source under the link's ranges (`Emit.layout`'s `vols` is
+`Open.volRangesOf`, and the boundary context is `ECtx.X`), with one
+premise that they are empty, `Placed.quietVol`: an ordinary
+instruction's memory label is matched without knowing its spans. c-2
+replaces that premise by threading the spans through the proof (issue
+#998). (The backend simulation itself matches a volatile event of a
+hand-built `Mx` unit's `vload` or `vstore`.)
 
 Tests: `Target/OpenVolTests.lean`, with mutations in
-docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
+docs/design/MUTATIONS.md (*The switch to machine events (decision 50, PR
+C2c)* for the current matching; the table of *Milestone 4, volatile,
+part (b)*, with `m4vb-vol-entry`, is historical).
 
 ## Known gaps
 
@@ -1539,8 +1626,8 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   entry, and up to eight SSE ones, in registers; a foreign callee's fixed parameters stay at most six
   INTEGER ones (the link's arity gate, `LinkError.arity`, which counts
   INTEGER parameters, until abi-match PR C3) and eight SSE ones (the
-  image check's `sseProblems`); the C pipeline admits no floating
-  signature until floats S3 switches floats on. Only during a
+  image check's `sseProblems`); the C pipeline admits floating
+  signatures since #692's S3b. Only during a
   pending call out may the environment change that area
   (`Open.argWindow`); an internal call creates no pending call and no
   such permission. `AbiMatch` covers stack arguments, but no aggregate
@@ -1589,11 +1676,21 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   neither (a host reading the units' state for ever after the last
   return) is outside the guarantee (PR 21's seventh review;
   docs/C-SEMANTICS.md, *Restrictions*, 10). A foreign global no unit
-  declares and uses is in the footprint where the linked model keeps
+  declares and uses (a use as `C.usedSyms` defines it, from function
+  bodies and flattened initialisers, so a reference only a typed
+  initialiser keeps is none; a global only declared counts as
+  undeclared) is in
+  the footprint where the linked model keeps
   its symbol with a nonempty modelled extent (`Open.objRanges`: a kept
   symbol of modelled size 0, a writable assembly `count` with no
-  `.size`, say, reserves no byte), so a foreign function returning its
-  address cannot announce a span that meets that extent; outside the
+  `.size`, say, reserves no byte). A foreign function returning its
+  address may announce a span meeting that extent on the target
+  (`Open.Ops.alloc` has no footprint check); in the source, with
+  `E.imageArea` covering the footprint (`Open.footprint`), such an
+  announcement is a bad operation (`C.Mem.EnvBadOps.allocBad`) once
+  the operations before it are permitted, and the response is an
+  environment violation, which ends the guarantee, when the premises
+  of `C.EnvViolation` hold; outside the
   image area, an announcement is still subject to the allocation's
   other guards (`Mem.EnvOps.alloc`, `Open.Ops.alloc`; *Restrictions*,
   8 (d)).

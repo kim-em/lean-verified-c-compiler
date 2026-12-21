@@ -52,7 +52,7 @@ open VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Target.Li
 /-- The source. -/
 def src : String := "void g(void);\nvoid f(void) { g(); }\n"
 
-def opts : Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+def opts : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def subRspFr : Instr := .regular .W64 .W64 (.sub (.reg (.low .rsp .W64)) (.imm (.int64 136))) false
 def probeI : Instr := .regular .W64 .W8
@@ -93,7 +93,7 @@ def ccLink : Except (List LinkError) Linked := link [ccComp, ccEnv] envRetL
 
 def ccL : Linked := match ccLink with
   | .ok L => L
-  | .error _ => ⟨[], [], [], "", [], [], []⟩
+  | .error _ => ⟨[], [], [], "", [], [], [], .exe⟩
 
 /-- The interface: our unit calls the foreign `g`. -/
 def ccF : Open.Iface := { extNames := ["g"], objs := [], objAligns := [], vols := [] }
@@ -142,7 +142,7 @@ def ccL' : Linked :=
   ⟨[{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs },
       opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]],
     [("g", 0)], ["f"], envRetL,
-    [{ name := "f", size := 46 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], []⟩
+    [{ name := "f", size := 46 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], [], .exe⟩
 
 theorem ccL_eq : ccL = ccL' := by rfl
 

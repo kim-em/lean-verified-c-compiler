@@ -223,7 +223,7 @@ example (E : C.EnvSpec) (log : List C.Event) (s' : State × List C.Event) (l : O
 /-- And it has such a step: into `.wrong`, by `Cfg.Step.opUB`. -/
 example (E : C.EnvSpec) (log : List C.Event) :
     (Cfg.lts gs E).step (.run [.op (.set tx (.bin .div (i32 1) (i32 0)))] .trap a stk m, log) none (.wrong, log) :=
-  ⟨.opUB rfl fun ⟨_, _, h⟩ => instrStep_none ⟨_, List.mem_singleton_self _, div_zero _ _⟩ h, by simp⟩
+  ⟨.opUB rfl rfl fun ⟨_, _, h⟩ => instrStep_none ⟨_, List.mem_singleton_self _, div_zero _ _⟩ h, by simp⟩
 
 /-- Each listed reason, through `Genuine` on an instruction: overflow of
 `+` and `*`, `INT_MIN / -1`, `%` by zero, `-INT_MIN`, a count out of
@@ -296,6 +296,12 @@ example (dst : Option ATemp) (sig : Sig) :
   ⟨_, List.mem_singleton_self _, div_zero _ _⟩
 example : Genuine gs (.run [] (.jump bad) a stk m) := ⟨_, List.mem_singleton_self _, div_zero _ _⟩
 example : Genuine gs (.run [] (.ret (some ⟨_, .bin .div (i32 1) (i32 0)⟩)) a stk m) := div_zero _ _
+
+/-- A returned value's failure is genuine whatever the return frees first
+(milestone 9's `first`): `ret (1 / 0) []` and `ret (1 / 0) [3]` alike
+(C17 6.5.5p5; `retUB` is before any instance dies). -/
+example : Genuine gs (.run [] (.ret (some ⟨_, .bin .div (i32 1) (i32 0)⟩) []) a stk m) ∧
+    Genuine gs (.run [] (.ret (some ⟨_, .bin .div (i32 1) (i32 0)⟩) [3]) a stk m) := ⟨div_zero _ _, div_zero _ _⟩
 
 /-- An `alloc`, a `free` and the environment's states are never genuine. -/
 example (ss : List SlotId) (log : List C.Event) : ModelOnly gs (.run [.alloc ss] .trap a stk m, log) := id

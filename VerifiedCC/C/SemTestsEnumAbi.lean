@@ -102,10 +102,10 @@ theorem LE_enums : LE.enums actA.unit = enums := rfl
 
 /-- **An external `enum u get(void)` returning 1 resumes its caller with
 the value 1** (`Step.extRet`): the 32 bits are read as an `unsigned int`. -/
-theorem ext_enum_ret_step (m : Mem) :
+theorem ext_enum_ret_step (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LE EnvSpec.any log (.wait [getFrame 0] m) (some (.extRet (some (.mk 32 1)) []))
       (.expr (.val (.int 1) (Footprint.settleCall [])) .discard .stop actA [] m.popView) :=
-  .extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 1) (by decide) rfl rfl))) .here
+  .extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 1) (by decide) rfl rfl))) .here hbr
 
 /-- The bits are read with the compatible type's signedness: all ones are
 4294967295 for `enum u` (`unsigned int`) and -1 for `enum s` (`int`);
@@ -288,22 +288,24 @@ table** (`Step.extRet`): 32 bits are its value, and no violation of the
 environment's; 8 bits, the width of unit 0's enum 0, are not the shape of
 unit 1's (`RetShape`), so that return is impossible, not even a
 violation. -/
-theorem extRet_enum_unit_table (m : Mem) :
+theorem extRet_enum_unit_table (m : Mem) (hbr : ¬ RetBreach log m) :
     Step L2e EnvSpec.any log (.wait [getFrame1] m) (some (.extRet (some (.mk 32 7)) []))
         (.expr (.val (.int 7) (Footprint.settleCall [])) .discard .stop act1 [] m.popView) ∧
       ¬ EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 32 7)) []) ∧
       ¬ EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 8 7)) []) := by
   have hv : OfAbiRet L2e (L2e.comps 1) (L2e.enums 1) m (eTy 0).ty.nonAtomic (some (.mk 32 7)) m (.int 7) :=
     .val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl))
-  refine ⟨.extRet trivial .nil hv .here, ?_, fun h => absurd
+  refine ⟨.extRet trivial .nil hv .here hbr, ?_, fun h => absurd
     (show tyShape L2e.target (L2e.comps 1) (L2e.enums 1) (.enum 0) = some (.int 8) from h.1) (by decide)⟩
-  rintro ⟨-, hbad | ⟨m₁, hops, hnp | hnc | ⟨_, _, _, _, _, _, _, _, _, hst, hnr⟩⟩⟩
+  rintro ⟨-, hbad | ⟨m₁, hops, hnp | hnc | ⟨_, _, _, _, _, _, _, _, _, hst, hnr⟩ | hr⟩⟩
   · cases hbad
   · exact hnp _ _ _ _ _ _ _ _ _ rfl
   · exact hnc trivial
   · cases hops
     cases hst
     exact hnr ⟨_, _, hv⟩
+  · cases hops
+    exact hbr hr
 
 /-- A pending call to the `_Noreturn` external `stop`, from unit 1. -/
 def stopFrame1 : Frame := .pending "stop" [] [] (eTy 0) (.hole []) .discard .stop act1
@@ -314,7 +316,7 @@ are a value, so the return is undefined after its event; 8 bits, the
 width of unit 0's enum 0, are not the shape of unit 1's, so that return
 is impossible (`RetShape`), neither the environment's violation nor the
 program's undefined behaviour. -/
-theorem extRet_noreturn_enum (m : Mem) :
+theorem extRet_noreturn_enum (m : Mem) (hbr : ¬ RetBreach log m) :
     Step L2e EnvSpec.any log (.wait [stopFrame1] m) (some (.extRet (some (.mk 32 7)) [])) .wrong ∧
       ¬ EnvViolation L2e EnvSpec.any log [stopFrame1] m (.extRet (some (.mk 8 7)) []) ∧
       ¬ Step L2e EnvSpec.any log (.wait [stopFrame1] m) (some (.extRet (some (.mk 8 7)) [])) .wrong := by
@@ -329,7 +331,7 @@ theorem extRet_noreturn_enum (m : Mem) :
         cases h with
         | int _ _ hn => cases hn; cases hav
   refine ⟨.extRetNoreturnUB trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
-      ⟨(1, stopDecl), by rw [show L2e.funDecls ⟨none, "stop"⟩ = [(1, stopDecl)] from rfl]; simp, rfl⟩,
+      ⟨(1, stopDecl), by rw [show L2e.funDecls ⟨none, "stop"⟩ = [(1, stopDecl)] from rfl]; simp, rfl⟩ hbr,
     fun h => absurd (show tyShape L2e.target (L2e.comps 1) (L2e.enums 1) (.enum 0) = some (.int 8) from h.1)
       (by decide), fun h => ?_⟩
   cases h with
@@ -480,7 +482,7 @@ theorem take_get_trace {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {t
     {b : BlockId} {blk : Block}
     (hargs : args.toList.map (·.ty.ty) = [.enum 0])
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
-    (hm : m.extDefs "take" = none) (hcl : m.popView.ExposeClosure [.int 7] m₂) :
+    (hm : m.extDefs "take" = none) (hcl : m.popView.ExposeClosure [.int 7] m₂) (hbr : ¬ RetBreach log m) :
     Step L2e EnvSpec.any log
         (.wait [.pending "get" [] [] (eTy 0) (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1] m)
         (some (.extRet (some (.mk 32 7)) []))
@@ -489,7 +491,7 @@ theorem take_get_trace {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {t
         act1 [] m.popView (some (.extCall "take" [.mk 32 7] 0))
         (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₂.bindExt "take" 1 cbTy false).pushView) := by
   refine ⟨.extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
-    (PlugRet.kid (i := 1) rfl .here), ?_⟩
+    (PlugRet.kid (i := 1) rfl .here) hbr, ?_⟩
   have hnc : NoConflict [[], []] := by
     intro i j f g _ hf _ ⟨x, hx, _⟩
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx
@@ -502,20 +504,20 @@ environment keeps), and a `callIn` event at `cb` is impossible, of any
 arguments (`CallInShape`): neither a violation nor a step. The target is
 asked for in each memory it is judged in (`CallInMem`, issue #487). -/
 theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {f : Nat} {ops}
-    (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L2e m' f 1 cbDecl cbBody)
-    (huniq : ∀ m', CallInMem E.imageArea m ops m' →
+    (hops : m.EnvOps (E.area log) ops m₁)
+    (ht : ∀ m', CallInMem (E.area log) m ops m' → CallInTarget L2e m' f 1 cbDecl cbBody)
+    (huniq : ∀ m', CallInMem (E.area log) m ops m' →
       ∀ u d body, CallInTarget L2e m' f u d body → u = 1 ∧ body = cbBody) (args : List AbiVal) (lo top : Nat) :
     EnvViolation L2e E log stk m (.callInUncovered f ops) ∧
       ¬ EnvViolation L2e E log stk m (.callIn f args ops lo top) ∧
       ∀ s, ¬ Step L2e E log (.wait stk m) (some (.callIn f args ops lo top)) s := by
-  have hnc : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L2e m' f u d body →
+  have hnc : ∀ m', CallInMem (E.area log) m ops m' → ∀ u d body, CallInTarget L2e m' f u d body →
       DefCovered L2e.target (L2e.comps u) (L2e.enums u) d.type body = false := by
     intro m' hm' u d body h
     obtain ⟨rfl, rfl⟩ := huniq m' hm' u d body h
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨_, List.mem_singleton_self _, by decide⟩
-  have hns : ∀ m', CallInMem E.imageArea m ops m' → ¬ CallInShape L2e m' f args := by
+  have hns : ∀ m', CallInMem (E.area log) m ops m' → ¬ CallInShape L2e m' f args := by
     rintro m' hm' (hn | ⟨u, d, body, h, hc, -⟩)
     · exact hn ⟨_, _, _, ht m' hm'⟩
     · rw [hnc m' hm' u d body h] at hc; cases hc
@@ -1019,10 +1021,10 @@ no step to undefined behaviour: the definition is not covered
 (`DefCovered`, which `Step.callInUB` needs), so it is outside the domain,
 and its call in is `callInUncovered`. -/
 theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops lo top}
-    (hv : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body → EnumParams body) :
+    (hv : ∀ m', CallInMem (E.area log) m ops m' → ∀ u d body, CallInTarget L m' f u d body → EnumParams body) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   intro h
-  have key : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
+  have key : ∀ m', CallInMem (E.area log) m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by
     intro m' hm' u d body ht hc
     obtain ⟨q, hq, e, he⟩ := hv m' hm' _ _ _ ht

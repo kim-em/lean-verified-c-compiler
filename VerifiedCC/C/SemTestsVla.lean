@@ -148,12 +148,18 @@ def unitV (bs : Array BuiltinDecl) : Program := { unitU with builtins := bs }
 def LV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV #[allocaDecl]] }
 def LV0 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV #[]] }
 
+/-- The type `Step.vlaAllocV` gives the block of `lv`, allocated in the
+activation `a` at the memory `m`: `lv`'s type with its lengths
+instantiated (`vlaTy`). -/
+def vTy (L : Linked) (a : Act) (m : Mem) (lv : LocalVar) : DeclTy :=
+  L.declTy a.unit (VerifiedCC.C.vlaTy a m lv.type)
+
 /-- The activation: the bound in block 0, `a` in block 1 once allocated. -/
 def actV : Act := { unit := 0, fn := mainFd vb, body := vb, locals := fun v => if v = bnd then some 0 else none, va := none }
 def actA : Act := actV.bind "a" 1
 
 /-- The bound's block, 8 bytes. -/
-def m00 : Mem := (Mem.empty.alloc 8 8 []).1
+def m00 : Mem := (Mem.empty.alloc 8 8 (LV.declTy 0 lvBnd.type) [] (.object true) .unit false).1
 /-- The bound's block holding 3 (`int a[3]` below). -/
 def m0 : Mem :=
   match m00.blocks 0 with
@@ -161,7 +167,12 @@ def m0 : Mem :=
   | none => m00
 
 /-- The memory with the bound and `a`, 12 bytes (`int a[3]`). -/
-def m1 : Mem := (m0.alloc 12 16 []).1
+def m1 : Mem := (m0.alloc 12 16 (vTy LV actV m0 lvA) [] (.object true) .unit false).1
+
+/-- `a`'s block's declared type is `int[3]`, the bound's value at the
+declaration (C17 6.7.6.2p5), not the variable length. -/
+theorem m1_ty : vTy LV actV m0 lvA = LV.declTy 0 (.mk (.array intTy (.fixed 3)) {} none) := by
+  rfl
 
 /-- `Red.load` of a designator with an empty footprint, which no pending
 write clashes with. -/
@@ -176,8 +187,8 @@ below `2 ^ 20`, and of no revealed address. -/
 def Spread (m : Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → blk.size ≤ 1048576 ∧ blk.align ∣ 1048576 ∧ b < 1048576 ∧ blk.addr = none
 
-theorem spread_alloc (m : Mem) (size al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind) (h : Spread m) (hs : size ≤ 1048576)
-    (ha : al ∣ 1048576) (hn : m.next < 1048576) : Spread (m.alloc size al vol kind).1 := by
+theorem spread_alloc {ty : DeclTy} (m : Mem) (size al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind) (h : Spread m) (hs : size ≤ 1048576)
+    (ha : al ∣ 1048576) (hn : m.next < 1048576) : Spread (m.alloc size al ty vol kind .unit false).1 := by
   intro b blk hb
   simp only [Mem.alloc, Mem.update] at hb
   split at hb
@@ -219,9 +230,9 @@ theorem spread_m00 : Spread m00 :=
 
 theorem spread_m0 : Spread m0 := spread_set m00 0 _ _ spread_m00 rfl
 
-theorem placeable (m : Mem) (size al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind) (hc : m.constraints = []) (h : Spread m)
+theorem placeable {ty : DeclTy} (m : Mem) (size al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind) (hc : m.constraints = []) (h : Spread m)
     (hs : size ≤ 1048576) (ha : al ∣ 1048576) (hn : m.next < 1048576) :
-    ∃ pl, Mem.Consistent (m.alloc size al vol kind).1 pl :=
+    ∃ pl, Mem.Consistent (m.alloc size al ty vol kind .unit false).1 pl :=
   ⟨_, consistent_spread _ hc (spread_alloc m size al vol kind h hs ha hn)⟩
 
 theorem m1_consistent : ∃ pl, Mem.Consistent m1 pl :=
@@ -511,8 +522,8 @@ theorem vla_alloc_keeps_cont (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Li
 /-- `const int c[n]` is allocated read-only (C17 6.7.3p6). -/
 theorem vla_alloc_const_readonly (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 12) fp) (.vlaAlloc "c" 4) k actV stk m0) none
-      (.stmt .null k (actV.bind "c" 1) stk (m0.alloc 12 16 [] (.object false)).1) ∧
-      ∃ blk, (m0.alloc 12 16 [] (.object false)).1.blocks 1 = some blk ∧ blk.isWritable = false :=
+      (.stmt .null k (actV.bind "c" 1) stk (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object false) .unit false).1) ∧
+      ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object false) .unit false).1.blocks 1 = some blk ∧ blk.isWritable = false :=
   ⟨.vlaAllocV (lv := lvC) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl, rfl⟩
 
 /-- `volatile int v[n]` is allocated with its bytes volatile (`volRanges`,
@@ -520,8 +531,8 @@ of the computed size, as for any automatic object), so an access through
 a non-volatile lvalue of it is undefined (`RedUB.volObj`). -/
 theorem vla_alloc_volatile_ranges (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 12) fp) (.vlaAlloc "v" 4) k actV stk m0) none
-      (.stmt .null k (actV.bind "v" 1) stk (m0.alloc 12 16 [(0, 12)] (.object true)).1) ∧
-      ∃ blk, (m0.alloc 12 16 [(0, 12)] (.object true)).1.blocks 1 = some blk ∧ blk.volatile = [(0, 12)] :=
+      (.stmt .null k (actV.bind "v" 1) stk (m0.alloc 12 16 (vTy LV actV m0 lvV) [(0, 12)] (.object true) .unit false).1) ∧
+      ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvV) [(0, 12)] (.object true) .unit false).1.blocks 1 = some blk ∧ blk.volatile = [(0, 12)] :=
   ⟨.vlaAllocV (lv := lvV) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl, rfl⟩
 
 /-- `const int a[2][n]`: the frontend puts `const` on the innermost
@@ -534,8 +545,8 @@ theorem vla_alloc_const_2d :
 /-- An object of at least `2 ^ 47` bytes cannot be placed (the allocation
 cause of `vla_alloc_unplaceable_ub` and `alloca_huge_ub`; see
 `Block.Fits`). -/
-theorem huge_unplaceable (m : Mem) (n al : Nat) (vr : List (Nat × Nat)) (k : BlockKind) (hn : 2 ^ 47 ≤ n) :
-    ¬ ∃ pl, Mem.Consistent (m.alloc n al vr k).1 pl := by
+theorem huge_unplaceable {ty : DeclTy} (m : Mem) (n al : Nat) (vr : List (Nat × Nat)) (k : BlockKind) (hn : 2 ^ 47 ≤ n) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc n al ty vr k .unit false).1 pl := by
   rintro ⟨pl, hc⟩
   have := hc.1 m.next
   simp [Mem.alloc, Mem.update, Mem.addrBound, Block.Fits] at this
@@ -555,7 +566,7 @@ theorem vla_alloc_unplaceable_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk 
 (`vlaBytes`), so its address is its own. -/
 theorem vla_alloc_empty_ok (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 0) fp) (.vlaAlloc "z" 4) k actV stk m0) none
-      (.stmt .null k (actV.bind "z" 1) stk (m0.alloc 1 16 []).1) :=
+      (.stmt .null k (actV.bind "z" 1) stk (m0.alloc 1 16 (vTy LV actV m0 lvZ) [] (.object true) .unit false).1) :=
   .vlaAllocV (lv := lvZ) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide))
 
 /-- **The extra byte of a volatile array of no bytes is not volatile**
@@ -564,8 +575,55 @@ gets a block of one byte with no volatile range, though its rows have no
 static size (whose ranges would otherwise cover the whole block). -/
 theorem vla_alloc_empty_volatile_none (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 0) fp) (.vlaAlloc "y" 4) k actV stk m0) none
-      (.stmt .null k (actV.bind "y" 1) stk (m0.alloc 1 16 []).1) :=
+      (.stmt .null k (actV.bind "y" 1) stk (m0.alloc 1 16 (vTy LV actV m0 lvY) [] (.object true) .unit false).1) :=
   .vlaAllocV (lv := lvY) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide))
+
+/-! ### Lengths behind a pointer: `int (*p[m])[n]`
+
+`m` is 3 (the bound in block 0) and `n` is 5 (a second bound, in block
+1). The block of `p` is 24 bytes, three pointers, and its declared type
+has both lengths fixed: `int (*[3])[5]` (`vlaTy`, `snapLens`), not the
+row's variable length behind the pointer. -/
+
+def bnd2 : String := "__vla_bound.1"
+def lvBnd2 : LocalVar := { name := bnd2, type := ulongTy, align := 8, loc := default }
+/-- `int (*p[m])[n]`. -/
+def pvTy : QualType :=
+  .mk (.array (.mk (.pointer (.mk (.array intTy (.variable bnd2)) {} none)) {} none) (.variable bnd)) {} none
+def lvP : LocalVar := { name := "p", type := pvTy, align := 8, loc := default }
+
+def vbP : FunctionBody := { params := #[], locals := #[lvBnd, lvBnd2, lvP], body := .block #[bnd, bnd2] #[] }
+
+/-- The activation: `m` in block 0, `n` in block 1. -/
+def actP : Act :=
+  { unit := 0, fn := mainFd vbP, body := vbP, va := none,
+    locals := fun v => if v = bnd then some 0 else if v = bnd2 then some 1 else none }
+
+/-- `m0` with the second bound's block, 8 bytes, holding 5. -/
+def mP00 : Mem := (m0.alloc 8 8 (LV.declTy 0 lvBnd2.type) [] (.object true) .unit false).1
+def mP : Mem :=
+  match mP00.blocks 1 with
+  | some blk => (mP00.commit (.blk 1 0) true).update 1 (Mem.setBytes blk 0 ((bytesOfInt 8 5).map .int))
+  | none => mP00
+
+/-- The type the allocation gives `p`'s block: both lengths fixed. -/
+theorem pv_ty : vTy LV actP mP lvP =
+    LV.declTy 0 (.mk (.array (.mk (.pointer (.mk (.array intTy (.fixed 5)) {} none)) {} none) (.fixed 3)) {} none) := by
+  rfl
+
+theorem spread_mP : Spread mP :=
+  spread_set mP00 1 _ _ (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide)) rfl
+
+/-- **The allocation of `p`**: 24 bytes (the outer length 3 of 8-byte
+pointers), of the declared type `int (*[3])[5]` (`pv_ty`). -/
+theorem vla_alloc_ptr_rows (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr (.val (.int 24) fp) (.vlaAlloc "p" 8) k actP stk mP) none
+      (.stmt .null k (actP.bind "p" 2) stk (mP.alloc 24 16 (vTy LV actP mP lvP) [] (.object true) .unit false).1) ∧
+      ∃ blk, (mP.alloc 24 16 (vTy LV actP mP lvP) [] (.object true) .unit false).1.blocks 2 = some blk ∧
+        blk.size = 24 ∧
+        blk.ty = LV.declTy 0 (.mk (.array (.mk (.pointer (.mk (.array intTy (.fixed 5)) {} none)) {} none) (.fixed 3)) {} none) :=
+  ⟨.vlaAllocV (lv := lvP) rfl (sizeOk_of rfl rfl rfl (by decide))
+    (placeable mP 24 16 _ _ rfl spread_mP (by decide) (by decide) (by decide)), _, rfl, rfl, pv_ty⟩
 
 /-! ### Deallocation -/
 
@@ -584,13 +642,14 @@ theorem vla_exit_cont (E : EnvSpec) (j : Stmt) (k : Cont) (stk : List Frame) :
 /-- `continue` in `for (int a[n]; c; st) { int b[n]; ... continue; }`
 (`frontend_vla_continue`): it frees `b` (block 2), whose scope it
 leaves, and continues at the loop, which runs the step `st` next, with
-`a` (block 1, the first clause's) still alive (6.8.6.2p2, 6.2.4p7). -/
+`a` (block 1, the first clause's) still alive (6.8.6.2p2, 6.2.4p7). `b`'s
+block is the 12 bytes of its saved length 3 of `int`. -/
 theorem vla_exit_continue_frees (E : EnvSpec) (c st : Option Ast.Expr) (body : Stmt) (i : ForInit) (k : Cont)
     (stk : List Frame) :
     Step LV E log (.stmt .continue (.endBlock [2] (.seq [] (.loopFor c st body i (.endBlock [1] k)))) actA stk
-        (m1.alloc 16 16 []).1) none
-      (.stmt .null (.loopFor c st body i (.endBlock [1] k)) actA stk ((m1.alloc 16 16 []).1.freeAll [2])) ∧
-      ((m1.alloc 16 16 []).1.freeAll [2]).aliveB 2 = false ∧ ((m1.alloc 16 16 []).1.freeAll [2]).aliveB 1 = true :=
+        (m1.alloc 12 16 (vTy LV actA m1 lvA) [] (.object true) .unit false).1) none
+      (.stmt .null (.loopFor c st body i (.endBlock [1] k)) actA stk ((m1.alloc 12 16 (vTy LV actA m1 lvA) [] (.object true) .unit false).1.freeAll [2])) ∧
+      ((m1.alloc 12 16 (vTy LV actA m1 lvA) [] (.object true) .unit false).1.freeAll [2]).aliveB 2 = false ∧ ((m1.alloc 12 16 (vTy LV actA m1 lvA) [] (.object true) .unit false).1.freeAll [2]).aliveB 1 = true :=
   ⟨.continueS rfl, by decide, by decide⟩
 
 /-- `break` out of `a`'s scope, in a loop, frees it. -/
@@ -619,7 +678,7 @@ its own footprint `fp`, from its designator and arguments, which the
 callee's read does not join. -/
 def blkA7 : Block :=
   { size := 12, align := 16, contents := fun i => if i = 0 then .int 7 else .int 0, alive := true, addr := none,
-    exposed := false, born := 1, died := none, volatile := [] }
+    exposed := false, born := 1, died := none, volatile := [], kind := .object true, owner := .unit, ty := (LV.declTy 0 (.mk (.array intTy (.fixed 3)) {} none)) }
 def mR : Mem := { blocks := fun b => if b = 1 then some blkA7 else none, next := 2, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 def aElem : Ast.Expr := .mk (.var (.local "a")) intTy .lvalue default
 def aRead : Ast.Expr := .mk (.conv .lvalue aElem false false) intTy .rvalue default
@@ -690,7 +749,7 @@ theorem vla_goto_back_fresh (E : EnvSpec) (stk : List Frame) (k' : Cont) :
         k₁.scopes = [0]) ∧
       (m1.freeAll [1]).aliveB 1 = false ∧
       Step LV E log (.expr (.val (.int 12) []) (.vlaAlloc "a" 4) k' (actG.bind "a" 1) stk (m1.freeAll [1])) none
-        (.stmt .null k' ((actG.bind "a" 1).bind "a" 2) stk ((m1.freeAll [1]).alloc 12 16 []).1) ∧
+        (.stmt .null k' ((actG.bind "a" 1).bind "a" 2) stk ((m1.freeAll [1]).alloc 12 16 (vTy LV (actG.bind "a" 1) (m1.freeAll [1]) lvA) [] (.object true) .unit false).1) ∧
       ((actG.bind "a" 1).bind "a" 2).locals "a" = some 2 := by
   refine ⟨⟨.seq [.vlaBound bnd sizeV, .vlaAlloc "a" sizeV 4, .vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]
       (.endBlock [0] (.endBlock [] .stop)), .gotoLeave (fs := [.block [bnd], .seq [.vlaBound bnd sizeV,
@@ -743,8 +802,8 @@ theorem vla_goto_back_reevaluates (E : EnvSpec) (stk : List Frame) :
       Step LV E log (.expr (.val (.int 8) []) (.vlaAlloc "a" 4) (.seq [.vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]
           (.endBlock [0] (.endBlock [] .stop))) (actG.bind "a" 1) stk (mGotoB 2)) none
         (.stmt .null (.seq [.vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]
-          (.endBlock [0] (.endBlock [] .stop))) ((actG.bind "a" 1).bind "a" 2) stk ((mGotoB 2).alloc 8 16 []).1) ∧
-      (∃ blk, ((mGotoB 2).alloc 8 16 []).1.blocks 2 = some blk ∧ blk.size = 8 ∧ blk.alive = true) := by
+          (.endBlock [0] (.endBlock [] .stop))) ((actG.bind "a" 1).bind "a" 2) stk ((mGotoB 2).alloc 8 16 (vTy LV (actG.bind "a" 1) (mGotoB 2) lvA) [] (.object true) .unit false).1) ∧
+      (∃ blk, ((mGotoB 2).alloc 8 16 (vTy LV (actG.bind "a" 1) (mGotoB 2) lvA) [] (.object true) .unit false).1.blocks 2 = some blk ∧ blk.size = 8 ∧ blk.alive = true) := by
   have hs : Spread mGoto :=
     spread_free _ _ _ (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide)) rfl
   have hsb : Spread (mGotoB 2) := spread_set _ _ _ _ hs rfl
@@ -785,10 +844,10 @@ def actN : Act :=
 
 def blkN : Block :=
   { size := 4, align := 4, contents := fun i => if i = 0 then .int 2 else .int 0, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [] }
+    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := (LV.declTy 0 intTy) }
 def blkB : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
-    died := none, volatile := [] }
+    died := none, volatile := [], kind := .object true, owner := .unit, ty := (LV.declTy 0 ulongTy) }
 /-- `n` holds 2; the bound is not set yet on this pass. -/
 def mN : Mem := { blocks := fun b => if b = 0 then some blkN else if b = 1 then some blkB else none, next := 2, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 /-- The bound after the store of 2. -/
@@ -860,8 +919,8 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
         [.val (.int 2) [⟨false, 1, 0, 8, false, false, false, .plain⟩], .val (.int 4) []]) (.vlaAlloc "a" 4) kA actN stk mNB) none
       (.expr (.val (.int 8) [⟨false, 1, 0, 8, false, false, false, .plain⟩]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
     Step LV E log (.expr (.val (.int 8) [⟨false, 1, 0, 8, false, false, false, .plain⟩]) (.vlaAlloc "a" 4) kA actN stk mNB) none
-      (.stmt .null kA (actN.bind "a" 2) stk (mNB.alloc 8 16 []).1) ∧
-    (∃ blk, (mNB.alloc 8 16 []).1.blocks 2 = some blk ∧ blk.size = 8 ∧ blk.alive = true) := by
+      (.stmt .null kA (actN.bind "a" 2) stk (mNB.alloc 8 16 (vTy LV actN mNB lvA) [] (.object true) .unit false).1) ∧
+    (∃ blk, (mNB.alloc 8 16 (vTy LV actN mNB lvA) [] (.object true) .unit false).1.blocks 2 = some blk ∧ blk.size = 8 ∧ blk.alive = true) := by
   have hsb : Spread mNB := spread_set _ _ _ _ spread_mN rfl
   refine ⟨.gotoS (fs := [.block ["n", bnd], .seq [.vlaBound bnd nE, .vlaAlloc "a" szE 4,
       .vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]]) (rest := []) rfl rfl (fun b hb => hb) .nil,
@@ -924,10 +983,10 @@ value is 12 (6.7.6.2p5, 6.5.3.4p2). -/
 
 def blkN1 : Block :=
   { size := 4, align := 4, contents := fun i => if i = 0 then .int 1 else .int 0, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [] }
+    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := (LV.declTy 0 intTy) }
 def blkB3 : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .int 3 else .int 0, alive := true, addr := none,
-    exposed := false, born := 1, died := none, volatile := [] }
+    exposed := false, born := 1, died := none, volatile := [], kind := .object true, owner := .unit, ty := (LV.declTy 0 ulongTy) }
 /-- `n` holds 1; the bound holds 3. -/
 def mS : Mem := { blocks := fun b => if b = 0 then some blkN1 else if b = 1 then some blkB3 else none, next := 2, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1045,8 +1104,11 @@ theorem vm_compound_held_early_stride :
       [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg SemTestsEvalOrder.heldB) []]) = true :=
   ⟨rfl, rfl⟩
 
-/-- A block of 48 bytes (four rows of `int[3]`). -/
-def mRows : Mem := (Mem.empty.alloc 48 16 []).1
+/-- `int[4][3]`. -/
+def rows43Ty : QualType := .mk (.array (.mk (.array intTy (.fixed 3)) {} none) (.fixed 4)) {} none
+
+/-- A block of 48 bytes (four rows of `int[3]`), of that type. -/
+def mRows : Mem := (Mem.empty.alloc 48 16 (LV.declTy 0 rows43Ty) [] (.object true) .unit false).1
 
 /-- `p + 2` with rows of 12 bytes is at offset 24, `p - 1` from offset
 36 at 24. -/
@@ -1163,7 +1225,7 @@ def a12E : Ast.Expr := .mk (.intConst 0) intTy .lvalue default
 def rowPE : Ast.Expr := .mk (.intConst 0) (.mk (.pointer vlaTy) {} none) .rvalue default
 /-- The memory of the example: the bound `n` saved (block 0 holding
 3), and `a` in block 1, 48 bytes. -/
-def mRowsB : Mem := (m0.alloc 48 16 []).1
+def mRowsB : Mem := (m0.alloc 48 16 (LV.declTy 0 rows43Ty) [] (.object true) .unit false).1
 def mEx : Mem := match mRowsB.blocks 1 with
   | some blk => (mRowsB.commit (.blk 1 20) true).update 1 (Mem.setBytes blk 20 ((bytesOfInt 4 99).map .int))
   | none => mRowsB
@@ -1218,7 +1280,7 @@ a` on the reloaded value gives 1 (`vmPtrDiff`), in the memory after the
 store and the reload. -/
 def pLE : Ast.Expr := .mk (.var (.local "p")) (.mk (.pointer vlaTy) {} none) .lvalue default
 def pTy : QualType := .mk (.pointer vlaTy) {} none
-def mRowsP : Mem := (mRowsB.alloc 8 8 []).1
+def mRowsP : Mem := (mRowsB.alloc 8 8 (LV.declTy 0 pTy) [] (.object true) .unit false).1
 
 theorem vla_std_example_writeback :
     ∃ m₁ m₂ fs, Red ctxV (.op (.vmPtrAdd rowPE ptrE sizeE false) pTy
@@ -1241,7 +1303,8 @@ theorem vla_std_example_writeback :
      (by decide) rfl (by decide)
      (fun _ _ ha hb => by cases ha; cases hb; exact ⟨fun x y hx hy => Option.some.inj (hx.symm.trans hy), trivial⟩)⟩
 
-/-- `&a[0] - &a[2]` with rows of 12 bytes (`int a[3][n]`, `n = 3`) is
+/-- `&a[0] - &a[2]` with rows of 12 bytes (`int a[4][n]`, `n = 3`, the
+four-row `mRows`) is
 -2: the left operand minus the right, in rows (C17 6.5.6p9;
 `frontend_vm_ptr_diff`). -/
 theorem vm_ptr_diff_negative :
@@ -1256,7 +1319,7 @@ theorem vm_ptr_diff_negative :
 evaluated sizes differ, so there is no step (C17 6.5.6p3, 6.7.6.2p6). -/
 def ptrRowE : Ast.Expr := .mk (.intConst 0) (.mk (.pointer vlaTy) {} none) .rvalue default
 def ptrI3E : Ast.Expr := .mk (.intConst 0) (.mk (.pointer (.mk (.array intTy (.fixed 3)) {} none)) {} none) .rvalue default
-def mDiff : Mem := ((stored 2).alloc 12 16 []).1
+def mDiff : Mem := ((stored 2).alloc 12 16 (LV.declTy 0 (.mk (.array intTy (.fixed 3)) {} none)) [] (.object true) .unit false).1
 
 theorem vm_ptr_diff_bounds_mismatch_ub :
     ¬ ∃ r m', Red ctxV (.op (.vmPtrDiff ptrRowE ptrI3E sizeE) longTy [.val (.ptr (.blk 1 0)) [],
@@ -1277,7 +1340,12 @@ def ptrN4E : Ast.Expr :=
 def ptr26E : Ast.Expr :=
   .mk (.intConst 0) (.mk (.pointer (.mk (.array (.mk (.array intTy (.fixed 6)) {} none) (.fixed 2)) {} none)) {} none)
     .rvalue default
-def mDiff3 : Mem := ((stored 3).alloc 48 16 []).1
+/-- `int[2][6]` and `int[3][4]`, both 48 bytes. -/
+def a26Ty : QualType := .mk (.array (.mk (.array intTy (.fixed 6)) {} none) (.fixed 2)) {} none
+def a34Ty : QualType := .mk (.array (.mk (.array intTy (.fixed 4)) {} none) (.fixed 3)) {} none
+/-- The bound `n` holding 3 (block 0) and a 48-byte `a` of type `t` (block 1). -/
+def mDiffOf (t : QualType) : Mem := ((stored 3).alloc 48 16 (LV.declTy 0 t) [] (.object true) .unit false).1
+def mDiff3 : Mem := mDiffOf a26Ty
 
 theorem vm_ptr_diff_shape_mismatch_ub :
     ¬ ∃ r m', Red ctxV (.op (.vmPtrDiff ptrN4E ptr26E sizeE) longTy [.val (.ptr (.blk 1 0)) [],
@@ -1288,12 +1356,17 @@ theorem vm_ptr_diff_shape_mismatch_ub :
   | vmPtrDiff _ _ _ _ _ _ hs => exact absurd ((hs _ _ rfl rfl).1 3 2 rfl rfl) (by decide)
 
 /-- Two more bounds, `m` (block 2) and `k` (block 3), both holding 4,
-after the 48-byte object `a` (block 1), with `n` (block 0) holding 3. -/
+after the 48-byte object `a` (block 1, of type `t`), with `n` (block 0)
+holding 3. -/
 def setBound (m : Mem) (b : BlockId) (v : Int) : Mem :=
   match m.blocks b with
   | some blk => (m.commit (.blk b 0) true).update b (Mem.setBytes blk 0 ((bytesOfInt 8 v).map .int))
   | none => m
-def mD : Mem := setBound (setBound ((mDiff3.alloc 8 8 []).1.alloc 8 8 []).1 2 4) 3 4
+def mDOf (t : QualType) : Mem :=
+  setBound (setBound (((mDiffOf t).alloc 8 8 (LV.declTy 0 ulongTy) [] (.object true) .unit false).1.alloc 8 8 (LV.declTy 0 ulongTy) [] (.object true) .unit false).1 2 4) 3 4
+/-- With `int a[2][6]`, and with `int a[3][4]` (rows of 16 bytes). -/
+def mD : Mem := mDOf a26Ty
+def mD4 : Mem := mDOf a34Ty
 def actD : Act := (actA.bind "m" 2).bind "k" 3
 def ctxD : Ctx := ⟨LV, actD⟩
 
@@ -1314,21 +1387,21 @@ theorem vm_ptr_diff_same_size_shape_ub :
   | vmPtrDiff _ _ _ _ _ _ hs => exact absurd ((hs _ _ rfl rfl).1 3 2 rfl rfl) (by decide)
 
 /-- `q - p` for `int (*q)[m]` and `int (*p)[k]`, distinct saved bounds
-that both hold 4, 32 bytes apart in `a`: the shapes agree, and the
-difference is 2 rows of 16 bytes. -/
+that both hold 4, 32 bytes apart in `int a[3][4]` (`mD4`): the shapes
+agree, and the difference is 2 rows of 16 bytes. -/
 def ptrME : Ast.Expr := .mk (.intConst 0) (.mk (.pointer (.mk (.array intTy (.variable "m")) {} none)) {} none) .rvalue default
 def ptrKE : Ast.Expr := .mk (.intConst 0) (.mk (.pointer (.mk (.array intTy (.variable "k")) {} none)) {} none) .rvalue default
 
 theorem vm_ptr_diff_equal_bounds :
     Red ctxD (.op (.vmPtrDiff ptrME ptrKE sizeE) longTy [.val (.ptr (.blk 1 32)) [], .val (.ptr (.blk 1 0)) [],
-      .val (.int 16) []]) mD (.val (.int 2) []) mD :=
+      .val (.int 16) []]) mD4 (.val (.int 2) []) mD4 :=
   .vmPtrDiff (o₁ := 32) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
     (by decide) rfl (by decide)
     (fun _ _ ha hb => by
       cases ha; cases hb
       refine ⟨fun x y hx hy => ?_, trivial⟩
-      have h1 : lenVal ctxD.act mD (.variable "m") = some 4 := rfl
-      have h2 : lenVal ctxD.act mD (.variable "k") = some 4 := rfl
+      have h1 : lenVal ctxD.act mD4 (.variable "m") = some 4 := rfl
+      have h2 : lenVal ctxD.act mD4 (.variable "k") = some 4 := rfl
       rw [h1] at hx; rw [h2] at hy; cases hx; cases hy; rfl)
 
 /-- The lengths are compared at every depth: `int[2][n]` with `n = 3`
@@ -1400,15 +1473,15 @@ theorem internalVa_records_snapped (L : Linked) (E : EnvSpec) (log : List Event)
         (body.params.toList.map (·.incoming.ty.nonAtomic)) vs) (h12 : (∀ v ∈ vs, Passable m v)) (h13 : BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) (h14 : vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, o)) (h15 : vaLayout L.target gp o
         (vaArgsOf a.unit ((args.toList.map (snapLens a m ·.ty.ty)).drop body.params.size)
           (vs.drop body.params.size)) =
-        some (lay, osz)) (h16 : (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).1 pl)) (h17 : L.target.vaList = .sysvX86_64) :
+        some (lay, osz)) (h16 : (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false).1 pl)) (h17 : L.target.vaList = .sysvX86_64) :
     CallStep L E log e c k a stk m none
         (.stmt (if hasVolParam body then volEntry body else body.body)
-          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16 []).2, ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2]) .stop)
-          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16 []).2, ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2, gp,
+          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false).2]) .stop)
+          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false).2, gp,
               vaGpEnd, o⟩ }
           (.internal e' c k a :: stk)
-          (((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).1.vaInstall (m'.alloc vaRegSaveSize 16 []).2
-            ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2 lay)) :=
+          (((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false).1.vaInstall (m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2
+            ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc (max osz 1) 16 .untyped [] (.object true) .unit false).2 lay)) :=
   .internalVa h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17
 
 /-- The subtraction of a VLA pointer starts by evaluating its two
@@ -1646,7 +1719,7 @@ theorem vla_enum_rows_extent :
 (Row *)(a + 1)` for `typedef int Row[n]`: the decay of `*p` asks the
 whole `Row`, 8 bytes from the saved bound (`decayExtent`), and only 4
 are left, so it has no step (6.3.2.1p1), though one `int` would fit. -/
-def mAp : Mem := ((stored 2).alloc 8 16 []).1
+def mAp : Mem := ((stored 2).alloc 8 16 (LV.declTy 0 (.mk (.array intTy (.fixed 2)) {} none)) [] (.object true) .unit false).1
 
 /-- A designator of type `q` that is no member. -/
 def dz (q : QualType) : Ast.Expr := .mk (.intConst 0) q .lvalue default
@@ -1868,8 +1941,8 @@ function's outermost block, not to the innermost (C17 does not have
 theorem alloca_allocates (E : EnvSpec) (stk : List Frame) (fp : Footprint) (h : fp.length ≤ 1) :
     Step LV E log (.expr (allocE 16 fp) .discard (.endBlock [1] (.endBlock [0] .stop)) actA stk m1) none
       (.expr (.val (.ptr (.blk 2 0)) fp.settleCall) .discard (.endBlock [1] (.endBlock [0, 2] .stop)) actA stk
-        (m1.alloc 16 16 []).1) ∧
-      ∃ blk, (m1.alloc 16 16 []).1.blocks 2 = some blk ∧ blk.alive = true ∧ blk.size = 16 ∧ blk.align = 16 ∧
+        (m1.alloc 16 16 .untyped [] (.object true) .unit false).1) ∧
+      ∃ blk, (m1.alloc 16 16 .untyped [] (.object true) .unit false).1.blocks 2 = some blk ∧ blk.alive = true ∧ blk.size = 16 ∧ blk.align = 16 ∧
         blk.isWritable = true :=
   ⟨.alloca (allocE_noConflict 16 fp h) rfl isAlloca .here
     (placeable m1 16 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
@@ -1892,7 +1965,7 @@ def commaA : ExprNode := .comma sizeE sizeE
 theorem alloca_settles_comma (E : EnvSpec) (stk : List Frame) :
     Step LV E log (.expr (.seqd commaA voidPtrTy wI (allocE 1 [])) .discard (.endBlock [0] .stop) actA stk m1) none
       (.expr (.seqd commaA voidPtrTy wI.settleCall (.val (.ptr (.blk 2 0)) [])) .discard
-        (.endBlock [0, 2] .stop) actA stk (m1.alloc 1 16 []).1) :=
+        (.endBlock [0, 2] .stop) actA stk (m1.alloc 1 16 .untyped [] (.object true) .unit false).1) :=
   .alloca (SemTestsVolatile.noConflict_le1 _ (by simp [wI, RExpr.touched, touchedList])) rfl isAlloca
     (.seqd .here)
     (placeable m1 1 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
@@ -1912,9 +1985,9 @@ theorem alloca_survives_break (E : EnvSpec) (c : Ast.Expr) (body : Stmt) (stk : 
 frees the continuation's scopes). -/
 theorem alloca_freed_on_return (E : EnvSpec) (e : RExpr) (fp : Footprint) (e' : RExpr) (c : ExprCont)
     (k' : Cont) (a' : Act) (stk : List Frame) (hp : PlugRet e (.hole fp) (.val (.int 0) fp.settleCall) e') :
-    Step LV E log (.ret (.int 0) (.endBlock [0, 2] .stop) actA (.internal e c k' a' :: stk) (m1.alloc 16 16 []).1) none
-        (.expr e' c k' a' stk ((m1.alloc 16 16 []).1.freeAll [0, 2])) ∧
-      ((m1.alloc 16 16 []).1.freeAll [0, 2]).aliveB 2 = false :=
+    Step LV E log (.ret (.int 0) (.endBlock [0, 2] .stop) actA (.internal e c k' a' :: stk) (m1.alloc 16 16 .untyped [] (.object true) .unit false).1) none
+        (.expr e' c k' a' stk ((m1.alloc 16 16 .untyped [] (.object true) .unit false).1.freeAll [0, 2])) ∧
+      ((m1.alloc 16 16 .untyped [] (.object true) .unit false).1.freeAll [0, 2]).aliveB 2 = false :=
   ⟨.retInternal (by simp [Passable, Val.Indet]) hp, rfl⟩
 
 /-- `while (c) { int a[n]; p = alloca(16); break; }`: the `alloca` after
@@ -1928,15 +2001,15 @@ def kLoop (c : Ast.Expr) (body : Stmt) (base : List BlockId) : Cont :=
 theorem alloca_after_vla_exit (E : EnvSpec) (c : Ast.Expr) (body : Stmt) (stk : List Frame) (fp : Footprint)
     (h : fp.length ≤ 1) :
     Step LV E log (.expr (allocE 16 fp) .discard (kLoop c body []) actA stk m1) none
-        (.expr (.val (.ptr (.blk 2 0)) fp.settleCall) .discard (kLoop c body [2]) actA stk (m1.alloc 16 16 []).1) ∧
+        (.expr (.val (.ptr (.blk 2 0)) fp.settleCall) .discard (kLoop c body [2]) actA stk (m1.alloc 16 16 .untyped [] (.object true) .unit false).1) ∧
       Step LV E log (.stmt (.vlaExit #["a"] .break) (.loopWhile c body (.endBlock [0] (.endBlock [2] .stop))) actA stk
-          (m1.alloc 16 16 []).1) none
+          (m1.alloc 16 16 .untyped [] (.object true) .unit false).1) none
         (.stmt .break (.endBlock [1] (.loopWhile c body (.endBlock [0] (.endBlock [2] .stop)))) actA stk
-          (m1.alloc 16 16 []).1) ∧
+          (m1.alloc 16 16 .untyped [] (.object true) .unit false).1) ∧
       Step LV E log (.stmt .break (.endBlock [1] (.loopWhile c body (.endBlock [0] (.endBlock [2] .stop)))) actA stk
-          (m1.alloc 16 16 []).1) none
-        (.stmt .null (.endBlock [0] (.endBlock [2] .stop)) actA stk ((m1.alloc 16 16 []).1.freeAll [1])) ∧
-      ((m1.alloc 16 16 []).1.freeAll [1]).aliveB 1 = false ∧ ((m1.alloc 16 16 []).1.freeAll [1]).aliveB 2 = true ∧
+          (m1.alloc 16 16 .untyped [] (.object true) .unit false).1) none
+        (.stmt .null (.endBlock [0] (.endBlock [2] .stop)) actA stk ((m1.alloc 16 16 .untyped [] (.object true) .unit false).1.freeAll [1])) ∧
+      ((m1.alloc 16 16 .untyped [] (.object true) .unit false).1.freeAll [1]).aliveB 1 = false ∧ ((m1.alloc 16 16 .untyped [] (.object true) .unit false).1.freeAll [1]).aliveB 2 = true ∧
       (Cont.endBlock [0] (.endBlock [2] .stop)).scopes = [0, 2] :=
   ⟨.alloca (allocE_noConflict 16 fp h) rfl isAlloca .here
       (placeable m1 16 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
@@ -1951,8 +2024,8 @@ bytes may share it, and an adjacent object's one-past address may equal
 it; docs/C-SEMANTICS.md, *`alloca(0)`*). -/
 theorem alloca_zero_unique (E : EnvSpec) (stk : List Frame) (fp : Footprint) (h : fp.length ≤ 1) :
     Step LV E log (.expr (allocE 0 fp) .discard (.endBlock [0] .stop) actA stk m1) none
-      (.expr (.val (.ptr (.blk 2 0)) fp.settleCall) .discard (.endBlock [0, 2] .stop) actA stk (m1.alloc 1 16 []).1) ∧
-      (m1.alloc 1 16 []).1.ptrTruth (.blk 2 0) = some true ∧ (m1.alloc 1 16 []).1.blockSize 2 = 1 :=
+      (.expr (.val (.ptr (.blk 2 0)) fp.settleCall) .discard (.endBlock [0, 2] .stop) actA stk (m1.alloc 1 16 .untyped [] (.object true) .unit false).1) ∧
+      (m1.alloc 1 16 .untyped [] (.object true) .unit false).1.ptrTruth (.blk 2 0) = some true ∧ (m1.alloc 1 16 .untyped [] (.object true) .unit false).1.blockSize 2 = 1 :=
   ⟨.alloca (allocE_noConflict 0 fp h) rfl isAlloca .here
     (placeable m1 1 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
       (by decide) (by decide) (by decide)), rfl, rfl⟩
@@ -1971,7 +2044,7 @@ theorem alloca_huge_ub (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) 
 bound's block and `a` above the bound, apart. -/
 def plExact (b : BlockId) : Nat := if b = 2 then 16 else 2 ^ 47 + 1048576 * (b + 1)
 
-theorem alloca_exact_consistent : Mem.Consistent (m1.alloc (2 ^ 47 - 16) 16 []).1 plExact := by
+theorem alloca_exact_consistent : Mem.Consistent (m1.alloc (2 ^ 47 - 16) 16 .untyped [] (.object true) .unit false).1 plExact := by
   have hs : Spread m1 := spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide)
   have hn : m1.next = 2 := rfl
   have hd : (1048576 : Nat) ∣ 2 ^ 47 := ⟨2 ^ 27, by decide⟩
@@ -2005,11 +2078,11 @@ theorem alloca_fits_exactly (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : C
     (h : fp.length ≤ 1) :
     Step LV E log (.expr (allocE (2 ^ 47 - 16) fp) .discard k actA stk m1) none
         (.expr (.val (.ptr (.blk 2 0)) fp.settleCall) .discard (k.addBase 2) actA stk
-          (m1.alloc (vlaBytes (2 ^ 47 - 16)) allocaAlign []).1) ∧
+          (m1.alloc (vlaBytes (2 ^ 47 - 16)) allocaAlign .untyped [] (.object true) .unit false).1) ∧
       Step LV E log (.expr (allocE (2 ^ 47 - 15) fp) c k actA stk m) none .wrong := by
   refine ⟨?_, ?_⟩
   · have hv : vlaBytes (2 ^ 47 - 16) = 2 ^ 47 - 16 := by unfold vlaBytes; omega
-    have hc : ∃ pl, Mem.Consistent (m1.alloc (vlaBytes (2 ^ 47 - 16)) allocaAlign []).1 pl :=
+    have hc : ∃ pl, Mem.Consistent (m1.alloc (vlaBytes (2 ^ 47 - 16)) allocaAlign .untyped [] (.object true) .unit false).1 pl :=
       ⟨plExact, by rw [hv]; exact alloca_exact_consistent⟩
     exact .alloca (allocE_noConflict _ fp h) rfl isAlloca .here hc
   refine .allocaUB rfl isAlloca (.here (r' := .hole [])) (by simp [RExpr.done]) ?_
@@ -2119,8 +2192,21 @@ theorem alloca_needs_decl (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m m' 
 
 /-! ### A builtin between a VLA pointer update's read and its store -/
 
-/-- The store of `p++`, pending, for `p` (block 1, the destination of
-`SemTestsMemcpy.mcMem`): the bytes of a pointer to block 2 at 4. -/
+/-- `int (*q)[n]` (block 0, holding a pointer to block 2), `int (*p)[n]`
+(block 1, zeros) and the 16-byte row array they point into (block 2,
+`int a[4][n]` with `n` 1, so `p++` from `a` gives `a + 1` at 4):
+`SemTestsMemcpy.mcMem`'s copy, with pointer objects. -/
+def pqBlk (bytes : Nat → AByte) : Block := { SemTestsMemcpy.obj16 bytes (ty := SemTests.fixTy pTy) with size := 8 }
+def mPQ : Mem :=
+  { blocks := fun b =>
+      if b = 0 then some (pqBlk SemTestsMemcpy.srcBytes)
+      else if b = 1 then some (pqBlk (fun _ => .int 0))
+      else if b = 2 then some (SemTestsMemcpy.obj16 (fun _ => .int 0) (ty := SemTests.fixTy (SemTests.fxArr (SemTests.fxArr (SemTests.fxQ .int) 1) 4)))
+      else none,
+    next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- The store of `p++`, pending, for `p` (block 1 of `mPQ`): the bytes of
+a pointer to block 2 at 4. -/
 def stP : PendStore := ⟨1, 0, (List.range 8).map (.frag (.blk 2 4)), true⟩
 
 /-- **A builtin may run between a VLA pointer update's read and its
@@ -2145,21 +2231,20 @@ theorem vm_rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
     ∃ m₁ m₂ blk,
       Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy
           [.pend stP (.val (.int 0) []), SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8])
-        c k SemTests.actA stk SemTestsMemcpy.mcMem) none
+        c k SemTests.actA stk mPQ) none
         (.expr (.op SemTests.plusNode intTy [.pend stP (.val (.int 0) []), .val (.ptr (.blk 1 0)) []])
           c k SemTests.actA stk m₁) ∧
       Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy [.pend stP (.val (.int 0) []), .val (.ptr (.blk 1 0)) []])
           c k SemTests.actA stk m₁) none
         (.expr (.op SemTests.plusNode intTy [.val (.int 0) [], .val (.ptr (.blk 1 0)) []]) c k SemTests.actA stk m₂) ∧
       m₂.blocks 1 = some blk ∧ Mem.getBytes blk 0 8 = stP.bytes := by
-  have h₁ : Red SemTests.ctxA (SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8) SemTestsMemcpy.mcMem
-      (.val (.ptr (.blk 1 0)) []) (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 8) :=
+  have h₁ : Red SemTests.ctxA (SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8) mPQ
+      (.val (.ptr (.blk 1 0)) []) (SemTestsMemcpy.copied mPQ 0 0 8) :=
     .memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
       (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl rfl rfl (.inl (by decide))
-  have h₂ : Red SemTests.ctxA (.pend stP (.val (.int 0) [])) (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 8)
+  have h₂ : Red SemTests.ctxA (.pend stP (.val (.int 0) [])) (SemTestsMemcpy.copied mPQ 0 0 8)
       (.val (.int 0) []) _ :=
-    .pendFire (blk := Mem.setBytes { SemTestsMemcpy.obj16 (fun _ => .int 0) with alive := true } 0
-      (Mem.getBytes (SemTestsMemcpy.obj16 SemTestsMemcpy.srcBytes) 0 8)) rfl rfl
+    .pendFire (blk := Mem.setBytes (pqBlk (fun _ => .int 0)) 0 (Mem.getBytes (pqBlk SemTestsMemcpy.srcBytes) 0 8)) rfl rfl
   refine ⟨rfl, rfl, rfl, _, _, _,
     .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) ?_ h₁,
     .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) h₂,
@@ -2185,11 +2270,158 @@ theorem vm_rmw_call_waits (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
     RExpr.rmwOpen (.op SemTests.plusNode intTy [.pend stP (.val (.int 0) []), SemTestsEvalOrder.readyAdd]) = true ∧
     RExpr.rmwOpen (.op SemTests.plusNode intTy [.val (.int 0) [], SemTestsEvalOrder.readyAdd]) = false ∧
     ∃ m₁, Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy
-          [.pend stP (.val (.int 0) []), SemTestsEvalOrder.readyAdd]) c k SemTests.actA stk SemTestsMemcpy.mcMem) none
+          [.pend stP (.val (.int 0) []), SemTestsEvalOrder.readyAdd]) c k SemTests.actA stk mPQ) none
         (.expr (.op SemTests.plusNode intTy [.val (.int 0) [], SemTestsEvalOrder.readyAdd]) c k SemTests.actA stk m₁) :=
   ⟨SemTestsEvalOrder.readyAdd_ready, by simp [RExpr.rmwOpen, rmwOpenList, heldRead, stP],
     by simp [RExpr.rmwOpen, rmwOpenList, heldRead, SemTestsEvalOrder.readyAdd], _,
     .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here))
       (.pendFire rfl rfl)⟩
+
+/-! ### Dynamic allocations: `hasDynAlloc`, the predicate of the stack-clash gate
+
+`hasDynAlloc` (`C/Vla.lean`) finds a `vlaAlloc` and a recognised
+`__builtin_alloca` call (`IsAlloca`) at any depth of any function of
+the unit, and nothing in a unit without one. -/
+
+/-- A function whose body is `s`. -/
+def dynFn (s : Stmt) : FunctionDecl := { (default : FunctionDecl) with body := some { params := #[], locals := #[], body := s } }
+
+/-- A unit with the embedder builtins `bs`, the functions `fs` and the
+other identifiers' functions `shared`. -/
+def dynUnit (bs : Array BuiltinDecl) (fs : Array FunctionDecl) (shared : Array FunctionDecl := #[]) : Program :=
+  { unitU with builtins := bs, functions := fs, sharedFunctions := shared }
+
+/-- `__builtin_alloca(12)`. -/
+def allocaCallE : Ast.Expr := .mk (.builtin .embedder #[sizeE] allocaName false) voidPtrTy .rvalue default
+
+/-- A synthetic `vlaAlloc` of `sizeE` bytes (as for `int a[n]`) in a
+statement expression of type `int`, `({ int a[n]; 2; })`. -/
+def vlaStmtExprE : Ast.Expr := .mk (.stmtExpr #[] #[.vlaAlloc "a" sizeE 4] (some idxE)) intTy .rvalue default
+
+/-- `*(char *)__builtin_alloca(12)`-like: an lvalue whose operand is the
+allocation (an `asm` output must be an lvalue). -/
+def allocaLvalE : Ast.Expr := .mk (.deref allocaCallE false) intTy .lvalue default
+
+/-- A unit with `__builtin_alloca` declared, but no dynamic allocation,
+has none; the static unit of these tests (`unitV`) neither. -/
+theorem dyn_static_unit :
+    hasDynAlloc (unitV #[allocaDecl]) = false ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.while idxE (.block #[] #[.expr idxE, .ret (some idxE)]))]) = false := by
+  decide
+
+/-- A `vlaAlloc` nested in a loop's block, after another statement. -/
+theorem dyn_vla_nested :
+    hasDynAlloc (dynUnit #[] #[dynFn (.while idxE (.block #[] #[.expr idxE, .vlaAlloc "a" sizeE 4]))]) = true := by
+  decide
+
+/-- A `vlaAlloc` in a statement expression, in a `return`'s value. -/
+theorem dyn_vla_stmtExpr :
+    hasDynAlloc (dynUnit #[] #[dynFn (.ret (some (.mk (.comma idxE vlaStmtExprE) intTy .rvalue default)))]) = true := by
+  decide
+
+/-- A `vlaAlloc` in the second function of the unit, and in an inline
+definition (`inlineOnly`, C17 6.7.4p7) of `sharedFunctions`. -/
+theorem dyn_vla_other_function :
+    hasDynAlloc (dynUnit #[] #[dynFn .null, dynFn (.label "l" (.vlaAlloc "a" sizeE 4))]) = true ∧
+      hasDynAlloc (dynUnit #[] #[dynFn .null]
+        #[{ dynFn (.vlaAlloc "a" sizeE 4) with definition := .inlineOnly, isInline := true }]) = true := by
+  decide
+
+/-- A `__builtin_alloca` call in a declaration's initialiser, nested in a
+comma, and in a bound expression, in a conditional's operand. -/
+theorem dyn_alloca_nested :
+    hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.block #[] #[.init "p" #[.store #[] (.mk (.comma idxE allocaCallE) voidPtrTy .rvalue default)]])]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.vlaBound "n"
+        (.mk (.cond idxE sizeE (.mk (.comma allocaCallE sizeE) ulongTy .rvalue default)) ulongTy .rvalue default))]) = true := by
+  decide
+
+/-- A `__builtin_alloca` node is the allocation only in a unit whose
+first embedder declaration of the name is `allocaDecl` (`IsAlloca`, the
+frontend's first-match lookup): not with no declaration (the frontend
+gives no such node then), not with another signature (`allocaInt`, an
+embedder registering the name with an `int` parameter), not when that
+one comes first, and so when `allocaDecl` comes first. A name-only
+comparison fails these. -/
+theorem dyn_alloca_needs_decl :
+    hasDynAlloc (dynUnit #[] #[dynFn (.expr allocaCallE)]) = false ∧
+      hasDynAlloc (dynUnit #[allocaInt] #[dynFn (.expr allocaCallE)]) = false ∧
+      hasDynAlloc (dynUnit #[allocaInt, allocaDecl] #[dynFn (.expr allocaCallE)]) = false ∧
+      hasDynAlloc (dynUnit #[allocaDecl, allocaInt] #[dynFn (.expr allocaCallE)]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr allocaCallE)]) = true := by
+  decide
+
+/-- Each of the other places an allocation can be is a route of its own:
+a compound literal's initialiser, a statement expression's result, an
+`asm` output and an `asm` input, a bound in a type name
+(`vlaBoundExpr`), and a nested static initialiser of `globals` and of
+`sharedGlobals`. -/
+theorem dyn_alloca_other_routes :
+    hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr (.mk (.compoundLit "cl" #[.store #[] allocaCallE]) voidPtrTy .lvalue default))]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr (.mk (.stmtExpr #[] #[] (some allocaCallE)) voidPtrTy .rvalue default))]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.asm default #[allocaLvalE] #[])]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.asm default #[] #[idxE, allocaCallE])]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr (.mk (.vlaBoundExpr "n" allocaCallE idxE) intTy .rvalue default))]) = true ∧
+      hasDynAlloc { dynUnit #[allocaDecl] #[] with
+        globals := #[{ (default : GlobalVar) with init := some { typed := .struct #[.zero, .array #[.scalar allocaCallE]], flat := #[] } }] } = true ∧
+      hasDynAlloc { dynUnit #[allocaDecl] #[] with
+        sharedGlobals := #[{ (default : GlobalVar) with init := some { typed := .union 0 (.scalar allocaCallE), flat := #[] } }] } = true ∧
+      hasDynAlloc { dynUnit #[allocaDecl] #[] with
+        globals := #[{ (default : GlobalVar) with init := some { typed := .struct #[.zero, .array #[.scalar idxE]], flat := #[] } }] } = false := by
+  decide
+
+/-- An expression statement of `e`, in a unit declaring `__builtin_alloca`. -/
+def dynE (e : Ast.Expr) : Bool := hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr e)])
+
+/-- The statement `s`, in a unit declaring `__builtin_alloca`. -/
+def dynS (s : Stmt) : Bool := hasDynAlloc (dynUnit #[allocaDecl] #[dynFn s])
+
+/-- Each route below, with `x` in that child only and every other
+operand static: a call's callee and an argument after the first, a
+non-`alloca` builtin's argument, a conditional's middle operand, a bound
+expression's second operand, each operand and the stride of each
+variably modified pointer operation, the third operand of a
+compare-exchange. -/
+def routeEs (x : Ast.Expr) : List Ast.Expr :=
+  [.mk (.call x #[] default false) intTy .rvalue default,
+   .mk (.call idxE #[idxE, x] default false) intTy .rvalue default,
+   .mk (.builtin .embedder #[x] "__builtin_other" false) intTy .rvalue default,
+   .mk (.cond idxE x idxE) voidPtrTy .rvalue default,
+   .mk (.vlaBoundExpr "n" sizeE x) intTy .rvalue default,
+   .mk (.vmPtrAdd x idxE idxE false) voidPtrTy .rvalue default,
+   .mk (.vmPtrAdd idxE x idxE false) voidPtrTy .rvalue default,
+   .mk (.vmPtrAdd idxE idxE x false) voidPtrTy .rvalue default,
+   .mk (.vmPtrDiff x idxE idxE) intTy .rvalue default,
+   .mk (.vmPtrDiff idxE x idxE) intTy .rvalue default,
+   .mk (.vmPtrDiff idxE idxE x) intTy .rvalue default,
+   .mk (.vmPtrIncDec true true x idxE) voidPtrTy .rvalue default,
+   .mk (.vmPtrIncDec true true idxE x) voidPtrTy .rvalue default,
+   .mk (.vmPtrCompoundAssign x idxE idxE false) voidPtrTy .rvalue default,
+   .mk (.vmPtrCompoundAssign idxE x idxE false) voidPtrTy .rvalue default,
+   .mk (.vmPtrCompoundAssign idxE idxE x false) voidPtrTy .rvalue default,
+   .mk (.atomicCompareExchange idxE idxE x false .seqCst .seqCst false false) intTy .rvalue default]
+
+/-- The statements `if` (its else branch), `do` (its condition), `for`
+(its step), `switch` through `default` and through `case`, a computed
+`goto` and a `vlaExit`'s jump, with `x` in that child only. -/
+def routeSs (x : Ast.Expr) : List Stmt :=
+  [.ite idxE .null (.expr x), .doWhile .null x, .for none (some x) .null .none,
+   .switch idxE (.block #[] #[.case 1 1 .null, .default (.expr x)]),
+   .switch idxE (.case 1 1 (.expr x)), .computedGoto x, .vlaExit #["a"] (.ret (some x))]
+
+/-- Every route of `routeEs` and `routeSs` finds the allocation in its
+child, and the same route with that child static (`idxE`) has none, so
+a route that is dropped, or one that always answers yes, fails here. -/
+theorem dyn_routes_isolated :
+    (routeEs allocaCallE).all dynE = true ∧ (routeEs idxE).all (!dynE ·) = true ∧
+      (routeSs allocaCallE).all dynS = true ∧ (routeSs idxE).all (!dynS ·) = true ∧
+      dynS (.switch idxE (.case 1 1 (.vlaAlloc "a" sizeE 4))) = true := by
+  decide
+
+/-- The node kind matters, not the name: `__builtin_alloca` named by a
+variable, or by a builtin of another kind, is no allocation. -/
+theorem dyn_name_not_node :
+    dynE (.mk (.var (.global allocaName)) voidPtrTy .lvalue default) = false ∧
+      dynE (.mk (.builtin .vaEnd #[idxE] allocaName false) (.mk .void {} none) .rvalue default) = false := by
+  decide
 
 end VerifiedCC.C.SemTestsVla

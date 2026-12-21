@@ -122,19 +122,19 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | set he => exact ⟨_, .set (by rw [← eval_ren hu]; exact he), _, rfl, rfl⟩
   | load x p al =>
     cases h with
-    | load hp hl => exact ⟨_, .load (by rw [← eval_ren hu]; exact hp) hl, _, rfl, rfl⟩
+    | load hp hl hnv => exact ⟨_, .load (by rw [← eval_ren hu]; exact hp) hl hnv, _, rfl, rfl⟩
   | store p v al =>
     simp only [instrUses, List.mem_append] at hu
     cases h with
-    | store hp hv hs =>
+    | store hp hv hs hnv =>
       exact ⟨_, .store (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
-        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs, rfl, rfl⟩
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hnv, rfl, rfl⟩
   | init p v al =>
     simp only [instrUses, List.mem_append] at hu
     cases h with
-    | init hp hv hs hsl =>
+    | init hp hv hs hsl hnv =>
       exact ⟨_, .init (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
-        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hsl, rfl, rfl⟩
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hsl hnv, rfl, rfl⟩
   | ptrAdd x p k sc wh =>
     simp only [instrUses, List.mem_append] at hu
     cases h with
@@ -156,6 +156,20 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | ptrDiff hp hq he h1 h2 h3 =>
       exact ⟨_, .ptrDiff (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
         (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hq) he h1 h2 h3, _, rfl, rfl⟩
+  | ptrAddDyn x p k sub st =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | ptrAddDyn hp hk hs ha =>
+      exact ⟨_, .ptrAddDyn (by rw [← eval_ren fun x hx => hu x (.inl (.inl hx))]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inl (.inr hx))]; exact hk)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) ha, _, rfl, rfl⟩
+  | ptrDiffDyn x p q st =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | ptrDiffDyn hp hq hs he h1 h2 h3 =>
+      exact ⟨_, .ptrDiffDyn (by rw [← eval_ren fun x hx => hu x (.inl (.inl hx))]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inl (.inr hx))]; exact hq)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) he h1 h2 h3, _, rfl, rfl⟩
   | ptrToInt x p =>
     cases h with
     | ptrToInt hp h1 h2 h3 => exact ⟨_, .ptrToInt (by rw [← eval_ren hu]; exact hp) h1 h2 h3, _, rfl, rfl⟩
@@ -168,9 +182,9 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
   | copy dd s n =>
     simp only [instrUses, List.mem_append] at hu
     cases h with
-    | copy hn hd hs h1 h2 h3 h4 h5 h6 =>
+    | copy hn hd hs h1 h2 h3 h4 h5 h6 h7 h8 =>
       exact ⟨_, .copy hn (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hd)
-        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2 h3 h4 h5 h6, rfl, rfl⟩
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2 h3 h4 h5 h6 h7 h8, rfl, rfl⟩
     | copyZero hd hs h1 h2 =>
       exact ⟨_, .copyZero (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hd)
         (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2, rfl, rfl⟩
@@ -184,21 +198,41 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
   | fconv x a =>
     cases h with
     | fconv ha hr => exact ⟨_, .fconv (by rw [← eval_ren hu]; exact ha) hr, _, rfl, rfl⟩
+  | vload => cases h
+  | vstore => cases h
+  | aload x p al o fn =>
+    cases h with
+    | aload hp hl hnv => exact ⟨_, .aload (by rw [← eval_ren hu]; exact hp) hl hnv, _, rfl, rfl⟩
+  | astore p v al o =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | astore hp hv hs hnv =>
+      exact ⟨_, .astore (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hnv, rfl, rfl⟩
+  | armw op x p v al o fn =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | armw hp hv hl ha hs hnv =>
+      exact ⟨_, .armw (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hl ha hs hnv, _, rfl, rfl⟩
+  | afence o =>
+    cases h with
+    | afence => exact ⟨_, .afence, rfl, rfl⟩
 
 /-- **A step of the original instruction is a step of the renamed one.** -/
 theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
     (h : InstrStep X ρs i m ρs' m') : ∃ ρ', InstrStep X ρ (renI u d i) m ρ' m' ∧ WRel d i ρ ρ' ρs ρs' := by
   cases h with
   | set he => exact ⟨_, .set (by rw [eval_ren hu]; exact he), _, rfl, rfl⟩
-  | load hp hl => exact ⟨_, .load (by rw [eval_ren hu]; exact hp) hl, _, rfl, rfl⟩
-  | store hp hv hs =>
+  | load hp hl hnv => exact ⟨_, .load (by rw [eval_ren hu]; exact hp) hl hnv, _, rfl, rfl⟩
+  | store hp hv hs hnv =>
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .store (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
-      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs, rfl, rfl⟩
-  | init hp hv hs hsl =>
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hnv, rfl, rfl⟩
+  | init hp hv hs hsl hnv =>
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .init (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
-      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hsl, rfl, rfl⟩
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hsl hnv, rfl, rfl⟩
   | ptrAdd hp hk hw ha =>
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .ptrAdd (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
@@ -215,13 +249,23 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .ptrDiff (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hq) he h1 h2 h3, _, rfl, rfl⟩
+  | ptrAddDyn hp hk hs ha =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .ptrAddDyn (by rw [eval_ren fun x hx => hu x (.inl (.inl hx))]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inl (.inr hx))]; exact hk)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) ha, _, rfl, rfl⟩
+  | ptrDiffDyn hp hq hs he h1 h2 h3 =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .ptrDiffDyn (by rw [eval_ren fun x hx => hu x (.inl (.inl hx))]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inl (.inr hx))]; exact hq)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) he h1 h2 h3, _, rfl, rfl⟩
   | ptrToInt hp h1 h2 h3 => exact ⟨_, .ptrToInt (by rw [eval_ren hu]; exact hp) h1 h2 h3, _, rfl, rfl⟩
   | intToPtr he h1 => exact ⟨_, .intToPtr (by rw [eval_ren hu]; exact he) h1, _, rfl, rfl⟩
   | ptrTruth hp h1 => exact ⟨_, .ptrTruth (by rw [eval_ren hu]; exact hp) h1, _, rfl, rfl⟩
-  | copy hn hd hs h1 h2 h3 h4 h5 h6 =>
+  | copy hn hd hs h1 h2 h3 h4 h5 h6 h7 h8 =>
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .copy hn (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hd)
-      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2 h3 h4 h5 h6, rfl, rfl⟩
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2 h3 h4 h5 h6 h7 h8, rfl, rfl⟩
   | copyZero hd hs h1 h2 =>
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .copyZero (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hd)
@@ -231,6 +275,45 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     exact ⟨_, .farith (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact ha)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hb) hr, _, rfl, rfl⟩
   | fconv ha hr => exact ⟨_, .fconv (by rw [eval_ren hu]; exact ha) hr, _, rfl, rfl⟩
+  | aload hp hl hnv => exact ⟨_, .aload (by rw [eval_ren hu]; exact hp) hl hnv, _, rfl, rfl⟩
+  | astore hp hv hs hnv =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .astore (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hnv, rfl, rfl⟩
+  | armw hp hv hl ha hs hnv =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .armw (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hl ha hs hnv, _, rfl, rfl⟩
+  | afence => exact ⟨_, .afence, rfl, rfl⟩
+
+/-- **A volatile access of the renamed instruction is one of the
+original**, with the same event. -/
+theorem vstep_ren {i : Instr} {m ev ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
+    (h : VolInstrStep X ρ (renI u d i) m ev ρ' m') :
+    ∃ ρs', VolInstrStep X ρs i m ev ρs' m' ∧ WRel d i ρ ρ' ρs ρs' := by
+  cases i
+  all_goals first | (cases h; done) | skip
+  case vload x p al ch =>
+    cases h with
+    | load hp hl hr hv => exact ⟨_, .load (by rw [← eval_ren hu]; exact hp) hl hr hv, _, rfl, rfl⟩
+  case vstore p v al =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | store hp hv hs hr hvv =>
+      exact ⟨_, .store (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hr hvv, rfl, rfl⟩
+
+/-- **A volatile access of the original instruction is one of the
+renamed one**, with the same event. -/
+theorem vstep_ren' {i : Instr} {m ev ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
+    (h : VolInstrStep X ρs i m ev ρs' m') :
+    ∃ ρ', VolInstrStep X ρ (renI u d i) m ev ρ' m' ∧ WRel d i ρ ρ' ρs ρs' := by
+  cases h with
+  | load hp hl hr hv => exact ⟨_, .load (by rw [eval_ren hu]; exact hp) hl hr hv, _, rfl, rfl⟩
+  | store hp hv hs hr hvv =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .store (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hr hvv, rfl, rfl⟩
 
 end
 

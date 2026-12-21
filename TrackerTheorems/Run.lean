@@ -15,7 +15,7 @@ ever, and a step to a state where the environment broke its contract
 ends the execution. What holds at the states of `Q` and `W` is the
 caller's to show: a state of `Q` is not checked for safety, and a waiting
 state need have no step (`Reach.wait` asks only that each step from it
-is allowed); the sample theorems show both of theirs (`Fib.outcome_of_reach`). The rules are inductive, so a derivation bounds every
+is allowed); the sample theorems show both of theirs (`Top.outcome_of_reach`). The rules are inductive, so a derivation bounds every
 path to `Q` that leaves no waiting state: the proofs of the sample
 theorems compose one per function (`Reach.bind`).
 

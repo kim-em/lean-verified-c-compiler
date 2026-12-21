@@ -46,6 +46,8 @@ theorem op_inv {i' : Instr} {rest' : List Inst} (h : RunAt a' (.op i' :: rest') 
       rw [hc.2, RunAt.σAt_snoc]; simp [Nat.add_assoc]
     | alloc _ => cases hc
     | free _ => cases hc
+    | dynAlloc => cases hc
+    | alloca => cases hc
 
 theorem alloc_inv {ss : List SlotId} {rest' : List Inst} (h : RunAt a' (.alloc ss :: rest') term' a body term l b done) :
     ∃ rest, body = .alloc ss :: rest ∧
@@ -63,6 +65,8 @@ theorem alloc_inv {ss : List SlotId} {rest' : List Inst} (h : RunAt a' (.alloc s
       refine ⟨rest, rfl, ?_⟩
       rw [hc, RunAt.σAt_snoc]; simp [Nat.add_assoc]
     | free _ => cases hc
+    | dynAlloc => cases hc
+    | alloca => cases hc
 
 theorem free_inv {ss : List SlotId} {rest' : List Inst} (h : RunAt a' (.free ss :: rest') term' a body term l b done) :
     ∃ rest, body = .free ss :: rest ∧
@@ -80,6 +84,43 @@ theorem free_inv {ss : List SlotId} {rest' : List Inst} (h : RunAt a' (.free ss 
       obtain ⟨rfl, hc⟩ := hc
       refine ⟨rest, rfl, ?_⟩
       rw [hc, RunAt.σAt_snoc]; simp [Nat.add_assoc]
+    | dynAlloc => cases hc
+    | alloca => cases hc
+
+theorem dynAlloc_inv {s : SlotId} {n' : Expr .size} {rest' : List Inst}
+    (h : RunAt a' (.dynAlloc s n' :: rest') term' a body term l b done) :
+    ∃ n rest, body = .dynAlloc s n :: rest ∧ n' = renE (uRen (cf a.fn).N (σAt a.fn l done)) n ∧
+      rest' = rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.dynAlloc s n]))
+        ((cf a.fn).baseOf l + (done ++ [Inst.dynAlloc s n]).length) rest := by
+  have hc := h.cbody
+  cases body with
+  | nil => cases hc
+  | cons j rest =>
+    cases j with
+    | dynAlloc s₀ n =>
+      simp only [rwBody, rwInst, List.cons.injEq, Inst.dynAlloc.injEq] at hc
+      obtain ⟨⟨rfl, rfl⟩, hc⟩ := hc
+      refine ⟨n, rest, rfl, rfl, ?_⟩
+      rw [hc, RunAt.σAt_snoc]; simp [Nat.add_assoc]
+    | op _ | alloc _ | free _ | alloca => cases hc
+
+theorem alloca_inv {x' : Temp .ptr} {n' : Expr .size} {rest' : List Inst}
+    (h : RunAt a' (.alloca x' n' :: rest') term' a body term l b done) :
+    ∃ x n rest, body = .alloca x n :: rest ∧ x' = renT (dRen (cf a.fn).N ((cf a.fn).baseOf l + done.length)) x ∧
+      n' = renE (uRen (cf a.fn).N (σAt a.fn l done)) n ∧
+      rest' = rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.alloca x n]))
+        ((cf a.fn).baseOf l + (done ++ [Inst.alloca x n]).length) rest := by
+  have hc := h.cbody
+  cases body with
+  | nil => cases hc
+  | cons j rest =>
+    cases j with
+    | alloca x n =>
+      simp only [rwBody, rwInst, List.cons.injEq, Inst.alloca.injEq] at hc
+      obtain ⟨⟨rfl, rfl⟩, hc⟩ := hc
+      refine ⟨x, n, rest, rfl, rfl, rfl, ?_⟩
+      rw [hc, RunAt.σAt_snoc]; simp [Nat.add_assoc]
+    | op _ | alloc _ | free _ | dynAlloc => cases hc
 
 theorem nil_inv (h : RunAt a' [] term' a body term l b done) : body = [] := by
   have hc := h.cbody
@@ -108,13 +149,13 @@ theorem branch_inv {w : Bits} {s : Bool} {c' : Expr (.int w s)} {t' f' : Edge}
   | ret => cases hc
   | trap => cases hc
 
-theorem ret_inv {r' : Option AExpr} (h : RunAt a' body' (.ret r') a body term l b done) :
-    ∃ r, term = .ret r ∧ r' = r.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body))) := by
+theorem ret_inv {r' : Option AExpr} {f' : List SlotId} (h : RunAt a' body' (.ret r' f') a body term l b done) :
+    ∃ r, term = .ret r f' ∧ r' = r.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body))) := by
   have hc := h.cterm
   cases term with
   | jump e => cases hc
   | branch => cases hc
-  | ret r => cases hc; exact ⟨r, rfl, rfl⟩
+  | ret r f => cases hc; exact ⟨r, rfl, rfl⟩
   | trap => cases hc
 
 theorem trap_inv (h : RunAt a' body' Term.trap a body term l b done) : term = .trap := by
@@ -143,6 +184,10 @@ theorem skip {i : Inst} {rest : List Inst} (hi : i.defs = []) (h : RunAt a' body
 theorem instances_eq (h : RunAt a' body' term' a body term l b done) (ss : List SlotId) :
     a'.instances ss = a.instances ss := by
   simp [Act.instances, h.same.slots, h.same.live]
+
+theorem retFrees_eq (h : RunAt a' body' term' a body term l b done) (ss : List SlotId) :
+    a'.retFrees ss = a.retFrees ss := by
+  simp only [Act.retFrees, h.instances_eq, h.same.live]
 
 /-! ### Edges -/
 
@@ -219,17 +264,29 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
   | run hrr hs =>
     obtain ⟨l, b, done, h⟩ := hrr
     cases ht with
-    | op hcall hx =>
+    | op hcall hvol hx =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
       change InstrStep _ _ _ _ _ _ at hx
       rw [h.same.ctx] at hx
       obtain ⟨ρs', hs', hw⟩ := step_ren h.uses hx
-      exact .inl ⟨_, 0, .op (by rwa [isCall_renI] at hcall) hs', .run ⟨_, _, _, h.op_next hG hw⟩ hs⟩
-    | opUB hcall hno =>
+      exact .inl ⟨_, 0, .op (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) hs', .run ⟨_, _, _, h.op_next hG hw⟩ hs⟩
+    | opUB hcall hvol hno =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
-      refine .inl ⟨_, 0, .opUB (by rwa [isCall_renI] at hcall) ?_, .wrong⟩
+      refine .inl ⟨_, 0, .opUB (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) ?_, .wrong⟩
       rintro ⟨ρs', m', hx⟩
       exact hno ⟨_, m', by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact (step_ren' h.uses hx).choose_spec.1⟩
+    | vol hvol _ hx =>
+      obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
+      change VolInstrStep _ _ _ _ _ _ _ at hx
+      rw [h.same.ctx] at hx
+      obtain ⟨ρs', hs', hw⟩ := vstep_ren h.uses hx
+      exact .inl ⟨_, 0, .vol (by rwa [isVol_renI] at hvol) hs'.volEv hs', .run ⟨_, _, _, h.op_next hG hw⟩ (recordEv_rel hs _)⟩
+    | volUB hvol hno =>
+      obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
+      refine .inl ⟨_, 0, .volUB (by rwa [isVol_renI] at hvol) ?_, .wrong⟩
+      rintro ⟨ev, ρs', m', -, hx⟩
+      exact hno ⟨ev, _, m', (vstep_ren' h.uses hx).choose_spec.1.volEv, by
+        change VolInstrStep _ _ _ _ _ _ _; rw [h.same.ctx]; exact (vstep_ren' h.uses hx).choose_spec.1⟩
     | call hc =>
       obtain ⟨i, rest, rfl, hi, rfl⟩ := h.op_inv
       obtain ⟨dst, g, args, rfl, rfl, rfl, rfl⟩ := renI_call_inv hi.symm
@@ -243,7 +300,7 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       exact hno ⟨_, _, (callStep_fwd hall h hcs _ _).choose_spec⟩
     | alloc ha =>
       obtain ⟨rest, rfl, rfl⟩ := h.alloc_inv
-      rw [h.same.fn, h.same.slots] at ha
+      rw [h.same.fn, h.same.slots, h.same.unit] at ha
       have ha' := allocSlots_congr (func_slotDecl _) ha
       refine .inl ⟨_, 0, .alloc ha', .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs⟩
       exact ⟨h.same.unit, rfl, by simp only; rw [h.same.live], h.same.fn, h.same.ok⟩
@@ -251,13 +308,34 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       obtain ⟨rest, rfl, rfl⟩ := h.alloc_inv
       refine .inl ⟨_, 0, .allocUB (fun s hs' => by have := hsome s hs'; rwa [h.same.fn] at this) ?_, .wrong⟩
       rintro ⟨σ, m', bs, ha⟩
-      exact hno ⟨σ, m', bs, by rw [h.same.fn, h.same.slots]; exact allocSlots_congr (func_slotDecl _).symm ha⟩
+      exact hno ⟨σ, m', bs, by rw [h.same.fn, h.same.slots, h.same.unit]; exact allocSlots_congr (func_slotDecl _).symm ha⟩
     | free =>
       obtain ⟨rest, rfl, rfl⟩ := h.free_inv
       refine .inl ⟨_, 0, .free, ?_⟩
       rw [h.instances_eq]
       refine .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs
       exact ⟨h.same.unit, h.same.slots, by simp only; rw [h.same.live], h.same.fn, h.same.ok⟩
+    | dynAlloc h1 h2 h3 =>
+      obtain ⟨n, rest, rfl, rfl, rfl⟩ := h.dynAlloc_inv
+      rw [h.eval_inst (fun y hy => hy)] at h1
+      rw [h.same.fn] at h2
+      refine .inl ⟨_, 0, .dynAlloc h1 h2 h3, .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs⟩
+      exact ⟨h.same.unit, by simp only; rw [h.same.slots], by simp only; rw [h.same.live], h.same.fn, h.same.ok⟩
+    | dynAllocUB h1 h2 =>
+      obtain ⟨n, rest, rfl, rfl, rfl⟩ := h.dynAlloc_inv
+      rw [h.same.fn] at h1
+      refine .inl ⟨_, 0, .dynAllocUB h1 ?_, .wrong⟩
+      rintro ⟨sz, he, hpl⟩
+      exact h2 ⟨sz, by rw [h.eval_inst (fun y hy => hy)]; exact he, hpl⟩
+    | alloca h1 h2 =>
+      obtain ⟨x, n, rest, rfl, rfl, rfl, rfl⟩ := h.alloca_inv
+      rw [h.eval_inst (fun y hy => hy)] at h1
+      exact .inl ⟨_, 0, .alloca h1 h2, .run ⟨_, _, _, h.alloca_next hG (by rw [h.same.live])⟩ hs⟩
+    | allocaUB h1 =>
+      obtain ⟨x, n, rest, rfl, rfl, rfl, rfl⟩ := h.alloca_inv
+      refine .inl ⟨_, 0, .allocaUB ?_, .wrong⟩
+      rintro ⟨sz, he, hpl⟩
+      exact h1 ⟨sz, by rw [h.eval_inst (fun y hy => hy)]; exact he, hpl⟩
     | jump hT =>
       have := h.nil_inv; subst this
       obtain ⟨e, rfl, rfl⟩ := h.jump_inv
@@ -294,7 +372,7 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
           obtain ⟨_, _, _, hsu⟩ := hsu
           rw [h.retVal_eq] at hv
           refine .inl ⟨_, 0, .retInternal hv hind, ?_⟩
-          rw [h.same.live]
+          rw [h.retFrees_eq]
           exact .run ⟨_, _, _, hsu.resume hG _⟩ hs'
     | retIndetUB hv hind =>
       have := h.nil_inv; subst this
@@ -310,7 +388,7 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       obtain ⟨r, rfl, rfl⟩ := h.ret_inv
       rw [h.retVal_eq] at hv
       rw [h.same.fn] at hab
-      rw [h.same.live] at hex
+      rw [h.retFrees_eq] at hex
       exact .inl ⟨_, 0, .retOut ((notInternal_rel hs).mp hni) hv hab hex hsn, .wait (recordEv_rel hs _)⟩
     | retOutUB hni hv hno =>
       have := h.nil_inv; subst this
@@ -332,14 +410,14 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
     exact .inr ⟨rfl, rfl, .run hrr hs⟩
   | wait hs =>
     cases ht with
-    | extRet hops hof =>
+    | extRet hops hof hbr =>
       cases hs with
       | cons hf hs' =>
         cases hf with
         | pending hsu =>
           obtain ⟨_, _, _, hsu⟩ := hsu
-          exact .inl ⟨_, 0, .extRet hops hof, .run ⟨_, _, _, hsu.resume hG _⟩ hs'⟩
-    | callIn hc ht hops hof hbp heb' =>
+          exact .inl ⟨_, 0, .extRet hops hof hbr, .run ⟨_, _, _, hsu.resume hG _⟩ hs'⟩
+    | callIn hc ht hops hof hbp heb' hbr =>
       obtain ⟨fn, ht', rfl⟩ := (callInTarget_ssa gs).mp ht
       have hok : ok fn = true := by
         obtain ⟨_, _, _, _, _, _, _, _, hfi⟩ := ht'
@@ -347,12 +425,12 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       rw [contractOK_rel hs] at hc
       obtain ⟨eb, heb⟩ := entry_of_ok hok
       obtain ⟨j, hj⟩ := sr_start hok heb heb' _ _ _ (recordEv_rel hs _) _
-      exact .inl ⟨_, j, .callIn hc ht' hops hof (bindParams_congr (func_slotDecl fn) hbp) heb, hj⟩
-    | callInUB hc ht hops hof hno =>
+      exact .inl ⟨_, j, .callIn hc ht' hops hof (bindParams_congr (func_slotDecl fn) hbp) heb hbr, hj⟩
+    | callInUB hc ht hops hof hno hbr =>
       obtain ⟨fn, ht', rfl⟩ := (callInTarget_ssa gs).mp ht
       rw [contractOK_rel hs] at hc
       exact .inl ⟨_, 0, .callInUB hc ht' hops hof
-        (fun ⟨σ, m₃, bs, hb⟩ => hno ⟨σ, m₃, bs, bindParams_congr (func_slotDecl fn).symm hb⟩), .wrong⟩
+        (fun ⟨σ, m₃, bs, hb⟩ => hno ⟨σ, m₃, bs, bindParams_congr (func_slotDecl fn).symm hb⟩) hbr, .wrong⟩
     | exit hc hops => exact .inl ⟨_, 0, .exit ((contractOK_rel hs _).mp hc) hops, .halted⟩
     | abort hc hops => exact .inl ⟨_, 0, .abort ((contractOK_rel hs _).mp hc) hops, .halted⟩
     | envIdle =>

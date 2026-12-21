@@ -30,10 +30,11 @@ namespace VerifiedCC.C.SemTestsRebuiltNull
 
 open VerifiedCC.C
 
-/-- `n`, the exposed object at `0x2000`, live or dead. -/
+/-- `n`, the exposed `int` object at `0x2000`, live or dead. -/
 def nBlk (alive : Bool) : Block :=
   { size := 4, align := 4, contents := fun _ => .int 0, alive := alive, addr := some 0x2000,
-    exposed := true, born := 0, died := if alive then none else some 1, volatile := [] }
+    exposed := true, born := 0, died := if alive then none else some 1, volatile := [], kind := .object true, owner := .unit,
+    ty := .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := .mk (.int .int) {} none } }
 
 /-- The memory with `n` only. -/
 def nm (alive : Bool) : Mem :=
