@@ -116,7 +116,7 @@ def hasSub (s t : String) : Bool := (s.splitOn t).length > 1
 
 def deadSrc : String := "void side(void);\nvoid f(void) { return; dead: side(); }\n"
 
-def deadOpts : Opts := { debugLines := false, unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+def deadOpts : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def deadCheck : Bool :=
   match Lc.LowerTests.parse deadSrc with
