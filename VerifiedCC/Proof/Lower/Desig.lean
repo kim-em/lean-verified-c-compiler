@@ -107,22 +107,31 @@ def varBlock (L : C.Linked) (a : C.Act) : VarRef → Option C.BlockId
   | .global s none => L.resolve a.unit s
   | .global _ (some _) => none
 
-/-- **A value at a root's block `b`**: a location or pointer into `b`,
-exactly (c-2a-ii settled item 17). An ambiguous pointer (`Ptr.amb`), an
-address and an integer are at no root: `Mem.Resolve` of `.amb b₁ b₂`
-lands in `b₂`, so a named access through one is judged by its bits
-(`rootP` stops before them). An operand not yet evaluated is at every
-root. -/
-def RootAt (b : C.BlockId) : C.RExpr → Prop
-  | .loc (.blk b' _) _ | .val (.ptr (.blk b' _)) _ => b' = b
-  | .loc (.amb ..) _ | .val (.ptr (.amb ..)) _ | .loc (.addr _) _ | .val (.ptr (.addr _)) _ | .val (.int _) _ => False
-  | .pend _ e => RootAt b e
-  | _ => True
+/-- **`e`'s root variable's block is `b`.** -/
+def RootOf (L : C.Linked) (a : C.Act) (b : C.BlockId) (e : Ast.Expr) : Prop :=
+  ∃ r, (rootL e = some r ∨ rootP e = some r) ∧ varBlock L a r = some b
 
-/-- An evaluated operand `k` of the source operand `e` lies in its root
-variable's block, when `e` has one. -/
+/-- **An operand at a root's block `b`**. Evaluated: a location or
+pointer into `b`, exactly (c-2a-ii settled item 17). An ambiguous
+pointer (`Ptr.amb`), an address, an integer and a call in progress are
+at no root: `Mem.Resolve` of `.amb b₁ b₂` lands in `b₂`, so a named
+access through one is judged by its bits (`rootP` stops before them).
+Not yet evaluated (`.src`, `.op`, `.seqd`): its own source has its root
+in `b`, so its value will be (PROPOSED, c-2a-ii: so that `DesigOK`
+holds along every redex step with no typing). Seen through `.pend`. -/
+def RootAt (L : C.Linked) (a : C.Act) (b : C.BlockId) : C.RExpr → Prop
+  | .loc (.blk b' _) _ | .val (.ptr (.blk b' _)) _ => b' = b
+  | .loc _ _ | .val (.ptr _) _ | .val (.int _) _ | .hole _ => False
+  | .val _ _ => True
+  | .pend _ e => RootAt L a b e
+  | .src e => RootOf L a b e
+  | .op n ty _ => ∃ c l, RootOf L a b ⟨n, ty, c, l⟩
+  | .seqd n ty _ rest => (∃ c l, RootOf L a b ⟨n, ty, c, l⟩) ∧ RootAt L a b rest
+
+/-- An operand `k` of the source operand `e` is at `e`'s root variable's
+block, when `e` has one. -/
 def KidOK (L : C.Linked) (a : C.Act) (e : Ast.Expr) (k : C.RExpr) : Prop :=
-  ∀ r b, (rootL e = some r ∨ rootP e = some r) → varBlock L a r = some b → RootAt b k
+  ∀ b, RootOf L a b e → RootAt L a b k
 
 /-- **D2**, of a runtime expression: at every node, each evaluated
 operand lies in its source's root variable's block (`KidOK`, the
