@@ -14,6 +14,7 @@ static void digest(const unsigned char *p, size_t n, unsigned char *h)
   MD2_CTX c;
   md2_init(&c);
   md2_update(&c, p, n);
+  bench_poison(h, 16, 0x5a);
   md2_final(&c, h);
 }
 
@@ -31,6 +32,7 @@ int main(void)
   md2_init(&c);
   for (i = 0; i < sizeof as; i++)
     md2_update(&c, as + i, 1);
+  bench_poison(one, sizeof one, 0xa5);
   md2_final(&c, one);
   digest(as, sizeof as, h);
   bench_require("bytewise", memcmp(one, h, 16) == 0);

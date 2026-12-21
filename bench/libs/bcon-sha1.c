@@ -14,6 +14,7 @@ static void digest(const unsigned char *p, size_t n, unsigned char *h)
   SHA1_CTX c;
   sha1_init(&c);
   sha1_update(&c, p, n);
+  bench_poison(h, 20, 0x5a);
   sha1_final(&c, h);
 }
 
@@ -31,6 +32,7 @@ int main(void)
   sha1_init(&c);
   for (i = 0; i < sizeof as; i++)
     sha1_update(&c, as + i, 1);
+  bench_poison(one, sizeof one, 0xa5);
   sha1_final(&c, one);
   digest(as, sizeof as, h);
   bench_require("bytewise", memcmp(one, h, 20) == 0);

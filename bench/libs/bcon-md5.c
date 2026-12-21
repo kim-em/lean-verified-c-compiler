@@ -14,6 +14,7 @@ static void digest(const unsigned char *p, size_t n, unsigned char *h)
   MD5_CTX c;
   md5_init(&c);
   md5_update(&c, p, n);
+  bench_poison(h, 16, 0x5a);
   md5_final(&c, h);
 }
 
@@ -31,6 +32,7 @@ int main(void)
   md5_init(&c);
   for (i = 0; i < sizeof as; i++)
     md5_update(&c, as + i, 1);
+  bench_poison(one, sizeof one, 0xa5);
   md5_final(&c, one);
   digest(as, sizeof as, h);
   bench_require("bytewise", memcmp(one, h, 16) == 0);

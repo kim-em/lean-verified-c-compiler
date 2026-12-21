@@ -81,11 +81,12 @@ static void bench_require(const char *what, int ok)
   }
 }
 
-/* Sets the N bytes at P to a pattern no known answer has, so that a check
- * of an output the library did not write fails. */
-static void bench_poison(void *p, size_t n)
+/* Sets the N bytes at P to BYTE before a library call writes them, so
+ * that a check of an output the call did not write fails (two outputs
+ * compared with each other get different bytes). */
+static void bench_poison(void *p, size_t n, int byte)
 {
-  memset(p, 0xa5, n);
+  memset(p, byte, n);
 }
 
 /* Stops the driver (exit 1) if a library call WHAT reported failure. */

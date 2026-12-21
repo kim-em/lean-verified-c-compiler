@@ -24,6 +24,7 @@ exits 0: the page then shows the committed set alone. GITHUB_TOKEN (read
 access to actions) authenticates the API.
 """
 import argparse
+import http.client
 import importlib.util
 import io
 import json
@@ -52,6 +53,8 @@ def _pinned():
 PINNED = _pinned()
 SETS = {"index": list(PINNED.INDEX), "full": list(PINNED.FULL)}
 PINNED_SCHEMA = "lvcc-bench-pinned/1"
+# The errors of an API request: the request, its transport or its body.
+TRANSPORT = (urllib.error.URLError, ValueError, OSError, http.client.HTTPException)
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 WORKFLOW = "nightly.yml"
@@ -140,6 +143,8 @@ def check_artifact(files):
         comp, lvl, size = expected_key(n)
         if generate.bench_key(b) != (comp, lvl) or bool((b.get("protocol") or {}).get("size_only")) != size:
             raise ValueError(f"{n} is not a results file of {comp} {lvl}{' (sizes only)' if size else ''}")
+        if b["protocol"].get("mode") != "target":
+            raise ValueError(f"{n} is not a target-mode run")
         if (b.get("source") or {}).get("commit") != commit:
             raise ValueError(f"{n} was not measured at pinned.json's commit")
     return prov
@@ -153,11 +158,20 @@ def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
     runs = []
     for page in range(1, pages + 1):
         q = urllib.parse.urlencode({"branch": "main", "per_page": str(per_page), "page": str(page)})
-        got = get(f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?{q}").get("workflow_runs") or []
+        try:
+            got = get(f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?{q}").get("workflow_runs") or []
+        except TRANSPORT as e:
+            if page == 1:
+                raise
+            log(f"fetch_pinned: runs page {page} could not be read ({e}); the pages already read stand")
+            break
         runs += got
         if len(got) < per_page:
             break
-    for r in sorted(runs, key=lambda r: r.get("created_at") or "", reverse=True):
+    # Newest measurement first: a run's latest attempt's start (a re-run of
+    # an older run measures again), else its creation.
+    for r in sorted(runs, key=lambda r: max(r.get("run_started_at") or "", r.get("created_at") or ""),
+                    reverse=True):
         rid = r.get("id")
         if r.get("head_branch") != "main" or not isinstance(rid, int):
             continue
@@ -168,7 +182,7 @@ def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
             if not any(j.get("name") == JOB and j.get("conclusion") == "success" for j in jobs):
                 continue
             arts = get(f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100").get("artifacts") or []
-        except (urllib.error.URLError, ValueError, OSError, AttributeError) as e:
+        except TRANSPORT + (AttributeError,) as e:
             log(f"fetch_pinned: run {rid}: skipped (its jobs or artefacts could not be read: {e})")
             continue
         art = [a for a in arts if a.get("name") == f"bench-pinned-{rid}" and not a.get("expired")
@@ -181,14 +195,13 @@ def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
     """Writes the chosen runs' files under OUT; returns the results files'
     paths, the full set's first."""
     chosen = []
-    if os.path.islink(out):
+    if os.path.islink(out.rstrip(os.sep) or out):
         raise ValueError(f"{out} is a symlink")
     for rid, aid in candidates(repo, get, log=log):
         try:
             files = unpack(get(f"/repos/{repo}/actions/artifacts/{aid}/zip", raw=True))
             prov = check_artifact(files)
-        except (ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile, zlib.error, EOFError, OSError,
-                urllib.error.URLError) as e:
+        except TRANSPORT + (KeyError, TypeError, AttributeError, zipfile.BadZipFile, zlib.error, EOFError) as e:
             log(f"fetch_pinned: run {rid}: skipped ({e})")
             continue
         if chosen and prov["set"] != "full":
@@ -220,7 +233,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         paths = fetch(a.repo, a.out)
-    except (urllib.error.URLError, ValueError, OSError) as e:
+    except TRANSPORT as e:
         print(f"::warning::fetch_pinned: the nightly pinned results could not be read ({e}); "
               "the page shows the committed set only", file=sys.stderr)
         return 0

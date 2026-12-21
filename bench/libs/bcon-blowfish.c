@@ -29,8 +29,10 @@ int main(void)
     bench_unhex(vec[k][0], key, 8);
     bench_unhex(vec[k][1], pt, 8);
     blowfish_key_setup(key, &ks, 8);
+    bench_poison(out, sizeof out, 0xa5);
     blowfish_encrypt(pt, out, &ks);
     bench_check("encrypt", out, vec[k][2], 8);
+    bench_poison(back, sizeof back, 0xa5);
     blowfish_decrypt(out, back, &ks);
     bench_require("decrypt", memcmp(back, pt, 8) == 0);
   }

@@ -602,14 +602,14 @@ the repository's x86-64 target (docs/PROFILE.md):
 | Rows | Record | Licence | Driver checks |
 |---|---|---|---|
 | `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | `[b-con-crypto]` (Brad Conte's crypto-algorithms) | public domain | the empty message and "abc" (RFC 1321, NIST's SHA examples for FIPS 180-4, RFC 1319), and 1000 bytes fed one at a time against fed whole |
-| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's three common examples; RFC 4648's six nonempty "foobar" prefixes, encoded and decoded; ROT-13 of "Hello, World!", twice |
+| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's three common examples; RFC 4648's six nonempty "foobar" prefixes, encoded and decoded; ROT-13 of "Hello, World!", twice, and of the alphabet and digits |
 | `bcon-aes`, `bcon-blowfish` | `[b-con-crypto]` | public domain | FIPS 197 appendix C (128-, 192- and 256-bit keys), encrypted and decrypted; three of Eric Young's Blowfish vectors, encrypted and decrypted |
 | `wjcrypt-aes`, `wjcrypt-aes-modes` | `[wjcryptlib]` | Unlicense | FIPS 197 appendix C, encrypted and decrypted; NIST SP 800-38A's AES-128 CBC and OFB examples' first block, and CTR in pieces against whole and inverted |
 | `wjcrypt-md5`, `wjcrypt-rc4`, `wjcrypt-sha256`, `wjcrypt-sha512` | `[wjcryptlib]` | Unlicense | the empty message and "abc", and 1000 bytes fed one at a time against the one-call digest; RC4's three common examples |
 | `tiny-aes` | `[tiny-aes]` | Unlicense | FIPS 197 C.1 (ECB, and decrypted), NIST SP 800-38A's AES-128 CBC and CTR examples' first block |
 | `amosnier-sha256` | `[sha-2]` | Unlicense OR 0BSD | the empty message and "abc", and 1000 bytes written one at a time against the one-call digest |
 | `branchless-utf8` | `[branchless-utf8]` (header only) | Unlicense | one character of each length decoded, an overlong encoding and a surrogate half refused |
-| `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia" and of nothing, and the buffer's halves combined against the whole |
+| `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia" and of nothing, the buffer's halves combined against the whole, and the buffer fed in pieces of 1 to 5,553 bytes (across the 5,552-byte reduction block) |
 
 The other rows are compiled only (they have no driver, so they are not
 linked or run): a backlog of real code, each row that lean-cc does not

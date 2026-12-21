@@ -31,9 +31,10 @@ int main(void)
   for (k = 0; k < 3; k++) {
     bench_unhex(keys[k], key, 16 + 8 * k);
     aes_key_setup(key, ks, 128 + 64 * k);
+    bench_poison(out, sizeof out, 0xa5);
     aes_encrypt(pt, out, ks, 128 + 64 * k);
     bench_check("encrypt", out, cts[k], 16);
-    bench_poison(back, sizeof back);
+    bench_poison(back, sizeof back, 0xa5);
     aes_decrypt(out, back, ks, 128 + 64 * k);
     bench_require("decrypt", memcmp(back, pt, 16) == 0);
   }

@@ -36,6 +36,7 @@ needs actions: read.
 import argparse
 import datetime
 import hashlib
+import http.client
 import math
 import json
 import os
@@ -121,7 +122,12 @@ def pick(repo, get, per_page=50, pages=4):
     for page in range(1, pages + 1):
         q = urllib.parse.urlencode({"branch": "main", "status": "success",
                                     "per_page": str(per_page), "page": str(page)})
-        got = get(f"/repos/{repo}/actions/workflows/{CI_WORKFLOW}/runs?{q}").get("workflow_runs") or []
+        try:
+            got = get(f"/repos/{repo}/actions/workflows/{CI_WORKFLOW}/runs?{q}").get("workflow_runs") or []
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+            if page == 1:
+                raise
+            break  # the pages already read stand
         runs += got
         if len(got) < per_page:
             break
@@ -205,8 +211,8 @@ def wait_idle(max_wait, poll, loadavg=os.getloadavg, sleep=time.sleep, clock=tim
     limit, for at most MAX_WAIT seconds; True if it was reached by then (a
     reading taken after the deadline does not count). RECORD(verdict), if
     given, receives {"reached", "waited_s", "max_wait_s", "loadavg"}."""
-    if not (math.isfinite(max_wait) and max_wait >= 0 and math.isfinite(poll) and poll > 0):
-        raise SystemExit("pinned: wait-idle needs a finite --max-wait of at least 0 and a finite --poll above 0")
+    if not (math.isfinite(max_wait) and max_wait > 0 and math.isfinite(poll) and poll > 0):
+        raise SystemExit("pinned: wait-idle needs a finite --max-wait and --poll above 0")
     t0 = clock()
     done = lambda ok, now, loads: (record and record(dict(reached=ok, waited_s=round(now - t0, 1),
                                                           max_wait_s=max_wait, loadavg=loads)), ok)[1]

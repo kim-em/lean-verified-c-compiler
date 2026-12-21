@@ -6409,14 +6409,27 @@ check("real programs: each record has a licence and its evidence, is used by a r
           and (any(p_.get("record") == r_ for p_ in progs_) or any(w_["record"] == r_ for w_ in libw_.values()))
           and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS)
       and {w_["record"] for w_ in libw_.values()} == LIB_RECORDS)
+# Each library workload's translation units from its record, by name.
+LIB_TUS_ = {
+    "bcon-md5": ["md5.c"], "bcon-sha1": ["sha1.c"], "bcon-sha256": ["sha256.c"], "bcon-md2": ["md2.c"],
+    "bcon-arcfour": ["arcfour.c"], "bcon-base64": ["base64.c"], "bcon-rot13": ["rot-13.c"], "bcon-aes": ["aes.c"],
+    "bcon-blowfish": ["blowfish.c"], "wjcrypt-aes": ["WjCryptLib_Aes.c"],
+    "wjcrypt-aes-modes": ["WjCryptLib_Aes.c", "WjCryptLib_AesCbc.c", "WjCryptLib_AesCtr.c", "WjCryptLib_AesOfb.c"],
+    "wjcrypt-md5": ["WjCryptLib_Md5.c"], "wjcrypt-rc4": ["WjCryptLib_Rc4.c"], "wjcrypt-sha256": ["WjCryptLib_Sha256.c"],
+    "wjcrypt-sha512": ["WjCryptLib_Sha512.c"], "tiny-aes": ["aes.c"], "amosnier-sha256": ["sha-256.c"],
+    "branchless-utf8": [],  # header-only: the driver includes utf8.h
+    "zlib-adler32": ["adler32.c"],
+}
 check("real programs: the nineteen library rows are each the build of the library workload of its name (its "
-      "record's sources and the driver bench/libs/<name>.c), linked and run; every other real row is compiled only",
-      len(libw_) == 19
+      "record's sources, as listed here, and the driver bench/libs/<name>.c), linked and run; every other real row "
+      "is compiled only",
+      len(libw_) == 19 and set(libw_) == set(LIB_TUS_)
       and all(n_ in prow0_ and prow0_[n_].get("bench") == [n_] and prow0_[n_].get("run") is True
               and not {"record", "root", "srcs", "repo_srcs", "driver_calls"} & set(prow0_[n_])
               and libw_[n_]["targets"] is False
               and libw_[n_]["srcs"][-1] == ("repo", f"bench/libs/{n_}.c")
               and all(s_[0] == "cache" and s_[1].startswith(libw_[n_]["record"] + "/") for s_ in libw_[n_]["srcs"][:-1])
+              and [os.path.basename(s_[1]) for s_ in libw_[n_]["srcs"][:-1]] == LIB_TUS_[n_]
               and os.path.isfile(os.path.join(ROOT, "bench", "libs", f"{n_}.c"))
               for n_ in libw_)
       and all(not p_.get("link") and not p_.get("run") and not p_.get("bench")
@@ -7073,11 +7086,26 @@ check("fetch_pinned: a pinned job that succeeded in an earlier attempt of the ru
       len(fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-att"), get=fp_attempts_get_, log=fp_log_.append))
       == len(fp_full_names_))
 fp_good_ = fp_files_("index", "g")
+
+
+def fp_mod_(name_, **proto_):
+    """Configuration NAME_'s valid results file with only these protocol fields changed."""
+    b_ = json.loads(fp_res_(name_, "g"))
+    b_["protocol"] = dict(b_["protocol"], **proto_)
+    return json.dumps(b_)
+
+
+fp_full_good_ = fp_files_("full", "g")
+check("fetch_pinned: a timed file where the sizes file belongs is refused, its protocol otherwise unchanged",
+      fp.check_artifact(fp.unpack(fp_zip_(fp_full_good_)))["set"] == "full"
+      and raises(lambda: fp.check_artifact(fp.unpack(fp_zip_(dict(
+          fp_full_good_, **{"gcc-Os-size.json": fp_mod_("gcc-Os-size", size_only=False)})))), ValueError))
 fp_bad_ = {
     "a results file that is not JSON": dict(fp_good_, **{"gcc-O1.json": "{"}),
     "a results file of another schema": dict(fp_good_, **{"gcc-O1.json": json.dumps({"schema": "x"})}),
     "a results file of another configuration": dict(fp_good_, **{"gcc-O1.json": fp_res_("gcc-O1", "g", like_="gcc-O2")}),
-    "a sizes file where a timed one belongs": dict(fp_good_, **{"gcc-O1.json": fp_res_("gcc-O1", "g", like_="gcc-Os-size")}),
+    "a sizes file where a timed one belongs": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", size_only=True)}),
+    "a not-target-mode run": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", mode="host")}),
     "a results file of another commit": dict(fp_good_, **{"lean-cc-O1.json": fp_res_("lean-cc-O1", "g", "d" * 40)}),
     "a configuration missing": {k_: v_ for k_, v_ in fp_good_.items() if k_ != "clang-O1.json"},
     "an extra configuration": dict(fp_good_, **{"gcc-O2.json": fp_res_("gcc-O2", "g")}),
@@ -7163,7 +7191,38 @@ check("fetch_pinned: an output directory that is a symlink is refused",
       raises(lambda: fp.fetch("o/r", os.path.join(fp_work_, "out-link"),
                               get=fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)},
                                           {110: fp_zip_(fp_files_("full", "full"))}), log=fp_log_.append), ValueError)
+      and raises(lambda: fp.fetch("o/r", os.path.join(fp_work_, "out-link") + os.sep,
+                                  get=fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)},
+                                              {110: fp_zip_(fp_files_("full", "full"))}), log=fp_log_.append),
+                 ValueError)
       and os.listdir(os.path.join(fp_work_, "elsewhere")) == [])
+# The runs list's second page cannot be read: the first page's runs stand;
+# a first page that cannot be read is an error.
+fp_pg_base_ = fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)}, {110: fp_zip_(fp_files_("full", "full"))})
+
+
+def fp_pg_get_(path_, raw=False):
+    if "/actions/workflows/nightly.yml/runs?" in path_ and not re.search(r"[?&]page=1(&|$)", path_):
+        raise urllib.error.HTTPError(path_, 502, "bad gateway", {}, None)
+    return fp_pg_base_(path_, raw)
+
+
+fp_pglog_ = []
+check("fetch_pinned: a runs page after the first that cannot be read keeps the runs already listed; the first page "
+      "that cannot be read is an error",
+      list(fp.candidates("o/r", fp_pg_get_, per_page=1, log=fp_pglog_.append)) == [(11, 110)]
+      and any("page 2 could not be read" in l_ for l_ in fp_pglog_)
+      and raises(lambda: list(fp.candidates("o/r", lambda p_, raw=False: (_ for _ in ()).throw(urllib.error.URLError("down")),
+                                            log=fp_pglog_.append)), urllib.error.URLError))
+# A re-run of an older run measured last: its latest start orders it.
+fp_rr_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-rr"),
+                  get=fp_api_([fp_run_(14, "2026-12-18T00:00:00Z"),
+                               fp_run_(13, "2026-12-17T00:00:00Z", run_started_at="2026-12-19T00:00:00Z")],
+                              {13: fp_ok_, 14: fp_ok_}, {13: fp_art_(13, 130), 14: fp_art_(14, 140)},
+                              {130: fp_zip_(fp_files_("index", "rerun")), 140: fp_zip_(fp_files_("index", "older"))}),
+                  log=fp_log_.append)
+check("fetch_pinned: runs are ordered by their latest attempt's start (a re-run of an older run is the newer measurement)",
+      {os.path.basename(os.path.dirname(x_)) for x_ in fp_rr_} == {"13"})
 with open(os.path.join(ROOT, ".github", "workflows", "tracker.yml"), encoding="utf-8") as f:
     tw_ = f.read()
 check("tracker.yml: the build job reads the nightly pinned results (actions: read) and gives them to generate.py after "
@@ -7197,7 +7256,8 @@ check("generate: a workload is compared on the repository inputs it reads (its s
       gen.workload_repo_inputs("fib") == ["scripts/tracker/classics/fib.c"]
       and gen.workload_repo_inputs("bcon-aes") == ["bench/libs/bcon-aes.c", "bench/libs/bench_lib.h"]
       and gen.workload_repo_inputs("embench-md5sum") == ["bench/embench/harness.c", "bench/embench/support.h"]
-      and gen.workload_repo_inputs("lua-tables") == ["bench/lua/tables.lua"]
+      # tables.lua may load its siblings (LUA_INIT, require): all of them.
+      and gen.workload_repo_inputs("lua-tables") == ["bench/lua/objects.lua", "bench/lua/tables.lua"]
       and gen.workload_repo_inputs("no-such-workload") == list(br.REPO_INPUTS))
 # The index: the files its runtime columns read, and † on a ratio from a
 # file that is not protocol-grade.

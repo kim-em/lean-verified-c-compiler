@@ -20,15 +20,19 @@ int main(void)
   struct Sha_256 s;
   unsigned long pass;
   size_t i;
+  bench_poison(h, sizeof h, 0x5a);
   calc_sha_256(h, "", 0);
   bench_check("empty", h, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 32);
+  bench_poison(h, sizeof h, 0x5a);
   calc_sha_256(h, "abc", 3);
   bench_check("abc", h, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", 32);
   memset(as, 'a', sizeof as);
+  bench_poison(one, sizeof one, 0xa5);
   sha_256_init(&s, one);
   for (i = 0; i < sizeof as; i++)
     sha_256_write(&s, as + i, 1);
   sha_256_close(&s);
+  bench_poison(h, sizeof h, 0x5a);
   calc_sha_256(h, as, sizeof as);
   bench_require("bytewise", memcmp(one, h, 32) == 0);
   if (bench_kat_verdict())

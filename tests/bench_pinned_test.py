@@ -91,6 +91,7 @@ check("pinned pick: the newest successful run on main (a push or a dispatch) who
       "is on main (not a failed run, another branch, another event, an expired artefact or a commit off main)",
       pinned.pick(REPO, get) == (A, 1)
       and any("branch=main" in c and "status=success" in c for c in calls))
+import urllib.error  # noqa: E402
 # A second page is read when the first is full.
 p2 = {"n": 0}
 
@@ -103,11 +104,35 @@ def paged(path):
 
 
 check("pinned pick: the runs are read page by page", pinned.pick(REPO, paged, per_page=1, pages=3) == (A, 99))
+
+
+def page2_err(path):
+    if "/actions/workflows/ci.yml/runs?" in path:
+        if re.search(r"[?&]page=1(&|$)", path):
+            return {"workflow_runs": [run_(98, A, "x")]}
+        raise urllib.error.HTTPError(path, 502, "bad gateway", {}, None)
+    return fake_api([], {98: art}, {A: "ahead"})[0](path)
+
+
+def raises_any(f):
+    try:
+        f()
+    except (SystemExit, urllib.error.URLError):
+        return True
+    return False
+
+
+def page1_err(path):
+    raise urllib.error.HTTPError(path, 502, "bad gateway", {}, None)
+
+
+check("pinned pick: a later page that cannot be read keeps the pages already read; a first page that cannot is an error",
+      pinned.pick(REPO, page2_err, per_page=1, pages=3) == (A, 98)
+      and raises_any(lambda: pinned.pick(REPO, page1_err, per_page=1, pages=3)))
 get, _ = fake_api([run_(1, A, "x"), run_(2, B, "y", event="workflow_dispatch")], {1: art, 2: art},
                   {A: "ahead", B: "identical"})
 check("pinned pick: a dispatched CI run on main counts (it refreshes an expired artefact)",
       pinned.pick(REPO, get) == (B, 2))
-import urllib.error  # noqa: E402
 
 
 def gone(path):
@@ -147,12 +172,18 @@ check("pinned stamp: the commit and the binary's sha256",
 check("pinned verify: the artefact of the checkout's commit passes and its binary is made executable",
       pinned.verify(art_dir, repo) == exe and os.stat(exe).st_mode & stat.S_IXUSR)
 subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "2"], check=True, env=env)
+EXE_BODY = open(exe).read()
 check("pinned verify: an artefact of another commit is refused before anything is measured",
       raises(lambda: pinned.verify(art_dir, repo)))
 pinned.stamp(art_dir, repo)
 with open(exe, "a") as f:
     f.write("# changed\n")
 check("pinned verify: a binary whose sha256 is not the stamped one is refused", raises(lambda: pinned.verify(art_dir, repo)))
+# Restored and restamped, so the missing commit is the only defect.
+with open(exe, "w") as f:
+    f.write(EXE_BODY)
+pinned.stamp(art_dir, repo)
+check("pinned verify: the restored artefact passes again", pinned.verify(art_dir, repo) == exe)
 os.remove(os.path.join(art_dir, "commit"))
 check("pinned verify: an artefact without its commit is refused", raises(lambda: pinned.verify(art_dir, repo)))
 
@@ -186,7 +217,7 @@ check("pinned wait-idle: no sleep passes the bound (a 1 s bound with a 30 s poll
 
 check("pinned wait-idle: a bound or poll that is not finite and positive is refused",
       all(raises(lambda mw=mw, po=po: pinned.wait_idle(mw, po, loadavg=lambda: [0, 0, 0], sleep=lambda s: None))
-          for mw, po in ((float("nan"), 30), (-1, 30), (60, 0), (60, float("inf")))))
+          for mw, po in ((float("nan"), 30), (-1, 30), (0, 30), (60, 0), (60, float("inf")))))
 recs = []
 c = Clock()
 pinned.wait_idle(60, 30, loadavg=lambda: [1.5, 1.5, 1.5], sleep=c.sleep, clock=c, log=lambda m: None, record=recs.append)
@@ -282,6 +313,20 @@ check("pinned measure: pinned.json names the set, its configurations, the commit
 libs = [w for w in run.WORKLOADS if w["suite"] == "Libraries"]
 exp = run.load_expected()
 manifest = open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8").read()
+# Each library workload's translation units from its record, by name.
+LIB_TUS = {
+    "bcon-md5": ["md5.c"], "bcon-sha1": ["sha1.c"], "bcon-sha256": ["sha256.c"], "bcon-md2": ["md2.c"],
+    "bcon-arcfour": ["arcfour.c"], "bcon-base64": ["base64.c"], "bcon-rot13": ["rot-13.c"], "bcon-aes": ["aes.c"],
+    "bcon-blowfish": ["blowfish.c"], "wjcrypt-aes": ["WjCryptLib_Aes.c"],
+    "wjcrypt-aes-modes": ["WjCryptLib_Aes.c", "WjCryptLib_AesCbc.c", "WjCryptLib_AesCtr.c", "WjCryptLib_AesOfb.c"],
+    "wjcrypt-md5": ["WjCryptLib_Md5.c"], "wjcrypt-rc4": ["WjCryptLib_Rc4.c"], "wjcrypt-sha256": ["WjCryptLib_Sha256.c"],
+    "wjcrypt-sha512": ["WjCryptLib_Sha512.c"], "tiny-aes": ["aes.c"], "amosnier-sha256": ["sha-256.c"],
+    "branchless-utf8": [],  # header-only: the driver includes utf8.h
+    "zlib-adler32": ["adler32.c"],
+}
+check("library workloads: the translation units of each library, as listed here, then the driver",
+      {w["name"]: [os.path.basename(s[1]) for s in w["srcs"][:-1]] for w in libs} == LIB_TUS
+      and all(s[0] == "cache" and s[1].startswith(w["record"] + "/") for w in libs for s in w["srcs"][:-1]))
 check("library workloads: nineteen, each named after its row, outside the targets, its driver bench/libs/<name>.c "
       "last among its sources and a repository input, with an expected value, from a record of kind bench",
       len(libs) == 19 == len(run.LIBRARIES)

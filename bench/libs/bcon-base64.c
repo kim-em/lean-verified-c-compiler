@@ -24,11 +24,11 @@ int main(void)
   size_t n, m;
   int k;
   for (k = 0; k < 6; k++) {
-    bench_poison(out, sizeof out);
+    bench_poison(out, sizeof out, 0xa5);
     n = base64_encode((const BYTE *)"foobar", out, (size_t)k + 1, 0);
     bench_must("base64_encode length", n == strlen(enc[k]));
     bench_require(enc[k], memcmp(out, enc[k], n) == 0);
-    bench_poison(back, sizeof back);
+    bench_poison(back, sizeof back, 0xa5);
     m = base64_decode((const BYTE *)enc[k], back, strlen(enc[k]));
     bench_require("decode", m == (size_t)k + 1 && memcmp(back, "foobar", m) == 0);
   }

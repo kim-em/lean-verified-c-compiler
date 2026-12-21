@@ -48,8 +48,10 @@ static unsigned char *put(unsigned char *p, uint32_t cp)
 static void one(const char *what, const char *hex, size_t n, uint32_t want, int bad)
 {
   unsigned char s[8] = {0}, *next;
-  uint32_t c;
-  int e;
+  /* Sentinels the decoder must overwrite: a code point no vector has, and
+   * an error flag of the opposite verdict. */
+  uint32_t c = 0xfffffffful;
+  int e = bad ? 0 : 1;
   bench_unhex(hex, s, n);
   next = utf8_decode(s, &c, &e);
   bench_require(what, bad ? e != 0 : (e == 0 && c == want && next == s + n));

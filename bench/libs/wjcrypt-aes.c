@@ -32,9 +32,10 @@ int main(void)
   for (k = 0; k < 3; k++) {
     bench_unhex(keys[k], key, 16 + 8 * k);
     bench_must("AesInitialise", AesInitialise(&c, key, 16 + 8 * k) == 0);
+    bench_poison(out, sizeof out, 0xa5);
     AesEncrypt(&c, pt, out);
     bench_check("encrypt", out, cts[k], 16);
-    bench_poison(back, sizeof back);
+    bench_poison(back, sizeof back, 0xa5);
     AesDecrypt(&c, out, back);
     bench_require("decrypt", memcmp(back, pt, 16) == 0);
   }

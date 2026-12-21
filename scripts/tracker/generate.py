@@ -436,7 +436,8 @@ def workload_repo_inputs(workload):
     read, as far as bench/run.py's table says: its repository sources and
     arguments, the REPO_INPUTS in a repository include directory of it, and
     the headers among them in the directory of one of its repository
-    sources (which that source can include as "..."). Every REPO_INPUT for a name the table does not have,
+    sources (which that source can include as "...") and the REPO_INPUTS
+    beside a repository argument. Every REPO_INPUT for a name the table does not have,
     so that an unknown workload is never compared on fewer fingerprints."""
     ws = [w for w in bench_run().WORKLOADS if w["name"] == workload]
     if not ws:
@@ -446,7 +447,10 @@ def workload_repo_inputs(workload):
     used = repo(w["srcs"]) + repo(w.get("args", []))
     incs = set(repo(w.get("incs", [])))
     srcdirs = {os.path.dirname(x) for x in repo(w["srcs"])}
-    return sorted(set(used) | {x for x in repo_inputs() if os.path.dirname(x) in incs
+    # A repository file given as an argument may load its siblings (a Lua
+    # script, through LUA_INIT or require): every REPO_INPUT beside one.
+    argdirs = {os.path.dirname(x) for x in repo(w.get("args", []))}
+    return sorted(set(used) | {x for x in repo_inputs() if os.path.dirname(x) in incs | argdirs
                                or (x.endswith(".h") and os.path.dirname(x) in srcdirs)})
 
 
@@ -1350,7 +1354,7 @@ LIB_CALLS = {
     "bcon-base64": ("RFC 4648's six nonempty examples (the prefixes of \"foobar\"), each through <code>base64_encode</code> and "
                     "<code>base64_decode</code>", "one <code>base64_encode</code> of the buffer and one "
                     "<code>base64_decode</code> of the encoding, its length and contents compared with the buffer's"),
-    "bcon-rot13": ("<code>rot13</code> of \"Hello, World!\", twice", "one <code>rot13</code> of a 65 536-character "
+    "bcon-rot13": ("<code>rot13</code> of \"Hello, World!\", twice, and of both alphabets with digits and punctuation", "one <code>rot13</code> of a 65 536-character "
                    "string"),
     "bcon-aes": ("FIPS-197 appendix C's AES-128, -192 and -256 examples through <code>aes_key_setup</code>, "
                  "<code>aes_encrypt</code> and <code>aes_decrypt</code>", "<code>aes_key_setup</code> of a 128-bit key "
@@ -1392,8 +1396,9 @@ LIB_CALLS = {
     "branchless-utf8": ("<code>utf8_decode</code> of one character of each length and of an overlong encoding and a "
                         "surrogate half (each valid one returning the address after its character)",
                         "<code>utf8_decode</code> of every character of a valid UTF-8 text of about 54 KB"),
-    "zlib-adler32": ("<code>adler32</code> of \"Wikipedia\" and of nothing, and <code>adler32_combine</code> of the "
-                     "buffer's halves' checksums against <code>adler32</code> of the whole",
+    "zlib-adler32": ("<code>adler32</code> of \"Wikipedia\" and of nothing, <code>adler32_combine</code> of the "
+                     "buffer's halves' checksums and <code>adler32</code> continued over the buffer in pieces, each "
+                     "against <code>adler32</code> of the whole",
                      "one <code>adler32</code> of the buffer, continuing the running checksum"),
 }
 # How a library driver's pass feeds the next (bench/libs/); the others

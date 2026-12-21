@@ -27,6 +27,7 @@ int main(void)
   for (k = 0; k < 3; k++) {
     n = strlen(vec[k][1]);
     arcfour_key_setup(state, (const BYTE *)vec[k][0], (int)strlen(vec[k][0]));
+    bench_poison(out, sizeof out, 0xa5);
     arcfour_generate_stream(state, out, n);
     for (i = 0; i < n; i++)
       out[i] ^= (BYTE)vec[k][1][i];

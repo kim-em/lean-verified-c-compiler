@@ -14,6 +14,7 @@ static void digest(const unsigned char *p, size_t n, unsigned char *h)
   SHA256_CTX c;
   sha256_init(&c);
   sha256_update(&c, p, n);
+  bench_poison(h, 32, 0x5a);
   sha256_final(&c, h);
 }
 
@@ -31,6 +32,7 @@ int main(void)
   sha256_init(&c);
   for (i = 0; i < sizeof as; i++)
     sha256_update(&c, as + i, 1);
+  bench_poison(one, sizeof one, 0xa5);
   sha256_final(&c, one);
   digest(as, sizeof as, h);
   bench_require("bytewise", memcmp(one, h, 32) == 0);
