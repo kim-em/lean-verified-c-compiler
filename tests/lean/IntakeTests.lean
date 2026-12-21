@@ -4073,7 +4073,7 @@ private def vlaTyped? (src : String) : Option (Bool × Bool × Bool × Bool) :=
 
 /-- `x`, read. -/
 private def rd (x : String) (q : QualType := intQ) : Expr :=
-  ex (.conv .lvalue (.mk (.var (.local x)) q .lvalue (at_ "t.c")) false false) q
+  ex (.conv .lvalue (.mk (.var (.local x)) q .lvalue (at_ "t.c")) false false []) q
 
 /-- `Scoped.check` of `int f(void) { body }`. -/
 private def scopedBody (body : Stmt) : Bool :=
