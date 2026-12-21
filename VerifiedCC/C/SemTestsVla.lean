@@ -2186,7 +2186,7 @@ theorem alloca_unfolds (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem)
 /-- The operand `8` of `int f(void) { return __builtin_alloca(8) != 0; }`
 as the frontend gives it (`SemTestsVlaFrontend.frontend_alloca_return8`):
 the `int` constant converted to `unsigned long` as by assignment. -/
-def eightE : Ast.Expr := .mk (.conv .assign (.mk (.intConst 8) intTy .rvalue default) false false) ulongTy .rvalue default
+def eightE : Ast.Expr := .mk (.conv .assign (.mk (.intConst 8) intTy .rvalue default) false false []) ulongTy .rvalue default
 
 /-- **The constructor boundary**: the rules are for the plain node only.
 An embedder builtin named `__builtin_alloca` (the route before
@@ -2478,7 +2478,7 @@ theorem alloca_held_read_drop (m m' : Mem) (x : Val) :
   | compoundRead _ _ _ _ _ hnr => exact hnr alloca_ready
 
 /-- `1`, `__builtin_alloca`'s operand, converted to `size_t`. -/
-def oneUE : Ast.Expr := .mk (.conv .assign (.mk (.intConst 1) intTy .rvalue default) false false) ulongTy .rvalue default
+def oneUE : Ast.Expr := .mk (.conv .assign (.mk (.intConst 1) intTy .rvalue default) false false []) ulongTy .rvalue default
 
 /-! ### `__builtin_alloca` in an expression, step by step
 
@@ -2532,7 +2532,7 @@ def nV : Ast.Expr := .mk (.var (.local "n")) intTy .lvalue default
 /-- `n++`. -/
 def incN : ExprNode := .incDec false true nV (.signed 32) intTy false
 /-- `0`, a null pointer constant converted to `void *`. -/
-def nullE : Ast.Expr := rv (.conv .nullToPointer (rv (.intConst 0) intTy) false false) voidPtrTy
+def nullE : Ast.Expr := rv (.conv .nullToPointer (rv (.intConst 0) intTy) false false []) voidPtrTy
 /-- `e != 0` for a `void *` `e`. -/
 def neNull (e : Ast.Expr) : ExprNode := .cmp .ne .pointer e nullE false
 
@@ -2559,7 +2559,7 @@ theorem n_inc : Red XN (.op incN intTy [.loc (.blk 0 0) []]) (mInt 1) (.val (.in
 /-! ### `n = (__builtin_alloca(n++) != 0)` -/
 
 /-- `__builtin_alloca(n++)`, its operand converted to `size_t`. -/
-def incOpnd : Ast.Expr := rv (.conv .assign (rv incN intTy) false false) ulongTy
+def incOpnd : Ast.Expr := rv (.conv .assign (rv incN intTy) false false []) ulongTy
 def allocInc : Ast.Expr := rv (allocaN #[incOpnd]) voidPtrTy
 /-- `n = (__builtin_alloca(n++) != 0)`. -/
 def assignN : ExprNode := .assign nV (rv (neNull allocInc) intTy)
@@ -2573,8 +2573,8 @@ theorem n_loc (m : Mem) : Red XN (.src nV) m (.loc (.blk 0 0) []) m := .localVar
 that is one. -/
 theorem to_ulong {X : Ctx} (e : Ast.Expr) (he : e.ty = intTy) (v : Int) (hc : convInt X.L.target .ulong v = v)
     (fp : Footprint) (m : Mem) :
-    Red X (.op (.conv .assign e false false) ulongTy [.val (.int v) fp]) m (.val (.int v) fp) m := by
-  have := Red.conv (X := X) (k := .assign) (e := e) (cst := false) (fe := false) (ty := ulongTy) (fp := fp) (m := m)
+    Red X (.op (.conv .assign e false false []) ulongTy [.val (.int v) fp]) m (.val (.int v) fp) m := by
+  have := Red.conv (X := X) (k := .assign) (e := e) (cst := false) (fe := false) (rp := []) (ty := ulongTy) (fp := fp) (m := m)
     (Conv.int (k₁ := .int) (k₂ := .ulong) (v := v) (.inr (.inr (.inr (.inl rfl)))) (by rw [he]; rfl) rfl)
   rw [hc] at this; exact this
 
@@ -2607,7 +2607,7 @@ theorem ne_null {X : Ctx} (m : Mem) (b : BlockId) (blk : Block) (hb : m.blocks b
       (not_mayAlias_null m b blk hb))
 
 /-- `nullE`, from its source: the constant 0 converted to a null pointer. -/
-def nullConvN : ExprNode := .conv .nullToPointer (rv (.intConst 0) intTy) false false
+def nullConvN : ExprNode := .conv .nullToPointer (rv (.intConst 0) intTy) false false []
 
 /-! ### `n = (__builtin_alloca(n++) != 0)`, run -/
 
@@ -2965,7 +2965,7 @@ def uV : Ast.Expr := .mk (.var (.local "u")) usTy .lvalue default
 def uI : Ast.Expr := .mk (.member uV 1 0) intTy .lvalue default
 def uS : Ast.Expr := .mk (.member uV 1 1) shortTy .lvalue default
 /-- `u.s = 1`. -/
-def oneS : Ast.Expr := rv (.conv .assign (rv (.intConst 1) intTy) false false) shortTy
+def oneS : Ast.Expr := rv (.conv .assign (rv (.intConst 1) intTy) false false []) shortTy
 def asgS : Ast.Expr := rv (.assign uS oneS) shortTy
 /-- `flag ? (__builtin_alloca(1) != 0) : 2147483647`, `flag` the `int` constant `f`. -/
 def armE (f : Int) : Ast.Expr :=
@@ -2995,7 +2995,7 @@ theorem u_loc (m : Mem) : Red XU (.src uV) m (.loc (.blk 0 0) []) m := .localVar
 
 /-- The `int` constant 1 converted to `short` as by assignment. -/
 theorem to_short (e : Ast.Expr) (he : e.ty = intTy) (fp : Footprint) (m : Mem) :
-    Red XU (.op (.conv .assign e false false) shortTy [.val (.int 1) fp]) m (.val (.int 1) fp) m :=
+    Red XU (.op (.conv .assign e false false []) shortTy [.val (.int 1) fp]) m (.val (.int 1) fp) m :=
   Red.conv (Conv.int (k₁ := .int) (k₂ := .short) (v := 1) (.inr (.inr (.inr (.inl rfl)))) (by rw [he]; rfl) rfl)
 
 /-- `u` after `u.s = 1`. -/
@@ -3199,7 +3199,7 @@ open Lean Elab Tactic VerifiedCC.C.SemTestsSmallGapsFrontend
 /-- `e` with its source positions dropped, for the nodes of the fixtures. -/
 partial def noLocV : Ast.Expr → Ast.Expr
   | .mk n ty cat _ => .mk (match n with
-    | .conv k e a b => .conv k (noLocV e) a b
+    | .conv k e a b r => .conv k (noLocV e) a b r
     | .cmp o k a b f => .cmp o k (noLocV a) (noLocV b) f
     | .builtin b args nm fe => .builtin b (args.map noLocV) nm fe
     | .comma a b => .comma (noLocV a) (noLocV b)

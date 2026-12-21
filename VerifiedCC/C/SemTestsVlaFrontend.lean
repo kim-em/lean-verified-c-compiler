@@ -549,7 +549,7 @@ theorem frontend_alloca_return8 : True := by
     check (a.ty == .mk (.pointer (.mk .void {} none)) {} none && a.cat == .rvalue) "result type"
     let #[n] := args | .error "not one operand"
     -- `8`, an `int` constant, converted to `size_t` as by assignment.
-    let .conv .assign i false false := n.node | .error s!"operand: {repr n}"
+    let .conv .assign i false false _ := n.node | .error s!"operand: {repr n}"
     check (n.ty == ulongQ && n.cat == .rvalue && i.node == .intConst 8 && i.ty == .mk (.int .int) {} none &&
       i.cat == .rvalue) s!"operand: {repr n}"
   trivial
