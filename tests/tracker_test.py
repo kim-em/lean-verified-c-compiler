@@ -319,14 +319,11 @@ check("classify: a qualified type is refused for what is not const",
       == "unclassified"
       and gen.classify("slice.type", "'x' in 'f' has type 'const volatile int', outside", rules) == "volatile"
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
-# The #221 interim refusals are provenance work (decision 52); GNU
-# arithmetic on 'void *' is a GNU extension.
+# The #221 interim refusals are provenance work (decision 52; its back-cast
+# refusal, a slice.conv, went in #361's P2); GNU arithmetic on 'void *' is
+# a GNU extension.
 check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size refusal (unclassified)",
-      gen.classify("slice.conv", "a conversion to 'pointer to a structure or union type' of a pointer that is "
-                   "neither of that type nor a pointer read from an object or returned by a call (an address, "
-                   "pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance",
-                   rules) == "provenance"
-      and gen.classify("slice.pun", "a type-changing pointer conversion used inline for an access", rules)
+      gen.classify("slice.pun", "a type-changing pointer conversion used inline for an access", rules)
       == "provenance"
       and gen.classify("slice.expr", "a pointer conversion of a conditional whose arms the semantics classifies "
                        "differently (one a member access, the other a possible representation access) is "
