@@ -3649,11 +3649,12 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
 -- to double is refused, one of a positive length is in; initialising a
 -- subobject pointing to an incomplete or zero-length array of double is
 -- refused, and one pointing to an array of one is in.
-#guard (pairs? "extern double *a[]; double **f(void) { return a; }").map
-    (·.contains ("slice.type", "the global 'a' has type 'array of pointer to double', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)")) == some true
+#guard (pairs? "double **f(double *(*q)[]) { return *q; }").map
+    (·.any fun (i, m) => i == "slice.type" && (m.splitOn "has type 'pointer to array of pointer to double'").length == 2) == some true
+#guard ids? "double **f(double *(*q)[1]) { return *q; }" == some []
 #guard (pairs? "double *a[0]; double **f(void) { return a; }").map
     (·.any fun (i, m) => i == "slice.type" && (m.splitOn "has type 'array of pointer to double'").length == 2) == some true
-#guard ids? "extern double *a[1]; double **f(void) { return a; }" == some []
+#guard ids? "double *a[1]; double **f(void) { return a; }" == some []
 #guard (pairs? "int f(void) { struct S { double (*p)[]; } s = {0}; return s.p == 0; }").map
     (·.contains ("slice.init", "an initialiser of a subobject of type 'pointer to array of double' is outside the slice")) == some true
 #guard (pairs? "int f(void) { struct S { double (*p)[0]; } s = {0}; return s.p == 0; }").map
