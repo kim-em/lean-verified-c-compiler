@@ -46,15 +46,6 @@ theorem siftL_step {a : Arr} {i n : Nat} (h : 2 * i + 1 < n) (hk : ¬ (a (child 
 
 /-! ### The loop body's statements -/
 
-/-- The loop body's statements after `c` has its final value: the test
-of the keys, the exchange, and `i = c`. -/
-abbrev siftTail (lk li' lc' la lh₁ lb lh₂ lh₃ ld lh₄ le : List SrcPos) : List Stmt :=
-  [.ite (geKeys li' lc' lk) (.ret none) .null,
-    .expr (asgRec (lvT la[0]!) (heapE (rdI "i" la[1]! la[2]!) lh₁) la[3]! la[4]!),
-    .expr (asgRec (heapE (rdI "i" lb[0]! lb[1]!) lh₂) (heapE (rdI "c" lb[2]! lb[3]!) lh₃) lb[4]! lb[5]!),
-    .expr (asgRec (heapE (rdI "c" ld[0]! ld[1]!) lh₄) (lvT ld[2]!) ld[3]! ld[4]!),
-    .expr (asgIC le)]
-
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {u bs bh : Nat}
 

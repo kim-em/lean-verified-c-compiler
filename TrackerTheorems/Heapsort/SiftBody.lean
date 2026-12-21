@@ -117,16 +117,20 @@ abbrev geKeys (li lc : List SrcPos) (l : List SrcPos) : Expr :=
 /-- `i = c`. -/
 abbrev asgIC (l : List SrcPos) : Expr := .mk (.assign (lvI "i" l[0]!) (rdI "c" l[1]! l[2]!)) tInt .rvalue l[3]!
 
-/-- **The loop body of `sift`**, a block declaring `c` and `t`. -/
-abbrev siftLoopBody (lc lt lg l₁ lr lr' : List SrcPos) (l₂ l₃ : SrcPos) (lk li' lc' : List SrcPos)
-    (la lh₁ lb lh₂ lh₃ ld lh₄ le : List SrcPos) : Stmt :=
-  .block #["c", "t"] #[initC lc, initT lt, .ite (geCN lg) (.ret none) .null,
-    .ite (rightE l₁ lr lr') (.expr (incC l₂ l₃)) .null,
-    .ite (geKeys li' lc' lk) (.ret none) .null,
+/-- The loop body's statements after `c` has its final value: the test
+of the keys, the exchange, and `i = c`. -/
+abbrev siftTail (lk li' lc' la lh₁ lb lh₂ lh₃ ld lh₄ le : List SrcPos) : List Stmt :=
+  [.ite (geKeys li' lc' lk) (.ret none) .null,
     .expr (asgRec (lvT la[0]!) (heapE (rdI "i" la[1]! la[2]!) lh₁) la[3]! la[4]!),
     .expr (asgRec (heapE (rdI "i" lb[0]! lb[1]!) lh₂) (heapE (rdI "c" lb[2]! lb[3]!) lh₃) lb[4]! lb[5]!),
     .expr (asgRec (heapE (rdI "c" ld[0]! ld[1]!) lh₄) (lvT ld[2]!) ld[3]! ld[4]!),
     .expr (asgIC le)]
+
+/-- **The loop body of `sift`**, a block declaring `c` and `t`. -/
+abbrev siftLoopBody (lc lt lg l₁ lr lr' : List SrcPos) (l₂ l₃ : SrcPos) (lk li' lc' : List SrcPos)
+    (la lh₁ lb lh₂ lh₃ ld lh₄ le : List SrcPos) : Stmt :=
+  .block #["c", "t"] ⟨[initC lc, initT lt, .ite (geCN lg) (.ret none) .null,
+    .ite (rightE l₁ lr lr') (.expr (incC l₂ l₃)) .null] ++ siftTail lk li' lc' la lh₁ lb lh₂ lh₃ ld lh₄ le⟩
 
 /-- `sift`'s declaration. -/
 def siftDecl : FunctionDecl := (program.functions.toList.find? (·.symbol == "sift")).get!
