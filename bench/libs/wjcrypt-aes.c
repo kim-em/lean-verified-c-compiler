@@ -34,6 +34,7 @@ int main(void)
     bench_must("AesInitialise", AesInitialise(&c, key, 16 + 8 * k) == 0);
     AesEncrypt(&c, pt, out);
     bench_check("encrypt", out, cts[k], 16);
+    bench_poison(back, sizeof back);
     AesDecrypt(&c, out, back);
     bench_require("decrypt", memcmp(back, pt, 16) == 0);
   }

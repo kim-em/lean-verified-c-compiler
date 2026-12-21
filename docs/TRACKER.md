@@ -347,7 +347,8 @@ not match shows no ratio, and each program page lists the files it read
 (*Benchmark results*). A target-mode median is a
 protocol measurement, valid as far as its run met the protocol's
 conditions (`docs/BENCHMARKS.md`; the page checks only the idle rule's
-recorded load averages, *Benchmark results*); a median
+recorded load averages, a nightly run's idle wait, and each workload's
+spread, *Benchmark results*); a median
 from a smoke-mode (or unrecorded-mode) file is labelled so next to its
 value, and the index never uses it in a ratio. The host runtimes above are not a substitute for either. The index's runtime columns, and the
 program pages' ratios, appear once a `lean-cc` results file is given;
@@ -590,7 +591,8 @@ row is linked and run like any other, its output compared with gcc's,
 and its runtime is measured under the benchmark protocol, so the index's
 runtime columns show it once the results files read hold matching
 successful measurements of it (the committed sample predates these
-workloads: until the first nightly run they show "—"). Each driver checks the library against the
+workloads: they show "—" until a tracker deployment after the first
+successful nightly run reads its results). Each driver checks the library against the
 published test vectors of its algorithm (or, for ROT-13 and
 branchless-utf8's errors, expectations computed independently), exits 1
 on a mismatch, then runs the library over a 64 KiB buffer (the workload's
@@ -599,7 +601,7 @@ the repository's x86-64 target (docs/PROFILE.md):
 
 | Rows | Record | Licence | Driver checks |
 |---|---|---|---|
-| `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | `[b-con-crypto]` (Brad Conte's crypto-algorithms) | public domain | the empty message and "abc" (RFC 1321, FIPS 180-4, RFC 1319), and 1000 bytes fed one at a time against fed whole |
+| `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | `[b-con-crypto]` (Brad Conte's crypto-algorithms) | public domain | the empty message and "abc" (RFC 1321, NIST's SHA examples for FIPS 180-4, RFC 1319), and 1000 bytes fed one at a time against fed whole |
 | `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's three common examples; RFC 4648's six nonempty "foobar" prefixes, encoded and decoded; ROT-13 of "Hello, World!", twice |
 | `bcon-aes`, `bcon-blowfish` | `[b-con-crypto]` | public domain | FIPS 197 appendix C (128-, 192- and 256-bit keys), encrypted and decrypted; three of Eric Young's Blowfish vectors, encrypted and decrypted |
 | `wjcrypt-aes`, `wjcrypt-aes-modes` | `[wjcryptlib]` | Unlicense | FIPS 197 appendix C, encrypted and decrypted; NIST SP 800-38A's AES-128 CBC and OFB examples' first block, and CTR in pieces against whole and inverted |

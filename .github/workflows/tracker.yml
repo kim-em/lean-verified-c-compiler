@@ -253,8 +253,9 @@ jobs:
       # (the committed sample set), then the newest nightly pinned run's
       # (scripts/tracker/fetch_pinned.py; and the newest full set's, if that
       # run measured only the index set), which the page reads in their
-      # place where they have a workload. If none can be read, the page
-      # shows the committed set and says so.
+      # place where they have a workload. If none can be read, the step
+      # warns, and the page shows the committed set, naming the files it
+      # read.
       - name: Fetch the nightly pinned results
         env:
           GITHUB_TOKEN: ${{ github.token }}

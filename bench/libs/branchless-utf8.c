@@ -10,15 +10,19 @@
  * over a valid UTF-8 text of about 54 KB (code points of every length
  * drawn from the buffer's bytes, followed by the zero bytes the decoder
  * may read past the end), each code point and error folded into a
- * checksum that runs across the passes; after each pass one ASCII
- * character of the text, chosen by the checksum, is replaced by another
- * the checksum picks, so that each pass decodes a different text.
+ * checksum that runs across the passes, each decode required to return
+ * the address after its character (else exit 1); after each pass one
+ * ASCII character of the text, chosen by the checksum, is replaced by a
+ * different ASCII character the checksum picks, so that each pass decodes
+ * a different text.
  */
 #include "bench_lib.h"
 #include "utf8.h"
 
 static unsigned char text[BENCH_BUF + 4];
 static size_t ascii[BENCH_BUF];
+/* Each character's length, in order. */
+static unsigned char width[BENCH_BUF];
 
 /* Appends the UTF-8 encoding of CP at P; returns the byte after it. */
 static unsigned char *put(unsigned char *p, uint32_t cp)
@@ -57,7 +61,7 @@ int main(void)
   unsigned long pass;
   uint32_t c, sum = 0;
   int e;
-  size_t i, nascii = 0;
+  size_t i, k, nascii = 0, nchars = 0;
   one("1 byte", "24", 1, 0x24, 0);
   one("2 bytes", "c2a2", 2, 0xa2, 0);
   one("3 bytes", "e282ac", 3, 0x20ac, 0);
@@ -82,15 +86,24 @@ int main(void)
       cp = 1;
     if (cp < 0x80)
       ascii[nascii++] = (size_t)(p - text);
-    p = put(p, cp);
+    end = put(p, cp);
+    width[nchars++] = (unsigned char)(end - p);
+    p = end;
   }
   end = p;
   for (pass = 0; pass < BENCH_PASSES; pass++) {
-    for (p = text; p < end;) {
-      p = utf8_decode(p, &c, &e);
+    for (p = text, k = 0; k < nchars; k++) {
+      unsigned char *q = utf8_decode(p, &c, &e);
+      if (q != p + width[k] || e != 0) {
+        printf("pass %lu: utf8_decode of character %lu did not decode it\n", pass, (unsigned long)k);
+        return 1;
+      }
+      p = q;
       sum = sum * 31u + c + (uint32_t)e;
     }
-    text[ascii[sum % nascii]] = (unsigned char)(1 + (sum >> 16) % 127);
+    /* A different ASCII character (1 to 127, not the current one). */
+    i = ascii[sum % nascii];
+    text[i] = (unsigned char)(1 + (text[i] + (sum >> 16) % 126) % 127);
   }
   memcpy(bench_buf, text, BENCH_BUF);
   {

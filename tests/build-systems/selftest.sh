@@ -649,10 +649,10 @@ newdir fake; fk=$D; newdir fakecache; fcache=$D
 mkdir -p "$fk/src/zlib-1.3.1"; echo 'int tampered;' > "$fk/src/zlib-1.3.1/zlib.h"
 tar -C "$fk/src" -czf "$fk/zlib-1.3.1.tar.gz" zlib-1.3.1
 sum=$(sha256sum "$fk/zlib-1.3.1.tar.gz" | cut -d' ' -f1)
-printf '[zlib]\nkind: tool\nupstream: x\nrevision: x\nlicence: x\nlicence-evidence: x\nredistributed: x\nused-by: x\nfetch: %s zlib-1.3.1.tar.gz https://invalid.example/zlib.tar.gz\nunpack: zlib-1.3.1.tar.gz\n' "$sum" > "$fk/MANIFEST"
+printf '[zlib]\nkind: bench\nupstream: x\nrevision: x\nlicence: x\nlicence-evidence: x\nredistributed: x\nused-by: x\nfetch: %s zlib-1.3.1.tar.gz https://invalid.example/zlib.tar.gz\nunpack: zlib-1.3.1.tar.gz\n' "$sum" > "$fk/MANIFEST"
 mkdir -p "$fcache/zlib/unpacked"; cp "$fk/zlib-1.3.1.tar.gz" "$fcache/zlib/"
 tar -C "$fcache/zlib/unpacked" -xzf "$fk/zlib-1.3.1.tar.gz"
-if BENCH_CACHE="$fcache" BENCH_MANIFEST="$fk/MANIFEST" "$root/bench/fetch.sh" --verify-only --kind=tool zlib > /dev/null 2>&1; then
+if BENCH_CACHE="$fcache" BENCH_MANIFEST="$fk/MANIFEST" "$root/bench/fetch.sh" --verify-only --kind=bench zlib > /dev/null 2>&1; then
   if BENCH_MANIFEST="$fk/MANIFEST" verify_record zlib "$fcache" > /dev/null 2>&1; then
     bad "verify_record follows BENCH_MANIFEST: a tampered tree verifies"
   else ok "verify_record checks against tests/MANIFEST, not BENCH_MANIFEST (a tampered tree is refused)"; fi

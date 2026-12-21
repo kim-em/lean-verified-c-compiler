@@ -40,15 +40,19 @@ Protocol changes:
   baselines it is compared with (see *Nightly runs*); and the
   matched-set test of the committed results (`tests/bench-smoke.sh`) is
   relaxed: the committed files must be one matched set among themselves,
-  over one workload set that is a subset of `bench/run.py`'s, rather
-  than over exactly its current table, so that a workload added later
-  does not invalidate the documented sample (*Sample results*), which
-  predates the library workloads. The tracker compares a workload's
+  over one workload set that is a subset of `bench/run.py`'s and holds
+  the classics, rather than over exactly its current table, so that a
+  workload added later does not invalidate the documented sample
+  (*Sample results*), which predates the library workloads; and the
+  check of the checked-in baseline with `compare.py --targets` accepts,
+  besides stale fingerprints, exactly the library workloads as missing. The tracker compares a workload's
   files on the repository inputs that workload reads (its own sources,
   arguments and headers): both files must fingerprint each of them, and
   the fingerprints must agree; the fingerprints of other repository
   inputs are not compared (all are, when a file's flags add an include
-  directory or file). It marks a runtime ratio that is not
+  directory or file). What a workload reads is taken from the current
+  `bench/run.py` table and its `REPO_INPUTS`; a repository file that
+  neither names is not fingerprinted at all. It marks a runtime ratio that is not
   protocol-grade (a host that was not quiet, or a noisy runtime).
 
 The scripts are:
@@ -217,7 +221,8 @@ hashed a byte at a time and at once, a decryption or inverse giving the
 input back); each driver's header lists its own. It exits 1 if one
 differs, or if a library call reports failure. It then runs the library
 `BENCH_PASSES` times (a define, the workload's size, at least 1) over one
-64 KiB buffer filled from a linear congruential generator, each pass's
+64 KiB buffer filled from a linear congruential generator (the UTF-8
+decoder over a text of about 54 KB generated from it), each pass's
 input written from the previous pass's output (a digest, a ciphertext
 block or a checksum folded into the buffer; for RC4, into the next key;
 for the UTF-8 decoder, a character of its text replaced), and prints the
@@ -246,12 +251,12 @@ measure them on the pinned machine).
 
 `bench/expected.tsv` holds the value each timed run's output must
 reproduce: a sha256 of stdout, or the string a check regex extracts. The
-values were recorded with GCC 11.5 at `-O0` (`run.sh --update-expected`),
+values of the workloads before the library workloads were recorded with GCC 11.5 at `-O0` (`run.sh --update-expected`),
 before protocol 5, and its `-O1` run reproduced each of them;
 `coremark@target` (the target-mode CoreMark run, whose `crcfinal` depends
 on the iteration count) was recorded with GCC 11.5 at `-O1` and
 reproduced at `-O0`. Every protocol-5 baseline run (GCC 14 and Clang 20,
-`-O0` to `-O3`, all in target mode) reproduces every one of them that
+`-O0` to `-O3`, all in target mode, before the library workloads) reproduces every one of them that
 target mode checks (`coremark@target`, not smoke mode's `coremark`). Independently of GCC, the Benchmarks
 Game programs are also checked at small sizes against upstream's reference
 outputs, CoreMark validates its own CRCs for known seeds, Embench workloads
@@ -853,8 +858,11 @@ same `tests/MANIFEST` and repository inputs). Its steps are
    `bench/fetch.sh`; then waits up to 20 minutes for every load average to
    be at most 1 (`wait-idle`, the *Quiet host* rule's start limit). A run
    that starts without a quiet host is still measured: its results files
-   record the load averages, so `compare.py --targets` gives no verdict
-   and the tracker marks its numbers as not protocol-grade.
+   record the load averages at each configuration's start and end, so
+   `compare.py --targets` gives no verdict when they break the rule, and
+   `measure` adds the wait's verdict to each (`pinned_idle_wait`), so the
+   tracker marks its numbers as not protocol-grade even if the load fell
+   to 1 by the time a configuration started.
 3. `measure` runs `bench/run.sh` for each configuration of the set, into
    a new, empty directory, in target mode pinned to CPU 8 (a `lean-cc` refusal is a recorded
    failure of that workload; a configuration without a results file

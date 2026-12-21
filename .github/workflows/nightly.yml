@@ -475,10 +475,10 @@ jobs:
         run: BENCH_CACHE="$HOME/bench-cache" bench/fetch.sh
       # The protocol's quiet host: up to 20 minutes for every load
       # average to fall to at most 1. A run that starts without it is still
-      # measured; its results record the load, and the tracker marks it as
-      # not protocol-grade.
+      # measured; its results record the load and the wait's verdict, and
+      # the tracker marks it as not protocol-grade.
       - name: Wait for a quiet host
-        run: python3 -I bench/pinned.py wait-idle --max-wait 1200 --poll 30
+        run: python3 -I bench/pinned.py wait-idle --max-wait 1200 --poll 30 --record "$RUNNER_TEMP/idle-wait.json"
       # The baseline GCC is GCC 14, gcc14-gcc (protocol 5); the machine's
       # plain gcc is its system GCC 11.5, which is not a baseline.
       - name: Measure (target mode, pinned CPU)
@@ -488,6 +488,7 @@ jobs:
         run: >-
           BENCH_CACHE="$HOME/bench-cache" python3 -I bench/pinned.py measure --set "$SET"
           --lean-cc "$RUNNER_TEMP/lean-cc/lean-cc" --lean-cc-run "$LEAN_CC_RUN" --out "$RUNNER_TEMP/bench"
+          --idle-record "$RUNNER_TEMP/idle-wait.json"
       # A re-run of this job measures again and replaces the artefact.
       - uses: actions/upload-artifact@v4
         with:

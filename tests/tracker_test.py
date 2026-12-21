@@ -7094,6 +7094,31 @@ fp_paths4_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch4"),
 check("fetch_pinned: a malformed or damaged artefact is skipped, and an older one read",
       {os.path.basename(os.path.dirname(x_)) for x_ in fp_paths4_} == {"11"}
       and any("run 12: skipped" in l_ for l_ in fp_log_) and any("run 13: skipped" in l_ for l_ in fp_log_))
+# A read error of an older run's jobs while searching for the full set
+# keeps the index set already chosen, and the search goes on.
+import urllib.error  # noqa: E402
+
+
+def fp_err_get_(path_, raw=False):
+    if re.search(r"/actions/runs/13/jobs", path_):
+        raise urllib.error.HTTPError(path_, 502, "bad gateway", {}, None)
+    return fp_api_([fp_run_(14, "2026-12-18"), fp_run_(13, "2026-12-17"), fp_run_(11, "2026-12-15")],
+                   {14: fp_ok_, 11: fp_ok_}, {14: fp_art_(14, 140), 11: fp_art_(11, 110)},
+                   {140: fp_zip_(fp_files_("index", "newest")), 110: fp_zip_(fp_files_("full", "full"))})(path_, raw)
+
+
+fp_errlog_ = []
+fp_paths6_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch6"), get=fp_err_get_, log=fp_errlog_.append)
+check("fetch_pinned: a run whose jobs cannot be read is skipped, keeping the index set already chosen",
+      [os.path.relpath(x_, os.path.join(fp_work_, "pinned-fetch6")) for x_ in fp_paths6_]
+      == [f"11/{n_}" for n_ in fp_full_names_] + [f"14/{n_}" for n_ in fp_index_names_]
+      and any("run 13: skipped" in l_ for l_ in fp_errlog_))
+fp_seen_ = []
+fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch7"),
+         get=lambda path_, raw=False: (fp_seen_.append(path_), fp_err_get_(path_, raw))[1], log=fp_errlog_.append)
+check("fetch_pinned: the runs are listed whatever their status (a run still running its other jobs counts)",
+      any("/actions/workflows/nightly.yml/runs?" in x_ for x_ in fp_seen_)
+      and all("status=" not in x_ for x_ in fp_seen_ if "/runs?" in x_))
 # Nothing is written through a path already there.
 fp_out5_ = os.path.join(fp_work_, "pinned-fetch5")
 os.makedirs(fp_out5_)
@@ -7103,6 +7128,12 @@ check("fetch_pinned: a run directory already there (a symlink) is not written th
       raises(lambda: fp.fetch("o/r", fp_out5_, get=fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)},
                                                             {110: fp_zip_(fp_files_("full", "full"))}),
                               log=fp_log_.append), OSError)
+      and os.listdir(os.path.join(fp_work_, "elsewhere")) == [])
+os.symlink(os.path.join(fp_work_, "elsewhere"), os.path.join(fp_work_, "out-link"))
+check("fetch_pinned: an output directory that is a symlink is refused",
+      raises(lambda: fp.fetch("o/r", os.path.join(fp_work_, "out-link"),
+                              get=fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)},
+                                          {110: fp_zip_(fp_files_("full", "full"))}), log=fp_log_.append), ValueError)
       and os.listdir(os.path.join(fp_work_, "elsewhere")) == [])
 with open(os.path.join(ROOT, ".github", "workflows", "tracker.yml"), encoding="utf-8") as f:
     tw_ = f.read()
@@ -7118,6 +7149,13 @@ og_b_ = {"date": "2026-12-21T03:30:00Z", "host": {"loadavg_start": [0.5] * 3, "l
 og_ = gen.origin_html(og_b_, "https://github.com/o/r")
 og_busy_ = gen.origin_html(dict(og_b_, host={"loadavg_start": [1.2] * 3, "loadavg_end": [1.0] * 3}), "R")
 og_none_ = gen.origin_html({"date": "d"}, "R")
+og_late_ = gen.origin_html(dict(og_b_, pinned_idle_wait={"reached": False, "loadavg": [1.5, 1.2, 1.1]}), "R")
+og_quiet_ = gen.origin_html(dict(og_b_, pinned_idle_wait={"reached": True, "loadavg": [0.5, 0.5, 0.5]}), "R")
+check("generate: a nightly run whose wait for a quiet host timed out is not protocol-grade, even with quiet "
+      "recorded load averages; one whose wait succeeded is",
+      "not protocol-grade" in og_late_ and "wait for a quiet host timed out (load averages 1.50, 1.20, 1.10)" in og_late_
+      and "not protocol-grade" not in og_quiet_
+      and gen.grade_problem(dict(og_b_, pinned_idle_wait="junk")) is not None)
 og_evil_ = gen.origin_html(dict(og_b_, source={"commit": "x", "run": "javascript:alert(1)"}), "R")
 check("generate: a results file's origin is its date, its commit and workflow run (linked), and whether its host "
       "was quiet; an unrecorded source or host says so, and a run that is not a GitHub run URL is not linked",

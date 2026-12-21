@@ -5,7 +5,8 @@
  * bcon-base64 (docs/BENCHMARKS.md, Libraries; bench/libs/bench_lib.h).
  * Known answers: RFC 4648's six nonempty examples (the prefixes of
  * "foobar"), each
- * encoded with base64_encode and decoded back with base64_decode. Then
+ * encoded with base64_encode, and each published encoding decoded with
+ * base64_decode. Then
  * BENCH_PASSES times: base64_encode of the whole buffer (no newlines) and
  * base64_decode of the encoding, which must have the expected length and
  * give the buffer back (else exit 1), the encoding's last 16 bytes folded into the buffer.
@@ -23,10 +24,12 @@ int main(void)
   size_t n, m;
   int k;
   for (k = 0; k < 6; k++) {
+    bench_poison(out, sizeof out);
     n = base64_encode((const BYTE *)"foobar", out, (size_t)k + 1, 0);
     bench_must("base64_encode length", n == strlen(enc[k]));
     bench_require(enc[k], memcmp(out, enc[k], n) == 0);
-    m = base64_decode(out, back, n);
+    bench_poison(back, sizeof back);
+    m = base64_decode((const BYTE *)enc[k], back, strlen(enc[k]));
     bench_require("decode", m == (size_t)k + 1 && memcmp(back, "foobar", m) == 0);
   }
   if (bench_kat_verdict())

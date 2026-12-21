@@ -596,9 +596,18 @@ def grade_mark(reasons, anchor):
 
 def grade_problem(b):
     """Why results file B is not protocol-grade as to the quiet host (its
-    recorded load averages, bench/run.py idle_problem), or None."""
+    recorded load averages, bench/run.py idle_problem; and, for a nightly
+    pinned run, its idle wait's verdict, bench/pinned.py), or None."""
     h = b.get("host")
-    return bench_run().idle_problem(h) if isinstance(h, dict) else "host not recorded"
+    why = bench_run().idle_problem(h) if isinstance(h, dict) else "host not recorded"
+    w = b.get("pinned_idle_wait")
+    if w is not None and not (isinstance(w, dict) and w.get("reached") is True):
+        late = "the nightly run's wait for a quiet host timed out"
+        if isinstance(w, dict) and isinstance(w.get("loadavg"), list):
+            late += " (load averages " + ", ".join(f"{x:.2f}" if isinstance(x, (int, float)) else "?"
+                                                   for x in w["loadavg"]) + ")"
+        why = f"{why}; {late}" if why else late
+    return why
 
 
 def origin_html(b, repo):

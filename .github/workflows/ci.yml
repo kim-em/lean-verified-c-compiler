@@ -213,7 +213,8 @@ jobs:
       # against the Lean release's bundled glibc, so it runs on the pinned
       # machine's Amazon Linux too. Last, so that only a run whose every check
       # passed publishes it (bench/pinned.py pick also takes only successful
-      # runs); a re-run of the job replaces the artefact of the same name.
+      # runs); a re-run of the job replaces the artefact of the same name. It is
+      # kept 30 days, and a dispatched CI run on main refreshes it.
       - name: Stamp lean-cc for the pinned benchmark job
         id: leancc
         run: |
@@ -226,6 +227,6 @@ jobs:
         with:
           name: lean-cc
           path: ${{ steps.leancc.outputs.dir }}
-          retention-days: 7
+          retention-days: 30
           overwrite: true
           if-no-files-found: error

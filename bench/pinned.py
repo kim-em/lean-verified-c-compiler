@@ -19,9 +19,12 @@ docs/BENCHMARKS.md, *Nightly runs*), each runnable on its own:
                    the stamped one; makes the binary executable.
   wait-idle        (pinned) wait, up to --max-wait seconds, for every load
                    average to be at most the protocol's start limit; a run
-                   that starts without it is still measured, and its
-                   results file records the load (bench/run.py), so the
-                   tracker marks it as not protocol-grade.
+                   that starts without it is still measured. --record FILE
+                   writes the verdict, which measure --idle-record copies
+                   into pinned.json and every results file
+                   (`pinned_idle_wait`), so the tracker marks a run whose
+                   wait timed out as not protocol-grade even if the load
+                   later fell.
   measure          (pinned) run bench/run.sh for the set's configurations,
                    one results file each, named as bench/results/ names
                    them, and pinned.json, the run's provenance, into a
@@ -33,6 +36,7 @@ needs actions: read.
 import argparse
 import datetime
 import hashlib
+import math
 import json
 import os
 import re
@@ -41,6 +45,7 @@ import stat
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -101,14 +106,20 @@ def choose_set(event, full, now):
     return "full" if event == "schedule" and now.weekday() == FULL_WEEKDAY else "index"
 
 
+# The events of a CI run on main whose artefact may be measured: a push,
+# or a dispatch on main (which refreshes the artefact when no push has
+# come for longer than it is kept).
+PICK_EVENTS = ("push", "workflow_dispatch")
+
+
 def pick(repo, get, per_page=50, pages=4):
-    """(head_sha, run_id) of the newest successful CI run of a push to main
-    of REPO that still has its lean-cc artefact and whose commit is on
-    main; GET(path) reads the API. The newest PAGES pages of PER_PAGE runs
-    are read (more than the artefact's 7 days of runs)."""
+    """(head_sha, run_id) of the newest successful CI run on main of REPO
+    (a push or a dispatch) that still has its lean-cc artefact and whose
+    commit is on main; GET(path) reads the API. At most PAGES pages of
+    PER_PAGE runs are read, newest first."""
     runs = []
     for page in range(1, pages + 1):
-        q = urllib.parse.urlencode({"branch": "main", "event": "push", "status": "success",
+        q = urllib.parse.urlencode({"branch": "main", "status": "success",
                                     "per_page": str(per_page), "page": str(page)})
         got = get(f"/repos/{repo}/actions/workflows/{CI_WORKFLOW}/runs?{q}").get("workflow_runs") or []
         runs += got
@@ -116,7 +127,7 @@ def pick(repo, get, per_page=50, pages=4):
             break
     for r in sorted(runs, key=lambda r: r.get("created_at") or "", reverse=True):
         sha, rid = r.get("head_sha"), r.get("id")
-        if (r.get("head_branch") != "main" or r.get("event") != "push" or r.get("conclusion") != "success"
+        if (r.get("head_branch") != "main" or r.get("event") not in PICK_EVENTS or r.get("conclusion") != "success"
                 or not isinstance(sha, str)
                 or not SHA.fullmatch(sha) or not isinstance(rid, int)
                 or (r.get("repository") or {}).get("full_name", repo) != repo):
@@ -124,12 +135,14 @@ def pick(repo, get, per_page=50, pages=4):
         arts = get(f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100").get("artifacts") or []
         if not any(a.get("name") == ARTIFACT and not a.get("expired") for a in arts):
             continue
-        cmp = get(f"/repos/{repo}/compare/{sha}...main")
+        try:
+            cmp = get(f"/repos/{repo}/compare/{sha}...main")
+        except urllib.error.HTTPError:
+            continue  # the commit no longer resolves (a rewritten history)
         if cmp.get("status") not in ("ahead", "identical"):
             continue  # not (or no longer) on main
         return sha, rid
-    raise SystemExit(f"pinned: no successful CI run of a push to main among the newest {len(runs)} has its "
-                     "lean-cc artefact")
+    raise SystemExit(f"pinned: no successful CI run on main among the newest {len(runs)} has its lean-cc artefact")
 
 
 def sha256_file(path):
@@ -186,29 +199,60 @@ def idle(loads):
     return all(x <= bench_run.IDLE_START_MAX for x in loads)
 
 
-def wait_idle(max_wait, poll, loadavg=os.getloadavg, sleep=time.sleep, clock=time.monotonic, log=print):
+def wait_idle(max_wait, poll, loadavg=os.getloadavg, sleep=time.sleep, clock=time.monotonic, log=print,
+              record=None):
     """Waits until every load average is at most the protocol's start
     limit, for at most MAX_WAIT seconds; True if it was reached by then (a
-    reading taken after the deadline does not count)."""
+    reading taken after the deadline does not count). RECORD(verdict), if
+    given, receives {"reached", "waited_s", "max_wait_s", "loadavg"}."""
+    if not (math.isfinite(max_wait) and max_wait >= 0 and math.isfinite(poll) and poll > 0):
+        raise SystemExit("pinned: wait-idle needs a finite --max-wait of at least 0 and a finite --poll above 0")
     t0 = clock()
+    done = lambda ok, now, loads: (record and record(dict(reached=ok, waited_s=round(now - t0, 1),
+                                                          max_wait_s=max_wait, loadavg=loads)), ok)[1]
     deadline = t0 + max_wait
     while True:
         loads = list(loadavg())
         now = clock()
         if now <= deadline and idle(loads):
             log(f"pinned: idle after {now - t0:.0f} s (load averages {loads})")
-            return True
+            return done(True, now, loads)
         if now >= deadline:
             log(f"pinned: not idle after {max_wait} s (load averages {loads}); measuring anyway, "
-                "and the results record the load (not protocol-grade)")
-            return False
+                "and the results record it (not protocol-grade)")
+            return done(False, now, loads)
         sleep(min(poll, deadline - now))
 
 
-def measure(names, lean_cc, out, extra, run_sh=None, log=print):
+def complete_results(path, rc):
+    """Whether PATH is a whole results file that run.sh exiting RC wrote:
+    exit 0, or exit 1 with the workload failures it records."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            b = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(b, dict) or b.get("schema") != bench_run.SCHEMA or not isinstance(b.get("workloads"), dict):
+        return False
+    return rc == 0 or (rc == 1 and bool(b.get("failures")))
+
+
+def mark_idle_wait(path, verdict):
+    """Adds the nightly idle wait's VERDICT to results file PATH, as
+    `pinned_idle_wait` (docs/BENCHMARKS.md, Nightly runs)."""
+    with open(path, encoding="utf-8") as f:
+        b = json.load(f)
+    b["pinned_idle_wait"] = verdict
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(b, f, indent=1)
+        f.write("\n")
+
+
+def measure(names, lean_cc, out, extra, run_sh=None, log=print, idle_wait=None):
     """Runs bench/run.sh for each configuration NAMES, results in OUT (new
     or empty, so that every file in it is this invocation's); returns the
-    names without a results file."""
+    names without a complete results file. IDLE_WAIT, the wait's verdict,
+    is added to each results file."""
     run_sh = run_sh or os.path.join(REPO, "bench", "run.sh")
     os.makedirs(out, exist_ok=True)
     if os.listdir(out):
@@ -224,10 +268,13 @@ def measure(names, lean_cc, out, extra, run_sh=None, log=print):
         sys.stdout.flush()
         rc = subprocess.run(cmd).returncode
         # A workload that fails (lean-cc refusing it) is recorded in the
-        # file and exits 1; only a missing file is a failed configuration.
-        if not os.path.isfile(dest):
-            log(f"pinned: {name}: no results file (exit {rc})")
+        # file and exits 1; any other exit, or a file that is not whole, is
+        # a failed configuration.
+        if not complete_results(dest, rc):
+            log(f"pinned: {name}: no complete results file (exit {rc})")
             missing.append(name)
+        elif idle_wait is not None:
+            mark_idle_wait(dest, idle_wait)
     return missing
 
 
@@ -245,6 +292,7 @@ def main(argv=None):
     w = sub.add_parser("wait-idle")
     w.add_argument("--max-wait", type=float, default=1200)
     w.add_argument("--poll", type=float, default=30)
+    w.add_argument("--record", help="write the verdict (JSON) here")
     m = sub.add_parser("measure")
     m.add_argument("--set", choices=["index", "full"], required=True)
     m.add_argument("--lean-cc", required=True)
@@ -252,6 +300,7 @@ def main(argv=None):
     m.add_argument("--commit", help="the measured commit (default: this checkout's HEAD)")
     m.add_argument("--lean-cc-run", help="the CI run whose artefact lean-cc is")
     m.add_argument("--configs", help="testing: comma-separated configurations instead of the set's")
+    m.add_argument("--idle-record", help="wait-idle --record's file")
     a, extra = ap.parse_known_args(argv)
     if extra and a.cmd != "measure":
         ap.error("unrecognized arguments: " + " ".join(extra))
@@ -264,19 +313,32 @@ def main(argv=None):
     elif a.cmd == "verify":
         print(f"pinned: lean-cc {verify(a.dir)} is of this checkout's commit {git_head()}")
     elif a.cmd == "wait-idle":
-        wait_idle(a.max_wait, a.poll)
+        def rec(v):
+            with open(a.record, "w", encoding="utf-8") as f:
+                json.dump(v, f)
+        wait_idle(a.max_wait, a.poll, record=rec if a.record else None)
     elif a.cmd == "measure":
         # Extra arguments (e.g. --workloads, --cpu, --reps) go to every
         # run.sh: for testing; the nightly job passes none.
         names = a.configs.split(",") if a.configs else (FULL if a.set == "full" else INDEX)
         start = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        missing = measure(names, a.lean_cc, a.out, extra)
+        idle_wait = None
+        if a.idle_record:
+            try:
+                with open(a.idle_record, encoding="utf-8") as f:
+                    idle_wait = json.load(f)
+            except (OSError, ValueError):
+                idle_wait = {"reached": False, "note": "the wait's record could not be read"}
+            if not isinstance(idle_wait, dict) or not isinstance(idle_wait.get("reached"), bool):
+                idle_wait = {"reached": False, "note": "the wait's record is malformed"}
+        missing = measure(names, a.lean_cc, a.out, extra, idle_wait=idle_wait)
         env = os.environ
         run = (f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
                if env.get("GITHUB_ACTIONS") == "true" and env.get("GITHUB_RUN_ID") else None)
         prov = dict(schema="lvcc-bench-pinned/1", set=a.set, configs=names, missing=missing,
                     commit=a.commit or git_head(), run=run, lean_cc_run=a.lean_cc_run,
                     lean_cc_sha256=sha256_file(a.lean_cc) if os.path.isfile(a.lean_cc) else None,
+                    idle_wait=idle_wait,
                     start=start, end=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         with open(os.path.join(a.out, "pinned.json"), "w", encoding="utf-8") as f:
             json.dump(prov, f, indent=1)

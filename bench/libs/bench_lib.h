@@ -81,6 +81,13 @@ static void bench_require(const char *what, int ok)
   }
 }
 
+/* Sets the N bytes at P to a pattern no known answer has, so that a check
+ * of an output the library did not write fails. */
+static void bench_poison(void *p, size_t n)
+{
+  memset(p, 0xa5, n);
+}
+
 /* Stops the driver (exit 1) if a library call WHAT reported failure. */
 static void bench_must(const char *what, int ok)
 {
@@ -125,7 +132,7 @@ static uint32_t bench_fnv(const unsigned char *p, size_t n)
 static void bench_result(const unsigned char *p, size_t n)
 {
   size_t i;
-  printf("passes %d result ", BENCH_PASSES);
+  printf("passes %lu result ", (unsigned long)BENCH_PASSES);
   for (i = 0; i < n; i++)
     printf("%02x", (unsigned)p[i]);
   printf(" buffer %08x\n", (unsigned)bench_fnv(bench_buf, BENCH_BUF));

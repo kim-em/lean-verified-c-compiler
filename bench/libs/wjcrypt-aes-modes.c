@@ -35,12 +35,14 @@ int main(void)
   bench_must("AesCbcEncrypt", AesCbcEncrypt(&cbc, pt, out, 16) == 0);
   bench_check("cbc", out, "7649abac8119b246cee98e9b12e9197d", 16);
   AesCbcInitialise(&cbc, &aes, iv);
+  bench_poison(back, sizeof back);
   bench_must("AesCbcDecrypt", AesCbcDecrypt(&cbc, out, back, 16) == 0);
   bench_require("cbc decrypt", memcmp(back, pt, 16) == 0);
   AesOfbInitialise(&ofb, &aes, iv);
   AesOfbXor(&ofb, pt, out, 16);
   bench_check("ofb", out, "3b3fd92eb72dad20333449f8e83cfb4a", 16);
   AesOfbInitialise(&ofb, &aes, iv);
+  bench_poison(back, sizeof back);
   AesOfbXor(&ofb, out, back, 16);
   bench_require("ofb inverse", memcmp(back, pt, 16) == 0);
   for (i = 0; i < 64; i++)
@@ -52,6 +54,7 @@ int main(void)
     AesCtrXor(&ctr, pt + i, piece + i, 16);
   bench_require("ctr pieces", memcmp(out, piece, 64) == 0);
   AesCtrInitialise(&ctr, &aes, iv);
+  bench_poison(back, sizeof back);
   AesCtrXor(&ctr, out, back, 64);
   bench_require("ctr inverse", memcmp(back, pt, 64) == 0);
   if (bench_kat_verdict())

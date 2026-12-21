@@ -33,6 +33,7 @@ int main(void)
     aes_key_setup(key, ks, 128 + 64 * k);
     aes_encrypt(pt, out, ks, 128 + 64 * k);
     bench_check("encrypt", out, cts[k], 16);
+    bench_poison(back, sizeof back);
     aes_decrypt(out, back, ks, 128 + 64 * k);
     bench_require("decrypt", memcmp(back, pt, 16) == 0);
   }

@@ -83,14 +83,14 @@ art = [{"name": "lean-cc", "expired": False}]
 E = "e" * 40
 # Shuffled, two eligible (0 and 1, 1 the newer), and newer ones that are not.
 runs = [run_(1, A, "2026-12-20T01:00:00Z"), run_(0, E, "2026-12-20T00:30:00Z"), run_(2, B, "2026-12-20T02:00:00Z"),
-        run_(3, C, "2026-12-20T03:00:00Z", head_branch="other"), run_(4, D, "2026-12-20T04:00:00Z", event="workflow_dispatch"),
+        run_(3, C, "2026-12-20T03:00:00Z", head_branch="other"), run_(4, C, "2026-12-20T04:00:00Z", event="schedule"),
         run_(5, D, "2026-12-20T05:00:00Z"), run_(6, C, "2026-12-20T06:00:00Z", conclusion="failure")]
 get, calls = fake_api(runs, {0: art, 1: art, 2: [{"name": "lean-cc", "expired": True}], 3: art, 4: art, 5: art, 6: art},
                       {A: "ahead", E: "ahead", C: "identical", D: "diverged"})
-check("pinned pick: the newest successful run of a push to main whose lean-cc artefact is there and whose commit "
-      "is on main (not a failed run, another branch, a dispatch, an expired artefact or a commit off main)",
+check("pinned pick: the newest successful run on main (a push or a dispatch) whose lean-cc artefact is there and whose commit "
+      "is on main (not a failed run, another branch, another event, an expired artefact or a commit off main)",
       pinned.pick(REPO, get) == (A, 1)
-      and any("branch=main" in c and "event=push" in c and "status=success" in c for c in calls))
+      and any("branch=main" in c and "status=success" in c for c in calls))
 # A second page is read when the first is full.
 p2 = {"n": 0}
 
@@ -103,6 +103,20 @@ def paged(path):
 
 
 check("pinned pick: the runs are read page by page", pinned.pick(REPO, paged, per_page=1, pages=3) == (A, 99))
+get, _ = fake_api([run_(1, A, "x"), run_(2, B, "y", event="workflow_dispatch")], {1: art, 2: art},
+                  {A: "ahead", B: "identical"})
+check("pinned pick: a dispatched CI run on main counts (it refreshes an expired artefact)",
+      pinned.pick(REPO, get) == (B, 2))
+import urllib.error  # noqa: E402
+
+
+def gone(path):
+    if "/compare/" + B in path:
+        raise urllib.error.HTTPError(path, 404, "not found", {}, None)
+    return fake_api([run_(1, A, "x"), run_(2, B, "y")], {1: art, 2: art}, {A: "ahead"})[0](path)
+
+
+check("pinned pick: a commit that no longer resolves is skipped, not fatal", pinned.pick(REPO, gone) == (A, 1))
 get, _ = fake_api([run_(1, A, "x")], {1: [{"name": "other"}]}, {A: "identical"})
 check("pinned pick: no run with the artefact is an error", raises(lambda: pinned.pick(REPO, get)))
 get, _ = fake_api([run_(1, "A" * 40, "x"), run_("2", B, "y")], {1: art, 2: art}, {B: "identical"})
@@ -170,6 +184,16 @@ check("pinned wait-idle: no sleep passes the bound (a 1 s bound with a 30 s poll
       and c.t == 1)
 
 
+check("pinned wait-idle: a bound or poll that is not finite and positive is refused",
+      all(raises(lambda mw=mw, po=po: pinned.wait_idle(mw, po, loadavg=lambda: [0, 0, 0], sleep=lambda s: None))
+          for mw, po in ((float("nan"), 30), (-1, 30), (60, 0), (60, float("inf")))))
+recs = []
+c = Clock()
+pinned.wait_idle(60, 30, loadavg=lambda: [1.5, 1.5, 1.5], sleep=c.sleep, clock=c, log=lambda m: None, record=recs.append)
+check("pinned wait-idle: the verdict is recorded",
+      recs == [dict(reached=False, waited_s=60.0, max_wait_s=60, loadavg=[1.5, 1.5, 1.5])])
+
+
 class LateClock(Clock):
     """A sleep that wakes 50 s late."""
 
@@ -185,10 +209,12 @@ check("pinned wait-idle: an idle reading first taken after the bound does not co
 
 # --- measure: one results file per configuration; a missing one fails.
 stub = os.path.join(SCRATCH, "stub-run.sh")
+GOOD = json.dumps({"schema": run.SCHEMA, "workloads": {}})
+FAILED = json.dumps({"schema": run.SCHEMA, "workloads": {}, "failures": {"x": "refused"}})
 with open(stub, "w") as f:
     f.write('out=; while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done\n'
-            'case $out in *clang-O1.json) exit 2;; *lean-cc-O1.json) echo "{}" > "$out"; exit 1;; esac\n'
-            'echo "{}" > "$out"\n')
+            f"case $out in *clang-O1.json) exit 2;; *lean-cc-O1.json) echo '{FAILED}' > \"$out\"; exit 1;; esac\n"
+            f"echo '{GOOD}' > \"$out\"\n")
 mout = os.path.join(SCRATCH, "pin-out")
 log = []
 missing = pinned.measure(pinned.INDEX, "/x/lean-cc", mout, ["--workloads", "fib"], run_sh=stub, log=log.append)
@@ -197,6 +223,24 @@ check("pinned measure: each configuration's run.sh with its flags; lean-cc's rec
       missing == ["clang-O1"] and sorted(os.listdir(mout)) == ["gcc-O1.json", "gcc-Os-size.json", "lean-cc-O1.json"]
       and any("--cc /x/lean-cc -O1 --out" in l and l.endswith("--workloads fib") for l in log)
       and any("--cc clang-20 --no-default-config -O1" in l for l in log))
+# A file that is not whole, an exit 1 without recorded failures, or
+# another exit, is a failed configuration.
+stub3 = os.path.join(SCRATCH, "stub-bad.sh")
+with open(stub3, "w") as f:
+    f.write('out=; while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done\n'
+            "case $out in *gcc-O1.json) printf '{\"schema\": \"lvcc-bench-res' > \"$out\";;\n"
+            f"  *clang-O1.json) echo '{GOOD}' > \"$out\"; exit 1;;\n"
+            f"  *lean-cc-O1.json) echo '{FAILED}' > \"$out\"; exit 3;;\n"
+            f"  *) echo '{GOOD}' > \"$out\";; esac\n")
+bad_missing = pinned.measure(pinned.INDEX, "/x/lean-cc", os.path.join(SCRATCH, "pin-bad"), [], run_sh=stub3,
+                             log=log.append)
+check("pinned measure: a truncated file, an exit 1 that records no failure, and another exit are failed "
+      "configurations", bad_missing == ["gcc-O1", "clang-O1", "lean-cc-O1"])
+idle = dict(reached=False, waited_s=1200.0, max_wait_s=1200, loadavg=[1.5, 1.2, 1.0])
+pinned.measure(["gcc-O1"], "/x/lean-cc", os.path.join(SCRATCH, "pin-idle"), [], run_sh=stub, log=log.append,
+               idle_wait=idle)
+check("pinned measure: each results file records the idle wait's verdict",
+      json.load(open(os.path.join(SCRATCH, "pin-idle", "gcc-O1.json")))["pinned_idle_wait"] == idle)
 # Into a directory that already holds a file (an old result): refused, so
 # no old file is taken for this invocation's.
 check("pinned measure: a directory that is not empty is refused",
@@ -205,9 +249,10 @@ check("pinned measure: a directory that is not empty is refused",
 # run.py's shlex.split keeps whole.
 argv_log = os.path.join(SCRATCH, "argv.txt")
 stub2 = os.path.join(SCRATCH, "stub-argv.sh")
+os.environ["ARGV_LOG"] = argv_log
 with open(stub2, "w") as f:
-    f.write(f'printf "%s\\n" "$@" > {argv_log}\n'
-            'out=; while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done; echo "{{}}" > "$out"\n')
+    f.write('printf "%s\\n" "$@" > "$ARGV_LOG"\n'
+            f"out=; while [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=$2; shift; done; echo '{GOOD}' > \"$out\"\n")
 pinned.measure(["lean-cc-O1"], "/x y/lean-cc", os.path.join(SCRATCH, "pin-out3"), [], run_sh=stub2, log=log.append)
 argv = open(argv_log).read().splitlines()
 check("pinned measure: a lean-cc path with a space stays one compiler path",
@@ -215,17 +260,22 @@ check("pinned measure: a lean-cc path with a space stays one compiler path",
       and run.shlex.split(argv[argv.index("--cc") + 1]) == ["/x y/lean-cc"])
 prov_out = os.path.join(SCRATCH, "pin-out2")
 saved = pinned.measure
-pinned.measure = lambda names, lc, out, extra, **k: (os.makedirs(out, exist_ok=True), [])[1]
+seen_idle = []
+pinned.measure = lambda names, lc, out, extra, **k: (os.makedirs(out, exist_ok=True), seen_idle.append(k), [])[2]
+idle_rec = os.path.join(SCRATCH, "idle.json")
+with open(idle_rec, "w") as f:
+    json.dump(idle, f)
 try:
     rc = pinned.main(["measure", "--set", "full", "--lean-cc", exe, "--out", prov_out, "--commit", A,
-                      "--lean-cc-run", "7"])
+                      "--lean-cc-run", "7", "--idle-record", idle_rec])
 finally:
     pinned.measure = saved
 prov = json.load(open(os.path.join(prov_out, "pinned.json")))
 check("pinned measure: pinned.json names the set, its configurations, the commit, the artefact's run and the binary",
       rc == 0 and prov["set"] == "full" and prov["configs"] == pinned.FULL and prov["commit"] == A
       and prov["lean_cc_run"] == "7" and prov["lean_cc_sha256"] == pinned.sha256_file(exe) and prov["missing"] == []
-      and prov["schema"] == "lvcc-bench-pinned/1")
+      and prov["schema"] == "lvcc-bench-pinned/1" and prov["idle_wait"] == idle
+      and seen_idle == [{"idle_wait": idle}])
 
 # --- The library workloads: each a driver of ours, fingerprinted, with an
 # expected value, outside the targets, from a bench record.

@@ -25,8 +25,9 @@ int main(void)
   int k, i;
   for (k = 0; k < 3; k++) {
     uint32_t n = (uint32_t)strlen(vec[k][1]);
-    bench_require("rc4", Rc4XorWithKey((const uint8_t *)vec[k][0], (uint32_t)strlen(vec[k][0]), 0,
-                                       vec[k][1], out, n) == 0);
+    bench_poison(out, n);
+    bench_must("Rc4XorWithKey", Rc4XorWithKey((const uint8_t *)vec[k][0], (uint32_t)strlen(vec[k][0]), 0,
+                                              vec[k][1], out, n) == 0);
     bench_check(vec[k][0], out, vec[k][2], n);
   }
   if (bench_kat_verdict())

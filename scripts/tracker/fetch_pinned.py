@@ -133,6 +133,10 @@ def check_artifact(files):
         b = json.loads(files[n])
         if not isinstance(b, dict) or b.get("schema") != generate.BENCH_SCHEMA:
             raise ValueError(f"{n} is not a {generate.BENCH_SCHEMA} file")
+        if not (isinstance(b.get("protocol"), dict) and isinstance(b.get("host"), dict)
+                and isinstance(b.get("workloads"), dict) and isinstance(b.get("failures", {}), dict)
+                and isinstance(b["protocol"].get("size_only", False), bool)):
+            raise ValueError(f"{n}: its protocol, host, workloads or failures are malformed")
         comp, lvl, size = expected_key(n)
         if generate.bench_key(b) != (comp, lvl) or bool((b.get("protocol") or {}).get("size_only")) != size:
             raise ValueError(f"{n} is not a results file of {comp} {lvl}{' (sizes only)' if size else ''}")
@@ -141,13 +145,14 @@ def check_artifact(files):
     return prov
 
 
-def candidates(repo, get, per_page=30, pages=4):
-    """The newest completed nightly runs on main whose pinned job succeeded
-    in some attempt, newest first: (run id, artefact id)."""
+def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
+    """The newest nightly runs on main whose pinned job succeeded in some
+    attempt (the run itself may still be running its other jobs), newest
+    first: (run id, artefact id). A run whose jobs or artefacts cannot be
+    read is skipped (LOG says so)."""
     runs = []
     for page in range(1, pages + 1):
-        q = urllib.parse.urlencode({"branch": "main", "status": "completed", "per_page": str(per_page),
-                                    "page": str(page)})
+        q = urllib.parse.urlencode({"branch": "main", "per_page": str(per_page), "page": str(page)})
         got = get(f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?{q}").get("workflow_runs") or []
         runs += got
         if len(got) < per_page:
@@ -156,12 +161,16 @@ def candidates(repo, get, per_page=30, pages=4):
         rid = r.get("id")
         if r.get("head_branch") != "main" or not isinstance(rid, int):
             continue
-        # filter=all: every attempt's jobs, so that a re-run of a hosted job
-        # alone does not hide the earlier attempt's pinned job.
-        jobs = get(f"/repos/{repo}/actions/runs/{rid}/jobs?filter=all&per_page=100").get("jobs") or []
-        if not any(j.get("name") == JOB and j.get("conclusion") == "success" for j in jobs):
+        try:
+            # filter=all: every attempt's jobs, so that a re-run of a hosted
+            # job alone does not hide the earlier attempt's pinned job.
+            jobs = get(f"/repos/{repo}/actions/runs/{rid}/jobs?filter=all&per_page=100").get("jobs") or []
+            if not any(j.get("name") == JOB and j.get("conclusion") == "success" for j in jobs):
+                continue
+            arts = get(f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100").get("artifacts") or []
+        except (urllib.error.URLError, ValueError, OSError, AttributeError) as e:
+            log(f"fetch_pinned: run {rid}: skipped (its jobs or artefacts could not be read: {e})")
             continue
-        arts = get(f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100").get("artifacts") or []
         art = [a for a in arts if a.get("name") == f"bench-pinned-{rid}" and not a.get("expired")
                and isinstance(a.get("id"), int)]
         if art:
@@ -172,11 +181,13 @@ def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
     """Writes the chosen runs' files under OUT; returns the results files'
     paths, the full set's first."""
     chosen = []
-    for rid, aid in candidates(repo, get):
+    if os.path.islink(out):
+        raise ValueError(f"{out} is a symlink")
+    for rid, aid in candidates(repo, get, log=log):
         try:
             files = unpack(get(f"/repos/{repo}/actions/artifacts/{aid}/zip", raw=True))
             prov = check_artifact(files)
-        except (ValueError, KeyError, TypeError, zipfile.BadZipFile, zlib.error, EOFError, OSError,
+        except (ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile, zlib.error, EOFError, OSError,
                 urllib.error.URLError) as e:
             log(f"fetch_pinned: run {rid}: skipped ({e})")
             continue
