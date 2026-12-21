@@ -265,7 +265,7 @@ theorem noreturn_atomic_ext_ret_ub (log : List Event) (m : Mem) (hbr : ¬ RetBre
     Step SemTestsSmallGaps.LStop EnvSpec.any log
       (.wait [.pending "stop" [] [] aIntTy (.hole []) .discard .stop actA] m) (some (.extRet (some (.mk 32 0)) []))
       .wrong :=
-  .extRetNoreturnUB trivial .nil (by unfold ExtRetVal; rw [if_neg (by decide +kernel)]; exact (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl))) (by decide +kernel) hbr
+  .extRetNoreturnUB trivial .nil (OfAbiRet.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr
 
 /-- An implicit zero of a `volatile _Atomic double` element
 (`Step.initZeroVol`: the scalar size's bits, all zero) is the same event

@@ -330,15 +330,13 @@ theorem extRet_noreturn_enum (m : Mem) (hbr : ¬ RetBreach log m) :
         generalize hav : AbiVal.mk 8 7 = av at h
         cases h with
         | int _ _ hn => cases hn; cases hav
-  refine ⟨.extRetNoreturnUB trivial .nil (by unfold ExtRetVal; rw [if_neg (by decide +kernel)]; exact (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl))))
+  refine ⟨.extRetNoreturnUB trivial .nil (OfAbiRet.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
       ⟨(1, stopDecl), by rw [show L2e.funDecls ⟨none, "stop"⟩ = [(1, stopDecl)] from rfl]; simp, rfl⟩ hbr,
     fun h => absurd (show tyShape L2e.target (L2e.comps 1) (L2e.enums 1) (.enum 0) = some (.int 8) from h.1)
       (by decide), fun h => ?_⟩
   cases h with
   | extRetNoreturnUB _ hops hv _ =>
-    cases hops; unfold ExtRetVal at hv; split at hv
-    case isTrue hc => exact absurd hc (by decide +kernel)
-    case isFalse => exact hno _ _ hv
+    cases hops; exact hno _ _ hv
   | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
 
 /-- **A function of unit 1 returning its enum 0 to the environment returns
