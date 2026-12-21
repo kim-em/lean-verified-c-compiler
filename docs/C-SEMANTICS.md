@@ -12923,9 +12923,8 @@ numbers here are C17's (unchanged from C11).
   nothing in the statements changes. The intake applies its ordinary
   function checks to a `main` with parameters and adds no check of its
   own for the hosted forms, as before: a form `ArgvParams` boots can
-  still be refused for other reasons (a K&R definition, refused by
-  `Slice.checkFunction`; a `volatile` parameter, outside the slice's
-  types). The freestanding link, whose
+  still be refused for other reasons (a `volatile` parameter, outside
+  the slice's types). The freestanding link, whose
   startup code calls `main` with no arguments, still refuses it
   (`Driver/CLinkCheck.lean`, `mainProblem`).
 * **The target side** (not modelled yet). On x86-64 Linux the process
@@ -16610,7 +16609,7 @@ refusal.
   an enumerated parameter `IntEnumCall` does not compare such an
   argument (*Enumerated types at the boundary*); the callback width is
   as for any other atomic type. The intake refuses `_Atomic`, so no
-  compiled program meets it. *Less defined than C17 (6.5.2.2p6): kept out by* `profile.atomics` (tests/intake/reject/atomic-param-oldstyle.c) and `slice.function` (tests/intake/reject/knr.c).
+  compiled program meets it. *Less defined than C17 (6.5.2.2p6): kept out by* `profile.atomics` (tests/intake/reject/atomic-param-oldstyle.c).
 * Less defined than C17 where the frontend gives one atomic structure
   type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
   `typedef _Atomic struct S A;` before `struct S { int a, b; }` is

@@ -521,14 +521,12 @@ theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Fu
     rw [if_pos hc'] at this; exact this
 
 theorem checkFunction_prototyped {f : FunctionDecl} {fl : Bool} (h : (checkFunction f fl).rejections.isEmpty = true) :
-    f.type.prototyped = true ∨ (f.linkage = .internal ∧ f.body.isSome = true) := by
+    f.type.prototyped = true ∨ f.body.isSome = true := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
   have := h.1.1.1.1.2
   split at this
-  · next hc =>
-    simp only [Bool.or_eq_true, Bool.and_eq_true] at hc
-    exact hc.imp id fun h' => ⟨by have h1 := h'.1; clear h' h; revert h1; cases f.linkage <;> decide, h'.2⟩
+  · next hc => simpa only [Bool.or_eq_true] using hc
   · exact nomatch this
 
 /-- **A function the unit uses and does not define has a prototype.** -/

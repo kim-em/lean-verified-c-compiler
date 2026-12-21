@@ -3694,16 +3694,36 @@ theorem unproto_call_checked :
     [true, true, true, false, false, false, false, false, false, false, false] := by
   decide +kernel
 
-/-- **A function without a prototype is in the slice only as a static
-definition** (`Slice.checkFunction`): an external K&R definition and a
-static declaration are refused; and a K&R definition with a prototype
-is refused, without one admitted. -/
+/-- **A function without a prototype is in the slice only as a
+definition of the unit** (`Slice.checkFunction`), of any linkage: a
+static and an external K&R definition are admitted, a static and an
+external declaration refused; and a K&R definition with a prototype is
+refused. -/
 theorem unproto_function_checked :
     (idsOf (checkFunction (knrFn [intQ])).rejections,
       idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
       idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
+      idsOf (checkFunction { knrFn [intQ] (linkage := .external) with body := none, definition := .none }).rejections,
       idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
-    ([], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+    ([], [], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+  decide +kernel
+
+/-- **The refusal a call without a prototype gets** (`Slice.checkUnprotoCall`):
+a direct call of a function the unit does not declare, or only
+declares without a prototype, and one through
+another C name of an `__asm__`-labelled symbol, get the general message;
+a call through a pointer (no named callee) gets the indirect one, which
+the software tracker credits to calls through function pointers. -/
+theorem unproto_call_message :
+    ((checkUnprotoCall #[] (at_ "t.c") vaFn unprotoTy #[i0]).rejections.toList.map (·.message),
+      (checkUnprotoCall #[{ knrFn [intQ] (linkage := .external) with body := none, definition := .none }] (at_ "t.c")
+        vaFn unprotoTy #[i0]).rejections.toList.map (·.message),
+      (checkUnprotoCall #[] (at_ "t.c")
+        (.mk (.conv .functionDecay (.mk (.var (.global "g" (some "h"))) intQ .lvalue (at_ "t.c")) false false [])
+          intQ .rvalue (at_ "t.c")) unprotoTy #[i0]).rejections.toList.map (·.message),
+      (checkUnprotoCall #[] (at_ "t.c") (.mk (.var (.global "p" none)) intQ .rvalue (at_ "t.c")) unprotoTy
+        #[i0]).rejections.toList.map (·.message)) =
+    ([unprotoMsg], [unprotoMsg], [unprotoMsg], [unprotoIndirectMsg]) := by
   decide +kernel
 
 /-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/
