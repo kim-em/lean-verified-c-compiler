@@ -291,6 +291,60 @@ theorem statements_take_target : True := by
       unless d.value.getUsedConstants.contains u do throwError m!"{n} does not use {u}"
   trivial
 
+section wiring
+open VerifiedCC.Main LeanCFrontend
+open VerifiedCC.Compile (Opts)
+
+/-- **The statements' arguments are the resolved inputs** (code round 1 of
+#1076, P2-10): each of `RefinesAt` and `SafeAt` is, by definition, the
+statement whose startup states, source semantics, interface, footprint,
+image and boundary relation all read the one resolved source
+`srcAt T units foreign` and its interface `Open.ifaceOf (srcAt …) tags`.
+A statement that passed `srcOf T units` to `ImageStart` or to
+`Open.ifaceOf`, or another interface to `abiRel`, fails these
+`Iff.rfl`s. -/
+example (T : Target) (compile : Compiler) : RefinesAt T compile ↔
+    ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+      (commons : List (_root_.Label × Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (st : Link.Linked.Stack) (s₀ : MachineState),
+      LinkedFrom compile units bases commons foreign envRet L prof → (srcAt T units foreign).WF →
+      Open.LinkLoaded L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) s₀ prof →
+      (∀ x, Open.footprint L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) x → E.imageArea x) →
+      ∃ c₀, ImageStart units (srcAt T units foreign) L s₀ c₀ ∧
+        RefinesBy (abiRel (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) L st)
+          (Open.lts (Open.image L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag)))))
+          (Open.init s₀) (C.openLTS (srcAt T units foreign) E) c₀ := Iff.rfl
+
+example (T : Target) (compile : Compiler) : SafeAt T compile ↔
+    ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+      (commons : List (_root_.Label × Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (st : Link.Linked.Stack) (s₀ : MachineState),
+      LinkedFrom compile units bases commons foreign envRet L prof → (srcAt T units foreign).WF →
+      Open.LinkLoaded L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) s₀ prof →
+      (∀ x, Open.footprint L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) x → E.imageArea x) →
+      (∀ c₀, ImageStart units (srcAt T units foreign) L s₀ c₀ → Safe (C.openLTS (srcAt T units foreign) E) c₀) →
+      ∃ c₀, ImageStart units (srcAt T units foreign) L s₀ c₀ ∧
+        ∀ bt, Behaves (Open.lts (Open.image L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag)))))
+            (Open.init s₀) bt →
+          ∃ bs, Behaves (C.openLTS (srcAt T units foreign) E) c₀ bs ∧
+            (bt.SameBy (abiRel (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) L st) bs ∨
+              (∃ tr, bs = .envBad tr ∧
+                bt.HasPrefixBy (abiRel (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) L st) tr) ∨
+              ∃ tt tr, bt = .fault tt ∧
+                Chop (abiRel (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) L st) tt tr ∧
+                bs.HasPrefix tr) := Iff.rfl
+
+/-- The boundary relation's context is the given interface's: its
+volatile ranges are `Open.volRangesOf` of that interface, unchanged
+(not of `{ F with vols := [] }`, say). -/
+example (F : Open.Iface) (L : Link.Linked) (st : Link.Linked.Stack) :
+    abiCtx F L st = { addr := Open.addrNat L, volRanges := Open.volRangesOf L st F } := rfl
+
+example (F : Open.Iface) (L : Link.Linked) (st : Link.Linked.Stack) :
+    abiRel F L st = Abi.EvMatch (abiCtx F L st) := rfl
+
+end wiring
+
 /-- The frontend's profiles have distinct names, so a unit's recorded
 target name (`C.Linked.WF`'s `target`) determines the profile among them
 (`Main.srcOf`). -/
