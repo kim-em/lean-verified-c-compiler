@@ -27,8 +27,8 @@ the subject of both:
   writable object, that linking the object's component with `ccEnv`
   gives `ccL'`, the link the loaded program and the trace below run
   (PR #96's first review), and that the units' interface
-  `Main.ifaceOf` is `ccF` (the foreign function `g`);
-* `iface_reads_target` checks that `Main.ifaceOf` reads a unit for the
+  `Main.ifaceOfSrc` is `ccF` (the foreign function `g`);
+* `iface_reads_target` checks that `Main.ifaceOfSrc` reads a unit for the
   C-level target it is given (a declared `long double` object, sized
   only under `-mlong-double-64`);
 * `cc_linkedFrom` proves `Main.LinkedFrom compileObj` of the link
@@ -153,7 +153,7 @@ open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 `compileObj` gives `ccSec` (its kind, start label, alignment and
 directives), `ccDefs`, no writable object and no volatile access; its component, linked
 with `ccEnv`, is `ccL'`, the link of the loaded program and its
-call/return trace (`ccL_eq`); and `Main.ifaceOf` of the unit is `ccF`. -/
+call/return trace (`ccL_eq`); and `Main.ifaceOfSrc` of the unit is `ccF`. -/
 theorem cc_compiled : True := by
   run_tac do
     let p ← match IR.Lc.LowerTests.parse src with
@@ -175,7 +175,7 @@ theorem cc_compiled : True := by
           (q.foreign, reprStr q.kind, q.base, q.dirs.map fun d => (reprStr d.directive, d.size))
         expectEq (pieces L, L.externs, L.exported, L.envRet, reprStr L.symbols, reprStr L.inputs, L.owners)
           (pieces ccL', ccL'.externs, ccL'.exported, ccL'.envRet, reprStr ccL'.symbols, reprStr ccL'.inputs, ccL'.owners)
-    let F := Main.ifaceOf .x86_64_linux [(opts, p)]
+    let F := Main.ifaceOfSrc .x86_64_linux [(opts, p)]
     expectEq (F.extNames, F.objs, F.objAligns, F.vols) (ccF.extNames, ccF.objs, ccF.objAligns, ccF.vols)
   trivial
 
@@ -200,7 +200,7 @@ def parseFor (T : LeanCFrontend.Target) (src : String) : Except String LeanCFron
   if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
-/-- `Main.ifaceOf` reads the units for the C-level target it is given
+/-- `Main.ifaceOfSrc` reads the units for the C-level target it is given
 (decision 53, item 6). The unit `ldSrc`, elaborated for each profile and
 read at it (`C.Linked.WF`'s target premise holds): for x86-64 Linux the
 declared `long double` object `ld` has no size (the C semantics gives
@@ -218,8 +218,8 @@ theorem iface_reads_target : True := by
     let p ← ofE (parseFor .x86_64_linux ldSrc)
     let p' ← ofE (parseFor .x86_64_linux_ldbl64 ldSrc)
     expectEq (p.target, p'.target) (LeanCFrontend.Target.x86_64_linux.name, LeanCFrontend.Target.x86_64_linux_ldbl64.name)
-    let F := Main.ifaceOf .x86_64_linux [(opts, p)]
-    let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p')]
+    let F := Main.ifaceOfSrc .x86_64_linux [(opts, p)]
+    let F' := Main.ifaceOfSrc .x86_64_linux_ldbl64 [(opts, p')]
     expectEq (F.objs, F.objAligns) ([], [("ld", 16)])
     expectEq (F'.objs, F'.objAligns) ([("ld", 8, 8)], [])
     -- The statements' `(srcOf T units).WF` (by the link check,
@@ -260,7 +260,7 @@ boundary relation (`abiCtx`, `abiRel`) the interface. -/
 theorem statements_take_target : True := by
   run_tac do
     let env ← Lean.getEnv
-    for n in [``Main.srcOf, ``Main.srcJ, ``Main.srcAt, ``Main.ifaceOf, ``Main.ImageMem, ``Main.pins, ``Main.pin,
+    for n in [``Main.srcOf, ``Main.srcJ, ``Main.srcAt, ``Main.ifaceOfSrc, ``Main.ImageMem, ``Main.pins, ``Main.pin,
         ``Main.ImageStart, ``Main.abiCtx, ``Main.abiRel, ``Main.RefinesAt, ``Main.SafeAt] do
       let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
       for c in [``LeanCFrontend.Target.x86_64_linux, ``LeanCFrontend.Target.x86_64_linux_ldbl64,
@@ -854,10 +854,10 @@ satisfies the open loader assumption with the units' own interface, and
 the open process of that link takes the call/return trace
 `cc_call_return` from the loaded state. -/
 theorem cc_premises {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
-    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOf .x86_64_linux [(opts, p)] = ccF) :
+    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOfSrc .x86_64_linux [(opts, p)] = ccF) :
     Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [] [ccEnv] envRetL ccL ∧
-      Open.LinkLoaded ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]) ccState ∧
-      CallTrace (Open.image ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)])) :=
+      Open.LinkLoaded ccL ccSt (Main.ifaceOfSrc .x86_64_linux [(opts, p)]) ccState ∧
+      CallTrace (Open.image ccL ccSt (Main.ifaceOfSrc .x86_64_linux [(opts, p)])) :=
   ⟨cc_linkedFrom h hs hd hw hv, hF ▸ cc_loaded, hF ▸ cc_call_return⟩
 
 end VerifiedCC.Compile.CompiledLoadedTests

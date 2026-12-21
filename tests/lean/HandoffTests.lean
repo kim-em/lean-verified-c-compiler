@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Main.Handoff
+import Main.Compose
 import CompiledLoadedTests
 import Driver.CUnit
 
@@ -18,6 +19,14 @@ load bias. Here:
   (`Driver.CUnit.unitOfObj`, what `lean-cc --check-image` and the checked
   link place) is `Handoff.unitOf` of its `Object`, the unit the handoff
   theorems are about;
+* `check_consumed`: a passing check of the compiled unit's image gives one
+  link `L'` that is both the `LinkedFrom compileObj` witness and the link
+  `ImageFacts` (its interface fit and well-formedness) is about
+  (`linkedFrom_of_check`);
+* `cc_linkedFromC_at`: the generic `linkedFrom_rebase` with a common
+  base: the compiled unit linked with a foreign common request of `c` at
+  `0x700000`, moved by `0x200000`, is a `LinkedFrom compileObj` link with
+  `c`'s base at `0x900000`, `c` still common storage there;
 * `cc_linkedFrom_at`: the compiled link of `CompiledLoadedTests` (one
   unit, `void g(void); void f(void) { g(); }`, at `0x401000`), moved by
   the nonzero bias `0x200000` (a multiple of a PIE's 2 MiB load
@@ -69,5 +78,107 @@ theorem cc_linkedFrom_at {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object
     have := List.all_eq_true.mp hall y hy
     rw [hf] at this
     cases this
+
+/-- **The checker's handoff, consumed** (coverage of `linkedFrom_of_check`):
+for the compiled unit of `CompiledLoadedTests`, a passing check of an image
+(any file, listing and interface `F` the check accepts) gives one link `L'`
+that is both the statements' `LinkedFrom compileObj` witness and the link
+the image facts are about: `L'`'s interface fits (`objsFit`, `declsFit`)
+and its well-formedness come from `ImageFacts` of that same `L'`; its
+linked source is the units' (`srcAt_of_linkedFrom`); and it records no
+common piece or split tail, so no clause of `declsFit` reads one. -/
+theorem check_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
+    {b : ByteArray} {listing : String} {foreign : List ImageCheck.ForeignFn} {envRet : Label} {start : Option Label}
+    {F : Open.Iface} {protos : List ImageCheck.ForeignFn}
+    (hc : ImageCheck.checkFile b listing (Main.Handoff.unitsOf ["u"] [o]) foreign envRet start (some F) protos = []) :
+    ∃ L' bases fc, Main.LinkedFrom compileObj [(opts, p)] bases [] [fc] envRet L' ∧
+      Open.objsFit L' F = true ∧ Open.declsFit L' F = true ∧ L'.wfErrors = [] ∧
+      L'.commonPieces = [] ∧ L'.commonTails = [] ∧
+      Main.srcAt LeanCFrontend.Target.x86_64_linux [(opts, p)] [fc] =
+        Main.srcOf LeanCFrontend.Target.x86_64_linux [(opts, p)] := by
+  have hobjs : [(opts, p)].mapM (fun u => Compile.compileObj u.1 u.2) = .ok [o] := by
+    simp [List.mapM_cons, List.mapM_nil, h, bind, Except.bind, pure, Except.pure]
+  obtain ⟨_, _, _, _, fc, L', -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hcp, hct, -, hF, hL, -⟩ :=
+    Main.Handoff.linkedFrom_of_check hobjs rfl hc
+  obtain ⟨hof, hdf⟩ := hF.ifaceFits F rfl
+  exact ⟨L', _, fc, hL, hof, hdf, hF.wf, hcp, hct, Main.srcAt_of_linkedFrom hL _⟩
+
+/-! ### The generic rebase with a common base -/
+
+/-- Foreign code's common request of `c`, 8 bytes aligned to 8. -/
+def cReq : Component :=
+  { relro := [], foreign := true, pieces := [], defs := [{ name := "c", func := false, size := 8, form := .common 8 }] }
+
+/-- `c`'s common base. -/
+def cBases : List (Label × Nat) := [("c", 0x700000)]
+
+def ccLinkC : Except (List LinkError) Linked := linkWith cBases [ccComp, cReq, ccEnv] envRetL
+
+def ccLC : Linked := match ccLinkC with
+  | .ok L => L
+  | .error _ => ccL
+
+theorem cc_linkC : linkWith cBases [ccComp, cReq, ccEnv] envRetL = .ok ccLC := by
+  have h : ccLinkC.isOk = true := by decide +kernel
+  unfold ccLC
+  show ccLinkC = _
+  revert h
+  cases ccLinkC with
+  | ok L => intro _; rfl
+  | error e => intro h; cases h
+
+/-- The link resolves `c` to common storage at its base. -/
+theorem ccLC_c : ccLC.resolution "c" = some (.commonStorage 8 8) ∧ Open.addrNat ccLC "c" = some 0x700000 := by
+  decide +kernel
+
+/-- The compiled unit, linked with a foreign common request of `c` at `c`'s base. -/
+theorem cc_linkedFromC {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
+    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) :
+    Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] cBases [cReq, ccEnv] envRetL ccLC := by
+  obtain ⟨objs, hobjs, hlen, hb, -, -⟩ := cc_linkedFrom h hs hd hw hv
+  refine ⟨objs, hobjs, hlen, hb, ?_, ?_⟩
+  · intro c hc; simp only [List.mem_cons, List.not_mem_nil, or_false] at hc; rcases hc with rfl | rfl <;> rfl
+  · have : objs = [o] := by
+      simp only [List.mapM_cons, List.mapM_nil, h, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hobjs
+      exact hobjs.symm
+    subst this
+    show linkWith cBases [o.component [0x401000], cReq, ccEnv] envRetL = .ok ccLC
+    rw [cc_component hs hd hw hv]; exact cc_linkC
+
+/-- **The generic rebase at a nonzero bias with a common base**
+(`linkedFrom_rebase`): the link above, moved by `β = 0x200000` (a multiple
+of `c`'s alignment 8), is a `LinkedFrom compileObj` link with `c`'s base
+moved to `0x900000` (`shiftCommons`), the foreign components moved, and
+`c` still common storage, now at `0x900000`. -/
+theorem cc_linkedFromC_at {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
+    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) :
+    Main.LinkedFrom compileObj [(opts, p)] [[0x601000]] [("c", 0x900000)] [cReq.rebase β, ccEnv.rebase β] envRetL
+      (ccLC.rebase β) ∧
+    (ccLC.rebase β).resolution "c" = some (.commonStorage 8 8) ∧ Open.addrNat (ccLC.rebase β) "c" = some 0x900000 := by
+  have hfits : PieTransfer.Rebase.Fits β ccLC := by
+    intro q hq
+    have hall : ccLC.pieces.all (fun q => decide (q.hi + β ≤ 2 ^ 47)) = true := by decide +kernel
+    exact of_decide_eq_true (List.all_eq_true.mp hall q hq)
+  have := Main.Handoff.linkedFrom_rebase (β := β) (cc_linkedFromC h hs hd hw hv) hfits ?_ ?_
+  · refine ⟨by simpa [β, cBases, PieTransfer.Rebase.shiftCommons] using this, ?_⟩
+    decide +kernel
+  · intro objs hobjs o' ho' s hs'
+    simp only [List.mapM_cons, List.mapM_nil, h, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hobjs
+    subst hobjs
+    simp only [List.mem_singleton] at ho'
+    subst ho'
+    rw [hs] at hs'
+    simp only [List.mem_singleton] at hs'
+    subst hs'
+    rfl
+  · -- Every common request of the link's inputs asks for an alignment dividing `β`.
+    intro n s a hr
+    rw [LinkWithFacts.linkWith_resolution cc_linkC] at hr
+    obtain ⟨y, hy, -, s', hf⟩ := LinkWithFacts.commonStorage_align hr
+    have hall : (linkContributions [ccComp, cReq, ccEnv]).all
+        (fun y => match y.2.form with | .common _ a => decide (a ∣ β) | _ => true) = true := by decide +kernel
+    have := List.all_eq_true.mp hall y hy
+    rw [hf] at this
+    exact of_decide_eq_true this
 
 end VerifiedCC.HandoffTests

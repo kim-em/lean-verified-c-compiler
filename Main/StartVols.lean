@@ -89,11 +89,11 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
     (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.linkWith commons ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
-    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
+    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
     {m₀ : C.Mem} (hm : C.InitMem (srcOf .x86_64_linux units) m₀) :
     ∀ (b : C.BlockId) (s : C.Sym) (blk : C.Block) (a i : Nat), (srcOf .x86_64_linux units).statics[b]? = some s →
-      m₀.blocks b = some blk → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a →
-      i < blk.size → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).volB (a + i) = true →
+      m₀.blocks b = some blk → (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a →
+      i < blk.size → (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).volB (a + i) = true →
       C.VolHit blk.volatile i 1 := by
   intro bk s blk a i hsb hbk ha hi hx
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1

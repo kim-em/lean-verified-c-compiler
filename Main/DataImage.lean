@@ -615,13 +615,13 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
     (hp : Pipeline units lcs objs) (hblen : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hlink : Proof.Emit.LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L)
-    (hld : VerifiedCC.Target.Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
+    (hld : VerifiedCC.Target.Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
     (hlow : (units.map (·.2)).mapM lower = .ok lcs) (hm₀ : C.InitMem (srcOf .x86_64_linux units) m₀)
     {b : Nat} {s : C.Sym} {blk : C.Block} {a i : Nat}
     (hsy : (srcOf .x86_64_linux units).syms[b]? = none) (hs0 : (srcOf .x86_64_linux units).statics[b]? = some s)
-    (hb : m₀.blocks b = some blk) (ha : (Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a) (hi : i < blk.size) :
+    (hb : m₀.blocks b = some blk) (ha : (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a) (hi : i < blk.size) :
     ∃ w, Proof.Emit.flatOf s₀ (a + i) = some w ∧
-      Bridge.ByteRel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOf .x86_64_linux units))) m₀ (blk.contents i) w := by
+      Bridge.ByteRel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units))) m₀ (blk.contents i) w := by
   rw [Proof.Lower.statics_lit hsy] at hs0
   obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hs0
   have hlen0 := List.getElem?_eq_none_iff.1 hsy
@@ -646,7 +646,7 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
   have hlen' : obj.sections.length ≤ bc.length := by have := hbs x.1 obj bc hobj' hbc; omega
   obtain ⟨A, hA, hnbss, hbss⟩ := Proof.Emit.Emit.data_of hlink hld.link.init
     (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi
-  have hsa : (Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr ⟨some x.1, x.2.symbol⟩ = some A := by
+  have hsa : (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr ⟨some x.1, x.2.symbol⟩ = some A := by
     rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu (globals_ms_mem hy) hyi]; rfl
   rw [ha] at hsa; cases hsa
   -- The startup bytes are the items' abstract bytes.
@@ -691,14 +691,14 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
     simp at this
   · have haddr : ∀ sy off b', DataItem.addr sy off ∈ (x.2.units.map (DataItem.int w ·)).toList →
         (srcOf .x86_64_linux units).resolve x.1 sy = some b' → 0 ≤ off ∧
-        ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOf .x86_64_linux units)) b' = some a ∧
+        ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) b' = some a ∧
           off.toNat ≤ blk.size ∧
           Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) x.1) (prepare (selectWith (rulesOf (units.map (·.1)) x.1) (middleAt (optsAt (units.map (·.1)) x.1) U))) sy) = some a := by
       intro sy off b' hm
       rw [Array.toList_map] at hm
       obtain ⟨v, -, hv⟩ := List.mem_map.1 hm
       cases hv
-    have key := items_rel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOf .x86_64_linux units))) m₀
+    have key := items_rel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units))) m₀
       (sym' := Proof.Emit.symNat L) (o := Proof.Emit.optsOf (units.map (·.1)) x.1)
       (un := prepare (selectWith (rulesOf (units.map (·.1)) x.1) (middleAt (optsAt (units.map (·.1)) x.1) U))) _ hcl
     obtain ⟨tl, htl, hrel⟩ := key haddr
@@ -771,7 +771,7 @@ theorem dataImagePiece : DataImagePiece := by
     have hlen' : obj.sections.length ≤ bc.length := by have := hbs u obj bc hobj' hbc; omega
     obtain ⟨A, hA, hnbss, hbss⟩ := Proof.Emit.Emit.data_of hlink hld.link.init
       (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi
-    have hsa : (Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some A := by
+    have hsa : (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some A := by
       rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu (globals_ms_mem hy) hyi, hyn, symOfRef_refOf', hsym]
     rw [ha] at hsa; cases hsa
     -- The startup bytes are the items' abstract bytes.
@@ -804,7 +804,7 @@ theorem dataImagePiece : DataImagePiece := by
     · have hsome := addr_items_sym hlink hld.link.init hc heo rfl hlen' (globals_ms_mem hy) hyi hk
       have haddr : ∀ sy off b', DataItem.addr sy off ∈ ((g.init.map (·.flat)).getD #[.zeros y.size]).toList →
           (srcOf .x86_64_linux units).resolve u sy = some b' → 0 ≤ off ∧
-          ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOf .x86_64_linux units)) b' = some a ∧
+          ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) b' = some a ∧
             off.toNat ≤ blk.size ∧
             Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) u) (prepare (selectWith (rulesOf (units.map (·.1)) u) (middleAt (optsAt (units.map (·.1)) u) U))) sy) = some a := by
         intro sy off b' hm hres
@@ -821,7 +821,7 @@ theorem dataImagePiece : DataImagePiece := by
           refine ⟨h0, blk'', S', hblk, ?_, by omega, hS'⟩
           rw [Bridge.startTa_eq (s := s'') (by unfold Bridge.symAt; rw [hsyms]; exact hs''),
             hfl, hS']
-      have key := items_rel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOf .x86_64_linux units))) m₀
+      have key := items_rel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOfSrc .x86_64_linux units))) m₀
         (sym' := Proof.Emit.symNat L) (o := Proof.Emit.optsOf (units.map (·.1)) u)
         (un := prepare (selectWith (rulesOf (units.map (·.1)) u) (middleAt (optsAt (units.map (·.1)) u) U))) _ hcl
       obtain ⟨tl, htl, hrel⟩ := key haddr

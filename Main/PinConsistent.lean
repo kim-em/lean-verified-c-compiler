@@ -99,7 +99,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
     {st : Link.Linked.Stack}
     {s₀ : MachineState} {m : C.Mem}
     (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
-    (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
+    (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
     (hm : C.InitMem (srcOf .x86_64_linux units) m) (hi : ImageMem units (srcOf .x86_64_linux units) L s₀ m) :
     ∃ pl, C.Mem.Consistent (pin units (srcOf .x86_64_linux units) L m) pl := by
   obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
@@ -121,7 +121,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   -- symbol or a string literal, `C.Linked.statics`) has a layout address,
   -- which is its label's address in the link.
   have hrev : ∀ b s blk a, (srcOf .x86_64_linux units).statics[b]? = some s → m.blocks b = some blk →
-      blk.addr = some a → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a := by
+      blk.addr = some a → (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a := by
     intro b s blk a hbs' hblk ha
     have hmem : s ∈ IR.Cfg.syms (middles (units.map (·.1)) lcs) := by rw [syms_eq hlw]; exact List.mem_of_getElem? hbs'
     obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
@@ -153,7 +153,7 @@ theorem imageStart_consistent {units : List (Opts × Ast.Program)} {bases : List
     {st : Link.Linked.Stack}
     {s₀ : MachineState} {c₀ : C.State × List C.Event}
     (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
-    (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
+    (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
     (hc : ImageStart units (srcOf .x86_64_linux units) L s₀ c₀) :
     c₀.1 = .wrong ∨ ∃ m, c₀.1 = .wait [] m ∧ ∃ pl, C.Mem.Consistent m pl := by
   obtain ⟨-, -, m, hm, hi, ⟨-, h⟩ | ⟨-, h⟩⟩ := hc
@@ -171,17 +171,17 @@ example (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List
     (commons : List (_root_.Label × Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
     (st : Link.Linked.Stack) (s₀ : MachineState)
     (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
-    (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
-    (hA : ∀ x, Open.footprint L st (ifaceOf .x86_64_linux units) x → E.imageArea x)
+    (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
+    (hA : ∀ x, Open.footprint L st (ifaceOfSrc .x86_64_linux units) x → E.imageArea x)
     (hsafe : ∀ c₀, ImageStart units (srcOf .x86_64_linux units) L s₀ c₀ →
       (c₀.1 = .wrong ∨ ∃ m, c₀.1 = .wait [] m ∧ ∃ pl, C.Mem.Consistent m pl) →
       Safe (C.openLTS (srcOf .x86_64_linux units) E) c₀) :
     ∃ c₀, ImageStart units (srcOf .x86_64_linux units) L s₀ c₀ ∧
-      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf .x86_64_linux units))) (Open.init s₀) bt →
+      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOfSrc .x86_64_linux units))) (Open.init s₀) bt →
         ∃ bs, Behaves (C.openLTS (srcOf .x86_64_linux units) E) c₀ bs ∧
-          (bt.SameBy (abiRel (ifaceOf .x86_64_linux units) L st) bs ∨
-            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel (ifaceOf .x86_64_linux units) L st) tr) ∨
-            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel (ifaceOf .x86_64_linux units) L st) tt tr ∧ bs.HasPrefix tr) :=
+          (bt.SameBy (abiRel (ifaceOfSrc .x86_64_linux units) L st) bs ∨
+            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel (ifaceOfSrc .x86_64_linux units) L st) tr) ∨
+            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel (ifaceOfSrc .x86_64_linux units) L st) tt tr ∧ bs.HasPrefix tr) :=
   by
     have h := srcAt_of_linkedFrom hL Target.x86_64_linux
     have hs := compile_safe prof E units bases commons foreign envRet L st s₀ hL (h ▸ hwf)

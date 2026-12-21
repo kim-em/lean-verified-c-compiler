@@ -44,7 +44,11 @@ checked C replays are PR 4's):
   the run: from the startup state `(.wait [] mR, [])` the environment
   calls `g`, `return *p;` evaluates step by step, and `g` returns the
   32-bit `int` 7 to the environment (`g_returns_seven`, the trace
-  `[callIn, retOut 7]`). The checked C-replay version is PR 4's;
+  `[callIn, retOut 7]`). The same run from `mI`, where `p` holds `&x`'s
+  address as the image's integer bytes, as an `ImageMem` startup memory
+  gives it: the load of `p` reconstructs the pointer to `x` from them
+  (`Decode.ptrInts`, `IntToPtr`; `loadI_p`, `gI_boots_returns_seven`).
+  The checked C-replay version is PR 4's;
 * **`(srcAt …).WF`, by the link check `wfCheck`, on the rewritten
   AST**: unit A has the common `x`; unit B declares `x` hidden and uses
   it; foreign code defines `int x = 7;`. Under `srcJ` A defines `x`, so
@@ -438,6 +442,170 @@ theorem g_boots_returns_seven :
     ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] mR, [])
       [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) :=
   ⟨SR_boots, g_returns_seven⟩
+
+/-! ### The same read, from the loaded address bytes
+
+An `ImageMem` startup memory gives an environment-owned pointer object
+the bytes of the image, as integers: the loader wrote `&x`'s address,
+`0x1000`, into `p` (C17 6.6p9, 6.7.9p11: `&x` is an address constant).
+`mI` is `mR` with `p` holding those eight `.int` bytes. The load of `p`
+(C17 6.3.2.1p2) decodes them as an integer (`Decode.ptrInts`) and finds
+the pointer's provenance by the integer-to-pointer rule (`IntToPtr.one`):
+the only exposed live object containing `0x1000` is `x`'s block 0. The
+load through it (C17 6.5.3.2p4) gives 7 (`gI_returns_seven`). -/
+
+/-- `p`, the environment's, holding `&x`'s address as image bytes. -/
+def bpI : C.Block := { bpR with contents := fun i => .int ((C.bytesOfInt 8 4096).getD i 0) }
+
+def mI : C.Mem := { mR with blocks := fun b => if b = 1 then some bpI else mR.blocks b }
+
+theorem mI_cases (b : C.BlockId) (blk : C.Block) (h : mI.blocks b = some blk) :
+    (b = 0 ∧ blk = bxR) ∨ (b = 1 ∧ blk = bpI) ∨ (b = 2 ∧ blk = bgR) := by
+  match b, h with
+  | 0, h => exact .inl ⟨rfl, (Option.some.inj h).symm⟩
+  | 1, h => exact .inr (.inl ⟨rfl, (Option.some.inj h).symm⟩)
+  | 2, h => exact .inr (.inr ⟨rfl, (Option.some.inj h).symm⟩)
+  | _ + 3, h => cases h
+
+theorem mI_grid : VerifiedCC.C.SemTestsMainArgv.Grid mI := by
+  intro b blk hb
+  rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    exact ⟨by decide, by decide, by decide, fun a ha => by cases ha; rfl⟩
+
+/-- **`mI` is a startup memory of `srcAt`**: `p`'s bytes are integers. -/
+theorem mI_init : C.InitMem SR mI := by
+  refine ⟨by rw [sr_syms, sr_strs]; decide, rfl, fun b s h => ?_, fun i x h => by simp [sr_strs] at h,
+    fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mI_grid rfl⟩,
+    fun _ _ => rfl, fun _ _ => rfl, fun b blk hb => ?_, fun b blk hb => ?_⟩
+  · rw [sr_syms] at h
+    match b, h with
+    | 0, h =>
+      cases h
+      obtain ⟨h1, h2, h3, h4, -⟩ := dX_facts
+      refine ⟨bxR, rfl, .objEnv (u := dX.1) (g := dX.2) (by rw [sr_decls_x]; exact List.mem_singleton_self _)
+        (List.isEmpty_iff.mp (by decide +kernel)) ?_
+        h2.symm (fun d hd' => by rw [sr_decls_x, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
+        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_x, List.flatMap_singleton, h4, h1]; decide +kernel)
+        ⟨_, by rw [sr_decls_x]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
+        rfl, rfl, rfl⟩
+      intro d hd' n hn
+      rw [sr_decls_x, List.mem_singleton] at hd'
+      subst hd'
+      rw [h4, h1] at hn
+      injection hn
+    | 1, h =>
+      cases h
+      obtain ⟨h1, h2, h3, h4⟩ := dP_facts
+      refine ⟨bpI, rfl, .objEnv (u := dP.1) (g := dP.2) (by rw [sr_decls_p]; exact List.mem_singleton_self _)
+        (List.isEmpty_iff.mp (by decide +kernel)) ?_
+        h2.symm (fun d hd' => by rw [sr_decls_p, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
+        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_p, List.flatMap_singleton, h4, h1]; decide +kernel)
+        ⟨_, by rw [sr_decls_p]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
+        rfl, rfl, rfl⟩
+      intro d hd' n hn
+      rw [sr_decls_p, List.mem_singleton] at hd'
+      subst hd'
+      rw [h4, h1] at hn
+      injection hn
+    | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | _ + 3, h => cases h
+  · rw [sr_syms, sr_strs] at h₁
+    exact absurd h₂ (by simp [mI, mR]; omega)
+  · match b, h with
+    | _ + 3, _ => rfl
+  · intro i hi
+    rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact .inl ⟨_, rfl⟩
+    · exact .inl ⟨_, rfl⟩
+    · cases ‹bgR.isObject = true›
+  · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "x"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "g"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
+  · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+
+/-- `(.wait [] mI, [])` is an initial state of the open semantics of `srcAt`. -/
+theorem SI_boots : C.openInit SR (.wait [] mI, []) := by
+  refine ⟨SR_wf, rfl, mI, mI_init, .inl ⟨⟨fun s hs d hd => ?_, fun s hs d hd => ?_⟩, rfl⟩⟩ <;>
+    (rw [sr_objDefs_nil s hs] at hd; cases hd)
+
+/-- `x`'s block 0 is the one exposed live object containing `0x1000`. -/
+theorem cand_x : C.Mem.Cand mI 4096 0 bxR 4096 := ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+
+theorem cand_only (b : C.BlockId) (blk : C.Block) (a : Nat) (h : C.Mem.Cand mI 4096 b blk a) : b = 0 := by
+  obtain ⟨hb, -, hobj, -, ha, hle, hlt⟩ := h
+  rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · rfl
+  · cases ha; simp at hle
+  · cases hobj
+
+/-- **The load of `p` decodes the image bytes as an integer and gives the
+pointer to `x`'s block** (`Decode.ptrInts`, `IntToPtr.one`). -/
+theorem loadI_p : mI.Load .ptr 8 (.blk 1 0) 1 0 mI.bumpAmb (.ptr (.blk 0 0)) := by
+  have hbs : C.Mem.getBytes bpI 0 C.Chunk.ptr.size = (C.bytesOfInt 8 4096).map .int := by decide
+  have hv : (BitVec.ofNat 64 (C.natOfBytes (C.bytesOfInt 8 4096))).toNat = 4096 := by decide
+  have h := C.Mem.Decode.ptrInts (m := mI) (m' := mI) (bs := C.Mem.getBytes bpI 0 C.Chunk.ptr.size) (ints := C.bytesOfInt 8 4096)
+    (by rw [hbs]; decide) (by rw [hbs]; exact VerifiedCC.C.SemTestsAtomics.revealInts mI _)
+    (by rw [hbs]; exact VerifiedCC.C.SemTestsAtomics.intBytes_ints _ _)
+    (.one (hv ▸ cand_x) (fun b' blk' a' hc => cand_only b' blk' a' (hv ▸ hc)))
+  rw [hv, Nat.sub_self] at h
+  exact .mk (.blk rfl rfl rfl (by decide) (VerifiedCC.C.SemTestsAtomics.al8 rfl rfl)) rfl h
+
+theorem loadI_x7 : mI.bumpAmb.Load (.int 4 true) 4 (.blk 0 0) 0 0 mI.bumpAmb (.int 7) :=
+  seven ▸ .mk (.blk rfl rfl rfl (by decide) (VerifiedCC.C.SemTestsAtomics.al4 rfl rfl)) rfl
+    (.int (VerifiedCC.C.SemTestsCompoundCall.exposeInts _ (C.bytesOfInt 4 7)) rfl)
+
+theorem mIb_minv : C.MInv mI.bumpAmb :=
+  ⟨mI_init.noOther, fun b blk hb _ => by
+    rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl, mI_init.placed⟩
+
+theorem gI_target : C.CallInTarget SR mI 12288 0 readP gBody :=
+  ⟨2, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **`g` returns 7 from the loaded address bytes**: the run of
+`g_returns_seven` from `mI`, whose `p` holds `&x` as the image's integer
+bytes; the load of `p` reconstructs the pointer to `x` from them. -/
+theorem gI_returns_seven :
+    ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] mI, [])
+      [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) := by
+  refine ⟨Proof.CStep.snapOf mI.bumpAmb, mI.bumpAmb.recordRet, ?_⟩
+  refine stepS (s := .wait [] mI) (log := []) (l := some (C.Event.callIn 12288 [] [] 0 0))
+    (C.Step.callIn (bs := []) trivial gI_target (by decide +kernel) .nil (.scalar rfl .nil) rfl .nil
+      (C.Mem.not_envMeets_zero _ _)) ?_
+  refine stepS (l := none) C.Step.retSome ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl .here) (.unfold rfl)) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) (.unfold rfl)) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl (.kid (i := 0) rfl <| .kid (i := 0) rfl .here)) (.unfold rfl)) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl (.kid (i := 0) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here))
+    (.globalVar resolve_p)) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl (.kid (i := 0) rfl <| .kid (i := 0) rfl .here))
+    (.load (c := .ptr) (al := 8) rfl rfl (.ofLoad loadI_p (by simp)) (by simp [C.WriteClash]))) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) .deref) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl .here)
+    (.load (c := .int 4 true) (al := 4) rfl rfl (.ofLoad loadI_x7 (by simp))
+      (by unfold C.WriteClash C.Touch.Same; decide))) ?_
+  refine stepS (l := none) (C.Step.retV (by simp)) ?_
+  refine stepS (l := some (C.Event.retOut (some (.mk 32 7)) (Proof.CStep.snapOf mI.bumpAmb)))
+    (C.Step.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl)) (.done fun b blk _ hb => ?_)
+      (Proof.CStep.snapOK_snapOf mIb_minv)) (.refl _)
+  rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+
+theorem gI_boots_returns_seven :
+    C.openInit SR (.wait [] mI, []) ∧
+    ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] mI, [])
+      [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) :=
+  ⟨SI_boots, gI_returns_seven⟩
 
 /-! ## `wfCheck` on the rewritten AST -/
 

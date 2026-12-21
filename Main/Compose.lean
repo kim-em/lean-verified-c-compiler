@@ -579,14 +579,14 @@ structure Chain where
     (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     BasesAligned objs bases → (∀ c ∈ foreign, c.foreign = true) →
     Link.linkWith commons ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-    (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof →
+    (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof →
     ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ ImageMem units (srcOf .x86_64_linux units) L s₀ m₀ ∧
       (C.StartupOK (srcOf .x86_64_linux units) (pin units (srcOf .x86_64_linux units) L m₀) →
-        InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin units (srcOf .x86_64_linux units) L m₀) (Proof.Emit.flatOf s₀))
+        InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (pin units (srcOf .x86_64_linux units) L m₀) (Proof.Emit.flatOf s₀))
 
 /-- **The interface against the allocated selected units** (lane A22,
 `Proof.Iface.ifaceMx`, no longer a chain field): `Proof.Emit.IfaceMx` of
-`ifaceOf .x86_64_linux units`. Every external function a selected unit
+`ifaceOfSrc .x86_64_linux units`. Every external function a selected unit
 declares and no unit defines (`Lower.unit`'s `decls`, the used
 declarations) is in `Open.extNamesOf`; a direct external call has a
 declaration in its unit (emission's `callDeclared`); and the lowered
@@ -596,13 +596,13 @@ globals, the objects a unit defines or declares and uses, satisfy
 theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf .x86_64_linux units).WF →
     Proof.Emit.IfaceMx (units.map (·.1))
       ((X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map X64.prepare)
-      (ifaceOf .x86_64_linux units) := by
+      (ifaceOfSrc .x86_64_linux units) := by
   intro units lcs objs hp hwf
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have h := Proof.Iface.ifaceMx hl (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hwf
   have ht : (units.map (·.1)).map (·.unitTag) = units.map (·.1.unitTag) := by
     rw [List.map_map]; rfl
-  unfold ifaceOf
+  unfold ifaceOfSrc
   rw [ht] at h
   exact h
 
@@ -639,14 +639,14 @@ theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {
     (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.linkWith commons ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
-    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
-    {x : Nat} (h : (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).volB x = true) :
+    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
+    {x : Nat} (h : (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).volB x = true) :
     ∃ (u : Nat) (P : Ast.Program) (U : Lc.Unit) (g : Ast.GlobalVar) (y : Lc.Global) (a : Nat),
       (units.map (·.2))[u]? = some P ∧ lcs[u]? = some U ∧ g ∈ P.globals.toList ∧
       C.hasVolatile g.type = true ∧ Proof.Iface.kept P g = true ∧
       Lower.global Target.x86_64_linux P.composites g = .ok y ∧ y ∈ U.globals ∧
       (C.symOf u g.symbol g.linkage, y.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) ∧
-      (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr (C.symOf u g.symbol g.linkage) = some a ∧
+      (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr (C.symOf u g.symbol g.linkage) = some a ∧
       a ≤ x ∧ x < a + y.size := by
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have he := (emit_of_pipeline hp).1
@@ -707,10 +707,10 @@ theorem vols_in {prof : Link.Profile} {units : List (Opts × Ast.Program)} {lcs 
     (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.linkWith commons ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
-    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof) :
-    ∀ x, (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).volB x = true →
+    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof) :
+    ∀ x, (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).volB x = true →
       ∃ s n a, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) ∧
-        (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a ∧ a ≤ x ∧ x < a + n := by
+        (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a ∧ a ≤ x ∧ x < a + n := by
   intro x h
   obtain ⟨u, -, -, g, y, a, -, -, -, -, -, -, -, hmem, ha, h1, h2⟩ := volEntry_of hp hb hbs hf hL hwf hld h
   exact ⟨_, _, a, hmem, ha, h1, h2⟩
@@ -732,10 +732,10 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     (commons : List (_root_.Label × Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
     (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compileObj units bases commons foreign envRet L prof → (srcOf .x86_64_linux units).WF →
-    Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof →
-    (∀ x, Open.footprint L st (ifaceOf .x86_64_linux units) x → E.imageArea x) →
+    Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof →
+    (∀ x, Open.footprint L st (ifaceOfSrc .x86_64_linux units) x → E.imageArea x) →
     ∃ c₀, ImageStart units (srcOf .x86_64_linux units) L s₀ c₀ ∧ StartState (srcOf .x86_64_linux units) c₀ ∧
-      RefinesBy (abiRel (ifaceOf .x86_64_linux units) L st) (Open.lts (Open.image L st (ifaceOf .x86_64_linux units))) (Open.init s₀)
+      RefinesBy (abiRel (ifaceOfSrc .x86_64_linux units) L st) (Open.lts (Open.image L st (ifaceOfSrc .x86_64_linux units))) (Open.init s₀)
         (C.openLTS (srcOf .x86_64_linux units) E) c₀ := by
   intro prof E units bases commons foreign envRet L st s₀ hL hwf hld hA
   obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
@@ -751,7 +751,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
   · have hrel := hrel' hok
     obtain ⟨ta, hta⟩ := hrel
     have hup := initMemUpTo_pin hm₀ (Bridge.MemInv.consistent hta.mem)
-    have hrel : InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (pin units (srcOf .x86_64_linux units) L m₀)
+    have hrel : InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (pin units (srcOf .x86_64_linux units) L m₀)
         (Proof.Emit.flatOf s₀) := ⟨ta, hta⟩
     have hWF := layout_wf hp hb hbs hlo hld
       (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI)
@@ -766,7 +766,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
         fun m hm => by
       obtain ⟨m', hm', rfl⟩ := List.mem_map.mp hm
       exact Proof.Destruct.prepare_ok (hms m' hm')
-    have hE := Proof.Emit.emitCorrect prof _ _ _ objs bases foreign L st (ifaceOf .x86_64_linux units) s₀ (emit_of_pipeline hp).1 hmx
+    have hE := Proof.Emit.emitCorrect prof _ _ _ objs bases foreign L st (ifaceOfSrc .x86_64_linux units) s₀ (emit_of_pipeline hp).1 hmx
       (fun _ _ f _ => X64.place_valid f) (emit_of_pipeline hp).2 hb hbs hf hlo hld hI
       (fun x h1 h2 => hWF.volB_stack (Nat.le_trans (Nat.sub_le _ _) h1) h2)
     have hlok : ∀ g ∈ (lcs.map linearise).map Cfg.prune, Cfg.Ok g := fun g hg => by
