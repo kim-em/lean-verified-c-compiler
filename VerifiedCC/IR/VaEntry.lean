@@ -66,6 +66,10 @@ def namedArgs {α : Type} (va : Option (Nat × Nat × Nat)) (n : Nat) (vs : List
 
 @[simp] theorem namedArgs_none {α : Type} (n : Nat) (vs : List α) : namedArgs none n vs = vs := rfl
 
+theorem namedArgs_map {α β : Type} (f : α → β) (va : Option (Nat × Nat × Nat)) (n : Nat) (vs : List α) :
+    namedArgs va n (vs.map f) = (namedArgs va n vs).map f := by
+  unfold namedArgs; split <;> simp [List.map_take]
+
 /-- The psABI class an argument of IR type `t` is passed in, as the flat
 semantics and `Mx` lay a variadic argument out (varargs-defs 1a-ii): SSE
 for a floating type, otherwise one INTEGER eightbyte (every IR integer

@@ -179,6 +179,11 @@ theorem ARel.updateH {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayo
     (hh : hm = hf) : ARel gs opt FL { fa with temps, heap := hf } { a with regs := ρ, heap := hm } :=
   ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, hh, h.spFloor, h.vaOut⟩
 
+/-- The activations at a call with an overflow area of `n` bytes. -/
+theorem ARel.withVa {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a) (n : Nat) :
+    ARel gs opt FL { fa with vaOut := n } { a with vaOut := n } :=
+  ⟨⟨h.on.unit, h.on.base, h.on.frame, h.on.regs, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap, h.spFloor, rfl⟩
+
 theorem ARel.withRegs {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a)
     {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps fa.temps) ρ) : ARel gs opt FL fa { a with regs := ρ } :=
   h.update hρ

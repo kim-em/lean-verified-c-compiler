@@ -515,10 +515,11 @@ theorem StkEq.envWrong {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') {m : FM
   | callIn fa args ops =>
     obtain ⟨hn, hsh, hb⟩ := he
     refine ⟨h.notInternal hn, hsh, ?_⟩
-    rcases hb with hb | ⟨m', hr, hn⟩ | ⟨u, fn, m', hf, hr, hn⟩
+    rcases hb with hb | ⟨m', hr, hn⟩ | ⟨u, fn, m', hf, hr, hn⟩ | ⟨u, fn, m', hf, hr, hn⟩
     · exact .inl (h.envRespBad hb)
     · exact .inr (.inl ⟨m', h.envResp hr, hn⟩)
-    · exact .inr (.inr ⟨u, fn, m', hf, h.envResp hr, hn⟩)
+    · exact .inr (.inr (.inl ⟨u, fn, m', hf, h.envResp hr, hn⟩))
+    · exact .inr (.inr (.inr ⟨u, fn, m', hf, h.envResp hr, hn⟩))
   | exit _ ops => exact h.envRespBad he
   | abort ops => exact h.envRespBad he
   | envStep ops =>
@@ -606,9 +607,12 @@ theorem callStep_live {a a' : FAct} {dst : Option ATemp} {f : Callee} {sig : Sig
     resolve_live hAg fun v hv => hu v (by simp [instrUses, hv])
   have hl : ({ a with temps := t } : FAct).evalList FL args = a.evalList FL args :=
     evalList_live hAg fun v hv => hu v (by simp only [instrUses]; exact List.mem_append_right _ hv)
+  have hfrv : ∀ n, FrEq (.internal { a with vaOut := n } dst rest term)
+      (.internal { ({ a with temps := t } : FAct) with vaOut := n } dst rest term) :=
+    fun n => .internal ⟨t, rfl, hAg.mono fun _ => liveAfter_of⟩
   cases h with
-  | internal h1 h2 h3 h4 h5 h6 h7 h8 =>
-    exact ⟨_, .internal (hr ▸ h1) h2 h3 (hl ▸ h4) h5 h6 h7 h8, .run (.refl _ _) (.cons hfr hS)⟩
+  | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+    exact ⟨_, .internal (hr ▸ h1) h2 h3 (hl ▸ h4) h5 h6 h7 h8 h9 h10, .run (.refl _ _) (.cons (hfrv _) hS)⟩
   | fault h1 h2 h3 h4 h5 h6 => exact ⟨_, .fault (hr ▸ h1) h2 h3 (hl ▸ h4) h5 h6, .fault⟩
   | external h1 h2 h3 h4 h5 =>
     exact ⟨_, .external (hr ▸ h1) h2 h3 h4 (hl ▸ h5), .wait (.cons (hfp _ _) hS)⟩
@@ -846,14 +850,14 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
           obtain ⟨tc, rfl, hcg⟩ := hc
           obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
           exact ⟨_, .extRet (hk0.envResp he) hr hd', .run ⟨temps', by congr 2 <;> first | rfl | (refine (hk.chainBase ?_).symm; rfl), hc'.mono fun _ => liveAt_of_after⟩ hk⟩
-  | callIn hn hf he hv hsp hfl hlo hb hblk =>
+  | callIn hn hf hva he hv hsp hfl hlo hb hblk =>
     cases hS with
     | wait hk =>
-      exact ⟨_, .callIn (hk.notInternal hn) hf (hk.envResp he) hv (hk.envSP hsp) hfl hlo hb hblk,
+      exact ⟨_, .callIn (hk.notInternal hn) hf hva (hk.envResp he) hv (hk.envSP hsp) hfl hlo hb hblk,
         .run (.refl _ _) hk⟩
-  | callInFault hn hf he hv hsp hfl hlo =>
+  | callInFault hn hf hva he hv hsp hfl hlo =>
     cases hS with
-    | wait hk => exact ⟨_, .callInFault (hk.notInternal hn) hf (hk.envResp he) hv (hk.envSP hsp) hfl hlo, .fault⟩
+    | wait hk => exact ⟨_, .callInFault (hk.notInternal hn) hf hva (hk.envResp he) hv (hk.envSP hsp) hfl hlo, .fault⟩
   | exit he =>
     cases hS with
     | wait hk => exact ⟨_, .exit (hk.envResp he), .halted⟩
