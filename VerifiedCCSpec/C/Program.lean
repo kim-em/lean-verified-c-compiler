@@ -39,7 +39,7 @@ structure Linked where
   are per translation unit, and one link may mix them). No rule reads it
   yet: each field of `Profile` has one value. -/
   profile : Nat → Profile
-  /-- The declarations unit `u` retains though it does not use them, by
+  /-- The declarations unit `u` retains whether or not it uses them, by
   symbol (docs/design/COMMONS.md, section 3): a common definition that a
   rewrite of the linked source made a declaration
   (`Linked.dropShadowedCommons`, `Linked.overrideCommons`) stays a symbol
@@ -250,7 +250,8 @@ def dedup {α : Type} [DecidableEq α] : List α → List α :=
 
 /-- Every symbol of the linked program (defined, or declared and used,
 by some unit, or retained, `Linked.retained`), once each, in order of
-first declaration. Block `i` of the startup memory is symbol `i`. -/
+first included occurrence (an entry `unitSyms` filters out does not
+count). Block `i` of the startup memory is symbol `i`. -/
 def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P, u) => unitSyms u P (L.retained u))
 
 /-- The block of a symbol. -/

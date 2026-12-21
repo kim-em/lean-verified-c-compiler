@@ -522,7 +522,7 @@ theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.flatMap_eq_nil_iff,
     List.filterMap_eq_nil_iff]
   intro x hx g hg
-  have hP : x.1 ∈ ps := (List.of_mem_zip hx).1
+  have hP : x.1.1 ∈ ps := (List.of_mem_zip (List.fst_mem_of_mem_zipIdx hx)).1
   obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hP
   obtain ⟨U, -, hlow⟩ := lower_get_left hl hu
   split

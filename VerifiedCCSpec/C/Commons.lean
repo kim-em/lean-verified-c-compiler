@@ -14,8 +14,12 @@ units, each a plain function of `Linked`, turn some common definitions
 * `Linked.dropShadowedCommons`: the commons of a name some unit also
   defines strongly (by an external object definition that is not common:
   an initialised one, or a tentative one whose resolved `common` is
-  false). Under the J.5.11 rule the strong definition is the object, and
-  the commons are its declarations. A `static int x = 7;` elsewhere is
+  false). Under the adopted GNU common-resolution rule the strong
+  definition is the object, and the commons are its declarations (C17
+  6.9p5 allows one external definition; J.5.11 is the context of the
+  multiple-definition extension, not this precedence).
+  The source is attribute-free (`WF.noObjAttrs`): the rewrite reads no
+  binding, so a weak definition would count as strong here. A `static int x = 7;` elsewhere is
   another object (C17 6.2.2p2-3) and shadows nothing.
 * `Linked.overrideCommons names`: the commons of the names `names`, which
   the statements take to be those a foreign regular definition provides
@@ -27,7 +31,11 @@ The rewrite keeps the entry's type and alignment, makes it a declaration
 in its unit (`Linked.retained`), so it stays a symbol of the link at its
 own position (`unitSyms`): the order of the symbols, and so the
 numbering of the startup blocks, is unchanged, and an entity no unit
-names keeps its block. Each unit's index is kept. The units as
+names keeps its block. Retention is by symbol within a unit, so this
+holds for units with one entry per symbol (as the frontend's, which
+merges a unit's declarations of one entity, and which the compiler's
+symbol checks keep unique); in a unit built with two entries of one
+symbol, retaining the common also keeps the other entry. Each unit's index is kept. The units as
 elaborated (`srcOf`), `objDefs` and the attribute semantics
 (`LinkAttrs`) are unchanged.
 -/
@@ -55,13 +63,15 @@ def Linked.rewriteCommons (L : Linked) (names : List String) : Linked :=
 
 /-- The names of the common definitions of `L` that a strong external
 object definition of the same linked symbol shadows: some unit defines
-the name by an external object definition that is not common. -/
+the name by an external object definition that is not common. Of
+attribute-free source (`WF.noObjAttrs`): a weak definition, which the
+common would win against, is not told apart. -/
 def Linked.shadowedCommons (L : Linked) : List String :=
   ((L.units.flatMap fun P => (P.globals.toList.filter (·.isCommonDef)).map (·.symbol)).filter fun n =>
     L.units.any fun P => P.globals.any fun g =>
       g.symbol == n && g.linkage == .external && g.status != .declaration && !g.isCommonDef).eraseDups
 
-/-- **The linked units under the J.5.11 rule**: each common definition
+/-- **The linked units under the adopted GNU common-resolution rule**: each common definition
 of a name some unit also defines strongly is a retained declaration of
 it (`shadowedCommons`, `rewriteCommons`). -/
 def Linked.dropShadowedCommons (L : Linked) : Linked := L.rewriteCommons L.shadowedCommons
