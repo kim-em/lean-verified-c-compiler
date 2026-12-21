@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Bridge.CallLemmas
+import VerifiedCC.Bridge.SlotLemmas
 import VerifiedCC.Proof.CStep.VaEntry
 
 /-!
@@ -260,5 +260,124 @@ theorem vaInstall_inv {ta : TA} {m₀ : Mem} {f : FMem} {R O : BlockId} :
       rw [hsa]
       exact vaInstall_inv hS' _ (hI₁.congr rfl rfl rfl rfl) (he₁.trans (MemExt.ofBlocks rfl))
         (fun b' blk' h => hs₁ b' blk' h)
+
+/-- Changing flat bytes that only undefined bytes of live objects, or no
+live object, cover keeps the memory invariant. -/
+theorem MemInv.reflash {ta : TA} {m : Mem} {f f' : FMem} (hI : MemInv ta m f)
+    (h : ∀ b blk a i, m.blocks b = some blk → blk.alive = true → blk.isObject = true → ta b = some a →
+      i < blk.size → f' (a + i) = f (a + i) ∨ (blk.contents i = .undef ∧ (f' (a + i)).isSome)) :
+    MemInv ta m f' :=
+  { hI with
+    contents := fun b blk a i hb hal ho hta hi => by
+      rcases h b blk a i hb hal ho hta hi with e | ⟨hu, hs⟩
+      · rw [e]; exact hI.contents b blk a i hb hal ho hta hi
+      · obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hs
+        exact ⟨w, hw, by rw [hu]; trivial⟩ }
+
+/-- A flat slot: its bytes at its place, related to the block slot's,
+and within its area. -/
+def FSlotOK (ta : TA) (m : Mem) (rb ob : List (BitVec 8)) (n : Nat) (s : VaSlot) : Prop :=
+  ∃ ws : List (BitVec 8), FVaSlotIn rb ob s.place ws ∧ s.bytes.length = ws.length ∧
+    (∀ i (hi : i < s.bytes.length) w, ws[i]? = some w → ByteRel ta m s.bytes[i] w) ∧ ws.length ≤ 8 ∧
+    PlaceFits n s.place
+
+/-- **The variadic entry's memory**: the register save area allocated at
+`xr` and the overflow area at `B`, both clear, and the flat bytes
+written there, keep the memory invariant once the layout is installed. -/
+theorem va_mem {ta : TA} {m : Mem} {f f₁ f₂ : FMem} {xr B osz : Nat} {rb ob : List (BitVec 8)}
+    {lay : List VaSlot} (hI : MemInv ta m f) (hxr : xr % 16 = 0) (hxr0 : 0 < xr) (hB : B % 16 = 0)
+    (hRO : xr + vaRegSaveSize ≤ B) (hBb : B + max osz 1 ≤ Mem.addrBound)
+    (hcR : Clear ta m xr (xr + vaRegSaveSize)) (hcO : Clear ta m B (B + max osz 1))
+    (hmR : ∀ i, i < vaRegSaveSize → (f (xr + i)).isSome) (hmO : ∀ i, i < max osz 1 → (f (B + i)).isSome)
+    (hrl : rb.length = vaRegSaveSize) (hol : ob.length = max osz 1)
+    (hw₁ : writeBytes f xr rb = some f₁) (hw₂ : writeBytes f₁ B ob = some f₂)
+    (hS : ∀ s ∈ lay, FSlotOK ta m rb ob osz s) :
+    MemInv (extTa (extTa ta m.next xr) (m.next + 1) B)
+        ((vaAlloc m osz).1.vaInstall (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay) f₂ ∧
+      MemExt ta (extTa (extTa ta m.next xr) (m.next + 1) B) m
+        ((vaAlloc m osz).1.vaInstall (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay) := by
+  have hv : vaRegSaveSize = 176 := rfl
+  have hI₁ := hI.allocAt (n := vaRegSaveSize) (al := 16) (ty := .untyped) (kind := .object true) (owner := .unit)
+    (rl := false) (by decide) hxr hxr0 (by omega) hcR hmR
+  have he₁ := hI.memExt_alloc xr vaRegSaveSize 16 .untyped (.object true) .unit (rl := false)
+  have hI₂ := hI₁.allocAt (n := max osz 1) (al := 16) (ty := .untyped) (kind := .object true) (owner := .unit)
+    (rl := false) (by omega) hB (by omega) hBb (Clear.alloc hcO (Or.inl hRO)) hmO
+  have he₂ := hI₁.memExt_alloc B (max osz 1) 16 .untyped (.object true) .unit (rl := false)
+  simp only [alloc_next] at hI₂ he₂
+  have he := he₁.trans he₂
+  -- The flat bytes.
+  have hf₂ : ∀ j, f₂ j = if B ≤ j ∧ j < B + ob.length then ob[j - B]? else
+      if xr ≤ j ∧ j < xr + rb.length then rb[j - xr]? else f j := by
+    intro j; rw [writeBytes_eq hw₂, writeBytes_eq hw₁]
+  have hfO : ∀ j, B ≤ j → j < B + ob.length → f₂ j = ob[j - B]? := by
+    intro j h1 h2; rw [hf₂]; split
+    · rfl
+    · omega
+  have hfR : ∀ j, xr ≤ j → j < xr + vaRegSaveSize → f₂ j = rb[j - xr]? := by
+    intro j h1 h2; rw [hf₂]; split
+    · omega
+    · split
+      · rfl
+      · omega
+  have hI₃ : MemInv (extTa (extTa ta m.next xr) (m.next + 1) B) (vaAlloc m osz).1 f₂ := by
+    refine MemInv.reflash hI₂ fun b blk a i hb hal ho hta hi => ?_
+    simp only [vaAlloc, alloc_blocks, alloc_next] at hb
+    by_cases e₂ : b = m.next + 1
+    · subst e₂; simp at hb; subst hb
+      simp only [extTa, ↓reduceIte, Option.some.injEq] at hta; subst hta
+      refine .inr ⟨rfl, ?_⟩
+      simp only [newBlock] at hi
+      rw [hfO _ (by omega) (by omega)]; simp [hol]; omega
+    · simp only [e₂, ↓reduceIte] at hb
+      by_cases e₁ : b = m.next
+      · subst e₁; simp at hb; subst hb
+        simp only [extTa, e₂, ↓reduceIte, Option.some.injEq] at hta; subst hta
+        refine .inr ⟨rfl, ?_⟩
+        simp only [newBlock] at hi
+        rw [hfR _ (by omega) (by omega)]; simp [hrl]; omega
+      · simp only [e₁, ↓reduceIte] at hb
+        simp only [extTa, e₁, e₂, ↓reduceIte] at hta
+        refine .inl ?_
+        rcases hcR b blk a hb hal hta with h1 | h1 <;> rcases hcO b blk a hb hal hta with h2 | h2 <;>
+          · rw [hf₂]; split
+            · omega
+            · split
+              · omega
+              · rfl
+  have hold : ∀ b blk, m.blocks b = some blk → (vaAlloc m osz).1.blocks b = some blk := by
+    intro b blk h
+    have := hI.ne_next h
+    have h1 : b ≠ m.next + 1 := fun e => by
+      have h2 : b < m.next := (hI.alloc b).1 (by simp [h])
+      rw [e] at h2; exact Nat.lt_irrefl _ (Nat.lt_of_succ_lt h2)
+    simp [vaAlloc, alloc_blocks, this, h1, h]
+  obtain ⟨hI₄, he₄, -⟩ := vaInstall_inv (m₀ := (vaAlloc m osz).1) (lay := lay) (fun s hs => by
+      obtain ⟨ws, hin, hl, hr, hl8, hpf⟩ := hS s hs
+      obtain ⟨pl, bs, arg, gp, fp, ovf⟩ := s
+      cases pl with
+      | reg o =>
+        simp only [PlaceFits] at hpf
+        refine ⟨m.next, o, xr, newBlock m vaRegSaveSize 16 .untyped (.object true) .unit false, ws, rfl,
+          ?_, rfl, rfl, by simp [extTa], ?_, hl.symm, fun i h => ?_, fun i h w hw => he.byteRel (hr i h w hw)⟩
+        · simp [vaAlloc, alloc_blocks]
+        · simp only [newBlock]; simp only at hl; omega
+        · simp only [FVaSlotIn] at hin
+          rw [hfR _ (by omega) (by omega), show xr + o + i - xr = o + i by omega]
+          exact hin i h
+      | ovf o =>
+        simp only [PlaceFits] at hpf
+        refine ⟨m.next + 1, o, B, newBlock (m.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1
+          (max osz 1) 16 .untyped (.object true) .unit false, ws, rfl,
+          ?_, rfl, rfl, by simp [extTa], ?_, hl.symm, fun i h => ?_, fun i h w hw => he.byteRel (hr i h w hw)⟩
+        · simp [vaAlloc, alloc_blocks]
+        · simp only [newBlock]; simp only at hl; omega
+        · simp only [FVaSlotIn] at hin
+          have := hin i h
+          have hlt : o + i < ob.length := by
+            rcases (List.getElem?_eq_some_iff.1 this) with ⟨hh, -⟩; exact hh
+          rw [hfO _ (by omega) (by omega), show B + o + i - B = o + i by omega]
+          exact this)
+    _ hI₃ (MemExt.refl _ _) (SameShape.refl _)
+  exact ⟨hI₄, he.trans he₄⟩
 
 end VerifiedCC.Bridge.CallStep
