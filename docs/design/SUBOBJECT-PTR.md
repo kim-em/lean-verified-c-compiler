@@ -2067,8 +2067,9 @@ conversion through its unbounded fresh root, stays judged by the block
 alone, as today. Those routes stay under c17-14's remainder *(ruling
 Q-K)*; their precision is #1094's. So does every pointer derived from a
 widened one, until an exact round trip gives its bound back, and every
-pointer derived through a fresh root keeps its base's bound (section 3,
-*Positive witnesses*; ledger 188 G a).
+bound computed from a fresh root is its base's (section 3, *Positive
+witnesses*; ledger 188 G a; whether a conversion keeps, widens or
+restores it is section 3.5's).
 
 | # | Case | Example (isolating) | C17 | Anchors updated (part) | PR |
 |---|---|---|---|---|---|
