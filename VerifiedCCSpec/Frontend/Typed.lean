@@ -483,7 +483,7 @@ def nodeF (X : Ctx) (ty : QualType) : ExprNode → (vla : Bool := false) → (vo
   | .comma a b, vl, vo => expr X a true vl vo && expr X b true vl vo && (QualType.flt? ty).isSome && fltOf b == QualType.flt? ty
   | .assign l r, vl, vo => lvalue X l true vl vo && isFlt l && expr X r true vl vo && fltOf r == fltOf l && QualType.flt? ty == fltOf l
   | .compoundAssign op k l r ct c₁ c₂ _, vl, vo => Slice.fltOp op && fltArithOk k (QualType.flt? ct) &&
-      lvalue X l true vl vo && (isIntTy l vo && !qIsBool l.ty vo || isFlt l) && expr X r true vl vo &&
+      lvalue X l true vl vo && (isIntTy l && !qIsBool l.ty || isFlt l) && expr X r true vl vo &&
       fltOf r == QualType.flt? ct && sameVal ty l.ty vo && c₁ == .usualArith && c₂ == .assign
   | .incDec _ _ l k ct _, vl, vo => lvalue X l true vl vo && isFlt l && QualType.flt? ct == fltOf l &&
       fltArithOk k (fltOf l) && QualType.flt? ty == fltOf l
@@ -1169,7 +1169,10 @@ typing facts are `Slice.QualType.sliceV?`'s, which admit `volatile`
 typed, read, stored and read-modify-written, and a refusal of `_Bool`
 (`qIsBool`) refuses a `volatile _Bool` too. The floating types, the
 variably modified views, `memcpy`'s pointers, the overflow builtins'
-targets and structure and union assignment stay strict. `vol` is not
+targets, structure and union assignment, and the left operand of a
+compound assignment computed in a floating type (`x += 1.0` on a
+`volatile int`: `Red.fcompound` reads and writes a nonvolatile object,
+and `C.VolRMWRedex` computes in an integer type) stay strict. `vol` is not
 combined with `vla`: at `vla := true` the functions and the used
 declarations are checked at `vol := false`. `check` pins `vol := false`. -/
 def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := false) : Bool :=

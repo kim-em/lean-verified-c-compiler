@@ -1864,14 +1864,25 @@ read-modify-written; at `vla := true` the variably modified views
 #guard typedFlags "_Bool f(volatile _Bool *p) { *p = 1; return *p; }" = some [false, true, false, false, false, true, false, false]
 -- A refusal of `_Bool` reads a `volatile _Bool` as `_Bool` at `vol :=
 -- true` (`qIsBool` at `sliceAt? vol`): its compound assignment, `++` and
--- `--` (`node'`), its floating compound assignment (`nodeF`), and a
--- `volatile _Bool` parameter (`func`), against the `volatile int`
--- controls above and here.
+-- `--` (`node'`), and a `volatile _Bool` parameter (`func`), against
+-- the `volatile int` controls above and here; its floating compound
+-- assignment is refused as any volatile one is (below).
 #guard typedFlags "void f(volatile _Bool *p) { *p += 256; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void f(volatile _Bool *p) { (*p)++; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void f(volatile _Bool *p) { --*p; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void f(volatile _Bool *p, double d) { *p += d; }" = some [false, false, false, false, false, false, false, false]
-#guard typedFlags "void f(volatile int *p, double d) { *p += d; }" = some [false, false, false, false, false, true, false, false]
+-- A compound assignment computed in a floating type keeps its left
+-- operand strict (`nodeF`): C17 6.5.16.2p3 computes `x += 1.0` in
+-- `double`, and the C semantics has no volatile step for it
+-- (`Red.fcompound` takes a nonvolatile object, `C.VolRMWRedex` an integer
+-- computation), through a pointer or on a direct object; the ordinary
+-- `int` control is typed with the floats slice, and so is a volatile read
+-- feeding floating arithmetic at `vol := true`.
+#guard typedFlags "void f(volatile int *p, double d) { *p += d; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static volatile int x = 0; x += 1.0; return x; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static volatile int x = 0; x -= 1.0; x *= 2.0; x /= 2.0; return x; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(int *p, double d) { *p += d; }" = some [false, false, false, false, true, true, true, true]
+#guard typedFlags "double f(volatile int *p, double d) { return *p + d; }" = some [false, false, false, false, false, true, false, false]
 #guard typedFlags "int f(volatile _Bool b) { return b; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int f(volatile int b) { return b; }" = some [false, true, false, false, false, true, false, false]
 -- A cast's result is unqualified (C17 6.5.4p5): `(volatile _Bool)x` is
@@ -1899,6 +1910,34 @@ def castBoolTy (src : String) : Option Ast.QualType :=
 #guard typedFlags "void f(volatile int *p, int *q) { __builtin_memcpy((void *)p, q, 0); }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void f(volatile int *p, int *q) { __builtin_memcpy(q, (const void *)p, 0); }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void f(int *p, int *q) { __builtin_memcpy(p, q, 4); }" = some [true, true, true, true, true, true, true, true]
+-- A pointer to a variable length array is a `memcpy` operand at `vla :=
+-- true` (`isVPtr`), as source or destination; a volatile pointer object
+-- is one at `vol := true`, its value being unqualified (C17 6.3.2.1p2).
+#guard typedFlags "void f(int n, int (*a)[n], int *p) { __builtin_memcpy(p, a, 4); }" = some [false, false, true, true, false, false, true, true]
+#guard typedFlags "void f(int n, int (*a)[n], int *p) { __builtin_memcpy(a, p, 4); }" = some [false, false, true, true, false, false, true, true]
+#guard typedFlags "void f(int *a, int *q) { int *volatile p = a; __builtin_memcpy(q, p, 4); }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(int *a, int *q) { int *volatile p = a; __builtin_memcpy(p, q, 4); }" = some [false, true, false, false, false, true, false, false]
+-- A used declaration whose type points to a volatile object, with no
+-- call (`usedDeclsOk` at `vol && !vla`); a volatile `++` in a GNU
+-- statement expression (its `stmts`), against the ordinary control.
+#guard typedFlags "extern int g(volatile int *); static int (*p)(volatile int *) = g; int main(void) { return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static volatile int x = 1; ({ if (1) ++x; }); return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static int x = 1; ({ if (1) ++x; }); return 0; }" = some [true, true, true, true, true, true, true, true]
+-- The strict sites at `vol := true`: an overflow builtin's target; a
+-- structure assignment from or to a volatile structure, or of a structure
+-- with a volatile member; a volatile array initialized in part (`.zero`)
+-- or by a string literal (`.string`) (C17 6.7.9p14, p19, p21); against
+-- the ordinary controls and a fully enumerated volatile initializer.
+#guard typedFlags "void f(void) { volatile int x; __builtin_add_overflow(1, 2, &x); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { int x; __builtin_add_overflow(1, 2, &x); }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "struct S { int a; }; void f(volatile struct S *p, struct S *q) { *p = *q; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "struct S { int a; }; void f(volatile struct S *p, struct S *q) { *q = *p; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "struct S { int a; }; void f(struct S *p, struct S *q) { *q = *p; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "struct T { volatile int a; }; void f(struct T *p, struct T *q) { *q = *p; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { volatile int a[2] = {1}; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { volatile int a[2] = {1, 2}; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(void) { volatile char a[2] = \"x\"; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { char a[2] = \"x\"; }" = some [true, true, true, true, true, true, true, true]
 
 /-- A `volatile` integer type of the kind `k`, a pointer `p` to it, and
 the function whose only object is `p`. -/
@@ -1930,6 +1969,28 @@ theorem typed_vol_bool_rmw :
     (Frontend.Typed.expr (ctxVol .bool) (volInc .bool) = false ∧ Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) = false) := by
   decide
 
+/-- `*p += 1.0` for `p` a pointer to `q`, computed in `double`, as the
+frontend gives it, and the function whose only object is `p`. -/
+def ctxPtr (q : Ast.QualType) : Frontend.Typed.Ctx :=
+  { P := default, vars := [{ name := "p", type := .mk (.pointer q) {} none, align := 8, loc := pos0 }] }
+def fAddTo (q : Ast.QualType) : Ast.Expr :=
+  .mk (.compoundAssign .add .double
+    (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) (.mk (.pointer q) {} none) .lvalue pos0) false false [])
+      (.mk (.pointer q) {} none) .rvalue pos0) false) q .lvalue pos0)
+    (.mk (.floatConst (.binary64 0x3FF0000000000000)) (.mk (.float .double) {} none) .rvalue pos0)
+    (.mk (.float .double) {} none) .usualArith .assign false) (.mk (.int .int) {} none) .rvalue pos0
+
+/-- **A floating compound assignment keeps its left operand strict**
+(c-2a-iii-0): at `vol := true`, `*p += 1.0` on a `volatile int` is
+refused, the C semantics having no volatile step computed in `double`
+(`Red.fcompound`, `C.VolRMWRedex`); on an `int` it is typed with the
+floats slice, at either `vol`. -/
+theorem typed_vol_fcompound_strict :
+    Frontend.Typed.expr (ctxPtr (volTy .int)) (fAddTo (volTy .int)) true false true = false ∧
+      Frontend.Typed.expr (ctxPtr intTy) (fAddTo intTy) true false true = true ∧
+      Frontend.Typed.expr (ctxPtr intTy) (fAddTo intTy) true = true := by
+  decide
+
 /-- The intake's refusal of `_Bool` reads a `volatile _Bool` as `_Bool`
 (`Slice.notBoolTy`), and not a `volatile int`. -/
 theorem slice_notBool_vol : Frontend.Slice.notBoolTy (volTy .bool) = false ∧ Frontend.Slice.notBoolTy (volTy .int) = true := by decide
@@ -1941,6 +2002,8 @@ theorem slice_notBool_vol : Frontend.Slice.notBoolTy (volTy .bool) = false ∧ F
 #guard Frontend.Slice.QualType.sliceAt? true (.mk (.pointer (.mk (.array (.mk (.array (volTy .int) (.fixed 3)) {} none) (.fixed 2)) {} none)) {} none) =
   some (.ptr (.arr (.arr (.int .int) 3) 2))
 #guard Frontend.Slice.QualType.sliceAt? false (.mk (.pointer (.mk (.array (.mk (.array (volTy .int) (.fixed 3)) {} none) (.fixed 2)) {} none)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) (.fixed 2)) {} none) = some (.arr (.int .int) 2)
+#guard Frontend.Slice.QualType.elemAt? false (.mk (.array (volTy .int) (.fixed 2)) {} none) = none
 #guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) (.fixed 0)) {} none) = none
 #guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) .incomplete) {} none) = none
 #guard Frontend.Slice.QualType.elemAt? true (.mk (.float .double) { volatile := true } none) = none

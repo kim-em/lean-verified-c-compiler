@@ -4365,22 +4365,25 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
 # The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
 # c-2a-iii-0): volatile-bool-compound.c, -incdec.c and -param.c each carry
-# the _Bool refusal and, beside it, the refusal of the volatile type; their
-# controls, volatile-int-rmw.c and volatile-int-param.c, carry the
-# refusal of the volatile type and none of the three _Bool refusals.
+# the _Bool refusal and, beside it, the refusal of the volatile lvalue
+# ('*') or parameter ('b') at its own type; their controls,
+# volatile-int-rmw.c and volatile-int-param.c, carry the same subject's
+# refusal at 'volatile int' and none of the three _Bool refusals.
 vb_cmp="a compound assignment to a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_inc="'\\+\\+' or '--' of a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_par="a _Bool parameter of the function 'f' is outside the slice \\[slice\\.type\\]$"
-vt="has type '(pointer to )?volatile (_Bool|int)', outside the slice .*\\[slice\\.type\\]$"
-for c in "volatile-bool-compound.c:$vb_cmp" "volatile-bool-incdec.c:$vb_inc" "volatile-bool-param.c:$vb_par"; do
-  n=${c%%:*}; re=${c#*:}; e="$out/reject-$n.err"
-  if [ -f "$e" ] && has -E -- "$n:5:.*$re" < "$e" && has -E -- "$n:5:.*$vt" < "$e"; then
+vt_tail=", outside the slice .*\\[slice\\.type\\]$"
+for c in "volatile-bool-compound.c|$vb_cmp|'\\*' has type 'volatile _Bool'" \
+         "volatile-bool-incdec.c|$vb_inc|'\\*' has type 'volatile _Bool'" \
+         "volatile-bool-param.c|$vb_par|'b' in 'f' has type 'volatile _Bool'"; do
+  n=${c%%|*}; rest=${c#*|}; re=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
+  if [ -f "$e" ] && has -E -- "$n:5:.*$re" < "$e" && has -E -- "$n:5:[0-9]+: error: $vt" < "$e"; then
     pass "intake: $n carries the _Bool refusal and the volatile type's"
   else fail "intake: $n: expected the _Bool refusal and the volatile type's; $(head -3 "$e" 2>/dev/null)"; fi
 done
-for n in volatile-int-rmw.c volatile-int-param.c; do
-  e="$out/reject-$n.err"
-  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:5:.*$vt" < "$e" \
+for c in "volatile-int-rmw.c|'\\*' has type 'volatile int'" "volatile-int-param.c|'b' in 'f' has type 'volatile int'"; do
+  n=${c%%|*}; vt=${c#*|}$vt_tail; e="$out/reject-$n.err"
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:5:[0-9]+: error: $vt" < "$e" \
      && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
     pass "intake: $n is refused for the volatile type, with no _Bool refusal"
   else fail "intake: $n: expected the volatile type's refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
