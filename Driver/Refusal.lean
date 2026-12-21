@@ -47,6 +47,11 @@ inductive RefusalCode where
   (lean-c-frontend#382). A temporary guard, broader than the defect, until
   the frontend fix lands. -/
   | asmSharedFold
+  /-- A call of `__builtin_expect` (or `__builtin_expect_with_probability`)
+  whose hint `Driver.ExpectHint` does not admit: the pinned frontend
+  drops it, where GCC evaluates it (issue #358). A temporary refusal,
+  until the frontend's fix (lean-c-frontend#400) is pinned. -/
+  | expectHint
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -59,6 +64,7 @@ def RefusalCode.name : RefusalCode → String
   | .hiddenLibrary => "hidden-library"
   | .hiddenSysdef => "hidden-sysdef"
   | .asmSharedFold => "asm-shared-fold"
+  | .expectHint => "expect-hint"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/

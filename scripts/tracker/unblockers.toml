@@ -1006,6 +1006,14 @@ unblocker = "driver"
 code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init"]
 unblocker = "driver"
 
+# A call of __builtin_expect whose expected value Driver.ExpectHint does
+# not admit (driver.expect-hint): the pinned frontend drops the value,
+# where GCC evaluates it (issue #358). A temporary refusal, lifted with
+# the frontend's fix (lean-c-frontend#400).
+[[rule]]
+code = "driver.expect-hint"
+unblocker = "driver"
+
 # A visibility the driver refuses (#245): driver.visibility for what
 # Driver/VisAttr.lean does not admit (a value other than default or
 # hidden, Lua's LUAI_FUNC visibility("internal"), an attribute it cannot

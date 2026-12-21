@@ -300,6 +300,14 @@ BOOL_INIT_MSG = (
     "such a unit's names out of source order and give a defined expression another value; a "
     "structure or union's none of those keywords and no typedef name of _Bool) "
     "[driver.bool-init]")
+EXPECT_HINT_MSG = (
+    "this call of __builtin_expect (or __builtin_expect_with_probability), whose expected value "
+    "(an argument after the first) is not built only from integer and character constants, "
+    "enumeration constants, parentheses, the arithmetic, bitwise, relational, equality and "
+    "logical operators, ?: and integer type names, is outside the verified subset: the pinned "
+    "frontend drops the expected value, where GCC evaluates it, so a side effect it has would be "
+    "lost (issue #358; refused until lean-c-frontend fixes it, lean-c-frontend#400) "
+    "[driver.expect-hint]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
@@ -334,7 +342,8 @@ def subset_reason(line, path):
     PATH? `lean-cc: PATH: ` and one of the overflow messages or the
     <threads.h> refusal of a C99 unit (`THREADS_C99`), or
     `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%'
-    or _Bool-initialiser message, to the end of the line."""
+    or _Bool-initialiser message, or the `__builtin_expect` hint's, to
+    the end of the line."""
     if not line.startswith("lean-cc: "):
         return False
     rest = line[len("lean-cc: "):]
@@ -346,7 +355,7 @@ def subset_reason(line, path):
     # FILE may be a #line name, but one holding ": " fails closed: every
     # other driver message starts `lean-cc: X: `, so its own text, with
     # a #line name it quotes, could otherwise pass for FILE.
-    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG):
+    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG, EXPECT_HINT_MSG):
         loc = rest[:-len(m) - 2]
         if rest.endswith(": " + m) and ": " not in loc and POSITION.fullmatch(loc):
             return True

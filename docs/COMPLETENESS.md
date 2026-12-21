@@ -566,6 +566,20 @@ comparison (`__builtin_bswap16((&a == &b) ? 256 : 1)`, `__builtin_ctz`,
 constant: a difference of acceptance, not of value. TODO: lifted with
 the pin of the frontend's fix.
 
+**Temporarily refused: a `__builtin_expect` hint the frontend drops.**
+Until lean-c-frontend#400 is pinned, the driver refuses a call of
+`__builtin_expect` (or `__builtin_expect_with_probability`, which the
+pinned frontend rejects) whose expected value is not built only from
+integer and character constants, enumeration constants, operators and
+integer type names (`driver.expect-hint`, `Driver/ExpectHint.lean`,
+issue #358). The pinned frontend drops the expected value, where GCC
+evaluates it, so `__builtin_expect(x, (h = 1, 1L))` loses its store to
+`h`. Some right values are refused: a hint that only reads an object
+(`__builtin_expect(x, h)`), and an integer constant expression the scan
+does not take apart (`(int64_t)1`, `sizeof(int[2])`, an enumeration
+constant whose name the unit also declares as an object). TODO: lifted
+with the pin of the frontend's fix.
+
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry

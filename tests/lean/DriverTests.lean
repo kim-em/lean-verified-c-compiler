@@ -1575,6 +1575,68 @@ def boolInitColsIn (d : LeanCFrontend.Dialect) (src : String) : Option (List (Na
   if ds.any (·.severity == .error) then none else
   some ((BoolInit.boolInitPtrsIn d "test.c" src p).map fun q => (q.line, q.col))
 
+/-- The positions `Driver.ExpectHint.refusedHintsIn` gives the GNU C17
+unit `pre` with `int main(void) { return e; }` after it (issue #358):
+`none` if the frontend rejects the unit. -/
+def expectHintAt (pre e : String) : Option (List (Nat × Nat)) :=
+  let src := pre ++ "\nint main(void) { return " ++ e ++ "; }\n"
+  let d := ({} : LeanCFrontend.Options).dialect
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "test.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds) := LeanCFrontend.Elab.elaborate { dialect := d } sys tu
+  if ds.any (·.severity == .error) then none else
+  some ((ExpectHint.refusedHintsIn d "test.c" src p).map fun q => (q.line, q.col))
+
+/-- The prelude of the `expectHintAt` tests. -/
+def ehPre : String :=
+  "long h; long x; int n; long f(void); enum { E = 1 }; typedef long T;\nenum { G = 2 }; long G2(void) { long G = 3; return G; }"
+
+/-- The operands of `es` whose unit with `ehPre` does not elaborate, or
+that the scan does not refuse (`refused`) or refuses (not `refused`). -/
+def expectHintMiss (es : List String) (refused : Bool) : List (String × Option (List (Nat × Nat))) :=
+  (es.map fun e => (e, expectHintAt ehPre e)).filter fun (_, r) => match r with
+    | some l => l.isEmpty == refused
+    | none => true
+
+/-- Issue #358, `driver.expect-hint`: a `__builtin_expect` whose expected
+value has a side effect, names an object or a function, or forms a
+pointer is refused, as are an integer constant expression the scan does
+not take apart (a cast to a typedef name, a floating constant) and a
+parenthesised designator's call with such a hint; a hint of constants,
+enumeration constants, operators and integer type names is not, nor is
+a side effect in the first argument, which the frontend keeps. Each
+value was compared with GCC 11's and 14's. An enumeration constant
+whose name the unit also declares as an object (in another scope) is
+right but refused. -/
+theorem expect_hint : True := by
+  run_tac expectEq (expectHintMiss ["__builtin_expect(x, (h = 1, 1L))", "__builtin_expect(x, h)",
+    "__builtin_expect(x, f())", "__builtin_expect(x, h++)", "__builtin_expect(x, --h)",
+    "__builtin_expect(x, (long)&h)", "__builtin_expect(x, *(long *)8)", "__builtin_expect(x, *(long **)8 != 0)",
+    "__builtin_expect(x, sizeof(int[n]))", "__builtin_expect(x, (__builtin_expect(x, 1), 1))",
+    "(__builtin_expect)(x, h)", "__builtin_expect(x, (T)1)", "__builtin_expect(x, 1.5)",
+    "__builtin_expect(x, sizeof(int[2]))", "__builtin_expect(x, \"a\"[0])",
+    "__builtin_expect(x, (long){1})", "__builtin_expect(x, G2())",
+    "__builtin_expect(x, __builtin_expect(1, 1))",
+    -- An enumeration constant whose name a block also declares (`G2`'s
+    -- `long G`): right, but refused.
+    "__builtin_expect(x, G)"] true) []
+  run_tac expectEq (expectHintMiss ["__builtin_expect(x, 1)", "__builtin_expect(x, 0L)",
+    "__builtin_expect(!!(x), 1)", "__builtin_expect(x, (long)1)", "__builtin_expect(x, -1)",
+    "__builtin_expect(x, E)", "__builtin_expect(x, sizeof(int) == 4)",
+    "__builtin_expect(x, 'a')", "__builtin_expect(x, 1 ? 2 : 3)", "(__builtin_expect)(x, 1)",
+    "__builtin_expect(h = 1, 1)", "__builtin_expect(x, (unsigned char)300 << 2 | ~0 & 7)",
+    "__builtin_expect(x, _Alignof(long) * 2 - 1 > 0 && !0 || 1)", "__builtin_expect(x, (_Bool)2)",
+    "__builtin_expect(x, 2 * 3)", "__builtin_expect(x, (1) * (2))"] false) []
+  -- The refusal's position is the builtin's name.
+  run_tac expectEq (expectHintAt ehPre "__builtin_expect(x, h)") (some [(3, 25)])
+  -- `__builtin_expect_with_probability` is rejected by the pinned frontend.
+  run_tac expectEq (expectHintAt ehPre "__builtin_expect_with_probability(x, 1, 0.9)") none
+  -- Its scan: the probability may be a floating constant, not the hint.
+  run_tac expectEq ((ExpectHint.refusedHints (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c"
+      "__builtin_expect_with_probability(x, 1, 0.9) __builtin_expect_with_probability(x, 1.5, 0.9) __builtin_expect_with_probability(x, 1, h)").1
+      default).map (·.col)) [46, 93]
+  trivial
+
 /-- The identifiers of the frontend's error diagnostics on `src` in the
 dialect `d` (empty if it elaborates). -/
 def frontendErrors (d : LeanCFrontend.Dialect) (src : String) : List String :=

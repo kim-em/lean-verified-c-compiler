@@ -14345,6 +14345,14 @@ profile refusal):
   setter's route already, and the `alloca` route from 7b, when the VLA
   it sits beside is admitted; 7b pins both frozen outcomes. The fix must cover the erased boundary and the
   dropped hint, VLA routes included.
+  On the source path the driver refuses, until the frontend's fix
+  (lean-c-frontend#400) is pinned, every hint not built only from
+  constants, enumeration constants, operators and integer type names
+  (`driver.expect-hint`, `Driver/ExpectHint.lean`;
+  tests/intake/driver-reject/expect-hint.c), so the dropped hint's
+  routes below are reached there only through a hint with no side
+  effect; the erased boundary is not refused, and the frozen path does
+  not run the driver's check.
   - *A VLA element through the erased boundary* (7b): `int a[n]; a[0] =
     1; a[0] = __builtin_expect(a[0]++, 1L); return a[0];` is undefined
     here (the elaborated expression, after stripping its value
