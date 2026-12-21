@@ -2180,7 +2180,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "7f9a0bdb2c4c6e810388e1a4c552000dd4c699c0c74d82e17c87f834bf8699f1",
+  "digest": "bcf01a60bb440fc306a197e87756f63f41993ac894fbc52199f5b4695eb3cd8c",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2532,7 +2532,6 @@
    "# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR and PYTHONDONTWRITEBYTECODE, and",
    "for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE; do",
    "# scripts/dep_pins.py run it): each commit and tree the original one;",
-   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py\"",
    "# (scripts/intake-lean-h.py, in the intake area, builds it too when the",
    "# Not a default target (lakefile.toml): built here once, for these tests",
    "# The lean.h unit of the kernel intake test (tests/lean/IntakeLeanHTests.lean,",
@@ -2565,7 +2564,12 @@
    "# libgrab.so is also c17-151's referenced-import witness (fn-ptr F3a's",
    "# of an empty array), else positive; qsort.c nests one call and sorts",
    "# qsort.c's nested call and empty sort reach the trace.",
-   "fncast-blockstruct.c|14|: error: the called pointer has type .*its parameter 1 has type .*\\[slice\\.type\\]$"
+   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py\"",
+   "# fnptr-twin-tag.c's call is defined in C17: linked by GCC with its",
+   "else fail \"intake: fnptr-twin-tag.c with its foreign unit: $(head -3 \"$tt/err\")\"; fi",
+   "fncast-blockstruct.c|12|: error: an expression has type .*whose function type names .*\\[slice\\.fnptr-twin\\]$",
+   "if gcc -std=c17 -w \"$root/tests/intake/reject/fnptr-twin-tag.c\" \"$root/tests/intake/reject-env/fnptr-twin-tag.c\" -o \"$tt/gcc-run\" 2>\"$tt/err\" \\\n&& got=$(\"$tt/gcc-run\") && [ \"$got\" = ok ]; then",
+   "pass \"intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
