@@ -365,7 +365,7 @@ theorem CpdV.not_redUB (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : B
     subst hbe
     obtain ⟨blk, hbk, hok⟩ := cellAt_of_cellVal hcell
     rw [hbk] at hb₁; cases hb₁
-    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2.1 hvt
   | fcompoundBack hfs =>
     obtain ⟨-, ⟨fk, f, hct', -⟩, -⟩ := hfs
     rw [hct] at hct'; cases hct'
@@ -392,7 +392,7 @@ theorem CpdV.not_redUB (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : B
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_inv hcell hload
     obtain ⟨blk', hbk, hok'⟩ := cellAt_of_cellVal hcell
     rw [hbk] at hblk; cases hblk
-    exact not_volTouch (by simpa using namedObj_var hdv) hok'.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok'.2.2.2.2.2.2.1 hvt
   | volAgg hacc _ _ htc =>
     rcases hl.var_cases with rfl | ⟨_, _, rfl⟩
     · simp [accessed] at hacc
@@ -679,7 +679,7 @@ theorem CpdV.not_redUB_pre (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {kl
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_inv hcell hload
     obtain ⟨blk', hbk, hok'⟩ := cellAt_of_cellVal hcell
     rw [hbk] at hblk; cases hblk
-    exact not_volTouch (by simpa using namedObj_var hdv) hok'.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok'.2.2.2.2.2.2.1 hvt
   | volAgg hacc _ _ htc =>
     rcases hl.var_cases with rfl | ⟨_, _, rfl⟩
     · simp [accessed] at hacc

@@ -46,11 +46,9 @@ theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : Settin
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e .ret k a stk m, log) l t' := by
   have hcu : CU (srcL ps) a (a'.ctx us) a'.temps e m r := by
-    obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
-    obtain ⟨⟨_, _, ht, _⟩, _⟩ := hinv.typed
     have hA := hx.act.atomR hS.lower
     rw [← hx.ctx] at hA
-    exact MRAt.catchUp hA hm rfl hg ht
+    exact hinv.cu hA hm
   generalize hT : (cfg S K).1 = tl at hf
   generalize hB : (cfg S K).2 = B at hf
   cases hf with

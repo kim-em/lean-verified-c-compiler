@@ -174,7 +174,7 @@ theorem AsgCnd.not_redUB (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {kl
     subst hbe
     obtain ⟨blk, hbk, hok⟩ := hcell
     rw [hbk] at hb₁; cases hb₁
-    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2.1 hvt
   | volCplxStore hvol => simp [Ast.Expr.ty, htv] at hvol
   | nullptrAccess hn =>
     rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> cases kr <;> simp [NullptrRedex, Ast.Expr.ty, htk] at hn

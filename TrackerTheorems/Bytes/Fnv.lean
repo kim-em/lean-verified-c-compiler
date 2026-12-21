@@ -50,7 +50,7 @@ include hT hk
 omit hT hk in
 /-- The entry memory is a store of `key` into its cell. -/
 theorem fnEntry_store : fnEntry L u m key = storeMem (fnEntry L u m key) m.next 8 key := by
-  have hX : fnEntry L u m key = storeMem (m.alloc 8 8 (L.declTy u fnParam.var.type) [] (.object true) .unit false).1
+  have hX : fnEntry L u m key = storeMem (m.alloc 8 8 (L.declTy u fnParam.var.type) (.object true) .unit false).1
       m.next 8 key := by
     simp only [fnEntry, fnBody_params', pushArgs, pushVal, pushCell, fnParam_align]
   rw [hX, storeMem_storeMem]

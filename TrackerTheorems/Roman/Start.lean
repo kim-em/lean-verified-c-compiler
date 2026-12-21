@@ -58,27 +58,35 @@ theorem objSize_letters : objSize (linked o).target ((linked o).comps 0) (static
 
 theorem initBytes_letters : initBytes (linked o) 0 (staticDef "letters") 8 = some lrBytes := by rfl
 
-theorem volRanges_letters : volRanges (linked o).target ((linked o).comps 0) 8 (staticDef "letters").type = [] := by
-  rfl
+theorem volFreeIn_letters : volFreeIn ((linked o).comps 0) (staticDef "letters").type = true := by
+  have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+  rw [hc]; decide +kernel
 
 end
 
 theorem staticDef_letters_align : (staticDef "letters").align = 1 := by rfl
 
-theorem objKind_letters : objKind (staticDef "letters").type = .object false := by rfl
-
-/-- **`letters` at startup**: block 0 is the unit's private, read-only,
+/-- **`letters` at startup**: block 0 is the unit's private (`const` by its declared type),
 live 8-byte object aligned to 1, with no volatile bytes, holding
-`"IVXLCDM"` and its terminating null. -/
+`"IVXLCDM"` and its terminating null, of a declared type with a `const`
+bit. -/
 theorem init_letters {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
     ∃ blk, m.blocks 0 = some blk ∧ InitObj (staticDef "letters") 8 lrBytes blk ∧
-      Mem.getBytes blk 0 8 = lrBytes ∧ blk.kind = .object false ∧ blk.align = 1 ∧
-      blk.shared = false ∧ blk.exposed = false := by
+      Mem.getBytes blk 0 8 = lrBytes ∧ blk.kind = .object true ∧ blk.align = 1 ∧
+      blk.shared = false ∧ blk.exposed = false ∧ blockConstFree blk = false := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "letters"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_letters o) (funDecls_letters o) (objSize_letters o)
-    (initBytes_letters o) (volRanges_letters o)
+    (initBytes_letters o) (volFreeIn_letters o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
-  exact ⟨blk, hb, hi, hi.getBytes, by rw [hi.kind, objKind_letters], by rw [hi.align, staticDef_letters_align],
-    hsh, hex⟩
+  have hty := init_obj_ty hm hs (objDefs_letters o) (funDecls_letters o) hb
+  exact ⟨blk, hb, hi, hi.getBytes, hi.kind, by rw [hi.align, staticDef_letters_align],
+    hsh, hex,
+    by
+      unfold blockConstFree; rw [hty]
+      have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+      have ht : (linked o).target = (linked default).target := rfl
+      have he : (linked o).enums 0 = (linked default).enums 0 := rfl
+      simp only [Linked.declTy, hc, ht, he]
+      decide +kernel⟩
 
 end TrackerTheorems.Roman

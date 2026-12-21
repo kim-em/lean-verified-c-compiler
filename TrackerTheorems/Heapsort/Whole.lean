@@ -407,9 +407,9 @@ environment may free), with `EnvOps`' other premises. -/
 theorem heapHolds_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : HeapHolds 0 m₁ zeroA := by
-  obtain ⟨blk, hb, hi, hk, hal, hsh, -⟩ := init_heap hm
+  obtain ⟨blk, hb, hi, hk, hal, hsh, -, hcf⟩ := init_heap hm
   exact ⟨blk, Top.keep_after hok hops hr hb (.inr hsh) (by rw [hi.owner]; simp),
-    ⟨hi.alive, hk, hi.size, hal, hi.vol, hsh⟩, setBytes_zero_heap hi⟩
+    ⟨hi.alive, hk, hi.size, hal, hi.vol, hsh, hcf⟩, setBytes_zero_heap hi⟩
 
 /-- **The memory at `main`'s entry**: the environment's operations on a
 startup memory before the call in leave `main`'s precondition. -/
