@@ -418,13 +418,31 @@ def uncheckedCommonRefusal (out why : String) (units : List CompiledUnit) : Opti
   units.findSome? fun u => (u.defs.find? (·.form != .regular)).map fun d =>
     s!"lean-cc: {out}: the lean-cc unit {u.name} has a common definition ({d.name}), and the link is outside the linked-image check's scope ({why}): a link with a unit that contributes a common symbol is checked or refused, never only noted; link it in the check's scope (with -z now, and without -static)"
 
-/-- **`commonUnchecked`** (settled item 22): the refusal of the final link
-`out`, outside the check's scope for the reason `why`, whose recorded
-unit `unit` cannot be replayed (`e`), so whether it has a common
-definition cannot be told. Never a note: a link that may hold a unit with
-a common is checked or refused. -/
-def commonUncheckedRefusal (out why unit e : String) : String :=
-  s!"lean-cc: {out}: commonUnchecked: the link is outside the linked-image check's scope ({why}), and the lean-cc unit {unit} it includes cannot be replayed ({e}), so whether it has a common definition cannot be told; a link that may hold a unit with a common symbol is checked or refused, never only noted"
+/-- Whether the relocatable object `b`'s symbol table has a common row
+(`SHN_COMMON` or `SHN_X86_64_LCOMMON`, read by `CommonEvidence.readRelObj`),
+or `none` when it cannot be read: the pre-scan's verdict on a record's
+owner for a link outside the check's scope (`UnitRecord.prescan`'s
+`walk`; settled item 23). -/
+def commonRowsOf (b : ByteArray) : Option Bool :=
+  match Driver.CommonEvidence.readRelObj b with
+  | .ok (_, syms) => some (syms.any fun s => s.place matches .common ..)
+  | .error _ => none
+
+/-- **`commonUnchecked`** (settled items 22 and 23): the refusal of the
+final link `out`, outside the check's scope for the reason `why`, whose
+recorded unit `unit` cannot be replayed (`e`), judged by its owners'
+verdicts `owners` (`commonRowsOf` of each object the pre-scan found
+carrying its record; `none`, a table that cannot be read or a note with
+no object): refused when an owner has a common row, when one's table
+cannot be read, or when there is no owner; `none` (the link's note, as
+before) when every owner was read and has no common row. -/
+def uncheckedOwnersRefusal (out why unit e : String) (owners : List (Option Bool)) : Option String :=
+  let what := if owners.isEmpty then some "no object of the link's inputs carrying its record was read"
+    else if owners.any (· == some true) then some "an object carrying its record has a common symbol"
+    else if owners.any (· == none) then some "the symbol table of an object carrying its record cannot be read, or its record is in assembly this link assembles"
+    else none
+  what.map fun w =>
+    s!"lean-cc: {out}: commonUnchecked: the link is outside the linked-image check's scope ({why}), and the lean-cc unit {unit} it includes cannot be replayed ({e}), and {w}, so it may contribute a common symbol; a link that may hold a unit with a common symbol is checked or refused, never only noted"
 
 /-- `checkPath`, with the image and model a link with our commons was
 accepted with (`commonsAccepted`; `none` for any other link). When a unit

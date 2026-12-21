@@ -390,34 +390,48 @@ ck "the tool's no-map entry: commonNoMap" 1 "has no link map (--link-map)" --ima
 lnk rs vstart.o am.o
 ck "the start-call check on the accepted image and model" 0 "start-call ok" $(ev rs --unit=$AM --start-call)
 
-# --- Links outside the check's scope (settled item 22): lean-cc's own
-#     links with lazy binding and with -static (against a stub C library,
-#     fakelibc/libc.a, whose __libc_start_main calls main: the host has no
-#     static glibc). A recorded unit whose replay fails is refused
-#     (commonUnchecked), never only noted; its no-common control, the
-#     same link shape with a unit that replays, is still noted only.
-#     Units with a common, compiled or recorded, cannot be made until PR 4
-#     emits commons: DriverTests' CommonDriver.unchecked_common covers
-#     that refusal on structural units.
+# --- Links outside the check's scope (settled items 22 and 23): lean-cc's
+#     own links with lazy binding and with -static (against a stub C
+#     library, fakelibc/libc.a, whose __libc_start_main calls main: the
+#     host has no static glibc). A recorded unit that replays is noted (a
+#     unit with a common would be refused: DriverTests'
+#     CommonDriver.unchecked_common, since none can be made until PR 4).
+#     One whose replay fails is judged by the object carrying its record:
+#     a common row there refuses (commonUnchecked); none, the note; no
+#     object (its note in assembly the link assembles), refused.
 LCC="$root/.lake/build/bin/lean-cc"
 mkdir -p drv/fakelibc
 printf '\t.text\n\t.globl __libc_start_main\n__libc_start_main:\n\tcall *%%rdi\n\tmovl %%eax, %%edi\n\tmovl $231, %%eax\n\tsyscall\n\thlt\n\t.section .note.GNU-stack,"",@progbits\n' > drv/stub.s
 as drv/stub.s -o drv/stub.o && ar rcs drv/fakelibc/libc.a drv/stub.o || fail "the stub C library"
 printf 'int main(void) { return 3; }\n' > drv/u.c
-"$LCC" -c drv/u.c -o drv/u.o || fail "lean-cc -c drv/u.c"
-for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
-  "$LCC" $shape drv/u.o -o drv/ok > drv/ok.out 2>&1; r=$?
-  if [ $r = 0 ] && grep -qF 'the linked-image check was not run' drv/ok.out; then
-    pass "unchecked scope ($shape): a recorded unit that replays, with no common: noted only"
-  else fail "unchecked scope ($shape) control: exit $r $(head -c 300 drv/ok.out)"; fi
-done
+printf 'int f(void) { return 5; }\n' > drv/f.c
+"$LCC" -c drv/u.c -o drv/u.o && "$LCC" -S drv/u.c -o drv/u.s && "$LCC" -c drv/f.c -o drv/f.o || fail "lean-cc -c, -S"
+# A hand-assembled object with `.comm x,4,4` carrying a copy of f.o's note.
+objcopy --dump-section .note.vcc.unit=drv/f-note.bin drv/f.o drv/f-dump.o \
+  && printf '\t.comm x,4,4\n\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.incbin "%s"\n\t.section .note.GNU-stack,"",@progbits\n' "$d/drv/f-note.bin" > drv/fc.s \
+  && as drv/fc.s -o drv/fc.o || fail "the common object with a copied note"
+# unck LABEL WANT(note|refused) LINK-INPUTS: each link shape.
+unck() {
+  local label=$1 want=$2; shift 2
+  for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
+    rm -f drv/app; "$LCC" $shape "$@" -o drv/app > drv/app.out 2>&1; local r=$?
+    if [ "$want" = note ]; then
+      if [ $r = 0 ] && grep -qF 'the linked-image check was not run' drv/app.out && ! grep -qF commonUnchecked drv/app.out; then
+        pass "unchecked scope ($shape): $label: noted only"
+      else fail "unchecked scope ($shape): $label: exit $r $(head -c 300 drv/app.out)"; fi
+    else
+      if [ $r = 1 ] && grep -qF "$want" drv/app.out && ! grep -qF 'was not run' drv/app.out && [ ! -e drv/app ]; then
+        pass "unchecked scope ($shape): $label: refused (commonUnchecked), no output left"
+      else fail "unchecked scope ($shape): $label: exit $r $(head -c 300 drv/app.out)"; fi
+    fi
+  done
+}
+unck "recorded units that replay, with no common" note drv/u.o drv/f.o
 printf 'int main(void) { return 4; }\n' > drv/u.c
-for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
-  "$LCC" $shape drv/u.o -o drv/bad > drv/bad.out 2>&1; r=$?
-  if [ $r = 1 ] && grep -qF 'commonUnchecked' drv/bad.out && ! grep -qF 'was not run' drv/bad.out && [ ! -e drv/bad ]; then
-    pass "unchecked scope ($shape): a recorded unit whose replay fails: refused (commonUnchecked), no output left"
-  else fail "unchecked scope ($shape) replay failure: exit $r $(head -c 300 drv/bad.out)"; fi
-done
+printf 'int f(void) { return 6; }\n' > drv/f.c
+unck "a stale record (its replay fails), its object with no common row" note drv/u.o drv/f.o
+unck "a stale record carried by an object with a common row" "an object carrying its record has a common symbol" drv/u.o drv/fc.o
+unck "a stale record whose note is in assembly this link assembles (no object)" "its record is in assembly this link assembles" drv/u.s drv/f.o
 
 trailer
 [ "$nfail" -eq 0 ]

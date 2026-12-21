@@ -1348,6 +1348,23 @@ Each is a `Problem` with its own constructor and diagnostic:
 `duplicateLabel`, `defNotLabel`) are reported through `linkProblems`,
 as `link`'s are.
 
+**Links outside the check's scope** (`Driver.uncheckedReason`: an
+executable's `-z lazy` or `-static` link with the host C library; settled
+items 22 and 23). No `Problem` is reached, since the check is not run;
+the driver refuses instead, so that a unit with a common is never only
+noted. A unit compiled in the invocation, or a recorded one whose replay
+succeeds, with a common-form definition is refused by name
+(`CheckImage.uncheckedCommonRefusal`). A recorded unit whose replay fails
+(its record does not decode, a frozen record has no matching AST record,
+it does not compile, or it compiles to other assembly) is judged by the
+objects of the link's inputs that carry its record, read by the
+pre-scan (`UnitRecord.prescan`, through `CheckImage.commonRowsOf`, the
+reader of section 4) with no replay: a `SHN_COMMON` row in any of them,
+a symbol table that cannot be read, a record in assembly the link
+assembles (no object), or no such object at all, refuses
+(`commonUnchecked`, `CheckImage.uncheckedOwnersRefusal`); otherwise the
+link gets today's note, unchanged. A checked link never reads this.
+
 **Completeness limits.** These refuse links GNU ld accepts. Each is
 CONFIRMED by the coordinator (/var/tmp/1068-settled.md items 13 and 15), applies
 only to links with a common of ours, and is listed at implementation

@@ -751,7 +751,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- A freestanding link of them is static from the start
   -- (`freestandingLink`), which decides the libraries `-l` finds.
   let finalLink := o.mode == .link && !isPartialLink o
-  let pre ← if finalLink && !o.dryRun then UnitRecord.prescan o (isFreestanding o)
+  -- A link outside the check's scope also keeps each record's owners'
+  -- common rows (`CheckImage.commonRowsOf`; settled item 23 of #1068),
+  -- for a recorded unit whose replay fails there.
+  let outOfScope := !isFreestanding o && (uncheckedReason o).isSome
+  let pre ← if finalLink && !o.dryRun then
+      UnitRecord.prescan o (isFreestanding o) (walk := if outOfScope then some CheckImage.commonRowsOf else none)
     else pure {}
   let scanned := pre.found
   if o.dryRun && uncheckedFinalLink o then
@@ -937,40 +942,48 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- (PR 61's second review): it gets the note, and
         -- `-fvcc-require-image-check` refused it before it ran.
         if let some why := unchecked then
-          -- Unless one of its units has a common definition (settled item
-          -- 22): the recorded units are replayed for that alone, and a
-          -- replay that fails refuses the link (`commonUnchecked`), as one
-          -- with a common does (`CheckImage.uncheckedCommonRefusal`).
+          -- Unless one of its units has a common definition (settled items
+          -- 22 and 23 of #1068): the recorded units are replayed for that
+          -- alone, and one that has a common refuses the link
+          -- (`CheckImage.uncheckedCommonRefusal`). A unit whose replay
+          -- fails is judged by its owners' symbol tables, which the
+          -- pre-scan read (`Prescan.owners`): a common row in any, a table
+          -- that cannot be read, or no object (a note in assembly this link
+          -- assembles), refuses it (`commonUnchecked`); otherwise the note,
+          -- as before.
           -- The output, written in place (the link is not staged), is
           -- removed on a refusal, as for a unit the scan missed (not a
           -- discarding output, /dev/null).
           let refuse {α : Type} (m : String) : IO α := do
             if !discard && (← System.FilePath.pathExists path) then IO.FS.removeFile path
             die m
+          let failed (r unit e : String) : IO Unit := do
+            if let some m := CheckImage.uncheckedOwnersRefusal out why unit e (pre.owners.filter (·.1 == r) |>.map (·.2)) then
+              refuse m
           let mut seen : Array Target.ImageCheck.CompiledUnit := (here.map fun u => CUnit.unitOfObj u.path u.obj).toArray
           for (r, _) in CheckImage.recordCounts extra do
             if CheckImage.frozenNote r then
               let fz ← match UnitRecord.decodeFrozen r with
-                | .ok fz => pure fz
-                | .error e => refuse (CheckImage.commonUncheckedRefusal out why "(a frozen unit)" e)
+                | .ok fz => pure (some fz)
+                | .error e => failed r "(a frozen unit)" e; pure none
+              let some fz := fz | continue
               let mut found : Option Backend.X64.Obj := none
               for f in o.frozenRecords do
                 let some text ← (try pure (some (← IO.FS.readFile f)) catch _ => pure none) | continue
                 if let .ok sc := (CheckImage.replaySidecar versionString f text).2 then
                   if sc.note == fz then found := some sc.ob
-              let some ob := found
-                | refuse (CheckImage.commonUncheckedRefusal out why s!"{fz.root}/{fz.path}" "no -fvcc-frozen-record= AST record replays its note")
-              seen := seen.push (CUnit.unitOfObj s!"{fz.root}/{fz.path}" ob)
+              match found with
+              | some ob => seen := seen.push (CUnit.unitOfObj s!"{fz.root}/{fz.path}" ob)
+              | none => failed r s!"{fz.root}/{fz.path}" "no -fvcc-frozen-record= AST record replays its note"
               continue
-            let d ← match UnitRecord.decode r with
-              | .ok d => pure d
-              | .error e => refuse (CheckImage.commonUncheckedRefusal out why (UnitRecord.recordName r) e)
-            match ← CUnit.compileRecorded mkTempDir d with
-            | .error e => refuse (CheckImage.commonUncheckedRefusal out why d.path e)
-            | .ok (_, ob, same) =>
-              unless same do
-                refuse (CheckImage.commonUncheckedRefusal out why d.path "it recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled")
-              seen := seen.push (CUnit.unitOfObj d.path ob)
+            match UnitRecord.decode r with
+            | .error e => failed r (UnitRecord.recordName r) e
+            | .ok d =>
+              match ← CUnit.compileRecorded mkTempDir d with
+              | .error e => failed r d.path e
+              | .ok (_, ob, same) =>
+                if same then seen := seen.push (CUnit.unitOfObj d.path ob)
+                else failed r d.path "it recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled"
           if let some e := CheckImage.uncheckedCommonRefusal out why seen.toList then refuse e
           IO.eprintln (uncheckedNote out why)
           return

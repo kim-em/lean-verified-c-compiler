@@ -6241,8 +6241,8 @@ be compiled or recorded until PR 4 emits commons: a unit compiled in
 the invocation or replayed from a record, each beside a unit without
 one, on a lazy-binding link and a `-static` one, is refused, naming the
 unit and the name; the same links without a common get no refusal (the
-driver's note, as before). The replay failure (`commonUnchecked`) is
-tests/link-image/commons.sh's, on real links. -/
+driver's note, as before). A failed replay (`commonUnchecked`, item 23)
+is `unchecked_owners`'s, and tests/link-image/commons.sh's on real links. -/
 def lazyWhy : String := "-z lazy binds the C library's functions lazily"
 def staticWhy : String := "-static links the host C library statically"
 
@@ -6259,6 +6259,25 @@ theorem unchecked_common : True := by
   -- The controls: no common, no refusal (the note, as before).
   run_tac expectEq [CheckImage.uncheckedCommonRefusal "a.out" lazyWhy [keeper, plain],
     CheckImage.uncheckedCommonRefusal "a.out" staticWhy [keeper, plain]] [none, none]
+  trivial
+
+/-- Whether the replay-failure refusal is given for a unit whose record
+is carried by objects with the given symbol-table verdicts. -/
+def ownersRefuse (why : String) (owners : List (Option Bool)) : Bool :=
+  (CheckImage.uncheckedOwnersRefusal "a.out" why "f.c" "it does not decode" owners).any
+    (·.startsWith "lean-cc: a.out: commonUnchecked: ")
+
+/-- **A unit whose replay fails, on a link outside the check's scope**
+(settled item 23): it is judged by the objects carrying its record. A
+common row in any of them refuses; a symbol table that cannot be read,
+a record in assembly the link assembles (`none`), or no object at all,
+refuses; objects all without a common row give no refusal (the note). -/
+theorem unchecked_owners : True := by
+  run_tac (expectEq ([lazyWhy, staticWhy].map fun w =>
+      [ownersRefuse w [], ownersRefuse w [some false], ownersRefuse w [some true],
+        ownersRefuse w [some false, some true], ownersRefuse w [none],
+        ownersRefuse w [some false, none], ownersRefuse w [some false, some false]])
+    [[true, false, true, true, true, true, false], [true, false, true, true, true, true, false]])
   trivial
 
 end CommonDriver

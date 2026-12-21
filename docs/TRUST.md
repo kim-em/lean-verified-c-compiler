@@ -4117,6 +4117,15 @@ and checked); `-static` has no negation in GCC. For those the check is **not run
 error (`Driver.uncheckedNote`), never silently, and
 `-fvcc-require-image-check` refuses such a link before any step of the
 build runs (docs/DRIVER.md has the order).
+Neither is only noted when it may hold a unit with a common symbol
+(#1068, settled items 22 and 23): a unit compiled in the invocation or a
+recorded unit whose replay succeeds, with a common-form definition, is
+refused by name; a recorded unit whose replay fails is refused
+(`commonUnchecked`) unless every object of the inputs carrying its
+record has a readable symbol table with no `SHN_COMMON` row (a record in
+assembly the link assembles, or in no object, refuses). The trusted
+parts are the pre-scan's walk (`UnitRecord.scanCommons`) and the
+symbol-table reader it uses (`Driver.CommonEvidence.readRelObj`).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
 build fails, it does not pass unchecked. A PIE is not missed: the

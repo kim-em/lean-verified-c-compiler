@@ -779,7 +779,19 @@ run, and `-static
 -fvcc-require-image-check -Werror a.c` reports `-Werror` even without a
 host gcc. Under `-v`, the banner, which asks the host gcc for its
 version, comes before that refusal. This is a temporary deviation from PLAN.md
-(*Testing*, item 6), recorded in `docs/TRUST.md`. A final link of an executable for which
+(*Testing*, item 6), recorded in `docs/TRUST.md`. Such a link
+is not only noted when it may hold a unit with a common symbol (settled
+items 22 and 23 of #1068): a unit compiled in the invocation, or a
+recorded unit of its inputs whose replay succeeds, with a common-form
+definition refuses it, naming the unit and the name; a recorded unit
+whose replay fails (its note does not decode, a frozen unit has no AST
+record whose replay gives its note, its source does not compile, or it
+compiles to other assembly) refuses it (`commonUnchecked`) when an
+object of the inputs carrying its record has a `SHN_COMMON` row, when
+that object's symbol table cannot be read, or when its record is in
+assembly the link assembles or in no object at all; otherwise the note
+is given, unchanged. Each refusal removes the link's output. The
+pre-scan reads those symbol tables only for such a link. A final link of an executable for which
 the build plan compiles no C in the invocation (objects compiled earlier
 by `lean-cc -c`, a partial link `lean-cc -r`, archives, `-l` libraries,
 assembly made by `lean-cc -S`, or anything else; `Driver.uncheckedFinalLink`,
