@@ -69,12 +69,15 @@ PR named in section 8. Lean names are provisional until that PR.
 ```
  Lc.Unit
    │  linearise, then ssa                         (milestone 7: Compile.middle)
+   │  (Cfg.prune between them, milestone 9: identity on static units)
    ▼
  Cfg.Unit, block memory (SSA construction's output; section 2.3)
    │  ── Cfg passes (section 2), by level ──       new: Compile/Opt/*.lean, Proof/Opt/*
    │     each Cfg → Cfg, proved on Cfg.lts:
    │     constant folding, slot promotion, SCCP, DCE, GVN, LICM, inlining, …
-   │  checkLinearised (ShapeExtra, progExtra)       unchanged, after the last pass
+   │  Cfg.prune                                     milestone 9, after the last pass
+   │  checkLinearised (B.ready, for x86-64          after the second prune
+   │    ShapeExtra; then progExtra; then DynOk.checkUnit)
    │  (memory bridge: a proof step between the two semantics, no code)
    ▼
  Cfg.Unit, flat memory
@@ -139,11 +142,17 @@ violation, holds when no model-only failure is reachable.
   construction's lemmas are stated over it, and it is the schedule's
   input; since PR 1b-ii-a the bridge is stated over the units after the
   passes, `middles`, section 2.1).
-  `checkLinearised` stays where it is, after the last pass, so its two
-  rows in `docs/COMPLETENESS.md` (8 and 9) stay, and totality owes their
-  checks through every pass (section 2.4). PR 1 updates those rows'
-  stage (`Opt.run o (ssa (linearise lc))`) and proof references (the
-  passes' preservation lemmas).
+  `checkLinearised` stays where it is, after the last pass and
+  milestone 9's second prune (`Cfg.prune`, docs/design/VLA.md section
+  4.3; a first prune runs between linearisation and SSA), so its rows in
+  `docs/COMPLETENESS.md` stay and totality owes their checks through
+  every pass (section 2.4): `B.ready` (row 8; x86-64's `ShapeExtra`),
+  `progExtra` (row 9), and, since milestone 9's PR 1c, the dynamic
+  slots' discipline `DynOk.checkUnit` (row 9a), discharged on x86-64
+  from `ShapeExtra`, which admits no dynamic form
+  (`checkUnit_of_shapeExtra`). PR 1 updated rows 8 and 9's stage
+  (`Opt.run o (ssa (linearise lc))`) and proof references (the passes'
+  preservation lemmas).
 * **F2. The optimisation level is part of `Opts`.** PLAN.md asks that
   `-O0` run no optional optimisation, and that the driver accept `-O`,
   `-O1` and `-O2` (docs/DRIVER.md, *Code generation, recorded in `Codegen`*). Before PR 1a the
@@ -388,12 +397,16 @@ exact forms:
   `(r, addr)` of symbols `r` that `g` does not define (no function and
   no object definition with that reference, linkage included; an object
   declaration is not a definition) with a direct call (`call` key) or a
-  named address (`sym` key) in `Refs g`: on the supported PLT path, a
+  named address (`sym` key) in `Refs g`, or with the pair among the
+  unit's import witnesses (`(r, call)` or `(r, addr)` in `g.imports`,
+  which `Cfg.prune` records for the references only removed blocks made,
+  milestone 9's PR 1c; docs/design/VLA.md section 4.3): on the supported PLT path, a
   direct call's relocation is what gives a shared-library function its
   PLT entry, which an address use need not (a direct call beside a
   foreign GOT use of the same function, which gives `.plt.got`, is the
   linker restriction of LINKING.md, not this path).
-  `foreignCallB` decides the `call` kind (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
+  `foreignCallB` decides the `call` kind, both sources included
+  (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
   key it witnesses and its site;
 * `noSsa : P.needsSsa = false`: `Cfg.SsaInt` is M2's, and until M2 adds
   it to `Some`, no pass may set `needsSsa`;
@@ -636,7 +649,13 @@ function, and the unit-wide
 obligations on symbols and calls stay as stated.
 
 **Imports are kept.** The reverse inclusion matters too, for foreign
-symbols. The linked-image check requires each foreign function that
+symbols. The contract's guarantee (`Pass.Correct.imports`) is over the
+union `Opt.Foreign g`: each pair the input's blocks refer to or the
+unit's import witnesses record survives in one of the two (an output
+that keeps a recorded witness meets it for that pair even if it drops
+the pair's block references). Keeping a block reference is the witness
+plan's stronger check, below: it requires each designated reference
+whether or not the field also records the pair. The linked-image check requires each foreign function that
 `CUnit.foreignOf` selects, and GNU `ld` makes no PLT entry for a
 symbol no object of the link uses, so a pass that deleted the link's last
 call to a shared-library function (SCCP removing `if (0) putchar(65)`) could
@@ -646,11 +665,19 @@ keeps at least one reference to every foreign symbol its input refers to
 instructions and terminators reference that the unit does not define and
 the kind of that reference, such as a direct call, which a PLT link
 needs; decided per unit), one witness per pair. (A reference linearisation already discarded, after a
-`return`, is outside it.) It is checked on the whole candidate output, not removal by
+`return`, is outside it.) Since milestone 9's prune (docs/design/VLA.md
+section 4.3), `Opt.Foreign g` also counts the unit's import witnesses
+(`Cfg.Unit.imports`), which a prune records for the pairs only removed
+blocks referred to. The field keeps them: every pass carries it
+unchanged (`Pass.unit_imports`). The plan's domain is the blocks'
+references alone (`Opt.ForeignRef g`, a predicate that does not read the
+field): a recorded pair with no remaining reference has no site and is
+not in the plan, and a recorded pair that some block still refers to is
+in `ForeignRef g` and gets its first site in the plan as usual. It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
 must compose: `prep g` computes once from the input unit `g` a witness
-plan, one designated reference for each pair of `Opt.Foreign g`, which
+plan, one designated reference for each pair of `Opt.ForeignRef g`, which
 every function's `run` receives, and a candidate for `f`
 is accepted only if it keeps every designated reference in `f`. The
 accepted functions then compose into a unit that keeps every foreign
@@ -659,14 +686,16 @@ whose emitted references were all removed, this obligation is relaxed
 with it. *As implemented (PR 1b-ii-b, 2026-12-19;
 `Compile/Opt/Plan.lean`, `Proof/Opt/Plan.lean`):* `Opt.planOf g` keeps the
 first site, in the order of the functions, blocks and positions, of each
-pair of `Opt.Foreign g`; a site is a block's label and a position in its
+pair of `Opt.ForeignRef g`; a site is a block's label and a position in its
 body (its length for the terminator), and a witness holds in a function
 when the function has a reference of the witness's key at its site
 (`Witness.holds`, membership in `funcWitnesses`). `UnitCtx.ofUnit g` is
 the context with the plan as a hash set, `keepsPlan plan f f'` the check
 (`keepsPlan_holds` its soundness), `plan_complete` the plan's
-completeness, and `imports_of_keeps` the `imports` field of a pass that
-keeps the headers and commits only bodies that keep the plan. Both are
+completeness (over `ForeignRef`), and `imports_of_keeps` the `imports`
+field of a pass that keeps the headers and commits only bodies that keep
+the plan: `importsRef_of_keeps` for the references' pairs, and
+`Pass.unit_imports` for the import witnesses. Both are
 linear in the unit's or the two functions' size, up to the hash sets'
 expected constant time: `planOf` enumerates the unit's sites once, and
 `keepsPlan` those of `f` once and, only when `f` holds a designated
@@ -994,8 +1023,10 @@ reachability audit checks that compiler code is reached only through it
 or an allowed check). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs, following the compiler's pass schedule for
-the selected options: lowering, `checkLowered`, linearisation, SSA
-construction, each middle-end pass, `checkLinearised`, selection, each `Mx` pass, allocation with destruction (`prepare`), placement
+the selected options: lowering, `checkLowered`, linearisation, the
+prune after it (`prune:linearised`), SSA construction, each middle-end
+pass, the prune after the passes (`prune:middle`), `checkLinearised`,
+selection, each `Mx` pass, allocation with destruction (`prepare`), placement
 and emission, each timed, each pass with its checks. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
 which keeps `--time-report`'s aggregate stages (docs/BENCHMARKS.md).

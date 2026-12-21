@@ -56,7 +56,7 @@ def facts_of (hm : MainSpecOK) (hs : SumSpecOK) : Top.Facts program outputS wher
   main o A _ log₀ _ _ _ hpre hok hW hP hk :=
     hm (link_main o A) (printSpecOK (link_pl o A)) (hs (link_sum o)) hW log₀ _ hok hpre.1 hpre.2.1 hpre.2.2.1
       hpre.2.2.2.1 hpre.2.2.2.2 (fun p hp => hP p (outputS_toList ▸ hp))
-      fun evs m k a hw ha hok₂ => hk evs m k a (outputS_toList ▸ hw) ha hok₂
+      fun evs m k a hw ha hd hok₂ => hk evs m k a (outputS_toList ▸ hw) ha hd hok₂
 
 /-! ### The theorem -/
 

@@ -8,6 +8,7 @@ import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import Driver.CLinkCheck
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsCommon
 import Lean.Elab.Tactic.Basic
 
 /-! Unit tests of the structures and unions slice of the intake (milestone
@@ -118,6 +119,16 @@ def accepted (src : String) : Bool :=
 -- Codex round 4: a misaligned array of arrays.
 #guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice.type"]
 #guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type", "slice.abi"]
+/-- **The intake guard of a structure result returned in memory** (Quake Q5
+PR C1a-i; docs/C-SEMANTICS.md, row `c17-143`): a definition returning a
+structure of more than 16 bytes, which the semantics returns to the
+environment through the caller's object (`C.retInMem`, `Step.retOutMem`),
+is refused, its result type being outside the slice, until the
+compiler returns structures (PR C1b). -/
+def sretIntake : Bool :=
+  ids? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == some ["slice.type", "slice.type"] &&
+    !accepted "struct s { long a, b, c; } g; struct s f(void) { return g; }"
+#guard sretIntake
 #guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice.expr"]
 #guard ids? "struct s { int n; int a[]; } g;" == some ["slice.type"]
 -- A flexible array member of rows is refused too (`compShallowOk`), so the
@@ -621,6 +632,147 @@ theorem link_sizes_agree :
     Driver.CLinkCheck.wfCheck (linked #[comp #[mem 0] 4 4] #[comp #[mem 0] 4 4]) = true ∧
       Driver.CLinkCheck.wfCheck (linked #[comp #[mem 0] 4 4] #[comp #[mem 0, mem 4] 8 4]) = false := by
   decide +kernel
+
+/-- The link check on common symbols (`C.Linked.WF.commons`): it accepts
+two common `int c;`, and refuses common definitions of different
+alignments (the larger first, so `alignDef` alone would pass them) and
+the volatile pair `LFam` (a flexible array member against `data[1]`),
+an overall refusal that the volatile-part guard gives and the range
+comparison would give without it (the guard: `link_commons_vol`; the
+trusted rule: `common_vol_refused`, VerifiedCC/C/SemTestsCommon.lean). -/
+theorem link_commons :
+    Driver.CLinkCheck.wfCheck C.SemTestsCommon.LC2 = true ∧
+      Driver.CLinkCheck.wfCheck (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc16] #[],
+        C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc] #[]]) = false ∧
+      Driver.CLinkCheck.wfCheck C.SemTestsCommon.LFam = false := by
+  decide +kernel
+
+/-- Two units, each with a common `c` of type `t` and the composite
+table `cs`. -/
+def commonsOf (cs : Array Composite) (t : QualType) : C.Linked :=
+  C.SemTestsLinkAttrs.LOf
+    [{ C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with type := t }] #[] with composites := cs },
+      { C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with type := t }] #[] with composites := cs }]
+
+/-- `struct N { struct N *next; long v; }`: it refers to itself through
+a pointer, and has no volatile part. -/
+def nComp : Composite :=
+  { tag := some "N", isUnion := false, size := 16, align := 8, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[
+      { name := some "next", type := .mk (.pointer (.mk (.composite 0) {} none)) {} none, offset := 0, align := 8 },
+      { name := some "v", type := .mk (.int .long) {} none, offset := 8, align := 8 }] }
+
+/-- `struct N c[1 << 24];` (256 MiB), common, in two units: no volatile
+part, so the link check compares the two definitions' volatile bytes
+(none) without a range per element, and the walk (`volPartB`) ends
+though `struct N` refers to itself. -/
+theorem link_commons_big :
+    Driver.CLinkCheck.wfCheck
+      (commonsOf #[nComp] (.mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 24))) {} none)) = true := by
+  decide +kernel
+
+/-- `struct F c[2];` (with `data[1]`, a volatile member), common, in two
+units: the link check refuses common definitions with a volatile part,
+though they agree (a limit of the check, #979). -/
+def commonsVol : C.Linked :=
+  commonsOf #[C.SemTestsCommon.fComp false]
+    (.mk (.array (.mk (.composite 0) {} none) (.fixed 2)) {} none)
+
+theorem link_commons_vol : Driver.CLinkCheck.wfCheck commonsVol = false := by
+  decide +kernel
+
+-- The refusal names #979.
+#guard (((Driver.CLinkCheck.coreProblem commonsVol).getD "").splitOn "#979").length == 2
+
+/-- A common `volatile int c`, and the same with `_Alignas(16)`. -/
+def gcVol : GlobalVar := { C.SemTestsCommon.gc with type := .mk (.int .int) { volatile := true } none }
+
+def gcVol16 : GlobalVar := { gcVol with align := 16 }
+
+/-- A lone common definition with a volatile part is accepted: it is
+compared with nothing (#979's limit is of two or more). -/
+theorem link_common_vol_alone :
+    Driver.CLinkCheck.wfCheck (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol] #[]]) = true := by
+  decide +kernel
+
+/-- `struct S { volatile int v; }` (entry 0) and `struct H { _Atomic(struct
+S) a; }` (entry 1). -/
+def atomicComps : Array Composite :=
+  #[{ tag := some "S", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }] },
+    { tag := some "H", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "a", type := .mk (.atomic (.composite 0) 4 4) {} none, offset := 0, align := 4 }] }]
+
+-- A common `struct H c` in two units: the walk (`volPartB`) does not look
+-- into the atomic member, whose volatile member `C.VolPart` does not see
+-- either, so the refusal is the atomic member's (`enumOK`), not #979's.
+#guard (((Driver.CLinkCheck.problem
+    (commonsOf atomicComps (.mk (.composite 1) {} none)).units).getD "").splitOn "atomic type").length == 2
+
+-- The link check refuses a common symbol named as one GNU ld assigns, and one
+-- with a weak alternate name in its unit, saying which.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gcEdata] #[],
+      C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gcEdata] #[]])).getD "").splitOn "C.ldAssigned").length == 2
+-- So is one GNU ld makes itself (`--eh-frame-hdr`).
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with symbol := "__GNU_EH_FRAME_HDR" }] #[],
+      C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with symbol := "__GNU_EH_FRAME_HDR" }] #[]])).getD "").splitOn
+    "C.ldAssigned").length == 2
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsCommon.weakAltUnit, C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc] #[]])).getD "").splitOn
+    "weak alternate name").length == 2
+
+-- A common entry that is not a tentative definition is reported as such.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with status := .definition }] #[]])).getD "").splitOn
+    "not a tentative definition").length == 2
+-- So is one beside another definition, where `oneDef` fails first.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with status := .definition }] #[],
+      C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with common := false }] #[]])).getD "").splitOn
+    "not a tentative definition").length == 2
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with status := .definition }] #[],
+      C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with common := false, status := .definition }] #[]])).getD "").splitOn
+    "not a tentative definition").length == 2
+
+/-- `struct S { char tag; char tail[]; }` (size 1) or with `tail[1]`
+(size 2): compatible (C17 6.2.7p1, 6.7.6.2p6) but of different sizes. -/
+def tailComp (flex : Bool) : Composite :=
+  { tag := some "S", isUnion := false, size := if flex then 1 else 2, align := 1, complete := true,
+    hasFlexibleArray := flex, packed := false,
+    members := #[{ name := some "tag", type := .mk (.int .char) {} none, offset := 0, align := 1 },
+      { name := some "tail", type := .mk (.array (.mk (.int .char) {} none) (if flex then .incomplete else .fixed 1)) {} none,
+        offset := 1, align := 1 }] }
+
+-- Common definitions of different sizes are reported as such (`sameSize`
+-- refuses them before the commons check).
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [{ C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with type := .mk (.composite 0) {} none, align := 1 }] #[] with
+        composites := #[tailComp true] },
+      { C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with type := .mk (.composite 0) {} none, align := 1 }] #[] with
+        composites := #[tailComp false] }])).getD "").splitOn "differ in size").length == 2
+
+-- An alignment mismatch is reported as such, not as #979's limit.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol16] #[],
+  C.SemTestsLinkAttrs.unitOf #[gcVol] #[]])).getD "").splitOn "differ in alignment").length == 2
+
+-- Different common alignments are reported as such in either order (the
+-- smaller first fails `alignDef` before the commons check).
+#guard [[C.SemTestsCommon.gc, C.SemTestsCommon.gc16], [C.SemTestsCommon.gc16, C.SemTestsCommon.gc]].all fun gs =>
+  (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf (gs.map fun g =>
+    C.SemTestsLinkAttrs.unitOf #[g] #[]))).getD "").splitOn "differ in alignment").length == 2
+
+-- So is a disagreement on `_Thread_local` (a third unit's thread-local
+-- declaration of `c`).
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol] #[],
+  C.SemTestsLinkAttrs.unitOf #[gcVol] #[],
+  C.SemTestsLinkAttrs.unitOf #[{ C.SemTests.gv "c" .external .declaration with
+    type := gcVol.type, threadLocal := true }] #[]])).getD "").splitOn "_Thread_local").length == 2
 
 /-- As `linked`, with the type entry `ia` of unit 0's table and entry `ib`
 of unit 1's. -/
