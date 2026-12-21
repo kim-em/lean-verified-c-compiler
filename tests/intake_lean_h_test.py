@@ -7,9 +7,14 @@ committed one; FAIL when it differs; a stale input (source, manifest,
 frontend, toolchain), a malformed opening or a header list other than
 `systemFiles` FAILs although a header is missing (no SKIP hides it); a
 header that is not a regular file FAILs although an earlier one is
-missing; SKIP builds nothing; and a change during the check FAILs, on
-the PASS and the SKIP paths. Prints one PASS/FAIL line per test, then
-"intake-lean-h-test: N tests"; exits 1 if any fails. Scratch goes to
+missing; SKIP builds nothing; a change during the check FAILs, on the
+PASS and the SKIP paths; the script's own toolchain and checkout checks,
+on stand-in command results, FAIL another release and a dirty frontend
+checkout although a header is missing, and keep a prefix ending in a
+space; `header_path_ok` refuses the names the module cannot hold; and
+`system_digests` gives a lookup with no read of its own its identity's
+digest, and refuses a file with neither. Prints one PASS/FAIL line per test, then
+"intake-lean-h-test: N results"; exits 1 if any fails. Scratch goes to
 $TMPDIR, else /var/tmp.
 Usage: python3 -I tests/intake_lean_h_test.py"""
 import hashlib
@@ -64,10 +69,13 @@ def module(heads, src=SRC):
             + ",\n   ".join(ast.lean_string(p) for p, _ in heads) + "]\n\nend IntakeLeanH\n")
 
 
-def run_check(committed, regenerated, now=None, change=False):
+def run_check(committed, regenerated, now=None, change=False, cmds=None, pre=None):
     """`check` with the stand-ins: its verdict or its Failure, and whether
     it built the tool. `now` overrides inputs of the checkout; `change`
-    makes the second reading's source another."""
+    makes the second reading's source another. With `cmds` (the release
+    `bin/lean --version` reports, and the frontend checkout's `git status`
+    output), the script's own toolchain and checkout checks run, on
+    stand-in command results, with `pre` the prefix `lean` reports."""
     built = []
     calls = [0]
 
@@ -83,10 +91,25 @@ def run_check(committed, regenerated, now=None, change=False):
         built.append(rev)
         return "tool"
 
-    saved = (ilh.snapshot, ilh.selected_prefix, ilh.frontend_checkout, ilh.build_tool, ilh.generate)
+    def fake_run(cmd, env=None):
+        version, status = cmds
+        if cmd == ["lean", "--print-prefix"]:
+            return (pre or prefix) + "\n"
+        if cmd == [os.path.join(pre or prefix, "bin", "lean"), "--version"]:
+            return f"Lean (version {version}, x86_64-unknown-linux-gnu, Release)\n"
+        if cmd[:2] == ["git", "-C"] and cmd[3:5] == ["rev-parse", "HEAD"]:
+            return REV + "\n"
+        if cmd[:2] == ["git", "-C"] and cmd[3] == "status":
+            return status
+        raise AssertionError(f"unexpected command {cmd}")
+
+    saved = (ilh.snapshot, ilh.selected_prefix, ilh.frontend_checkout, ilh.build_tool, ilh.generate, ilh.run)
     ilh.snapshot = snapshot
-    ilh.selected_prefix = lambda tc: prefix
-    ilh.frontend_checkout = lambda rev: None
+    if cmds is None:
+        ilh.selected_prefix = lambda tc: prefix
+        ilh.frontend_checkout = lambda rev: None
+    else:
+        ilh.run = fake_run
     ilh.build_tool = build_tool
     ilh.generate = lambda tool, dirs, inputs, ls: (regenerated, 0)
     try:
@@ -94,7 +117,7 @@ def run_check(committed, regenerated, now=None, change=False):
     except ilh.Failure as e:
         return f"FAIL {e}", bool(built)
     finally:
-        ilh.snapshot, ilh.selected_prefix, ilh.frontend_checkout, ilh.build_tool, ilh.generate = saved
+        ilh.snapshot, ilh.selected_prefix, ilh.frontend_checkout, ilh.build_tool, ilh.generate, ilh.run = saved
 
 
 try:
@@ -140,8 +163,51 @@ try:
     v, built = run_check(unlisted, unlisted)
     check("a header list other than systemFiles, with a missing header: FAIL, not SKIP",
           v.startswith("FAIL ") and "systemFiles" in v and not built, v)
+    # The script's own toolchain and checkout checks, on stand-in command
+    # results, each with a missing header (which would otherwise SKIP).
+    v, built = run_check(missing, missing, cmds=("0.0.0", ""))
+    check("the real toolchain and checkout checks, passing, with a missing header: SKIP",
+          v.startswith("SKIP intake-lean-h: lean/lean/gone.h ") and not built, v)
+    v, built = run_check(missing, missing, cmds=("9.9.9", ""))
+    check("another release than lean-toolchain's, with a missing header: FAIL, not SKIP",
+          v.startswith("FAIL ") and "another toolchain" in v and not built, v)
+    v, built = run_check(missing, missing, cmds=("0.0.0", " M LeanCFrontend/X.lean\n"))
+    check("a dirty frontend checkout, with a missing header: FAIL, not SKIP",
+          v.startswith("FAIL ") and "local changes" in v and not built, v)
+    # A prefix ending in a space keeps it: its headers are the ones read.
+    spaced = os.path.join(work, "pre ")
+    os.makedirs(os.path.join(spaced, "include", "lean"))
+    with open(os.path.join(spaced, "include", "lean", "s.h"), "wb") as f:
+        f.write(b"int s;\n")
+    sp = module([("lean/lean/s.h", hashlib.sha256(b"int s;\n").hexdigest())])
+    v, built = run_check(sp, sp, cmds=("0.0.0", ""), pre=spaced)
+    check("a toolchain prefix ending in a space: its header is found, PASS",
+          v.startswith("PASS intake-lean-h: ") and built, v)
+    # The rule for the module's system-file names, the generator's and
+    # the check's alike.
+    for q, ok in (("lean/lean/a.h", True), ("lean/lean/./lean.h", True), ("lean/../lean/lean.h", False),
+                  ("lean//lean.h", False), ("lean", False), ("usr/detail-/h.h", False), ("usr/x/-detail/h.h", False),
+                  ("usr/a b.h", False), ("usr/a,b.h", False)):
+        check(f"header_path_ok({q!r}) is {ok}", ilh.header_path_ok(q) == ok)
+    bad_dots = module([("lean/../lean/a.h", d1)])
+    v, built = run_check(bad_dots, bad_dots)
+    check("a committed header line with a '..' component: FAIL", v.startswith("FAIL ") and "malformed line" in v
+          and not built, v)
+    # The digests of the system files, from the record.
+    rec = {"events": [{"read": f"src/{ilh.SRC}", "sha256": SRC}, {"identity": "lean/lean/a.h", "canonical": "/p/a.h"},
+                      {"read": "lean/lean/a.h", "sha256": d1}, {"identity": "lean/lean/./a.h", "canonical": "/p/a.h"}]}
+    got = ilh.system_digests(["lean/lean/a.h", "lean/lean/./a.h"], rec)
+    check("a second spelling with no read of its own has its identity's digest",
+          got == (SRC, [("lean/lean/a.h", d1), ("lean/lean/./a.h", d1)]), got)
+    for files, why in ((["lean/lean/b.h"], "no read of it"), (["lean/../lean/a.h"], "cannot hold"),
+                       (["sys/x.h"], "no machine root")):
+        try:
+            got = ilh.system_digests(files, rec)
+        except ilh.Failure as e:
+            got = f"FAIL {e}"
+        check(f"system_digests({files}): refused ({why})", str(got).startswith("FAIL ") and why in str(got), got)
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
-print(f"intake-lean-h-test: {count} tests")
+print(f"intake-lean-h-test: {count} results")
 sys.exit(1 if fails else 0)

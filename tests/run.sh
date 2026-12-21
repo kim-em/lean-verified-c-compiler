@@ -6201,19 +6201,20 @@ sh_got=$(passes=0 fails=0
 if [ "$sh_got" = "0 1" ] && [ "$(cat "$out/sub-harness/read-error.out")" = "FAIL case read-error: its log $out/sub-harness/read-error.log could not be read (grep exit 2; the harness's exit 0)" ]
 then pass "sub_harness: a log whose read fails after the file checks is a failure"
 else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
-# Each of the six sub-harnesses' runs is checked by sub_harness with its
+# Each of the seven sub-harnesses' runs is checked by sub_harness with its
 # trailer name, on the next line, and its log is not read otherwise.
 if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
 want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"), "tracker_test.py": ("tracker", "tracker-test.log"),
         "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
-        "$h/quick.sh": ('"$h"', "$h-quick.log")}
+        "$h/quick.sh": ('"$h"', "$h-quick.log"),
+        "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
 PY
-then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest and ABI runs are each checked by it"
+then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI and intake-lean-h unit-test runs are each checked by it"
 else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 fi # scripts
 
@@ -6272,21 +6273,7 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
 # The verdicts of scripts/intake-lean-h.py --check, with stand-in inputs
 # (issue #933): on every host, whatever its headers.
 python3 -I "$root/tests/intake_lean_h_test.py" > "$out/intake-lean-h-test.log" 2>&1; ilrc=$?
-if ! [ -f "$out/intake-lean-h-test.log" ] || ! [ -r "$out/intake-lean-h-test.log" ]; then
-  # No readable log: no counts to take, and the run fails.
-  fail "intake-lean-h unit tests left no readable log (exit $ilrc)"
-else
-grep -E '^(PASS|FAIL) ' "$out/intake-lean-h-test.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/intake-lean-h-test.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/intake-lean-h-test.log")))
-if { [ "$ilrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/intake-lean-h-test.log"; } || [ "$ilrc" -gt 1 ]; then
-  # 1 is its status for failed tests; anything else is a crash.
-  fail "intake-lean-h unit tests exited $ilrc: $(tail -3 "$out/intake-lean-h-test.log")"
-elif ln=$(grep -c -E '^(PASS|FAIL) ' "$out/intake-lean-h-test.log"); [ "$ln" -lt 1 ] \
-     || ! printf 'intake-lean-h-test: %s tests\n' "$ln" | cmp -s - <(tail -n 1 "$out/intake-lean-h-test.log"); then
-  # Its last line counts its tests: a run cut short, or with none, fails.
-  fail "intake-lean-h unit tests did not finish: $(tail -3 "$out/intake-lean-h-test.log")"; fi
-fi
+sub_harness "intake-lean-h unit tests" intake-lean-h-test "$out/intake-lean-h-test.log" "$ilrc"
 fi # scripts
 
 if area tracker; then

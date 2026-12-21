@@ -164,6 +164,17 @@ def frontend_checkout(rev):
         raise Failure(f"the frontend checkout {d} has local changes or untracked files")
 
 
+def header_path_ok(p):
+    """Whether the system file `p` can be a line of the module's header and
+    an entry of its `systemFiles`, as `committed_header` reads them back:
+    no white space, comma, bracket, quote or backslash; a root and at
+    least one more component, none empty or `..`; and no Lean comment
+    delimiter (`/-`, `-/`), which would end the header's comment or open
+    one in it."""
+    return (re.fullmatch(r"[^\s,\[\]\"\\]+", p) is not None and re.fullmatch(r"[^/]+(/[^/]+)+", p) is not None
+            and ".." not in p.split("/") and "/-" not in p and "-/" not in p)
+
+
 def selected_prefix(toolchain):
     """The prefix of the toolchain `lean` selects in the repository, which
     must be lean-toolchain's release by its own `bin/lean --version` (so
@@ -174,7 +185,9 @@ def selected_prefix(toolchain):
     # `lean` (beside the `lake` build_tool runs), so that an override
     # changed in between cannot pair one release's check with another's
     # prefix.
-    prefix = run(["lean", "--print-prefix"]).strip()
+    # Only the output's line terminator is dropped: a prefix may end in a
+    # space.
+    prefix = run(["lean", "--print-prefix"]).removesuffix("\n")
     version = run([os.path.join(prefix, "bin", "lean"), "--version"])
     if not re.match(r"Lean \(version " + re.escape(release) + r"[,)]", version):
         raise Failure(f"lean selects another toolchain than lean-toolchain's {toolchain}: {version.strip()}")
@@ -241,6 +254,46 @@ those the pinned record read):
 """ + header_text(src_sha, man_sha, rev, toolchain, heads) + "\n-/\n\n"
 
 
+def system_digests(files, record):
+    """The source's digest and the system files' [(path, digest)] by the
+    pinned record `record` (its reads, and for a lookup with no read of
+    its own, a read of the same canonical identity), or Failure: a file
+    the module cannot name, one in no machine root, or one with no read."""
+    # The module's header and its systemFiles list are read back by
+    # committed_header, by header_path_ok's rule: another name is refused
+    # here rather than published unreadable.
+    for p in files:
+        if not header_path_ok(p):
+            raise Failure(f"the system file {p!r} is a path the module's header cannot hold")
+    reads, ids = {}, {}
+    for e in record.get("events", []):
+        if isinstance(e, dict) and "read" in e and "sha256" in e:
+            reads.setdefault(e["read"], e["sha256"])
+        if isinstance(e, dict) and "identity" in e and "canonical" in e:
+            ids.setdefault(e["identity"], e["canonical"])
+    # A lookup the record shows with no read of its own (a second
+    # spelling of a `#pragma once` header, `<lean/./lean.h>`) has the
+    # digest of a read path of the same canonical identity.
+    for p in files:
+        if p not in reads:
+            same = [reads[q] for q in reads if ids.get(q, q) == ids.get(p, p)]
+            if same and all(d == same[0] for d in same):
+                reads[p] = same[0]
+    src_sha = reads.get(f"src/{SRC}")
+    if src_sha is None:
+        raise Failure(f"the pinned record has no read of src/{SRC}")
+    heads = []
+    for p in files:
+        root = p.partition("/")[0]
+        if root == "frontend":
+            heads.append((p, FRONTEND_HEADER))
+        elif root in MACHINE and p in reads:
+            heads.append((p, reads[p]))
+        else:
+            raise Failure(f"the system file {p} is in no machine root, or the pinned record has no read of it or of its identity")
+    return src_sha, heads
+
+
 def generate(tool, dirs, inputs, lean_string):
     """The module's text, from a fresh elaboration."""
     man_sha, rev, toolchain = inputs
@@ -270,29 +323,7 @@ def generate(tool, dirs, inputs, lean_string):
         files = run([tool, "--system-files", manifest, out + ".record.json"], env=env).splitlines()
     if not files:
         raise Failure("the unit has no system files")
-    # The module's header and its systemFiles list are read back by
-    # committed_header, which takes a path to have no white space, comma,
-    # bracket, quote or backslash: another name is refused here rather
-    # than published unreadable.
-    for p in files:
-        if not re.fullmatch(r"[^\s,\[\]\"\\]+", p):
-            raise Failure(f"the system file {p!r} has a character the module's header cannot hold")
-    reads = {}
-    for e in record.get("events", []):
-        if isinstance(e, dict) and "read" in e and "sha256" in e:
-            reads.setdefault(e["read"], e["sha256"])
-    src_sha = reads.get(f"src/{SRC}")
-    if src_sha is None:
-        raise Failure(f"the pinned record has no read of src/{SRC}")
-    heads = []
-    for p in files:
-        root = p.partition("/")[0]
-        if root == "frontend":
-            heads.append((p, FRONTEND_HEADER))
-        elif root in MACHINE and p in reads:
-            heads.append((p, reads[p]))
-        else:
-            raise Failure(f"the system file {p} is in no machine root, or the pinned record has no read of it")
+    src_sha, heads = system_digests(files, record)
     return preamble(src_sha, man_sha, rev, toolchain, heads) + """namespace IntakeLeanH
 
 set_option maxRecDepth 100000 in
@@ -341,7 +372,7 @@ def committed_header(text, ast):
     heads = []
     for l in block:
         m = HEAD.match(l)
-        if not m or not re.fullmatch(r"[^/]+(/[^/]+)+", m.group(2)) or ".." in m.group(2).split("/"):
+        if not m or not header_path_ok(m.group(2)):
             raise Failure(f"{OUT_REL}: the header has {n} system headers but a malformed line: {l!r}")
         heads.append((m.group(2), m.group(1)))
     if counts[0] + 1 + n >= len(lines) or lines[counts[0] + 1 + n] != "-/":
@@ -409,12 +440,12 @@ def check(ast):
         try:
             st = os.stat(disk)
         except FileNotFoundError:
-            skip = skip or f"SKIP intake-lean-h: {p} ({disk}) is not on this host"
+            skip = skip or f"SKIP intake-lean-h: {p} ({disk!r}) is not on this host"
             continue
         if not stat.S_ISREG(st.st_mode):
-            raise Failure(f"{disk} is not a regular file")
+            raise Failure(f"{disk!r} is not a regular file")
         if sha256(disk) != d:
-            skip = skip or f"SKIP intake-lean-h: {p} ({disk}) has other bytes than the module was generated from"
+            skip = skip or f"SKIP intake-lean-h: {p} ({disk!r}) has other bytes than the module was generated from"
     if skip:
         return settled(skip)
     text, _ = generate(build_tool(inputs[1], prefix), dirs, inputs, ast.lean_string)
@@ -446,6 +477,11 @@ def main():
         dirs = {"lean": os.path.join(prefix, "include"), "clang": os.path.join(prefix, "include", "clang"),
                 "usr": "/usr/include"}
         text, n = generate(build_tool(inputs[1], prefix), dirs, inputs, ast.lean_string)
+        # The module is one the check reads back: its header parses, and
+        # names the inputs it was generated from.
+        got, _ = committed_header(text, ast)
+        if got != {"Source": got["Source"], "Manifest": inputs[0], "Frontend": inputs[1], "Toolchain": inputs[2]}:
+            raise Failure("the generated module's header does not name its inputs")
         # Written to a file of its own beside the module, then moved over
         # it: an interrupted run leaves a whole module.
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(OUT), prefix=".IntakeLeanHUnit.", suffix=".tmp")

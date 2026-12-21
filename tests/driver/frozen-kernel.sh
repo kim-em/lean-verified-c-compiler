@@ -124,12 +124,13 @@ else
   fail "frozen-kernel: --system-files does not print sys/inner.h and sys/sh.h: $(head -3 "$out/sysfiles.txt" "$out/sysfiles.err" | tr '\n' ' ')"
 fi
 sed 's/"dialect":"c17"/"dialect":"c99"/' "$dir/m.json" > "$out/other-m.json"
-if ! cmp -s "$dir/m.json" "$out/other-m.json" \
-   && ! "$fx" --system-files "$out/other-m.json" "$dir/m.records/k.c.json" > "$out/sysfiles2.txt" 2> "$out/sysfiles2.err" \
+# The refusal is exit 1 (not a crash or an abort after its message).
+src=0; "$fx" --system-files "$out/other-m.json" "$dir/m.records/k.c.json" > "$out/sysfiles2.txt" 2> "$out/sysfiles2.err" || src=$?
+if ! cmp -s "$dir/m.json" "$out/other-m.json" && [ "$src" = 1 ] \
    && [ ! -s "$out/sysfiles2.txt" ] && grep -q ': the pinned record names the manifest ' "$out/sysfiles2.err"; then
-  pass "frozen-kernel: --system-files refuses a record under another manifest"
+  pass "frozen-kernel: --system-files refuses a record under another manifest (exit 1)"
 else
-  fail "frozen-kernel: --system-files does not refuse a record under another manifest: $(head -2 "$out/sysfiles2.err" | tr '\n' ' ')"
+  fail "frozen-kernel: --system-files does not refuse a record under another manifest with exit 1 (exit $src): $(head -2 "$out/sysfiles2.err" | tr '\n' ' ')"
 fi
 
 control=no

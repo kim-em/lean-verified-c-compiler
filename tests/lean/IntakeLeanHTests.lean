@@ -179,7 +179,10 @@ over many kept functions for one other name, over the other names of a
 global's symbol, and over many string literals of which one is
 designated. Over the arrays (`Arr`), each exceeds the heartbeat limit,
 measured when the cases were written (the `prune` ones also at sixteen
-times it); over the lists each is within it. The loop over file-scope
+times it), and so does each of the two cases of one other name after
+2999 kept definitions of another symbol with only `prune`'s lookup among
+the kept definitions (`fs.any`, `gs.any`) over an array; over the lists
+each is within it. The loop over file-scope
 `asm` statements shows no such difference at sizes the kernel reduces
 (each `asm` statement is a rejection, whose appending dominates), nor
 does `checkAt` over the other names of a global's symbol (it has no loop
@@ -251,6 +254,29 @@ theorem prune_shared_many_kept :
       1 := by
   decide +kernel
 
+/-- 2999 kept functions of the symbol `g`, then `declF`. -/
+def lastF : Array FunctionDecl := (Array.replicate 2999 { declF with symbol := "g", name := "g" }).push declF
+
+set_option maxHeartbeats 5000 in
+/-- One other name of `f` after 2999 kept functions of another symbol:
+`prune`'s lookup of it among the kept functions reaches the last, and
+keeps it. -/
+theorem prune_shared_last_kept :
+    (prune (systemFiles.contains ·)
+      { base with functions := lastF, sharedFunctions := #[declF] }).sharedFunctions.size = 1 := by
+  decide +kernel
+
+/-- 2999 kept globals of the symbol `h`, then the unit's global. -/
+def lastG : Array GlobalVar := (Array.replicate 2999 { unit.globals[0]! with symbol := "h", name := "h" }).push unit.globals[0]!
+
+set_option maxHeartbeats 5000 in
+/-- One other name of the unit's global after 2999 kept globals of
+another symbol: `prune` keeps it. -/
+theorem prune_shared_global_last_kept :
+    (prune (systemFiles.contains ·)
+      { base with globals := lastG, sharedGlobals := #[unit.globals[0]!] }).sharedGlobals.size = 1 := by
+  decide +kernel
+
 set_option maxHeartbeats 5000 in
 /-- 3000 other names of the kept global's symbol: `prune` keeps them
 all. -/
@@ -266,7 +292,8 @@ initialiser does: `prune` keeps that one only. -/
 theorem prune_strings :
     (prune (systemFiles.contains ·)
       { base with globals := #[litGlobal],
-                  strings := (Array.replicate 3000 { lit with symbol := "unref" }).push lit }).strings.size = 1 := by
+                  strings := (Array.replicate 3000 { lit with symbol := "unref" }).push lit }).strings.toList.map
+      (·.symbol) = ["lit"] := by
   decide +kernel
 
 end OneArray
