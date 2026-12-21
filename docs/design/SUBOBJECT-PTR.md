@@ -590,7 +590,10 @@ instruction fill in alike:
   So the view follows the startup choice of `InitBlock.objEnv`, which
   can select either of two compatible declarations of a foreign object
   (`char data[]` or `char data[1]`). A table fixed at lowering time could
-  not follow that choice. S2a tests both startup choices. So a definition in unit A, a designation rooted
+  not follow that choice. S2a tests both startup choices, with the two
+  declarations at different table indices in their units, asserting in
+  each run the chosen block unit and the translated declared path, so a
+  table fixed at lowering time fails one of them. So a definition in unit A, a designation rooted
   through a declaration in unit B, and an operation acting in unit C
   need only the C↔B map in the constructor. S2a pins this three-unit
   case in C and in the IR. The program gives the IR every unit's tables,
@@ -873,7 +876,8 @@ separately. Both routes are in S2b's obligations and corpus list.
   case (a) applies with `R`, whatever the route and whatever the two
   outer lengths are: constants, `[]`, `[*]` or evaluated run-time
   lengths. The bound is `R`'s own extent, whatever length the view
-  spells, and the probe asks 0 bytes. The rule is by the two types alone,
+  spells, and the probe asks the table's case (a) count below (0 for a
+  bounded designation). The rule is by the two types alone,
   so it gives one answer for each route:
   - through an incomplete intermediary, `int (*p)[] = &a` then
     `(int (*)[3])p`, each conversion is between compatible types
@@ -2385,6 +2389,8 @@ What the semantics licenses, once S2b's bounds hold in C and in the IR:
   make the array non-flexible) and proves the classification, as OPT.md
   requires.
 - **SROA.** A slot may be split into one slot per part only when:
+  - no volatile access to the slot is reachable, or the split keeps the
+    address of every `Event.vol` it produces;
   - the parts are a disjoint partition of its bytes in every alternative:
     a union, and any aggregate with overlapping alternatives, stays one
     region;
@@ -2640,8 +2646,16 @@ with the same functions from the same pointer.
 
 **Known asymmetries**, each kept with its `SilentBad` branch:
 - the unsequenced-access checks (`Conflict`, `WriteClash`, `BFClash`).
-  They need footprints, which the IR does not have. S3 changes which
-  source runs go `wrong` by them and adds no IR obligation;
+  They need footprints, which the IR does not have, and the IR keeps no
+  `Touch`. S3 changes which source runs go `wrong` by them. Where it
+  removes a conflict (D1-D3, D5, D7), a run the bridge matched by
+  `SilentBad` now has a successful C counterpart, so S3 audits the
+  `SilentBad` uses of these checks in the lowering proofs
+  (`Proof/Lower`, such as `CallSearch`) and proves the successful
+  simulation for each newly accepted case inside the existing lowering
+  domain. Where S3 adds a conflict (N10, N12), the `SilentBad` branch
+  still applies. Intake-refused forms keep the separate pins of section
+  8.2;
 - the intrinsic copy's exact-overlap rule. C refuses
   `__builtin_memcpy(&x, &x, sizeof x)` under 7.24.2.1p2, while the IR's
   `copy` instruction, which also implements `s = s`, allows it. S4 tests
@@ -2797,7 +2811,7 @@ Each PR that adds new undefined behaviour runs the corpus gate of section
 | S2a | `Bound`, `Des`, the `.amb` `PtrSub`, `C/PtrSub.lean`'s constructors with `PCtx`; `Profile.flexArrays`, `FlexPolicy`, `Sub`'s and `Leaf`'s policy argument and `Sub.trailElem`, read by no check yet, so the constructors compute their final metadata and S2b need not strengthen S2a's C/IR equality lemmas; `Des.resolve` and `Linked.stepMap`; roots (the IR's `root`; unless VLA.md's PR 2 or 3 lands first, the IR's VLA allocation in VLA.md section 4.1's shape, `Inst.dynAlloc s n dims` installing C's typed `Block.ty`, ruling Q-D), narrowing, conversions, `wholePtr` by location, `envView` and `Val.erase` at every contract and asm boundary; `Red.bfMember`, which keeps the existing checks and adds no commit; no check reads `PtrSub` yet, so C's definedness does not change (the IR's changes only for dynamic slots, which now get C's typed `Block.ty`, and for a misaligned explicit conversion, which `ptrConv` now refuses as C does, section 6); IR annotations and the lowering's per-instruction lemmas; the same-location fixture | ~400 | ~2,000 (lowering, IR, bridge patterns) | L |
 | S2b | the bounds: `PtrAdd`, `Resolve`, member, decay cases (a)-(c), with their `RedUB` rules (N1-N5), now reading the policy S2a computes; the static-initialiser and union-extent entries; the acceptance change D6 (section 4.2), with its fixture beside the still-refused whole-pointer control; IR proofs; per-row tables, retirements, fixtures and mutants | ~150 | ~800 (C progress, IR, fixtures) | M |
 | S2c | the commit: `Red.arrayDecay`'s `ZeroPick` commit (no row: it makes no execution `wrong`), with the ambiguous-decay entry under c17-160; `Red.bfMember` commits nothing (ruling Q-J, #1093); separately, an acceptance change: an unresolved run-time-row decay with live candidates and too few upper bytes, refused today, now passes its zero-byte probe | ~30 | ~200 | S |
-| S3 | `TObj`, `Touch.Same` by designation, the path-carrying producers, the bit-field conflict (N10, N12, D1-D3, D5); `lvRepr` and its family kept as the classifier of touches without declared paths; no IR obligation (section 7) | ~120 added, ~200 deleted | ~500 | M |
+| S3 | `TObj`, `Touch.Same` by designation, the path-carrying producers, the bit-field conflict (N10, N12, D1-D3, D5, D7); the lowering-proof audit of section 7 for the newly accepted cases; `lvRepr` and its family kept as the classifier of touches without declared paths; no IR obligation (section 7) | ~120 added, ~200 deleted | ~500 | M |
 | S4 | the qualifier checks by designation (N7, N8), as a conjunct beside 3c's and 3d's unchanged checks (ruling Q-C; the `namedObj` family's deletion is #1078); the IR's per-access obligations for case 1's added refusals only | ~100 added | ~800 | M-L |
 
 **The intake lifts** are not part of this design *(coordinator ruling at
@@ -2828,7 +2842,17 @@ the load and store, or the copy), and for a C conflict the IR's
 acceptance under section 7's `SilentBad` asymmetry, which needs no IR
 `Touch`; and the intake refusal itself, by its named check. A fixture in
 this document that names such a route means these three pins. This
-consolidates the existing pins and adds no scope. The index:
+consolidates the existing pins and adds no scope.
+
+The routes with no IR lowering today, `va_arg`, compare-exchange,
+`memberVal` and asm (section 3.6), have no IR operation whose run could
+tell their decisions apart. For them, the IR pin is the shared decision
+on constructed inputs where it exists in the IR: the decode dispatch
+and `PtrSub.reload` applied to the same fragments and payload type,
+and the raw write-back as a store of the original fragments. The
+operation-level IR pins (a recorded vararg slot against a foreign one,
+a compare-exchange write-back, an aggregate member decode, an asm
+pre-read) pass to the PR that lowers each route. The index:
 
 | Route | Where | Intake refusal |
 |---|---|---|
@@ -2837,6 +2861,7 @@ consolidates the existing pins and adds no scope. The index:
 | the incomplete `extern int a[]` root completed in another unit | section 6 | the lowering's `objSize` refusal |
 | the padded sole-member `_Alignas(8) char a[1]` foreign object | section 2.2 | the composite-member alignment check (`compOk`) |
 | the character round trips `(unsigned char *)(union U *)&u.c` against `u.i` and `u.f`, and their saved-ancestor and zero-offset controls | section 5.1 | `slice.union-addr` |
+| `va_arg`, compare-exchange, `memberVal` and asm decodes | section 3.6 | no lowering (`.asm`, no `Instr` for the others); operation-level IR pins with the lowering PRs |
 | D1, D2, D3, D5 and D7 | section 4.2 | `slice.union-addr`, `slice.union-unseq` |
 
 ## 9. The items this replaces
