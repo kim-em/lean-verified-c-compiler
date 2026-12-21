@@ -62,8 +62,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   Function types are prototyped (but for a static function the unit
   defines, whose parameters the default argument promotions leave
   unchanged, called directly: `checkFunction`, `unprotoCallOk`), take
-  slice types and return a slice type or `void`; they may be variadic, but a variadic function is only
-  declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
+  slice types and return a slice type or `void`; they may be variadic, and a variadic function may be
+  declared, called and defined (`checkFunction`; the varargs builtins stay
+  refused, `checkExpr`). Nothing else: not `__int128`
   or `unsigned __int128`, no
   pointer to `volatile void`, no array of arrays of structures or unions as an object's own type and no pointer to an array of them
   (a structure or union member of such a type is carried by its enclosing
@@ -690,9 +691,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
       "(only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
 
 /-- Check a function type: slice parameters and a slice or `void` result.
-It may be variadic (`...`): a variadic function may be declared and
-called (the varargs calls slice, docs/design/SLICES.md), but not defined
-(`checkFunction`). It need not be prototyped: a function without a
+It may be variadic (`...`): a variadic function may be declared,
+called (the varargs calls slice, docs/design/SLICES.md) and defined
+(varargs-defs PR 1a; the varargs builtins stay refused, `checkExpr`). It need not be prototyped: a function without a
 prototype is kept to a static definition of the unit (`checkFunction`),
 and a call through such a type to the definition's parameters
 (`checkUnprotoCall`). -/
@@ -737,6 +738,15 @@ declaration). The lowering gives the definition its signature
 (`Lower.func`). -/
 def defType (f : FunctionDecl) (b : FunctionBody) : FunType :=
   if f.type.prototyped then f.type else .mk f.type.ret (b.params.toList.map (·.var.type)) f.type.variadic true
+
+/-- **The named-parameter type** of a function type: the type without
+its `...` (C17 6.7.6.3p9), the result and the named parameters a
+variadic definition binds as a non-variadic one would
+(`C.CallStep.internalVa` binds them by `C.BindParams`, as
+`C.CallStep.internal` does). For a type that is not variadic, the type
+itself (`namedType_of_not_variadic`). `Typed.func` types a definition
+at it, and `checkCovered` asks `C.DefCovered` of it. -/
+def namedType (f : FunType) : FunType := .mk f.ret f.params false f.prototyped
 
 /-! ## Expressions and statements -/
 
@@ -3121,15 +3131,14 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   (if f.type.prototyped || f.linkage == .internal && f.body.isSome then ok else
     reject "slice.function" f.loc
       s!"function '{f.name}' has no prototype; the slice needs prototypes, except for static functions the unit defines") ++
-  -- A variadic definition (its own message, so that the software
-  -- tracker tells it from a call, #335): defining variadic functions,
-  -- `va_start` and `va_arg`, is a later slice; calling them is in.
+  -- A variadic definition is in the slice (varargs-defs PR 1a): its
+  -- named parameters are bound as a non-variadic definition's, and its
+  -- variadic arguments laid out as `C.CallStep.internalVa` lays them out;
+  -- the varargs builtins that read them stay refused (`checkExpr`).
   -- A function declared with a qualified function type (`const FT f;`,
   -- `FunctionDecl.typeQuals`, lean-c-frontend#384): undefined in C17
   -- (6.7.3p9), and GCC reads `const` and `volatile` there as attributes.
-  (if f.type.variadic && (f.body.isSome || f.definition != .none) then
-    reject "slice.function" f.loc s!"{what} has a variadic definition; variadic definitions are a later slice"
-   else if f.typeQuals != {} then
+  (if f.typeQuals != {} then
     reject "slice.function" f.loc s!"{what} is declared with a qualified function type (C17 6.7.3p9), outside the slice"
    else ok) ++
   -- `aligned(N)` on any declaration of the function (the frontend keeps the
@@ -5159,15 +5168,20 @@ both refusals); this rejects the rest, such as a `va_list` parameter
 covers (complete enumerated results, as their compatible integer type,
 C17 6.7.2.2p4; atomics). An external K&R definition is refused by
 `checkFunction`, an intake restriction independent of this check,
-whatever `DefCovered` says of it. -/
+whatever `DefCovered` says of it.
+
+A variadic definition is checked at its named-parameter type
+(`namedType`), as if its `...` were absent: the environment cannot call
+it whatever this check says, since `C.CallInTarget` asks a definition
+that is not variadic (`d.type.variadic = false`), so a call in to it is
+the no-target violation, and only the units' calls (`C.CallStep.internalVa`)
+enter it; its named parameters must still be covered, as a covered
+definition's are (varargs-defs PR 1a). -/
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
-  | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums f.type b then ok else
-      reject "slice.abi" f.loc (match f.type with
-        | .mk _ _ true _ =>
-          s!"the function '{f.name}' is variadic, and a variadic definition is outside the ABI relation's domain, outside the slice"
-        | _ =>
-          s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice")
+  | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums (namedType f.type) b then ok else
+      reject "slice.abi" f.loc
+        s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice"
   | none => ok
 
 /-- Every reason the translation unit is outside the slice: those of

@@ -1967,10 +1967,11 @@ private def has (id : String) (src : String) : Bool :=
 -- 50): a `va_list` parameter. A pointer to a structure of the program's
 -- own named `__va_list_tag` is an ordinary parameter.
 #guard ids? "typedef __builtin_va_list va_list; int cb(va_list ap) { return 0; }" == some ["slice.abi"]
--- A variadic definition is outside the ABI relation's domain as a whole,
--- and the `slice.abi` message says so rather than naming a parameter.
-#guard (elab? "int f(int x, ...) { return x; }").map (fun p => (check p).toList.filterMap fun r =>
-  if r.id == "slice.abi" then some (decide ((r.message.splitOn "is variadic").length > 1)) else none) == some [true]
+-- A variadic definition is checked at its named-parameter type
+-- (`Slice.namedType`, varargs-defs PR 1a): covered when its named
+-- parameters are, and not when one is a `va_list`.
+#guard ids? "int f(int x, ...) { return x; }" == some []
+#guard ids? "typedef __builtin_va_list va_list; int f(va_list ap, ...) { return 0; }" == some ["slice.abi"]
 #guard ids? "struct __va_list_tag { int x; }; int cb(struct __va_list_tag *p) { return 0; }" == some []
 #guard has "slice.vla" "int f(int n) { return sizeof(int[n]); }"
 -- The frontend's dedicated VLA nodes (lean-c-frontend 2ea5ed2):
@@ -3461,18 +3462,19 @@ theorem noreturn_checked_names_static_shared :
     (["slice.asm-shared"], ["slice.asm-shared"]) := by
   decide +kernel
 
-/-- `int f(int n, ...) { return 0; }` is refused as a variadic
-definition (`slice.function`, with its own message; also `slice.abi`,
-since `C.DefCovered` excludes it), and a declaration `int g(int, ...);`
-called as `g(0, 0L)` is not refused. -/
-theorem variadic_definition_refused :
+/-- `int f(int n, ...) { return 0; }`, a variadic definition, is in the
+slice (varargs-defs PR 1a: `Slice.checkFunction` admits it, and
+`Slice.checkCovered` asks `C.DefCovered` of its named-parameter type,
+`Slice.namedType`), and so is a declaration `int g(int, ...);` called as
+`g(0, 0L)`. -/
+theorem variadic_definition_admitted :
     (idsOf (check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])),
       idsOf (check (unit #[{ mkFn "g" "t.c" .external [intQ] #[] ret0 with
           type := vaTy, body := none, definition := .none },
         mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (.mk (.call vaFn #[i0, l0] vaTy false) intQ .rvalue (at_ "t.c")))])])),
       ((check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])).toList.map (·.message)).contains
         "the function 'f' has a variadic definition; variadic definitions are a later slice") =
-    (["slice.function", "slice.abi"], [], true) := by
+    ([], [], false) := by
   decide +kernel
 
 /-! ### Functions without a prototype (the `functions` unblocker, PR B) -/

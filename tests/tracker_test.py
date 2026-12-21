@@ -532,7 +532,7 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.function", "the function 'my_Complex_log' has a variadic definition; variadic definitions "
               "are a later slice") == ["varargs-defs"]
       and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
-              "relation's domain, outside the slice") == ["varargs-defs"])
+              "relation's domain, outside the slice") == ["abi-domain"])
 # Codex #642 round 4: a GNU name with '$' is a name, not a type; a
 # refusal naming its own cause (provenance, a volatile string
 # destination) takes no other unblocker.
@@ -561,9 +561,11 @@ p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                file="a.c", line=1, col=1)])
 check("reasons: a diagnostic needing two unblockers is under both",
       sorted(gen.reasons(p642_, rules)) == ["unsupported", "volatile"])
-# A variadic definition's two refusals at its location, slice.function's
-# "has a variadic definition" and slice.abi's (#335: each says it is a
-# definition), are both varargs-defs; a floating trailing argument of a
+# A variadic definition's refusal at its location, slice.function's
+# "has a variadic definition" (#335: it says it is a definition), is
+# varargs-defs (lean-cc before varargs-defs PR 1a, which admits variadic
+# definitions, emitted it with slice.abi's "is variadic", whose rule is
+# gone: see the remap check below); a floating trailing argument of a
 # variadic call is floats, a structure or union one aggregates.
 VF_ = "the function '{}' has a variadic definition; variadic definitions are a later slice"
 VD_ = ("the function '{}' is variadic, and a variadic definition is outside the ABI relation's domain, outside "
@@ -574,10 +576,8 @@ def vrs_(*ds):
     return sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                    diagnostics=[dict(code=c_, message=m_, file=f_, line=l_, col=k_)
                                                 for c_, m_, f_, l_, k_ in ds]), rules))
-check("reasons: a variadic definition's slice.function and slice.abi refusals are varargs-defs alone",
-      vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))
-      == ["varargs-defs"]
-      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-defs"]
+check("reasons: a variadic definition's slice.function refusal is varargs-defs alone",
+      vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-defs"]
       and vrs_(("slice.function", VF_.format("t"), None, None, None),) == ["varargs-defs"])
 # Codex #690 round 4: a call passing 23 int arguments and a trailing
 # long double (counted as INTEGER too, Slice.sseTy) has both refusals at the call, at the same position (the Lean
@@ -682,11 +682,18 @@ check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
 # A definition outside the ABI relation's domain (slice.abi,
-# Slice.checkCovered): a variadic one is varargs-defs, any other
-# abi-domain.
-check("classify: a variadic definition outside the ABI relation's domain (slice.abi) is varargs-defs",
+# Slice.checkCovered) is abi-domain. Since varargs-defs PR 1a
+# checkCovered tests a variadic definition at its named-parameter type
+# (Slice.namedType) and has no "is variadic" message; its rule is
+# deleted, so that message, from an older lean-cc, falls to abi-domain
+# (the remap), and a variadic definition with a va_list named parameter
+# is abi-domain by the ordinary message.
+check("classify: the retired 'is variadic' slice.abi message is abi-domain (varargs-defs PR 1a remap)",
       gen.classify("slice.abi", "the function 'f' is variadic, and a variadic definition is outside the ABI "
-                   "relation's domain, outside the slice", rules) == "varargs-defs")
+                   "relation's domain, outside the slice", rules) == "abi-domain"
+      and vrs_(("slice.abi", VD_.format("t"), "a.c", 3, 5),) == ["abi-domain"]
+      and not any(r["code"] == "slice.abi" and r["match"] is not None and r["match"].search("is variadic")
+                  for r in rules))
 check("classify: any other definition outside the ABI relation's domain (slice.abi) is abi-domain",
       gen.classify("slice.abi", "the function 'g' has a parameter or result outside the ABI relation's "
                    "domain (such as a va_list parameter), outside the slice", rules) == "abi-domain")

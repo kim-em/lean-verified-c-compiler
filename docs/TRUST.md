@@ -1050,7 +1050,14 @@ environment may call any shared definition, and the C semantics makes a
 call in to an uncovered one the environment's violation
 (`callInUncovered`), so the compiled code's behaviour there would be
 unconstrained. Most of what `DefCovered` excludes the slice already
-rejects; what it adds in practice is a `va_list` parameter. The
+rejects; what it adds in practice is a `va_list` parameter. A
+variadic definition, which the slice admits since varargs-defs PR 1a,
+is checked at its named-parameter type (`Slice.namedType`: the type
+without its `...`), so its named parameters and result must be covered
+as any definition's; `DefCovered` itself (`C/AbiDomain.lean`, which the
+statements reach) is unchanged and excludes every variadic type. The
+two differ only on variadic definitions, which no call in can enter
+(*Foreign calls into variadic definitions*, below). The
 correctness proofs read `DefCovered` from `InSlice`. Mutants
 `c1-slice-abi` and `c1-slice-abi-unchecked`, killed by
 `IntakeTests.valist_param_rejected` and `valist_param_check`.
@@ -1728,7 +1735,17 @@ assumes of the other code in the process:
   every response, it is impossible; a mismatch after an earlier violation,
   such as a zero-length allocation, is excused with the rest). A definition `CallInTarget` refuses (a variadic one, or a
   static one the environment never saw) is a no-target `callIn`
-  violation instead. `AbiVal.unread` is a covered callback's stack argument whose
+  violation instead. <a id="variadic-call-in"></a>**Foreign calls into variadic
+  definitions** (varargs-defs PR 1a, which admits variadic definitions to
+  the intake) are environment violations: `CallInTarget`'s conjunct
+  `d.type.variadic = false` (`VerifiedCCSpec/C/Step.lean`) makes a call in
+  to one, at any address and with any arguments, the no-target case of
+  `EnvViolation`'s `callIn` arm (`¬ ∃ u d body, CallInTarget L m₁ f u d
+  body`), so the theorems promise nothing of the compiled code from such a
+  call on (code compiled by GCC calling a variadic function of ours, a
+  callback through a pointer to one). Only the units' own calls enter a
+  variadic definition (`CallStep.internalVa`), whose layout the
+  compiled callee follows. `AbiVal.unread` is a covered callback's stack argument whose
   slot is not readable (unmapped, or outside the window the callee may
   read), with the slot's shape; register slots are always readable. No
   conversion to an ABI value produces one (`ToAbi`, `VolAbi`), so the

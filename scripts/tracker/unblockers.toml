@@ -719,16 +719,13 @@ match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
 # A definition outside the ABI relation's domain (Slice.checkCovered,
-# decision 50): a variadic definition is varargs-defs; any other is
-# abi-domain (for example an enumerated or va_list parameter, an aggregate
-# or long double parameter or result, an old-style parameter recorded with
-# an atomic type the default promotions change, such as _Atomic short; an
-# ordinary promoted short or float is covered; AbiDomain.lean, DefCovered).
-[[rule]]
-code = "slice.abi"
-match = "is variadic"
-unblocker = "varargs-defs"
-
+# decision 50) is abi-domain (for example an enumerated or va_list
+# parameter, an aggregate or long double parameter or result, an
+# old-style parameter recorded with an atomic type the default promotions
+# change, such as _Atomic short; an ordinary promoted short or float is
+# covered; AbiDomain.lean, DefCovered). A variadic definition is checked
+# at its named-parameter type since varargs-defs PR 1a (Slice.namedType),
+# so it is in the slice or refused for a named parameter, as any other.
 [[rule]]
 code = "slice.abi"
 unblocker = "abi-domain"

@@ -186,16 +186,28 @@ theorem frontend_va_start_nonvariadic : True := by
     | .ok _ => throwError "accepted"
   trivial
 
-/-- **The compiler's intake refuses variadic definitions** (the semantics
-comes first; `Slice.checkFunction`): a definition with no call, so that
-the refusal is the definition's. -/
-theorem intake_refuses_variadic : True := by
+/-- **The compiler's intake admits a variadic definition** that reads no
+variadic argument (varargs-defs PR 1a; `Slice.checkFunction`, and
+`Slice.checkCovered` at the named-parameter type, `Slice.namedType`),
+with no reason at all, ... -/
+theorem intake_admits_variadic : True := by
   run_tac do
     match parse "int f(int n, ...) { return n; }" with
     | .error ids => throwError m!"rejected by the frontend: {ids}"
     | .ok p =>
       let ids := (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)
-      unless ids.contains "slice.function" do throwError m!"intake ids {ids}"
+      unless ids.isEmpty do throwError m!"intake ids {ids}"
+  trivial
+
+/-- **... and still refuses the varargs builtins** in one (`slice.expr`,
+`Slice.checkExpr`), and nothing else: the definition itself is in. -/
+theorem intake_refuses_va_start : True := by
+  run_tac do
+    match parse "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return n; }" with
+    | .error ids => throwError m!"rejected by the frontend: {ids}"
+    | .ok p =>
+      let ids := (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)
+      unless !ids.isEmpty && ids.all (· == "slice.expr") do throwError m!"intake ids {ids}"
   trivial
 
 /-- Seven named `long`s, then the variadic `long`s 8 and 9, using only

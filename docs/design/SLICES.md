@@ -1373,9 +1373,8 @@ Tests: `tests/intake/accept-libc/printf.c` (`printf`, `fprintf` and
 `snprintf` with the integer types and pointers, up to 22 arguments,
 its output and its library calls compared with gcc's), the Lean tests
 `variadic_call_checked`, `variadic_callType` and
-`variadic_definition_refused` (tests/lean/IntakeTests.lean) and
-`typed_callArity` (IR/Lc/LowerTests), with their mutations, `tests/intake/reject/variadic.c` (a
-definition), `variadic-many.c` (23 arguments), `variadic-sse-nine.c`
+`variadic_definition_admitted` (tests/lean/IntakeTests.lean) and
+`typed_callArity` (IR/Lc/LowerTests), with their mutations, `tests/intake/reject/variadic-many.c` (23 arguments), `variadic-sse-nine.c`
 (nine SSE arguments), `variadic-long-double.c` and
 `variadic-struct.c`, `tests/intake/accept-libc/printf-double.c`
 (`double` and promoted `float` trailing arguments: one, two and eight,
