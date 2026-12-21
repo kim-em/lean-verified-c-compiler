@@ -1118,17 +1118,19 @@ def mcZVSrc : ExprNode :=
   .builtin .memcpy ⟨[ptrArg "d" voidPtrTy, addrV, ex (.intConst 0)]⟩ "__builtin_memcpy" false
 
 /-- **A copy of 0 bytes with a volatile object named as either operand
-is not `RedUB.volCopy`** (`0 < n`): `(void *)&v` designates `v`, declared
-`volatile`, which `VolTouch` finds touched by any access in its bytes,
-an empty one too; the copy accesses no byte, so it is undefined only
-with no step (C17 7.24.1p2 still asks valid pointers). -/
+is not `RedUB.volCopy`**: the copy accesses no byte, so `(void *)&v`,
+though it designates `v`, declared `volatile`, touches no bit of it
+(`VolTouch`'s named shortcut asks an accessed bit), and the copy is
+undefined only with no step (C17 7.24.1p2 still asks valid pointers). -/
 theorem memcpy_zero_named_volatile_not_volCopy :
     (∀ (h : RedUB ctxV (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcZVDst) (mcVolMem false)),
       ∃ m₁, Mem.RevealMore (mcVolMem false) m₁ ∧ ¬ ∃ r' m', Red ctxV (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcZVDst) m₁ r' m') ∧
     (∀ (h : RedUB ctxV (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcZVSrc) (mcVolMem true)),
       ∃ m₁, Mem.RevealMore (mcVolMem true) m₁ ∧ ¬ ∃ r' m', Red ctxV (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcZVSrc) m₁ r' m') ∧
-    VolTouch ctxV (addrObj addrV) (obj16 (fun _ => .int 0) true (buf16 true true)) 0 0 (fun _ => 255) := by
-  refine ⟨fun h => ?_, fun h => ?_, .inl rfl⟩ <;>
+    ¬ VolTouch ctxV (addrObj addrV) (obj16 (fun _ => .int 0) true (buf16 true true)) 0 0 (fun _ => 255) := by
+  have h3 : ¬ VolTouch ctxV (addrObj addrV) (obj16 (fun _ => .int 0) true (buf16 true true)) 0 0 (fun _ => 255) := by
+    rintro (⟨-, j, k, h1, h2, -⟩ | ⟨r, -, j, k, h1, h2, -⟩) <;> omega
+  refine ⟨fun h => ?_, fun h => ?_, h3⟩ <;>
   · cases h with
     | placed hm _ hn => exact ⟨_, hm, hn⟩
     | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha

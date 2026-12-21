@@ -464,7 +464,7 @@ theorem copy_ptr_plain_not_ub (dst : Ast.Expr) (h : addrObj dst = none) : ¬ Red
       simp only [memPb, memPa, memP, Mem.update, Mem.commit] at hb; cases hb
       exact Block.not_volBits_of_volFree (by decide +kernel) _ _ _ hv
     · rcases hv with h | h
-      · cases h
+      · cases h.1
       · obtain ⟨r, hr, -⟩ := h
         have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) k intT = [] := fun _ => rfl
         simp only [h0] at hr
