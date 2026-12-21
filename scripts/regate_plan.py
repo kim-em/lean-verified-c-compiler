@@ -140,8 +140,13 @@ ls-files -v` to show only `H ` entries, no sparse checkout, no empty
 directory outside .git and .lake, and .lake to hold only packages/ with
 no .lake/packages/*/.lake (vcc-newwt seeds the dependency checkouts
 alone, without their .lake: no build outputs, which the build takes from
-the artifact cache, and no package overrides file); failing any, genv=1
-(`fresh=no: REASON`). tests/run.sh --gate --check-env adds its own
+the artifact cache, and no package overrides file; it seeds each
+checkout's tracked files only, with replacement objects off, and the
+packages directory and each checkout must be real directories); failing
+any, genv=1 (`fresh=no: REASON`). One gate runs per worktree at a time
+(a lock in the worktree's private git directory; a second gate exits
+2). An empty plan (no area to run) is a skip only with genv=0, and then
+reads `areas=skip (plan: none)`; otherwise every area runs. tests/run.sh --gate --check-env adds its own
 conditions: PYTHONDONTWRITEBYTECODE=1 exactly; a checkout path of
 letters, digits and . _ / + - only (the harnesses split tool paths on
 blanks); no replacement refs (git runs without replacement objects, as

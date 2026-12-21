@@ -78,8 +78,10 @@
 # status (--porcelain --ignored --untracked-files=normal) of nothing or
 # `!! .lake/`, only `H ` entries in `git ls-files -v`, no sparse checkout,
 # no empty directory outside .git and .lake, .lake holding only packages/
-# (the dependency checkouts, seeded without their .lake; build outputs
-# come from the artifact cache), and scripts/dep_pins.py clean (after the
+# (the dependency checkouts, their tracked files only, seeded without
+# their .lake, as real directories; build outputs come from the artifact
+# cache), one gate per worktree at a time (a second exits 2), an empty
+# plan a skip only with genv=0, and scripts/dep_pins.py clean (after the
 # build, which moves the checkouts to their pins); anything else is a
 # full run (the planner's docstring, "The fresh worktree"; run.sh's own
 # conditions, such as no FIFO in the checkout or a dependency checkout
