@@ -23,11 +23,18 @@ the repository root by
 which elaborates as `include_c` does, then copying `OUT.record.json` to
 `tests/lean/frozen-kernel/m.records/k.c.json`.
 
-Lake does not trace the fixture's files, so `fixtureDigests` lists their
-SHA-256 digests in this module. tests/driver/frozen-kernel.sh checks the
-digests and the record against a new elaboration. A changed fixture file
-therefore fails that check until this module, and so its build, changes
-too. -/
+The fixture is an input of this module's library (lakefile.toml,
+`FrozenKernelFixtureTests`; issue #1109): the six files `include_c`
+reads, at their paths; the optional binding `frozen-kernel/m.local.json`,
+if a file is at that path (a suffix match, see lakefile.toml); and the
+bytes of every file of the directory. A change to their bytes, a file
+added, or one moved to the binding's path from elsewhere in the
+directory (but from a path with the same suffix) gives the module
+another trace. Separately, `fixtureDigests` lists
+the six committed files' SHA-256 digests, and tests/driver/frozen-kernel.sh
+checks the directory's files against that list and the record against a
+new elaboration: a changed fixture file fails that check until this
+module changes too. -/
 
 namespace FrozenKernelTests
 

@@ -62,8 +62,12 @@ In order, each step checked before the next:
    for the new cases; the main theorems must stay proved with only the
    standard axioms.
 5. **Tests.** Accept and reject fixtures (`tests/intake/accept`,
-   `tests/intake/reject`, run end to end against gcc by `tests/run.sh`
-   and by `LowerTests`), mutations for the new intake rules
+   `tests/intake/reject`: `tests/run.sh` compiles the top-level accept
+   fixtures and compares them with gcc, and checks the top-level reject
+   fixtures' expected driver diagnostics; `SliceCorpusTests` reads every
+   fixture without a preprocessor, but for its exclusions, and checks
+   that an accepted one lowers and that a rejected one fails in the
+   frontend or the lowering), mutations for the new intake rules
    (`scripts/mutation_check.py`), difftest with the generator extended to
    the slice, ABI interop for anything passed across calls, Cerberus
    probes where Cerberus covers the construct.
