@@ -43,6 +43,53 @@ STATEMENTS = 2
 SUMMARY_MAX = 120
 
 
+# A workload define of a theorem's program: `-DNAME`, `-DNAME=VALUE` or
+# `-UNAME`, joined to its operand. Nothing else (an optimisation level, a
+# dialect, an include directory) changes the unit, whose command fixes
+# -O1 and -std=gnu17 (theorem-ast.py).
+MACRO_OPTION = re.compile(r"-D[A-Za-z_][A-Za-z0-9_]*(=.*)?|-U[A-Za-z_][A-Za-z0-9_]*", re.S)
+
+
+def programs(programs_path):
+    """{name: row} of programs.toml; ValueError if a row has no name or
+    two rows share one (collect.py refuses that table too)."""
+    with open(programs_path, encoding="utf-8") as f:
+        rows = tomlsubset.loads(f.read()).get("program", [])
+    out = {}
+    for p in rows:
+        name = p.get("name") if isinstance(p, dict) else None
+        if not isinstance(name, str):
+            raise ValueError(f"{programs_path}: a [[program]] row has no name")
+        if name in out:
+            raise ValueError(f"{programs_path}: two [[program]] rows are named {name!r}")
+        out[name] = p
+    return out
+
+
+def workload_recipe(name, p, ws):
+    """(source, defines) of the programs.toml row `p` (of program `name`)
+    built from a bench/run.py workload (`ws`: bench/run.py's workloads,
+    by name): it names exactly one, a known one, of one source of this
+    repository, with no include directories, no FLAGS_STR and defines of
+    MACRO_OPTION's form only (no -O, no -std: those collect.py and the
+    replay fix). ValueError otherwise. The one rule the replay
+    (theorem-ast.py) and the proof checker (theorem-proofs.py) apply."""
+    bench = p.get("bench")
+    if not (isinstance(bench, list) and len(bench) == 1 and isinstance(bench[0], str) and bench[0] in ws):
+        raise ValueError(f"{name}: not a program of programs.toml built from one bench workload"
+                         " or from one source of this repository")
+    w = ws[bench[0]]
+    srcs, defs = w.get("srcs"), w.get("defs", [])
+    if not (isinstance(srcs, list) and len(srcs) == 1 and srcs[0][0] == "repo") or w.get("incs") \
+            or w.get("flags_str"):
+        raise ValueError(f"{name}: its workload is not one source of this repository with defines only")
+    if not (isinstance(defs, list) and all(isinstance(d, str) and MACRO_OPTION.fullmatch(d) for d in defs)):
+        bad = [d for d in defs if not (isinstance(d, str) and MACRO_OPTION.fullmatch(d))] if isinstance(defs, list) else [defs]
+        raise ValueError(f"{name}: its workload's defs give {bad[0]!r}, which is not a define (-DNAME, -DNAME=VALUE)"
+                         " or an undefine (-UNAME) joined to its operand; the unit's level and dialect are fixed")
+    return srcs[0][1], list(defs)
+
+
 def names(v, n):
     return isinstance(v, list) and len(v) == n and all(isinstance(x, str) and LEAN_NAME.fullmatch(x) for x in v)
 
@@ -56,9 +103,7 @@ def load(path, programs_path, text=None):
             with open(path, encoding="utf-8") as f:
                 text = f.read()
         doc = tomlsubset.loads(text)
-        with open(programs_path, encoding="utf-8") as f:
-            progs = {p.get("name") for p in tomlsubset.loads(f.read()).get("program", [])
-                     if isinstance(p, dict) and isinstance(p.get("name"), str)}
+        progs = set(programs(programs_path))
     except (OSError, UnicodeDecodeError, ValueError, AttributeError) as e:
         raise ValueError(f"{path}: {e}") from e
     if set(doc) != {"theorem"} or not isinstance(doc["theorem"], list):

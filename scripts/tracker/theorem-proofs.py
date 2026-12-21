@@ -65,7 +65,6 @@ import tempfile
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "scripts", "tracker"))
 import theoremrows  # noqa: E402
-import tomlsubset  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
 PROGRAMS = os.path.join(REPO, "scripts", "tracker", "programs.toml")
@@ -296,14 +295,28 @@ run_cmd do
 
 
 def lean_output(text):
-    """Lean's output on the file TEXT."""
+    """(exit status, output) of Lean on the file TEXT."""
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         probe = os.path.join(d, "Probe.lean")
         with open(probe, "w", encoding="utf-8") as f:
             f.write(text)
         p = subprocess.run(["lake", "lean", probe], cwd=REPO, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, env=dict(os.environ, TMPDIR=d))
-    return p.stdout
+    return p.returncode, p.stdout
+
+
+def unexplained(rc, stdout):
+    """None if Lean's exit status `rc` is accounted for: 0, or nonzero with
+    every error Lean reports one of the probe's tagged rejections
+    (PROBE-…-FAIL), which fail their own verdicts; else why not (an error
+    no check reports, or a nonzero exit with no error), which fails every
+    verdict of the file."""
+    if rc == 0:
+        return None
+    errors = [x for x in stdout.splitlines() if re.search(r":\d+:\d+: error: ", x) or x.startswith("error: ")]
+    if errors and all(re.search(r"PROBE-[A-Z0-9]+-FAIL ", x) for x in errors):
+        return None
+    return f"Lean exited {rc}, with an error no check reports: " + " ".join(stdout.split())[:400]
 
 
 def tagged_why(stdout, tag):
@@ -351,7 +364,8 @@ def axioms_why(stdout, name):
 
 
 def programs_rows():
-    return {q.get("name"): q for q in tomlsubset.load(PROGRAMS).get("program", []) if isinstance(q, dict)}
+    """programs.toml's rows by name; ValueError if two share a name."""
+    return theoremrows.programs(PROGRAMS)
 
 
 def workloads():
@@ -364,17 +378,20 @@ def workloads():
 
 def runnable(q, ws=None):
     """Whether the programs.toml row `q` is built linked and run, as
-    collect.py builds it: a row with `bench` is one bench/run.py workload
-    (WS, bench/run.py's by default), which is always linked, as the
-    committed AST path resolves it (theorem-ast.py's load_rows); `bench =
-    []` builds nothing; any other row is linked with `link = true`."""
+    collect.py builds it: a row with `bench` is a workload recipe the
+    replay accepts (theoremrows.workload_recipe, the rule theorem-ast.py's
+    load_rows applies: one known bench/run.py workload of WS, bench/run.py's
+    by default, of one source of this repository with defines only), which
+    is always linked; `bench = []` builds nothing; any other row is linked
+    with `link = true`."""
     if q is None or not q.get("run"):
         return False
     if "bench" in q:
-        b = q["bench"]
-        if not (isinstance(b, list) and len(b) == 1 and isinstance(b[0], str)):
+        try:
+            theoremrows.workload_recipe(q.get("name"), q, workloads() if ws is None else ws)
+        except ValueError:
             return False
-        return b[0] in (workloads() if ws is None else ws)
+        return True
     return bool(q.get("link"))
 
 
@@ -395,7 +412,8 @@ def row_verdicts(r, q, ws=None):
         return all_("FAIL", "a row with proofs names its math module and fact (math, fact)")
     if not runnable(q, ws):
         return all_("FAIL", "the program's programs.toml row is not linked and run (link = true, or one bench"
-                            " workload, and run = true), as a hosted start's must be")
+                            " workload of one repository source with defines only, and run = true), as a hosted"
+                            " start's must be")
     unsupported = [x for x in r["libc"] if x not in SUPPORTED_LIBC]
     if unsupported:
         return all_("FAIL", f"the row's libc lists {', '.join(unsupported)}, with no contract in this revision"
@@ -406,8 +424,8 @@ def row_verdicts(r, q, ws=None):
             return all_("FAIL", why)
     world_module = module_of(r["world"]) if "world" in r else None
     imports = ["TrackerTheorems"] + [module_of(r[k]) for k in ("file", "world", "math") if k in r]
-    stdout = lean_output(pair_text(r, module_of(r["ast"]), imports, world_module, r["libc"], r.get("fact")))
-    why = tagged_why(stdout, "PAIR")
+    rc, stdout = lean_output(pair_text(r, module_of(r["ast"]), imports, world_module, r["libc"], r.get("fact")))
+    why = tagged_why(stdout, "PAIR") or unexplained(rc, stdout)
     if why:
         return all_("FAIL", why)
     out = []

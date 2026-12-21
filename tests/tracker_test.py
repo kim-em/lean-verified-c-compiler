@@ -2530,6 +2530,27 @@ try:
           sk_rc_ == 0 and len(sk_lines_) == sum(len(r_["statements"]) for r_ in sk_rows_)
           and all(l_.startswith("SKIP ") and "its program module's check (theorem-ast.py) was a SKIP" in l_
                   for l_ in sk_lines_))
+    # Lean's exit status is kept: a nonzero exit is accepted only when
+    # every error it reports is a tagged rejection of a check (which fails
+    # its own verdict, the sibling's PASS kept); otherwise, with every
+    # marker and axiom report printed, both verdicts are a FAIL.
+    ok_out_ = ("PROBE-PAIR-OK\nPROBE-P0-OK\n'TrackerTheorems.G.c' depends on axioms: [propext]\nPROBE-P1-OK\n"
+               "'TrackerTheorems.G.m' depends on axioms: [propext]\n")
+    one_out_ = ("PROBE-PAIR-OK\nProbe.lean:9:0: error: PROBE-P0-FAIL the proof's declared type is not the statement\n"
+                "PROBE-P1-OK\n'TrackerTheorems.G.m' depends on axioms: [propext]\n")
+    saved_lo_, saved_rp_ = tpm_.lean_output, tpm_.run_probe
+    tpm_.run_probe = lambda text_: ("", None)
+    lo_got_ = []
+    try:
+        for rc_, o_ in ((0, ok_out_), (1, ok_out_), (1, ok_out_ + "Probe.lean:3:0: error: unknown identifier 'x'\n"),
+                        (1, one_out_)):
+            tpm_.lean_output = lambda text_, rc_=rc_, o_=o_: (rc_, o_)
+            lo_got_.append([v_[0] for v_ in tpm_.row_verdicts(tpr_, dict(run=True, link=True))])
+    finally:
+        tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
+    check("theorem-proofs: a nonzero Lean exit not accounted for by a tagged rejection fails both verdicts, though"
+          " every marker printed; one tagged proof rejection keeps the other proof's PASS",
+          lo_got_ == [["PASS", "PASS"], ["FAIL", "FAIL"], ["FAIL", "FAIL"], ["FAIL", "PASS"]])
     # theorem-ast.py --check under --gate: a committed row whose host header
     # differs is a SKIP without --gate and a FAIL with it, as a missing
     # prerequisite.
@@ -2553,26 +2574,69 @@ try:
           and cg_[1][0] == 1 and "FAIL rgb: a missing prerequisite: this host's system headers" in cg_[1][1])
     # A row whose program has a generation step is that row's FAIL, and the
     # other rows are still checked (settled: refused explicitly).
+    # gen and gen_srcs each alone.
     gprogs_ = os.path.join(work, "gen-step-programs.toml")
     with open(tam_.PROGRAMS, encoding="utf-8") as f:
         ptext_ = f.read()
-    with open(gprogs_, "w", encoding="utf-8") as f:
-        f.write(ptext_.replace('name = "rgb"\n', 'name = "rgb"\ngen = ["scripts/none.sh"]\n', 1))
     saved_p_ = tam_.PROGRAMS
-    tam_.PROGRAMS = gprogs_
-    # fib's headers said to differ here, so its check is a SKIP with no compile.
-    tam_.sha256_file = lambda p_: ("0" * 64 if p_.startswith("/usr/") else real_sha_(p_))
+    gouts_ = []
+    for gkey_ in ('gen = ["scripts/none.sh"]', 'gen_srcs = ["g.c"]'):
+        with open(gprogs_, "w", encoding="utf-8") as f:
+            f.write(ptext_.replace('name = "rgb"\n', f'name = "rgb"\n{gkey_}\n', 1))
+        tam_.PROGRAMS = gprogs_
+        # fib's headers said to differ here, so its check is a SKIP with no compile.
+        tam_.sha256_file = lambda p_: ("0" * 64 if p_.startswith("/usr/") else real_sha_(p_))
+        try:
+            gbuf_ = io.StringIO()
+            with contextlib.redirect_stdout(gbuf_):
+                gouts_.append((tam_.main(["--check", "rgb", "fib"]), gbuf_.getvalue()))
+        finally:
+            tam_.PROGRAMS = saved_p_
+            tam_.sha256_file = real_sha_
+    check("theorem-ast: a row whose program has a generation step (gen alone, gen_srcs alone) is its own FAIL, and"
+          " the other rows are checked",
+          ptext_.count('name = "rgb"\n') == 1 and len(gouts_) == 2
+          and all(rc_ == 1 and "FAIL rgb: rgb: a generation step (gen, gen_srcs) is not supported" in o_
+                  and "SKIP fib: this host's system headers" in o_ for rc_, o_ in gouts_))
+    # The workload rule the replay and the proof checker share
+    # (theoremrows.workload_recipe): defines and undefines joined to their
+    # operand only, so no level, no dialect, no separate operand; and no
+    # two programs.toml rows of one name.
+    wr_ws_ = {w_["name"]: w_ for w_ in br.WORKLOADS}
+    wr_bad_ = []
+    for defs_ in (["-DFIB_MAX=38", "-O3"], ["-std=c99"], ["-D", "N=1"], ["-UX", "-I/tmp"], ["-D1X"]):
+        try:
+            theoremrows.workload_recipe("fib", dict(bench=["w"]), dict(wr_ws_, w=dict(wr_ws_["fib"], defs=defs_)))
+            wr_bad_.append(None)
+        except ValueError as e:
+            wr_bad_.append(str(e))
+    wr_ok_ = theoremrows.workload_recipe("fib", dict(bench=["w"]),
+                                         dict(wr_ws_, w=dict(wr_ws_["fib"], defs=["-DA", "-DB=x y", "-UC"])))
+    wr_run_ = [tpm_.runnable(dict(run=True, bench=["w"]), dict(wr_ws_, w=dict(wr_ws_["fib"], defs=d_)))
+               for d_ in (["-O3"], ["-std=c99"], ["-DN=1"])]
+    dprogs_ = os.path.join(work, "dup-programs.toml")
+    with open(dprogs_, "w", encoding="utf-8") as f:
+        f.write(ptext_ + '\n[[program]]\nname = "fib"\ntitle = "again"\nkind = "classic"\nbench = ["fib"]\n'
+                'run = true\n')
     try:
-        gbuf_ = io.StringIO()
-        with contextlib.redirect_stdout(gbuf_):
-            grc_ = tam_.main(["--check", "rgb", "fib"])
+        theoremrows.programs(dprogs_)
+        dup_err_ = None
+    except ValueError as e:
+        dup_err_ = str(e)
+    saved_tp_ = tpm_.PROGRAMS
+    tpm_.PROGRAMS = dprogs_
+    try:
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            dup_rc_ = tpm_.main(["--skip", "fib"])
     finally:
-        tam_.PROGRAMS = saved_p_
-        tam_.sha256_file = real_sha_
-    check("theorem-ast: a row whose program has a generation step is its own FAIL, and the other rows are checked",
-          ptext_.count('name = "rgb"\n') == 1 and grc_ == 1
-          and "FAIL rgb: rgb: a generation step (gen, gen_srcs) is not supported" in gbuf_.getvalue()
-          and "SKIP fib: this host's system headers" in gbuf_.getvalue())
+        tpm_.PROGRAMS = saved_tp_
+    check("theorem rows: a workload with a level, a dialect, a separate operand, an include directory or a bad name"
+          " is refused by the replay's rule and is not run for the proof checker; defines and undefines are"
+          " accepted; two programs.toml rows of one name are refused",
+          all(x_ is not None and "not a define" in x_ for x_ in wr_bad_)
+          and wr_ok_ == (wr_ws_["fib"]["srcs"][0][1], ["-DA", "-DB=x y", "-UC"])
+          and wr_run_ == [False, False, True]
+          and dup_err_ is not None and "two [[program]] rows are named 'fib'" in dup_err_ and dup_rc_ == 2)
     # The module's doc comment shows its metadata escaped: a define or path
     # holding `-/` or `/-` (or a backslash, or a line break: a newline, a
     # carriage return, U+2028 or U+2029) neither closes nor opens a comment,
@@ -4026,6 +4090,32 @@ try:
     if not os.path.lexists(el_link_):
         os.symlink(os.path.join(el_cache_, "r", "x.c"), el_link_)
     el_src_ = el_(["/usr/include/stdio.h"], cache=el_cache_, src=el_link_)
+    # A symbolic link at any component inside the cache, pointing outside
+    # it, makes the name a fetched record's (bench/run.py refuses such a
+    # name too): a record directory, a directory in the middle of the
+    # path, or the file itself; for a read and for the primary source. A
+    # primary source outside the repository (not in the cache) is refused.
+    el_else_ = os.path.join(work, "el-elsewhere")
+    os.makedirs(el_else_, exist_ok=True)
+    for n_, t_ in (("zlib.h", "#define Z 1\n"), ("x.c", "int main(void) { return 0; }\n")):
+        with open(os.path.join(el_else_, n_), "w") as f:
+            f.write(t_)
+    for l_, t_ in ((os.path.join(el_cache_, "zl"), el_else_), (os.path.join(el_cache_, "r", "sub"), el_else_),
+                   (os.path.join(el_cache_, "r", "leaf.h"), os.path.join(el_else_, "zlib.h"))):
+        if not os.path.lexists(l_):
+            os.symlink(t_, l_)
+    el_syml_ = [el_([os.path.join(el_cache_, "zl", "zlib.h")], cache=el_cache_),
+                el_([os.path.join(el_cache_, "r", "sub", "zlib.h")], cache=el_cache_),
+                el_([os.path.join(el_cache_, "r", "leaf.h")], cache=el_cache_),
+                el_([os.path.join(el_cache_, "r", "sub", "..", "x.c")], cache=el_cache_)]
+    el_symsrc_ = el_(["/usr/include/stdio.h"], cache=el_cache_, src=os.path.join(el_cache_, "r", "sub", "x.c"))
+    el_out_ = el_(["/usr/include/stdio.h"], src=os.path.join(el_else_, "x.c"))
+    check("theorem-ast: a name through a symbolic link inside the bench cache (a record directory, one in the middle"
+          " of the path, the file itself) is a fetched record's, for a read and for the primary source; a primary"
+          " source outside the repository is refused",
+          all(x_ is not None and "includes a fetched record's file" in x_ for x_ in el_syml_)
+          and el_symsrc_ is not None and "resolves to a fetched record's file" in el_symsrc_
+          and el_out_ is not None and "resolves outside the repository" in el_out_)
     check("theorem-ast: a committed row's record is refused from a compile that wrote no object, or with no read"
           " list; a unit that read a fetched record's file (under .cache/bench, or the configured cache"
           " elsewhere) is refused though the file gives no system file",

@@ -1058,11 +1058,18 @@ reported as a missing prerequisite; a program with a generation step is
 that row's FAIL before anything else is checked, and, when the recording
 compile runs (the listed headers match this host's, or there are none,
 so a host-header SKIP stops the check before it), a compile that writes
-no object, a source that resolves into a fetched record's files, and a
-unit whose preprocessing read a fetched record's file (`source.reads`
-under `.cache/bench` or `$BENCH_CACHE`) are that row's FAIL). Each row's
-program is one unit of
-this repository, its module committed; rows of several units or of a
+no object, a source that resolves outside the repository or into a
+fetched record's files, and a unit whose preprocessing read a fetched
+record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`)
+are that row's FAIL; a name is a fetched record's if, walked a component
+at a time, one inside a bench cache is a symbolic link, as
+`bench/run.py` refuses such a name, or if it resolves into a cache).
+Each row's program is one unit of
+this repository, its module committed; a program built from a bench
+workload has defines only (`-DNAME`, `-DNAME=VALUE`, `-UNAME`, joined
+to the operand: no level, no dialect), the one rule the replay and the
+proof checker apply (`theoremrows.workload_recipe`), and programs.toml
+has one row of each name; rows of several units or of a
 fetched record's sources, whose modules are generated, come in a later
 PR (docs/design/TRACKER-THEOREMS.md section 3.6). The area
 also checks that each statement is a definition of a proposition in the
@@ -1085,7 +1092,9 @@ when no module check failed; a row whose module check was a SKIP has its
 statements a SKIP too). What both statements share (each statement's
 form, the unit, the world, the agreement of the C and machine facts,
 and the fact's module) fails both verdicts, checked before either
-proof's own check. A row with no proofs named yet
+proof's own check; Lean's exit status counts, a nonzero one accepted only
+when every error it reports is a check's own rejection (one proof's
+FAIL leaves the other's PASS). A row with no proofs named yet
 (a draft) has every check but the proofs' own: its statements, its math
 module's closure and fact, and the world's parts `WorldFits` decides
 without the unit (`putchar` the only function of its `libc`, and no
@@ -1104,8 +1113,9 @@ removed after: a world with a `stdin`, a world whose `libc` is not the
 row's, a machine statement whose fact differs from the C statement's in
 one literal only, a math module importing the frontend's interpreter
 (`LeanCFrontend.Interp.Run`) and nothing else of the semantics, and a C
-statement declared in a module other than the row's `file`; each refuses
-both statements. The audit
+statement, or a machine statement, declared in a module other than the
+row's `file`; each refuses both statements. One proof broken and the
+other kept (each way) is that proof's FAIL and the other's PASS. The audit
 (`scripts/audit.sh`) covers the library as it covers every tracked Lean
 file, textually and semantically; `scripts/Audit.lean` audits every
 `TrackerTheorems` module the named roots import. When lean-cc's unit for

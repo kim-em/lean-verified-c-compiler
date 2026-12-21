@@ -63,7 +63,6 @@ import tempfile
 sys.dont_write_bytecode = True  # read-only in --check: no caches in the checkout
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "scripts", "tracker"))
-import tomlsubset  # noqa: E402
 import theoremrows  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
@@ -125,9 +124,7 @@ def load_rows():
     (repo_source)."""
     try:
         rows = theoremrows.load(THEOREMS, PROGRAMS)
-        with open(PROGRAMS, encoding="utf-8") as f:
-            progs = {p.get("name"): p for p in tomlsubset.loads(f.read()).get("program", [])
-                     if isinstance(p, dict) and isinstance(p.get("name"), str)}
+        progs = theoremrows.programs(PROGRAMS)
     except (OSError, UnicodeDecodeError, ValueError, AttributeError) as e:
         raise InputError(str(e)) from e
     br = load_module("bench_run", os.path.join(REPO, "bench", "run.py"))
@@ -144,15 +141,11 @@ def load_rows():
         if p is not None and "bench" not in p:
             out.append(dict(r, src=repo_source(r["program"], p), defs=[]))
             continue
-        bench = p.get("bench") if p is not None else None
-        if not (isinstance(bench, list) and len(bench) == 1 and isinstance(bench[0], str) and bench[0] in ws):
-            raise InputError(f"{r['program']}: not a program of programs.toml built from one bench workload"
-                             " or from one source of this repository")
-        w = ws[p["bench"][0]]
-        srcs = w["srcs"]
-        if len(srcs) != 1 or srcs[0][0] != "repo" or w.get("incs") or w.get("flags_str"):
-            raise InputError(f"{r['program']}: its workload is not one source of this repository with defines only")
-        out.append(dict(r, src=srcs[0][1], defs=list(w.get("defs", []))))
+        try:
+            src, defs = theoremrows.workload_recipe(r["program"], p if p is not None else {}, ws)
+        except ValueError as e:
+            raise InputError(str(e)) from e
+        out.append(dict(r, src=src, defs=defs))
     return out
 
 
@@ -219,6 +212,11 @@ def elaborate(row, lean_cc):
     if fetched(row["src"]):
         raise RuntimeError(f"{row['src']}: the source resolves to a fetched record's file (under the bench cache),"
                            " which is no source of this repository")
+    repo_real = os.path.realpath(REPO)
+    src_real = os.path.realpath(os.path.join(REPO, row["src"]))
+    if os.path.commonpath([src_real, repo_real]) != repo_real:
+        raise RuntimeError(f"{row['src']}: the source resolves outside the repository ({src_real}), so it is no"
+                           " source of this repository")
     src_sha = sha256_file(os.path.join(REPO, row["src"]))
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         rec = os.path.join(d, "unit.rec.json")
@@ -298,14 +296,37 @@ def fetched_reads(r):
     return sorted({x for x in reads if fetched(x)})
 
 
+def cache_roots():
+    """The bench caches, resolved: the repository's `.cache/bench` and the
+    configured one ($BENCH_CACHE, an empty value meaning unset)."""
+    return {os.path.realpath(os.path.join(REPO, ".cache", "bench")),
+            os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))}
+
+
 def fetched(path):
-    """Whether `path` (a relative one from the repository's root) resolves,
-    symbolic links followed, to the repository's `.cache/bench` or the
-    configured bench cache ($BENCH_CACHE, an empty value meaning unset),
-    or to a file under one: a fetched record's file."""
+    """Whether `path` (a relative one from the repository's root) is a
+    fetched record's file: walked one component at a time, as the kernel
+    opens it, a component inside a bench cache that is a symbolic link
+    (a record directory, a directory under one, or the file itself,
+    pointing anywhere: bench/run.py's compile_input_records refuses such a
+    name too, fetch.sh never creating one), or a path that resolves, links
+    followed, into a cache or to a file under one."""
+    caches = cache_roots()
+
+    def inside(p):
+        return any(p != c and os.path.commonpath([p, c]) == c for c in caches)
+    cur = "/"
+    for part in os.path.join(REPO, path).split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            cur = os.path.dirname(cur)
+            continue
+        nxt = os.path.join(cur, part)
+        if inside(nxt) and os.path.islink(nxt):
+            return True
+        cur = os.path.realpath(nxt)
     real = os.path.realpath(os.path.join(REPO, path))
-    caches = {os.path.realpath(os.path.join(REPO, ".cache", "bench")),
-              os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))}
     return any(os.path.commonpath([real, c]) == c for c in caches)
 
 
