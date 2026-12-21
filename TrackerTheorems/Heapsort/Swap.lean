@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Heapsort.HeapRead
 import TrackerTheorems.Logic.MemOK
+import VerifiedCCLogic.InitAgg
 
 /-!
 # The exchange of two records of `heap` through `t`
@@ -302,6 +303,39 @@ theorem exec_swapRecs (hX : HeapCtx ⟨L, A⟩ bh) (hH : HeapHolds bh M a) (htb 
     rw [heapSet_setMem hH₂ hc, heapSet_setMem hH₁ hi, hH₁.heapSet_heapSet, ← swapA_eq_updA a hic]
   rw [he]
   exact hk
+end
+
+/-! ### `struct rec t = { 0, 0 };` -/
+
+section
+variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {A : Act} {bh bt : BlockId} {M : Mem}
+
+/-- **The declaration `struct rec t = { 0, 0 };`**, `t` a local of type
+`struct rec` in a cell `bt` of 8 bytes aligned to 4: every execution
+leaves `t`'s 8 bytes zero (`exec_initZeros`; C17 6.7.9p21 makes them so
+even before the explicit zeros). -/
+theorem exec_initT (hX : HeapCtx ⟨L, A⟩ bh) (htb : A.locals "t" = some bt) {lv : LocalVar}
+    (hlv : A.localVar "t" = some lv) (hty : lv.type = tRec) (hc : CellAt M bt 8 4) {k : Cont} {stk : List Frame}
+    (l : List SrcPos) (h : Exec L E log Q (.stmt .null k A stk (zeroMem M bt 8))) :
+    Exec L E log Q (.stmt (initT l) k A stk M) := by
+  have hT : L.target = Target.x86_64_linux := hX.target
+  have hC : L.comps A.unit = program.composites := hX.comps
+  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol⟩ := hc
+  have hrd : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blk off 4 4 := fun off h4 hle =>
+    ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, hdv, h4, by decide, hvol⟩
+  have hpv : ∀ (l₁ l₂ : SrcPos), pureVal ⟨L, A⟩ (zeroMem M bt 8)
+      (.mk (.conv .assign (cI 0 l₁) false false) tUInt .rvalue l₂) = some 0 := fun l₁ l₂ => by
+    simp [pureVal, intConvKind, intTy, Expr.ty, QualType.ty, convInt, hT, QualType.quals]
+    rfl
+  refine exec_initZeros (lv := lv) htb hlv (by rw [hty]; rfl) (by simp) rfl
+    (by rw [hty, hC, hT]; rfl) hb hal hsz ?_ h
+  intro s hs
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+  rcases hs with rfl | rfl
+  · exact .inr ⟨_, _, rfl, ⟨0, tUInt, 4, false, 4, by rw [hty, hC, hT]; rfl, by rw [hty, hC, hT]; rfl, rfl,
+      by rw [hT]; rfl, hrd 0 (by decide) (by decide), by decide⟩, hpv _ _⟩
+  · exact .inr ⟨_, _, rfl, ⟨4, tUInt, 4, false, 4, by rw [hty, hC, hT]; rfl, by rw [hty, hC, hT]; rfl, rfl,
+      by rw [hT]; rfl, hrd 4 (by decide) (by decide), by decide⟩, hpv _ _⟩
 end
 
 end TrackerTheorems.Heapsort
