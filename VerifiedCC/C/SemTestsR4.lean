@@ -315,7 +315,7 @@ theorem extern_const_readonly (blk : Block) (h : InitBlock LEC ⟨none, "y"⟩ b
   | fnUnit h => rw [hf] at h; cases h
   | fnEnv hne => exact absurd hfd hne
   | objUnit hdef => rw [hd0] at hdef; cases hdef
-  | objEnv hmem _ _ _ _ _ hk =>
+  | objEnv hmem _ _ _ _ hk =>
     rw [hd, List.mem_singleton] at hmem
     simp only [Prod.mk.injEq] at hmem
     obtain ⟨rfl, rfl⟩ := hmem
@@ -435,7 +435,7 @@ theorem env_obj_align_all_decls (blk : Block) (h : InitBlock LX ⟨none, "x"⟩ 
   | fnUnit h => rw [hf] at h; cases h
   | fnEnv hne => exact absurd hfd hne
   | objUnit hdef => rw [hd0] at hdef; cases hdef
-  | objEnv _ _ _ _ _ hdiv => exact hdiv (0, gX32) (by rw [hd]; exact List.mem_cons_self ..)
+  | objEnv _ _ _ _ hdiv => exact hdiv (0, gX32) (by rw [hd]; exact List.mem_cons_self ..)
 
 def unitD : Program := { unitX32 with globals := #[gv "x" .external .tentative] }
 

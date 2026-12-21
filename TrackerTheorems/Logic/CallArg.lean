@@ -641,7 +641,7 @@ theorem AsgVar.red_val (h : AsgVar X m lhs b n s al) {ty : QualType} {kl kr : RE
   cases hkr
   obtain ⟨rfl, rfl, rfl⟩ := store_cell_inv hcell hst
   refine ⟨rfl, rfl, ?_, ?_⟩
-  · simp [asgTouch, Chunk.size]
+  · simp [asgTouch, Chunk.size, MemberRepr, memberPath]
   · simpa using hf
 
 /-- **The steps of the node**: the store, made or deferred. -/

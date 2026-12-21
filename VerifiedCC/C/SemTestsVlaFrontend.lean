@@ -35,7 +35,14 @@ source and check that it gives them:
   VLA type (C17 6.5.3.4p2) and not for the two that are not (a bound
   that cannot affect the result, as in `sizeof(int (*[n++])[m++])`'s
   `m++`, is evaluated by the model's choice, which 6.7.6.2p5 leaves
-  open: docs/C-SEMANTICS.md, c17-119); a compound literal of VLA type is
+  open: docs/C-SEMANTICS.md, c17-119); `sizeof *p` for a named pointer
+  `p` to a VLA type evaluates its operand, reading `p` and decaying `*p`,
+  as does `sizeof p[0][0]` for `int (*p)[2][n]`
+  (`frontend_sizeof_deref_evaluates`; lean-c-frontend #219), while the
+  operands `trivialSizeofOperand` accepts, the null designators such as
+  `*(0 ? p : 0)` and `((Row *)0)[0]` and the designators of a named
+  array, stay a bare `vlaSizeof` (`frontend_sizeof_null_cond_elided`); a
+  compound literal of VLA type is
   rejected, one of pointer-to-VLA type is not
   (`frontend_vla_compound_literal`);
 * a `goto` or `switch` into the scope of a variable length array is
@@ -47,8 +54,8 @@ source and check that it gives them:
   lean-c-frontend#365), with its operand converted to `unsigned long` and
   a `void *` result, as are its `_with_align` and `_with_align_and_max`
   forms; the profile class `alloca` rejects them, and the intake refuses
-  them (`slice.builtin`); with `allocaDecl` declared, `__builtin_alloca`
-  is still that embedder builtin (`frontend_alloca`);
+  them (`slice.builtin`; `frontend_alloca`); the plain form is the node
+  the semantics allocates by (`IsAlloca`, `frontend_alloca_return8`);
 * a variably modified parameter is `[*]` in the function's type and has a
   variable bound in its body, whose first statement sets the bound; the
   two types are compatible (`qtCompat`, C17 6.7.6.2p6), and indexing it is
@@ -300,6 +307,111 @@ theorem frontend_sizeof_vla_evaluates : True := by
       check (match e.node with | .sizeofType _ v' _ => v' == v | _ => false) s!"{src}: not the constant {v}"
   trivial
 
+/-- The one expression statement (`ret = false`) or `return` (`ret =
+true`) of `b`'s top-level statements whose expression `pick` accepts. -/
+def stmtExprOf (b : FunctionBody) (ret : Bool) (pick : Ast.Expr → Bool) : Except String Ast.Expr := do
+  let ss : Array Stmt ← blockOf b.body
+  let es := ss.toList.filterMap fun
+    | .expr e => if !ret && pick e then some e else none
+    | .ret (some e) => if ret && pick e then some e else none
+    | _ => none
+  let [e] := es | .error s!"{es.length} statements of the expected kind, want one"
+  pure e
+
+/-- The size of a `vlaSizeof` of type `t`: the saved bound of `t`'s
+outer length times `scale`, of type `size_t` (`isSizeOf`). -/
+def sizeOfRow (t : QualType) (scale : Int) (sz : Ast.Expr) : Bool :=
+  match t.ty with
+  | .array _ (.variable bn) => isSizeOf bn scale sz
+  | _ => false
+
+/-- The operand of `sizeof *p` is evaluated (C17 6.5.3.4p2; lean-c-frontend
+#219's fix, decision 55, in the effective pin since #749, cd0ea7c50):
+for a named pointer `p` to a VLA type the pinned frontend gives
+`(void)(*p decayed), vlaSizeof`, of type `size_t`, so `p` is read and
+`*p`'s designator decays (`SemTestsVla.vla_sizeof_deref_from_load` to
+`vla_sizeof_deref_short_ub`), and the size is the saved bound of `*p`'s
+type times its element's size: discarded (`sizeof *p;`, an expression
+statement) with a parameter `p`, volatile or not, and for `p` one past an inner array
+(`a[0] + 2` for `int a[2][2][n]`), scale 4; returned (`return sizeof
+*p;`) in the short-backing case of docs/design/VLA.md section 3.4 (`char
+a[2]; char (*p)[n] = (void *)&a;`), scale 1. A subscript reads `p` too:
+`sizeof p[0][0]` for `int (*p)[2][n]`, whose operand is of type
+`int[n]`, is evaluated, its designator decayed, with the read of `p`
+inside (C17 6.5.2.1p2). -/
+theorem frontend_sizeof_deref_evaluates : True := by
+  run_tac expectOk do
+    for (src, ret, scale) in [("int f(int n, int (*p)[n]) { sizeof *p; return 0; }", false, (4 : Int)),
+        ("int f(int n, int (*volatile p)[n]) { sizeof *p; return 0; }", false, 4),
+        ("int f(int n) { int a[2][2][n]; int (*p)[n] = a[0] + 2; sizeof *p; return 0; }", false, 4),
+        ("unsigned long f(int n) { char a[2]; char (*p)[n] = (void *)&a; return sizeof *p; }", true, 1)] do
+      let (_, b) ← fnOf {} "f" src
+      let e ← (stmtExprOf b ret fun e => e.node matches .comma ..).mapError (s!"{src}: " ++ ·)
+      let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .lvalue
+          (.mk (.var (.local "p")) _ _ _) _ _ _) _ _ _) _) rt _ _) _ _ _) _ _ _) _ _ _) _ _ _) (.mk (.vlaSizeof t sz) st _ _) :=
+          e.node | .error s!"{src}: not (void)(*p decayed), vlaSizeof"
+      check (t == rt) s!"{src}: the vlaSizeof's type is not *p's"
+      check (rt.ty matches .array _ (.variable _)) s!"{src}: *p is not of a VLA type"
+      check (sizeOfRow t scale sz) s!"{src}: the size is not the saved bound times {scale}"
+      check (st == ulongQ && e.ty == ulongQ) s!"{src}: not of type size_t"
+    let src := "int f(int n, int (*p)[2][n]) { sizeof p[0][0]; return 0; }"
+    let (_, b) ← fnOf {} "f" src
+    let e ← (stmtExprOf b false fun e => e.node matches .comma ..).mapError (s!"{src}: " ++ ·)
+    let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay x _ _ _) _ _ _) _ _ _) _ _ _) (.mk (.vlaSizeof t sz) _ _ _) :=
+        e.node | .error s!"{src}: not (void)(x decayed), vlaSizeof"
+    check (x.ty == t && (t.ty matches .array _ (.variable _))) s!"{src}: the operand is not of the VLA type"
+    check ((reprStr x).contains "VarRef.local \"p\"") s!"{src}: p is not read"
+    check (sizeOfRow t 4 sz) s!"{src}: the size is not the saved bound times 4"
+  trivial
+
+/-- The `sizeof` operands of VLA type the pinned frontend does not
+evaluate (`trivialSizeofOperand`, lean-c-frontend
+`LeanCFrontend/Elab/Body.lean`): a named object, or `*` of a pointer
+that is the decay of such an operand, a literal-zero offset (`e[0]`) of
+such a pointer, the conversion of a literal `0` to a null pointer
+(`nullToPointer`), or a conditional with an integer-constant condition
+whose selected arm is such a pointer (C17 6.5.15p4). Each is an
+expression statement that is a bare `vlaSizeof`, of type `size_t` with
+the saved bound times 4, with no decay and no read of `p`:
+
+* null designators, more defined than C17 (6.5.3.4p2 evaluates them,
+  6.5.3.2p4, 6.5.6p8): `*(0 ? p : 0)`, `(0 ? p : 0)[0]`, `*(1 ? 0 : p)`
+  for `int (*p)[n]`, and `*(Row *)0`, `((Row *)0)[0]` for `typedef int
+  Row[n]` (`SemTestsVla.vla_sizeof_null_cond_elided`);
+* designators of a named array: `sizeof a` for `int a[n]`, and `*b`,
+  `b[0]`, `*(1 ? b : 0)` for `int b[2][n]`, also with `b` `register`
+  (whose decay C17 6.3.2.1p3 makes undefined; docs/C-SEMANTICS.md, the
+  `register` VLA).
+
+Outside the rule, evaluated: `*(int (*)[n])0`, whose type name has a
+bound of its own (a `vlaBoundExpr`), and `*(0 ? p : (void *)0)`, whose
+selected arm is a converted `void *` null pointer, not the literal. -/
+theorem frontend_sizeof_null_cond_elided : True := by
+  run_tac expectOk do
+    for src in ["int f(int n, int (*p)[n]) { sizeof *(0 ? p : 0); return 0; }",
+        "int f(int n, int (*p)[n]) { sizeof ((0 ? p : 0)[0]); return 0; }",
+        "int f(int n, int (*p)[n]) { sizeof *(1 ? 0 : p); return 0; }",
+        "int f(int n) { typedef int Row[n]; sizeof *(Row *)0; return 0; }",
+        "int f(int n) { typedef int Row[n]; sizeof ((Row *)0)[0]; return 0; }",
+        "int f(int n) { int a[n]; sizeof a; return 0; }",
+        "int f(int n) { int b[2][n]; sizeof *b; return 0; }",
+        "int f(int n) { int b[2][n]; sizeof b[0]; return 0; }",
+        "int f(int n) { int b[2][n]; sizeof *(1 ? b : 0); return 0; }",
+        "int f(int n) { register int b[2][n]; sizeof b[0]; return 0; }"] do
+      let (_, b) ← fnOf {} "f" src
+      let e ← (stmtExprOf b false fun e => e.node matches .vlaSizeof ..).mapError (s!"{src}: " ++ ·)
+      let .vlaSizeof t sz := e.node | .error s!"{src}: not a bare vlaSizeof"
+      check (e.ty == ulongQ && sizeOfRow t 4 sz) s!"{src}: the size is not the saved bound times 4, of type size_t"
+      check (!(reprStr e).contains "VarRef.local \"p\"") s!"{src}: p is read"
+      check (!(reprStr e).contains "ConvKind.arrayDecay") s!"{src}: a decay is evaluated"
+    for src in ["int f(int n) { sizeof *(int (*)[n])0; return 0; }",
+        "int f(int n, int (*p)[n]) { sizeof *(0 ? p : (void *)0); return 0; }"] do
+      let (_, b) ← fnOf {} "f" src
+      let e ← (stmtExprOf b false fun e => e.node matches .comma ..).mapError (s!"{src}: " ++ ·)
+      let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay _ _ _ _) _ _ _) _ _ _) _ _ _) (.mk (.vlaSizeof _ _) _ _ _) :=
+          e.node | .error s!"{src}: not evaluated"
+  trivial
+
 /-- A compound literal of a pointer-to-VLA type, `(int (*)[n]){ 0 }`, is
 `*` of a `vlaBoundExpr` whose `rest` is the literal's address, an rvalue
 (lean-c-frontend `VlaBoundExprOK`): the node yields a value
@@ -501,10 +613,9 @@ def allocaInit (opts : LeanCFrontend.Options) (src : String) : Except String Ast
 align max`, of type `void *`, with the one size operand converted to
 `unsigned long`; each rejected under the profile class `alloca`, which
 the driver selects (`profile.alloca`), and refused by the intake
-(`slice.builtin`). With `allocaDecl` declared, `__builtin_alloca` is still
-the embedder builtin of that name, with its operand converted to
-`unsigned long` (the declaration's parameter type), which the semantics
-gives alloca's meaning (`IsAlloca`). -/
+(`slice.builtin`). The plain form is the node the semantics gives
+alloca's meaning (`IsAlloca`, `isAllocaCall_iff`); the aligned forms are
+not. -/
 theorem frontend_alloca : True := by
   run_tac do
     let forms : List (String × Option Nat × Option Nat) :=
@@ -515,8 +626,9 @@ theorem frontend_alloca : True := by
       expectRejected { profile := .ofList [.alloca] } src "profile.alloca"
       expectOk do
         let e ← allocaInit {} src
-        let .builtin (.alloca al' mx') args _ _ := e.node | .error s!"{call}: not the alloca builtin"
+        let .builtin b@(.alloca al' mx') args _ _ := e.node | .error s!"{call}: not the alloca builtin"
         check (al' == al && mx' == mx) s!"{call}: align {al'}, max {mx'}"
+        check (isAllocaCall b == (al.isNone && mx.isNone)) s!"{call}: isAllocaCall"
         check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) s!"{call}: result type"
         check (args.map (·.ty) == #[ulongQ]) s!"{call}: operand type"
       expectOk do
@@ -529,19 +641,75 @@ theorem frontend_alloca : True := by
     expectRejected { profile := .ofList [.alloca] } bare "profile.alloca"
     expectOk do
       let e ← allocaInit {} bare
-      let .builtin (.alloca none none) _ _ _ := e.node | .error "(alloca)(n): not the alloca builtin"
-    -- The embedder's declaration of `__builtin_alloca` (`allocaDecl`).
-    let src := "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
-    expectOk do
-      let e ← allocaInit { builtins := #[allocaDecl] } src
-      let .builtin .embedder args nm _ := e.node | .error "with allocaDecl: not an embedder builtin"
-      check (nm == allocaName) s!"name {nm}"
-      check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) "with allocaDecl: result type"
-      check (args.map (·.ty) == #[ulongQ]) "with allocaDecl: operand type"
-    expectOk do
-      let .ok p := parseWith { builtins := #[allocaDecl] } src | .error "with allocaDecl: rejected"
-      let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
-      check (ids.contains "slice.builtin") s!"with allocaDecl: intake: {ids}"
+      let .builtin b _ _ _ := e.node | .error "(alloca)(n): not the alloca builtin"
+      check (isAllocaCall b) "(alloca)(n): not the plain alloca node"
+  trivial
+
+/-- `int f(void) { return __builtin_alloca(8) != 0; }`: the frontend's
+operand of `!=` is the plain node (`IsAlloca`) with the `int` constant 8
+converted to `unsigned long` as its one operand and type `void *`, the
+expression `SemTestsVla.alloca_return8_steps` unfolds and allocates by
+(`Red.allocaUnfold`, `Step.alloca`). -/
+theorem frontend_alloca_return8 : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "int f(void) { return __builtin_alloca(8) != 0; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.ret (some r)) := ss[0]? | .error "not a return"
+    let .cmp _ _ a _ _ := r.node | .error s!"not a comparison: {repr r.node}"
+    let .builtin bl args nm fe := a.node | .error s!"not a builtin: {repr a.node}"
+    check (isAllocaCall bl && nm == "__builtin_alloca" && !fe) s!"not the plain alloca node: {repr a.node}"
+    check (a.ty == .mk (.pointer (.mk .void {} none)) {} none && a.cat == .rvalue) "result type"
+    let #[n] := args | .error "not one operand"
+    -- `8`, an `int` constant, converted to `size_t` as by assignment.
+    let .conv .assign i false false _ := n.node | .error s!"operand: {repr n}"
+    check (n.ty == ulongQ && n.cat == .rvalue && i.node == .intConst 8 && i.ty == .mk (.int .int) {} none &&
+      i.cat == .rvalue) s!"operand: {repr n}"
+  trivial
+
+/-- **A `static` definition named `__builtin_alloca` hides the builtin**
+(lean-c-frontend#482, in the pin since 650ee909): a call of
+`__builtin_alloca` in its scope is an ordinary call of that function, not
+the frontend's `alloca` node, as GCC calls it. So neither the driver's
+profile class `alloca` (`profile.alloca`) nor the intake
+(`slice.builtin`) refuses the unit; `tests/intake/accept/alloca-static-shadow.c`
+runs it. A declaration of `__builtin_alloca` with external linkage is
+not (GCC calls the builtin or the declared function, depending on the
+declaration and the optimisation level): its use is refused,
+`unsupported.builtin-redeclaration`, with or without the profile, and
+not as `profile.alloca` (`tests/intake/reject/alloca-redeclaration.c`);
+the declaration alone, never called, is accepted. -/
+theorem frontend_alloca_static_shadow : True := by
+  run_tac do
+    let src := "static void *__builtin_alloca(unsigned long n) { (void)n; return 0; }\n" ++
+      "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
+    for opts in [({} : LeanCFrontend.Options), { profile := .ofList [.alloca] }] do
+      expectOk do
+        let e ← allocaInit opts src
+        let .call callee args _ _ := e.node | .error s!"not an ordinary call: {repr e.node}"
+        let .mk (.conv .functionDecay (.mk (.var (.global nm _)) _ _ _) _ _ _) _ _ _ := callee
+          | .error s!"callee: {repr callee}"
+        check (nm == "__builtin_alloca" && args.size == 1) s!"callee {nm}, {args.size} operands"
+        let .ok p := parseWith opts src | .error "rejected"
+        check (p.functions.any fun g => g.name == "__builtin_alloca" && g.symbol == nm && g.body.isSome &&
+            g.linkage == .internal)
+          s!"no static definition of __builtin_alloca whose symbol is the callee's, {nm}"
+        let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
+        check ids.isEmpty s!"intake: {ids}"
+    let decl := "void *__builtin_alloca(unsigned long);\n" ++
+      "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
+    for opts in [({} : LeanCFrontend.Options), { profile := .ofList [.alloca] }] do
+      match parseWith opts decl with
+      | .error ids =>
+        unless ids.contains "unsupported.builtin-redeclaration" && !ids.contains "profile.alloca" do
+          throwError m!"rejected with {ids}, want unsupported.builtin-redeclaration and no profile.alloca"
+      | .ok _ => throwError m!"accepted, want unsupported.builtin-redeclaration"
+    -- The declaration alone, never called, is accepted: the refusal is
+    -- of the use.
+    let declOnly := "void *__builtin_alloca(unsigned long);\nint f(int n) { return n; }"
+    for opts in [({} : LeanCFrontend.Options), { profile := .ofList [.alloca] }] do
+      match parseWith opts declOnly with
+      | .ok _ => pure ()
+      | .error ids => throwError m!"the declaration alone rejected with {ids}"
   trivial
 
 /-- A caller and a callee with `int a[n][n]` as a parameter. -/
