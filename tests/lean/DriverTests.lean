@@ -6385,3 +6385,40 @@ theorem unchecked_verdict : True := by
   trivial
 
 end CommonDriver
+
+/-! #1171: the function-address refusals (`Driver.FnAddr`), on their own:
+which addresses each finds, so that a weakened scan fails here (the
+mutations `drv-fnaddr-*`), not only in tests/run.sh's end-to-end runs. -/
+
+/-- The unit `src`, elaborated. -/
+def fnAddrUnit (src : String) : Option LeanCFrontend.Ast.Program :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some p
+  | .error _ => none
+
+/-- A found address as its symbol and line. -/
+def fnAddrAt : Option (String × LeanCFrontend.SrcPos) → Option (String × Nat)
+  | some (s, p) => some (s, p.line)
+  | none => none
+
+/-- A direct call forms no address; a function pointer's initialiser and
+a returned function designator do, in data at the object's line and in a
+body at the designator's. A function the unit only declares is found by
+`firstDeclaredAddr`, one it defines only by `firstExternalAddr`, and a
+`static` one by neither. A link refuses a declared-only address unless a
+unit of the link defines the function with external linkage; only a PIC
+compile refuses an external function's address. -/
+theorem fn_addr_scans : True := by
+  run_tac do
+    let some call := fnAddrUnit "int g(void);\nint f(void) { return g(); }" | throwError "call"
+    let some decl := fnAddrUnit "int g(void);\nint (*p)(void) = g;" | throwError "decl"
+    let some stat := fnAddrUnit "static int h(void) { return 0; }\nint (*q)(void) = h;" | throwError "stat"
+    let some defn := fnAddrUnit "int g(void) { return 0; }\nint (*f(void))(void) {\n  return g;\n}" | throwError "defn"
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr call), fnAddrAt (FnAddr.firstExternalAddr call)) (none, none)
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr decl), fnAddrAt (FnAddr.firstExternalAddr decl)) (some ("g", 2), some ("g", 2))
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr stat), fnAddrAt (FnAddr.firstExternalAddr stat)) (none, none)
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr defn), fnAddrAt (FnAddr.firstExternalAddr defn)) (none, some ("g", 3))
+    expectEq ((FnAddr.linkNoPieRefusal [decl]).isSome, (FnAddr.linkNoPieRefusal [decl, defn]).isSome) (true, false)
+    expectEq ((FnAddr.picRefusal false defn).isSome, (FnAddr.picRefusal true defn).isSome) (false, true)
+    expectEq ((FnAddr.noPieRefusal true defn).isSome, (FnAddr.noPieRefusal true decl).isSome) (false, true)
+  trivial

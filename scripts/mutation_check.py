@@ -23848,6 +23848,7 @@ DRV_VOLINIT = "Driver/VolInit.lean"
 DRV_PLACEMENT = "Driver/PlacementAttr.lean"
 DRV_NORETURN = "Driver/NoreturnAttr.lean"
 DRV_VISATTR = "Driver/VisAttr.lean"
+DRV_FNADDR = "Driver/FnAddr.lean"
 MUTATIONS += [
     dict(id="drv-case-range-ellipsis",
          what="CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range",
@@ -23903,6 +23904,33 @@ MUTATIONS += [
          hunks=[('    if a != "visibility" && a != "__visibility__" then none else',
                  '    if a != "visibility" then none else')],
          test=(DRV_TESTS, "visibility_attr_guard")),
+    dict(id="drv-fnaddr-direct-callee",
+         what="FnAddr.nodeAddrs: the callee of a direct call counts as an address taken",
+         file=DRV_FNADDR,
+         hunks=[("  | .call (.mk (.conv .functionDecay (.mk (.var (.global _ _)) _ _ _) _ _ _) _ _ _) args _ _ => exprArrAddrs args\n", "")],
+         test=(DRV_TESTS, "fn_addr_scans")),
+    dict(id="drv-fnaddr-static",
+         what="FnAddr.externalFns: a static function counts as one with external linkage",
+         file=DRV_FNADDR,
+         hunks=[("    if f.linkage == .external && (!declaredOnly || !defined.contains f.symbol) then acc.insert f.symbol else acc",
+                 "    if (!declaredOnly || !defined.contains f.symbol) then acc.insert f.symbol else acc")],
+         test=(DRV_TESTS, "fn_addr_scans")),
+    dict(id="drv-fnaddr-declared-only",
+         what="FnAddr.externalFns: a function the unit defines counts as one it only declares",
+         file=DRV_FNADDR,
+         hunks=[("    if f.linkage == .external && (!declaredOnly || !defined.contains f.symbol) then acc.insert f.symbol else acc",
+                 "    if f.linkage == .external && (!declaredOnly || true) then acc.insert f.symbol else acc")],
+         test=(DRV_TESTS, "fn_addr_scans")),
+    dict(id="drv-fnaddr-data",
+         what="FnAddr.addrSites: an address in an object's initialiser is not found",
+         file=DRV_FNADDR,
+         hunks=[("  inBodies ++ inData", "  inBodies")],
+         test=(DRV_TESTS, "fn_addr_scans")),
+    dict(id="drv-fnaddr-link-defined",
+         what="FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused",
+         file=DRV_FNADDR,
+         hunks=[("decl.contains s && !defined.contains s", "decl.contains s")],
+         test=(DRV_TESTS, "fn_addr_scans")),
 ]
 
 

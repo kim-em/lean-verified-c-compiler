@@ -8488,11 +8488,13 @@ The driver refuses, before lowering, source constructs that the pinned
 frontend would translate differently from GCC or fold without checking
 (docs/TRUST.md, the driver's refusals). Each mutation in the table
 weakens one source scan, so that a construct it refused gets through,
-except `drv-folded-rem-compound`, which refuses a remainder the frontend
-keeps. Each is killed by the scan's case in tests/lean/DriverTests.lean.
-The scans of `Driver/GnuFold.lean`, `Driver/FnAddr.lean` and
-`Driver/Main.lean` get their mutations once the changes in flight there
-have landed. Registered and run once on the PR.
+except `drv-folded-rem-compound`, `drv-fnaddr-direct-callee`,
+`drv-fnaddr-declared-only` and `drv-fnaddr-link-defined`, which refuse
+what the scan accepted. Each is killed by the scan's case in tests/lean/DriverTests.lean.
+The function-address scans (`Driver/FnAddr.lean`) had only
+tests/run.sh's end-to-end cases, so `fn_addr_scans` was added for their
+mutations. The scans of `Driver/GnuFold.lean` get their mutations once the
+change in flight there has landed. Registered and run once on the PR.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -8506,3 +8508,8 @@ have landed. Registered and run once on the PR.
 | `drv-noreturn-conflict-pure` | Driver/NoreturnAttr | NoreturnAttr.conflicting: `pure` does not conflict with `noreturn` | tests/lean/DriverTests `noreturn_attrs` | not measured |
 | `drv-noreturn-builtins` | Driver/NoreturnAttr | NoreturnAttr.builtinRefusals: a noreturn function named as a GCC built-in with a conflicting attribute is not refused | tests/lean/DriverTests `noreturn_builtins` | not measured |
 | `drv-vis-gnu-spelling` | Driver/VisAttr | VisAttr.visEntry: the `__visibility__` spelling is not a visibility attribute | tests/lean/DriverTests `visibility_attr_guard` | not measured |
+| `drv-fnaddr-direct-callee` | Driver/FnAddr | FnAddr.nodeAddrs: the callee of a direct call counts as an address taken | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-static` | Driver/FnAddr | FnAddr.externalFns: a static function counts as one with external linkage | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-declared-only` | Driver/FnAddr | FnAddr.externalFns: a function the unit defines counts as one it only declares | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: an address in an object's initialiser is not found | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |
