@@ -3870,10 +3870,10 @@ theorem vla_addr_locals :
 private def pQ : QualType :=
   .mk (.pointer (.mk (.array intQ (.variable "__vla_bound.0")) {} none)) {} none
 private def vpLv : Expr := .mk (.var (.local "p")) pQ .lvalue (at_ "t.c")
-private def bRd : Expr := ex (.conv .lvalue (.mk (.var (.local "b")) ulQ .lvalue (at_ "t.c")) false false) ulQ
+private def bRd : Expr := ex (.conv .lvalue (.mk (.var (.local "b")) ulQ .lvalue (at_ "t.c")) false false []) ulQ
 private def qDeref : Expr :=
   let ppQ : QualType := .mk (.pointer pQ) {} none
-  .mk (.deref (ex (.conv .lvalue (.mk (.var (.local "q")) ppQ .lvalue (at_ "t.c")) false false) ppQ) false) pQ
+  .mk (.deref (ex (.conv .lvalue (.mk (.var (.local "q")) ppQ .lvalue (at_ "t.c")) false false []) ppQ) false) pQ
     .lvalue (at_ "t.c")
 private def uCs : Array Composite :=
   #[{ tag := none, isUnion := true, members := #[], size := 8, align := 8, complete := true,
