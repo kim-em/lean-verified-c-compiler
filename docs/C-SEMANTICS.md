@@ -13765,7 +13765,13 @@ over-approximation, and refuses more than the programs it is for:
   effective types (*Effective types*): SQLite's
   `sqlite3RealSameAsInt(pMem->u.r, (ix = sqlite3RealToI64(pMem->u.r)))`,
   `ix` an `i64` whose address is taken and `pMem->u.r` a `double`, stays
-  in. A member access never counts as naming a variable, since a union
+  in. GCC's `may_alias` type attribute exempts a type from 6.5p7, and
+  the pinned frontend discards it (`attr.ignored`), so the driver
+  refuses every `may_alias` in the preprocessed unit
+  (`Driver.MayAliasAttr`, `[slice.may-alias]`; a frozen unit's AST is
+  taken as given, `Driver.FrozenIntake`; test:
+  tests/intake/reject/may-alias.c) until lean-c-frontend keeps the
+  attribute, so that a type carrying it gets no class. A member access never counts as naming a variable, since a union
   member's stored bytes may be read through another member (6.5.2.3p3);
   nor is a character access kept apart, which may access any object. `buf[n++] = getc(fp)` (`buf` a pointer), `q += *idp(q++)`, `x +=
   ten(x = 4)` (at the root: the exemptions for a write in a call's

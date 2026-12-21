@@ -908,6 +908,13 @@ unblocker = "attributes"
 code = "slice.noreturn-attribute"
 unblocker = "frontend"
 
+# GCC's may_alias, which the frontend discards (Driver.MayAliasAttr):
+# refused until the frontend keeps it, so that the type gets no class
+# for slice.call-order's effective type rule.
+[[rule]]
+code = "slice.may-alias"
+unblocker = "frontend"
+
 [[rule]]
 code = "slice.align"
 unblocker = "attributes"
