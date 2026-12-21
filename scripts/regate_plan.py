@@ -187,6 +187,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = "tests/area-inputs.toml"
@@ -2145,6 +2146,7 @@ def selftest_repo(scratch, check):
                     f.write(open(lp_, encoding="utf-8").read() + " ")
                 os.rename(lp_ + ".ed", lp_)
             else:  # in place, the same inode and size, its mtime put back: only its ctime shows it
+                time.sleep(0.05)  # past the file system's coarse timestamp tick since its last change
                 st = saved_stat(lp_)
                 with open(lp_, "r+b") as f:
                     b = f.read()
@@ -2159,7 +2161,8 @@ def selftest_repo(scratch, check):
             return saved_fstat(fd)
 
         def path_hook(fp, *a, **k):
-            if len(calls) == 4 and how == "rename" and fp == lp_ and "renamed" not in calls:
+            if (len(calls) == 4 and how == "rename" and "renamed" not in calls
+                    and os.path.realpath(fp) == os.path.realpath(lp_)):
                 calls.append("renamed")  # after the descriptor's last snapshot, before the path's
                 edit()
             return saved_stat(fp, *a, **k)
@@ -2175,9 +2178,10 @@ def selftest_repo(scratch, check):
         return ok
     f03 = saving("rename")
     f03b = saving("in place")
-    check("refresh-lines: an editor's save after its last read, a new file renamed over it (round 14 F03) or "
-          "written in place (round 15 F01; same size and mtime, so only its ctime shows it), is kept and nothing "
-          "is written", f03 and f03b)
+    check("refresh-lines: an editor's save after its last read, a new file renamed over it (round 14 F03), is "
+          "kept and nothing is written", f03)
+    check("refresh-lines: an editor's save after its last read, written in place (round 15 F01; same size and "
+          "mtime, so only its ctime shows it), is kept and nothing is written", f03b)
     check("refresh-lines: a working-tree file it cannot read stops it (round 12 F04); an edit made while it ran is "
           "kept and nothing is written (round 12 F06)", f04 and f06)
     check("refresh-lines: an untracked helper in the working tree counts in the inventory (round 11 F02)",
