@@ -2055,10 +2055,16 @@ assumes of the other code in the process:
   check's contract rule already refuses an image without one, so this
   missing-address strengthening makes the driver accept no fewer images.
   (The image check's object-kind rule does add a refusal: a declared
-  foreign function whose selected ELF symbol is an `STT_OBJECT`, global,
-  weak or a shared object's localised definition, `RawSym.obj`, is not
-  made a function by its contract; one of any other kind the reader keeps
-  is, `STT_FUNC` and `STT_NOTYPE` among them.)
+  foreign function whose selected ELF symbol is not an `STT_FUNC` is
+  made a function by its contract only if it is an `STT_NOTYPE`
+  (`RawSym.notype`); an `STT_OBJECT` or an allocated `STT_COMMON` (the
+  ELF gABI's *Symbol Table* has it keep the type `STT_COMMON`, which the
+  reader classifies as an object; #1068), global, weak
+  or a shared object's localised definition, `RawSym.obj`, is not, even
+  in an executable section, nor is a symbol of any other type. An
+  `STT_GNU_IFUNC` symbol never reaches this rule: the reader refuses a
+  file with a selected global or weak `.symtab` definition of one or any
+  `.dynsym` entry of one, and keeps no local one.)
   That makes its
   address a foreign function symbol's, which `ForeignRet` excludes as a
   return address: a call in's return address can equal the start of a

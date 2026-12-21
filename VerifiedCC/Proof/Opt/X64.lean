@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Opt.Fold
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Prune.Basic
 
 /-!
 # The x86-64 back end's obligation on the passes
@@ -234,6 +235,25 @@ theorem runOn_x64 (ps : List Pass) (h : ∀ P ∈ ps, X64Keeps P) (o : Opts) {g 
     Backend.X64.Select.ShapeExtra (runOn ps o g) ∧ progExtra (runOn ps o g) = true :=
   foldl_x64 _ (fun P hP => h P (List.mem_filter.mp hP).1) g h₁ h₂
 
+/-- A unit with `ShapeExtra` has no dynamic function (`FuncExtra.dyns`,
+and `instExtra` refuses the dynamic instructions), so the prune returns
+it. -/
+theorem prune_of_shapeExtra {g : Cfg.Unit} (h : ShapeExtra g) : Cfg.prune g = g := by
+  refine Proof.Prune.prune_static fun f hf => ?_
+  have hx := h.funcs f hf
+  have hb : (f.blocks.any fun lb => lb.2.body.any Cfg.Inst.isDyn) = false := by
+    rw [List.any_eq_false]; intro lb hlb
+    rw [Bool.not_eq_true, List.any_eq_false]; intro i hi
+    have := hx.insts lb hlb i hi
+    cases i <;> simp_all [Cfg.Inst.isDyn, Backend.X64.Select.instExtra]
+  simp [Cfg.Func.hasDyn, hx.dyns, hb]
+
+theorem shapeExtra_prune {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (Cfg.prune g) := by
+  rw [prune_of_shapeExtra h]; exact h
+
+theorem progExtra_prune {g : Cfg.Unit} (hs : ShapeExtra g) (h : progExtra g = true) : progExtra (Cfg.prune g) = true := by
+  rw [prune_of_shapeExtra hs]; exact h
+
 /-- The checks after the middle end at a level follow from those of
 `middle`. -/
 theorem middleAt_x64 (o : Opts) {lc : Lc.Unit} (h₁ : Backend.X64.Select.ShapeExtra (middle lc))
@@ -241,6 +261,8 @@ theorem middleAt_x64 (o : Opts) {lc : Lc.Unit} (h₁ : Backend.X64.Select.ShapeE
     Backend.X64.Select.ShapeExtra (middleAt o lc) ∧ progExtra (middleAt o lc) = true := by
   unfold middleAt
   rw [run_eq_runOn]
-  exact runOn_x64 schedule schedule_x64Keeps o h₁ h₂
+  have h := runOn_x64 schedule schedule_x64Keeps o h₁ h₂
+  rw [prune_of_shapeExtra h.1]
+  exact h
 
 end VerifiedCC.Proof.Opt
