@@ -304,12 +304,12 @@ def kids (n : ExprNode) : List Expr :=
 
 /-- Whether the rule of a node may make an access of its own (other than
 a size-zero mark, `C.tmpMark`): `some false` when only reads, `some true`
-when it may write. A load (`conv .lvalue`), a member of a structure or
-union value (`C.memberFp`), the assignments, increments and decrements,
-and the atomic operations do. -/
+when it may write. A load (`conv .lvalue`), the assignments, increments
+and decrements, and the atomic operations do. A member of a structure or
+union value adds reads (`C.memberFp`) that are already in its operand's
+footprint. -/
 def ownTouch : ExprNode → Option Bool
   | .conv .lvalue .. => some false
-  | .member e _ _ => if e.cat = .rvalue then some false else none
   | .assign .. | .compoundAssign .. | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec ..
   | .ptrIncDec .. | .vmPtrCompoundAssign .. | .vmPtrIncDec .. | .atomicLoad .. | .atomicStore ..
   | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange .. | .compoundLit .. | .stmtExpr .. =>
