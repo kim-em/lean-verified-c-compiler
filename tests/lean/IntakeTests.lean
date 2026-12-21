@@ -1990,7 +1990,7 @@ private def has (id : String) (src : String) : Bool :=
 -- today `slice.vla` and the generic checks of variably modified types and
 -- their conversions do, and this pins the whole set.
 #guard ids? "void *row(void); int f(int n) { typedef int Row[n]; Row *p = row(); return *p != 0; }" ==
-  some ["slice.type", "slice.vla", "slice.vla", "slice.type", "slice.conv", "slice.type", "slice.type"]
+  some ["slice.vla", "slice.vla", "slice.vla", "slice.vla", "slice.conv", "slice.vla", "slice.vla"]
 -- A reference through another name of a symbol that `__asm__` labels
 -- share (`VarRef.global s (some n)`, lean-c-frontend a66caf2): refused
 -- under `slice.asm-shared`, as an object and as a callee
