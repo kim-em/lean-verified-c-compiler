@@ -84,7 +84,8 @@ theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
          ⟨_, _, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ | ⟨_, _, _, _, _, _, _, h, hq, -⟩ <;>
          cases h <;>
          first
-           | (obtain ⟨r, t, l, b, blk, rfl, -⟩ := decayPtr_some ‹decayPtr _ _ _ = _›; simp [esz, ew])
+           | (rcases decayPtr_some ‹decayPtr _ _ _ = _› with ⟨r, t, l, b, blk, rfl, -⟩ | ⟨r, tv, lv, c, i, t, l, b, blk, rfl, -⟩ <;>
+              simp [esz, ew])
            | (exfalso; solve_by_elim)
            | simp_all [esz, ew])
 
