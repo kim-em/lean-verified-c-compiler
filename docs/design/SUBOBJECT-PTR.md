@@ -1728,22 +1728,30 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
     pointer, compatible with `T`): `s`. A reload never restores a bound,
     and a stored fragment has no evidence (section 3.5);
   - otherwise, a reinterpretation at another type, bounded or widened:
-    `PtrSub.whole` *(ledger 188 G a, as narrowed at the round-36
-    checkpoint)*. Reading the representation at another type is not a
-    conversion (6.2.5p28, 6.2.6.1p4), so neither a 6.3.2.3 round trip
-    nor a 6.7.2.1p15, p16 step bounds the result, and the stored
-    designation is of an object the reloaded type need not designate.
-    So the result is a whole pointer, and member selection, decay and
-    accesses through it make an unbounded fresh root (section 3.2;
-    ruling Q-K), judged by `Touch` and the qualifier checks as main and
-    3d judge a whole pointer. For `struct S { volatile struct H h; int
-    tail; }` as the active member `s` of a union with an overlapping
-    plain character array, `volatile struct H *h = &u.s.h` copied into a
-    `struct S *p` is whole, so `*(unsigned char *)p` is classified as
-    on main, left to 3d by Q-E, and not judged as a byte of the volatile
-    `h`. S4 pins it from a bounded and from a widened `h`. S3 pins an
-    already-widened part pointer reloaded at its own type (`part` kept)
-    and at another type (whole).
+    `⟨none, des', none⟩` with `part := false`, `chr := true` when `T` is
+    a character type (unchanged otherwise), and `des'` the designation
+    case 4 would give for `T` *without its bound*: rebased to an
+    ancestor `R` of `B` that `Des.resolve d off T` finds along the
+    same-address chain (the enclosing `struct S`), and otherwise
+    unchanged *(ledger 188 G a)*. It is case 4's function, with the
+    bound and the evidence dropped, not a rule of its own. Reading the
+    representation at another type is not a conversion (6.2.5p28,
+    6.2.6.1p4), so neither a 6.3.2.3 round trip nor a 6.7.2.1p15, p16
+    step bounds the result; the designation follows the view, so that
+    `Touch` and the qualifier checks judge the object the reloaded type
+    designates. For `struct S { volatile struct H h; int tail; }` as the
+    active member `s` of a union with an overlapping plain character
+    array, `volatile struct H *h = &u.s.h` copied into a `struct S *p`
+    designates `u.s`, and `*(unsigned char *)p` is a byte of the
+    unqualified `s`, left to 3d by Q-E, not of the volatile `h`. S4 pins
+    it from a bounded and from a widened `h`. Member selection through
+    the result resolves along the designation, widened (section 3.2).
+    A saved pointer whose designation's type differs from its own (a
+    downward cast `(struct A *)&u`, a character pointer `(unsigned char
+    *)&u`) finds no ancestor and keeps its designation, as its
+    conversion did. S3 pins an already-widened part pointer reloaded at
+    its own type (`part` kept) and at another type and back (`part`
+    cleared).
 
   It runs at every typed decode of a pointer value from memory, before
   the value is used: an ordinary and a volatile load (`Red.load`,
@@ -1786,8 +1794,8 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   lowers each route, as for `va_arg`.
 
   So `p->y` after `__builtin_memcpy(&p, &h, sizeof p)` for `struct H *h
-  = &s.h` reloads a whole `p`, and `p->y` is the fresh root's `s.y`,
-  defined, with the block's bound, as is `struct S out = *p`.
+  = &s.h` designates `s.y` (the reload rebases the designation to `s`)
+  and is defined, with the block's bound, as is `struct S out = *p`.
   S2a pins, in C and the IR, the `memcpy` and the union routes to the
   enclosing structure (the union's two loads read equal bytes at one
   address and must give different metadata), the compound-assignment
@@ -2176,7 +2184,7 @@ designated run-time-row route, which S2b newly accepts.
     trip through a character type, R1, through one non-`void` type or
     two intermediate types, through a function pointer type, one whose
     `void *` was stored, passed or returned first, one after
-    arithmetic, and a typed reload at another type, which is whole); an upward conversion of a widened
+    arithmetic, and a typed reload at another type); an upward conversion of a widened
     pointer, and one through an array's element 0 (`(int (*)[3])&a[0][0]`
     for `int a[2][3]`); and a fresh root's member selection and case (b)
     decay, which narrow nothing below their base's bound. S2b names
@@ -3980,9 +3988,9 @@ Items 3 and 4 amend this design. Where they conflict, they supersede:
   decay (case (a)) through it are widened, with the resolved designation
   recorded;
 - the typed reload's ancestor rebase (section 3.6): a reload at another
-  type is whole, bound and designation both dropped, so its accesses are
-  classified, by `Touch` and the qualifier checks, as main and 3d
-  classify a whole pointer's (the consumer round 36's P1.1 found);
+  type widens, and its designation is rebased as case 4 rebases it, for
+  `Touch` and the qualifier checks (round 36's P1.1: an unrebased
+  designation left a stale volatile anchor for S4);
 - the bounds of fresh roots: a fresh root's member selections and decays
   (case (b) included) keep the base's bound (`Des.fresh`).
 
@@ -3991,7 +3999,7 @@ recorded only by a conversion to a `void` pointer type, and kept only
 by conversions between `void` pointer types and by value moves within
 one full expression that store nothing; everything else clears it
 (section 3.5). That drops the intermediate-type record (`via`, its unit
-and dimensions), the reload's designation rebase, and the evidence
+and dimensions) and the evidence
 carried through stores, reloads, `memcpy`, reassembly, atomics, calls,
 returns, K&R entry and `va_arg`. Each case that leaves block-defined,
 where round 35's rule restored, is in section 4.3's case table with the
