@@ -26,8 +26,10 @@ encoding differs from a GNU common in ways the link can observe:
   weak one (gABI).
 * Two retained weak definitions reserve storage twice, and the model (as
   GNU ld) takes the first in link order.
-  Commons get one allocation, at the maximum requested size and the
-  maximum requested alignment, which may come from different inputs.
+  When common storage wins (no strong definition), the commons get one
+  allocation, at the maximum requested size and the maximum requested
+  alignment, which may come from different inputs. A strong winner
+  supplies its own storage instead.
 * In #1054's checked link, a foreign definition that wins a lean-cc
   common's name gives the verdict `LinkError.commonForeign`, GCC
   `-fcommon`'s `.comm` among them. The host linker still produces the
@@ -90,7 +92,9 @@ end of each translation unit, after C17 6.9.2.
   section, which the repository classifies as `.bss` by kind, not by
   name. So a `const` common is emitted as `.comm` all the same, as GCC
   does. Its read-only-ness is the source's (C17 6.7.3p7: modifying it is
-  undefined), not the image's. The object's writability metadata
+  undefined), not the image's. When common storage wins, it is writable
+  `.bss` at run time; a strong `const int x = 7;` winner supplies
+  `.rodata` instead. The object's writability metadata
   (`Component.writable`, which the RELRO and `readOnlyObject` checks
   read) is derived from the C type, not from the `.bss` placement: a
   `const` common is not a writable row. So a strong `const int x = 7;`
@@ -300,7 +304,7 @@ Notes on the statement:
   multiple of the largest alignment. The layout premise is stated over
   the generated common pieces (section 4) and the input pieces together,
   in `linkWith`'s order: pairwise `Apart`, each with `p.hi ≤ 2 ^ 47`. So
-  a common at `2 ^ 47 − 4` of 8 bytes, or two commons at one address,
+  a common at `2 ^ 47 − 4` of 8 bytes and alignment 4, or two commons at one address,
   fail `Placed`, so they are outside the totality guarantee; called on
   them directly, `linkWith` refuses them too (`tooHigh`, overlap). `Link.linkWith` takes `commons` too.
   `Placed` also asks each object section's base to be a multiple of its
@@ -323,7 +327,9 @@ def overriddenCommons (units : List (Opts × Ast.Program)) (foreign : List Link.
 common definition of a name some unit also defines strongly rewritten to
 a declaration of it (`C.Linked.dropShadowedCommons`: `status :=
 .declaration` and `common := false`, type and alignment kept, so
-`WF.commons` does not see it). This is a rewrite of the linked source
+`WF.commons` does not see it, and marked retained, as `overrideCommons`
+does, so `C.unitSyms` keeps it in its original position and block
+numbering is unchanged). This is a rewrite of the linked source
 only; each unit's object still carries its common request (the link
 preempts it). `srcOf`, the shared `objDefs` and `WF.oneDef` are
 unchanged, so the attribute semantics (`openInitA` over `Resolves`) is
@@ -369,8 +375,9 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
   bring the attribute semantics' checks (`ResolveOK.ldRefs` and the
   rest) to units that only have commons.
 * **The refinement statements take `(srcAt T units foreign).WF`**, the
-  well-formedness of the source they read, not of `srcOf` or `srcJ`.
-  The rewrite does not always preserve `WF`: if any unit retains a
+  well-formedness of the source they read, not of `srcOf` or `srcJ`. No
+  preservation lemma is claimed: the premise is checked. The rewrite
+  does not always preserve `WF`: if any unit retains a
   *used* hidden declaration of an overridden name (the common itself
   hidden, or another unit's `extern int x
   __attribute__((visibility("hidden")));`), no unit defines it after the
@@ -389,7 +396,9 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
   its zero initialiser is the unit's, as today). The linked IR applies
   the same two rewrites as `srcAt`, over its globals: a common global of
   a name with a strong definition of ours, or of an overridden name, is
-  a declaration (its initialiser dropped); an overridden name is
+  a declaration (its initialiser dropped), kept at its position in
+  `Unit.syms`, so `Lc.syms` and `srcAt`'s symbol order agree and the
+  bridge's block identities match; an overridden name is
   environment-owned, so its initial bytes are the loaded ones; and for a
   common resolution the units' common globals are one object with the
   first one's zero initialiser. The emission PR proves that lowering
@@ -523,11 +532,17 @@ cases:
   are foreign and opaque.
 
 **Compatibility (PR 1).** The statements keep `Link.link` until PR 3.
-`Link.link cs envRet prof` is defined as `linkWith []` over the
-components with every definition's form read as `regular`, so it means
-exactly what it means today, on every input. In particular, a foreign
-component with a common-form definition and a matching label links as
-today's link of the corresponding regular-form input does, and the old totality theorem's domain is unchanged. PR 3
+`Link.link` keeps today's implementation, winner and error path
+included (the provisional first-strong winner used to erase labels
+while collecting `multiplyDefined`), reading every definition's form as
+`regular`. `Link.linkWith` is a separate function. So `Link.link`
+means exactly what it means today, complete error lists included, on
+every input. In particular, a foreign component with a common-form
+definition and a matching label links as today's link of the
+corresponding regular-form input does, and the old totality theorem's
+domain is unchanged. The compatibility test compares the full error
+list, with two labelled strong definitions of one name among its
+cases. PR 3
 moves the statements to `linkWith`.
 
 `LinkError.commonForeign` (#1054) and `ForeignFor.weakOfDefined` are
@@ -554,7 +569,7 @@ refuses one that fails it. The resolution and
 | An invalid common definition | static resolution | `LinkError.badCommon` (new) |
 | A missing, duplicate or misaligned common base, or a base for a name with no common resolution (a regular winner, or no winner) | static resolution | `LinkError.commonBase` (new) |
 | Incompatible C types of one name's declarations in our units | the source | `C.Linked.WF.sameObjType` (6.2.7p2), as today |
-| Our units' declarations of one name with different complete layouts, compatible types included | the source (a model restriction, a completeness limit under decision 72) | `WF.sameSize`, as today |
+| Our units' declarations of one name with different byte sizes, compatible types included | the source (a model restriction, a completeness limit under decision 72) | `WF.sameSize`, as today |
 | Our units' commons of one name with different effective alignments, or a declaration whose effective alignment does not divide the definition's | the source (model restrictions on effective alignment, checked by divisibility; C17 6.7.5p8 governs the alignment specifiers, and lets a declaration omit one the definition has) | `WF.commons` and `alignDef`, as today |
 | Two common definitions of one name in our units with a volatile part | the driver's link check | `CLinkCheck.commonsOKB`, a completeness limit (#979), as today |
 | An invalid foreign common definition, shadowed or not | the totality premise | `ForeignFor` form validity (new), the same predicate as `badCommon`'s |
@@ -562,7 +577,7 @@ refuses one that fails it. The resolution and
 | Two foreign providers whose need extents overlap | the totality premise; for refinement, `declsFit`'s disjointness | `ForeignFor.providersApart` (new) |
 | A foreign override that leaves a used hidden declaration of ours with no definition | the refinement premise `(srcAt …).WF`; the image check's `wfCheck` on `srcAt` (section 8) | `WF.visDef`, as today (a completeness limit) |
 | A foreign common whose name is in the compiler's label namespace (`u1.slot`) | the totality premise | `Reserved` (`Correctness.lean`), applied to every foreign definition's name, commons included |
-| A foreign strong definition of a name the units define strongly | the totality premise; for refinement, the image check's resolution | `ForeignFor.oneStrong`, widened to count the units' strong contributions |
+| A foreign strong definition of a name the units define strongly | the totality premise (over `srcJ`); for refinement (over `srcAt`), the image check's resolution | `ForeignFor.oneStrong`, widened to count the units' strong contributions |
 
 * **Form validity.** One predicate, `SymDef.commonValid c d` (strong
   binding, `weak = false`; object, `func = false`; positive size;
@@ -607,6 +622,12 @@ refuses one that fails it. The resolution and
   unit `u1`) is extended to every foreign definition's name, commons
   included, whether or not it is an interface name: a foreign `.comm
   u1.slot,4,4` makes a label of that name in the link.
+* **`arity` and `hasArity`** are restated on the winner under the
+  combined resolution: every winning foreign regular function, interface
+  name or not, has arity metadata, within the bound, and a function our
+  units call has metadata. Today's premises take the first nonweak
+  foreign definition, which a foreign common before a strong function of
+  the same name would wrongly be.
 * **The label premises** are restated on the labels that survive the
   *combined* resolution (`expectedResolution` over `inputContributions`),
   not on the foreign components alone. This covers `keptLabels`,
@@ -620,9 +641,21 @@ refuses one that fails it. The resolution and
   under decision 72, #1038). Under the row of section 10, the strong
   definition is the object and the commons are its declarations. The
   statements read `srcJ` (section 3), whose `dropShadowedCommons`
-  rewrites those commons to declarations, so `WF.oneDef`, the shared
-  `objDefs` and the attribute semantics stay as they are. The emission
-  PR emits no `.comm` for them and closes #1038.
+  rewrites those commons to declarations in the linked source, so
+  `WF.oneDef`, the shared `objDefs` and the attribute semantics stay as
+  they are. Each unit has already contributed its `.comm` request
+  (separate compilation), and the link preempts it. The emission PR
+  closes #1038.
+
+**Completeness limits** (refused though GNU ld accepts the link):
+* an override leaving a used hidden declaration of ours with no
+  definition: the refinement premise `(srcAt …).WF`, checked by the
+  image check's `wfCheck`;
+* a shared-object (`lib`) link with `ourCommonNames units` nonempty,
+  and, in every profile, such a name in the dynamic symbol table
+  (section 9);
+* a zero-size common (section 4);
+* two commons of one name in our units with a volatile part (#979).
 
 A lean-cc common linked with GCC's `.comm` of the same name now merges.
 
@@ -694,14 +727,21 @@ structure CommonEvidence (units : List CheckedUnit) (img : Elf.File)
   `regular ⟨i, n⟩`, the address is exactly input `i`'s placed symbol
   start, and its input-defined extent is in input `i`'s own section. -/
   storage : ∀ n ∈ ourCommonNames units, ImageSymbolIs img L n
-  /-- For a foreign `regular ⟨i, n⟩` winner of such a name, the model's
+  /-- For a foreign `regular ⟨i, n⟩` winner of such a name (`i` a
+  combined index past our units, so `i - units.length` indexes
+  `foreign`; our own regular winner is covered by `storage`), the model's
   definition is the witnessed input symbol: `SymDef.size` is the input
   symbol's own `st_size` (zero for an unsized one, never the output
   symbol's), its kind and binding are the input's, and its owner piece
   in `L` is input `i`'s section as placed. -/
   provider : ∀ n ∈ ourCommonNames units, ∀ i, L.resolution n = some (.regular ⟨i, n⟩) →
-    ModelsInputSymbol img foreign i n
+    units.length ≤ i → ModelsInputSymbol img foreign (i - units.length) n
 ```
+
+A recorded unit whose only contribution is a common, preempted or not,
+enters this evidence checking: a retained common contribution counts as
+checkable (`hasCheckedBytes`, on both the driver's checked-link path and
+the standalone `--check-image`), distinct from a declarations-only unit.
 
 `L.resolution n = expectedResolution … n` then follows from `linked` and
 `contributions` by `Link.linkWith`'s definition; it is not separate
@@ -710,8 +750,11 @@ the replay, as today. Every other name is checked as today.
 
 **Attack claim: the opaque reconstruction is sound for names our units
 only declare.** Reviewers should try to break this. A name `n` our units
-declare and use but contribute no common to (`n ∉ ourCommonNames
-units`) needs no provenance, whatever the foreign input that provides
+only declare and use (no unit defines it, strongly or as a common, so
+`n ∉ ourCommonNames units` and it is not unit-owned) needs no
+provenance. (A name some unit defines strongly is also outside
+`ourCommonNames`, but it is our own object, checked as today.) It needs
+none whatever the foreign input that provides
 it: a `.comm`, a regular `.bss` or `.data` object, or a merge of several.
 The argument has three parts.
 1. **Every witness serves.** The refinement statements hold for every
@@ -729,8 +772,11 @@ The argument has three parts.
    size and alignment.
 3. **The need is checked against the image, not against the lost
    request.** The source's need for `n` (its declared size and
-   alignment, and writability) is checked by the loader's `objsFit` and
-   `declsFit` against what the image itself shows: the symbol's address
+   alignment, and writability) is checked against what the image itself
+   shows, by the loader: `objsFit` (size), `declsFit` (address,
+   alignment, placement, kind, disjointness; it admits read-only data
+   pieces) and, for a writable declaration, `readOnlyObject` and RELRO,
+   all against the symbol's address
    (alignment by divisibility) and its `st_size`, in a foreign piece of
    the right kind. The foreign common's requested alignment, which the
    final image does not record, is never needed: the source reads `n` at
@@ -760,7 +806,10 @@ PR 2.
 ## 9. Premises made explicit (TRUST.md)
 
 * **Opaque foreign code's static references.** A foreign component's
-  own references to a name resolve where the model's resolution says.
+  own references to a name subject to global resolution resolve where
+  the model's resolution says. (A foreign `static int x;` beside our
+  external common `x` is a different object: its references bind within
+  its unit, C17 6.2.2p2-3, `STB_LOCAL`.)
   The image check reads only our pieces' references, so this is part of
   the loader and environment premise, the existing trust in foreign
   pieces, now stated for data names too. The gABI's precedence rule does
@@ -811,13 +860,14 @@ docs/C-SEMANTICS.md, *Common symbols* and the c17-164 row, are updated
 in the emission PR. The row is *More defined than C17 (6.9p5, J.2;
 J.5.11 describes the extension)*. It forbids treating as undefined a
 program in which one external object has two or more external
-definitions, at least one of them common and at most one regular:
+definitions, at least one of them common and at most one strong
+regular:
 
 * the common ones: compatible tentative definitions whose resolved
   `GlobalVar.common` is true (under `-fcommon`, or with the `common`
   attribute, which GCC honours under `-fno-common` too), with no
   initialiser in their units;
-* at most one regular definition: an explicit initialiser, or a
+* at most one strong regular definition: an explicit initialiser, or a
   tentative definition whose resolved `common` is false
   (zero-initialised, C17 6.9.2p2 and 6.7.9p10), in one of our units or
   in foreign code.
@@ -830,13 +880,17 @@ of the regular definition over the commons is GNU ld's rule, which this
 project adopts.
 
 These are one object:
-* the regular definition's, with its initialisation, if there is one;
+* the strong regular definition's, with its initialisation, if there
+  is one;
 * otherwise the units' zero-filled object, of the source's size and
-  alignment.
+  alignment. A weak definition (`__attribute__((weak)) int x = 7;`,
+  foreign) loses to a common, in either order (GNU ld; gABI: a global
+  symbol takes precedence over a weak one), so `x` is 0.
 
 ISO C makes the program undefined because there is more than one
 external definition (6.9p5, J.2). Exactly one external definition of
-the name in the program is within C17 and needs no row.
+the name satisfies 6.9p5's count and needs no row; its declarations
+must still be compatible (6.2.7p2) and meet 6.7.5p8.
 
 The storage the linker allocates, at the largest size and alignment
 requested (GNU ld's rule, not J.5.11's), may be larger than the C object.
@@ -855,6 +909,9 @@ behaviour:
   attribute semantics (`ResolveOK`, unchanged) or the statements'
   `srcAt`;
 * the c17-164 profile index entry, for the mixed case;
+* C-SEMANTICS.md's *Tentative definitions* paragraph on two defining
+  units, qualified as describing the raw `Linked.WF`, with a pointer to
+  the `srcJ` entry point;
 * LINKING.md's backlog entry listing `.comm` as future work;
 * TRUST.md's loader baseline (its `Object.Models` description changes
   with PR 1, and its totality contract and *Known weakness* text with
@@ -880,12 +937,15 @@ behaviour:
      *Compatibility*), so the statement texts are unchanged;
    * the PIE transfer of common bases, tested with a merged foreign
      common whose alignment divides the PIE's `loadAlign` (the common
-     base and the symbol value both shift) and one whose alignment
-     exceeds it (refused);
+     base and the symbol value both shift, and the rebased link's
+     common pieces, split tail included, are at the shifted ranges with
+     their ownership, through the biased `linkWith` equation) and one
+     whose alignment exceeds it (refused);
    * TRUST.md's `Object.Models` description.
 
-   The compiler still emits no common, so every existing proof carries
-   over. The statement-dependency goldens change here, because the
+   The compiler still emits no common, so every existing theorem's
+   statement is preserved; proofs that unfold `Link.link` or use the old
+   `Object.Models` shape (`Main/LinkOk.lean` among them) are adapted. The statement-dependency goldens change here, because the
    statements depend on `Link.link` and `SymDef`. Tests: `ObjModelsTests`
    (section 4), and `LinkTests` for each resolution case and each branch
    of each new error: a shadowed malformed common (validated though
@@ -898,7 +958,14 @@ behaviour:
    name no component mentions (asserting `commonBase` and the name); a
    zero-size request with valid alignment; and the high-boundary case
    with a valid base alignment (an 8-byte allocation at `2 ^ 47 − 4`,
-   alignment 4), so it reaches `tooHigh`.
+   alignment 4), so it reaches `tooHigh`. `badCommon` gets one
+   otherwise valid common-form input per guard (weak; marked a function;
+   backed by a same-name label), each asserting `badCommon` and the
+   name. The merge takes the two maxima from different requests: `(16,
+   4)` and `(8, 64)` give `.commonStorage 16 64`, in both orders. The
+   arity cases: a foreign common before a strong function `f` of arity 7
+   (`arity`), and before one with no arity metadata that our code calls
+   (`hasArity`).
 2. **Image check** (TRUSTED tooling). This PR covers:
    * its own design section (the evidence, its parsing and the checks),
      reviewed with full Codex rounds when the PR is implemented against
@@ -914,7 +981,8 @@ behaviour:
    merge after it.
 3. **Statement** (Kim reviews the text). This PR covers:
    * the new `TotalStatement` (section 3);
-   * `ForeignFor` with `providerFits`, the widened `oneStrong` and the
+   * `ForeignFor` with `providerFits`, `arity` and `hasArity` on the
+     combined winner, the widened `oneStrong` and the
      combined-resolution label premises, and without `weakOfDefined`;
    * `Placed` and `LinkedFrom` with `commons`;
    * the refinement statements over `srcAt`, with one interface;
@@ -933,11 +1001,13 @@ behaviour:
    * TRUST.md's totality contract and *Known weakness* text;
    * the goldens.
 
-   It needs PRs 1 and 2. Its fixtures include the retained entity
-   with no direct use: the unit defines the common `x` and never names
-   it; foreign code has `int *p = &x;`; our code reads `*p`. `x` survives
-   in `syms` and the environment interface, and the read sees the
-   loaded value (C17 6.6p9, 6.5.3.2p4).
+   It needs PRs 1 and 2. Its source-rewrite tests are over ASTs (the
+   intake still refuses commons until PR 4), among them the retained
+   entity with no direct use: the unit defines the common `x` and never
+   names it; foreign code has `int x = 7;` and `int *p = &x;`; our code
+   reads `*p`. `x` survives in `srcAt.syms` and in `F.objs`, and the read
+   gives 7 (C17 6.6p9, 6.5.3.2p4). The checked C-replay version of this
+   fixture is PR 4's.
 4. **Emission and the J.5.11 source rule.** This PR covers:
    * `.comm` for common entries;
    * each unit's common definition emitted as `.comm` even when another
@@ -951,7 +1021,14 @@ behaviour:
    * the C-SEMANTICS row and the prose of section 10;
    * the proofs with commons;
    * the end-to-end tests (PR 2's design lists them), through the
-     `common` attribute.
+     `common` attribute, among them the mixed pair through both the
+     driver's checked link and the standalone C replay (so neither raw
+     `CLinkCheck.problem` gate refuses it), a mixed pair with an
+     intervening symbol and a static initialiser taking its address
+     (block identities), and the checked C-replay version of PR 3's
+     retained-entity fixture;
+   * the statement-dependency goldens, which change with the intake
+     lift.
 
    It needs PRs 1, 2 and 3. Carried from #1054:
    * the intake lift (`Slice.checkGlobal`);
@@ -963,8 +1040,9 @@ behaviour:
      strong definition's initial value, in both unit orders; the
      two-regular-definitions refusal stays.
 
-   A const common keeps its behaviour: it is emitted as `.comm`, so it
-   is writable `.bss` storage at run time, as GCC's is. #1054's
+   A const common keeps its behaviour: it is emitted as `.comm`, so
+   when common storage wins it is writable `.bss` at run time, as GCC's
+   is (a strong `const` winner supplies `.rodata`). #1054's
    const-common `globalKind` rule placed it in writable `.bss` in the
    input object, which `.comm` bypasses, so it is not carried.
 
