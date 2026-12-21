@@ -427,6 +427,16 @@ check("classify_all: array shapes, floating and function types beside another fe
       # Codex #1016 round 3: a qualifier the slice refuses, not the floating type
       and ca_("slice.type", ty_.format("const volatile double")) == ["volatile"]
       and ca_("slice.type", ty_.format("const aligned(16) double")) == ["attributes"]
+      # Codex #1016 round 4: an admitted floating operand of a refused
+      # conversion or decay adds nothing (no `also` floats rule since #870)
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to const aligned(16) double' "
+              "to 'pointer to const double' is outside the slice (only between pointer types of the slice, "
+              "'void *' included)") == ["attributes"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to unsigned __int128' "
+              "to 'pointer to const double' is outside the slice (only between pointer types of the slice, "
+              "'void *' included)") == ["unsupported"]
+      and ca_("slice.conv", "an array-to-pointer decay of 'array of const double' is outside the slice")
+      == ["aggregates"]
       and ca_("slice.type", ty_.format("aligned(16) pointer to a function type")) == ["attributes", "fn-ptr"]
       and ca_("slice.type", ty_.format("pointer to long double")) == ["unsupported"]
       # Codex #653 round 1: a row of a two-dimensional array passed to

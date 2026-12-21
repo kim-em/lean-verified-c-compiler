@@ -24,8 +24,8 @@ const float unit_cq(const float x);
 /* Writes through a plain pointer into an array the unit also views
    through a pointer to const double. */
 void env_set(double *p, int i, double v) { p[i] = v; }
-/* Calls back into the unit with pointers into the unit's arrays T and U
-   (so that each pointer has the unit's block) and a const float value. */
+/* Calls back into the unit with pointers into the unit's arrays cbt and
+   cbu, passed as T and U (so that each pointer has the unit's block) and a const float value. */
 double env_cb(const double *t, const double *u) {
   const float h = 0.75f;
   return unit_head(t + 1) + unit_twice(h) + *unit_tail(u, 3) + unit_half(5.0);

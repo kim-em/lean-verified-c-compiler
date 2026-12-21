@@ -876,7 +876,7 @@ theorem fcompound_bool_back_total
 def cdQT : QualType := .mk (.float .double) { const := true } none
 
 /-- **A declared-`const` floating object is read-only** (#870; Codex
-#1016 round 3; C17 6.7.3p6): an object of type `const double`, or an
+#1016 round 3; C17 6.7.3p7): an object of type `const double`, or an
 array of them, has a read-only block, static or automatic (`objKind`,
 `localKind`), and a `double` store to it is undefined, through any
 lvalue (a `(double *)` cast removing `const` included: `Mem.Store` sees
@@ -886,12 +886,13 @@ steps, however the pointer that reaches it was qualified on the way
 theorem const_double_store :
     objKind cdQT = .object false ∧ localKind cdQT = .object false ∧
       objKind (.mk (.array cdQT (.fixed 2)) {} none) = .object false ∧
+      localKind (.mk (.array cdQT (.fixed 2)) {} none) = .object false ∧
       objKind dQT = .object true ∧ localKind dQT = .object true ∧
       (∀ v b off m', ¬ (mem1 (blk0 8 8 (objKind cdQT) .unit none false)).Store (.flt .f64) 8 (.blk 0 0)
         (.f64 v) b off m') ∧
       (∀ v, ∃ m', (mem1 (blk0 8 8 (objKind dQT) .unit none false)).Store (.flt .f64) 8 (.blk 0 0)
         (.f64 v) 0 0 m') := by
-  refine ⟨by decide, by decide, by decide, by decide, by decide, fun v b off m' h => ?_, fun v => store_d v⟩
+  refine ⟨by decide, by decide, by decide, by decide, by decide, by decide, fun v b off m' h => ?_, fun v => store_d v⟩
   cases h with
   | mk hr hb hw _ =>
     cases hr with

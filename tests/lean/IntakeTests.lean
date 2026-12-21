@@ -2763,8 +2763,8 @@ theorem range_float_op_rejected : True := by
 #guard idsAt? false "static const double a[2][3]; int f(void) { const double (*p)[3] = a; return p + 1 != a; }" == some []
 #guard idsAt? true "static const double a[2][3]; int f(void) { const double (*p)[3] = a; return p + 1 != a; }" == some []
 #guard idsAt? true "static const double a[2][3]; double f(void) { const double (*p)[3] = a; return p[1][2]; }" == some []
-#guard (idsAt? false "static const double a[2][3]; double f(void) { const double (*p)[3] = a; return p[1][2]; }").map
-  (!·.isEmpty) == some true
+#guard idsAt? false "static const double a[2][3]; int f(void) { const double (*p)[3] = a; (void)p[1][2]; return 0; }" == some ["slice.type"]
+#guard idsAt? true "static const double a[2][3]; int f(void) { const double (*p)[3] = a; (void)p[1][2]; return 0; }" == some []
 -- A zero-length innermost dimension (GNU C), of either format.
 #guard (idsAt? true "float a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "double a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true

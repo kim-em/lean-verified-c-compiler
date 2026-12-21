@@ -215,7 +215,7 @@ flag only**, and a `float` one too, `const` or not (since #870); a
 `volatile` `double` or `float` is not, nor a `double` of an explicit
 alignment (`flt?` takes floating types with the slice's qualifiers,
 `sliceQuals`, of default alignment), and without the flag neither a
-`double` nor a `float` is. -/
+`double` nor a `float` is, `const` or not. -/
 example : initTy true dblTy = true ∧ initTy false dblTy = false ∧
     initTy true (.mk (.float .float) {} none) = true ∧
     initTy true (.mk (.float .double) { const := true } none) = true ∧
@@ -223,7 +223,9 @@ example : initTy true dblTy = true ∧ initTy false dblTy = false ∧
     initTy false (.mk (.float .float) {} none) = false ∧
     initTy true (.mk (.float .float) { const := true } none) = true ∧
     initTy true (.mk (.float .float) { volatile := true } none) = false ∧
-    initTy true (.mk (.float .double) { align := 16 } none) = false := by decide
+    initTy true (.mk (.float .double) { align := 16 } none) = false ∧
+    initTy false (.mk (.float .double) { const := true } none) = false ∧
+    initTy false (.mk (.float .float) { const := true } none) = false := by decide
 
 /-- The concrete accesses: a `double`'s is the binary64 chunk at
 alignment `8`, a `float`'s the binary32 chunk at alignment `4`, the

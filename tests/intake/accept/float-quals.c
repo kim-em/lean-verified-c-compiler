@@ -12,7 +12,8 @@
    back into the unit's callbacks pointing into the unit's own arrays;
    function results declared const double and const float, in both
    directions; &*p of a null pointer to const double, and &a[N] beside
-   a + N for a const double array of N elements; a NaN's and -0.0's
+   a + N for a const double array of N elements; a row of a const double
+   array of arrays read through p + 1 of a const double (*)[3]; a NaN's and -0.0's
    bits kept through a const object (the NaN's payload fixed by its bytes). Prints the bits with putchar only,
    so that it also links freestanding. */
 int putchar(int c);
@@ -36,6 +37,7 @@ static const double cnegz = -0.0;
 /* The arrays env_cb passes back into the callbacks. */
 static const double cbt[2] = {3.5, -1.0};
 static const double cbu[3] = {0.125, 0.25, 8.0};
+static const double rows[2][3] = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.5}};
 struct P { double x; float y; };
 static const struct P cp = {6.5, -3.0f};
 
@@ -98,6 +100,8 @@ int main(void) {
   putchar('0' + (self(cg + 1) == cg + 1));
   putchar('0' + (&cg[4] == cg + 4));
   putchar('\n');
+  const double (*rp)[3] = rows;
+  hex(dbits((*(rp + 1))[2] - (*rp)[1]), 16);
   /* A quiet NaN with a payload, written as bytes, copied into a const
      object and read back: its bits are kept (FLOATS.md, F9). */
   double src = 0.0;
