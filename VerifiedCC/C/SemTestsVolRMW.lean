@@ -1433,7 +1433,7 @@ def blkPR : Block := { blkP with ty := SemTests.fixTy (.mk (.pointer (SemTests.f
 def blkX2 : Block := { blkX with size := 24, ty := SemTests.fixTy (SemTests.fxArr (SemTests.fxArr intTy 3) 2) }
 
 def memR : Mem :=
-  { blocks := fun b => if b = 0 then some blkPR else if b = 1 then some blkX2 else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some blkPR else if b = 1 then some blkX2 else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem memR_load : memR.Load .ptr 8 (.blk 0 0) 0 0 memR (.ptr (.blk 1 0)) :=

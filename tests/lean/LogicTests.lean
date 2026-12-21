@@ -7,6 +7,8 @@ import TrackerTheorems.Logic.CompoundCallN
 import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallValR
 import TrackerTheorems.Logic.KeepsPFrame
+import TrackerTheorems.Logic.IncCall1
+import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.AsgCond
 import LeanCFrontend.Frontend
 import VerifiedCC.C.WritableTactics
@@ -1908,7 +1910,7 @@ def cfBlk : Block :=
 
 def cfMem : Mem :=
   { blocks := fun b => if b = 0 then some cfBlk else none, next := 1, clock := 0, ambRep := id,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [] }
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [], handoffViews := [] }
 
 theorem cellVal_a_x : cellVal cfMem 0 4 true 4 = some 7 := by decide +kernel
 
@@ -2159,6 +2161,224 @@ example {X : Ctx} {l r e : Expr} {ty : QualType} {p : Ptr} {fp : Footprint} {r' 
   simpa [RExpr.done] using red_assign_rdone (fun _ _ h => by cases h) (fun _ _ h => by cases h) hred
 
 end RomanRules
+
+/-! ### The rules for `digits`: `do … while`, `*(O + I) = g()` and
+`g(*(O + I))`
+
+Each statement applied as the rules state it, so that a change to a
+rule's premises or conclusion fails here. -/
+
+namespace DigitsRules
+
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {Q : State → Prop} {K : Cont}
+  {stk : List Frame}
+
+/-- `do body while (c);`: the body first. -/
+example {body : Stmt} {c : Expr} (h : Exec L E log Q (.stmt body (.loopDo body c K) a stk m)) :
+    Exec L E log Q (.stmt (.doWhile body c) K a stk m) :=
+  exec_doWhile h
+
+/-- The end of the body: the test's value decides, the statement again
+or its end. -/
+example {body : Stmt} {c : Expr} {x : Int} (hv : pureVal ⟨L, a⟩ m c = some x)
+    (ht : x ≠ 0 → Exec L E log Q (.stmt (.doWhile body c) K a stk m))
+    (hf : x = 0 → Exec L E log Q (.stmt .null K a stk m)) :
+    Exec L E log Q (.stmt .null (.loopDo body c K) a stk m) :=
+  exec_nullDo hv ht hf
+
+/-- `buf[len++] = next_digit();`: from a base memory before the call
+(`G₀`), every order of the increment, the call and the store ends in a
+base memory after the call (`G₁`) with the value written; the call made
+before or after the increment's store (`hR₀`, `hR₁`). -/
+example [E.PreTrue] {S : IAS} {g : GC} {I : Mem → Prop} {Rr : Mem → Mem → Prop} {G G₀ G₁ : Mem → Prop}
+    {ec : ExprCont} (hc : NotAsm ec) (hG : G₀ m) (hG₀ : ∀ mb, G₀ mb → G mb) (hG₁ : ∀ mb, G₁ mb → G mb)
+    (hOK : ∀ mb, G mb → S.OK L a mb ∧ MemOK mb ∧ MemOK (S.mS L.target mb))
+    (hI : ∀ mb, G₀ mb → I mb ∧ I (S.mS L.target mb))
+    (hne : ∀ mb, G mb → S.mS L.target mb ≠ mb)
+    (hag : ∀ mb mb', G mb → G mb' →
+      (∀ e₀, Sub e₀ S.O → ValsAgree ⟨L, a⟩ mb' mb e₀) ∧ ∀ e₀, Sub e₀ S.lv → ValsAgree ⟨L, a⟩ mb' mb e₀)
+    (hb : refBlock ⟨L, a⟩ g.r = some g.bf) (hs : CalleeSpecR L E log a I Rr g.bf #[] g.fty [] S.w)
+    (hR₀ : ∀ mb M, G₀ mb → Rr mb M → MemOK M → G₁ M)
+    (hR₁ : ∀ mb M, G₀ mb → Rr (S.mS L.target mb) M → MemOK M → ∃ mb', G₁ mb' ∧ M = S.mS L.target mb') :
+    Exec L E log (fun st => ∃ mb fp, G₁ mb ∧
+        st = .expr (.val S.w fp) ec K a stk (setMem (S.mS L.target mb) S.bo S.off S.bs))
+      (.expr (.src (S.AC g)) ec K a stk m) :=
+  exec_asgIncCall hc hG hG₀ hG₁ hOK hI hne hag hb hs hR₀ hR₁
+
+/-- `putchar(buf[--len]);`: the call reached ready, its argument the
+byte read and converted, the decrement's store made. -/
+example [E.PreTrue] {S : IAS} {D : LdC} {g : GC} {n : Nat} {sg : Bool} {al : Nat} {c : Int} {kC kA : IntKind}
+    {ec : ExprCont} (hS : S.OK L a m) (hD : D.OK L a m S n sg al c kC kA) (hc : NotAsm ec)
+    (hb : refBlock ⟨L, a⟩ g.r = some g.bf) :
+    Exec L E log (fun s => ∃ fpa, WAt S.bx fpa ∧
+        s = .expr (ready1 g.r g.t g.lv g.pT g.lf (D.Ac S) g.fty g.gen g.ty g.bf (convInt L.target kA c) fpa)
+          ec K a stk (S.mS L.target m))
+      (.expr (.src (call1E g.r g.t g.lv g.pT g.lf (D.Ac S) g.fty g.gen g.ty g.cat g.l)) ec K a stk m) :=
+  exec_call1Inc hS hD hc hb _ m .src
+
+/-- The types of the other new lemmas the digits proof uses, restated in full, so that a change to
+any premise fails here and not only in a tracker file. -/
+example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
+      {log : List VerifiedCC.C.Event} {a : VerifiedCC.C.Act} {m : VerifiedCC.C.Mem} {r : LeanCFrontend.Ast.VarRef}
+      {t : LeanCFrontend.Ast.QualType} {lv : LeanCFrontend.SrcPos} {pT : LeanCFrontend.Ast.QualType}
+      {lf : LeanCFrontend.SrcPos} {e : LeanCFrontend.Ast.Expr} {fty : LeanCFrontend.Ast.FunType} {gen : Bool}
+      {ty : LeanCFrontend.Ast.QualType} {bf : VerifiedCC.Spike.BlockId} {v : Int} {fpa : VerifiedCC.C.Footprint}
+      {c : VerifiedCC.C.ExprCont} {kk : VerifiedCC.C.Cont} {stk : List VerifiedCC.C.Frame} [VerifiedCC.C.EnvSpec.PreTrue E]
+      {P : List VerifiedCC.C.Event → Prop} {W Q : VerifiedCC.C.State × List VerifiedCC.C.Event → Prop},
+      (∀ (c : VerifiedCC.C.State × List VerifiedCC.C.Event), VerifiedCC.Logic.PutW c → W c) →
+        VerifiedCC.C.EnvSpec.contract E "putchar" = VerifiedCC.C.Libc.putchar →
+          (¬∃ (d : Nat × LeanCFrontend.Ast.FunctionDecl),
+                d ∈ VerifiedCC.C.Linked.funDecls L (VerifiedCC.C.Sym.mk Option.none "putchar") ∧
+                  LeanCFrontend.Ast.FunctionDecl.noreturn (Prod.snd d) = Bool.true) →
+            VerifiedCC.Logic.NotAsm c →
+              (∃ (blk : VerifiedCC.C.Block),
+                  VerifiedCC.C.Mem.blocks m bf = Option.some blk ∧
+                    VerifiedCC.C.Block.alive blk = Bool.true ∧
+                      VerifiedCC.C.Block.kind blk = VerifiedCC.C.BlockKind.function Option.none "putchar") →
+                LeanCFrontend.Ast.QualType.ty (LeanCFrontend.Ast.Expr.ty e) =
+                    LeanCFrontend.Ast.CType.int LeanCFrontend.IntKind.int →
+                  VerifiedCC.C.scalarSize (VerifiedCC.C.Linked.target L)
+                        (LeanCFrontend.Ast.CType.int LeanCFrontend.IntKind.int) =
+                      Option.some 4 →
+                    LeanCFrontend.Target.isSigned (VerifiedCC.C.Linked.target L) LeanCFrontend.IntKind.int = Bool.true →
+                      LeanCFrontend.Ast.CType.nonAtomic
+                            (LeanCFrontend.Ast.QualType.ty (LeanCFrontend.Ast.FunType.ret fty)) =
+                          LeanCFrontend.Ast.CType.int LeanCFrontend.IntKind.int →
+                        VerifiedCC.C.noAbiTy (VerifiedCC.C.Linked.target L)
+                              (LeanCFrontend.Ast.QualType.ty (LeanCFrontend.Ast.FunType.ret fty)) =
+                            Bool.false →
+                          (∃ (h : Nat),
+                              ∃ (t' : LeanCFrontend.Ast.FunType),
+                                ∃ (knr : Bool),
+                                  VerifiedCC.C.ExtCallOK L E m (VerifiedCC.C.Act.unit a) "putchar" fty
+                                    [LeanCFrontend.Ast.QualType.ty (LeanCFrontend.Ast.Expr.ty e)] [VerifiedCC.C.Val.int v] h
+                                    t' knr) →
+                            VerifiedCC.C.Mem.EnvClosed m →
+                              P log →
+                                (∀ (sp : Nat),
+                                    P
+                                      (log ++
+                                        [VerifiedCC.C.Event.extCall "putchar"
+                                            [VerifiedCC.C.AbiVal.mk 32 (BitVec.ofInt 32 v)] sp])) →
+                                  (∀ (sp h : Nat) (t' : LeanCFrontend.Ast.FunType) (knr : Bool) (rv : BitVec 32)
+                                      (ops : List VerifiedCC.C.EnvOp),
+                                      VerifiedCC.C.ExtCallOK L E m (VerifiedCC.C.Act.unit a) "putchar" fty
+                                          [LeanCFrontend.Ast.QualType.ty (LeanCFrontend.Ast.Expr.ty e)]
+                                          [VerifiedCC.C.Val.int v] h t' knr →
+                                        VerifiedCC.Logic.PutcharRet (BitVec.ofInt 32 v) rv ops →
+                                          TrackerTheorems.Run.Reach (VerifiedCC.C.openLTS L E)
+                                            (fun (c : VerifiedCC.C.State × List VerifiedCC.C.Event) => P (Prod.snd c)) W Q
+                                            (VerifiedCC.C.State.expr
+                                                (VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.int (BitVec.toInt rv))
+                                                  (VerifiedCC.C.Footprint.settleCall fpa))
+                                                c kk a stk (VerifiedCC.C.Mem.bindExt m "putchar" h t' knr),
+                                              log ++
+                                                [VerifiedCC.C.Event.extCall "putchar"
+                                                    [VerifiedCC.C.AbiVal.mk 32 (BitVec.ofInt 32 v)] sp,
+                                                  VerifiedCC.C.Event.extRet (Option.some (VerifiedCC.C.AbiVal.mk 32 rv))
+                                                    ops])) →
+                                    TrackerTheorems.Run.Reach (VerifiedCC.C.openLTS L E)
+                                      (fun (c : VerifiedCC.C.State × List VerifiedCC.C.Event) => P (Prod.snd c)) W Q
+                                      (VerifiedCC.C.State.expr (VerifiedCC.Logic.ready1 r t lv pT lf e fty gen ty bf v fpa)
+                                          c kk a stk m,
+                                        log) :=
+  @VerifiedCC.Logic.reach_putcharW
+
+example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec} [VerifiedCC.C.EnvSpec.PreTrue E]
+      {log : List VerifiedCC.C.Event} {r : VerifiedCC.C.RExpr} {c : VerifiedCC.C.ExprCont} {k : VerifiedCC.C.Cont}
+      {a : VerifiedCC.C.Act} {stk : List VerifiedCC.C.Frame} {m : VerifiedCC.C.Mem},
+      (∀ (r₀ x r' : VerifiedCC.C.RExpr),
+          VerifiedCC.C.Plug r r₀ x r' → VerifiedCC.Logic.Inert L a m r₀ ∨ VerifiedCC.Logic.CallAt r₀) →
+        (∀ (r₀ x r' : VerifiedCC.C.RExpr),
+            VerifiedCC.C.PlugRet r r₀ x r' → VerifiedCC.Logic.Inert L a m r₀ ∨ VerifiedCC.Logic.CallAt r₀) →
+          ¬VerifiedCC.C.ExprConflict r →
+            VerifiedCC.C.RExpr.done r = Option.none →
+              VerifiedCC.Logic.NotAsm c →
+                (∀ (fn : LeanCFrontend.Ast.Expr) (args : Array LeanCFrontend.Ast.Expr) (fty : LeanCFrontend.Ast.FunType)
+                    (gen : Bool) (ty : LeanCFrontend.Ast.QualType) (kids : List VerifiedCC.C.RExpr)
+                    (x e' : VerifiedCC.C.RExpr),
+                    VerifiedCC.C.Plug r (VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn args fty gen) ty kids) x
+                        e' →
+                      (∀ (k : VerifiedCC.C.RExpr), k ∈ kids → Option.isSome (VerifiedCC.C.RExpr.done k) = Bool.true) →
+                        VerifiedCC.C.RExpr.rmwOpen r = Bool.false →
+                          ∃ (l : Option VerifiedCC.C.Event),
+                            ∃ (s : VerifiedCC.C.State), VerifiedCC.C.CallStep L E log r c k a stk m l s) →
+                  ∀ {l : Option VerifiedCC.C.Event} {s : VerifiedCC.C.State},
+                    VerifiedCC.C.Step L E log (VerifiedCC.C.State.expr r c k a stk m) l s →
+                      (l = Option.none ∧
+                          ∃ (r₀ : VerifiedCC.C.RExpr),
+                            ∃ (x : VerifiedCC.C.RExpr),
+                              ∃ (r' : VerifiedCC.C.RExpr),
+                                ∃ (m' : VerifiedCC.C.Mem),
+                                  VerifiedCC.C.Plug r r₀ x r' ∧
+                                    VerifiedCC.Logic.Inert L a m r₀ ∧
+                                      VerifiedCC.C.Red (VerifiedCC.C.Ctx.mk L a) r₀ m x m' ∧
+                                        s = VerifiedCC.C.State.expr r' c k a stk m') ∨
+                        VerifiedCC.C.CallStep L E log r c k a stk m l s :=
+  @VerifiedCC.Logic.step_callsA
+
+example : ∀ {L : VerifiedCC.C.Linked} {a : VerifiedCC.C.Act} {m : VerifiedCC.C.Mem}
+      {S : VerifiedCC.Logic.IAS},
+      VerifiedCC.Logic.IAS.OK L a m S →
+        ∀ {M : VerifiedCC.C.Mem},
+          VerifiedCC.Logic.SlotAt M (VerifiedCC.Logic.IAS.bo S) (VerifiedCC.Logic.IAS.off S)
+              (VerifiedCC.C.Chunk.size (VerifiedCC.Logic.IAS.c S)) (VerifiedCC.Logic.IAS.alA S) →
+            ∀ {R : LeanCFrontend.Ast.Expr} {kL kR : VerifiedCC.C.RExpr},
+              (Option.isSome (VerifiedCC.C.RExpr.done kL) = Bool.true →
+                  ∃ (fp : VerifiedCC.C.Footprint),
+                    kL = VerifiedCC.C.RExpr.loc (VerifiedCC.Logic.IAS.q S) fp ∧
+                      VerifiedCC.Logic.WAt (VerifiedCC.Logic.IAS.bx S) fp) →
+                (∀ (x : LeanCFrontend.Ast.Expr) (c : LeanCFrontend.Ast.CompositeId) (i : Nat)
+                    (t : LeanCFrontend.Ast.QualType) (ks : List VerifiedCC.C.RExpr),
+                    kL ≠ VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.bitField x c i) t ks) →
+                  (Option.isSome (VerifiedCC.C.RExpr.done kR) = Bool.true →
+                      ∃ (fp : VerifiedCC.C.Footprint),
+                        VerifiedCC.Logic.Reads fp ∧ kR = VerifiedCC.C.RExpr.val (VerifiedCC.Logic.IAS.w S) fp) →
+                    VerifiedCC.Logic.TAvoid (VerifiedCC.Logic.IAS.bx S) kR →
+                      VerifiedCC.Logic.Inert L a M
+                        (VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.assign (VerifiedCC.Logic.IAS.Lx S) R)
+                          (VerifiedCC.Logic.IAS.ty S) [kL, kR]) :=
+  @VerifiedCC.Logic.IAS.OK.inert_asgR
+
+example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
+      {log : List VerifiedCC.C.Event} {a : VerifiedCC.C.Act} {I : VerifiedCC.C.Mem → Prop}
+      {R : VerifiedCC.C.Mem → VerifiedCC.C.Mem → Prop} {bg : VerifiedCC.Spike.BlockId} {fty : LeanCFrontend.Ast.FunType}
+      {w : VerifiedCC.C.Val},
+      VerifiedCC.Logic.CalleeSpecR L E log a I R bg #[] fty [] w →
+        ∀ {Q : VerifiedCC.C.State → Prop} {r : VerifiedCC.C.RExpr} {c : VerifiedCC.C.ExprCont} {k : VerifiedCC.C.Cont}
+          {stk : List VerifiedCC.C.Frame} {m : VerifiedCC.C.Mem},
+          VerifiedCC.Logic.MemOK m →
+            I m →
+              (∀ (fn : LeanCFrontend.Ast.Expr) (args : Array LeanCFrontend.Ast.Expr) (fty' : LeanCFrontend.Ast.FunType)
+                  (gen : Bool) (ty : LeanCFrontend.Ast.QualType) (kids : List VerifiedCC.C.RExpr)
+                  (x e' : VerifiedCC.C.RExpr),
+                  VerifiedCC.C.Plug r (VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn args fty' gen) ty kids) x
+                      e' →
+                    (∀ (kd : VerifiedCC.C.RExpr), kd ∈ kids → Option.isSome (VerifiedCC.C.RExpr.done kd) = Bool.true) →
+                      ∃ (fn' : LeanCFrontend.Ast.Expr),
+                        ∃ (gen' : Bool),
+                          ∃ (ty' : LeanCFrontend.Ast.QualType),
+                            VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn args fty' gen) ty kids =
+                              VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn' #[] fty gen') ty'
+                                [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.Spike.Ptr.blk bg 0)) []]) →
+                (∀ (fn : LeanCFrontend.Ast.Expr) (gen : Bool) (ty : LeanCFrontend.Ast.QualType) (e' : VerifiedCC.C.RExpr),
+                    VerifiedCC.C.Plug r
+                        (VerifiedCC.C.RExpr.op (LeanCFrontend.Ast.ExprNode.call fn #[] fty gen) ty
+                          [VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.ptr (VerifiedCC.Spike.Ptr.blk bg 0)) []])
+                        (VerifiedCC.C.RExpr.hole []) e' →
+                      (∃ (e'' : VerifiedCC.C.RExpr),
+                          VerifiedCC.C.PlugRet e' (VerifiedCC.C.RExpr.hole []) (VerifiedCC.C.RExpr.val w []) e'') ∧
+                        ∀ (M : VerifiedCC.C.Mem) (fp : VerifiedCC.C.Footprint) (e'' : VerifiedCC.C.RExpr),
+                          R m M →
+                            VerifiedCC.Logic.MemOK M →
+                              VerifiedCC.C.PlugRet e' (VerifiedCC.C.RExpr.hole fp)
+                                  (VerifiedCC.C.RExpr.val w (VerifiedCC.C.Footprint.settleCall fp)) e'' →
+                                VerifiedCC.Logic.Exec L E log Q (VerifiedCC.C.State.expr e'' c k a stk M)) →
+                  ∀ {l : Option VerifiedCC.C.Event} {s : VerifiedCC.C.State},
+                    VerifiedCC.C.CallStep L E log r c k a stk m l s → l = Option.none ∧ VerifiedCC.Logic.Exec L E log Q s :=
+  @VerifiedCC.Logic.CalleeSpecR.exec0
+
+end DigitsRules
 
 /-! ### Relational pointer comparison, identity pointer casts and `break`
 

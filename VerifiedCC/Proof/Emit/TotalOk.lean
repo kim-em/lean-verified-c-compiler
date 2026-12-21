@@ -249,24 +249,32 @@ def termSyms : Mx.Term → List SymRef
 def unitRefs (_o : Opts) (m : Mx.Unit) : List SymRef :=
   m.funcs.map (·.name) ++ m.globals.map (·.name) ++ m.decls.map (·.name)
 
-/-- The name of a string literal's object, `.str.N` with `N` decimal
-(`Frontend.Slice.litName`): its label `tag..str.N` is no other symbol's,
-since the part after its last `.` starts with a digit, as no plain
-name does, and the part before it ends in `..str`, as a block-scope
-static's (`StaticName`, `tag'.n`) does only for `n = str`, which is
-excluded. -/
-def LitName (s : String) : Prop :=
-  ∃ c cs, s.toList = '.' :: 's' :: 't' :: 'r' :: '.' :: c :: cs ∧ ∀ x ∈ c :: cs, x.isDigit = true
+/-- The tail `owner.N` of a generated symbol (`Frontend.Slice.ownedTail`):
+a nonempty owner of plain characters without `.`, `.`, and a nonempty
+decimal number. -/
+def OwnedTail (r : List Char) : Prop :=
+  ∃ w c cs, r = w ++ '.' :: c :: cs ∧ w ≠ [] ∧ '.' ∉ w ∧
+    (∀ x ∈ w, VerifiedAsm.Names.isPlainChar x = true) ∧ ∀ x ∈ c :: cs, x.isDigit = true
 
-/-- The name of a block-scope static object, `name.N` (`Frontend.Names.blockStatic`):
-a part `n` of plain characters without `.`, other than `str`, then `.`
-and a decimal number. In its label `tag.n.N` the part after the last
-`.` is nonempty and decimal, as in a literal's, and it is apart from a
-literal's by the part before: a literal's is `tag..str`, and `tag'.n`
-is that only for `n = str`. -/
+/-- The name of a string literal's object, `.str.owner.N`
+(`Frontend.Slice.litName`, `OwnedTail`): its label `tag..str.owner.N` is
+no other symbol's, since the part after its last `.` starts with a
+digit, as no plain name does, the owner before it has no `.`, and the
+part before the owner ends in `..str`, as a block-scope static's
+(`StaticName`, `tag'.n`) does only for `n = str`, which is excluded. -/
+def LitName (s : String) : Prop :=
+  ∃ r, s.toList = '.' :: 's' :: 't' :: 'r' :: '.' :: r ∧ OwnedTail r
+
+/-- The name of a block-scope static object, `name.owner.N`
+(`Frontend.Names.blockStatic`): a part `n` of plain characters without
+`.`, other than `str`, then `.` and an `OwnedTail`. In its label
+`tag.n.owner.N` the part after the last `.` is nonempty and decimal, as
+in a literal's, the owner before it has no `.`, and it is apart from a
+literal's by the part before the owner: a literal's is `tag..str`, and
+`tag'.n` is that only for `n = str`. -/
 def StaticName (s : String) : Prop :=
-  ∃ n ds, s.toList = n ++ '.' :: ds ∧ '.' ∉ n ∧ n ≠ ['s', 't', 'r'] ∧
-    (∀ x ∈ n, VerifiedAsm.Names.isPlainChar x = true) ∧ ds ≠ [] ∧ ∀ x ∈ ds, x.isDigit = true
+  ∃ n r, s.toList = n ++ '.' :: r ∧ '.' ∉ n ∧ n ≠ ['s', 't', 'r'] ∧
+    (∀ x ∈ n, VerifiedAsm.Names.isPlainChar x = true) ∧ OwnedTail r
 
 /-- **Names and sizes within the asm library's rules**, beyond `Mx.Ok`:
 
@@ -275,10 +283,10 @@ def StaticName (s : String) : Prop :=
   internal symbols are plain and never section start labels);
 * `plain`: every symbol name of the unit is plain, not reserved, does
   not start with `.L` or `__vcc_`, and has no `.` (C identifiers), or
-  is an internal symbol's `.str.N` with `N` decimal (`LitName`, a
-  string literal's object, labelled `tag..str.N`), or an internal
-  symbol's `name.N` (`StaticName`, a block-scope static object,
-  labelled `tag.name.N`);
+  is an internal symbol's `.str.owner.N` with `N` decimal (`LitName`, a
+  string literal's object, labelled `tag..str.owner.N`), or an internal
+  symbol's `name.owner.N` (`StaticName`, a block-scope static object,
+  labelled `tag.name.owner.N`);
 * `distinct`: the unit's symbols (functions, objects, declarations) have
   distinct labels, except that a declaration may repeat a definition;
 * `align`: every object the unit defines (with an initialiser) has an alignment that is a power of two of at most

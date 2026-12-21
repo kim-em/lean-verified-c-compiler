@@ -105,7 +105,7 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p
-  | .copy d s _ => ESyms G d ∧ ESyms G s
+  | .copy d s _ _ => ESyms G d ∧ ESyms G s
   | .call _ f _ args => (match f with
       | .direct g => G g
       | .indirect p => ESyms G p) ∧ ∀ a ∈ args, ESyms G a.2
@@ -330,6 +330,9 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
   case intConst => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case sizeofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case alignofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
+  case vload | vassign | vcompound | vptrCompound | vincDec | vptrIncDec =>
+    intros
+    exact (typed_not_volNode ‹Typed.expr Y _ _ = true› (by simp only [VolNode]; assumption)).elim
   case load =>
     intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal ih ht hr
     have := ih (by typed_op ht) hr

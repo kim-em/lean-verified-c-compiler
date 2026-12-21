@@ -224,7 +224,7 @@ def nBlk : Block :=
 /-- A synthetic memory of an activation of `f(0)`: `f`'s block, not
 revealed, and `n`'s. -/
 def mCall : Mem :=
-  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some nBlk else none, next := 2, clock := 2, retMasks := [],
+  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some nBlk else none, next := 2, clock := 2, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mCall_inv : Inv mCall 1 := by
