@@ -55,7 +55,7 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
-    "dnorm": ("dnorm.c", "floats"),
+    "dfold": ("dfold.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
@@ -75,12 +75,14 @@ DEMOS = {
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
 # pointer back to a structure pointer, #755 PR 3; mandel: double scalars,
 # #692's S3b; gcdkr: static K&R definitions, the functions unblocker's PR B;
-# dsum: arrays of double and pointers to them, #869; heapsort: structure
-# assignment, #771; revcast: identity pointer casts, #808, which retired
-# void-ptr; digits: an element of a named array and another variable
-# around a call, d72-sequencing S1; endian: a union member's address
-# passed to a parameter the callee only dereferences, d72-unions U2).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "heapsort", "revcast", "digits", "endian"]
+# dsum: arrays of double and pointers to them, #869; dnorm: qualified
+# floating types, #870; heapsort: structure assignment, #771; revcast:
+# identity pointer casts, #808, which retired void-ptr; digits: an element
+# of a named array and another variable around a call, d72-sequencing S1;
+# endian: a union member's address passed to a parameter the callee only
+# dereferences, d72-unions U2; dprint: a trailing double of a variadic
+# call, #868).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "dnorm", "heapsort", "revcast", "digits", "endian", "dprint"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -451,16 +453,30 @@ check("classify_all: a quoted type naming two restricted features needs both unb
       and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
       and ca_(None, "x") == ["unclassified"])
 # Codex #642 round 3, the messages lean-cc gives (checked by hand at the
-# pinned compiler): an array shape, a floating type or a function type
-# beside another restricted feature counts too; pragma text and names
-# (quoted, but not types) add nothing.
+# pinned compiler): an array shape or a function type beside another
+# restricted feature counts too; a floating type (in the slice, qualified
+# or not, since #870), pragma text and names (quoted, but not types) add
+# nothing.
 check("classify_all: array shapes, floating and function types beside another feature; not pragma text or names",
       ca_("slice.type", ty_.format("array of array of an enumerated type")) == ["enums-abi", "aggregates"]
       and ca_("slice.type", ty_.format("pointer to array of __int128")) == ["unsupported", "aggregates"]
       and ca_("slice.type", ty_.format("array of array of long double")) == ["unsupported", "aggregates"]
       and ca_("slice.type", ty_.format("pointer to const array of int")) == ["aggregates"]
       and ca_("slice.type", ty_.format("array of int")) == ["aggregates"]
-      and ca_("slice.type", ty_.format("aligned(16) float")) == ["attributes", "floats"]
+      and ca_("slice.type", ty_.format("aligned(16) float")) == ["attributes"]
+      # Codex #1016 round 3: a qualifier the slice refuses, not the floating type
+      and ca_("slice.type", ty_.format("const volatile double")) == ["volatile"]
+      and ca_("slice.type", ty_.format("const aligned(16) double")) == ["attributes"]
+      # Codex #1016 round 4: an admitted floating operand of a refused
+      # conversion or decay adds nothing (no `also` floats rule since #870)
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to const aligned(16) double' "
+              "to 'pointer to const double' is outside the slice (only between pointer types of the slice, "
+              "'void *' included)") == ["attributes"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to unsigned __int128' "
+              "to 'pointer to const double' is outside the slice (only between pointer types of the slice, "
+              "'void *' included)") == ["unsupported"]
+      and ca_("slice.conv", "an array-to-pointer decay of 'array of const double' is outside the slice")
+      == ["aggregates"]
       and ca_("slice.type", ty_.format("aligned(16) pointer to a function type")) == ["attributes", "fn-ptr"]
       and ca_("slice.type", ty_.format("pointer to long double")) == ["unsupported"]
       # Codex #653 round 1: a row of a two-dimensional array passed to
@@ -1425,8 +1441,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1435,7 +1451,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum, revcast, digits and endian classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum, dnorm, revcast, digits, endian and dprint classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1570,7 +1586,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "mandel", "revcast", "digits", "endian"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
