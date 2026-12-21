@@ -328,6 +328,8 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     (hNU : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false)
     (hPL : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
       regsFit f.pflt = true)
+    (hVF : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
+      ∀ v, f.va = some v → v = IR.fvaFix 0 C.vaGpEnd 0 f.sig.params)
     (hSW : StoreWritable E) (hSh : ShapeStep E.I) (G : EmitGaps E) :
     EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, termFrame_of hRO⟩
@@ -339,7 +341,10 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      stackLo := hlo, top := hEA.top, guardRW := hRW }
+      stackLo := hlo, top := hEA.top, guardRW := hRW
+      termInv := ⟨termEdges_of_ok hOk, hL, termFrame_of hRO⟩
+      paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf, pfltLen_of (hOk.func hu hf)⟩
+      vaFixed := hVF }
     (extIntercepted_of G hAddr hAbi) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf, pfltLen_of (hOk.func hu hf)⟩
   envAgree := hEA
@@ -392,7 +397,7 @@ theorem emitCorrect_of_gaps
       (have h := guardRW_of hld.link.loaded; h) (have h := stackRW_of_loaded hld.link.loaded; h) hFL (extAddr_ctxOf os ms al objs L st F pl)
       (abiAddr_ctxOf os ms objs L st F pl) (findByAddr_entry_of he hl hFL)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
-      (regsFit_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
+      (regsFit_of he hl) (vaFixed_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
       (shapeStep_of hld.link.loaded.order) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit
