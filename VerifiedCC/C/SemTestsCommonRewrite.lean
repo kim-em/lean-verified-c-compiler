@@ -1,0 +1,112 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCCSpec.C.Commons
+import VerifiedCCSpec.Target.X64.Open
+
+/-!
+# The rewrites of the linked source under the common rule
+
+Tests of `GlobalVar.isCommonDef`, `Linked.dropShadowedCommons` and
+`Linked.overrideCommons` (docs/design/COMMONS.md, section 3; issue
+#1076), over ASTs (the intake still refuses commons):
+
+* `isCommonDef` on each of its conditions (`isCommonDef_*`);
+* **the block-numbering fixture**: unit A has an unreferenced common
+  `x`, then `int y;` and `int *p = &y;`; unit B has `int x = 7;`.
+  `dropShadowedCommons` makes A's `x` a retained declaration, so the
+  symbols and the static objects keep the order `x, y, p`
+  (`drop_syms`, `drop_statics`) and `&y` names block 1 (`drop_resolve_y`).
+  Without the retention, `x` would move after `p` and `&y` would name
+  block 0 (`drop_unretained_syms`, `drop_unretained_resolve_y`);
+* `x`'s definition is B's alone after the rewrite (`drop_objDefs`), and
+  A's entry is a declaration with `common` cleared, its type and
+  alignment kept (`drop_decl`);
+* a `static int x = 7;` elsewhere shadows nothing (`static_no_shadow`);
+* **the overridden common stays an entity**: unit A defines the common
+  `x` and never names it; `overrideCommons ["x"]` makes it a retained
+  declaration, so `x` is still a symbol (`override_syms`), has no
+  definition (`override_objDefs`), and is an object of the environment
+  in the interface (`override_objsOf`).
+-/
+
+namespace VerifiedCC.C.SemTestsCommonRewrite
+
+open LeanCFrontend LeanCFrontend.Ast
+open VerifiedCC.C VerifiedCC.C.SemTests VerifiedCC.C.SemTestsLinkAttrs
+
+/-- `int x;`, a common definition. -/
+def gx : GlobalVar := { gv "x" .external .tentative with common := true }
+
+/-- `int y;`, a tentative definition that is not common. -/
+def gy : GlobalVar := gv "y" .external .tentative
+
+/-- `int *p = &y;` (its flattened initialiser: the address of `y`). -/
+def gp : GlobalVar := { gv "p" .external .definition with init := some { typed := .zero, flat := #[.addr "y" 0] } }
+
+/-- `int x = 7;` -/
+def gx7 : GlobalVar := { gv "x" .external .definition with init := some { typed := .zero, flat := #[.int 4 7] } }
+
+theorem isCommonDef_yes : gx.isCommonDef = true := by decide +kernel
+theorem isCommonDef_not_common : gy.isCommonDef = false := by decide +kernel
+theorem isCommonDef_init : ({ gx with init := gx7.init } : GlobalVar).isCommonDef = false := by decide +kernel
+theorem isCommonDef_decl : ({ gx with status := .declaration } : GlobalVar).isCommonDef = false := by decide +kernel
+theorem isCommonDef_definition : ({ gx with status := .definition } : GlobalVar).isCommonDef = false := by decide +kernel
+theorem isCommonDef_internal : ({ gx with linkage := .internal } : GlobalVar).isCommonDef = false := by decide +kernel
+
+/-- Unit A: an unreferenced common `x`, then `y` and `int *p = &y;`;
+unit B: `int x = 7;`. -/
+def LAB : Linked := LOf [unitOf #[gx, gy, gp] #[], unitOf #[gx7] #[]]
+
+theorem shadowed : LAB.shadowedCommons = ["x"] := by decide +kernel
+
+theorem src_syms : LAB.syms = [⟨none, "x"⟩, ⟨none, "y"⟩, ⟨none, "p"⟩] := by decide +kernel
+
+theorem drop_syms : LAB.dropShadowedCommons.syms = [⟨none, "x"⟩, ⟨none, "y"⟩, ⟨none, "p"⟩] := by decide +kernel
+
+theorem drop_statics : LAB.dropShadowedCommons.statics = [⟨none, "x"⟩, ⟨none, "y"⟩, ⟨none, "p"⟩] := by decide +kernel
+
+theorem drop_resolve_y : LAB.dropShadowedCommons.resolve 0 "y" = some 1 := by decide +kernel
+
+/-- The control: the same rewrite without the retention moves `x` after
+`p`, and `&y` would name block 0. -/
+theorem drop_unretained_syms :
+    ({ LAB.dropShadowedCommons with retained := fun _ => [] } : Linked).syms =
+      [⟨none, "y"⟩, ⟨none, "p"⟩, ⟨none, "x"⟩] := by decide +kernel
+
+theorem drop_unretained_resolve_y :
+    ({ LAB.dropShadowedCommons with retained := fun _ => [] } : Linked).resolve 0 "y" = some 0 := by decide +kernel
+
+theorem drop_objDefs :
+    (LAB.dropShadowedCommons.objDefs ⟨none, "x"⟩).map (fun (u, g) => (u, g.status, g.init.isSome)) =
+      [(1, .definition, true)] := by decide +kernel
+
+/-- A's entry is a declaration of `x`, `common` cleared, type and
+alignment kept; B's definition is unchanged. -/
+theorem drop_decl :
+    (LAB.dropShadowedCommons.objDecls ⟨none, "x"⟩).map (fun (u, g) => (u, g.status, g.common, g.align, g.type == gx.type)) =
+      [(0, .declaration, false, 4, true), (1, .definition, false, 4, true)] := by decide +kernel
+
+/-- A `static int x = 7;` in unit B shadows nothing: it is another
+object (C17 6.2.2p2-3). -/
+theorem static_no_shadow :
+    (LOf [unitOf #[gx, gy, gp] #[], unitOf #[{ gx7 with linkage := .internal }] #[]]).shadowedCommons = [] := by decide +kernel
+
+/-- Unit A defines the common `x` and never names it. -/
+def LX : Linked := LOf [unitOf #[gx] #[]]
+
+theorem override_syms : (LX.overrideCommons ["x"]).syms = [⟨none, "x"⟩] := by decide +kernel
+
+theorem override_objDefs : (LX.overrideCommons ["x"]).objDefs ⟨none, "x"⟩ = [] := by decide +kernel
+
+theorem override_objsOf :
+    VerifiedCC.Target.Open.objsOf (LX.overrideCommons ["x"]) = [("x", 4, 4)] := by decide +kernel
+
+/-- The control: without the retention, `x` is no symbol, and no object
+of the interface. -/
+theorem override_unretained_syms :
+    ({ LX.overrideCommons ["x"] with retained := fun _ => [] } : Linked).syms = [] := by decide +kernel
+
+end VerifiedCC.C.SemTestsCommonRewrite

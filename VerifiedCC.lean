@@ -95,6 +95,7 @@ import VerifiedCC.Target.ImageTests
 import VerifiedCC.Target.ElfTests
 import VerifiedCC.Target.PieCommonsTests
 import VerifiedCC.Target.ProviderForTests
+import VerifiedCC.Target.ProviderFitTests
 import VerifiedCC.Spike.LinkedSingle
 import VerifiedCC.IR.Types
 import VerifiedCC.IR.Expr
@@ -523,6 +524,7 @@ import VerifiedCC.Sem.MatchTests
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsCommon
+import VerifiedCC.C.SemTestsCommonRewrite
 import VerifiedCC.C.SemTestsCommonAgree
 import VerifiedCC.C.ObjDefs
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
