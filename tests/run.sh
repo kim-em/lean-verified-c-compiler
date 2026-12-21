@@ -4468,6 +4468,7 @@ sd_case() {  # run the copy: its exit status in sdr, its output in $sd/out
 }
 sd_log() { : > "$sd/lake.log" && [ -f "$sd/lake.log" ]; }       # a fresh, empty Lake log
 sd_nobuild() { [ -f "$sd/lake.log" ] && [ ! -s "$sd/lake.log" ]; }  # no Lake command ran
+sd_tmpempty() { local l; [ -d "$sd/tmp" ] && [ ! -L "$sd/tmp" ] && l=$(ls -A -- "$sd/tmp") && [ -z "$l" ]; }  # the child's TMPDIR kept, and empty
 sd=; sdp=; sd_ok=0
 if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$sdp" ] \
    && sd=$(mktemp -d "$sdp/vcc-sdeps.XXXXXX") && [ -d "$sd" ]; then
@@ -4533,7 +4534,7 @@ if [ "$sd_ok" = 1 ]; then
   if [ -d "$sd/VerifiedCC" ] && [ ! -e "$sp" ] && [ ! -L "$sp" ] && sd_log; then
     sd_case
     if [ "$sdr" -eq 2 ] && has -F "do not build" < "$sd/out" && [ "$(cat "$sd/lake.log")" = "build claimed" ] \
-       && [ ! -e "$sp" ] && [ ! -L "$sp" ] && [ -z "$(ls -A "$sd/tmp")" ]; then
+       && [ ! -e "$sp" ] && [ ! -L "$sp" ] && sd_tmpempty; then
       pass "#1186: statement-deps.sh with its probe path free creates the probe before its first build, and removes it and its scratch directory when it stops"
     else fail "#1186: statement-deps.sh with its probe path free: exit $sdr, lake saw '$(head -2 "$sd/lake.log" | tr '\n' ' ')', probe $( { [ -e "$sp" ] || [ -L "$sp" ]; } && echo left || echo removed): $(head -2 "$sd/out")"; fi
     # TERM during the first build (the fake `lake` signals the script): exit
@@ -4541,7 +4542,7 @@ if [ "$sd_ok" = 1 ]; then
     if : > "$sd/lake.term" && sd_log; then
       sd_case
       if [ "$sdr" -eq 143 ] && [ "$(cat "$sd/lake.log")" = "build claimed" ] && [ ! -e "$sp" ] && [ ! -L "$sp" ] \
-         && [ -z "$(ls -A "$sd/tmp")" ]; then
+         && sd_tmpempty; then
         pass "#1186: statement-deps.sh sent TERM during its first build exits 143 and removes the probe it created"
       else fail "#1186: statement-deps.sh sent TERM: exit $sdr, lake saw '$(head -2 "$sd/lake.log" | tr '\n' ' ')', probe $( { [ -e "$sp" ] || [ -L "$sp" ]; } && echo left || echo removed)"; fi
       rm -f "$sd/lake.term"
