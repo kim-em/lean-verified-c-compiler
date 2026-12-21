@@ -59,7 +59,8 @@ abbrev pcFty : FunType := hxPcFty
 target; unit `u` is the program (so its declarations of `table`, `buf`
 and `hex`, which the accesses consult for `volatile`, are the source's)
 and defines `make_table`, `crc32` and `print_hex` with types compatible
-with the calls'; its names resolve to the blocks `I`, all below `I.n`;
+with the calls'; its names resolve to the blocks `I`, all below `I.n`,
+`buf`'s distinct from the others the proofs use;
 `putchar` has its contract, is never declared `noreturn`, and some
 definition of it agrees with the calls; every contract's precondition
 holds. -/
@@ -84,6 +85,7 @@ structure CLink (L : Linked) (E : EnvSpec) (u : Nat) (I : Ids) : Prop where
   rCr : L.resolve u "crc32" = some I.cr
   rPh : L.resolve u "print_hex" = some I.ph
   globals : ∀ s b, L.resolve u s = some b → b < I.n
+  bufNe : ∀ c ∈ [I.pc, I.ph, I.cr, I.hex, I.tbl, I.chk], c ≠ I.buf
   contract : E.contract "putchar" = Libc.putchar
   noret : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true
   d₀ : ∃ d, PutDef L E u pcFty d
