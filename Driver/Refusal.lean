@@ -57,13 +57,6 @@ inductive RefusalCode where
   pinned frontend types as the expression, where GCC gives `void`
   (`Driver.GnuFold`, issue #997). Lifted with the frontend's fix. -/
   | stmtExprAttr
-  /-- GNU `__alignof__` of an expression that may convert a pointer (a cast,
-  a parenthesised type name, a `?`, an assignment or a call), which the
-  pinned frontend can fold to another alignment than GCC's through a cast
-  of a cast pointer offset (`Driver.FrontendDefect`, issue #899,
-  lean-c-frontend#462): a temporary refusal until the frontend pin that
-  fixes it. -/
-  | alignofExpr
   /-- A GNU `__alignof__` or `__alignof` whose operand has a comma
   (`Driver.AlignofComma`): the pinned frontend folds the alignment of a
   comma expression from its right operand only, where GCC gives another
@@ -85,7 +78,6 @@ def RefusalCode.name : RefusalCode → String
   | .alignofAssign => "alignof-assign"
   | .stmtExprDecl => "stmt-expr-decl"
   | .stmtExprAttr => "stmt-expr-attr"
-  | .alignofExpr => "alignof-expr"
   | .alignofComma => "alignof-comma"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER

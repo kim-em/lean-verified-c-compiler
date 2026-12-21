@@ -181,7 +181,7 @@ an earlier pending write, its conversion would fail at a point where no
 C17 order converts it (`Step.initEarly`, `Red.litPick`; issue #812 splits
 the conversion off). -/
 def convAtWrite : Ast.Expr → Bool
-  | .mk (.conv k _ false _) _ _ _ =>
+  | .mk (.conv k _ false _ _) _ _ _ =>
     match k with
     | .assign | .toBool | .nullToPointer | .pointerToPointer | .intToPointer | .pointerToInt => true
     | _ => false

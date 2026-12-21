@@ -55,7 +55,7 @@ theorem allSub_const {v : Int} {t : QualType} {c : ValueCat} {l : SrcPos} (h : P
     AllSub P (.mk (.intConst v) t c l) := allSub_leaf h fun _ hk => by cases hk
 
 theorem allSub_conv {k : ConvKind} {e : Ast.Expr} {f₁ f₂ : Bool} {t : QualType} {c : ValueCat} {l : SrcPos}
-    (h : P (.mk (.conv k e f₁ f₂) t c l)) (he : AllSub P e) : AllSub P (.mk (.conv k e f₁ f₂) t c l) :=
+    (h : P (.mk (.conv k e f₁ f₂ []) t c l)) (he : AllSub P e) : AllSub P (.mk (.conv k e f₁ f₂ []) t c l) :=
   allSub_node h fun _ hk => by cases hk; exact he
 
 theorem allSub_arith {o : ArithOp} {k : ArithKind} {a b : Ast.Expr} {fe : Bool} {t : QualType} {c : ValueCat}
@@ -93,7 +93,7 @@ theorem va_const {v : Int} {t : QualType} {c : ValueCat} {l : SrcPos} :
 /-- The read of a variable whose block is the same in both memories. -/
 theorem va_rdVar {r : VarRef} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Bool} {cat : ValueCat} {b : BlockId}
     (hb : refBlock X r = some b) (he : m'.blocks b = m.blocks b) :
-    ValsAgree X m' m (.mk (.conv .lvalue (.mk (.var r) t .lvalue l) f₁ f₂) ty cat l') := by
+    ValsAgree X m' m (.mk (.conv .lvalue (.mk (.var r) t .lvalue l) f₁ f₂ []) ty cat l') := by
   refine ⟨?_, ?_, by simp [locVal]⟩
   · simp only [pureVal, readVal, hb]
     split
@@ -122,7 +122,7 @@ theorem va_cmp {o : CmpOp} {k : CmpKind} {a b : Ast.Expr} {fe : Bool} {t : QualT
 block is the same in both memories. -/
 theorem va_decay {r : VarRef} {t pt : QualType} {l l' : SrcPos} {f₁ f₂ : Bool} {cat : ValueCat} {b : BlockId}
     (hrt : runtimeArray t.ty = false) (hb : refBlock X r = some b) (he : m'.blocks b = m.blocks b) :
-    ValsAgree X m' m (.mk (.conv .arrayDecay (.mk (.var r) t .lvalue l) f₁ f₂) pt cat l') := by
+    ValsAgree X m' m (.mk (.conv .arrayDecay (.mk (.var r) t .lvalue l) f₁ f₂ []) pt cat l') := by
   refine ⟨by simp [pureVal, intConvKind], ?_, by simp [locVal]⟩
   simp only [ptrVal, decayPtr, hrt, hb, decayExtent_arrayVar hrt, he]
 
@@ -148,7 +148,7 @@ both memories. -/
 theorem va_loadDeref {p : Ast.Expr} {sb : Bool} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Bool}
     {cat : ValueCat} {b : BlockId} {off : Nat} (hp : ValsAgree X m' m p) (hv : ptrVal X m p = some (.blk b off))
     (he : m'.blocks b = m.blocks b) :
-    ValsAgree X m' m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂) ty cat l') := by
+    ValsAgree X m' m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂ []) ty cat l') := by
   refine ⟨?_, by simp [ptrVal], by simp [locVal]⟩
   simp only [pureVal, hp.2.1, hv]
   split
@@ -162,23 +162,23 @@ end
 
 /-- No read at the node `e₀` may designate an object of block `bx`. -/
 def LA (X : Ctx) (m : Mem) (bx : BlockId) (e₀ : Ast.Expr) : Prop :=
-  ∀ s cst fe ty cat loc, e₀ = .mk (.conv .lvalue s cst fe) ty cat loc → ∀ p, locVal X m s = some p → ¬ PtrIn p bx
+  ∀ s cst fe rp ty cat loc, e₀ = .mk (.conv .lvalue s cst fe rp) ty cat loc → ∀ p, locVal X m s = some p → ¬ PtrIn p bx
 
 section
 variable {X : Ctx} {m : Mem} {bx : BlockId}
 
 theorem loadsAvoid_of {e : Ast.Expr} (h : AllSub (LA X m bx) e) : LoadsAvoid X m bx e :=
-  fun s cst fe ty cat loc hs p hp => h _ hs s cst fe ty cat loc rfl p hp
+  fun s cst fe rp ty cat loc hs p hp => h _ hs s cst fe rp ty cat loc rfl p hp
 
 /-- A node that is no lvalue conversion reads nothing itself. -/
-theorem la_other {e : Ast.Expr} (h : ∀ s cst fe ty cat loc, e ≠ .mk (.conv .lvalue s cst fe) ty cat loc) :
-    LA X m bx e := fun s cst fe ty cat loc he => absurd he (h s cst fe ty cat loc)
+theorem la_other {e : Ast.Expr} (h : ∀ s cst fe rp ty cat loc, e ≠ .mk (.conv .lvalue s cst fe rp) ty cat loc) :
+    LA X m bx e := fun s cst fe rp ty cat loc he => absurd he (h s cst fe rp ty cat loc)
 
 /-- The read of a variable of another block. -/
 theorem la_rdVar {r : VarRef} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Bool} {cat : ValueCat} {b : BlockId}
     (hb : refBlock X r = some b) (hne : b ≠ bx) :
-    LA X m bx (.mk (.conv .lvalue (.mk (.var r) t .lvalue l) f₁ f₂) ty cat l') := by
-  intro s cst fe ty' cat' loc he p hp
+    LA X m bx (.mk (.conv .lvalue (.mk (.var r) t .lvalue l) f₁ f₂ []) ty cat l') := by
+  intro s cst fe rp ty' cat' loc he p hp
   cases he
   simp only [locVal, hb, Option.map_some, Option.some.injEq] at hp
   subst hp
@@ -187,8 +187,8 @@ theorem la_rdVar {r : VarRef} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Boo
 /-- The read through `*p`, `p` pointing into another block. -/
 theorem la_loadDeref {p : Ast.Expr} {sb : Bool} {t ty : QualType} {l l' : SrcPos} {f₁ f₂ : Bool} {cat : ValueCat}
     {b : BlockId} {off : Nat} (hv : ptrVal X m p = some (.blk b off)) (hne : b ≠ bx) :
-    LA X m bx (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂) ty cat l') := by
-  intro s cst fe ty' cat' loc he q hq
+    LA X m bx (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂ []) ty cat l') := by
+  intro s cst fe rp ty' cat' loc he q hq
   cases he
   simp only [locVal, hv, Option.some.injEq] at hq
   subst hq
