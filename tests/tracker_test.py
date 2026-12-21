@@ -672,10 +672,15 @@ check("unblockers.toml: strings is retired",
       "strings" not in ubs and all(r_["unblocker"] != "strings" for r_ in rules))
 check("classify: a literal's object clashing with an assembler name (slice.string) is names",
       gen.classify("slice.string", "a string literal object clashes with a name or another literal of the unit, "
-                   "is empty, has code units the compiler does not emit, is not named `.str.N`, or has "
+                   "is empty, has code units the compiler does not emit, is not named `.str.owner.N`, or has "
                    "`2 ^ 32` code units or more", rules) == "names")
 check("classify: an object named as a literal ('.str.0', names.symbol) is names",
       gen.classify("names.symbol", "the symbol '.str.0' is not an identifier the slice takes", rules) == "names")
+check("classify: a may_alias type (slice.may-alias, and slice.type of a may_alias cast target) is attributes",
+      gen.classify("slice.may-alias", "'g' has a may_alias type, outside the slice", rules) == "attributes"
+      and gen.classify("slice.may-alias", "the structure or union 'S' is defined with may_alias, outside the slice",
+                       rules) == "attributes"
+      and gen.classify("slice.type", "the type 'may_alias int' is outside the slice", rules) == "attributes")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
 check("classify: va_arg and the varargs builtins are varargs-defs",
