@@ -778,10 +778,10 @@ printf '#!/bin/sh\nexec gcc "$@"\n' > "$t/bin/mycc"; chmod +x "$t/bin/mycc"
 # results record that run.py cleared them.
 printf '#!/bin/sh\n[ -z "${CCC_OVERRIDE_OPTIONS+x}${CL+x}${_CL_+x}" ] || echo "$*" >> "%s/envcc.seen"\nexec gcc "$@"\n' "$t" > "$t/bin/envcc"
 chmod +x "$t/bin/envcc"; rm -f "$t/envcc.seen"
-if CCC_OVERRIDE_OPTIONS=O3 CL=/O2 _CL_=-O3 bench/run.sh --cc "$t/bin/envcc" -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 \
+if CCC_OVERRIDE_OPTIONS=O3 CL=/O2 _CL_=-O3 LUA_INIT="error('x')" LUA_INIT_5_4="error('x')" bench/run.sh --cc "$t/bin/envcc" -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 \
      --warmup 0 --out "$rel/envcc.json" > "$t/envcc.log" 2>&1 && [ ! -e "$t/envcc.seen" ] \
-   && json_has "$t/envcc.json" 'd["protocol"]["unset_env"] == ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"] and d["workloads"]["coremark"]'; then
-  pass "run.sh clears CCC_OVERRIDE_OPTIONS, CL and _CL_ for every compiler call, and records them"
+   && json_has "$t/envcc.json" 'd["protocol"]["unset_env"] == ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_", "LUA_INIT", "LUA_INIT_5_4"] and d["workloads"]["coremark"]'; then
+  pass "run.sh clears CCC_OVERRIDE_OPTIONS, CL and _CL_ for every compiler call, and Lua's startup variables, and records them"
 else fail "run.sh CCC_OVERRIDE_OPTIONS: $(cat "$t/envcc.seen" 2>/dev/null | head -2) $(tail -2 "$t/envcc.log")"; fi
 
 # A Clang 16+ whose default configuration file changes what --version
@@ -1191,10 +1191,9 @@ def missing(l):
     m = re.search(r"workloads missing: (.*\S)\s*$", l)
     return {x.strip() for x in m.group(1).split(",")} if m else None
 ls = [l for l in open(sys.argv[1]) if l.startswith("  - ")]
-# At least the library workloads missing, exactly them, and nothing else
-# but stale fingerprints.
-sys.exit(0 if any(missing(l) == lib for l in ls)
-         and all("input fingerprints" in l or missing(l) == lib for l in ls) else 1)' "$t/cpub.txt" "$root"; then
+# Some problem (rc 2), each stale fingerprints or exactly the library
+# workloads missing (once the sample has them, stale fingerprints alone).
+sys.exit(0 if ls and all("input fingerprints" in l or missing(l) == lib for l in ls) else 1)' "$t/cpub.txt" "$root"; then
   pass "compare.py --targets: the checked-in baseline is protocol-grade except for stale input fingerprints and the library workloads it predates"
 else fail "compare.py --targets on the checked-in baseline (rc=$rc): $(grep '^  - ' "$t/cpub.txt" | head -3)"; fi
 no_verdict startload base "host not idle (load average up to 1.20 at the start" "a start load above 1"
@@ -2578,7 +2577,7 @@ while IFS= read -r l; do
     "FAIL: "*) fail "${l#FAIL: }"; pt_n=$((pt_n+1)) ;;
   esac
 done <<< "$pt_out"
-[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 35 ] && pass "tests/bench_pinned_test.py ran all 35 checks" \
+[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 37 ] && pass "tests/bench_pinned_test.py ran all 37 checks" \
   || fail "tests/bench_pinned_test.py (rc=$pt_rc, $pt_n checks): $(printf '%s\n' "$pt_out" | tail -n 3)"
 
 echo "bench: $passes passed, $fails failed"

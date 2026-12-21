@@ -2223,23 +2223,37 @@ try:
         b_ = json.loads(json.dumps(b_))
         b_["workloads"]["fib"]["runtime"]["rel_spread"] = 0.07
         return b_
+    def quiet_(b_):
+        # No noisy workload (the committed clang-O1.json's hanoi is).
+        b_ = json.loads(json.dumps(b_))
+        for w_ in b_["workloads"].values():
+            if isinstance(w_.get("runtime"), dict):
+                w_["runtime"]["rel_spread"] = 0.01
+        return b_
     with open(os.path.join(ROOT, "bench", "results", "clang-O1.json")) as f:
-        c1_ = json.load(f)
-    dg_cases_ = {"ok": {}, "lean-cc busy": {"lean-cc-O1": busy_host_(l1_)}, "gcc busy": {"gcc-O1": busy_host_(g1_)},
-                 "clang busy": {"clang-O1": busy_host_(c1_)}, "gcc noisy": {"gcc-O1": noisy_fib_(g1_)}}
+        c1_ = quiet_(json.load(f))
+    g1q_, l1q_ = quiet_(g1_), quiet_(l1_)
+    c1_hanoi_ = json.loads(json.dumps(c1_))
+    c1_hanoi_["workloads"]["hanoi"]["runtime"]["rel_spread"] = 0.08
+    dg_base_ = {"gcc-O1": g1q_, "clang-O1": c1_, "lean-cc-O1": l1q_}
+    dg_cases_ = {t_: dict(dg_base_, **v_) for t_, v_ in {
+        "ok": {}, "lean-cc busy": {"lean-cc-O1": busy_host_(l1q_)}, "gcc busy": {"gcc-O1": busy_host_(g1q_)},
+        "clang busy": {"clang-O1": busy_host_(c1_)}, "gcc noisy": {"gcc-O1": noisy_fib_(g1q_)},
+        "clang noisy hanoi": {"clang-O1": c1_hanoi_}}.items()}
     dg_ = {}
     for tag_, repl_ in dg_cases_.items():
         d_ = os.path.join(work, "busy", tag_.replace(" ", "-"))
         os.makedirs(d_, exist_ok=True)
         files_ = []
         for f_ in benchfiles + clangfiles + leanfiles:
+            # Every file without noisy workloads but as the case says.
             n_ = os.path.basename(f_)[:-len(".json")]
-            if n_ in repl_:
-                with open(os.path.join(d_, n_ + ".json"), "w") as f:
-                    json.dump(repl_[n_], f)
-                files_.append(os.path.join(d_, n_ + ".json"))
-            else:
-                files_.append(f_)
+            if n_ not in repl_:
+                with open(f_) as f:
+                    repl_[n_] = quiet_(json.load(f))
+            with open(os.path.join(d_, n_ + ".json"), "w") as f:
+                json.dump(repl_[n_], f)
+            files_.append(os.path.join(d_, n_ + ".json"))
         with contextlib.redirect_stdout(io.StringIO()):
             gen.main(["--results", rpath, "--out", os.path.join(d_, "site"), "--bench"] + files_)
         idx_ = open(os.path.join(d_, "site", "index.html"), encoding="utf-8").read()
@@ -2248,13 +2262,15 @@ try:
         cells_ = [c_ for c_ in re.findall(r'(?s)<td class="num">(.*?)</td>', row_) if "#bench-measured-fib" in c_]
         dg_[tag_] = (idx_, ['†</a></sup>' in c_ for c_ in cells_], page_)
     check("generate: the index lists the files its runtime ratios come from, and marks † (linking that list) exactly "
-          "the ratios from a file that is not protocol-grade or of a noisy runtime, numerator or baseline "
+          "the ratios from a file that is not protocol-grade or with a noisy runtime (of any workload), numerator or "
+          "baseline "
           f"(marks: {[(t_, v_[1]) for t_, v_ in dg_.items()]})",
           all('<p id="runtime-files">' in v_[0] and "lean-cc -O1: <code>lean-cc-O1.json</code>" in v_[0]
               for v_ in dg_.values())
           and dg_["ok"][1] == [False, False] and dg_["lean-cc busy"][1] == [True, True]
           and dg_["gcc busy"][1] == [True, False] and dg_["clang busy"][1] == [False, True]
-          and dg_["gcc noisy"][1] == [True, False]
+          and dg_["gcc noisy"][1] == [True, False] and dg_["clang noisy hanoi"][1] == [False, True]
+          and "clang -O1: noisy hanoi (spread 8.0%, limit 5%)" in dg_["clang noisy hanoi"][0]
           and '<a href="#runtime-files">†</a>' in dg_["gcc busy"][0]
           and "gcc -O1: noisy (spread 7.0%, limit 5%)" in dg_["gcc noisy"][0]
           and "not protocol-grade</strong>: " in dg_["gcc busy"][0] and "not protocol-grade</strong>" not in dg_["ok"][0])
@@ -2584,10 +2600,14 @@ try:
     with open(os.path.join(ROOT, "bench", "results", "clang-O1.json")) as f:
         cm_clang_ = json.load(f)["workloads"]["coremark"]["runtime"]["median"]
     cm_vs_clang_ = f'{fake["workloads"]["coremark"]["runtime"]["median"] / cm_clang_:.2f}×'
+    # (The committed clang -O1 file has a noisy hanoi, so its ratios are
+    # marked †: a protocol-grade file has no noisy workload.)
     check("generate: with lean-cc benchmark results, the index's runtime ratios against gcc -O1 and clang -O1",
-          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×" and cells[5] == cm_vs_clang_
+          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×" and cells[5] == cm_vs_clang_ + "†"
           and '<td class="num"><a href="p/coremark.html#bench-measured-coremark">1.00×</a></td>' in row
-          and f'<td class="num"><a href="p/coremark.html#bench-measured-coremark">{cm_vs_clang_}</a></td>' in row)
+          and re.search(rf'<td class="num"><a href="p/coremark\.html#bench-measured-coremark">{re.escape(cm_vs_clang_)}'
+                        r'</a><sup title="not protocol-grade: clang -O1: noisy hanoi \(spread [^"]*">'
+                        r'<a href="#runtime-files">†</a></sup></td>', row))
     rtab2_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx2)
     check("generate: with lean-cc benchmark results, the Refused table still has no runtime or compile-time column",
           rtab2_ is not None and "evil" in rtab2_.group(1) and 'class="num"' not in rtab2_.group(1)
@@ -5417,6 +5437,16 @@ try:
           and gen.pair_problem(bb, lean_key, base_key, "embench-md5sum", True) is None
           and gen.pair_repo_inputs(g1, dict(g1, cflags=["-O1", "-I", "x"]), "coremark") == gen.repo_inputs()
           and gen.pair_repo_inputs(g1, g1, "coremark") == [])
+    lua_ue_ = dict(g1["protocol"], unset_env=["CCC_OVERRIDE_OPTIONS", "CL", "_CL_", "LUA_INIT", "LUA_INIT_5_4"])
+    bb = bset_of(variant(protocol=lua_ue_))
+    bb_lua_ok_ = gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+    bb[base_key] = {"runtime": [dict(g1, protocol=lua_ue_)], "size": []}
+    check("pair_problem: a Lua runtime is compared only when both files record Lua's startup variables removed "
+          "(sizes and other workloads regardless)",
+          bb_lua_ok_ == "Lua's startup code (LUA_INIT) not recorded as removed"
+          and gen.pair_problem(bb, lean_key, base_key, "lua-tables", True) is None
+          and gen.pair_problem(bset_of(variant(protocol=lua_ue_)), lean_key, base_key, "lua-tables", False) is None
+          and gen.pair_problem(bset_of(variant(protocol=lua_ue_)), lean_key, base_key, "coremark", True) is None)
     bb = bset_of(variant(protocol={k: v for k, v in g1["protocol"].items() if k != "inputs"}))
     check("pair_problem: a file without input fingerprints says so",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
@@ -5482,8 +5512,11 @@ try:
         runpy_ = f.read()
     check("bench/run.py: clears CCC_OVERRIDE_OPTIONS, CL and _CL_ before any compiler runs, and records them "
           "(protocol.unset_env)",
-          'UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]' in runpy_ and "unset_env=list(UNSET_ENV)," in runpy_
-          and re.search(r"def main\(\):\n    for v in UNSET_ENV:\n        os\.environ\.pop\(v, None\)\n", runpy_))
+          'UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]' in runpy_
+          and 'RUN_UNSET_ENV = ["LUA_INIT", "LUA_INIT_5_4"]' in runpy_
+          and "unset_env=UNSET_ENV + RUN_UNSET_ENV," in runpy_
+          and re.search(r"def main\(\):\n    for v in UNSET_ENV \+ RUN_UNSET_ENV:\n        os\.environ\.pop\(v, None\)\n",
+                        runpy_))
     check("other_flags: Clang's --no-default-config, in cflags or ldflags, is not a flag difference from lean-cc's",
           gen.other_flags(dict(cflags=["--no-default-config", "-O2", "-Wall"], ldflags=["--no-default-config"]))
           == gen.other_flags(dict(cflags=["-O1", "-Wall"], ldflags=[])))
@@ -7159,7 +7192,9 @@ fp_bad_ = {
     "sizes that are not a record": dict(fp_good_, **{"gcc-Os-size.json": fp_wl_("gcc-Os-size", size=[1])}),
     "a workload entry that is not a record": dict(fp_good_, **{"gcc-O1.json": fp_top_(
         "gcc-O1", workloads=dict(json.loads(fp_res_("gcc-O1", "g"))["workloads"], fib=1))}),
-    "no workloads": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", workloads={})}),
+    "no outcomes": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", workloads={}, failures={})}),
+    "a workload both measured and failed": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", failures={
+        next(iter(json.loads(fp_res_("gcc-O1", "g"))["workloads"])): "compile failed (1)"})}),
     "a failure that is not text": dict(fp_good_, **{"lean-cc-O1.json": fp_top_("lean-cc-O1", failures={"fib": 1})}),
     "a results file without a date": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", date=None)}),
     "a results file of another run": dict(fp_good_, **{"gcc-O1.json": fp_top_(
@@ -7183,6 +7218,12 @@ fp_bad_ = {
 }
 fp_badres_ = {w_: raises(lambda f_=f_: fp.check_artifact(fp.unpack(fp_zip_(f_))), (ValueError, KeyError, TypeError))
               for w_, f_ in fp_bad_.items()}
+fp_allref_ = json.loads(fp_res_("lean-cc-O1", "g"))
+fp_allref_["failures"] = dict(fp_allref_["failures"], **{k_: "compile failed (1)" for k_ in fp_allref_["workloads"]})
+fp_allref_["workloads"] = {}
+check("fetch_pinned: a lean-cc file of refusals only (every workload a recorded failure) is a measurement",
+      fp.check_artifact(fp.unpack(fp_zip_(dict(fp_good_, **{"lean-cc-O1.json": json.dumps(fp_allref_)}))))["set"]
+      == "index")
 check("fetch_pinned: an artefact is read only as the workflow run that made it, and the nightly protocol is run.sh's "
       "defaults (the committed results' recipe)",
       fp.check_artifact(fp.unpack(fp_zip_(fp_good_)), FP_RUN_)["set"] == "index"
@@ -7221,6 +7262,32 @@ fp_paths4_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch4"),
                                   {110: fp_zip_(fp_files_("full", "full")), 120: fp_zip_({"evil.sh": "x"}),
                                    130: bytes(fp_dz_)}),
                       log=fp_log_.append)
+# A member in a compression method zipfile cannot read, and an encrypted
+# member: the headers' method and flags of a stored zip changed.
+def fp_patch_zip_(raw_, method_=None, flags_=None):
+    raw_ = bytearray(raw_)
+    for sig_, moff_, foff_ in ((b"PK\x03\x04", 8, 6), (b"PK\x01\x02", 10, 8)):
+        i_ = raw_.find(sig_)
+        while i_ >= 0:
+            if method_ is not None:
+                raw_[i_ + moff_:i_ + moff_ + 2] = method_.to_bytes(2, "little")
+            if flags_ is not None:
+                raw_[i_ + foff_:i_ + foff_ + 2] = flags_.to_bytes(2, "little")
+            i_ = raw_.find(sig_, i_ + 4)
+    return bytes(raw_)
+
+
+fp_odd_ = bytes(fp_zip_(fp_files_("full", "x")))
+fp_paths8_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch8"),
+                      get=fp_api_([fp_run_(11, "a"), fp_run_(12, "b"), fp_run_(13, "c")],
+                                  {11: fp_ok_, 12: fp_ok_, 13: fp_ok_},
+                                  {11: fp_art_(11, 110), 12: fp_art_(12, 120), 13: fp_art_(13, 130)},
+                                  {110: fp_zip_(fp_files_("full", "full")), 120: fp_patch_zip_(fp_odd_, method_=99),
+                                   130: fp_patch_zip_(fp_odd_, flags_=1)}),
+                      log=fp_log_.append)
+check("fetch_pinned: an artefact in a compression method zipfile cannot read, or encrypted, is skipped",
+      {os.path.basename(os.path.dirname(x_)) for x_ in fp_paths8_} == {"11"}
+      and any("run 12: skipped" in l_ for l_ in fp_log_) and any("run 13: skipped" in l_ for l_ in fp_log_))
 check("fetch_pinned: a malformed or damaged artefact is skipped, and an older one read",
       {os.path.basename(os.path.dirname(x_)) for x_ in fp_paths4_} == {"11"}
       and any("run 12: skipped" in l_ for l_ in fp_log_) and any("run 13: skipped" in l_ for l_ in fp_log_))

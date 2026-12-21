@@ -497,6 +497,46 @@ def compile_input_records(arg, bdir):
     return list(dict.fromkeys(recs))
 
 
+def compared_inputs(w):
+    """The REPO_INPUTS that workload W's build and run read, as far as this
+    table says, on which the tracker compares two results files
+    (scripts/tracker/generate.py workload_repo_inputs): W's repository
+    sources and arguments, the REPO_INPUTS in a repository include
+    directory of W, the headers among them beside a repository source
+    (which it can include as "..."), and the REPO_INPUTS beside a
+    repository argument (a Lua script may load its siblings)."""
+    repo = lambda xs: [x[1] for x in xs if isinstance(x, (list, tuple)) and x[0] == "repo"]
+    used = repo(w["srcs"]) + repo(w.get("args", []))
+    incs = set(repo(w.get("incs", [])))
+    srcdirs = {os.path.dirname(x) for x in repo(w["srcs"])}
+    argdirs = {os.path.dirname(x) for x in repo(w.get("args", []))}
+    return sorted(set(used) | {x for x in REPO_INPUTS if os.path.dirname(x) in incs | argdirs
+                               or (x.endswith(".h") and os.path.dirname(x) in srcdirs)})
+
+
+QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', re.M)
+
+
+def check_quoted_includes(repo=None):
+    """Each `#include "..."` of a repository source that names a file
+    beside it (relative to the including file, where GCC and Clang look
+    first) names one of the inputs the tracker compares (compared_inputs).
+    Else Failure."""
+    repo = repo or REPO
+    for w in WORKLOADS:
+        ok = set(compared_inputs(target_mode(w)))
+        for root, src in w["srcs"]:
+            if root != "repo":
+                continue
+            with open(os.path.join(repo, src), encoding="utf-8", errors="replace") as f:
+                names = QUOTED_INCLUDE.findall(f.read())
+            for n in names:
+                rel = os.path.normpath(os.path.join(os.path.dirname(src), n))
+                if os.path.exists(os.path.join(repo, rel)) and rel not in ok:
+                    raise Failure(f"{src} includes \"{n}\" ({rel}), which workload {w['name']} is not "
+                                  f"compared on (bench/run.py compared_inputs)")
+
+
 def check_repo_include_dirs(repo=None):
     """The repository directories a quoted #include can search hold only
     fingerprinted files (REPO_INPUTS): an explicit -I directory exactly its
@@ -926,6 +966,10 @@ def host_info(cpu):
 # environment before any compiler runs, and recorded as removed
 # (protocol.unset_env), so a results file shows the check was applied.
 UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]
+# Inputs of a workload's run that the environment can name: the Lua
+# interpreter's startup code (LUA_INIT_5_4, else LUA_INIT, a chunk or an
+# @file it runs first). Removed and recorded the same way.
+RUN_UNSET_ENV = ["LUA_INIT", "LUA_INIT_5_4"]
 
 
 def source_info():
@@ -954,7 +998,7 @@ def source_info():
 
 
 def main():
-    for v in UNSET_ENV:
+    for v in UNSET_ENV + RUN_UNSET_ENV:
         os.environ.pop(v, None)
     ap = argparse.ArgumentParser(
         prog="bench/run.sh", allow_abbrev=False,
@@ -1101,11 +1145,12 @@ def main():
                       # (BENCH_MANIFEST overrides it only in the tests).
                       manifest=os.environ.get("BENCH_MANIFEST", "tests/MANIFEST"),
                       inputs=input_fingerprints(),
-                      unset_env=list(UNSET_ENV),
+                      unset_env=UNSET_ENV + RUN_UNSET_ENV,
                       doc="docs/BENCHMARKS.md"),
         workloads={}, failures={})
     try:
         check_repo_include_dirs()
+        check_quoted_includes()
     except Failure as e:
         print(f"run.sh: {e}", file=sys.stderr)
         return 2

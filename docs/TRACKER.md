@@ -374,8 +374,10 @@ shown with "a commit not recorded" or without a run link. A file whose
 recorded load averages break the protocol's idle rule (docs/BENCHMARKS.md,
 *Quiet host*) is said to be not protocol-grade there, and each runtime
 ratio it gives, on the index and on the program page, is marked †, as is
-a runtime ratio of a workload that is noisy in either file (a spread
-over 5%, docs/BENCHMARKS.md, *Variance*).
+every runtime ratio from a file with a noisy workload (a spread over 5%;
+a protocol-grade result has none, docs/BENCHMARKS.md, *Variance*), the
+noisy workloads named in the mark's title. A Lua runtime is compared only
+when both files record Lua's startup variables removed (below).
 
 ## What the runtimes measure
 
@@ -493,9 +495,10 @@ absence of, its recorded `reps`; a
 missing or negative `warmup` is said to be so); for a workload whose
 expected value it recorded (`check: recorded`), that the value was taken
 from the first run of the measured recipe, which passed the other output checks, and
-the later runs had to match it; for the Lua workloads, that startup code
-named by `LUA_INIT_5_4` or `LUA_INIT` would run in each timed process and
-is not checked; a fingerprint
+the later runs had to match it; for the Lua workloads, that bench/run.py
+removes the startup code variables `LUA_INIT_5_4` and `LUA_INIT` and
+records that (`protocol.unset_env`), a file that does not record it may
+have run such code, and its Lua runtimes are not compared; a fingerprint
 that is not a SHA-256 counts as missing; and include directories or headers its
 CFLAGS add are named, as the fingerprints do not cover them. `bench/expected.tsv`, which the runs' outputs are checked
 against for the warm-up and timed runs (all but a first run of the

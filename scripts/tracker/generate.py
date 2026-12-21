@@ -442,16 +442,7 @@ def workload_repo_inputs(workload):
     ws = [w for w in bench_run().WORKLOADS if w["name"] == workload]
     if not ws:
         return repo_inputs()
-    w = bench_run().target_mode(ws[0])
-    repo = lambda xs: [x[1] for x in xs if isinstance(x, (list, tuple)) and x[0] == "repo"]
-    used = repo(w["srcs"]) + repo(w.get("args", []))
-    incs = set(repo(w.get("incs", [])))
-    srcdirs = {os.path.dirname(x) for x in repo(w["srcs"])}
-    # A repository file given as an argument may load its siblings (a Lua
-    # script, through LUA_INIT or require): every REPO_INPUT beside one.
-    argdirs = {os.path.dirname(x) for x in repo(w.get("args", []))}
-    return sorted(set(used) | {x for x in repo_inputs() if os.path.dirname(x) in incs | argdirs
-                               or (x.endswith(".h") and os.path.dirname(x) in srcdirs)})
+    return bench_run().compared_inputs(bench_run().target_mode(ws[0]))
 
 
 # The options that add a directory or file to the preprocessor's search,
@@ -529,6 +520,9 @@ def pair_problem(bench, new_key, base_key, workload, timed):
         return "different builds or arguments"
     if timed and (not isinstance(wa.get("args"), list) or wa.get("args") != wb.get("args")):
         return "different builds or arguments"
+    if timed and wa.get("suite") == "Lua" and not all(
+            set(bench_run().RUN_UNSET_ENV) <= set(x.get("protocol", {}).get("unset_env") or []) for x in (a, b)):
+        return "Lua's startup code (LUA_INIT) not recorded as removed"
     return None
 
 
@@ -572,8 +566,9 @@ PROGRAM_FILES_ID = "results-files"
 def ratio_grade(bench, new_key, base_key, workload, timed):
     """Why the ratio of WORKLOAD's measurements under NEW_KEY and BASE_KEY
     is not protocol-grade: for a runtime, a file whose host was not quiet
-    (grade_problem) or whose runtime of the workload is noisy; [] if it is
-    (a size does not depend on the host's load)."""
+    (grade_problem) or with a noisy runtime of any workload (a
+    protocol-grade result has none: docs/BENCHMARKS.md, Variance); [] if
+    it is (a size does not depend on the host's load)."""
     if not timed:
         return []
     out = []
@@ -584,9 +579,11 @@ def ratio_grade(bench, new_key, base_key, workload, timed):
         g = grade_problem(f)
         if g:
             out.append(f"{' '.join(k)}: {g}")
-        sp = ((measured(f, workload) or {}).get("runtime") or {}).get("rel_spread")
-        if isinstance(sp, (int, float)) and not isinstance(sp, bool) and sp > NOISY_SPREAD:
-            out.append(f"{' '.join(k)}: noisy (spread {sp:.1%}, limit {NOISY_SPREAD:.0%})")
+        for wn in sorted(f.get("workloads") or {}, key=lambda n: (n != workload, n)):
+            sp = ((measured(f, wn) or {}).get("runtime") or {}).get("rel_spread")
+            if isinstance(sp, (int, float)) and not isinstance(sp, bool) and sp > NOISY_SPREAD:
+                out.append(f"{' '.join(k)}: noisy {'' if wn == workload else wn + ' '}"
+                           f"(spread {sp:.1%}, limit {NOISY_SPREAD:.0%})")
     return out
 
 
@@ -1532,10 +1529,11 @@ def bench_measured_html(p, bench, results, ctx):
         for c in calls:
             ul.append(f"<li>{c}</li>")
         if any(s.get("record") == "lua" for s in rec_srcs):
-            ul.append("<li>The Lua interpreter also runs, inside each timed process, any startup code that "
-                      "<code>LUA_INIT_5_4</code> (or, if that is unset, <code>LUA_INIT</code>) names in bench/run.py's environment (it "
-                      "does not pass <code>-E</code>); the results files do not record the environment, so this is "
-                      "not checked.</li>")
+            ul.append("<li>The Lua interpreter runs, inside each timed process, any startup code that "
+                      "<code>LUA_INIT_5_4</code> (or, if that is unset, <code>LUA_INIT</code>) names; bench/run.py "
+                      "removes both from its environment and records that (<code>protocol.unset_env</code>). "
+                      "A file that does not record it (an older one) may have run such code, and its Lua runtimes "
+                      "are not compared.</li>")
         # What the results files recorded against the collection's
         # revision: a build, arguments, untimed runs or repository input
         # that differs is named; the third-party files are pinned by

@@ -145,10 +145,13 @@ def check_outcomes(n, b, size):
             raise ValueError(f"{n}: workload {wn!r} has malformed sizes")
         if size and sz is None:
             raise ValueError(f"{n}: workload {wn!r} has no sizes")
-    if not b["workloads"]:
-        raise ValueError(f"{n} records no workload")
-    if not all(isinstance(v, str) for v in b.get("failures", {}).values()):
+    fails = b.get("failures", {})
+    if not b["workloads"] and not fails:
+        raise ValueError(f"{n} records no outcome")
+    if not all(isinstance(v, str) for v in fails.values()):
         raise ValueError(f"{n}: its failures are malformed")
+    if set(b["workloads"]) & set(fails):
+        raise ValueError(f"{n}: {sorted(set(b['workloads']) & set(fails))} both measured and failed")
 
 
 def check_artifact(files, run_url=None):
@@ -272,7 +275,10 @@ def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
         try:
             files = unpack(get(f"/repos/{repo}/actions/artifacts/{aid}/zip", raw=True))
             prov = check_artifact(files, f"{SERVER}/{repo}/actions/runs/{rid}")
-        except TRANSPORT + (KeyError, TypeError, AttributeError, zipfile.BadZipFile, zlib.error, EOFError) as e:
+        except TRANSPORT + (KeyError, TypeError, AttributeError, zipfile.BadZipFile, zlib.error, EOFError,
+                            NotImplementedError, RuntimeError) as e:
+            # (NotImplementedError: a compression method zipfile cannot
+            # read; RuntimeError: an encrypted member.)
             log(f"fetch_pinned: run {rid}: skipped ({e})")
             continue
         if chosen and prov["set"] != "full":

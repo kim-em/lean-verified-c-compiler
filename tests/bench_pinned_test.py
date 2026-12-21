@@ -438,10 +438,49 @@ qs_dir = raises_failure(lambda: run.check_repo_include_dirs(qs))
 os.rmdir(os.path.join(qs, "bench", "libs", "sub"))
 open(os.path.join(qs, "scripts", "tracker", "classics", "x.h"), "w").close()
 qs_cls = raises_failure(lambda: run.check_repo_include_dirs(qs))
+# Quoted includes: resolved beside the including file, each must be an
+# input the workload is compared on.
+def qi(text):
+    with open(os.path.join(qs, "bench", "libs", "bcon-aes.c"), "w") as f:
+        f.write(text)
+    return not raises_failure(lambda: run.check_quoted_includes(qs))
+
+
+check("run.py: a quoted #include of a repository file beside the source must be one the workload is compared on "
+      "(a header of its directory: yes; another directory's, or a .c file: no; one not beside it: not checked)",
+      qi('#include "bench_lib.h"\n#include "aes.h"\n') and not qi(' #  include "../embench/support.h"\n')
+      and not qi('#include "bcon-md5.c"\n') and qi('#include <stdio.h>\n'))
+with open(os.path.join(qs, "bench", "libs", "bcon-aes.c"), "w") as f:
+    f.write("")
 check("run.py: a header or directory beside a repository source that is not fingerprinted is refused (a quoted "
       "#include searches there first); other files there are not",
       qs_ok and qs_ok2 and qs_hdr and qs_dir and qs_cls)
 out_ok = "kat: ok (3 checks)\npasses 3000 result 00ff buffer 0123abcd\n"
+# Each library workload's registered check (Bench.check with its own
+# spec), against an expected digest of OUT_OK.
+import argparse as _ap  # noqa: E402
+import hashlib as _hl  # noqa: E402
+chk = object.__new__(run.Bench)
+chk.a = _ap.Namespace(update_expected=False)
+chk.log = lambda m: None
+out_mut = out_ok.replace("result 00ff", "result 00fe")
+
+
+def lib_check(w, text):
+    path = os.path.join(SCRATCH, "lib-check.out")
+    with open(path, "w") as f:
+        f.write(text)
+    chk.expected = {w["name"]: _hl.sha256(out_ok.encode()).hexdigest()}
+    try:
+        return chk.check(w, w["check"], path)
+    except run.Failure as e:
+        return "WRONG OUTPUT" if "WRONG OUTPUT" in str(e) else "malformed"
+
+
+lib_res = {w["name"]: [lib_check(w, t) for t in (out_ok, "kat md5: FAILED\n" + out_ok, out_mut)] for w in libs}
+check("library workloads: each one's registered check passes its expected output, and refuses a malformed output "
+      "and a same-shape output of another digest",
+      all(v == ["ok", "malformed", "WRONG OUTPUT"] for v in lib_res.values()) and len(lib_res) == 19)
 check("library workloads: the output check takes the drivers' whole output and nothing else",
       re.search(run.LIB_OUTPUT, out_ok) is not None
       and not re.search(run.LIB_OUTPUT, "kat md5: FAILED\n" + out_ok)
