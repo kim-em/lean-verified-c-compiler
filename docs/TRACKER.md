@@ -921,13 +921,24 @@ program has:
   unit's tokens come from, each refused unless an existing absolute file;
   the unit also depends on headers of macros only, which it does not
   name);
-* **its statements** (`Spec.lean`): the C theorem, that in the open
-  semantics of the unit (`C.openLTS`), from every initial state, in the
-  environment `Common.env` (`putchar`'s contract and a hosted program's
-  top-level caller, `VerifiedCCSpec/C/Libc.lean`, trusted), no execution
-  has undefined behaviour and every behaviour `Common.Says` the fact: the
-  characters the program passes to `putchar` (`Common.text`, the bytes
-  the calls attempt) have the property (for fib, `Common.Piece '\n' 38
+* **its statements** (`Spec.lean`): the C theorem, that for every choice
+  of options of the units (`Common.UnitOpts`: C17, distinct unit tags) the
+  link is well formed, the world fits it (`Common.WorldFits`: `putchar`
+  only, no `stdin`, `int main(void)` defined once, and a link whose
+  startup the proofs construct, `Common.StartupClass`), the fact is not
+  vacuous (`Common.Realizable`: some execution calls `main` in and
+  returns with no failed output call), and in the open semantics of the
+  units (`C.openLTS`), from every initial state whose symbol addresses
+  `syms` are the startup memory's (`Common.SymsAt`), in the world's
+  environment (`Common.envOf`: `putchar`'s contract, every other function
+  unconstrained, and a hosted program's top-level caller that calls in
+  only at `main`'s address, `Libc.hostedTopAt`;
+  `VerifiedCCSpec/C/Libc.lean`, trusted), no execution has undefined
+  behaviour, every library call is to `putchar` (`Common.CallsOK`), and
+  every behaviour `Common.Says` the fact: the bytes the responses of the
+  output calls wrote to `stdout` (`Common.written`, cut at the first
+  response that reports an error, `Common.OutFailed`) have the property
+  (for fib, `Common.Piece '\n' 38
   "39088169"`: line 38, counting from 0, is `39088169`; for hanoi,
   built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
   number, the moves for 27 discs, is `2 ^ 27 - 1`; for rgb,
@@ -947,20 +958,22 @@ program has:
   character view converted back to a pointer to the word; for records,
   `Common.Piece '\n' 0 "a0ac0164"`: the same for an array of
   structures, `checksum` reading each record's `key` and `val` members
-  through the pointer converted back to a pointer to the structure), or, where the
-  environment broke its contract, or idled for ever in a call of
-  `putchar`, those passed before are a prefix of characters that have
-  it, or the environment stopped before calling the program in (nothing
-  else: in particular no divergence of the program's own); and the
-  machine-code corollary, that every behaviour of the linked, loaded
+  through the pointer converted back to a pointer to the structure; and
+  the others' facts in theorems.toml, heapsort's a word of a line,
+  `Common.Word`), or, where an output call failed, where the
+  environment broke its contract, or idled for ever in a call, those
+  written before are a prefix of a text of bytes that has it, or the
+  environment stopped before calling the program in (nothing else: in
+  particular no divergence of the program's own); and the machine-code
+  corollary, that every behaviour of the linked, loaded
   machine code is, through the boundary relation, a source behaviour that
   says the fact, or extends a prefix after which the environment broke
   its contract, or is a stack-exhaustion fault after a prefix of one.
-  Each is `Common.CSpecOf program FACT` or `Common.MachineSpecOf program
-  FACT` (`TrackerTheorems/Statements.lean`). The fact is about the
-  characters the program passes to `putchar`, not that each was written:
-  `putchar` may fail (`EOF`), and what startup and `exit` write is not
-  constrained. The output on descriptor 1 that `putchar`'s responses
+  Each is `Common.CSpecOf [program] {} FACT` or `Common.MachineSpecOf
+  [program] {} FACT` (`TrackerTheorems/Statements.lean`; the machine
+  corollary's witness meets `CallsOK` too). The fact is about the bytes
+  the calls of `putchar` wrote, up to the first that failed (`EOF`);
+  what startup and `exit` write is not counted. The output on descriptor 1 that `putchar`'s responses
   record is the stream `stdout`'s (the contract's reading, so a buffered
   C library keeps it: call by call, the bytes each call wrote to the
   stream, not what reaches the file, which a later write error may
@@ -1003,23 +1016,27 @@ program has:
   startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
-  in as a function the startup can call with no arguments, which for each
-  program its proof shows is `main` (fib's `callIn_main`);
-* **its proofs**: the full description first, `Common.Outcome` of the
+  in at `main`'s address, which `SymsAt` ties to `main`'s block;
+* **its proofs**: the full description first, `Common.Outcome {}` of the
   program's whole output (fib's `c_run` and `machine_run`: the run, the
-  call in, exactly the calls of `putchar` with the output's characters,
-  in order, each returning as its contract allows, then the return of 0
+  call in, a segment of calls of `putchar` whose pieces are the output's
+  characters, in order, each writing its character or failing with a
+  prefix of it (`Common.Seg`), then the return of 0
   and the `.exit 0` response; the environment stopping at the top level; or a breach,
   whose trace ends with the breaching event, or an idle call of
   `putchar`, after a prefix of the run), from which the fact follows
-  (`Common.says_of_outcome`, `TrackerTheorems/Says.lean`); the full
+  (`Common.says_of_outcome`, `TrackerTheorems/Says.lean`), the fact
+  itself proved about the row's model in its math module (`Math.lean`,
+  importing no semantics); the full
   description by a derivation of `Run.Reach` (every
   execution reaches a final state through states of an invariant, but for
   the environment's waits), composed one function at a time, with the
   program logic (`VerifiedCCLogic`) and the library's own lemmas
   (`TrackerTheorems/Logic`), the part that does not depend on the program
   stated once (`TrackerTheorems/Top`: a program supplies its link facts,
-  facts of its startup memory, and `main`'s proof, `Top.Facts`); the corollary from it and
+  facts of its startup memory, and `main`'s proof, `Top.Facts`, from
+  which `Top` also proves `CallsOK` and, on the startup memory
+  `Top.startMem`, `Realizable`); the corollary from it and
   `Main.compile_safe`, with the image's placement of the startup blocks
   consistent (`Main.pin_consistent`) and the C theorem's start
   (`Top.reach_init`) taken from a startup memory with the image's placement
@@ -1047,8 +1064,9 @@ with the same arguments, `TrackerTheorems/Statements.lean`: those,
 trusts), with each `program` its `ast` module's and `W` the row's `world`
 module's `world` (or `{}`), whose start is `.main` and whose `libc` is
 the row's (that it fits the units, `Common.WorldFits`, is a conjunct the
-proof proves); FACT is `Common.Says W (Common.Piece SEP K S)` with literal
-arguments and a non-empty S; a proved row names its `math` module, whose import
+proof proves); FACT is `Common.Says W (Common.Piece SEP K S)` or
+`Common.Says W (Common.Word LSEP L WSEP N S)`, with literal arguments and
+a non-empty S; a proved row names its `math` module, whose import
 closure has none of the semantics, and its `fact`, a theorem declared
 there that both proofs use, as written (`RUN.mono (Common.says_of_outcome
 _ fact)`); and each proof a theorem whose declared type is that
