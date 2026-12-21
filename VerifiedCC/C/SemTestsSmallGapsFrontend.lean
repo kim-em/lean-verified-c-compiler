@@ -88,7 +88,7 @@ def isNullptr (e : Ast.Expr) : Bool := match e.ty.ty with
 `nt x; x = 0; return nullptr == nullptr;` (`nt` is `nullptr_t`). -/
 def nullptrShapes (ss : List Stmt) : List Bool := ss.map fun
   | .init _ steps => steps.isEmpty
-  | .expr (.mk (.assign l (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _) rt _ _)) _ _ _) =>
+  | .expr (.mk (.assign l (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _ _) rt _ _)) _ _ _) =>
     isNullptr l && match rt.ty with
       | .nullptr => true
       | _ => false
@@ -211,7 +211,7 @@ theorem frontend_noreturn_cross_unit : True := by
 /-- A `cast` conversion to the type of its operand, a pointer or a
 structure. -/
 def identityCast : Stmt → Option Bool
-  | .ret (some (.mk (.conv .cast e _ _) ty _ _)) => some (match e.ty.ty, ty.ty with
+  | .ret (some (.mk (.conv .cast e _ _ _) ty _ _)) => some (match e.ty.ty, ty.ty with
     | .pointer q, .pointer q' => qtCompat q q'
     | .composite c, .composite c' => c == c'
     | _, _ => false)
@@ -227,7 +227,7 @@ theorem frontend_identity_cast : True := by
 /-- The conversion of a `return`'s value: its kind and its source and
 destination types. -/
 def retConv : Stmt → Option (ConvKind × CType × CType)
-  | .ret (some (.mk (.conv k e _ _) ty _ _)) => some (k, e.ty.ty, ty.ty)
+  | .ret (some (.mk (.conv k e _ _ _) ty _ _)) => some (k, e.ty.ty, ty.ty)
   | _ => none
 
 theorem frontend_wide_flt : True := by
