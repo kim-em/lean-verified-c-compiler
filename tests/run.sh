@@ -4585,6 +4585,31 @@ for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.e
     pass "intake: $n.c is refused at line $ln: $msg ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# The twin refusal (fn-ptr F3b-ii, slice.fnptr-twin; decision 72), each
+# fixture at the expression or object its type refuses. From the loop's
+# run.
+tw="whose function type names"
+for t in "fncast-blockstruct:12:slice.fnptr-twin:$tw" "fnptr-twin-tag:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-untagged:12:slice.fnptr-twin:$tw" "fnptr-twin-union:12:slice.fnptr-twin:$tw" \
+         "fnptr-twin-bytes:10:slice.fnptr-twin:'fa' in 'use' has type" \
+         "fnptr-twin-bytes:11:slice.fnptr-twin:'fb' in 'use' has type" \
+         "fnptr-twin-member:10:slice.fnptr-twin:an expression has type"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at line $ln: $msg ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# fnptr-twin-tag.c's call is defined in C17: linked by GCC with its
+# foreign unit (f taking a pointer to an incomplete struct S, compatible
+# with both of the unit's struct S), the program prints "ok" and exits 0.
+# lean-cc refuses the unit (above) rather than give the call the
+# semantics' undefined meaning.
+tt="$out/fnptr-twin-tag"; mkdir -p "$tt"
+if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/intake/reject-env/fnptr-twin-tag.c" -o "$tt/gcc-run" 2>"$tt/err" \
+   && [ "$("$tt/gcc-run")" = ok ]; then
+  pass "intake: fnptr-twin-tag.c's call through the cast is defined (GCC, with its foreign unit, prints ok)"
+else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
 # Seven fixed parameters of a variadic prototype, the seventh on the
 # stack, are within both parameter bounds (Bounds.maxParams, 22), and the
 # call's eight arguments within the call's (Slice.checkVaArgs, 22).

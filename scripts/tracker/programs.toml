@@ -444,6 +444,16 @@ root = "scripts/tracker/classics"
 srcs = ["visit.c"]
 link = true
 run = true
+
+[[program]]
+name = "sentinel"
+title = "A table of operations with an integer sentinel"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["sentinel.c"]
+link = true
+run = true
 witness = "fn-ptr"
 
 [[program]]

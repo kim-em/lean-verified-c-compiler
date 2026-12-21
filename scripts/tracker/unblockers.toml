@@ -417,11 +417,12 @@ alone = true
 # (Slice.fnSigWhy names every parameter or result outside the slice, and
 # Slice.compFnWhy a structure's member's): the functions entry's alone,
 # in a type, a member or an object of a structure holding one, ahead of
-# fn-ptr's rules. With another reason (F3b-ii's, a second blocker), the
-# rules below credit it first and functions is added as well.
+# fn-ptr's rules. With another reason (a variadic signature, a second
+# blocker), the rules below credit it first and functions is added as
+# well.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
-match = "^(?!.*until fn-ptr F3b-ii)(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*the function's signature holds a type outside the slice).*points to a function type without a prototype"
+match = "^(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*the function's signature holds a type outside the slice).*points to a function type without a prototype"
 unblocker = "functions"
 
 # A pointer to a qualified function type (`const FT *` of a typedef'd
@@ -430,12 +431,12 @@ unblocker = "functions"
 # is the only reason (also through a conversion between function pointer
 # types, a member or an object of a structure holding one, nested in a
 # signature included: Slice.fnQualWhy); beside another reason (a
-# variadic, unprototyped or F3b-ii signature, Slice.fnQualWhy names
+# variadic or unprototyped signature, Slice.fnQualWhy names
 # both), gnu-ext is added by the also-rule below and the other reason's
 # rules credit theirs.
 [[rule]]
 code = ["slice.conv", "slice.member", "slice.expr", "slice.init", "slice.type"]
-match = "^(?!.*until fn-ptr F3b-ii)(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*without a prototype)(?!.*the function's signature holds a type outside the slice).*points to a qualified function type"
+match = "^(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*without a prototype)(?!.*the function's signature holds a type outside the slice).*points to a qualified function type"
 unblocker = "gnu-ext"
 alone = true
 
@@ -454,13 +455,12 @@ also = true
 # A structure or union whose only reason is a member holding a pointer to
 # a function type outside the slice, not where that function type's only
 # reason is an array's shape or element type (Slice.fnSigWhy; the
-# aggregates entry's or the element's owner's) (Slice.compFnPtrHeld; one taking or
-# returning a pointer to a structure or union is fn-ptr F3b-ii's). The
+# aggregates entry's or the element's owner's) (Slice.compFnPtrHeld). The
 # refusals of such a function type itself name 'a function type' (the
 # type rules below).
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
-match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(until fn-ptr F3b-ii|points to a variadic function type|the function's signature holds a type outside the slice))).*with a member holding a pointer to a function type outside the slice"
+match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice))).*with a member holding a pointer to a function type outside the slice"
 unblocker = "fn-ptr"
 
 # A structure or union outside the slice for another reason that also
@@ -468,9 +468,17 @@ unblocker = "fn-ptr"
 # (Slice.compWhy): fn-ptr is a second blocker, after the first match's.
 [[rule]]
 code = ["slice.type", "slice.member"]
-match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(until fn-ptr F3b-ii|points to a variadic function type|the function's signature holds a type outside the slice))).*a pointer to a function type outside the slice, a second blocker"
+match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice))).*a pointer to a function type outside the slice, a second blocker"
 unblocker = "fn-ptr"
 also = true
+
+# The twin refusal (fn-ptr F3b-ii, decision-72 case 2; Slice.checkTwins):
+# a function type naming a structure or union with a twin in the unit.
+# fn-ptr's, the coordinator's routing; a d72 unblocker of its own only if
+# a tracker program reaches it.
+[[rule]]
+code = "slice.fnptr-twin"
+unblocker = "fn-ptr"
 
 # '&*' of a call returning a pointer, to a function or to an object (C17
 # 6.5.3.2p3 cancels '&*' for either), refused until the semantics cancels
@@ -484,12 +492,12 @@ alone = true
 
 # A conversion between two pointers to function types, defined by C17
 # (6.3.2.3p8), one of whose function types is outside the slice: that
-# type's (fn-ptr's: F3b-ii, a variadic one; the type rules add another
+# type's (fn-ptr's: a variadic one; the type rules add another
 # owner the quoted types name), not void-ptr's; not where the only reason
 # is an array's shape in the signature (aggregates').
 [[rule]]
 code = "slice.conv"
-match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(until fn-ptr F3b-ii|points to a variadic function type|the function's signature holds a type outside the slice))).*between two pointers to function types, one of them a function type outside the slice"
+match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice))).*between two pointers to function types, one of them a function type outside the slice"
 unblocker = "fn-ptr"
 
 # A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
@@ -499,7 +507,7 @@ unblocker = "fn-ptr"
 # functions' (the rules at the top of this table).
 [[rule]]
 code = "slice.type"
-match = "points to a variadic function type|the function's signature holds a type outside the slice|outside the slice until fn-ptr F3b-ii"
+match = "points to a variadic function type|the function's signature holds a type outside the slice"
 unblocker = "fn-ptr"
 
 # Arithmetic on a pointer to a function: GCC's extension (C17 6.5.6p2
@@ -591,7 +599,7 @@ also = true
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
-match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype|points to a qualified function type))(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(until fn-ptr F3b-ii|points to a variadic function type|the function's signature holds a type outside the slice)))"
+match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype|points to a qualified function type))(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice)))"
 unblocker = "fn-ptr"
 also = true
 
@@ -672,7 +680,7 @@ unblocker = "atomics"
 [[rule]]
 code = "slice.type"
 type = "function type"
-match = "^(?!.*though its function type is the slice's)(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(until fn-ptr F3b-ii|points to a variadic function type|the function's signature holds a type outside the slice)))"
+match = "^(?!.*though its function type is the slice's)(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice)))"
 unblocker = "fn-ptr"
 
 # long double (PLAN.md, Language scope: not supported) and __int128 (the

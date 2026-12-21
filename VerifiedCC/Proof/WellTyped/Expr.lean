@@ -1792,10 +1792,7 @@ theorem ret_sig {r : QualType} (h : (Slice.fnRet? r (Slice.QualType.slice? r)).i
     split at h
     · exact ⟨plain_slice ‹_›, .inl rfl⟩
     · cases h
-  · rename_i t' hs _
-    have h1 : (Slice.QualType.slice? (.mk t q w)).isSome = true := by rw [hs]; rfl
-    exact ⟨slice_quals' h1, .inr (.inl (qslice_ct h1))⟩
-  · cases h
+  · exact ⟨slice_quals' h, .inr (.inl (qslice_ct h))⟩
 
 theorem ptr_sig {a : QualType} (h : (Slice.CType.slice? (.pointer a)).isSome = true) :
     Slice.sliceQuals a.quals = true ∧ SigTy a.ty := by
@@ -1845,9 +1842,8 @@ theorem sliceParams_cons {a : QualType} {as : List QualType}
   · rename_i t' ts hs hts
     split at h
     · rename_i hc
-      simp only [Bool.and_eq_true] at hc
       have h1 : (Slice.QualType.slice? (.mk t q w)).isSome = true := by rw [hs]; rfl
-      exact ⟨.inr (.inl (qslice_ct h1)), hc.2, by rw [hts]; rfl⟩
+      exact ⟨.inr (.inl (qslice_ct h1)), hc, by rw [hts]; rfl⟩
     · cases h
   · cases h
 

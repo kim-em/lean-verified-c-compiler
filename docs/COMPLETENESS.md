@@ -724,15 +724,17 @@ variadic argument (`sink(1, f)` for an `int sink(int n, ...)`,
 `Slice.checkVaArgs`); fn-ptr F3b-i admits that, with function-pointer
 parameters and results.
 
-**Refused while fn-ptr F3b-ii is open: function types mentioning a
-structure or union** (fn-ptr F3b-i). A function-pointer type whose
-parameters or result hold a pointer to a structure or union, at any
-depth (`int (*)(struct S *)`), is `slice.type` (`Slice.Ty.fnSigOk`), and a
-member of that type keeps its structure out (`Slice.fnPtrMemberOk`:
-`slice.member` at a member access, `slice.type` at an object of the
-structure, `Slice.checkCompObj`), as before F3b-i every
-function-pointer member did. Not new: F3a refused them as well. F3b-ii admits them with the
-twin-structure refusal (decision-72 case 2, `slice.fnptr-twin`).
+**Refused since fn-ptr F3b-ii: function types naming twin structures
+or unions** (decision-72 case 2). F3b-ii admits function-pointer types
+whose signatures hold pointers to structures and unions, at any depth
+(`int (*)(struct S *)`; F3a and F3b-i refused them all). It refuses
+such a type (`slice.fnptr-twin`, `Slice.checkTwins`) only when an entry
+it names has a twin in the unit (`Slice.compTwin`): another structure
+or union of one tag and kind, whatever its members, or, untagged, one of
+one layout and member names, member types not compared. That is a
+coarse over-approximation of the pairs another unit's single type may
+be compatible with (C17 6.2.7p1): `ldiv_t`- and `lldiv_t`-shaped
+untagged pairs are refused though no type is compatible with both.
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`
