@@ -577,8 +577,8 @@ text of GNU ld's map, the directory the link ran in (`linkDir`, section
   (`parseLinkMap`);
 * `needed`, the image's `DT_NEEDED` names (`imageNeeded`).
 
-`assoc` is left empty: the association of section 4 is the checker's to
-compute and check (`ImageCheck.checkFileCommons`), not the collector's.
+The association of section 4 is not collected: the checker derives it
+from the witness (`ImageCheck.checkFileCommons`; settled item 21).
 Ownership, occurrence and order rules are the checker's too. -/
 def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.File) :
     IO (Except CollectError InputWitness) := do
@@ -634,6 +634,6 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
     | .ok o => inputs := inputs.push o
     | .error err => return .error (.input err)
   return .ok { inputs := inputs.toList, rows := recs.rows, symRows := recs.symRows, assigns := recs.assigns,
-               allocs := recs.allocs, assoc := [], loads := loads.toList, needed }
+               allocs := recs.allocs, loads := loads.toList, needed }
 
 end Driver.CommonEvidence

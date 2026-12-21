@@ -112,6 +112,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRUSTED_DIRS = ("VerifiedCCSpec/", ".lake/packages/LeanCFrontend/")
 TRUSTED_FILES = frozenset((
     "VerifiedCC/Target/ImageCheck.lean",
+    "VerifiedCC/Target/ImageCommons.lean",
+    "VerifiedCC/Target/CommonEvidence.lean",
     "VerifiedCC/Target/ImageUnits.lean",
     "VerifiedCC/Target/LinkCheck.lean",
     "VerifiedCC/Target/Elf.lean",
