@@ -15368,7 +15368,7 @@ MUTATIONS += [
          hunks=[("""  | m, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedStarts m q\n""", "")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-align-restored",
-         what="Slice.checkExpr: the scalar size refusal restored (before #755 PR 2), so (int *)(unsigned char *)p is refused",
+         what="Slice.checkNode (its .conv arm): the scalar size refusal restored (before #755 PR 2), so (int *)(unsigned char *)p is refused",
          file=SLICE,
          hunks=[("""  | .conv k e _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)""",
                  """  | .conv k e _ _, fl =>
@@ -15400,7 +15400,7 @@ MUTATIONS += [
          hunks=[("""  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsTC dst x\n""", """  | .mk (.conv .cast x _ _) .. => startsTC dst x\n""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-pun-off",
-         what="Slice.checkCondArms: the inline-access slice.pun rejection removed, so *(unsigned char *)&g.i is in",
+         what="Slice.checkCondArms: the inline-access slice.pun rejection removed, so *(unsigned char *)&g.i loses slice.pun (slice.union-addr stays)",
          file=SLICE,
          hunks=[("""  else if tcIn q && !goodPun m q && !wideChunk ty then""", """  else if false then""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
