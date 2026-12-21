@@ -553,7 +553,7 @@ theorem zeroH_of_obj (hS : SettingAt fl ps us)
   subst hnn
   refine ⟨_, .initZero hsub' hnv hn hblk hal hle, fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hb hm hblk hal hob
-    (block_size_le hmo.1 hblk) hle (hinv.novol _ rfl _ _ hblk)
+    (block_size_le hmo.1 hblk) hle (hinv.scopeNoVol hb'm _ hblk)
   exact ⟨_, hF S K hc⟩
 
 /-- **C's step of a zero initialisation** (`C.Step.initZero`): the
@@ -657,7 +657,7 @@ theorem zeroRunH (hS : SettingAt fl ps us) : ZeroRunHAt fl ps us E := by
   refine ⟨_, hpl, InvAt.star hS.units hS.objs hS.novol hpl.star hinv, fun code B S K hc => ?_⟩
   obtain ⟨hmo, -⟩ := hinv.sinv
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzl hb hm hblk hal hob
-    (block_size_le hmo.1 hblk) (by rw [Nat.add_mul]; omega) (hinv.novol _ rfl _ _ hblk)
+    (block_size_le hmo.1 hblk) (by rw [Nat.add_mul]; omega) (hinv.initRestNoVol _ hblk)
   exact ⟨_, hF S K hc⟩
 
 /-- **The start of the initialisation of a structure or union**
@@ -685,7 +685,7 @@ theorem zeroAggH (hS : SettingAt fl ps us) : ZeroAggHAt fl ps us E := by
   have hnn : blk.size = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hsz)
   refine ⟨_, .initAgg hb hlv' hco hw hsz hblk hal (Nat.le_refl _), fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hslot hm hblk hal hob
-    (block_size_le hmo.1 hblk) (by omega) (hinv.novol _ rfl _ _ hblk)
+    (block_size_le hmo.1 hblk) (by omega) (hinv.scopeNoVol hb'm _ hblk)
   rw [← hnn] at hF
   exact ⟨_, hF S K hc⟩
 

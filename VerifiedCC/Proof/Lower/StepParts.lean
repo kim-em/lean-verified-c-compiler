@@ -83,18 +83,25 @@ def AdvAt (X : ECtx) (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (fl : Bool) (ρ' :
 /-- `AdvAt` without `floats`. -/
 abbrev Adv (X : ECtx) (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) := AdvAt X L a G false
 
-/-- The setting of a node-level step: the lowered activation's slots and
-symbols are C's (`AtomR`), the memory has the invariants, the target is
-the slice's. -/
-structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem) : Prop where
+/-- The setting of a node-level step at the node `k`: the lowered
+activation's slots and symbols are C's (`AtomR`), the memory has the
+invariants, the target is the slice's. -/
+structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (k : C.RExpr) (m : C.Mem) : Prop where
   atom : AtomR X G L a
   T : L.target = Target.x86_64_linux
   minv : C.MInv m
   pos : ObjPos m
   /-- The unit's table of structures and unions is the lowering's. -/
   comps : L.comps a.unit = X.P.composites
-  /-- Every block's volatile range list is empty (`InvAt.novol`), for `Lc`'s accesses (`NoVolHit`). -/
-  novol : NoVolMem m
+  /-- The ordinary accesses of the redexes C reaches from the node hit
+  no volatile byte where the redex is not undefined (`InvAt.volAcc`),
+  for `Lc`'s accesses (`NoVolHit`). -/
+  volAcc : VolAccAt L a k m
+
+/-- The setting at the expression C's steps from the node reach. -/
+theorem NodeEnv.star {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {k k' : C.RExpr} {m : C.Mem}
+    (h : NodeEnv X G L a k m) (hs : RStar L a k m k' m) : NodeEnv X G L a k' m :=
+  { h with volAcc := h.volAcc.star hs }
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `AdvAt`, and a first statement
@@ -106,7 +113,7 @@ def HeadStepsAt (fl : Bool)
     (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) : Prop :=
   ∀ {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     {k : C.RExpr} {n : Nat} {s : St} {rest : List St} {r : Option AExpr} {n' : Nat},
-    NodeEnv X G L a m → GR L a k → TRAt Y fl k → H X G ρ m k n (s :: rest) r n' →
+    NodeEnv X G L a k m → GR L a k → TRAt Y fl k → H X G ρ m k n (s :: rest) r n' →
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → AdvAt X L a G fl ρ' k m m' n (flatS s' ++ rest) r n') ∧
       (CodeStuck G ρ m s → Wrongs L a k m)
 
@@ -356,7 +363,7 @@ structure StepPartsAt (fl : Bool) : Prop where
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool}, e.ty.quals.volatile = false →
     C.accessOf L.target e.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target e.ty)) m ρ' m') →
-    NoVolMem m → Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m
+    VolAccAt L a (.op (.conv .lvalue e cf fe) ty [k]) m → Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
   unaryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : UnaryArith}
     {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},
@@ -391,7 +398,7 @@ structure StepPartsAt (fl : Bool) : Prop where
     lv.ty.quals.volatile = false → C.accessOf L.target lv.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ kl m pa → CU L a G ρ kr m (some ⟨t, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') →
-    NoVolMem m → Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
+    VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m → Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
 
 /-- `StepPartsAt` without the floats slice. -/
 abbrev StepParts := StepPartsAt false

@@ -48,19 +48,47 @@ theorem Wrongs.op2L {n ty ka kb pa rb} (ha : CUL L a G ρ ka m pa) (hb : CU L a 
     · exact Wrongs.pre (hsa.ctx (isCtx_two_left n ty kb)) (hw.ctx (isCtx_two_right n ty _))
   · exact hw.ctx (isCtx_two_left n ty kb)
 
+/-- `Wrongs.op1L`, the continuation given C's steps to the location
+(for `VolAccAt.star`). -/
+theorem Wrongs.op1Ls {n ty k p} (hk : CUL L a G ρ k m p)
+    (h : ∀ q fp, p.eval G ρ = some (.ptr q) → RStar L a (.op n ty [k]) m (.op n ty [.loc q fp]) m →
+      Wrongs L a (.op n ty [.loc q fp]) m) :
+    Wrongs L a (.op n ty [k]) m := by
+  rcases hk with ⟨q, fp, hs, hq⟩ | hw
+  · exact Wrongs.pre (hs.ctx (isCtx_one n ty)) (h q fp hq (hs.ctx (isCtx_one n ty)))
+  · exact hw.ctx (isCtx_one n ty)
+
+/-- `Wrongs.op2L`, the continuation given C's steps to the operands'
+results (for `VolAccAt.star`). -/
+theorem Wrongs.op2Ls {n ty ka kb pa rb} (ha : CUL L a G ρ ka m pa) (hb : CU L a G ρ kb m rb)
+    (h : ∀ q fx y fy, pa.eval G ρ = some (.ptr q) → ValR G ρ y rb →
+      RStar L a (.op n ty [ka, kb]) m (.op n ty [.loc q fx, .val y fy]) m →
+      Wrongs L a (.op n ty [.loc q fx, .val y fy]) m) :
+    Wrongs L a (.op n ty [ka, kb]) m := by
+  rcases ha with ⟨q, fx, hsa, hq⟩ | hw
+  · rcases hb with ⟨y, fy, hsb, hy⟩ | hw
+    · have hs := (hsa.ctx (isCtx_two_left n ty kb)).trans (hsb.ctx (isCtx_two_right n ty _))
+      exact Wrongs.pre hs (h q fx y fy hq hy hs)
+    · exact Wrongs.pre (hsa.ctx (isCtx_two_left n ty kb)) (hw.ctx (isCtx_two_right n ty _))
+  · exact hw.ctx (isCtx_two_left n ty kb)
+
 /-- **A load with no lowered step**: C's `Red.load` would give it one. -/
 theorem step_load_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
     {c : C.Chunk} (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (c, al)) (hcr : ChunkR c t)
     (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target e.ty)) m ρ' m')
-    (hnv : NoVolMem m) : Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m := by
-  refine Wrongs.op1L hk fun q fp hq => Wrongs.of_nored (inSlice1 rfl ⟨hv, by rw [hacc]; rfl⟩) ?_
+    (hva : VolAccAt L a (.op (.conv .lvalue e cf fe) ty [k]) m) : Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m := by
+  refine Wrongs.op1Ls hk fun q fp hq hs => ?_
+  have hin := inSlice1 (L := L) (n := .conv .lvalue e cf fe) (ty := ty) (k := .loc q fp) rfl ⟨hv, by rw [hacc]; rfl⟩
+  by_cases hu : C.RedUB ⟨L, a⟩ (.op (.conv .lvalue e cf fe) ty [.loc q fp]) m
+  · exact Wrongs.of_ub hu
+  refine Wrongs.of_nored hin ?_
   refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
   cases hr with
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc' hl =>
     rw [hacc] at hacc'; cases hacc'
-    exact h ⟨_, _, .load hq (hcr.loadAt hacc hl) (hnv.hit _ _ _)⟩
+    exact h ⟨_, _, .load hq (hcr.loadAt hacc hl) (hcr.size ▸ (hva.star hs).here (.scalar rfl hv hacc (resolve_of_loadV hl) hin) hu)⟩
   | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
   | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
@@ -157,11 +185,16 @@ theorem step_assign_stuck {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {
     {v : Expr t} {al : Nat} {c : C.Chunk} (hv : lv.ty.quals.volatile = false)
     (hacc : C.accessOf L.target lv.ty = some (c, al)) (hcr : ChunkR c t)
     (hkl : CUL L a G ρ kl m pa) (hkr : CU L a G ρ kr m (some ⟨t, v⟩))
-    (h : ¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') (hnv : NoVolMem m) :
+    (h : ¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m')
+    (hva : VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m) :
     Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m := by
-  refine Wrongs.op2L hkl hkr fun q fx y fy hq hy => Wrongs.of_nored
+  refine Wrongs.op2Ls hkl hkr fun q fx y fy hq hy hs => ?_
+  have hin : C.RedInSlice L.target (.op (.assign lv rv) ty [.loc q fx, .val y fy]) :=
     ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
-      hv, by rw [hacc]; rfl⟩ ?_
+      hv, by rw [hacc]; rfl⟩
+  by_cases hu : C.RedUB ⟨L, a⟩ (.op (.assign lv rv) ty [.loc q fx, .val y fy]) m
+  · exact Wrongs.of_ub hu
+  refine Wrongs.of_nored hin ?_
   refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
   cases hr with
   | defer => exact hnp _ _ rfl
@@ -169,7 +202,8 @@ theorem step_assign_stuck {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {
   | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
   | assign _ hacc' _ hst _ =>
     rw [hacc] at hacc'; cases hacc'
-    exact h ⟨_, _, .store hq hy.1 (hcr.store_iff.1 hst) (hnv.hit _ _ _)⟩
+    exact h ⟨_, _, .store hq hy.1 (hcr.store_iff.1 hst)
+      (hcr.size ▸ (hva.star hs).here (.scalar rfl hv hacc (resolve_of_store hst) hin) hu)⟩
   | assignNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
   | assignAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 

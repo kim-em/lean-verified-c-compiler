@@ -38,7 +38,8 @@ variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ
 /-- **The `copy` of `__builtin_memcpy`** on its operands' values. -/
 theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {pd ps : Expr .ptr} {v : Int} {qd qs : C.Ptr}
     {g₁ g₂ g₃ : C.Footprint} {n n₁ : Nat} (hd : pd.eval G ρ = some (.ptr qd)) (hs : ps.eval G ρ = some (.ptr qs))
-    (hrd : ReadsBelow n₁ pd) (hn : n ≤ n₁) (h0 : 0 ≤ v) (h1 : v ≤ 4096) (hnvm : NoVolMem m) :
+    (hrd : ReadsBelow n₁ pd) (hn : n ≤ n₁) (h0 : 0 ≤ v) (h1 : v ≤ 4096)
+    (hva : VolAccAt L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂, .val (.int v) g₃]) m) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂, .val (.int v) g₃])
       n (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)) [] (some ⟨.ptr, pd⟩) n₁ := by
   have hN := copyLen_eq h0 h1
@@ -89,13 +90,16 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
         | memcpyZero hnc' => exact hnc hnc'
         | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | _ => simp_all
-  · refine Wrongs.of_nored hin ?_
+  · by_cases hu : C.RedUB ⟨L, a⟩
+        (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂, .val (.int v) g₃]) m
+    · exact Wrongs.of_ub hu
+    refine Wrongs.of_nored hin ?_
     rintro ⟨r', m'', hr⟩
     cases hr with
     | memcpy _ hpos hRd hRs hbd hwr hbs hdisj =>
       subst hN
       exact h ⟨_, _, .copy hpos hd hs hRd hRs hbd hwr hbs (hdisj.imp_right (fun h => h.imp_right .inl))
-        (hnvm.hit _ _ _) (hnvm.hit _ _ _)⟩
+        (hva.here (.copy rfl hpos (.inl rfl) hRd) hu) (hva.here (.copy rfl hpos (.inr rfl) hRs) hu)⟩
     | memcpyZero _ hz hZd hZs =>
       rw [hN, hz] at h
       exact h ⟨_, _, .copyZero hd hs hZd hZs⟩
@@ -105,7 +109,8 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
 /-- **The start of `__builtin_memcpy`**: C catches up on the operands,
 then the `copy`. -/
 theorem copy_start {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
-    {v : Int} (henv : NodeEnv X G L a m) (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))
+    {v : Int} (henv : NodeEnv X G L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) m)
+    (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))
     (ht : TRAt Y fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) (hv : Frontend.Slice.memcpyLen? k = some v)
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
@@ -129,7 +134,7 @@ theorem copy_start {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty 
     by_cases hptr : ∃ qd qs, w₁ = .ptr qd ∧ w₂ = .ptr qs
     · obtain ⟨qd, qs, rfl, rfl⟩ := hptr
       obtain ⟨hS, hW⟩ := copy_vals (L := L) (a := a) (X := X) (m := m) (d := d) (s := s) (k := k) (ty := ty)
-        (g₁ := g₁) (g₂ := g₂) (g₃ := g₃) h₁.1 h₂.1 (hrv ⟨_, pd⟩ (by simp)) hn₁ h0 h1 henv.novol
+        (g₁ := g₁) (g₂ := g₂) (g₃ := g₃) h₁.1 h₂.1 (hrv ⟨_, pd⟩ (by simp)) hn₁ h0 h1 (henv.star hst).volAcc
       exact ⟨fun ρ' m' s' h => (hS ρ' m' s' h).pre hst, fun h => (hW h).pre hst⟩
     · have hw : Wrongs L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty
           [.val w₁ g₁, .val w₂ g₂, .val (.int v) g₃]) m := by

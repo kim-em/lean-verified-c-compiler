@@ -281,13 +281,13 @@ theorem strH (hS : SettingAt fl ps us) : StrHAt fl ps us E := by
     | some hlt ho hz =>
       obtain ⟨F, hF⟩ := zgood_zero_u (G := a'.ctx us) (L := code) (B := B) ho hz hb hb₁ (by simpa using hal)
         (by simpa using hob) (by simpa using hbs) (by simp; rw [Nat.sub_mul]; have := Nat.mul_le_mul_right w hcN; omega)
-        (have h := hinv.novol _ rfl _ _ hblk; h)
+        (have h := hinv.scopeNoVol hb'm _ hblk; h)
       refine ⟨F, fun ρ mL hm₁ => ?_⟩
       have := hF ρ mL hm₁
       rw [hfin] at this
       simpa [List.append_assoc] using this
   have hrun := zgood_strSt (tgt := (code, B)) (F := F) hb hst (L := cf ++ code) (B := B) hblk hal hob hbs
-    (by rw [hdl]; have := Nat.mul_le_mul_right w hcN; omega) (hinv.novol _ rfl _ _ hblk) hfill a'.temps m' hm
+    (by rw [hdl]; have := Nat.mul_le_mul_right w hcN; omega) (hinv.scopeNoVol hb'm _ hblk) hfill a'.temps m' hm
   rw [← List.append_assoc] at hrun
   exact ⟨_, hrun S K hcf⟩
 

@@ -10,8 +10,10 @@
 # only the specification and nothing trusted imports them
 # (scripts/logic-imports.sh); that the executable lean-cc imports no
 # test module and not the umbrella VerifiedCC (scripts/exe-imports.sh);
-# and that Driver/Pins.lean names the toolchain and the manifest's
-# revisions (scripts/check-pins.sh).
+# that Driver/Pins.lean names the toolchain and the manifest's
+# revisions (scripts/check-pins.sh); and that the lowering's proof reads
+# its no-volatile-byte invariant only where it is kept
+# (scripts/check-novol-sites.sh).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 mapfile -t files < <(git ls-files '*.lean') || { echo "audit: cannot list files" >&2; exit 2; }
@@ -49,5 +51,7 @@ scripts/logic-imports.sh || status=1
 scripts/exe-imports.sh || status=1
 # The pins the AST records carry are the manifest's (Driver/Pins.lean).
 scripts/check-pins.sh || status=1
+# The sites use VolAccAt and LocalNoVol, not InvAt.novol (with its self-test).
+scripts/check-novol-sites.sh || status=1
 [ $status -eq 0 ] && echo "audit: textual check clean"
 exit $status

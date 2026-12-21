@@ -417,8 +417,9 @@ variable (hA : AtomR X G L a)
 include hA
 
 theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
-    (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m)
-    (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe) ty [k]))
+    (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
+    (hnv : VolAccAt L a (.op (.conv .lvalue e cf fe) ty [k]) m) (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k]))
+    (ht : TRAt Y fl (.op (.conv .lvalue e cf fe) ty [k]))
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al) :
     HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
@@ -466,7 +467,7 @@ theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e t
       (by omega) (fun h => hP.loadStuck hv hacc' (.inr ⟨rfl, rfl⟩) hcu h hnv)
 
 theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
-    (hT' : L.target = Target.x86_64_linux) (hnv : NoVolMem m)
+    (hT' : L.target = Target.x86_64_linux) (hnv : VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m)
     (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.T lv.ty.ty fl = some t)
     (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al) :
@@ -536,7 +537,7 @@ end
 
 theorem head_steps {fl : Bool}
     {H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop}
-    (hH : HeadStepsAt fl H) {k n s rest r n'} (hE : NodeEnv X G L a m) (hg : GR L a k) (ht : TRAt Y fl k)
+    (hH : HeadStepsAt fl H) {k n s rest r n'} (hE : NodeEnv X G L a k m) (hg : GR L a k) (ht : TRAt Y fl k)
     (h : H X G ρ m k n (s :: rest) r n') : HeadOKAt L a X G ρ m fl k n s rest r n' :=
   hH hE hg ht h
 

@@ -57,9 +57,14 @@ def MidOut (L : C.Linked) (A : C.Act) (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.M
 theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {m : C.Mem}
     {hd : C.RExpr} {n₀ : Nat} {ρ : Cfg.Temps} {mL : C.Mem} {i : Instr} {rest : List St} {r₀ : Option AExpr}
     {n₀' : Nat} (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
-    (hnv : NoVolMem m) (h : MidHAt G ρ₀ m fl hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
+    (hva : VolAccAt L A hd m) (h : MidHAt G ρ₀ m fl hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
     (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → MidOut L A G ρ₀ m fl hd n₀ ρ' mL' rest r₀ n₀') ∧
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → C.RedWrong ⟨L, A⟩ hd m) := by
+  -- An undefined redex: C goes wrong. Otherwise the store, at the load's
+  -- bytes, hits no volatile byte (`VolAccAt`), so a stuck stage is the
+  -- load's result having no completion.
+  by_cases hu : C.RedUB ⟨L, A⟩ hd m
+  · exact ⟨fun _ _ _ => .inr (.inr (.inr hu)), fun _ => .inr hu⟩
   cases h with
   | compound hty hv hacc hnc hl har hvr hy ha hra hn₀ hst hm =>
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
@@ -76,8 +81,14 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       · obtain ⟨he, hst'⟩ := compStage_step har hvr hy hst rfl hr hsC
         rw [he] at hmC
         exact .inl ⟨hr, .compound hty hv hacc hnc hl har hvr hy ha hra hn₀ hst' hmC⟩
-    · exact compound_wrong hT hty hw hpos hv hacc hnc hl
-        (compStage_stuck har hvr hy ha hra hst rfl (instrStuck_memEq hm hn) (noVolMem_loadV hl hnv))
+    · have hacc' := hacc
+      rw [← hT] at hacc'
+      exact compound_wrong hT hty hw hpos hv hacc hnc hl
+        (compStage_stuck har hvr hy ha hra hst rfl (instrStuck_memEq hm hn)
+          ((hva.here (.scalar rfl hv hacc' (resolve_of_loadV hl)
+            ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
+              hv, by rw [hacc']; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩) hu).keep
+            (VolKeep.loadV hl)))
   | @incDec _ _ inc _ _ _ _ _ _ _ _ _ _ n₁ _ _ wc sc _ _ _ _ _ _ _ _ _ hty hv hacc hl ha hra hn₀ hst hm =>
     have har := incEr_arithR inc n₁ wc sc
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
@@ -91,9 +102,14 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       · obtain ⟨he, hst'⟩ := compStage_step har (readsBelow_const _ _) (constOf_one _ _) hst rfl hr hsC
         rw [he] at hmC
         exact .inl ⟨hr, .incDec hty hv hacc hl ha hra hn₀ hst' hmC⟩
-    · refine incDec_wrong hT hty hw hpos hv hacc hl ?_
+    · have hacc' := hacc
+      rw [← hT] at hacc'
+      refine incDec_wrong hT hty hw hpos hv hacc hl ?_
       exact compStage_stuck (f₁ := _) (f₂ := []) har (readsBelow_const _ _) (constOf_one _ _) ha hra hst rfl
-        (instrStuck_memEq hm hn) (noVolMem_loadV hl hnv)
+        (instrStuck_memEq hm hn) ((hva.here (.scalar rfl hv hacc' (resolve_of_loadV hl)
+            ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
+              hv, by rw [hacc']; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩) hu).keep
+            (VolKeep.loadV hl))
   | ptrCompound hv hacc hnc hl ha hra hn₀ hst hm hend hxr hn₃ =>
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · obtain ⟨hsC, hmC⟩ := hs.memEq hm
@@ -112,8 +128,13 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       · have hst' := ptrStage_step hst rfl hr hsC
         obtain ⟨pre, hpre⟩ := hend
         exact .inl ⟨hr, .ptrCompound hv hacc hnc hl ha hra hn₀ hst' hmC (snoc_tail hpre hr) hxr hn₃⟩
-    · exact ptrCompound_wrong hT hw hpos hv hacc hnc hl
-        (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn) (noVolMem_load hl hnv))
+    · have hacc' := hacc
+      rw [← hT] at hacc'
+      exact ptrCompound_wrong hT hw hpos hv hacc hnc hl
+        (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn)
+          ((hva.here (.scalar rfl hv hacc' (resolve_of_load hl)
+            ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
+              hv, by rw [hacc']; rfl⟩) hu).keep (VolKeep.load hl)))
   | @ptrIncDec _ pre _ _ _ _ _ _ _ _ _ n₁ _ _ _ _ _ _ _ _ hv hacc hl ha hra hn₀ hst hm hend =>
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · obtain ⟨hsC, hmC⟩ := hs.memEq hm
@@ -135,8 +156,13 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       · have hst' := ptrStage_step hst rfl hr hsC
         obtain ⟨pl, hpre⟩ := hend
         exact .inl ⟨hr, .ptrIncDec hv hacc hl ha hra hn₀ hst' hmC (snoc_tail hpre hr)⟩
-    · exact ptrIncDec_wrong hT hw hpos hv hacc hl
-        (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn) (noVolMem_load hl hnv))
+    · have hacc' := hacc
+      rw [← hT] at hacc'
+      exact ptrIncDec_wrong hT hw hpos hv hacc hl
+        (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn)
+          ((hva.here (.scalar rfl hv hacc' (resolve_of_load hl)
+            ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
+              hv, by rw [hacc']; rfl⟩) hu).keep (VolKeep.load hl)))
   | fcompound hty hv hacc hnc hl hcy hcz hrd hy ha hra hn₀ hst hm =>
     have hty₁ := hty
     rw [← hT] at hty₁
@@ -155,7 +181,9 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
         rw [he] at hmC
         exact .inl ⟨hr, .fcompound hty hv hacc hnc hl hcy hcz hrd hy ha hra hn₀ hst' hmC⟩
     · exact fcompStage_stuck hty₁ hw hpos hv hacc₁ hnc hl hcy hcz hrd hy ha hra hst rfl (instrStuck_memEq hm hn)
-        (noVolMem_loadV hl hnv)
+        ((hva.here (.scalar rfl hv hacc₁ (resolve_of_loadV hl)
+          ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
+            hv, by rw [hacc₁]; rfl, .inr hty₁.slice⟩) hu).keep (VolKeep.loadV hl))
   | fincDec hv hacc hk hs hl ha hra hn₀ hst hm =>
     have hacc₁ := hacc
     rw [← hT] at hacc₁
@@ -176,6 +204,8 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
         rw [he] at hmC
         exact .inl ⟨hr, .fincDec hv hacc hk hs hl ha hra hn₀ hst' hmC⟩
     · exact fincStage_stuck hw hpos hv hacc₁ hk₁ hs₁ hl ha hra hst rfl (instrStuck_memEq hm hn)
-        (noVolMem_load hl hnv)
+        ((hva.here (.scalar rfl hv hacc₁ (resolve_of_load hl)
+          ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
+            hv, by rw [hacc₁]; rfl, .inr hs₁⟩) hu).keep (VolKeep.load hl))
 
 end VerifiedCC.Proof.Lower
