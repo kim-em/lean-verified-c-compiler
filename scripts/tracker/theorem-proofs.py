@@ -305,12 +305,24 @@ def lean_output(text):
     return p.returncode, p.stdout
 
 
-def unexplained(rc, stdout):
-    """None if Lean's exit status `rc` is accounted for: 0, or 1 with
-    every error Lean reports one of the probe's tagged rejections
-    (PROBE-…-FAIL), which fail their own verdicts; else why not (an error
-    no check reports, or a nonzero exit with no error), which fails every
-    verdict of the file."""
+# A Lean error line (`FILE:LINE:COL: error: BODY`), and a check's tagged
+# rejection: a body that starts with PROBE-TAG-FAIL.
+ERROR_LINE = re.compile(r"^(?:\S.*?:\d+:\d+: )?error: (.*)$")
+TAGGED = re.compile(r"PROBE-([A-Z0-9]+)-FAIL (.*)")
+
+
+def errors(stdout):
+    """The bodies of the errors Lean reports, in order."""
+    return [m.group(1) for m in map(ERROR_LINE.match, stdout.splitlines()) if m]
+
+
+def unexplained(rc, stdout, tags):
+    """None if Lean's exit status `rc` is accounted for: 0, or 1 with every
+    error Lean reports a tagged rejection (its body starting PROBE-TAG-FAIL)
+    of one of the commands that ran (`tags`: PAIR and P{k} for each proof
+    checked), each of which fails its own verdict (tagged_why); else why
+    not (an error no check of this file reports, or a nonzero exit with no
+    error), which fails every verdict of the file."""
     if rc == 0:
         return None
     # Only Lean's ordinary rejection status (1) can be a check's own: a
@@ -318,18 +330,19 @@ def unexplained(rc, stdout):
     # and no verdict of it stands.
     if rc != 1:
         return f"Lean ended abnormally (exit status {rc}): " + " ".join(stdout.split())[:400]
-    errors = [x for x in stdout.splitlines() if re.search(r":\d+:\d+: error: ", x) or x.startswith("error: ")]
-    if errors and all(re.search(r"PROBE-[A-Z0-9]+-FAIL ", x) for x in errors):
+    errs = errors(stdout)
+    if errs and all((m := TAGGED.match(e)) and m.group(1) in tags for e in errs):
         return None
     return f"Lean exited {rc}, with an error no check reports: " + " ".join(stdout.split())[:400]
 
 
 def tagged_why(stdout, tag):
-    """None if Lean printed PROBE-TAG-OK, else why not: its PROBE-TAG-FAIL
-    reason, or Lean's output."""
-    m = re.search(rf"PROBE-{tag}-FAIL ([^\n]*)", stdout)
-    if m:
-        return m.group(1).strip()
+    """None if Lean printed PROBE-TAG-OK, else why not: the reason of the
+    error whose body starts PROBE-TAG-FAIL, or Lean's output."""
+    for e in errors(stdout):
+        m = TAGGED.match(e)
+        if m and m.group(1) == tag:
+            return m.group(2).strip()
     if not re.search(rf"^PROBE-{tag}-OK$", stdout, re.M):
         return "Lean does not accept it: " + " ".join(stdout.split())[:400]
     return None
@@ -430,7 +443,8 @@ def row_verdicts(r, q, ws=None):
     world_module = module_of(r["world"]) if "world" in r else None
     imports = ["TrackerTheorems"] + [module_of(r[k]) for k in ("file", "world", "math") if k in r]
     rc, stdout = lean_output(pair_text(r, module_of(r["ast"]), imports, world_module, r["libc"], r.get("fact")))
-    why = tagged_why(stdout, "PAIR") or unexplained(rc, stdout)
+    tags = {"PAIR"} | {f"P{k}" for k in range(n) if proofs and proofs[k]}
+    why = tagged_why(stdout, "PAIR") or unexplained(rc, stdout, tags)
     if why:
         return all_("FAIL", why)
     out = []
