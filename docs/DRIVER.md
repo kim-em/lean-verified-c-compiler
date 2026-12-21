@@ -31,7 +31,7 @@ Rejections have one of these reasons, each with its own message:
 
 | Reason | Examples |
 |---|---|
-| changes the meaning of programs | `-fwrapv`, `-ftrapv`, `-fno-strict-overflow`, `-fcommon`, `-fno-delete-null-pointer-checks`, `-fgnu89-inline`, `-fms-extensions`, `-fopenmp`, `-fmerge-all-constants`, `-fkeep-inline-functions` (GCC would emit unused system-header inline functions that the intake prunes, whose calls could change a hidden symbol's binding: #245, `Driver.prunedEmittedRef`) |
+| changes the meaning of programs | `-fwrapv`, `-ftrapv`, `-fno-strict-overflow`, `-fno-delete-null-pointer-checks`, `-fgnu89-inline`, `-fms-extensions`, `-fopenmp`, `-fmerge-all-constants`, `-fkeep-inline-functions` (GCC would emit unused system-header inline functions that the intake prunes, whose calls could change a hidden symbol's binding: #245, `Driver.prunedEmittedRef`) |
 | changes the floating-point profile (docs/design/FLOATS.md: IEEE 754 arithmetic with the default MXCSR control bits, the C library's `math_errhandling`; not Annex F conformance) | `-ffast-math` and the component flags that change the profile (`-funsafe-math-optimizations`, `-ffinite-math-only`, `-fno-signed-zeros`, `-fno-trapping-math`, `-fassociative-math`, `-freciprocal-math`, `-fcx-limited-range`, `-fno-math-errno`; `-fexcess-precision=fast` is accepted), `-Ofast` (its own message: it enables `-ffast-math`), `-frounding-math`, `-fsignaling-nans` |
 | changes the ABI or type representation | `-funsigned-char`, `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-m32`, `-mx32`, `-mno-red-zone`, `-mabi=ms`, `-mcmodel=large`, `-mlong-double-64` |
 | beyond the baseline x86-64 target (`docs/PROFILE.md`, *CPU features*) | `-march=` other than `x86-64`, `-mavx2`, `-msse4.2`, `-mpopcnt` |
@@ -44,7 +44,13 @@ Rejections have one of these reasons, each with its own message:
 | unknown | any other option: *rejected because it may change semantics* |
 
 The requests for what the compiler already does are accepted: for
-example `-fno-common`, `-fno-strict-aliasing` (the compiler never exploits
+example `-fno-common` (the default; `-fcommon` is accepted too, and
+makes external tentative definitions common symbols, emitted as weak
+definitions in `.bss`: docs/C-SEMANTICS.md, *Common symbols*; the
+last of the two given wins, and the unit record keeps it with the
+preprocessor arguments, so a replay compiles under it; forwarded to the
+preprocessor, `-Wp,` or `-Xpreprocessor`, either is refused),
+`-fno-strict-aliasing` (the compiler never exploits
 type-based aliasing), `-fno-stack-protector`, `-fcf-protection=none`,
 `-fsigned-char`, `-ffp-contract=off`, `-mno-avx`, `-march=x86-64`.
 

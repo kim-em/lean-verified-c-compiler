@@ -103,7 +103,14 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard (msg ["-fwrapv-pointer", "x.c"]).startsWith "lean-cc: '-fwrapv-pointer' is not supported: it makes pointer addition and subtraction wrap"
 #guard (cg ["-fno-wrapv-pointer", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
 #guard rejected ["-funsigned-char", "x.c"]
-#guard rejected ["-fcommon", "x.c"]
+-- `-fcommon` and `-fno-common`, the last given: frontend options
+-- (`frontendOptions`), refused forwarded to the preprocessor.
+#guard ((ok ["-fcommon", "x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some true
+#guard ((ok ["-fcommon", "-fno-common", "x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some false
+#guard ((ok ["-fno-common", "-fcommon", "x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some true
+#guard ((ok ["x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some false
+#guard rejected ["-Wp,-fcommon", "x.c"]
+#guard rejected ["-Xpreprocessor", "-fno-common", "x.c"]
 #guard rejected ["-m32", "x.c"]
 #guard rejected ["-march=native", "x.c"]
 #guard rejected ["-mavx2", "x.c"]

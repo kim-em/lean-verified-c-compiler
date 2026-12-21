@@ -177,7 +177,7 @@ rejected -gsplit-dwarf
 
 echo "# code generation (-f)"
 for f in -fpie -fPIE -fpic -fPIC -fno-pie -fno-PIE -fno-pic -fno-PIC -ffunction-sections -fdata-sections \
-         -fvisibility=hidden -fvisibility=default -fno-common -fno-builtin -fno-builtin-memcpy \
+         -fvisibility=hidden -fvisibility=default -fno-common -fcommon -fno-builtin -fno-builtin-memcpy \
          -ffreestanding -fno-plt -fno-semantic-interposition -fasynchronous-unwind-tables \
          -fno-asynchronous-unwind-tables -fexceptions -fno-ident -ffile-prefix-map=/a=/b \
          -fdebug-prefix-map=/a=/b -fmacro-prefix-map=/a=/b -fno-stack-protector \
@@ -195,7 +195,7 @@ for f in "-fPIC -fpie" "-fpie -fPIC" "-fPIE -fpic" "-fpic -fPIE" "-fPIC -fno-PIC
 done
 same_as_gcc "-ffile-prefix-map reaches the assembler's debug info" -c -g -ffile-prefix-map="$work"=/src main.S -o m.o
 for f in -fwrapv -ftrapv -fno-strict-overflow -fwrapv-pointer -funsigned-char -fshort-enums \
-         -fshort-wchar -fpack-struct -fcommon -fno-delete-null-pointer-checks -fgnu89-inline \
+         -fshort-wchar -fpack-struct -fno-delete-null-pointer-checks -fgnu89-inline \
          -fms-extensions -fopenmp -fstack-protector -fstack-protector-strong \
          -fstack-protector-all -fcf-protection -fcf-protection=full \
          -fsanitize=address -fsanitize=undefined -fprofile-arcs -fprofile-generate -pg --coverage \
