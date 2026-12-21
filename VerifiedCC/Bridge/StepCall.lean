@@ -571,7 +571,111 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
         · show max osz 1 ≤ argWindow; omega
         · have := hσN s _ h; exact Nat.lt_irrefl _ this
         · have := hσN s _ h; exact Nat.lt_irrefl _ (Nat.lt_of_succ_lt this) }
-  sorry
+  -- The caller records the overflow area (`FAct.vaOut`).
+  have ha₁ := actRel_adds ha hmext hadds
+  have ha₀ : ActRel FL ta'' M ca { fa with vaOut := max osz 1 } :=
+    ⟨ha₁.unit, ha₁.fn, ha₁.frame, ha₁.temps, ha₁.slots, ha₁.live, ha₁.liveNodup, ha₁.slotLive, ha₁.va⟩
+  have hstk : StackRel FL ta'' M (.internal dst body term ca :: stk)
+      (.internal { fa with vaOut := max osz 1 } dst body term :: fstk) :=
+    .internal ha₀ (stackRel_adds hmext hadds hs)
+  have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩
+      (stkSp FL (.internal { fa with vaOut := max osz 1 } dst body term :: fstk)) :=
+    ⟨⟨rfl, rfl⟩, frameBase_mod _, hfit, frameBase_le _, Nat.le_refl _⟩
+  have hnest' : Nested FL (.internal { fa with vaOut := max osz 1 } dst body term :: fstk) :=
+    ⟨⟨hfits.sp, hfits.base16, hfits.lo, hfits.caller, hfits.hi⟩, hnest⟩
+  have hvaN : VaOutAt M { Act.start u fn σ (bs ++ [(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2]) with
+        va := some ⟨(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2, gp, fp, o⟩ }
+      ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩
+      (.internal { fa with vaOut := max osz 1 } dst body term :: fstk) ∧
+      VaOutStk M (.internal dst body term ca :: stk) (.internal { fa with vaOut := max osz 1 } dst body term :: fstk) := by
+    refine ⟨fun vf hvf => ?_, VaOutAt.congr rfl rfl (VaOutAt.adds hadds hvaI.1), VaOutStk.adds hadds hvaI.2⟩
+    cases hvf
+    refine ⟨_, hOb, rfl, Nat.le_refl _, ?_, ?_⟩
+    · show frameBase fa.sp + max osz 1 ≤ fa.base; omega
+    · show frameBase fa.sp + max osz 1 ≤ fa.sp + fa.fl.outArea; omega
+  have hown' : StackOwn FL ta'' M
+      ((({ Act.start u fn σ (bs ++ [(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2]) with
+        va := some ⟨(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2, gp, fp, o⟩ } : Cfg.Act)).live ++
+        stkLive (.internal dst body term ca :: stk)) (callsOf FL none fa.base fstk) := by
+    intro b blk x hb hal hx
+    cases hm : m.blocks b with
+    | none => exact .inr (.inl (List.mem_append_left _ (hNB b blk hb hm).1))
+    | some blk₀ =>
+      have := hadds b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hmext.ta_eq b (by simp [hm])] at hx
+      rcases hown b blk x hm hal hx with h | h | h
+      · exact .inl h
+      · exact .inr (.inl (List.mem_append_right _ (by rw [stkLive_cons]; exact h)))
+      · exact .inr (.inr h)
+  have hnew : ∀ b blk a, M.blocks b = some blk → m.blocks b = none → ta'' b = some a →
+      FL.stackLo ≤ a ∧ a + blk.size ≤ FL.top := by
+    intro b blk a hb hm hta
+    obtain ⟨-, -, -, x, hx, h1, h2⟩ := hNB b blk hb hm
+    rw [hx] at hta; cases hta
+    exact ⟨h1, h2⟩
+  have hro : Avoids ta'' M (readOnlyB gs FL) wSel := by
+    intro b blk a i hb hal ho hw hta hi
+    cases hm : m.blocks b with
+    | none =>
+      have := hnew b blk a hb hm hta
+      exact readOnlyB_stack hwf (by omega) (by omega)
+    | some blk₀ =>
+      have := hadds b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hmext.ta_eq b (by simp [hm])] at hta
+      exact hfi.readOnly b blk a i hm hal ho hw hta hi
+  have hvol : VolAt ta'' M FL.volB := by
+    intro b blk a i hb hal ho hta hi hv
+    cases hm : m.blocks b with
+    | none =>
+      have := hnew b blk a hb hm hta
+      rw [hwf.volB_stack (by omega) (by omega)] at hv; cases hv
+    | some blk₀ =>
+      have := hadds b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hmext.ta_eq b (by simp [hm])] at hta
+      exact hfi.vol b blk a i hm hal ho hta hi hv
+  have hcov : Covered ta'' M (OwnedStk gs FL) := by
+    intro b blk a hb hal hadd hta i hi
+    cases hm : m.blocks b with
+    | none =>
+      have := hnew b blk a hb hm hta
+      exact .inr ⟨by omega, by omega⟩
+    | some blk₀ =>
+      have := hadds b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hmext.ta_eq b (by simp [hm])] at hta
+      exact hfi.covered b blk a hm hal hadd hta i hi
+  have hheap' : HeapInv gs FL ta'' M fa.heap := hheap.step fun b blk hb hal => by
+    change M.blocks b = some blk at hb
+    cases hm : m.blocks b with
+    | none =>
+      obtain ⟨-, -, hown, -⟩ := hNB b blk hb hm
+      exact .inr ⟨by rw [hown]; nofun, fun y hy => hnew b blk y hb hm hy⟩
+    | some blk₀ =>
+      have := hadds b blk₀ hm
+      rw [hb] at this; cases this
+      exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, rfl, hmext.ta_eq b (by simp [hm]), id⟩
+  have hmap'' : StackMapped FL f'' := by
+    intro x h1 h2
+    rw [writeBytes_isSome hw₂, writeBytes_isSome hw₁, hmapeq]
+    exact hmapped x h1 h2
+  exact
+    { reach := reach_step ⟨tr, hreach⟩ hstep
+      rel := ⟨rfl, rfl, hI'', hsr.ext hmext, hact, hstk,
+        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' hvaN
+          (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩)
+            hheap' hfits' hnest' hroom), hro, hcov, hvol⟩⟩
+      geo := ⟨hfits', hnest'⟩
+      own := hown'
+      fn := funInv_adds hfun hmext hadds fun b blk hb hm => (hNB b blk hb hm).2.1
+      code := ⟨⟨hmem, fn.entry, eb, lookup_mem' hent, List.suffix_refl _, rfl⟩, code_rest hcode, hstkc⟩
+      mapped := hmap''
+      heap := hheap'
+      calls := by show activeCalls _ = _; simp only [List.append_nil]; exact hcalls
+      room := hroom
+      va := hvaN }
 
 end VerifiedCC.Bridge.CallStep
 
