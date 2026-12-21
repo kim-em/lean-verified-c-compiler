@@ -248,6 +248,35 @@ theorem ofFunc_layout (f : Mx.Func) (a : Assignment) (p : Bool := false) : Layou
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨i, List.mem_zipIdx_iff_getElem?.mp hm, rfl⟩
 
+/-- **The register save area's place** (varargs-defs 1a-ii): a variadic
+function's frame has it at offset `r` below the base, past the slots,
+at or before the save area, `r` a multiple of 16 (`vaEnd`), so that the
+prologue's `movaps` spills, at a 16-byte aligned base, are aligned. -/
+theorem va_at {r : Nat} (h : (Frame.ofFunc f a p).va = some r) :
+    f.va.isSome = true ∧ (layoutSlots (slotStart p) f.slots).2 + C.vaRegSaveSize ≤ r ∧ r ≤ Frame.saveBase f p ∧
+      r % 16 = 0 := by
+  have hr : (Frame.ofFunc f a p).va =
+      if f.va.isSome then some (vaEnd f (layoutSlots (slotStart p) f.slots).2) else none := rfl
+  rw [hr] at h
+  split at h
+  · rename_i hv
+    cases h
+    refine ⟨hv, ?_, roundUp_ge _ 8 (by decide), ?_⟩
+    · unfold vaEnd; simp only [hv, ↓reduceIte]; exact roundUp_ge _ 16 (by decide)
+    · unfold vaEnd; simp only [hv, ↓reduceIte]; exact roundUp_mod _ _
+  · cases h
+
+/-- The register save area lies below the return address and canary. -/
+theorem va_ge {r : Nat} (h : (Frame.ofFunc f a p).va = some r) : 8 + C.vaRegSaveSize ≤ r := by
+  have := (va_at h).2.1
+  obtain ⟨-, -, -, h3, -, -⟩ := layoutSlots_spec (slotStart p) f.slots
+  have := slotStart_ge p
+  omega
+
+theorem va_none {f : Mx.Func} {a : Assignment} {p : Bool} (h : f.va = none) : (Frame.ofFunc f a p).va = none := by
+  show (if f.va.isSome then _ else none) = none
+  simp [h]
+
 theorem size_mod16 (f : Mx.Func) (a : Assignment) (p : Bool := false) : (Frame.ofFunc f a p).size % 16 = 0 := (ofFunc_layout f a p).size16
 theorem size_ge8 (f : Mx.Func) (a : Assignment) (p : Bool := false) : 8 ≤ (Frame.ofFunc f a p).size := (ofFunc_layout f a p).size8
 theorem frameOf_size (f : Mx.Func) (a : Assignment) : (frameOf f a).size = (Frame.ofFunc f a).size := rfl

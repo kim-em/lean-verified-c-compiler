@@ -774,10 +774,22 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     Abi.EvMatch.one ⟨rfl, rfl, argsInAt_inArgs fn.params fn.pflt d' _ (hEI.regsFit u un fn hu hfm) hpl
       (sse_param_width (hEI.sig u un fn hu hfm)), rfl, rfl⟩
   have hshape := argsShape_inArgs fn.params fn.pflt d' (Open.bound E.I ctl) hpl
+  -- a call in to a variadic function: the source goes wrong
+  cases hva : fn.va with
+  | some _ =>
+    have hvs : fn.va.isSome = true := by rw [hva]; rfl
+    obtain ⟨-, hgood | hbad⟩ := hmir
+    · obtain ⟨m', hresp, -⟩ := hgood
+      exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
+        (Mx.Step.envBad (ev := .callIn _ _ ops _ _)
+          ⟨.inr (.inl ⟨u, fn, hfind, hvs⟩), .inr (.inr (.inl ⟨u, fn, m', hfind, hresp, hvs⟩))⟩), trivial⟩
+    · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
+        (Mx.Step.envBad (ev := .callIn _ _ ops _ _) ⟨.inr (.inl ⟨u, fn, hfind, hvs⟩), .inl hbad⟩), trivial⟩
+  | none =>
   obtain ⟨hheap, hgood | hbad⟩ := hmir
   case inr =>
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops _ _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inl hbad⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _ _) ⟨.inr (.inr ⟨u, fn, hfind, hva, hshape⟩), .inl hbad⟩),
       trivial⟩
   -- a stack argument the environment did not pass: the source goes wrong
   by_cases hall : ∀ i p, fn.params[i]? = some p → (inVal fn.pflt d' (Open.bound E.I ctl) i p.1).isSome
@@ -798,7 +810,8 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
           cases this
     obtain ⟨m', hresp, -⟩ := hgood
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops _ _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inr (.inr ⟨u, fn, m', hfind, hresp, hfalse⟩)⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _ _)
+        ⟨.inr (.inr ⟨u, fn, hfind, hva, hshape⟩), .inr (.inr (.inr ⟨u, fn, m', hfind, hresp, hfalse⟩))⟩),
       trivial⟩
   have hin := inArgs_eq hall
   rw [hin] at hlbl
@@ -828,7 +841,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have h16f := size_ge16 fn (E.al fn)
   by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ r + 8
   case neg =>
-    refine ⟨_, .fault, hlbl', plus_one (L := E.src) (l := some _) (Mx.Step.callInFault hresp hfind hfit hfrm henvsp
+    refine ⟨_, .fault, hlbl', plus_one (L := E.src) (l := some _) (Mx.Step.callInFault hresp hfind hva hfit hfrm henvsp
       (by omega)), ?_⟩
     refine ⟨u, un, un.funcs.idxOf fn, fn, hu, getElem?_idxOf hfm, hpcE, fun sv ra' ctl' hc => ?_,
       ?_, ?_, ?_⟩
@@ -843,15 +856,15 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   let a : Mx.Act := Mx.enter u fn fr (r + 8) (Open.bound E.I ctl) ρ
     (Bridge.Flat.heapDrop E.FL.stackLo (r + 8) (Bridge.Flat.heapAfter hp ops))
   refine ⟨_, .run a b.body b.term stk m', hlbl', plus_one (L := E.src) (l := some _)
-    (Mx.Step.callIn hresp hfind hfit hfrm henvsp hfits hb
+    (Mx.Step.callIn hresp hfind hva hfit hfrm henvsp hfits hb
       (argsIn_entry dflt fn.params fn.pflt _ (hEI.paramsNodup u un fn hu hfm) hpl hlen')), ?_⟩
-  have hok : FrameOK E a := ⟨⟨un, hu, hfm⟩, rfl, by show (r + 8) % 16 = 0; omega,
+  have hok : FrameOK E a := ⟨⟨un, hu, hfm⟩, rfl, ⟨by show (r + 8) % 16 = 0; omega, Nat.zero_le _⟩,
     by show E.I.base.stackLo ≤ r + 8 - (frameOf fn (E.al fn)).size; omega,
     by show (frameOf fn (E.al fn)).size ≤ r + 8; omega,
     by show r + 8 ≤ _; omega, hP.topLe⟩
   have hasp : a.sp = r + 8 - fr.size := rfl
   have hct := Pend.chainTop hpend a.base
-  refine ⟨⟨?_, ?_, by rw [hct]; exact Nat.le_refl _, by show E.FL.stackLo ≤ r + 8 - (frameOf fn (E.al fn)).size; omega⟩, hdf,
+  refine ⟨⟨?_, ?_, by rw [hct]; exact Nat.le_refl _, by show E.FL.stackLo ≤ r + 8 - (frameOf fn (E.al fn)).size; omega, rfl⟩, hdf,
     hMA'.mono fun x hx => ?_, fn.entry, b, 0, hb, rfl, rfl, Nat.zero_le _, .inr (.inl ?_)⟩
   · rw [hheap]; exact (Bridge.Flat.heapDrop_sublist _ _ _).trans (heapAfter_sublist ops hsub)
   · intro x hx h1 h2

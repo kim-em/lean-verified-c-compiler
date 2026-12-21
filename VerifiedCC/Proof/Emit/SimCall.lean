@@ -907,7 +907,7 @@ theorem pend_match {E : ECtx} (hV : AlValid E) (hstl : E.FL.stackLo = E.I.base.s
   have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
   have hrsp : (Saved.of (pushed d RA).regs).rsp.toNat = a.sp - 8 := pushed_rsp d RA hsp8
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
-  refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) hco ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp.sub⟩
+  refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) hco hhp.va0 ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp.sub⟩
   · exact actHomes_congr (hV.of hok) (fun y hy => pushed_out d RA hsp8 (by omega)) (fun r hr => by
       rw [savedView_of _ r hr, pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr)]) hhomes
   · have := sp_le_ra hok
@@ -1845,7 +1845,7 @@ theorem callState_of {E : ECtx} (hV : AlValid E) {s : MachineState} {ctl : List 
       rcases Nat.lt_or_ge x a.sp with h1 | h1
       · exact .inl h1
       rcases Nat.lt_or_ge x (a.sp + outAreaOf a.fn) with h2 | h2
-      · have := reserved_of_window hok h1 h2; rw [hr] at this; cases this
+      · have := reserved_of_window hok hhp.va0 h1 h2; rw [hr] at this; cases this
       · exact .inr h2
     rw [he.out x hnw]; exact hMA x hx
 

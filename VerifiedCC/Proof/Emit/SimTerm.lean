@@ -245,11 +245,16 @@ theorem fidx_at {E : ECtx} {a : Mx.Act} {un : Mx.Unit} (hu : E.P[a.unit]? = some
 
 /-- The bytes of the frame below its spill area's top are reserved: they
 are no slot's (the slots lie above, `spill_disjoint_slot`). -/
-theorem reserved_low {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat} (h1 : a.sp ≤ x)
+theorem reserved_low {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (h0 : a.vaOut = 0) {x : Nat} (h1 : a.sp ≤ x)
     (h2 : x + (fctx E a).fr.spillBase < a.base) : a.reserved x = true := by
+  have hva : a.inVa x = false := hok.inVa_false (by
+    have L := ofFunc_layout a.fn (E.al a.fn); have := L.spillBase
+    simp only [fctx] at h2; omega)
+  have hvo : a.inOut x = false := by unfold Mx.Act.inOut; rw [h0]; simp
   unfold Mx.Act.reserved
   have hx : x < a.base := by omega
-  simp only [decide_eq_true h1, decide_eq_true hx, Bool.true_and, Bool.not_eq_true']
+  simp only [decide_eq_true h1, decide_eq_true hx, Bool.true_and, Bool.not_eq_true', hva, hvo, Bool.not_false,
+    Bool.and_true]
   unfold Mx.Act.inSlot
   rw [List.any_eq_false]
   intro d _
@@ -499,7 +504,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
       d.dmem m := by
     refine hMA.mono fun x hx => ?_
     have hr : a.reserved x = false := hhp.res_false hx
-    rw [hkeep x (fun hh => by rw [reserved_low hrest.frameOK hh.1 hh.2] at hr; exact absurd hr (by simp))]
+    rw [hkeep x (fun hh => by rw [reserved_low hrest.frameOK hhp.va0 hh.1 hh.2] at hr; exact absurd hr (by simp))]
     exact hMA x hx
   have hpr := assignParams_rev a.regs b'.params xs hnd (by simp [xs, hlen])
   refine ⟨hhp.regs _, hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩

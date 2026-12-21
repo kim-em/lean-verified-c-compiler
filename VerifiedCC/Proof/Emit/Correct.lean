@@ -407,10 +407,13 @@ def FrameIn (E : ECtx) (a : Mx.Act) : Prop :=
   E.I.base.stackLo ≤ a.sp ∧ a.frame.size ≤ a.base ∧ a.base ≤ E.I.base.top ∧ E.I.base.top ≤ 2 ^ 64
 
 /-- The activation is of a function of its unit, with emission's frame,
-at a 16-byte aligned base, in the stack. -/
+at a 16-byte aligned base, in the stack; the overflow area of the
+variadic call it may be suspended at (`Mx.Act.vaOut`) lies in its
+outgoing area (`Mx.Step.callInt`: its caller keeps the area,
+`Mx.Func.callsVa`). -/
 def FrameOK (E : ECtx) (a : Mx.Act) : Prop :=
   (∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs) ∧
-    a.frame = frameOf a.fn (E.al a.fn) ∧ a.base % 16 = 0 ∧ FrameIn E a
+    a.frame = frameOf a.fn (E.al a.fn) ∧ (a.base % 16 = 0 ∧ a.vaOut ≤ outAreaOf a.fn) ∧ FrameIn E a
 
 /-- The context's assignment is valid (`Assignment.Valid`) for every
 function of its units. -/
@@ -501,7 +504,7 @@ inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Pr
   | nil : Pend E M [] []
   | pending {c ret is t stk ctl l k sv ra dest} :
       FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
-      callsOut c.fn = true →
+      callsOut c.fn = true → c.vaOut = 0 →
       ActHomes E c (savedView sv) M → Rest E M c (callerView E c (savedView sv) M) stk ctl →
       Pend E M (.pending c ret is t :: stk) (.ext sv ra dest :: ctl)
 end
@@ -686,19 +689,22 @@ structure HeapOK (E : ECtx) (a : Mx.Act) (stk : List Mx.Frame) (h : Open.Heap) :
   /-- The activation's frame lies in the chain's stack. -/
   base : a.base ≤ chainTop a.base stk
   lo : E.FL.stackLo ≤ a.sp
+  /-- The running activation is suspended at no variadic call
+  (`Mx.Act.vaOut`: a call sets it, the return resets it). -/
+  va0 : a.vaOut = 0
 
 /-- `HeapOK` sees the activation's frame and allocations only. -/
 theorem HeapOK.regs {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
     (ρ : Mx.Regs) : HeapOK E { a with regs := ρ } stk h :=
-  ⟨hh.sub, hh.clear, hh.base, hh.lo⟩
+  ⟨hh.sub, hh.clear, hh.base, hh.lo, hh.va0⟩
 
 /-- `HeapOK` across a call into the units: the callee's frame lies in its
 caller's stack, with the same allocations. -/
 theorem HeapOK.push {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
-    {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
-    (hheap : c.heap = a.heap) (hb : c.base ≤ a.base) (hlo : E.FL.stackLo ≤ c.sp) :
-    HeapOK E c (.internal a ret is t :: stk) h :=
-  ⟨hheap ▸ hh.sub, fun x hx h1 h2 => hh.clear x (hheap ▸ hx) h1 h2, Nat.le_trans hb hh.base, hlo⟩
+    {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term} {n : Nat}
+    (hheap : c.heap = a.heap) (hb : c.base ≤ a.base) (hlo : E.FL.stackLo ≤ c.sp) (hv : c.vaOut = 0) :
+    HeapOK E c (.internal { a with vaOut := n } ret is t :: stk) h :=
+  ⟨hheap ▸ hh.sub, fun x hx h1 h2 => hh.clear x (hheap ▸ hx) h1 h2, Nat.le_trans hb hh.base, hlo, hv⟩
 
 /-- The running activation's reserved bytes are bytes its accesses may
 not touch: no live allocation of the source lies in its frame. -/

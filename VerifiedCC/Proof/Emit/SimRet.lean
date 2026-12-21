@@ -396,7 +396,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   | @internal _ _ c' ret is t stk' _ l' k' ra' hok' hra' hcs hra'' hbase hh hr =>
     have hcok := hr.frameOK
     have hcin := hcok.frameIn
-    have hc16 : c'.base % 16 = 0 := hcok.2.2.1
+    have hc16 : c'.base % 16 = 0 := hcok.2.2.1.1
     have hcsz : c'.frame.size % 16 = 0 := by rw [hcok.2.1, frameOf_size]; exact size_mod16 _ _
     have hc8 := hcok.size8
     have hcsp : Bridge.Flat.frameBase c'.sp = c'.sp := by
@@ -413,16 +413,24 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
         · rw [List.getElem?_eq_none h] at h'; cases h'
     refine ⟨.run { c' with
           regs := retRegs c'.regs (retVal (Mx.Instr.retFlt ret) d) (Mx.Instr.retReg ret)
-          heap := a.heap } is t stk' (retMem a s.data.dmem m),
+          heap := a.heap, vaOut := 0 } is t stk' (retMem a s.data.dmem m),
       plus_one (L := E.src) (Mx.Step.retInt (frameMem_retMem fun y h1 h2 => hmap y h1 h2)
         (resultIn_ret c'.regs a.regs a.fn.rflt v (fun b => retVal b d) (hrv d hd5 hd6) ret)), ?_⟩
-    refine ⟨⟨hhp.sub, hhp.clear, (Rest.base_le hr : c'.base ≤ chainTop c'.base stk'), by rw [hlo]; exact hcin.1⟩, hd2.trans hdf, ?_, l', bb, k' + 1,
+    refine ⟨⟨hhp.sub, hhp.clear, (Rest.base_le hr : c'.base ≤ chainTop c'.base stk'), by rw [hlo]; exact hcin.1, rfl⟩, hd2.trans hdf, ?_, l', bb, k' + 1,
       hbb, his, htt, hk', .inr (.inr ?_)⟩
     · rw [hd1]
       refine memAgree_retMem hMA (fun x hx h' => ?_) hmap
       have := not_reserved_out hx
       simp only [Mx.accReserved, Mx.stkReserved, Mx.pendSps, this, Bool.false_or] at h' ⊢
-      exact h'
+      have hmono := Mx.Act.reserved_va0 (a := c') (x := x)
+        (retRegs c'.regs (retVal (Mx.Instr.retFlt ret) d) (Mx.Instr.retReg ret)) a.heap
+      cases h1 : c'.reserved x
+      · simp only [Bool.false_or]; simp only [Bool.and_eq_false_iff, Bool.or_eq_true, Bool.not_eq_false'] at h' ⊢
+        rcases h' with h' | h'
+        · exact .inl (by simp_all)
+        · exact .inr h'
+      · simp only [h1, true_implies] at hmono
+        simpa [hmono] using h'
     refine ⟨k', ret, is, t, rfl, .inl ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
     · show (Int64.ofBitVec (ofBytes bs)).toBitVec = _
       rw [Int64.toBitVec_ofBitVec, ← hraEq ra' hra', hra'']; rfl
@@ -438,7 +446,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
         | some p => obtain ⟨w, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w, r) (by rw [hq]; rfl)).symm]
       show HomeIn (fctx E c') _ _ c'.sp v' (retRegs c'.regs (retVal (Mx.Instr.retFlt ret) d) (Mx.Instr.retReg ret) v')
       rw [hrv]; exact hh v' hv'
-    · apply Rest.withRegsHeap
+    · apply Rest.withRegsHeapVa0
       exact hr.congr hP.valid (fun y _ => by rw [hd1])
         (callerView_congr (fun y _ => by rw [hd1]) fun r hr' _ => hd3 r hr')
   | @env _ _ stk0 ctl' sv ra' hok' hra' hni hsv hsp' hout hfr hbo hp =>

@@ -74,11 +74,13 @@ theorem envBound_pend {E : ECtx} {c : Mx.Act} {sv : Saved} {ra : BitVec 64} {des
 /-- **The outgoing area is reserved**: no slot lies in
 `[sp, sp + outAreaOf)`, so its bytes are the activation's own
 (`Mx.Act.reserved`). -/
-theorem reserved_of_window {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat}
+theorem reserved_of_window {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (h0 : a.vaOut = 0) {x : Nat}
     (h1 : a.sp ≤ x) (h2 : x < a.sp + outAreaOf a.fn) : a.reserved x = true := by
   have hle := hok.out_le
   have L := ofFunc_layout a.fn (E.al a.fn)
   have hsb := L.spillBase; have heb := L.edgeBase
+  have hva : a.inVa x = false := hok.inVa_false (by omega)
+  have hvo : a.inOut x = false := by unfold Mx.Act.inOut; rw [h0]; simp
   unfold Mx.Act.reserved
   have hxb : x < a.base := by omega
   have hns : a.inSlot x = false := by
@@ -94,7 +96,7 @@ theorem reserved_of_window {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat}
       show ¬ (decide (a.base - off ≤ x) && decide (x < a.base - off + d.size)) = true
       simp only [Bool.and_eq_true, decide_eq_true_eq, not_and]
       intro h; omega
-  simp [h1, hxb, hns]
+  simp [h1, hxb, hns, hva, hvo]
 
 /-- The spill homes lie above the outgoing area. -/
 theorem actHomes_congr_window {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a)
@@ -129,14 +131,14 @@ theorem Pend.congr_window {E : ECtx} (hV : AlValid E) {M M' : DataMem} {stk : Li
     (hM : ∀ y, Open.envBound E.I ctl ≤ y → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr =>
     have hco' := outAreaOf_of_callsOut hco
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
     have hle := hok.out_le
     have L := ofFunc_layout c.fn (E.al c.fn)
     have := L.slotEnd; have := L.spillBase; have := L.edgeBase
     rw [envBound_pend hok hco hsp] at hM
-    refine .pending hok hcs hra hsp hco
+    refine .pending hok hcs hra hsp hco hv0
       (actHomes_congr_window hV hok (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
     exact Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr
       (fun y hy => hM y (by have := hy.above_window hok; omega)) (fun _ _ _ => rfl))
@@ -183,10 +185,10 @@ With `WaitAgree.congr_reserved` the target's memory may change there,
 the source's fixed, under a `WaitAgree` masked by `Mx.stkReserved`; the
 wait state's `Match` uses `Mx.envReserved` instead. -/
 theorem stkReserved_window {E : ECtx} {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr}
-    {t : Mx.Term} {stk : List Mx.Frame} (hok : FrameOK E c) (hc : callsOut c.fn = true) {x : Nat}
+    {t : Mx.Term} {stk : List Mx.Frame} (hok : FrameOK E c) (hc : callsOut c.fn = true) (h0 : c.vaOut = 0) {x : Nat}
     (h1 : c.sp ≤ x) (h2 : x < c.sp + Open.argWindow) :
     Mx.stkReserved (.pending c ret is t :: stk) x = true := by
-  have := reserved_of_window hok h1 (by rw [outAreaOf_of_callsOut hc]; exact h2)
+  have := reserved_of_window hok h0 h1 (by rw [outAreaOf_of_callsOut hc]; exact h2)
   simp [Mx.stkReserved, this]
 
 end VerifiedCC.Proof.Emit

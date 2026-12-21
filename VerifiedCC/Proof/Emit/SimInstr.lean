@@ -154,13 +154,81 @@ theorem SaveByte.not_spill {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {y : Nat}
   unfold Mx.Act.sp; simp only [fctx, Frame.spillOff, Frame.rspOff] at hd hs ⊢
   omega
 
+/-- Below the save area's start, no byte is in the register save area
+(varargs-defs 1a-ii: it lies past the slots, before the saves). -/
+theorem FrameOK.inVa_false {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat}
+    (hx : x < a.base - Frame.saveBase a.fn) : a.inVa x = false := by
+  unfold Mx.Act.inVa
+  rw [hok.2.1]
+  show (a.fn.va.isSome && match (Frame.ofFunc a.fn (E.al a.fn)).va with
+    | some r => decide (a.base - r ≤ x ∧ x < a.base - r + C.vaRegSaveSize)
+    | none => false) = false
+  cases hv : (Frame.ofFunc a.fn (E.al a.fn)).va with
+  | none => simp
+  | some r =>
+    have := (va_at hv).2.2.1
+    simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, not_and, Nat.not_lt]
+    exact .inr fun h => absurd h (by omega)
+
+/-- The activation's stack pointer is 16-byte aligned. -/
+theorem FrameOK.sp_mod16 {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) : a.sp % 16 = 0 := by
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+  have h16 := size_mod16 a.fn (E.al a.fn)
+  have hb := hok.2.2.1.1
+  have hin := hok.2.2.2.2.1
+  unfold Mx.Act.sp; omega
+
+/-- The return address's bytes are in no register save area. -/
+theorem FrameOK.inVa_false_top {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat}
+    (hx : a.base - 8 ≤ x) : a.inVa x = false := by
+  unfold Mx.Act.inVa
+  rw [hok.2.1]
+  show (a.fn.va.isSome && match (Frame.ofFunc a.fn (E.al a.fn)).va with
+    | some r => decide (a.base - r ≤ x ∧ x < a.base - r + C.vaRegSaveSize)
+    | none => false) = false
+  cases hv : (Frame.ofFunc a.fn (E.al a.fn)).va with
+  | none => simp
+  | some r =>
+    have := va_ge hv
+    have := (va_at hv).2.2.1
+    have L := ofFunc_layout a.fn (E.al a.fn)
+    have := L.spillBase; have := L.edgeBase; have := L.edgeEnd
+    have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+    have hin := hok.2.2.2.2.1
+    have h176 : C.vaRegSaveSize = 176 := rfl
+    simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, not_and, Nat.not_lt]
+    exact .inr fun _ => by omega
+
+/-- Past the outgoing area, no byte is in the overflow area of the
+variadic call the activation may be suspended at (it lies in the area,
+`FrameOK`). -/
+theorem FrameOK.inOut_false {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat}
+    (hx : a.sp + outAreaOf a.fn ≤ x) : a.inOut x = false := by
+  have hf : Bridge.Flat.frameBase a.sp = a.sp := by
+    have := hok.sp_mod16; unfold Bridge.Flat.frameBase; omega
+  have := hok.2.2.1.2
+  unfold Mx.Act.inOut
+  rw [hf]; simp only [decide_eq_false_iff_not, not_and, Nat.not_lt]; omega
+
 /-- A save slot is reserved (not in a slot of the frame). -/
 theorem SaveByte.reserved {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {y : Nat} (h : SaveByte E a y) :
     a.reserved y = true := by
   have hr := h.range hok
   obtain ⟨r, o, ho, h1, h2⟩ := h
   have hs := save_at ho
-  simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true']
+  have hva : a.inVa y = false := hok.inVa_false (by
+    have := save_at ho; have := hok.2.2.2.2.1
+    have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+    have L := ofFunc_layout a.fn (E.al a.fn)
+    have := L.edgeEnd; rw [L.edgeBase] at this
+    omega)
+  have hvo : a.inOut y = false := hok.inOut_false (by
+    have := save_at ho; have := hok.2.2.2.2.1
+    have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+    have L := ofFunc_layout a.fn (E.al a.fn)
+    have := L.outEnd; rw [L.edgeBase] at this
+    unfold Mx.Act.sp; omega)
+  simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', hva, hvo, and_true]
   refine ⟨⟨hr.1, by omega⟩, ?_⟩
   simp only [Mx.Act.inSlot, List.any_eq_false]
   intro d _
@@ -259,10 +327,10 @@ theorem Pend.congr {E : ECtx} (hV : AlValid E) {M M' : DataMem} {stk : List Mx.F
     (h : Pend E M stk ctl) (hM : ∀ y, Open.bound E.I ctl ≤ y → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hv0 hh hr =>
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
     rw [bound_ext] at hM
-    refine .pending hok hcs hra hsp hco (actHomes_congr (hV.of hok) (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
+    refine .pending hok hcs hra hsp hco hv0 (actHomes_congr (hV.of hok) (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
     exact Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr
       (fun y hy => hM y (by have := hy.range hok; omega)) (fun _ _ _ => rfl))
 end
@@ -343,7 +411,14 @@ theorem spill_reserved {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (hin : FrameI
   have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hfr]; rfl
   simp only [fctx, Frame.spillOff, Frame.rspOff] at h1 h2
   have hb := hin.2.1
-  simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true']
+  have L := ofFunc_layout a.fn (E.al a.fn)
+  have hva : a.inVa x = false := hok.inVa_false (by
+    have := L.edgeEnd; have := L.edgeBase; have := L.spillBase
+    unfold Mx.Act.sp at h1 h2; omega)
+  have hvo : a.inOut x = false := hok.inOut_false (by
+    have := L.outEnd; rw [L.edgeBase] at this
+    unfold Mx.Act.sp at h1 h2 ⊢; omega)
+  simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', hva, hvo, and_true]
   unfold Mx.Act.sp at h1 h2 ⊢
   refine ⟨⟨by omega, by omega⟩, ?_⟩
   simp only [Mx.Act.inSlot, List.any_eq_false]
@@ -390,6 +465,28 @@ theorem Rest.withRegsHeap {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → 
   cases h with
   | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
   | env hok hra hni hsv hsp hout hfr hbo hp => exact .env hok hra hni hsv hsp hout hfr hbo hp
+
+/-- A returned-to activation's frame: no call of it is suspended any more
+(`Mx.Step.retInt` clears `vaOut`). -/
+theorem FrameOK.withVa0 {E : ECtx} {a : Mx.Act} (r : Mx.Regs) (hp : Bridge.Flat.Heap) (hok : FrameOK E a) :
+    FrameOK E { a with regs := r, heap := hp, vaOut := 0 } :=
+  ⟨hok.1, hok.2.1, ⟨hok.2.2.1.1, Nat.zero_le _⟩, hok.2.2.2⟩
+
+theorem Rest.withRegsHeapVa0 {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} (r : Mx.Regs) (hp : Bridge.Flat.Heap) (h : Rest E M a ρ stk ctl) :
+    Rest E M { a with regs := r, heap := hp, vaOut := 0 } ρ stk ctl := by
+  cases h with
+  | internal hok hra hcs hra' hb hh hr => exact .internal (hok.withVa0 r hp) hra hcs hra' hb hh hr
+  | env hok hra hni hsv hsp hout hfr hbo hp' => exact .env (hok.withVa0 r hp) hra hni hsv hsp hout hfr hbo hp'
+
+/-- Clearing `vaOut` only adds reserved bytes. -/
+theorem Mx.Act.reserved_va0 {a : Mx.Act} (r : Mx.Regs) (hp : Bridge.Flat.Heap) {x : Nat}
+    (h : a.reserved x = true) : ({ a with regs := r, heap := hp, vaOut := 0 } : Mx.Act).reserved x = true := by
+  unfold Mx.Act.reserved at h ⊢
+  have hvo : ({ a with regs := r, heap := hp, vaOut := 0 } : Mx.Act).inOut x = false := by
+    unfold Mx.Act.inOut; simp
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h ⊢
+  exact ⟨⟨⟨h.1.1.1, h.1.1.2⟩, h.1.2⟩, hvo⟩
 
 theorem not_mem_scratchRegs_of_allocatable {r : Reg64} (h : r ∈ allocatable) : r ∉ scratchRegs := by
   simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at h
