@@ -94,17 +94,27 @@ if [ "$check_env" = 1 ] && { [ "$gate" = 0 ] || [ "$only_set" = 1 ]; }; then
 fi
 if [ "$gate" = 1 ]; then
   gate_extra=
-  # Enumerated with builtins only (an inherited function or a failing tool
-  # cannot hide an entry), and a failed enumeration rejects.
-  gate_vars=$(compgen -e) || gate_extra+=" variables:unlisted"
-  gate_fns=$(declare -Fx) || gate_extra+=" functions:unlisted"
-  for v in $gate_vars; do
+  # The inherited environment as the kernel holds it (/proc/$$/environ, by
+  # an absolute tr: no function or PATH lookup), so that neither an
+  # exported function (BASH_FUNC_*, which could shadow the commands this
+  # check runs) nor a name bash does not list can hide. A failed read
+  # rejects; so does a line that is no allowlisted name (a value with a
+  # newline makes one).
+  gate_tr=
+  for t in /usr/bin/tr /bin/tr; do [ -x "$t" ] && { gate_tr=$t; break; }; done
+  if [ -z "$gate_tr" ] || ! gate_env=$("$gate_tr" '\0' '\n' < "/proc/$$/environ" 2> /dev/null); then
+    gate_extra+=" environment:unread"; gate_env=
+  fi
+  while [ -n "$gate_env" ]; do
+    kv=${gate_env%%$'\n'*}
+    if [ "$kv" = "$gate_env" ]; then gate_env=; else gate_env=${gate_env#*$'\n'}; fi
+    v=${kv%%=*}
     case $v in
       PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_|VCC_RUN_SH_SELFTEST) ;;
+      BASH_FUNC_*) gate_extra+=" function:${v#BASH_FUNC_}" ;;
       *) gate_extra+=" variable:$v" ;;
     esac
   done
-  while read -r _ _ v; do [ -n "$v" ] && gate_extra+=" function:$v"; done <<< "$gate_fns"
   root_p=$(cd "$root" && pwd -P)
   inside() {
     case "$1/" in
@@ -123,12 +133,38 @@ if [ "$gate" = 1 ]; then
     if ! e_n=$(realpath -m -- "$e" 2> /dev/null) || [ -z "$e_n" ]; then gate_extra+=" PATH-entry-unresolved:'$e'"; continue; fi
     if inside "$e" || inside "$e_n"; then gate_extra+=" PATH-entry:'$e'"; continue; fi
     [ -e "$e_n" ] || continue
-    if ! links=$(find "$e_n/" -mindepth 1 -maxdepth 1 -type l -exec realpath -m -- {} + 2> /dev/null); then
+    # Its links, hop by hop: no link target on the way, nor where it ends,
+    # in the checkout.
+    if ! links=$(find "$e_n/" -mindepth 1 -maxdepth 1 -type l 2> /dev/null) \
+        || ! ends=$(find "$e_n/" -mindepth 1 -maxdepth 1 -type l -exec realpath -m -- {} + 2> /dev/null); then
       gate_extra+=" PATH-entry-unscanned:'$e'"; continue
     fi
-    while IFS= read -r t; do
-      if [ -n "$t" ] && inside "$t"; then gate_extra+=" PATH-link-into-checkout:'$e'"; break; fi
-    done <<< "$links"
+    gate_hit=0; hops=0
+    while [ -n "$links" ] && [ "$gate_hit" = 0 ]; do
+      hops=$((hops + 1))
+      mapfile -t cur <<< "$links"
+      if [ "$hops" -gt 40 ] || ! tgts=$(readlink -- "${cur[@]}" 2> /dev/null); then gate_hit=2; break; fi
+      mapfile -t tg <<< "$tgts"
+      [ "${#tg[@]}" = "${#cur[@]}" ] || { gate_hit=2; break; }
+      abs=()
+      for i in "${!cur[@]}"; do
+        case ${tg[$i]} in /*) abs+=("${tg[$i]}") ;; *) abs+=("${cur[$i]%/*}/${tg[$i]}") ;; esac
+      done
+      norm=$(realpath -m -s -- "${abs[@]}" 2> /dev/null) || { gate_hit=2; break; }
+      links=
+      while IFS= read -r t; do
+        if inside "$t"; then gate_hit=1; break; fi
+        [ -L "$t" ] && links+="$t"$'\n'
+      done <<< "$norm"
+      links=${links%$'\n'}
+    done
+    while [ "$gate_hit" = 0 ] && IFS= read -r t; do
+      if [ -n "$t" ] && inside "$t"; then gate_hit=1; fi
+    done <<< "$ends"
+    case $gate_hit in
+      1) gate_extra+=" PATH-link-into-checkout:'$e'" ;;
+      2) gate_extra+=" PATH-entry-unscanned:'$e'" ;;
+    esac
   done
   if command -v elan > /dev/null 2>&1; then
     tc=$(cat "$root/lean-toolchain")
@@ -137,11 +173,29 @@ if [ "$gate" = 1 ]; then
       gate_extra+=" elan:not-this-checkout's-lean-toolchain"
     fi
   fi
-  # The checkout itself: no file outside its commit (an untracked or
-  # modified file is an input no revision holds).
-  if ! gate_st=$(git -C "$root" status --porcelain=v1 --untracked-files=all 2> /dev/null); then
+  # The checkout itself: its commit's files and no others. No untracked
+  # or modified file (executable bits compared whatever core.fileMode
+  # says); no ignored entry but the build outputs, scratch and caches
+  # (.lake/, tests/out/, .cache/, __pycache__/); no index entry marked
+  # assume-unchanged or skip-worktree, and no sparse checkout, which
+  # would hide a file's state.
+  if ! gate_st=$(git -C "$root" -c core.fileMode=true -c core.sparseCheckout=false status --porcelain=v1 \
+        --untracked-files=normal --ignored 2> /dev/null) \
+      || ! gate_flags=$(git -C "$root" ls-files -v 2> /dev/null) \
+      || ! gate_sparse=$(git -C "$root" config --bool core.sparseCheckout 2> /dev/null; [ $? -le 1 ]); then
     gate_extra+=" checkout:status-unknown"
-  elif [ -n "$gate_st" ]; then gate_extra+=" checkout:not-its-commit"; fi
+  else
+    while IFS= read -r l; do
+      case $l in
+        '') ;;
+        '!! .lake/'|'!! tests/out/'|'!! .cache/'|'!! __pycache__/'|'!! '*/__pycache__/) ;;
+        '!! '*) gate_extra+=" checkout:ignored-local-file:'${l#!! }'" ;;
+        *) gate_extra+=" checkout:not-its-commit"; break ;;
+      esac
+    done <<< "$gate_st"
+    case $'\n'"$gate_flags" in *$'\n'[a-zS]' '*) gate_extra+=" checkout:index-flags" ;; esac
+    [ "$gate_sparse" = true ] && gate_extra+=" checkout:sparse"
+  fi
   if [ "${VCC_GATE_ENV:-}" != 1 ] || [ -n "$gate_extra" ]; then
     gate_why="not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; reasons:${gate_extra:- none})"
     if [ "$check_env" = 1 ]; then echo "run.sh --gate --check-env: $gate_why" >&2; exit 1; fi
@@ -149,17 +203,22 @@ if [ "$gate" = 1 ]; then
     only_set=0; only=; only_areas=()
   fi
   if [ "$check_env" = 1 ]; then
-    # The checkout's ignored local inputs the areas read (the bench cache,
-    # .cache/bench, which build-systems and difftest use when present: not
-    # its build outputs or scratch), as a digest of its file names and
-    # sizes. A gate reuses an earlier run's results only from a run whose
-    # check printed the same line.
-    if ! gate_state=$(cd "$root" && { [ ! -e .cache/bench ] || find .cache/bench -mindepth 1 \
-        \( -path .cache/bench/build -o -path .cache/bench/results -o -name '.tmp.*' -o -name '.lock.*' \) -prune \
-        -o -printf '%P %y %s\n'; } | LC_ALL=C sort | sha256sum); then
-      echo "run.sh --gate --check-env: the local inputs could not be read" >&2; exit 1
+    # The run's local inputs that no revision holds: the allowlisted
+    # variables' values (set or not), and the checkout's bench cache
+    # (.cache/bench, which build-systems and difftest use when present,
+    # links followed: each entry's name, type, mode and size; not its
+    # build/ and results/ directories, nor the fetcher's .tmp.* and .lock.*
+    # at its top), as one digest. A gate reuses an earlier run's results
+    # only from a run whose check printed the same line, before the run
+    # and after it.
+    if ! gate_state=$( { for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR; do
+          if [ -n "${!v+set}" ]; then printf 'env %s=%q\n' "$v" "${!v}"; else printf 'env %s unset\n' "$v"; fi; done
+        cd "$root" && { [ ! -e .cache/bench ] || find -L .cache/bench -mindepth 1 \
+          \( -path .cache/bench/build -o -path .cache/bench/results -o -path '.cache/bench/.tmp.*' -o -path '.cache/bench/.lock.*' \) -prune \
+          -o -printf 'cache %P %y %m %s\n'; } | LC_ALL=C sort; } | sha256sum) \
+        || ! echo "state=${gate_state%% *}"; then
+      echo "run.sh --gate --check-env: the local inputs could not be read, or the state not printed" >&2; exit 1
     fi
-    echo "state=${gate_state%% *}"
     exit 0
   fi
 fi
@@ -6021,22 +6080,28 @@ done
 # --gate: --only holds only in the gate's environment (env -i, the
 # allowlist, VCC_GATE_ENV=1); without the marker, or with another
 # variable, every area runs. The probes run a copy of this script in a
-# scratch repository holding only it and lean-toolchain, committed (a
-# clean checkout, outside this one, whatever this one's state), from a
-# fixed baseline: PATH an elan that reports the copy's toolchain, then
-# /usr/bin:/bin; HOME an empty scratch directory. Each changes one thing.
-# A setup step that fails is a failure, and no probe runs.
+# scratch repository holding only it, lean-toolchain, .gitignore and a
+# link, committed (a clean checkout, outside this one, whatever this
+# one's state; git run with a scratch HOME, no system configuration, no
+# hooks and no signing), from a fixed baseline: PATH an elan that
+# reports the copy's toolchain, then /usr/bin:/bin; HOME an empty
+# scratch directory. Each probe changes one thing. A setup step that
+# fails is a failure, and no probe runs; the scratch is removed either way.
 gate_tmp=${TMPDIR:-/var/tmp}
 case $gate_tmp in /*) ;; *) gate_tmp=/var/tmp ;; esac
 case "$(realpath -m -- "$gate_tmp")/" in "$(cd "$root" && pwd -P)"/*|"$root"/*) gate_tmp=/var/tmp ;; esac
+gate_git() { env -i PATH=/usr/bin:/bin HOME="$gate_dir/home" GIT_CONFIG_NOSYSTEM=1 git -C "$gate_repo" \
+  -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@" > /dev/null 2>&1; }
 gate_set() {
-  gate_dir=$(mktemp -d "$gate_tmp/run-sh-gate.XXXXXX") && [ -d "$gate_dir" ] || return 1
+  gate_dir=$(mktemp -d "$gate_tmp/run-sh-gate.XXXXXX") && [ -d "$gate_dir" ] || { gate_dir=; return 1; }
   gate_repo=$(cd "$gate_dir" && pwd -P)/repo
   mkdir "$gate_dir/home" "$gate_dir/bad" "$gate_dir/good" "$gate_dir/fails" "$gate_dir/link" "$gate_dir/norp" \
-    "$gate_dir/unlisted" "$gate_repo" "$gate_repo/tests" || return 1
+    "$gate_dir/unlisted" "$gate_dir/chain" "$gate_dir/ext" "$gate_repo" "$gate_repo/tests" || return 1
   cp "$root/tests/run.sh" "$gate_repo/tests/run.sh" && cp "$root/lean-toolchain" "$gate_repo/lean-toolchain" || return 1
-  printf '/tests/out/\n' > "$gate_repo/.gitignore" || return 1
-  (cd "$gate_repo" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm t) > /dev/null 2>&1 || return 1
+  printf '/tests/out/\n/.cache/\n/stray\n' > "$gate_repo/.gitignore" || return 1
+  printf '#!/bin/sh\n' > "$gate_dir/ext/tool" && chmod +x "$gate_dir/ext/tool" || return 1
+  ln -s "$gate_dir/ext/tool" "$gate_repo/tests/hop" || return 1
+  gate_git init -q && gate_git add -A && gate_git commit -qm t || return 1
   tc=$(cat "$gate_repo/lean-toolchain") || return 1
   printf '#!/bin/sh\necho "%s (overridden by '"'"'%s/lean-toolchain'"'"')"\n' "$tc" "$gate_repo" > "$gate_dir/good/elan" || return 1
   printf '#!/bin/sh\necho "leanprover/lean4:v0.0.0 (overridden by '"'"'%s/lean-toolchain'"'"')"\n' "$gate_repo" > "$gate_dir/bad/elan" || return 1
@@ -6044,12 +6109,19 @@ gate_set() {
   printf '#!/bin/sh\nexit 1\n' > "$gate_dir/norp/realpath" || return 1
   chmod +x "$gate_dir/good/elan" "$gate_dir/bad/elan" "$gate_dir/fails/elan" "$gate_dir/norp/realpath" || return 1
   # A link into the checkout; one in a directory searchable but not
-  # listable (the scan fails); a realpath that fails (the normalisation).
-  ln -s "$gate_repo/tests/run.sh" "$gate_dir/link/lake" && ln -s "$gate_repo/tests/run.sh" "$gate_dir/unlisted/lake" || return 1
+  # listable (the scan fails, where permissions bind); one whose chain
+  # passes through the checkout (tests/hop) and ends outside it; a
+  # realpath that fails (the normalisation).
+  ln -s "$gate_repo/tests/run.sh" "$gate_dir/link/lake" && ln -s "$gate_repo/tests/run.sh" "$gate_dir/unlisted/lake" \
+    && ln -s "$gate_repo/tests/hop" "$gate_dir/chain/gcc" || return 1
   chmod 311 "$gate_dir/unlisted"
+}
+gate_unset() {
+  if [ -n "$gate_dir" ]; then chmod 755 "$gate_dir/unlisted" 2> /dev/null; rm -rf -- "$gate_dir"; fi
 }
 gate_dir=
 if ! gate_set; then
+  gate_unset
   fail "run.sh --gate: the probes' scratch setup failed (under $gate_tmp)"
 else
 gate_base="$gate_dir/good:/usr/bin:/bin"
@@ -6065,49 +6137,65 @@ all_areas=$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | paste -sd, -)
 g_in=$(gate_run scripts VCC_GATE_ENV=1); g_nomark=$(gate_run scripts); g_extra=$(gate_run scripts VCC_GATE_ENV=1 CC_UNDER_TEST=x)
 g_fn=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_gcc%%=() {  command gcc "$@"; }')
 g_sed=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_sed%%=() {  return 1; }')
+g_decl=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_declare%%=() {  return 0; }')
+g_odd=$(gate_run scripts VCC_GATE_ENV=1 'foo-bar=visible')
 g_stale=$(gate_run not-an-area); g_bad=$(gate_run not-an-area VCC_GATE_ENV=1)
-if [ "$g_in" = scripts:0 ] && [ "$g_nomark" = "$all_areas:0" ] && [ "$g_extra" = "$all_areas:0" ] \
-    && [ "$g_fn" = "$all_areas:0" ] && [ "$g_sed" = "$all_areas:0" ] && [ "$g_stale" = "$all_areas:0" ] && [ "$g_bad" = ":2" ]; then
-  pass "run.sh --gate: --only holds in the gate's environment; without VCC_GATE_ENV=1, with another variable or an exported function (a failing sed too), every area runs (an --only list is then not read); in it, an unknown area is refused"
-else fail "run.sh --gate: in [$g_in] no marker [$g_nomark] extra [$g_extra] function [$g_fn] sed [$g_sed] stale [$g_stale] bad [$g_bad]"; fi
-# Round 14 F04, F05, rounds 15, 16: PATH entries, and elan (one that
+g_all="$all_areas:0"
+if [ "$g_in" = scripts:0 ] && [ "$g_nomark" = "$g_all" ] && [ "$g_extra" = "$g_all" ] && [ "$g_fn" = "$g_all" ] \
+    && [ "$g_sed" = "$g_all" ] && [ "$g_decl" = "$g_all" ] && [ "$g_odd" = "$g_all" ] && [ "$g_stale" = "$g_all" ] && [ "$g_bad" = ":2" ]; then
+  pass "run.sh --gate: --only holds in the gate's environment; without VCC_GATE_ENV=1, with another variable (one bash does not list too) or an exported function (one shadowing declare or sed too), every area runs (an --only list is then not read); in it, an unknown area is refused"
+else fail "run.sh --gate: in [$g_in] no marker [$g_nomark] extra [$g_extra] function [$g_fn] sed [$g_sed] declare [$g_decl] odd name [$g_odd] stale [$g_stale] bad [$g_bad]"; fi
+# Round 14 F04, F05, rounds 15-18: PATH entries, and elan (one that
 # reports another toolchain, one that reports this one but fails).
 g_p=; g_n=0
 for pe in "tests:$gate_base" "$gate_base:" ":$gate_base" "$gate_base::/usr/bin" "$gate_repo/tests:$gate_base" "$gate_base:$gate_repo" \
     "/usr/../$gate_repo/tests:$gate_base" "$gate_base:/usr/./bin" "$gate_dir/bad:$gate_base" "$gate_dir/fails:$gate_base" \
     "$gate_base"$'\n'":rel" "${gate_repo%/*}//${gate_repo##*/}/tests/out/no-such-dir:$gate_base" "$gate_dir/link:$gate_base" \
-    "/usr/lib/../bin:$gate_base" "$gate_dir/unlisted:$gate_base" "$gate_dir/norp:$gate_base"; do
+    "/usr/lib/../bin:$gate_base" "$gate_dir/norp:$gate_base" "$gate_dir/chain:$gate_base"; do
   g_p+=" $(gate_probe "$pe" --only=scripts -- VCC_GATE_ENV=1)"; g_n=$((g_n + 1))
 done
-g_want=$(for _ in $(seq "$g_n"); do printf ' %s' "$all_areas:0"; done)
+if ! ls "$gate_dir/unlisted" > /dev/null 2>&1; then  # the mode binds (not root)
+  g_p+=" $(gate_probe "$gate_dir/unlisted:$gate_base" --only=scripts -- VCC_GATE_ENV=1)"; g_n=$((g_n + 1))
+fi
+g_want=$(for _ in $(seq "$g_n"); do printf ' %s' "$g_all"; done)
 if [ "$g_p" = "$g_want" ]; then
-  pass "run.sh --gate: a PATH entry relative, empty, with a . or .. component, in the checkout (also through a doubled /, or not yet made), holding a link into it, one whose links cannot be listed or whose normalisation fails, or a newline in PATH, or an elan that reports another toolchain here or fails: every area runs"
+  pass "run.sh --gate: a PATH entry relative, empty, with a . or .. component, in the checkout (also through a doubled /, or not yet made), holding a link into it or one whose chain passes through it, one whose links cannot be listed or whose normalisation fails, or a newline in PATH, or an elan that reports another toolchain here or fails: every area runs"
 else fail "run.sh --gate: PATH entries and elan: got [$g_p]"; fi
 # --gate --check-env: the check alone, nothing run; 0 and the state line
-# in the environment, 1 and its reason outside it; with --only, or
-# without --gate, refused. An untracked file, a modified one, and a bench
-# cache file: the first two fail the check, the third changes the state.
-gate_ce() { local r; r=$(env -i PATH="$1" HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 timeout 60 \
+# (64 hexadecimal digits) in the environment, 1 and its reason outside
+# it; with --only, or without --gate, refused. The checkout: an
+# untracked file, a modified one, an ignored one outside the caches, an
+# assume-unchanged entry: the check fails. The state: a bench cache file,
+# its mode, the cache reached through a link, and an allowlisted value
+# each change it, and the same cache reached through a link from
+# .cache/bench is read as it is (its state the same, not an absent
+# cache's); nothing else changes it.
+gate_ce() { local r pa=$1; shift; r=$(env -i PATH="$pa" HOME="$gate_dir/home" VCC_GATE_ENV=1 "$@" VCC_RUN_SH_SELFTEST=1 timeout 60 \
   bash "$gate_repo/tests/run.sh" --selftest-areas --gate --check-env 2>&1); echo "$r:$?"; }
-g_c0=$(gate_ce "$gate_base"); g_c1=$(gate_ce "$gate_base:")
+g_hex='state=[0-9a-f]{64}:0'
+g_why="run.sh --gate --check-env: not the gate's environment (VCC_GATE_ENV=1; reasons:"
+g_c0=$(gate_ce "$gate_base"); g_c0b=$(gate_ce "$gate_base"); g_c1=$(gate_ce "$gate_base:")
 g_c2=$(gate_probe "$gate_base" --check-env --only=scripts -- VCC_GATE_ENV=1)
 g_c3=$(env -i PATH="$gate_base" HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$gate_repo/tests/run.sh" \
   --selftest-areas --check-env > /dev/null 2>&1; echo $?)
-mkdir -p "$gate_repo/.cache/bench/c-testsuite" && echo x > "$gate_repo/.cache/bench/c-testsuite/a"
-printf '/.cache/\n/tests/out/\n' > "$gate_repo/.gitignore" && (cd "$gate_repo" && git -c user.name=t -c user.email=t@t commit -qam c) > /dev/null 2>&1
-g_c4=$(gate_ce "$gate_base")
+g_lang=$(gate_ce "$gate_base" LANG=C)
+mkdir -p "$gate_repo/.cache/bench/c-testsuite" && echo x > "$gate_repo/.cache/bench/c-testsuite/a"; g_c4=$(gate_ce "$gate_base")
+chmod +x "$gate_repo/.cache/bench/c-testsuite/a"; g_mode=$(gate_ce "$gate_base")
+mv "$gate_repo/.cache/bench" "$gate_dir/shared-bench" && ln -s "$gate_dir/shared-bench" "$gate_repo/.cache/bench"; g_lnk=$(gate_ce "$gate_base")
+rm "$gate_repo/.cache/bench"; g_c0c=$(gate_ce "$gate_base")
 echo x > "$gate_repo/untracked"; g_c5=$(gate_ce "$gate_base"); rm "$gate_repo/untracked"
+echo x > "$gate_repo/stray"; g_ign=$(gate_ce "$gate_base"); rm "$gate_repo/stray"
+gate_git update-index --assume-unchanged lean-toolchain; g_au=$(gate_ce "$gate_base"); gate_git update-index --no-assume-unchanged lean-toolchain
 echo '#' >> "$gate_repo/tests/run.sh"; g_c6=$(gate_ce "$gate_base")
-chmod 755 "$gate_dir/unlisted"
-rm -r "$gate_dir"
-case $g_c0 in state=*:0) g_s0=${g_c0%:0} ;; *) g_s0= ;; esac
-case $g_c4 in state=*:0) g_s4=${g_c4%:0} ;; *) g_s4= ;; esac
-if [ -n "$g_s0" ] && [ -n "$g_s4" ] && [ "$g_s0" != "$g_s4" ] && [ "${#g_s0}" = 70 ] && [ "$g_c2" = ":2" ] && [ "$g_c3" = 2 ] \
-    && [ "$g_c1" = "run.sh --gate --check-env: not the gate's environment (VCC_GATE_ENV=1; reasons: PATH-entry:''):1" ] \
-    && [ "$g_c5" = "run.sh --gate --check-env: not the gate's environment (VCC_GATE_ENV=1; reasons: checkout:not-its-commit):1" ] \
+gate_unset
+g_states=$(printf '%s\n' "$g_c0" "$g_lang" "$g_c4" "$g_mode" | sort -u | wc -l)
+if [[ $g_c0 =~ ^$g_hex$ ]] && [[ $g_lang =~ ^$g_hex$ ]] && [[ $g_c4 =~ ^$g_hex$ ]] && [[ $g_mode =~ ^$g_hex$ ]] && [[ $g_lnk =~ ^$g_hex$ ]] \
+    && [ "$g_c0b" = "$g_c0" ] && [ "$g_c0c" = "$g_c0" ] && [ "$g_states" = 4 ] && [ "$g_lnk" = "$g_mode" ] && [ "$g_c2" = ":2" ] && [ "$g_c3" = 2 ] \
+    && [ "$g_c1" = "$g_why PATH-entry:''):1" ] && [ "$g_c5" = "$g_why checkout:not-its-commit):1" ] \
+    && [ "$g_ign" = "$g_why checkout:ignored-local-file:'stray'):1" ] && [ "$g_au" = "$g_why checkout:index-flags):1" ] \
     && [ "$g_c6" = "$g_c5" ]; then
-  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file changes it), 1 and its reason outside it (also for an untracked or a modified file), running nothing; with --only, or without --gate, refused"
-else fail "run.sh --gate --check-env: in [$g_c0] cache [$g_c4] out [$g_c1] untracked [$g_c5] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
+  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode and an allowlisted value each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, or an assume-unchanged entry), running nothing; with --only, or without --gate, refused"
+else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
 fi
 # The blocks themselves, by the textual convention (lines that are exactly
 # `if area NAME; then` and `fi # NAME`, from column 0; not shell parsing):

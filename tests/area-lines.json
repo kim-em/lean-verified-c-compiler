@@ -1919,11 +1919,9 @@
    "if ! python3 -I \"$src/corrupt.py\" \"$so/plain.so\" \"$so/${arr}arr.so\" relaaddend .rela.dyn \".${arr}_array\" twice 2>\"$so/corrupt-err\"; then",
    "python3 -I \"$src/corrupt.py\" \"$gc/np\" \"$gc/npdata\" code bias 0 || fail \"corrupt npdata\""
   ],
-  "script:tests/link-image/fake-objdump.sh": [
-   "fake() { FAKE_OBJDUMP_SED=$1 check \"$out/a.out\" --objdump=\"$src/fake-objdump.sh\"; }",
-   "fk() { VCC_OBJDUMP=\"$src/fake-objdump.sh\" FAKE_OBJDUMP_SED='s/\\tret *$/\\tleave/' own \"$@\"; }"
-  ],
   "script:tests/link-image/fake-objdump.sh target:lean-cc": [
+   "fake() { FAKE_OBJDUMP_SED=$1 check \"$out/a.out\" --objdump=\"$src/fake-objdump.sh\"; }",
+   "fk() { VCC_OBJDUMP=\"$src/fake-objdump.sh\" FAKE_OBJDUMP_SED='s/\\tret *$/\\tleave/' own \"$@\"; }",
    "if FAKE_OBJDUMP_SED='s/x/x/' check \"$out/a.out\" --objdump=\"$src/fake-objdump.sh\" 2>\"$out/err\"; then",
    "FAKE_OBJDUMP_SED='s/\\tret *$/\\tleave/' \"$cc\" --check-image=\"$gc/np\" --objdump=\"$src/fake-objdump.sh\" \\\n> \"$gc/fk.out\" 2>\"$out/err\"; r=$?"
   ],
@@ -2039,7 +2037,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "fa99e0b77ff18e6821a7352958d68a86ac1f3e030de4b909a62094dc53a38d17",
+  "digest": "70c404084ebff9b4d1a5c7fe28e66564144b1bfeb44ea819004d9b1414073ffb",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2317,7 +2315,6 @@
    "@[extern \"vcc_lake_dot\"] opaque lakeDot : UInt32 \u2192 UInt32",
    "} && { cat > \"$lk/pkg/Main.lean\" <<'EOF'",
    "import Fx",
-   "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
    "if [ \"$r\" -ne 0 ]; then fail \"lake: the package's build (exit $r): $(grep -m1 -i error \"$lk/b1.log\")\"",
    "elif [ ! -s \"$fxo\" ]; then fail \"lake: the package built, but with no object $fxo\"",
    "elif ! LC_ALL=C readelf -SW \"$fxo\" 2>&1 | has -E '\\] \\.note\\.vcc\\.unit +NOTE '; then fail \"lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)\"",
@@ -2336,7 +2333,6 @@
    "if [ \"$lz\" = 1 ] && has -F \"lazy binding\" < \"$lk/chk-lazy.log\"; then pass \"lake: --check-image refuses Lake's default (lazy) link\"",
    "else fail \"lake: Lake's lazy link: check exit $lz, not 1 with the lazy-binding diagnostic: $(head -2 \"$lk/chk-lazy.log\" | tr '\\n' ' ')\"; fi",
    "lake_link=(-Wl,-z,now)",
-   "write_lakefile \"${interim[@]}\" || { fail \"lake: cannot rewrite the lakefile\"; return; }",
    "if [ \"$r\" -ne 0 ]; then fail \"lake: the eager Lake link: build exit $r: $(tail -3 \"$lk/b5.log\" | tr '\\n' ' ')\"",
    "lake_bg \"$exe\" > \"$lk/got-now.txt\"; run_rc=$?",
    "hl=$(awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/now.sym\" 2>/dev/null | sort)",
@@ -2392,9 +2388,14 @@
    "usage=\"usage: tests/run.sh [--gate] [--only AREA[,AREA...]] | tests/run.sh --gate --check-env | tests/run.sh --list\"",
    "echo \"run.sh --gate: $gate_why: every area runs\" >&2",
    "if [ \"$check_env\" = 1 ]; then echo \"run.sh --gate --check-env: $gate_why\" >&2; exit 1; fi",
-   "echo \"run.sh --gate --check-env: the local inputs could not be read\" >&2; exit 1"
+   "# (.lake/, tests/out/, .cache/, __pycache__/); no index entry marked",
+   "'!! .lake/'|'!! tests/out/'|'!! .cache/'|'!! __pycache__/'|'!! '*/__pycache__/) ;;",
+   "echo \"run.sh --gate --check-env: the local inputs could not be read, or the state not printed\" >&2; exit 1",
+   "if ! gate_state=$( { for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR; do"
   ],
   "target:lean-cc": [
+   "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
+   "write_lakefile \"${interim[@]}\" || { fail \"lake: cannot rewrite the lakefile\"; return; }",
    "let cc : FilePath := $(lean_str \"$launcher\")",
    "buildO (pkg.buildDir / \"c\" / \"fx.o\") srcJob weakArgs $(lean_arr \"$@\") cc (computeTrace cc)",
    "lake_run lake build > \"$lk/b1.log\" 2>&1; r=$?",
