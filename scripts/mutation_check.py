@@ -8148,7 +8148,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 738, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 751, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 340, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
