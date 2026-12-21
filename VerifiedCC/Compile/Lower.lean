@@ -442,7 +442,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
     | .ptr => fail "a pointer-typed integer constant"
     | .flt _ => fail "a floating-typed integer constant"
-  | .sizeofType _ v, fl | .alignofType _ v, fl => do
+  | .sizeofType _ v _, fl | .alignofType _ v _, fl => do
     -- `sizeof` and `_Alignof` (`Red.sizeofType`, `Red.alignofType`): the
     -- frontend's constant, as an integer constant.
     match ← styOf X.T ty fl with

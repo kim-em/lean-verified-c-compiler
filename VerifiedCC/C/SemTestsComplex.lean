@@ -2018,7 +2018,7 @@ cannot be passed (an indeterminate complex value, which stays
 undefined). -/
 theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem) (x : Ast.Expr)
     (hx : x.ty.ty = .complex .double) (fty : FunType) (k : Cont) (a : Act)
-    (ha : a.fn.type.ret.ty = .complex .float) (hnr : ¬ L.NoreturnFn a.fn)
+    (ha : a.fn.type.ret.ty = .complex .float) (hnr : ¬ L.NoreturnFn a.fn) (hd : a.resDest = none)
     {kids p vs fps b blk} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
@@ -2028,7 +2028,7 @@ theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat)
     ¬ Step L E log (.ret (.c32 one32 two32) k a [] m) none .wrong ∧
       FltCallOut L E log u₀ m #[x] fty kids ∧
       ¬ FltCallOut L E log u₀ m #[x] fty kids' :=
-  ⟨SemTestsFloat.retOut_flt_no_ub L E log (by rw [ha]; rfl) (by simp [Passable, Val.Indet]) hnr,
+  ⟨SemTestsFloat.retOut_flt_no_ub L E log (by rw [ha]; rfl) (by simp [Passable, Val.Indet]) hnr hd,
     SemTestsFloat.fltCallOut_ext_arg L E log u₀ m x (by rw [hx]; rfl) fty hk hnc hn hb hal hpass hkd hok hpre,
     SemTestsFloat.not_fltCallOut_indet L E log u₀ m #[x] fty hk' ⟨_, List.mem_singleton_self _, by
       simp [Passable, Val.Indet]⟩⟩

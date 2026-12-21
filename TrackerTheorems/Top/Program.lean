@@ -99,7 +99,7 @@ structure Facts (program : Ast.Program) (output : String) where
   the calls made so far (`hP`), or waits as allowed (`PutW`). -/
   main : ∀ o A {m₀ : Mem} (log₀ : List Event) {P : List Event → Prop} {W Q : State × List Event → Prop},
     Pre o A m₀ → MemOK m₀ → (∀ c, PutW c → W c) → (∀ p, WritesPre output.toList p → P (log₀ ++ p)) →
-    (∀ evs m k (a : Act), Writes output.toList evs → a.fn = mainDecl → MemOK (m.freeAll k.scopes) →
+    (∀ evs m k (a : Act), Writes output.toList evs → a.fn = mainDecl → a.resDest = none → MemOK (m.freeAll k.scopes) →
       Reach (openLTS (linkedOf program o) (env A)) (fun c => P c.2) W Q (.ret (.int 0) k a [] m, log₀ ++ evs)) →
     Reach (openLTS (linkedOf program o) (env A)) (fun c => P c.2) W Q
       (.stmt mainBody.body (.endBlock [] .stop) (Act.start 0 mainDecl mainBody) [] m₀, log₀)
@@ -132,6 +132,16 @@ theorem callIn_main {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : Function
   obtain ⟨rfl, rfl, rfl⟩ := F.funDefIn_main o hdef (List.map_eq_nil_iff.1 hts)
   exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
+/-- `callIn_main`, from the call in's arguments (`InArgs`): with no
+arguments there is no result object. -/
+theorem callIn_main_in {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : FunctionBody} {m₂ : Mem} {vs : List Val}
+    {dest : Option Ptr} (ht : CallInTarget (linkedOf program o) m₁ f u d body)
+    (hin : InArgs (linkedOf program o) m₁ u d body [] m₂ vs dest) :
+    u = 0 ∧ d = F.mainDecl ∧ body = F.mainBody ∧ m₂ = m₁ ∧ vs = [] ∧ dest = none := by
+  obtain ⟨hof, rfl⟩ := hin.nil
+  obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := callIn_main F ht hof
+  exact ⟨h₁, h₂, h₃, h₄, h₅, rfl⟩
+
 omit F in
 /-- A trace whose erased form (`Event.eraseLog`, the witness erasure;
 the contracts see it after the projection too, `histViewOf_snoc_retOut`)
@@ -159,7 +169,7 @@ theorem step_top {log : List Event} {m : Mem} {l : Option Event} {s : State}
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
     obtain ⟨hl, rfl, hnr⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := callIn_main F ht hof
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := callIn_main_in F ht hof
     rw [F.params] at hbind
     obtain ⟨-, rfl, rfl, rfl⟩ := bindParams_nil hbind
     have harea : (env A).area [] = A :=
@@ -169,13 +179,13 @@ theorem step_top {log : List Event} {m : Mem} {l : Option Event} {s : State}
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
     obtain ⟨hl, rfl, -⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := callIn_main F ht hof
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := callIn_main_in F ht hof
     rw [F.vol] at hvol; cases hvol
   | callInUB hok ht _ _ hof hno =>
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
     obtain ⟨hl, rfl, -⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := callIn_main F ht hof
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := callIn_main_in F ht hof
     rw [F.params] at hno
     exact absurd ⟨_, _, _, .nil⟩ hno
   | exit hok =>
@@ -226,9 +236,11 @@ theorem reach_returned {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List 
     rw [hlog]; simp
 
 /-- **`main` returns 0 to the environment**, from any activation of
-`main` whose memory is sound once its scopes end. -/
+`main` with no result object (`hd`) whose memory is sound once its
+scopes end. -/
 theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event} {m : Mem} {k : Cont} {a : Act}
-    (hw : Writes output.toList evs) (ha : a.fn = F.mainDecl) (hok' : MemOK (m.freeAll k.scopes)) :
+    (hw : Writes output.toList evs) (ha : a.fn = F.mainDecl) (hd : a.resDest = none)
+    (hok' : MemOK (m.freeAll k.scopes)) :
     Reach (openLTS (linkedOf program o) (env A)) (fun c => RunPrefix output c.2) (WaitS output) (Done output)
       (.ret (.int 0) k a [] m, .callIn fa [] ops lo top :: evs) := by
   have hty : a.fn.type.ret.ty.nonAtomic = .int .int := by rw [ha]; exact F.ret_int
@@ -240,13 +252,13 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event
   obtain ⟨sn, hsn⟩ := VerifiedCC.Proof.CStep.snapOK_exists hok'.minv
   refine .step ((runPrefix_of (.done hw))) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
     (by simp [openLTS]) (by simp [openLTS])
-    ⟨_, (_, _), .retOut (fun _ _ _ _ _ h => nomatch h) hta hxc hsn, rfl⟩ fun l c' hs => ?_
+    ⟨_, (_, _), .retOut (fun _ _ _ _ _ h => nomatch h) hd hta hxc hsn, rfl⟩ fun l c' hs => ?_
   obtain ⟨hs, hlog⟩ := hs
   rcases c' with ⟨s', lg⟩
   simp only at hs hlog
   subst hlog
   cases hs with
-  | @retOut _ _ _ _ _ _ _ _ sn' _ hta' hxc' _ =>
+  | @retOut _ _ _ _ _ _ _ _ sn' _ _ hta' hxc' _ =>
     rw [hty] at hta'
     cases hta' with
     | val ha =>
@@ -257,8 +269,9 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event
         obtain rfl := exposeClosure_ints (by simp) hok'.envClosed hxc'
         simpa [recordEv] using reach_returned F (fa := fa) (ops := ops) (lo := lo) (top := top) (sn := sn')
           (m := (m.freeAll k.scopes).recordRet) hw
-  | retOutUB _ _ _ hno => exact absurd ⟨_, _, hta⟩ hno
-  | retOutShareUB _ _ _ hno => exact absurd ⟨_, _, _, hta, hxc⟩ hno
+  | retOutUB _ _ _ _ hno => exact absurd ⟨_, _, hta⟩ hno
+  | retOutShareUB _ _ _ _ hno => exact absurd ⟨_, _, _, hta, hxc⟩ hno
+  | retOutMem _ h | retOutMemShareUB _ h | retOutMemGone _ h => exact nomatch hd.symm.trans h
   | retNoreturnUB h => exact absurd (ha ▸ h) (F.noreturn o)
 
 /-- **From a startup memory**, every execution calls `main` in, which
@@ -287,7 +300,7 @@ theorem reach_init {m : Mem} (hm : InitMem (linkedOf program o) m) {cs : List Pl
   · exact absurd (by simp [openLTS]) he
   · subst hlog
     exact F.main o A [.callIn f [] ops lo top] (F.start o A hm hok hops hr) (hok.envOps hops hr) (fun c h => .inl h)
-      (fun p hp => by simpa using runPrefix_of hp) fun evs m₂ k a hw' ha hok₂ => reach_ret F hw' ha hok₂
+      (fun p hp => by simpa using runPrefix_of hp) fun evs m₂ k a hw' ha hd hok₂ => reach_ret F hw' ha hd hok₂
   · simp at hlast
 
 end

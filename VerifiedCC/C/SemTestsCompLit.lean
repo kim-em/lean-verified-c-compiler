@@ -89,7 +89,8 @@ Statement expressions:
   `stmt_expr_local` (an object gets a new block, bound for the body and
   ended with the value),
   `stmt_expr_value` (the value fills it after the objects end, without
-  its footprint), `stmt_expr_no_leak` (`i++ + ({ +i; })` is defined),
+  its footprint), `stmt_expr_no_leak` (`i++ + ({ +i; })`, hand-built, is defined; the
+  frontend folds `({ +i; })` to `i`),
   `stmt_expr_lvalue`, `stmt_expr_lvalue_resolved` (the object as
   `Mem.norm` resolves it), `stmt_expr_own_lvalue_stuck` (an lvalue of its own
   object: refused), `stmt_expr_volatile_lvalue_stuck` (a volatile
