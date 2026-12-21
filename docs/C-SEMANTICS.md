@@ -13882,10 +13882,14 @@ over-approximation, and refuses more than the programs it is for:
   accesses through them to the same bytes are to one object, and an
   unsequenced pair is undefined in C17 too (a whole structure access
   beside its member's, `(g.s = src, g.s.x)`, is kept placed by
-  `Slice.checkAggPlaced` and sequenced), except where the environment
-  hands over pointers to two distinct instances of one union type that
-  overlap inside a union of its own, `(p->x = 1u) + (q->x = 2u)` (*Not
-  yet kept out*, *Pointers the environment hands over*, #1097); it may
+  `Slice.checkAggPlaced` and sequenced), except where pointers to two
+  distinct instances of one union type that overlap inside another
+  object reach the expression, `(p->x = 1u) + (q->x = 2u)` with `union I
+  { unsigned x; int y; }` (with an `unsigned char x` it is refused by
+  the next clause): handed over by the environment from a union of its
+  own (*Not yet kept out*, *Pointers the environment hands over*,
+  #1097), or made by the program converting a pointer to an enclosing
+  union to two structure types each containing a `union I` (#455); it may
   still meet the next clause (`(p->c = 1) + p->c` with a character
   member). Also a full expression with a member access to
   a union, a dereference, a write, other than at its root, through a
@@ -13894,7 +13898,9 @@ over-approximation, and refuses more than the programs it is for:
   `g.i = (*q = 1)`, `*q = (g.i = 2)` with an `unsigned char *q`): `q`
   may be the address of `g`'s byte member that the environment computed
   from `&g`, which the units' code cannot see, and a character access
-  through it is a representation access. Without a character access
+  through it is a representation access (a `_Bool` access counts as
+  one, `Touch.Same` taking it as a byte access). Without a character or
+  `_Bool` access
   (`((g.l = 2) != 0) + (long)*q` with a `long long *q` and `union {
   long l; long long ll; } g`), the expression
   conflates two members only through a pointer the environment hands
@@ -14628,7 +14634,7 @@ profile refusal):
   unsigned u; }` (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
   Since d72-unions U1, also beside an access to a member of a union the
   units name, where `slice.union-unseq` no longer refuses a dereference
-  without an access of character type (coordinator ruling on U1, option
+  without an access of character or `_Bool` type (coordinator ruling on U1, option
   (a); the entry widened, no refusal added): with `union U { long l;
   long long ll; } g`, `((g.l = 2) != 0) + (long)*q` for a `long long *q`
   holding `&g.ll`. The corpus shapes U1 admits (WjCryptLib's SHA-1 `z
@@ -14657,7 +14663,7 @@ profile refusal):
   ... *p + (g.ll = 1)` for `union P { union U *pu; long *pl; } x`,
   tests/lean/IntakeTests). In such an expression, one with a member
   access to a union, a dereference and a write not at its root, a
-  character access through a union member or a dereference (a
+  character or `_Bool` access through a union member or a dereference (a
   representation access, *A byte member reached through a pointer*)
   stays refused, as do two distinct members named by the expression;
   with no member access, character writes through converted pointers
@@ -14665,7 +14671,7 @@ profile refusal):
   The same holds for two instances of one union type the units name,
   handed over from inside a union the environment defines (`union {
   union I a; union I b; } u` passing `&u.a` and `&u.b` to a function
-  with `(p->x = 1u) + (q->x = 2u)`): every member access selects `(I,
+  with `(p->x = 1u) + (q->x = 2u)`, `x` an `unsigned`): every member access selects `(I,
   x)`, which `slice.union-unseq` admits, yet the two stores are to
   distinct overlapping objects (digest-185 second opinion, finding 3;
   a type-classed `Touch.Same` does not separate them, the types being
@@ -15595,7 +15601,7 @@ refusal.
   and 6.5p2 does not clearly make such an expression undefined; the
   semantics does, which may be a spurious undefined behaviour (the unsafe
   direction). Telling the members apart would need the touch to record
-  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses (where, with a write not at the root through a union member, they select two distinct members, or, with a dereference and such a write through either, one is beside a character access through a pointer or a union member; the full predicates are in *The decision-72 refusals*; since d72-unions U1 not beside a non-character access through a pointer, which reaches another member only through the pointers below and those the program converts, reinterprets or copies from a pointer to the union), and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses (where, with a write not at the root through a union member, they select two distinct members, or, with a dereference and such a write through either, one is beside a character or `_Bool` access through a pointer or a union member; the full predicates are in *The decision-72 refusals*; since d72-unions U1 not beside a non-character access through a pointer, which reaches another member only through the pointers below and those the program converts, reinterprets or copies from a pointer to the union), and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields

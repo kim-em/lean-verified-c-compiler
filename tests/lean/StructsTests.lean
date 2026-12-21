@@ -1237,10 +1237,12 @@ theorem d72_union_unseq :
 
 /-- What `slice.union-unseq` looks at (`Slice.fullChecks`): the distinct
 members its union member accesses select (`FullFacts.unionSel`, counted
-across all unions), and, beside a dereference, an access of character
-type through a union member or a dereference (`Slice.Expr.reprAccess`).
+across all unions), and, beside a dereference, an access of character or
+`_Bool` type through a union member or a dereference (`Slice.Expr.reprAccess`).
 Where every member access selects one member, two scalar accesses
-through them to the same bytes are to one object; without a character access, the members are conflated only
+through them to the same bytes are to one object, unless pointers to two
+overlapping instances of one union type reach the expression; without a
+character or `_Bool` access, the members are conflated only
 through a pointer the environment hands over or the program converts
 (docs/C-SEMANTICS.md, *Union members of the same size at the same
 offset*; #455). -/
@@ -1253,6 +1255,9 @@ theorem d72_union_unseq_members : True := by
   run_tac expectEq (ids? "struct WhereLoop { union { struct { unsigned short nEq; } btree; int x; } u; unsigned short nLTerm; }; void g(struct WhereLoop *pLoop, unsigned short nKeyCol) { pLoop->u.btree.nEq = pLoop->nLTerm = nKeyCol; }") (some [])
   -- admitted: SQLite's `pOut->u.i = p->apCsr[pOp->p1]->seqCount++`
   run_tac expectEq (ids? "struct Mem { union { long i; double r; } u; }; struct C { long seqCount; }; struct V { struct C **apCsr; }; struct Op { int p1; }; void g(struct Mem *pOut, struct V *p, struct Op *pOp) { pOut->u.i = p->apCsr[pOp->p1]->seqCount++; }") (some [])
+  -- admitted: two stores through two pointers to one union type, one selection: the documented gaps (#1097,
+  -- #455) when the pointers designate overlapping instances
+  run_tac expectEq (ids? "union I { unsigned x; int y; }; int f(union I *p, union I *q) { return (int)((p->x = 1u) + (q->x = 2u)); }") (some [])
   -- admitted: one member written and read, unsequenced: one object, undefined in C17 too (6.5p2)
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.i; }") (some [])
   -- admitted: a non-character access through a pointer beside a member's write, the documented gaps

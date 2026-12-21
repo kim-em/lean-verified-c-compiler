@@ -364,7 +364,7 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   `*(&g.c + (1 - 1))` is refused), and, in a full expression with a
   write not at its root, union member accesses selecting at least two
   distinct `(composite, member index)` pairs with the write through a union member, or a union member
-  access, a dereference and a character access through a union member
+  access, a dereference and a character or `_Bool` access through a union member
   or a dereference with the write through either (`slice.union-unseq`);
 * `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
 * initialisers: the frontend's store and zero steps at any path of

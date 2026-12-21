@@ -220,7 +220,7 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     member, not at its root, with union member accesses that select at
     least two distinct `(composite, member index)` pairs; or with a union member access, a dereference, a
     write not at its root through a union member or a dereference, and
-    a character-typed access through either;
+    a character or `_Bool` access through either;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
   - `slice.call-order`: a write not at the root with another access
@@ -4074,8 +4074,8 @@ def Expr.localName? : Expr → Option String
 passes through a union (`unionWrite`), whether it has a dereference
 (`deref`) and a write, other than at its root, to an lvalue through a
 union member or a dereference (`riskyWrite`: one that may share bytes
-with a distinct object), whether it has an access of character type
-through a union member or a dereference, at its root or not
+with a distinct object), whether it has an access of character or
+`_Bool` type through a union member or a dereference, at its root or not
 (`reprAcc`, `Expr.reprAccess`), whether it has a builtin that acts
 as a callee (`__builtin_memcpy` and the overflow builtins: `builtin`),
 and whether it has a read-modify-write (`++`, `--`, a compound
@@ -4290,17 +4290,20 @@ initialiser's value).
   through them to the same bytes are to one object, and an unsequenced
   pair is undefined in C17 too (a whole structure access beside its
   member's is kept placed and sequenced by `Slice.checkAggPlaced`),
-  unless the environment hands over pointers to two distinct instances
-  of one union type that overlap inside a union of its own (`(p->x = 1u)
-  + (q->x = 2u)`): the gap *Pointers the environment hands over* (#1097),
-  not kept out here. Also refused: a member access to a union, a dereference, a
+  unless pointers to two distinct instances of one union type that
+  overlap inside another object reach the expression (`(p->x = 1u) +
+  (q->x = 2u)` with `union I { unsigned x; int y; }`): handed over by
+  the environment from a union of its own (*Pointers the environment
+  hands over*, #1097), or made by the program by converting a pointer
+  to an enclosing union to two structure types that each contain a
+  `union I` (#455); neither is kept out here. Also refused: a member access to a union, a dereference, a
   write, other than at the root, through a union member or a
-  dereference, and an access of character type through a union member
+  dereference, and an access of character or `_Bool` type through a union member
   or a dereference (`((g.i = 2) != 0) + *q` with `q` an `unsigned char
   *`): `q` may be the address of `g`'s byte member computed by the
   environment from `&g`, and a character access through it is a
   representation access (`C.lvRepr`; *A byte member reached through a
-  pointer*). Without a character access, such an expression conflates
+  pointer*). Without a character or `_Bool` access, such an expression conflates
   two members only where a pointer the environment hands over, or one
   the program converts, or obtains by reinterpreting or copying the
   representation of a pointer to the union (6.7.2.1p16 and p15,
