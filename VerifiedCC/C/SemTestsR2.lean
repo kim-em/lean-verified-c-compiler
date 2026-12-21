@@ -254,7 +254,7 @@ theorem typed_only_ref_block :
 a memory in which `a` is block 0, an 8-byte object aligned to 4: the
 operand is `a`'s address plus `k` bytes, for `k ≤ 8`; `rest` continues. -/
 theorem condA_reaches (st : DefStatus) (k : Nat) (hk : k ≤ 8) (m : Mem)
-    (hb : m.blocks 0 = some (blk0 8 4 (.object true) .unit none false)) {e₂ : RExpr} {m₂ : Mem}
+    (hb : m.blocks 0 = some (blk0 (fxInts 2) 8 4 (.object true) .unit none false)) {e₂ : RExpr} {m₂ : Mem}
     (rest : RedStar (staticCtx (LCond st k) 0)
       (.op (.cond (castA k) addrB nullP) ptrTy
         [.op (.conv .pointerToPointer (.mk (.ptrAdd (.mk (.conv .pointerToPointer decayA true false) charPtrTy .rvalue default)
@@ -292,7 +292,7 @@ byte to `int *` is misaligned and has no step. Before #922, `a` had no
 block when only declared, and the evaluation stopped at `a` without
 undefined behaviour. -/
 theorem typed_only_misaligned_ub (st : DefStatus) (m : Mem)
-    (hb : m.blocks 0 = some (blk0 8 4 (.object true) .unit none false)) (hpl : ∃ pl, Mem.Placement m pl) :
+    (hb : m.blocks 0 = some (blk0 (fxInts 2) 8 4 (.object true) .unit none false)) (hpl : ∃ pl, Mem.Placement m pl) :
     ¬ InitExprsOK (LCond st 1) m := by
   intro h
   have hd : (LCond st 1).objDefs ⟨none, "p"⟩ = [(0, gPCond 1)] := by cases st <;> rfl
@@ -327,7 +327,7 @@ theorem typed_only_misaligned_ub (st : DefStatus) (m : Mem)
 to `a`'s second element, whether `a` is declared only or defined, and
 the condition is then taken. -/
 theorem typed_only_aligned_steps (st : DefStatus) (m : Mem)
-    (hb : m.blocks 0 = some (blk0 8 4 (.object true) .unit none false)) :
+    (hb : m.blocks 0 = some (blk0 (fxInts 2) 8 4 (.object true) .unit none false)) :
     RedStar (staticCtx (LCond st 4) 0) (.src (condA 4)) m
       (.op (.cond (castA 4) addrB nullP) ptrTy [.val (.ptr (.blk 0 4)) []]) m :=
   condA_reaches st 4 (by decide) m hb (by
