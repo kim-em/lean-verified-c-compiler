@@ -388,6 +388,30 @@ theorem call_va_enters (E : EnvSpec) :
   · decide
   · decide
 
+/-- **A call with another number of named parameters is undefined**
+(varargs-defs 1a-ii, `SigFits`): `gVa` is `void g(...)`, and a call
+through `void g(int, ...)` passing 5 and 6 has one trailing argument for
+two trailing parameters (`VaTysFit`), so it has no silent step: the call
+is `callUB`, as in C (C17 6.5.2.2p9 with 6.7.6.3p15). -/
+theorem call_va_named_mismatch (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (body : List Inst)
+    (term : Term) (stk : List Frame) (m : Mem) (s' : State) :
+    ¬ CallStep R [unitGVa] log a dst f { voidSig with params := [.cint, .cint], vaTys := [.int .int] }
+      [⟨.cint, .const 5⟩, ⟨.cint, .const 6⟩] body term stk m none s' := by
+  intro h
+  cases h with
+  | internal _ _ _ _ _ _ hf hs =>
+    have hfn : ∀ u sym fn, funcIn [unitGVa] u sym = some fn → fn = gVa := by
+      intro u sym fn hfn
+      unfold funcIn at hfn
+      rcases u with _ | u
+      · simp only [List.getElem?_cons_zero, unitGVa, List.find?] at hfn
+        split at hfn <;> cases hfn; rfl
+      · simp at hfn
+    cases hfn _ _ _ hf
+    obtain ⟨-, -, -, -, hv⟩ := hs
+    cases hv with
+    | cons _ hv => cases hv
+
 /-- A call to a function of the environment is an `extCall` event. -/
 theorem call_external_event :
     Step R [unitG] EnvSpec.any [] (.run [.op (.call none (.direct ⟨"h", false⟩) voidSig [])] (.ret none) callerG [] memGH)
