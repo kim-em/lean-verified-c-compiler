@@ -810,6 +810,26 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
       have hxa := Rest.win_above hrest hxw'
       rw [pushed_out d RA hsp8 (by omega)]
       exact hMA x (by simp [Mx.accReserved, hxh', hxw'])
+  -- each stack parameter's argument, its source and its stack slot
+  have hlook : ∀ j (p : Bits × Mx.VReg), (stackParams fn.params fn.pflt)[j]? = some p →
+      ∃ (i : Nat) (x : Mx.Arg), fn.params[i]? = some p ∧ args[i]? = some x ∧ x.w = p.1 ∧
+        (argSrcs (args.map (·.flt)))[i]? = some none ∧
+        (intArgs args)[Backend.X64.argRegs.length + j]? = some x := by
+    rintro j ⟨w, v⟩ hp
+    obtain ⟨i, hpi, hbi, hci⟩ := stackParams_getElem?.mp hp
+    replace hpi : fn.params[i]? = some (w, v) := hpi
+    replace hbi : fn.pflt[i]? = some false := hbi
+    replace hci : (fn.pflt.take i).count false = Backend.X64.argRegs.length + j := hci
+    have hfw := argsFit_width _ _ _ _ hargs
+    have hil : i < args.length := by rw [← hfw.1]; exact (List.getElem?_eq_some_iff.mp hpi).1
+    obtain ⟨x, hx⟩ : ∃ x, args[i]? = some x := ⟨_, List.getElem?_eq_getElem hil⟩
+    have hxw : x.w = w := hfw.2 _ (w, v) x hpi hx
+    rw [hpf] at hbi hci
+    have hxf : x.flt = false := by
+      simp only [List.getElem?_map, hx, Option.map_some, Option.some.injEq] at hbi; exact hbi
+    have hia := intArgs_getElem? hx hxf
+    rw [hci] at hia
+    exact ⟨i, x, hpi, hx, hxw, argSrcs_of_stack hbi hci, hia⟩
   refine ⟨rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · show T = E.addr (E.pl.entry u (fidx E _))
     rw [hT]; simp [fidx, Mx.enter, hu]
@@ -827,40 +847,17 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
       | xmm r => rfl
     simp only [argVal, hsj', hsrc]
   · rintro j ⟨w, v⟩ hp
-    obtain ⟨i, hpi, hbi, hci⟩ := stackParams_getElem?.mp hp
-    replace hpi : fn.params[i]? = some (w, v) := hpi
-    replace hbi : fn.pflt[i]? = some false := hbi
-    replace hci : (fn.pflt.take i).count false = Backend.X64.argRegs.length + j := hci
-    have hfw := argsFit_width _ _ _ _ hargs
-    have hil : i < args.length := by rw [← hfw.1]; exact (List.getElem?_eq_some_iff.mp hpi).1
-    obtain ⟨x, hx⟩ : ∃ x, args[i]? = some x := ⟨_, List.getElem?_eq_getElem hil⟩
-    have hxw : x.w = w := hfw.2 _ (w, v) x hpi hx
-    rw [hpf] at hbi hci
-    have hxf : x.flt = false := by
-      simp only [List.getElem?_map, hx, Option.map_some, Option.some.injEq] at hbi; exact hbi
+    obtain ⟨i, x, hpi, hx, hxw, hsrc, hia⟩ := hlook j (w, v) hp
     show StackParam (pushed d RA).dmem (Bridge.Flat.frameBase a.sp + 8 * j) w (ρ v)
     rw [hB]
     simp only [ρ]
     rw [paramRegs_param _ _ _ _ w v hnd hpi]
     unfold argVal
-    simp only [argSrcs_of_stack hbi hci, hx, Option.map_some, Option.getD_some]
-    have hia := intArgs_getElem? hx hxf
-    rw [hci] at hia
+    simp only [hsrc, hx, Option.map_some, Option.getD_some]
     have := hstk j x (by rw [List.getElem?_drop]; exact hia)
     rwa [hxw] at this
   · rintro j ⟨w, v⟩ hp
-    obtain ⟨i, hpi, hbi, hci⟩ := stackParams_getElem?.mp hp
-    replace hpi : fn.params[i]? = some (w, v) := hpi
-    replace hbi : fn.pflt[i]? = some false := hbi
-    replace hci : (fn.pflt.take i).count false = Backend.X64.argRegs.length + j := hci
-    have hfw := argsFit_width _ _ _ _ hargs
-    have hil : i < args.length := by rw [← hfw.1]; exact (List.getElem?_eq_some_iff.mp hpi).1
-    obtain ⟨x, hx⟩ : ∃ x, args[i]? = some x := ⟨_, List.getElem?_eq_getElem hil⟩
-    rw [hpf] at hbi hci
-    have hxf : x.flt = false := by
-      simp only [List.getElem?_map, hx, Option.map_some, Option.some.injEq] at hbi; exact hbi
-    have hia := intArgs_getElem? hx hxf
-    rw [hci] at hia
+    obtain ⟨i, x, -, -, -, -, hia⟩ := hlook j (w, v) hp
     have := hstkT j x (by rw [List.getElem?_drop]; exact hia)
     have hw8 : w.bytes ≤ 8 := by cases w <;> decide
     show Bridge.Flat.frameBase a.sp + 8 * j + w.bytes ≤ _
