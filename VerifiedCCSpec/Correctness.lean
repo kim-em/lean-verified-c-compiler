@@ -544,8 +544,8 @@ strongly. The classification assumes ordinary binding, as
 `C.Linked.WF` gives (`noObjAttrs` for objects, `noFunAttrs` for
 functions; both admit only default and hidden visibility): it reads no
 binding, so a weak object or function definition
-(`__attribute__((weak))`) would be `strong` here; a caller over
-attributed source needs a binding-aware one. -/
+(`__attribute__((weak))`) would be `strong` here; a caller that
+admits nonordinary binding needs a binding-aware one. -/
 def sourceContributions (units : List (Opts × Ast.Program)) (i : Nat) : List Link.Contribution :=
   match units[i]? with
   | none => []
