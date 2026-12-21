@@ -4489,3 +4489,63 @@ private def vlaStmts : List Stmt :=
   [false, true].all fun fl =>
     (VerifiedCC.Frontend.Typed.stmt (vlaX p) intQ (.vmStatic g.symbol t) fl false,
      VerifiedCC.Frontend.Typed.stmt (vlaX p) intQ (.vmStatic g.symbol t) fl true) == (false, true)
+
+/-! #### Round 4 of the review (#1100) -/
+
+-- `vlaBoundExpr`'s value, each alternative alone: `void` around `void`
+-- is accepted; an `unsigned int` result around an `int` rest, and a
+-- `float` result around a `double` rest, are refused (the `double`
+-- control is accepted with floats only).
+private def bExpr (rest : Expr) (ty : QualType) : Program :=
+  vmFn #[lv "b" ulQ] #["b"] #[.expr (ex (.vlaBoundExpr "b" i0 rest) ty)]
+private def oneD' : Expr := ex (.floatConst (.binary64 0x3FF0000000000000)) dblQ
+#guard vmOk (bExpr (toVoid i0) voidQ) == (true, true)
+#guard vmOk (bExpr i0 uQ) == (false, false)
+#guard vmOk (bExpr oneD' dblQ) == (true, false)
+#guard vmOk (bExpr oneD' fltQ) == (false, false)
+
+-- The two views of a VM parameter agree in their fixed dimensions
+-- (C17 6.7.6.2p6, 6.7.6.3p15): an argument `int (*)[n][2]` for a
+-- parameter `int (*)[*][3]` is refused by `argList`, for `int (*)[*][2]`
+-- accepted.
+private def rowsOf (k : Nat) (len : ArrayLen) : QualType := ptrTo (.mk (.array (arrOf intQ k) len) {} none)
+private def vmX : VerifiedCC.Frontend.Typed.Ctx :=
+  { P := unit #[], vars := [lv "q" (rowsOf 2 (.variable "b")), lv "r" (rowsOf 3 (.variable "b"))] }
+#guard [false, true].all fun fl =>
+  VerifiedCC.Frontend.Typed.argList vmX [rd "q" (rowsOf 2 (.variable "b"))] [rowsOf 3 .unspecified] fl true == false &&
+  VerifiedCC.Frontend.Typed.argList vmX [rd "q" (rowsOf 2 (.variable "b"))] [rowsOf 2 .unspecified] fl true
+-- A VM pointer stored with another fixed inner dimension is refused, by
+-- an initialiser (`initStep`) and by an assignment; and so is an
+-- assignment whose type alone differs (C17 6.5.16p3, 6.5.16.1p1, 6.7.9p11).
+private def rLv : Expr := .mk (.var (.local "r")) (rowsOf 3 (.variable "b")) .lvalue (at_ "t.c")
+#guard [false, true].all fun fl =>
+  VerifiedCC.Frontend.Typed.initStep vmX (rowsOf 3 (.variable "b")) (.store #[] (rd "q" (rowsOf 2 (.variable "b")))) fl true ==
+    false &&
+  VerifiedCC.Frontend.Typed.initStep vmX (rowsOf 3 (.variable "b")) (.store #[] (rd "r" (rowsOf 3 (.variable "b")))) fl true
+#guard [false, true].all fun fl =>
+  VerifiedCC.Frontend.Typed.expr vmX (ex (.assign rLv (rd "q" (rowsOf 2 (.variable "b")))) (rowsOf 3 (.variable "b"))) fl true ==
+    false &&
+  VerifiedCC.Frontend.Typed.expr vmX (ex (.assign rLv (rd "r" (rowsOf 3 (.variable "b")))) (rowsOf 2 (.variable "b"))) fl true ==
+    false &&
+  VerifiedCC.Frontend.Typed.expr vmX (ex (.assign rLv (rd "r" (rowsOf 3 (.variable "b")))) (rowsOf 3 (.variable "b"))) fl true
+
+-- An ordinary object `x` (an `int`, of alignment 4) in a VLA position:
+-- allocated, freed or freed by a jump, each refused, the size, the
+-- alignment and the jump otherwise valid; the VLA `a` is accepted.
+#guard vmOk (vmFn #[{ lv "x" with align := 4 }] #["x"] #[.vlaAlloc "x" (ulc 4) 4]) == (false, false)
+#guard vmOk (vmFn #[{ lv "x" with align := 4 }] #["x"] #[.vlaFree #["x"]]) == (false, false)
+#guard vmOk (vmFn #[{ lv "x" with align := 4 }] #["x"] #[.vlaExit #["x"] (.ret (some i0))]) == (false, false)
+#guard vmOk (vmFn #[{ lv "a" vlaN with align := 4 }] #[] #[.vlaAlloc "a" (ulc 4) 4, .vlaFree #["a"]]) == (true, true)
+
+-- A VLA is declared by its allocation, in no block's list (C17 6.2.4p6,
+-- p7): `a` added to the block's list of the pinned example is refused.
+private def pinned : String := "int f(int n) { int a[n]; a[0] = 1; return a[0]; }"
+private def listA (p : Program) : Program :=
+  { p with functions := p.functions.map fun f => { f with body := f.body.map fun b =>
+      { b with body := match b.body with | .block xs ss => .block (xs.push "a") ss | s => s } } }
+#guard (elab? pinned).map (fun p => (vmOk p, vmOk (listA p))) == some ((true, true), (false, false))
+
+-- A VLA allocated and freed in a child block is out of scope in its
+-- parent (C17 6.2.1p4, 6.2.4p7); inside the child it is not.
+#guard bothScoped (.block #[] #[.block #[] #[.vlaAlloc "a" i0 4, .vlaFree #["a"]], .expr (rd "a")]) == (false, false)
+#guard bothScoped (.block #[] #[.block #[] #[.vlaAlloc "a" i0 4, .expr (rd "a"), .vlaFree #["a"]]]) == (true, true)

@@ -1077,8 +1077,9 @@ theorem typed_loop_conds :
 
 theorem typed_loop_parts :
     (stmtOk (.doWhile (.expr (nullP voidP)) readP), stmtOk (.doWhile .null (nullP voidP)),
+      stmtOk (.for (some (nullP voidP)) none .null .none),
       stmtOk (.for none (some (nullP voidP)) .null .none), stmtOk (.for none none (.expr (nullP voidP)) .none)) =
-      (false, false, false, false) := by
+      (false, false, false, false, false) := by
   decide
 
 /-- `stmtOk` with `floats`, the arms `Typed.check` uses. -/
@@ -1097,8 +1098,12 @@ theorem typed_loop_conds_flt :
 
 theorem typed_loop_parts_flt :
     (stmtOkF (.doWhile (.expr (nullP voidP)) readP), stmtOkF (.doWhile .null (nullP voidP)),
+      stmtOkF (.for (some (nullP voidP)) none .null .none),
       stmtOkF (.for none (some (nullP voidP)) .null .none), stmtOkF (.for none none (.expr (nullP voidP)) .none)) =
-      (false, false, false, false) := by
+      (false, false, false, false, false) ∧
+    -- A floating body and step are typed with floats too.
+    (stmtOkF (.doWhile (.expr oneF) readP), stmtOkF (.for none (some oneF) .null .none),
+      stmtOkF (.for none none (.expr oneF) .none)) = (true, true, true) := by
   decide
 
 theorem typed_jumps :
