@@ -10,6 +10,7 @@ import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
+import Driver.DebugRead
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
 import VerifiedCCSpec.C.LinkAttrs
@@ -1724,7 +1725,7 @@ defines it, but `usedSyms` still misses it; `ri-922` in tests/run.sh is
 #922's declaration-only form). These shapes, which RC-1b's structure and
 union scan admits or refuses, keep no such name: a pointer member's
 address is in the flat form (`{ a + 1 }`); an overridden member is
-dropped from the typed form (6.7.9p19, c17-156), and in an object
+dropped from the typed form (6.7.9p19, c17-848-1), and in an object
 holding only integers it is scanned and refused anyway. One does: a
 pointer member's or pointer object's pointer condition stays in the
 typed initialiser since the pin includes lean-c-frontend#367
@@ -2033,7 +2034,7 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "enum { A = 4 }; struct { int x; } s[3] = { [0 ... 2] = { A } };") (some [])
   run_tac expectEq (boolInitCols "struct { int x; } s[3] = { [0 ... 2] = { (int)((char *)0 + 0) } };") (some [(1, 55)])
   -- A pointer member is not scanned (issue #807; docs/C-SEMANTICS.md,
-  -- c17-156). `missing` is defined here, a tentative definition, and the
+  -- c17-848-1). `missing` is defined here, a tentative definition, and the
   -- `?:` does not evaluate it: a pointer-member skip test.
   run_tac expectEq (boolInitCols "static int missing; struct { int *q; } s = { 0 ? &missing : 0 };") (some [])
   -- Codex round 1 on PR #848: Overridden: the erased initialiser is still scanned (C17 6.7.9p19).
@@ -2122,7 +2123,7 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") none
   -- A flexible array member, or a GNU trailing zero-length one, gets no
   -- array-length bound, so the fold keeps erasing such a subscript, and
-  -- in a skipped `sizeof` operand the scan passes it (c17-156; Codex
+  -- in a skipped `sizeof` operand the scan passes it (c17-848-1; Codex
   -- round 18 on PR #848).
   run_tac expectEq (nValue "struct F { int n; int a[]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct F, a[300])]);") (some 1205)
   run_tac expectEq (boolInitCols "struct F { int n; int a[]; }; struct { unsigned long n; } s = { sizeof(char[1 + __builtin_offsetof(struct F, a[300])]) };") (some [])
@@ -2175,7 +2176,7 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "struct { int a[2]; } s = { (L\"a\") };") (some [])
   run_tac expectEq (boolInitCols "struct {int **p;} s = { (int *[1]){0} };") (some [(1, 25)])
   run_tac expectEq (boolInitCols "int x; struct I { int *p; }; struct O { struct I in[1]; int n; } s = { .in[0].p = &x, .in[0].p = 0, .n = 4 };") (some [])
-  -- The pinned frontend's folds the c17-156 entries describe, directly: an
+  -- The pinned frontend's folds the c17-848-1 entries describe, directly: an
   -- overflow in a pointer's integer operand (folded, and reported as
   -- `const.overflow` since the pin of #887, which the driver refuses:
   -- c17-86's), a misaligned
@@ -2211,7 +2212,7 @@ theorem bool_init_comp : True := by
   -- In an object holding a pointer, an overridden element's member is
   -- not known, and is not scanned: a pointer's default overridden, a
   -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),
-  -- and so does an overridden integer member there (c17-156).
+  -- and so does an overridden integer member there (c17-848-1).
   run_tac expectEq (boolInitCols "static int buf0[4], buf1[4];\nstruct cfg { int *buf; int n; };\nstatic struct cfg c = { .buf = buf0, .n = 4, .buf = buf1 };") (some [])
   run_tac expectEq (boolInitCols "int x; struct { int *p; } s = { .p = &x, .p = 0 };") (some [])
   run_tac expectEq (boolInitCols "static int missing; union { int x; int *p; } u = { .x = 0 && &missing, .p = 0 };") (some [])
@@ -2284,7 +2285,7 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1},} };") (some [(1, 28)])
   run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{}} };") (some [])
   run_tac expectEq (boolInitCols "struct { _Bool b[2]; } s = { {{1}, {0}} };") (some [])
-  -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above). The in-bounds `offsetof` index `a[1]` isolates the driver's index spelling rule (an out-of-bounds one is the frontend's refusal since lean-c-frontend#341).
+  -- Several of c17-848-1's mechanisms in a member: a generic selection's controlling expression, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above). The in-bounds `offsetof` index `a[1]` isolates the driver's index spelling rule (an out-of-bounds one is the frontend's refusal since lean-c-frontend#341).
   run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { _Generic(&missing, int *: 7) };") (some [(1, 55)])
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; struct { unsigned long n; } s = { __builtin_offsetof(struct A, a[1]) };") (some [(1, 89)])
   run_tac expectEq (boolInitCols "struct { int x; } s = { (int)(unsigned *)(int *)17 };") (some [(1, 41)])
@@ -4607,6 +4608,15 @@ theorem timing_appends : True := by
   run_tac do expectEq (← timingAppends) [true, true, true, true, true, true, true]
   trivial
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 /-- The middle end's outcome counts through the object and the report
 (docs/design/OPT.md, section 2.3, *Reporting*): four recorded groups.
 The first and the fourth reuse one compiled object (tag `u`), reported
@@ -4661,7 +4671,7 @@ def timingOutcomes : IO Bool := do
           simp at this }
   let badAlign : VerifiedCC.Compile.Opt.Pass :=
     { name := "badAlign", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
-      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, volatile := [] }] }
+      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, volatile := [], type := slotTy 4 }] }
         fun e => by
           have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.slots.length) e
           simp at this }
@@ -5656,3 +5666,85 @@ open Driver.DepFile in
     "-Xpreprocessor", "-MM", "x.c"]).map Driver.cppUser ==
   some #["-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-M", "-Xpreprocessor", "-include",
     "-Xpreprocessor", "-MM", "-M"]
+
+-- The debug-section read-back's verdict (D1b3b-ii, `DebugRead.verdict`):
+-- a unit expecting DWARF 5 against compilation units of each kind. The
+-- last two arguments: an input of the checked link, and one with exactly
+-- one unit record.
+section DebugVerdict
+open Driver.DebugRead
+private def eA : Expect := { what := "a.c", name := "a.c", dir := "/w", present := true, version := 5 }
+private def cuA (v : Nat) (lv : Option Nat) : CU := { version := v, name := some "a.c", compDir := some "/w", lineVersion := lv }
+private def cuX : CU := { version := 5, name := some "x.s", compDir := some "/w", lineVersion := some 5 }
+private def dbgOf (us : List CU) : Debug := { present := true, compressed := false, units := us }
+private def none' : Debug := { present := false, compressed := false, units := [] }
+private def okV (r : Except String (Option String)) : Bool := match r with | .ok none => true | _ => false
+private def noteV (r : Except String (Option String)) : Bool := match r with | .ok (some _) => true | _ => false
+private def errV (r : Except String (Option String)) : Bool := match r with | .error _ => true | _ => false
+private def errHas (r : Except String (Option String)) (t : String) : Bool :=
+  match r with | .error e => (e.splitOn t).length > 1 | _ => false
+-- Its own compilation unit passes, as an exclusive input and in an image;
+-- another unit's is refused in an exclusive input and allowed elsewhere.
+#guard okV (verdict "o" (dbgOf [cuA 5 (some 5)]) [eA] true true) && okV (verdict "i" (dbgOf [cuA 5 (some 5)]) [eA] false false)
+#guard errHas (verdict "o" (dbgOf [cuA 5 (some 5), cuX]) [eA] true true) "not its lean-cc unit's" &&
+  okV (verdict "o" (dbgOf [cuA 5 (some 5), cuX]) [eA] true false) && okV (verdict "i" (dbgOf [cuA 5 (some 5), cuX]) [eA] false false)
+-- The version in the unit header and in the line program's header, each
+-- alone, and a unit without a line program.
+#guard errHas (verdict "i" (dbgOf [cuA 4 (some 5)]) [eA] false false) "of version 4," &&
+  errHas (verdict "i" (dbgOf [cuA 5 (some 4)]) [eA] false false) "line table of version 4" &&
+  errHas (verdict "i" (dbgOf [cuA 5 none]) [eA] false false) "with no DW_AT_stmt_list" &&
+  errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 3 (some 3)]) [eA] false false) "of version 3," &&
+  okV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA] false false)
+-- No compilation unit of the name and directory, or one in another directory.
+#guard errHas (verdict "i" (dbgOf [cuX]) [eA] false false) "has 0 compilation units" &&
+  errHas (verdict "i" (dbgOf [{ cuA 5 (some 5) with compDir := some "/v" }]) [eA] false false) "has 0 compilation units"
+-- One compilation unit does not satisfy two units of its pair; two do,
+-- and in an exclusive input exactly as many as its units.
+#guard errHas (verdict "o" (dbgOf [cuA 5 (some 5)]) [eA, { eA with what := "b" }] true false) "has 1 compilation units" &&
+  okV (verdict "o" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA, { eA with what := "b" }] true false) &&
+  errHas (verdict "o" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA] true true) "has 2 compilation units"
+-- A unit expecting none (level 0, or no code) with one of its name; an
+-- exclusive input of such a unit with debug sections at all (a line
+-- table alone, say).
+#guard errHas (verdict "i" (dbgOf [cuA 5 (some 5)]) [{ eA with present := false }] false false) "records no debug information" &&
+  okV (verdict "i" (dbgOf [cuX]) [{ eA with present := false }] false false) &&
+  errHas (verdict "o" (dbgOf []) [{ eA with present := false }] true true) "records no debug information (debug level 0" &&
+  okV (verdict "o" (dbgOf []) [{ eA with present := false }] true false)
+-- Two units of one pair with other settings: ambiguous (the message
+-- names it; each control alone passes).
+#guard errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 4 (some 4)]) [eA, { eA with what := "b", version := 4 }] false false) "cannot be told apart" &&
+  errHas (verdict "i" (dbgOf [cuA 5 (some 5)]) [eA, { eA with what := "b", present := false }] false false) "cannot be told apart" &&
+  okV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA, { eA with what := "b" }] false false)
+-- Two units expecting none (data-only units, whose pair is ("", dir))
+-- at different versions, beside another unit's compilation unit: not
+-- ambiguous, since neither expects a version.
+#guard okV (verdict "i" (dbgOf [cuX]) [{ eA with name := "", present := false, version := 3 },
+    { eA with what := "b", name := "", present := false, version := 4 }] false false)
+-- No debug sections: refused for an input expecting them (exclusive or
+-- not), a note for an image, nothing when none is expected.
+#guard errHas (verdict "o" none' [eA] true true) "has no .debug_info or .debug_line section" &&
+  errHas (verdict "o" none' [eA, { eA with what := "b" }] true false) "has no .debug_info or .debug_line section" &&
+  noteV (verdict "i" none' [eA] false false) &&
+  okV (verdict "o" none' [{ eA with present := false }] true true) &&
+  okV (verdict "i" none' [{ eA with present := false }] false false)
+-- Compressed sections: refused whenever there are units to check.
+#guard errHas (verdict "i" { present := true, compressed := true, units := [] } [eA] false false) "compressed" &&
+  errHas (verdict "i" { present := true, compressed := true, units := [] } [eA] false false) "LTO debug section is refused once decompressed too" &&
+  errHas (verdict "o" { present := true, compressed := true, units := [] } [{ eA with present := false }] true false) "compressed" &&
+  errHas (verdict "i" { present := true, compressed := true, units := [] } [{ eA with present := false }] false false) "compressed" &&
+  okV (verdict "i" { present := true, compressed := true, units := [] } [] false false)
+-- The LEB128 reader: 624485 is e5 8e 26; 2^64 - 1 takes ten bytes, the
+-- last 01; a tenth byte above 01, or an eleventh, is refused.
+#guard match uleb ⟨#[0xe5, 0x8e, 0x26]⟩ 0 with | .ok (624485, 3) => true | _ => false
+#guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]⟩ 0 with | .ok (v, 10) => v == 2 ^ 64 - 1 | _ => false
+#guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02]⟩ 0 with | .error _ => true | _ => false
+#guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x80, 0x00]⟩ 0 with | .error _ => true | _ => false
+#guard match uleb ⟨#[0x80]⟩ 0 with | .error _ => true | _ => false
+-- A string that is not UTF-8 (Latin-1 "café") reads as no string, with
+-- its byte length; the replacement character itself is a string.
+#guard match strAt ⟨#[0x63, 0x61, 0x66, 0xe9, 0x00]⟩ 0 with | .ok (none, 4) => true | _ => false
+#guard match strAt ("\uFFFD".toUTF8.push 0) 0 with | .ok (some s, 3) => s == "\uFFFD" | _ => false
+#guard match strAt ⟨#[0x63, 0x61]⟩ 0 with | .error _ => true | _ => false
+-- A signed LEB128 of ten bytes (a negative 64-bit value) is skipped.
+#guard match lebEnd ⟨#[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f]⟩ 0 with | .ok 10 => true | _ => false
+end DebugVerdict

@@ -165,7 +165,7 @@ supported domain*). An overflow the fold reports (`const.overflow`)
 the driver refuses wherever it is (`Driver.Overflow`; the pinned
 frontend reports one in a pointer's integer operand, `(int)(void
 *)(2147483647 + 1)`, too); one it does not report is this scan's where
-the scan reaches it (docs/C-SEMANTICS.md, c17-156). A structure or union's initialiser
+the scan reaches it (docs/C-SEMANTICS.md, c17-848-1). A structure or union's initialiser
 (`compInitBad`, milestone 12's RC-1b, issue #807) gets the `_Bool` and
 `typeof` keyword check over all of it, and each of its members of
 integer type, found through the typed initialiser, the integer object's
@@ -208,7 +208,7 @@ object's scan too, whatever the designated member's type (C17
 scans are conservative source restrictions: they refuse defined
 initialisers too (above), and among what they keep out are the forms
 of issue #807, undefined in C17 and given a value by the fold (more
-defined than C17: docs/C-SEMANTICS.md, c17-87 and c17-156).
+defined than C17: docs/C-SEMANTICS.md, c17-87 and c17-848-1).
 -/
 
 namespace Driver.BoolInit
@@ -1000,7 +1000,7 @@ a `sizeof` or alignof one in a unit without a scope hazard, `{ sizeof
 call(&obj) }`, unevaluated, 6.5.3.4p2), and in the others (a pointer
 member's, one no typed scalar survives from in an aggregate holding a
 non-integer) to
-c17-156 (and c17-87 for erased pointer arithmetic). -/
+c17-848-1 (and c17-87 for erased pointer arithmetic). -/
 def compKwBad (bt : Std.HashSet String) (ts : List Token) : Option SrcPos :=
   (ts.find? fun t => match t.kind with
     | .kw .bool | .kw .typeof | .kw .typeofUnqual => true
@@ -1298,7 +1298,7 @@ that fails its check, the earliest in source order of:
   otherwise: its member is not known, and may be a pointer (`.buf =
   buf0, .buf = buf1`, Claude stand-in for Codex round 2 on PR #848), so
   an overridden integer member of such an object goes unscanned
-  (docs/C-SEMANTICS.md, c17-156);
+  (docs/C-SEMANTICS.md, c17-848-1);
 * each element that is a compound literal, GNU (expanded as the list
   initialising the member by `compLitPos`'s compatibility rule) or ISO C17 (at file scope a static
   object whose address the element is, `{ (int *[1]){0} }` for an `int

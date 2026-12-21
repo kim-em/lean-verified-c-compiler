@@ -5121,7 +5121,7 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # form drops (a _Bool's folded byte) would get no startup block and
 # InitExprsOK would hold vacuously; the scan refuses the name.
 # ri-agg-922 is the same name in an overridden member of an object
-# holding only integers (dropped from the typed initialiser too, c17-156),
+# holding only integers (dropped from the typed initialiser too, c17-848-1),
 # refused as every element of such an object is scanned (but a string
 # literal, strElem, where no typed scalar is placed). DriverTests'
 # bool_init_typed_only_refs checks example shapes: a pointer member's

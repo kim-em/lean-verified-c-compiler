@@ -1459,8 +1459,105 @@ that replays a separately compiled unit from its note does so with them
 in-memory compilation, and `--check-image --c-unit` compiles without
 `-g`, which it does not take; the replayed assembly differs only between
 level 0 and a level above it; the AST record's check compares the
-level and version with the note's). The DWARF version is not read back from
-the object yet (HARDENING, D1b3b-ii).
+level and version with the note's).
+
+**The debug-section read-back** (D1b3b-ii; `Driver/DebugRead.lean`).
+The DWARF version is an assembler option, so it lies outside the printed
+assembly and outside the record's hash. Each C unit's debug sections are
+therefore read back from the bytes and compared with its record.
+
+Where the comparison runs:
+- The checked link reads each C input that has source unit records: an
+  object, an `ld -r` object or an archive member. It reads the input's
+  own bytes. Of its output it reads only the section headers, to report
+  a link that removed the debug sections.
+- `--check-image=FILE` in its record-based mode reads the image, for the
+  source units the link kept (a unit `--gc-sections` discarded is not
+  checked). The modes that take no records (`--c-unit=`, `--unit`,
+  `--loader-only`) do not run it, and frozen units have no debug
+  information to compare.
+
+What is read: only each compilation unit's root entry in `.debug_info`,
+that is, its `DW_AT_name` and `DW_AT_comp_dir`, and, in two separate
+headers, the unit's DWARF version and the version of the line program
+that `DW_AT_stmt_list` names. The root entry must be a
+`DW_TAG_compile_unit` with the forms GNU `as` 2.41 writes. A compilation
+unit with another form in its root (some other compiler's) makes the
+read fail, even where such a unit would be allowed. String and section
+offsets are relocated in a relocatable object, with `R_X86_64_32` and
+`R_X86_64_64` against the section they name, read where a field needs
+them. A file with two sections of one name that the reader reads (from
+`ld -r --unique`) is refused, and so is one with a debug contribution
+it does not read in their place: a GNU link-once section
+(`.gnu.linkonce.wi.*` and the rest of `.gnu.linkonce.w*`, which `ld -r`
+keeps apart and a final link merges into `.debug_info`), a GCC LTO copy
+(`.gnu.debuglto_*`), or another section whose name begins `.debug_info`
+or `.debug_line` (`.dwo` ones). Such a section whose bytes look like
+the zlib-gnu envelope (`ZLIB`, a size, a zlib header), as GNU `as`
+writes into link-once and LTO sections it does not rename, is refused
+the same way, noting that it may be compressed. Section names are
+classified by their bytes, compression first.
+
+How units are matched: a compilation unit belongs to a C unit when it
+has the C unit's pair (unit name, compilation directory). The unit name
+under DWARF 5 is `.file 0`'s (`CUnit.debugUnitName`). Under DWARF 4 and
+older it is the file table's first name. The compilation directory is
+`Record.compDir`, as given: GNU `as` 2.41 keeps a trailing `/` in
+`DW_AT_comp_dir` and drops it from the line table's directory 0, as it
+does for GCC's output (a directory mapped to `/` stays `/` in both).
+
+The verdicts, with the units grouped by pair (each record counted once
+per occurrence):
+- A group whose units differ in whether they expect a compilation unit,
+  or, when they expect one, in its DWARF version, is refused as
+  ambiguous. The debug level itself is not compared: levels 1 and 2 at
+  one version expect the same.
+- A group of units at a debug level above 0 with code needs as many
+  compilation units of its pair as it has units. Each of them must have
+  the recorded version in its header and in its line program's header.
+- A unit at level 0, or one without code, must have no compilation
+  unit of its pair.
+- An input with exactly one unit record is read as holding only that
+  unit's debug information. If the unit expects none, a `.debug_info` or
+  `.debug_line` section is refused (other debug sections only go through
+  the compression and duplicate-name checks): this catches a level-0 unit's `-S` output assembled with
+  `--gdwarf-5`, in an input of its own. If it expects one, every
+  compilation unit must be its own, so an `ld -r` object of one lean-cc
+  unit and a foreign unit is refused.
+  - An input with several records, and an image, may hold other units'
+    compilation units, so those cases are refused only at the link.
+- An input that should have debug sections, because a unit in it
+  expects a compilation unit, and has none is refused, whatever its
+  number of records. A partial link that removed a unit's compilation
+  unit (`ld -r --gc-sections` may) is refused too: link its objects
+  directly.
+- What this establishes is a property of the compilation units with
+  each group's pair: for a group expecting a compilation unit, there are
+  at least as many as the group has units (exactly as many in an input
+  of one record), and every one of them has the recorded versions; for
+  one expecting none, there are none. The reader must be able to step
+  over every attribute of every root entry, decode the three it reads,
+  and read the version and a prologue length that fits in the unit at
+  each line program offset a root names, but in an input with several
+  records, and in an image, only the compilation units with a checked
+  pair are compared with records. A unit's assembly assembled otherwise
+  there, under another pair, therefore escapes only if enough other
+  compilation units still satisfy its group; an input of its own
+  refuses it.
+- An image without them, though a unit expected them, gets no version
+  verdict: `--check-image` notes "no .debug_info or .debug_line
+  section", so no DWARF version is checked. The checked link of a link
+  under `-Wl,--strip-debug` notes that the image has neither section and
+  that its units were checked in the link's inputs, where the version
+  verdict already ran.
+- A compressed debug section (`SHF_COMPRESSED`, or a `.zdebug_` name)
+  gets its own refusal, "its debug sections are compressed", whenever a
+  file with source units is checked. Such sections are not decompressed
+  (docs/COMPLETENESS.md, #990). A checked link under
+  `-Wl,--compress-debug-sections` passes, because its inputs are
+  uncompressed. `--check-image` of its output is refused when the
+  linker actually compressed a debug section; GNU ld leaves a section
+  uncompressed when compressing would not make it smaller.
 
 **Prefix maps and the compilation directory** (D1b3b). At a debug
 level above 0 the compiler maps every name it writes under the
@@ -1488,7 +1585,7 @@ compilation unit's name (`CUnit.file0Asm`): before it, because with
 `as` 2.41 a `.file 0` after the numbered `.file` directives rewrites
 their directory entries. With chained maps GCC's own directory 0 and
 file entry 0 differ from lean-cc's, which maps each name once
-(docs/design/HARDENING.md, D1b3b). GNU `as` 2.41 drops one trailing `/` from
+(docs/design/HARDENING.md, D1b3b). GNU `as` 2.41 drops one trailing `/`, except from `/` itself, from
 the directory in the line table's directory 0 and keeps it in
 `DW_AT_comp_dir` (a map to `/logical/` gives `/logical` and
 `/logical/`), for GCC's `.file 0` as for this one (tests/debug/run.sh).

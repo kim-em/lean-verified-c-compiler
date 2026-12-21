@@ -258,14 +258,26 @@ of `Value.lean`, `Float.lean`, `Complex.lean` and `Mem.lean` (`objSize`,
 3*) into a new module `VerifiedCCSpec/C/Layout.lean` (imports
 `LeanCFrontend.Ast.Program` only), unrenamed and with their behaviour
 unchanged; `Mem.lean` imports it. PR 3b adds to it `ObjType`,
-`DeclTy`, the enum-aware layout, `Sub`, `Leaf` and the type-level
+`DeclTy`, the enum-aware layout (`typedSize`), `Sub`, `Leaf` and the type-level
 attributes below; the block-level forms (`Block.ConstAt` and the
 others) depend on `Block` and go with it in `Mem.lean`. The typed attributes size
 an enumerated member through a new enum-aware layout that reads
 `ObjType.enums` (the compatible integer type, 6.7.2.2p4); `layoutSize`
-keeps giving no size for `.enum`. `Subobject.lean` keeps its computable `subobject` and
+keeps giving no size for `.enum`. `typedSize` sizes a complex type by
+the target's complex layout, as `objSize` and `sizeof` do (`layoutSize`'s
+twice the real type's size is the padding rules' view; the two agree on
+x86-64 but not on every `Target`), so that every size `objSize` gives,
+`typedSize` gives too. An atomic type has its recorded size only once
+its base has a size: an atomic type whose base is never completed
+records size 0 (lean-c-frontend `docs/AST.md`, *Atomic types*, which
+also gives it its base's size once the base is completed) and is
+incomplete, as its base is (6.2.5p1, p22; 6.7.2.4), so it is no
+complete declaration for an environment object. `Subobject.lean` keeps its computable `subobject` and
 `bfSubobject` for the initialisation steps; an untrusted lemma ties them
-to the relation `Sub` below.
+to the relation `Sub` below (`sub_of_subobject_root`,
+`sub_of_bfSubobject_root`, `VerifiedCC/Proof/CStep/Sub.lean`): the
+subobject `subobject` finds is the `Sub` subobject at the same path,
+offset and type.
 
 
 ### 4.2 The declared type
@@ -326,9 +338,11 @@ structure Block where
   occurrence, chunks of one subobject copied separately reunite, and an
   object assembled from halves of two copies has two, taking the
   run-by-run check. Representation only: every allocation sets `fun _ =>
-  none`, and no rule reads or sets it until the PR that enforces 6.5p7
-  (coordinator ruling on Q3). -/
-  eff : Nat → Option (ObjType × Nat × Nat)
+  none` (the field's default; `InitMem.noEff` states that the initial
+  memory holds no stored tag: a declared object's effective type is its
+  declared type, 6.5p6, which `ty` records), and no rule reads or sets
+  it until the PR that enforces 6.5p7 (coordinator ruling on Q3). -/
+  eff : Nat → Option (ObjType × Nat × Nat) := fun _ => none
 ```
 
 `Mem.alloc` takes all of them, with no defaults: its signature after
@@ -366,11 +380,18 @@ One relation describes where the subobjects of an object of type `O.type`
 and `n` bytes are, with the qualifiers each inherits (6.5.2.3p3: a member
 of a qualified structure or union has the qualified type; 6.7.3p9:
 qualifying an array type qualifies its elements), and `Leaf` gives
-the leaves: the scalar and bit-field subobjects of `Sub`, plus explicit
+the leaves: the scalar subobjects of `Sub` and the named bit-fields of
+its structure and union subobjects (`Leaf.bitField`; a bit-field is no
+`Sub` subobject, its containing aggregate is), plus explicit
 representation witnesses for padding and for the bits of a union that a
-shorter alternative leaves uncovered, so every in-bounds bit has at
-least one leaf (6.2.6.1p4, p6, p7) and no universal qualifier check
-holds vacuously inside the object:
+shorter alternative leaves uncovered, so every bit of the type's own
+bytes, and of each whole flexible array element past them, has at least
+one leaf (6.2.6.1p4, p6, p7; the bytes past both the type's own and the
+last whole element have none, except the reserved byte of a type of no
+bytes, `Leaf.tail`) and no universal qualifier check holds vacuously
+inside the object. The domain is the types C17 defines: a structure or
+union with no named member (GNU's `union { unsigned :31; }`, undefined
+by 6.7.2.1p8) has bytes with no leaf.
 
 ```lean
 /-- `Sub O n path o t q`: the object of type `O.type` and size `n` has,
@@ -427,8 +448,43 @@ type has a size it is `[o, o + size)` from the `Sub` witness's offset
 `o`; for a flexible array member (an incomplete array type, which
 `objSize` does not size, 6.7.2.1p18) it runs from `o` to the end of the
 containing allocation, `n`, rounded down to whole elements, as `famElem`
-admits them. That extent is the object's storage; the bound of pointer
+admits them (for one deeper in a union, to the end of its structure,
+`famElemIn`). The rounding assumes a positive element size: GNU's
+`struct { int n; int a[][0]; }` (a zero-size element, which 6.7.6.2p1
+excludes) has an element at every index, all of no bytes, so they give
+no leaf and the extent is empty. That extent is the object's storage; the bound of pointer
 arithmetic is a separate datum (section 8).
+
+`famElem` admits the elements that fit in the block, and for an
+incomplete array deeper than a member of the object (a flexible array
+member of a structure that is a union's member) `famElemIn` admits
+those that also fit in that structure's own size. For a flexible
+array member this is more defined than 6.7.2.1p18: there the
+replacement array may not make the structure larger than the object, so
+`struct { long n; char a[]; }` in 9 bytes has an `a[0]` whose address
+may be formed but which may not be accessed, while here it is a stored,
+accessible element (GCC's layout of the member). A structure with a
+flexible array member that is a union's member (6.7.2.1p3 allows it) has
+no elements past its own size (those within it are elements: the
+replacement array fits there): a model choice, since a union's
+representation leaf for a bit past an alternative would otherwise
+compete with the elements' qualifiers at every depth of unions; such a
+union is written through as through its other members. An unnamed
+bit-field is no alternative of a union for its representation leaves:
+the model treats its bits as padding, as 6.7.2.1p12's footnote
+describes it, and 6.7.9p9 leaves unnamed members out of
+initialisation, so `union { const unsigned c; unsigned :0; }` is
+`const` at every bit of `c` (memory locations treat it separately,
+3.14). The leaf of a
+byte past the type's size (`Leaf.tail`) is only for a type of no bytes,
+the reserved byte of section 4.5's zero-size VLA. So every bit of the
+type's own bytes has a leaf, and so does every bit of each whole
+flexible element past them; a byte past both the type's own bytes and
+the last whole element (a partial trailing element's, outside the
+structure's own padding) has none, and no attribute holds there. The block-level forms (`Block.ConstAt` and the
+others) hold only for bytes of the block, so a declared type larger than
+its block (an environment object's, sized by a declaration the
+size-premises cannot size) says nothing past it.
 
 The attributes are what holds **of every leaf covering a bit** (the
 same reading as `PadAt`: in a union, a byte of a `const` member is also
@@ -440,9 +496,13 @@ and is undefined, 6.7.3p6), and volatility of an access on the bits it
 reads or writes:
 
 ```lean
-def ConstAt (O : ObjType) (n j k : Nat) : Prop := ∀ p o t q, Leaf O n j k p o t q → q.const
-def VolatileAt (O : ObjType) (n j k : Nat) : Prop := ∀ p o t q, Leaf O n j k p o t q → q.volatile
-def AtomicAt (O : ObjType) (n j : Nat) : Prop := ∀ k p o t q, Leaf O n j k p o t q → ∃ b s a, t.ty = .atomic b s a
+def HasLeaf (O : ObjType) (n j k : Nat) : Prop := ∃ p o t q, Leaf O n j k p o t q
+def ConstAt (O : ObjType) (n j k : Nat) : Prop :=
+  HasLeaf O n j k ∧ ∀ p o t q, Leaf O n j k p o t q → q.const = true
+def VolatileAt (O : ObjType) (n j k : Nat) : Prop :=
+  HasLeaf O n j k ∧ ∀ p o t q, Leaf O n j k p o t q → q.volatile = true
+def AtomicAt (O : ObjType) (n j : Nat) : Prop :=
+  (∃ k, HasLeaf O n j k) ∧ ∀ k p o t q, Leaf O n j k p o t q → ∃ b s a, t.ty = .atomic b s a
 /-- A memory location (3.14) of the object, as its designation (the
 path of members and indices) and the bits it covers in each byte: a
 scalar leaf, an atomic object as a whole (aggregates included, a model
@@ -452,19 +512,24 @@ nonzero-width bit-field member on its own. Two union bit-fields over
 the same bytes are two locations; how accesses to overlapping
 alternatives conflict (5.1.2.4p4) is the concurrency milestone's
 (#149). -/
-inductive MemLoc (O : ObjType) (n : Nat) : List Nat → Nat → Nat → (Nat → BitVec 8) → Prop
+inductive MemLoc (O : ObjType) (n : Nat) : List SubobjectStep → Nat → Nat → Prop
 ```
+
+(`MemLoc O n path j k`: bit `k` of byte `j` lies in the location
+designated by `path`.) Each attribute also asks for a leaf: a bit with
+none (a type with no layout) would otherwise be `const`, volatile and
+atomic vacuously.
 
 and the block-level forms, with the untyped case:
 
 ```lean
 def Block.ConstAt (blk : Block) (j k : Nat) : Prop :=
-  match blk.ty with | .declared O => C.ConstAt O blk.size j k | .untyped | .unknown => False
+  match blk.ty with | .declared O => j < blk.size ∧ C.ConstAt O blk.size j k | .untyped | .unknown => False
 /-- The bits `mask j` of each byte `j` in `[off, off + n)` may be written
 (`mask j = 255` for a byte store, the field's bits for a bit-field). -/
 def Block.WritableAt (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
   blk.kind = .object true ∧ ∀ j k, off ≤ j → j < off + n → (mask j).getLsbD k → ¬ blk.ConstAt j k
--- likewise Block.VolatileAt, Block.AtomicAt, Block.MemLoc
+-- likewise Block.VolatileAt, Block.AtomicAt, Block.MemLoc, each for a byte j < blk.size
 ```
 
 These are `Prop`s defined by inductive relations, so no fuel is needed,
@@ -669,7 +734,7 @@ other than the one last stored) waits for a further rule (section 8):
 | string literal (`StrBlock`) | `T[N]`, `T` the literal's element type (6.4.5p6) | `mergeable` once strings PR-A has introduced it; until then `object false`, as today |
 | `__func__` | `const char[N]` (6.4.2.2p1) | `object true`, read-only through `ConstAt`; never `mergeable` |
 | automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
-| compound literal at block scope (`Red.litStart*`) | its type | `object true` (a `const` one read-only by `ConstAt`) |
+| compound literal at block scope (`AllocLocals`, the frontend's synthetic local; `Red.litStart*` evaluates it) | its type | `object true` (a `const` one read-only by `ConstAt`) |
 | compound literal at file scope (a synthetic static object of the frontend) | its type | `mergeable` if its type is `const` or an array of `const` elements (6.5.2.5p7), once the frontend marks such objects and strings PR-A has introduced `mergeable`; else `object true` |
 | VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5); the block's extent stays `vlaBytes`, at least one byte: GNU's zero-size `int a[n][0]` keeps its reserved byte, with a leaf of its own carrying the element type's `const` (as `vlaKind` reads it) and never `volatile`, as on main | `object true` |
 | `alloca`, argument strings and the `argv` array (`Mem.allocArg`) | `untyped` | `object true` |
@@ -1119,7 +1184,7 @@ final head. PR 1 (#228) and PR 2 (#232) have landed.
 | PR | Content | Waits for | Proof impact |
 |---|---|---|---|
 | 3a | `Layout.lean`: the layout definitions moved unchanged (section 4.1) | approval | none: no definition changes, only its module; the mutants and docs that name the old files are repointed |
-| 3b | `ObjType`, `DeclTy`, `Block.ty`, `Block.eff` (the field only); `Sub`, `Leaf`, the attributes (`ConstAt`, `VolatileAt`, `AtomicAt`, `MemLoc`) and their `Block` forms; the enum-aware layout; `Mem.alloc` with the PR 3b signature of section 4.2 (`ty`, `kind`, `owner` and `regLike` with no defaults), every allocation site setting `ty` as section 4.5 says, with the kinds as on main; IR slots and parameters carry `ty`; the untrusted lemma tying `subobject` and `bfSubobject` to `Sub`. No rule reads `ty` yet | PR 3a | medium, mechanical: every `Mem.alloc` call and `Block` literal; the C/IR memory equality needs equal `ty` at matching allocations, hence the IR's `ty` here |
+| 3b | `ObjType`, `DeclTy`, `Block.ty`, `Block.eff` (the field only); `Sub`, `Leaf`, the attributes (`ConstAt`, `VolatileAt`, `AtomicAt`, `MemLoc`) and their `Block` forms; the enum-aware layout; `Mem.alloc` with the PR 3b signature of section 4.2 (`ty`, `kind`, `owner` and `regLike` with no defaults), every allocation site setting `ty` as section 4.5 says, with the kinds as on main; IR slots carry their declared type (`SlotDecl.type`) and each function its unit's tables (`Func.tables : ObjTables`), so `AllocSlots` and `BindParams` allocate with the `ty` the C rules give (the lowering's `SlotsOK` and `ParamOK` gain the type's equality); the untrusted lemma tying `subobject` and `bfSubobject` to `Sub`. No rule reads `ty` yet | PR 3a | medium, mechanical: every `Mem.alloc` call and `Block` literal; the C/IR memory equality needs equal `ty` at matching allocations, hence the IR's `ty` here |
 | 3c | writability per bit (section 4.4): `Block.WritableAt` replaces `isWritable` in every rule that modifies bytes through an lvalue or a library call and in the permission checks, initialisation excepted (section 4.4, 6.7.9p11: `const int x = 1;` is written by its initialiser); the `va_start`, `va_end`, `va_copy` and `va_arg` rules check only the bytes each writes (`va_arg` writes the four bytes of `gp_offset` or `fp_offset`, or the pointer `overflow_arg_area`, and fails on those bytes alone); `objKind`, `localKind` and `vlaKind` go; `SlotDecl.writable` goes (the slot's `ty` says it); `StartBlock.writable` restated per byte; the zero-length copy's constness rule; the contract view of a block (`Block.shKind`, `SharedView.blocks`) projected so that a block `const` by its declared type is still read-only to a contract once its kind is `object true` | PR 3b | medium: the users of `isWritable` in the bridge and the lowering proofs; the store simulation matches `WritableAt` of equal blocks |
 | 3d | volatility per bit: `Block.VolatileAt` replaces #162's `Block.volatile` ranges in `VolTouch`, `BFTouch`, the asm write-back, the `va_list` accesses and the allocation premises; separately, the aggregate rule replacing `RedUB.volAgg`, judged by the designated object's qualifiers and, with the designation lost, over the typed `Sub` candidates (section 4.4), not by `VolatileAt`; the field goes, and with it the IR's `SlotDecl.volatile` (the slot's type says it) and `TlsInstance.image`'s equality of ranges, replaced by the instance's `ty` equal to its template's (which 3b adds); the latent over-strict cases listed by rule and fixture | PR 3b | medium: the range users and the allocation premises (`InitBlock`, `StrBlock`, `EnvStatic`) |
 | 3e | inherited qualifiers in initialisation (section 4.4: `pathQuals`, the volatile prefill mask and the fresh flag, re-entry, `initZeroSplit` over structures and unions, `Step.initAggV`), the intake's masked-initialiser refusal | PR 3d | medium: `C.initPre`, `Lower.initPreL` and `SimStmtMain` |
