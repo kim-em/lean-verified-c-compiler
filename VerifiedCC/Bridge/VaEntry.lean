@@ -532,4 +532,95 @@ theorem fvaEntry_exists {fl : FrameLayout} {B gp fp o r : Nat} {vs : List FVal} 
     simp only [ob, List.getElem?_map, List.getElem?_range this, Option.map_some, Option.some.injEq]
     exact fill_slot ovfOff ovfOff_sel lay hd _ hx a rfl i hi
 
+/-! ### Lists of related values -/
+
+theorem LRel.mem_left {α β : Type} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β}, LRel R xs ys → ∀ x ∈ xs, ∃ y ∈ ys, R x y
+  | _, _, .nil, x, hx => by simp at hx
+  | _, _, .cons h hr, x, hx => by
+    rcases List.mem_cons.1 hx with rfl | hx
+    · exact ⟨_, List.mem_cons_self, h⟩
+    · obtain ⟨y, hy, h'⟩ := LRel.mem_left hr x hx
+      exact ⟨y, List.mem_cons_of_mem _ hy, h'⟩
+
+theorem LRel.zip_take_drop {α β γ : Type} {R : α × β → γ → Prop} :
+    ∀ (n : Nat) {xs : List α} {vs : List β} {fvs : List γ}, LRel R (xs.zip vs) fvs → xs.length = vs.length →
+      LRel R ((xs.take n).zip (vs.take n)) (fvs.take n) ∧ LRel R ((xs.drop n).zip (vs.drop n)) (fvs.drop n)
+  | 0, _, _, _, h, _ => by simpa using ⟨LRel.nil, h⟩
+  | n + 1, [], vs, fvs, h, hl => by
+    cases vs with
+    | cons => simp at hl
+    | nil => cases h; exact ⟨.nil, .nil⟩
+  | n + 1, x :: xs, [], fvs, h, hl => by simp at hl
+  | n + 1, x :: xs, v :: vs, fvs, h, hl => by
+    cases h with
+    | cons hr h' =>
+      obtain ⟨h1, h2⟩ := LRel.zip_take_drop n h' (by simpa using hl)
+      exact ⟨.cons hr h1, h2⟩
+
+/-! ### The installation's blocks -/
+
+/-- The installation changes the two areas' blocks only. -/
+theorem vaInstall_other {R O b : BlockId} (hR : b ≠ R) (hO : b ≠ O) :
+    ∀ (lay : List VaSlot) (m : Mem), (m.vaInstall R O lay).blocks b = m.blocks b
+  | [], _ => rfl
+  | ⟨pl, bs, arg, gp, fp, ovf⟩ :: r, m => by
+    have hset : ∀ (b' : BlockId) (off : Nat), b ≠ b' → (m.setAt b' off bs).blocks b = m.blocks b := by
+      intro b' off h
+      unfold Mem.setAt; split
+      · exact VerifiedCC.Proof.CStep.update_ne _ _ h
+      · rfl
+    cases pl with
+    | reg o =>
+      simp only [Mem.vaInstall]
+      rw [vaInstall_other hR hO r]; exact hset R o hR
+    | ovf o =>
+      simp only [Mem.vaInstall]
+      rw [vaInstall_other hR hO r]; exact hset O o hO
+
+/-! ### Calls -/
+
+/-- A function making a call through a variadic type keeps the
+outgoing argument area (`Cfg.Func.callsOut`, `callsVa` for a direct
+call). -/
+theorem callsOut_of_va {gs : List Cfg.Unit} {u : Nat} {fn : Func} {dst : Option ATemp} {g : Callee} {sig : Sig}
+    {args : List AExpr} {body : List Inst} {term : Term}
+    (hc : CodeAt gs u fn (.op (.call dst g sig args) :: body) term) (hv : sig.va = true) :
+    fn.callsOut = true := by
+  obtain ⟨hmem, l, blk, hlb, hsuf, -⟩ := hc
+  have hin := hsuf.subset List.mem_cons_self
+  unfold Func.callsOut
+  rw [Bool.or_eq_true]
+  cases g with
+  | indirect p =>
+    exact .inl (List.any_eq_true.2 ⟨(l, blk), hlb, List.any_eq_true.2 ⟨_, hin, rfl⟩⟩)
+  | direct g' =>
+    refine .inr ?_
+    unfold Func.callsVa
+    exact List.any_eq_true.2 ⟨(l, blk), hlb, List.any_eq_true.2 ⟨_, hin, hv⟩⟩
+
+/-- `run_above`, past the outgoing area: a live block of the stack is
+the running activation's (above its outgoing area), or above its frame. -/
+theorem run_above_out {FL : FlatLayout} {ta : TA} {m : Mem} {ca : Cfg.Act} {fa : FAct} {stk : List Cfg.Frame}
+    {fstk : List FFrame} {C : List ActiveCall} (hown : StackOwn FL ta m (ca.live ++ stkLive stk) C)
+    (ha : ActRel FL ta m ca fa) (hs : StackRel FL ta m stk fstk) (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk)
+    (hva : VaOutStk m stk fstk) (hC : ∀ y, FL.stackLo ≤ y → y < fa.base → ∃ c ∈ C, c.Holds y)
+    (hout : fa.fl.outArea ≤ fa.fl.size) :
+    ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x →
+      OutStack FL x blk.size ∨ fa.sp + fa.fl.outArea ≤ x := by
+  intro b blk x hb hal hx
+  have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo
+  rcases hown b blk x hb hal hx with hout' | hb' | ⟨-, hlo', hpos, hnh⟩
+  · exact .inl hout'
+  rotate_right
+  · refine .inr (Classical.byContradiction fun hlt => ?_)
+    obtain ⟨c, hc', hh'⟩ := hC x hlo' (by omega)
+    exact hnh 0 hpos c hc' (by simpa using hh')
+  · rcases List.mem_append.1 hb' with hb' | hb'
+    · rcases live_loc ha (by omega) hf.sp_eq hb' hb hx with h | ⟨_, _, _, rfl, _⟩
+      · exact .inr h.2.2.1
+      · exact .inr (by omega)
+    · have := (stk_avoid hs hn hva b hb' blk x hb hx).1
+      exact .inr (by omega)
+
 end VerifiedCC.Bridge.CallStep
