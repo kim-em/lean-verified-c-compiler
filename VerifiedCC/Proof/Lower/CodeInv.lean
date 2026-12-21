@@ -86,7 +86,7 @@ theorem inv_intConst {v ty c l} : RInvAt X fl (.mk (.intConst v) ty c l) := by
   | ptr => exact (run_fail h).elim
   | flt _ => exact (run_fail h).elim
 
-theorem inv_sizeofType {t v ty c l} : RInvAt X fl (.mk (.sizeofType t v) ty c l) := by
+theorem inv_sizeofType {t v e ty c l} : RInvAt X fl (.mk (.sizeofType t v e) ty c l) := by
   intro s r s' h
   rw [rvalue, rvalueNode] at h
   obtain ⟨t, s₁, h₁, h⟩ := run_bind h
@@ -96,7 +96,7 @@ theorem inv_sizeofType {t v ty c l} : RInvAt X fl (.mk (.sizeofType t v) ty c l)
   | ptr => exact (run_fail h).elim
   | flt _ => exact (run_fail h).elim
 
-theorem inv_alignofType {t v ty c l} : RInvAt X fl (.mk (.alignofType t v) ty c l) := by
+theorem inv_alignofType {t v e ty c l} : RInvAt X fl (.mk (.alignofType t v e) ty c l) := by
   intro s r s' h
   rw [rvalue, rvalueNode] at h
   obtain ⟨t, s₁, h₁, h⟩ := run_bind h

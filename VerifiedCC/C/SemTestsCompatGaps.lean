@@ -256,7 +256,7 @@ theorem aligned_typedef_links : LG.WF := by
   have hod : LG.objDefs ⟨none, "g"⟩ = [(0, gAI)] := rfl
   have hf : LG.funDecls ⟨none, "g"⟩ = [] := rfl
   have hfd : LG.funDefs ⟨none, "g"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   -- `tlsNoRef`: neither unit has an initialiser.
   case tlsNoRef =>
     intro u P hP g hg i hi

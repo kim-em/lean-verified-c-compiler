@@ -201,7 +201,8 @@ entered at (`func`, `Slice.defType`: its own type, or, for one without
 a prototype, its result and declared parameter types), so a variadic
 definition fails it. `Slice` checks more:
 `Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
-refuses floating trailing arguments whatever the flag and bounds the
+admits a floating trailing argument only as a `double` with the flag
+(`Slice.checkVaArgTy`) and bounds the
 argument count (as `callArity` here), and `Slice.checkFunction` refuses
 variadic definitions with their own message. `Slice.callType` always
 has a prototype, even for a call through a type without one (whose
@@ -428,7 +429,7 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .intConst v, _ => qIsIntTy ty && constOk ty v
   -- `sizeof` and `_Alignof` of a type that is not a variable length array:
   -- integer constants (C17 6.5.3.4p2, p3), of type `size_t`.
-  | .sizeofType _ v, _ | .alignofType _ v, _ => qIsIntTy ty && constOk ty v
+  | .sizeofType _ v _, _ | .alignofType _ v _, _ => qIsIntTy ty && constOk ty v
   | .conv .lvalue e _ _, fl => lvalue X e fl && isScalar e && QualType.slice? ty == tyOf e
   | .conv .arrayDecay e _ _, fl => lvalue X e fl && qIsPtr ty
   | .conv .toVoid e _ _, fl => expr X e fl && isVoidTy ty

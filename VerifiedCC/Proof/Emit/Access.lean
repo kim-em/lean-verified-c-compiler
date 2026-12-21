@@ -126,6 +126,163 @@ theorem wp_mstore {w : Width} {a : BitVec 64} {old : List (BitVec 8)} {v : w.typ
   · rw [uint64_ofNat_bytes]; exact hW
   · simp only [loadInt_some' hr]; exact hn
 
+/-! ### Granted accesses (`AccA`, `WpA`)
+
+The memory forms above with the condition `Av` on the accesses the
+permissions grant (issue #998): a mapped access is one span,
+`accSpan a n` (`span_eq_accSpan`), which must satisfy `Av`; a refused
+access grants nothing (`accA_access_none`). -/
+
+section Granted
+variable {Av : DataAccess → Prop}
+
+/-- A span from `a` of `n` bytes, ending within the address space, is
+`accSpan a n`. -/
+theorem span_eq_accSpan {span : Std.Rco Kraken.AddressBound} {a : BitVec 64} {n : Nat}
+    (hl : span.lower.val = a.toNat) (hu : span.upper.val = a.toNat + n) : span = accSpan a n := by
+  obtain ⟨lo, hi⟩ := span
+  have hlt := hi.isLt
+  simp only [UInt64.size] at hlt
+  simp only [accSpan, Std.Rco.mk.injEq]
+  exact ⟨Fin.ext (by simpa using hl), Fin.ext (by simp only at hu ⊢; omega)⟩
+
+/-- The bytes of a mapped access end within the address space. -/
+theorem add_le_of_readBytes {m : DataMem} {a : BitVec 64} {n : Nat}
+    (hr' : (readBytes (byte m) a.toNat n).isSome) : a.toNat + n ≤ 2 ^ 64 := by
+  obtain ⟨bs, hr⟩ := Option.isSome_iff_exists.mp hr'
+  obtain ⟨hl, hk⟩ := mapM_range_some n bs hr
+  by_cases h0 : n = 0
+  · have := a.isLt; omega
+  · have := hk (n - 1) (by omega)
+    rw [List.getElem?_eq_getElem (by omega)] at this
+    cases hb : byte m (a.toNat + (n - 1)) with
+    | none => rw [hb] at this; cases this
+    | some b => have := byte_lt hb; omega
+
+/-- An access of `n` bytes from `a` that ends within the address space
+grants one span, `accSpan a n`. -/
+theorem accA_access {P : Perms} {acc : Std.Rco Kraken.AddressBound → (Unit → Effects) → Effects}
+    (a : BitVec 64) (n : UInt64) (hA : a.toNat + n.toNat ≤ 2 ^ 64)
+    (hacc : ∀ ok, AccA P Av (ok ()) → AccA P Av (acc (accSpan a n.toNat) ok))
+    (ok : Unit → Effects) (h : AccA P Av (ok ())) : AccA P Av (Kraken.require_access acc a n ok) := by
+  have hs : a.toFin.castSucc.val + n.toNat ≤ UInt64.size := by simpa [UInt64.size] using hA
+  have he : (⟨a.toFin.castSucc, ⟨a.toFin.castSucc.val + n.toNat, Nat.lt_succ_of_le hs⟩⟩ :
+      Std.Rco Kraken.AddressBound) = accSpan a n.toNat := by
+    simp only [accSpan, Std.Rco.mk.injEq, true_and]
+    apply Fin.ext; simp only [Fin.val_castSucc]
+    have : a.toFin.val = a.toNat := rfl
+    simp [UInt64.size] at hs ⊢; omega
+  unfold Kraken.require_access
+  rw [dite_eq_left hs, he]
+  exact hacc ok h
+
+theorem accA_read {P : Perms} (a : BitVec 64) (n : UInt64) (hA : a.toNat + n.toNat ≤ 2 ^ 64)
+    (hS : Av (.read (accSpan a n.toNat))) {ok : Unit → Effects} (h : AccA P Av (ok ())) :
+    AccA P Av (Kraken.require_access require_read_access a n ok) :=
+  accA_access a n hA (fun _ h' => by simp only [AccA]; exact fun _ => ⟨hS, h'⟩) ok h
+
+theorem accA_write {P : Perms} (a : BitVec 64) (n : UInt64) (hA : a.toNat + n.toNat ≤ 2 ^ 64)
+    (hS : Av (.write (accSpan a n.toNat))) {ok : Unit → Effects} (h : AccA P Av (ok ())) :
+    AccA P Av (Kraken.require_access require_write_access a n ok) :=
+  accA_access a n hA (fun _ h' => by simp only [AccA]; exact fun _ => ⟨hS, h'⟩) ok h
+
+/-- An access that reaches an unmapped byte grants nothing that `AccA`
+must check: its first span is not all mapped. -/
+theorem accA_access_none {P : Perms} {m : DataMem}
+    {acc : Std.Rco Kraken.AddressBound → (Unit → Effects) → Effects}
+    (hacc : ∀ span ok, ¬ SpanMapped m span → AccA P Av (acc span ok))
+    (a : BitVec 64) (n : UInt64) (hr : readBytes (byte m) a.toNat n.toNat = none)
+    (htop : byte m (2 ^ 64 - 1) = none) (ok : Unit → Effects) :
+    AccA P Av (Kraken.require_access acc a n ok) := by
+  obtain ⟨k, hk, hb⟩ := mapM_range_none n.toNat hr
+  have ha := a.isLt
+  unfold Kraken.require_access
+  by_cases hs : a.toFin.castSucc.val + n.toNat ≤ UInt64.size
+  · rw [dite_eq_left hs]
+    refine hacc _ _ fun h => ?_
+    have := h (a.toNat + k) (by simp only [Fin.val_castSucc]; exact Nat.le_add_right _ _)
+      (by simp only [Fin.val_castSucc]; have : a.toFin.val = a.toNat := rfl; omega)
+    rw [hb] at this; cases this
+  · rw [dite_eq_right hs]
+    refine hacc _ _ fun h => ?_
+    by_cases hw : a.toNat + k < 2 ^ 64
+    · have := h (a.toNat + k) (by simp only [Fin.val_castSucc]; exact Nat.le_add_right _ _)
+        (by simp only [Fin.val_last, UInt64.size]; omega)
+      rw [hb] at this; cases this
+    · have := h (2 ^ 64 - 1) (by simp only [Fin.val_castSucc]; have : a.toFin.val = a.toNat := rfl; omega)
+        (by simp only [Fin.val_last, UInt64.size]; omega)
+      rw [htop] at this; cases this
+
+theorem accA_read_none {I : Image} {m : DataMem} (a : BitVec 64) (n : UInt64)
+    (hr : readBytes (byte m) a.toNat n.toNat = none) (htop : byte m (2 ^ 64 - 1) = none) (ok : Unit → Effects) :
+    AccA (I.perms m) Av (Kraken.require_access require_read_access a n ok) :=
+  accA_access_none (fun _ _ hn => by simp only [AccA]; exact fun h => absurd h hn) a n hr htop ok
+
+theorem accA_write_none {I : Image} {m : DataMem} (a : BitVec 64) (n : UInt64)
+    (hr : readBytes (byte m) a.toNat n.toNat = none) (htop : byte m (2 ^ 64 - 1) = none) (ok : Unit → Effects) :
+    AccA (I.perms m) Av (Kraken.require_access require_write_access a n ok) :=
+  accA_access_none (fun _ _ hn => by simp only [AccA]; exact fun h => absurd h.1 hn) a n hr htop ok
+
+theorem wpA_read_none {I : Image} {m : DataMem} {F : Fault → Prop} {Q : MachineState → Prop} (a : BitVec 64)
+    (n : UInt64) (hr : readBytes (byte m) a.toNat n.toNat = none) (htop : byte m (2 ^ 64 - 1) = none)
+    (hf : F (.noRead (accSpan a n.toNat))) (ok : Unit → Effects) :
+    WpA I m Av F Q (Kraken.require_access require_read_access a n ok) :=
+  ⟨wp_read_none a n hr htop hf ok, accA_read_none a n hr htop ok⟩
+
+theorem wpA_write_none {I : Image} {m : DataMem} {F : Fault → Prop} {Q : MachineState → Prop} (a : BitVec 64)
+    (n : UInt64) (hr : readBytes (byte m) a.toNat n.toNat = none) (htop : byte m (2 ^ 64 - 1) = none)
+    (hf : F (.noWrite (accSpan a n.toNat))) (ok : Unit → Effects) :
+    WpA I m Av F Q (Kraken.require_access require_write_access a n ok) :=
+  ⟨wp_write_none a n hr htop hf ok, accA_write_none a n hr htop ok⟩
+
+/-- `wp_read` with the span granted satisfying `Av`. -/
+theorem wpA_read {I : Image} {m : DataMem} {F : Fault → Prop} {Q : MachineState → Prop} (a : BitVec 64)
+    (n : UInt64) (hr : (readBytes (byte m) a.toNat n.toNat).isSome) (hS : Av (.read (accSpan a n.toNat)))
+    {ok : Unit → Effects} (h : WpA I m Av F Q (ok ())) :
+    WpA I m Av F Q (Kraken.require_access require_read_access a n ok) :=
+  ⟨(wp_read a n hr ok).mpr h.1, accA_read a n (add_le_of_readBytes hr) hS h.2⟩
+
+/-- `wp_write'` with the span granted satisfying `Av`. -/
+theorem wpA_write {I : Image} {m : DataMem} {F : Fault → Prop} {Q : MachineState → Prop} (a : BitVec 64)
+    (n : UInt64) (hr : (readBytes (byte m) a.toNat n.toNat).isSome)
+    (hW : ∀ x, a.toNat ≤ x → x < a.toNat + n.toNat → ¬ I.ReadOnlyAt x) (hS : Av (.write (accSpan a n.toNat)))
+    {ok : Unit → Effects} (h : WpA I m Av F Q (ok ())) :
+    WpA I m Av F Q (Kraken.require_access require_write_access a n ok) :=
+  ⟨(wp_write' a n hr hW ok).mpr h.1, accA_write a n (add_le_of_readBytes hr) hS h.2⟩
+
+/-- `wp_mload` with the span granted satisfying `Av`. -/
+theorem wpA_mload {w : Width} {a : BitVec 64} {bs : List (BitVec 8)}
+    (hr : readBytes (byte s.dmem) a.toNat w.bytes = some bs) (hS : Av (.read (accSpan a w.bytes)))
+    {ret : w.type → MachineData → Effects}
+    (hn : WpA I s.dmem Av F Q (ret (leVal w bs) s)) : WpA I s.dmem Av F Q (s.load a w ret) := by
+  unfold MachineData.load
+  refine wpA_read _ _ ?_ ?_ ?_
+  · rw [uint64_ofNat_bytes]; rw [hr]; rfl
+  · rw [uint64_ofNat_bytes]; exact hS
+  · simp only [loadInt_some' hr]; exact hn
+
+/-- `wp_mstore` with the span granted satisfying `Av`. -/
+theorem wpA_mstore {w : Width} {a : BitVec 64} {old : List (BitVec 8)} {v : w.type}
+    (hr : readBytes (byte s.dmem) a.toNat w.bytes = some old)
+    (hW : ∀ x, a.toNat ≤ x → x < a.toNat + w.bytes → ¬ I.ReadOnlyAt x) (hS : Av (.write (accSpan a w.bytes)))
+    {ret : MachineData → Effects}
+    (hn : WpA I s.dmem Av F Q (ret { s with dmem := Mem.storeInt s.dmem a w.bytes v.toInt })) :
+    WpA I s.dmem Av F Q (s.store a v ret) := by
+  unfold MachineData.store
+  refine wpA_write _ _ ?_ ?_ ?_ ?_
+  · rw [uint64_ofNat_bytes]; rw [hr]; rfl
+  · rw [uint64_ofNat_bytes]; exact hW
+  · rw [uint64_ofNat_bytes]; exact hS
+  · simp only [loadInt_some' hr]; exact hn
+
+/-- The fetch check of an instruction: `WpA` of its effect tree from the
+check's continuation. -/
+theorem wpA_exec {m : DataMem} {span : Std.Rco Int64} {ok : Unit → Effects} (hp : I.canExec span)
+    (h : WpA I m Av F Q (ok ())) : WpA I m Av F Q (.require_exec_access span ok) :=
+  ⟨by simp only [WpF]; exact ⟨hp, h.1⟩, by simp only [AccA]; exact fun _ => h.2⟩
+
+end Granted
+
 /-! ### Effective addresses -/
 
 /-- The address Kraken accesses for a memory operand at 64-bit address size. -/
@@ -335,5 +492,82 @@ theorem wp_cdqe (hp : I.canExec p)
   have : ((s.regs.get64 .rax).extractLsb' 0 32 : BitVec 32) = (s.regs.get64 .rax).truncate 32 := by
     apply BitVec.eq_of_getLsbD_eq; intro i hi; simp [hi]
   simpa [BitVec.take, this] using hn
+
+section GrantedInstr
+variable {Av : DataAccess → Prop}
+
+/-- `wp_ld64` with the span granted satisfying `Av`. -/
+theorem wpA_ld64 {R : Reg64} {a : AddrExpr} {A : BitVec 64} {bs : List (BitVec 8)} (hp : I.canExec p)
+    (ha : eaddr s a p = A) (hr : readBytes (byte s.dmem) A.toNat 8 = some bs) (hS : Av (.read (accSpan A 8)))
+    (hn : WpA I s.dmem Av F Q (next { s with regs := s.regs.set64 R (ofBytes bs) })) :
+    WpA I s.dmem Av F Q (Directive.interp (i64 (.mov (.reg (r64 R)) (.mem a))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.set]
+  refine wpA_exec hp ?_
+  have ha' : @MachineData.linear ⟨.W64⟩ s a.seg (@AddrExpr.interp _ _ ⟨.W64⟩ a s.regs p) = A := ha
+  rw [ha']
+  refine wpA_mload (w := .W64) hr hS ?_
+  rw [leVal_64 bs (mapM_range_some 8 bs hr).1]; exact hn
+
+/-- `wp_ld32` with the span granted satisfying `Av`. -/
+theorem wpA_ld32 {R : Reg64} {a : AddrExpr} {A : BitVec 64} {bs : List (BitVec 8)} (hp : I.canExec p)
+    (ha : eaddr s a p = A) (hr : readBytes (byte s.dmem) A.toNat 4 = some bs) (hS : Av (.read (accSpan A 4)))
+    (hn : WpA I s.dmem Av F Q (next { s with regs := s.regs.set64 R ((leVal .W32 bs).zeroExtend 64) })) :
+    WpA I s.dmem Av F Q (Directive.interp (i64 (w := .W32) (.mov (.reg (r32 R)) (.mem a))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.set]
+  refine wpA_exec hp ?_
+  have ha' : @MachineData.linear ⟨.W64⟩ s a.seg (@AddrExpr.interp _ _ ⟨.W64⟩ a s.regs p) = A := ha
+  rw [ha']
+  exact wpA_mload (w := .W32) hr hS hn
+
+/-- `wp_ldzx8` with the span granted satisfying `Av`. -/
+theorem wpA_ldzx8 {R : Reg64} {a : AddrExpr} {A : BitVec 64} {bs : List (BitVec 8)} (hp : I.canExec p)
+    (ha : eaddr s a p = A) (hr : readBytes (byte s.dmem) A.toNat 1 = some bs) (hS : Av (.read (accSpan A 1)))
+    (hn : WpA I s.dmem Av F Q (next { s with regs := s.regs.set64 R ((leVal .W8 bs).zeroExtend 64) })) :
+    WpA I s.dmem Av F Q
+      (Directive.interp (i64 (w := .W32) (.movzx (w' := .W8) (.reg (r32 R)) (.mem a))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.set]
+  refine wpA_exec hp ?_
+  have ha' : @MachineData.linear ⟨.W64⟩ s a.seg (@AddrExpr.interp _ _ ⟨.W64⟩ a s.regs p) = A := ha
+  rw [ha']
+  refine wpA_mload (w := .W8) hr hS ?_
+  have : ((leVal .W8 bs).zeroExtend 32 : BitVec 32).zeroExtend 64 = (leVal .W8 bs).zeroExtend 64 := by
+    simp [BitVec.setWidth_setWidth_of_le]
+  simpa [MachineData.setReg, r32, set_low32, this] using hn
+
+/-- `wp_ldzx16` with the span granted satisfying `Av`. -/
+theorem wpA_ldzx16 {R : Reg64} {a : AddrExpr} {A : BitVec 64} {bs : List (BitVec 8)} (hp : I.canExec p)
+    (ha : eaddr s a p = A) (hr : readBytes (byte s.dmem) A.toNat 2 = some bs) (hS : Av (.read (accSpan A 2)))
+    (hn : WpA I s.dmem Av F Q (next { s with regs := s.regs.set64 R ((leVal .W16 bs).zeroExtend 64) })) :
+    WpA I s.dmem Av F Q
+      (Directive.interp (i64 (w := .W32) (.movzx (w' := .W16) (.reg (r32 R)) (.mem a))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.set]
+  refine wpA_exec hp ?_
+  have ha' : @MachineData.linear ⟨.W64⟩ s a.seg (@AddrExpr.interp _ _ ⟨.W64⟩ a s.regs p) = A := ha
+  rw [ha']
+  refine wpA_mload (w := .W16) hr hS ?_
+  have : ((leVal .W16 bs).zeroExtend 32 : BitVec 32).zeroExtend 64 = (leVal .W16 bs).zeroExtend 64 := by
+    simp [BitVec.setWidth_setWidth_of_le]
+  simpa [MachineData.setReg, r32, set_low32, this] using hn
+
+/-- `wp_st` with the span granted satisfying `Av`. -/
+theorem wpA_st {w : Width} {R : Reg64} {a : AddrExpr} {A : BitVec 64} {old : List (BitVec 8)} (hp : I.canExec p)
+    (ha : eaddr s a p = A) (hr : readBytes (byte s.dmem) A.toNat w.bytes = some old)
+    (hW : ∀ x, A.toNat ≤ x → x < A.toNat + w.bytes → ¬ I.ReadOnlyAt x) (hS : Av (.write (accSpan A w.bytes)))
+    (hn : WpA I s.dmem Av F Q
+      (next { s with dmem := Mem.storeInt s.dmem A w.bytes ((s.regs.get64 R).truncate w.bits).toInt })) :
+    WpA I s.dmem Av F Q (Directive.interp (i64 (w := w) (.mov (.mem a) (.reg (.low R w)))) s p next jmp) := by
+  simp only [i64, Directive.interp, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.set]
+  refine wpA_exec hp ?_
+  have ha' : @MachineData.linear ⟨.W64⟩ s a.seg (@AddrExpr.interp _ _ ⟨.W64⟩ a s.regs p) = A := ha
+  rw [ha']
+  refine wpA_mstore hr hW hS ?_
+  rw [get_low]; exact hn
+
+end GrantedInstr
 
 end VerifiedCC.Proof.Emit

@@ -616,4 +616,23 @@ theorem divCore_zero (signed : Bool) (w : IR.Bits) (a b : BitVec 64) (s : Machin
     intro _ _ _
     exact @divOp_zero I.exe.labels I.exe.resolver _ _ _ _ _ _ hz
 
+/-! ## Division makes no data access
+
+`divCore` reads and writes registers only, so its `SeqWp` lifts to
+`SeqWpA` for any access condition (`SeqWp.toA_noAcc`). -/
+
+theorem noAcc_idivW (w : Width) (R : Reg64) : NoAccDir (i64 (w := w) (.idiv (.reg (rw w R)))) := by
+  noacc
+theorem noAcc_divW (w : Width) (R : Reg64) : NoAccDir (i64 (w := w) (.div (.reg (rw w R)))) := by
+  noacc
+theorem noAcc_divPre (sg : Bool) (w : IR.Bits) : NoAccCode (divPre sg w) := by
+  cases sg <;> cases w <;> simp only [divPre, zext, rw, r32] <;> noacc_code
+theorem noAcc_divOp (sg : Bool) (w : IR.Bits) : NoAccDir (divOp sg w) := by
+  cases sg <;> cases w <;> first | exact noAcc_divW _ _ | exact noAcc_idivW _ _
+theorem noAcc_divNorm (w : IR.Bits) : NoAccCode (divNorm w) := by
+  cases w <;> simp only [divNorm, zext, rw, r32] <;> noacc_code
+theorem noAcc_divCore (sg : Bool) (w : IR.Bits) : NoAccCode (divCore sg w) := by
+  rw [divCore_eq]
+  exact ((noAcc_divPre sg w).append (b := [divOp sg w]) ⟨noAcc_divOp sg w, trivial⟩).append (noAcc_divNorm w)
+
 end VerifiedCC.Proof.Emit
