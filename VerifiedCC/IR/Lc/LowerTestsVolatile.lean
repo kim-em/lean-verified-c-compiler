@@ -338,6 +338,35 @@ rejected, its plain twin lowers -/
 #guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = false
 #guard (lowerSrc "int f(int *p) { return *p; }").isOk = true
 
+/-! ### Refused at `vol := true`: bit-fields, `va_list` and compound literals
+
+The accesses c-2a-ii's `VolAccAt` does not cover (#1225) stay refused at
+every flag (`typedFlags`: `floats`, `vla`, `vol`), `vol := true`
+included: `Typed` types no bit-field member, `va_start`/`va_arg`/
+`va_end`/`va_copy` or compound literal node (`typed_not_uncovered`). The
+plain controls are refused too: these are completeness limits of the
+slice, not volatile-specific refusals; a volatile scalar is typed at
+`vol := true` (the last control). -/
+
+-- A volatile bit-field, read and written; a bit-field of a volatile
+-- structure; the plain bit-field.
+#guard typedFlags "struct b { volatile unsigned x : 3; }; int f(struct b *p) { return p->x; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "struct b { volatile unsigned x : 3; }; void f(struct b *p) { p->x = 1; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "struct b { unsigned x : 3; }; int f(volatile struct b *p) { return p->x; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "struct b { unsigned x : 3; }; void f(volatile struct b *p) { p->x = 1; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "struct b { unsigned x : 3; }; int f(struct b *p) { return p->x; }" = some [false, false, false, false, false, false, false, false]
+-- A volatile `va_list`; the plain one.
+#guard typedFlags "int f(int n, ...) { volatile __builtin_va_list ap; __builtin_va_start(ap, n); int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x; }" = some [false, false, false, false, false, false, false, false]
+-- Compound literals: volatile, of a structure with a volatile member, and
+-- plain.
+#guard typedFlags "int f(void) { return (volatile int){1}; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "struct S { volatile int a; }; int f(void) { return (struct S){1}.a; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int f(void) { int *p = &(int){1}; return *p; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int f(void) { return (int){1}; }" = some [false, false, false, false, false, false, false, false]
+-- The control: a volatile array element, typed at `vol := true` only.
+#guard typedFlags "int f(void) { volatile int a[2] = {1, 2}; return a[0]; }" = some [false, true, false, false, false, true, false, false]
+
 /-! ### End to end: `*p = 7; return *p;` (c-2a-iii-2)
 
 Through `volatile int *p` the lowering makes a `vstore` and a `vload`.
