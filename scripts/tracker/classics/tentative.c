@@ -5,10 +5,9 @@
  * -fcommon as pre-GCC-10 makefiles built old Unix code (software tracker,
  * docs/TRACKER.md).
  *
- * The common demo: its only obstacle is the -fcommon option, which
- * lean-cc refuses by design (docs/DRIVER.md), so it needs no other
- * unblocker; its tentative definitions (C17 6.9.2) are the declarations
- * -fcommon is for. It prints with putchar.
+ * The former common demo: its only obstacle was the -fcommon option, which
+ * lean-cc refused until #960 (docs/DRIVER.md); its tentative definitions
+ * (C17 6.9.2) are the declarations -fcommon is for. It prints with putchar.
  */
 #include <stdio.h>
 

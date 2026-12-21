@@ -65,7 +65,7 @@ DEMOS = {
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
         ("digits", "d72-sequencing"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
-        ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
+        ("barrier", "asm"), ("gauss", "complex"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
         ("defaults", "frontend"), ("packet", "flexible-init"))},
 }
@@ -77,8 +77,9 @@ DEMOS = {
 # #692's S3b; gcdkr: static K&R definitions, the functions unblocker's PR B;
 # dsum: arrays of double and pointers to them, #869; heapsort: structure
 # assignment, #771; revcast: identity pointer casts, #808, which retired
-# void-ptr).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "heapsort", "revcast"]
+# void-ptr; tentative: -fcommon, #960, which retired common).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "heapsort", "revcast",
+           "tentative"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -4310,11 +4311,12 @@ try:
                          'which changes linkage" >&2\nexit 1\n', "c46.json", extra=wc_with_(["-fcommon"]))
     p46 = c46["programs"][0]
     ub46_, ru46_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
-    check("collect: lean-cc's refusal of -fcommon is a refusal (driver.option), the `common` unblocker",
+    check("collect: an older lean-cc's refusal of -fcommon is a refusal (driver.option), the `unsupported` unblocker "
+          "since #960 retired `common`",
           p46["results"]["lean-cc"]["-O1"]["status"] == "refused" and p46["other_errors"] == []
           and [d["code"] for d in p46["diagnostics"]] == ["driver.option"]
           and p46["diagnostics"][0]["message"].startswith("'-fcommon' is not supported: ")
-          and gen.classify("driver.option", p46["diagnostics"][0]["message"], ru46_) == "common"
+          and gen.classify("driver.option", p46["diagnostics"][0]["message"], ru46_) == "unsupported"
           and gen.classify("driver.option", "'-fwrapv' is not supported: x", ru46_) == "unsupported")
     # A real failure before the terminal option refusal wins: the unit is
     # an error, not refused (the refusal does not hide a panic); and the

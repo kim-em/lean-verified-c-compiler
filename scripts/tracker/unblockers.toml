@@ -307,16 +307,6 @@ issues = []
 # --- Outside the plan -------------------------------------------------------
 
 [[unblocker]]
-id = "common"
-title = "Tentative definitions shared across units (-fcommon)"
-order = 89
-plan = "the-compiler"
-milestone = ""
-prs = []
-issues = []
-note = "lean-cc rejects -fcommon by design (docs/DRIVER.md): a program with a tentative definition of one variable (C17 6.9.2) in several units breaks C17 6.9p5, which allows one external definition; -fcommon emits each tentative definition that supplies its unit's definition as a common symbol, which the linker merges with the others or resolves to the one initialised definition, the extension of C17 J.5.11."
-
-[[unblocker]]
 id = "unsupported"
 title = "Not supported (long double, _BitInt, __int128, other targets)"
 order = 90
@@ -1016,12 +1006,6 @@ unblocker = "driver"
 [[rule]]
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
 unblocker = "pic"
-
-# The driver's refusal of an option it rejects by design (Driver/Flags.lean).
-[[rule]]
-code = "driver.option"
-match = "^'-fcommon' "
-unblocker = "common"
 
 # -fpic and -fPIC: refused by binaries from before milestone 6's PIC
 # compile side (PIC PR 6a, #243), which accepts them; position-independent
