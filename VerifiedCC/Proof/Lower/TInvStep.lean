@@ -405,12 +405,12 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log :
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
     exact hc.elim
   | vlaBoundUB | vlaAllocUB | allocaUB => trivial
-  | alloca _ _ _ hp =>
+  | alloca _ hb _ hp =>
     obtain ⟨-, -, P, B, -, he, -⟩ := hsi
     have ht₀ := hs.1
     obtain ⟨_, _, ht₀, -⟩ := ht₀
     replace he := gr_of_typed he ht₀
-    exact (Progress.not_GR_embedder (Progress.plugRet_GR hp he).1).elim
+    exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hp he).1).elim
   | @initS x steps _ a _ _ _ lv _ hlv =>
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
     refine ⟨⟨P, hP, typed_null, ?_, h⟩, hf⟩

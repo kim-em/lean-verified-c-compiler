@@ -294,9 +294,9 @@ theorem objPos_step (hO : ObjsPos ps)
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim
-  | alloca _ _ _ hpl =>
+  | alloca _ hb _ hpl =>
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact (Progress.not_GR_embedder (Progress.plugRet_GR hpl he).1).elim
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
     · exact absurd rfl (plugRet_pos (fun h => sePre_pos hp h) hpl).not_builtinOp
   | gotoS _ _ _ hen =>
     cases hm'
@@ -410,9 +410,9 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim
-  | alloca _ _ _ hpl =>
+  | alloca _ hb _ hpl =>
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact (Progress.not_GR_embedder (Progress.plugRet_GR hpl he).1).elim
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
     · exact absurd rfl (plugRet_pos (fun h => sePre_pos hp h) hpl).not_builtinOp
   | gotoS _ _ _ hen =>
     cases hm'

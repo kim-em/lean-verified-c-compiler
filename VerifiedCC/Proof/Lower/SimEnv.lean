@@ -472,9 +472,9 @@ theorem funBlocks_step
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim
-  | alloca _ _ _ hpl =>
+  | alloca _ hb _ hpl =>
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact (Progress.not_GR_embedder (Progress.plugRet_GR hpl he).1).elim
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
     · have := (Progress.SEPre.ok hse).plugRet hpl; cases this
   | gotoS _ _ _ hen =>
     cases hm'

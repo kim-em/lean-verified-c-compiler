@@ -381,9 +381,9 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
     exact hc.elim
   | vlaBoundUB | vlaAllocUB | allocaUB => trivial
-  | alloca _ _ _ hp =>
+  | alloca _ hb _ hp =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
-    exact (not_GR_embedder (plugRet_GR hp he).1).elim
+    exact (not_GR_alloca hb (plugRet_GR hp he).1).elim
   | @initS x steps k a stk m b lv hb hlv _ =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
