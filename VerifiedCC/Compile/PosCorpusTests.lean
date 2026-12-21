@@ -8,9 +8,10 @@ import VerifiedCC.Compile.PosTests
 # The intake's accepted programs through the passes, with positions
 
 `PosTests`' corpus check: over the C files under `tests/intake/accept`
-(at any depth, `LowerTests.cFilesUnder`) with no preprocessing directive
-(no line starting with `#`), every position table is aligned after each
-stage at `-O0` and `-O1`, and the printed assembly is the same with the
+(at any depth, `LowerTests.cFilesUnder`) with no line `hasDirective`
+takes for a preprocessing directive, every position table is aligned
+after each stage at `-O0` and `-O1`, and the printed assembly, without
+debug lines (`optsAt`: `debugLines := false`), is the same with the
 positions, with them erased and with them scrambled (see `PosTests`).
 Read while this module elaborates: it is a root of lakefile.toml's
 `AcceptFixtureTests`, whose inputs are those files (issue #1109). No
@@ -28,7 +29,10 @@ def checkCorpus : IO Unit := do
   let mut n := 0
   for f in cs do
     let src ← IO.FS.readFile f
-    if (src.splitOn "\n").any (fun l => (l.dropWhile Char.isWhitespace).startsWith "#") then continue
+    -- Read without a preprocessor, as `LowerTests.parse` reads: a file
+    -- with a directive is left to the driver's harness (`hasDirective`,
+    -- which keeps line markers and `#808)` comment lines).
+    if IR.Lc.LowerTests.hasDirective src then continue
     let p ← get s!"{f}" (parse src)
     for l in [OptLevel.O0, .O1] do
       let o := optsAt l

@@ -2417,6 +2417,17 @@ sys.exit(mc.exit_status(mc.main, ["-j", "2"] + (["--keep"] if mode == "keep" els
     rlibs = mc.lib_roots(ROOT)
     check("lib_roots: the repository's VerifiedCC library, and a library from tests/lean holding DriverTests",
           (".", [["VerifiedCC"]]) in rlibs and any(d == "tests/lean" and ["DriverTests"] in r for d, r in rlibs))
+    # The fixture libraries (lakefile.toml, issue #1109): each library with
+    # `needs` is a default target, since no default target imports its
+    # modules, and the five that hold the readers are there.
+    import tomllib  # Python 3.11
+    with open(os.path.join(ROOT, "lakefile.toml"), "rb") as f:
+        lconf = tomllib.load(f)
+    fixture_libs = {lib["name"] for lib in lconf.get("lean_lib", []) if lib.get("needs")}
+    check("lakefile: every library with `needs` (a fixture library) is a default target, and the five readers' are there",
+          fixture_libs <= set(lconf.get("defaultTargets", []))
+          and {"IntakeFixtureTests", "AcceptFixtureTests", "LinkImageFixtureTests", "DriverFixtureTests",
+               "FrozenKernelFixtureTests"} <= fixture_libs)
     check("hunk_errors: a missing file is reported, one of an uninstalled package skipped",
           any(e.startswith("nofile:") for e in errs) and not any(e.startswith("pkg:") for e in errs))
     check("hunk_errors: a missing file of an installed package is reported",

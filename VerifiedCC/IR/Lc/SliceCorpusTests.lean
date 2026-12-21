@@ -25,25 +25,26 @@ open LeanCFrontend VerifiedCC.IR VerifiedCC.Compile VerifiedCC.IR.Lc.LowerTests
 without it, is in the slice. -/
 def profileOnly : List String := ["atomic-lock-free.c", "atomic-struct.c"]
 
-/-- Whether `src` is the driver's test, not this module's: it has a
-preprocessing directive (`hasDirective`), or it is a reject fixture whose
-expected refusal the driver makes outside the intake
-(`expect: slice.member-align` in either directory;
-`expect: slice.case-range` or `expect: slice.placement-attribute` in
-tests/intake/reject). -/
+/-- Whether `checkSlice` leaves `src` to the driver's harness: it has a
+line `hasDirective` takes for a preprocessing directive; or it has the
+marker `expect: slice.member-align` (in either directory); or, in
+tests/intake/reject, `expect: slice.case-range` or
+`expect: slice.placement-attribute`. tests/run.sh's driver loops read
+only the top-level `*.c` of each directory, so a file of this kind
+nested deeper is tested by neither (issue #1130). The verdict depends on
+the file's contents only, not its path, as the `input_dir` trace does
+(lakefile.toml). -/
 def driverOnly (src : String) (accept : Bool) : Bool :=
   let has (m : String) := (src.splitOn m).length > 1
   hasDirective src || has "expect: slice.member-align" ||
     (!accept && (has "expect: slice.case-range" || has "expect: slice.placement-attribute"))
 
-/-- Lower every accepted program (well formed, with the C symbols) and
-reject every rejected one (a frontend error, or the lowering's
-`.rejected`), of the C files under tests/intake/accept and
-tests/intake/reject at any depth; an exception fails the build. Skipped:
-the driver's tests (`driverOnly`), which tests/run.sh's driver loops run,
-and which must therefore be at the top level of their directory, since
-those loops read only that (a nested one is an error); and
-`profileOnly`'s two files. -/
+/-- Over the C files under tests/intake/accept and tests/intake/reject,
+at any depth: every accepted program is `Typed` and lowers to a unit
+that is `Lc.Ok` with the C symbols; every rejected one fails to parse or
+elaborate, or the lowering refuses it (`.rejected`). Skipped: the files
+`driverOnly` leaves to the driver, and `profileOnly`'s two files. An
+exception fails the build. -/
 def checkSlice : IO PUnit := do
   let dir : System.FilePath := "tests/intake"
   for (sub, accept) in [("accept", true), ("reject", false)] do
@@ -62,11 +63,8 @@ def checkSlice : IO PUnit := do
       -- source tokens, of an attribute the frontend discards
       -- (`Driver/PlacementAttr.lean`). tests/run.sh's loops read only the
       -- top level of tests/intake/{accept,reject}, so such a file nested
-      -- deeper would be tested by neither.
-      if driverOnly src accept then
-        unless f.parent == some (dir / sub) do
-          throw (IO.userError s!"{f}: the driver's test (a directive or a driver-only expect: marker), below the top level of {dir / sub}, where tests/run.sh does not read it")
-        continue
+      -- deeper is tested by neither (issue #1130).
+      if driverOnly src accept then continue
       -- Nor one the driver's frontend profile refuses during elaboration,
       -- before the slice check, whose unprofiled tree is in the slice
       -- (`Driver/Frontend.lean`, `frontendProfile`: a folded

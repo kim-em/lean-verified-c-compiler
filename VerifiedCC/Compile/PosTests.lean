@@ -32,9 +32,10 @@ C sources with known lines, through the frontend, then each pass:
   initialiser has its declarator's line;
 * `defPos` takes the last defining declaration; `PosTable.misaligned`
   finds each kind of misalignment, and the first;
-* over the intake's accepted programs (in `PosCorpusTests`, a module
-  of a fixture library, lakefile.toml: `tests/intake/accept`, those
-  with no preprocessing directive: no line starting with `#`), every
+* (in `PosCorpusTests`, a module of a fixture library, lakefile.toml,
+  not this one) over the intake's accepted programs
+  (`tests/intake/accept`, those with no line `hasDirective` takes for a
+  directive), every
   table is aligned (`posAligned`) after each stage (lowering,
   linearisation, SSA, the middle-end's result, selection, register
   assignment alone, preparation), at `-O0` and `-O1`, and the printed
@@ -45,7 +46,8 @@ C sources with known lines, through the frontend, then each pass:
   preparation (the prepared unit emission reads), the pipeline's checks
   run.
 
-The checks run when the file is elaborated (`run_tac`); an exception fails
+The checks but the corpus's run when this file is elaborated
+(`run_tac`), the corpus's when `PosCorpusTests` is; an exception fails
 the build.
 -/
 

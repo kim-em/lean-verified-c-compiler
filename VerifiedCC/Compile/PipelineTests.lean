@@ -58,10 +58,11 @@ def checkPipeline : IO PUnit := do
   let mut negatives := 0
   for f in cs do
     let src ← IO.FS.readFile f
-    -- Read without a preprocessor: a program with a preprocessing
-    -- directive is the driver's test (`tests/run.sh`, which reads the
-    -- top level of tests/intake/accept only; `SliceCorpusTests` refuses
-    -- one nested deeper).
+    -- Read without a preprocessor: a program with a line `hasDirective`
+    -- takes for a preprocessing directive is left to the driver's
+    -- harness (`tests/run.sh`, which reads the top-level `*.c` of
+    -- tests/intake/accept only; one nested deeper is tested by neither,
+    -- issue #1130).
     if Lc.LowerTests.hasDirective src then continue
     match Lc.LowerTests.parse src with
     | .error e => throw (IO.userError s!"{f}: {e}")
