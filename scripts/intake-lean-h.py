@@ -83,6 +83,10 @@ OUT = os.path.join(REPO, "tests", "lean", "IntakeLeanHUnit.lean")
 OUT_REL = "tests/lean/IntakeLeanHUnit.lean"
 MACHINE = ("lean", "clang", "usr")
 FRONTEND_HEADER = "(a header of the frontend, pinned by its revision)"
+# The directory the frontend's own headers are named in (lean-c-frontend's
+# `Headers.presumedDir`, #290): `SystemFiles.systemFiles` names a header
+# looked up under the root `frontend` so (`SystemFiles.presumedName`).
+FRONTEND_DIR = "<cfrontend-include>"
 
 
 class Failure(Exception):
@@ -285,7 +289,7 @@ def system_digests(files, record):
     heads = []
     for p in files:
         root = p.partition("/")[0]
-        if root == "frontend":
+        if root == FRONTEND_DIR:
             heads.append((p, FRONTEND_HEADER))
         elif root in MACHINE and p in reads:
             heads.append((p, reads[p]))
@@ -386,7 +390,7 @@ def committed_header(text, ast):
         raise Failure(f"{OUT_REL}: the header's system headers are not its systemFiles, in order and once each")
     for p, d in heads:
         root = p.partition("/")[0]
-        if (root == "frontend") != (d is None) or root not in MACHINE + ("frontend",):
+        if (root == FRONTEND_DIR) != (d is None) or root not in MACHINE + (FRONTEND_DIR,):
             raise Failure(f"{OUT_REL}: the header's line for {p} is not of its root's kind")
     # The whole opening is the one these values render, byte for byte.
     if not text.startswith(preamble(got["Source"], got["Manifest"], got["Frontend"], got["Toolchain"],

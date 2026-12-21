@@ -21,6 +21,10 @@ Manifest: 6383d2dc791c635b7abd9c7fe811a26a1bd069c0cb495ddc5f1974332d324a40  test
 Frontend: 650ee9098637b396d621997fdb5c7d81a4559bd0
 Toolchain: leanprover/lean4:v4.38.0-rc2
 System headers: 59
+    (a header of the frontend, pinned by its revision)                <cfrontend-include>/float.h
+    (a header of the frontend, pinned by its revision)                <cfrontend-include>/limits.h
+    (a header of the frontend, pinned by its revision)                <cfrontend-include>/math.h
+    (a header of the frontend, pinned by its revision)                <cfrontend-include>/stddef.h
     bde8d423099e3bba501018bdde141cf2edea549ba528733d43dc534694181935  clang/__float_float.h
     7ee2302b023d41fd787a326059980800594c6e2cbac134b3167947d0025a72d7  clang/__float_header_macro.h
     544272ca97c2ba51fd362d5f35c8d7287e57001e9a8f29d51896b82be253ef72  clang/__float_infinity_nan.h
@@ -38,10 +42,6 @@ System headers: 59
     48655faf4ebd4ca0af26a1ee8e3e16f8dc68385c9cd550ffb3629320681305b3  clang/stdbool.h
     b3e62a046ddf28d09eedebe6eb9461cb7060e47cad2c69964b222c4eea10347e  clang/stddef.h
     5e0ab094f39830fafd0ecde083d329c423378ff325142a52700b17773977f6c3  clang/stdint.h
-    (a header of the frontend, pinned by its revision)                frontend/float.h
-    (a header of the frontend, pinned by its revision)                frontend/limits.h
-    (a header of the frontend, pinned by its revision)                frontend/math.h
-    (a header of the frontend, pinned by its revision)                frontend/stddef.h
     e1abf0687bccdf7496ec031aa6a958aff29c8e7141ff32b62e90934fbe929873  lean/lean/config.h
     2bb87584084a860720c0ee06976fbe1b669ab959e1c27cf8202a7f3e2f12ebd5  lean/lean/lean.h
     cb0ea5563aad14b2e367f69bcd50220c08dc193b561763e66eb474bcc7f48c2b  lean/lean/mimalloc.h
@@ -91,7 +91,11 @@ def program : LeanCFrontend.Ast.Program :=
 
 /-- The unit's system files, the files of `Slice.prune`'s `sys`. -/
 def systemFiles : List String :=
-  ["clang/__float_float.h",
+  ["<cfrontend-include>/float.h",
+   "<cfrontend-include>/limits.h",
+   "<cfrontend-include>/math.h",
+   "<cfrontend-include>/stddef.h",
+   "clang/__float_float.h",
    "clang/__float_header_macro.h",
    "clang/__float_infinity_nan.h",
    "clang/__stddef_header_macro.h",
@@ -108,10 +112,6 @@ def systemFiles : List String :=
    "clang/stdbool.h",
    "clang/stddef.h",
    "clang/stdint.h",
-   "frontend/float.h",
-   "frontend/limits.h",
-   "frontend/math.h",
-   "frontend/stddef.h",
    "lean/lean/config.h",
    "lean/lean/lean.h",
    "lean/lean/mimalloc.h",
