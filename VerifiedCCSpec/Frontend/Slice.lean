@@ -5017,13 +5017,13 @@ constants of the static initialisers of the objects the unit defines, or
 declares and uses (`d72Expr`: `unsigned char *q = &g.b[0];` at file
 scope). -/
 def checkD72 (p : Program) (used : String → Bool) : Result :=
-  p.globals.foldl (fun acc g =>
+  p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
       match g.init with
       | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ d72Expr p.composites (confinedParam p) e) acc
       | none => acc
     else acc) ok ++
-  p.functions.foldl (fun acc f =>
+  p.functions.toList.foldl (fun acc f =>
     match f.body with
     | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok
@@ -5054,9 +5054,9 @@ def checkIncomplete (p : Program) : Result :=
 `check`): the objects the unit defines, or declares and uses (as
 `check` checks them), and its function definitions. -/
 def checkComps (p : Program) (used : String → Bool) (floats : Bool := false) : Result :=
-  p.globals.foldl (fun acc g =>
+  p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites p.functions g else acc) ok ++
-  p.functions.foldl (fun acc f => acc ++ compFunction p.composites p.functions f floats) ok ++
+  p.functions.toList.foldl (fun acc f => acc ++ compFunction p.composites p.functions f floats) ok ++
   checkLinkReach p used
 
 /-! ## Programs -/
@@ -5098,7 +5098,7 @@ exception for a signalling NaN in the dynamic environment. Without
 a function body is refused anyway, `slice.pragma`.) -/
 def fenvPragmas : Bool → Program → Result
   | false, _ => ok
-  | true, p => p.pragmas.foldl (fun acc d =>
+  | true, p => p.pragmas.toList.foldl (fun acc d =>
       if isFenvAccess d.text then acc ++ reject "slice.fenv" d.loc
           "#pragma STDC FENV_ACCESS with floating types is outside the slice"
       else acc) ok
@@ -5149,23 +5149,25 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let tgt : Result := if p.target == targetName then fenvPragmas floats p else
     { rejections := #[{ id := "slice.target", message := tgtMsg }] }
   let defs : Result :=
-    p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
-    p.functions.foldl (fun acc f =>
+    p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
+    p.functions.toList.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++
-    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
-  let used (s : String) : Bool := defs.refs.contains s
+    p.functions.toList.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
+  -- The references' list once, not one conversion per lookup.
+  let refs := defs.refs.toList
+  let used (s : String) : Bool := refs.contains s
   let decls : Result :=
-    p.globals.foldl (fun acc g =>
+    p.globals.toList.foldl (fun acc g =>
       if g.status == .declaration && used g.symbol then acc ++ checkGlobal g floats else acc) ok ++
-    p.functions.foldl (fun acc f =>
+    p.functions.toList.foldl (fun acc f =>
       if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction f floats else acc) ok
   -- File-scope `asm` statements put assembler text among the unit's
   -- symbols, which the slice does not see.
-  let asms : Result := p.fileAsms.foldl (fun acc a =>
+  let asms : Result := p.fileAsms.toList.foldl (fun acc a =>
     acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok ++
     -- `_Noreturn` on `main` and on names sharing a symbol, for every
     -- function of the unit, used or not (`checkNoreturn`).
-    (p.functions ++ p.sharedFunctions).foldl (fun acc f => acc ++ checkNoreturn p f) ok
+    (p.functions.toList ++ p.sharedFunctions.toList).foldl (fun acc f => acc ++ checkNoreturn p f) ok
   -- String literals (the strings slice): the semantics gives each
   -- literal of the unit an object in the startup memory (`InitMem.strs`),
   -- which the compiler emits as a read-only global of the unit
@@ -5512,27 +5514,33 @@ def prune (sys : String → Bool) (p : Program) : Program :=
   let cs := (p.functions.toList.filter (funPrunable sys)).map (fun f => (f.symbol, refsOf f)) ++
     (p.globals.toList.filter (globalPrunable sys)).map (fun g => (g.symbol, grefsOf g))
   let kept := reachable cs roots
-  let fs := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol
-  let gs := p.globals.filter fun g => !globalPrunable sys g || kept.contains g.symbol
+  let fs := p.functions.toList.filter fun f => !funPrunable sys f || kept.contains f.symbol
+  let gs := p.globals.toList.filter fun g => !globalPrunable sys g || kept.contains g.symbol
   -- The other names of a kept symbol, and only those: a removed entry's
   -- would name a symbol the unit no longer has.
-  let sfs := p.sharedFunctions.filter fun f => fs.any (·.symbol == f.symbol)
-  let sgs := p.sharedGlobals.filter fun g => gs.any (·.symbol == g.symbol)
+  let sfs := p.sharedFunctions.toList.filter fun f => fs.any (·.symbol == f.symbol)
+  let sgs := p.sharedGlobals.toList.filter fun g => gs.any (·.symbol == g.symbol)
   -- The literals a kept definition designates (not computed for a unit
   -- with none), a kept other name's inline body included; the others
   -- would be objects no code reaches.
   let strs := if p.strings.isEmpty then [] else
-    fs.toList.flatMap funStrs ++ sfs.toList.flatMap funStrs ++ gs.toList.flatMap globalStrs
+    fs.flatMap funStrs ++ sfs.flatMap funStrs ++ gs.flatMap globalStrs
   { p with
-    functions := fs
-    globals := gs
-    sharedFunctions := sfs
-    sharedGlobals := sgs
-    strings := p.strings.filter fun d => strs.contains d.symbol }
+    functions := fs.toArray
+    globals := gs.toArray
+    sharedFunctions := sfs.toArray
+    sharedGlobals := sgs.toArray
+    strings := (p.strings.toList.filter fun d => strs.contains d.symbol).toArray }
 
 /-- The intake of an elaborated unit whose system headers are the files of
 `sys`: the unit to compile (`prune`), and why it is outside the first
-slice (`check` of that same unit). -/
+slice (`check` of that same unit). The loops of `prune` and `check` over
+the unit's top-level arrays run over their lists (`Array.toList`), so
+that in the kernel each such fold or filter walks its list once, before
+the work done for each element: the kernel has no array primitives, and
+reads an array's element `i` by walking `i` cells of its list, so a fold
+or filter over the array itself takes time quadratic in its length there
+(issue #933: a unit that includes `<lean/lean.h>`). -/
 def intake (sys : String → Bool) (p : Program) : Program × Array Rejection :=
   let q := prune sys p
   (q, check q)
