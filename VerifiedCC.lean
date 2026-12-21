@@ -253,6 +253,7 @@ import VerifiedCC.Proof.Emit.Access
 import VerifiedCC.Proof.Emit.Home
 import VerifiedCC.Proof.Emit.SeqMov
 import VerifiedCC.Proof.Emit.SeqAlu
+import VerifiedCC.Target.OpenFixtures
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.ForeignStaticTests
 import VerifiedCC.Target.ForeignPrivateTests

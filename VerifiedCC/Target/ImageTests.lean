@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.PieTransfer.Basic
-import VerifiedCC.Target.OpenTests
+import VerifiedCC.Target.OpenFixtures
 
 /-!
 # Tests of the read-back and the model of a linked file
