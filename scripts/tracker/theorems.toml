@@ -132,3 +132,27 @@ file = "TrackerTheorems/Gcdkr/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "lcm(1..40) is 5342931457063200"
 proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "digits"
+namespace = "TrackerTheorems.Digits"
+ast = "TrackerTheorems/Digits/Program.lean"
+file = "TrackerTheorems/Digits/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "The squares below 100000 sum to 333328333350000"
+
+[[theorem]]
+program = "endian"
+namespace = "TrackerTheorems.Endian"
+ast = "TrackerTheorems/Endian/Program.lean"
+file = "TrackerTheorems/Endian/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "x86-64 stores 0x0102030405060708 low byte first"
+
+[[theorem]]
+program = "bytes"
+namespace = "TrackerTheorems.Bytes"
+ast = "TrackerTheorems/Bytes/Program.lean"
+file = "TrackerTheorems/Bytes/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "FNV-1a of eight zero bytes is 9be17165"
