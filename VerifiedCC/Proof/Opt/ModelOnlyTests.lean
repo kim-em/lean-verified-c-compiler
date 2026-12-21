@@ -20,8 +20,10 @@ has a step into undefined behaviour and steps only there; the same
 instruction on an indeterminate temporary is model-only; a branch is
 genuine through its condition or its taken edge only; and call and jump
 arguments and returned values count. A `dynAlloc` of a declared slot or
-an `alloca` whose size is indeterminate or unplaceable steps into
-`.wrong` and is model-only; an undeclared slot's `dynAlloc` has no step.
+an `alloca` whose size is `1 / 0` is genuine and steps into `.wrong`; one
+whose size is indeterminate, `x / 0` with `x` indeterminate, or
+unplaceable steps into `.wrong` and is model-only; an undeclared slot's
+`dynAlloc` has no step.
 -/
 
 namespace VerifiedCC.Proof.Opt.ModelOnlyTests
@@ -369,6 +371,53 @@ example (x : Temp .ptr) :
     ModelOnly gs (.run [.alloca x szBig] .trap a stk m, log) ∧
       (Cfg.lts gs E).step (.run [.alloca x szBig] .trap a stk m, log) none (.wrong, log) :=
   ⟨big_size_not _ _, .allocaUB (fun ⟨_, he, pl, hpl⟩ => big_unplaceable gs a m _ he pl hpl), by simp⟩
+
+/-- A size that divides by zero, `1 / 0`, and one that divides an
+indeterminate `x` by zero. -/
+def szDiv0 : Expr .size := .bin .div (sz 1) (sz 0)
+def szIndetDiv0 : Expr .size := .bin .div (.temp tn) (sz 0)
+
+theorem szDiv0_genuine : ExprUB X ρ szDiv0 := .bin rfl rfl (by decide) (by decide) .divZero
+
+/-- `x / 0`, `x` indeterminate, is not genuine (as `indet_div_not`). -/
+theorem indet_sz_div_not (h : ρ ⟨_, tn⟩ = .undef) : ¬ ExprUB X ρ szIndetDiv0 := by
+  intro hu
+  cases hu with
+  | bin ha => simp [Expr.eval, h] at ha
+  | binL ha => cases ha
+  | binR hb => cases hb
+
+/-- `dynAlloc s (1 / 0)`, `s` declared: genuine, and it has a step, into
+`.wrong` (`dynAllocUB`): the instruction is not stuck. -/
+example (s : SlotId) (d : DynDecl) (hd : a.fn.dynDecl s = some d) :
+    Genuine gs (.run [.dynAlloc s szDiv0] .trap a stk m) ∧
+      (Cfg.lts gs E).step (.run [.dynAlloc s szDiv0] .trap a stk m, log) none (.wrong, log) :=
+  ⟨szDiv0_genuine _ _, .dynAllocUB hd (fun ⟨_, he, _⟩ => by
+    simp only [instrSem, (szDiv0_genuine _ _).eval_none] at he; cases he), by simp⟩
+
+/-- `x := alloca(1 / 0)`: genuine, and a step into `.wrong` (`allocaUB`). -/
+example (x : Temp .ptr) :
+    Genuine gs (.run [.alloca x szDiv0] .trap a stk m) ∧
+      (Cfg.lts gs E).step (.run [.alloca x szDiv0] .trap a stk m, log) none (.wrong, log) :=
+  ⟨szDiv0_genuine _ _, .allocaUB (fun ⟨_, he, _⟩ => by
+    simp only [instrSem, (szDiv0_genuine _ _).eval_none] at he; cases he), by simp⟩
+
+/-- `dynAlloc s (x / 0)`, `s` declared, `x` indeterminate: model-only (a
+classifier that took every dynamic `_ / 0` as genuine would not), and a
+step into `.wrong`; beside it, `1 / 0` above is genuine. -/
+example (s : SlotId) (d : DynDecl) (hd : a.fn.dynDecl s = some d) (h : a.temps ⟨_, tn⟩ = .undef) :
+    ModelOnly gs (.run [.dynAlloc s szIndetDiv0] .trap a stk m, log) ∧
+      (Cfg.lts gs E).step (.run [.dynAlloc s szIndetDiv0] .trap a stk m, log) none (.wrong, log) :=
+  ⟨indet_sz_div_not _ _ h, .dynAllocUB hd (fun ⟨_, he, _⟩ => by
+    simp [instrSem, szIndetDiv0, Expr.eval, h, asInt] at he), by simp⟩
+
+/-- `y := alloca(x / 0)`, `x` indeterminate: model-only, and a step into
+`.wrong`. -/
+example (y : Temp .ptr) (h : a.temps ⟨_, tn⟩ = .undef) :
+    ModelOnly gs (.run [.alloca y szIndetDiv0] .trap a stk m, log) ∧
+      (Cfg.lts gs E).step (.run [.alloca y szIndetDiv0] .trap a stk m, log) none (.wrong, log) :=
+  ⟨indet_sz_div_not _ _ h, .allocaUB (fun ⟨_, he, _⟩ => by
+    simp [instrSem, szIndetDiv0, Expr.eval, h, asInt] at he), by simp⟩
 
 /-- The control: `dynAlloc s n` of an undeclared `s` has no step at all,
 whatever `n`. -/

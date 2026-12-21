@@ -557,6 +557,55 @@ def foldDyn : Func :=
       f.blocks.any (·.2.body.any fun | .op (.ptrToInt _ (.slot 1)) => true | _ => false) &&
       f.blocks.any (·.2.body.any fun | .free [1] => true | _ => false) && checkFunc f && DynOk.check f
 
+/-- The first `alloca` of `f`: its destination and the temporary its size
+is read from. -/
+def allocaOps (f : Func) : Option (Nat × Option Nat) :=
+  f.blocks.findSome? fun lb => lb.2.body.findSome? fun
+    | .alloca x (.temp n) => some (x.idx, some n.idx) | .alloca x _ => some (x.idx, none) | _ => none
+
+/-- The `set`s of `f`'s entry-side blocks, in order: the temporaries they assign. -/
+def setTemps (f : Func) : List Nat :=
+  f.blocks.flatMap fun lb => lb.2.body.filterMap fun | .op (.set x _) => some x.idx | _ => none
+
+/-- The `first` lists of `f`'s returns, in block order. -/
+def retFirsts (f : Func) : List (List SlotId) :=
+  f.blocks.filterMap fun lb => match lb.2.term with | .ret _ fs => some fs | _ => none
+
+def xpT : Temp .ptr := ⟨7⟩
+
+-- An `alloca` before a VLA, in a loop back to the entry, and a return
+-- with `first = [1]` (the VLA still live): SSA renames the `alloca`'s
+-- destination 7 and its size temporary 3 (to the renamed temporary of
+-- the `set` before it), renames the VLA's size alike, and keeps the
+-- return's cleanup list `[1]` and the `free [1]` of the back edge; the
+-- output is accepted.
+def ssaAlloca : Func :=
+  fn [1] [(0, ⟨[], [.op (.set (tsz 3) n8), .alloca xpT (.temp (tsz 3)), .op (.set (tsz 5) n8), .dynAlloc 1 (.temp (tsz 5))],
+    .branch (.const 1 : Expr .cint) ⟨2, []⟩ ⟨1, []⟩⟩), (2, ⟨[], [.free [1]], jmp 0⟩), (1, ⟨[], [], ret [1]⟩)]
+
+#guard let g := Compile.Ssa.func ssaAlloca
+  accepts ssaAlloca && Compile.Ssa.ok ssaAlloca &&
+    allocaOps ssaAlloca == some (7, some 3) && setTemps ssaAlloca == [3, 5] && sizeTemp ssaAlloca == some 5 &&
+    (match allocaOps g, setTemps g with
+      | some (d, some n), [n₁, n₂] => d != 7 && n == n₁ && n != 3 && sizeTemp g == some n₂ && n₂ != 5 && d != n₁
+      | _, _ => false) &&
+    retFirsts g == [[1]] && g.blocks.any (·.2.body.any fun | .free [1] => true | _ => false) && checkFunc g && DynOk.check g
+
+-- A foldable `alloca` size `2 + 6` before a VLA, and a foldable return
+-- operand `2 + 3` with `first = [1]`: folding rewrites the size to 8 and
+-- the operand to 5, keeps the cleanup list `[1]`, and the output is
+-- accepted.
+def foldAlloca : Func :=
+  { fn [1] [(0, ⟨[], [.alloca xpT (.bin .add (.const 2) (.const 6)), .dynAlloc 1 n8],
+      .ret (some ⟨.cint, .bin .add (.const 2 : Expr .cint) (.const 3)⟩) [1]⟩)] with
+    sig := { params := [], ret := some .cint } }
+
+#guard let g := Opt.fold.unit (unitOf [foldAlloca])
+  accepts foldAlloca && (Opt.fold.apply (unitOf [foldAlloca])).2 == ("fold", 1, 0, 0) &&
+    reprStr (g.funcs.map (·.blocks)) == reprStr [[((0 : Label), (⟨[], [.alloca xpT n8, .dynAlloc 1 n8],
+      .ret (some ⟨.cint, (.const 5 : Expr .cint)⟩) [1]⟩ : Block))]] &&
+    g.funcs.all accepts
+
 -- A unit with no dynamic function is returned as it is.
 #guard (prune (unitOf [unreachedStatic])).funcs.length == 1 && ((prune (unitOf [unreachedStatic])).funcs.head?.map
   (·.blocks.length)) == some 2 && (prune (unitOf [unreachedStatic])).imports == []

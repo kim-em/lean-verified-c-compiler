@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Opt.Slots
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.IR.Cfg.SemTests
 
 /-!
 # Tests of the slot discipline's checker
@@ -120,6 +121,47 @@ def n8 : Expr .size := .const 8
 #guard SlotDisc.check (unitOf (withDyn (fn [] [(0, ⟨[], [.alloc [1], .dynAlloc 2 n8, .free [1], .alloc [1]], .ret none⟩)])))
 #guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [1], .alloca ⟨7⟩ n8, .alloc [1]], .ret none⟩)]))
 #guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [1], .alloca ⟨7⟩ n8, .free [1], .alloc [1]], .ret none⟩)]))
+
+-- The same across a jump: the dynamic instruction ends block 0 and the
+-- second `alloc [1]` is in the successor, whose inferred set must still
+-- hold slot 1 (rejected). With `free [1]` first it is accepted, and the
+-- inferred set of block 1 contains slot 1.
+def dynJump (i : Inst) (succ : List Inst) : Cfg.Func :=
+  withDyn (fn [] [(0, ⟨[], [.alloc [1], i], jmp 1⟩), (1, ⟨[], succ, .ret none⟩)])
+#guard !SlotDisc.check (unitOf (dynJump (.dynAlloc 2 n8) [.alloc [1]]))
+#guard SlotDisc.check (unitOf (dynJump (.dynAlloc 2 n8) [.free [1], .alloc [1]])) &&
+  (infer (dynJump (.dynAlloc 2 n8) [.free [1], .alloc [1]]) 1).contains 1
+#guard !SlotDisc.check (unitOf (dynJump (.alloca ⟨7⟩ n8) [.alloc [1]]))
+#guard SlotDisc.check (unitOf (dynJump (.alloca ⟨7⟩ n8) [.free [1], .alloc [1]])) &&
+  (infer (dynJump (.alloca ⟨7⟩ n8) [.free [1], .alloc [1]]) 1).contains 1
+
+/-- A checked dynamic `Lc` function: `{ slot 0: dynAlloc 9; dynExit [9]
+(goto L); dynFree [9] } L: return`, the label outside both the static
+scope and the VLA's region. -/
+def lcDynGoto : Lc.Func :=
+  { name := { name := "t" }, sig := { params := [], ret := none }, slots := [slot 0], params := [],
+    dyns := [{ id := 9 }],
+    body := .seq (.scope [0] (.seq (.dynAlloc 9 n8) (.seq (.dynExit [9] (.goto 0 [])) (.dynFree [9]))))
+      (.label 0 (.ret none)) }
+
+/-- Some block of `f` has the body `alloc [0], dynAlloc 9, free [9, 0]`:
+the jump's one merged cleanup, the VLA first. -/
+def hasDynCleanup (f : Cfg.Func) : Bool :=
+  f.blocks.any fun lb => match lb.2.body with
+    | [.alloc [0], .dynAlloc 9 _, .free [9, 0]] => true | _ => false
+
+-- Through `middle` (linearisation, the prune, SSA), the jump's cleanup is
+-- the one merged `free [9, 0]` after the allocations, and the output has
+-- a slot discipline and is well formed.
+#guard let g := middle { target := "", globals := [], decls := [], funcs := [lcDynGoto] }
+  lcDynGoto.check && decide lcDynGoto.DynScoped && g.funcs.length == 1 &&
+    g.funcs.all (fun f => hasDynCleanup f && checkFunc f && DynOk.check f) && SlotDisc.check g
+
+-- The units of `Cfg.SemTests`' executions from startup
+-- (`alloca_fresh_from_startup`, `dynAlloc_fresh_across_callback`) pass
+-- the checks `FreshAllocas` and `FreshDynAllocs` are proved under.
+#guard [SemTests.unitStale, SemTests.unitLoopK].all fun u =>
+  SlotDisc.check u && u.funcs.all fun f => checkFunc f && DynOk.check f
 
 /-! ### More lowered programs -/
 
