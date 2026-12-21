@@ -7877,7 +7877,7 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 |---|---|---|---|---|
 | `va-call-bound` | Frontend/Slice | checkVaArgs: a variadic call may pass 23 arguments | tests/lean/IntakeTests `variadic_call_checked` | not measured |
 | `va-call-trailing` | Frontend/Slice | checkVaArgs: the trailing arguments' types are not checked | tests/lean/IntakeTests `variadic_call_checked` | not measured |
-| `va-def-accepted` | Frontend/Slice | checkFunction: a variadic definition is not refused as one | tests/lean/IntakeTests `variadic_definition_refused` | not measured |
+| `va-def-covered-declared` | Frontend/Slice | Slice.checkCovered: a definition's coverage is asked of its declared type, so a variadic one is refused | tests/lean/IntakeTests `variadic_definition_accepted` | not measured |
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
 | `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass 23 arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
 

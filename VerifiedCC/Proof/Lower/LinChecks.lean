@@ -1070,7 +1070,7 @@ end stmts
 
 section funcs
 open Backend.X64.Select (ShapeExtra FuncExtra instExtra termExtra paramOkB blockSlots instSlots termSlots isTempArg)
-open SliceCheck (check_local checkFunction_facts check_function slice_size)
+open SliceCheck (check_local check_function slice_size)
 open SF (func_slot some_of_length slots_length params_length func_param funcVars_param)
 open Frontend.Slice (Ty)
 
@@ -1240,10 +1240,13 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
 
 /-- A lowered unit is `Lc.Ok`. -/
 theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.Ok q := by
-  obtain ⟨-, ht, hu⟩ := lower_ok hq
-  obtain ⟨q', hq', hok⟩ := unit_ok ht fun g hg hk => by
+  obtain ⟨hsrc, ht, hu⟩ := lower_ok hq
+  have hc := (SliceCheck.isEmpty_append.1 (SliceCheck.isEmpty_append.1 hsrc).1).1
+  obtain ⟨q', hq', hok⟩ := unit_ok ht (fun g hg hk => by
     obtain ⟨y, -, hgy⟩ := Proof.Iface.mem_of_global hu hg hk
-    exact Proof.Iface.global_noVol hgy
+    exact Proof.Iface.global_noVol hgy)
+    fun d hd b hb r hr =>
+      (SliceCheck.checkFunction_paramsAt hb (SliceCheck.check_functionAt hc hd (by simp [hb])) r hr).2
   rw [hu] at hq'; cases hq'; exact hok
 
 /-- The lowering makes no dynamic statement (milestone 9's interim:

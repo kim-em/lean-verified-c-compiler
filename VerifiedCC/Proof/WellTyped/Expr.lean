@@ -1708,16 +1708,14 @@ theorem funType_of_checkFunction {f : FunctionDecl} (h : (Slice.checkFunction f 
   simp only [rej_append, isEmpty_append] at h
   exact h.1.1.1.1.1.1
 
-/-- **A checked definition is not variadic** (`Slice.checkFunction`:
-variadic definitions are a later slice). -/
-theorem notVariadic_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
-    (h : (Slice.checkFunction f true).rejections.isEmpty = true) : f.type.variadic = false := by
+/-- **A checked variadic definition has a prototype** (`Slice.checkFunction`:
+an identifier list has no ellipsis, C17 6.7.6.3p3). -/
+theorem variadicProto_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
+    (h : (Slice.checkFunction f true).rejections.isEmpty = true) :
+    (f.type.prototyped || !f.type.variadic) = true := by
   unfold Slice.checkFunction at h
-  simp only [rej_append, isEmpty_append] at h
-  have h' := h.1.1.1.2
-  cases hv : f.type.variadic
-  · rfl
-  · simp [hv, hb, reject_ne] at h'
+  simp only [hb, rej_append, isEmpty_append] at h
+  cases hv : f.type.variadic <;> cases hp : f.type.prototyped <;> simp_all [reject_ne]
 
 /-- **The trailing arguments of a checked variadic call** (`Slice.checkVaArgs`):
 at most `Slice.maxCallArgs` arguments of class INTEGER and

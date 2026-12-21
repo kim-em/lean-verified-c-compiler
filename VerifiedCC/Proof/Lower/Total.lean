@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Lower.Syms
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Proof.CStep.Size
+import VerifiedCC.Proof.Lower.SliceFactsCheck
 
 /-!
 # The lowering succeeds on the source domain
@@ -165,19 +166,72 @@ theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? 
     simp [Slice.CType.slice?, Slice.QualType.elem?] at ht
   · rfl
 
-/-- **The one use of the slice's variadic refusal** (varargs-defs 1a-i):
-a definition `Typed.func` accepts is not variadic
-(`Typed.func_noVariadicAt`), so its lowering records no variadic entry
-(`Lower.vaOf`). The lowering's totality (`func_ok`) and the composition's
-premise that no function of the units is variadic
-(`Bridge.ProgOk.plain`, `Main.progOk_of_pipeline`) read it; varargs-defs
-1a-ii, which gives a variadic definition its back-end arms, removes it. -/
+/-- A function type's signature does not depend on its `...`
+(`sigOf?` reads its parameters and result only). -/
+theorem sigOf?_namedType {T : Target} {fl : Bool} (f : FunType) :
+    sigOf? T (Slice.namedType f) fl = sigOf? T f fl := by
+  cases f; rfl
+
+/-- **A definition's named parameters have a `va_list` layout**
+(`C.vaFixed`): their received types are of slice or, at the flag,
+floating types (`Slice.checkFunction`, `hinc`), all of a psABI class. -/
+theorem vaFixed_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
+    (h : Typed.func T P f b fl = true)
+    (hinc : ∀ p ∈ b.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
+      (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)) :
+    (C.vaFixed Target.x86_64_linux 0 C.vaGpEnd 0 (b.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true := by
+  have key : ∀ q : QualType, ((Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) →
+      (C.vaClass Target.x86_64_linux q.ty.nonAtomic).isSome = true := by
+    intro q hq
+    rcases hq with h | h
+    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+      obtain ⟨t, qs, w, rfl, -, ht⟩ := Progress.slice_ty hτ
+      have := (Progress.slice_va h).1
+      rcases Progress.ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> exact this
+    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+      obtain ⟨ht, hk', -⟩ := Progress.flt?_inv hk
+      rw [ht]; rcases hk' with rfl | rfl <;> rfl
+  have hp : ∀ p ∈ b.params.toList, (C.vaClass Target.x86_64_linux p.incoming.ty.nonAtomic).isSome = true := by
+    intro p hp
+    obtain ⟨hs, hfl⟩ := hinc p hp
+    refine key _ ?_
+    cases fl with
+    | false =>
+      simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
+      exact .inl (hs ▸ h.1.1.1.1.1.1.1.2 p hp)
+    | true =>
+      simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
+      rcases h.1.1.1.1.1.1.1.1.2 p hp with h | h
+      · exact .inl (hs ▸ h)
+      · exact .inr ((hfl rfl) ▸ h)
+  have gen : ∀ (ts : List CType), (∀ t ∈ ts, (C.vaClass Target.x86_64_linux t).isSome = true) →
+      ∀ gp fp o, (C.vaFixed Target.x86_64_linux gp fp o ts).isSome = true := by
+    intro ts
+    induction ts with
+    | nil => intro _ _ _ _; rfl
+    | cons t ts ih =>
+      intro ht gp fp o
+      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 (ht t (List.mem_cons_self ..))
+      simp only [C.vaFixed, hk]
+      exact ih (fun t' h' => ht t' (List.mem_cons_of_mem _ h')) _ _ _
+  exact gen _ (by simpa using hp) _ _ _
+
+/-- A definition `Typed.func` accepts lowers its variadic entry (`Lower.vaOf`). -/
 theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
-    (h : Typed.func T P f b fl = true) : Lower.vaOf f b = .ok none := by
-  simp [Lower.vaOf, Typed.func_noVariadicAt h]; rfl
+    (h : Typed.func T P f b fl = true)
+    (hinc : ∀ p ∈ b.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
+      (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)) :
+    ∃ va, Lower.vaOf f b = .ok va := by
+  unfold Lower.vaOf
+  split
+  · obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1 (vaFixed_typed h hinc)
+    exact ⟨some x, by rw [hx]; rfl⟩
+  · exact ⟨none, rfl⟩
 
 theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
-    (h : Typed.func Target.x86_64_linux P f b fl = true) :
+    (h : Typed.func Target.x86_64_linux P f b fl = true)
+    (hinc : ∀ p ∈ b.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
+      (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)) :
     ∃ fn, Lower.func Target.x86_64_linux P f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
   -- The typing facts at either flag: with the flag, a parameter may be
   -- floating, of the function type's floating type.
@@ -191,16 +245,16 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
         (Slice.defType f b).params.map Slice.QualType.slice? ∧
       (fl = true → b.params.toList.map (fun p => Slice.QualType.flt? p.var.type) =
         (Slice.defType f b).params.map Slice.QualType.flt?) ∧
-      Typed.funTypeOk (Slice.defType f b) fl = true ∧
+      Typed.funTypeOk (Slice.namedType (Slice.defType f b)) fl = true ∧
       (b.params.toList.map (·.var.name) ++ Typed.blockVars b.body).Nodup ∧
       Typed.stmt { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
         f.type.ret b.body fl = true ∧
       Typed.jumps false false b.body = true ∧ Typed.labelsOk b.body = true := by
     cases fl <;> simp only [Typed.func, Bool.and_eq_true, decide_eq_true_eq] at h
-    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hft⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
       exact ⟨hsz, fun p hp => .inl (List.all_eq_true.mp hps p hp), beq_iff_eq.mp hpty, nofun, hft, hbnd, hst, hj,
         hlabs⟩
-    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, hft⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
       refine ⟨hsz, fun p hp => ?_, beq_iff_eq.mp hpty, fun _ => fltList_beq hpflt, hft, hbnd, hst, hj, hlabs⟩
       rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp hps p hp) with h | h
       · exact .inl h
@@ -235,7 +289,9 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
       exact ⟨_, by rw [ht]; rfl, by simp [ht]⟩
   rw [hparams]
   obtain ⟨sig, hsig⟩ := sigOf?_okAt hft
-  rw [hsig, vaOf_typed h]
+  rw [sigOf?_namedType] at hsig
+  obtain ⟨va, hva⟩ := vaOf_typed h hinc
+  rw [hsig, hva]
   have hc : SCompat
       { E := { T := Target.x86_64_linux, P := P, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
       { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by
@@ -381,7 +437,10 @@ theorem bounds_noVol {p : Program} (h : Frontend.Bounds p) {g : GlobalVar} (hg :
 object of a volatile part succeeds, with a well-formed result. -/
 theorem unit_ok {p : Program} {fl : Bool} (h : Frontend.TypedAt fl p)
     (hv : ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
-      C.hasVolatile g.type = false) :
+      C.hasVolatile g.type = false)
+    (hinc : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
+      Slice.QualType.slice? q.incoming = Slice.QualType.slice? q.var.type ∧
+        (fl = true → Slice.QualType.flt? q.incoming = Slice.QualType.flt? q.var.type)) :
     ∃ q, Lower.unit Target.x86_64_linux p fl = .ok q ∧ Lc.Ok q := by
   have hnd := h.defsNodup
   have hg := h.globalSize
@@ -400,7 +459,7 @@ theorem unit_ok {p : Program} {fl : Bool} (h : Frontend.TypedAt fl p)
   · have := hf f hf'
     split at this
     · rename_i b hb
-      obtain ⟨fn, hfn, hck, hnm⟩ := func_ok this
+      obtain ⟨fn, hfn, hck, hnm⟩ := func_ok this (hinc f hf' b hb)
       exact ⟨some fn, by simp only [hb, hfn]; rfl, by simpa using hck, by simp [hb, hnm, refOf]⟩
     · rename_i hb
       exact ⟨none, by simp only [hb]; rfl, by simp, by simp [hb]⟩
@@ -416,12 +475,19 @@ and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
 theorem total {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
     (hn : Frontend.Names p) (h3 : Frontend.TypedAt fl p) (h4 : Proof.Progress.Scoped p) :
     ∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q := by
+  have hinc : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
+      Slice.QualType.slice? q.incoming = Slice.QualType.slice? q.var.type ∧
+        (fl = true → Slice.QualType.flt? q.incoming = Slice.QualType.flt? q.var.type) := by
+    have hc : (Slice.checkAt fl p).isEmpty = true := by
+      simpa only [Slice.InSliceAt, Array.isEmpty_iff_size_eq_zero] using h1
+    exact fun d hd b hb q hq =>
+      (SliceCheck.checkFunction_paramsAt hb (SliceCheck.check_functionAt hc hd (by simp [hb])) q hq).2
   have he : (sourceRejectionsAt fl p).isEmpty = true := by
     simp only [Slice.InSliceAt, Frontend.Bounds, Frontend.Names, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
   unfold lowerAt
   rw [sourceCheckAt_of he h3 h4]
-  exact unit_ok h3 fun g hg hk => bounds_noVol h2 hg hk
+  exact unit_ok h3 (fun g hg hk => bounds_noVol h2 hg hk) hinc
 
 /-- The success half of `Lower.total`. -/
 theorem lower_succeeds {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.SliceFactsCheck
+import VerifiedCC.Proof.Lower.Total
 import VerifiedCC.C.ObjDefs
 import VerifiedCC.Proof.Lower.VolFree
 
@@ -206,7 +207,7 @@ structure DefSliceAt (fl : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop
   /-- No parameter is a `_Bool` (`Typed.func`). -/
   nobool : ∀ p ∈ body.params.toList, Typed.qIsBool p.var.type = false
   /-- Its type is the slice's (`Typed.func`). -/
-  fnTy : Typed.funTypeOk (Slice.defType d body) fl = true
+  fnTy : Typed.funTypeOk (Slice.namedType (Slice.defType d body)) fl = true
 
 /-- `Typed.func` at the flag, the facts `DefSliceAt` takes. -/
 theorem typedFunc_facts {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
@@ -300,10 +301,12 @@ theorem defIncomingFlAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl 
 relation's domain (`slice.abi`). -/
 theorem defCovered {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
-    (hb : d.body = some body) : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true := by
+    (hb : d.body = some body) (hv : d.type.variadic = false) :
+    C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
-  exact check_coveredAt (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1 hd hb
+  have h := check_coveredAt (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1 hd hb
+  rwa [Frontend.Slice.namedType_of_not_variadic hv] at h
 
 /-- The objects of a definition of a unit that lowers, at either flag,
 have positive sizes (`Typed.func`). -/
@@ -389,12 +392,12 @@ theorem abiOfs_unmarked : ∀ {cs : List CType} {ts : List Sty}, (∀ c ∈ cs, 
 
 /-- **A definition and its lowering are `DefOKAt`**, at either flag. -/
 theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSliceAt fl d body)
-    (hcov : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
+    (hcov : d.type.variadic = false → C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
     (hf : func Target.x86_64_linux P d body fl = .ok fn)
     (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
     DefOKAt fl P d body fn := by
   have hlen := params_length hf
-  refine ⟨?_, ⟨?_, ?_⟩, ?_, hcov, ?_, Frontend.Slice.defType_ret d body ▸ (Progress.funType_noAbiAt hs.fnTy).2, hnv⟩
+  refine ⟨?_, ⟨?_, ?_⟩, ?_, hcov, ?_, Frontend.Slice.defType_ret d body ▸ Frontend.Slice.namedType_ret _ ▸ (Progress.funType_noAbiAt hs.fnTy).2, hnv⟩
   · refine pw_of_index (by simp [hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
