@@ -549,6 +549,7 @@ import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Emit.QuietVolDepsTests
 import VerifiedCC.Proof.Lower.VolWholeTests
 import VerifiedCC.Proof.Lower.Admit
+import VerifiedCC.Proof.Lower.PathTyped
 import VerifiedCC.Proof.Lower.Desig
 import VerifiedCC.Proof.Lower.DesigRoot
 import VerifiedCC.Proof.Lower.DesigMem
