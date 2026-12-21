@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Heapsort.Whole
+import TrackerTheorems.Heapsort.Main
+import TrackerTheorems.Heapsort.Sift
 import TrackerTheorems.Top.Program
 
 /-!
@@ -17,9 +19,8 @@ and word 0 of line 1 of `output` (`output_word`: `12497500`).
 the calls of `putchar` for `output`, and the continuation at `return 0`;
 the internal calls of `sift` and `print_uint` are in its proof, not in
 what it states), given `sift`'s (`SiftSpec`). The proofs of `main` and
-`sift` are the two hypotheses. Once they exist (`main_spec : MainSpecOK`
-and `siftSpecOK : SiftSpecOK`), the C theorem is
-`c_spec : CSpec := c_spec_of main_spec siftSpecOK`, not stated here yet.
+`sift` are the two hypotheses; `c_spec` is `c_spec_of` of their proofs,
+`main_spec` (`Main.lean`) and `siftSpecOK` (`Sift.lean`).
 -/
 
 namespace TrackerTheorems.Heapsort
@@ -69,5 +70,18 @@ theorem c_run_of (hm : MainSpecOK) (hs : SiftSpecOK) : Common.CSpecOf program (C
 given `main`'s and `sift`'s specifications. -/
 theorem c_spec_of (hm : MainSpecOK) (hs : SiftSpecOK) : CSpec :=
   (c_run_of hm hs).mono (Common.says_of_outcome (outputS_toList ▸ output_bytes) (outputS_toList ▸ output_word))
+
+/-- **The full description**: no undefined behaviour, and every
+behaviour is the run attempting every character of `output`, in order
+(each call answered as the contract allows, `EOF` included), or one of
+the environment's stops, breaches and idles after a prefix of it
+(`Common.Outcome`). -/
+theorem c_run : Common.CSpecOf program (Common.Outcome outputS) := c_run_of main_spec siftSpecOK
+
+/-- **The C theorem** (`Spec.lean`, `CSpec`): word 0 of line 1 of the
+characters the program passes to `putchar` is `12497500`, the sum of the
+serials of the sorted records, as far as it gets where the environment
+cuts it short (`Common.Says`). -/
+theorem c_spec : CSpec := c_spec_of main_spec siftSpecOK
 
 end TrackerTheorems.Heapsort

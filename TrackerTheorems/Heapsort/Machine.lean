@@ -12,9 +12,9 @@ description for the machine code, `machine_run_of`, and word 0 of line 1
 of `output` (`output_word`). `machine_run_of` is `Top.machine_run` of
 the program's facts (`facts_of`): from `Main.compile_safe`, the unit's
 link (`linked_wf`), and the C theorem's derivation from a startup memory
-with the image's placement facts recorded (`Top.reach_init`). Once the
-proofs `main_spec` and `siftSpecOK` exist, `machine_spec : MachineSpec`
-is `machine_spec_of main_spec siftSpecOK`, not stated here yet.
+with the image's placement facts recorded (`Top.reach_init`).
+`machine_spec` is `machine_spec_of` of the proofs `main_spec` and
+`siftSpecOK`.
 -/
 
 namespace TrackerTheorems.Heapsort
@@ -30,5 +30,13 @@ full description, given `main`'s and `sift`'s specifications. -/
 theorem machine_spec_of (hm : MainSpecOK) (hs : SiftSpecOK) : MachineSpec :=
   (machine_run_of hm hs).mono
     (Common.says_of_outcome (outputS_toList ▸ output_bytes) (outputS_toList ▸ output_word))
+
+/-- **The full description, for the machine code**: as `MachineSpec`,
+with the outcome `Common.Outcome outputS` for the fact. -/
+theorem machine_run : Common.MachineSpecOf program (Common.Outcome outputS) :=
+  machine_run_of main_spec siftSpecOK
+
+/-- **The machine-code corollary** (`Spec.lean`, `MachineSpec`). -/
+theorem machine_spec : MachineSpec := machine_spec_of main_spec siftSpecOK
 
 end TrackerTheorems.Heapsort
