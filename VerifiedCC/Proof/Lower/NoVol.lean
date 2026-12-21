@@ -322,6 +322,12 @@ theorem noVolMem_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {
   | mk _ _ h₁ h₂ h₃ =>
     exact noVolMem_vaPtrField h₃ (noVolMem_vaPtrField h₂ (noVolMem_decode h₁ (noVolMem_commit hp _ _)))
 
+theorem noVolMem_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {ovf reg : Ptr}
+    (h : VaListGetFp m p b off m' fo ovf reg) (hp : NoVolMem m) : NoVolMem m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ =>
+    exact noVolMem_vaPtrField h₃ (noVolMem_vaPtrField h₂ (noVolMem_decode h₁ (noVolMem_commit hp _ _)))
+
 /-- **The redex steps** add no volatile byte. -/
 theorem noVolMem_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : NoVolMem m) :
     NoVolMem m' := by
@@ -369,6 +375,10 @@ theorem noVolMem_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m')
     exact noVolMem_setAt (noVolMem_load hl (noVolMem_commitAdd (noVolMem_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl =>
     exact noVolMem_setAt (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGet hg hp) _ _)) _ _ _
+  | vaArgSse _ _ hg _ _ hl =>
+    exact noVolMem_setAt (noVolMem_load hl (noVolMem_commitAdd (noVolMem_vaListGetFp hg hp) _ _)) _ _ _
+  | vaArgSseOvf _ _ hg _ _ hl =>
+    exact noVolMem_setAt (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGetFp hg hp) _ _)) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact noVolMem_store hs (noVolMem_conv hc₂ (noVolMem_conv hc₁ (noVolMem_loadV hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_load hl hp)

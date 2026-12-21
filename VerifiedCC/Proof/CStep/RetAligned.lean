@@ -65,7 +65,7 @@ elab "rm_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.rm_exposeStep, `VerifiedCC.Proof.CStep.rm_exposeClosure,
     `VerifiedCC.Proof.CStep.rm_revealMore, `VerifiedCC.Proof.CStep.rm_readOK,
     `VerifiedCC.Proof.CStep.rm_envOps,
-    `VerifiedCC.Proof.CStep.rm_aLoad, `VerifiedCC.Proof.CStep.rm_aStore, `VerifiedCC.Proof.CStep.rm_aRmw, `VerifiedCC.Proof.CStep.rm_aCasFail, `VerifiedCC.Proof.CStep.rm_casWriteBack, `VerifiedCC.Proof.CStep.rm_bfRead, `VerifiedCC.Proof.CStep.rm_bfWrite, `VerifiedCC.Proof.CStep.rm_vaPtrField, `VerifiedCC.Proof.CStep.rm_vaListGet, `VerifiedCC.Proof.CStep.rm_conv, `VerifiedCC.Proof.CStep.rm_toAbi, `VerifiedCC.Proof.CStep.rm_volAbi, `VerifiedCC.Proof.CStep.rm_toAbiList, `VerifiedCC.Proof.CStep.rm_ofAbi, `VerifiedCC.Proof.CStep.rm_ofAbiList, `VerifiedCC.Proof.CStep.rm_inArgs, `VerifiedCC.Proof.CStep.rmf_allocTls,
+    `VerifiedCC.Proof.CStep.rm_aLoad, `VerifiedCC.Proof.CStep.rm_aStore, `VerifiedCC.Proof.CStep.rm_aRmw, `VerifiedCC.Proof.CStep.rm_aCasFail, `VerifiedCC.Proof.CStep.rm_casWriteBack, `VerifiedCC.Proof.CStep.rm_bfRead, `VerifiedCC.Proof.CStep.rm_bfWrite, `VerifiedCC.Proof.CStep.rm_vaPtrField, `VerifiedCC.Proof.CStep.rm_vaListGet, `VerifiedCC.Proof.CStep.rm_vaListGetFp, `VerifiedCC.Proof.CStep.rm_conv, `VerifiedCC.Proof.CStep.rm_toAbi, `VerifiedCC.Proof.CStep.rm_volAbi, `VerifiedCC.Proof.CStep.rm_toAbiList, `VerifiedCC.Proof.CStep.rm_ofAbi, `VerifiedCC.Proof.CStep.rm_ofAbiList, `VerifiedCC.Proof.CStep.rm_inArgs, `VerifiedCC.Proof.CStep.rmf_allocTls,
     `VerifiedCC.Proof.CStep.rm_allocLocals, `VerifiedCC.Proof.CStep.rm_enter, `VerifiedCC.Proof.CStep.rm_bindParams, `VerifiedCC.Proof.CStep.rm_toAbiRet, `VerifiedCC.Proof.CStep.rm_ofAbiRet, `VerifiedCC.Proof.CStep.rm_asmShare, `VerifiedCC.Proof.CStep.rm_asmOps, `VerifiedCC.Proof.CStep.rm_asmArgs, `VerifiedCC.Proof.CStep.rm_asmStores,
     `VerifiedCC.Proof.CStep.rm_atomicRMWNew, `VerifiedCC.Proof.CStep.rm_atomicSame, `VerifiedCC.Proof.CStep.rm_atomicStep, `VerifiedCC.Proof.CStep.rm_red, `VerifiedCC.Proof.CStep.rm_revealPick, `VerifiedCC.Proof.CStep.rm_redStar, `VerifiedCC.Proof.CStep.rm_volRMW, `VerifiedCC.Proof.CStep.rm_volStep, `VerifiedCC.Proof.CStep.rm_atomicVolStep,
     `VerifiedCC.Proof.CStep.ev_volStep, `VerifiedCC.Proof.CStep.ev_atomicVolStep, `VerifiedCC.Proof.CStep.ev_volRMW,
@@ -205,6 +205,8 @@ theorem rm_bfWrite {m m' : Mem} {bf b o x} (h : Mem.BFWrite m bf b o x m') : m'.
 theorem rm_vaPtrField {m m' : Mem} {bs q} (h : VaPtrField m bs m' q) : m'.retMasks = m.retMasks := by
   cases h <;> rm_sat <;> rm_close
 theorem rm_vaListGet {m m' : Mem} {p b off gp ovf reg} (h : VaListGet m p b off m' gp ovf reg) : m'.retMasks = m.retMasks := by
+  cases h <;> rm_sat <;> rm_close
+theorem rm_vaListGetFp {m m' : Mem} {p b off fo ovf reg} (h : VaListGetFp m p b off m' fo ovf reg) : m'.retMasks = m.retMasks := by
   cases h <;> rm_sat <;> rm_close
 theorem rm_conv {T P} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close

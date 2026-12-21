@@ -129,6 +129,11 @@ theorem VaListGet.va {m m' : Mem} {p b off gp ovf reg} (h : VaListGet m p b off 
   cases h with
   | mk _ _ h₁ h₂ h₃ => rw [h₃.va, h₂.va, h₁.va]; simp
 
+theorem VaListGetFp.va {m m' : Mem} {p b off fo ovf reg} (h : VaListGetFp m p b off m' fo ovf reg) :
+    m'.vaSlots = m.vaSlots := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ => rw [h₃.va, h₂.va, h₁.va]; simp
+
 
 theorem Conv.va {T P} {m m' : Mem} {k src dst v w} (h : Conv T P m k src dst v m' w) : m'.vaSlots = m.vaSlots := by
   cases h <;> first | rfl | exact Mem.PtrToInt.va ‹_›
@@ -165,7 +170,7 @@ elab "va_close" " [" extra:ident,* "]" : tactic => withMainContext do
     ``Mem.SameObj.va, ``Mem.ZeroPick.va, ``Mem.ExposeFrags.va, ``Mem.RevealPtr.va, ``Mem.RevealFrags.va,
     ``Mem.Decode.va, ``Mem.Load.va, ``Mem.LoadChar.va, ``Mem.PickAt.va, ``Mem.LoadV.va, ``Mem.Store.va,
     ``Mem.Initialise.va, ``Mem.LoadAgg.va, ``Mem.StoreAgg.va, ``Mem.InitAgg.va, ``Mem.ExposeStep.va,
-    ``Mem.ExposeClosure.va, ``VaPtrField.va, ``VaListGet.va, ``Conv.va, ``Mem.BFRead.va, ``Mem.BFWrite.va,
+    ``Mem.ExposeClosure.va, ``VaPtrField.va, ``VaListGet.va, ``VaListGetFp.va, ``Conv.va, ``Mem.BFRead.va, ``Mem.BFWrite.va,
     ``Mem.ALoad.va, ``Mem.AStore.va, ``Mem.ARmw.va₁, ``Mem.ARmw.va₂, ``Mem.ACasFail.va, ``Mem.CasWriteBack.va]
   let extra : Array Name ← extra.getElems.mapM fun x => realizeGlobalConstNoOverloadWithInfo x
   let lemmas := lemmas ++ extra

@@ -290,6 +290,11 @@ theorem funBlocks_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} 
   cases h with
   | mk _ _ h₁ h₂ h₃ => exact funBlocks_vaPtrField h₃ (funBlocks_vaPtrField h₂ (funBlocks_decode h₁ (funBlocks_commit hp _ _)))
 
+theorem funBlocks_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {ovf reg : Ptr}
+    (h : VaListGetFp m p b off m' fo ovf reg) (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ => exact funBlocks_vaPtrField h₃ (funBlocks_vaPtrField h₂ (funBlocks_decode h₁ (funBlocks_commit hp _ _)))
+
 /-- **The redex steps** keep `FunBlocks`: every function block stays the
 link definition of its symbol or an environment one. -/
 theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : FunBlocks L m) : FunBlocks L m' := by
@@ -333,6 +338,8 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
   | vaCopy _ hg => exact funBlocks_of_blocks rfl (funBlocks_setAt (funBlocks_commit (funBlocks_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commitAdd (funBlocks_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGet hg hp) _ _)) _ _ _
+  | vaArgSse _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commitAdd (funBlocks_vaListGetFp hg hp) _ _)) _ _ _
+  | vaArgSseOvf _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGetFp hg hp) _ _)) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact funBlocks_store hs (funBlocks_conv hc₂ (funBlocks_conv hc₁ (funBlocks_loadV hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_load hl hp)

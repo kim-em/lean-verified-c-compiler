@@ -249,6 +249,12 @@ theorem funBack_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {o
   | mk _ _ h₁ h₂ h₃ =>
     exact (funBack_commit _ _ _).trans ((funBack_decode h₁).trans ((funBack_vaPtrField h₂).trans (funBack_vaPtrField h₃)))
 
+theorem funBack_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {ovf reg : Ptr}
+    (h : VaListGetFp m p b off m' fo ovf reg) : FunBack m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ =>
+    exact (funBack_commit _ _ _).trans ((funBack_decode h₁).trans ((funBack_vaPtrField h₂).trans (funBack_vaPtrField h₃)))
+
 theorem funBack_vaInstall (R O : BlockId) :
     ∀ (lay : List VaSlot) (m : Mem), FunBack m (m.vaInstall R O lay)
   | [], m => .refl m
@@ -298,6 +304,10 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact (funBack_vaListGet hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl =>
     exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
+  | vaArgSse _ _ hg _ _ hl =>
+    exact (funBack_vaListGetFp hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hl =>
+    exact (funBack_vaListGetFp hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_loadV hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | fincDec _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
