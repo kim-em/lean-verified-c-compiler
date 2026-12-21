@@ -540,7 +540,12 @@ instruction fill in alike:
     pointer and unprototyped, are pinned in the C semantics and on
     constructed IR, and the intake refusal is pinned separately. Those
     direct calls pass an already-converted `void *`, which is widened
-    before entry, so they are the already-widened control only. The entry
+    before entry, so they are the already-widened control only. The
+    direct route's selection of `oldStyle` is pinned, end to end, by a
+    direct call to a static K&R definition `f(p) char *p;` with a bounded,
+    exact-type `char *`, the decay of a nontrailing `char buf[4]` member,
+    asserting the metadata just before and after binding (widened only
+    after), beside the same call to a prototyped definition. The entry
     conversion's own effect is pinned with the exception itself: a
     bounded character pointer, the decayed `s.buf` of a `char buf[4]`
     member, passed unconverted to a K&R `void *p` parameter, whose entry
@@ -884,8 +889,12 @@ separately. Both routes are in S2b's obligations and corpus list.
   returns 7, as do `int (*q)[3]; (*(q = p))[0]` and `(*(int
   (*)[3])&a)[0]`, while `[2]` through each is undefined (N2). S2b pins
   the four routes, the resolved case and a zero-byte probe at the end
-  of a block holding only `a`, beside the inner-dimension mismatch that
-  falls to (b) or (c). Case (b) is for a designation with no such
+  of a block holding only `a` (the probe control), beside the
+  inner-dimension mismatch that falls to (b) or (c). The N2 comparison
+  uses `struct { int a[2]; int tail; } t` with `t.tail` initialised
+  instead: for each route, the one-past `(*q) + 2` is formed, the old
+  read of `[2]` returns `tail`, and the new read fails at the subobject
+  bound, isolating 6.5.6p8 from the probe and the block check. Case (b) is for a designation with no such
   array;
 - (b) otherwise, if `s.bound = some r`: the pointer must lie in `r`
   (`r.lo ≤ off < r.hi`), and the array must fit
@@ -1241,8 +1250,13 @@ beside a named function pointer as the whole control):
      branch above. Every designation a constructor builds anew (member
      selection, decay, a root, a fresh root) has `origin = none`. Only
      the conversions keep it, so that it covers exactly the cast chain
-     main's `ptrConvQualOnly` follows: pointer arithmetic, a store and
-     `PtrSub.reload` set `origin := none`. So a stored `union U *p =
+     main's `ptrConvQualOnly` follows: pointer arithmetic by a nonzero
+     offset, a store and `PtrSub.reload` set `origin := none`. Arithmetic
+     by zero keeps it, so `((u.i = 1) != 0) + *(unsigned char *)((union U
+     *)&u.c + 0)` stays a member read, as main's literal-`+ 0` case makes
+     it, and a computed zero offset gets the same verdict (D2's
+     `*(&g.c + (1 - 1))` case). S3 pins the literal zero beside the
+     saved-ancestor load. So a stored `union U *p =
      (union U *)&u.c` gives `*(unsigned char *)p` the union's
      representation byte, as for `&u` (S3 pins this stored-ancestor
      control). Only S3 reads it (section 5.1). Bounds, resolution and S4's
@@ -2183,20 +2197,28 @@ Then, in this order:
 
    C and the IR apply the same split.
    The bytes of a flexible tail are judged by their own leaves
-   (`famElem`, `trailElem`). In this designated query, a bit that an
-   element of a flexible-like array occupies under the designation's
-   policy (section 3.8) is judged by that element's `Leaf.scalar`
-   witness alone: a `Leaf.pad` witness of an enclosing structure at the
-   same bit is discarded, since 6.7.2.1p18 makes the bit the element's.
-   A bit no element occupies keeps its padding witness, as does every
-   bit of the fallback queries, which pass the empty policy. So for a
+   (`famElem`, `trailElem`). In this designated query, at a bit that an
+   element of an actual flexible array member occupies (a `[]` member of
+   the defining declaration's type, 6.7.2.1p18), a `Leaf.pad` witness
+   whose path is a proper prefix of the element's path (padding of an
+   enclosing structure) is discarded. The element's own descendant
+   leaves are all kept, scalars, bit-fields and its own padding, so a
+   `const` bit-field `a[0].b` of `struct E { const unsigned b:1;
+   unsigned w:1; } a[]` refuses a write of its bit and the `w` bit stays
+   writable (S4 pins both). An array that is flexible-like only by the
+   profile level or by the foreign-definition rule (`[1]`, `[0]`) gets
+   no filter: its extra elements are a bounds possibility, and the
+   padding witness stays. So does every bit of the fallback queries,
+   which pass the empty policy. So for a
    declared `struct F { long n; char tag; const char a[]; } s`, `a` at
    byte 9 of 16, `((unsigned char *)&s)[offsetof(struct F, a)] = 0` is
    undefined (N7, 6.7.3p6), and so is the same write anchored at the
    member structure of a flexible member under a union. A write to
    genuine padding of a fixed declaration, byte 10 of `struct G { long
-   n; char tag; const char a[1]; }` at level 3, is the defined control
-   S4 pins beside it. A typed aggregate access is judged by the
+   n; char tag; const char a[1]; } g = {0}`, is defined at level 0 and
+   at level 3, and so is the same write to an `objEnv` object declared
+   with `[1]` at level 3 (the foreign definition may also have `[1]`);
+   S4 pins the three controls beside the flexible-member case. A typed aggregate access is judged by the
    anchor's `Sub` test above, not per byte. A one-byte write through
    `(unsigned char *)&u.x` for `union { const int x; int y; } u` is
    therefore undefined (N7), though the touch is `repr`.
@@ -2764,6 +2786,26 @@ behaviour lands in small trusted PRs grouped as ruled *(ruling R2)*: S2b
 row.
 C17-PROFILE section 9's wording is amended in this PR to allow such
 grouping.
+
+### 8.2 Routes the intake refuses
+
+Every route the intake refuses is pinned three ways *(ruling at the
+round-26 checkpoint)*: the C verdict in the C semantics; the IR on
+constructed input, by its existing instruction sequence (the binder,
+the load and store, or the copy), and for a C conflict the IR's
+acceptance under section 7's `SilentBad` asymmetry, which needs no IR
+`Touch`; and the intake refusal itself, by its named check. A fixture in
+this document that names such a route means these three pins. This
+consolidates the existing pins and adds no scope. The index:
+
+| Route | Where | Intake refusal |
+|---|---|---|
+| K&R calls through a function pointer, prototyped and unprototyped, and the exact-type `char *` through a compatible prototype | section 3, *The context of a rule* | `Slice.checkCallee`, `Typed.calleeCompat` |
+| a bounded character pointer passed unconverted to a K&R `void *` parameter | section 3 | `unprotoCallOk` |
+| the incomplete `extern int a[]` root completed in another unit | section 6 | the lowering's `objSize` refusal |
+| the padded sole-member `_Alignas(8) char a[1]` foreign object | section 2.2 | the composite-member alignment check (`compOk`) |
+| the character round trips `(unsigned char *)(union U *)&u.c` against `u.i` and `u.f`, and their saved-ancestor and zero-offset controls | section 5.1 | `slice.union-addr` |
+| D1, D2, D3 and D5 | section 4.2 | `slice.union-addr`, `slice.union-unseq` |
 
 ## 9. The items this replaces
 
