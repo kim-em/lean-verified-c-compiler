@@ -57,6 +57,7 @@ def prState : State → State
   | .envWrong => .envWrong
   | .halted => .halted
   | .trapped => .trapped
+  | .refused => .refused
 
 @[simp] theorem prAct_fn (a : Act) : (prAct a).fn = pruneFunc a.fn := rfl
 
@@ -159,6 +160,7 @@ theorem step_inv {gs : List Cfg.Unit} {E : C.EnvSpec} {log : List C.Event} {s : 
       rcases List.mem_cons.mp hfr with rfl | hfr
       · exact hi.1.tail
       · exact hi.2 fr hfr
+    | placeRefused => trivial
   | alloc => exact ⟨hi.1.tail, hi.2⟩
   | free => exact ⟨hi.1.tail, hi.2⟩
   | dynAlloc => exact ⟨hi.1.tail, hi.2⟩
@@ -348,9 +350,12 @@ theorem callStep_fwd {log : List C.Event} {a : Act} {dst f sig args body term st
       (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
       (by rw [funcIn_prune, hf]; rfl) (by rw [pruneFunc_sig]; exact hs) hi
       (by rw [pruneFunc_params]; exact bindParams_pr.mpr hbp) (by rw [pruneFunc_entry, pruneFunc_block_entry, he])
-  | external hp hv hn hb ha hkd hsig habi hl hx =>
+  | external hp hv hn hb ha hkd hsig habi hl hx hrs =>
     exact CallStep.external (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
-      (by rw [decls_prune]; exact hsig) habi hl hx
+      (by rw [decls_prune]; exact hsig) habi hl hx hrs
+  | placeRefused hp hv hn hb ha hkd hsig habi hl hx hno =>
+    exact CallStep.placeRefused (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
+      (by rw [decls_prune]; exact hsig) habi hl hx hno
 
 theorem callStep_back {log : List C.Event} {a : Act} {dst f sig args body term stk m l s'}
     (h : CallStep instrSem (gs.map prune) log (prAct a) dst f sig args body term (stk.map prFrame) m l s') :
@@ -364,10 +369,14 @@ theorem callStep_back {log : List C.Event} {a : Act} {dst f sig args body term s
     rw [pruneFunc_params] at hbp
     rw [pruneFunc_sig] at hs
     exact ⟨_, .internal hp hv hn hb ha hkd hf' hs hi (bindParams_pr.mp hbp) he, rfl⟩
-  | external hp hv hn hb ha hkd hsig habi hl hx =>
+  | external hp hv hn hb ha hkd hsig habi hl hx hrs =>
     rw [ctx_pr] at hp hv
     rw [decls_prune] at hsig
-    exact ⟨_, .external hp hv hn hb ha hkd hsig habi hl hx, rfl⟩
+    exact ⟨_, .external hp hv hn hb ha hkd hsig habi hl hx hrs, rfl⟩
+  | placeRefused hp hv hn hb ha hkd hsig habi hl hx hno =>
+    rw [ctx_pr] at hp hv
+    rw [decls_prune] at hsig
+    exact ⟨.refused, .placeRefused hp hv hn hb ha hkd hsig habi hl hx hno, rfl⟩
 
 theorem callStep_iff {log : List C.Event} {a : Act} {dst f sig args body term stk m} :
     (∃ l s', CallStep instrSem (gs.map prune) log (prAct a) dst f sig args body term (stk.map prFrame) m l s') ↔
@@ -435,11 +444,14 @@ theorem step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C.
   | @retInternal r first a dst body term a' stk m v hv hi' =>
     cases dst <;> exact .retInternal (by rw [retVal_pr]; exact hv) hi'
   | retIndetUB hv hi' => exact .retIndetUB (by rw [retVal_pr]; exact hv) hi'
-  | retOut hn hv ha hx hs =>
+  | retOut hn hv ha hx hrs hs =>
     show Step _ _ _ _ _ _ (.wait (List.map _ _) _)
     rw [← prFrame_recordEv]
     exact .retOut ((pr_notInternal _).mpr hn) (by rw [retVal_pr]; exact hv)
-      (by rw [prAct_fn, pruneFunc_sig]; exact ha) hx hs
+      (by rw [prAct_fn, pruneFunc_sig]; exact ha) hx hrs hs
+  | retOutRefused hn hv ha hx hno =>
+    exact .retOutRefused ((pr_notInternal _).mpr hn) (by rw [retVal_pr]; exact hv)
+      (by rw [prAct_fn, pruneFunc_sig]; exact ha) hx hno
   | retOutUB hn hv ha =>
     exact .retOutUB ((pr_notInternal _).mpr hn) (by rw [retVal_pr]; exact hv)
       (by rw [prAct_fn, pruneFunc_sig]; exact ha)
@@ -507,12 +519,17 @@ theorem step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C
           obtain ⟨a₀, rfl, rfl⟩ := prFrame_eq_internal hfr
           rw [retVal_pr] at hv
           exact ⟨_, .retIndetUB hv hi, rfl⟩
-        | retOut hn hv ha hx hs =>
+        | retOut hn hv ha hx hrs hs =>
           subst hS
           rw [retVal_pr] at hv
           rw [prAct_fn, pruneFunc_sig] at ha
-          refine ⟨_, .retOut ((pr_notInternal _).mp hn) hv ha hx hs, ?_⟩
+          refine ⟨_, .retOut ((pr_notInternal _).mp hn) hv ha hx hrs hs, ?_⟩
           simp only [prState, prFrame_recordEv]
+        | retOutRefused hn hv ha hx hno =>
+          subst hS
+          rw [retVal_pr] at hv
+          rw [prAct_fn, pruneFunc_sig] at ha
+          exact ⟨.refused, .retOutRefused ((pr_notInternal _).mp hn) hv ha hx hno, rfl⟩
         | retOutUB hn hv ha =>
           subst hS
           rw [retVal_pr] at hv
@@ -607,6 +624,7 @@ theorem step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C
   | envWrong => cases h
   | halted => cases h
   | trapped => cases h
+  | refused => cases h
 
 end
 
@@ -632,6 +650,11 @@ theorem pr_envBad (c : State × List C.Event) :
   obtain ⟨s, l⟩ := c
   cases s <;> simp [Cfg.lts, ltsWith, prState]
 
+theorem pr_fault (c : State × List C.Event) :
+    (Cfg.lts (gs.map prune) E).fault (prState c.1, c.2) ↔ (Cfg.lts gs E).fault c := by
+  obtain ⟨s, l⟩ := c
+  cases s <;> simp [Cfg.lts, ltsWith, prState]
+
 theorem pr_trap (c : State × List C.Event) :
     (Cfg.lts (gs.map prune) E).trap (prState c.1, c.2) ↔ (Cfg.lts gs E).trap c := by
   obtain ⟨s, l⟩ := c
@@ -654,8 +677,10 @@ def sim : MxBSim (Cfg.lts (gs.map prune) E) (Cfg.lts gs E) where
     · exact .inr (.inr (.inr hs))
     by_cases htr : (Cfg.lts (gs.map prune) E).trap (prState s.1, s.2)
     · exact .inr (.inr (.inl htr))
+    by_cases hft : (Cfg.lts (gs.map prune) E).fault (prState s.1, s.2)
+    · exact .inr (.inl hft)
     refine .inl ⟨s, .refl _, (fun h => hf ((pr_final _).mpr h)), (fun h => hu ((pr_ub _).mpr h)),
-      (fun h => h), (fun h => he ((pr_envBad _).mpr h)), (fun h => htr ((pr_trap _).mpr h)), ?_⟩
+      (fun h => hft ((pr_fault _).mpr h)), (fun h => he ((pr_envBad _).mpr h)), (fun h => htr ((pr_trap _).mpr h)), ?_⟩
     rintro l s' ⟨hst, hl⟩
     exact hs ⟨l, (prState s'.1, s'.2), step_fwd hi hst, hl⟩
   step := by

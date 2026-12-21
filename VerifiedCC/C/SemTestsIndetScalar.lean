@@ -212,7 +212,6 @@ theorem return_saved_wrong (L : Linked) (E : EnvSpec) (log : List Event) (k : Co
   | retOut hne _ _ _ _ => exact absurd rfl (hne _ _ _ _ _)
   | retOutRefused hne _ _ _ _ => exact absurd rfl (hne _ _ _ _ _)
   | retOutMemRefused hne => exact absurd rfl (hne _ _ _ _ _)
-  | retOutMemMissingRefused hne => exact absurd rfl (hne _ _ _ _ _)
   | retOutMemGone hne => exact absurd rfl (hne _ _ _ _ _)
   | _ => first | exact ⟨rfl, rfl⟩ | contradiction | simp_all
 

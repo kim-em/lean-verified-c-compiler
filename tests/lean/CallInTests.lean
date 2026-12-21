@@ -416,8 +416,9 @@ theorem runs : ∃ sn c, Star (openLTS LX EnvSpec.any) (.wait [] m0, [])
   obtain ⟨-, rfl⟩ | ⟨sn, m₃', m₄, rfl, hx', hr, -, rfl⟩ := ret_step hs hf ⟨_, expose_int_done hc₃⟩ h3
   · exfalso
     cases h3 with
-    | retOutRefused _ h₁ hx'' hr'' =>
-      obtain ⟨-, rk, hret, hsz⟩ := hf
+    | retOutMemRefused _ hd' => exact nomatch hf.1.symm.trans hd'
+    | retOutRefused _ _ h₁ hx'' hr'' =>
+      obtain ⟨-, -, rk, hret, hsz⟩ := hf
       rw [hret] at h₁
       obtain ⟨rfl, rfl⟩ := toAbiRet_int hsz h₁
       rw [expose_int_eq hc₃ hx''] at hr''

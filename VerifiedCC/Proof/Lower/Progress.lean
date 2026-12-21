@@ -184,7 +184,7 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
           have h₂' := h₂.ext m'.extDefs
           rw [freeAll_ext, hk] at h₂'
           exact hx ⟨_, _, _, _, _, h₁', h₂', h₃.ext m'.extDefs, h₄.ext m'.extDefs⟩
-        | @retOutRefused _ _ _ _ _ _ _ m₃c _ h₁ h₂ h₃ =>
+        | @retOutRefused _ _ _ _ _ _ _ m₃c _ _ h₁ h₂ h₃ =>
           rw [retTyR_nonAtomic hrt] at h₁
           have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
           rw [hm] at h₁'
@@ -196,7 +196,7 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
         | retNoreturnUB h => exact hnr h
         | retOutShareUB hne' _ hna h₁ hcl => exact hbad ⟨hne', hna, h₁, hcl⟩
         | retOutMem _ h | retOutMemMissing _ h | retOutMemShareUB _ h | retOutMemMissingShareUB _ h
-          | retOutMemGone _ h => exact nomatch hd.symm.trans h
+          | retOutMemGone _ h | retOutMemRefused _ h | retOutMemMissingRefused _ h => exact nomatch hd.symm.trans h
         | retOutUB _ _ _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩

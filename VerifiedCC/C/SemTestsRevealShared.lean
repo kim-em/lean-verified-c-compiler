@@ -278,10 +278,10 @@ theorem toAbiRet_int0 {L : Linked} {a : Act} {m : Mem} (hT : L.target = T)
 environment, with `local` revealed at `0x1234` and the snapshot giving
 `saved` `0x34`. -/
 theorem bndU_return_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (hT : L.target = T)
-    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) :
+    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hd : a.resDest = none) :
     Step L E log (.ret (.int 0) .stop a [] bndDeadU) (some (.retOut (some (.mk 32 (BitVec.ofInt 32 0))) snap34))
       (.wait [] (bndPlaced 0x1234).recordRet) :=
-  .retOut (fun _ _ _ _ _ h => by cases h) (toAbiRet_int0 hT hty) (likeU_expose_done likeU_bndDeadU 0)
+  .retOut (fun _ _ _ _ _ h => by cases h) hd (toAbiRet_int0 hT hty) (likeU_expose_done likeU_bndDeadU 0)
     bndU_reveal bndPlaced_snap34
 
 /-- **Every return of `0` from `bndDeadU` reveals `local`**
@@ -293,11 +293,12 @@ theorem bndU_return_every (L : Linked) (E : EnvSpec) (log : List Event) (a : Act
     ∃ a', bndDeadU.DeadAddr 2 deadU a' ∧ sn 0x1010 = some ((bytesOfInt 8 a').getD 0 0) ∧
       s' = .wait [] (bndPlaced a').recordRet := by
   cases h with
-  | retOut _ hr hc hrs hsn =>
+  | retOut _ _ hr hc hrs hsn =>
     obtain rfl := toAbiRet_int_mem hr
     obtain rfl := likeU_expose_eq likeU_bndDeadU hc
     obtain ⟨a', ha', rfl, hs⟩ := bndU_handover_snap _ _ hrs hsn
     exact ⟨a', ha', hs, rfl⟩
+  | retOutMem _ _ hv => cases hv
 
 /-- **A return of `0` from `bndDeadU` is never refused**: a resolution
 exists. -/
@@ -305,10 +306,11 @@ theorem bndU_return_not_refused (L : Linked) (E : EnvSpec) (log : List Event) (a
     ¬ Step L E log (.ret (.int 0) .stop a [] bndDeadU) none .refused := by
   intro h
   cases h with
-  | retOutRefused _ hr hc hn =>
+  | retOutRefused _ _ hr hc hn =>
     obtain rfl := toAbiRet_int_mem hr
     obtain rfl := likeU_expose_eq likeU_bndDeadU hc
     exact hn ⟨_, bndU_reveal⟩
+  | retOutMemRefused _ _ hv => cases hv
 
 /-! ### The refusal -/
 
@@ -334,38 +336,40 @@ theorem huge_no_reveal : ¬ ∃ m', bndHuge.RevealShared m' := by
 /-- **A return of `0` from `bndHuge` is refused**, by
 `Step.retOutRefused`. -/
 theorem huge_return_refused (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (hT : L.target = T)
-    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) :
+    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hd : a.resDest = none) :
     Step L E log (.ret (.int 0) .stop a [] bndHuge) none .refused :=
-  .retOutRefused (fun _ _ _ _ _ h => by cases h) (toAbiRet_int0 hT hty) (likeU_expose_done likeU_bndHuge 0)
+  .retOutRefused (fun _ _ _ _ _ h => by cases h) hd (toAbiRet_int0 hT hty) (likeU_expose_done likeU_bndHuge 0)
     huge_no_reveal
 
 /-- **The refusal is the return's only step**: from `bndHuge`, a return
 of `0` from an `int` function that is not `_Noreturn` steps silently to
 `State.refused` and nowhere else. -/
 theorem huge_return_only_refused (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (hT : L.target = T)
-    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hnr : ¬ L.NoreturnFn a.fn) (l : Option Event) (s' : State)
+    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hd : a.resDest = none) (hnr : ¬ L.NoreturnFn a.fn)
+    (l : Option Event) (s' : State)
     (h : Step L E log (.ret (.int 0) .stop a [] bndHuge) l s') : l = none ∧ s' = .refused := by
   have hv := toAbiRet_int0 (m := bndHuge) hT hty
   cases h with
-  | retOut _ hr hc hrs _ =>
+  | retOut _ _ hr hc hrs _ =>
     obtain rfl := toAbiRet_int_mem hr
     obtain rfl := likeU_expose_eq likeU_bndHuge hc
     exact absurd ⟨_, hrs⟩ huge_no_reveal
   | retOutRefused => exact ⟨rfl, rfl⟩
-  | retOutUB _ _ _ h => exact absurd ⟨_, _, hv⟩ h
-  | retOutShareUB _ _ _ h => exact absurd ⟨_, _, _, hv, likeU_expose_done likeU_bndHuge 0⟩ h
+  | retOutUB _ _ _ _ h => exact absurd ⟨_, _, hv⟩ h
+  | retOutShareUB _ _ _ _ h => exact absurd ⟨_, _, _, hv, likeU_expose_done likeU_bndHuge 0⟩ h
   | retNoreturnUB h => exact absurd h hnr
+  | retOutMem _ h | retOutMemShareUB _ h | retOutMemGone _ h | retOutMemRefused _ h => exact nomatch hd.symm.trans h
 
 /-- **The refusal is a fault, not undefined behaviour**: in the open
 semantics, the return from `bndHuge` has a step, and each of its steps
 ends in a state that is a fault and not undefined behaviour. -/
 theorem huge_return_fault (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (hT : L.target = T)
-    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hnr : ¬ L.NoreturnFn a.fn) :
+    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hd : a.resDest = none) (hnr : ¬ L.NoreturnFn a.fn) :
     (∃ l c', (openLTS L E).step (.ret (.int 0) .stop a [] bndHuge, log) l c') ∧
       ∀ l c', (openLTS L E).step (.ret (.int 0) .stop a [] bndHuge, log) l c' →
         (openLTS L E).fault c' ∧ ¬ (openLTS L E).ub c' := by
-  refine ⟨⟨none, (.refused, log), huge_return_refused L E log a hT hty, by simp⟩, fun l c' ⟨hs, _⟩ => ?_⟩
-  obtain ⟨-, he⟩ := huge_return_only_refused L E log a hT hty hnr l c'.1 hs
+  refine ⟨⟨none, (.refused, log), huge_return_refused L E log a hT hty hd, by simp⟩, fun l c' ⟨hs, _⟩ => ?_⟩
+  obtain ⟨-, he⟩ := huge_return_only_refused L E log a hT hty hd hnr l c'.1 hs
   obtain ⟨s, lg⟩ := c'
   simp only at he; subst he
   exact ⟨trivial, id⟩

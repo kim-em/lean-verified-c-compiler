@@ -186,9 +186,9 @@ theorem main_return_c17_no_ub (s' : CState) :
     | retOutUB _ _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
     | retOutShareUB _ _ _ _ hno =>
       exact hno ⟨_, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
-    | retOutRefused _ hab hex hno => exact hno (retOutRefused_empty hab hex)
+    | retOutRefused _ _ hab hex hno => exact hno (retOutRefused_empty hab hex)
     | retNoreturnUB hn => exact (show ¬ Lswap.NoreturnFn actA.fn by unfold Linked.NoreturnFn; decide) hn
-    | retOutMemShareUB _ hd | retOutMemGone _ hd => cases hd
+    | retOutMemShareUB _ hd | retOutMemGone _ hd | retOutMemRefused _ hd => cases hd
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
 
 /-- The environment's operations during the call (`Step.envStep`), with
@@ -272,9 +272,9 @@ theorem main_return_unit1_c17_no_ub (s' : CState) :
     | retOutUB _ _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
     | retOutShareUB _ _ _ _ hno =>
       exact hno ⟨_, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
-    | retOutRefused _ hab hex hno => exact hno (retOutRefused_empty hab hex)
+    | retOutRefused _ _ hab hex hno => exact hno (retOutRefused_empty hab hex)
     | retNoreturnUB hn => exact (show ¬ Lrev17.NoreturnFn actMain1.fn by unfold Linked.NoreturnFn; decide) hn
-    | retOutMemShareUB _ hd | retOutMemGone _ hd => cases hd
+    | retOutMemShareUB _ hd | retOutMemGone _ hd | retOutMemRefused _ hd => cases hd
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
 
 end VerifiedCC.C.SemTestsEdition

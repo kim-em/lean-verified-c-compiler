@@ -761,15 +761,16 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | retOutRefused => trivial
   | retOutUB => trivial
   | retOutShareUB => trivial
-  | retOutMem _ _ _ _ _ _ hst hf hto hcl =>
+  | retOutMem _ _ _ _ _ _ hst hf hto hcl hrs =>
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (((storeAgg_pres hst).trans (exposeFrags_pres hf)).trans (toAbi_pres hto))
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
-    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    obtain ⟨hm₃, -⟩ := hm₂.pres ((exposeClosure_pres hcl).trans (revealShared_pres hrs))
     exact (hm₃.recordEv _).recordRet
-  | retOutMemMissing _ _ hcl =>
+  | retOutMemMissing _ _ hcl hrs =>
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hs.1)
-    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    obtain ⟨hm₃, -⟩ := hm₂.pres ((exposeClosure_pres hcl).trans (revealShared_pres hrs))
     exact (hm₃.recordEv _).recordRet
+  | retOutMemRefused | retOutMemMissingRefused => trivial
   | retOutMemShareUB | retOutMemMissingShareUB => trivial
   | retOutMemGone => trivial
   | trap => trivial

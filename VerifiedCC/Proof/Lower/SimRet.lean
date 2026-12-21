@@ -210,7 +210,7 @@ theorem retOutRefused_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt f
       have := h₄.ext m₃.extDefs
       rwa [withExt_withExt, withExt_self] at this⟩
     have hst : C.Step (srcL ps) E log (.ret v k a stk m) none .refused :=
-      C.Step.retOutRefused (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx' hno'
+      C.Step.retOutRefused (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hinv.1.2.2.2 hr' hx' hno'
     exact ⟨_, hst, .inr (.inr ⟨0, .refused, InvAt.step hU hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
 
 /-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
