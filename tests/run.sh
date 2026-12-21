@@ -4786,7 +4786,7 @@ printf '__attribute__((visibility("hidden"))) int _DYNAMIC = 5;\nint f(void) { r
 for mode in -c -S -fsyntax-only --emit-c-unit; do
   rm -f -- "$out/ldassign/h.out"
   case $mode in
-    -fsyntax-only) args=(-fsyntax-only "$out/ldassign/h.c") ;;
+    -fsyntax-only) args=(-fsyntax-only "$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
     --emit-c-unit) args=("--emit-c-unit=$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
     *) args=("$mode" "$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
   esac
@@ -4808,9 +4808,14 @@ if "$cc" -fsyntax-only "$out/ldassign/hd.c" 2>"$out/s1.err"; then fail "ldassign
 else grep -q "driver.hidden-library" "$out/s1.err" && ! grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
   && pass "ldassign: a hidden declaration of _DYNAMIC is the hidden-library check's" || fail "ldassign: hd.c: $(head -3 "$out/s1.err")"; fi
 printf 'inline int f(void) __asm__("_edata");\ninline int f(void) { return 1; }\n' > "$out/ldassign/i.c"
-if "$cc" -fsyntax-only "$out/ldassign/i.c" 2>"$out/s1.err"; then pass "ldassign: an inline-only _edata body is not refused by the ld check"
-elif grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err"; then fail "ldassign: i.c got the ld refusal for an inline-only body"
-else pass "ldassign: an inline-only _edata body is not refused by the ld check (refused otherwise)"; fi
+if "$cc" -fsyntax-only "$out/ldassign/i.c" 2>"$out/s1.err"; then fail "ldassign: i.c's inline-only body must be refused as outside the slice"
+else grep -q "slice.function" "$out/s1.err" && ! grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: an inline-only _edata body is the slice's refusal, not the ld check's" || fail "ldassign: i.c: $(head -3 "$out/s1.err")"; fi
+# Its external counterpart, under the same label, is the ld refusal's.
+printf 'int f(void) __asm__("_edata");\nint f(void) { return 1; }\n' > "$out/ldassign/ie.c"
+if "$cc" -fsyntax-only "$out/ldassign/ie.c" 2>"$out/s1.err"; then fail "ldassign: an external _edata function definition must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: an external _edata function definition gets the ld refusal" || fail "ldassign: ie.c: $(head -3 "$out/s1.err")"; fi
 printf 'extern int x __asm__("_edata");\nint f(void) { return x; }\n' > "$out/ldassign/r.c"
 if "$cc" -c "$out/ldassign/r.c" -o "$out/ldassign/r.o" 2>"$out/s1.err"; then
   pass "ldassign: a reference to an ld-assigned name (r.c) is not refused by the gate"

@@ -1087,6 +1087,10 @@ theorem fortify_refused : True := by
   run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-U_FORTIFY_SOURCE", "x.c"]) (some false)
   run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-U__OPTIMIZE__", "x.c"]) (some true)
   run_tac expectEq (fortifyArg? ["-D__OPTIMIZE__", "-D", "_FORTIFY_SOURCE=2"]) (some "-D_FORTIFY_SOURCE=2")
+  -- The names match exactly: an adjacent name of either is not the pair.
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE_EXTRA=2", "-D__OPTIMIZE__=1", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE=2", "-D__OPTIMIZE_SIZE__=1", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURC=2", "-D__OPTIMIZE__=1", "x.c"]) (some false)
   -- A malformed `-U` keeps its own diagnostic with the pair present.
   run_tac expectEq ((ok ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-UFOO/*", "x.c"]).map fun o =>
     match frontendOptions o with
@@ -1099,10 +1103,11 @@ intake's #984 check (`frontendSliceFull`'s `fresh`), soundly: a record
 the replay finds current (its hash, of the printed assembly, matching)
 recompiles to the assembly its object was emitted with, and when the
 source defines `_edata` that assembly is one the compile's object gate
-(`CUnit.ldAssignedSymbol`, #984) refuses, so lean-cc never emitted an
-object carrying such a record; one whose hash does not match is refused
-as stale (`staleMessage`). A fresh compile of the source is refused by
-the intake. -/
+(`CUnit.ldAssignedSymbol`, #984) refuses, so lean-cc has emitted no
+object carrying such a record since that gate (an object from an
+earlier lean-cc can; a checked link of it is the linked-image check's);
+one whose hash does not match is refused as stale (`staleMessage`). A
+fresh compile of the source is refused by the intake. -/
 def replayLdAssigned : IO (List Bool) := do
   let d ← scratchDir "replay-ld"
   try
