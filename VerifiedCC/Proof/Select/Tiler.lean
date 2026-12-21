@@ -446,6 +446,8 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
     | skip
   all_goals (try (obtain ⟨_, -, _, -, hi⟩ := hi; split at hi; · cases hi
                   obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hi)))
+  all_goals (try (obtain ⟨_, -, _, -, _, -, hi⟩ := hi; split at hi; · cases hi
+                  obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hi)))
   all_goals (try simp only [instrDst])
   all_goals (try simp [FTemps.get, FTemps.set])
   all_goals cases hi
@@ -509,7 +511,8 @@ theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h
       (fun t y hne => writesOK_dest he hss.writes _ (fun j _ _ => tempReg_ne_tmpReg y j) hne) hd⟩
   · rename_i f hsig
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
-    all_goals simp [Cfg.FAct.instr] at hi
+    -- The dynamic pointer operations are not `Legal` (until PR 5).
+    all_goals first | (simp [Legal, ScaleLegal] at hs; done) | simp [Cfg.FAct.instr] at hi
 
 /-- Every instruction that `FAct.instr` runs (not a call, not a volatile
 access): the flat result is the tile's. -/
