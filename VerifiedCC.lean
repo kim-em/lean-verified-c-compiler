@@ -126,6 +126,8 @@ import VerifiedCC.Proof.Opt.ExprMap
 import VerifiedCC.Proof.Opt.Fold
 import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.Proof.Opt.Slots
+import VerifiedCC.Proof.Opt.SlotsDyn
+import VerifiedCC.Proof.Opt.DynOkKeep
 import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle

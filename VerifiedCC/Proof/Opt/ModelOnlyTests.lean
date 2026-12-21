@@ -61,6 +61,18 @@ example : ExprUB X ρ (.shift .shl (i32 1) (i32 (-1))) := .shift rfl rfl (by dec
 example : ExprUB X ρ (.bin .add (.temp tx) (.bin .div (i32 1) (i32 0))) :=
   .binR (div_zero X _)
 
+/-- A size: an unsigned 64-bit constant. -/
+def sz (v : Int) : Expr .size := .const (BitVec.ofInt 64 v)
+
+/-- A dynamic allocation whose size divides by zero, `dynAlloc s (1 / 0)`
+or `alloca (1 / 0)` (6.5.5p5), is genuine (milestone 9). -/
+example (gs : List Cfg.Unit) (s : SlotId) (body : List Inst) (term : Term) (a : Act) (stk : List Frame) (m : C.Mem) :
+    Genuine gs (.run (.dynAlloc s (.bin .div (sz 1) (sz 0)) :: body) term a stk m) :=
+  .bin rfl rfl (by decide) (by decide) .divZero
+example (gs : List Cfg.Unit) (x : Temp .ptr) (body : List Inst) (term : Term) (a : Act) (stk : List Frame) (m : C.Mem) :
+    Genuine gs (.run (.alloca x (.bin .div (sz 1) (sz 0)) :: body) term a stk m) :=
+  .bin rfl rfl (by decide) (by decide) .divZero
+
 /-! ## The cases left out are not -/
 
 /-- The same division on an indeterminate operand, `x / 0` with `x`

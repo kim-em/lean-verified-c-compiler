@@ -630,10 +630,11 @@ what the code does.
 * **The statements.** `Proof.Ssa.correct gs E hok hnd m₀ : Refines
   (Cfg.lts (gs.map ssa) E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait []
   m₀, [])`, for units with `Cfg.Ok` (`hok`) and distinct block
-  parameters (`hnd`); the composition applies it to `lcs.map
-  linearise`, whose blocks have no parameters (`Linearise.every_blocks`), so distinct
+  parameters (`hnd`); the composition applies it to the prunes of
+  `lcs.map linearise`, whose blocks have no parameters (`Linearise.every_blocks`), so distinct
 ones (`Compile.Linearise.noParams`, the `Nodup` SSA construction takes).
-  The middle end is `Compile.middle lc = ssa (linearise lc)`, and
+  The middle end is `Compile.middle lc = ssa (prune (linearise lc))`
+  (the prune since milestone 9's PR 1d), and
   `Main/Compose.lean`, `Main/Start*.lean`, `Main/DataImage.lean`,
   `Proof/Iface/*` and `Proof/Emit/Total*.lean` were stated for it; since
   milestone 8's PR 1b-ii-a the first three, and the refinement chain's
