@@ -110,7 +110,7 @@ theorem check_local {fn : String} {v : LocalVar} (h : (checkLocal fn v).rejectio
     cases hc : QualType.compObject? v.type with
     | none =>
       rw [hc] at h1
-      cases hf : CType.fnPtrHeld v.type.ty <;> simp [hf, reject_ne] at h1
+      cases hf : CType.fnTyOut v.type.ty <;> simp [hf, reject_ne] at h1
     | some cn => exact ⟨cn.1, cn.2, rfl⟩
   | some tn =>
     left
@@ -199,7 +199,7 @@ theorem check_linkedForwardAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEm
 theorem check_functionAt' {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
     (checkFunction f fl).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
-  simp only [checkAt, rej_append, isEmpty_append] at h
+  simp only [checkAt, defsCheck, rej_append, isEmpty_append] at h
   obtain ⟨⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
     (checkFunction f fl ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf

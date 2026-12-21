@@ -195,9 +195,11 @@ diagnostics, `Compile.sourceCheck`'s, of Slice, Bounds and Names alike,
 qualified function type the frontend keeps, as in `typedef int FT(int);
 const FT *p;` with `p(1)`, C17 6.7.3p9; the qualifier it drops, in `extern const FT f;`,
 is c17-163's, lean-c-frontend#384); and an internal error. The startup probe's out-of-slice program must be
-rejected by the same rule, with a `[slice.` diagnostic, and so must the
-self-tests' function-pointer program (`slice` exits 1 for rejections and
-2 for checker errors). Any other failure of the checker (a
+rejected by the same rule, with a `[slice.` diagnostic (`slice` exits 1
+for rejections and 2 for checker errors; the self-tests' generated,
+prototyped `+fnptr` programs are accepted since fn-ptr F3b-i, while the
+reducer self-test's unprototyped `int (*p)() = g;` stays outside the
+real intake). Any other failure of the checker (a
 death by signal, a timeout, a launch failure, another exit status, a
 failure without a diagnostic) is `slice-check-error`, a failure of the
 run: a broken checker can never silently remove programs or corpus files
@@ -228,7 +230,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode, when the frontend is available (`real_slice`), applies it to 1320 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
+quick mode, when the frontend is available (`real_slice`), applies it to 1440 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch`, 120 with `+strinit,+loops,+switch` and 120 with `+fnptr,+loops,+switch`) in its batches, and one more, medium seed 5 with `+fnptr,+loops,+switch` (of the differential `cut-fnptr` run, and run again alone, where it must agree; built by gcc with an execution marker on each call form, it must execute both), pinned beside large seed 0 of the `+fnptr` batch for the forms they must exercise (a call of `dt_apply`, a function-pointer local called indirectly), and the lexical check, in its
 shell batches, to 240 (the default programs of 40 seeds at three sizes,
 and the 120 large `+strinit,+loops,+switch` programs, a batch the real
 check also takes, so both checks see the same sources; the feature
@@ -250,16 +252,9 @@ parameters (#755): it was on by default until generator version 3, when
 lean-cc began compiling C, and stays opt-in so that the default output
 keeps its meaning. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
-`dt_apply`), whose function-pointer parameters are outside the slice
-until fn-ptr F3b; it is kept for that slice. The lexical fallback, which
-checks the first slice whatever features were generated, rejects every
-`+fnptr` program. The real intake (since fn-ptr F3a) rejects one that
-calls `dt_apply`, whose prototype takes a function pointer, but accepts
-one whose function pointers are locals only, with `dt_apply` uncalled:
-medium seed 3 calls it, and is the rejected example of the driver tests
-(tests/difftest/quick.sh); medium seed 81, the accepted example there,
-does not, and has a function-pointer local called indirectly (medium
-seed 10 has locals but no indirect call). The opt-in
+`dt_apply`), whose function-pointer parameters are in the slice since
+fn-ptr F3b-i: both slice checks admit its output, and quick.sh compares
+lean-cc with gcc on it (`+fnptr,+loops,+switch`). The opt-in
 feature `+loops` adds `do`-`while` and `for` loops (with and without a
 step, and `for (;;)` left by `break`) and guarded `break` and `continue`
 inside loop bodies, all in the first slice since milestone 4; every loop
@@ -342,8 +337,10 @@ is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
 (a small value, so the conversion keeps it). With `--allow strinit`
 (`difftest.py` passes it for `+strinit`), the lexical check admits the
 token patterns below, which cover the generator's output for the
-feature mixes the self-tests generate (not a unit whose headers are
-another feature's, `+fnptr`'s say) and some sources it never writes
+feature mixes the self-tests generate (with `+fnptr` as well, the
+`fnptr` allowance admits its `dt_apply` prototype and local
+function-pointer declarators, so both allowances together admit the
+mix, `harness_test.py`'s combined check) and some sources it never writes
 (`char a[9999] = "\000";` say), matched token by
 token (see `check_slice.strinit_ok`; for what that admits in contexts
 the intake refuses, and reduction, see `difftest.Config.lexical_unreducible`):
@@ -805,7 +802,8 @@ hold:
   `--allow voidptr` admits, see `check_slice.py`), so it passes casts
   the intake refuses, such as `*(int *)(void *)(k ? &x : p)` with `int
   *p`, whose arms the intake classifies differently (`slice.expr`); so is a
-  `+strinit` case, see `difftest.Config.lexical_unreducible`);
+  `+strinit` case, and a `+fnptr` one, whose allowance passes an
+  unprototyped `int (*p)() = g;` the intake refuses, see `difftest.Config.lexical_unreducible`);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;
 - every sanitizer build runs without a report and with a permitted
@@ -899,9 +897,10 @@ only if it was derived from a third-party program.
   - writes through its value pointers;
   - calls back into the other unit: it calls each of its callbacks,
     named functions `cb_K_I` with up to 9 `int` parameters defined in
-    `caller.c`, with known arguments, and checks the result. The
-    slice has no function-pointer parameters until fn-ptr F3b, so these
-    are direct calls of external functions, across the two units.
+    `caller.c`, with known arguments, and checks the result. These
+    are direct calls of external functions, across the two units (the
+    generator predates the slice's function-pointer parameters, fn-ptr
+    F3b-i).
 
   `callee_0` always has stack arguments, a value pointer on the stack,
   and a callback that itself takes stack arguments.
@@ -1130,12 +1129,10 @@ by `tests/run.sh`) check:
 - the generators are seed-reproducible, and their output passes the
   lexical check (240 differential programs, with single programs for the
   feature checks, and 50 ABI pairs) and, whenever `lean-cc` has the
-  frontend, the real slice check (1,320 differential programs, 200 ABI
-  pairs); the opt-in function pointers are rejected by the lexical
-  check, and by the real one where a function-pointer parameter is used
-  (medium seed 3: a `[slice.type]` error located at `dt_apply`'s
-  declaration or call), and admitted by the real one as locals called
-  indirectly (medium seed 81);
+  frontend, the real slice check (1,440 differential programs in the
+  batches and medium seed 5 pinned, 200 ABI pairs); the opt-in function
+  pointers (`+fnptr`) pass both too, the
+  lexical check with its function-pointer allowance, since fn-ptr F3b-i;
 - gcc against gcc agrees on every seed, through both links. For the
   differential harness the quick mode also checks gcc -O2, and clang -O1
   when it is installed, so the programs are not sensitive to the
