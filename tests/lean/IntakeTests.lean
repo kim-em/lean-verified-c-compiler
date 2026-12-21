@@ -1164,16 +1164,16 @@ private def shortS : Composite :=
 `compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;
 the same step into a one-dimensional array is accepted. -/
 theorem string_init_rows :
-    (idsOf (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
-      idsOf (compInitStep #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
+    (idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
+      idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
       (["slice.init"], []) := by
   decide +kernel
 
 -- A path through the rows that names no subobject (row 2 of a
 -- `char[2][3]`) gets the missing-subobject reason, and a valid row the
 -- row reason.
-#guard ((compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
-    (·.message), (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
+#guard ((compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
+    (·.message), (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
     (·.message)) =
   (["an initialiser of this subobject is outside the slice"],
    ["a string initialiser into or through an array of arrays is outside the slice"])
@@ -2115,8 +2115,29 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "#pragma STDC FENV_ACCESS ON\nint f(int x) { return x + 1; }" == some ["slice.fenv"]
 -- A builtin the frontend declares but does not fold.
 #guard ids? "int f(void) { return __builtin_object_size(0, 0); }" == some ["slice.builtin"]
--- A cast of a pointer to its own type (an identity `cast`).
-#guard ids? "int f(int *p) { return *(int *)p; }" == some ["slice.conv"]
+-- A cast of a pointer to its own type (an identity `cast`, #808), also
+-- through a typedef name, of a pointer to a structure, a union, `void`,
+-- a `const` pointee, a fixed-length row, a pointer, and at the floats
+-- flag `float` and `double`, and of a null and a one-past pointer; a cast
+-- to a different pointer type is a `pointerToPointer`.
+#guard ids? "int f(int *p) { return *(int *)p; }" == some []
+#guard ids? "union u { int a; char c; }; int f(union u *p) { return ((union u *)p)->a; }" == some []
+#guard ids? "void *f(void *p) { return (void *)p; }" == some []
+#guard ids? "int f(const int *p) { return *(const int *)p; }" == some []
+#guard ids? "int f(int (*p)[3]) { return (*(int (*)[3])p)[1]; }" == some []
+#guard idsAt? true "float f(float *p) { return *(float *)p; }" == some []
+#guard idsAt? true "double f(double *p) { return *(double *)p; }" == some []
+#guard ids? "int f(void) { int a[2]; int *p = 0; int *e = a + 2; return (int *)p == 0 && (int *)e != a; }" == some []
+-- An identity cast hides no refused conversion under it: mixed-arm
+-- representation access, a type-punned character access written inline,
+-- and a back-cast to a structure stay refused.
+#guard ids? "int f(int *p, int k) { int x = 0; return *(int *)(int *)(void *)(k ? &x : p); }" == some ["slice.expr"]
+#guard ids? "int f(void) { int x = 1; return *(char *)(char *)&x; }" == some ["slice.pun"]
+#guard ids? "int f(int k) { char c = 0; int x = 0; return *(char *)(char *)(k ? &c : (char *)&x); }" == some ["slice.expr"]
+#guard ids? "struct S { int a; }; struct S *g; void f(void) { int x = 0; g = (struct S *)(int *)&x; }" == some ["slice.conv"]
+#guard ids? "typedef unsigned char byte; int f(byte *p, int u) { return ((byte *)p)[u]; }" == some []
+#guard ids? "struct s { int a; }; int f(struct s *p) { return ((struct s *)p)->a; }" == some []
+#guard ids? "int f(int **p) { return **(int **)p; }" == some []
 -- Conversions between object pointers and integer types, both ways, are
 -- in the slice since #440 PR 3b (C17 6.3.2.3p5, p6): to and from every
 -- integer type of the slice, signed or not, and `void *`; in a static
@@ -2325,13 +2346,39 @@ theorem fenv_rejected :
       (["slice.fenv"], []) := by
   decide +kernel
 
-/-- A cast of a pointer to its own type (the frontend's identity `cast`) is
-refused; a `pointerToPointer` conversion between identical types is
-accepted. -/
-theorem identity_cast_rejected :
+/-- A cast of a pointer to its own type (the frontend's identity `cast`,
+#808) is accepted, as is a `pointerToPointer` conversion between
+identical types; another integer conversion kind between identical
+pointer types (which the frontend never emits, `Scoped`'s note), and a
+`cast` of a pointer to an integer type, are refused. -/
+theorem identity_cast_accepted :
     (idsOf (check (withP #[.expr (ex (.conv .cast pV false false) ipQ)])),
-      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)]))) =
-      (["slice.conv"], []) := by
+      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .assign pV false false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .cast pV false false) intQ)]))) =
+      ([], [], ["slice.conv"], ["slice.conv"]) := by
+  decide +kernel
+
+private def cipQ : QualType := .mk (.pointer (.mk (.int .int) { const := true } none)) {} none
+private def a2pQ : QualType := .mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) {} none
+private def aupQ : QualType := .mk (.pointer (.mk (.array intQ .incomplete) {} none)) {} none
+
+/-- `Slice.identityPtrCast` asks compatible types (`C.tyCompat`): `int *`
+and `const int *` have one slice type but are not compatible (C17
+6.7.3p10); and a result type in the slice: `int (*)[]` is compatible with
+`int (*)[2]` (6.7.6.2p6) but outside the slice. -/
+theorem identity_cast_compat :
+    (identityPtrCast .cast ipQ ipQ, identityPtrCast .cast ipQ cipQ,
+      identityPtrCast .cast a2pQ a2pQ, identityPtrCast .cast a2pQ aupQ) =
+      (true, false, true, false) := by
+  decide +kernel
+
+/-- A `cast` of `_Bool` to `_Bool` is no identity pointer cast
+(`Slice.identityPtrCast` asks a pointer): an integer conversion to
+`_Bool` is refused (its conversion is `toBool`). -/
+theorem identity_cast_int :
+    idsOf (check (inBody #[.expr (ex (.conv .cast (ex (.intConst 0) boolQ) false false) boolQ)])) =
+      ["slice.conv"] := by
   decide +kernel
 
 /-- An integer-to-pointer conversion is a type-changing conversion for
@@ -3312,4 +3359,75 @@ theorem variadic_definition_refused :
       ((check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])).toList.map (·.message)).contains
         "the function 'f' has a variadic definition; variadic definitions are a later slice") =
     (["slice.function", "slice.abi"], [], true) := by
+  decide +kernel
+
+/-! ### Functions without a prototype (the `functions` unblocker, PR B) -/
+
+private def uintQ : QualType := .mk (.int .uint) {} none
+private def chQ' : QualType := .mk (.int .char) {} none
+private def unprotoTy : FunType := .mk intQ [] false false
+
+/-- A parameter declared with type `q`, passed as `q`. -/
+private def knrParam (n : String) (q : QualType) : Param :=
+  { var := { name := n, type := q, align := 4, loc := at_ "t.c" }, incoming := q }
+
+/-- `static int g(a) T a; { return 0; }` for each `T` of `ps`, a K&R
+definition without a prototype (`knr`), or `T g() { ... }` (`ps` empty). -/
+private def knrFn (ps : List QualType) (knr : Bool := true) (linkage : Linkage := .internal) : FunctionDecl :=
+  { mkFn "g" "t.c" linkage [] #[] ret0 with
+    type := unprotoTy,
+    body := some { params := (ps.zipIdx.map fun (q, i) => knrParam s!"a{i}" q).toArray, locals := #[], knr, body := ret0 } }
+
+/-- **A direct call without a prototype** (`Slice.unprotoCallOk`): of a
+unit's definition `g`, with as many arguments as parameters of
+compatible types, is accepted (an `int`, a `long`, none); with another
+number of arguments, an `int` for an `unsigned int` (an exception of
+C17 6.5.2.2p6, refused), or of a function the unit only declares, it is
+not; nor is a call through a prototype `int (char)` of a `char`
+definition without one (`C.funCompat` of the declared types: `char`
+changes under the promotions), or through a type without a prototype
+that has a parameter list (the frontend gives it none), or through a
+type without a prototype of a definition whose type has one (`int f();`
+then `int f(int x) { ... }`, a slice restriction). -/
+theorem unproto_call_checked :
+    [unprotoCallOk #[knrFn [intQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [lQ]] vaFn unprotoTy #[l0],
+      unprotoCallOk #[knrFn [] false] vaFn unprotoTy #[],
+      unprotoCallOk #[knrFn [intQ, intQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [] false] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [uintQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[{ knrFn [intQ] with body := none }] vaFn unprotoTy #[i0],
+      unprotoCallOk #[] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [chQ']] vaFn (.mk intQ [chQ'] false true) #[i0],
+      unprotoCallOk #[knrFn [intQ]] vaFn (.mk intQ [intQ] false false) #[i0],
+      unprotoCallOk #[{ knrFn [intQ] with type := .mk intQ [intQ] false true }] vaFn unprotoTy #[i0]] =
+    [true, true, true, false, false, false, false, false, false, false, false] := by
+  decide +kernel
+
+/-- **A function without a prototype is in the slice only as a static
+definition** (`Slice.checkFunction`): an external K&R definition and a
+static declaration are refused; and a K&R definition with a prototype
+is refused, without one admitted. -/
+theorem unproto_function_checked :
+    (idsOf (checkFunction (knrFn [intQ])).rejections,
+      idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
+      idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
+      idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
+    ([], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+  decide +kernel
+
+/-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/
+private def knrFltFn : FunctionDecl :=
+  let pa : Param := { knrParam "a" fltQ with incoming := dblQ }
+  { knrFn [] with body := some { params := #[pa], locals := #[], knr := true, body := ret0 } }
+
+/-- A K&R `float` parameter passed as a `double`: without the floats
+flag both types are outside the slice, and the parameter is still
+refused as passed with another type (`slice.function`, besides the
+types' `slice.type`); a `double` one passed as itself is refused for its
+type alone. -/
+theorem unproto_param_passed :
+    ((idsOf (checkFunction knrFltFn).rejections).contains "slice.function",
+      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
+      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel

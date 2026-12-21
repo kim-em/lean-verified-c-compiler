@@ -83,7 +83,7 @@ example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.
     (∃ n, LowSAt true dblX dblAct.body.body 0 fn.body n) ∧ fn.sig.ret = some (.flt .f64) := by
   obtain ⟨-, hsig, -, -, hb⟩ := func_inv h
   refine ⟨hb, ?_⟩
-  have : sigOf? Target.x86_64_linux dblFn.type true = some { params := [], ret := some (.flt .f64) } := by decide
+  have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
   rw [this] at hsig; rw [← Option.some.inj hsig]
 
 /-- An activation of the lowering at the flag of `dblFn`, related to
@@ -113,7 +113,7 @@ example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.
   have hA := dbl_actR h us ρ σ
   refine ⟨exprMatch_start hA rfl (ret_tinv m) (.ret hl (.stop rfl rfl)), ?_⟩
   have hr := retR_start hA rfl (ret_tinv m) hl
-  have : sigOf? Target.x86_64_linux dblFn.type true = some { params := [], ret := some (.flt .f64) } := by decide
+  have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
   have hsig := (func_inv h).2.1
   rw [this] at hsig
   exact hr.1.trans (by show fn.sig.ret = _; rw [← Option.some.inj hsig])

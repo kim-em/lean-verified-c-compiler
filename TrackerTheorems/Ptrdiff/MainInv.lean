@@ -186,15 +186,16 @@ end
 
 /-- The block of `main`'s local `x`, of `n` bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (n : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc n (localAlign L.target (L.comps u) (mLV x)) (volRanges L.target (L.comps u) n (mLV x).type)
-    (localKind (mLV x).type) (regLike := regLikeIn mainBody (mLV x))
+  M.alloc n (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
+    (volRanges L.target (L.comps u) n (mLV x).type) (localKind (mLV x).type) .unit (regLikeIn mainBody (mLV x))
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_eq {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
-    (M : Mem) : lAlloc L u x n M = M.alloc n n [] (.object true) .unit (regLikeIn mainBody (mLV x)) := by
+    (M : Mem) :
+    lAlloc L u x n M = M.alloc n n (L.declTy u (mLV x).type) [] (.object true) .unit (regLikeIn mainBody (mLV x)) := by
   rcases hx with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (simp only [lAlloc]; rw [hT]; rfl)
 
 omit hT in

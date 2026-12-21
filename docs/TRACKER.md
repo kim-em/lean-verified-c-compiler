@@ -775,8 +775,12 @@ unblocker that no program, demo or not, is left blocked by alone is
 retired, its rules routed to the unblocker that owns the refusals:
 `varargs-calls`, when calls passed stack arguments (`times.c`, its
 demo, compiles), its one refusal left, a call of more than 22
-arguments, going to `bounds`; and `bounds`, when the intake took
-`records.c`'s conversion (#755 PR 3). A demo that compiles is replaced if its
+arguments, going to `bounds`; `bounds`, when the intake took
+`records.c`'s conversion (#755 PR 3); and `void-ptr`, when the intake
+took identity pointer casts of object pointers (#808), every one of its
+collected refusals and `revcast.c`'s (its demo, which compiles), its
+two rules, a `void` type and a pointer conversion that no other rule
+claims, going to `unclassified`. A demo that compiles is replaced if its
 unblocker still blocks programs: `rgb.c`, `bounds`' demo until
 definitions took stack parameters, by `words.c`, a byte pointer
 converted back to a word pointer, and `words.c`, once the intake took

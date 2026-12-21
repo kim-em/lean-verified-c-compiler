@@ -194,22 +194,22 @@ theorem castCallee (hF : CastFn L u sym d body pn tP tR q₀ q) (log : List Even
     obtain ⟨l₁, l₂, l₃, f₁, f₂, hbody⟩ := hF.body_eq
     rw [hbody]
     have hbl : b < m.next := Nat.lt_of_not_le fun h' => by rw [hok.fresh _ h'] at hbq; cases hbq
-    have hbq' : (pushArgs m body.params.toList [.ptr (.blk b o)]).blocks b = some blkq := by
+    have hbq' : (pushArgs (L.declTy u) m body.params.toList [.ptr (.blk b o)]).blocks b = some blkq := by
       rw [pushArgs_blocks_lt hfit hbl, hbq]
-    have hcell := (pushArgs_ptr hfit m 0 (by simp) rfl).1
+    have hcell := (pushArgs_ptr (dt := L.declTy u) hfit m 0 (by simp) rfl).1
     simp only [Nat.add_zero] at hcell
     have hv := ptrVal_castLocal (X := ⟨L, bindFrom (Act.start u d body) [pn] m.next⟩) (l₁ := l₁) (l₂ := l₂)
       (l₃ := l₃) (f₁ := f₁) (f₂ := f₂) hF.ptr (hF.vol m.next) (by simp [refBlock, bindFrom, Act.bind])
       hF.access hcell hF.tP_ty hF.tR_ty hbq' halq hoff hba
     refine exec_block_nil (exec_nullSeq (exec_retPtr hv ?_))
-    have hpush := pushArgs_pushed hfit m
-    have hokE : MemOK (pushArgs m body.params.toList [.ptr (.blk b o)]) := MemOK.pushArgs hfit hok
+    have hpush := pushArgs_pushed (dt := L.declTy u) hfit m
+    have hokE : MemOK (pushArgs (L.declTy u) m body.params.toList [.ptr (.blk b o)]) := MemOK.pushArgs (dt := L.declTy u) hfit hok
     have hsc : (Cont.seq [] (.endBlock [] (.endBlock (List.range' m.next [Val.ptr (.blk b o)].length) .stop))).scopes =
         List.range' m.next 1 := by simp [Cont.scopes]
     have hK := Keeps.callN hok.fresh hpush (Keeps.refl hokE.fresh)
     obtain ⟨pl, hpl⟩ := hokE.minv.consistent
     have hC := Keeps.callN_consistent hpush (Keeps.refl hokE.fresh) hpl
-    have hpass : Passable (pushArgs m body.params.toList [.ptr (.blk b o)]) (.ptr (.blk b o)) := by
+    have hpass : Passable (pushArgs (L.declTy u) m body.params.toList [.ptr (.blk b o)]) (.ptr (.blk b o)) := by
       simpa [Passable, Val.Indet, Mem.norm, LivePtr, Mem.isAlive, hbq'] using halq
     refine exec_retInternal hpass hF.noret hex fun fp e' hpr => ?_
     rw [hsc]
