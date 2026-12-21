@@ -2263,4 +2263,63 @@ example {body : Stmt} {rest rest' : List Stmt} {bi bo : List BlockId}
 
 end RevcastRules
 
+/-! ### A structure initialised by explicit zeros
+
+`void f(void) { struct rec t = { 0, 0 }; }`, as the frontend gives it:
+`t`'s steps are a store of `0` into each member (`exec_initZeros`, which
+`exec_initZeroAgg` does not cover: it wants zero steps after the first
+store). Every byte is zero after, on every order of the two values'
+evaluations (`Step.initStore` in turn, or `Step.initEarly` and
+`Step.initSlotsEarly`). -/
+
+namespace InitZeros
+
+def izSrc : String := "struct rec { unsigned key; unsigned serial; }; void f(void) { struct rec t = { 0, 0 }; }"
+
+def izBody? : Option FunctionBody := match parse' "s.c" izSrc with
+  | .ok p => (p.functions.toList.find? (·.name == "f")).bind (·.body)
+  | .error _ => none
+
+def izPos (c : Nat) : SrcPos := { file := "s.c", line := 1, col := c, offset := c - 1 }
+def izInt : QualType := .mk (.int .int) {} none
+def izUInt : QualType := .mk (.int .uint) {} none
+def izRec : QualType := .mk (.composite 1) {} none
+def izZero (c : Nat) : Expr :=
+  .mk (.conv .assign (.mk (.intConst 0) izInt .rvalue (izPos c)) false false) izUInt .rvalue (izPos c)
+def izSteps : Array InitStep := #[.store #[.member 1 0] (izZero 80), .store #[.member 1 1] (izZero 83)]
+def izLv : LocalVar := { name := "t", source := "t", type := izRec, align := 4, loc := izPos 74 }
+def izFBody : FunctionBody := { params := #[], locals := #[izLv], body := .block #["t"] #[.init "t" izSteps] }
+
+#guard izBody? == some izFBody
+
+def izComp : Composite :=
+  { tag := some "rec", isUnion := false,
+    members := #[{ name := some "key", type := izUInt, offset := 0, align := 4 },
+      { name := some "serial", type := izUInt, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def izP : Ast.Program :=
+  { target := "x86_64-linux", composites := #[default, izComp], enums := #[], globals := #[], functions := #[],
+    strings := #[] }
+def izL : Linked := { target := .x86_64_linux, units := [izP], profile := fun _ => Profile.base }
+def izA : Act :=
+  { unit := 0, fn := default, body := izFBody, locals := (fun x => if x = "t" then some 0 else none), va := none }
+
+/-- **`struct rec t = { 0, 0 };`** leaves `t`'s 8 bytes zero, in a live
+object block of at least 8 bytes, recorded alignment a multiple of 4,
+with no volatile range (`ReadOK` at each member). -/
+theorem t_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} {blk : Block}
+    (hblk : m.blocks 0 = some blk) (hok : ReadOK blk 0 4 4) (hsz : 8 ≤ blk.size) :
+    Exec izL E log (fun st => st = .stmt .null k izA stk (zeroMem m 0 8)) (.stmt (.init "t" izSteps) k izA stk m) := by
+  obtain ⟨-, hal, hobj, -, hdv, -, -, hvol⟩ := hok
+  have hok' : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blk off 4 4 := fun off h4 hle =>
+    ⟨by decide, hal, hobj, by omega, hdv, h4, by decide, hvol⟩
+  refine exec_initZeros (lv := izLv) rfl rfl rfl (by simp [izSteps]) rfl rfl hblk hal hsz ?_ (.done rfl)
+  intro s hs
+  simp only [izSteps, List.mem_cons, List.not_mem_nil, or_false] at hs
+  rcases hs with rfl | rfl
+  · exact .inr ⟨_, _, rfl, ⟨0, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 0 (by decide) (by decide), by decide⟩, rfl⟩
+  · exact .inr ⟨_, _, rfl, ⟨4, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 4 (by decide) (by decide), by decide⟩, rfl⟩
+
+end InitZeros
+
 end VerifiedCC.LogicTests

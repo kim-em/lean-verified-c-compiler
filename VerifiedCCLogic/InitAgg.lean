@@ -15,31 +15,33 @@ Two declarations of a local object that is not a scalar:
   kept as they are or reset to indeterminate (`ResetOf`; C17 6.7.9p10
   makes its initial value indeterminate), and its slots stay slots
   (`slotAt_resetOf`).
-* (Sketch; the definition is normative.) **`= {0}`**, `struct rec recs[6] = {0};`, for a structure, union or
-  array of them (`holdsComp`) whose elaboration is a store of the
-  integer `0` into a first scalar that is a non-bit-field integer other
-than `_Bool` (`intTy`, an `.int` access chunk; a `_Bool`, enumeration
-or bit-field first member is not covered) and ordinary zero steps
-  (`ZeroStepOK`) for the rest (C17 6.7.9p10, p21), in a live object
-  block of sufficient size with no volatile range (so not
-  `volatile struct S { int n; } s = {0};`, 6.7.3p7) whose recorded
-  alignment and the first scalar's offset suit its access (`ReadOK`):
-  `Step.initAgg` first
-  sets every byte of the object to zero, padding included (the model's
-  prefill: C17 6.7.9p10, p21 already make the padding of an implicitly
-  initialized subaggregate zero bits, and the model also zeroes the
-  padding of the explicitly initialized object, which 6.2.6.1p6 leaves
-  unspecified, and the bytes belonging only to a union's members other
-  than the one initialized, which 6.2.6.1p7 leaves unspecified), the
-  store writes a zero, and each zero step zero bytes within the object,
-  so every execution ends with the object all zero bytes (`zeroMem`), on
-  each of the semantics' paths it may take: the store's value evaluated
-  in its turn (`Step.initStore` starts the evaluation, `Step.initV`
-  writes the bytes) or, when at least two steps remain, evaluated early
-  and held for its turn (`Step.initEarly`; C17 6.7.9p19, p23)
-  (`exec_initZeroAgg`). Arrays
-  of scalars (`unsigned a[3] = {0};`, `holdsComp` false) and a first
-  scalar that is a pointer are not covered.
+* (Sketch; the definition is normative.) **An initialiser that leaves
+  the object all zero**, `struct rec t = { 0, 0 };` or `struct rec
+  recs[6] = {0};`, for a structure, union or array of them
+  (`holdsComp`) whose elaboration has at least one step, each a store of
+  a value `pureVal` computes as `0` into a non-bit-field integer
+  subobject other than `_Bool` (`IntDestOK`: `intTy`, an `.int` access
+  chunk, a nonvolatile aligned read, `ReadOK`; a `_Bool`, enumeration,
+  pointer or bit-field destination is not covered) or an ordinary zero
+  step (`ZeroStepOK`; C17 6.7.9p10, p21), in a live object block of
+  sufficient size: `Step.initAgg` first sets every byte of the object to
+  zero, padding included (the model's prefill: C17 6.7.9p10, p21 already
+  make the padding of an implicitly initialized subaggregate zero bits,
+  and the model also zeroes the padding of the explicitly initialized
+  object, which 6.2.6.1p6 leaves unspecified, and the bytes belonging
+  only to a union's members other than the one initialized, which
+  6.2.6.1p7 leaves unspecified), each store writes a zero and each zero
+  step zero bytes within the object, so every execution ends with the
+  object all zero bytes (`zeroMem`), on each order of the values'
+  evaluations the semantics allows: each in its store's turn
+  (`Step.initStore` starts the evaluation, `Step.initV` writes the
+  bytes) or, while at least two steps remain, early and held for its
+  turn (`Step.initEarly`, `Step.initSlotsEarly`; C17 6.7.9p19, p23)
+  (`exec_initZeros`; for `= {0}`, one store first, `exec_initZeroAgg`).
+  A volatile object is not covered (a store wants `ReadOK`, no volatile
+  range in the block, and a zero step `hasVolatile` false, so not
+  `volatile struct S { int n; } s = {0};`, 6.7.3p7), nor are arrays of
+  scalars (`unsigned a[3] = {0};`, `holdsComp` false).
 -/
 
 namespace VerifiedCC.Logic
