@@ -821,10 +821,16 @@ are the accepted configuration (section 5) and match the record, not
 part of the identity.
 
 **Load bias.** `ImageCheck.checkFile_nil` gives the model at link
-addresses. For a PIE loaded at a nonzero bias, the handoff supplies the
-rebased link premise that `Open.LinkLoaded` and the footprint premise
-use, under `BiasOk`, through `PieTransfer.checkFile_nil_at`; for a
-fixed-address executable the link addresses are the run-time ones.
+addresses. For an `ET_DYN` image (a PIE or a supported shared object)
+loaded at a bias `β` that `Elf.File.BiasOk` admits, two theorems supply
+the rebased premises. `PieTransfer.checkFile_nil_at` gives the checker
+model's facts at the bias (`PieTransfer.AtBias` of `L`), which
+`Open.LinkLoaded` and the footprint premise use. `Main.Handoff.linkedFrom_of_check`
+gives the `LinkedFrom compileObj` witness at the bias: `L'.rebase β`,
+the opaque `linkWith []` witness `L'` moved by `β`, at the placed bases
+moved by `β`. Both are of the default profile `.exe`, for a shared object
+too. For a fixed-address executable the link addresses are the run-time
+ones.
 
 Exit: the check accepts a frozen fixture's image and rejects, with a
 message naming the unit: a changed post-intake unit with identical

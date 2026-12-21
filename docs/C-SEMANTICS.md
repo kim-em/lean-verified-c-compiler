@@ -11193,7 +11193,10 @@ of a link with our commons reads the link's evidence
 (docs/design/COMMON-EVIDENCE.md); and the refinement statements read
 the resolved source (`srcAt`), in which a common of ours the foreign
 code provides is a retained declaration (`C.Linked.overrideCommons`). GCC's own stronger alignment of a common symbol is not
-modelled; C17 guarantees only the type's (6.2.8). Tests:
+modelled: the model gives the common the alignment its declaration
+requires, the type's (6.2.8) or a stronger one an alignment specifier
+asks for (`_Alignas`, 6.7.5, or GCC's `aligned` attribute; `GlobalVar.align`), and infers no placement alignment beyond
+that. Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
 The linked-image check of a link to which a unit of ours contributes a
 common (docs/design/COMMON-EVIDENCE.md) refuses some links GNU ld
