@@ -1186,9 +1186,9 @@ theorem flt_of_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = som
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
   rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩ <;> rfl
 
-theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType}
+theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType} {n : Bool}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion)
-    (h : (Slice.checkConv loc k a b true).rejections.isEmpty = true) :
+    (h : (Slice.checkConv loc k a b true (nullSrc := n)).rejections.isEmpty = true) :
     Slice.intToIntConv a b = true ∨ Slice.fltConvOk k a b = true ∨ Slice.identityPtrCast k a b = true := by
   revert h
   cases hi : Slice.intToIntConv a b
@@ -1225,7 +1225,7 @@ theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
-  have hn' : (Slice.checkConv loc k x.ty ty true).rejections.isEmpty = true ∧
+  have hn' : (Slice.checkConv loc k x.ty ty true (nullSrc := Slice.nullVoidConst x)).rejections.isEmpty = true ∧
       (checkExpr x (k == .toVoid) true).rejections.isEmpty = true := by
     cases k <;> (simp only [checkNode, rej_append, isEmpty_append] at hn
                  first | exact hn | exact ⟨hn.1.2, hn.2⟩)

@@ -828,6 +828,13 @@ def ExprNode.fenvAccess : ExprNode → Bool
   | .atomicRMW (.arith _ _ _ _ _ f) .. => f
   | _ => false
 
+/-- Whether `e` is the null pointer constant `(void *)0` (C17 6.3.2.3p3:
+an integer constant expression of value 0 cast to `void *`, unqualified),
+as the frontend gives it: a `nullToPointer` conversion to `void *`. -/
+def nullVoidConst : Expr → Bool
+  | .mk (.conv .nullToPointer _ _ _ _) (.mk (.pointer (.mk .void pq _)) q _) _ _ => plainQuals q && plainQuals pq
+  | _ => false
+
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
 pointer constants, casts to `void`, conversions between integer types
 (not to `_Bool`), between pointer types of the slice (`ptrToPtrConv`,
@@ -835,10 +842,23 @@ pointer constants, casts to `void`, conversions between integer types
 slice, either way (`ptrToIntConv`, `intToPtrConv`), casts of an object
 pointer of the slice to its own type (`identityPtrCast`, #808), and
 conversions of a scalar to `_Bool`. A function designator decays only as a callee
-(`checkCallee`), so its decay is rejected here. -/
-def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
+(`checkCallee`), so its decay is rejected here. `nullSrc` says the
+operand is the null pointer constant `(void *)0` (`nullVoidConst`). -/
+def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false)
+    (nullSrc : Bool := false) : Result :=
   match k with
-  | .lvalue | .nullToPointer | .toVoid => ok
+  | .lvalue | .toVoid => ok
+  | .nullToPointer =>
+    -- The pinned frontend also gives a pointer cast of the null pointer
+    -- constant, `(void *)(void *)0`, which is a null pointer but no null
+    -- pointer constant (C17 6.3.2.3p3), as a `nullToPointer` conversion,
+    -- and types a conditional with it as an arm wrongly (6.5.15p6, #1121).
+    -- Of a pointer, only `(void *)0`'s (`nullSrc`) is the constant's
+    -- conversion; any other is refused.
+    if (src.ty matches .pointer _) && !nullSrc then
+      reject "slice.conv" loc
+        s!"a conversion from '{QualType.show src}' to '{QualType.show dst}' of a null pointer that is no null pointer constant (C17 6.3.2.3p3: only an integer constant expression of value 0, or one cast to 'void *'), such as '(void *)(void *)0', is outside the slice: the frontend takes it for a null pointer constant, and types a conditional with it as an operand wrongly (6.5.15p6, #1121)"
+    else ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion =>
     -- An identity cast of a pointer (`identityPtrCast`, #808) is a no-op.
     if intToIntConv src dst || identityPtrCast k src dst then ok
@@ -1617,7 +1637,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .labelAddr .., _ =>
     reject "slice.label-address" loc "the address of a label ('&&label', a GNU extension) is outside the slice"
   | .conv .toVoid e _ _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
-  | .conv k e _ _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
+  | .conv k e _ _ _, fl => checkConv loc k e.ty ty fl (nullVoidConst e) ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e

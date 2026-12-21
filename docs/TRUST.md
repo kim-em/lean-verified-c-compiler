@@ -248,9 +248,30 @@ C source, one trusts:
 lean-c-frontend (docs/TOOLCHAIN.md), units whose elaborated program
 behaves differently from the source, are those GNU folds the driver
 refuses on the source path for agreement with GCC (#980 and #997,
-above); there are no others. The theorems would still hold of the
+above), and #1121's. The theorems would still hold of the
 elaborated program; what would fail is applying them to the source
-text. A new one is refused by the driver with a scan of the preprocessed
+text.
+
+#1121: the frontend takes a null pointer that is no null pointer
+constant, `(void *)(void *)0` (C17 6.3.2.3p3), for one, so it types a
+conditional with it as an operand by the other operand's type rather
+than as `void *` (6.5.15p6). `1 ? &x : (void *)(void *)0` has type
+`int *` (with `int x`) where GCC's is `void *`. Where the conditional is
+evaluated, the elaborated program shows it: the operand is converted by
+`nullToPointer`, which the slice refuses of any pointer but `(void *)0`
+(`Slice.checkConv`, `slice.conv`; tests/intake/reject/null-nonconst-cond.c,
+where GCC's `+ 1` adds one byte and the frontend's four). Where only
+its type is used, the expression leaves no trace in the elaborated
+program, and nothing refuses it: the arm `_Generic` selects, the size
+`sizeof` gives (`sizeof(*(1 ? &x : (void *)(void *)0))` is 4, GCC's 1),
+the type that `typeof`/`__typeof__` names, the value of
+`__builtin_types_compatible_p`, and the alignment that `_Alignof` or
+`__alignof__` of an expression gives. Those units are compiled
+as the frontend elaborates them. No token scan refuses them: recognising
+the pattern precisely needs the typedefs (`(V)(V)0`) and the integer
+constant expressions (`(void *)(void *)(1 - 1)`) a token scan does not
+have, and refusing every conditional in those operands would also refuse
+correct code. The fix in the frontend lifts both. A new one is refused by the driver with a scan of the preprocessed
 unit's tokens until the fix that lifts it is pinned (ledger 173 F); such
 a scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
 *Frozen units*), whose intake runs no check that needs tokens

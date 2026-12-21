@@ -379,7 +379,7 @@ order = 95
 plan = "coordination-between-the-four-repositories"
 milestone = ""
 prs = []
-issues = []
+issues = [1121]
 note = "Report to lean-c-frontend if the program is valid C17 for the target."
 
 [[unblocker]]
@@ -590,6 +590,14 @@ unblocker = "d72-sequencing"
 [[rule]]
 code = "slice.pun"
 unblocker = "provenance"
+
+# A null pointer that is no null pointer constant, '(void *)(void *)0',
+# which the pinned frontend takes for one (#1121): the frontend's fix
+# lifts it, whatever the types.
+[[rule]]
+code = "slice.conv"
+match = "of a null pointer that is no null pointer constant"
+unblocker = "frontend"
 
 [[rule]]
 code = "slice.conv"

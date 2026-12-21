@@ -15611,15 +15611,27 @@ MUTATIONS += [
     dict(id="vp-align-restored",
          what="Slice.checkNode (its .conv arm): the scalar size refusal restored (before #755 PR 2), so (int *)(unsigned char *)p is refused",
          file=SLICE,
-         hunks=[("""  | .conv k e _ _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)""",
+         hunks=[("""  | .conv k e _ _ _, fl => checkConv loc k e.ty ty fl (nullVoidConst e) ++ checkExpr e (floats := fl)""",
                  """  | .conv k e _ _ _, fl =>
     (match k, QualType.slice? e.ty, QualType.slice? ty with
      | .pointerToPointer, some (.ptr t), some (.ptr d) =>
        if t != .void && t.size < d.size then
          reject "slice.conv" loc "a conversion to a pointee the intake's size check takes as larger"
        else ok
-     | _, _, _ => ok) ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)""")],
+     | _, _, _ => ok) ++ checkConv loc k e.ty ty fl (nullVoidConst e) ++ checkExpr e (floats := fl)""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="cfr-slice-null-nonconst",
+         what="Slice.checkConv: a nullToPointer conversion of a null pointer that is no null pointer constant ((void *)(void *)0) is admitted (#1121)",
+         file=SLICE,
+         hunks=[("    if (src.ty matches .pointer _) && !nullSrc then\n",
+                 "    if (src.ty matches .pointer _) && !nullSrc && false then\n")],
+         test=(INTAKE_TESTS, "null_nonconst")),
+    dict(id="cfr-slice-null-void-const",
+         what="Slice.nullVoidConst: a null pointer of any pointer type is taken for the null pointer constant (void *)0 (#1121)",
+         file=SLICE,
+         hunks=[("  | .mk (.conv .nullToPointer _ _ _ _) (.mk (.pointer (.mk .void pq _)) q _) _ _ => plainQuals q && plainQuals pq\n",
+                 "  | .mk (.conv .nullToPointer _ _ _ _) _ _ _ => true\n")],
+         test=(INTAKE_TESTS, "null_nonconst")),
     dict(id="vp-direct-lvalue",
          what="Slice.directBase: a pointer read from an object is not a recognised base, so ((unsigned char *)p)[i] is refused",
          file=SLICE,

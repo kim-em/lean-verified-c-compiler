@@ -3540,3 +3540,38 @@ theorem unproto_param_passed :
       (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
       (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel
+
+/-! ### A null pointer that is no null pointer constant (#1121) -/
+
+/-- The messages of `check`, or `none` if elaboration failed. -/
+private def msgs? (src : String) : Option (List String) :=
+  (elab? src).map fun p => (check p).toList.map (·.message)
+
+private def holds (m s : String) : Bool := (m.splitOn s).length > 1
+
+/-- A `nullToPointer` conversion of an operand of pointer type is refused
+unless the operand is `(void *)0` (`nullSrc`): the pinned frontend gives
+`(void *)(void *)0`, a null pointer but no null pointer constant (C17
+6.3.2.3p3), as one (#1121). Of an integer constant, or of `(void *)0`, it
+is admitted. -/
+theorem null_nonconst :
+    (idsOf (checkConv (at_ "t.c") .nullToPointer vpQ ipQ).rejections,
+      idsOf (checkConv (at_ "t.c") .nullToPointer vpQ ipQ (nullSrc := true)).rejections,
+      idsOf (checkConv (at_ "t.c") .nullToPointer intQ ipQ).rejections,
+      idsOf (checkConv (at_ "t.c") .nullToPointer intQ vpQ).rejections) =
+      (["slice.conv"], [], [], []) := by
+  decide +kernel
+
+/-! `(void *)(void *)0`, which the pinned frontend converts by
+`nullToPointer` and takes for a null pointer constant (#1121), is refused
+where it is converted: initialised, assigned, as a conditional's arm (in
+pointer arithmetic too) and compared; `(void *)0`, `0`, `(void *)(char *)0`
+and a conditional with `(void *)0` stay admitted. -/
+#guard ["int *p = (void *)(void *)0;", "int *p; p = (void *)(void *)0;",
+    "int *p = c ? &x : (void *)(void *)0;", "char *r = (char *)((c ? a : (void *)(void *)0) + 1);",
+    "if (&x == (void *)(void *)0) return 1;"].all
+  fun b => (msgs? s!"int x; int a[4]; int g(int c) \{ {b} return 0; }").map
+    (fun ms => ms.any (holds · "of a null pointer that is no null pointer constant")) == some true
+#guard ["int *p = (void *)0;", "int *p = 0;", "int *p = (void *)(char *)0;", "int *p = &x; int *q = c ? p : (void *)0;",
+    "if (&x == (void *)0) return 1;", "void *v = (void *)(void *)0;"].all
+  fun b => msgs? s!"int x; int a[4]; int g(int c) \{ {b} return 0; }" == some []
