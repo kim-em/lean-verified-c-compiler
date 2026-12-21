@@ -191,7 +191,7 @@ theorem freeAll_kind {bs : List BlockId} {m : Mem} {b : BlockId} {blk' : C.Block
 /-- Every live block of `m'` is a block of `m`. -/
 def AliveIn (m m' : Mem) : Prop := ∀ b blk, m'.blocks b = some blk → blk.alive = true → m.blocks b = some blk
 
-theorem Avoids.sub {ta : TA} {m m' : Mem} {R R' : Nat → Bool} {sel : BlockKind → Bool} (h : Avoids ta m R sel)
+theorem Avoids.sub {ta : TA} {m m' : Mem} {R R' : Nat → Bool} {sel : C.Block → Bool} (h : Avoids ta m R sel)
     (hm : AliveIn m m') (hR : ∀ x, R' x = true → R x = true) : Avoids ta m' R' sel := by
   intro b blk a i hb hal ho hs hta hi
   have := h b blk a i (hm b blk hb hal) hal ho hs hta hi

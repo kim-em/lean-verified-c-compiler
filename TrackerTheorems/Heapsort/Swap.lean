@@ -86,7 +86,7 @@ theorem HeapHolds.slotAt (h : HeapHolds bh M a) (hj : j < 5000) : SlotAt M bh (8
   obtain ⟨blk, hb, hok⟩ := h.readAt hj
   obtain ⟨blk', hb', hok', -⟩ := h
   rw [hb] at hb'; cases hb'
-  exact ⟨blk, hb, hok, by simp [Block.isWritable, hok'.kind]⟩
+  exact ⟨blk, hb, hok, writableBytes_of_blockConstFree (by simp [Block.isWritable, hok'.kind]) hok'.constFree _ _⟩
 
 theorem HeapHolds.bytesAt (h : HeapHolds bh M a) (hj : j < 5000) : bytesAt M bh (8 * j) 8 = some (recBytes (a j)) := by
   obtain ⟨blk, hb, -, hg⟩ := h.recAt hj
@@ -323,7 +323,7 @@ theorem exec_initT (hX : HeapCtx ⟨L, A⟩ bh) (htb : A.locals "t" = some bt) {
     Exec L E log Q (.stmt (initT l) k A stk M) := by
   have hT : L.target = Target.x86_64_linux := hX.target
   have hC : L.comps A.unit = program.composites := hX.comps
-  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol⟩ := hc
+  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol, -⟩ := hc
   have hrd : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blk off 4 4 := fun off h4 hle =>
     ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, hdv, h4, by decide, hvol⟩
   have hpv : ∀ (l₁ l₂ : SrcPos), pureVal ⟨L, A⟩ (zeroMem M bt 8)

@@ -41,7 +41,11 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hinv : TInvAt ps fl (.expr (.src e) .ret k a stk m)) (hl : LowRAt X.E fl e n code r n₁) :
     RetR r a'.fn.sig.ret ∧ r.isSome := by
-  obtain ⟨⟨_, _, _, hc, -⟩, -⟩ := hinv
+  have hinv' : ExprTAt ps fl (.src e) .ret k a := by
+    rcases hinv.1 with h | ⟨h, -⟩
+    · exact h
+    · cases h
+  obtain ⟨_, _, _, hc, -⟩ := hinv'
   have h := hc e rfl
   have hT : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
   cases fl with

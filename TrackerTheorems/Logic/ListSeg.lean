@@ -12,8 +12,9 @@ import TrackerTheorems.Logic.Stack
 The memory predicates of a singly linked list whose nodes are structures
 such as listsort.c's `struct node { unsigned long key; struct node
 *next; }` (TRACKER-THEOREMS.md, sections 1.1 and 7), each node a block of
-its own. Nothing here names an allocator: a node is any live, writable,
-non-volatile object block of the node's size whose recorded alignment is
+its own. Nothing here names an allocator: a node is any live, writable
+object block, with no volatile and no `const` bit in its declared type,
+of the node's size whose recorded alignment is
 a multiple of the node's (`NodeBlk`), shared with the environment or
 not. That last condition is the logic's: its reads (`ReadOK`) take an
 access's alignment from the block's recorded one. A block `malloc` makes
@@ -77,12 +78,12 @@ def listNode : NodeShape := ⟨16, 8, 0, 8, false, 8, 8⟩
 theorem listNode_wf : listNode.WF := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide
 
-/-- **A node's block**: live, a writable object, not volatile, of at
-least the node's size, its recorded alignment a multiple of the node's
-(module documentation). -/
+/-- **A node's block**: live, a writable object, with no volatile and no
+`const` bit in its declared type, of at least the node's size, its
+recorded alignment a multiple of the node's (module documentation). -/
 def NodeBlk (N : NodeShape) (m : Mem) (b : BlockId) : Prop :=
   ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ N.size ≤ blk.size ∧
-    N.align ∣ blk.align ∧ blk.volatile = []
+    N.align ∣ blk.align ∧ blockVolFree blk = true ∧ blockConstFree blk = true
 
 /-- A node's key. -/
 def keyAt (N : NodeShape) (m : Mem) (b : BlockId) : Option Int :=
@@ -276,10 +277,10 @@ theorem memOK (h : WrAt bs m m') (hok : MemOK m) (hs : ∀ b ∈ bs, ∀ blk, m.
 
 /-- A node stays one. -/
 theorem nodeBlk (h : WrAt bs m m') {b : BlockId} (hn : NodeBlk N m b) : NodeBlk N m' b := by
-  obtain ⟨blk, hb, ha, hk, hs, hal, hv⟩ := hn
+  obtain ⟨blk, hb, ha, hk, hs, hal, hv, hc⟩ := hn
   obtain ⟨blk', hb', he⟩ := h.flags hb
-  rw [← he] at ha hk hs hal hv
-  exact ⟨blk', hb', ha, hk, hs, hal, hv⟩
+  rw [← he] at ha hk hs hal hv hc
+  exact ⟨blk', hb', ha, hk, hs, hal, hv, hc⟩
 
 /-- Writes elsewhere leave a segment. -/
 theorem lseg (h : WrAt bs m m') {p q : Ptr} {ns : List (BlockId × Int)} (hl : LSeg N m p ns q)
@@ -294,20 +295,21 @@ section
 variable {b : BlockId}
 
 theorem NodeBlk.readAt_next (hw : N.WF) (h : NodeBlk N m b) : ReadAt m b N.nextOff 8 8 := by
-  obtain ⟨blk, hb, ha, hk, hs, hal, hv⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, hal, hv, -⟩ := h
   exact ⟨blk, hb, by decide, ha, by simp [Block.isObject, hk], by have := hw.next_le; omega,
     Nat.dvd_trans hw.nextAl hal, hw.nextAl_off, by decide, hv⟩
 
 theorem NodeBlk.slotAt_next (hw : N.WF) (h : NodeBlk N m b) : SlotAt m b N.nextOff 8 8 := by
   obtain ⟨blk, hb, hok⟩ := h.readAt_next hw
-  obtain ⟨blk', hb', -, hk, -⟩ := h
+  obtain ⟨blk', hb', -, hk, -, -, -, hc⟩ := h
   rw [hb] at hb'; cases hb'
-  exact ⟨blk, hb, hok, by simp [Block.isWritable, hk]⟩
+  exact ⟨blk, hb, hok, writableBytes_of_blockConstFree (by simp [Block.isWritable, hk]) hc _ _⟩
 
 theorem NodeBlk.slotAt_key (hw : N.WF) (h : NodeBlk N m b) : SlotAt m b N.keyOff N.keyBytes N.keyAlign := by
-  obtain ⟨blk, hb, ha, hk, hs, hal, hv⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, hal, hv, hc⟩ := h
   exact ⟨blk, hb, ⟨hw.key_pos, ha, by simp [Block.isObject, hk], by have := hw.key_le; omega,
-    Nat.dvd_trans hw.keyAl hal, hw.keyAl_off, hw.keyAl_pos, hv⟩, by simp [Block.isWritable, hk]⟩
+    Nat.dvd_trans hw.keyAl hal, hw.keyAl_off, hw.keyAl_pos, hv⟩,
+    writableBytes_of_blockConstFree (by simp [Block.isWritable, hk]) hc _ _⟩
 
 /-- **Storing a node's `next`** sets that link. -/
 theorem nextAt_setNext (hw : N.WF) (h : NodeBlk N m b) (q : Ptr) : nextAt N (storePtrMem m b N.nextOff q) b = some q :=
@@ -324,7 +326,7 @@ theorem NodeBlk.setMem {b' : BlockId} (h : NodeBlk N m b) (off : Nat) (bs : List
   by_cases e : b = b'
   · subst e
     obtain ⟨blk, hb, hr⟩ := h
-    exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes] using hr⟩
+    exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes, blockVolFree, blockConstFree] using hr⟩
   · exact h.of_blocks (setMem_blocks_ne e)
 
 /-- **Linking a node in front of a segment** by storing its `next`: the

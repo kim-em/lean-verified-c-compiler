@@ -342,9 +342,9 @@ other premises. -/
 theorem nextCell_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : NextCell 0 m₁ 1 := by
-  obtain ⟨blk, hb, hi, hk, hal, hsh, -⟩ := init_next hm
+  obtain ⟨blk, hb, hi, hk, hal, hsh, -, hcf⟩ := init_next hm
   have hb₁ := Top.keep_after hok hops hr hb (.inr hsh) (by rw [hi.owner]; simp)
-  exact ⟨init_next_cell hi hk hal hb₁, blk, hb₁, hsh⟩
+  exact ⟨init_next_cell hi hk hal hcf hb₁, blk, hb₁, hsh⟩
 
 /-- **The memory at `main`'s entry**: the environment's operations on a
 startup memory before the call in leave `main`'s precondition. -/

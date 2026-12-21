@@ -89,17 +89,14 @@ memory bridge it is a fixed range of the function's frame. -/
 abbrev SlotId := Nat
 
 /-- The declaration of a slot: the object's size and alignment in bytes,
-from the frontend's layout, and whether the object may be modified (a
-`const` object's block is read-only, as the C semantics' `localKind`:
-C11 6.7.3p6; its initialisation, `Instr.init`, is no modification). -/
+from the frontend's layout. Its block is `object true`, as in the C
+semantics; which of its bits may be modified is its declared type's
+(`type`, `C.Block.ConstAt`: C17 6.7.3p6; its initialisation,
+`Instr.init`, is no modification). -/
 structure SlotDecl where
   id : SlotId
   size : Nat
   align : Nat
-  writable : Bool := true
-  /-- The bytes of the object's volatile-qualified subobjects
-  (`C.volRanges`), which its block records (`C.Mem.Block.volatile`). -/
-  volatile : List (Nat × Nat)
   /-- The object is in C17 6.3.2.1p2's case, as `C.regLikeIn` takes it
   (named, not a parameter, with no alignment or initialiser, never
   addressed nor assigned to), which its block records
@@ -135,12 +132,13 @@ has no static size; its alignment is `DynDecl.align`, 16: the alignment
 V10 admits (the System V AMD64 ABI asks at least 16 of a variable length
 array; C's `vlaAlign al` is `max al 16`, so more for a stricter element
 or `_Alignas`, which V10 leaves out of the admitted slice), and its block
-has no volatile bytes (V5). `writable` is
-false for a `const` array (C's `vlaKind`). A function keeps its dynamic
+has no volatile bytes (V5). Its block is `object true` with no
+declared type (`.untyped`, docs/design/VLA.md), so every byte is
+writable: no less defined than the C semantics' block, which is `const`
+only where its instantiated type says. A function keeps its dynamic
 slots apart from its static ones (`Lc.Func.dyns`, `Cfg.Func.dyns`). -/
 structure DynDecl where
   id : SlotId
-  writable : Bool := true
   deriving DecidableEq, Repr
 
 /-- The alignment of every dynamic slot's instance: V10's 16 (the ABI's
@@ -186,14 +184,16 @@ and `fnRet` exactly for such a result. Compatible prototyped C types
 get equal marks (`Proof.Common.map_isFnPtr_compatIn`), so the calls it
 emits through them match. The strictness therefore never makes an
 admitted program less defined: the intake takes prototyped function
-types, and a type without a prototype only for a static definition of
-the unit called directly, at the definition's entry type
+types, and a type without a prototype only for a definition of the
+unit (of any linkage), called directly when called without one, at the definition's entry type
 (`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
 call; the simulation for an internal one, from C's compatibility check
-for a prototyped definition and, for a direct call of a static K&R
-definition, whose entry signature C's check of the two source types does
-not fix, from `Slice.CallDefOK` and `call_sig_def`), so a call C17 accepts as
+for a prototyped definition and, for a call of a definition without a
+prototype, whose entry signature C's check of the two source types does
+not fix, from `Slice.CallDefOK` and `call_sig_def` for a direct call
+without a prototype, and from C's argument check `ArgsOK` and
+`call_sig_old` for a prototyped call from another unit), so a call C17 accepts as
 compatible passes it: the signature check is never why such a call
 steps to `wrong`. A C17-compatible pair
 the IR would tell apart, such as an unprototyped `int pick();` against

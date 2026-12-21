@@ -104,7 +104,7 @@ theorem declVol_mA {x : String} (hx : mNames x) : declVol ⟨L, mA u b⟩ (.loca
 
 theorem mLV_w_obj (hT : L.target = Target.x86_64_linux) (hC : L.comps u = program.composites) :
     LocalObj L.target (L.comps u) (mLV "w") 8 8 := by
-  rw [hT, hC]; exact ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inl (by decide), by decide⟩
+  rw [hT, hC]; exact ⟨rfl, rfl, by decide +kernel, by decide +kernel, by decide, by decide, .inl (by decide), by decide⟩
 
 theorem mLV_total_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (mLV "total") 4 false := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
@@ -150,7 +150,7 @@ theorem cellValAt_setMem_byte {M : Mem} {b : BlockId} (hc : CellAt M b 8 8) {x :
     simp [Mem.setBytes, bytesOfInt, hk]
   rw [cellValAt_oneByte (setMem_blocks_self hb) (by simpa [Mem.setBytes] using hok.2.1)
     (by simp [Mem.setBytes, Block.isObject, hok.2.2.1]) (by simp [Mem.setBytes]; have := hok.2.2.2.1; omega)
-    (by simpa [Mem.setBytes] using hok.2.2.2.2.2.2) hct]
+    (by simpa [Mem.setBytes, blockVolFree] using hok.2.2.2.2.2.2.1) hct]
   congr 1
   simp only [intOfBytes, Bool.false_eq_true, ↓reduceIte, natOfBytes, Nat.mul_zero, Nat.add_zero, byteAt]
   rw [BitVec.extractLsb'_toNat]
@@ -197,14 +197,13 @@ theorem ptrVal_wb (hD : CellAt M b 8 8) (lw lb : SrcPos) :
   have hmp := memberPtr_w (u := u) hT hC (.inr rfl) hD
   obtain ⟨blk, hb, hok⟩ := hD
   have hde : decayExtent L (mA u b) M (.mk (.member (.mk (.var (.local "w")) tW .lvalue lw) 10 1) tB8 .lvalue lb) =
-      (8, 1) := by
+      (0, 1) := by
     have e := arrayExtent_int (T := L.target) (P := L.prog (mA u b).unit) (k := .uchar) (q := {}) (an := none)
       (n := 8) (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)
-    simp only [decayExtent, derefAddr, Ast.Expr.ty, Ast.Expr.node, QualType.ty, QualType.quals, e]
+    simp only [decayExtent, Ast.Expr.ty, Ast.Expr.node, QualType.ty, QualType.quals, e]
     rfl
   simp only [ptrVal, decayPtr]
-  simp [show runtimeArray tB8.ty = false from rfl, hde, refBlock, mA_w, hb, hmp, DecayOK, hok.2.1, Block.isObject, hok.2.2.1, show 8 ≤ blk.size from
-    hok.2.2.2.1]
+  simp [show runtimeArray tB8.ty = false from rfl, hde, refBlock, mA_w, hb, hmp, DecayOK, hok.2.1, Block.isObject, hok.2.2.1]
 
 /-- **`w.b[k]`**, for `w`'s bytes those of `x` and `k` holding `j < 8`:
 byte `j` of `x`. -/
@@ -272,7 +271,7 @@ theorem pureVal_hexArg {P : Ast.Program} {g : GlobalVar} {bh : BlockId} (hu : L.
   have hrd := pureVal_globalElem (X := ⟨L, a⟩) (m := M) (sz := 1) (sb := true) (el := hxCC) (t := hxHex)
     (pt := hxPCC) (pt' := hxPCC) (ty := hxC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false)
     (rp := []) (rp₂ := []) (n := 1) (sg := true) (al := 1) (l := lh) (l₁ := lh) (l₂ := lq) (l₃ := lq) (l₄ := lq)
-    hu hg hgt rfl rfl rfl hres hb (by rw [decayExtent_hxHex hT]; exact hok) hi (by omega) (by omega) rfl
+    hu hg hgt rfl rfl rfl hres hb (by rw [decayExtent_hxHex hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩) hi (by omega) (by omega) rfl
     (by rw [hT]; rfl)
   have hcell := cellValAt_oneByte (s := true) hb hok.1 hok.2.1 (k := d) (by omega) hvol (hc _ hd)
   have e : (((d : Nat) : Int) * (1 : Nat)).toNat = d := by omega

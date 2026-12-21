@@ -1213,8 +1213,8 @@ each function definition (`Typed.func`, `func_of`) from its
 `FunctionBodyWT` and the slice's checks of it: the objects' types, sizes
 and alignments from `Slice.checkLocal` and `Slice.checkCompObj`
 (`local_ok`), each parameter's slice type, its prototype's, from the
-judgement's `ParamsOK` (`param_slice`), or, for a static definition
-without a prototype, its parameters' declared types (`Slice.defType`;
+judgement's `ParamsOK` (`param_slice`), or, for a definition
+without a prototype (of any linkage), its parameters' declared types (`Slice.defType`;
 the slice refuses a parameter whose passed type, the promoted one, is
 another), the body's
 statements (`stmt_of`), the objects they name being in scope
@@ -1230,7 +1230,7 @@ own (`Slice.checkCallee`), is a case of the call's: it is compatible
 with the unit's declaration, `C.funCompat`, from the judgement's
 `Compatible` when the declaration and the call's type both have a
 prototype, and otherwise, for a direct call without a prototype of a
-static definition, from `Slice.unprotoCallOk`
+definition of the unit, from `Slice.unprotoCallOk`
 (`Slice.unprotoCall_compat`; `res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
@@ -1381,6 +1381,20 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   primitives reachable from the executable (PLAN.md, *Proofs*) is not
   needed for `spike_correct`; it is owed for the milestone-3 theorems and
   not written yet (see section 6).
+- **The embedded AST documents** (`ast_document%`,
+  `VerifiedCCSpec/Frontend/Embed.lean`). The contract libraries' header
+  units (`VerifiedCCSpec/C/Libc/Glibc/Headers.lean`, #238) and the
+  tracker's program modules (`TrackerTheorems/*/Program.lean`) are terms
+  that this elaborator builds from an AST document at elaboration time,
+  using the frontend's decoder (`Ast.JsonCodec.decodeString`) and freezer
+  (`LeanCFrontend.Embed.freezeLit`, `ToExpr`). The kernel checks that each
+  term is a well-typed program, not that it is the document's decoding.
+  So the decoder and freezer are trusted, and since the header units are
+  part of `VerifiedCCSpec`, they are in the specification's trusted
+  closure. That each document is the one `lean-cc` records for its source
+  on the listed headers is checked by `scripts/libc/headers.py --check`
+  (the `libc` area of `tests/run.sh`) and `scripts/tracker/theorem-ast.py
+  --check` (the `theorems` area).
 
 ## 2. Semantics
 
