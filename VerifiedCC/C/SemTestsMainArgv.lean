@@ -227,7 +227,7 @@ theorem boot_argv (E : EnvSpec) :
     ∃ a m₂, CStep (LAV) E (.start m₀ args2) none (.run (.stmt (avBody).body (.endBlock [4, 5] .stop) a [] m₂) []) ∧
       a.locals "argc" = some 4 ∧ a.locals "argv" = some 5 ∧
       m₂.Load (.int 4 true) 4 (.blk 4 0) 4 0 m₂ (.int 2) ∧ m₂.Load .ptr 8 (.blk 5 0) 5 0 m₂ (.ptr (.blk 3 0)) := by
-  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) [] (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   refine ⟨_, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
@@ -270,7 +270,7 @@ theorem vol_main_def : MainDef (LAV #[pArgc volIntTy, pArgv]) m₀ 0 (avMain #[p
 theorem vol_argc_booted (E : EnvSpec) :
     ∃ a m₂, CStep (LAV #[pArgc volIntTy, pArgv]) E (.start m₀ args2) none
       (.run (.stmt (volEntry (avBody #[pArgc volIntTy, pArgv])) (.endBlock [4, 5] .stop) a [] m₂) []) := by
-  have g1 : Grid (mA.alloc 4 4 ((LAV #[pArgc volIntTy, pArgv]).declTy 0 (pArgc volIntTy).var.type) [(0, 4)] (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+  have g1 : Grid (mA.alloc 4 4 ((LAV #[pArgc volIntTy, pArgv]).declTy 0 (pArgc volIntTy).var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   exact ⟨_, _, .boot args2_mem (startupOK_LAV _ _) vol_main_def
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
@@ -317,7 +317,7 @@ theorem startup_mem : InitMem (LAV) m₀ := by
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
-    · cases h; exact ⟨_, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    · cases h; exact ⟨_, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     · simp at h
   · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [m₀] at h1 h2
   · intro b h; rcases b with _ | b <;> simp [m₀] at h ⊢
@@ -345,7 +345,7 @@ theorem boot_no_args (E : EnvSpec) :
       m₂.Load (.int 4 true) 4 (.blk 2 0) 2 0 m₂ (.int 0) ∧ m₂.Load .ptr 8 (.blk 3 0) 3 0 m₂ (.ptr (.blk 1 0)) ∧
       m₂.Load .ptr 8 (.blk 1 0) 1 0 m₂ (.ptr (.addr 0)) := by
   have hm : ArgsMem m₀ [] mZ 1 := .mk .nil ⟨_, consistent_grid _ mZ_grid rfl⟩ (keeps_grid _ _ mZ_grid rfl)
-  have g1 : Grid (mZ.alloc 4 4 (LAV.declTy 0 pArgc.var.type) [] (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mZ_grid (by decide) (by decide) (by decide)
+  have g1 : Grid (mZ.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mZ_grid (by decide) (by decide) (by decide)
   refine ⟨⟨LAV_wf, m₀, [], startup_mem, by unfold ProgArgs.OK; decide, ⟨_, _, hm⟩, rfl⟩, _, _,
     .boot hm (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
@@ -481,7 +481,7 @@ theorem argv_str_survives (E : EnvSpec) :
         (.run (.stmt (avBody).body (.endBlock [4, 5] .stop) a [] m₂) []) ∧
       m₂.Store (.int 1 true) 1 (.blk 2 0) (.int 0x7a) 2 0 m₃ ∧
       (m₃.freeAll [4, 5]).Load (.int 1 true) 1 (.blk 2 0) 2 0 m₄ (.int 0x7a) := by
-  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) [] (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   refine ⟨_, _, _, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)

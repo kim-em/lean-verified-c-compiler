@@ -1286,7 +1286,7 @@ theorem lit_loop_new_object (E : EnvSpec) (log : List Event) (cc : Ast.Expr) (bo
 /-- The memory of the next iteration of `lit_loop_new_object`, after its
 entry into the body places the literal's new object. -/
 def nextMem : Mem :=
-  (((litMem intTy 4).freeAll [0]).alloc 4 8 (LS.declTy (actOf intTy).unit (lvOf intTy).type) [] (.object true)
+  (((litMem intTy 4).freeAll [0]).alloc 4 8 (LS.declTy (actOf intTy).unit (lvOf intTy).type) (.object true)
     .unit false).1
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9) across the iteration boundary: where the
@@ -1402,7 +1402,7 @@ not undefined. -/
 theorem lit_volatile_stuck :
     ¬ RedInSlice T (.op (litN #[st7]) volIntTy [.val .void [], op1 volIntTy]) ∧
       ¬ ∃ r' m', Red (XL volIntTy) (.op (litN #[st7]) volIntTy [.val .void [], op1 volIntTy])
-        (litMem volIntTy 4 (vol := [(0, 4)])) r' m' := by
+        (litMem volIntTy 4) r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
@@ -1474,7 +1474,7 @@ theorem stmt_expr_rmw_blocked (E : EnvSpec) (log : List Event) (c : ExprCont) (k
   | stmtExprS _ _ _ hr | call _ _ hr => simp [RExpr.rmwOpen, rmwOpenList, heldRead, hst] at hr
 
 /-- The memory after the statement expression's `int` object is placed. -/
-def mI (m : Mem) : Mem := (m.alloc 4 4 (LS.declTy (actOf intTy).unit iLv.type) [] (.object true) .unit false).1
+def mI (m : Mem) : Mem := (m.alloc 4 4 (LS.declTy (actOf intTy).unit iLv.type) (.object true) .unit false).1
 
 /-- **Entry with an object**: `({ int i = ...; ...; }) + 1`, here with
 the object `i`. Entering allocates a new block for `i` (`AllocLocals`,

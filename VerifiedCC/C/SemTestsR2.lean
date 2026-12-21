@@ -231,7 +231,7 @@ def boolParam : Param := ⟨{ name := "b", type := boolTy, align := 1, loc := de
 6.9.1p10, 6.3.1.2): `b` holds 1, a value its type can be read with. -/
 theorem knr_bool_entry (a a' : Act) (m m' : Mem) (bs : List BlockId)
     (h : BindParams L2 a m [boolParam] [.int 2] a' m' bs) :
-    ∃ blk, m'.blocks (m.alloc 1 1 (L2.declTy a.unit boolParam.var.type) [] (.object true) .unit false).2 = some blk ∧ blk.contents 0 = .int 1 := by
+    ∃ blk, m'.blocks (m.alloc 1 1 (L2.declTy a.unit boolParam.var.type) (.object true) .unit false).2 = some blk ∧ blk.contents 0 = .int 1 := by
   cases h with
   | consFlt _ _ _ _ hty => cases hty
   | cons hn hacc _ hs hrest =>
@@ -411,12 +411,11 @@ theorem extern_array_size_four :
     InitBlock LAI ⟨none, "a"⟩ (blk0 (LAI.declTy 0 gAI.type) 4 gAI.align (.object true) .env none true) := by
   have hd : LAI.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
   refine .objEnv (u := 0) (g := gAI) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ ?_ rfl ?_ rfl rfl
-    (by decide) ?_ ⟨(0, gAI), by rw [hd]; exact List.mem_singleton_self _, rfl, .inr ?_⟩
+    (by decide) ⟨(0, gAI), by rw [hd]; exact List.mem_singleton_self _, rfl, .inr ?_⟩
   · intro d hd' n hn; rw [hd, List.mem_singleton] at hd'; subst hd'; cases hn
   · intro d hd' e n hty hn; rw [hd, List.mem_singleton] at hd'; subst hd'
     cases hty; cases hn; decide
   · intro d hd'; rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _
-  · rw [hd]; rfl
   · intro d' hd'; rw [hd, List.mem_singleton] at hd'; subst hd'; rfl
 
 /-! ### Two declarations of an environment object: `a` declared (not
@@ -444,7 +443,7 @@ theorem objEnv_two {L : Linked} {u u' : Nat} (hd : L.objDecls ⟨none, "a"⟩ = 
     InitBlock L ⟨none, "a"⟩ (envA (L.declTy u' gAC.type)) := by
   have hmem : ∀ d, d ∈ L.objDecls ⟨none, "a"⟩ ↔ d = (u, gAI) ∨ d = (u', gAC) := by
     intro d; rcases hd with hd | hd <;> rw [hd] <;> simp [or_comm]
-  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ ?_ rfl ?_ (by rcases hd with hd | hd <;> rw [hd] <;> rfl) rfl (Nat.succ_pos 7) ?_
+  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ ?_ rfl ?_ (by rcases hd with hd | hd <;> rw [hd] <;> rfl) rfl (Nat.succ_pos 7)
     ⟨(u', gAC), (hmem _).2 (.inr rfl), rfl, .inl ?_⟩
   · intro d hd' n hn
     rcases (hmem d).1 hd' with rfl | rfl
@@ -455,7 +454,6 @@ theorem objEnv_two {L : Linked} {u u' : Nat} (hd : L.objDecls ⟨none, "a"⟩ = 
     · cases hty; rw [ht] at hn; cases hn; exact ⟨Nat.succ_pos 7, show 8 % 4 = 0 from rfl⟩
     · cases hty
   · intro d hd'; rcases (hmem d).1 hd' with rfl | rfl <;> exact Nat.dvd_refl _
-  · rcases hd with hd | hd <;> rw [hd] <;> simp [envA, blk0, List.flatMap, ht, hcu, hcu'] <;> decide
   · rw [ht, hcu', heu']; rfl
 
 /-- **The complete declaration's type, in either order**: in `LIC` it is
@@ -476,7 +474,7 @@ theorem objEnv_incomplete_neither_order :
     | fnUnit hd' => cases hd'
     | fnEnv hd' => exact hd' rfl
     | objUnit hd' => cases hd'
-    | objEnv _ _ _ _ _ _ _ _ _ _ hsel =>
+    | objEnv _ _ _ _ _ _ _ _ _ hsel =>
       obtain ⟨d, hd, hty, hs⟩ := hsel
       have hds : LIC.objDecls ⟨none, "a"⟩ = [(0, gAI), (1, gAC)] := rfl
       rw [hds] at hd hs
@@ -491,7 +489,7 @@ theorem objEnv_incomplete_neither_order :
     | fnUnit hd' => cases hd'
     | fnEnv hd' => exact hd' rfl
     | objUnit hd' => cases hd'
-    | objEnv _ _ _ _ _ _ _ _ _ _ hsel =>
+    | objEnv _ _ _ _ _ _ _ _ _ hsel =>
       obtain ⟨d, hd, hty, hs⟩ := hsel
       have hds : LCI.objDecls ⟨none, "a"⟩ = [(0, gAC), (1, gAI)] := rfl
       rw [hds] at hd hs
@@ -647,10 +645,10 @@ theorem call_entry_saves_arg_fp (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : L
       (.stmt addBody.body (.endBlock bs .stop) a'
         (.internal (.op compNode intTy [.loc (.blk 0 0) [], .hole [wX]]) c k actA :: stk) m') := by
   have h₁ := small_alloc mC 4 4 (L2.declTy 1 (param "a").var.type) mC_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
+  have hs₁ : Mem.Initialise (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc m1 4 4 (L2.declTy 1 (param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
-  have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
+  have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call compCallE_no_conflict (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") (fty := addTyI) (ty := intTy)
     (fn := ex (.var (.global "add"))) (args := #[ex (.intConst 40), ex (.intConst 2)]) (kids := [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) [wX]])

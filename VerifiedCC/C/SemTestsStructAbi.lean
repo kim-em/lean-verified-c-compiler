@@ -1452,7 +1452,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
           [.agg ((List.replicate 4 0).map .int)] a' m₃ bs ∧
         (m₃.blocks 1).map (fun blk => (List.range 4).map blk.contents) = some ((List.replicate 4 0).map .int) ∧
         ∀ s, ¬ Step L2u E log (.wait stk gMem) (some (.callIn 64 [.agg (List.replicate 4 0)] [] 0 0)) s := by
-  have hcons : (gMem.alloc 4 4 (L2u.declTy 1 uTy) [] (.object true) .unit false).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
+  have hcons : (gMem.alloc 4 4 (L2u.declTy 1 uTy) (.object true) .unit false).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, gMem, mem1] at hc⟩
     · by_cases h0 : b = 0
@@ -1462,7 +1462,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
         · subst h1; simp [Mem.alloc, Mem.update, gMem, mem1] at hb; subst hb
           exact ⟨by decide, by decide, by decide, fun _ h => by cases h⟩
         · simp [Mem.alloc, Mem.update, gMem, mem1, h0, h1] at hb
-    · have hb01 : ∀ x, (gMem.alloc 4 4 (L2u.declTy 1 uTy) [] (.object true) .unit false).1.blocks x ≠ none → x = 0 ∨ x = 1 := by
+    · have hb01 : ∀ x, (gMem.alloc 4 4 (L2u.declTy 1 uTy) (.object true) .unit false).1.blocks x ≠ none → x = 0 ∨ x = 1 := by
         intro x hx; by_cases h0 : x = 0
         · exact .inl h0
         · by_cases h1 : x = 1

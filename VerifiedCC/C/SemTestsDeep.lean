@@ -44,7 +44,7 @@ def dLdbl : LeanCFrontend.Ast.QualType := .mk (.float .longDouble) {} none
 a recursion, each of declared type `int`. -/
 def stack : Nat → Mem
   | 0 => Mem.empty
-  | n + 1 => ((stack n).alloc 4 4 (LDeep.declTy 0 (.mk (.int .int) {} none)) [] (.object true) .unit false).1
+  | n + 1 => ((stack n).alloc 4 4 (LDeep.declTy 0 (.mk (.int .int) {} none)) (.object true) .unit false).1
 
 theorem stack_next : ∀ n, (stack n).next = n
   | 0 => rfl

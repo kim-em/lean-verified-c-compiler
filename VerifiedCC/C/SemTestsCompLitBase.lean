@@ -42,12 +42,12 @@ def XL (ty : QualType) : Ctx := { L := LS, act := actOf ty }
 
 /-- The literal's block, holding `bytes`: of the declared type `ty` in
 unit 0 of `L`, as `AllocLocals` gives it, of `ty`'s `size`, aligned to
-`al` (by default 8, `lvOf`'s), read-only unless `w` (a `const` literal),
-with the volatile bytes `vol`. -/
+`al` (by default 8, `lvOf`'s), read-only unless `w` (a `const` literal);
+its volatile bits are `ty`'s. -/
 def litBlk (ty : QualType) (size : Nat) (bytes : Nat → AByte) (w : Bool := true) (L : Linked := LS)
-    (al : Nat := 8) (vol : List (Nat × Nat) := []) : Block :=
+    (al : Nat := 8) : Block :=
   { size, align := al, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object w, volatile := vol, owner := .unit, ty := L.declTy 0 ty }
+    died := none, kind := .object w, owner := .unit, ty := L.declTy 0 ty }
 
 /-- `i`, block 1: an `int` of unit 0 of `L`, holding 0. -/
 def iBlk (L : Linked := LS) : Block :=
@@ -61,9 +61,8 @@ def memOf (b0 : Block) (L : Linked := LS) : Mem :=
 
 /-- The fresh literal of type `ty` (`size` bytes, indeterminate, see
 `litBlk`) in block 0, and `i` in block 1. -/
-def litMem (ty : QualType) (size : Nat) (w : Bool := true) (L : Linked := LS) (al : Nat := 8)
-    (vol : List (Nat × Nat) := []) : Mem :=
-  memOf (litBlk ty size (fun _ => .undef) w L al vol) L
+def litMem (ty : QualType) (size : Nat) (w : Bool := true) (L : Linked := LS) (al : Nat := 8) : Mem :=
+  memOf (litBlk ty size (fun _ => .undef) w L al) L
 
 def litN (steps : Array InitStep) : ExprNode := .compoundLit litName steps
 def litSrc (ty : QualType) (steps : Array InitStep) : RExpr := .src (.mk (litN steps) ty .lvalue default)
