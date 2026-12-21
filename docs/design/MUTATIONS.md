@@ -1489,6 +1489,10 @@ view*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
 | `c-237-view-mask` | C/Env | Mem.sharedView: a byte with no integer value reads as 0 instead of being masked | C/SemTestsEnvMem `view_masks_undef` | not measured |
 | `c-237-ptr-addr` | C/Env | Mem.ptrView: a pointer into a private block discloses its address | C/SemTestsEnvMem `view_frag_private_addr` | not measured |
 | `c-237-va-bounds` | C/Env | Mem.sharedView: a variadic slot record outside its shared object is in the view | C/SemTestsEnvMem `view_va_outside` | not measured |
+| `c-1072-fn-name` | C/Env | Block.shKind: a function block's name is erased from the view | C/SemTestsEnvMem `toplevel_admitted_ok` | not measured |
+| `c-1072-fn-unit` | C/Env | Block.shKind: a function block's defining unit is erased from the view | C/SemTestsEnvMem `toplevel_static_unit` | not measured |
+| `c-1072-va-slot-fn` | C/Env | Mem.sharedView: a variadic slot record in a function block is in the view | C/SemTestsEnvMem `view_va_function` | not measured |
+| `c-1072-va-live-fn` | C/Env | Mem.sharedView: a live va_list mark in a function block is in the view | C/SemTestsEnvMem `view_va_function` | not measured |
 
 ### Milestone 3, the linked file
 

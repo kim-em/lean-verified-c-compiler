@@ -61,7 +61,11 @@ earlier `SemTests*.lean`, though this file also imports
   one name in different units, it admits only the one whose unit it names
   (`toplevel_static_unit`); an environment-defined function is in the
   view with no unit (`view_env_fn`); a `va_list` record in a function
-  block is not in the view (`view_va_function`). A top-level contract that
+  block is not in the view (`view_va_function`), and a live `va_list` in
+  an object is when it fits (`view_va_live`); a function pointer's view
+  names the function (`argView_fn`); a function the call in's own read
+  shares is named in the view the check sees (`toplevel_shared_by_read`).
+  A top-level contract that
   ignores the view gives the same verdict at any two memories with the
   same projected history (`toplevel_view_free`).
 
@@ -298,17 +302,20 @@ theorem view_va_outside : (∀ s, ¬ vaMemOut.sharedView.vaSlot 0x1010 s) ∧ ¬
     obtain ⟨-, rfl⟩ := mem1_blocks hb'
     simp [blk0] at hra; subst hra; simp [blk0] at ha hlt
 
-/-- A slot record and a live `va_list` mark at offset 0 of a 24-byte
-shared function block at 64 (no function block is that large; the record
-is placed only to reach the kind check). -/
-def vaMemFn : Mem :=
-  { mem1 (blk0 .untyped 24 1 (.function (some 0) "g") .unit (some 64) true) with
+/-- A slot record and a live `va_list` mark at offset 0 of a shared
+function block at 64, of the function of unit `uo` (or the environment's).
+Startup gives a function block size 1 (`InitBlock`); this one is a
+synthetic 24-byte block, so that both records are within its bounds. -/
+def vaMemFn (uo : Option Nat) : Mem :=
+  { mem1 (blk0 .untyped 24 1 (.function uo "g") .unit (some 64) true) with
     vaSlots := fun b o => if b = 0 ∧ o = 0 then some (0, .int .int, 8, 48, 0, 4) else none,
     vaLive := fun b o => b = 0 ∧ o = 0 }
 
-/-- **A `va_list` record in a function block is not in the view**: the
-records are within its bounds, so only its kind excludes them. -/
-theorem view_va_function : (∀ s, ¬ vaMemFn.sharedView.vaSlot 64 s) ∧ ¬ vaMemFn.sharedView.vaLive 64 := by
+/-- **A `va_list` record in a function block is not in the view**, a
+unit's function or the environment's: the records are within its
+bounds, so only its kind excludes them. -/
+theorem view_va_function (uo : Option Nat) :
+    (∀ s, ¬ (vaMemFn uo).sharedView.vaSlot 64 s) ∧ ¬ (vaMemFn uo).sharedView.vaLive 64 := by
   refine ⟨?_, ?_⟩
   · rintro s ⟨b, B, _, _, _, _, _, _, _, hb, -, -, -, -, hk⟩
     obtain ⟨blk, a, hb', -, -, -, rfl⟩ := shBlock?_eq hb
@@ -318,6 +325,20 @@ theorem view_va_function : (∀ s, ¬ vaMemFn.sharedView.vaSlot 64 s) ∧ ¬ vaM
     obtain ⟨blk, a, hb', -, -, -, rfl⟩ := shBlock?_eq hb
     obtain ⟨-, rfl⟩ := mem1_blocks hb'
     exact hk _ _ rfl
+
+/-- A live `va_list` mark at offset 0 of an `n`-byte shared object at
+`0x1000`. -/
+def vaMemLive (n : Nat) : Mem :=
+  { mem1 (blk0 .untyped n 8 (.object true) .unit (some 0x1000) true) with vaLive := fun b o => b = 0 ∧ o = 0 }
+
+/-- **A live `va_list` in a shared object is in the view, by address**,
+when its 24 bytes are inside the object: at 24 bytes, not at 23. -/
+theorem view_va_live : (vaMemLive 24).sharedView.vaLive 0x1000 ∧ ¬ (vaMemLive 23).sharedView.vaLive 0x1000 := by
+  refine ⟨⟨0, ⟨0x1000, 24, .object true .unit⟩, 0, rfl, rfl, by simp [vaMemLive], by decide, fun _ _ => nofun⟩, ?_⟩
+  rintro ⟨b, B, off, hb, ha, hl, hlt, -⟩
+  obtain ⟨blk, a, hb', -, -, hra, rfl⟩ := shBlock?_eq hb
+  obtain ⟨-, rfl⟩ := mem1_blocks hb'
+  simp [blk0] at hra; subst hra; simp [blk0] at ha hlt
 
 /-! ### `strlen`: a result read from memory -/
 
@@ -963,6 +984,43 @@ theorem memG_memGh_view : memG.sharedView ≠ memGh.sharedView := by
   intro h
   have : FnAt memGh.sharedView 64 (some 0) "g" := h ▸ ⟨⟨64, 1, .function (some 0) "g"⟩, ⟨0, rfl⟩, rfl, rfl⟩
   exact absurd (memGh_fn this) (by decide)
+
+/-- **A pointer to a function, passed or in an aggregate's bytes, shows
+the function** (`Mem.ptrView`): its address and its block, with the
+defining unit and the name. -/
+theorem argView_fn :
+    memG.argView (.ptr (.blk 0 0)) = .ptr ⟨some 64, [⟨64, 1, .function (some 0) "g"⟩]⟩ ∧
+      memG.argView (.agg [.frag (.blk 0 0) 0]) = .agg [.frag ⟨some 64, [⟨64, 1, .function (some 0) "g"⟩]⟩ 0] := by
+  constructor <;> simp [Mem.argView, Mem.byteView, Mem.ptrView, Mem.norm, Mem.shBlock?, mem2, gBlk, blk0, Block.shKind]
+
+/-- **A function the call in's own operations share is named in the view
+the check sees** (`Step.callIn` judges `ContractOK` at the memory after
+the operations): the static `f` of `SemTestsCallInVis`, private before
+the environment reads the buffer holding a pointer to it, shared after
+(`read_shares`). With `f` admitted, the call in is allowed after the
+read and refused before it. -/
+theorem toplevel_shared_by_read :
+    ContractOK SemTestsCallInVis.LF (admitE SemTestsCallInVis.LF [⟨some 0, "f"⟩]) log SemTestsCallInVis.m₂ []
+        (.callIn 64 [] [.read 128 64] 0 0) ∧
+      ¬ ContractOK SemTestsCallInVis.LF (admitE SemTestsCallInVis.LF [⟨some 0, "f"⟩]) log SemTestsCallInVis.m₀ []
+        (.callIn 64 [] [.read 128 64] 0 0) := by
+  refine ⟨fun fa args ops lo top h => ?_, fun h => ?_⟩
+  · cases h
+    exact ⟨_, List.mem_singleton_self _, 0, SemTestsCallInVis.fDecl, SemTestsCallInVis.fBody, rfl,
+      ⟨64, 1, .function (some 0) "f"⟩, ⟨0, rfl⟩, rfl, rfl⟩
+  · obtain ⟨s, hs, _, _, _, _, B, ⟨b, hb⟩, -, hk⟩ := h _ _ _ _ _ rfl
+    obtain ⟨blk, a, hb', -, hsh, -, rfl⟩ := shBlock?_eq hb
+    by_cases h0 : b = 0
+    · subst h0
+      simp only [SemTestsCallInVis.m₀, SemTestsCallInVis.mem, ite_true, Option.some.injEq] at hb'
+      subst hb'
+      simp [SemTestsCallInVis.fBlk] at hsh
+    · by_cases h1 : b = 1
+      · subst h1
+        simp only [SemTestsCallInVis.m₀, SemTestsCallInVis.mem, h0, ite_false, ite_true, Option.some.injEq] at hb'
+        subst hb'
+        simp [SemTestsCallInVis.bufBlk, Block.shKind] at hk
+      · simp [SemTestsCallInVis.m₀, SemTestsCallInVis.mem, h0, h1] at hb'
 
 /-- **A top-level contract that ignores the view is unaffected**: with
 nothing pending, its verdict is the same at any two memories with the
