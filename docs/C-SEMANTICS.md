@@ -6216,6 +6216,40 @@ fixed* above ([c17-1084-3](#c17-1084-3)).
   keep these formations refused until #1061 lands. (The row's name is
   #1037's, where it was first written, so that one anchor names the case.)
 
+  Conversely, where the block does have the hypothetical element's
+  bytes, the semantics judges them by the block, as any other bytes of
+  the block, since a pointer records no subobject: an access to them,
+  and the formation of a pointer one past the element where the block
+  has the whole element, are defined, subject to the access's other
+  premises (alignment, qualifiers, liveness). 6.7.2.1p18 makes both
+  undefined. <a id="c17-1037-1"></a>*More defined than C17 (6.7.2.1p18):
+  forbids* treating as unreachable an access to the hypothetical
+  element's bytes that the block has, or the formation of a pointer one
+  past that element where the block has the whole element. Two examples,
+  with different thresholds:
+  - partial bytes: in an allocation of `sizeof(struct S) + 1` bytes for
+    `struct S { int n; int a[]; }`, which on the target has `a` at offset
+    4 and size 4, so that the allocation is 5 bytes, the block has one
+    byte of the hypothetical `int`, and `__builtin_memcpy(&c, (void *)p->a, 1)` reads
+    it, while `p->a + 1` exceeds the block and stays undefined;
+  - the whole element: for a structure with an empty flexible member
+    `struct E a[]` inside an inner union that a larger union contains,
+    with storage for a whole `struct E` in the outer union, the element's
+    bytes are accessible and `p->a + 1`, one past it, is formed.
+
+  The fix, a marker that the pointer was derived from the hypothetical
+  element, which forbids those accesses and that formation, is part of
+  [#1061](https://github.com/kim-em/lean-verified-c-compiler/issues/1061).
+  It is open there how the marker crosses the foreign boundary:
+  `OfAbi.ptr` decodes a foreign pointer to the element and a foreign
+  character pointer to the same byte of an enclosing union's
+  representation (6.3.2.3p7) alike.
+  Under the intake as of 2026-12-21, which refuses an object of a
+  structure type with a flexible array member and a member selection
+  through one (`Slice.compOk`), the compiled unit cannot form a pointer
+  into the element itself, so the case needs foreign code to hand one
+  over, as for c17-1037-2.
+
 `alloca(n)` through glibc's `<alloca.h>`, a function-like macro for
 `__builtin_alloca`, expands to the frontend's `Builtin.alloca`. A call of
 `alloca` itself, written so that no macro expands (`(alloca)(n)`, C17
@@ -6479,8 +6513,35 @@ the intake and the semantics. Strict C17 rejects it at file scope
   structure or union sets all its bytes to zero in one step, its members
   (recursively, a union's first named member and the bytes beyond it)
   and its padding (6.7.9p10, p21), with the writes in the footprint byte
-  by byte, so that every scalar or bit-field it covers is written there
-  (`Red.litZeroAgg`; `lit_zero_split`). No initialiser is evaluated
+  by byte, so that every scalar it covers that is not a bit-field is
+  written there
+  (`Red.litZeroAgg`; `lit_zero_split`). A bit-field it covers is not:
+  the writes have the bytes' coordinates only (`byteWrites`), while a
+  bit-field access touches the field's bits, above every byte offset
+  (`bfTouchBase`, `bfTouch`), and `Touch.Same` matches neither with the
+  other. This holds for every bit-field the zero step initialises
+  (6.7.9p10: recursively, through structure members, array elements
+  and a union's first named member). So with `struct O { int tag;
+  struct I { unsigned b : 1; } i; }`,
+  a read of `old->i.b`, `old` pointing to an earlier instance of
+  `(struct O){ .tag = 1 }`, unsequenced with that literal evaluated
+  again, does not conflict with the zeroing of `i`, though the zero step
+  writes `b` (6.7.9p10, p21) and 6.5p2 makes the pair undefined; a write
+  of the field through the same pointer does not conflict either.
+  <a id="c17-1062-1"></a>*More defined than C17 (6.5p2): forbids*
+  treating as unreachable a read or write of a bit-field, through a
+  pointer to an earlier instance of a compound literal, unsequenced with
+  that literal's zero step over an aggregate that initialises the field
+  (a structure, a union through its first named member, or an array of
+  them, at any depth; `Red.litZeroAgg`). A bit-field of another union
+  alternative is not initialised (6.7.9p10), so the pair is defined for
+  it in C17 too. The fix is
+  [#1062](https://github.com/kim-em/lean-verified-c-compiler/issues/1062):
+  the zero step's footprint also has settled writes, at `bfTouch`'s
+  coordinates as `bfInitFoot` gives them for a field's own step, for
+  each bit-field the zero step initialises, and for no other. No accepted program reaches it: `slice.expr` refuses
+  compound literals (tests/intake/reject/complit-bitfield.c). No
+  initialiser is evaluated
   between those writes, so on a re-evaluation one reaching the earlier
   instance through a pointer sees neither a member zeroed and then zeroed
   again after it writes it, nor a union member zeroed in part
@@ -13631,7 +13692,9 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variable length arrays and `alloca`](#c17-123) | 6.7.6.2p6 | assuming that variably modified operands whose types must be compatible have equal evaluated lengths (folding a comparison, or a difference's scaling, on that assumption) |
 | [Variable length arrays and `alloca` (the `sizeof` operands the frontend does not evaluate, null designators)](#c17-1084-3) | 6.5.3.4p2, 6.5.3.2p4, 6.5.6p8 | treating as undefined, or as unreachable, a `sizeof` of VLA type whose operand is a null designator the pinned frontend erases (`sizeof *(0 ? p : 0)`, `sizeof ((Row *)0)[0]`; `SemTestsVlaFrontend.frontend_sizeof_null_cond_elided`, `SemTestsVla.vla_sizeof_null_cond_elided`): the semantics computes the size from the saved bounds |
 | [Intake refusals for VLAs (the evaluated `sizeof *p` operand, a pointer one past an inner array)](#c17-1084-1) | 6.5.6p8, 6.5.3.4p2 | treating as undefined an evaluated `sizeof *p` of VLA type whose pointer is one past an inner array and whose whole row, aligned, `Mem.Resolve` finds inside the object's live block (`int a[2][2][n]; int (*p)[n] = a[0] + 2;`; `SemTestsVla.vla_sizeof_deref_inner_one_past`) |
+| [Intake refusals for VLAs (the hypothetical element of an empty flexible array member, where the block has its bytes)](#c17-1037-1) | 6.7.2.1p18 | treating as unreachable an access to those bytes (including when the block has only part of the element), or the formation of a pointer one past the element where the block has the whole element (#1061) |
 | [Compound literals](#c17-41) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy keeps the choice, and retiring it is a later PR of its own (docs/design/C17-PROFILE.md, section 9) |
+| [Compound literals](#c17-1062-1) | 6.5p2 | treating as unreachable a read or write of a bit-field, through a pointer to an earlier instance of a compound literal, unsequenced with that literal's zero step over an aggregate that initialises the field (a structure, a union through its first named member, or an array of them, at any depth; `Red.litZeroAgg`'s writes have no bit coordinates; #1062) |
 | [Compound literals](#c17-42) | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union, or over an array of scalars (`Red.litZero` zeroes an omitted `int a[2]` member in one step, so an initialiser reaching the earlier instance never sees one element zeroed and the other still holding its old value), and splitting a string initialiser's character writes from its zero-filled tail so that a sibling initialiser runs between them (`Red.litString` writes both in one `Mem.setBytes`: on a re-evaluation of a literal whose `char a[4]` member is initialised by `"x"`, a sibling never sees the new `a[0]` with the old `a[3]`, though 6.7.9p14 and p21 do not tie the explicit characters to the implicit zeros; `Step.initString` does the same for a declared array, *Arrays initialised from a literal*), and moving a zero step relative to the explicit stores: `Red.litZero` takes only the first pending step, so on a re-evaluation of a literal with steps for `.a`, an omitted `.b` and `.c`, a sibling reading the earlier instance never sees the new `c` with the old `b`, though 6.7.9p19 does not place the implicit zero relative to the explicit stores |
 | [Compound literals](#c17-43) | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, for an omitted nested union member, leaving another member's bytes beyond the first named member unchanged (`Red.litZeroAgg` zeroes the whole union, so a previously nonzero `a[1]` of `union { unsigned char c; unsigned char a[2]; }` reads 0 after a re-evaluation, where 6.7.9p10 and p21 initialise only the first named member and padding), and, on a re-evaluation, changing the value of those bytes once they are determinate, for the bytes no step covers (a store of a different value, a fresh zero over a nonzero byte included; writing back the value a byte already holds changes nothing a read sees) |
 | [Compound literals](#c17-44) | 6.7.9p10, p23 | leaving out the start's zero write to the field bits of such a byte when an initialiser can observe it (through a pointer to an earlier instance, after a byte copy made the byte indeterminate) |
