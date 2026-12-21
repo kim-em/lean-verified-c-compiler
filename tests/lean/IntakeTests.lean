@@ -3855,6 +3855,32 @@ private def pAcc : Access := (some (true, "p"), none)
 #guard summ (.vmPtrCompoundAssign vpLv i0 bRd false) ==
   (none, none, [some "p"], false, false, 1, [(pAcc, 1), ((some (true, "b"), some 8), 1)])
 
+/-- The nested writes of `f`'s `return` value (wrapped in a `vlaExit`
+when the function has a VLA), as `fullChecks` computes
+them (with a call, `track`): the access each writes and whether a call
+not sequenced with it may run when it does (`NestedWrite.reach`). -/
+private def retWrites? (src : String) : Option (List (Option (Bool × String) × Bool)) :=
+  (elab? src).bind fun p => (p.functions.find? (·.name == "f")).bind fun f => f.body.bind fun b =>
+    match b.body with
+    | .block _ ss => ss.findSome? fun
+      | .ret (some e) | .vlaExit _ (.ret (some e)) =>
+        some ((Expr.facts p.composites (Stmt.addrLocals b.body) true e (root := true)).nestedWrites.map
+          fun w => (w.access.1, w.reach))
+      | _ => none
+    | _ => none
+
+-- A nested `p += 1` on a pointer to a VLA (`vmPtrCompoundAssign`) beside
+-- a call `g()`, not sequenced with it (C17 6.5.2.2p10, 6.5.16.2p3): still
+-- refused (`slice.vla`), and its write is a nested write that the call
+-- may reach; with no call beside it, it is not reached.
+private def vmCallSrc : String :=
+  "int g(void); int f(int n) { int a[2][n]; int (*p)[n] = a; return ((p += 1) != a) + g(); }"
+#guard (elab? vmCallSrc).isSome
+#guard hasVla vmCallSrc
+#guard retWrites? vmCallSrc == some [(some (true, "p"), true)]
+#guard retWrites? "int g(void); int f(int n) { int a[2][n]; int (*p)[n] = a; return ((p += 1) != a) + 1; }" ==
+  some [(some (true, "p"), false)]
+
 /-! ### `prune` keeps the backing global of a retained `vmStatic` marker
 
 A system header's `h` with a block-scope `static` pointer to a VLA type,
