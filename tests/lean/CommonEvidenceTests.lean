@@ -14,6 +14,8 @@ open Driver.CommonEvidence
 open VerifiedCC.Target
 open VerifiedCC.Target.CommonEvidence
 
+namespace CommonEvidenceTests
+
 open Lean Elab Tactic in
 /-- Fails the tactic block unless `a == b`, showing both. -/
 def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
@@ -450,3 +452,5 @@ theorem collectWitness_cases : True := by
        (none, "input: e: an ELF file that is neither a relocatable object nor a shared object"),
        (none, "input: lib.a(m.o): listed as an as-needed library, but not a readable x86-64 shared object (an archive member printed after that table cannot be told from one)")]
   trivial
+
+end CommonEvidenceTests

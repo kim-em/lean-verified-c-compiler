@@ -4291,7 +4291,7 @@ MUTATIONS += [
          what="ImageCheck.model: the foreign component is linked before our units (fc :: ours), not in Main.LinkedFrom's order",
          file=IMGCHECK,
          hunks=[("symTypeProblems syms (ours ++ [fc]) ++", "symTypeProblems syms (fc :: ours) ++"),
-                ("  match link (ours ++ [fc]) envRet with", "  match link (fc :: ours) envRet with"),
+                ("  match lk (ours ++ [fc]) envRet with", "  match lk (fc :: ours) envRet with"),
                 ("      link (ours ++ [fc]) envRet = .ok L := by", "      link (fc :: ours) envRet = .ok L := by"),
                 ("        link (ours ++ [fc]) envRet = .ok L) ∧", "        link (fc :: ours) envRet = .ok L) ∧")],
          test=(IMGTESTS, "model_linkedFrom_order")),
