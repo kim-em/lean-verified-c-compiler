@@ -61,6 +61,8 @@ import TrackerTheorems.Logic.Stack
 import TrackerTheorems.Logic.Statics
 import TrackerTheorems.Logic.Top
 import TrackerTheorems.Logic.WrIn
+import TrackerTheorems.Logic.IncAsgCall
+import TrackerTheorems.Logic.IncCall1
 import TrackerTheorems.Top.Outcome
 import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.Program

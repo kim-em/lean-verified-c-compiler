@@ -251,14 +251,39 @@ theorem ready1_redexes : Redexes L a m (ready1 r t lv pT lf e fty gen ty bf v fp
 theorem ready1_reads (hfa : Reads fpa) : Reads (ready1 r t lv pT lf e fty gen ty bf v fpa).touched := by
   simpa [RExpr.touched, touchedList] using reads_append reads_nil hfa
 
+/-- An empty footprint and any other do not conflict. -/
+theorem noConflict_nil_pair {f : Footprint} : NoConflict [[], f] := by
+  rintro i j f₁ f₂ hij hi hj ⟨x, hx, y, hy, -⟩
+  match i, j, hi, hj with
+  | 0, _, hi, _ => simp at hi; subst hi; simp at hx
+  | _, 0, _, hj => simp at hj; subst hj; simp at hy
+  | 1, 1, _, _ => exact hij rfl
+  | i + 2, _, hi, _ => simp at hi
+  | _, j + 2, _, hj => simp at hj
+
+/-- The ready call has no conflict, whatever its argument's footprint:
+its designator's is empty. -/
+theorem ready1_nc : ¬ ExprConflict (ready1 r t lv pT lf e fty gen ty bf v fpa) := by
+  rintro ⟨n, ty', kids, r', e', hp, hc⟩
+  rcases ready1_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩
+  · cases he
+    obtain ⟨i, j, ki, kj, hij, hi, hj, x, hx, y, hy, -⟩ := hc.of_unseq
+    match i, j, hi, hj with
+    | 0, _, hi, _ => simp at hi; subst hi; simp [RExpr.touched] at hx
+    | _, 0, _, hj => simp at hj; subst hj; simp [RExpr.touched] at hy
+    | 1, 1, _, _ => exact hij rfl
+    | i + 2, _, hi, _ => simp at hi
+    | _, j + 2, _, hj => simp at hj
+  · cases he
+
 /-- **The steps of a call ready to be made** are its call steps. -/
-theorem step_ready1 [E.PreTrue] (hc : NotAsm c) (hfa : Reads fpa)
+theorem step_ready1 [E.PreTrue] (hc : NotAsm c)
     (hcs : ∃ l s, CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m l s)
     {l : Option Event} {s : State} (hs : Step L E log (.expr (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m) l s) :
     CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m l s := by
   have hx := ready1_redexes (L := L) (a := a) (m := m) (r := r) (t := t) (lv := lv) (pT := pT) (lf := lf) (e := e)
     (fty := fty) (gen := gen) (ty := ty) (bf := bf) (v := v) (fpa := fpa)
-  rcases step_calls hx.plug hx.plugRet (not_exprConflict_of_reads (ready1_reads hfa)) rfl hc
+  rcases step_calls hx.plug hx.plugRet ready1_nc rfl hc
       (fun _ _ _ _ _ _ _ _ _ _ _ => hcs) hs with ⟨-, r₀, x, r', m', hp, hi, hr, -⟩ | h
   · rcases ready1_plug hp with ⟨rfl, -⟩ | ⟨w, fp, rfl⟩
     · exact absurd rfl (hi.notCall _ _ _ _ _ _)
@@ -266,10 +291,10 @@ theorem step_ready1 [E.PreTrue] (hc : NotAsm c) (hfa : Reads fpa)
   · exact h
 
 /-- A call step of the ready call gives a step. -/
-theorem step_of_ready1 [E.PreTrue] (hfa : Reads fpa) {l : Option Event} {s : State}
+theorem step_of_ready1 [E.PreTrue] {l : Option Event} {s : State}
     (hcs : CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m l s) :
     Step L E log (.expr (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m) l s :=
-  .call (not_exprConflict_of_reads (ready1_reads hfa)) hcs (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
+  .call ready1_nc hcs (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
 end
 
 end VerifiedCC.Logic

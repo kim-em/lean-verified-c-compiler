@@ -38,11 +38,13 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : 
   {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
   {bf : BlockId} {v : Int} {fpa : Footprint} {c : ExprCont} {kk : Cont} {stk : List Frame}
 
-/-- **A call of `putchar`** (module documentation). -/
-theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List Event → Prop} (hW : ∀ c, PutW c → W c)
+/-- **A call of `putchar`** (module documentation), its argument's
+footprint any: an argument with a side effect, settled at the call
+(`putchar(buf[--len])`). -/
+theorem reach_putcharW [E.PreTrue] {P : List Event → Prop} {W Q : State × List Event → Prop} (hW : ∀ c, PutW c → W c)
     (hE : E.contract "putchar" = Libc.putchar)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true)
-    (hc : NotAsm c) (hfa : Reads fpa)
+    (hc : NotAsm c)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none "putchar")
     (hety : e.ty.ty = .int .int) (hsz : scalarSize L.target (.int .int) = some 4)
     (hsg : L.target.isSigned .int = true)
@@ -69,7 +71,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
         (.wait (.pending "putchar" [.mk 32 (BitVec.ofInt 32 v)] [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
           (m.bindExt "putchar" h t' knr)) := by
     intro h t' knr hx
-    refine .external .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) (by simp [Mem.norm]) hb hal hkd
+    refine .external .here rfl noConflict_nil_pair (by simp [Mem.norm]) hb hal hkd
       hx hna ?_ (by rw [hE]; trivial) hta rfl hxc (sp := 0)
     rintro ⟨t', ht', cc, rfl⟩
     have := List.mem_of_mem_drop ht'
@@ -111,9 +113,9 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
           | int hs' => rw [hsz] at hs'; cases hs'; exact ⟨⟨_, rfl⟩, _, _, _, hx, rfl⟩
       · cases he
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
-    (by simp [openLTS]) ⟨_, (_, _), step_of_ready1 hfa (hcs _ _ _ hx₀), rfl⟩ fun l s hs => ?_
+    (by simp [openLTS]) ⟨_, (_, _), step_of_ready1 (hcs _ _ _ hx₀), rfl⟩ fun l s hs => ?_
   obtain ⟨hs, hlog⟩ := hs
-  obtain ⟨⟨sp, rfl⟩, h, t', knr, hx, hs1⟩ := hinv _ _ (step_ready1 hc hfa ⟨_, _, hcs _ _ _ hx₀⟩ hs)
+  obtain ⟨⟨sp, rfl⟩, h, t', knr, hx, hs1⟩ := hinv _ _ (step_ready1 hc ⟨_, _, hcs _ _ _ hx₀⟩ hs)
   rcases s with ⟨s, lg⟩
   simp only at hs1 hlog; subst hs1; subst hlog
   simp only [Option.toList_some]
@@ -130,6 +132,26 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     simpa using hk sp h t' knr rv ops hx hr
+
+/-- **A call of `putchar`** whose argument only read (`reach_putcharW`). -/
+theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List Event → Prop} (hW : ∀ c, PutW c → W c)
+    (hE : E.contract "putchar" = Libc.putchar)
+    (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true)
+    (hc : NotAsm c) (_hfa : Reads fpa)
+    (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none "putchar")
+    (hety : e.ty.ty = .int .int) (hsz : scalarSize L.target (.int .int) = some 4)
+    (hsg : L.target.isSigned .int = true)
+    (hrt : fty.ret.ty.nonAtomic = .int .int) (hna : noAbiTy L.target fty.ret.ty = false)
+    (hok : ∃ h t' knr, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr)
+    (hcl : m.EnvClosed)
+    (hP : P log) (hP₁ : ∀ sp, P (log ++ [.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] sp]))
+    (hk : ∀ sp h t' knr rv ops, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr →
+      PutcharRet (BitVec.ofInt 32 v) rv ops →
+      Reach (openLTS L E) (fun c => P c.2) W Q
+        (.expr (.val (.int rv.toInt) fpa.settleCall) c kk a stk (m.bindExt "putchar" h t' knr),
+          log ++ [.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] sp, .extRet (some (.mk 32 rv)) ops])) :
+    Reach (openLTS L E) (fun c => P c.2) W Q (.expr (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m, log) :=
+  reach_putcharW hW hE hnr hc hblk hety hsz hsg hrt hna hok hcl hP hP₁ hk
 end
 
 /-! ### The definition of `putchar` the calls fix -/

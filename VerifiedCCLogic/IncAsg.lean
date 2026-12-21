@@ -1110,8 +1110,8 @@ theorem IAS.OK.rhs_done (hS : S.OK L a m) {kr : RExpr} (hk : PE ⟨L, a⟩ m S.R
 
 /-- The assignment's step that makes a value: the store. -/
 theorem IAS.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
-    {w : Val} (hw : S.w = w) {f₁ f₂ : Footprint} {v' : Val} {fp' : Footprint} {M' : Mem}
-    (hred : Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [.loc S.q f₁, .val w f₂]) M (.val v' fp') M') :
+    {w : Val} (hw : S.w = w) {R : Ast.Expr} {f₁ f₂ : Footprint} {v' : Val} {fp' : Footprint} {M' : Mem}
+    (hred : Red ⟨L, a⟩ (.op (.assign S.Lx R) S.ty [.loc S.q f₁, .val w f₂]) M (.val v' fp') M') :
     v' = w ∧ M' = setMem M S.bo S.off S.bs ∧ fp'.getLast? = some (asgLTouch M S.Lx S.bo S.off S.c) := by
   obtain ⟨htv, hty⟩ := hS.ty
   have ha := hS.acc
@@ -1131,8 +1131,8 @@ theorem IAS.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off
 /-- **The assignment's steps**, its operands evaluated: the store, made
 or deferred. -/
 theorem IAS.OK.red_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
-    {w : Val} (hw : S.w = w) {f₁ f₂ : Footprint} {r' : RExpr} {M' : Mem}
-    (hred : Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [.loc S.q f₁, .val w f₂]) M r' M') :
+    {w : Val} (hw : S.w = w) {R : Ast.Expr} {f₁ f₂ : Footprint} {r' : RExpr} {M' : Mem}
+    (hred : Red ⟨L, a⟩ (.op (.assign S.Lx R) S.ty [.loc S.q f₁, .val w f₂]) M r' M') :
     (∃ fp, r' = .val w fp ∧ M' = setMem M S.bo S.off S.bs) ∨
       (∃ fp, r' = .pend S.aP (.val w fp) ∧ M' = M) := by
   match r', hred with
@@ -1178,18 +1178,20 @@ theorem bfAccessed_assign {l r : Ast.Expr} {ty : QualType} {k kr : RExpr}
 
 /-- **The assignment is inert** in a memory where its object is a slot,
 when its operands, once evaluated, are `q` and `w`, and the left one's
-writes are to `I`'s variable only, not the object assigned. -/
-theorem IAS.OK.inert_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {kL kR : RExpr}
-    (hL : kL.done.isSome → ∃ fp, kL = .loc S.q fp ∧ WAt S.bx fp)
+writes are to `I`'s variable only, not the object assigned. The right
+operand's syntax `R` is any (`inert_asg` is used with `S.R` and, by
+`TrackerTheorems/Logic/IncAsgCall.lean`, with a call). -/
+theorem IAS.OK.inert_asgR (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {R : Ast.Expr}
+    {kL kR : RExpr} (hL : kL.done.isSome → ∃ fp, kL = .loc S.q fp ∧ WAt S.bx fp)
     (hLb : ∀ x c i t ks, kL ≠ .op (.bitField x c i) t ks)
-    (hR : PE ⟨L, a⟩ m S.R kR) (htR : TAvoid S.bx kR) :
-    Inert L a M (.op (.assign S.Lx S.R) S.ty [kL, kR]) := by
+    (hR : kR.done.isSome → ∃ fp, Reads fp ∧ kR = .val S.w fp) (htR : TAvoid S.bx kR) :
+    Inert L a M (.op (.assign S.Lx R) S.ty [kL, kR]) := by
   obtain ⟨htv, hty⟩ := hS.ty
   have hex : ∀ M₁, SlotAt M₁ S.bo S.off S.c.size S.alA → (∀ k ∈ [kL, kR], k.done.isSome) →
-      ∃ r' m', Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [kL, kR]) M₁ r' m' := by
+      ∃ r' m', Red ⟨L, a⟩ (.op (.assign S.Lx R) S.ty [kL, kR]) M₁ r' m' := by
     intro M₁ hs hd
     obtain ⟨f₁, rfl, hf₁⟩ := hL (hd kL (by simp))
-    obtain ⟨f₂, hf₂, rfl⟩ := hS.rhs_done hR (hd kR (by simp))
+    obtain ⟨f₂, hf₂, rfl⟩ := hR (hd kR (by simp))
     have hc := not_conflict_avoid hf₂ (fun t ht => htR t (by simpa [RExpr.touched] using ht)) hf₁
     refine ⟨_, _, .assign htv hS.acc (noConflict_pair hc.2 hc.1) (store_slot hs hS.enc) ?_⟩
     exact not_writeClash_wat (wat_append hf₁ (wat_reads hf₂)) hS.ne
@@ -1244,6 +1246,13 @@ theorem IAS.OK.inert_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off 
       | earlyVolObj hl' => simp [compoundLhs] at hl'
       | volVa hva => simp [vaAccessed] at hva
     slice := fun hs => hex _ hsl hs.1 }
+
+theorem IAS.OK.inert_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {kL kR : RExpr}
+    (hL : kL.done.isSome → ∃ fp, kL = .loc S.q fp ∧ WAt S.bx fp)
+    (hLb : ∀ x c i t ks, kL ≠ .op (.bitField x c i) t ks)
+    (hR : PE ⟨L, a⟩ m S.R kR) (htR : TAvoid S.bx kR) :
+    Inert L a M (.op (.assign S.Lx S.R) S.ty [kL, kR]) :=
+  hS.inert_asgR hsl hL hLb (hS.rhs_done hR) htR
 
 /-- A pending store of the assignment over its value is inert, in a
 memory where its object is a slot. -/
