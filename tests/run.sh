@@ -6889,6 +6889,15 @@ TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$lscr/scripts/libc/headers.py" --lean-
 if grep -q '^FAIL glibc: VerifiedCCSpec/C/Libc/Glibc/Headers.lean has a document whose digest' "$out/libc-headers-tampered.log"; then
   passes=$((passes+1)); echo "PASS libc: a tampered header module is refused"
 else fail "libc: a tampered header module is not refused: $(tail -3 "$out/libc-headers-tampered.log")"; fi
+# The library's source missing (the module itself untouched): the check
+# says it cannot read the source, rather than stopping with a traceback (#1203).
+cp "$root/VerifiedCCSpec/C/Libc/Glibc/Headers.lean" "$lscr/VerifiedCCSpec/C/Libc/Glibc/Headers.lean"
+mv "$lscr/scripts/libc/glibc.c" "$lscr/scripts/libc/glibc.c.moved"
+TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$lscr/scripts/libc/headers.py" --lean-cc "$cc" --check > "$out/libc-headers-nosrc.log" 2>&1; nrc=$?
+if [ "$nrc" -eq 1 ] && grep -q '^FAIL glibc: cannot read scripts/libc/glibc.c: ' "$out/libc-headers-nosrc.log" \
+   && ! grep -q '^Traceback' "$out/libc-headers-nosrc.log"; then
+  passes=$((passes+1)); echo "PASS libc: a missing library source is reported, not a traceback"
+else fail "libc: a missing library source is not reported (exit $nrc): $(tail -3 "$out/libc-headers-nosrc.log")"; fi
 rm -r "$lscr"
 fi # libc
 
