@@ -2736,6 +2736,29 @@ try:
                                          dict(wr_ws_, w=dict(wr_ws_["fib"], defs=["-DA", "-DB=x y", "-UC"])))
     wr_run_ = [tpm_.runnable(dict(run=True, bench=["w"]), dict(wr_ws_, w=dict(wr_ws_["fib"], defs=d_)))
                for d_ in (["-O3"], ["-std=c99"], ["-DN=1"])]
+    # A workload with a library: replay refuses it, the proof checker
+    # does not take it as run, and the page attaches no theorem to its
+    # result (one rule, so the three agree).
+    lm_ws_ = dict(wr_ws_, fib=dict(wr_ws_["fib"], libs=["-lm"]))
+    try:
+        theoremrows.workload_recipe("fib", dict(bench=["fib"]), lm_ws_)
+        lm_replay_ = None
+    except ValueError as e:
+        lm_replay_ = str(e)
+    lm_src_ = wr_ws_["fib"]["srcs"][0][1]
+    lm_thm_ = {"fib": dict(bench=["fib"], src=lm_src_, src_sha="a" * 64, defs=list(wr_ws_["fib"]["defs"]))}
+    lm_res_ = dict(name="fib", bench=["fib"], units=[lm_src_], unit_sha256=["a" * 64],
+                   defs=list(wr_ws_["fib"]["defs"]),
+                   build=dict(sources=[dict(repo=lm_src_, unit=lm_src_)], incs=[], defs=list(wr_ws_["fib"]["defs"]),
+                              flags_str=False, libs=["-lm"], gen=[], driver=[], driver_calls=None))
+    check("theorem rows: a workload with libs = [\"-lm\"] is refused by the replay, not run for the proof checker,"
+          " and its result has no theorem; without the library all three accept it",
+          lm_replay_ is not None and "libraries" in lm_replay_
+          and not tpm_.runnable(dict(run=True, bench=["fib"]), lm_ws_)
+          and gen.theorem_of(lm_thm_, lm_res_) is None
+          and theoremrows.workload_recipe("fib", dict(bench=["fib"]), wr_ws_)[0] == lm_src_
+          and tpm_.runnable(dict(run=True, bench=["fib"]), wr_ws_)
+          and gen.theorem_of(lm_thm_, dict(lm_res_, build=dict(lm_res_["build"], libs=[]))) is not None)
     dprogs_ = os.path.join(work, "dup-programs.toml")
     with open(dprogs_, "w", encoding="utf-8") as f:
         f.write(ptext_ + '\n[[program]]\nname = "fib"\ntitle = "again"\nkind = "classic"\nbench = ["fib"]\n'

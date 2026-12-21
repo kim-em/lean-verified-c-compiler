@@ -70,7 +70,8 @@ def workload_recipe(name, p, ws):
     """(source, defines) of the programs.toml row `p` (of program `name`)
     built from a bench/run.py workload (`ws`: bench/run.py's workloads,
     by name): it names exactly one, a known one, of one source of this
-    repository, with no include directories, no FLAGS_STR and defines of
+    repository, with no include directories, no FLAGS_STR, no libraries
+    (the plain recipe generate.py's attachment requires) and defines of
     MACRO_OPTION's form only (no -O, no -std: those collect.py and the
     replay fix). ValueError otherwise. The one rule the replay
     (theorem-ast.py) and the proof checker (theorem-proofs.py) apply."""
@@ -83,9 +84,9 @@ def workload_recipe(name, p, ws):
     one = (isinstance(srcs, list) and len(srcs) == 1 and isinstance(srcs[0], (list, tuple)) and len(srcs[0]) == 2
            and srcs[0][0] == "repo" and isinstance(srcs[0][1], str) and srcs[0][1]
            and not os.path.isabs(srcs[0][1]) and ".." not in srcs[0][1].split("/"))
-    if not one or w.get("incs") or w.get("flags_str"):
+    if not one or w.get("incs") or w.get("flags_str") or w.get("libs"):
         raise ValueError(f"{name}: its workload is not one source of this repository (a relative path with no"
-                         " '..') with defines only")
+                         " '..') with defines only (no include directories, FLAGS_STR or libraries)")
     if not (isinstance(defs, list) and all(isinstance(d, str) and MACRO_OPTION.fullmatch(d) for d in defs)):
         bad = [d for d in defs if not (isinstance(d, str) and MACRO_OPTION.fullmatch(d))] if isinstance(defs, list) else [defs]
         raise ValueError(f"{name}: its workload's defs give {bad[0]!r}, which is not a define (-DNAME, -DNAME=VALUE)"
