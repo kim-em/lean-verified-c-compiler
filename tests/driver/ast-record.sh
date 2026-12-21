@@ -178,11 +178,14 @@ else fail "record: source.reads of the unit with <stdint.h>"; fi
 # it, so it is not in intakeInputs.systemFiles (the two lists differ:
 # reads are files opened, C17 6.10.2p3; systemFiles are tokens' files).
 printf '#define MQ_K 7u\n' > mq.h
-printf '#include "mq.h"\nunsigned mq(void) { return MQ_K; }\n' > mq.c
+# Read twice (it has no guard) and after a header named later in order
+# (zq.h before aq.h): the list holds each file once, sorted.
+printf '#define ZQ 1\n' > zq.h; printf '#define AQ 1\n' > aq.h
+printf '#include "zq.h"\n#include "mq.h"\n#include "mq.h"\n#include "aq.h"\nunsigned mq(void) { return MQ_K + ZQ + AQ; }\n' > mq.c
 if "$cc" -c mq.c -o mq.o -fvcc-ast-record=mq.rec > c5.log 2>&1 \
-   && py 'import json; r = json.load(open("mq.rec")); rs = r["source"]["reads"]; sf = r["intakeInputs"]["systemFiles"]; assert any(f.endswith("mq.h") for f in rs), rs; assert not any(f.endswith("mq.h") for f in sf), sf'; then
-  pass "record: a quoted header of macros only is in source.reads, not in intakeInputs.systemFiles"
-else fail "record: a quoted header of macros only ($(tail -2 c5.log))"; fi
+   && py 'import json; r = json.load(open("mq.rec")); rs = r["source"]["reads"]; sf = r["intakeInputs"]["systemFiles"]; q = [f for f in rs if f.endswith(("mq.h", "zq.h", "aq.h"))]; assert len(q) == 3 and q == sorted(q) and q[0].endswith("aq.h") and q[2].endswith("zq.h"), rs; assert rs == sorted(set(rs)), rs; assert not any(f.endswith(("mq.h", "zq.h", "aq.h")) for f in sf), sf'; then
+  pass "record: quoted headers of macros only are in source.reads, each once (one read twice) and sorted (one read later named earlier), not in intakeInputs.systemFiles"
+else fail "record: quoted headers of macros only ($(tail -2 c5.log))"; fi
 # A unit whose system header has unused definitions (glibc's static inline
 # byte swaps): the intake prunes them, so the elaborated AST is not the
 # unit, and the check replays the pruning.
