@@ -22,9 +22,8 @@ global's, `lit_ne_symOf`). Every byte of its startup block is then
 volatile (`volHit_initBlock`, `Block.VolBits`): the block has the type of
 a complete declaration of the symbol (the definition's, or for an object
 no unit defines one of the declarations'), which has a volatile part as
-`g`'s does (`hasVolatile_of_compat`), so every leaf of it is volatile
-(`leaf_volatile`), and every bit of its bytes has a leaf where the type
-is covered (`Proof.CStep.hasLeaf_of_coversB`). That coverage is a
+`g`'s does (`hasVolatile_of_compat`), so every bit of its bytes is
+volatile where the type is covered (`VolWhole.volatileAt_of_coversB`). That coverage is a
 hypothesis (`VolsCovered`), not proved here: the composition point
 discharges it (`volsCovered`).
 -/
@@ -38,70 +37,7 @@ variable {prof : VerifiedCC.Target.Link.Profile}
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem VerifiedCC.Target VerifiedCC.IR VerifiedCC.Compile
   VerifiedCC.Compile.Lower VerifiedCC.Backend
-open VerifiedCC.Proof.Lower.VolWhole (hasVolatile_of_compat)
-
-/-- A subobject's own `volatile` is among its inherited qualifiers. -/
-theorem sub_quals_volatile {O : C.ObjType} {n : Nat} {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals}
-    (h : C.Sub O n p o t q) : t.quals.volatile = true → q.volatile = true := by
-  induction h with
-  | self => exact id
-  | member => intro h; simp [Quals.union, h]
-  | elem => intro h; simp [Quals.union, h]
-  | famElem => intro h; simp [Quals.union, h]
-  | famElemIn => intro h; simp [Quals.union, h]
-
-/-- In an object of a type with a volatile part (`C.hasVolatile`), every
-subobject is volatile by its inherited qualifiers, or is an array of a
-type with a volatile part. -/
-theorem sub_volatile {O : C.ObjType} {n : Nat} (hv : C.hasVolatile O.type = true) {p : List SubobjectStep}
-    {o : Nat} {t : QualType} {q : Quals} (h : C.Sub O n p o t q) :
-    q.volatile = true ∨ ((∃ e l, t.ty = .array e l) ∧ C.hasVolatile t = true) := by
-  induction h with
-  | self =>
-    rcases ht : O.type with ⟨ty, qs, w⟩
-    rw [ht] at hv
-    cases ty with
-    | array e l => exact .inr ⟨⟨e, l, rfl⟩, hv⟩
-    | _ => simp only [C.hasVolatile, Bool.or_false] at hv; exact .inl hv
-  | member _ _ _ _ ih =>
-    rcases ih with h | ⟨⟨e, l, he⟩, -⟩
-    · exact .inl (by simp [Quals.union, h])
-    · cases he
-  | @elem p o e k qa w q i sz hs _ _ ih | @famElem p o e qa w q i sz hs _ _ _ ih
-  | @famElemIn p o e qa w q i sz p' c j o' qc w' q' d _ _ _ hs _ _ _ _ ih =>
-    rcases ih with h | ⟨-, hca⟩
-    · exact .inl (by simp [Quals.union, h])
-    · simp only [C.hasVolatile, Bool.or_eq_true] at hca
-      rcases hca with hqa | hce
-      · exact .inl (by simp [Quals.union, sub_quals_volatile hs hqa])
-      · rcases he : e with ⟨ety, eq, ew⟩
-        rw [he] at hce
-        cases ety with
-        | array e' l' => exact .inr ⟨⟨e', l', rfl⟩, hce⟩
-        | _ =>
-          simp only [C.hasVolatile, Bool.or_false] at hce
-          subst he
-          exact .inl (by simp only [Quals.union, Bool.or_eq_true]; exact .inl hce)
-
-/-- Every leaf of an object of a type with a volatile part, and of some
-bytes (no reserved byte of a type of no bytes, `Leaf.tail`), is volatile. -/
-theorem leaf_volatile {O : C.ObjType} {n j k : Nat} (hv : C.hasVolatile O.type = true)
-    (h0 : O.size O.type.ty ≠ some 0) {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals}
-    (h : C.Leaf O n j k p o t q) : q.volatile = true := by
-  cases h with
-  | scalar hs hnc hna =>
-    rcases sub_volatile hv hs with h | ⟨⟨e, l, he⟩, -⟩
-    · exact h
-    · exact absurd he (hna e l)
-  | bitField hs =>
-    rcases sub_volatile hv hs with h | ⟨⟨e, l, he⟩, -⟩
-    · simp [Quals.union, h]
-    · cases he
-  | pad hs | unionRepr hs =>
-    rcases sub_volatile hv hs with h | ⟨⟨e, l, he⟩, -⟩
-    · exact h
-    · cases he
-  | tail hz => exact absurd hz h0
+open VerifiedCC.Proof.Lower.VolWhole (hasVolatile_of_compat volatileAt_of_coversB)
 
 /-- **The startup block of an object declared with a volatile part is
 volatile throughout**: in a well-formed link (`C.Linked.WF`, whose
@@ -154,12 +90,7 @@ theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.s
   refine ⟨i, 0, Nat.le_refl _, by omega, by simp, ?_⟩
   unfold C.Block.VolatileAt
   rw [hty]
-  refine ⟨hi, Proof.CStep.hasLeaf_of_coversB rfl rfl constCoverFuel hcd C.Sub.self hsz i 0 (Nat.zero_le _)
-    (by omega) (by decide), fun p o t q hl => leaf_volatile hvd ?_ hl⟩
-  have := Proof.CStep.typedSize_of_objSize (es := S.enums d.1) _ hsz
-  simp only [C.ObjType.size]
-  rw [this]
-  intro h; have := Option.some.inj h; omega
+  exact ⟨hi, volatileAt_of_coversB hvd hcd hsz hi (by decide)⟩
 
 /-- **Every volatile object the pipeline lowers is covered**: for a
 global `g` of unit `u` that the lowering keeps and lowers
