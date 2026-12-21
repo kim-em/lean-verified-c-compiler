@@ -369,20 +369,6 @@ theorem access_notFn {T : Target} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {
       cases qt <;> simp_all [C.chunkOf, isFnPtr]
   · cases hacc
 
-theorem intBytes_single {m : C.Mem} {x : C.AByte} {ints : List (BitVec 8)} (h : m.intBytes [x] = some ints) :
-    ∃ y, ints = [y] := by
-  unfold C.Mem.intBytes at h
-  cases hx : m.intByte x <;> simp [hx] at h
-  exact ⟨_, h.symm⟩
-
-theorem load_bool_val {m m' : C.Mem} {al p b off} {v : C.Val} (h : m.Load .bool al p b off m' v) :
-    v = .undef ∨ ∃ y : BitVec 8, v = .int y.toNat ∧ y.toNat ≤ 1 := by
-  cases h with
-  | mk _ _ hd =>
-    cases hd with
-    | bool _ _ hle => exact .inr ⟨_, rfl, hle⟩
-    | indet => exact .inl rfl
-
 /-- **A `_Bool` load**: the lowered load of the unsigned byte is C's
 `_Bool` load where the byte is 0 or 1, or indeterminate. Where it is
 neither, C's load is undefined (C17 6.2.6.1p5): with the addresses the
