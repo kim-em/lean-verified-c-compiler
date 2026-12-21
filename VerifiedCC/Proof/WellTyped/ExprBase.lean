@@ -146,7 +146,7 @@ theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
   unfold Slice.checkObjTy at h
   unfold ObjTy
   cases ho : Slice.QualType.object? q <;> cases hc : Slice.QualType.compObject? q <;>
-    cases hf : Slice.CType.fnPtrHeld q.ty <;> cases hf' : Slice.QualType.flt? q <;> simp_all [reject_ne]
+    cases hf : Slice.CType.fnTyOut q.ty <;> cases hf' : Slice.QualType.flt? q <;> simp_all [reject_ne]
 
 /-- A slice type of an integer type is that integer type. -/
 theorem slice_int {q : QualType} {k : IntKind} {P : Program} (h : (Slice.QualType.slice? q).isSome = true)
@@ -291,15 +291,6 @@ theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcP
   cases hf : Slice.ExprNode.forbidden? n with
   | some r => rw [hf] at h; simp [reject_append_ne'] at h
   | none => rfl
-
-/-- The right operand's check of a comparison the slice admits
-(`Slice.checkCmpR`). -/
-theorem cmpR_ok {loc : SrcPos} {a b : Expr} {r : Slice.Result}
-    (h : (Slice.checkCmpR loc a b r).rejections.isEmpty = true) : r.rejections.isEmpty = true := by
-  unfold Slice.checkCmpR at h
-  split at h
-  · simp [reject_ne] at h
-  · exact h
 
 /-- **What `checkExpr` says of one node** other than a floating constant:
 its form is in the slice, its operands' checks (`checkNode`) find

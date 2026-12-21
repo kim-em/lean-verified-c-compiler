@@ -13,8 +13,9 @@ For a seed it writes three C files:
             boundary (values, pointer identities, values behind
             pointers), writes through its value pointers, calls its
             callbacks (named functions of caller.c: calls back into the
-            other unit, without function pointers, which the first slice
-            excludes) with known arguments and checks their results;
+            other unit, by name, not through function pointers, the
+            generator's choice) with known arguments and checks their
+            results;
   probe.c   gcc-only C: calls abi_run, and every callee and callback
             again, through abi_probe_call (tests/abi/abi_asm.S), which
             puts sentinels in every callee-saved register, garbage in the

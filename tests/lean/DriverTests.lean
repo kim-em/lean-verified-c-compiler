@@ -3005,6 +3005,86 @@ theorem link_recursive : True := by
 
 /-- A C unit of tests/link-units, as text. -/
 def linkUnit (n : String) : IO String := IO.FS.readFile s!"tests/link-units/{n}.c"
+/-- **The link check judges the programs the intake accepted** (fn-ptr
+F3b-ii, for `CLinkCheck.twinUnitsOK`): every unit the driver hands to
+`CLinkCheck.problem` is a program `p` it compiled with
+`CUnit.compileProgram` (a unit compiled in the invocation, `compileToAsm`
+through `CUnit.emitText`, or `compileCSrc` for a `--c-unit` replay;
+one replayed from its record, `compileRecorded`, refused when stale; a
+frozen one, compiled from its AST record's `unit`), and a program
+`compileProgram` compiles passes the intake's check (`Compile.sourceCheck`,
+of which `Slice.check` is part). So the link check reruns the intake's
+twin sites (`Slice.twinHits`, with `used` from `Slice.defsCheck`) on the
+very program, pruned or not, the intake decided. -/
+theorem compileProgram_sourceCheck {path tag : String} {prof : VerifiedCC.C.Profile} {cm : VerifiedAsm.CodeModel}
+    {hidden : Bool} {lvl : VerifiedCC.Compile.OptLevel} {lines : Bool} {maps : List (String × String)}
+    {p : LeanCFrontend.Ast.Program} {ob : VerifiedCC.Backend.X64.Obj}
+    (h : CUnit.compileProgram path tag prof cm hidden lvl lines maps p = .ok ob) : VerifiedCC.Compile.sourceCheck p = .ok () := by
+  rw [CUnit.compileProgram_eq] at h
+  cases hs : VerifiedCC.Compile.sourceCheck p with
+  | ok u => rfl
+  | error e =>
+    simp [VerifiedCC.Compile.compileUnit, VerifiedCC.Compile.compileWith, VerifiedCC.Compile.compileWithPasses,
+      VerifiedCC.Compile.lower, hs, bind, Except.bind, Except.mapError] at h
+
+/-- The tags of the entries `CLinkCheck.fnNamed` finds in a unit, sorted. -/
+def fnNamedTags? (src : String) : Option (List String) :=
+  (elabUnit? src).map fun p =>
+    ((CLinkCheck.fnNamed p).filterMap fun c => (p.composites[c]?).bind (·.tag)).mergeSort (· ≤ ·)
+
+/-- **`CLinkCheck.fnNamed` finds every entry a site names**, one per
+round: three entries named by function types (two in one signature, one
+in a local's type) and none of an entry no function type names (`D`, an
+object pointer), nor of a member's function type (`E`'s, the walk not
+entering members); a unit naming none gives none. -/
+theorem fn_named_all : True := by
+  run_tac expectEq (fnNamedTags? ("struct A { int a; }; struct B { int b; }; struct C { int c; }; struct D { int d; }; " ++
+    "struct E { void (*m)(struct D *); }; struct D *pd; void (*p)(struct A *, struct B *); " ++
+    "int h(void) { int (*q)(struct C *) = 0; return q == 0; }")) (some ["A", "B", "C"])
+  run_tac expectEq (fnNamedTags? "struct A { int a; }; struct A *pa; int h(void) { return pa == 0; }") (some [])
+  trivial
+
+/-- **Twins across units** (fn-ptr F3b-ii, `CLinkCheck.twinUnitsOK`,
+`slice.fnptr-twin`): `struct S` of tests/link-units/twin-get.c and
+twin-call.c, each unit without a twin of its own, both naming their
+`struct S` in a function type, are refused, and so is twin-call.c with
+twin-plain-a.c, whose `struct S` no function type names; so are the untagged
+structures of sizes 4 and 12 of twin-flex-get.c and twin-flex-call.c.
+Twins no function type names link (twin-plain-a.c, twin-plain-b.c, and
+the untagged pair with no function type), and so do twins found
+compatible (one `struct S { int a; }` in both units). -/
+theorem link_twins : True := by
+  run_tac do expectEq (links? [← linkUnit "twin-get", ← linkUnit "twin-call"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "twin-call", ← linkUnit "twin-get"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "twin-flex-get", ← linkUnit "twin-flex-call"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "twin-plain-a", ← linkUnit "twin-plain-b"]) (some true)
+  -- One unit naming its entry in a function type is enough: the other
+  -- unit's twin need appear in none.
+  run_tac do expectEq (links? [← linkUnit "twin-call", ← linkUnit "twin-plain-a"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "twin-plain-a", ← linkUnit "twin-call"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "twin-get",
+    "struct S { int a; }; int (*get_f(void))(void); int g(struct S *s) { return ((int (*)(struct S *))get_f())(s); }"]) (some true)
+  run_tac expectEq (links? ["typedef struct { int n; char d[]; } A; A *pa; int ga(void) { return pa != 0; }",
+    "typedef struct { int n; char d[8]; } B; B b = { 1 }; int ga(void); int gb(void) { return b.n + ga(); }"]) (some true)
+  -- Untagged twins of other member types (`ldiv_t`- and `lldiv_t`-shaped);
+  -- unions, permuted (compatible: links) and of other member names
+  -- (refused); two pairs of which one is compatible, so that the joint
+  -- comparison fails and the pairwise one finds the incompatible one.
+  run_tac expectEq (links? ["typedef struct { long quot; long rem; } L; int f(L *); int (*g(void))(void) { return (int (*)(void))f; }",
+    "typedef struct { long long quot; long long rem; } LL; LL x = { 1, 2 };"]) (some false)
+  run_tac expectEq (links? ["union U { int a; long b; }; int f(union U *); int (*g(void))(void) { return (int (*)(void))f; }",
+    "union U { long b; int a; }; union U x = { 1 };"]) (some true)
+  run_tac expectEq (links? ["union U { int a; long b; }; int f(union U *); int (*g(void))(void) { return (int (*)(void))f; }",
+    "union U { int a; long c; }; union U x = { 1 };"]) (some false)
+  run_tac expectEq ((["struct S { int a; }; struct T { int t; }; void (*p)(struct S *, struct T *);",
+    "struct S { long b; }; struct T { int t; }; struct S s = { 1 }; struct T t = { 2 };"].mapM elabUnit?).bind CLinkCheck.problem |>.map
+      fun m => (decide ((m.splitOn "names 'struct S'").length > 1), decide ((m.splitOn "names 'struct T'").length > 1))) (some (true, false))
+  -- The refusal names the site and the other unit's twin.
+  run_tac do expectEq (((([← linkUnit "twin-get", ← linkUnit "twin-call"]).mapM elabUnit?).bind CLinkCheck.problem).map
+    fun m => (m.splitOn "whose function type names 'struct S'").length > 1 &&
+      (m.splitOn "another C unit of the link has 'struct S'").length > 1 && (m.splitOn "[slice.fnptr-twin]").length > 1) (some true)
+  trivial
+
 def incDef : String := "struct s { int x; long y; }; struct s g = { 3, 4 }; int get(void) { return g.x; }"
 def arrDef : String := "int a[2]; int get(void) { return a[0]; }"
 
@@ -3589,15 +3669,20 @@ theorem enum_second_unit : True := by
   trivial
 
 /-- Issue #111: when the units pass `wfCore`, `problem` runs only the
-enumerated-type guard and its diagnosis (`enumProblem`), not `symOK`
-over every symbol again. -/
+enumerated-type guard and the twin check (`twinUnitsOK`) and their
+diagnoses (`enumProblem`, `twinProblem`), not `symOK` over every symbol
+again. -/
 theorem problem_core_once (progs : List LeanCFrontend.Ast.Program)
     (h : CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true) :
     CLinkCheck.problem progs =
-      if CLinkCheck.enumUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then none
+      if CLinkCheck.enumUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then
+        (if CLinkCheck.twinUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then none
+         else some (CLinkCheck.twinProblem { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }))
       else some (CLinkCheck.enumProblem { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }) := by
   simp only [CLinkCheck.wfCore] at h
-  simp [CLinkCheck.problem, CLinkCheck.wfCheckWith, h]
+  simp only [CLinkCheck.problem, CLinkCheck.wfCheckWith, h, Bool.true_and]
+  cases he : CLinkCheck.enumUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } <;>
+    cases ht : CLinkCheck.twinUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } <;> simp
 
 /-- The intake's side of it (`Slice.checkLinkReach`): a function the unit
 only declares, never calls, is left to the link check; called, or

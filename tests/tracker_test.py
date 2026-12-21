@@ -63,7 +63,7 @@ DEMOS = {
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
         ("membyte", "provenance"), ("trace", "varargs-defs"), ("tagsort", "aggregates"),
-        ("qsort", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
         ("cursor", "d72-sequencing"), ("popcount", "pic"),
@@ -77,7 +77,9 @@ DEMOS = {
 # ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
 # pointer back to a structure pointer, #755 PR 3; rpn: function pointers,
-# fn-ptr F3a; mandel: double scalars,
+# fn-ptr F3a; qsort: a function-pointer parameter, fn-ptr F3b-i; visit: a
+# function pointer taking a pointer to a structure, fn-ptr F3b-ii; mandel:
+# double scalars,
 # #692's S3b; gcdkr: static K&R definitions, the functions unblocker's PR B;
 # powkr: external K&R definitions, the functions unblocker's definitions
 # without a prototype at any linkage;
@@ -92,7 +94,7 @@ DEMOS = {
 # and crc32: their sources without the options of their demos, isqrt-fp
 # and crc32-g3, which took those roles over; bytetype: a byte member read
 # through a cast, #599 C2).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
            "isqrt", "crc32", "bytetype"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
@@ -697,25 +699,32 @@ check("classify: a may_alias type (slice.may-alias, and slice.type of a may_alia
       and gen.classify("slice.type", "the type 'may_alias int' is outside the slice", rules) == "attributes")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
-check("classify: fn-ptr F3a's refusals (F3b, F5) are fn-ptr",
+check("classify: fn-ptr's refusals (F5, a member of a type outside the slice) are fn-ptr",
       ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to a function type' to 'unsigned long', "
           "from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside "
           "the slice until fn-ptr F5") == ["fn-ptr"]
-      and ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to void' to 'pointer to a function type' "
-              "of a null pointer constant '(void *)0' to a pointer to a function, which the frontend gives in place "
-              "of a null pointer constant's conversion when the constant is compared with a function pointer or cast "
-              "to one, is outside the slice until fn-ptr F3b") == ["fn-ptr"]
-      and ca_("slice.member", "a member of type 'pointer to a function type', which holds a pointer to a function, "
-              "is outside the slice until fn-ptr F3b (read, assigned, called through or addressed)") == ["fn-ptr"]
-      and ca_("slice.init", "an initialiser storing a value of type 'pointer to a function type', which holds a "
-              "pointer to a function, into a member of a structure or union, or into a subobject of one, other than as "
-              "the direct conversion of "
-              "a null pointer constant ('0', '(void *)0' or another integer constant expression of value 0), is "
-              "outside the slice until fn-ptr F3b") == ["fn-ptr"]
-      and ca_("slice.init", "the initialiser of 't' stores a value of a type holding a pointer to a function, "
-              "through any number of pointer and array layers, into a member of a structure or union, or "
-              "into a subobject of one, other than as the direct conversion of a null pointer constant ('0', "
-              "'(void *)0' or another integer constant expression of value 0), outside the slice until fn-ptr F3b") == ["fn-ptr"])
+      and ca_("slice.type", "parameter 1 has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', "
+              "which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "parameter 1 has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside "
+              "the slice") == ["fn-ptr"]
+      and ca_("slice.type", "the lvalue conversion has type 'pointer to a function type', "
+              "a pointer to a function type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "'&' has type 'pointer to pointer to a function type', which holds a pointer to a "
+              "function type: the pointer it holds points to a variadic function type, outside the slice (a call "
+              "through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "the function-to-pointer decay has type 'pointer to a function type', "
+              "a pointer to a function type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"])
+check("classify: the twin refusal (slice.fnptr-twin, fn-ptr F3b-ii) is fn-ptr's",
+      ca_("slice.fnptr-twin", "an expression has type 'pointer to a function type', whose function type names "
+          "'struct S' (defined at t.c:15:3), and the unit has another structure or union, 'struct S' (defined at "
+          "t.c:12:1), of the same tag and kind or, untagged, of the same member names, offsets and bit-field "
+          "layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call "
+          "through a pointer converted between function types naming the two may be defined in C17 where the "
+          "semantics, which compares them as distinct types when this unit is the home of the function's "
+          "definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision "
+          "72; docs/C-SEMANTICS.md, the home of an external definition)") == ["fn-ptr"])
 check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
@@ -740,28 +749,120 @@ check("classify: a pointer to a qualified function type is gnu-ext alone",
 # tests/intake/accept/fnptr-arrays2d.c is the fixed-array
 # control); `int (* volatile p)() = 0;`; a call through `int (*q)()`;
 # and `volatile F p` called.
-check("classify: a comparison of (void *)0 with a function pointer is fn-ptr",
-      ca_("slice.conv", "a comparison of the null pointer constant '(void *)0' with a pointer to a function, which "
-          "the frontend gives as the function pointer converted to 'void *' rather than as the constant's "
-          "conversion (C17 6.3.2.3p3, 6.5.9p2), is outside the slice until fn-ptr F3b") == ["fn-ptr"])
+check("classify: a qualified function type reached through a conversion between function pointer types or a "
+      "structure member is gnu-ext alone, as the type itself is",
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to const a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)), is outside the slice") == ["gnu-ext"] and
+      ca_('slice.type', "the lvalue conversion has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ["gnu-ext"])
+check("classify: a qualified function type nested in a signature or a member is gnu-ext alone; beside a "
+      "variadic reason, both are credited",
+      ca_('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to const a function type', which holds a pointer to a function type outside the slice, where it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ['gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its result has type 'pointer to const a function type', which holds a pointer to a function type outside the slice, where it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ['gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined); and it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ['fn-ptr', 'gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined); and its parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ['fn-ptr', 'gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ['gnu-ext'])
+check("classify (round 5): a conversion to or from an unprototyped pointer type is functions alone, a variadic one "
+      "fn-ptr; 'v == f' for a 'void *' v is gnu-ext; a pointer to an array of function "
+      "pointers in a structure is aggregates",
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)), is outside the slice") == ['functions'] and
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the source type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)), is outside the slice") == ['functions'] and
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)), is outside the slice") == ['fn-ptr'] and
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to void', between a pointer to a function and a pointer to an object or to void (no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ['gnu-ext'] and
+      ca_('slice.member', 'a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside) is outside the slice') == ['aggregates'] and
+      ca_('slice.type', 'pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)') == ['aggregates'])
 check("classify: an array of arrays of, or a pointer to an array of, function pointers whose function type is "
       "the slice's is aggregates, not fn-ptr; an unprototyped one keeps its other blockers",
       ca_("slice.type", "the global 'a' has type 'array of array of pointer to a function type', which holds a "
           "pointer to a function type: outside the slice, though its function type is the slice's") == ["aggregates"]
-      and ca_("slice.type", "the global 'pa' has type 'pointer to array of pointer to a function type', which "
-              "holds a pointer to a function type: outside the slice, though its function type is the slice's")
-      == ["aggregates"]
-      and ca_("slice.type", "'p' in 'main' has type 'volatile pointer to a function type', a pointer to a function "
-              "type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice "
-              "(unprototyped function types are the functions entry's)") == ["functions", "volatile"])
+      and ca_("slice.type", "the global 'p' has type 'pointer to array of pointer to a function type', which "
+              "holds a pointer to a function type: outside the slice, though its function type is the slice's") == ["aggregates"]
+      and ca_("slice.type", "the local 'p' has type 'volatile pointer to a function type', a pointer to a "
+              "function type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the "
+              "slice (unprototyped function types are the functions entry's)") == ["functions", "volatile"])
 check("classify: an unprototyped function pointer is functions alone; a fn-ptr whose function type is the "
       "slice's is not fn-ptr",
-      ca_("slice.type", "the called pointer has type 'pointer to a function type', a pointer to a function type: it "
-          "points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped "
-          "function types are the functions entry's)") == ["functions"]
-      and "fn-ptr" not in ca_("slice.type", "'p' in 'main' has type 'volatile pointer to a function type', a "
-                              "pointer to a function type: outside the slice, though its function type is the "
-                              "slice's"))
+      ca_("slice.type", "the called pointer has type 'pointer to a function type () returning int', a pointer to a "
+          "function type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice "
+          "(unprototyped function types are the functions entry's)") == ["functions"]
+      and "fn-ptr" not in ca_("slice.type", "the called pointer has type 'volatile pointer to a function type "
+                              "(int) returning int', a pointer to a function type: outside the slice, though its "
+                              "function type is the slice's"))
+check("classify: '&*' of a call returning a function pointer (#908, c17-162) is fn-ptr's alone",
+      ca_("slice.expr", "'&*' of an operand that may be a function call's result, a pointer to a function "
+          "(a call, unconverted, as the operand, a comma's right operand or a conditional's arm, whether or not that arm is evaluated), is outside the slice until the "
+          "semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no "
+          "value to dereference, defined when the value is discarded, 6.9.1p12; #908)") == ["fn-ptr"])
+check("classify: a conversion between two function pointer types, one outside the slice, is fn-ptr's, not void-ptr's",
+      ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to 'pointer "
+          "to a function type', between two pointers to function types, one of them a function type outside the "
+          "slice, is outside the slice") == ["fn-ptr"])
+# Codex round 11 on #782, from the checker's own diagnostics: a signature
+# whose only reason is an array's shape (an unknown length) is the
+# aggregates entry's, not fn-ptr's, in a type and at a cast endpoint; with
+# a variadic reason besides, fn-ptr is credited too.
+_shape_ = ("its parameter 1 has type 'pointer to array of {}', an array, or a pointer to one, of a shape outside "
+           "the slice (only arrays of fixed, positive lengths in every dimension)")
+check("classify: a function-pointer signature refused only for an array's shape is aggregates' alone",
+      ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+          + _shape_.format("pointer to a function type")) == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+              + _shape_.format("int")) == ["aggregates"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to "
+              "'pointer to a function type', between two pointers to function types, one of them a function type "
+              "outside the slice (the target type: " + _shape_.format("int") + "), is outside the slice") == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+              + _shape_.format("int") + "; and its parameter 2 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr", "aggregates"])
+# Codex round 12 on #782, from the checker's own diagnostics: an array's
+# shape or element type behind more pointers, in a result, in a nested
+# signature and in a member is not fn-ptr's; with a variadic reason besides,
+# fn-ptr is credited too; '&*' of a call returning an object pointer is
+# refused with the function-pointer one (#908).
+_r12_ = [
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its result has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of volatile int', an array, or a pointer to one, whose element type is outside the slice", ["volatile", "aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension); and its parameter 2 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)", ["fn-ptr", "aggregates"]),
+    ('slice.expr', "'&*' of an operand that may be a function call's result, a pointer (a call, unconverted, as the operand, a comma's right operand or a conditional's arm, whether or not that arm is evaluated), is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)", ["fn-ptr"]),
+]
+check("classify: round 12's array-shape, element-type, nested, member and '&*' diagnostics credit their own owners",
+      all(ca_(c_, m_) == e_ for c_, m_, e_ in _r12_))
+# Codex round 13 on #782, from the checker's own diagnostics: a volatile
+# pointer before an array is not an element's reason (the generic
+# signature reason, with volatile beside it), and a member holding such a
+# pointer credits the quoted leaf type's owners too (volatile, attributes;
+# aggregates by the quoted-type rule's over-attribution, #814; not floats,
+# whose `also` rule #1016 removed, float and double being in the slice).
+_r13_ = [
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to volatile pointer to array of int', and the function's signature holds a type outside the slice", ['fn-ptr', 'volatile', 'aggregates']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to volatile int', and the function's signature holds a type outside the slice", ['fn-ptr', 'volatile']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of volatile int', an array, or a pointer to one, whose element type is outside the slice", ['volatile', 'aggregates']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of double', an array, or a pointer to one, whose element type is outside the slice", ['aggregates']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'double', and the function's signature holds a type outside the slice", ['fn-ptr']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to aligned(16) int', and the function's signature holds a type outside the slice", ['fn-ptr', 'attributes']),
+]
+check("classify: round 13's qualified pointer before an array, and a member's quoted leaf types, credit their own owners",
+      all(ca_(c_, m_) == e_ for c_, m_, e_ in _r13_))
+# Codex round 4 on #782, from the checker's own diagnostics: a pointer to
+# a function of the slice refused for a qualifier or an array of arrays is
+# not fn-ptr's; independent signature blockers are all credited; an
+# unprototyped member is functions' alone, as a free-standing one is.
+_onlyty = ("outside the slice (only the integer types other than __int128, pointers to slice types and to "
+           "structures and unions, structures and unions, and one-dimensional arrays of them, const or not, not "
+           "volatile), though its function type is the slice's")
+_unp = ("it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped "
+        "function types are the functions entry's)")
+check("classify: a function pointer refused for a qualifier or an array of arrays, its function type the slice's, "
+      "is not fn-ptr's; independent signature blockers each count; an unprototyped member is functions'",
+      ca_("slice.type", "the global '…' has type 'volatile pointer to a function type', " + _onlyty) == ["volatile"]
+      and ca_("slice.type", "the global '…' has type 'array of array of pointer to a function type', " + _onlyty)
+      == ["aggregates"]
+      and ca_("slice.type", "the global '…' has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the "
+              "slice, where " + _unp + "; and its parameter 2 has type 'pointer to a function type', which "
+              "holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice") == ["fn-ptr", "functions"]
+      and ca_("slice.type", "the lvalue conversion has type 'pointer to a function type', a pointer to a function "
+              "type: " + _unp) == ["functions"])
 check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
@@ -1570,8 +1671,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; visit, fn-ptr F3b-ii; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1715,7 +1816,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
