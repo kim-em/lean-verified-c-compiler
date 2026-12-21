@@ -127,9 +127,9 @@ theorem pv_fillCond {j : Nat} (hc : cellVal M b 8 false 8 = some (j : Int)) (lc 
       .rvalue lc[3]!) = some (if j < 65536 then 1 else 0) :=
   pv_ltSizeof hT hc tBuf vm _ _ _ _
 
-/-- **`(unsigned char)(i * 7 + (i >> 8))`**, for `i` holding `j < 65536`:
+/-- **`(unsigned char)(i * 7 + (i >> 8))`**, for `i` holding `j`:
 `bufByte j`. -/
-theorem pv_fillVal {j : Nat} (hc : cellVal M b 8 false 8 = some (j : Int)) (hj : j < 65536) (lf : List SrcPos)
+theorem pv_fillVal {j : Nat} (hc : cellVal M b 8 false 8 = some (j : Int)) (lf : List SrcPos)
     (f₁ f₂ : Bool) :
     pureVal ⟨L, mA u b⟩ M (.mk (.conv .cast (opUL .add (opUL .mul (rdV "i" tUL lf[6]! lf[7]!) (cUA tUL 7 lf[8]! lf[9]!)
       lf[10]!) (opUL .shr (rdV "i" tUL lf[11]! lf[12]!) (cI 8 lf[13]!) lf[14]!) lf[15]!) f₁ f₂) tUC .rvalue lf[16]!) =
@@ -161,7 +161,7 @@ theorem asgL_buf (hu : L.units[u]? = some program) {bb : BlockId} (hres : L.reso
         (opUL .shr (rdV "i" tUL lf[11]! lf[12]!) (cI 8 lf[13]!) lf[14]!) lf[15]!) f₁ f₂) tUC .rvalue lf[16]!)
       bb j (.int 1 false) 1 (.int (bufByte j : Int)) ((bytesOfInt 1 (bufByte j : Int)).map VerifiedCC.Spike.AByte.int) := by
   refine asgL_int ?_ (volFree_globalElem (g := staticDef "buf") hu rfl rfl rfl rfl) rfl (access_tUC hT)
-    (hA.slot (by decide) (by omega) (Nat.one_dvd _) (Nat.one_dvd _) (by decide)) (pv_fillVal hT hc hj lf f₁ f₂)
+    (hA.slot (by decide) (by omega) (Nat.one_dvd _) (Nat.one_dvd _) (by decide)) (pv_fillVal hT hc lf f₁ f₂)
   rw [locVal_deref]
   obtain ⟨blk, hb, hok, hs⟩ := hA.decay (n' := 65536) (al := 1) (Nat.le_refl _) (Nat.one_dvd _)
   have hd : ptrVal ⟨L, mA u b⟩ M (decayG "buf" tBuf tPUC lf[0]! lf[1]!) = some (.blk bb 0) :=
