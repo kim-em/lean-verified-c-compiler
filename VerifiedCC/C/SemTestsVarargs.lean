@@ -277,11 +277,14 @@ theorem ptrToInt_slots {m m' : Mem} {p : Ptr} {v : BitVec 64} (h : m.PtrToInt p 
   | addr => rfl
   | amb he => exact expose_slots he
 
+theorem revealDead_slots {m m' : Mem} {q : Ptr} (h : m.RevealDead q m') : m'.vaSlots = m.vaSlots := by
+  cases h <;> rfl
+
 theorem exposeFrags_slots {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m bs m') : m'.vaSlots = m.vaSlots := by
   induction h with
   | nil => rfl
   | fragLive _ hp _ ih => rw [ih, ptrToInt_slots hp]
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => rw [ih, revealDead_slots hd]
   | other _ _ ih => exact ih
 
 theorem revealPtr_slots {m m' : Mem} {q : Ptr} (h : m.RevealPtr q m') : m'.vaSlots = m.vaSlots := by
@@ -294,7 +297,7 @@ theorem revealFrags_slots {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m 
   induction h with
   | nil => rfl
   | fragLive _ hp _ ih => rw [ih, revealPtr_slots hp]
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => rw [ih, revealDead_slots hd]
   | other _ _ ih => exact ih
 
 theorem decode_slots {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : Mem.Decode m c bs m' v) :

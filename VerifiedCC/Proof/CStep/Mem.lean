@@ -414,11 +414,35 @@ theorem ptrToInt_pres {m m' : Mem} {p : Ptr} {v : BitVec 64} (h : PtrToInt m p m
   | addr => exact Pres.refl m
   | amb he => exact expose_pres he
 
+/-- Revealing a dead block's address keeps the invariant, as a live
+block's reveal does (`reveal_pres`). -/
+theorem revealDead_pres {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : Pres m m' := by
+  cases h with
+  | known => exact Pres.refl m
+  | none => exact Pres.refl m
+  | other => exact Pres.refl m
+  | @fresh b _ blk a hb hal hna hv =>
+    intro hw
+    obtain ⟨-, -, hlt, pl, ⟨hc, -⟩, hpl⟩ := hv
+    have hS : Shape m (m.update b { blk with addr := some a }) :=
+      Shape.update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨hS.minv hw ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_)
+      (fun b' x hx a' ha' => ?_) hc.2.2⟩, hS.keep⟩
+    · by_cases hbb : b' = b
+      · subst hbb; rw [update_self] at hx; cases hx; exact ⟨blk, hb, rfl, rfl, rfl, .inl rfl⟩
+      · rw [update_ne _ _ hbb] at hx; exact ⟨x, hx, rfl, rfl, rfl, .inl rfl⟩
+    · by_cases hbb : b' = b
+      · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hpl
+      · rw [update_ne _ _ hbb] at hx; exact (hc.1 b' x hx).2.2.2 a' ha'
+    · by_cases hbb : b' = b
+      · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hlt
+      · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
+
 theorem exposeFrags_pres {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : Pres m m' := by
   induction h with
   | nil => exact Pres.refl _
   | fragLive _ hp _ ih => exact (ptrToInt_pres hp).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (revealDead_pres hd).trans ih
   | other _ _ ih => exact ih
 
 theorem revealPtr_pres {m m' : Mem} {p : Ptr} (h : RevealPtr m p m') : Pres m m' := by
@@ -431,7 +455,7 @@ theorem revealFrags_pres {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m'
   induction h with
   | nil => exact Pres.refl _
   | fragLive _ hp _ ih => exact (revealPtr_pres hp).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (revealDead_pres hd).trans ih
   | other _ _ ih => exact ih
 
 theorem exposeClosure_pres {roots : List Val} {m m' : Mem} (h : ExposeClosure roots m m') : Pres m m' := by

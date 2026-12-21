@@ -151,9 +151,13 @@ theorem voidptr_conversions : True := by
   run_tac expectEq (rejections "void *f(int *p) { return p; }") []
   run_tac expectEq (rejections "int f(void *p) { return *(int *)p; }") []
   run_tac expectEq (rejections "unsigned char f(int *p) { return *(unsigned char *)p; }") []
-  -- A member access through a type-changing conversion written inline is
-  -- refused (`slice.pun`); through a variable it is in.
-  run_tac expectEq (rejections "struct s { long a; }; long f(char *p) { return ((struct s *)(void *)p)->a; }") ["slice.pun"]
+  -- A byte member access through a type-changing conversion written
+  -- inline is refused (`slice.pun`); through a variable it is in. A wider
+  -- one is in since #361 P1 (`Slice.wideChunk`: the semantics reads the
+  -- classification only for a byte access).
+  run_tac expectEq (rejections "struct s { unsigned char a; }; unsigned char f(char *p) { return ((struct s *)(void *)p)->a; }") ["slice.pun"]
+  run_tac expectEq (rejections "struct s { unsigned char a; }; unsigned char f(char *p) { struct s *q = (struct s *)(void *)p; return q->a; }") []
+  run_tac expectEq (rejections "struct s { long a; }; long f(char *p) { return ((struct s *)(void *)p)->a; }") []
   run_tac expectEq (rejections "struct s { long a; }; long f(char *p) { struct s *q = (struct s *)(void *)p; return q->a; }") []
   run_tac expectEq (rejections "void f(void **pp, int *x) { *pp = x; }") []
   -- No code: the lowering keeps the value (`C.Conv.ptrToPtr`).
@@ -306,12 +310,18 @@ theorem voidptr_outside : True := by
   -- Accesses through a type-changing conversion written inline
   -- (`slice.pun`, decision 72): see `Slice.checkCondArms`.
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return *(unsigned char *)&g.i; }") ["slice.pun", "slice.union-addr"]
-  run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[0]; }") ["slice.pun"]
+  -- A byte view of a variable of a scalar type is in since #361 P1
+  -- (`Slice.varView`): the variable is its own object, which no other
+  -- declared object overlaps; a byte view of a member, of a union member
+  -- in particular, is not (above, below).
+  run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[0]; }") []
+  run_tac expectEq (rejections "struct t { unsigned i; } y; unsigned char f(void) { return ((unsigned char *)&y.i)[0]; }") ["slice.pun"]
+  run_tac expectEq (rejections "struct t { unsigned i; } y; unsigned char f(void) { return ((unsigned char *)&y)[0]; }") ["slice.pun"]
   -- Under an index other than the literal 0, `Slice.mixedConv` judges the
   -- start in array mode (`C.arrRepr` flags every non-array address, also
   -- under `0 + 0`, which designates the byte of `g.c`), and `Slice.tcIn`
   -- finds the conversion through the pointer arithmetic.
-  run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[1]; }") ["slice.pun"]
+  run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[1]; }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned char f(void) { return ((unsigned char *)&g.c)[0 + 0]; }") ["slice.pun", "slice.union-addr"]
   run_tac expectEq (rejections "unsigned char f(int *p, int i) { return ((unsigned char *)p)[i]; }") []
   -- Pointer arithmetic below the start does not hide the conversion
@@ -326,7 +336,8 @@ theorem voidptr_outside : True := by
   -- PR 3 (from `unsigned char *` to a union of alignment 4).
   run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)&g + 1 - 1))->c; }") ["slice.pun", "slice.pun", "slice.conv"]
   run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)(void *)&g.i + 1 - 1))->c; }") ["slice.pun", "slice.pun", "slice.conv", "slice.union-addr"]
-  run_tac expectEq (rejections "struct s { int a; }; int f(void *v) { return ((struct s *)v)->a; }") ["slice.pun"]
+  run_tac expectEq (rejections "struct s { int a; }; int f(void *v) { return ((struct s *)v)->a; }") []
+  run_tac expectEq (rejections "struct s { char a; }; char f(void *v) { return ((struct s *)v)->a; }") ["slice.pun"]
   run_tac expectEq (rejections "int f(void *p) { return *(int *)p; }") []
   run_tac expectEq (rejections "unsigned x; unsigned char f(void) { unsigned char *p = (unsigned char *)&x; return p[1]; }") []
   -- Refused by slice.union-addr (#279, decision 72); see #435.
@@ -342,8 +353,12 @@ theorem voidptr_outside : True := by
   -- `char *`).
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return *(unsigned char *)(char *)(void *)&g.c; }") ["slice.pun", "slice.union-addr"]
   run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)(char *)(void *)&g)->c; }") ["slice.pun", "slice.pun"]
-  run_tac expectEq (rejections "unsigned x; unsigned char *f(void) { return &*(unsigned char *)(void *)&x; }") ["slice.pun"]
-  run_tac expectEq (rejections "unsigned x; unsigned char *f(void) { return &((unsigned char *)(void *)&x)[0]; }") ["slice.pun"]
+  -- (Since #361 P1, `&*(unsigned char *)(void *)&x` and
+  -- `&((unsigned char *)(void *)&x)[0]` are in, as byte views of a
+  -- variable, `Slice.varView`; of a member they stay out.)
+  run_tac expectEq (rejections "unsigned x; unsigned char *f(void) { return &*(unsigned char *)(void *)&x; }") []
+  run_tac expectEq (rejections "unsigned x; unsigned char *f(void) { return &((unsigned char *)(void *)&x)[0]; }") []
+  run_tac expectEq (rejections "struct t { unsigned i; } y; unsigned char *f(void) { return &*(unsigned char *)(void *)&y.i; }") ["slice.pun"]
   run_tac expectEq (rejections "int *p; int *f(int k) { return *(k ? (int **)(void *)&p : &p); }") ["slice.expr"]
   run_tac expectEq (rejections "struct s { int a; }; struct s g; int x; int f(void) { return &g == (void *)&x; }") ["slice.conv"]
   -- A null pointer constant converted to a structure or union pointer is

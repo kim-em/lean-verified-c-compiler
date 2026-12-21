@@ -5324,7 +5324,7 @@ MUTATIONS += [
     dict(id="agg-b-place-hooked",
          what="Slice.d72Full: a full expression's structure assignments are not checked for their place (checkAggPlaced)",
          file=SLICE,
-         hunks=[("  d72Expr cs e ++ fullChecks cs addr e ++ checkAggPlaced e", "  d72Expr cs e ++ fullChecks cs addr e")],
+         hunks=[("  d72Expr cs conf e ++ fullChecks cs addr e ++ checkAggPlaced e", "  d72Expr cs conf e ++ fullChecks cs addr e")],
          test=(STRUCTS_TESTS, "agg_assign_placed")),
     dict(id="agg-b-place-assign-arm",
          what="Slice.ExprNode.aggPlaced: every assignment is in place (its .assign arm weakened to true)",
@@ -7178,14 +7178,12 @@ def child(start):
 
 def run(cmd, cwd, tmpdir=None):
     """CMD's exit status and output (stdout and stderr), run in CWD
-    (run_env), with TMPDIR set to TMPDIR if given, in a session of its own
-    (`child`). The output is read as UTF-8, an undecodable byte replaced
-    (U+FFFD)."""
-    env = run_env(cmd)
-    if tmpdir:
-        env = dict(env or os.environ, TMPDIR=tmpdir)
+    (run_env, child_env: TMPDIR is TMPDIR if given), in a session of its
+    own (`child`). The output is read as UTF-8, an undecodable byte
+    replaced (U+FFFD)."""
     with child(lambda: subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                        env=env, encoding="utf-8", errors="replace",  # a log: no failure
+                                        env=child_env(run_env(cmd), tmpdir), encoding="utf-8",
+                                        errors="replace",  # a log: no failure
                                         start_new_session=True)) as p:
         out, _ = p.communicate()
     return p.returncode, out
@@ -7219,11 +7217,54 @@ def pool_map(fn, items, workers):
 _SCRATCH = []  # the scratch directories scratch_dir made and remove_scratch has not removed
 
 
+SCRATCH_DEFAULT = "/var/tmp"  # disk-backed on the shared dev host, where /tmp is RAM (tmpfs); a run's copies are large
+
+
+def scratch_root():
+    """Where scratch directories go: None (left to tempfile) when TMPDIR,
+    TEMP or TMP is set and non-empty; otherwise SCRATCH_DEFAULT if it is a
+    directory this process can write and search, by its effective ids where
+    the platform allows (tempfile would usually pick /tmp on Linux), else
+    None."""
+    if any(os.environ.get(v) for v in ("TMPDIR", "TEMP", "TMP")):
+        return None
+    eff = os.access in os.supports_effective_ids
+    ok = os.path.isdir(SCRATCH_DEFAULT) and os.access(SCRATCH_DEFAULT, os.W_OK | os.X_OK, effective_ids=eff)
+    return SCRATCH_DEFAULT if ok else None
+
+
+# The directory for the children's temporary files (TMPDIR): main's
+# work/tmp once it is made, removed with the run's scratch. Its name, like
+# work/base, is reserved: no mutation may have it as its identifier.
+_CHILD_TMP = []
+RESERVED_IDS = {"base", "tmp"}
+
+
+def absolute(d):
+    """D made absolute against the working directory, its components kept
+    (no `..` collapsed, which a symbolic link before it would change)."""
+    return d if os.path.isabs(d) else os.path.join(os.getcwd(), d)
+
+
+def child_env(env=None, tmpdir=None):
+    """ENV (default os.environ) with TMPDIR set for a child process, so that
+    what it and its own children put in the temporary directory they are
+    given (Lake, Lean, the C compiler, a test) goes there: TMPDIR if
+    given, else the run's own directory (_CHILD_TMP), else where scratch
+    goes (scratch_root: /var/tmp when no TMPDIR, TEMP or TMP is set and it
+    is usable; otherwise tempfile's selection, with its cache and its
+    checks of the candidates). Every process this script starts gets its
+    environment from here."""
+    d = tmpdir or (_CHILD_TMP[-1] if _CHILD_TMP else (scratch_root() or tempfile.gettempdir()))
+    return dict(os.environ if env is None else env, TMPDIR=absolute(d))  # a child may run elsewhere
+
+
 def scratch_dir(prefix, keep=False):
-    """A new scratch directory (tempfile.mkdtemp), removed by remove_scratch
-    or, if a stop skips that (a signal at the entry to its `finally`), at
-    exit; unless KEEP (`--keep`)."""
-    d = tempfile.mkdtemp(prefix=prefix)
+    """A new scratch directory (tempfile.mkdtemp, under scratch_root). Unless
+    KEEP (`--keep`) it is registered once made, and remove_scratch tries to
+    remove it or, if a stop skips that (a signal at the entry to its
+    `finally`), the exit sweep of registered directories tries."""
+    d = absolute(tempfile.mkdtemp(prefix=prefix, dir=scratch_root()))  # TMPDIR=. gives a relative one
     if not keep:
         _SCRATCH.append(d)
     return d
@@ -7355,7 +7396,7 @@ def copied_files(root, env=None):
     directory), and a checkout whose files
     Git cannot list (a corrupt index, a malformed configuration, an owner
     Git distrusts), exit with Git's message."""
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=child_env(env))
     out = top.stdout[:-1] if top.stdout.endswith(b"\n") else top.stdout
     if top.returncode != 0 or os.path.realpath(os.fsdecode(out)) != os.path.realpath(root):
         genv = os.environ if env is None else env
@@ -7366,7 +7407,7 @@ def copied_files(root, env=None):
                  "take it for that checkout:\n"
                  + top.stderr.decode("utf-8", "replace") + (f"(Git names {os.fsdecode(out)})" if out else ""))
     r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
-                       env=env)
+                       env=child_env(env))
     if r.returncode != 0:
         sys.exit("mutation-check: git ls-files failed:\n" + r.stderr.decode("utf-8", "replace"))
     rels = (os.fsdecode(b) for b in r.stdout.split(b"\0") if b)
@@ -8128,7 +8169,7 @@ EVAL_EXEMPT = {
     ("tests/lean/FrozenKernelTests.lean", 154, "#eval show CoreM Unit from do"):
         "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
         "and throws if one is; adds nothing",
-    ("tests/lean/LogicTests.lean", 1360, "run_elab do"):
+    ("tests/lean/LogicTests.lean", 1366, "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
 }
@@ -8181,7 +8222,7 @@ def git_env():
 
 def git_no_fetch_ok():
     """Git honours GIT_NO_LAZY_FETCH (2.45 or later)."""
-    r = subprocess.run(["git", "--version"], capture_output=True, text=True, env=git_env())
+    r = subprocess.run(["git", "--version"], capture_output=True, text=True, env=child_env(git_env()))
     m = re.search(r"(\d+)\.(\d+)", r.stdout)
     return r.returncode == 0 and m is not None and (int(m.group(1)), int(m.group(2))) >= (2, 45)
 
@@ -8209,7 +8250,8 @@ def pinned_source(pins, skipped, unpinned, copied=None):
     fetch_safe = git_no_fetch_ok()
 
     def git(gitdir, *args):
-        r = subprocess.run(["git", "--no-replace-objects", "--git-dir", gitdir, *args], capture_output=True, env=env)
+        r = subprocess.run(["git", "--no-replace-objects", "--git-dir", gitdir, *args], capture_output=True,
+                           env=child_env(env))
         if r.returncode != 0:
             raise SourceError(f"git {' '.join(args)} in {gitdir}: {r.stderr.decode('utf-8', 'replace').strip()}")
         return r.stdout
@@ -9346,10 +9388,15 @@ def main(argv):
     if not muts:
         print("mutation-check: no mutation selected")
         return 0
+    reserved = sorted({m["id"] for m in muts} & RESERVED_IDS)
+    if reserved:  # a mutant's copy is work/ID, beside these
+        sys.exit("mutation-check: a mutation may not be named " + ", ".join(reserved) + " (the run's own scratch names)")
     t0 = time.time()
     work = scratch_dir("vcc-mutation-", keep=keep)
     status = 0
     try:
+        os.mkdir(os.path.join(work, "tmp"))
+        _CHILD_TMP.append(os.path.join(work, "tmp"))
         base = os.path.join(work, "base")
         try:
             make_copy(base)
@@ -9397,6 +9444,7 @@ def main(argv):
         print(f"\n{n}/{len(results)} mutants killed by their named test "
               f"({time.time() - t0:.0f}s total; logs in {work if keep else 'removed scratch dir'})")
     finally:
+        _CHILD_TMP.clear()
         if not keep:
             remove_scratch(work)
     return status
@@ -12521,21 +12569,132 @@ MUTATIONS += [
     dict(id="fl869-elem-double",
          what="QualType.elem?: double is no element, so a pointer to double is refused",
          file=SLICE,
-         hunks=[("  | .mk (.float .double) q _ => if plainQuals q then some (.flt .double) else none\n",
+         hunks=[("  | .mk (.float .double) q _ => if sliceQuals q then some (.flt .double) else none\n",
                  "  | .mk (.float .double) q _ => none\n")],
          test=(INTAKE_TESTS, "flt_ptr_slice")),
     dict(id="fl869-object-double",
          what="QualType.object?: an array of double is no object type",
          file=SLICE,
-         hunks=[("    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .double, n) else none\n",
+         hunks=[("    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .double, n) else none\n",
                  "    none\n")],
          test=(INTAKE_TESTS, "flt_array_object")),
     dict(id="fl869-object-count",
          what="QualType.object?: an array of float counts one element",
          file=SLICE,
-         hunks=[("    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .float, n) else none\n",
-                 "    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .float, 1) else none\n")],
+         hunks=[("    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .float, n) else none\n",
+                 "    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .float, 1) else none\n")],
          test=(INTAKE_TESTS, "flt_array_object")),
+    # #870: qualified floating types (sliceQuals in flt?, elem? and object?).
+    dict(id="fl870-flt-plain",
+         what="QualType.flt?: a const double is no floating type of the slice",
+         file=SLICE,
+         hunks=[("  | .mk (.float .double) q _ => if sliceQuals q then some .double else none\n",
+                 "  | .mk (.float .double) q _ => if plainQuals q then some .double else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-flt-vol",
+         what="QualType.flt?: a volatile float is a floating type of the slice",
+         file=SLICE,
+         hunks=[("  | .mk (.float .float) q _ => if sliceQuals q then some .float else none\n",
+                 "  | .mk (.float .float) q _ => if q.align == 0 then some .float else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-elem-vol",
+         what="QualType.elem?: a volatile float is an element, so a pointer to volatile float is admitted",
+         file=SLICE,
+         hunks=[("  | .mk (.float .float) q _ => if sliceQuals q then some (.flt .float) else none\n",
+                 "  | .mk (.float .float) q _ => if q.align == 0 then some (.flt .float) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-object-vol",
+         what="QualType.object?: an array of volatile double is an object type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .double, n) else none\n",
+                 "    if sliceQuals q && q'.align == 0 && n > 0 then some (.flt .double, n) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-elem-plain",
+         what="QualType.elem?: a const double is no element, so a pointer to const double is refused",
+         file=SLICE,
+         hunks=[("  | .mk (.float .double) q _ => if sliceQuals q then some (.flt .double) else none\n",
+                 "  | .mk (.float .double) q _ => if plainQuals q then some (.flt .double) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-object-plain",
+         what="QualType.object?: an array of const float is no object type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .float, n) else none\n",
+                 "    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .float, n) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-flt-float-plain",
+         what="QualType.flt?: a const float is no floating type of the slice",
+         file=SLICE,
+         hunks=[("  | .mk (.float .float) q _ => if sliceQuals q then some .float else none\n",
+                 "  | .mk (.float .float) q _ => if plainQuals q then some .float else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    # Codex #1016 round 3: the remaining one-arm weakenings, and the
+    # alignment conjunct alone (the volatile guard kept).
+    dict(id="fl870-elem-float-plain",
+         what="QualType.elem?: a const float is no element, so a pointer to const float is refused",
+         file=SLICE,
+         hunks=[("  | .mk (.float .float) q _ => if sliceQuals q then some (.flt .float) else none\n",
+                 "  | .mk (.float .float) q _ => if plainQuals q then some (.flt .float) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-object-double-plain",
+         what="QualType.object?: an array of const double is no object type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .double, n) else none\n",
+                 "    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .double, n) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-flt-double-vol",
+         what="QualType.flt?: a volatile double is a floating type of the slice",
+         file=SLICE,
+         hunks=[("  | .mk (.float .double) q _ => if sliceQuals q then some .double else none\n",
+                 "  | .mk (.float .double) q _ => if q.align == 0 then some .double else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-elem-double-vol",
+         what="QualType.elem?: a volatile double is an element, so a pointer to volatile double is admitted",
+         file=SLICE,
+         hunks=[("  | .mk (.float .double) q _ => if sliceQuals q then some (.flt .double) else none\n",
+                 "  | .mk (.float .double) q _ => if q.align == 0 then some (.flt .double) else none\n")],
+         test=(INTAKE_TESTS, "flt_ptr_slice")),
+    dict(id="fl870-object-float-vol",
+         what="QualType.object?: an array of volatile float is an object type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .float, n) else none\n",
+                 "    if sliceQuals q && q'.align == 0 && n > 0 then some (.flt .float, n) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-flt-d-align",
+         what="QualType.flt?: an aligned double is a floating type of the slice",
+         file=SLICE,
+         hunks=[("  | .mk (.float .double) q _ => if sliceQuals q then some .double else none\n",
+                 "  | .mk (.float .double) q _ => if !q.volatile then some .double else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-flt-f-align",
+         what="QualType.flt?: a const aligned float is a floating type of the slice",
+         file=SLICE,
+         hunks=[("  | .mk (.float .float) q _ => if sliceQuals q then some .float else none\n",
+                 "  | .mk (.float .float) q _ => if !q.volatile then some .float else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-elem-d-align",
+         what="QualType.elem?: an aligned double is an element, so a pointer to one is admitted",
+         file=SLICE,
+         hunks=[("  | .mk (.float .double) q _ => if sliceQuals q then some (.flt .double) else none\n",
+                 "  | .mk (.float .double) q _ => if !q.volatile then some (.flt .double) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-elem-f-align",
+         what="QualType.elem?: an aligned float is an element, so a pointer to one is admitted",
+         file=SLICE,
+         hunks=[("  | .mk (.float .float) q _ => if sliceQuals q then some (.flt .float) else none\n",
+                 "  | .mk (.float .float) q _ => if !q.volatile then some (.flt .float) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-object-d-align",
+         what="QualType.object?: an array of aligned double is an object type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .double, n) else none\n",
+                 "    if sliceQuals q && !q'.volatile && n > 0 then some (.flt .double, n) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
+    dict(id="fl870-object-f-align",
+         what="QualType.object?: an array of aligned float is an object type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .float, n) else none\n",
+                 "    if sliceQuals q && !q'.volatile && n > 0 then some (.flt .float, n) else none\n")],
+         test=(INTAKE_TESTS, "flt_quals_slice")),
     dict(id="fl869-size",
          what="Ty.size: a floating element has size 1, so checkAlign refuses its type's alignment",
          file=SLICE,
@@ -15411,7 +15570,7 @@ MUTATIONS += [
     dict(id="vp-condarms-member",
          what="Slice.checkMemberCondArms: skipped for member accesses",
          file=SLICE,
-         hunks=[("""  | .mk (.deref q _) .. => checkCondArms .base loc q""", """  | .mk (.deref q _) .. => ok""")],
+         hunks=[("""  | .mk (.deref q _) .. => checkCondArms .base loc ty q""", """  | .mk (.deref q _) .. => ok""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-condarms-startsaddrderef",
          what="Slice.startsCls: a chain stops at &*q, so its start is judged against the outer destination",
@@ -15491,7 +15650,7 @@ MUTATIONS += [
   | _, _ => ok""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-direct-lvalue",
-         what="Slice.directBase: a pointer read from an object is not a recognised base, so *(int *)p is refused",
+         what="Slice.directBase: a pointer read from an object is not a recognised base, so ((unsigned char *)p)[i] is refused",
          file=SLICE,
          hunks=[("""  | .mk (.conv .lvalue _ _ _) .. => true\n""", """""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
@@ -15518,25 +15677,65 @@ MUTATIONS += [
     dict(id="vp-pun-off",
          what="Slice.checkCondArms: the inline-access slice.pun rejection removed, so *(unsigned char *)&g.i is in",
          file=SLICE,
-         hunks=[("""  else if tcIn q && !goodPun m q then""", """  else if false then""")],
+         hunks=[("""  else if tcIn q && !goodPun m q && !wideChunk ty then""", """  else if false then""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-pun-member",
-         what="Slice.goodPun: a member access through a type-changing conversion of a pointer read from an object is recognised, so ((struct s *)v)->a is in",
+         what="Slice.goodPun: a member access through a type-changing conversion of a pointer read from an object is recognised, so the byte member ((struct s *)v)->a is in",
          file=SLICE,
          hunks=[("""  | .base, _ => false\n""", """""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-pun-index",
-         what="Slice.goodPun: an index on a recognised chain is not recognised, so ((unsigned char *)p)[i] is refused",
+         what="Slice.punBase: pointer arithmetic on a recognised chain is not followed, so ((unsigned char *)p)[i] is refused",
          file=SLICE,
-         hunks=[("""  | _, .mk (.ptrAdd q _ _ _) .. => punBase q\n""", """""")],
+         hunks=[("""  | .mk (.ptrAdd q _ _ _) .. => punBase q\n  | .mk (.addrOf""", """  | .mk (.addrOf""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="p361-punbase-addrderef",
+         what="Slice.punBase: &*q is not followed, so &*(unsigned char *)n is not a recognised chain",
+         file=SLICE,
+         hunks=[("""  | .mk (.addrOf (.mk (.deref q _) ..)) .. => punBase q\n  | q => directBase q""", """  | q => directBase q""")],
+         test=(INTAKE_TESTS, "pun_p1_forms")),
+    dict(id="p361-widechunk-off",
+         what="Slice.checkCondArms: an access wider than a byte is not exempt, so ((struct s *)v)->a for an int a is refused",
+         file=SLICE,
+         hunks=[("""  else if tcIn q && !goodPun m q && !wideChunk ty then""", """  else if tcIn q && !goodPun m q then""")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="p361-widechunk-byte",
+         what="Slice.wideChunk: a byte chunk counts as wide, so the byte member ((struct s *)v)->a is in",
+         file=SLICE,
+         hunks=[("""  | some c => c.size != 1\n  | none => false""", """  | some _ => true\n  | none => false""")],
+         test=(INTAKE_TESTS, "pun_p1_forms")),
+    dict(id="p361-widechunk-none",
+         what="Slice.wideChunk: a type with no chunk counts as wide, so an access through a structure reached by a cast is exempt",
+         file=SLICE,
+         hunks=[("""  | some c => c.size != 1\n  | none => false""", """  | some c => c.size != 1\n  | none => true""")],
+         test=(INTAKE_TESTS, "pun_p1_forms")),
+    dict(id="p361-varview-off",
+         what="Slice.goodPun: a byte view of a variable is not recognised, so ((unsigned char *)&x)[0] is refused",
+         file=SLICE,
+         hunks=[("""  | _, q => punBase q || varView q""", """  | _, q => punBase q""")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="p361-varview-scalar",
+         what="Slice.varView: a variable of any type is a start, so a byte view of a structure variable is in",
+         file=SLICE,
+         hunks=[("""=> (C.chunkOf Target.x86_64_linux vty.ty matches some (.int ..))""", """=> true""")],
+         test=(INTAKE_TESTS, "pun_p1_forms")),
+    dict(id="p361-varview-int",
+         what="Slice.varView: a variable with any chunk is a start, so the inline byte read of a pointer object ((unsigned char *)&p)[0] (c17-144) is in",
+         file=SLICE,
+         hunks=[("""=> (C.chunkOf Target.x86_64_linux vty.ty matches some (.int ..))""", """=> (C.chunkOf Target.x86_64_linux vty.ty).isSome""")],
+         test=(INTAKE_TESTS, "pun_p1_forms")),
+    dict(id="p361-varview-arith",
+         what="Slice.varView: pointer arithmetic is not followed, so ((unsigned char *)&x)[1] is refused",
+         file=SLICE,
+         hunks=[("""  | .mk (.ptrAdd q _ _ _) .. => varView q\n""", """""")],
+         test=(INTAKE_TESTS, "pun_p1_forms")),
     dict(id="vp-tcin-void",
          what="Slice.tcIn: a conversion to void * counts as type-changing, so *(unsigned char *)(void *)&g.c is refused",
          file=SLICE,
          hunks=[("""    ((!(dst.ty matches .pointer (.mk .void _ _))) && startsTC dst x) || tcIn x""", """    startsTC dst x || tcIn x""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-tcin-arith",
-         what="Slice.tcIn: pointer arithmetic is not walked, so ((unsigned char *)&x)[1] is in",
+         what="Slice.tcIn: pointer arithmetic is not walked, so ((unsigned char *)&g.c)[0 + 0] is in",
          file=SLICE,
          hunks=[("""  | .mk (.ptrAdd q _ _ _) .. => tcIn q\n""", """""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
@@ -18190,12 +18389,12 @@ MUTATIONS += [
     dict(id="m72-union-addr-arith",
          what="Slice.d72Ptr: pointer arithmetic on any address under * is exempt from slice.union-addr",
          file=SLICE,
-         hunks=[("  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs q ++ d72Expr cs i\n  | .mk n _ _ loc => d72Node cs loc n\n  termination_by structural x => x\n\n/-- The pointer operand of pointer arithmetic", "  | .mk (.ptrAdd q i _ _) _ _ _ => d72Ptr cs q ++ d72Expr cs i\n  | .mk n _ _ loc => d72Node cs loc n\n  termination_by structural x => x\n\n/-- The pointer operand of pointer arithmetic")],
+         hunks=[("  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs conf q ++ d72Expr cs conf i\n  | .mk n _ _ loc => d72Node cs conf loc n\n  termination_by structural x => x\n\n/-- The pointer operand of pointer arithmetic", "  | .mk (.ptrAdd q i _ _) _ _ _ => d72Ptr cs conf q ++ d72Expr cs conf i\n  | .mk n _ _ loc => d72Node cs conf loc n\n  termination_by structural x => x\n\n/-- The pointer operand of pointer arithmetic")],
          test=(STRUCTS_TESTS, "d72_union_addr")),
     dict(id="m72-union-addr-derefaddr",
          what="Slice.d72PtrArith: an address under &* in pointer arithmetic is exempt from slice.union-addr",
          file=SLICE,
-         hunks=[("  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72PtrArith cs p", "  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72Ptr cs p")],
+         hunks=[("  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72PtrArith cs conf p", "  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72Ptr cs conf p")],
          test=(STRUCTS_TESTS, "d72_union_addr")),
     dict(id="m72-union-path-member",
          what="Slice.Expr.unionPath: a member of a union is not seen",
@@ -18215,8 +18414,8 @@ MUTATIONS += [
     dict(id="m72-union-unseq-root",
          what="Slice.ExprNode.facts: a root assignment's write counts against it",
          file=SLICE,
-         hunks=[("  | .assign a b, root =>\n    let fa := Expr.facts cs addr track a\n    let fb := Expr.facts cs addr track b\n    let w : Access := if track then Access.of addr a else (none, none)\n    { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,",
-                 "  | .assign a b, root =>\n    let fa := Expr.facts cs addr track a\n    let fb := Expr.facts cs addr track b\n    let w : Access := if track then Access.of addr a else (none, none)\n    { unionWrite := Expr.unionPath cs a, riskyWrite := Expr.mayOverlap cs a,")],
+         hunks=[("  | .assign a b, root =>\n    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)\n    let w : Access := if track then Access.of addr a else (none, none)\n    let nested := !root && track\n    { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,",
+                 "  | .assign a b, root =>\n    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)\n    let w : Access := if track then Access.of addr a else (none, none)\n    let nested := !root && track\n    { unionWrite := Expr.unionPath cs a, riskyWrite := Expr.mayOverlap cs a,")],
          test=(STRUCTS_TESTS, "d72_union_unseq")),
     dict(id="m72-builtin-rmw",
          what="Slice.fullChecks: a callee-like builtin with a read-modify-write it may reach is not refused (slice.builtin-rmw)",
@@ -18239,20 +18438,57 @@ MUTATIONS += [
          hunks=[("    | some (true, x) => some (!addr.contains x, x)", "    | some (true, x) => some (false, x)")],
          test=(STRUCTS_TESTS, "d72_call_order")),
     dict(id="m72-call-order-inner",
-         what="Slice.ExprNode.facts: a simple assignment's own operands' value computations count as unsequenced with its store (compound assignments and increments unchanged)",
+         what="Slice.ExprNode.facts: a simple assignment's store, when its operands hold a call, is paired with its own operands' accesses, as if not sequenced after their value computations (6.5.16p3)",
          file=SLICE,
-         hunks=[("[⟨w, if track then AccSet.meet w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb\n  | .compoundAssign", "[⟨w, 1, false, false, 0⟩] } ++ fa ++ fb\n  | .compoundAssign")],
+         hunks=[("      nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls }] else [] } ++\n      (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)\n  | .compoundAssign",
+                 "      nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls, bad := 0 < ops.calls && 0 < AccSet.meet w ops.accs }] else [] } ++\n      (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)\n  | .compoundAssign")],
          test=(STRUCTS_TESTS, "d72_call_order")),
     dict(id="m72-call-order-seq",
-         what="Slice.NestedWrite.seq: accesses across a sequence point from a write count as unsequenced with it",
+         what="Slice.FullFacts.seq: a write before a sequence point is paired with the accesses after it, as if not sequenced with them (NestedWrite.join in place of NestedWrite.seq, which also drops its beforeRoot, byCall and condCalls updates)",
          file=SLICE,
-         hunks=[("    { w with ordered := w.ordered + AccSet.meet w.access others,", "    { w with ordered := w.ordered,")],
+         hunks=[("      NestedWrite.seq track a.nestedWrites b.calls true sure (if sure then 0 else b.calls) ++",
+                 "      NestedWrite.join track a.nestedWrites b.calls b.accs b.accsN ++")],
          test=(STRUCTS_TESTS, "d72_call_order")),
     dict(id="m72-call-order-before",
          what="Slice.FullFacts.callee: a write in a call's arguments counts as unsequenced with the root's store",
          file=SLICE,
-         hunks=[("  let ws := a.nestedWrites.map fun w => { w with beforeRoot := true, byCall := true }", "  let ws := a.nestedWrites.map fun w => { w with byCall := true }")],
+         hunks=[("    { w with reach := true, precede := true, beforeRoot := true, byCall := true }", "    { w with reach := true, precede := true, byCall := true }")],
          test=(STRUCTS_TESTS, "d72_call_order")),
+    dict(id="m72-call-order-sib",
+         what="Slice.FullFacts.sib: two operands not sequenced with each other are combined without pairing a write of one with the other's accesses",
+         file=SLICE,
+         hunks=[("      NestedWrite.join track a.nestedWrites b.calls b.accs b.accsN ++\n        NestedWrite.join track b.nestedWrites a.calls a.accs a.accsN }", "      a.nestedWrites ++ b.nestedWrites }")],
+         test=(STRUCTS_TESTS, "d72_call_order")),
+    dict(id="m72-call-order-promote",
+         what="Slice.NestedWrite.join: a call beside both members of a pending pair does not make it separable",
+         file=SLICE,
+         hunks=[("             bad := w.bad || 0 < n && w.pending || (if w.reach then 0 < m else mN < m),", "             bad := w.bad || (if w.reach then 0 < m else mN < m),")],
+         test=(STRUCTS_TESTS, "d72_call_order_sep")),
+    dict(id="m72-call-order-reach",
+         what="Slice.NestedWrite.join: a call of the write's own operand (one it follows) does not separate it from an access beside it",
+         file=SLICE,
+         hunks=[("             bad := w.bad || 0 < n && w.pending || (if w.reach then 0 < m else mN < m),", "             bad := w.bad || 0 < n && w.pending || mN < m,")],
+         test=(STRUCTS_TESTS, "d72_call_order_sep")),
+    dict(id="m72-call-order-args",
+         what="Slice.FullFacts.callee: an access in a call's arguments keeps counting as one no call may run with, so a write beside the call is not separated from it",
+         file=SLICE,
+         hunks=[("  { a with call := true, sureCall := true, calls := a.calls + 1, accsN := [], nestedWrites := ws }", "  { a with call := true, sureCall := true, calls := a.calls + 1, nestedWrites := ws }")],
+         test=(STRUCTS_TESTS, "d72_call_order_sep")),
+    dict(id="m72-call-order-access",
+         what="Slice.NestedWrite.pairAccess: a write in an operand, which a call there may follow, is not separated from the operator's access",
+         file=SLICE,
+         hunks=[("      if w.precede then { w with bad := true } else { w with pending := true }", "      { w with pending := true }")],
+         test=(STRUCTS_TESTS, "d72_call_order_sep")),
+    dict(id="m72-call-order-arms",
+         what="Slice.ExprNode.facts: a call in one arm of a conditional counts as one that may run with the accesses of the other",
+         file=SLICE,
+         hunks=[("      accsN := if ft.manyAccs || fe.manyAccs || 64 < ft.accs.length + fe.accs.length then [] else\n        AccSet.union ft.accsN fe.accsN }", "      accsN := (ft ++ fe).accsN }")],
+         test=(STRUCTS_TESTS, "d72_call_order_sep")),
+    dict(id="m72-call-order-root-precede",
+         what="Slice.fullChecks: a write that every call precedes still pairs with the root's store and read",
+         file=SLICE,
+         hunks=[("       w.bad || w.precede &&", "       w.bad || true &&")],
+         test=(STRUCTS_TESTS, "d72_call_order_sep")),
     dict(id="m72-call-order-sure",
          what="Slice.FullFacts.seq: a call in an operand that may be skipped counts as settling the writes before it",
          file=SLICE,
@@ -18301,8 +18537,38 @@ MUTATIONS += [
     dict(id="m72-union-addr-decay",
          what="Slice.d72Node: a union member array's decay is not checked (slice.union-addr)",
          file=SLICE,
-         hunks=[("  | .conv .arrayDecay e _ _ => unionAddr cs loc e ++ d72Expr cs e", "  | .conv .arrayDecay e _ _ => d72Expr cs e")],
+         hunks=[("  | .conv .arrayDecay e _ _ => unionAddr cs loc e ++ d72Expr cs conf e", "  | .conv .arrayDecay e _ _ => d72Expr cs conf e")],
          test=(STRUCTS_TESTS, "d72_union_addr")),
+    dict(id="m72-union-addr-confined-linkage",
+         what="Slice.confinedParam: the internal-linkage requirement is removed, so a function with external linkage counts as a confined callee",
+         file=SLICE,
+         hunks=[("    f.symbol == s && f.linkage == .internal &&", "    f.symbol == s &&")],
+         test=(STRUCTS_TESTS, "d72_union_addr_confined")),
+    dict(id="m72-union-addr-confined-leak",
+         what="Slice.ExprNode.leaksParam: an operand carrying the parameter or its value (an assignment, a call's argument, a comparison, a conversion, ++) is not a leak",
+         file=SLICE,
+         hunks=[("  | n => ExprNode.anyOperand (Expr.carriesParam x) n", "  | n => false")],
+         test=(STRUCTS_TESTS, "d72_union_addr_confined")),
+    dict(id="m72-union-addr-confined-addr",
+         what="Slice.ExprNode.leaksParam: the address of an lvalue reached through the parameter (&p[1], p->arr) is not a leak",
+         file=SLICE,
+         hunks=[("  | .addrOf e | .conv .arrayDecay e _ _ => Expr.paramDeref x e || Expr.carriesParam x e", "  | .addrOf e | .conv .arrayDecay e _ _ => Expr.carriesParam x e")],
+         test=(STRUCTS_TESTS, "d72_union_addr_confined")),
+    dict(id="m72-union-addr-confined-root",
+         what="Slice.Expr.confines: a full expression that is the parameter's value itself (return p, an initialiser q = p) is not a leak",
+         file=SLICE,
+         hunks=[("  !Expr.paramChain x e && !Expr.anyNode (ExprNode.leaksParam x) e &&", "  !Expr.anyNode (ExprNode.leaksParam x) e &&")],
+         test=(STRUCTS_TESTS, "d72_union_addr_confined")),
+    dict(id="m72-union-addr-confined-write",
+         what="Slice.Expr.confines: a full expression dereferencing the parameter may write anything (through it, a global)",
+         file=SLICE,
+         hunks=[("    (!Expr.anyNode (ExprNode.derefsParam x) e || !Expr.anyNode (ExprNode.writesReached addr) e)", "    true")],
+         test=(STRUCTS_TESTS, "d72_union_addr_confined")),
+    dict(id="m72-union-addr-confined-addrlocals",
+         what="Slice.confinedParam: every automatic object of the callee counts as unreached, its address taken or not",
+         file=SLICE,
+         hunks=[("          | some prm => Stmt.confines prm.var.name (Stmt.addrLocals b.body) b.body", "          | some prm => Stmt.confines prm.var.name [] b.body")],
+         test=(STRUCTS_TESTS, "d72_union_addr_confined")),
     dict(id="m72-check-hooked",
          what="Slice.checkAt: the decision-72 refusals are not part of the intake",
          file=SLICE,
@@ -20479,10 +20745,10 @@ MUTATIONS += [
                  "  | int {n s bs m' ints} : RevealFrags m bs m' → intBytes m' bs = some ints →")],
          test=(C_TESTS_PB, "char_read_exposes")),
     dict(id="c440-expose-skip",
-         what="ExposeFrags.fragDead: a live pointer's fragment may be skipped, so a character read of it need not expose its object",
+         what="ExposeFrags.fragDead: a live pointer's fragment may be skipped (no reveal of a dead block either), so a character read of it need not expose its object",
          file=C_MEM,
-         hunks=[("  | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'",
-                 "  | fragDead {m m' p i bs} : True → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'")],
+         hunks=[("  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → RevealDead m (m.norm p) m₁ → ExposeFrags m₁ bs m₂ →",
+                 "  | fragDead {m m₁ m₂ p i bs} : True → m₁ = m → ExposeFrags m₁ bs m₂ →")],
          test=(C_TESTS_PB, "expose_known")),
     dict(id="c440-cand-unexposed",
          what="Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p",
@@ -20584,7 +20850,7 @@ MUTATIONS += [
                  "      blk.regLike = blk.regLike → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update")],
          test=(C_TESTS_IX, "regLike_read_only")),
     dict(id="ix-pick-written",
-         what="LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included",
+         what="LoadChar.pick: any byte of a block whose regLike is false read as indeterminate may also be picked, a fragment of a pointer into a missing block included",
          file=C_MEM,
          hunks=[("      blk.regLike = false → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update",
                  "      blk.regLike = false → blk.contents off = blk.contents off →\n      LoadChar m s al p b off (m'.update")],
@@ -22821,6 +23087,41 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed_callArity_per_class")),
 ]
 
+
+# --- C2a of #267's indeterminate-read fix: a dead pointer's fragment reads as its address byte ---
+C_TESTS_LF = "VerifiedCC/C/SemTestsLostFrag.lean"
+MUTATIONS += [
+    dict(id="c2a-fragaddr-live",
+         what="Mem.fragAddr: a dead block's fragment has no address, so a copied pointer byte is lost when its pointee dies",
+         file=C_MEM,
+         hunks=[("    | some blk => blk.addr.map (· + off)",
+                 "    | some blk => if blk.alive then blk.addr.map (· + off) else none")],
+         test=(C_TESTS_LF, "decode_dead_mk")),
+    dict(id="c2a-deadaddr-any",
+         what="Mem.DeadAddr: any positive, aligned, bounded address, also one over an object alive with the dead block",
+         file=C_MEM,
+         hunks=[("  a % blk.align = 0 ∧ 0 < a ∧ a + blk.size ≤ addrBound ∧ ∃ pl, Placement m pl ∧ pl b = a",
+                 "  a % blk.align = 0 ∧ 0 < a ∧ a + blk.size ≤ addrBound ∧ True")],
+         test=(C_TESTS_LF, "deadAddr_avoids_live")),
+    dict(id="c2a-revealdead-unrecorded",
+         what="Mem.RevealDead.fresh: the revealed address is not recorded, so intByte stays none (a character read gives undef)",
+         file=C_MEM,
+         hunks=[("      DeadAddr m b blk a → RevealDead m (.blk b off) (m.update b { blk with addr := some a })",
+                 "      DeadAddr m b blk a → RevealDead m (.blk b off) m")],
+         test=(C_TESTS_LF, "own_unplaced_reads")),
+    dict(id="c2a-expose-noreveal",
+         what="ExposeFrags.fragDead: a dead block with no address is not revealed, so intByte stays none (a character read gives undef)",
+         file=C_MEM,
+         hunks=[("  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → RevealDead m (m.norm p) m₁ → ExposeFrags m₁ bs m₂ →",
+                 "  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → m₁ = m → ExposeFrags m₁ bs m₂ →")],
+         test=(C_TESTS_LF, "ownU_expose")),
+    dict(id="c2a-allplaced-live",
+         what="Mem.AllPlaced: only the live blocks need an address, so an asm entry can leave a dead block unplaced",
+         file="VerifiedCCSpec/C/Asm.lean",
+         hunks=[("  ∀ b blk, m.blocks b = some blk → blk.addr.isSome = true",
+                 "  ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.addr.isSome = true")],
+         test=(ASM_TESTS, "asm_entry_places_dead")),
+]
 
 # A structure result returned in memory (Quake Q5 PR C1a-i): which
 # results are (`retInMem`, C/AbiDomain.lean), the address read first

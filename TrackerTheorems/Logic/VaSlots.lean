@@ -47,10 +47,13 @@ open VerifiedCC.Logic.VaSlots Mem
 
 theorem Mem.Reveal.va {m m' : Mem} {b a} (h : Reveal m b m' a) : m'.vaSlots = m.vaSlots := by
   cases h <;> simp
+theorem Mem.RevealDead.va {m m' : Mem} {p} (h : RevealDead m p m') : m'.vaSlots = m.vaSlots := by
+  cases h <;> simp
 theorem Mem.RevealMore.va {m m' : Mem} (h : RevealMore m m') : m'.vaSlots = m.vaSlots := by
   induction h with
   | refl => rfl
   | step h₁ _ ih => rw [ih, h₁.va]
+  | dead h₁ _ ih => rw [ih, h₁.va]
 theorem Mem.Expose.va {m m' : Mem} {b a} (h : Expose m b m' a) : m'.vaSlots = m.vaSlots := by
   cases h with | mk h₁ _ => simp [h₁.va]
 theorem Mem.Share.va {m m' : Mem} {b a} (h : Share m b m' a) : m'.vaSlots = m.vaSlots := by
@@ -68,6 +71,7 @@ theorem Mem.ExposeFrags.va {m m' : Mem} {bs} (h : ExposeFrags m bs m') : m'.vaSl
   induction h with
   | nil => rfl
   | fragLive _ h₁ _ ih => rw [ih, h₁.va]
+  | fragDead _ h₁ _ ih => rw [ih, h₁.va]
   | _ => simp_all
 theorem Mem.RevealPtr.va {m m' : Mem} {p} (h : RevealPtr m p m') : m'.vaSlots = m.vaSlots := by
   cases h with
@@ -78,6 +82,7 @@ theorem Mem.RevealFrags.va {m m' : Mem} {bs} (h : RevealFrags m bs m') : m'.vaSl
   induction h with
   | nil => rfl
   | fragLive _ h₁ _ ih => rw [ih, h₁.va]
+  | fragDead _ h₁ _ ih => rw [ih, h₁.va]
   | _ => simp_all
 theorem Mem.Decode.va {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : m'.vaSlots = m.vaSlots := by
   cases h <;> first
