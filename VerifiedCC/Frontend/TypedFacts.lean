@@ -72,7 +72,7 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
     split at h
     · rename_i hn
       simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hn
-      exact hn.1
+      exact hn.1.1
     · simp at h
   rw [key _ (hs q hq)] at hv
   cases hv
@@ -108,7 +108,7 @@ theorem flt_notVolatile {t : QualType} (h : (Slice.QualType.flt? t).isSome = tru
   show qs.volatile = false
   cases t <;> simp [Slice.QualType.flt?] at h
   rename_i k
-  cases k <;> simp [Slice.sliceQuals] at h <;> exact h.1
+  cases k <;> simp [Slice.sliceQuals] at h <;> exact h.1.1
 
 /-- `Typed.func_noVolParam` at either flag: a floating parameter's type
 is unqualified (`QualType.flt?`). -/
@@ -129,7 +129,7 @@ theorem Typed.func_noVolParamAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
         split at h
         · rename_i hn
           simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hn
-          exact hn.1
+          exact hn.1.1
         · simp at h
       · exact flt_notVolatile h
     rw [key _ (hs q hq)] at hv
