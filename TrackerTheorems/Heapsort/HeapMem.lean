@@ -295,6 +295,24 @@ theorem readOK_heap {blk : Block} (hok : HeapOK blk) {j : Nat} (hj : j < 5000) (
   ⟨by decide, hok.alive, hok.isObject, by rw [hok.size]; omega, by rw [hok.align]; decide,
     ⟨2 * j + t / 4, by omega⟩, by decide, hok.vol⟩
 
+/-- **A member of record `j` is a writable slot** of 4 bytes at
+alignment 4 (`t = 0`, the key; `t = 4`, the serial). -/
+theorem HeapHolds.slot (h : HeapHolds bh m a) {j : Nat} (hj : j < 5000) (t : Nat) (ht : t = 0 ∨ t = 4) :
+    SlotAt m bh (8 * j + t) 4 4 := by
+  obtain ⟨blk, hb, hok, -⟩ := h
+  exact ⟨blk, hb, readOK_heap hok hj t ht, by simp [Block.isWritable, hok.kind]⟩
+
+/-- **Arrays that agree below 5000** have the same heap bytes. -/
+theorem heapBytes_congr {a a' : Arr} (h : ∀ k, k < 5000 → a k = a' k) : heapBytes a = heapBytes a' := by
+  unfold heapBytes
+  apply List.map_congr_left
+  intro k hk
+  rw [h (k / 8) (by simp at hk; omega)]
+
+theorem HeapHolds.congr {a a' : Arr} (hh : HeapHolds bh m a) (h : ∀ k, k < 5000 → a k = a' k) : HeapHolds bh m a' := by
+  obtain ⟨blk, hb, hok, he⟩ := hh
+  exact ⟨blk, hb, hok, by rw [← heapBytes_congr h]; exact he⟩
+
 /-- **The key of record `j`**, read as an `unsigned`. -/
 theorem HeapHolds.key (h : HeapHolds bh m a) {j : Nat} (hj : j < 5000) (hk : (a j).1 < 2 ^ 32) :
     cellValAt m bh (8 * j) 4 false 4 = some ((a j).1 : Int) := by

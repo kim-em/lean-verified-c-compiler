@@ -155,6 +155,22 @@ end
 
 /-! ### Values -/
 
+/-- A test's value when it holds, and when it fails. These and the
+`cmpNum_*` lemmas are stated for variables, so that no proof evaluates a
+comparison of literals (which the kernel does by unfolding `Int`'s
+order). -/
+theorem cmp10_ne {op : CmpOp} {x y : Int} (h : cmpNum op x y = true) : (if cmpNum op x y then (1 : Int) else 0) ≠ 0 := by
+  simp [h]
+theorem cmp10_eq {op : CmpOp} {x y : Int} (h : cmpNum op x y = false) : (if cmpNum op x y then (1 : Int) else 0) = 0 := by
+  simp [h]
+theorem cmpNum_lt_t {x y : Int} (h : x < y) : cmpNum .lt x y = true := by simp [cmpNum, h]
+theorem cmpNum_lt_f {x y : Int} (h : ¬ x < y) : cmpNum .lt x y = false := by simp [cmpNum, h]
+theorem cmpNum_gt_t {x y : Int} (h : y < x) : cmpNum .gt x y = true := by simp [cmpNum, h]
+theorem cmpNum_gt_f {x y : Int} (h : ¬ y < x) : cmpNum .gt x y = false := by simp [cmpNum, h]
+theorem cmpNum_ge_t {x y : Int} (h : y ≤ x) : cmpNum .ge x y = true := by simp [cmpNum, h]
+theorem cmpNum_ge_f {x y : Int} (h : ¬ y ≤ x) : cmpNum .ge x y = false := by simp [cmpNum, h]
+
+
 /-- `&` with `2 ^ k - 1`, `unsigned long`, is the remainder modulo
 `2 ^ k`. -/
 theorem intArith_bitAnd_mask {x : Nat} (hx : x < 2 ^ 64) {k : Nat} (hk : k ≤ 64) :
@@ -366,6 +382,25 @@ theorem mpv_sumRhs {s j : Nat} (hs : cellVal M (b + 2) 8 false 8 = some (s : Int
       ← Nat.add_mod]
   rw [show (4294967295 : Int) = ((2 ^ 32 - 1 : Nat) : Int) by rfl,
     intArith_bitAnd_mask (Nat.mod_lt _ (by decide)) (by decide), e]
+
+/-- **The serial added** `heap[i].serial`, converted to `unsigned long`,
+for `i` holding `j < 5000`. -/
+theorem mpv_serUL {j : Nat} (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (hj : j < 5000)
+    (l₁ l₂ : SrcPos) (lh : List SrcPos) (l : SrcPos) :
+    pureVal ⟨L, A⟩ M (toUL (serE (rdI "i" l₁ l₂) lh) l) = some ((a j).2 : Int) := by
+  have hT := hL.target
+  have hX : HeapCtx ⟨L, A⟩ bh := hA.heapCtx hL
+  have hs := (hF j hj).2
+  have hv : pureVal ⟨L, A⟩ M (serE (rdI "i" l₁ l₂) lh) = some ((a j).2 : Int) := by
+    rw [serE, pureVal_memberInt rfl (volFree_memberH hX _ lh (by decide) _ _)
+      (locVal_serialH hX hH (mpv_rdI hT hA (.inl rfl) hA.i hc _ _) hj lh _ _)
+      (show accessOf L.target tUInt = some (.int 4 false, 4) by rw [hT]; rfl), hH.serial hj hs]
+  rw [pureVal]
+  all_goals try (simp; done)
+  rw [hv]
+  simp (config := { decide := true }) only [intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
+    ↓reduceIte, Option.map_some]
+  rw [convInt_ulong hT (by omega) (by omega)]
 
 /-- **The printed key** `heap[i * (N / 10)].key`, converted to
 `unsigned long`, for `i` holding `j < 10`: the key of record `500 j`. -/
