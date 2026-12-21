@@ -4371,7 +4371,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   else ok) ++
   (if f.pun2 && f.riskyWrite then
     reject "slice.pun-unseq" e.loc
-      "an expression with a designation through a type-changing pointer conversion of a member path, of a byte or an aggregate, and a write, not at its root, through a union member or a pointer: the semantics may keep the access's representation flag where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a designation through a type-changing pointer conversion, of a member path or of an aggregate through `*`, of a byte or an aggregate, and a write through a union member or a pointer that is not the root of the elaborated full expression (an implicit conversion, such as of a returned value, is a root above it): the semantics may keep the representation flag of the designated bytes where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc

@@ -368,6 +368,23 @@ theorem voidptr_outside : True := by
   -- even alone (conservative; docs/C-SEMANTICS.md, step 2).
   run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; unsigned *q = (unsigned *)&g; void f(void) { *q = 1u + ((struct S *)&g)->c; }") []
   run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; int x; void f(void) { x = (((struct S *)&g)->c = 1); }") ["slice.pun-unseq"]
+  -- A converted aggregate `*q` alone, with no member selected (`pun2` of
+  -- `.deref`; `&*` cancels, C17 6.5.3.2p3), is refused beside such a write.
+  run_tac expectEq (rejections "struct S { int x; }; struct O { struct S s; } g; int z; int *q = &z; int f(void) { return (*q = 1) + (&*(struct S *)&g != 0); }") ["slice.pun-unseq"]
+  -- Nested read-modify-writes through a pointer count; at the root they
+  -- do not (C17 6.5.16.2p3, 6.5.2.4p2, 6.5.3.1p2).
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; unsigned *q = (unsigned *)&g; int f(void) { return (*q += 1u) + ((struct S *)&g)->c; }") ["slice.pun-unseq"]
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; unsigned *q = (unsigned *)&g; int f(void) { return (*q)++ + ((struct S *)&g)->c; }") ["slice.pun-unseq"]
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; unsigned *q = (unsigned *)&g; void f(void) { *q += ((struct S *)&g)->c; }") []
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; void f(void) { ++((struct S *)&g)->c; }") []
+  -- A root under an implicit conversion (of a returned value) is not the
+  -- root of the elaborated expression: refused, conservatively.
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; int f(void) { return ++((struct S *)&g)->c; }") ["slice.pun-unseq"]
+  -- A write to a union member directly: both refusals.
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; void *p = &g; int f(void) { return (g.i = 1u) + ((struct S *)p)->c; }") ["slice.union-unseq", "slice.pun-unseq"]
+  -- A write to another variable, with the byte's flag kept (the block is
+  -- a union): in.
+  run_tac expectEq (rejections "struct ne { unsigned char type[4]; int k; }; union V { int i; struct ne s; } h; void *p = &h; int x; int f(void) { return (x = 1) + ((struct ne *)p)->type[0]; }") []
   run_tac expectEq (rejections "struct ne { int k; unsigned char type[4]; }; void *p; int x; int f(void) { return (x = 1) + ((struct ne *)p)->type[0]; }") []
   -- In since #599's C2 (`Slice.memberPun`, `C.ptrRoot`: a pointer read from an object).
   run_tac expectEq (rejections "struct s { char a; }; char f(void *v) { return ((struct s *)v)->a; }") []

@@ -6393,6 +6393,7 @@ conversions between pointer types of the slice pass the type check
 | `c2-unseq-off` | Frontend/Slice | fullChecks: the `slice.pun-unseq` refusal removed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-pun2-member` | Frontend/Slice | Expr.facts: a member of `*q` admitted only by memberPun does not count for pun2 | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-pun2-byte` | Frontend/Slice | pun2: only a one-byte access counts, not an aggregate operand (`->t` of `->t.c`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `c2-pun2-deref` | Frontend/Slice | Expr.facts: a converted `*q` admitted only by memberPun does not count for pun2 | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-memberpun-base` | Frontend/Slice | memberPun: no member of `*q` admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-memberpun-addrpath` | Frontend/Slice | memberPun: an element of a member array not admitted by `C.addrPath` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-pun-index` | Frontend/Slice | goodPun: an index on a recognised chain not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
