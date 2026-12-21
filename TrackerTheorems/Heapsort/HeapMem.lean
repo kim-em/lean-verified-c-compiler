@@ -26,8 +26,8 @@ records `a 0, ..., a 4999`.
 The facts the proofs use: what a read of a member and a whole read of
 a record see (`HeapHolds.key`, `HeapHolds.serial`, `HeapHolds.recAt`); a
 write of a record's 8 bytes (`heapSet_setMem`, `HeapHolds.setMem`), or of
-its two members in turn (`setBytes_append`), replaces that record
-(`updA`); and that a memory kept from `heapSet m bh a` holds `a`
+one of its members (`heapSet_setKey`, `heapSet_setSerial`), replaces that
+record (`updA`); and that a memory kept from `heapSet m bh a` holds `a`
 (`HeapHolds.of_keeps`; but for constraints, `HeapHolds.of_keepsP`).
 -/
 
@@ -47,19 +47,6 @@ theorem recBytes_length (r : Rec) : (recBytes r).length = 8 := by simp [recBytes
 def heapBytes (a : Arr) : List AByte := (List.range 40000).map fun k => (recBytes (a (k / 8))).getD (k % 8) .undef
 
 theorem heapBytes_length (a : Arr) : (heapBytes a).length = 40000 := by simp [heapBytes]
-
-/-- `a` with the record at `c` replaced by `r`. -/
-def updA (a : Arr) (c : Nat) (r : Rec) : Arr := fun j => if j = c then r else a j
-
-/-- **An exchange is two replacements.** -/
-theorem swapA_eq_updA (a : Arr) {i c : Nat} (h : i ≠ c) : swapA a i c = updA (updA a i (a c)) c (a i) := by
-  funext k
-  simp only [swapA, updA]
-  by_cases h1 : k = i
-  · subst h1; simp [h]
-  · by_cases h2 : k = c
-    · subst h2; simp [h1]
-    · simp [h1, h2]
 
 theorem getD_heapBytes (a : Arr) {k : Nat} (hk : k < 40000) :
     (heapBytes a).getD k .undef = (recBytes (a (k / 8))).getD (k % 8) .undef := by
@@ -105,24 +92,6 @@ theorem setBytes_setBytes_same (blk : Block) (off : Nat) {bs bs' : List AByte} (
   · simp [h1]
   · have h2 : ¬ (off ≤ k ∧ k < off + bs.length) := by omega
     simp [h1, h2]
-
-/-- **Two adjacent writes are one write** of the bytes of both. -/
-theorem setBytes_append (blk : Block) (off : Nat) (bs bs' : List AByte) :
-    Mem.setBytes (Mem.setBytes blk off bs) (off + bs.length) bs' = Mem.setBytes blk off (bs ++ bs') := by
-  simp only [Mem.setBytes, Block.mk.injEq, and_true, true_and, List.length_append]
-  funext k
-  by_cases h1 : off + bs.length ≤ k ∧ k < off + bs.length + bs'.length
-  · have h2 : ¬ (off ≤ k ∧ k < off + bs.length) := by omega
-    have h3 : off ≤ k ∧ k < off + (bs.length + bs'.length) := by omega
-    simp only [h1, h3, and_self, ↓reduceIte, List.getD_eq_getElem?_getD]
-    rw [List.getElem?_append_right (by omega)]
-    congr 2; omega
-  · by_cases h2 : off ≤ k ∧ k < off + bs.length
-    · have h3 : off ≤ k ∧ k < off + (bs.length + bs'.length) := by omega
-      simp only [h1, h2, h3, and_self, ↓reduceIte, List.getD_eq_getElem?_getD]
-      rw [List.getElem?_append_left (by omega)]
-    · have h3 : ¬ (off ≤ k ∧ k < off + (bs.length + bs'.length)) := by omega
-      simp [h1, h2, h3]
 
 /-- **Bytes written over part of record `c`** replace it by `r`, when
 they are `r`'s bytes there and `r`'s other bytes are the record's. -/

@@ -54,6 +54,19 @@ abbrev Arr := Nat → Rec
 /-- **`a` with the records at `i` and `j` exchanged.** -/
 def swapA (a : Arr) (i j : Nat) : Arr := fun k => if k = i then a j else if k = j then a i else a k
 
+/-- `a` with the record at `c` replaced by `r`. -/
+def updA (a : Arr) (c : Nat) (r : Rec) : Arr := fun j => if j = c then r else a j
+
+/-- **An exchange is two replacements.** -/
+theorem swapA_eq_updA (a : Arr) {i c : Nat} (h : i ≠ c) : swapA a i c = updA (updA a i (a c)) c (a i) := by
+  funext k
+  simp only [swapA, updA]
+  by_cases h1 : k = i
+  · subst h1; simp [h]
+  · by_cases h2 : k = c
+    · subst h2; simp [h1]
+    · simp [h1, h2]
+
 /-- **The child of `i` that the sift-down compares with**, in the heap of
 the first `n` records, when `2 * i + 1 < n`: the right child `2 * i + 2`
 if it is below `n` and its key is strictly larger than the left one's,

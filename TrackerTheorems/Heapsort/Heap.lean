@@ -102,39 +102,30 @@ theorem sumBelow_congr (f : Rec → Nat) {a b : Arr} :
 /-- The sum over the first `k` records after replacing the record at
 `i < k` by `r`, plus the old record's `f`, is the old sum plus `f r`. -/
 theorem sumBelow_update (f : Rec → Nat) (a : Arr) (i : Nat) (r : Rec) :
-    ∀ k, i < k → sumBelow f (fun x => if x = i then r else a x) k + f (a i) = sumBelow f a k + f r
+    ∀ k, i < k → sumBelow f (updA a i r) k + f (a i) = sumBelow f a k + f r
   | 0, h => absurd h (by omega)
   | k + 1, h => by
     simp only [sumBelow]
     by_cases hik : i = k
     · subst hik
-      have hc : sumBelow f (fun x => if x = i then r else a x) i = sumBelow f a i :=
-        sumBelow_congr f i fun j hj => by simp [Nat.ne_of_lt hj]
-      simp only [hc, ite_true]; omega
+      have hc : sumBelow f (updA a i r) i = sumBelow f a i :=
+        sumBelow_congr f i fun j hj => by simp [updA, Nat.ne_of_lt hj]
+      simp only [hc, updA, ite_true]; omega
     · have := sumBelow_update f a i r k (by omega)
-      have hk : (if k = i then r else a k) = a k := by simp [Ne.symm hik]
+      have hk : updA a i r k = a k := by simp [updA, Ne.symm hik]
       rw [hk]; omega
 
 /-- **An exchange below `k` keeps the sum of `f` over the first `k`
-records.** -/
+records**: it is two replacements (`swapA_eq_updA`). -/
 theorem sumBelow_swapA (f : Rec → Nat) (a : Arr) {i j k : Nat} (hi : i < k) (hj : j < k) :
     sumBelow f (swapA a i j) k = sumBelow f a k := by
   by_cases hij : i = j
   · subst hij
     exact sumBelow_congr f k fun x _ => by unfold swapA; split <;> simp_all
-  · have h1 : sumBelow f (fun x => if x = i then a j else a x) k + f (a i) = sumBelow f a k + f (a j) :=
-      sumBelow_update f a i (a j) k hi
-    have h2 : sumBelow f (fun x => if x = j then a i else (fun x => if x = i then a j else a x) x) k +
-        f ((fun x => if x = i then a j else a x) j) =
-        sumBelow f (fun x => if x = i then a j else a x) k + f (a i) :=
-      sumBelow_update f _ j (a i) k hj
-    have he : swapA a i j = fun x => if x = j then a i else (fun x => if x = i then a j else a x) x := by
-      funext x; unfold swapA
-      by_cases hx : x = i
-      · subst hx; simp [hij]
-      · simp [hx]
-    have ha' : (fun x => if x = i then a j else a x) j = a j := by simp [Ne.symm hij]
-    rw [ha'] at h2; rw [he]; omega
+  · have h1 := sumBelow_update f a i (a j) k hi
+    have h2 := sumBelow_update f (updA a i (a j)) j (a i) k hj
+    have ha' : updA a i (a j) j = a j := by simp [updA, Ne.symm hij]
+    rw [ha'] at h2; rw [swapA_eq_updA a hij]; omega
 
 theorem SwapsBelow.sumBelow {n : Nat} {a b : Arr} (hs : SwapsBelow n a b) (f : Rec → Nat) :
     Heapsort.sumBelow f b n = Heapsort.sumBelow f a n := by
@@ -384,7 +375,7 @@ theorem sortInv_step {a : Arr} {m n : Nat} (h : SortInv a (m + 1) n) :
     SortInv (siftL (swapA a 0 (m + 1)) 0 (m + 1)) m n := by
   obtain ⟨hh, ht, hs⟩ := h
   have hfr : ∀ k, m + 1 ≤ k → siftL (swapA a 0 (m + 1)) 0 (m + 1) k = swapA a 0 (m + 1) k :=
-    fun _ hk => (siftL_swaps (swapA a 0 (m + 1)) 0 (m + 1)).frame hk
+    fun _ hk => siftL_frame _ 0 hk
   have hroot := heap_root_max hh
   refine ⟨?_, ?_, ?_⟩
   · apply siftL_heap _ 0 (Nat.le_refl _)
