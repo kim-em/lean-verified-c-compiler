@@ -680,8 +680,8 @@ def staleMessage (out : String) (d : UnitRecord.Record) : String :=
   s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled, so the image's bytes of it cannot all be checked; rebuild the object from {d.path}"
 
 /-- The interface of the C units `srcs` (elaborated source and unit tag,
-in link order) with the environment (`Open.ifaceOf`, the statements'
-`Main.ifaceOf`). -/
+in link order) with the environment (`Open.ifaceOf`, the interface the
+statements read). -/
 def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.Open.Iface :=
   Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
 
