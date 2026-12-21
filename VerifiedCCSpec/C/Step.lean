@@ -1239,7 +1239,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ → retInMem L.target (L.comps a.unit) fty.ret.ty = true →
       objSize L.target (L.comps a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) fty.ret.ty = some al →
-      m₂.alloc n al [] = (m₂', bt) →
+      m₂.alloc n al (L.declTy a.unit fty.ret) [] (.object true) .unit false = (m₂', bt) →
       ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₂' (.pointer fty.ret) (.ptr (.blk bt 0)) m₃ r₀ →
       m₃.ExposeClosure [.ptr (.blk bt 0)] m₄ →
       CallStep log e c k a stk m (some (.extCall sym (r₀ :: abis) sp))

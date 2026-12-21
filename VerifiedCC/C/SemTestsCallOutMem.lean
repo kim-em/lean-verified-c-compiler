@@ -39,7 +39,7 @@ variable (log : List Event)
 /-- The temporary, at 4096: 24 bytes, aligned to 8, the unit's. -/
 def tmpBlk : Block :=
   { size := 24, align := 8, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, shared := true, kind := .object true, owner := .unit, volatile := [] }
+    died := none, shared := true, kind := .object true, owner := .unit, volatile := [], ty := .unknown }
 
 /-- `s` and the temporary. -/
 def mT : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some tmpBlk else none
@@ -156,8 +156,9 @@ theorem second_extRetVal_reg {m : Mem} {r : Option AbiVal} {m₂ : Mem} {v : Val
 /-! ### The environment cannot free the temporary -/
 
 /-- The temporary `CallStep.externalMem` allocates is the unit's. -/
-theorem temp_owner_unit (m : Mem) (n al : Nat) :
-    ∃ blk, (m.alloc n al []).1.blocks (m.alloc n al []).2 = some blk ∧ blk.owner = .unit := by
+theorem temp_owner_unit (m : Mem) (n al : Nat) (t : DeclTy) :
+    ∃ blk, (m.alloc n al t [] (.object true) .unit false).1.blocks (m.alloc n al t [] (.object true) .unit false).2 = some blk ∧
+      blk.owner = .unit := by
   simp [Mem.alloc, Mem.update]
 
 /-- **The environment's `free` of the temporary's address is refused**:

@@ -222,8 +222,8 @@ theorem rm_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : InArgs 
   cases h with
   | scalar _ h => exact rm_ofAbiList h
   | mem _ ha _ _ _ _ _ _ h => rw [rm_ofAbiList h, rm_ofAbi ha]
-theorem rm_allocEq {m m' : Mem} {n al vol kind owner rl b}
-    (h : m.alloc n al vol kind owner rl = (m', b)) : m'.retMasks = m.retMasks := by
+theorem rm_allocEq {m m' : Mem} {n al ty vol kind owner rl b}
+    (h : m.alloc n al ty vol kind owner rl = (m', b)) : m'.retMasks = m.retMasks := by
   have := congrArg (fun x => x.1.retMasks) h
   simp only [rmf_alloc] at this; exact this.symm
 theorem rm_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :

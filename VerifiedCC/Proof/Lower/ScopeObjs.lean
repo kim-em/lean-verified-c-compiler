@@ -442,9 +442,9 @@ theorem funBack_extRetVal {L : Linked} {m m' : Mem} {a rt r v} (h : ExtRetVal L 
     exact (funBack_loadAgg hl).trans (funBack_free hb)
   · exact funBack_ofAbiRet h
 
-theorem funBack_allocEq {m m' : Mem} {n al v w o rl b} (h : m.alloc n al v (.object w) o rl = (m', b)) :
+theorem funBack_allocEq {m m' : Mem} {n al ty v w o rl b} (h : m.alloc n al ty v (.object w) o rl = (m', b)) :
     FunBack m m' := by
-  have := funBack_alloc m n al v w o rl; rw [h] at this; exact this
+  have := funBack_alloc m n al ty v w o rl; rw [h] at this; exact this
 
 /-- **The environment's operations** make no new non-object block: it
 allocates objects. -/
