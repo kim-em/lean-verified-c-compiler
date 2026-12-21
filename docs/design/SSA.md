@@ -246,7 +246,11 @@ asks that the input's floating temporaries already be in SSA form
 (3.4). A pass whose input is not known to satisfy that runs `Ssa.check`
 and, if the check fails, takes its explicit "no change" decision
 (PLAN.md, *Verified optimisation*). That is a decision of the pass, not
-a malformed certificate.
+a malformed certificate. Since M2 a pass that needs only the
+non-floating temporaries in SSA form sets `needsSsa` and assumes
+`Cfg.SsaInt` (docs/design/OPT.md, section 2.3), which the pipeline
+proves, with no check; the full check is for a pass that needs
+`Cfg.Ssa`.
 
 ## 3. Construction
 

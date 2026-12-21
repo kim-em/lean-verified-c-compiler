@@ -522,7 +522,8 @@ emission), the layout and the data image (from the emitted, placed and
 loaded objects of the post-pass units, whose frames and placement a body
 edit can change). Header equality does not transport those. `Pre` of each pass input is `pre_middle`
 (from `Lc.Ok`, with positive slot sizes read from `progExtra` after the
-passes through the headers), `Opt.Start` is `Main.start_of_initRel`
+passes through the headers), `Cfg.SsaInt` of each is `ssaInt_passInputs`
+(`ssaInt_middle`, from `Lc.Ok`, since M2), `Opt.Start` is `Main.start_of_initRel`
 (from the bridge's `InitRel` and `C.InitMem.noOther`), and the bridge's
 `FreshAllocs'` is `freshAllocs_of_slotDisc` of `Pre.slots`. The
 composition's files (`Main/Compose.lean`, `Main/Start*.lean`,
@@ -1356,8 +1357,9 @@ items below were found while reviewing this design. Each named PR
 states and proves it, or answers it; none changes the framework except
 the first pass with a residual certificate shape check (F6's
 internal-error result), a pass adding a startup fact to `Opt.Start`
-(derived from `C.InitMem`, section 2.1), and
-M9's header and slot-reference generalisation (F7, section 2.1).
+(derived from `C.InitMem`, section 2.1),
+M9's header and slot-reference generalisation (F7, section 2.1), and
+M2's SSA premise and `keepsSsa` obligation (section 2.3).
 
 * **PR 1, its measurement script** (ruling of the coordinator): the
   measurement mechanics (aggregation, ties and inconclusive timings,
