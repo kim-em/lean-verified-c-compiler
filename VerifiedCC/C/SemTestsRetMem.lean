@@ -86,12 +86,12 @@ def LS : Linked := { target := Target.x86_64_linux, profile := fun _ => Verified
 /-- `s`'s block, at 64, exposed and shared. -/
 def sBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 64, exposed := true, born := 0,
-    died := none, shared := true, kind := .function (some 0) "s", owner := .unit, volatile := [] }
+    died := none, shared := true, kind := .function (some 0) "s", owner := .unit, volatile := [], ty := .untyped }
 /-- The environment's object for the result, at 4096: 24 bytes, aligned
 to 8, writable. -/
 def bufBlk : Block :=
   { size := 24, align := 8, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, shared := true, kind := .object true, owner := .envHeap, volatile := [] }
+    died := none, shared := true, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
 
 def mem (bs : BlockId → Option Block) : Mem :=
   { blocks := bs, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id,

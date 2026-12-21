@@ -60,6 +60,14 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   positive), `cfg_ret_combined` (`Cfg.Step` with `instrSem`: a return
   with `first`, an `alloca` block and a static scope live, the value
   read from the array);
+* atomic operations (milestone 9, docs/design/ATOMICS.md): `lc_astore_aload`
+  (`InstrStep.astore`, `InstrStep.aload`), `lc_armw_apply` (`ARmwOp.apply`:
+  wrapping, the bitwise operations, exchange of a pointer, no integer
+  result from a pointer or an indeterminate value), `lc_armw_add`
+  (`InstrStep.armw`: the old value, the new one stored), `lc_astore_const`,
+  `lc_armw_ptr_add` (no step), `lc_aload_fnPtr`, `lc_armw_xchg_fnPtr`
+  (`aChunk`: C's chunk of a pointer to a function), `lc_afence` (`InstrStep.afence`),
+  `lc_atomic_isAtomic` (`Instr.isAtomic`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
@@ -284,11 +292,16 @@ theorem lc_fconv_same_exact (m : Mem) :
 
 /-! ### Instructions -/
 
+/-- `int`, `const int`. -/
+def intQ : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+def cintQ : LeanCFrontend.Ast.QualType := .mk (.int .int) { const := true } none
+
 /-- A live, unrevealed 16-byte object (an `int[4]`), block 0, aligned to
 4. -/
 def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [] }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    ty := ({} : ObjTables).declTy 0 (.mk (.array intQ (.fixed 4)) {} none) }
 
 def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -309,11 +322,15 @@ theorem lc_ptrAdd_scaled :
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
   exact h
 
-/-- Block 0 of 16 bytes and block 1 of 4 just after it, and temporary 1
+/-- Block 1 of `memAmb`: a live, unrevealed `int`. -/
+def arrInt : Block := { arr with size := 4, ty := ({} : ObjTables).declTy 0 intQ }
+
+/-- Block 0 of 16 bytes and block 1 of 4 (an `int`) just after it, and temporary 1
 holding a pointer ambiguous between them (one past block 0, or the start
 of block 1). -/
+
 def memAmb : Mem :=
-  { blocks := fun b => if b = 0 then some arr else if b = 1 then some { arr with size := 4 } else none,
+  { blocks := fun b => if b = 0 then some arr else if b = 1 then some arrInt else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
@@ -330,10 +347,10 @@ theorem lc_ptrAdd_member_small :
     have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
     rw [e] at hp; cases hp
     obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
-    have hn : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr]
+    have hn : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr, arrInt]
     rw [hn] at hq
     cases hq with
-    | ambUp hb _ _ h₂ => simp [memAmb] at hb; subst hb; simp at h₂
+    | ambUp hb _ _ h₂ => simp [memAmb] at hb; subst hb; simp [arrInt] at h₂
     | ambDown _ _ h₁ => simp at h₁
 
 /-- Two adjacent blocks of 16 bytes, and temporary 1 ambiguous between
@@ -786,7 +803,8 @@ theorem lc_store_load :
   · decide
 
 /-- A read-only (`const`) `int[4]`, block 0. -/
-def arrRO : Block := { arr with kind := .object false }
+def arrRO : Block :=
+  { arr with kind := .object false, ty := ({} : ObjTables).declTy 0 (.mk (.array cintQ (.fixed 4)) {} none) }
 
 def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -838,7 +856,7 @@ theorem lc_init_not_slot :
 object) is allocated as a read-only object, as the C semantics'
 `localKind` allocates it. -/
 theorem lc_slot_readonly {σ' : Slots} {m' : Mem} {bs : List BlockId}
-    (h : AllocSlots [⟨0, 4, 4, false, [], false⟩] (fun _ => none) memArr [0] σ' m' bs) :
+    (h : AllocSlots [⟨0, 4, 4, false, [], false, cintQ⟩] (({} : ObjTables).declTy 0) (fun _ => none) memArr [0] σ' m' bs) :
     ∃ b blk, bs = [b] ∧ m'.blocks b = some blk ∧ blk.kind = .object false := by
   cases h with
   | cons hd _ h =>
@@ -906,7 +924,7 @@ theorem lc_resolve : syms [u0, u1] = [⟨none, "x"⟩, ⟨some 0, "s"⟩, ⟨som
 theorem lc_ok_exit_depth : Stmt.check none 0 (.loop (.exit 0)) = true ∧
     Stmt.check none 0 (.loop (.exit 1)) = false ∧ Stmt.check none 0 (.block (.loop (.exit 1))) = true := by decide
 
-def slot0 : SlotDecl := ⟨0, 4, 4, true, [], false⟩
+def slot0 : SlotDecl := ⟨0, 4, 4, true, [], false, intQ⟩
 
 def fnScope (params : List (SlotId × Sty)) : Func :=
   { name := ⟨"g", false⟩, sig := { params := params.map (·.2), ret := none }, slots := [slot0], params,
@@ -971,10 +989,10 @@ theorem lc_extRet_unchecked (m : Mem) (a : Act) :
 
 /-! ### Pointer-to-integer conversion -/
 
-/-- A live 4-byte object, block 0, aligned to 4, at `addr` if revealed. -/
+/-- A live `int`, block 0, aligned to 4, at `addr` if revealed. -/
 def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
-    born := 0, died := none, volatile := [] }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
 
 def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1047,7 +1065,7 @@ def unitF : Lc.Unit := { target := "x86_64-linux", syms := [⟨"f", false⟩], g
 /-- `f`'s function block, shared, revealed at address 100. -/
 def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f" }
+    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
 def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1903,7 +1921,7 @@ theorem lc_ptrAddDyn_exact_product :
     | blk hb _ _ _ _ h₂ => simp [memArr] at hb; subst hb; simp [arr] at h₂
 
 theorem memAmb_norm : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by
-  simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr]
+  simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr, arrInt]
 
 /-- Through the pointer ambiguous between one past block 0 and the start
 of block 1, `+ 1` at the stride 2 is 2 bytes into block 1, and commits
@@ -1913,7 +1931,7 @@ theorem lc_ptrAddDyn_commits :
       (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 2))) (memAmb.commitAdd (.amb 0 1 0) 2) ∧
     (memAmb.commitAdd (.amb 0 1 0) 2).ambChoice 0 = some true :=
   ⟨InstrStep.ptrAddDyn (q := .amb 0 1 0) (n := 1) (sz := 2) (by decide) (by decide) (by decide)
-    (by rw [memAmb_norm]; exact .ambUp (blk := { arr with size := 4 }) (by simp [memAmb]) rfl (by decide) (by decide)),
+    (by rw [memAmb_norm]; exact .ambUp (blk := arrInt) (by simp [memAmb]) rfl (by decide) (by decide)),
     by simp [Mem.commitAdd, Mem.commit, Mem.choiceOf, memAmb]⟩
 
 /-- `(&a[2] - &a[2]) / 0`: no step, by the positive-stride condition alone
@@ -1936,7 +1954,7 @@ theorem lc_ptrDiffDyn_zero_reversed :
 2 at byte 4 of block 1. -/
 abbrev ρAmb2 : Cfg.Temps := ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 4))
 
-theorem memAmb_live1 : memAmb.isLiveObject 1 := ⟨{ arr with size := 4 }, by simp [memAmb], rfl, rfl⟩
+theorem memAmb_live1 : memAmb.isLiveObject 1 := ⟨arrInt, by simp [memAmb], rfl, rfl⟩
 
 /-- The difference of the ambiguous pointer and a pointer into block 1
 resolves it to the start of block 1 (`SameObj.ambSecond`, the memory
@@ -2196,12 +2214,126 @@ theorem cfg_ret_combined (E : EnvSpec) :
       ⟨_, Cfg.SemTests.consistent_spread ((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _)⟩,
     .alloc (.cons rfl ⟨_, Cfg.SemTests.consistent_spread
       (((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _).alloc (by decide) (by decide)
-        (by decide) _ _)⟩ .nil),
+        (by decide) _ _ _ _ _)⟩ .nil),
     .op rfl rfl (InstrStep.store (q := .blk 1 0) (v := .int 7) rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl rfl rfl) (.of_nil fun _ h => by injection h with h; subst h; rfl)),
     .op rfl rfl (InstrStep.load (q := .blk 1 0) rfl
       (Mem.Load.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl))
       (.of_nil fun _ h => by injection h with h; subst h; rfl)),
     .retInternal rfl (by simp [Val.Indet]), ?_, ?_, ?_⟩ <;> decide
+
+/-! ### Atomic operations (milestone 9, docs/design/ATOMICS.md) -/
+
+/-- `atomic_store(t1, 7)` then `atomic_load(t1)` with `t1 = &a[1]`: the
+atomic store writes the four bytes of 7 at offset 4 (`InstrStep.astore`,
+`Mem.Store`, as `Mem.AStore`), and the atomic load reads `7` back
+(`InstrStep.aload`, `Mem.Load`, as `Mem.ALoad`): a `seq_cst` store and a
+relaxed load, whose orders the sequential rules ignore. -/
+theorem lc_astore_aload :
+    InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .seqCst) memArr ρ₁ memArr' ∧
+    ∃ v, InstrStep ctxArr ρ₁ (.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v)
+      memArr' ∧ v = .int 7 := by
+  have hst : ∀ {ρ' m'}, InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memArr ρ' m' →
+      InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .seqCst) memArr ρ' m' := by
+    intro ρ' m' h; cases h with | store hp he hS hnv => exact .astore hp he hS hnv
+  have hld : ∀ {ρ' m'}, InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memArr' ρ' m' →
+      InstrStep ctxArr ρ₁ (.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false) memArr' ρ' m' := by
+    intro ρ' m' h; cases h with | load hp hL hnv => exact .aload hp hL hnv
+  obtain ⟨hs, v, hl, hv⟩ := lc_store_load
+  exact ⟨hst hs, v, hld hl, hv⟩
+
+/-- A read-modify-write's new value (`ARmwOp.apply`) wraps at the
+object's width, as the locked instructions do: `INT_MAX + 1` is
+`INT_MIN` and `0 - 1` on an `unsigned char` is 255; the bitwise
+operations act on the two's-complement bits (`-1 & 5 = 5`); `xchg`
+installs the operand, whatever its type, a pointer included. An
+integer operation on a value that is no integer has no result. -/
+theorem lc_armw_apply :
+    ARmwOp.add.apply .cint (.int 2147483647) (.int 1) = some (.int (-2147483648)) ∧
+    ARmwOp.sub.apply (.int .b8 false) (.int 0) (.int 1) = some (.int 255) ∧
+    ARmwOp.and.apply .cint (.int (-1)) (.int 5) = some (.int 5) ∧
+    ARmwOp.or.apply .cint (.int 8) (.int 5) = some (.int 13) ∧
+    ARmwOp.xor.apply .cint (.int (-1)) (.int 5) = some (.int (-6)) ∧
+    ARmwOp.xchg.apply .ptr (.ptr (.blk 0 0)) (.ptr (.blk 0 4)) = some (.ptr (.blk 0 4)) ∧
+    ARmwOp.add.apply .ptr (.ptr (.blk 0 0)) (.ptr (.blk 0 4)) = none ∧
+    ARmwOp.add.apply .cint .undef (.int 1) = none := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, rfl, rfl, rfl⟩ <;> decide
+
+/-- `atomic_fetch_add(t1, 5)` on `a[1] = 7`: the old value 7 in `t3`,
+and 12 stored, in one step (`InstrStep.armw`: the read, then the write,
+nothing between them). -/
+theorem lc_armw_add :
+    InstrStep ctxArr ρ₁ (.armw .add (t := .cint) ⟨3⟩ (.temp ⟨1⟩) (ci 5) 4 .seqCst false) memArr'
+      (ρ₁.set ⟨.cint, ⟨3⟩⟩ (.int 7)) (memArr'.update 0 (Mem.setBytes (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) 4
+        ((bytesOfInt 4 12).map .int))) := by
+  have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
+    simp [memArr', Mem.update]
+  have hal : Mem.Aligned memArr' (.blk 0 4) 4 := by
+    intro pl ⟨hc, _⟩
+    have := (hc.1 0 _ hb).1
+    simp only [Mem.setBytes, arr] at this
+    simp only [Mem.locOf]
+    omega
+  refine .armw (q := .blk 0 4) (y := .int 5) (v := .int 7) (z := .int 12) (by decide) (by decide)
+    (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) (by decide)
+    (.mk (blk := Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) (.blk hb rfl rfl (by decide) hal) hb rfl rfl)
+    (.of_nil fun blk h => by rw [hb] at h; cases h; rfl)
+  · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+      (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
+  · rfl
+
+/-- An atomic store into a read-only (`const`) object has no step, as an
+ordinary store into it has none (`lc_init_const`; C11 6.7.3p6). -/
+theorem lc_astore_const :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .relaxed) memRO ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | astore hp he hS hnv => exact lc_init_const.2 ⟨_, _, .store hp he hS hnv⟩
+
+/-- An integer read-modify-write on a pointer object has no step
+(`ARmwOp.apply` gives no new value), whatever the memory: of the
+read-modify-writes, only an exchange applies to a pointer
+(`lc_armw_apply`). -/
+theorem lc_armw_ptr_add (m : Mem) :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.armw .add (t := .ptr) ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) 8 .seqCst false) m ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | armw _ _ _ ha => simp [ARmwOp.apply] at ha
+
+/-- An atomic read of an object of a pointer-to-function type (`fn`)
+reads C's chunk of one (`aChunk`, `Chunk.fnPtr`), as C's
+`AtomicStep.load` and `AtomicStep.exchange` read it (`atomicAccessOf`),
+so it decodes as C does: an atomic load so marked steps exactly as the
+marked ordinary load (`LoadKind.fnPtr`, `lc_load_fnPtr`); an unmarked
+one, and every atomic write, at the IR type's chunk. -/
+theorem lc_aload_fnPtr {X ρ} {x : Temp .ptr} {p : Expr .ptr} {al o m ρ' m'} :
+    aChunk true .ptr = .fnPtr ∧ aChunk false .ptr = .ptr ∧ aChunk true .cint = Cfg.chunkOf .cint ∧
+    (InstrStep X ρ (.aload x p al o true) m ρ' m' ↔ InstrStep X ρ (.load x p al .fnPtr) m ρ' m') := by
+  refine ⟨rfl, rfl, rfl, ⟨fun h => ?_, fun h => ?_⟩⟩
+  · cases h with | aload hp hL hnv => exact .load hp hL hnv
+  · cases h with | load hp hL hnv => exact .aload hp hL hnv
+
+/-- An exchange on an object of a pointer-to-function type (`fn`) gives
+the old value as the marked load reads it (`lc_aload_fnPtr`): its
+result and the read's memory are a marked ordinary load's. -/
+theorem lc_armw_xchg_fnPtr {X ρ} {x : Temp .ptr} {p e : Expr .ptr} {al o m ρ' m₂} :
+    InstrStep X ρ (.armw .xchg x p e al o true) m ρ' m₂ → ∃ m₁, InstrStep X ρ (.load x p al .fnPtr) m ρ' m₁ := by
+  intro h
+  cases h with | armw hp _ hL _ _ hnv => exact ⟨_, .load hp hL hnv⟩
+
+/-- A fence steps and changes nothing (`InstrStep.afence`). -/
+theorem lc_afence : InstrStep ctxArr ρ₁ (.afence .seqCst) memArr ρ₁ memArr := .afence
+
+/-- The atomic operations are told apart from the ordinary ones
+(`Instr.isAtomic`), which the bridge's `StaticInst` reads to refuse
+them; selection's `scaleOkB` matches the constructors itself, and an
+instruction it accepts is not atomic (`isAtomic_of_scaleOkB`); until PRs
+A2 and A4
+(docs/design/ATOMICS.md; the flat refusal is `Bridge.FlatTests.atomic_wrong`). -/
+theorem lc_atomic_isAtomic :
+    (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false).isAtomic = true ∧
+    (Instr.afence .relaxed).isAtomic = true ∧
+    (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).isAtomic = false :=
+  ⟨rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.Lc.SemTests

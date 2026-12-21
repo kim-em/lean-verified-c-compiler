@@ -128,9 +128,9 @@ theorem body_spec (hL : Link L u bh bm bk N) (E : EnvSpec) [E.PreTrue] (log : Li
     obtain ⟨fnT, pT, gnT, gT, l₀, l₁, l₂, lm, l₃, a₁, b₁, c₁, d₁, e₁, f₁, g₁, h₁, i₁, j₁, hb⟩ := hanoiBody_body'
     have hbm : bm < m.next := Nat.lt_of_lt_of_le hL.bm_lt hp.hN
     have hbk : bk < m.next := Nat.lt_of_lt_of_le hL.bk_lt hp.hN
-    have hc := hEntry_cell (m := m) (args_range hn hs hd hv)
-    obtain ⟨pl₀, hsl, hag⟩ := hp.slot.entry ((0 : Nat) : Int) s d v
-    have hmid : Mid bm bk m (hEntry m ((0 : Nat) : Int) s d v) pl X pl₀ (hEntry m ((0 : Nat) : Int) s d v) :=
+    have hc := hEntry_cell (ty := L.declTy u tInt) (m := m) (args_range hn hs hd hv)
+    obtain ⟨pl₀, hsl, hag⟩ := hp.slot.entry (L.declTy u tInt) ((0 : Nat) : Int) s d v
+    have hmid : Mid bm bk m (hEntry (L.declTy u tInt) m ((0 : Nat) : Int) s d v) pl X pl₀ (hEntry (L.declTy u tInt) m ((0 : Nat) : Int) s d v) :=
       ⟨⟨_, .refl, Keeps.refl hsl.fresh⟩, hsl.cons, hsl.below, hag⟩
     rw [hb]
     refine exec_block_nil (exec_nullSeq (exec_ite (pv_condN hT hc.1 l₀) (fun _ => ?_) (fun h => by simp at h)))
@@ -148,19 +148,19 @@ theorem body_spec (hL : Link L u bh bm bk N) (E : EnvSpec) [E.PreTrue] (log : Li
     obtain ⟨fnT, pT, gnT, gT, l₀, l₁, l₂, lm, l₃, a₁, b₁, c₁, d₁, e₁, f₁, g₁, h₁, i₁, j₁, hb⟩ := hanoiBody_body'
     have hbm : bm < m.next := Nat.lt_of_lt_of_le hL.bm_lt hp.hN
     have hbk : bk < m.next := Nat.lt_of_lt_of_le hL.bk_lt hp.hN
-    have hEn := hEntry_next m ((n + 1 : Nat) : Int) s d v
-    have hEb : ∀ b, b < m.next → (hEntry m ((n + 1 : Nat) : Int) s d v).blocks b = m.blocks b :=
+    have hEn := hEntry_next (ty := L.declTy u tInt) m ((n + 1 : Nat) : Int) s d v
+    have hEb : ∀ b, b < m.next → (hEntry (L.declTy u tInt) m ((n + 1 : Nat) : Int) s d v).blocks b = m.blocks b :=
       fun b hb => hEntry_blocks_lt hb _ _ _ _
-    obtain ⟨c0, c1, c2, c3⟩ := hEntry_cell (m := m) (args_range hn hs hd hv)
-    obtain ⟨pl₀, hsl, hag⟩ := hp.slot.entry ((n + 1 : Nat) : Int) s d v
-    have hmid₀ : Mid bm bk m (hEntry m ((n + 1 : Nat) : Int) s d v) pl X pl₀
-        (hEntry m ((n + 1 : Nat) : Int) s d v) :=
+    obtain ⟨c0, c1, c2, c3⟩ := hEntry_cell (ty := L.declTy u tInt) (m := m) (args_range hn hs hd hv)
+    obtain ⟨pl₀, hsl, hag⟩ := hp.slot.entry (L.declTy u tInt) ((n + 1 : Nat) : Int) s d v
+    have hmid₀ : Mid bm bk m (hEntry (L.declTy u tInt) m ((n + 1 : Nat) : Int) s d v) pl X pl₀
+        (hEntry (L.declTy u tInt) m ((n + 1 : Nat) : Int) s d v) :=
       ⟨⟨_, .refl, Keeps.refl hsl.fresh⟩, hsl.cons, hsl.below, hag⟩
-    have hEle : m.next ≤ (hEntry m ((n + 1 : Nat) : Int) s d v).next := by rw [hEn]; bomega
-    have hbmE : bm < (hEntry m ((n + 1 : Nat) : Int) s d v).next := by rw [hEn]; bomega
-    have hbkE : bk < (hEntry m ((n + 1 : Nat) : Int) s d v).next := by rw [hEn]; bomega
+    have hEle : m.next ≤ (hEntry (L.declTy u tInt) m ((n + 1 : Nat) : Int) s d v).next := by rw [hEn]; bomega
+    have hbmE : bm < (hEntry (L.declTy u tInt) m ((n + 1 : Nat) : Int) s d v).next := by rw [hEn]; bomega
+    have hbkE : bk < (hEntry (L.declTy u tInt) m ((n + 1 : Nat) : Int) s d v).next := by rw [hEn]; bomega
     -- the parameters' cells, during the body
-    have hpar : ∀ {pl' m'}, Mid bm bk m (hEntry m ((n + 1 : Nat) : Int) s d v) pl X pl' m' →
+    have hpar : ∀ {pl' m'}, Mid bm bk m (hEntry (L.declTy u tInt) m ((n + 1 : Nat) : Int) s d v) pl X pl' m' →
         cellVal m' m.next 4 true 4 = some ((n + 1 : Nat) : Int) ∧ cellVal m' (m.next + 1) 4 true 4 = some (s : Int) ∧
           cellVal m' (m.next + 2) 4 true 4 = some (d : Int) ∧ cellVal m' (m.next + 3) 4 true 4 = some (v : Int) := by
       intro pl' m' h
@@ -170,9 +170,9 @@ theorem body_spec (hL : Link L u bh bm bk N) (E : EnvSpec) [E.PreTrue] (log : Li
     refine exec_block_nil (exec_nullSeq (exec_ite (pv_condN hT c0 l₀) (fun h => absurd (ite_eq_right_iff.2 fun hp => absurd hp (by omega)) h) (fun _ => ?_)))
     refine exec_nullSeq ?_
     -- `hanoi(n - 1, from, via, to)`
-    have hcmE : cellVal (hEntry m ((n + 1 : Nat) : Int) s d v) bm 8 false 8 = some (A : Int) := by
+    have hcmE : cellVal (hEntry (L.declTy u tInt) m ((n + 1 : Nat) : Int) s d v) bm 8 false 8 = some (A : Int) := by
       rw [hEntry_cellVal_lt hbm, hcm]
-    have hckE : cellVal (hEntry m ((n + 1 : Nat) : Int) s d v) bk 8 false 8 = some (C : Int) := by
+    have hckE : cellVal (hEntry (L.declTy u tInt) m ((n + 1 : Nat) : Int) s d v) bk 8 false 8 = some (C : Int) := by
       rw [hEntry_cellVal_lt hbk, hck]
     refine exec_hanoiCall hL ih (by omega) hs hv hd hA hC rfl (hmid₀.pre hL hp hsl hEle hEb) hcmE hckE
       (pv_recArgs hT (by omega) c0 (.inr (.inl rfl)) ref_from c1 (.inr (.inr (.inr rfl))) ref_via c3

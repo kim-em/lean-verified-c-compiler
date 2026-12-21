@@ -81,9 +81,9 @@ def LFP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 /-- The foreign `p` (block 1; unused by the unit, so the environment's
 own storage) holds the eight fragments of a pointer to `f` (block 0). -/
 def pBlk : Block :=
-  { blk0 8 8 (.object true) .env none false with contents := fun i => .frag (.blk 0 0) i }
+  { blk0 .unknown 8 8 (.object true) .env none false with contents := fun i => .frag (.blk 0 0) i }
 
-def fBlk : Block := blk0 1 1 (.function (some 0) "f") .unit none false
+def fBlk : Block := blk0 .untyped 1 1 (.function (some 0) "f") .unit none false
 
 def mFP : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -108,7 +108,7 @@ theorem revealFrags_ints (m : Mem) : ∀ ws : List (BitVec 8), Mem.RevealFrags m
   | _ :: ws => .other (fun _ _ h => by cases h) (revealFrags_ints m ws)
 
 /-- `f` exposed at 4096, as after its address escaped. -/
-def fExp : Mem := mem1 (blk0 1 1 (.function (some 0) "f") .unit (some 4096) true)
+def fExp : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) "f") .unit (some 4096) true)
 
 /-- The environment wrote the integer bytes of `f`'s address into memory
 (`EnvOp.write` writes integers): read through a function pointer type,
@@ -528,8 +528,8 @@ def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 
 /-- Unit 0's `f` at 64, unit 1's at 128, both escaped. -/
 def mS : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
-      else if b = 1 then some (blk0 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "f") .unit (some 64) true)
+      else if b = 1 then some (blk0 .untyped 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A call-in at 128 is unit 1's `f`, not unit 0's. -/
@@ -557,7 +557,7 @@ theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n :
   refine .allocBad (.inr (.inr fun blk hblk hv => ?_))
   have hsz : blk.size = n := by
     simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hblk; rw [← hblk]
-  have hb' : (m.alloc n 1 [] (.object true) .envHeap).1.blocks b = some ub := by
+  have hb' : (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks b = some ub := by
     simp [Mem.alloc, Mem.update, hne, hb]
   rcases hv.1.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
 
@@ -565,7 +565,7 @@ theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n :
 
 /-- An unrevealed object of the units, of 4 bytes: the compiled program
 has it at 16, but the semantics has not revealed its address. -/
-def unrevUnitObj : Mem := mem1 (blk0 4 4 (.object true) .unit none false)
+def unrevUnitObj : Mem := mem1 (blk0 fxInt 4 4 (.object true) .unit none false)
 
 /-- An environment whose image's area is the units' object at 16 and a
 stack `[4096, 8192)`. -/
@@ -575,7 +575,7 @@ def areaSpec : EnvSpec := { imageArea := fun x => (16 ≤ x ∧ x < 20) ∨ (409
 it, the object at `a₀` and the allocation at `a₁`. -/
 theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
     (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
-    Mem.Consistent (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) := by
+    Mem.Consistent (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1 (fun b => if b = 0 then a₀ else a₁) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
     simp [unrevUnitObj, mem1, Mem.alloc, Mem.update] at hc⟩
   · by_cases e1 : b = 1
@@ -589,14 +589,14 @@ theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' 
           Option.some.injEq] at hb; subst hb
         exact Block.placed_of_le h₀ h₀' h₀'' (fun _ h => by cases h)
       · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at hb
-  · have hb₀ : ∀ c blk, (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.blocks c = some blk → c = 0 ∨ c = 1 :=
+  · have hb₀ : ∀ c blk, (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks c = some blk → c = 0 ∨ c = 1 :=
       fun c blk h => by
         by_cases e1 : c = 1
         · exact .inr e1
         · by_cases e0 : c = 0
           · exact .inl e0
           · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at h
-    have hsz : ∀ c blk, (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.blocks c = some blk →
+    have hsz : ∀ c blk, (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks c = some blk →
         blk.size = if c = 0 then 4 else n := fun c blk h => by
       rcases hb₀ c blk h with rfl | rfl
       · simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
@@ -611,7 +611,7 @@ theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' 
 
 /-- `consistent_unrev_alloc`'s placement is bounded. -/
 theorem bounded_unrev_alloc (n a₀ a₁ : Nat) (h₀'' : a₀ + 4 ≤ Mem.addrBound) (h₁' : a₁ + n ≤ Mem.addrBound) :
-    Mem.Bounded (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) :=
+    Mem.Bounded (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1 (fun b => if b = 0 then a₀ else a₁) :=
   fun b blk hb => by
     by_cases e1 : b = 1
     · subst e1
@@ -627,7 +627,7 @@ theorem bounded_unrev_alloc (n a₀ a₁ : Nat) (h₀'' : a₀ + 4 ≤ Mem.addrB
 /-- `consistent_unrev_alloc`'s placement (see `Mem.placement_of_bounded`). -/
 theorem placement_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
     (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
-    Mem.Placement (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) :=
+    Mem.Placement (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1 (fun b => if b = 0 then a₀ else a₁) :=
   Mem.placement_of_bounded (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
 
 /-- Revealing block `b` at its position in a bounded consistent
@@ -665,8 +665,8 @@ theorem keeps_of_reveal {m m₀ : Mem} {pl : BlockId → Nat} {b : BlockId} {blk
 `a₁`. -/
 theorem keeps_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
     (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) {blk : Block}
-    (hblk : (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.blocks unrevUnitObj.next = some blk) :
-    Mem.KeepsBound unrevUnitObj ((unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.update unrevUnitObj.next
+    (hblk : (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks unrevUnitObj.next = some blk) :
+    Mem.KeepsBound unrevUnitObj ((unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1.update unrevUnitObj.next
       { blk with addr := some a₁, exposed := true, shared := true }) :=
   keeps_of_reveal hblk (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
     (by simp [unrevUnitObj, mem1])

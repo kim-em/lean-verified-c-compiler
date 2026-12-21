@@ -860,7 +860,7 @@ theorem sInv_init {m₀ : Mem} (h' : InitMemUpTo L m₀) : SInvAt fl L (.wait []
     · have hle := Nat.le_of_not_lt hs
       obtain ⟨x, hx⟩ : ∃ x, L.strs[b - L.syms.length]? = some x :=
         ⟨_, List.getElem?_eq_getElem (Nat.sub_lt_left_of_lt_add hle hst)⟩
-      obtain ⟨blk', hb', -, -, -, hd⟩ := h.strs _ x hx
+      obtain ⟨blk', hb', -, -, -, hd, -⟩ := h.strs _ x hx
       rw [Nat.add_sub_of_le hle, hb] at hb'; cases hb'; exact hd
     by_cases hn : b < m₀.next
     · obtain ⟨blk', hb', -, -, -, -, hd, -⟩ := h.envStatic b (Nat.le_of_not_lt hst) hn
