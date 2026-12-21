@@ -145,9 +145,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   by assignment and casts, C17 6.3.1), conversion of an integer or a
   pointer to `_Bool` (`toBool`, 6.3.1.2) and conversions
   between pointer types of the slice, `void *` included, implicit or cast
-  (`ptrToPtrConv`, 6.3.2.3p1, p7, the type check; `checkBackCast` and
-  `checkCondArms` restrict which such conversions and accesses through
-  them are in); the integer operators in a promoted
+  (`ptrToPtrConv`, 6.3.2.3p1, p7, the type check; `checkCondArms`
+  restricts which accesses through them are in); the integer operators in a promoted
   type, signed or unsigned, of 32 or 64 bits (all arithmetic,
   bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
   comparison, pointer plus or minus an integer (scaled by the element
@@ -311,8 +310,7 @@ structure or union type: a structure or union is no scalar, and its
 objects are `QualType.compObject?`). So is `void`, of any qualifiers of
 the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), whose
 conversions to and from every other pointer type of the slice pass the
-type check (`checkConv`, 6.3.2.3p1; `checkBackCast` refuses some of
-them). `void` is an
+type check (`checkConv`, 6.3.2.3p1). `void` is an
 incomplete object type that cannot be completed (6.2.5p19): the slice has
 no objects, values or lvalues of type `void`, and `CType.slice?` never
 gives it. -/
@@ -628,9 +626,8 @@ def intToIntConv (src dst : QualType) : Bool :=
 
 /-- The type check of a conversion between two pointer types of the
 slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
-cast (`pointerToPointer`; `checkBackCast` refuses some of them,
-structure or union destinations outside its recognised forms, and
-`checkCondArms` some accesses through them):
+cast (`pointerToPointer`; `checkCondArms` refuses some accesses
+through them):
 between `void *` and a pointer to an object type of the slice, either
 way, and between two pointers to object types of the slice. Its value is
 the operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
@@ -1320,8 +1317,7 @@ termination_by structural q => q
 PR 3b), through a chain of pointer conversions and identity casts applied
 to it directly: the bases of an element access `slice.pun` admits
 (`goodPun`). `C.elemRepr` flags an access through a conversion from an
-integer as it does one through a pointer read from an object. Not used
-by `checkBackCast`, whose recognised forms stay `directBase`'s. -/
+integer as it does one through a pointer read from an object. -/
 def punBase : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) .. => punBase x
   | .mk (.conv .cast x _ _) .. => punBase x
@@ -1499,65 +1495,6 @@ def checkMemberCondArms (loc : SrcPos) (ty : QualType) : Expr → Result
   | .mk (.deref q _) .. => checkCondArms .base loc ty q
   | _ => ok
 
-/-- Whether `q` is a null pointer constant converted to a pointer
-(`(void *)0`, C17 6.3.2.3p3), possibly through a chain of pointer
-conversions and identity casts: a pointer that points to no object. -/
-def nullStart : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x
-  | .mk (.conv .cast x _ _) .. => nullStart x
-  | .mk (.conv .nullToPointer _ _ _) .. => true
-  | _ => false
-termination_by structural q => q
-
-/-- Interim refusal (#221, Codex rounds 13 to 16; decision 72): a
-conversion to a pointer to a structure or union (`dst`) is accepted only
-in recognised forms: a null pointer constant (`nullStart`: the frontend
-converts the right operand of `p == (void *)0` to the type of `p`, C17
-6.5.9p5), a round trip, every start of its chain (as
-`C.ptrConvQualOnly` follows it) of `dst`'s type up to qualifiers
-(`startsTC` false: `(union u *)(void *)&g`, `(struct s *)(void *)&o.in`),
-or a chain of conversions applied directly to a pointer read from an
-object or returned by a call (`directBase`: `(struct s *)malloc(n)`,
-`(struct s *)v`, `(struct node *)n->next`). Every other one is refused:
-the address of a member or of an object of another type, nonzero
-arithmetic between the conversions, and the rest (`(union U *)&g.i`,
-`(union U *)(void *)&g.i`, `(struct s *)g.b`, `(union U *)((unsigned char
-*)&g.i + 1 - 1)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make many of
-these point to an enclosing or first-member object, so a member access
-through them designates a declared member, which the semantics
-classifies by syntax as a possible representation access (`C.ptrCast`):
-a spurious unsequenced conflict. The list is conservative, refusing
-defined forms too; subobject provenance (ledger decision 52) widens it.
-
-A conversion between two pointer types of the slice whose source pointee
-is not `void` and whose destination pointee is an integer or pointer type
-of a larger `Ty.size`, or an array of them (`Ty.arr`, since aggregates
-PR C: `(int (*)[3])cp`; `C.Conv.ptrToPtr` asks `C.ptrAlign`, the
-element's alignment) (`(unsigned *)b` for an `unsigned char *b`; a
-structure or union source counted 1, so `(int *)` of a `struct S { long
-x; } *` too) is not refused here (since #755 PR 2; #221's round 17
-refused it by that size comparison): `C.Conv.ptrToPtr` checks the
-destination's alignment in every placement the memory permits
-(`Mem.Aligned`). A value aligned in all of them converts and one
-misaligned in all of them is undefined, as in C17 (6.3.2.3p7). A value
-that some permitted placement misaligns has no step, though C17 defines
-the conversion in the placements that align it (an unrevealed `unsigned
-char buf[8]`, recorded alignment 1, and `(int *)buf`): less defined than
-C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue #925), a class the
-intake already admitted through a checked conversion from a source of
-equal alignment (`int *p = v; (unsigned *)p`, `v` such a buffer's `void
-*`). Through `void *` alone (`(int *)(void *)buf`, unchecked,
-`fromVoidPtr`) the loss comes only at a later operation that needs the
-destination's alignment, such as an `int` load. -/
-def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
-  match k, dst.ty with
-  | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
-    if !directBase e && !nullStart e && startsTC dst e then
-      reject "slice.conv" loc
-        s!"a conversion to '{QualType.show dst}' of a pointer that is neither of that type nor a pointer read from an object or returned by a call (an address, pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
-    else ok
-  | _, _ => ok
-
 /-- The shape of a structure assignment of the slice (`checkExpr`): `l =
 r` of a structure or union type, the right operand the lvalue
 conversion of a designator `e`, all four of the same entry of the unit's
@@ -1664,7 +1601,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .labelAddr .., _ =>
     reject "slice.label-address" loc "the address of a label ('&&label', a GNU extension) is outside the slice"
   | .conv .toVoid e _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
-  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
+  | .conv k e _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
@@ -3487,8 +3424,7 @@ misaligns has no step, where C17 defines the placements that align it
 #925), a class already admitted through a checked conversion from a
 source of equal alignment. Through `void *` (unchecked, `fromVoidPtr`)
 a member access checks only the member's alignment (`c17-4`), so that
-spelling is more defined. `checkBackCast`'s recognised forms still
-apply to such a destination (subobject provenance). -/
+spelling is more defined. -/
 
 mutual
 /-- The composite-layout checks of an expression: its member accesses

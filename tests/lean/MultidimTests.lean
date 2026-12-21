@@ -117,8 +117,8 @@ theorem decay_row : True := by
   run_tac expectEq (decayOk intQ (ptrQ intQ)) false
   trivial
 
-/-- **Conversions to pointers to arrays**: `Slice.checkBackCast` refuses
-none (since #843 it has no size check for any pointee), so
+/-- **Conversions to pointers to arrays**: the intake refuses none
+(the size check went in #843, and `Slice.checkBackCast` in #361's P2), so
 `(unsigned char (*)[4][4])p` from an `unsigned char *` (tiny-AES-c's
 `(state_t *)buf`) and `(int (*)[3])p` from a `char *` are both in; the
 semantics' `C.Conv.ptrToPtr` checks the element's alignment

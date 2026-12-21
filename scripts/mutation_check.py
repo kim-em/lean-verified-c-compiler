@@ -15367,46 +15367,17 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("""  | m, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedStarts m q\n""", "")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-backcast-off",
-         what="Slice.checkBackCast: every conversion to a structure or union pointer is accepted, so (union u *)&g.i is in",
-         file=SLICE,
-         hunks=[("""    if !directBase e && !nullStart e && startsTC dst e then""", """    if false then""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-backcast-direct",
-         what="Slice.checkBackCast: the direct-base exemption removed, so (struct s *)malloc(n) is refused",
-         file=SLICE,
-         hunks=[("""    if !directBase e && !nullStart e && startsTC dst e then""", """    if !nullStart e && startsTC dst e then""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-backcast-roundtrip",
-         what="Slice.checkBackCast: the round-trip exemption removed, so (union u *)(void *)&g is refused",
-         file=SLICE,
-         hunks=[("""    if !directBase e && !nullStart e && startsTC dst e then""", """    if !directBase e && !nullStart e then""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-backcast-null",
-         what="Slice.checkBackCast: the nullStart exemption removed, so p == (void *)0 is refused for a structure pointer p",
-         file=SLICE,
-         hunks=[("""    if !directBase e && !nullStart e && startsTC dst e then""", """    if !directBase e && startsTC dst e then""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-nullstart-chain",
-         what="Slice.nullStart: a chain of pointer conversions is not followed, so (struct s *)(char *)(void *)0 is refused",
-         file=SLICE,
-         hunks=[("""  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x\n""", """""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-align-restored",
-         what="Slice.checkBackCast: the scalar size refusal restored (before #755 PR 2), so (int *)(unsigned char *)p is refused",
+         what="Slice.checkExpr: the scalar size refusal restored (before #755 PR 2), so (int *)(unsigned char *)p is refused",
          file=SLICE,
-         hunks=[("""until subobject provenance"
-    else ok
-  | _, _ => ok""", """until subobject provenance"
-    else ok
-  | .pointerToPointer, _ =>
-    match QualType.slice? e.ty, QualType.slice? dst with
-    | some (.ptr t), some (.ptr d) =>
-      if t != .void && t.size < d.size then
-        reject "slice.conv" loc "a conversion to a pointee the intake's size check takes as larger"
-      else ok
-    | _, _ => ok
-  | _, _ => ok""")],
+         hunks=[("""  | .conv k e _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)""",
+                 """  | .conv k e _ _, fl =>
+    (match k, QualType.slice? e.ty, QualType.slice? ty with
+     | .pointerToPointer, some (.ptr t), some (.ptr d) =>
+       if t != .void && t.size < d.size then
+         reject "slice.conv" loc "a conversion to a pointee the intake's size check takes as larger"
+       else ok
+     | _, _, _ => ok) ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-direct-lvalue",
          what="Slice.directBase: a pointer read from an object is not a recognised base, so ((unsigned char *)p)[i] is refused",
@@ -18199,11 +18170,6 @@ MUTATIONS += [
          what="Slice.punBase: a conversion from an integer is not a base, so an element access through it is refused",
          file=SLICE,
          hunks=[("  | .mk (.conv .cast x _ _) .. => punBase x\n  | .mk (.conv .intToPointer _ _ _) .. => true\n", "  | .mk (.conv .cast x _ _) .. => punBase x\n")],
-         test=(INTAKE_TESTS, "intToPtr_pun")),
-    dict(id="m440b-directbase-wide",
-         what="Slice.directBase: a conversion from an integer is a direct base, so checkBackCast admits (struct S *)(int *)n",
-         file=SLICE,
-         hunks=[("  | .mk (.call ..) .. => true\n  | _ => false\ntermination_by structural q => q\n\n/-- `directBase`, or", "  | .mk (.call ..) .. => true\n  | .mk (.conv .intToPointer _ _ _) .. => true\n  | _ => false\ntermination_by structural q => q\n\n/-- `directBase`, or")],
          test=(INTAKE_TESTS, "intToPtr_pun")),
     dict(id="m440b-pure-conv",
          what="Expr.readsNothing: a conversion between a pointer and an integer is pure, so an out-of-order initialiser or a GNU range may reorder or replicate it",

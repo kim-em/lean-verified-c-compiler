@@ -9,8 +9,7 @@
      through void * gives equal pointers (no access through either).
    The C semantics takes an incomplete structure's alignment as 1
    (docs/C-SEMANTICS.md, "Incomplete pointees", more defined than C17);
-   the intake compares no alignments, and checkBackCast admits these
-   forms. */
+   the intake compares no alignments, and admits these conversions. */
 int putchar(int c);
 
 struct base { int tag; };
