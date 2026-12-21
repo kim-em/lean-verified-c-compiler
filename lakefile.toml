@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests", "TrackerTheorems"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests", "DriverFixtureTests", "TrackerTheorems"]
 
 [[require]]
 name = "Kraken"
@@ -92,7 +92,88 @@ srcDir = "tests/lean"
 root = "LineRows"
 
 # Build-time unit tests (`#guard`). Built by `lake build Tests`.
+# DriverTests, which reads fixtures, is in DriverFixtureTests below.
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests", "FrozenTests", "FrozenKernelTests", "SystemFilesTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests"]
+roots = ["FrozenTests", "FrozenKernelTests", "SystemFilesTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests"]
+
+# Test modules that read repository files while they elaborate (`#eval`,
+# `run_tac`; issue #1109). Lake hashes only a module's source and its
+# imports, so each is in a library of its own whose `needs` are the
+# files it reads (`input_dir`, `input_file`): their contents enter the
+# module's trace, and a change to them rebuilds it, where Lake would
+# otherwise replay it, and its checks, from the build or the artifact
+# cache. Lake gives an imported module the last declared library that
+# has it, so these follow `VerifiedCC` and `Tests`. A module that comes
+# to read another file needs it added here.
+#
+# An `input_dir` trace is its files' contents in path order, not their
+# names: a rename alone that keeps that order does not rebuild. So a
+# file a test treats by its name (LowerTests's `profileOnly`) is an
+# `input_file` too, which fails the build when it is renamed away.
+
+[[input_dir]]
+name = "intake-accept"
+path = "tests/intake/accept"
+text = true
+filter.extension = ["c"]
+
+[[input_dir]]
+name = "intake-reject"
+path = "tests/intake/reject"
+text = true
+filter.extension = ["c"]
+
+[[input_file]]
+name = "intake-reject-atomic-lock-free"
+path = "tests/intake/reject/atomic-lock-free.c"
+text = true
+
+[[input_file]]
+name = "intake-reject-atomic-struct"
+path = "tests/intake/reject/atomic-struct.c"
+text = true
+
+[[input_file]]
+name = "link-image-rw-main"
+path = "tests/link-image/rw-main.c"
+text = true
+
+[[input_file]]
+name = "link-image-unused-decl"
+path = "tests/link-image/unused-decl.c"
+text = true
+
+[[input_dir]]
+name = "link-units"
+path = "tests/link-units"
+text = true
+filter.extension = ["c"]
+
+# `checkSlice`: tests/intake/{accept,reject}/*.c.
+[[lean_lib]]
+name = "IntakeFixtureTests"
+roots = ["VerifiedCC.IR.Lc.LowerTests"]
+needs = ["intake-accept", "intake-reject", "intake-reject-atomic-lock-free", "intake-reject-atomic-struct"]
+
+# `checkPipeline`, `checkAccept`: tests/intake/accept/*.c.
+[[lean_lib]]
+name = "AcceptFixtureTests"
+roots = ["VerifiedCC.Compile.PipelineTests", "VerifiedCC.Proof.Progress.ScopeTests"]
+needs = ["intake-accept"]
+
+# `rwMainLink`: tests/link-image/rw-main.c.
+[[lean_lib]]
+name = "LinkImageFixtureTests"
+roots = ["VerifiedCC.Compile.LinkPipelineTests"]
+needs = ["link-image-rw-main"]
+
+# `rwMainObjs`, `unusedDeclExt`, `linkUnit`: tests/link-image/rw-main.c,
+# tests/link-image/unused-decl.c and tests/link-units/*.c. A default
+# target, as a root of `Tests` was.
+[[lean_lib]]
+name = "DriverFixtureTests"
+srcDir = "tests/lean"
+roots = ["DriverTests"]
+needs = ["link-image-rw-main", "link-image-unused-decl", "link-units"]
