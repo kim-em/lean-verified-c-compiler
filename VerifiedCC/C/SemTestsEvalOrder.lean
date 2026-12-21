@@ -535,7 +535,7 @@ theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rh
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
     (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
-    (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
+    (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
 /-- `SemTestsR3`'s `x`, whose low byte is a fragment of a pointer to the
 unexposed block 1, declared `volatile int`, and both blocks placed. -/
@@ -573,9 +573,9 @@ volatile byte, but reading it as an integer exposes block 1, so the read
 is made only when the compound steps, after the right operand's events:
 no undefined behaviour before them. -/
 theorem early_read_vol_expose_not_ub :
-    VolTouch X (compoundLhs cNq) vfragBlk 0 1 ∧
+    VolTouch X (compoundLhs cNq) vfragBlk 0 1 (fun _ => 255) ∧
     ¬ RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) vfragMem := by
-  refine ⟨show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩, ?_⟩
+  refine ⟨Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel), ?_⟩
   intro h
   cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNq]; done)
   case earlyRead m₁ l c al _ ha hl _ hnl _ _ hrm =>
@@ -615,7 +615,7 @@ theorem early_read_vol_pick_ub :
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl
-    (show VolHit _ _ _ from ⟨by decide, (0, 1), List.mem_singleton_self _, by decide, by decide, by decide⟩)
+    (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
 /-- `*(int **)q += _`, through a pointer, on an `int *` object. -/
 def cNp : ExprNode :=
@@ -639,9 +639,9 @@ as it is (`Mem.Decode.ptrIndet`), but indeterminate pointer bytes are not
 held, so the read is made only when the compound steps, after the right
 operand's events: no undefined behaviour before them. -/
 theorem early_read_vol_indet_ptr_not_ub :
-    VolTouch X (compoundLhs cNp) vuBlk 0 8 ∧
+    VolTouch X (compoundLhs cNp) vuBlk 0 8 (fun _ => 255) ∧
     ¬ RedUB X (.op cNp ptrTy [.loc (.blk 0 0) [], .src rhsE]) vuMem := by
-  refine ⟨show VolHit _ _ _ from ⟨by decide, (0, 8), List.mem_singleton_self _, by decide, by decide, by decide⟩, ?_⟩
+  refine ⟨Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel), ?_⟩
   intro h
   cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNp]; done)
   case earlyRead m₁ l c al _ ha hl _ hnl _ _ hrm =>
@@ -697,7 +697,7 @@ theorem early_read_vol_after_arm_ub :
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
     (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
-    (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
+    (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
 /-- A `_Bool` lvalue at `g`'s first byte (`u.b` of a `union { int i;
 _Bool b; }`: the node's type, not the member table, gives the access),

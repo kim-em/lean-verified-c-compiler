@@ -609,7 +609,7 @@ theorem tlsBlockOf_init {L : Linked} {s : Sym} {t : Nat} {blk : Block} (h : L.tl
     split at h
     · rename_i n hn
       obtain ⟨bs, hbs, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
+      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl, rfl, rfl⟩
     · cases h
   · cases h
 
@@ -704,13 +704,13 @@ theorem LV_initMem : InitMem LV mV := by
     match b, hs with
     | 0, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_x rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_x rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
     | 1, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_g rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_g rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
     | 2, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_q rfl (by decide) rfl rfl rfl rfl (fun _ => rfl) (by decide) rfl, rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_q rfl (by decide) rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
     | 3, hs =>
       cases hs
       exact ⟨_, rfl, .fnUnit LV_funDefs_f rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩

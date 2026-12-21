@@ -296,13 +296,13 @@ theorem str_startup_witness : InitMem LS mS := by
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mS.next = 2 := rfl
@@ -415,13 +415,13 @@ theorem str_exported_witness : InitMem LX mX := by
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mX.next = 2 := rfl

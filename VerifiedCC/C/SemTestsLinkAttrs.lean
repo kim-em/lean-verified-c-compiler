@@ -3505,7 +3505,7 @@ theorem mP_init : InitMem LP' mP := by
     rw [hs] at h
     rcases b with _ | b
     · cases h
-      exact ⟨pBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => by simp [pBlk]) (by decide) rfl, rfl, rfl, rfl⟩
+      exact ⟨pBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => by simp [pBlk]) rfl, rfl, rfl, rfl⟩
     · simp at h
   · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [mP] at h1 h2
   · intro b h; rcases b with _ | b <;> simp [mP] at h ⊢

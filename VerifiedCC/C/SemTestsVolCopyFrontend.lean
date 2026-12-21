@@ -402,7 +402,7 @@ theorem copy_ptr_wrong (dst : Ast.Expr) (h : addrObj dst = none) (E : EnvSpec) (
 its step (`Red.memcpy`), and touches no volatile byte. -/
 theorem copy_ptr_plain (dst : Ast.Expr) (h : addrObj dst = none) :
     (∃ r' m', Red ctxF (copyP dst 2) memPb r' m') ∧
-    ∀ blk, memPb.blocks 2 = some blk → ¬ VolTouch ctxF ((some dst).bind addrObj) blk 0 4 := by
+    ∀ blk, memPb.blocks 2 = some blk → ¬ VolTouch ctxF ((some dst).bind addrObj) blk 0 4 (fun _ => 255) := by
   refine ⟨⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
     (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
     (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))⟩, fun blk hb => ?_⟩

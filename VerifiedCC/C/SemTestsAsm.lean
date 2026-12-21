@@ -86,7 +86,7 @@ no object of `L` (no unit): no access touches, with more addresses revealed, a v
 (`Step.asmVolUB`). -/
 theorem lv_no_touch {a : Act} {t : QualType} {x : Bool} {kd : BlockKind} {m₀ : Mem} {b : BlockId} {blk : Block}
     {off n : Nat} (hm : Mem.RevealMore (mem x kd) m₀) (hb : m₀.blocks b = some blk) :
-    ¬ VolTouch ⟨L, a⟩ (some (lv t)) blk off n := by
+    ¬ VolTouch ⟨L, a⟩ (some (lv t)) blk off n (fun _ => 255) := by
   intro hv
   have hv' : VolHit blk.volatile off n := hv
   obtain ⟨blk', hb', hvol⟩ := revealMore_vol hm hb

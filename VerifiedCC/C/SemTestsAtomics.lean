@@ -980,7 +980,7 @@ theorem cas_weak_spurious :
 /-- No block of `aMem` is volatile, so no access to one touches an object
 defined `volatile` (`AtomicUBSome.volExpected`). -/
 theorem aMem_noTouch {x e : Int} {t : QualType} {b : BlockId} {blk : Block} {off n : Nat}
-    (hb : (aMem x e).blocks b = some blk) : ¬ VolTouch ctxA (some (lv t)) blk off n := by
+    (hb : (aMem x e).blocks b = some blk) : ¬ VolTouch ctxA (some (lv t)) blk off n (fun _ => 255) := by
   have hv : blk.volatile = [] := by
     simp only [aMem] at hb; split at hb <;> (try split at hb) <;> (try split at hb) <;> (try split at hb) <;>
       (try split at hb) <;> (try split at hb) <;> cases hb <;> rfl

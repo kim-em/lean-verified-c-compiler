@@ -1052,7 +1052,7 @@ theorem memcpy_volatile_dst_ub :
   ⟨trivial, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
     (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)),
    .volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩) (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
-     (show VolHit _ _ _ from ⟨by decide, (0, 16), List.mem_singleton_self _, by decide, by decide, by decide⟩)⟩
+     (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))⟩
 
 /-- The call with its pointer operands evaluated and its count, the
 constant `16`, not yet. -/
@@ -1083,7 +1083,7 @@ theorem memcpy_volatile_dst_wrong (E : EnvSpec) (log : List Event) (c : ExprCont
 /-- **So is a copy from one.** -/
 theorem memcpy_volatile_src_ub : RedUB ctxA (mcR (.blk 1 0) (.blk 0 0) 16) (mcVolMem true) :=
   .volCopy (q := .blk 0 0) (by decide) (.inr ⟨rfl, rfl⟩) (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
-    (show VolHit _ _ _ from ⟨by decide, (0, 16), List.mem_singleton_self _, by decide, by decide, by decide⟩)
+    (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
 /-- **A copy of 0 bytes accesses none**, and is not `RedUB.volCopy`. -/
 theorem memcpy_volatile_zero_ok (h : RedUB ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (mcVolMem false)) :
@@ -1210,6 +1210,6 @@ theorem memcpy_ordinary_part_not_volCopy (h : RedUB ctxA (mcR (.blk 1 0) (.blk 0
 same source (`RedUB.volCopy` at the offset `Mem.Resolve` gives). -/
 theorem memcpy_volatile_part_ub : RedUB ctxA (mcR (.blk 1 0) (.blk 0 4) 4) mcPartMem :=
   .volCopy (q := .blk 0 4) (by decide) (.inr ⟨rfl, rfl⟩) (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
-    (show VolHit _ _ _ from ⟨by decide, (4, 16), List.mem_singleton_self _, by decide, by decide, by decide⟩)
+    (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
 end VerifiedCC.C.SemTestsMemcpy
