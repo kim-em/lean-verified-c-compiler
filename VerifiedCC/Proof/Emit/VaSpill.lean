@@ -332,6 +332,83 @@ theorem seq_vaSpill (c : FCtx) {Q : MachineData → Prop} {pc : Int64} {s : Mach
         rw [hxe] at this
         exact this
 
+theorem VaImage.congr {m : DataMem} {A : Nat} {s s' : MachineData}
+    (hr : ∀ R ∈ Backend.X64.argRegs, s'.regs.get64 R = s.regs.get64 R) (hz : ZKeep s s')
+    (h : VaImage m A s') : VaImage m A s := by
+  refine ⟨fun i R hR => ?_, fun j x hx => ?_⟩
+  · rw [← hr R (List.mem_of_getElem? hR)]; exact h.1 i R hR
+  · have : xlo s' x = xlo s x := by unfold xlo; rw [hz x (List.mem_of_getElem? hx)]
+    rw [← this]; exact h.2 j x hx
+
+theorem VaImage.mono {m m' : DataMem} {A : Nat} {s : MachineData}
+    (hm : ∀ i < 176, byte m' (A + i) = byte m (A + i)) (h : VaImage m A s) : VaImage m' A s := by
+  refine ⟨fun i R hR k hk => ?_, fun j x hx k hk => ?_⟩
+  · have hi : i < 6 := by
+      have := (List.getElem?_eq_some_iff.mp hR).1; simpa [Backend.X64.argRegs] using this
+    rw [show A + 8 * i + k = A + (8 * i + k) by omega, hm _ (by omega), ← show A + 8 * i + k = A + (8 * i + k) by omega]
+    exact h.1 i R hR k hk
+  · have hj : j < 8 := by
+      have := (List.getElem?_eq_some_iff.mp hx).1; simpa [xmmRegs] using this
+    rw [show A + 48 + 16 * j + k = A + (48 + 16 * j + k) by omega, hm _ (by omega),
+      ← show A + 48 + 16 * j + k = A + (48 + 16 * j + k) by omega]
+    exact h.2 j x hx k hk
+
 end Store
+
+/-! ## The register save area of an activation -/
+
+/-- A byte of the activation's register save area (a variadic function's,
+`Frame.va`; none for any other). -/
+def VaByte (E : ECtx) (a : Mx.Act) (x : Nat) : Prop :=
+  ∃ r, (fctx E a).fr.va = some r ∧ a.base - r ≤ x ∧ x < a.base - r + C.vaRegSaveSize
+
+theorem vaByte_none {E : ECtx} {a : Mx.Act} (h : a.fn.va = none) (x : Nat) : ¬ VaByte E a x := by
+  rintro ⟨r, hr, -⟩
+  have : (Frame.ofFunc a.fn (E.al a.fn)).va = none := va_none h
+  change (Frame.ofFunc a.fn (E.al a.fn)).va = some r at hr
+  rw [this] at hr; cases hr
+
+/-- The register save area lies in the frame, between the save slots and
+the return address. -/
+theorem VaByte.range {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat} (h : VaByte E a x) :
+    ∃ r, (Frame.ofFunc a.fn (E.al a.fn)).va = some r ∧ a.base - r ≤ x ∧ x + 8 < a.base ∧
+      x < a.base - r + 176 ∧ r ≤ Frame.saveBase a.fn ∧ r ≤ (Frame.ofFunc a.fn (E.al a.fn)).size ∧
+      r % 16 = 0 ∧ 8 + 176 ≤ r ∧ (Frame.ofFunc a.fn (E.al a.fn)).size ≤ a.base := by
+  obtain ⟨r, hr, h1, h2⟩ := h
+  have hr' : (Frame.ofFunc a.fn (E.al a.fn)).va = some r := hr
+  have hge := va_ge hr'
+  have hat := va_at hr'
+  have L := ofFunc_layout a.fn (E.al a.fn)
+  have := L.spillBase; have := L.edgeBase; have := L.edgeEnd
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+  have hin := hok.2.2.2.2.1
+  have h176 : C.vaRegSaveSize = 176 := rfl
+  exact ⟨r, hr', h1, by omega, by omega, hat.2.2.1, by omega, hat.2.2.2, hge, by omega⟩
+
+theorem VaByte.not_save {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat} (h : VaByte E a x) :
+    ¬ SaveByte E a x := by
+  obtain ⟨r, -, h1, h2, h3, hsb, hsz, -, -, hb⟩ := h.range hok
+  rintro ⟨R, o, ho, h4, h5⟩
+  have := save_at (f := a.fn) (a := E.al a.fn) ho
+  have L := ofFunc_layout a.fn (E.al a.fn)
+  have := L.spillBase; have := L.edgeBase; have := L.edgeEnd
+  omega
+
+theorem VaByte.not_spill {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat} (h : VaByte E a x) {k : Nat}
+    (hk : k < (Frame.ofFunc a.fn (E.al a.fn)).spills) :
+    ¬ (a.sp + (fctx E a).fr.spillOff k ≤ x ∧ x < a.sp + (fctx E a).fr.spillOff k + 8) := by
+  obtain ⟨r, -, h1, h2, h3, hsb, hsz, -, -, hb⟩ := h.range hok
+  have hin := spill_in (a := E.al a.fn) hk
+  have L := ofFunc_layout a.fn (E.al a.fn)
+  have := L.spillBase
+  have hsz' : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+  have hsp : a.sp = a.base - (Frame.ofFunc a.fn (E.al a.fn)).size := by unfold Mx.Act.sp; rw [hsz']
+  have hoff : (fctx E a).fr.spillOff k =
+      (Frame.ofFunc a.fn (E.al a.fn)).size - ((Frame.ofFunc a.fn (E.al a.fn)).spillBase + 8 * (k + 1)) :=
+    spillOff_eq k
+  rw [hoff, hsp]
+  generalize (Frame.ofFunc a.fn (E.al a.fn)).size = S at *
+  generalize (Frame.ofFunc a.fn (E.al a.fn)).spillBase = SB at *
+  omega
 
 end VerifiedCC.Proof.Emit

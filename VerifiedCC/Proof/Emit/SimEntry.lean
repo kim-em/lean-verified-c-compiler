@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Emit.SimEnv
+import VerifiedCC.Proof.Emit.VaSpill
 
 /-!
 # Entries and continuations
@@ -558,15 +558,17 @@ below the return address): `rsp` at `a.sp`, the registers but `rax`,
 the save slots and the parameters' spill slots kept, each save slot
 holding its register, each register parameter's home its zero-extended
 argument register (`paramSrcs`, `srcVal`), and each stack parameter's
-home its value (`stackParams`). -/
+home its value (`stackParams`), and a variadic function's register save
+area the argument registers' bytes (`VaImage`, `vaSpill`). -/
 def ProPost (E : ECtx) (a : Mx.Act) (s d : MachineData) : Prop :=
   d.df = s.df ∧ (d.regs.get64 .rsp).toNat = a.sp ∧
     (∀ r, r ≠ .rax → r ≠ .rcx → r ≠ .r11 → r ≠ .rsp →
       (∀ q ∈ a.fn.params, ∀ S, (E.al a.fn).loc q.2 = .reg S → r ≠ S) →
       d.regs.get64 r = s.regs.get64 r) ∧
-    (∀ x, ¬ SaveByte E a x → (∀ q ∈ a.fn.params, ∀ k, (E.al a.fn).loc q.2 = .spill k →
+    (∀ x, ¬ SaveByte E a x → ¬ VaByte E a x → (∀ q ∈ a.fn.params, ∀ k, (E.al a.fn).loc q.2 = .spill k →
       ¬ (a.sp + (fctx E a).fr.spillOff k ≤ x ∧ x < a.sp + (fctx E a).fr.spillOff k + 8)) →
       byte d.dmem x = byte s.dmem x) ∧
+    (∀ r, (fctx E a).fr.va = some r → VaImage d.dmem (a.base - r) s) ∧
     (∀ r o, (r, o) ∈ (fctx E a).fr.saves → load64 d.dmem (a.base - o) = some (s.regs.get64 r)) ∧
     (∀ q ∈ paramSrcs a.fn.params a.fn.pflt,
       HomeIn (fctx E a) d.regs.get64 d.dmem a.sp q.1.2 (Val.zext q.1.1 (srcVal s q.2))) ∧
@@ -607,11 +609,12 @@ slots, where `callerView` reads them. -/
 theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame}
     {m : Mx.FMem} {R : Nat → Bool} {l : IR.Label} {k : Nat} {b : Mx.Block}
-    (hRa : ∀ x, R x = false → a.reserved x = false)
+    (hRa : ∀ x, R x = false → a.reserved x = false ∧ ¬ VaByte E a x)
     (hMA : MemAgree E h R s.data.dmem m) (hsh : MemShape E.I s.data.dmem)
-    (hb : a.fn.block a.fn.entry = some b) (hent : EntryAt E s a l k stk ctl) :
+    (hb : a.fn.block a.fn.entry = some b) (hent : EntryCore E s a l k stk ctl) :
     ∃ n, OReachIn E.I E.X.volRanges ctl h (fun t => BodyAt E t a a.fn.entry 0 stk ctl ∧ t.data.df = s.data.df ∧
-      MemAgree E h R t.data.dmem m) n s := by
+      MemAgree E h R t.data.dmem m ∧
+      ∀ r, (fctx E a).fr.va = some r → VaImage t.data.dmem (a.base - r) s.data) n s := by
   obtain ⟨rfl, rfl, hpc0, hrsp8, hpar, hstk, hstkT, hhom, hrest⟩ := hent
   have hok' := hrest.frameOK
   have hV := hP.valid.of hok'
@@ -626,6 +629,14 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
   generalize hS0 : (Frame.ofFunc a.fn (E.al a.fn)).size = S at hsz h16
   have hspS : a.sp + S = a.base := by unfold Mx.Act.sp; have := hin.2.1; omega
   have hfS : (fctx E a).fr.size = S := hS0
+  have h176 : C.vaRegSaveSize = 176 := rfl
+  have hvaS : ∀ r, (fctx E a).fr.va = some r → r ≤ S ∧ 184 ≤ r := by
+    intro r hr
+    have hr' : (Frame.ofFunc a.fn (E.al a.fn)).va = some r := hr
+    have := (va_at hr').2.2.1
+    have := va_ge hr'
+    have L' := ofFunc_layout a.fn (E.al a.fn)
+    have := L'.spillBase; have := L'.edgeBase; have := L'.edgeEnd; rw [← hS0]; omega
   generalize hcdef : sctxOf (E.opts a.unit) (E.fns a.unit) (fidx E a) a.fn (E.al a.fn) = c
   have hcf : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   -- the code
@@ -651,17 +662,17 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
   have hsplit : sized (P ++ jumpTo L) = sized (P ++ [leaLabel .r11 L]) ++ [⟨jmpR .r11, dirSize (jmpR .r11)⟩] := by
     rw [jumpTo_eq]; simp [sized]
   have hPe : P = grow (S - 8) ++ ((fctx E a).fr.saves.flatMap (fun (r, o) => stRsp ((fctx E a).fr.rspOff o) r) ++
-      ((paramSrcs a.fn.params a.fn.pflt).flatMap (paramMove (fctx E a)) ++
+      (vaSpill (fctx E a) ++ ((paramSrcs a.fn.params a.fn.pflt).flatMap (paramMove (fctx E a)) ++
         (stackParams a.fn.params a.fn.pflt).zipIdx.flatMap
-          (fun q => stackParamMove (fctx E a) q.1.1 q.1.2 ((fctx E a).fr.size + 8 * q.2)))) := by
-    rw [← hPdef, prologue_eq, List.append_assoc, List.append_assoc]
+          (fun q => stackParamMove (fctx E a) q.1.1 q.1.2 ((fctx E a).fr.size + 8 * q.2))))) := by
+    rw [← hPdef, prologue_eq]; simp only [List.append_assoc]
     show grow ((Frame.ofFunc a.fn (E.al a.fn)).size - 8) ++ _ = _
     rw [hS0]
   have hAll : AllI (P ++ jumpTo L) := by
     rw [hPe]
-    exact ((allI_grow _).append ((allI_flatMap fun ⟨r, o⟩ _ => allI_stRsp _ _).append
+    exact ((allI_grow _).append ((allI_flatMap fun ⟨r, o⟩ _ => allI_stRsp _ _).append ((allI_vaSpill _).append
       ((allI_flatMap fun q _ => allI_paramMove _ q).append
-        (allI_flatMap fun q _ => ((allI_leaRsp _ _).append (allI_loadAt _ _)).append (allI_stV _ _ _))))).append
+        (allI_flatMap fun q _ => ((allI_leaRsp _ _).append (allI_loadAt _ _)).append (allI_stV _ _ _)))))).append
       (allI_jumpTo L)
   have hS := spans_of_allI hP.good hAll hpl2 hrun2
   obtain ⟨hSP, hSJ⟩ := Spans.split hS
@@ -729,7 +740,54 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
       (fun hS3 hK => seq_saves (fctx E a).fr _ hS3 (fun q hq => (argRegs_allocatable (hsv q hq).2.2).2.1) hFO
         (frameAv_at hP hok' hd1sp)
         (fun q hq => by have := hsv q hq; unfold Frame.rspOff; omega) hspw
-        fun d h0 h1 h2 h3 h4 h5 => hK d ⟨h0, h1, h2, h3, h4, h5⟩) fun d2 ⟨hFO2, h2df, h2k, h2b, h2l, h2z⟩ hS4 => ?_
+        fun d h0 h1 h2 h3 h4 h5 => hK d ⟨h0, h1, h2, h3, h4, h5⟩)
+      fun d2a ⟨hFO2a, h2dfa, h2ka, h2ba, h2la, h2za⟩ hS4a => ?_
+    -- the register save area spill
+    have hd2ar : d2a.regs.get64 .rsp = d1.regs.get64 .rsp := h2ka .rsp (by simp)
+    have hd2asp : (d2a.regs.get64 .rsp).toNat = a.sp := by rw [hd2ar, hd1sp]
+    have hvaF : ∀ r, (fctx E a).fr.va = some r → (fctx E a).fr.rspOff r + 176 ≤ (fctx E a).fr.size ∧
+        ((d2a.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff r) % 16 = 0 := by
+      intro r hr
+      have hr' : (Frame.ofFunc a.fn (E.al a.fn)).va = some r := hr
+      have hat := va_at hr'
+      have hge := va_ge hr'
+      have h176 : C.vaRegSaveSize = 176 := rfl
+      have hb16 : a.base % 16 = 0 := hok'.2.2.1.1
+      have hS16 : S % 16 = 0 := by rw [← hS0]; exact size_mod16 _ _
+      have hrS : r ≤ S := by
+        have L' := ofFunc_layout a.fn (E.al a.fn)
+        have := L'.spillBase; have := L'.edgeBase; have := L'.edgeEnd; rw [← hS0]; omega
+      unfold Frame.rspOff; rw [hfS, hd2asp]
+      omega
+    have hsvR : ∀ q ∈ (fctx E a).fr.saves, ∀ r, (fctx E a).fr.va = some r →
+        (fctx E a).fr.rspOff q.2 + 8 ≤ (fctx E a).fr.rspOff r := by
+      rintro ⟨rg, o⟩ hq r hr
+      have hr' : (Frame.ofFunc a.fn (E.al a.fn)).va = some r := hr
+      have := (va_at hr').2.2.1
+      have := (save_at (f := a.fn) (a := E.al a.fn) hq).1
+      have := hsv _ hq
+      simp only at *
+      unfold Frame.rspOff; rw [hfS]; omega
+    refine seq_thenA (P := fun d2 => FrameOk E.I.base d2 (fctx E a).fr ∧ d2.df = d1.df ∧ RegsKeep d1 d2 [.r11] ∧
+      (∀ x, (∀ q ∈ (fctx E a).fr.saves, ¬ ((d1.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff q.2 ≤ x ∧
+        x < (d1.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff q.2 + 8)) →
+        (∀ r, (fctx E a).fr.va = some r → ¬ ((d1.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff r ≤ x ∧
+          x < (d1.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff r + 176)) → byte d2.dmem x = byte d1.dmem x) ∧
+      (∀ q ∈ (fctx E a).fr.saves, load64 d2.dmem ((d1.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff q.2) =
+        some (d1.regs.get64 q.1)) ∧ d2.zmms = d1.zmms ∧
+      (∀ r, (fctx E a).fr.va = some r →
+        VaImage d2.dmem ((d1.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff r) d1)) hS4a
+      (fun hS5 hK => seq_vaSpill (fctx E a) hS5 hFO2a (frameAv_at hP hok' hd2asp) hvaF
+        fun d h0 h1 h2 h3 h4 h5 => hK d ⟨h0, h1.trans h2dfa, h2ka.trans h2, fun x hx hxr => by
+          rw [h4 x (by rw [hd2ar]; exact hxr), h2ba x hx], fun q hq => by
+          rw [load64_congr (m' := d2a.dmem) (fun i hi => h4 _ (fun r hr hin => by
+            have := hsvR q hq r hr; rw [hd2ar] at hin; omega))]
+          exact h2la q hq, h3.trans h2za, fun r hr => by
+          rw [← hd2ar]
+          exact VaImage.congr (fun R hR => h2ka R (by
+            simp only [Backend.X64.argRegs, List.mem_cons, List.not_mem_nil, or_false] at hR
+            rcases hR with rfl | rfl | rfl | rfl | rfl | rfl <;> simp)) (ZKeep.of_eq h2za) (h5 r hr)⟩)
+      fun d2 ⟨hFO2, h2df, h2k, h2b, h2l, h2z, h2v⟩ hS4 => ?_
     have hd2r : d2.regs.get64 .rsp = d1.regs.get64 .rsp := h2k .rsp (by simp)
     have hd2sp : (d2.regs.get64 .rsp).toNat = a.sp := by rw [hd2r, hd1sp]
     have hhf : HomesFit (fctx E a) (d2.regs.get64 .rsp) a.fn.vregs :=
@@ -777,8 +835,11 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
         have := (hhf.spill _ (param_vreg (paramSrcs_mem_params hq)) k' hk').1
         rw [hd2sp] at hxin
         unfold Frame.spillOff Frame.rspOff at hxin; rw [hfS] at hxin this; omega
-      have e2 : byte d2.dmem x = byte d1.dmem x := h2b x fun q hq hxin => by
-        have := hsave_lt q hq; omega
+      have e2 : byte d2.dmem x = byte d1.dmem x := h2b x (fun q hq hxin => by
+        have := hsave_lt q hq; omega) fun r hr hxin => by
+        have := hvaS r hr
+        rw [hd1sp] at hxin
+        unfold Frame.rspOff at hxin; rw [hfS] at hxin; omega
       rw [e4, e2, hd1.dmem]
     have hstknd : (((stackParams a.fn.params a.fn.pflt).zipIdx).map (·.1.2)).Nodup := by
       rw [show (fun q : (Bits × Mx.VReg) × Nat => q.1.2) = (fun p : Bits × Mx.VReg => p.2) ∘ Prod.fst from rfl,
@@ -806,21 +867,38 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
       intro r hra hrc hr11 hrsp hr
       rw [k3 r hra hrc hr11 (fun q hq => hr q.1 (stack_zipIdx_mem hq)),
         h3 r hra hr11 (fun q hq => hr q.1 (paramSrcs_mem_params hq)), hsr r hr11 hrsp]
-    have hbytes : ∀ x, ¬ SaveByte E a x → (∀ q ∈ a.fn.params, ∀ k, (E.al a.fn).loc q.2 = .spill k →
+    have hbytes : ∀ x, ¬ SaveByte E a x → ¬ VaByte E a x → (∀ q ∈ a.fn.params, ∀ k, (E.al a.fn).loc q.2 = .spill k →
         ¬ (a.sp + (fctx E a).fr.spillOff k ≤ x ∧ x < a.sp + (fctx E a).fr.spillOff k + 8)) →
         byte d.dmem x = byte s.data.dmem x := by
-      intro x hxs hxp
+      intro x hxs hxv hxp
       rw [hd3sp] at k4
       rw [hd2sp] at h4
       rw [k4 x (fun q hq => hxp q.1 (stack_zipIdx_mem hq)), h4 x (fun q hq => hxp q.1 (paramSrcs_mem_params hq)),
-        h2b x ?_, hd1.dmem]
-      intro q hq hx
-      have := hsv q hq
-      unfold Frame.rspOff at hx; rw [hd1sp, hfS] at hx
-      exact hxs ⟨q.1, q.2, hq, by omega, by omega⟩
-    refine seq_jumpToA hSJ ⟨d, ⟨?_, ?_, hsr3, hbytes, ?_, ?_, ?_⟩, rfl⟩
+        h2b x ?_ ?_, hd1.dmem]
+      · intro q hq hx
+        have := hsv q hq
+        unfold Frame.rspOff at hx; rw [hd1sp, hfS] at hx
+        exact hxs ⟨q.1, q.2, hq, by omega, by omega⟩
+      · intro r hr hx
+        have := hvaS r hr
+        unfold Frame.rspOff at hx; rw [hd1sp, hfS] at hx
+        exact hxv ⟨r, hr, by omega, by omega⟩
+    refine seq_jumpToA hSJ ⟨d, ⟨?_, ?_, hsr3, hbytes, ?_, ?_, ?_, ?_⟩, rfl⟩
     · rw [k1, h1, h2df, hd1.df]
     · rw [k2, hd3sp]
+    · intro r hr
+      have hA : (d1.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff r = a.base - r := by
+        have := hvaS r hr
+        unfold Frame.rspOff; rw [hd1sp, hfS]; omega
+      have hv := h2v r hr
+      rw [hA] at hv
+      refine VaImage.mono (fun i hi => ?_) (VaImage.congr (fun R hR => hd1.regs R (by simpa using (argRegs_ne hR).2.2))
+        hd1.zmms hv)
+      have := hvaS r hr
+      have hxv : VaByte E a (a.base - r + i) := ⟨r, hr, by omega, by omega⟩
+      rw [hd3sp] at k4; rw [hd2sp] at h4
+      rw [k4 _ fun q hq k' hk' => hxv.not_spill hok' (spill_lt (a := E.al a.fn) (param_vreg (stack_zipIdx_mem hq)) hk'),
+        h4 _ fun q hq k' hk' => hxv.not_spill hok' (spill_lt (a := E.al a.fn) (param_vreg (paramSrcs_mem_params hq)) hk')]
     · intro r o hro
       have hl := h2l (r, o) hro
       have hro' := hsv _ hro
@@ -855,28 +933,32 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
       rw [homeVal_iff, k2, hd3sp] at this
       exact this
   refine ⟨_, (oreach_of_seqJumpA (J := J) hP.good _ _ rfl j s hpl2 hrun2 hpc hw).mono ?_ (Nat.le_refl _)⟩
-  rintro t ⟨d, ⟨hdf, hdsp, hdk, hdb, hdl, hdp, hds⟩, rfl⟩
+  rintro t ⟨d, ⟨hdf, hdsp, hdk, hdb, hdv, hdl, hdp, hds⟩, rfl⟩
   have htr : ∀ r, r ≠ .r11 → (d.regs.set64 .r11 (@Kraken.label! E.I.base.exe.labels L).toBitVec).get64 r =
       d.regs.get64 r := fun r hr => get64_set64_other _ hr _
   have htrsp := htr .rsp (by decide)
   -- the parameters' homes are not other homes
   have hnotp : ∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
       ∀ q ∈ a.fn.params, q.2 ≠ v := fun v hv hn q hq => hn q hq
-  have hbyte : ∀ x, ¬ SaveByte E a x → (∀ q ∈ a.fn.params, ∀ k,
+  have hbyte : ∀ x, ¬ SaveByte E a x → ¬ VaByte E a x → (∀ q ∈ a.fn.params, ∀ k,
       (E.al a.fn).loc q.2 = .spill k → ¬ (a.sp + (fctx E a).fr.spillOff k ≤ x ∧
         x < a.sp + (fctx E a).fr.spillOff k + 8)) → byte d.dmem x = byte s.data.dmem x := hdb
-  have hout : ∀ x, (a.reserved x = false ∨ a.base - 8 ≤ x) → byte d.dmem x = byte s.data.dmem x := by
+  have hout : ∀ x, ((a.reserved x = false ∧ ¬ VaByte E a x) ∨ a.base - 8 ≤ x) →
+      byte d.dmem x = byte s.data.dmem x := by
     intro x hx
-    refine hbyte x (fun hs => ?_) fun q hq k' hk' hxin => ?_
+    refine hbyte x (fun hs => ?_) (fun hv => ?_) fun q hq k' hk' hxin => ?_
     · rcases hx with hx | hx
-      · rw [hs.reserved hok'] at hx; cases hx
+      · rw [hs.reserved hok'] at hx; cases hx.1
       · have := hs.range hok'; omega
+    · rcases hx with hx | hx
+      · exact hx.2 hv
+      · obtain ⟨r, -, -, h2, -⟩ := hv.range hok'; omega
     · have hqv := param_vreg hq
       rcases hx with hx | hx
-      · rw [spill_reserved hok' hin hqv hk' hxin.1 hxin.2] at hx; cases hx
+      · rw [spill_reserved hok' hin hqv hk' hxin.1 hxin.2] at hx; cases hx.1
       · have := (spill_below hok' hqv hk' hxin.1 hxin.2).1; omega
   refine ⟨⟨by rw [hlA], by show (BitVec.toNat _) = _; rw [htrsp, hdsp], fun v hv => ?_, ?_⟩, hdf,
-    hMA.mono fun x hx => ?_⟩
+    hMA.mono fun x hx => ?_, ?_⟩
   · show HomeIn (fctx E a) _ d.dmem a.sp v (a.regs v)
     by_cases hvp : ∃ p ∈ a.fn.params, p.2 = v
     · obtain ⟨p, hp, rfl⟩ := hvp
@@ -901,6 +983,7 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
         subst e
         exact hnotp v hv hn q hq (hV.inj _ (param_vreg hq) v hv (hS'.trans hS.symm))
       · refine hbyte _ (fun hs => SaveByte.not_spill hok' hs (spill_lt (a := E.al a.fn) hv hk') ⟨by omega, by omega⟩)
+          (fun hva => hva.not_spill hok' (spill_lt (a := E.al a.fn) hv hk') ⟨by omega, by omega⟩)
           fun q hq k'' hk'' hxin => ?_
         have hqv := param_vreg hq
         have := slot_apart hV hqv hv (hnotp v hv hn q hq) hk'' hk'
@@ -919,6 +1002,7 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
       exact saved_of_home hP.valid hok' (param_vreg hq) hS hlk
   · rw [← hMA x hx]
     exact hout x (.inl (hRa x hx))
+  · exact hdv
 
 /-! ## The result's store after a call or a volatile load's access -/
 
@@ -1156,10 +1240,11 @@ theorem entryCont_of_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : Par
     · exact absurd h' hsb
     · exact h'
   rcases hpos with hent | hcont
-  · obtain ⟨hk0, hl, -⟩ := id hent
+  · obtain ⟨⟨hk0, hl, -⟩, hva⟩ := id hent
     subst hk0; subst hl
-    obtain ⟨n, hr⟩ := entry_reach hP hI hPF hRa hMA hsh hb hent
-    exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key hr hi
+    obtain ⟨n, hr⟩ := entry_reach hP hI hPF (fun x hx => ⟨hRa x hx, vaByte_none hva x⟩) hMA hsh hb hent.1
+    exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key
+      (hr.mono (fun t ht => ⟨ht.1, ht.2.1, ht.2.2.1⟩) (Nat.le_refl _)) hi
   · obtain ⟨n, hr⟩ := cont_reach hP hRa hMA hsh hcont
     exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key hr hi
 

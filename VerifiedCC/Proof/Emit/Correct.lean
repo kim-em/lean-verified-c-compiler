@@ -598,8 +598,10 @@ psABI §3.2.3: the `j`-th of `stackParams`, counting INTEGER parameters
 only, at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`; their
 value bytes end in the stack, so the prologue's reads of them avoid the
 volatile ranges), every
-other home holding its value, the callee-saved registers the caller's. -/
-def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
+other home holding its value, the callee-saved registers the caller's
+(`EntryCore`); a variadic function is never matched here: its caller's
+step completes after the prologue's spill (`EntryAt`). -/
+def EntryCore (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   k = 0 ∧ l = a.fn.entry ∧ s.pc = E.addr (E.pl.entry a.unit (fidx E a)) ∧
     (s.data.regs.get64 .rsp).toNat + 8 = a.base ∧
@@ -611,6 +613,12 @@ def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) 
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl
+
+/-- At the label of a function that is not variadic, after a call in or
+a call (`EntryCore`). -/
+def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
+    (ctl : List Open.Ctl) : Prop :=
+  EntryCore E s a l k stk ctl ∧ a.fn.va = none
 
 /-- Just after the `call` of instruction `k - 1`, its callee returned
 (or just after the access of a volatile load `k - 1`: `ContSite`):
