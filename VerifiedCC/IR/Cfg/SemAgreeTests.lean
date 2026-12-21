@@ -79,8 +79,8 @@ theorem take_refine {gs a e blk a'} (ht : Take R gs a e blk a') : Take R' gs a e
 theorem callStep_refine {gs log a dst f sig args body term stk m l s}
     (hc : CallStep R gs log a dst f sig args body term stk m l s) : CallStep R' gs log a dst f sig args body term stk m l s := by
   cases hc with
-  | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
-    exact .internal (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11
+  | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 =>
+    exact .internal (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
   | external h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
     exact .external (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10
 
