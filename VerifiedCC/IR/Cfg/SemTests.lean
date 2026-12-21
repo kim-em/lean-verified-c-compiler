@@ -1521,4 +1521,36 @@ theorem dynAlloc_fresh_across_callback :
   exact ⟨_, _, _, _, _, _, .step (lstep h₀) (.step (lstep h₁) (.step (lstep h₂) (.step (lstep h₃) (.step (lstep h₄)
     (.step (lstep h₅) (.step (lstep h₆) (.step (lstep h₇) (.refl _)))))))), h₈, rfl, rfl, ha⟩
 
+/-! ### A variadic function's offsets are its parameters' (`Bridge.ProgOk.vaFix`) -/
+
+/-- `void g(...)` records the offsets of no parameter, `(0, vaGpEnd, 0)`:
+it meets `vaFix`. -/
+example : ∀ v, gVa.va = some v → v = fvaFixed gVa.params := by
+  intro v h
+  simp only [gVa, Option.some.injEq] at h
+  subst h; decide
+
+/-- `void g(int, ...)` with the offsets of its `int`, `(8, vaGpEnd, 0)`,
+meets it. -/
+example : ∀ v, ({ gVaI with va := some (8, C.vaGpEnd, 0) } : Func).va = some v → v = fvaFixed gVaI.params := by
+  intro v h
+  simp only [Option.some.injEq] at h
+  subst h; decide
+
+/-- A hand-built function whose SSE offset is below the INTEGER
+registers' bytes (`fp = 32 < vaGpEnd`), so that a vector slot would meet
+an INTEGER one, fails `vaFix`. -/
+def gVaBad : Func := { gVaI with va := some (8, 32, 0) }
+
+example : ¬ ∀ v, gVaBad.va = some v → v = fvaFixed gVaBad.params :=
+  fun h => absurd (h _ rfl) (by decide)
+
+/-- So does every such function: no parameters' offsets have an SSE
+offset below `vaGpEnd` (`IR.fvaFixed_fp`). -/
+example (fn : Func) (gp fp o : Nat) (hv : fn.va = some (gp, fp, o)) (hfp : fp < C.vaGpEnd) :
+    ¬ ∀ v, fn.va = some v → v = fvaFixed fn.params := fun h => by
+  have := fvaFixed_fp fn.params
+  rw [← h _ hv] at this
+  exact absurd this (Nat.not_le.2 hfp)
+
 end VerifiedCC.IR.Cfg.SemTests

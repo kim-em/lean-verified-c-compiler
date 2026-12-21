@@ -257,6 +257,55 @@ theorem vaTyFits_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.
         Target.isSigned] at hk hch <;>
       subst hk hch <;> exact ⟨rfl, rfl⟩
 
+/-- **A type the lowering takes has its lowered IR type's class**
+(`IR.vaClassOfSty`), the class `C.vaFixed` places a named parameter of it
+at. -/
+theorem vaClass_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.x86_64_linux c fl = some t) :
+    C.vaClass Target.x86_64_linux c = some (vaClassOfSty t) := by
+  cases fl <;> cases c <;> simp only [styOf?] at h <;> (try (cases h; done))
+  case false.pointer | true.pointer =>
+    cases h; rfl
+  case true.float fk =>
+    cases fk <;> simp (config := {decide := true}) [C.fltFmt, Target.x86_64_linux] at h <;> subst h <;> rfl
+  all_goals
+    rename_i ik
+    cases ik <;> simp only at h <;> (try (cases h; done)) <;>
+      simp (config := {decide := true}) [bitsOf, Target.intWidth, Target.isSigned, Target.x86_64_linux] at h <;>
+      subst h <;> rfl
+
+/-- A named parameter's received type has its declared type's class
+(`Slice.checkFunction`: the two are the same slice or floating type). -/
+theorem vaClass_incoming {q q' : QualType} {fl : Bool}
+    (hs : Slice.QualType.slice? q = Slice.QualType.slice? q')
+    (hf : fl = true → Slice.QualType.flt? q = Slice.QualType.flt? q')
+    (hp : (Slice.QualType.slice? q').isSome = true ∨ (fl = true ∧ (Slice.QualType.flt? q').isSome = true)) :
+    C.vaClass Target.x86_64_linux q.ty.nonAtomic = C.vaClass Target.x86_64_linux q'.ty := by
+  rcases hp with h | ⟨rfl, h⟩
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+    obtain ⟨t', qs', w', rfl, -, ht'⟩ := slice_ty hτ
+    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty (hs.trans hτ)
+    rcases ctype_slice ht' with ⟨k, -, rfl, rfl⟩ | ⟨p', τ', rfl, rfl⟩
+    · rcases ctype_slice ht with ⟨k', -, rfl, he⟩ | ⟨p, τ'', rfl, he⟩
+      · cases he; rfl
+      · cases he
+    · rcases ctype_slice ht with ⟨k', -, rfl, he⟩ | ⟨p, τ'', rfl, he⟩
+      · cases he
+      · rfl
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    obtain ⟨e', -, -⟩ := Progress.flt?_inv hk
+    obtain ⟨e, -, -⟩ := Progress.flt?_inv ((hf rfl).trans hk)
+    rw [e, e']; rfl
+
+/-- **`C.vaFixed` over types of the classes of IR types** is `IR.fvaFix`
+over these. -/
+theorem vaFixed_fvaFix : ∀ {cs : List CType} {ts : List Sty} {gp fp o : Nat} {x : Nat × Nat × Nat},
+    Pw (fun c t => C.vaClass Target.x86_64_linux c = some (vaClassOfSty t)) cs ts →
+    C.vaFixed Target.x86_64_linux gp fp o cs = some x → x = fvaFix gp fp o ts
+  | [], [], _, _, _, _, .nil, h => by cases h; rfl
+  | _ :: _, _ :: _, gp, fp, o, _, .cons hc hr, h => by
+    simp only [C.vaFixed, hc] at h
+    simp only [fvaFix]; exact vaFixed_fvaFix hr h
+
 /-- The trailing types of a call fit the IR types they are passed at. -/
 theorem forall₂_vaTyFits {fl : Bool} : ∀ {qs : List QualType} {zs : List Sty},
     qs.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some zs → VaTysFit (qs.map (·.ty)) zs

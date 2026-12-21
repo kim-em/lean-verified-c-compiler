@@ -322,7 +322,9 @@ not, and it places every slot instance, which `MemInv` asks to be of
 positive size. (The lowering produces such units; COMPILER-ARCH.md 3.3.)
 Until milestone 9's PR 4b, also no dynamic allocation form (`static`:
 no declared dynamic slot, no `dynAlloc` or `alloca`, no return with a
-nonempty `first`). PR 4b discharges it. -/
+nonempty `first`). PR 4b discharges it. And a variadic function's
+initial offsets are those of its parameters' types (`vaFix`, as the
+lowering computes them: `Main.vaFix_of_pipeline`). -/
 structure ProgOk (gs : List Cfg.Unit) : Prop where
   ok : ∀ g ∈ gs, Cfg.Ok g
   slotPos : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ d ∈ fn.slots, 0 < d.size
