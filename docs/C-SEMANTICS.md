@@ -5854,8 +5854,9 @@ operand or the intake to refuse it (lean-c-frontend
   otherwise give an ambiguous pointer an upper candidate, against which
   the probe can succeed). Two failures are independent:
   - member selection: handed `struct E *e = p->a` (or a `void *`), the
-    compiled unit's `&e->y` is undefined, since `struct E` does not fit
-    within the block;
+    compiled unit's `&e->x` is undefined, since `struct E` does not fit
+    within the block (its address is the block's end, which `Mem.PtrAdd`
+    alone would admit; `&e->y` also lies past the end, like `q + 1`);
   - arithmetic: handed `int *q = &p->a[0].x` by foreign code, the
     compiled unit's `q + 1` is undefined, since the result lies past the
     block's end.
