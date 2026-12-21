@@ -139,8 +139,8 @@ theorem callBodySim_of {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     (hN : SlotsNodup E) (hGB : GuardBig E) : CallBodySim E := by
   intro s ctl h a i is term stk m l b k hcall hb hd hterm hhp hdf hMA hi hbody
   rcases hcall with ⟨f, args, ret, rfl⟩ | ⟨g, args, ret, rfl⟩
-  · exact (simAt_call_body hP hC hX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
-  · exact (simAt_callInd_body hP hC hX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
+  · exact simAt_call_body hP hC hX hN hGB hi hhp hdf hMA hb hd hterm hbody
+  · exact simAt_callInd_body hP hC hX hN hGB hi hhp hdf hMA hb hd hterm hbody
 
 /-- **What `Emit.correct` still assumes** (see the module documentation). -/
 structure EmitHyps (E : ECtx) : Prop where

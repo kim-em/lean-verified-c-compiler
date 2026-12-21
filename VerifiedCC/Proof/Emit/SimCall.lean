@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimCallIn
+import VerifiedCC.Proof.Emit.SimEntry
+import VerifiedCC.Proof.Emit.VaLayout
 
 /-!
 # Calls
@@ -447,6 +449,48 @@ theorem ev_jumpAt {J : MachineState → Prop} {k kc : Nat} {c : Kraken.Sized Dir
     · rcases hJ s' (hs.2.1 l s' hst) with ⟨s'', hp, hm⟩ | he
       · exact .inl ⟨[], s'', hq hl, hp, hm⟩
       · exact .inr ⟨hq hl, .inr he⟩
+
+/-- `ev_jumpAt` without a bound: from `J`, every state completes the
+source step or runs it (`EvI`). -/
+theorem evI_jumpAt {J : MachineState → Prop} {kc : Nat} {c : Kraken.Sized Directive} {i : _root_.Instr}
+    {t : MachineState} {F : Fault → Prop}
+    (hG : ExeGood I.base) (hk : OInstrAt I ctl kc i) (hc : I.base.exe.program[kc]? = some c)
+    (hi : c.directive = .instr i) (hpc : t.pc = I.base.exe.addrOf kc)
+    (hF : ∀ f, F f → GuardFault I.base t.data.dmem f ∧ StackFaultAt I.base t.pc t.data.regs f)
+    (hw : JumpWpA I.base F (SpanAvoid R) (I.base.exe.addrOf kc) c J t.data)
+    (hq : ∀ {l}, QuietIn R l → LblBy EM l [])
+    (hJ : ∀ t', J t' → (∃ s', Plus S s₀ [] s' ∧ M (.run t' ctl h) s') ∨ EvI EM (Open.lts I) S M s₀ (.run t' ctl h)) :
+    EvI EM (Open.lts I) S M s₀ (.run t ctl h) := by
+  have hs : OStepsIn I R ctl h J t := by
+    refine OStepsIn.instrF hG hk hpc hF ?_
+    rw [← hi, hpc, ← addrOf_succ_eq hc]
+    exact hw
+  refine EvI.mk (fun hf => by simp [Open.lts] at hf) (fun _ => .inl ?_) fun l t' hst => ?_
+  · obtain ⟨l, t', ht'⟩ := hs.2.2; exact ⟨l, t', ht'⟩
+  · obtain ⟨hl, ht'⟩ := hs.1 l t' hst
+    rcases ht' with rfl | ⟨s', rfl⟩
+    · exact .inr ⟨hq hl, .inl trivial⟩
+    · rcases hJ s' (hs.2.1 l s' hst) with ⟨s'', hp, hm⟩ | he
+      · exact .inl ⟨[], s'', hq hl, hp, hm⟩
+      · exact .inr ⟨hq hl, .inr he⟩
+
+/-- **A run whose arrival completes the source step**: from a state that
+reaches `Q` (`OReachIn`), where every `Q` state matches a silent source
+run from `s₀`, the source step completes now or is run (`EvI`). -/
+theorem evI_of_oreach_fin (hq : ∀ {l}, QuietIn R l → LblBy EM l []) {Q : MachineState → Prop}
+    (hQ : ∀ t, Q t → ∃ s', Plus S s₀ [] s' ∧ M (.run t ctl h) s') :
+    ∀ {n : Nat} {t : MachineState}, OReachIn I R ctl h Q n t →
+      (∃ s', Plus S s₀ [] s' ∧ M (.run t ctl h) s') ∨ EvI EM (Open.lts I) S M s₀ (.run t ctl h)
+  | _, _, .done hq' => .inl (hQ _ hq')
+  | _, t, .step h₁ h₂ h₃ => by
+    refine .inr (EvI.mk (fun hf => by simp [Open.lts] at hf) (fun _ => .inl ?_) fun l t' hs => ?_)
+    · obtain ⟨l, t', ht'⟩ := h₃; exact ⟨l, t', ht'⟩
+    · obtain ⟨hl, ht'⟩ := h₁ l t' hs
+      rcases ht' with rfl | ⟨s', rfl⟩
+      · exact .inr ⟨hq hl, .inl trivial⟩
+      · rcases evI_of_oreach_fin hq hQ (h₂ l s' hs) with ⟨s'', hp, hm⟩ | he
+        · exact .inl ⟨[], s'', hq hl, hp, hm⟩
+        · exact .inr ⟨hq hl, .inr he⟩
 
 end OpenCall
 
@@ -1231,8 +1275,8 @@ theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) {t : MachineState}
   | retOut hpc => exact absurd ⟨_, _, _, rfl, hpc⟩ hin
 
 /-- **Straight-line code, then a call instruction**: if every state at the
-call instruction (after `pre`, in `Q`) runs the source step in two more
-steps, the start state does. -/
+call instruction (after `pre`, in `Q`) runs the source step (`EvI`), the
+start state does. -/
 theorem simAt_seqCall {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {s₀ : Mx.State} {j : Nat} {pre : Code} {c1 : Directive} {i1 : _root_.Instr}
     {X : List (Kraken.Sized Directive)} (hi1 : c1 = .instr i1)
@@ -1243,16 +1287,17 @@ theorem simAt_seqCall {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List 
     (hfin : ∀ t : MachineState, OInstrAt E.I ctl (j + (sized pre).length) i1 →
       E.I.base.exe.program[j + (sized pre).length]? = some ⟨c1, dirSize c1⟩ →
       t.pc = E.I.base.exe.addrOf (j + (sized pre).length) → Q t.data →
-      Ev E.EM (Open.lts E.I) E.src (Match E) s₀ 2 (.run t ctl h)) :
-    SimAt E (.run s ctl h) s₀ := by
+      EvI E.EM (Open.lts E.I) E.src (Match E) s₀ (.run t ctl h)) :
+    SimAtI E (.run s ctl h) s₀ := by
   obtain ⟨hc, -⟩ := hpl.append.2.cons
   obtain ⟨hk0, -⟩ := hrun.append.2.cons
   have hk : OInstrAt E.I ctl (j + (sized pre).length) i1 := by
     rcases hk0 with ⟨i', hi', hk⟩ | hz
     · rw [hi1] at hi'; cases hi'; exact hk
     · have := hP.good.instrSized _ (List.mem_of_getElem? hc) i1 hi1; omega
-  exact .inr ⟨_, ev_of_oreach' (k := 2) (fun h => ECtx.quiet h) (fun t ht => hfin t hk hc ht.1 ht.2)
-    (oreach_of_seqWpA hP.good _ j s hpl.append.1 hrun.append.1 hpc hw)⟩
+  exact .inr (evI_of_oreach (Inv := fun _ => True) (fun h => ECtx.quiet h) (fun _ _ _ _ _ => trivial)
+    (fun t ht _ => hfin t hk hc ht.1 ht.2)
+    (oreach_of_seqWpA hP.good _ j s hpl.append.1 hrun.append.1 hpc hw) trivial)
 
 theorem rsp_sub8_toNat {r : BitVec 64} {sp : Nat} (h : r.toNat = sp) (h8 : 8 ≤ sp) : (r - 8).toNat = sp - 8 := by
   have : r.toNat < 2 ^ 64 := BitVec.isLt _
@@ -1506,7 +1551,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     (hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) →
       Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args)) = true)
     (hco : f.internal = false → Mx.findDirect E.P a.unit f = none → callsOut a.fn = true) :
-    Ev E.EM (Open.lts E.I) E.src (Match E) (.run a (.call f args ret :: is) term stk m) 2 (.run t ctl h) := by
+    EvI E.EM (Open.lts E.I) E.src (Match E) (.run a (.call f args ret :: is) term stk m) (.run t ctl h) := by
   have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callRel (callLabel (E.opts a.unit) (E.fns a.unit) f)))).toBitVec =
       contAddr E a l k := by
     unfold contAddr ECtx.addr; rw [hcont, ← addrOf_succ_eq hc]
@@ -1522,7 +1567,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
   rw [← addrOf_succ_eq hc] at hex
   simp only [] at hex
   by_cases hpf : a.sp < E.I.base.stackLo + 8
-  · refine (ev_call_pushFault hP hC hGB hk hc rfl hpc hst.shape hst.rsp hin.1 hpf htopsp ?_).mono (by omega)
+  · refine (ev_call_pushFault hP hC hGB hk hc rfl hpc hst.shape hst.rsp hin.1 hpf htopsp ?_).evI
     intro F hr ht hF
     exact jumpWp_callRel_none hex hr ht hF
   have hlo : E.I.base.stackLo + 8 ≤ a.sp := by omega
@@ -1541,17 +1586,17 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     have e := addrOf_succ_eq hc
     dsimp only at e
     rw [← e, hRAd] at hw0
-    refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk0 hc0 rfl hpc (fun _ h => h.elim) hw0
+    refine evI_jumpAt (F := fun _ => False) hP.good hk0 hc0 rfl hpc (fun _ h => h.elim) hw0
       (fun h => ECtx.quiet h) ?_
     rintro t' rfl
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
     obtain ⟨-, hlenS, hwd⟩ := callIn_args hP hcall
     obtain ⟨hargs, hal⟩ := hst.argsAt hlo hlenS hwd RA
-    refine .inr (ev_extAt (t := ⟨pushed t.data RA, pc0⟩) (ra := RA)
+    refine .inr (Ev.evI (ev_extAt (t := ⟨pushed t.data RA, pc0⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
       hX hours hnr haddr hargs hal ?_
       (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
-      ?_ ?_ ?_ henv ?_ ?_)
+      ?_ ?_ ?_ henv ?_ ?_))
     · show (((pushed t.data RA).regs.get64 .rsp).toNat + 8) % 16 = 0
       rw [hrsp', show a.sp - 8 + 8 = a.sp by omega, ← hB]; exact frameBase_mod16 _
     · show load64 (pushed t.data RA).dmem ((pushed t.data RA).regs.get64 .rsp).toNat = some RA
@@ -1567,7 +1612,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
       rw [hwit]; exact plus_one (L := E.src) (l := some _) (Mx.Step.callExt hint hfd)
     · exact pend_match hP.valid hC.stackLo hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA (hco hint hfd)
   · -- internal
-    refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
+    refine evI_jumpAt (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
       (hw (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩) rfl) (fun h => ECtx.quiet h) ?_
     rintro t' rfl
     have hargs := hfit u fn hfd
@@ -1876,7 +1921,7 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
     (hMA : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hcode : b.body.drop k = .call f args ret :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) :
-    SimAt E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) := by
+    SimAtI E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) := by
   have hrest := hbody.2.2.2
   have hok := hrest.frameOK
   obtain ⟨⟨un, hu, hfm⟩, -, -⟩ := hok
@@ -1888,7 +1933,7 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
   by_cases hbad : ∃ u fn, Mx.findDirect E.P a.unit f = some (u, fn) ∧
       Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args)) = false
   · obtain ⟨u, fn, hfd, hfit⟩ := hbad
-    exact simAt_wrong_step (Mx.Step.callBad hfd hfit)
+    exact SimAt.toI <| simAt_wrong_step (Mx.Step.callBad hfd hfit)
   have hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) →
       Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args)) = true :=
     fun u fn hfd => by
@@ -1985,7 +2030,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
         Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args)) = true) ∨
       (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none ∧
         Mx.declFits E.P sym.name args ret = true)) :
-    Ev E.EM (Open.lts E.I) E.src (Match E) (.run a (.callInd g args ret :: is) term stk m) 2 (.run t ctl h) := by
+    EvI E.EM (Open.lts E.I) E.src (Match E) (.run a (.callInd g args ret :: is) term stk m) (.run t ctl h) := by
   have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callReg .r10))).toBitVec = contAddr E a l k := by
     unfold contAddr ECtx.addr; rw [hcont, ← addrOf_succ_eq hc]
   have hok := hst.rest.frameOK
@@ -1997,7 +2042,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
   rw [← addrOf_succ_eq hc] at hex
   simp only [] at hex
   by_cases hpf : a.sp < E.I.base.stackLo + 8
-  · refine (ev_call_pushFault hP hC hGB hk hc rfl hpc hst.shape hst.rsp hin.1 hpf htopsp ?_).mono (by omega)
+  · refine (ev_call_pushFault hP hC hGB hk hc rfl hpc hst.shape hst.rsp hin.1 hpf htopsp ?_).evI
     intro F hr ht hF
     exact jumpWp_callReg_none hex hr ht hF
   have hlo : E.I.base.stackLo + 8 ≤ a.sp := by omega
@@ -2008,7 +2053,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
       JumpWpA E.I.base (fun _ => False) (SpanAvoid E.X.volRanges) (E.I.base.exe.addrOf jc)
         ⟨callReg .r10, dirSize (callReg .r10)⟩ J t.data := by
     intro J hJ; rw [← hRAd, ← hr10] at hJ; exact jumpWp_callReg hex hold hW (push_av hP hst.rsp hlo htopsp) hJ
-  refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
+  refine evI_jumpAt (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
     (hw (fun t' => t' = ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) rfl) (fun h => ECtx.quiet h) ?_
   rintro t' rfl
   rcases hsrc with ⟨sym, u, fn, hsym, hfd, hargs⟩ | ⟨sym, hsym, hfd, hun, hdf⟩
@@ -2040,11 +2085,11 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
     obtain ⟨-, hlenS, hwd⟩ := callIndIn_args hP hcall
     obtain ⟨hargs, hal⟩ := hst.argsAt hlo hlenS hwd RA
-    refine .inr (ev_extAt (t := ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) (ra := RA)
+    refine .inr (Ev.evI (ev_extAt (t := ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
       hX hours (fun ra hra => by rw [Int64.toBitVec_ofBitVec]; exact hnr ra hra) haddr hargs hal ?_
       (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
-      ?_ ?_ ?_ henv ?_ ?_)
+      ?_ ?_ ?_ henv ?_ ?_))
     · show (((pushed t.data RA).regs.get64 .rsp).toNat + 8) % 16 = 0
       rw [hrsp', show a.sp - 8 + 8 = a.sp by omega, ← hB]; exact frameBase_mod16 _
     · show load64 (pushed t.data RA).dmem ((pushed t.data RA).regs.get64 .rsp).toNat = some RA
@@ -2070,7 +2115,7 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
     (hMA : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hcode : b.body.drop k = .callInd g args ret :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) :
-    SimAt E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) := by
+    SimAtI E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) := by
   have hrest := hbody.2.2.2
   have hok := hrest.frameOK
   obtain ⟨⟨un, hu, hfm⟩, -, -⟩ := hok
@@ -2086,15 +2131,15 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
         Mx.declFits E.P sym.name args ret = true)
   case neg =>
     rcases hsym : Mx.symAt E.P E.FL (a.regs g).toNat with _ | sym
-    · exact simAt_wrong_step (Mx.Step.callIndWrong (.inl hsym))
+    · exact SimAt.toI <| simAt_wrong_step (Mx.Step.callIndWrong (.inl hsym))
     rcases hfd : Mx.findDef E.P sym with _ | ⟨u, fn⟩
     · by_cases hun : sym.unit = none
       · cases hfits : Mx.declFits E.P sym.name args ret
-        · exact simAt_wrong_step (Mx.Step.callIndWrong (.inr (.inr ⟨sym, hsym, hfd, hun, hfits⟩)))
+        · exact SimAt.toI <| simAt_wrong_step (Mx.Step.callIndWrong (.inr (.inr ⟨sym, hsym, hfd, hun, hfits⟩)))
         · exact absurd (.inr ⟨sym, hsym, hfd, hun, hfits⟩) hsrc
-      · exact simAt_wrong_step (Mx.Step.callIndWrong (.inr (.inl ⟨sym, hsym, hfd, hun⟩)))
+      · exact SimAt.toI <| simAt_wrong_step (Mx.Step.callIndWrong (.inr (.inl ⟨sym, hsym, hfd, hun⟩)))
     · cases hfit : Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args))
-      · exact simAt_wrong_step (Mx.Step.callIndBad hsym hfd hfit)
+      · exact SimAt.toI <| simAt_wrong_step (Mx.Step.callIndBad hsym hfd hfit)
       · exact absurd (.inl ⟨sym, u, fn, hsym, hfd, hfit⟩) hsrc
   obtain ⟨hlenX, -, -⟩ := callIndIn_args hP hcall
   have hcoI := callsOut_callInd hb hk
