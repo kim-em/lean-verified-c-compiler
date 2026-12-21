@@ -8232,7 +8232,8 @@ Registered and run once on the PR.
 ## Common symbols (issue #1075, docs/design/COMMONS.md)
 
 The rules are `SymDef.commonValid`, `expectedResolution`,
-`inputDefsFrom`, `keepsLabel`, `Link.linkWith`'s guards,
+`inputDefsFrom`, `keepsLabel`, `Link.linkWith`'s guards, `itemsModel`'s
+`.comm` item,
 `commonBaseErrors`, `commonPiecesFor`, `commonTailFor`,
 `Linked.relroCandidatesWith`, `Object.Models`' `noCommonLabel` and
 `SymDef.FormModels`; each mutation in the table weakens one of them, as
@@ -8248,7 +8249,7 @@ guard (`noLocalCommon`) that replaced `noCommon`, and the mutations of
 | `q7-common-pow2` | Target/X64/Link | SymDef.commonValid: a common's alignment need not be a power of two | Target/LinkTests `bad_common_guards` | not measured |
 | `q7-common-label` | Target/X64/Link | SymDef.commonValid: a common may name a label of its component | Target/LinkTests `bad_common_label` | not measured |
 | `q7-res-align-first` | Target/X64/Link | expectedResolution: the common storage takes the first request's alignment, not the largest | Target/LinkTests `common_two_maxima` | not measured |
-| `q7-res-weak-common` | Target/X64/Link | expectedResolution: a weak definition beats a common | Target/LinkTests `res_weak_loses_to_common` | not measured |
+| `q7-res-weak-common` | Target/X64/Link | expectedResolution: the first weak definition beats a common | Target/LinkTests `res_weak_loses_to_common` | not measured |
 | `q7-input-nth` | Target/X64/Link | inputDefsFrom: nth counts every earlier definition, not those of the same name | Target/LinkTests `res_identity_by_name` | not measured |
 | `q7-erase-common` | Target/X64/Link | keepsLabel: a regular row of a common-storage name keeps its label | Target/LinkTests `res_weak_loses_to_common` | not measured |
 | `q7-two-labels` | Target/X64/Link | linkWith: a foreign component may have two labels of one name before erasure | Target/LinkTests `two_erased_labels` | not measured |
@@ -8261,6 +8262,8 @@ guard (`noLocalCommon`) that replaced `noCommon`, and the mutations of
 | `q7-relro-with-foreign` | Target/X64/Link | relroCandidatesWith: another foreign component's piece drops a range | Target/LinkTests `relro_two_gcc_kept` | not measured |
 | `q7-relro-with-common` | Target/X64/Link | relroCandidatesWith: a nonforeign common piece does not drop a range | Target/LinkTests `relro_const_common_dropped` | not measured |
 | `q7-relro-with-owner` | Target/X64/Link | relroCandidatesWith: an input piece is classified by its own flag, not its component | Target/LinkTests `relro_placed_owner` | not measured |
+| `q7-two-labels-twice` | Target/X64/Link | linkWith: a duplicate label that survives erasure is reported before erasure too | Target/LinkTests `two_labels_refused` | not measured |
+| `m53-obj-comm-item` | Target/X64/Obj | itemsModel: a .comm item in a section has no model, so the object is refused | Target/ObjModelsTests `common_models_inline` | not measured |
 | `m53-obj-common-label` | Target/X64/Obj | Object.Models: a common symbol may name a label in a section | Target/ObjModelsTests `common_label_rejected` | not measured |
 | `m53-obj-common-align` | Target/X64/Obj | SymDef.FormModels: a common's alignment need not be the definition's | Target/ObjModelsTests `common_align_rejected` | not measured |
 | `m53-obj-common-size` | Target/X64/Obj | SymDef.Models: a common's size need not be the definition's | Target/ObjModelsTests `common_size_rejected` | not measured |

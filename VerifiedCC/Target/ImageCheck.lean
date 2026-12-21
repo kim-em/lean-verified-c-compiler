@@ -2023,13 +2023,14 @@ units declare (`Open.Iface.objs`, `objAligns`) divides the alignment
 every bias is a multiple of (`Elf.File.biasAlign`): a PIE's
 `Elf.File.loadAlign`, the larger of the page and the largest `p_align`
 of the loadable segments, which the kernel's bias is a multiple of, or
-a shared object's page. The declared objects are checked only when an
-interface is supplied (`iface`); without one, the pieces alone. So are
-the winning common alignments `commonAligns` of a link with commons
-(`Link.Linked.resolution`; docs/design/COMMONS.md, section 5), foreign
-requests included: a common base moves with the bias, so its alignment
-must divide every bias (`PieTransfer.Rebase.linkWith_rebase`). The
-checker's own links have no common yet, so it passes none. -/
+a shared object's page. The units' pieces and the supplied common
+alignments are always checked; an interface (`iface`) adds its declared
+objects. The common alignments `commonAligns` are the winning ones of a
+link with commons (`Link.Linked.resolution`; docs/design/COMMONS.md,
+section 5), foreign requests included: a common base moves with the
+bias, so its alignment must divide every bias
+(`PieTransfer.Rebase.linkWith_rebase`). The checker's own links have no
+common yet, so it passes none; PR 2 (#1068) passes the foreign ones. -/
 def biasAlignProblems (f : Elf.File) (units : List CompiledUnit) (iface : Option Open.Iface)
     (commonAligns : List (Label × Nat) := []) : List Problem :=
   (units.flatMap fun u => u.pieces.filterMap fun p =>

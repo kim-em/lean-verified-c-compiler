@@ -89,6 +89,7 @@ theorem itemsModel_eraseLoc : ∀ (pos : Nat) (its : List (Item X86Asm.x86_64)),
     cases it with
     | loc f l c => simp only [eraseLoc, List.filter_cons]; exact itemsModel_eraseLoc pos its
     | cfi d => simp only [eraseLoc, List.filter_cons, ite_true]; exact itemsModel_eraseLoc pos its
+    | comm l => simp only [eraseLoc, List.filter_cons, ite_true]; exact itemsModel_eraseLoc pos its
     | _ =>
       simp only [eraseLoc, List.filter_cons, ite_true] at *
       simp only [itemsModel]
@@ -315,34 +316,44 @@ theorem syms_rejected : ¬ Object.Models asmV [objA] [{ name := "t", func := fal
     have := hm.name
     simp only [asmV, List.mem_singleton] at hs; subst hs; simp [symS, symF] at this
 
-/-- The global object `t`, defined at a label of one byte, and its model
-definition. -/
+/-- The global object `t`, defined at its label of one byte, and its
+model definition. -/
 def symT : Symbol := symF "t" .global .object (some (.atLabel (.bytes 1)))
 
 def defT : Link.SymDef := { name := "t", func := false, size := 1 }
 
+/-- The baseline's section with the label `t` before its byte, so `symT`
+is defined in it, and its model. -/
+def secT : Section X86Asm.x86_64 :=
+  { name := .data, items := [.kraken (.label "s"), .kraken (.label "t"), .kraken (.byteArray ⟨#[1]⟩)] }
+
+def objT : ObjSection :=
+  { kind := .data, start := "s", dirs := [⟨.label "s", 0⟩, ⟨.label "t", 0⟩, ⟨.byteArray ⟨#[1]⟩, 1⟩], align := 1 }
+
+def asmT : VerifiedAsm.Program X86Asm.x86_64 := { sections := [secT], symbols := [symS, symT] }
+
 /-- The baseline with `t` and its definition models. -/
-theorem object_t_models : Object.Models { asmV with symbols := [symS, symT] } [objA] [defT] where
+theorem object_t_models : Object.Models asmT [objT] [defT] where
   length := rfl
   names := by decide
   secs := by
     intro p hp
-    simp only [asmV, List.zip_cons_cons, List.zip_nil_right, List.mem_singleton] at hp
-    subst hp; exact secA_models
+    simp only [asmT, List.zip_cons_cons, List.zip_nil_right, List.mem_singleton] at hp
+    subst hp; exact ⟨rfl, rfl, rfl, rfl⟩
   syms := by
     intro d hd
     simp only [List.mem_singleton] at hd; subst hd
-    exact ⟨symT, by simp, rfl, rfl, rfl, trivial, rfl⟩
+    exact ⟨symT, by simp [asmT], rfl, rfl, rfl, trivial, rfl⟩
   defNames := by simp
-  globals := by simp [symS, symT, symF, defT]
-  noLocalCommon := by simp [symS, symT, symF, Symbol.isCommon]
-  noCommonLabel := by simp [Object.noCommonLabel, symS, symT, symF, Symbol.isCommon]
-  anchors := by simp [symS, symF, objA]
+  globals := by simp [asmT, symS, symT, symF, defT]
+  noLocalCommon := by simp [asmT, symS, symT, symF, Symbol.isCommon]
+  noCommonLabel := by simp [Object.noCommonLabel, asmT, symS, symT, symF, Symbol.isCommon]
+  anchors := by simp [asmT, symS, symF, objT]
 
 /-- A global defined symbol with no model definition. -/
-theorem globals_rejected : ¬ Object.Models { asmV with symbols := [symS, symT] } [objA] [] :=
+theorem globals_rejected : ¬ Object.Models asmT [objT] [] :=
   fun h => by
-    obtain ⟨_, hd, -⟩ := h.globals symT (by simp) (by simp [symT, symF]) (by simp [symT, symF])
+    obtain ⟨_, hd, -⟩ := h.globals symT (by simp [asmT]) (by simp [symT, symF]) (by simp [symT, symF])
     simp at hd
 
 /-- A second `.data` section, anchored by its own local symbol `s2`. -/
@@ -360,7 +371,7 @@ theorem names_rejected :
   fun h => by have := h.names; simp [secA, secA2] at this
 
 /-- One symbol cannot account for two definitions. -/
-theorem defNames_rejected : ¬ Object.Models { asmV with symbols := [symS, symT] } [objA] [defT, defT] :=
+theorem defNames_rejected : ¬ Object.Models asmT [objT] [defT, defT] :=
   fun h => by have := h.defNames; simp at this
 
 /-- A section's start label must be a symbol the assembler keeps. -/
@@ -421,6 +432,34 @@ theorem common_models : Object.Models { asmV with symbols := [symS, symX] } [obj
     intro p hp
     simp only [asmV, List.zip_cons_cons, List.zip_nil_right, List.mem_singleton] at hp
     subst hp; exact secA_models
+  syms := by
+    intro d hd
+    simp only [List.mem_singleton] at hd; subst hd
+    exact ⟨symX, by simp, rfl, rfl, rfl, ⟨rfl, rfl, rfl⟩, rfl⟩
+  defNames := by simp
+  globals := by simp [symS, symX, symF, defX]
+  noLocalCommon := by simp [symS, symX, symF, Symbol.isCommon]
+  noCommonLabel := by
+    simp only [Object.noCommonLabel, List.mem_cons, List.not_mem_nil, or_false]
+    rintro sym (rfl | rfl) hc s rfl x hx
+    · simp [symS, symF, Symbol.isCommon] at hc
+    · simp only [objA, List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl <;> simp [symX, symF]
+  anchors := by simp [symS, symF, objA]
+
+/-- **The `.comm` item in a section** (`Item.comm`, which prints the
+directive there instead of after the sections) occupies no bytes: the
+same program with it at the end of the section models the same
+sections and definitions (`common_models`). -/
+theorem common_models_inline :
+    Object.Models { sections := [{ secA with items := secA.items ++ [.comm "x"] }], symbols := [symS, symX] }
+      [objA] [defX] where
+  length := rfl
+  names := by decide
+  secs := by
+    intro p hp
+    simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_singleton] at hp
+    subst hp; exact ⟨rfl, rfl, rfl, rfl⟩
   syms := by
     intro d hd
     simp only [List.mem_singleton] at hd; subst hd

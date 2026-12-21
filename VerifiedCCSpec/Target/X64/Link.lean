@@ -72,16 +72,18 @@ Out of scope for milestone 3, with their hooks: the GOT, the PLT and TLS
 GOT/PLT/TLS relocations), undefined weak references, PIE and shared
 objects (milestone 6), RELRO.
 
-Common symbols (`.comm`; docs/design/COMMONS.md). `Link.link` refuses
-none and resolves none: it reads every definition as regular, so it is
-the link of programs without commons. `Link.linkWith` is the link with
+Common symbols (`.comm`; docs/design/COMMONS.md). `Link.link` ignores
+the form of a definition (`SymDef.form`): it reads every definition as
+regular, at a label of its component (`defNotLabel` refuses an ordinary
+common, which names none), so it is the link of programs without
+commons. `Link.linkWith` is the link with
 commons: it resolves each name as GNU ld does (a strong definition, else
 the common storage of the largest size and alignment, else the first
 weak definition; `expectedResolution`), takes the allocation of each
 common storage as a parameter (`commons`), and places it as split pieces
 (`commonPiecesFor`). Our compiler still emits no common (tentative
-definitions are compiled as `.bss` definitions), and `compile_correct`
-reads `Link.link`.
+definitions are compiled as `.bss` definitions), and the correctness
+statements of `VerifiedCCSpec/Correctness.lean` read `Link.link`.
 -/
 
 namespace VerifiedCC.Target.Link
@@ -162,8 +164,9 @@ def opaquePiece (kind : SecKind) (base size : Nat) (syms : List (Label × Nat)) 
 /-- **The form of a symbol definition** (docs/design/COMMONS.md, section
 4). A `regular` definition is at a label of its component, where its
 storage or code is. A `common align` definition is a common request
-(`.comm name, size, align`, `STT_OBJECT` with `SHN_COMMON` in the
-object): it names no label, and the linker allocates one object for all
+(`.comm name, size, align`; in the object, `SHN_COMMON` with
+`STT_OBJECT`, GNU `as`'s default, or `STT_COMMON` under
+`--elf-stt-common=yes`): it names no label, and the linker allocates one object for all
 the commons of the name, of the largest size and the largest alignment
 requested, unless a strong regular definition preempts them
 (`expectedResolution`). Only `linkWith` reads the form; `link` reads
@@ -420,7 +423,8 @@ inductive LinkError where
   | defNotLabel (comp : Nat) (name : Label)
   /-- A label defined twice in the linked program (local labels and static
   symbols of different units must have distinct names; the compiler
-  qualifies them per unit). -/
+  qualifies them per unit), or, in `linkWith`, twice in one foreign
+  component before erasure, though erasure would blank one. -/
   | duplicateLabel (name : Label)
   /-- The piece at `base` comes after one (the previous in the list)
   whose exclusive end exceeds `base` (an overlap, a decreasing address,
@@ -1022,8 +1026,9 @@ def Linked.relroCandidatesWith (cs : List Component) (cps : List Piece) : List (
 D5), of the candidates `rs` the first filter leaves
 (`Linked.relroCandidates` for `link`, `Linked.relroCandidatesWith` for
 `linkWith`): those that meet no object our units may modify. The image
-check refuses an image whose model dropped one
-(`ImageCheck.modelWith`). The extents are computed only when a candidate
+check refuses an image whose model, built by `link`, dropped one
+(`ImageCheck.modelWith`); the check's use of `linkWith` is PR 2's
+(#1068). The extents are computed only when a candidate
 remains; `relroKept_eq` states the filter. -/
 def Linked.relroKept (rs : List (Nat × Nat)) (cs : List Component) (L : Linked) : List (Nat × Nat) :=
   match rs with
@@ -1149,8 +1154,10 @@ over the components' contributions (`linkContributions`); `commons`
 gives the base of each common allocation. `link` is unchanged beside
 it: it reads every definition as `regular`, and on inputs with no
 common-form definition and at most one label of each name per foreign
-component, `linkWith []` gives the same resolution, pieces and boundary
-(`LinkWithFacts.linkWith_nil_of_link`). -/
+component, `linkWith []` gives the same pieces and boundary, and a
+resolution that agrees with `link`'s `winner` (`link`'s own
+`Linked.resolution` is `none`, as it keeps no input definitions;
+`LinkWithFacts.linkWith_nil_of_link`). -/
 
 /-- The invalid common definitions of `cs` (`SymDef.commonValid`), in
 link order: `linkWith` refuses them before resolution, so a preempted or
@@ -1264,7 +1271,9 @@ weak definition) in place of `winner`:
   common names none);
 * a foreign component with two labels of one name is refused before
   erasure (`duplicateLabel`): same-name rows of a foreign component share
-  its one label;
+  its one label. Each repeated occurrence is reported once: here when
+  erasure would blank it (so `Linked.wfErrors` cannot see it), else by
+  `Linked.wfErrors`, which sees it after erasure;
 * the common bases must match the resolution (`commonBaseErrors`); each
   allocation is added as the pieces `commonPiecesFor`
   (`Linked.commonPieces`, its split tail in `Linked.commonTails`), placed
@@ -1293,7 +1302,10 @@ def linkWith (commons : List (Label × Nat)) (cs : List Component) (envRet : Lab
     if c.foreign then [] else (c.refs.eraseDups.filter fun l => (defsOf cs l).isEmpty).map (LinkError.undefinedRef i)
   let notLabel := cs.zipIdx.flatMap fun (c, i) =>
     (c.defs.filter fun d => d.form == .regular && d.name ∉ c.labels).map fun d => LinkError.defNotLabel i d.name
-  let twoLabels := cs.flatMap fun c => if c.foreign then (dupLabels c.labels).map LinkError.duplicateLabel else []
+  let twoLabels := cs.zipIdx.flatMap fun (c, i) => if c.foreign then
+      ((dupLabels c.labels).filter fun l => c.defs.any (fun e => e.name == l && e.form == .regular) && !keepsLabel cs i l).map
+        LinkError.duplicateLabel
+    else []
   let baseErrs := commonBaseErrors commons cs
   let allocs := commonAllocs commons cs
   let cps := allocs.flatMap fun (n, s, o, b) => commonPiecesFor n s o b

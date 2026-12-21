@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.PieTransfer.Commons
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.ImageTests
 
 /-!
 # Tests of the PIE transfer of common bases (docs/design/COMMONS.md, section 5)
@@ -92,4 +93,52 @@ theorem pie_align_exceeds :
         [.commonBase "x"] := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
+/-- **The tails' disjointness at the bias** (`Rebase.linkWith_tail_piece`,
+`Rebase.tails_disjoint_rebase`): the split tail `[0x405004, 0x405010)`
+is a placed foreign piece of `pieL`, and an extent `[0x404004,
+0x404008)` disjoint from it stays, moved by `0x1000`, disjoint from the
+rebased tail `[0x406004, 0x406010)`, whose old coordinates it meets
+(`0x405004 < 0x405008`). -/
+theorem pie_tail_disjoint :
+    (∃ p ∈ pieL.commonPieces, p ∈ pieL.pieces ∧ p.foreign = true ∧ p.base = 0x405004 ∧ p.hi = 0x405010) ∧
+      (∀ t ∈ (pieL.rebase 0x1000).commonTails, 0x404008 + 0x1000 ≤ t.1 ∨ t.2 ≤ 0x404004 + 0x1000) ∧
+      ¬ (∀ t ∈ pieL.commonTails, 0x404008 + 0x1000 ≤ t.1 ∨ t.2 ≤ 0x404004 + 0x1000) := by
+  have ht : pieL.commonTails = [(0x405004, 0x405010)] := by decide +kernel
+  refine ⟨Rebase.linkWith_tail_piece (t := (0x405004, 0x405010)) pie_link (by rw [ht]; simp), Rebase.tails_disjoint_rebase 0x1000 pieL ?_, ?_⟩
+  · rw [ht]; simp
+  · rw [ht]; simp
+
+/-! ## Two GCC objects' `.data.rel.ro` in one PIE (settled item 13)
+
+The layout GNU ld 2.41 gives `gcc -O2 -fPIE -c a.c b.c; gcc -pie -o t
+a.o b.o -Wl,-z,relro,-z,now` (GCC 11.5), where `a.c` is `int a_v; int
+*const a_p = &a_v;` and `b.c` the same with `b`: the link map places
+`a.o`'s `.data.rel.ro.local` (`a_p`, 8 bytes) at `0x3db8` and `b.o`'s at
+`0x3dc0`, and `readelf -l` gives `PT_GNU_RELRO` at `0x3da0`, `0x260`
+bytes. The candidate the check reads from that header
+(`ImageCheck.relroRanges`, both ends rounded down to pages) is `[0x3000,
+0x4000)`, over both objects' pieces. As one foreign component's range
+over another foreign component's piece, `linkWith` keeps it and
+`Link.link` drops it. -/
+
+/-- The candidate of that `PT_GNU_RELRO` header. -/
+theorem gcc_relro_range : ImageCheck.relroRanges (ImageTests.relroFile 0x3da0 (sz := 0x260)) = [(0x3000, 0x4000)] := by
+  decide +kernel
+
+/-- `a.o`, with the file's candidate range, and `b.o`, at their link-map
+addresses, after our unit's and the environment's code, placed in the
+PIE's text at `0x1000` and `0x1010`. -/
+def gccPie : List Component :=
+  [{ ourC [] [] with pieces := (ourC [] []).pieces.map ({ · with base := 0x1000 }) },
+   { libc with pieces := libc.pieces.map ({ · with base := 0x1010 }) },
+   fc [{ name := "a_p", func := false, size := 8 }] [opaquePiece .data 0x3db8 8 [("a_p", 0)]]
+     (ImageCheck.relroRanges (ImageTests.relroFile 0x3da0 (sz := 0x260))),
+   fc [{ name := "b_p", func := false, size := 8 }] [opaquePiece .data 0x3dc0 8 [("b_p", 0)]]]
+
+theorem gcc_relro_kept :
+    errors (linkWith [] gccPie envRetL) = [] ∧ relroOf (linkWith [] gccPie envRetL) = [(0x3000, 0x4000)] ∧
+      relroOf (link gccPie envRetL) = [] := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
 end VerifiedCC.Target.PieCommonsTests
+

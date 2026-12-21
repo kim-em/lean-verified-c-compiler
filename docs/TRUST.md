@@ -564,9 +564,11 @@ is gone: *Totality's link conjunct*, below):
     (`.comm`, which the model's sections do not hold: the linker
     allocates their storage) is global and names no label in a section
     (`noCommonLabel`); a common symbol's model definition is a common
-    request of its size and alignment (`SymDef.form = .common`, an
-    object, not weak; `SymDef.FormModels`), and a defined symbol's is a
-    regular one (docs/design/COMMONS.md, section 4). A local common is
+    request of its size and alignment (`SymDef.form = .common align`,
+    an object, not weak; `SymDef.FormModels`), and a symbol defined at a
+    label corresponds to a regular one (docs/design/COMMONS.md, section
+    4). A `.comm` item placed in a section occupies no bytes there
+    (`itemsModel` passes over it). A local common is
     refused by `noLocalCommon`, and a weak one because its definition
     would have to be both weak (`SymDef.Models.binding`) and not
     (`ObjModelsTests.weakCommon_rejected`). Our compiler emits no common
@@ -2237,13 +2239,15 @@ assumes of the other code in the process:
   may modify (`Linked.relroKept`): no kept range holds a byte of another
   component's piece or of a nonempty extent of an object our units may
   modify. The link with commons (`Link.linkWith`, docs/design/COMMONS.md;
-  no theorem reads it yet) filters the candidates first by the placed
-  owner (`Linked.relroCandidatesWith`): a nonempty candidate is dropped
-  when it meets a nonempty piece of another component that is not
-  foreign, or a nonforeign common piece (our part of a common
-  allocation); a range meeting only other foreign components' pieces or
-  the foreign tail of a common allocation is kept, as the loader
-  protects it; `relroKept` then applies to the remaining candidates. Our units' components carry no ranges (`relro := []`), so
+  the main correctness statements still use `Link.link`) filters the
+  candidates first by the placed owner (`Linked.relroCandidatesWith`): a
+  nonempty candidate is dropped when it meets a nonempty piece of
+  another component that is not foreign, or a nonforeign common piece
+  (our part of a common allocation); a range meeting only other foreign
+  components' pieces or the foreign tail of a common allocation survives
+  the candidate filter; `relroKept` then drops, as for `Link.link`, a
+  range that meets an object our units may modify, even when every piece
+  it meets is foreign. Our units' components carry no ranges (`relro := []`), so
   every range is a foreign component's, and no range makes our data
   read-only, whatever the foreign components Theorem 1 quantifies over. Third, the linked-image check refuses every image whose
   model dropped a range: `ImageCheck.modelWith` compares the file's

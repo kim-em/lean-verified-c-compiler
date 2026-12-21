@@ -1816,8 +1816,10 @@ PLT-specific exception.
   (`Linked.relroCandidatesWith`), classifying each piece by its placed
   owner, so a range of one foreign object over another foreign
   object's piece, as GNU ld lays out two GCC objects' `.data.rel.ro` in
-  one PIE, is kept; it then applies `relroKept`. `Link.link` keeps the
-  rule above. The
+  one PIE, survives the candidate filter; it then applies `relroKept`,
+  which still drops a range meeting an object our units may modify, even
+  when every piece it meets is foreign. `Link.link` keeps the rule
+  above. The
   candidates are the page-rounded ranges of the headers
   (`ImageCheck.relroRanges`, empty ones included: none for a supported static
   `ET_EXEC`; a static PIE, `ET_DYN` without `PT_INTERP`, would count as

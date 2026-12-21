@@ -2200,7 +2200,8 @@ one aligned to 8192 is refused, and passes with a segment aligned to
 8192. -/
 theorem pie_bias_align_commons : True := by
   run_tac expectEq (ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [] none [("x", 16)]) []
-  run_tac expectEq ((ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [] none [("x", 8192)]).length) 1
+  run_tac (expectEq (ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [] none [("x", 8192)])
+    [.biasAlign "the common allocation x" 8192])
   run_tac expectEq (ImageCheck.biasAlignProblems align8F [] none [("x", 8192)]) []
   trivial
 

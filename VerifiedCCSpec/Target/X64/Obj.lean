@@ -131,11 +131,17 @@ instructions that follow, and any line row the assembler writes for it
 goes into `.debug_line` (one with no instruction after it in its section
 gives none), which the model does not describe either; the file table
 it numbers into (`Program.files`) is a field of the program, not an
-item. -/
+item. Nor does a `.comm` item (`Item.comm`): it prints the `.comm`
+directive of a common symbol in the section instead of after the
+sections, and occupies no bytes in it; the symbol is the program's
+(`Object.Models`' `noLocalCommon`, `noCommonLabel`, `SymDef.Models`),
+and for a global common its position changes nothing the assembler
+allocates. -/
 def itemsModel : Nat → List (Item X86Asm.x86_64) → Option (List Link.SDir)
   | _, [] => some []
   | pos, .cfi _ :: its => itemsModel pos its
   | pos, .loc _ _ _ :: its => itemsModel pos its
+  | pos, .comm _ :: its => itemsModel pos its
   | pos, it :: its => do
     let d ← itemDir pos it
     let ds ← itemsModel (pos + d.size) its
@@ -166,8 +172,10 @@ structure ObjSection.Models (s : ObjSection) (sec : Section X86Asm.x86_64) : Pro
 /-- **The form of a definition is its symbol's** (docs/design/COMMONS.md,
 section 4): a `regular` definition is a symbol defined at a label
 (`Definition.atLabel`), and a `common a` one is a common symbol
-(`Definition.common`, `.comm`) of alignment `a`, global (not weak) and
-an object. Its size is `SymDef.Models.size`'s. -/
+(`Definition.common`, `.comm`) of alignment `a`, by a model row that is
+not weak and an object; `SymDef.Models`' `binding` and `type` relate
+those flags to the symbol's (so the symbol is global and an object). Its
+size is `SymDef.Models.size`'s. -/
 def SymDef.FormModels (d : Link.SymDef) (sym : Symbol) : Prop :=
   match sym.definition, d.form with
   | some (.atLabel ..), .regular => True
@@ -207,7 +215,10 @@ named once, global commons (`.comm`) included, each with its form
 has a label of a common symbol (`Object.noCommonLabel`). The program has
 no local common (`.local` then `.comm`), whose storage the assembler
 allocates in the object's own `.bss`, outside the model's items, and
-each section's start label is a symbol it keeps. -/
+each section's start label is a symbol it keeps. The correspondence is
+exact for a program whose symbols have distinct names, as
+`Object.checked` gives (`Program.check`); the bare predicate lets one
+symbol witness the name of two rows. -/
 structure Object.Models (asm : VerifiedAsm.Program X86Asm.x86_64) (sections : List ObjSection)
     (defs : List Link.SymDef) : Prop where
   length : sections.length = asm.sections.length

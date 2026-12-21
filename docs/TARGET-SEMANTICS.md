@@ -1644,8 +1644,8 @@ part (b)*, with `m4vb-vol-entry`, is historical).
   symbols (it reads every definition as regular). `Link.linkWith`, the
   link with commons (docs/design/COMMONS.md), lifts that restriction:
   it resolves common requests as GNU ld does and places their storage
-  at the allocation it is given (no theorem reads it yet, and our
-  compiler emits no common). The model has no PLT or RELRO as section
+  at the allocation it is given (the main correctness statements still
+  use `Link.link`, and our compiler emits no common). The model has no PLT or RELRO as section
   kinds (milestones 6 and 9; hooks in `Linked.model` and
   `Linked.exe`). The image check still accepts what the loader makes of
   them in an eagerly bound executable or shared object (a shared

@@ -15,9 +15,12 @@ its pieces, the generated common pieces and split tails
 when every winning common alignment divides `β` (else a moved base is
 misaligned, `LinkError.commonBase`) and the moved pieces still end by
 `2 ^ 47`. The resolution, the owners and the input definitions do not
-move. With `wf_rebase`, the layout and its disjointness facts hold at
-the bias, in the rebased coordinates of the tails. Nothing here is
-trusted.
+move. At the bias the moved program is well formed (`Linked.wfErrors`,
+`linkWith_rebase_wf`); each split tail is a placed foreign piece
+(`linkWith_tail_piece`), so the pieces' disjointness facts hold of it;
+and an extent disjoint from the tails stays disjoint from the rebased
+tails (`tails_disjoint_rebase`). The strengthened `declsFit` at the bias
+is PR 3's (#1076). Nothing here is trusted.
 -/
 
 namespace VerifiedCC.Target.PieTransfer
@@ -165,7 +168,7 @@ theorem notLabelErrsW_rebase (cs : List Component) : notLabelErrsW (cs.map (·.r
   simp [notLabelErrsW, zipIdx_map, List.flatMap_map, comp_labels]
 
 theorem twoLabelErrs_rebase (cs : List Component) : twoLabelErrs (cs.map (·.rebase β)) = twoLabelErrs cs := by
-  simp [twoLabelErrs, List.flatMap_map, comp_labels]
+  simp [twoLabelErrs, zipIdx_map, List.flatMap_map, comp_labels, keepsLabel_rebase]
 
 theorem noArityErrsW_rebase (cs : List Component) : noArityErrsW (cs.map (·.rebase β)) = noArityErrsW cs := by
   simp [noArityErrsW, List.filter_map, List.flatMap_map, comp_mentions, winningDef_rebase, List.getElem?_map,
@@ -300,9 +303,8 @@ theorem linkWith_rebase_of_requests {commons : List (Label × Nat)} {cs : List C
     obtain ⟨y, hy, -, s', hf⟩ := commonStorage_align hr
     exact hreq y hy s' a hf
 
-/-- At the bias, the moved program is well formed, and its split tails
-are the moved ones: the layout, the tail coordinates and their
-disjointness facts (`Linked.wfErrors`) carry over. -/
+/-- At the bias, the moved program is well formed (`Linked.wfErrors`),
+and its split tails and common pieces are the moved ones. -/
 theorem linkWith_rebase_wf {commons : List (Label × Nat)} {cs : List Component} {envRet : Label} {prof : Profile}
     {L : Linked} (h : linkWith commons cs envRet prof = .ok L) (hβ : Rebase.Fits β L) :
     (L.rebase β).wfErrors = [] ∧ (L.rebase β).commonTails = L.commonTails.map (rebaseRange β) ∧
@@ -310,6 +312,48 @@ theorem linkWith_rebase_wf {commons : List (Label × Nat)} {cs : List Component}
   obtain ⟨-, he, rfl⟩ := linkWith_ok h
   simp only [linkWithErrs, List.append_eq_nil_iff] at he
   exact ⟨wf_rebase he.1.1.2 hβ, rfl, rfl⟩
+
+/-- **Each split tail is a placed foreign piece** of a successful
+`linkWith`: the foreign common piece `[lo, hi)` (`commonPiecesFor`), one
+of `L.pieces`. So the layout facts of `Linked.wfErrors` (disjointness
+from every other piece) hold of the tail. -/
+theorem linkWith_tail_piece {commons : List (Label × Nat)} {cs : List Component} {envRet : Label}
+    {prof : Profile} {L : Linked} (h : linkWith commons cs envRet prof = .ok L) {t : Nat × Nat}
+    (ht : t ∈ L.commonTails) :
+    ∃ p ∈ L.commonPieces, p ∈ L.pieces ∧ p.foreign = true ∧ p.base = t.1 ∧ p.hi = t.2 := by
+  obtain ⟨-, -, rfl⟩ := linkWith_ok h
+  change t ∈ (commonAllocs commons cs).flatMap (fun (_, s, o, b) => commonTailFor s o b) at ht
+  obtain ⟨⟨n, s, o, b⟩, hal, ht⟩ := List.mem_flatMap.mp ht
+  simp only [commonTailFor] at ht
+  split at ht
+  · rename_i hos
+    simp only [List.mem_singleton] at ht; subst ht
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hos
+    let p : Piece := { foreign := true, kind := .bss, base := b + o, dirs := [blank (s - o)] }
+    have hp : p ∈ cpsW commons cs := List.mem_flatMap.mpr ⟨(n, s, o, b), hal, by
+      simp only [commonPiecesFor, hos.1, hos.2, ↓reduceIte, Nat.pos_iff_ne_zero.mp hos.1, List.mem_append,
+        List.mem_cons]
+      exact Or.inr (Or.inl rfl)⟩
+    refine ⟨p, hp, ?_, rfl, rfl, ?_⟩
+    · change p ∈ (placedW commons cs).map (·.1)
+      exact List.mem_map.mpr ⟨(p, none), (mem_sortBy _ _ _).mpr
+        (List.mem_append_right _ (List.mem_map.mpr ⟨p, hp, rfl⟩)), rfl⟩
+    · simp only [p, Piece.hi, Piece.size, blank, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+      omega
+  · cases ht
+
+/-- **Disjointness from the split tails moves with the bias**: an extent
+`[a, e)` disjoint from every split tail of `L` is, moved by `β`, disjoint
+from every split tail of `L.rebase β` (the tails' rebased coordinates,
+`linkWith_rebase`, not the old ones). -/
+theorem tails_disjoint_rebase (L : Linked) {a e : Nat}
+    (h : ∀ t ∈ L.commonTails, e ≤ t.1 ∨ t.2 ≤ a) :
+    ∀ t ∈ (L.rebase β).commonTails, e + β ≤ t.1 ∨ t.2 ≤ a + β := by
+  intro t ht
+  simp only [linked_commonTails, List.mem_map] at ht
+  obtain ⟨t', ht', rfl⟩ := ht
+  have := h t' ht'
+  simp only [rebaseRange]; omega
 
 end Rebase
 

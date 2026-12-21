@@ -844,6 +844,9 @@ theorem itemsModel_eraseCfi : ∀ (pos : Nat) (its : List (Item X86Asm.x86_64)),
     | loc f l c =>
       simp only [eraseCfi, List.filter_cons, ite_true] at *
       exact itemsModel_eraseCfi pos its
+    | comm l =>
+      simp only [eraseCfi, List.filter_cons, ite_true] at *
+      exact itemsModel_eraseCfi pos its
     | _ =>
       simp only [eraseCfi, List.filter_cons, ite_true] at *
       simp only [itemsModel]

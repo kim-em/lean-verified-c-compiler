@@ -309,7 +309,10 @@ def notLabelErrsW (cs : List Component) : List LinkError :=
     (c.defs.filter fun d => d.form == .regular && d.name ∉ c.labels).map fun d => LinkError.defNotLabel i d.name
 
 def twoLabelErrs (cs : List Component) : List LinkError :=
-  cs.flatMap fun c => if c.foreign then (dupLabels c.labels).map LinkError.duplicateLabel else []
+  cs.zipIdx.flatMap fun (c, i) => if c.foreign then
+    ((dupLabels c.labels).filter fun l => c.defs.any (fun e => e.name == l && e.form == .regular) && !keepsLabel cs i l).map
+      LinkError.duplicateLabel
+  else []
 
 def noArityErrsW (cs : List Component) : List LinkError :=
   ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
@@ -675,8 +678,9 @@ the statements read: the placed pieces (so the addresses, the layout and
 `wfErrors`' verdict), each with its component (`Linked.owners`), the
 boundary, the symbols, the volatile table, the profile and the
 environment's return label; there are no common pieces or tails; and
-the resolution of every name is `regular` at the winning row, whose
-component and definition are `link`'s winner's. It may keep a RELRO
+each defined name resolves `regular` to the winning row, whose component
+and definition are `link`'s winner's, and a name no input defines has
+no resolution. It may keep a RELRO
 range `link` drops, so `Linked.relro` is not claimed equal. -/
 theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
     (h : link cs envRet prof = .ok L) (hreg : AllRegular cs)
@@ -826,10 +830,12 @@ theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
   have htwo : twoLabelErrs cs = [] := by
     unfold twoLabelErrs
     rw [List.flatMap_eq_nil_iff]
-    intro c hc
-    split
-    · rename_i hf; rw [dupLabels_nil (hlab c hc hf)]; rfl
-    · rfl
+    rintro ⟨c, i⟩ hx
+    have hc : c ∈ cs := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hx)
+    show (if c.foreign then _ else []) = []
+    by_cases hf : c.foreign = true
+    · simp only [hf, ↓reduceIte, dupLabels_nil (hlab c hc hf), List.filter_nil, List.map_nil]
+    · simp only [hf, Bool.false_eq_true, ↓reduceIte]
   have hnoArityW : noArityErrsW cs = [] := by
     rw [← hnoArity]
     unfold noArityErrsW

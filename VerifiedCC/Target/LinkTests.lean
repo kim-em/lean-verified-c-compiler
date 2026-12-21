@@ -1188,14 +1188,21 @@ theorem common_two_maxima_base :
 
 /-! #### Each resolution case -/
 
-/-- A strong regular definition preempts the commons: it is the provider
-(its row, by `InputDefId`), the common needs no base and has no pieces,
-and the strong label is the address. -/
+/-- A strong regular definition preempts the commons, before or after
+them, even a larger common: it is the provider (its row, by
+`InputDefId`), the common needs no base and has no pieces, the strong
+label is the address, and the output row is the strong definition's,
+of its own size 8, not the common's 32. -/
 theorem res_strong_preempts :
-    let r := linkWith [] [ourC [comm "x" 4 4] ["x"], libc, strongObj "x" 0x403000 8] envRetL
+    let r := linkWith [] [ourC [comm "x" 32 4] ["x"], libc, strongObj "x" 0x403000 8] envRetL
+    let r' := linkWith [] [ourC [] ["x"], libc, strongObj "x" 0x403000 8, fc [comm "x" 32 4]] envRetL
     errors r = [] ∧ resOf r "x" = some (.regular ⟨2, "x", 0⟩) ∧ commonsOf r = [] ∧
-      addrOf r "x" = some 0x403000 ∧ provOf r "x" = some { name := "x", func := false, size := 8 } := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+      addrOf r "x" = some 0x403000 ∧ provOf r "x" = some { name := "x", func := false, size := 8 } ∧
+      (symsOf r).find? (·.name == "x") = some { name := "x", func := false, size := 8 } ∧
+      errors r' = [] ∧ resOf r' "x" = some (.regular ⟨2, "x", 0⟩) ∧ commonsOf r' = [] ∧
+      addrOf r' "x" = some 0x403000 ∧ provOf r' "x" = some { name := "x", func := false, size := 8 } ∧
+      (symsOf r').find? (·.name == "x") = some { name := "x", func := false, size := 8 } := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
 /-- A weak definition never wins over a common: common storage, and the
 weak label is erased. -/
@@ -1247,11 +1254,22 @@ theorem erase_weak_either_side :
         [opaquePiece .data 0x403000 4 [("x", 0)]]] envRetL) "x" = some 0x403000) := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
-/-- No definition: no resolution, and our reference is `undefinedRef`. -/
+/-- No definition: a successful link with no resolution of `x`, and our
+reference is `undefinedRef`. -/
 theorem res_none_undefined :
-    resOf (linkWith [] [ourC [] [], libc] envRetL) "x" = none ∧
+    (match linkWith [] [ourC [] [], libc] envRetL with
+      | .ok L => L.resolution "x" == none
+      | .error _ => false) = true ∧
       errors (linkWith [] [ourC [] ["x"], libc] envRetL) = [.undefinedRef 0 "x"] := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- `defNotLabel` checks every regular row, losers included: a losing
+foreign weak `x` with no label of its own is refused, with its
+component's index, beside a labelled strong winner. -/
+theorem res_loser_not_label :
+    errors (linkWith [] [ourC [] ["x"], libc, strongObj "x" 0x403000 4,
+      fc [{ name := "x", weak := true, func := false, size := 4 }]] envRetL) = [.defNotLabel 3 "x"] := by
+  decide +kernel
 
 /-- Our reference to a name with two labelled strong definitions:
 `multiplyDefined`, not `undefinedRef`. -/
@@ -1356,11 +1374,13 @@ theorem arity_combined_winner :
 /-! #### Labels before erasure -/
 
 /-- One foreign component with a weak `x` and a strong `x` at different
-labels: refused (same-name rows share one label). -/
+labels: refused (same-name rows share one label). Its row wins, so both
+labels survive erasure: the repeated occurrence is reported once, by
+`Linked.wfErrors`, not again before erasure. -/
 theorem two_labels_refused :
     errors (linkWith [] [ourC [] ["x"], libc,
       fc [{ name := "x", weak := true, func := false, size := 4 }, { name := "x", func := false, size := 4 }]
-        [opaquePiece .data 0x403000 8 [("x", 0), ("x", 4)]]] envRetL) = [.duplicateLabel "x", .duplicateLabel "x"] := by
+        [opaquePiece .data 0x403000 8 [("x", 0), ("x", 4)]]] envRetL) = [.duplicateLabel "x"] := by
   decide +kernel
 
 /-- **The label premise of the transfer**: a losing foreign component with
@@ -1421,7 +1441,9 @@ theorem fixture_linkWith :
 
 /-- Our unit contributes the commons `x` and `y` (`int *const`), which
 our code never references; each is strongly defined in a different GCC
-object (`= &z`, `= &w`), with one `PT_GNU_RELRO` range over both.
+object (`= &z`, `= &w`), with one `PT_GNU_RELRO` range over both: a
+hand-built model of that layout (the GCC objects' real one, with the
+file's page-rounded range, is `PieCommonsTests.gcc_relro_kept`).
 `linkWith` keeps the range (the other foreign component's piece does
 not drop it); `link`, of the same input without our commons, drops it. -/
 def twoGcc (relro : List (Nat × Nat)) (ours : List SymDef := [comm "x" 8 8, comm "y" 8 8]) : List Component :=
