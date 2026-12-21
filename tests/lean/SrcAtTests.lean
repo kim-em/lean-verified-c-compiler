@@ -243,18 +243,18 @@ theorem dP_facts : dP.1 = 0 ∧ dP.2.align = 8 ∧ dP.2.threadLocal = false ∧ 
 def bxR : C.Block :=
   { size := 4, align := 4, contents := fun i => .int ((C.bytesOfInt 4 7).getD i 0), alive := true, addr := some 4096,
     exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env,
-    volatile := [], ty := SR.declTy dX.1 dX.2.type }
+    ty := SR.declTy dX.1 dX.2.type }
 
 /-- `p`, the environment's, at `0x2000`, holding the whole pointer `&x`. -/
 def bpR : C.Block :=
   { size := 8, align := 8, contents := fun i => if i < 8 then .frag (.blk 0 0) i else .undef, alive := true,
     addr := some 8192, exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env,
-    volatile := [], ty := SR.declTy dP.1 dP.2.type }
+    ty := SR.declTy dP.1 dP.2.type }
 
 /-- `g`, A's, at `0x3000`. -/
 def bgR : C.Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 12288, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .function (some 0) "g", owner := .unit, ty := .untyped }
+    died := none, shared := true, kind := .function (some 0) "g", owner := .unit, ty := .untyped }
 
 def mR : C.Mem :=
   { blocks := fun b => match b with
@@ -292,7 +292,7 @@ theorem mR_init : C.InitMem SR mR := by
       refine ⟨bxR, rfl, .objEnv (u := dX.1) (g := dX.2) (by rw [sr_decls_x]; exact List.mem_singleton_self _)
         (List.isEmpty_iff.mp (by decide +kernel)) ?_
         h2.symm (fun d hd' => by rw [sr_decls_x, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
-        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_x, List.flatMap_singleton, h4, h1]; decide +kernel)
+        (by rw [sr_decls_x, List.any_cons, List.any_nil, h4]; rfl) rfl (by decide)
         ⟨_, by rw [sr_decls_x]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
         rfl, rfl, rfl⟩
       intro d hd' n hn
@@ -306,7 +306,7 @@ theorem mR_init : C.InitMem SR mR := by
       refine ⟨bpR, rfl, .objEnv (u := dP.1) (g := dP.2) (by rw [sr_decls_p]; exact List.mem_singleton_self _)
         (List.isEmpty_iff.mp (by decide +kernel)) ?_
         h2.symm (fun d hd' => by rw [sr_decls_p, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
-        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_p, List.flatMap_singleton, h4, h1]; decide +kernel)
+        (by rw [sr_decls_p, List.any_cons, List.any_nil, h4]; rfl) rfl (by decide)
         ⟨_, by rw [sr_decls_p]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
         rfl, rfl, rfl⟩
       intro d hd' n hn
@@ -314,7 +314,7 @@ theorem mR_init : C.InitMem SR mR := by
       subst hd'
       rw [h4, h1] at hn
       injection hn
-    | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 3, h => cases h
   · rw [sr_syms, sr_strs] at h₁
     exact absurd h₂ (by simp [mR]; omega)
@@ -533,7 +533,7 @@ theorem mI_init : C.InitMem SR mI := by
       refine ⟨bxR, rfl, .objEnv (u := dX.1) (g := dX.2) (by rw [sr_decls_x]; exact List.mem_singleton_self _)
         (List.isEmpty_iff.mp (by decide +kernel)) ?_
         h2.symm (fun d hd' => by rw [sr_decls_x, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
-        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_x, List.flatMap_singleton, h4, h1]; decide +kernel)
+        (by rw [sr_decls_x, List.any_cons, List.any_nil, h4]; rfl) rfl (by decide)
         ⟨_, by rw [sr_decls_x]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
         rfl, rfl, rfl⟩
       intro d hd' n hn
@@ -547,7 +547,7 @@ theorem mI_init : C.InitMem SR mI := by
       refine ⟨bpI, rfl, .objEnv (u := dP.1) (g := dP.2) (by rw [sr_decls_p]; exact List.mem_singleton_self _)
         (List.isEmpty_iff.mp (by decide +kernel)) ?_
         h2.symm (fun d hd' => by rw [sr_decls_p, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
-        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_p, List.flatMap_singleton, h4, h1]; decide +kernel)
+        (by rw [sr_decls_p, List.any_cons, List.any_nil, h4]; rfl) rfl (by decide)
         ⟨_, by rw [sr_decls_p]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
         rfl, rfl, rfl⟩
       intro d hd' n hn
@@ -555,7 +555,7 @@ theorem mI_init : C.InitMem SR mI := by
       subst hd'
       rw [h4, h1] at hn
       injection hn
-    | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 3, h => cases h
   · rw [sr_syms, sr_strs] at h₁
     exact absurd h₂ (by simp [mI, mR]; omega)
