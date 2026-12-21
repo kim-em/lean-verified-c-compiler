@@ -83,7 +83,8 @@ abbrev sBodyAct (u : Nat) (b : BlockId) : Act := bindFrom (sAct u b) ["s"] (b + 
 
 /-- The memory at `sum_chain`'s entry from the caller's `m`: one pointer
 cell, at `m.next`, holding `p`. -/
-abbrev sEntry (m : Mem) (p : Ptr) : Mem := pushArgs m sumBody.params.toList [.ptr p]
+abbrev sEntry (L : Linked) (u : Nat) (m : Mem) (p : Ptr) : Mem :=
+  pushArgs (L.declTy u) m sumBody.params.toList [.ptr p]
 
 /-! ### The body -/
 
@@ -181,7 +182,7 @@ def SumSpec (L : Linked) (E : EnvSpec) (u bp : Nat) : Prop :=
     (∀ (k : Cont) m₂ (a' : Act), a'.fn = sumDecl → Keeps m (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
       Exec L E log Q (.ret (.int (chainSum i)) k a' stk m₂)) →
     Exec L E log Q
-      (.stmt sumBody.body (.endBlock (List.range' m.next 1) .stop) (sAct u m.next) stk (sEntry m (.blk bp (16 * i))))
+      (.stmt sumBody.body (.endBlock (List.range' m.next 1) .stop) (sAct u m.next) stk (sEntry L u m (.blk bp (16 * i))))
 
 /-- **`sum_chain`'s specification at every link**: it holds of every link
 with `SumLink`, in every environment. `sumSpecOK` (`Sum.lean`) proves

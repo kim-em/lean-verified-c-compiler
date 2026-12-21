@@ -6,6 +6,7 @@ import VerifiedCC.Target.ImageUnits
 import Driver.CUnit
 import Driver.CLinkCheck
 import Driver.ImageCert
+import Driver.DebugRead
 
 /-!
 # The linked-image check in the driver (PLAN.md, *Testing*, item 6)
@@ -868,6 +869,10 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
       -- listed once per occurrence, and a kept one must be kept in every
       -- copy (`ImageCheck.copiesProblem`).
       let mut recs : Array (String × Nat) := #[]
+      -- What each source unit's record says its debug sections are
+      -- (`DebugRead.expectOf`), with its number of occurrences, aligned
+      -- with `units` (`none` for a frozen unit), for the read-back below.
+      let mut dbg : Array (Option (DebugRead.Expect × Nat)) := #[]
       for (r, n) in recordCounts notes do
         -- A frozen unit's note: bound to the AST record whose replay gives
         -- exactly it (its tag, assembly hash, PIE level, optimisation level, stack-clash
@@ -889,6 +894,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
           frozenOrder := frozenOrder.push s
           units := units.push (CUnit.unitOfObj s.replay.name s.ob); srcs := srcs.push (s.replay.unit, s.note.tag)
           recs := recs.push (discardedFrozenLine path fz, n)
+          dbg := dbg.push none
           continue
         -- A source unit's note: in the certificate's mode, every unit
         -- note must be a frozen one the certificate covers, so it is refused,
@@ -906,6 +912,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
           units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push (discardedLine path d, n)
+          dbg := dbg.push (some (DebugRead.expectOf d ob.asm.files, n))
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
       -- Every AST record given is the record of a unit of the image.
       if let some s := (sidecars.toList.zip usedSidecars.toList).find? (!·.2) |>.map (·.1) then
@@ -945,6 +952,19 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
         units := ((units.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         srcs := ((srcs.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         kept := ds.map (!·)
+      -- The debug-section read-back (D1b3b): the DWARF version is an
+      -- assembler option outside the record's hash, so the image's
+      -- compilation units are compared with the records of the source
+      -- units the link kept, each once per occurrence (`DebugRead.verdict`);
+      -- an image without debug sections that a unit expected is reported,
+      -- with no verdict.
+      let keptDbg := ((dbg.toList.zip kept).filterMap fun (e, k) => if k then e else none).flatMap
+        fun (e, n) => List.replicate n e
+      unless keptDbg.isEmpty do
+        match DebugRead.read b >>= (DebugRead.verdict path · keptDbg false false) with
+        | .error e => return ← fail (if e.startsWith "lean-cc: " then e else s!"lean-cc: {path}: its debug sections cannot be read: {e}")
+        | .ok (some note) => IO.eprintln note
+        | .ok none => pure ()
       -- Units with no code or data (declarations alone) leave nothing to
       -- compare with the image (PR 61's second review).
       if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then

@@ -368,13 +368,6 @@ def IndexAv (c : SCtx) (Av : DataAccess → Prop) (s : MachineData) : Option (Mx
 def AddrAv (c : SCtx) (Av : DataAccess → Prop) (s : MachineData) (a : Mx.Addr) : Prop :=
   BaseAv c Av s a.base ∧ IndexAv c Av s a.index
 
-theorem AddrAv.true (c : SCtx) (s : MachineData) (a : Mx.Addr) : AddrAv c (fun _ => True) s a := by
-  refine ⟨?_, ?_⟩
-  · cases a.base <;> first | exact HomeAv.true _ _ _ | trivial
-  · cases a.index with
-    | none => trivial
-    | some p => exact HomeAv.true _ _ _
-
 theorem IndexAv.keep {c : SCtx} {s d : MachineData} {ix : Option (Mx.VReg × Mx.Scale)} {rs : List Reg64}
     (he : RegEffect s d rs) (hr : Reg64.rsp ∉ rs) (h : IndexAv c Av s ix) : IndexAv c Av d ix := by
   cases ix with
@@ -526,12 +519,6 @@ def OpAv (c : SCtx) (I : Image) (Av : DataAccess → Prop) (s : MachineData) (w 
   | .reg v => HomeAv c.toFCtx Av s v
   | .imm _ => True
   | .mem a => AddrAv c Av s a ∧ ∀ A, AddrVal c I s a A → NatAv Av A.toNat (kw w).bytes
-
-theorem OpAv.true (c : SCtx) (s : MachineData) (w : Bits) (o : Mx.Opnd) : OpAv c I (fun _ => True) s w o := by
-  cases o with
-  | reg v => exact HomeAv.true _ _ _
-  | imm _ => trivial
-  | mem a => exact ⟨AddrAv.true _ _ _, fun _ _ => NatAv.true _ _⟩
 
 theorem seq_ldOp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits} {R : Reg64}
     {o : Mx.Opnd} {x : BitVec 64} (hS : Spans I pc (sized (c.ldOp w R o))) (hR : R ≠ .rsp)

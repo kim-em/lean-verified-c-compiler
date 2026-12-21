@@ -271,11 +271,11 @@ theorem sumSpec (hL : SumLink L u bs) : SumSpec L E u bp := by
   obtain ⟨p₁, hps, hpp⟩ := sumBody_params
   have hargs : ArgsFit L.target sumBody.params.toList [.ptr (.blk bp (16 * i))] := by
     rw [hps, hT]; exact .ptr hpp .nil
-  have hp₀ := pushArgs_pushed hargs m
-  have hn₀ : (sEntry m (.blk bp (16 * i))).next = m.next + 1 := pushArgs_next hargs m
+  have hp₀ := pushArgs_pushed (dt := L.declTy u) hargs m
+  have hn₀ : (sEntry L u m (.blk bp (16 * i))).next = m.next + 1 := pushArgs_next hargs m
   obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
-  obtain ⟨pl₀, hs₀, -⟩ := hs.pushArgs hargs
-  obtain ⟨hq₀, hsl₀⟩ := pushArgs_ptr hargs m 0 (by simp) rfl
+  obtain ⟨pl₀, hs₀, -⟩ := hs.pushArgs (dt := L.declTy u) hargs
+  obtain ⟨hq₀, hsl₀⟩ := pushArgs_ptr (dt := L.declTy u) hargs m 0 (by simp) rfl
   obtain ⟨l₀, l₁, lc, li, ln, lr, lrn, a, b, hbody⟩ := sumBody_body
   rw [hbody]
   obtain ⟨m₁, hal, hp₁, hc₁, pl₁, hs₁, -⟩ := allocLocals_objs (L := L) (xs := ["s"]) (a := sAct u m.next)
@@ -287,9 +287,9 @@ theorem sumSpec (hL : SumLink L u bs) : SumSpec L E u bp := by
   refine exec_nullSeq (exec_initInt sBodyAct_s sBodyAct_localVar_s (sVar_int hT) hcs₁
     (pv_cvL hT (.inl rfl) (by decide) (by decide) l₀ l₁) ?_)
   -- The frame at the first test.
-  have hlt₀ : m.next < (sEntry m (.blk bp (16 * i))).next := by rw [hn₀]; bomega
+  have hlt₀ : m.next < (sEntry L u m (.blk bp (16 * i))).next := by rw [hn₀]; bomega
   have hF : SFrame m bp i i (storeMem m₁ (m.next + 1) 8 0) := by
-    refine ⟨sEntry m (.blk bp (16 * i)), pl₁, _, hp₀, hp₁.store (by rw [hn₀]; bomega) _ _, hs₀.fresh,
+    refine ⟨sEntry L u m (.blk bp (16 * i)), pl₁, _, hp₀, hp₁.store (by rw [hn₀]; bomega) _ _, hs₀.fresh,
       hs₁.store _ _ _, ?_, ?_, cellAt_storeMem hcs₁, ?_⟩
     · rw [ptrCellAt_storeMem_ne (by bomega), ptrCellAt_of_blocks' (hp₁.old _ hlt₀)]; simpa using hq₀
     · rw [storeMem_eq_setMem]; exact slotAt_setMem (slotAt_of_blocks (by simpa using hsl₀) (hp₁.old _ hlt₀))

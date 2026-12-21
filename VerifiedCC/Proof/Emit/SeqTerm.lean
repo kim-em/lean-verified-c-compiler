@@ -570,10 +570,6 @@ def JumpWpA (I : Image) (F : Fault → Prop) (A : DataAccess → Prop) (pc : Int
     (c.directive.interp s ⟨pc, pc + .ofNat c.size⟩ (fun d => .done ⟨d, pc + .ofNat c.size⟩)
       (fun pc' d => .done ⟨d, pc'⟩))
 
-theorem JumpWpA.mono {J J' : MachineState → Prop} (hJ : ∀ t, J t → J' t) {pc : Int64} {c : Kraken.Sized Directive}
-    {s : MachineData} (h : JumpWpA I F Av pc c J s) : JumpWpA I F Av pc c J' s :=
-  WpA.mono hJ h
-
 /-- A jump that makes no access: `JumpWp` is `JumpWpA`. -/
 theorem JumpWp.toA_noAcc {J : MachineState → Prop} {pc : Int64} {c : Kraken.Sized Directive} {s : MachineData}
     (hn : NoAccDir c.directive) (h : JumpWp I F pc c J s) : JumpWpA I F Av pc c J s :=

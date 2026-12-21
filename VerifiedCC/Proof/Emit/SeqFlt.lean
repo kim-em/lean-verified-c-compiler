@@ -526,13 +526,6 @@ theorem ftoiCore_ok (f : C.FFmt) (w : IR.Bits) (sg : Bool) (a : BitVec 64) (s : 
         ⟨by rw [hd, h2, cvtt_val f w sg hu _ ht, Val.zext, BitVec.truncate_eq_setWidth, ofInt_setWidth],
           RegEffect.comp h1 he (by simp) (by simp)⟩
 
-/-! ### The floating instructions -/
-
-section Instr
-variable {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {vs : List Mx.VReg}
-
-end Instr
-
 /-! ### Granted accesses (issue #998)
 
 The floating cores make no data access (`NoAccCode`); the instructions'
@@ -571,6 +564,8 @@ theorem noAcc_fsetccCore (f : C.FFmt) (op : IR.Cmp) : NoAccCode (fsetccCore f op
   refine NoAccCode.append (NoAccCode.append ?_ ?_) (noAcc_zext _ _)
   · cases f <;> cases op <;> simp only [fcmpSwap, ite_true, ite_false, Bool.false_eq_true] <;> noacc_code
   · cases op <;> simp only [fcmpSet] <;> noacc_code
+
+/-! ### The floating instructions -/
 
 section Instr
 variable {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {vs : List Mx.VReg}
