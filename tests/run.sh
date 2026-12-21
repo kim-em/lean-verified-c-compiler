@@ -4377,13 +4377,16 @@ for c in "volatile-bool-compound.c|$vb_cmp|'\\*' has type 'volatile _Bool'" \
          "volatile-bool-incdec.c|$vb_inc|'\\*' has type 'volatile _Bool'" \
          "volatile-bool-param.c|$vb_par|'b' in 'f' has type 'volatile _Bool'"; do
   n=${c%%|*}; rest=${c#*|}; re=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
-  if [ -f "$e" ] && has -E -- "$n:5:.*$re" < "$e" && has -E -- "$n:5:[0-9]+: error: $vt" < "$e"; then
+  if [ -f "$e" ] && has -E -- "$n:5:[0-9]+: error: $re" < "$e" && has -E -- "$n:5:[0-9]+: error: $vt" < "$e"; then
     pass "intake: $n carries the _Bool refusal and the volatile type's"
   else fail "intake: $n: expected the _Bool refusal and the volatile type's; $(head -3 "$e" 2>/dev/null)"; fi
 done
-for c in "volatile-int-rmw.c|'\\*' has type 'volatile int'" "volatile-int-param.c|'b' in 'f' has type 'volatile int'"; do
-  n=${c%%|*}; vt=${c#*|}$vt_tail; e="$out/reject-$n.err"
-  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:5:[0-9]+: error: $vt" < "$e" \
+# volatile-int-rmw.c's two lvalues, '*p += 256' and '(*p)++', at columns
+# 27 and 39, each carry the refusal.
+for c in "volatile-int-rmw.c|27 39|'\\*' has type 'volatile int'" "volatile-int-param.c|[0-9]+|'b' in 'f' has type 'volatile int'"; do
+  n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
+  ok=1; for col in $cols; do has -E -- "$n:5:$col: error: $vt" 2>/dev/null < "$e" || ok=0; done
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
      && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
     pass "intake: $n is refused for the volatile type, with no _Bool refusal"
   else fail "intake: $n: expected the volatile type's refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
