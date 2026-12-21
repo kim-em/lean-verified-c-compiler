@@ -3,13 +3,16 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Hanoi.Facts
+import TrackerTheorems.Hanoi.Math
+import TrackerTheorems.Env
 
 /-!
 # Facts about `print_ull`'s definition
 
 Its parameter, its activation and its entry memory, and the decimal
-digits it passes to `putchar` (`digits`, the characters it attempts,
-whatever the calls return).
+digits it passes to `putchar` (`digits`, `TrackerTheorems/Hanoi/Math.lean`,
+the characters it attempts, whatever the calls return), a digit and the
+rest at a time.
 -/
 
 namespace TrackerTheorems.Hanoi
@@ -81,12 +84,6 @@ theorem bindParams_pu_inv {v : Int} {a' : Act} {m'' : Mem} {bs : List BlockId} (
 end
 
 /-! ### Digits -/
-
-/-- The decimal digits of `v`. -/
-def digits (v : Nat) : List Char := (toString v).toList
-
-theorem digits_eq (v : Nat) : digits v = Nat.toDigits 10 v := by
-  simp [digits, toString, Nat.toList_repr]
 
 theorem digits_lt {v : Nat} (h : v < 10) : digits v = [v.digitChar] := by
   rw [digits_eq, Nat.toDigits_of_lt_base h]

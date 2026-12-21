@@ -87,6 +87,8 @@ import TrackerTheorems.Fib.Whole
 import TrackerTheorems.Fib.Theorem
 import TrackerTheorems.Fib.Machine
 import TrackerTheorems.Hanoi.Program
+import TrackerTheorems.Hanoi.Model
+import TrackerTheorems.Hanoi.Math
 import TrackerTheorems.Hanoi.Spec
 import TrackerTheorems.Hanoi.Body
 import TrackerTheorems.Hanoi.PBody
