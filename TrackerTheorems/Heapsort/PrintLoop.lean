@@ -53,7 +53,7 @@ theorem reach_puReadyM (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (h
   have hP₀ : P log := by simpa using hP [] ⟨[], decimal v, [], rfl, .nil, .inl rfl⟩
   have h0 : (0 : Int) ≤ v := by omega
   have h1 : (v : Int) < 2 ^ 64 := by exact_mod_cast hv
-  refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hLp hi.pb)
+  refine reach_ready1_internal notAsm_discard (pu_callsInternal hLp hi.pb)
     ⟨_, pu_callStep hLp hA.unit hi.ok hi.pb he h0 h1 hfa⟩ hP₀ fun st hs => ?_
   rw [pu_callStep_inv hLp hi.pb h0 h1 hs]
   refine pu_spec hLp hW v hv M log _ hi.ok hi.ext hi.pb hP fun evs M₂ hw hk₂ hok₂ hext₂ => ?_
@@ -64,7 +64,7 @@ theorem reach_puReadyM (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (h
 theorem reach_pcReadyM (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hA : MA u b A)
     (hi : MInv L E u bp bc bs bh b x sr sm i n a M)
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} (he : e.ty.ty = .int .int) {w : Int}
-    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint} (hfa : Reads fpa)
+    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint}
     (hP : ∀ p, WritesPre [ch] p → P (log ++ p))
     (hk : ∀ evs M', Writes [ch] evs → MInv L E u bp bc bs bh b x sr sm i n a M' →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K A [] M', log ++ evs)) :
@@ -77,7 +77,7 @@ theorem reach_pcReadyM (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (h
   have hP₀ : P log := by simpa using hP [] ⟨[], [ch], [], rfl, .nil, .inl rfl⟩
   have hok : ∃ h t' knr, ExtCallOK L E M A.unit "putchar" pcFty [e.ty.ty] [.int w] h t' knr := by
     rw [he, hA.unit]; exact hi.ext.callOK hd₀ rfl _
-  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ he (scalar_int hT)
+  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ he (scalar_int hT)
     (signed_int hT) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hP₀ ?_ ?_
   · intro sp
     rw [← hch]
@@ -166,7 +166,7 @@ theorem print_loop (hLp : PLink L E u bp bc) (hL : SiftLink L u bs bh) (hA : MA 
         simp only [this, h, ↓reduceIte]; rfl
     refine Exec.reach (exec_call1Cond notAsm_discard (refBlock_global_m hA hLp.resolvePc) hok _ .src) hPa ?_
     rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_pcReadyM hLp hW hA hi₁ rfl (sep_arg j) hfa
+    refine reach_pcReadyM hLp hW hA hi₁ rfl (sep_arg j)
       (fun p hp => by rw [List.append_assoc]; exact hPl _ (hpiece ▸ hp.prepend hw₁)) fun evs₂ M₂ hw₂ hi₂ => ?_
     have hw' : Writes (pieces (j + 1)) (evs ++ (evs₁ ++ evs₂)) := by
       rw [pieces_succ, hpiece]; exact hw.append (hw₁.append hw₂)

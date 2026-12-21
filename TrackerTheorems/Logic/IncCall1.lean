@@ -21,7 +21,7 @@ those under `I`'s pending store (`LF0`, `AF0`), and the call's (`KF`).
 From the source, every execution reaches the call ready to be made, its
 argument's value the converted byte read, with `I`'s store made
 (`exec_call1Inc`). The argument's footprint has `I`'s write, so the call
-is made by `reach_putcharW`.
+is made by `reach_putchar`.
 -/
 
 namespace VerifiedCC.Logic

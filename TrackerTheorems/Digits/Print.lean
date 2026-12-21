@@ -26,7 +26,7 @@ The first loop writes `dg (v / 10 ^ i)` into byte `i` of `buf` for each
 `exec_asgIncCall`, in every order the semantics allows for the
 increment, the call and the store; `exec_dw`); the second passes them
 to `putchar`, last first (`reach_pr`, by `exec_call1Inc` and
-`reach_putcharW`), which is `v` in decimal (`decimal_pr`). The body
+`reach_putchar`), which is `v` in decimal (`decimal_pr`). The body
 keeps the caller's memory but for the globals' bytes and its external
 definitions (`GF`, `pu_spec`).
 -/
@@ -283,7 +283,7 @@ theorem reach_pr {P : List Event → Prop} {W Q : State × List Event → Prop} 
       ((bufS true false la la[5]! bB bL ((j + 1 : Nat) : Int) j j (dg (v / 10 ^ j))).wI L.target)
     obtain ⟨d₀, hd₀⟩ := hL.d₀
     obtain ⟨-, ⟨bkc, hbc, hac, hkc⟩, -⟩ := hM₂.db he
-    refine reach_putcharW hW hL.contract hL.noret notAsm_discard ⟨bkc, hbc, hac, hkc⟩ rfl (scalar_int hT)
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨bkc, hbc, hac, hkc⟩ rfl (scalar_int hT)
       (signed_int hT) rfl (by rw [hT]; rfl) (hM₂.ext.callOK hd₀ rfl _) hM₂.ok.envClosed hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_dg]

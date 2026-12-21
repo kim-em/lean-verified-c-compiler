@@ -118,7 +118,7 @@ theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc := by
       (show refBlock (plCtx L u m.next) (.global "putchar" none) = some bc from hL.resolvePc)
       (pureVal_digitL hT hc₂ hn l₄) _ .src) hPb ?_
     rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
       (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_digit hd10]
@@ -145,7 +145,7 @@ theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc := by
     rintro _ ⟨fpa, hfa, rfl⟩
     have hx0 : -2 ^ 63 ≤ ((n / 10 : Nat) : Int) := by omega
     have hx1 : ((n / 10 : Nat) : Int) < 2 ^ 63 := by omega
-    refine reach_ready1_internal notAsm_discard hfa (pl_callsInternal hL hblkM)
+    refine reach_ready1_internal notAsm_discard (pl_callsInternal hL hblkM)
       ⟨_, pl_callStep hL rfl hi.ok hblkM rfl hx0 hx1 hfa⟩ hP₀ fun s hs => ?_
     rw [pl_callStep_inv hL hblkM hx0 hx1 hs]
     have hdg := decimal_ge hge
