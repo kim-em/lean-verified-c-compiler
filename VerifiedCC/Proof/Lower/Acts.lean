@@ -147,6 +147,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
     rcases hf with rfl | hf
     · exact hs (.asm info ins hist rs ds k a) List.mem_cons_self
     · exact hs f (List.mem_cons_of_mem _ hf)
+  | retOutMem | retOutMemMissing => exact frames_recordEv hs.2 _
   | _ => first | trivial | exact hs | (split <;> exact hs)
 
 end VerifiedCC.Proof.Lower

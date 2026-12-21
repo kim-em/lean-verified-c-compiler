@@ -1711,7 +1711,10 @@ theorem defCovered_empty_list :
   decide
 
 open LeanCFrontend.Ast in
-/-- A definition binding a structure, or returning one, is not covered. -/
+/-- A definition binding a structure, or returning one the table does
+not hold (`#[]`), is not covered (a complete structure of more than 16
+bytes returned satisfies `DefCovered`'s result check, `retInMem`; its
+parameter and variadicity checks still apply). -/
 theorem not_defCovered_struct_param :
     DefCovered LeanCFrontend.Target.x86_64_linux #[] es (.mk (.ofType .void) [.ofType (.composite 0)] false true)
       { (default : FunctionBody) with params := #[param (.composite 0)] } = false := by decide

@@ -42,7 +42,7 @@ theorem h_body (E : EnvSpec) : BodyRetOK LH E sevenSpec 0 hF hBody 4 := by
   exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, fun _ _ => rfl⟩)
 
 theorem h_retFacts : RetFacts LH (Act.start 0 hF hBody) 4 := by
-  refine ⟨?_, .int, rfl, rfl⟩
+  refine ⟨rfl, ?_, .int, rfl, rfl⟩
   have : LH.funDecls ⟨none, "h"⟩ = [(0, hF)] := rfl
   simp [Linked.NoreturnFn, Act.start, this, hF, fd]
 

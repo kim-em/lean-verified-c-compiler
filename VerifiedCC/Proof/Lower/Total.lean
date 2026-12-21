@@ -203,7 +203,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites x.1)) (f := fun (x : LocalVar × Nat) => do
       let size ← liftOpt (toString "the object '" ++ toString x.fst.name ++ toString "' has a type of no size")
           (VerifiedCC.C.objSize Target.x86_64_linux P.composites x.fst.type.ty)
-      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites x.fst, writable := !C.constObj x.fst.type, volatile := C.volRanges Target.x86_64_linux P.composites size x.fst.type, regLike := C.regLikeIn b x.fst,
+      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites x.fst, regLike := C.regLikeIn b x.fst,
                type := x.fst.type } : SlotDecl))
     (l := (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).zipIdx) fun x hx => by
       obtain ⟨sz, hsz'⟩ := Option.isSome_iff_exists.mp (hsz x.1 (fst_mem_of_mem_zipIdx hx)).1.1
@@ -268,10 +268,15 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
   simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq,
     binders_setPaths, labels_setPaths, check_setPaths]
   have hlab := hbody.2.2.1
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
     by rw [hlab]; exact List.nodup_range'⟩, by simp [hlab, List.mem_range'_1]⟩,
     by simp [hlab, List.mem_range'_1]⟩, setPaths_gotosOk hbnd' hg⟩
-  · rw [hids]; exact List.nodup_range'
+  · -- No dynamic slot, and the body is static (`SOk`).
+    simp only [Lc.Func.dynDeclsOk, List.map_nil, List.append_nil, Bool.and_eq_true, decide_eq_true_eq,
+      List.all_eq_true]
+    refine ⟨by rw [hids]; exact List.nodup_range', fun x hx => ?_⟩
+    rw [Lc.Stmt.dynSlots_of_static (by rw [isStatic_setPaths]; exact hbody.2.2.2.2.2)] at hx
+    cases hx
   · intro d hd
     have : (d.id, d.align) ∈ slots.map (fun d : SlotDecl => (d.id, d.align)) := List.mem_map_of_mem hd
     rw [hsm] at this

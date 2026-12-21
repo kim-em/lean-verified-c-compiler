@@ -37,6 +37,11 @@ namespace VerifiedCC.C
 theorem PlugRed.of_plug {e r r' e' : RExpr} (hb : r.isBuiltin = false) (h : Plug e r r' e') : PlugRed e r r' e' := by
   rw [PlugRed, if_neg (by simp [hb])]; exact h
 
+/-- A `Plug` position, its result forgotten: `plugRet_plug`'s shape, for a
+proof that takes either (the `vla-alloca-plugret` mutant gives
+`Step.alloca` a `Plug` premise). -/
+theorem plug_ex {e r r' e' : RExpr} (h : Plug e r r' e') : ∃ e₁, Plug e r r' e₁ := ⟨_, h⟩
+
 /-- A `PlugRet` position is a `Plug` one. -/
 theorem plugRet_plug {e r r' e' : RExpr} (h : PlugRet e r r' e') : ∃ e₁, Plug e r r' e₁ := by
   induction h with
@@ -157,9 +162,9 @@ theorem popcount_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Fo
 /-- `sizeof` and `_Alignof` of a type are the constants the frontend
 computed (here `sizeof(long)` and `_Alignof(long)`, 8), and the operand
 is not evaluated. -/
-theorem sizeof_alignof_value (X : Ctx) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
-    Red X (.src (.mk (.sizeofType (.mk (.int .long) {} none) 8) ty cat loc)) m (.val (.int 8) []) m ∧
-      Red X (.src (.mk (.alignofType (.mk (.int .long) {} none) 8) ty cat loc)) m (.val (.int 8) []) m :=
+theorem sizeof_alignof_value (X : Ctx) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) (e : Bool) :
+    Red X (.src (.mk (.sizeofType (.mk (.int .long) {} none) 8 e) ty cat loc)) m (.val (.int 8) []) m ∧
+      Red X (.src (.mk (.alignofType (.mk (.int .long) {} none) 8 e) ty cat loc)) m (.val (.int 8) []) m :=
   ⟨.sizeofType, .alignofType⟩
 
 /-- `__builtin_clz(0)` has no step: in the slice (`NodeInSlice`), it is
@@ -230,6 +235,7 @@ theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualTy
   cases h with
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => simp [IsAlloca] at hb
 
 /-- A byte swap or bit count at a width outside this slice's set
 (`bitWidthOk`; here a 128-bit byte swap, which the frontend never gives)
@@ -246,6 +252,7 @@ theorem bswap128_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : 
   cases h with
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => simp [IsAlloca] at hb
 
 /-- A bit count at a width outside the slice's set (`.clz 16`) is stuck
 too: `kidsOf` does not unfold it, and with an evaluated operand it is not
@@ -260,6 +267,7 @@ theorem clz16_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : Val
   cases h with
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => simp [IsAlloca] at hb
 
 /-! ### Arrays (`int table[4]`, as in the shared two-unit fixture) -/
 
@@ -409,7 +417,7 @@ def fxBytes (n : Nat) : DeclTy := fixTy (fxArr (fxQ .char) n)
 bytes and alignment `align`, holding `byte`. -/
 def blk0 (ty : DeclTy) (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Nat) (shared : Bool)
     (byte : AByte := .int 0) : Block :=
-  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none, volatile := [],
+  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none,
     shared, kind, owner, ty }
 
 def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -451,8 +459,9 @@ theorem misaligned_int_ub (b off : Nat) : ¬ Mem.Resolve intObj (.blk 0 1) 4 4 b
 theorem byte_access_unaligned_ok : Mem.Resolve intObj (.blk 0 1) 1 1 0 1 :=
   .blk (blk := blk0 (fxInts 2) 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)
 
-/-- Storing to a read-only object (a `const` global) is undefined (C11
-6.7.3p6). -/
+/-- Storing to read-only storage (an object of kind `object false`, as
+the environment's read-only storage or a string literal's block is) is
+undefined (C11 6.7.3p6, 6.4.5p7). -/
 theorem store_readonly_ub (b off : Nat) (m' : Mem) :
     ¬ Mem.Store (mem1 (blk0 fxCInt 4 4 (.object false) .unit none false)) (.int 4 true) 4 (.blk 0 0) (.int 1) b off m' := by
   intro h
@@ -461,7 +470,7 @@ theorem store_readonly_ub (b off : Nat) (m' : Mem) :
     cases hr with
     | blk hb' =>
       simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      simp [blk0, Block.isWritable] at hw
+      simp [blk0, Block.WritableBytes, Block.WritableAt, Block.isWritable] at hw
 
 /-- A `_Bool` holding 2 cannot be read (C11 6.2.6.1p5); one holding 1 can. -/
 theorem bool_two_ub (m m' : Mem) (v : Val) : ¬ Mem.Decode m .bool [.int 2] m' v ∧

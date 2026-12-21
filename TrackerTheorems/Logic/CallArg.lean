@@ -641,7 +641,7 @@ theorem AsgVar.red_val (h : AsgVar X m lhs b n s al) {ty : QualType} {kl kr : RE
   cases hkr
   obtain ⟨rfl, rfl, rfl⟩ := store_cell_inv hcell hst
   refine ⟨rfl, rfl, ?_, ?_⟩
-  · simp [asgTouch, Chunk.size]
+  · simp [asgTouch, Chunk.size, MemberRepr, memberPath]
   · simpa using hf
 
 /-- **The steps of the node**: the store, made or deferred. -/
@@ -723,7 +723,7 @@ theorem AsgVar.not_redUB (h : AsgVar X m lhs b n s al) {ty : QualType} {kl kr : 
     subst hbe
     obtain ⟨blk, hbk, hok⟩ := hcell
     rw [hbk] at hb₁; cases hb₁
-    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2.1 hvt
   | volCplxStore hvol => simp [Ast.Expr.ty, htv] at hvol
   | nullptrAccess hn =>
     rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> cases kr <;> simp [NullptrRedex, Ast.Expr.ty, htk] at hn

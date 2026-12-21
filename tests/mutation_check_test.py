@@ -695,6 +695,213 @@ try:
         finally:
             mc.tempfile.mkdtemp = saved_mk
         check("env_report: no scratch directory is an EnvError (r10's P2-7)", ok)
+        # Where scratch goes. tempfile's own default is a directory of work's
+        # (tempfile.tempdir, its cache), and SCRATCH_DEFAULT another, so a
+        # scratch_dir that ignored scratch_root would land in the wrong one.
+        saved_env = {v: os.environ.pop(v) for v in ("TMPDIR", "TEMP", "TMP") if v in os.environ}
+        saved_td, saved_def = tempfile.tempdir, mc.SCRATCH_DEFAULT
+        tf_default, disk = os.path.join(work, "tempfile-default"), os.path.join(work, "disk")
+        given, ro, plain = os.path.join(work, "given"), os.path.join(work, "read-only"), os.path.join(work, "plain")
+        unsearchable = os.path.join(work, "unsearchable")
+        for dd in (tf_default, disk, given, ro, unsearchable):
+            os.makedirs(dd)
+        with open(plain, "w", encoding="utf-8") as fh:
+            fh.write("not a directory\n")
+        os.chmod(ro, 0o555)
+        os.chmod(unsearchable, 0o600)
+
+        def lands(env, default):
+            """(scratch_root(), the parent of a new scratch dir, whether that
+            dir was a directory before remove_scratch and is gone after it),
+            with only ENV of the three variables set and SCRATCH_DEFAULT =
+            DEFAULT."""
+            for v in ("TMPDIR", "TEMP", "TMP"):
+                os.environ.pop(v, None)
+            os.environ.update(env)
+            mc.SCRATCH_DEFAULT = default
+            tempfile.tempdir = tf_default
+            root = mc.scratch_root()
+            d = mc.scratch_dir("vcc-mutation-root-test-")
+            made = os.path.isdir(d)
+            mc.remove_scratch(d)
+            return root, os.path.dirname(d), made and not os.path.exists(d)
+        try:
+            cases = [("unset", {}, disk, (disk, disk, True)),
+                     ("all empty", {"TMPDIR": "", "TEMP": "", "TMP": ""}, disk, (disk, disk, True)),
+                     ("unset, the default missing", {}, os.path.join(work, "none"), (None, tf_default, True)),
+                     ("unset, the default a regular file", {}, plain, (None, tf_default, True)),
+                     ("TMPDIR empty, TEMP set", {"TMPDIR": "", "TEMP": given}, disk, (None, tf_default, True))]
+            # The live permission cases, where this process's credentials honour
+            # the mode bits (CAP_DAC_OVERRIDE, root or not, bypasses them).
+            if not os.access(ro, os.W_OK):
+                cases += [("unset, the default not writable", {}, ro, (None, tf_default, True))]
+            if not os.access(unsearchable, os.X_OK):
+                cases += [("unset, the default not searchable", {}, unsearchable, (None, tf_default, True))]
+            # tempfile's own choice (its cache, here) decides, not the variable's value.
+            cases += [(v + " set", {v: given}, disk, (None, tf_default, True)) for v in ("TMPDIR", "TEMP", "TMP")]
+            bad = [label for label, env, default, want in cases if lands(env, default) != want]
+            # The access asked for, whatever the credentials: write and search,
+            # by effective ids where the platform can.
+            asked_acc, saved_access = [], mc.os.access
+
+            def stub_access(path, mode, **kw):
+                asked_acc.append((path, mode, kw))
+                return True
+            mc.os.access = stub_access
+            try:
+                mc.SCRATCH_DEFAULT = disk
+                for v in ("TMPDIR", "TEMP", "TMP"):
+                    os.environ.pop(v, None)
+                mc.scratch_root()  # a platform without effective-id checks
+                os.supports_effective_ids.add(stub_access)
+                try:
+                    mc.scratch_root()  # one with them
+                finally:
+                    os.supports_effective_ids.discard(stub_access)
+            finally:
+                mc.os.access = saved_access
+            if asked_acc != [(disk, os.W_OK | os.X_OK, {"effective_ids": False}),
+                             (disk, os.W_OK | os.X_OK, {"effective_ids": True})]:
+                bad.append(f"the access asked: {asked_acc}")
+            # A relative mkdtemp result (TMPDIR=. on Python 3.11): absolute,
+            # usable from another directory, and removed.
+            saved_cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                mc.SCRATCH_DEFAULT = "disk"
+                d = mc.scratch_dir("vcc-mutation-rel-test-")
+            finally:
+                os.chdir(saved_cwd)
+            ok_rel = os.path.isabs(d) and os.path.dirname(d) == os.path.join(work, "disk") and os.path.isdir(d)
+            mc.remove_scratch(d)
+            if not (ok_rel and not os.path.exists(d)):
+                bad.append(f"a relative scratch root gave {d}")
+        finally:
+            os.chmod(ro, 0o755)
+            os.chmod(unsearchable, 0o755)
+            for v in ("TMPDIR", "TEMP", "TMP"):
+                os.environ.pop(v, None)
+            os.environ.update(saved_env)
+            tempfile.tempdir, mc.SCRATCH_DEFAULT = saved_td, saved_def
+        check("scratch_dir: with none of TMPDIR, TEMP and TMP non-empty, scratch goes to SCRATCH_DEFAULT (/var/tmp) "
+              "if that is a writable and searchable directory, otherwise to tempfile's choice; with any of them non-empty, to "
+              "tempfile's choice"
+              + (": wrong for " + ", ".join(bad) if bad else ""), not bad and mc.SCRATCH_DEFAULT == "/var/tmp")
+        # Every process the checker starts is given TMPDIR by child_env.
+        # Statically (launches), over a closed world: mutation_check.py may
+        # import only the modules of IMPORTS, each by its own name (none of
+        # them starts a process but subprocess and os), and from-import only
+        # FROM_IMPORTS; a new import fails this check by design until it is
+        # reviewed and added here. Each subprocess launch must be a call
+        # `subprocess.NAME(..., env=child_env(...))` (getoutput and
+        # getstatusoutput take no env: refused); os's exec, spawn, fork,
+        # system and popen families, the module itself bound or passed on
+        # (getattr(os, ...)), and dynamic code (__import__, __builtins__,
+        # eval, exec, compile) are refused. Planted controls check both
+        # verdicts. Dynamically, what run's child sees with the run's
+        # directory injected into _CHILD_TMP, and child_env's choice with
+        # none.
+        import ast
+        IMPORTS = {"atexit", "contextlib", "fcntl", "json", "os", "re", "shutil", "signal", "stat", "subprocess", "sys",
+                   "tempfile", "threading", "time", "tomllib"}
+        FROM_IMPORTS = {("concurrent.futures", "ThreadPoolExecutor")}
+        SUB = {"Popen", "run", "call", "check_call", "check_output"}
+        OS = {"system", "popen", "fork", "forkpty", "posix_spawn", "posix_spawnp", "startfile"}
+        DYNAMIC = {"__import__", "__builtins__", "eval", "exec", "compile"}
+
+        def launches(src):
+            """(routed, refused): line numbers of SRC's child_env-routed
+            subprocess launches, and of everything the guard refuses."""
+            tree = ast.parse(src)
+            parent = {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+            routed, refused = [], []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    if any(a.name not in IMPORTS or a.asname for a in node.names):
+                        refused.append(node.lineno)
+                elif isinstance(node, ast.ImportFrom):
+                    if any((node.module, a.name) not in FROM_IMPORTS or a.asname for a in node.names) or node.level:
+                        refused.append(node.lineno)
+                elif isinstance(node, ast.Name) and node.id in DYNAMIC:
+                    refused.append(node.lineno)
+                elif isinstance(node, ast.Name) and node.id in ("subprocess", "os") and not (
+                        isinstance(parent.get(id(node)), ast.Attribute) and parent[id(node)].value is node):
+                    refused.append(node.lineno)  # the module itself, passed on or bound (getattr(os, ...))
+                elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                    recv = node.value.id
+                    if recv == "subprocess" and node.attr in SUB:
+                        up = parent.get(id(node))
+                        env = [k.value for k in up.keywords if k.arg == "env"] if isinstance(up, ast.Call) and up.func is node else []
+                        ok = env and isinstance(env[0], ast.Call) and isinstance(env[0].func, ast.Name) and env[0].func.id == "child_env"
+                        (routed if ok else refused).append(node.lineno)
+                    elif (recv == "subprocess" and node.attr in ("getoutput", "getstatusoutput")) or (
+                            recv == "os" and (node.attr in OS or node.attr.startswith(("exec", "spawn")))):
+                        refused.append(node.lineno)
+            return routed, refused
+        with open(os.path.join(ROOT, "scripts", "mutation_check.py"), encoding="utf-8") as fh:
+            routed, refused = launches(fh.read())
+        bad_ctl = {  # each control: its source, and exactly the lines the guard must refuse
+            "a launch function imported under another name": ("from subprocess import run as rp\nrp(['x'])\n", [1]),
+            "the module under another name": ("import subprocess as sp\nsp.run(['x'])\n", [1]),
+            "an allowed module under another name": ("import os as o\n", [1]),
+            "an allowed from-import under another name": ("from concurrent.futures import ThreadPoolExecutor as T\n", [1]),
+            "a launch function bound to a name": ("spawn = subprocess.run\nspawn(['x'], env=child_env())\n", [1]),
+            "a launch without child_env": ("subprocess.run(['x'], env=dict(os.environ))\n", [1]),
+            "a launch with child_env's result changed": ("subprocess.Popen(['x'], env=env)\n", [1]),
+            "getoutput, which takes no env": ("subprocess.getoutput('x', env=child_env())\n", [1]),
+            "asyncio": ("import asyncio\n", [1]),
+            "multiprocessing": ("import multiprocessing\nmultiprocessing.Process(target=f).start()\n", [1]),
+            "a process pool": ("from concurrent.futures import ProcessPoolExecutor\nProcessPoolExecutor().submit(f)\n", [1]),
+            "posix": ("import posix\nposix.posix_spawn('x', [], {})\n", [1]),
+            "platform (it runs file and uname)": ("import platform\nplatform.architecture()\n", [1]),
+            "os.system": ("os.system('x')\n", [1]),
+            "os.execv": ("os.execv('x', [])\n", [1]),
+            "os.popen": ("os.popen('x')\n", [1]),
+            "an os launch imported": ("from os import posix_spawn\n", [1]),
+            "getattr on the module": ("getattr(subprocess, 'run')(['x'])\n", [1]),
+            "a dynamic import": ("__import__('subprocess').run(['x'])\n", [1]),
+            "a dynamic import from builtins": ("from builtins import __import__ as imp\nimp('subprocess')\n", [1]),
+            "eval": ("eval('1')\n", [1]),
+        }
+        ok_ctl = "import subprocess\nimport os\nimport tempfile\nfrom concurrent.futures import ThreadPoolExecutor\n" \
+                 "subprocess.run(['x'], env=child_env(None))\nsubprocess.Popen(['x'], env=child_env(e, d))\n" \
+                 "x = subprocess.PIPE\nos.path.join('a')\nos.environ.get('TMPDIR')\n"
+        missed = [k for k, (src, want) in bad_ctl.items() if sorted(set(launches(src)[1])) != want]
+        ok_r, ok_x = launches(ok_ctl)
+        check("child_env: every subprocess launch of mutation_check.py passes env=child_env(...), and nothing else "
+              "starts a process" + (f": lines {refused}" if refused else "")
+              + (f"; the guard misses {', '.join(missed)}" if missed else "")
+              + (f"; the guard refuses the allowed control's lines {ok_x}" if ok_x else ""),
+              routed and not refused and not missed and len(ok_r) == 2 and not ok_x)
+        saved_env = {v: os.environ.pop(v) for v in ("TMPDIR", "TEMP", "TMP") if v in os.environ}
+        saved_td, saved_def, saved_ct = tempfile.tempdir, mc.SCRATCH_DEFAULT, list(mc._CHILD_TMP)
+        own = os.path.join(work, "child-tmp")
+        os.makedirs(own, exist_ok=True)
+        try:
+            mc.SCRATCH_DEFAULT, tempfile.tempdir = disk, tf_default
+            mc._CHILD_TMP.clear()
+            before = mc.child_env()["TMPDIR"]
+            seen0 = saved_run(["sh", "-c", 'printf %s "$TMPDIR"'], work)  # run's own fallback, before registration
+            mc._CHILD_TMP.append(own)
+            seen = saved_run(["sh", "-c", 'printf %s "$TMPDIR"'], work)
+            gv = saved_run(["sh", "-c", 'printf %s "$TMPDIR"'], work, tmpdir=given)
+            mc._CHILD_TMP.clear()
+            os.environ["TMPDIR"] = given
+            tempfile.tempdir = None  # tempfile caches its choice
+            caller = mc.child_env()["TMPDIR"]
+            seen1 = saved_run(["sh", "-c", 'printf %s "$TMPDIR"'], work)
+            tempfile.tempdir = "."  # tempfile's choice relative (TMPDIR=. on 3.11): absolute for a child elsewhere
+            rel = mc.child_env()["TMPDIR"]
+        finally:
+            for v in ("TMPDIR", "TEMP", "TMP"):
+                os.environ.pop(v, None)
+            os.environ.update(saved_env)
+            tempfile.tempdir, mc.SCRATCH_DEFAULT = saved_td, saved_def
+            mc._CHILD_TMP[:] = saved_ct
+        check("child_env: a child's TMPDIR is SCRATCH_DEFAULT before main's directory for it exists, that directory after, "
+              "run's tmpdir when given, and the caller's TMPDIR's choice when set, made absolute",
+              (before, seen0, seen, gv, caller, seen1) == (disk, (0, disk), (0, own), (0, given), given, (0, given))
+              and rel == os.path.join(os.getcwd(), "."))  # made absolute, its components kept
         per = {"A": {"modules": {"A": rec(["I"]), "I": rec([]), "N": rec([])}},
                "B": {"modules": {"B": rec(["I"]), "I": rec([])}}}
         asked = []
@@ -1695,7 +1902,9 @@ try:
     check("run: a lake command runs with LAKE_ARTIFACT_CACHE=false",
           seen[0][1] is not None and seen[0][1].get("LAKE_ARTIFACT_CACHE") == "false"
           and seen[0][1].get("PATH") == os.environ.get("PATH"))
-    check("run: another command keeps the caller's environment", seen[1][1] is None)
+    check("run: another command keeps the caller's environment, with TMPDIR set (child_env)",
+          seen[1][1] is not None and bool(seen[1][1].get("TMPDIR"))
+          and {k: v for k, v in seen[1][1].items() if k != "TMPDIR"} == {k: v for k, v in os.environ.items() if k != "TMPDIR"})
     with open(os.path.join(ROOT, "scripts", "mutation_check.py"), encoding="utf-8") as f:
         msrc = f.read()
     import ast  # noqa: E402
@@ -2693,11 +2902,42 @@ sys.exit(mc.exit_status(mc.main, ["-j", "2"] + (["--keep"] if mode == "keep" els
               rc == 2 and ["lake", "build"] not in calls and dropped == []
               and "setup error: sf changes its named test's own file T/H.lean" in err.getvalue())
         calls.clear()
+        saved_sd, saved_mk = mc.scratch_dir, mc.make_copy
+        refusals = []
+        for rid in sorted(mc.RESERVED_IDS):
+            began = []
+            mc.scratch_dir = lambda *a, **k: began.append("scratch") or saved_sd(*a, **k)
+            mc.make_copy = lambda dest: began.append("copy")
+            mc.MUTATIONS = [dict(id=rid, file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what="")]
+            try:
+                mc.main([rid])
+                refused = ""
+            except mc.Stopped:
+                raise  # a stop, not the refusal
+            except SystemExit as e:
+                refused = str(e.code)
+            finally:
+                mc.scratch_dir, mc.make_copy = saved_sd, saved_mk
+            refusals.append(f"may not be named {rid}" in refused and calls == [] and began == [])
+        check("main: a mutation named like the run's own scratch (" + ", ".join(sorted(mc.RESERVED_IDS)) + ") is refused "
+              "before any scratch, copy or command", refusals == [True] * len(mc.RESERVED_IDS) and mc.RESERVED_IDS == {"base", "tmp"})
+        calls.clear()
         stub["ilean"] = False
         mc.MUTATIONS = [dict(id="g", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what="")]
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            rc = mc.main(["g"])
+        seen_ct, works = [], []
+        mc.run = lambda *a, **k: seen_ct.append([(d, os.path.isdir(d)) for d in mc._CHILD_TMP]) or fake_run(*a, **k)
+        mc.scratch_dir = lambda *a, **k: works.append(saved_sd(*a, **k)) or works[-1]
+        mc.make_copy = lambda dest: seen_ct.append([(d, os.path.isdir(d)) for d in mc._CHILD_TMP]) or saved_mk(dest)
+        try:
+            with contextlib.redirect_stderr(err):
+                rc = mc.main(["g"])
+        finally:
+            mc.run, mc.scratch_dir, mc.make_copy = fake_run, saved_sd, saved_mk
+        want_ct = [(os.path.join(works[0], "tmp"), True)] if len(works) == 1 else None
+        check("main: the baseline copy and every command it runs see exactly its work/tmp registered (and made) for "
+              "children's TMPDIR, cleared on return",
+              len(seen_ct) >= 2 and all(c == want_ct for c in seen_ct) and mc._CHILD_TMP == [])
         check("main: a named test whose ilean is missing after a baseline build that passes stops the run, "
               "before any mutant (status 2), saying which",
               rc == 2 and ["lake", "build"] in calls and ["mutant"] not in calls

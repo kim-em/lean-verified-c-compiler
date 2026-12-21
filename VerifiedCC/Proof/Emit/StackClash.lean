@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Emit.SimInstr
 import VerifiedCC.Target.StackProbed
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Prune.Pipeline
 
 /-!
 # Every emitted code section is `StackProbed` (milestone 11, S1)

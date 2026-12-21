@@ -108,6 +108,9 @@ theorem caseCands_setPaths (B : Lc.Stmt) (s : Lc.Stmt) :
   intro p _
   simp [Function.comp, mapCand, isCase_setPaths]
 
+theorem isStatic_setPaths (B : Lc.Stmt) : ∀ s : Lc.Stmt, (setPaths B s).isStatic = s.isStatic := by
+  intro s; induction s <;> simp_all [setPaths, Lc.Stmt.isStatic]
+
 theorem check_setPaths (B : Lc.Stmt) (ret : Option Sty) :
     ∀ (s : Lc.Stmt) (d : Nat), (setPaths B s).check ret d = s.check ret d := by
   intro s
@@ -119,6 +122,10 @@ theorem check_setPaths (B : Lc.Stmt) (ret : Option Sty) :
     apply List.all_congr rfl
     intros
     simp [Function.comp, mapCand, caseRange_setPaths]
+  | dynExit ss j ih =>
+    intro d
+    have hj : (setPaths B j).isJump = j.isJump := by cases j <;> rfl
+    simp only [setPaths, Lc.Stmt.check, ih, hj]
   | _ => intro d; simp_all [setPaths, Lc.Stmt.check]
 
 /-! ### `goto` sites -/

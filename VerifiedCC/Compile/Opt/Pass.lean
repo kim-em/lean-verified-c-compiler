@@ -113,6 +113,9 @@ def Pass.apply (P : Pass) (g : Cfg.Unit) : Cfg.Unit × (String × Nat × Nat × 
   ({ g with funcs := rs.map (·.1) },
    (P.name, (rs.map (·.2.1)).sum, (rs.map (·.2.2.1)).sum, (rs.map (·.2.2.2)).sum))
 
+/-- A pass carries the unit's import witnesses (`Cfg.Unit.imports`). -/
+@[simp] theorem Pass.unit_imports (P : Pass) (g : Cfg.Unit) : (P.unit g).imports = g.imports := rfl
+
 theorem Pass.apply_fst (P : Pass) (g : Cfg.Unit) : (P.apply g).1 = P.unit g := by
   simp only [Pass.apply, Pass.unit, List.map_map]
   rfl

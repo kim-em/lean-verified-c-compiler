@@ -31,7 +31,7 @@ theorem Keep.sizeKeep {m m' : Mem} (h : Keep m m') : SizeKeep m m' := fun b blk 
   obtain ⟨blk', h1, h2, -⟩ := h b blk hb; exact ⟨blk', h1, h2⟩
 
 theorem ActOK.sk {a : Act} {m m' : Mem} (h : ActOK L a m) (hk : SizeKeep m m') : ActOK L a m' := by
-  refine ⟨h.sizes, fun x b hx => ?_, h.defn, h.inj⟩
+  refine ⟨h.sizes, fun x b hx => ?_, h.defn, h.inj, h.resDest⟩
   obtain ⟨lv, blk, hlv, hb, hs⟩ := h.bound x b hx
   obtain ⟨blk', hb', hs'⟩ := hk b blk hb
   exact ⟨lv, blk', hlv, hb', by rw [hs']; exact hs⟩

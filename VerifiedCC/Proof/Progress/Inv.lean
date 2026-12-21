@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
+import VerifiedCC.Proof.StmtExprView
 
 /-!
 # The progress invariant
@@ -66,7 +67,7 @@ structure or union without volatile parts, and its assignment, of a
 known padding layout (`LaidOut`); with every operand evaluated and no
 `Red` step, each is undefined (`Step.exprAggUB`, `aggOK_in`). -/
 def AggOK (T : Target) (cs : Array Composite) : ExprNode → QualType → Prop
-  | .conv .lvalue e _ _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧ (∃ c, e.ty.ty = .composite c) ∧
+  | .conv .lvalue e _ _ _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧ (∃ c, e.ty.ty = .composite c) ∧
       (objSize T cs e.ty.ty).isSome
   | .assign l _, _ => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs l.ty.ty).isSome ∧
       l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs l.ty.ty
@@ -116,8 +117,8 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
   value of it (`Red.floatConst`). -/
   | floatConst {n ty cat loc fk f v} : ty.ty = .float fk → fltFmt L.target fk = some f → fltConst f n = some v →
       GE L a (.mk (.floatConst n) ty cat loc)
-  | sizeofType {t v ty cat loc} : GE L a (.mk (.sizeofType t v) ty cat loc)
-  | alignofType {t v ty cat loc} : GE L a (.mk (.alignofType t v) ty cat loc)
+  | sizeofType {t v e ty cat loc} : GE L a (.mk (.sizeofType t v e) ty cat loc)
+  | alignofType {t v e ty cat loc} : GE L a (.mk (.alignofType t v e) ty cat loc)
   | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
       (∀ e ∈ seqRest n, GE L a e) → GE L a (.mk n ty cat loc)
 
@@ -160,6 +161,50 @@ def NotLv : RExpr → Prop
 
 /-! ### Statements, continuations and expression contexts -/
 
+/-- The runtime expressions of the expression `E` of a statement
+expression at statement position (`Stmt.voidStmtExpr?`), from its start
+until its statement expression starts (`Step.stmtExprS`): the node
+itself; under the conversion to `void`, that node unfolded; for glibc's
+comma, the comma unfolded, its left operand (`(void) sizeof(...)`)
+evaluated to `.void` (`Red.sizeofType`, `Red.conv`), and the comma's
+right operand started (`Red.commaL`). -/
+inductive SEPre : Ast.Expr → RExpr → Prop
+  | src {E} : SEPre E (.src E)
+  | conv {S cst fe rp ty cat loc} :
+      SEPre (.mk (.conv .toVoid S cst fe rp) ty cat loc) (.op (.conv .toVoid S cst fe rp) ty [.src S])
+  | comma0 {Z cst fe rp lty lcat lloc S ty cat loc} :
+      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty cat loc)
+        (.op (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty [.src (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc)])
+  | comma1 {Z cst fe rp lty lcat lloc S ty cat loc} :
+      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty cat loc)
+        (.op (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty [.op (.conv .toVoid Z cst fe rp) lty [.src Z]])
+  | comma2 {Z cst fe rp lty lcat lloc S ty cat loc v} :
+      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty cat loc)
+        (.op (.comma (.mk (.conv .toVoid Z cst fe rp) lty lcat lloc) S) ty [.op (.conv .toVoid Z cst fe rp) lty [.val (.int v) []]])
+  | comma3 {Lc S ty cat loc} : SEPre (.mk (.comma Lc S) ty cat loc) (.op (.comma Lc S) ty [.val .void []])
+  | comma4 {Lc S ty cat loc} : SEPre (.mk (.comma Lc S) ty cat loc) (.seqd (.comma Lc S) ty [] (.src S))
+
+/-- The runtime expressions before the statements are of the forms
+(`SEOk`). -/
+theorem SEPre.ok {E : Ast.Expr} {e : RExpr} (h : SEPre E e) : SEOk e := by
+  cases h with
+  | src => exact .src
+  | conv => exact .conv .src
+  | comma0 => exact .comma .src
+  | comma1 => exact .comma (.conv .src)
+  | comma2 => exact .comma (.conv .val)
+  | comma3 => exact .comma .val
+  | comma4 => exact .seqd .src
+
+/-- The enclosing expression of the statement expression of a statement
+expression at statement position, with the hole its `.void` value
+fills (`Step.stmtExprVoid`): the hole itself, under the conversion to
+`void`, or as glibc's comma's right operand. -/
+inductive SEHole : RExpr → Prop
+  | bare : SEHole (.hole [])
+  | conv {S cst fe rp ty} : SEHole (.op (.conv .toVoid S cst fe rp) ty [.hole []])
+  | comma {Lc S ty} : SEHole (.seqd (.comma Lc S) ty [] (.hole []))
+
 /-- The typing context of `Typed` for the activation's function in
 unit `P`. -/
 def ctxOf (P : Program) (a : Act) : Typed.Ctx :=
@@ -180,6 +225,12 @@ def GoodSAt (fl : Bool) (P : Program) (a : Act) (B : List String) (s : Stmt) : P
 
 /-- `GoodSAt` without the floats slice. -/
 abbrev GoodS := GoodSAt false
+
+/-- A full expression of a statement expression at statement position
+before the statement expression starts (`SEPre`), its value discarded:
+the statement is good (`GoodSAt`, of its statements, `Typed.stmt`). -/
+def SEAt (fl : Bool) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : ExprCont) : Prop :=
+  c = .discard ∧ ∃ E body, SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ GoodSAt fl P a B (.expr E)
 
 /-- An initialisation step of an object of type `ty`, typed at the flag
 `fl`. -/
@@ -210,7 +261,10 @@ def GoodKAt (fl : Bool) (P : Program) (a : Act) : List String → Cont → Prop
   | B, .loopDo body c k => GoodSAt fl P a B (.doWhile body c) ∧ GoodKAt fl P a B k
   | B, .loopFor cond step body i k => GoodSAt fl P a B (.for cond step body i) ∧ GoodKAt fl P a B k
   | B, .endSwitch k => GoodKAt fl P a B k
-  | _, .stmtExpr .. => False
+  -- A statement expression at statement position (`SEHole`), whose
+  -- statements have no label (`seStmtListOk`), no objects and no value.
+  | B, .stmtExpr bs v body e c k => bs = [] ∧ v = none ∧ c = .discard ∧ SEHole e ∧ seStmtListOk body = true ∧
+      GoodKAt fl P a B k
   | B, .initSlots b ty slots k => (∀ sl ∈ slots, GoodSlotAt fl P a B ty sl) ∧
       (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl P a B k
 
@@ -251,6 +305,9 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   defn : ∃ sym, L.funDefIn a.unit sym = some (a.fn, a.body)
   /-- Distinct locals have distinct blocks. -/
   inj : ∀ x y b, a.locals x = some b → a.locals y = some b → x = y
+  /-- It has no result object (`Act.resDest`): no function of the units
+  returns a structure (`InArgs.scalar_of_notComp`). -/
+  resDest : a.resDest = none
 
 /-- A suspended full expression, with one call hole, typed at the flag
 `fl`. -/
@@ -296,10 +353,10 @@ def SInvAt (fl : Bool) (L : Linked) : State → Prop
   | .stmt s k a stk m => MemOKAt fl L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt fl P a B s ∧ (GoodKAt fl P a B k ∨ (k = .stop ∧ s = .null))
   | .expr e c k a stk m => MemOKAt fl L m k.scopes stk ∧ ActOK L a m ∧
-      ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt fl P a B e c) ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
         GoodCAt fl L P a B c ∧ GoodKAt fl P a B k
   | .ret _ k a stk m => MemOKAt fl L m k.scopes stk ∧ noAbiTy L.target a.fn.type.ret.ty = false ∧
-      ∀ c, a.fn.type.ret.ty ≠ .composite c
+      (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none
   | .wait stk m => MemOKAt fl L m [] stk
   | .wrong | .envWrong | .halted | .trapped => True
   | .emit _ s => SInvAt fl L s

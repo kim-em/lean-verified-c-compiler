@@ -49,10 +49,10 @@ theorem Wrongs.op2L {n ty ka kb pa rb} (ha : CUL L a G ρ ka m pa) (hb : CU L a 
   · exact hw.ctx (isCtx_two_left n ty kb)
 
 /-- **A load with no lowered step**: C's `Red.load` would give it one. -/
-theorem step_load_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
+theorem step_load_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
     {c : C.Chunk} (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (c, al)) (hcr : ChunkR c t)
     (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target e.ty)) m ρ' m')
-    (hnv : NoVolMem m) : Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m := by
+    (hnv : NoVolMem m) : Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m := by
   refine Wrongs.op1L hk fun q fp hq => Wrongs.of_nored (inSlice1 rfl ⟨hv, by rw [hacc]; rfl⟩) ?_
   refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
   cases hr with
@@ -133,11 +133,11 @@ theorem step_cmpPtr_stuck {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualTy
 
 /-- **An integer to pointer conversion with no lowered step**: C's
 `Conv.intToPtr` would give it one. -/
-theorem step_intToPtr_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat}
+theorem step_intToPtr_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat}
     {q : QualType} (hty : ty.ty = .pointer q) (hq : ∀ f, q.ty ≠ .function f)
-    (hn : C.NodeInSlice L.target (.conv .intToPointer e cf fe) ty) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
+    (hn : C.NodeInSlice L.target (.conv .intToPointer e cf fe rp) ty) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') :
-    Wrongs L a (.op (.conv .intToPointer e cf fe) ty [k]) m := by
+    Wrongs L a (.op (.conv .intToPointer e cf fe rp) ty [k]) m := by
   refine Wrongs.op1 hk fun x fp hx => Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with

@@ -93,7 +93,7 @@ inductive OffR (base : Expr .ptr) : Nat → Nat → List St → Expr .ptr → Na
 /-- The function a callee designates by name, as `rvalueNode` lowers it
 to a direct call. -/
 def directOf : Ast.Expr → Option String
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => some f
+  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _ _) _ _ _ => some f
   | _ => none
 
 /-- A structure the lowering of an assignment copies (`rvalueNode`): one
@@ -107,44 +107,44 @@ next fresh temporary `n'`. -/
 inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option AExpr → Nat → Prop
   | intConst {fl v ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
       LowRAt X fl (.mk (.intConst v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
-  | sizeofType {fl t v ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
-      LowRAt X fl (.mk (.sizeofType t v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
-  | alignofType {fl t v ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
-      LowRAt X fl (.mk (.alignofType t v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
-  | load {fl e ty c l n code a n₁ t al cf fe} : LowLAt X fl e n code a n₁ → styOf? X.T ty.ty fl = some t →
+  | sizeofType {fl t v e ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
+      LowRAt X fl (.mk (.sizeofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
+  | alignofType {fl t v e ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
+      LowRAt X fl (.mk (.alignofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
+  | load {fl e ty c l n code a n₁ t al cf fe rp} : LowLAt X fl e n code a n₁ → styOf? X.T ty.ty fl = some t →
       C.alignOf X.T e.ty.ty = some al →
-      LowRAt X fl (.mk (.conv .lvalue e cf fe) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))])
+      LowRAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | arrayDecay {fl e ty c l n code a n₁ cf fe} : LowLAt X fl e n code a n₁ →
-      LowRAt X fl (.mk (.conv .arrayDecay e cf fe) ty c l) n code (some ⟨.ptr, a⟩) n₁
-  | funDecay {fl e ty c l n code a n₁ cf fe} : LowLAt X fl e n code a n₁ →
-      LowRAt X fl (.mk (.conv .functionDecay e cf fe) ty c l) n code (some ⟨.ptr, a⟩) n₁
-  | toVoid {fl e ty c l n code r n₁ cf fe} : LowRAt X fl e n code r n₁ → LowRAt X fl (.mk (.conv .toVoid e cf fe) ty c l) n code none n₁
-  | nullPtr {fl e ty c l n code r n₁ cf fe} : LowRAt X fl e n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
-      LowRAt X fl (.mk (.conv .nullToPointer e cf fe) ty c l) n code (some ⟨.ptr, .null⟩) n₁
+  | arrayDecay {fl e ty c l n code a n₁ cf fe rp} : LowLAt X fl e n code a n₁ →
+      LowRAt X fl (.mk (.conv .arrayDecay e cf fe rp) ty c l) n code (some ⟨.ptr, a⟩) n₁
+  | funDecay {fl e ty c l n code a n₁ cf fe rp} : LowLAt X fl e n code a n₁ →
+      LowRAt X fl (.mk (.conv .functionDecay e cf fe rp) ty c l) n code (some ⟨.ptr, a⟩) n₁
+  | toVoid {fl e ty c l n code r n₁ cf fe rp} : LowRAt X fl e n code r n₁ → LowRAt X fl (.mk (.conv .toVoid e cf fe rp) ty c l) n code none n₁
+  | nullPtr {fl e ty c l n code r n₁ cf fe rp} : LowRAt X fl e n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
+      LowRAt X fl (.mk (.conv .nullToPointer e cf fe rp) ty c l) n code (some ⟨.ptr, .null⟩) n₁
   /-- A null pointer constant of pointer type is kept (`C.Conv.nullPtr`). -/
-  | nullKeep {fl e ty c l n code p n₁ cf fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
-      LowRAt X fl (.mk (.conv .nullToPointer e cf fe) ty c l) n code (some ⟨.ptr, p⟩) n₁
-  | ptrPtr {fl e ty c l n code p n₁ cf fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
-      LowRAt X fl (.mk (.conv .pointerToPointer e cf fe) ty c l) n code (some ⟨.ptr, p⟩) n₁
-  | ptrToInt {fl e ty c l n code p n₁ w s cf fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some (.int w s) →
-      LowRAt X fl (.mk (.conv .pointerToInt e cf fe) ty c l) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
+  | nullKeep {fl e ty c l n code p n₁ cf fe rp} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.conv .nullToPointer e cf fe rp) ty c l) n code (some ⟨.ptr, p⟩) n₁
+  | ptrPtr {fl e ty c l n code p n₁ cf fe rp} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.conv .pointerToPointer e cf fe rp) ty c l) n code (some ⟨.ptr, p⟩) n₁
+  | ptrToInt {fl e ty c l n code p n₁ w s cf fe rp} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some (.int w s) →
+      LowRAt X fl (.mk (.conv .pointerToInt e cf fe rp) ty c l) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | intToPtr {fl e ty c l n code w s v n₁ cf fe} : LowRAt X fl e n code (some ⟨.int w s, v⟩) n₁ →
-      LowRAt X fl (.mk (.conv .intToPointer e cf fe) ty c l) n (code ++ [.instr (.intToPtr ⟨n₁⟩ v)])
+  | intToPtr {fl e ty c l n code w s v n₁ cf fe rp} : LowRAt X fl e n code (some ⟨.int w s, v⟩) n₁ →
+      LowRAt X fl (.mk (.conv .intToPointer e cf fe rp) ty c l) n (code ++ [.instr (.intToPtr ⟨n₁⟩ v)])
         (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- An integer conversion (promotions, usual arithmetic conversions,
   default argument promotions, assignment conversions, casts). -/
-  | convInt {fl k e ty c l n code w s v n₁ w' s' cf fe} :
+  | convInt {fl k e ty c l n code w s v n₁ w' s' cf fe rp} :
       (k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast) →
       LowRAt X fl e n code (some ⟨.int w s, v⟩) n₁ → styOf? X.T ty.ty fl = some (.int w' s') →
-      LowRAt X fl (.mk (.conv k e cf fe) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
+      LowRAt X fl (.mk (.conv k e cf fe rp) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
         (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- The same kinds between pointer types: no code. -/
-  | convPtr {fl k e ty c l n code p n₁ cf fe} :
+  | convPtr {fl k e ty c l n code p n₁ cf fe rp} :
       (k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast) →
       LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some .ptr →
-      LowRAt X fl (.mk (.conv k e cf fe) ty c l) n code (some ⟨.ptr, p⟩) n₁
+      LowRAt X fl (.mk (.conv k e cf fe rp) ty c l) n code (some ⟨.ptr, p⟩) n₁
   | unary {fl op k e ty c l n code w s v n₁} : LowRAt X fl e n code (some ⟨.int w s, v⟩) n₁ → KindR k (.int w s) →
       LowRAt X fl (.mk (.unary op k e) ty c l) n
         (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v))])
@@ -183,8 +183,8 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   /-- A conversion to `_Bool`: as `!`, on the truth value (`condOf`),
   `(v != 0)` converted to the lowered `_Bool`. -/
-  | toBool {fl e ty c l n code v n₁ cc cv n₂ cf fe} : LowRAt X fl e n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →
-      LowRAt X fl (.mk (.conv .toBool e cf fe) ty c l) n
+  | toBool {fl e ty c l n code v n₁ cc cv n₂ cf fe rp} : LowRAt X fl e n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →
+      LowRAt X fl (.mk (.conv .toBool e cf fe rp) ty c l) n
         (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
         (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | arith {fl op k a b ty c l n ca va n₁ cb vb n₂ r fe} : LowRAt X fl a n ca (some va) n₁ → LowRAt X fl b n₁ cb (some vb) n₂ →
@@ -237,7 +237,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   `Red.loadAgg`, then `Red.assignAgg`): the two addresses, then the `copy`
   of the structure's size. No result: `Typed` admits it only where its
   value is discarded. -/
-  | assignAgg {fl lv rv e cf fe rty c' l' ty c l n cl a n₁ ce b n₂ k sz} : rv = .mk (.conv .lvalue e cf fe) rty c' l' →
+  | assignAgg {fl lv rv e cf fe rp rty c' l' ty c l n cl a n₁ ce b n₂ k sz} : rv = .mk (.conv .lvalue e cf fe rp) rty c' l' →
       lv.ty.ty = .composite k → LowLAt X fl lv n cl a n₁ → LowLAt X fl e n₁ ce b n₂ →
       AggCopy X k sz →
       LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ ce ++ [.instr (.copy a b sz)]) none n₂
@@ -286,11 +286,11 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       LowRAt X true (.mk (.floatConst (.binary64 b)) ty c l) n [] (some ⟨.flt .f64, .fconst (f := .f64) b⟩) n
   /-- A conversion involving a floating type, of the integer conversions'
   kinds (`fltConvFresh`; never to `_Bool`, which is `toBool`). -/
-  | fltConv {k e ty c l n code v n₁ t st cf fe} :
+  | fltConv {k e ty c l n code v n₁ t st cf fe rp} :
       (k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast) →
       LowRAt X true e n code (some v) n₁ → styOf? X.T ty.ty true = some t → ty.ty ≠ .int .bool →
       FltConvR v t n₁ st →
-      LowRAt X true (.mk (.conv k e cf fe) ty c l) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+      LowRAt X true (.mk (.conv k e cf fe rp) ty c l) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- `-x` of a floating value (`Red.fneg`). -/
   | fneg {k e ty c l n code f x n₁} : LowRAt X true e n code (some ⟨.flt f, x⟩) n₁ → C.arithFltOf X.T k = some f →
       LowRAt X true (.mk (.unary .neg k e) ty c l) n

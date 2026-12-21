@@ -74,7 +74,7 @@ def Expr.baseLocalOf : Expr → Option String
 /-- The local an `asm` operand designates: as `Expr.baseLocalOf`, through
 the lvalue conversion the frontend wraps a register input in. -/
 def Expr.asmBaseLocalOf : Expr → Option String
-  | .mk (.conv .lvalue e _ _) _ _ _ => Expr.baseLocalOf e
+  | .mk (.conv .lvalue e _ _ _) _ _ _ => Expr.baseLocalOf e
   | e => Expr.baseLocalOf e
 
 mutual
@@ -86,8 +86,8 @@ def Expr.addrTaken : Expr → List String
 
 def ExprNode.addrTaken : ExprNode → List String
   | .addrOf e => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e
-  | .conv .arrayDecay e _ _ => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e
-  | .conv _ e _ _ => Expr.addrTaken e
+  | .conv .arrayDecay e _ _ _ => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e
+  | .conv _ e _ _ _ => Expr.addrTaken e
   | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e
   | .vlaSizeof _ e | .unary _ _ e | .logNot e | .deref e _ | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .vaArg e

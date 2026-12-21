@@ -14,13 +14,22 @@ unit-wide: two deletions in two functions that are each harmless can
 together erase a link's last reference to a shared-library function.
 So `prep` computes once, from the input unit, a **witness plan**
 (`planOf`): one designated reference (`Witness`) for each pair of a
-foreign symbol and a reference kind (`Foreign g`), at its first site,
-in the order of the unit's functions, blocks and positions. Each
-function's `run` receives it as a set (`UnitCtx.ofUnit`), and a
-candidate `f'` for `f` is accepted only if it keeps every designated
-reference that `f` holds (`keepsPlan`). The accepted functions then
-compose into a unit that keeps every foreign pair
-(`Opt.imports_of_keeps`, `Proof/Opt/Plan.lean`).
+foreign symbol and a reference kind that the unit's blocks refer to
+(`ForeignRef g`), at its first site, in the order of the unit's
+functions, blocks and positions. Each function's `run` receives it as a
+set (`UnitCtx.ofUnit`), and a candidate `f'` for `f` is accepted only if
+it keeps every designated reference that `f` holds (`keepsPlan`). The
+accepted functions then compose into a unit that keeps every such pair
+(`Opt.importsRef_of_keeps`, `Proof/Opt/Plan.lean`). `ForeignRef g` is
+a predicate on the blocks' references alone: the plan does not read the
+unit's import witnesses (`Cfg.Unit.imports`, recorded by a prune for
+pairs only removed blocks referred to). A pair recorded there is kept by
+that field, which every pass carries unchanged (`Pass.unit_imports`);
+if some block also refers to it (a unit can hold both, as the prune's
+test input with a witness already recorded does, `DynOkTests`), it is
+in `ForeignRef g` too, and the plan names its first site as for any
+other. So `Opt.imports_of_keeps` keeps every pair of
+`Foreign g`.
 
 A site is a block's label and a position in its body (the body's length
 for its terminator). A function's references of a symbol, a direct call
@@ -50,6 +59,10 @@ def keyOf : RefKey → Option (SymRef × Bool)
   | .call (some r) _ => some (r, true)
   | .sym r => some (r, false)
   | _ => none
+
+/-- The kind of reference a witness names (`keyOf`'s flag: a direct
+call, or a symbol's address). -/
+def kindOf (call : Bool) : ForeignKind := if call then .call else .addr
 
 /-- The witnesses of the references `ks` at a site. -/
 def siteWitnesses (fn : SymRef) (l : Label) (i : Nat) (ks : List RefKey) : List Witness :=
@@ -114,7 +127,8 @@ def firstOfEach.go : List Witness → Std.HashSet (SymRef × Bool) → List Witn
 def firstOfEach (ws : List Witness) : List Witness := firstOfEach.go ws ∅ []
 
 /-- **The witness plan** of unit `g`: one designated reference for each
-foreign pair, its first. -/
+foreign pair of its blocks' references (`ForeignRef g`, not the import
+witnesses), its first. -/
 def planOf (g : Cfg.Unit) : List Witness := firstOfEach (candidates g)
 
 /-- The context a pass's `prep` gives: the unit and its witness plan, as

@@ -48,6 +48,61 @@ def record (evs : Array Pinned.Event) : Pinned.Record :=
 theorem quoted_fallback_system :
     SystemFiles.systemFiles manifest (record #[find "h.h" true (some "src/") "sys/h.h"]) =
       ["sys/h.h"] := by decide +kernel
+-- A frontend header, found under the frontend's system root, is named as
+-- locations name it on entry (`presumedName`, #290), and its lookup
+-- spelling is not system. (The lookups here are synthetic: the pinned
+-- frontend bundles no `h.h`.)
+theorem frontend_presumed_name :
+    SystemFiles.systemFiles manifest (record #[find "h.h" false none "frontend/h.h"]) =
+      ["<cfrontend-include>/h.h"] := by decide +kernel
+example : SystemFiles.isSystem manifest (record #[find "h.h" false none "frontend/h.h"]) "frontend/h.h" = false := by
+  decide +kernel
+-- The rest of the lookup path is kept as it is, as the frontend's
+-- preprocessor keeps it (`<./h.h>`), and only the root `frontend` itself
+-- is renamed (a root `frontend-tools` is not).
+example : SystemFiles.systemFiles manifest (record #[find "./h.h" false none "frontend/./h.h"]) =
+    ["<cfrontend-include>/./h.h"] := by decide +kernel
+def toolsManifest : Pinned.Manifest :=
+  { manifest with roots := (manifest.roots.push
+      ({ name := "frontend-tools", system := true, kind := .package "tools" } : Pinned.Root)) }
+example : SystemFiles.systemFiles toolsManifest
+    { record #[find "h.h" false none "frontend-tools/h.h"] with manifest := toolsManifest.digest } =
+      ["frontend-tools/h.h"] := by decide +kernel
+-- A user root named as the frontend's presumed directory gives its
+-- `math.h` the name the frontend's `math.h` has: the name is user, so
+-- neither file's definitions are pruned (and the name is not listed
+-- twice when both are system).
+def collide (system : Bool) : Pinned.Manifest :=
+  { roots := #[{ name := "frontend", system := true, kind := .frontend },
+               { name := "<cfrontend-include>", system, kind := .package "vendor" },
+               { name := "src", kind := .package "src" }],
+    dialect := { std := .c17, gnu := false },
+    source := "src" }
+def collideRecord (m : Pinned.Manifest) : Pinned.Record :=
+  { manifest := m.digest, main := "src/m.c",
+    events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c",
+                find "math.h" false none "frontend/math.h",
+                .query (.find "#include_next" "math.h" false none 1 (some "<cfrontend-include>/math.h"))] }
+theorem presumed_collision_user :
+    SystemFiles.systemFiles (collide false) (collideRecord (collide false)) = [] := by decide +kernel
+-- With both roots system, a veto of the vendor header (it has the primary
+-- file's identity) makes the shared name user too: the names are taken
+-- after the vetoes settle.
+example : SystemFiles.systemFiles (collide true)
+    { collideRecord (collide true) with
+      events := (collideRecord (collide true)).events.push (.identity "<cfrontend-include>/math.h" "src/m.c") } =
+      [] := by decide +kernel
+example : SystemFiles.systemFiles (collide true) (collideRecord (collide true)) =
+    ["<cfrontend-include>/math.h"] := by decide +kernel
+-- So is the primary file's, in a source root of that name.
+def vendorSource : Pinned.Manifest :=
+  { manifest with roots := (manifest.roots.push
+      ({ name := "<cfrontend-include>", kind := .package "vendor" } : Pinned.Root)), source := "<cfrontend-include>" }
+example : SystemFiles.systemFiles vendorSource
+    { manifest := vendorSource.digest, main := "<cfrontend-include>/float.h",
+      events := #[.read "<cfrontend-include>/float.h" (some "aa"),
+                  .identity "<cfrontend-include>/float.h" "<cfrontend-include>/float.h",
+                  find "float.h" false none "frontend/float.h"] } = [] := by decide +kernel
 
 -- A system file with the primary file's identity is kept (user).
 theorem main_identity_veto :

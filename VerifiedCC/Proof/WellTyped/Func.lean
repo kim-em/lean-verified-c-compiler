@@ -18,7 +18,7 @@ slice (`func_of`), and so `Typed` of the unit (`typed_of`):
 * a parameter's type is of the slice and is its prototype's, up to
   typedef names: the judgement makes the type the caller passes
   compatible with the prototype's and the declared type (`ParamsOK`;
-  `param_slice`); for a static K&R definition, which the slice keeps
+  `param_slice`); for a K&R definition, which the slice keeps
   only when the promotions leave each parameter's type unchanged, the
   passed type is the declared one up to top-level qualifiers and
   typedef names (the slice compares their erased types:
@@ -62,11 +62,11 @@ theorem good_array {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Qu
   rw [hasVolatile_eq] at this ⊢
   simp [Slice.QualType.volatileHeld, Slice.CType.volatileElem, this, hv]
 
-/-- An unqualified floating type (`Slice.Ty.flt`'s, #869) is `Good`. -/
+/-- A floating type with the slice's qualifiers (`Slice.Ty.flt`'s, #869;
+qualified since #870) is `Good`. -/
 theorem good_float {cs : Array Composite} {k : FloatKind} {q : Quals} {w : Option String}
-    (hp : plainQuals q = true) : Good cs ⟨.float k, q, w⟩ := by
-  rw [plain_iff.1 hp]
-  refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem], ?_⟩
+    (hp : Slice.sliceQuals q = true) : Good cs ⟨.float k, q, w⟩ := by
+  refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem, sliceQuals_vol hp], ?_⟩
   intro c hc; cases hc
 
 theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
@@ -135,8 +135,8 @@ theorem good_of_flt {cs : Array Composite} {q : QualType} {k : FloatKind} (h : S
   obtain ⟨hq, hty, -⟩ := flt_parts h
   obtain ⟨t, qs, w⟩ := q
   simp only [QualType.quals, QualType.ty] at hq hty
-  subst hq hty
-  exact ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem], fun c hc => by cases hc⟩
+  subst hty
+  exact good_float hq
 
 theorem fltAlign_ok {k : FloatKind} (hk : k ≠ .longDouble) : 0 < Slice.fltAlign k ∧ 16 % Slice.fltAlign k = 0 := by
   cases k
@@ -359,7 +359,6 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   unfold Slice.checkComps at hcc
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
   have hfs := hcc.1.2
-  rw [← Array.foldl_toList] at hfs
   have hcomp := (foldl_empty _ (fun f => (Slice.compFunction p.composites p.functions f true).rejections)
     (fun acc f => rej_append _ _) _ _ hfs).2 f hf
   unfold Slice.compFunction at hcomp

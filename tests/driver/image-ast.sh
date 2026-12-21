@@ -20,8 +20,22 @@ case $cc in /*) ;; *) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;; es
 case $fx in /*) ;; *) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
-pass() { passes=$((passes+1)); echo "PASS $1"; }
-fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# The completion trailer tests/run.sh checks (#773): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "image-ast: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+# Absolute (the harness may cd), and resolved before the counter is opened
+# (an unresolved OUTDIR is the failure, not a counter at /.results.count).
+# A newline in it is refused (command substitution would drop a trailing one).
+case $out in *$'\n'*) echo "FAIL refusing an output directory with a newline"; exit 2 ;; esac
+rdir=$(CDPATH= cd -- "$out" && pwd) && [ -d "$rdir" ] || { echo "FAIL cannot create or resolve the output directory $out"; exit 2; }
+results="$rdir/.results.count"; : > "$results" || { echo "FAIL cannot create $results"; exit 2; }
+# tally: one byte for a result; a counter that cannot be written is a
+# failure, reported (the trailer then disagrees with the result lines).
+tally() { printf . >> "$results" || { fails=$((fails+1)); echo "FAIL the result counter $results cannot be written"; }; }
+pass() { tally; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { tally; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+skip() { tally; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 py() { python3 -I -X utf8 -c "$@"; }
 cd "$out" || exit 2
@@ -542,4 +556,6 @@ refused "driver: a version-5 AST record is refused" "another version" lk19.log \
   "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv5.json)
 
 echo "image-ast: $passes passed, $fails failed"
+wc -c < "$results" > /dev/null || { echo "FAIL the result counter $results cannot be read"; exit 2; }
+echo "image-ast: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

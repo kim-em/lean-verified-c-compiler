@@ -926,8 +926,8 @@ design note before its first PR*.
   TRUSTED 7a (#879), vacuous for every compiled body (what it refuses
   today is an unchecked inline body in `sharedFunctions`, #880, which
   frozen compilation and a supplied AST record of either producer can
-  carry, holding a VLA allocation or an embedder `__builtin_alloca`
-  call with `allocaDecl`); it is what establishes the static
+  carry, holding a VLA allocation or a `__builtin_alloca` call,
+  lean-c-frontend#365's `Builtin.alloca none none`); it is what establishes the static
   premise below for every unit the flag covers. The refusal is a driver
   gate (`CUnit.dynAllocGate`: trusted driver code, re-run on replay from
   the recorded setting) of the AST predicate `VerifiedCC.C.hasDynAlloc`
@@ -2074,7 +2074,7 @@ scheduled; the repin is that PR's predecessor (section 5,
   field at format version 1 would not tell a new unmarked document from
   an old one that erased the bound); with its consumer repin, a predecessor of
   milestone 9's 7b (docs/design/VLA.md section 3.4). This is
-  lean-c-frontend #386, in progress, which takes the second option: a
+  lean-c-frontend #386 (merged; in lvcc's pin since `a467f1b8`, PR #978), which takes the second option: a
   mandatory document-level `"capabilities": [...]` field containing
   `"sizeof-erased-vm"`, with the AST format version unchanged, and the
   per-node marker on the `sizeof` and `_Alignof` nodes whose variably

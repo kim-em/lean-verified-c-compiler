@@ -9,6 +9,7 @@ import VerifiedCCSpec.Frontend.Names
 import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Opt.Middle
+import VerifiedCC.Proof.Opt.X64
 
 /-!
 # Emission's premises, of the selected unit
@@ -596,7 +597,6 @@ theorem slice_global (h : Slice.InSlice p) {g : GlobalVar} (hg : g ∈ p.globals
   unfold Proof.Lower.SliceRefs.defsOf at hdf
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
   have hgs := hdf.1.1
-  rw [← Array.foldl_toList] at hgs
   have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (Slice.checkGlobal g true).rejections)
     (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
   have hd' : (g.status == .declaration) = false := by
@@ -649,6 +649,7 @@ theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl)
         | void => simp [Slice.Ty.size]
         | arr => simp [Slice.Ty.size]
         | flt k => cases k <;> decide
+        | vla => simp [Slice.Ty.size]
       · omega
     · exact nomatch h2
 
@@ -1223,7 +1224,8 @@ variable {p : Ast.Program} {q : Lc.Unit} {o oa : Opts} {opt : List Rules.Rule}
 (`Opt.pre_middle`, with positive slot sizes from the lowering's
 `progExtra`). -/
 theorem pre_of_lower (hq : lower p = .ok q) : Proof.Opt.Pre (middle q) := by
-  have hx := Proof.Ssa.ssa_progExtra (Proof.Lower.lin_checks_of_lower (src_of_lower hq).1 hq).2
+  have hl := Proof.Lower.lin_checks_of_lower (src_of_lower hq).1 hq
+  have hx := Proof.Ssa.ssa_progExtra (Proof.Opt.progExtra_prune hl.1 hl.2)
   refine Proof.Opt.pre_middle (Proof.Lower.lower_lcOk hq) fun fn hfn d hd => ?_
   simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hx
   exact ((hx fn hfn).1 d hd).1

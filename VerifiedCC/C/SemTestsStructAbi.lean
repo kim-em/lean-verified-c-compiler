@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsVarargs
@@ -169,7 +170,7 @@ def X : Ctx := { L, act := { unit := 0, fn := default, body := default, locals :
 def lv (ty : QualType) : Ast.Expr := .mk (.var (.local "s")) ty .lvalue default
 
 /-- The lvalue conversion of `s` of type `ty`. -/
-def rd (ty : QualType) : Ast.Expr := .mk (.conv .lvalue (lv ty) false false) ty .rvalue default
+def rd (ty : QualType) : Ast.Expr := .mk (.conv .lvalue (lv ty) false false []) ty .rvalue default
 
 /-- The `char[size]` (`const` for a read-only block): the default
 declared type of the fixtures' blocks, for storage of a whole number of
@@ -492,7 +493,7 @@ theorem pt_size : objSize T cs2 ptTy.ty = some 16 := rfl
 included (C17 6.2.6.1p6: a structure value is never a trap
 representation), with one read per byte in the footprint. -/
 theorem load_agg_bytes :
-    Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) []]) mPt
+    Red X (.op (.conv .lvalue (lv ptTy) false false []) ptTy [.loc (.blk 0 0) []]) mPt
       (.val (.agg ptBytes) ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16)) mPt :=
   .loadAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (al8 16 _ 8 (Nat.dvd_refl 8))) rfl) (fun _ _ ⟨_, hx, _⟩ => by cases hx)
@@ -500,7 +501,7 @@ theorem load_agg_bytes :
 /-- A whole read of a `struct pt` from an object of 8 bytes is undefined:
 the structure does not fit. -/
 theorem load_agg_oob_ub (r : RExpr) (m' : Mem) :
-    ¬ Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) []]) (mObj 8) r m' := by
+    ¬ Red X (.op (.conv .lvalue (lv ptTy) false false []) ptTy [.loc (.blk 0 0) []]) (mObj 8) r m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -530,7 +531,7 @@ theorem mObj_misaligned : ¬ Mem.Aligned (mObj 24) (.blk 0 1) 8 := fun h => by
 /-- So a whole read of it there is undefined, for alignment alone
 (`Mem.Resolve`). -/
 theorem load_agg_misaligned (r : RExpr) (m' : Mem) :
-    ¬ Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 1) []]) (mObj 24) r m' := by
+    ¬ Red X (.op (.conv .lvalue (lv ptTy) false false []) ptTy [.loc (.blk 0 1) []]) (mObj 24) r m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -576,7 +577,7 @@ a member of the object (`s[s[0].x++]` for `struct pt s[2]`, the store
 to `s[0].x`, offset 4, pending) has no step (`WriteClash`, C17 6.5p2,
 as `Red.load`): undefined (`Step.exprAggUB`). -/
 theorem load_agg_clash (r : RExpr) (m' : Mem) :
-    ¬ Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
+    ¬ Red X (.op (.conv .lvalue (lv ptTy) false false []) ptTy [.loc (.blk 0 0) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
       mPt2 r m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
@@ -618,7 +619,7 @@ def wBf : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 0, width
 with the unsequenced store to the bit-field (`bfFoot`, which has no byte
 entries, so the byte reads alone would not). -/
 theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
-    (h : Red X (.op (.conv .lvalue (lv wTy) false false) wTy [.loc (.blk 0 0) []]) mW (.val v f) m') :
+    (h : Red X (.op (.conv .lvalue (lv wTy) false false []) wTy [.loc (.blk 0 0) []]) mW (.val v f) m') :
     Conflict f (bfFoot wBf true 0 0) := by
   cases h with
   | load _ hacc =>
@@ -643,7 +644,7 @@ read of `s[0]` is a value computation unsequenced with the pending store
 to its bit-field `b` in the designator (C17 6.5p2), undefined
 (`Red.loadAgg`'s `WriteClash`: its read of `b`'s bit, `aggBits`). -/
 theorem load_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
-    ¬ Red X (.op (.conv .lvalue (lv wTy) false false) wTy [.loc (.blk 0 0) [bfTouch wBf true 0 0]]) mW6 r m' := by
+    ¬ Red X (.op (.conv .lvalue (lv wTy) false false []) wTy [.loc (.blk 0 0) [bfTouch wBf true 0 0]]) mW6 r m' := by
   intro h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -673,7 +674,7 @@ theorem assign_agg_stores :
       mPt2 (.val (.agg ones) ([] ++ [] ++ aggBitWrites 0 0 16 ++ aggTouches true 0 0 16)) m' ∧
       ∃ blk, m'.blocks 0 = some blk ∧ Mem.getBytes blk 0 16 = ones ∧ blk.contents 16 = .int 7 := by
   refine ⟨_, .assignAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl ?_ (padStore_refl (laidOut_flat rfl rfl) ones_def)
-    (.mk (.blk rfl rfl rfl (by decide) (al8 32 _ 8 (Nat.dvd_refl 8))) rfl rfl rfl) ?_ ?_, _, rfl, ?_, ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (al8 32 _ 8 (Nat.dvd_refl 8))) rfl (by writable_bytes) rfl) ?_ ?_, _, rfl, ?_, ?_⟩
   · intro i j f g _ hf hg
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
   · intro t _ ⟨x, hx, _⟩; simp at hx
@@ -699,7 +700,7 @@ theorem assign_agg_readonly_ub (r : RExpr) (m' : Mem) :
     | mk hr hb hw =>
       cases hr
       simp only [mPt, mObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      simp [objWith, blk0, Block.isWritable] at hw
+      simp [objWith, blk0, Block.WritableBytes, Block.WritableAt, Block.isWritable] at hw
 
 /-- `*p = *q` where `*q` is read from offset 8 of the object (a
 `struct pt [2]`) `*p` is at offset 0 of: the objects overlap, not exactly, so the assignment is
@@ -764,7 +765,7 @@ Codex round 24). So assigning it to 24 bytes at offset 8 of the block it
 was read from is no inexact overlap (6.5.16.1p3): its value is read from
 no object. -/
 theorem cast_agg_tmp :
-    Red Xh (.op (.conv .cast hLv false false) haTy [.val (.agg bs24) (aggTouches false 0 0 24)]) mHa
+    Red Xh (.op (.conv .cast hLv false false []) haTy [.val (.agg bs24) (aggTouches false 0 0 24)]) mHa
         (.val (.agg bs24) (aggTouches false 0 0 24 ++ [tmpMark])) mHa ∧
       ¬ AggSrcOverlap (aggTouches false 0 0 24 ++ [tmpMark]) 0 8 24 := by
   refine ⟨.castAgg rfl rfl (.inl ⟨ha_arr, rfl⟩), ?_⟩
@@ -775,14 +776,14 @@ theorem cast_agg_tmp :
 /-- `(struct pt)s`: `struct pt` has no array part, so the value keeps
 its footprint (`Red.castAgg`). -/
 theorem cast_agg_identity (bs : List AByte) (fp : Footprint) :
-    Red Xh (.op (.conv .cast (lv ptTy) false false) ptTy [.val (.agg bs) fp]) mHa (.val (.agg bs) (fp ++ []))
+    Red Xh (.op (.conv .cast (lv ptTy) false false []) ptTy [.val (.agg bs) fp]) mHa (.val (.agg bs) (fp ++ []))
       mHa :=
   .castAgg rfl rfl (.inr ⟨pt_noArr, rfl⟩)
 
 /-- The missing value of a call (6.9.1p12) has no cast to a structure:
 no step, so undefined. -/
 theorem cast_agg_void_none :
-    ¬ ∃ r' m', Red Xh (.op (.conv .cast hLv false false) haTy [.val .void []]) mHa r' m' := by
+    ¬ ∃ r' m', Red Xh (.op (.conv .cast hLv false false []) haTy [.val .void []]) mHa r' m' := by
   rintro ⟨_, _, h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -844,7 +845,7 @@ def sevens : List AByte := Mem.getBytes (blk0 (L.declTy 0 ptTy) 16 8 (.object tr
 whole read of `s`) is the assignment's right operand's, an exact
 overlap, so the store is made (`Red.assignAgg`) and the bytes are kept. -/
 theorem assign_agg_self :
-    Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) []]) m7
+    Red X (.op (.conv .lvalue (lv ptTy) false false []) ptTy [.loc (.blk 0 0) []]) m7
         (.val (.agg sevens) ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16)) m7 ∧
       ∃ m', Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg sevens) ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16)])
         m7 (.val (.agg sevens) ([] ++ ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16) ++ aggBitWrites 0 0 16 ++
@@ -856,7 +857,7 @@ theorem assign_agg_self :
   refine ⟨.loadAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl (.mk (.blk rfl rfl rfl (by decide) hal) rfl)
     (fun _ _ ⟨_, hx, _⟩ => by cases hx),
     _, .assignAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl (VerifiedCC.C.SemTestsR1.noConflict_nil_left _)
-      (padStore_refl (laidOut_flat rfl rfl) h7) (.mk (.blk rfl rfl rfl (by decide) hal) rfl rfl rfl) ?_
+      (padStore_refl (laidOut_flat rfl rfl) h7) (.mk (.blk rfl rfl rfl (by decide) hal) rfl (by writable_bytes) rfl) ?_
       (fun ⟨off', h, hne, _⟩ => by
         have := congrArg (·[0]?) h
         simp [aggTouches] at this
@@ -954,7 +955,7 @@ theorem assign_agg_offset_bits :
       ¬ Conflict (aggBitWrites 0 4 4) (bfFoot wBf false 0 0) := by
   refine ⟨⟨_, .assignAgg (c := 12) (n := 4) (al := 4) rfl w_novol rfl rfl rfl ?_
     (padStore_refl (laidOut_flat rfl rfl) (fun b hb => ones_def b (List.mem_of_mem_take hb)))
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (by decide) (Nat.dvd_refl 4))) rfl rfl rfl) ?_ ?_⟩, ?_, ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (by decide) (Nat.dvd_refl 4))) rfl (by writable_bytes) rfl) ?_ ?_⟩, ?_, ?_⟩
   · intro i j f g _ hf hg
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
   · intro t _ ⟨x, hx, _⟩; simp at hx
@@ -1199,13 +1200,13 @@ theorem member_val_agg_offset :
 
 /-- The lvalue conversion of a `struct pt` is a node on structure values
 (`Step.exprAggUB`: with no step, undefined). -/
-theorem agg_node_load {kids : List RExpr} : AggNodeIn T cs2 (.conv .lvalue (lv ptTy) false false) ptTy kids :=
+theorem agg_node_load {kids : List RExpr} : AggNodeIn T cs2 (.conv .lvalue (lv ptTy) false false []) ptTy kids :=
   ⟨rfl, pt_novol, ⟨0, rfl⟩, rfl⟩
 
 /-- So the whole read of a `struct pt` from an 8-byte object, which has
 no step (`load_agg_oob_ub`), is undefined: the state goes wrong. -/
 theorem load_agg_oob_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    Step L E log (.expr (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) []]) c k X.act stk (mObj 8))
+    Step L E log (.expr (.op (.conv .lvalue (lv ptTy) false false []) ptTy [.loc (.blk 0 0) []]) c k X.act stk (mObj 8))
       none .wrong :=
   .exprAggUB (r' := .val .void []) (Plug.here) (fun k hk => by simp at hk; subst hk; rfl) agg_node_load .refl
     (fun ⟨r, m', h⟩ => load_agg_oob_ub r m' h)
@@ -1213,7 +1214,7 @@ theorem load_agg_oob_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
 /-- A structure with a volatile member is not: its whole read would
 access the volatile member, whose accesses are events. -/
 theorem agg_node_volatile_member {kids : List RExpr} :
-    ¬ AggNodeIn T cs2 (.conv .lvalue (lv vsTy) false false) vsTy kids := by
+    ¬ AggNodeIn T cs2 (.conv .lvalue (lv vsTy) false false []) vsTy kids := by
   rintro ⟨-, hv, -⟩
   exact hv (.member (i := 0) (mb := { name := some "v", type := vintTy, offset := 0, align := 4 }) rfl rfl (.here rfl) (.inl rfl))
 
@@ -1451,7 +1452,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
           [.agg ((List.replicate 4 0).map .int)] a' m₃ bs ∧
         (m₃.blocks 1).map (fun blk => (List.range 4).map blk.contents) = some ((List.replicate 4 0).map .int) ∧
         ∀ s, ¬ Step L2u E log (.wait stk gMem) (some (.callIn 64 [.agg (List.replicate 4 0)] [] 0 0)) s := by
-  have hcons : (gMem.alloc 4 4 (L2u.declTy 1 uTy) [] (localKind uTy) .unit false).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
+  have hcons : (gMem.alloc 4 4 (L2u.declTy 1 uTy) (.object true) .unit false).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, gMem, mem1] at hc⟩
     · by_cases h0 : b = 0
@@ -1461,7 +1462,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
         · subst h1; simp [Mem.alloc, Mem.update, gMem, mem1] at hb; subst hb
           exact ⟨by decide, by decide, by decide, fun _ h => by cases h⟩
         · simp [Mem.alloc, Mem.update, gMem, mem1, h0, h1] at hb
-    · have hb01 : ∀ x, (gMem.alloc 4 4 (L2u.declTy 1 uTy) [] (localKind uTy) .unit false).1.blocks x ≠ none → x = 0 ∨ x = 1 := by
+    · have hb01 : ∀ x, (gMem.alloc 4 4 (L2u.declTy 1 uTy) (.object true) .unit false).1.blocks x ≠ none → x = 0 ∨ x = 1 := by
         intro x hx; by_cases h0 : x = 0
         · exact .inl h0
         · by_cases h1 : x = 1
@@ -1622,8 +1623,8 @@ def bsU : List AByte := [.int 7, .undef] ++ List.replicate 14 (.int 7)
 
 def bsF : List AByte := [.int 7, .frag (.blk 0 0) 0] ++ List.replicate 14 (.int 7)
 
-/-- Nor is a pointer fragment in padding (it would be indeterminate once
-its object dies). -/
+/-- Nor is a pointer fragment in padding: a kept padding byte must be an
+integer byte (`PadStore`), and a fragment is not one. -/
 theorem pad_store_no_frag : ¬ PadStore T cs2 (.composite 0) bsF bsF := by
   rintro ⟨_, _, h⟩
   rcases h 1 _ _ rfl rfl with ⟨-, h⟩ | ⟨-, v, h⟩
@@ -1689,13 +1690,13 @@ def ptParam : Param := { var := ptVar, incoming := ptTy }
 /-- The block `Mem.alloc` makes in the empty memory. -/
 def allocBlk (n al : Nat) (k : BlockKind) (ty : DeclTy) : Block :=
   { size := n, align := al, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := k, owner := .unit, volatile := [], ty }
+    died := none, kind := k, owner := .unit, ty }
 
 /-- A `struct pt` parameter: its 16-byte object, block 0, holds the
 bytes the argument's store writes (`PadStore`). -/
 theorem bind_agg_param (a' : Act) (m' : Mem) (bs : List BlockId) (h : BindParams L X.act Mem.empty [ptParam] [.agg ones] a' m' bs) :
     bs = [0] ∧ ∃ ws, PadStore T cs2 ptTy.ty ones ws ∧
-      m'.blocks 0 = some (Mem.setBytes (allocBlk 16 8 (localKind ptTy) (L.declTy X.act.unit ptTy)) 0 ws) := by
+      m'.blocks 0 = some (Mem.setBytes (allocBlk 16 8 (.object true) (L.declTy X.act.unit ptTy)) 0 ws) := by
   cases h with
   | cons _ hacc =>
     have e : accessOf L.target ptParam.var.type = none := rfl
@@ -1714,7 +1715,7 @@ theorem bind_agg_param (a' : Act) (m' : Mem) (bs : List BlockId) (h : BindParams
 
 /-- The placement at 4096 of one block allocated in the empty memory. -/
 theorem consistent_alloc (n al : Nat) (ty : DeclTy) (k : BlockKind) (hal : 4096 % al = 0) (hn : 4096 + n ≤ Mem.addrBound) :
-    (Mem.empty.alloc n al ty [] k .unit false).1.Consistent (fun _ => 4096) := by
+    (Mem.empty.alloc n al ty k .unit false).1.Consistent (fun _ => 4096) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
   · by_cases h0 : b = 0 <;> simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
     subst hb; exact Block.placed_of_le hal (by show 0 < 4096; decide) hn fun _ h => by cases h
@@ -1836,16 +1837,19 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
       (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) hpre (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl
 
-/-- A function of unit 1 returning a `union u` to the environment
-returns its bytes with unit 1's table (`Step.retOut`). -/
+/-- A function of unit 1 returning a `union u` to the environment, from
+a return state given as a premise, returns its four bytes with unit 1's
+table (`Step.retOut`). The state is synthetic: no call in reaches it,
+since `DefCovered` refuses a definition with a union result; it has no
+result object (`hd`), as `retInMem` puts no union in memory. -/
 theorem retOut_agg_step (E : EnvSpec) (log : List Event) {k : Cont} {a : Act} {stk : List Frame} {m m₃ : Mem}
     {sn : Snapshot}
     (ha : a.unit = 1) (hrt : a.fn.type.ret.ty = .composite 0)
-    (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk')
+    (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hd : a.resDest = none)
     (hcl : (m.freeAll k.scopes).ExposeClosure [.agg zeros4] m₃) (hsn : m₃.SnapOK sn) :
     Step L2u E log (.ret (.agg zeros4) k a stk m) (some (.retOut (some (.agg (List.replicate 4 0))) sn))
       (.wait (recordEv stk (.retOut (some (.agg (List.replicate 4 0))) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) :=
-  .retOut hn (by rw [ha, hrt]; exact .val (toAbi_u1 m)) hcl hsn
+  .retOut hn hd (by rw [ha, hrt]; exact .val (toAbi_u1 m)) hcl hsn
 
 /-! ### Unknown layouts are outside the domain, not undefined -/
 
@@ -1978,8 +1982,7 @@ theorem init_agg_value_bytes (E : EnvSpec) (log : List Event) (k : Cont) (stk : 
 
 /-- The block of `volatile struct b o` (12 bytes, all volatile). -/
 def mVb : Mem :=
-  mem1 { objWith 12 (.object true) (.int 7) (L.declTy 0 (.mk (.composite 8) { volatile := true } none)) with
-    volatile := [(0, 12)] }
+  mem1 (objWith 12 (.object true) (.int 7) (L.declTy 0 (.mk (.composite 8) { volatile := true } none)))
 
 /-- `volatile struct b o = { .s = v };`: the member `s` has volatile type
 (C11 6.5.2.3p3) though its declared type has no qualifier, so its whole
@@ -2053,7 +2056,7 @@ theorem init_agg_offset_bytes (E : EnvSpec) (log : List Event) (k : Cont) (stk :
 
 /-- `p` of `struct pt`, and its lvalue conversion. -/
 def pLv : Ast.Expr := .mk (.var (.local "p")) ptTy .lvalue default
-def pRead : Ast.Expr := .mk (.conv .lvalue pLv false false) ptTy .rvalue default
+def pRead : Ast.Expr := .mk (.conv .lvalue pLv false false []) ptTy .rvalue default
 
 /-- `struct pt h(struct pt p) { return p; }` of unit 0. -/
 def hBody : FunctionBody := { params := #[ptParam], locals := #[], body := .ret (some pRead) }
@@ -2138,7 +2141,7 @@ theorem call_va_named_agg_out :
     ⟨_, _, _, .consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) ones_def)
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil⟩,
-    .inr (.inr (.inr (.inl fun gp o h => nomatch h)))⟩
+    .inr (.inl fun gp fo o h => nomatch h)⟩
   intro v hv
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl <;> exact ⟨by simp [Passable, Val.Indet], nofun⟩
@@ -2249,8 +2252,7 @@ theorem assign_enum_missing_node (r : Ast.Expr) :
 
 /-- The block of `const struct vs s` (4 bytes, `v` volatile). -/
 def mVs : Mem :=
-  mem1 { objWith 4 (.object false) (.int 7) (L.declTy 0 (.mk (.composite 6) { const := true } none)) with
-    volatile := [(0, 4)] }
+  mem1 (objWith 4 (.object false) (.int 7) (L.declTy 0 (.mk (.composite 6) { const := true } none)))
 
 /-- `const struct vs s = f();`, for `struct vs { volatile int v; }` and `f`
 falling off its end, is undefined too (C11 6.9.1p12): the missing value
@@ -2363,7 +2365,7 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
         obtain ⟨rfl, rfl⟩ := hvals hv
         obtain ⟨rfl, rfl⟩ := lv_callee hn hb hk hd
         have hs : ∀ m, snapLens a m (.composite 0) = .composite 0 := fun _ => rfl
-        simp [vaArgsOf, vaLayout, vaWords, missingE, SemTestsVarargs.bodyV, Ast.Expr.ty, ptTy, QualType.ty, hs] at hl
+        simp [vaArgsOf, vaLayout, vaClass, vaWords, missingE, SemTestsVarargs.bodyV, Ast.Expr.ty, ptTy, QualType.ty, hs] at hl
       | kid hi hp' =>
         rename_i i _ _
         rcases i with _ | _ | _ | i <;> simp at hi <;> subst hi <;> cases hp'
@@ -2390,10 +2392,10 @@ theorem echo_body (E : EnvSpec) (log : List Event) (F : Frame) (stk : List Frame
     let k := Cont.endBlock [1] .stop
     Step Lh E log (.stmt hBody.body k a' (F :: stk) m') none (.expr (.src pRead) .ret k a' (F :: stk) m') ∧
     Step Lh E log (.expr (.src pRead) .ret k a' (F :: stk) m') none
-      (.expr (.op (.conv .lvalue pLv false false) ptTy [.src pLv]) .ret k a' (F :: stk) m') ∧
-    Step Lh E log (.expr (.op (.conv .lvalue pLv false false) ptTy [.src pLv]) .ret k a' (F :: stk) m') none
-      (.expr (.op (.conv .lvalue pLv false false) ptTy [.loc (.blk 1 0) []]) .ret k a' (F :: stk) m') ∧
-    Step Lh E log (.expr (.op (.conv .lvalue pLv false false) ptTy [.loc (.blk 1 0) []]) .ret k a' (F :: stk) m') none
+      (.expr (.op (.conv .lvalue pLv false false []) ptTy [.src pLv]) .ret k a' (F :: stk) m') ∧
+    Step Lh E log (.expr (.op (.conv .lvalue pLv false false []) ptTy [.src pLv]) .ret k a' (F :: stk) m') none
+      (.expr (.op (.conv .lvalue pLv false false []) ptTy [.loc (.blk 1 0) []]) .ret k a' (F :: stk) m') ∧
+    Step Lh E log (.expr (.op (.conv .lvalue pLv false false []) ptTy [.loc (.blk 1 0) []]) .ret k a' (F :: stk) m') none
       (.expr (.val (.agg bs) ([] ++ aggBits 1 0 16 ++ aggTouches false 1 0 16)) .ret k a' (F :: stk) m'') ∧
     Step Lh E log (.expr (.val (.agg bs) ([] ++ aggBits 1 0 16 ++ aggTouches false 1 0 16)) .ret k a' (F :: stk) m'') none
       (.ret (.agg bs) k a' (F :: stk) m'') := by
@@ -2401,7 +2403,7 @@ theorem echo_body (E : EnvSpec) (log : List Event) (F : Frame) (stk : List Frame
   have hsrc : ∀ (x : Ast.Expr) n' ty' kids' r' e', ¬ Plug (.src x) (.op n' ty' kids') r' e' :=
     fun _ _ _ _ _ _ h => by cases h
   refine ⟨.retSome, .exprStep (fun ⟨_, _, _, _, _, hp, _⟩ => hsrc _ _ _ _ _ _ hp) (.of_plug (by rfl) .here)
-    (show Red _ (.src (.mk (.conv .lvalue pLv false false) ptTy .rvalue default)) _ _ _ from .unfold (es := [pLv]) rfl),
+    (show Red _ (.src (.mk (.conv .lvalue pLv false false []) ptTy .rvalue default)) _ _ _ from .unfold (es := [pLv]) rfl),
     .exprStep (noExprConflict_one _ _ _ (hsrc _)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar hl), ?_,
     .retV (fun h => nomatch h)⟩
   refine .exprStep (noExprConflict_one _ _ _ fun _ _ _ _ _ h => by cases h) (.of_plug (by rfl) .here) (.loadAgg (c := 0) rfl ?_ rfl ?_ ?_ hld
@@ -2494,10 +2496,10 @@ theorem echo_round_trip (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Con
         none (.stmt hBody.body kb a' (F :: stk) m') ∧
       Step Lh E log (.stmt hBody.body kb a' (F :: stk) m') none (.expr (.src pRead) .ret kb a' (F :: stk) m') ∧
       Step Lh E log (.expr (.src pRead) .ret kb a' (F :: stk) m') none
-        (.expr (.op (.conv .lvalue pLv false false) ptTy [.src pLv]) .ret kb a' (F :: stk) m') ∧
-      Step Lh E log (.expr (.op (.conv .lvalue pLv false false) ptTy [.src pLv]) .ret kb a' (F :: stk) m') none
-        (.expr (.op (.conv .lvalue pLv false false) ptTy [.loc (.blk 1 0) []]) .ret kb a' (F :: stk) m') ∧
-      Step Lh E log (.expr (.op (.conv .lvalue pLv false false) ptTy [.loc (.blk 1 0) []]) .ret kb a' (F :: stk) m')
+        (.expr (.op (.conv .lvalue pLv false false []) ptTy [.src pLv]) .ret kb a' (F :: stk) m') ∧
+      Step Lh E log (.expr (.op (.conv .lvalue pLv false false []) ptTy [.src pLv]) .ret kb a' (F :: stk) m') none
+        (.expr (.op (.conv .lvalue pLv false false []) ptTy [.loc (.blk 1 0) []]) .ret kb a' (F :: stk) m') ∧
+      Step Lh E log (.expr (.op (.conv .lvalue pLv false false []) ptTy [.loc (.blk 1 0) []]) .ret kb a' (F :: stk) m')
         none (.expr (.val (.agg t123) ([] ++ aggBits 1 0 16 ++ aggTouches false 1 0 16)) .ret kb a' (F :: stk) m'') ∧
       Step Lh E log (.expr (.val (.agg t123) ([] ++ aggBits 1 0 16 ++ aggTouches false 1 0 16)) .ret kb a' (F :: stk) m'')
         none (.ret (.agg t123) kb a' (F :: stk) m'') ∧

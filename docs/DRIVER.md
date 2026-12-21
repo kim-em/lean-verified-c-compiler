@@ -82,10 +82,9 @@ gate (`CUnit.dynAllocGate`; trusted driver code, not a refusal of
 `compileObj`'s, so the totality statements and `Correctness.lean` are
 unchanged): one with a variable length array's allocation
 (`Stmt.vlaAlloc`) or a `__builtin_alloca` call in the form the semantics
-recognises (`IsAlloca`: the embedder builtin node of a unit elaborated
-with `allocaDecl`), anywhere in it (`VerifiedCC.C.hasDynAlloc`,
-`VerifiedCCSpec/C/Vla.lean`; milestone 9's 7c retargets the `alloca`
-case to lean-c-frontend#365's own node). The effective setting (the last
+recognises (`IsAlloca`: lean-c-frontend#365's own node,
+`Builtin.alloca none none`), anywhere in it (`VerifiedCC.C.hasDynAlloc`,
+`VerifiedCCSpec/C/Vla.lean`). The effective setting (the last
 of `-f[no-]stack-clash-protection`) is recorded in both unit notes, the
 source unit's (`UnitRecord.Record.stackClash`, field `stack-clash` of
 `vcc-unit-8`) and the frozen one's (`FrozenNote.stackClash`, of
@@ -117,9 +116,8 @@ another identifier defines), which neither the frozen intake nor the
 replay of a supplied AST record of either producer checks (the source
 record's replay does not reapply the elaborator's profile), frozen
 compilation being the route that writes one today (a
-supplied frozen AST could carry an embedder `__builtin_alloca` node there
-too, with `allocaDecl` among its `builtins`; the pinned frontend's
-manifest registers no embedder builtin, so no elaborated one does); neither the semantics
+supplied frozen AST could carry a `Builtin.alloca none none` node there
+too, which the profile refuses in an elaborated unit, `profile.alloca`); neither the semantics
 nor the lowering reads that body, so nothing dynamic is compiled, and
 the gate refuses such a unit under the flag all the same. Milestone 9's
 admission PR (7b) lifts those refusals, keeps the gate and adds the
@@ -1022,12 +1020,13 @@ these restrictions do not apply to it (PR 21's eleventh review). A checked link 
 directory, checked and discarded; one to another existing file that is
 not a regular file (a device, a FIFO, a directory) is refused, as the
 rename would replace it. A freestanding link calls `main` with no
-arguments (`Driver.startupAsm`), so only a `main` of type `int (void)`
-is accepted there: `int main(void) { ... }`, or a definition whose
-merged declaration has that prototype (`int main(void);` before or after
-`int main() { ... }`); a bare `int main() { ... }` alone is refused by
-the intake (`slice.function`, as *Checking separate links* says), and the
-driver admits no C23 dialect, where `int main()` would be a prototype.
+arguments (`Driver.startupAsm`), so only a `main` without parameters
+is accepted there: `int main(void) { ... }`, a definition whose merged
+declaration has that prototype (`int main(void);` before or after
+`int main() { ... }`), or a bare `int main() { ... }`, defined without a
+prototype and with no parameters (`tests/intake/accept/main-empty.c`, as
+*Checking separate links* says); the driver admits no C23 dialect, where
+`int main()` would be a prototype.
 It must be defined, with external
 linkage, by a lean-cc C unit of the link: compiled in this invocation,
 or recompiled from the record of an object compiled earlier
@@ -2074,9 +2073,11 @@ first `CLinkCheck.mainProblem`, over every unit the link carries: one of
 them must define `main`, with external linkage, returning `int` and
 taking no arguments. The check takes a definition whose empty list
 declares no parameters (C17 6.7.6.3p14). Under `-std=c17` and earlier
-the intake refuses a definition without a prototype unless it is
-static (docs/design/SLICES.md, *Functions without a prototype*), so a
-bare `int main() { ... }`, which has external linkage, is refused there. One with a prototype `int main(void);`
+the intake takes a definition without a prototype at any linkage
+(docs/design/SLICES.md, *Functions without a prototype*), so a bare
+`int main() { ... }` is taken there too (`tests/intake/accept/main-empty.c`,
+also freestanding), and a K&R `main(argc, argv)` with the C library only
+(`tests/intake/accept-libc/main-knr.c`). One with a prototype `int main(void);`
 before it is taken (the definition's declarator then has the composite
 type, with the prototype, 6.2.7p3-4). So is one with the prototype only
 after it. There C17 does not change the definition's type: the
@@ -2475,7 +2476,10 @@ alone) (docs/LVCC-COMPILE.md, *Frozen units*;
 docs/design/IMAGE-CHECK.md, section 5). It takes `--ast=FILE` (the
 program, in the frontend's encoding), `--pinned-record=FILE` and
 `--manifest=FILE` (the pinned record and its manifest, in the frontend's
-formats), `--package=NAME` (nonempty, without `@` or a NUL byte), `-o OBJ` (or `-oOBJ`; the
+formats; the AST document must declare every capability of the pinned
+frontend's encoding, `sizeof-erased-vm` and `used-externals`, or it is
+refused before anything is written: regenerate an AST from an older
+frontend pin), `--package=NAME` (nonempty, without `@` or a NUL byte), `-o OBJ` (or `-oOBJ`; the
 last `-o` given, as on the source path) and `-fvcc-ast-record=FILE`, all
 required, each but `-o` given once (a repeat is refused before the input
 documents are read, after response-file expansion, which has read any

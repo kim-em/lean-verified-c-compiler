@@ -102,6 +102,7 @@ theorem localVar (h : MAct u b a) {x : String} (hx : x = "end" ∨ x = "v" ∨ x
 
 theorem unit (h : MAct u b a) : a.unit = u := by rcases h with rfl | ⟨c, rfl⟩ <;> rfl
 theorem fn (h : MAct u b a) : a.fn = mainDecl := by rcases h with rfl | ⟨c, rfl⟩ <;> rfl
+theorem resDest (h : MAct u b a) : a.resDest = none := by rcases h with rfl | ⟨c, rfl⟩ <;> rfl
 theorem body (h : MAct u b a) : a.body = mainBody := by rcases h with rfl | ⟨c, rfl⟩ <;> rfl
 
 /-- A pass's block binds `at` afresh. -/
@@ -335,7 +336,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     have hcond : CondOK (mX L (mAt u b c)) ((M₃.bindExt "putchar" hh₁ t₁ knr₁).bindExt "putchar" hh₂ t₂ knr₂)
         (.mk (.cmp .eq (.signed 64) (rdAt ls[0]! ls[1]!) (cL 12 ls[2]! ls[3]!) false) tI .rvalue ls[4]!)
         (.mk (.conv .usualArith (.mk (.unary .neg (.signed 32) (.mk (.intConst 1) tI .rvalue ls[5]!)) tI .rvalue
-          ls[6]!) false false) tL .rvalue ls[7]!)
+          ls[6]!) false false []) tL .rvalue ls[7]!)
         (rdAt ls[8]! ls[9]!) tL ((if (scan j : Int) = 12 then 1 else 0 : Int) != 0) (reported j) := by
       refine ⟨⟨_, pv_atEq hT hi₅.ca ls, rfl⟩, ?_, ⟨.long, rfl⟩⟩
       rw [reported_eq]

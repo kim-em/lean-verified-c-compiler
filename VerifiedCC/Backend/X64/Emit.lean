@@ -844,6 +844,9 @@ theorem itemsModel_eraseCfi : ∀ (pos : Nat) (its : List (Item X86Asm.x86_64)),
     | loc f l c =>
       simp only [eraseCfi, List.filter_cons, ite_true] at *
       exact itemsModel_eraseCfi pos its
+    | comm l =>
+      simp only [eraseCfi, List.filter_cons, ite_true] at *
+      exact itemsModel_eraseCfi pos its
     | _ =>
       simp only [eraseCfi, List.filter_cons, ite_true] at *
       simp only [itemsModel]
@@ -1120,7 +1123,7 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
     simp only [Bool.not_eq_true'] at hint
     have hname : symLabel o f'.name = f'.name.name := by simp [symLabel, hint]
     refine ⟨(⟨symLabel o f'.name, X64.binding f'.name, visOf o (visIndex u) f'.name true, .function,
-      some (.atLabel (.untilLabel (endLabel o fi)))⟩ : VerifiedAsm.Symbol), ?_, hname, by simp [binding, hint], rfl, ?_⟩
+      some (.atLabel (.untilLabel (endLabel o fi)))⟩ : VerifiedAsm.Symbol), ?_, hname, by simp [binding, hint], rfl, trivial, ?_⟩
     · simp only [emitUnit, List.mem_append, List.mem_map]
       exact Or.inl (Or.inl (Or.inl ⟨(f', fi), hfi, rfl⟩))
     · refine .inr ?_
@@ -1154,7 +1157,7 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
       simp only [Bool.not_eq_true'] at hint
       refine ⟨(⟨symLabel o g'.name, X64.binding g'.name, visOf o (visIndex u) g'.name true, .object,
         some (.atLabel (.bytes g'.size) (Nat.log2 g'.align))⟩ : VerifiedAsm.Symbol), ?_,
-        by simp [symLabel, hint], by simp [binding, hint], rfl, rfl⟩
+        by simp [symLabel, hint], by simp [binding, hint], rfl, trivial, rfl⟩
       simp only [emitUnit, List.mem_append, List.mem_map]
       exact Or.inl (Or.inl (Or.inr ⟨(g', its, globalKind g' its), hg, rfl⟩))
 
@@ -1274,7 +1277,8 @@ theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
   syms := emitUnit_syms o u alloc
   defNames := hd
   globals := emitUnit_globals o u alloc
-  noCommon := emitUnit_noCommon o u alloc
+  noLocalCommon := fun sym hs hc => by simp [emitUnit_noCommon o u alloc sym hs] at hc
+  noCommonLabel := fun sym hs hc => by simp [emitUnit_noCommon o u alloc sym hs] at hc
   anchors := emitUnit_anchors o u alloc
 
 end Models

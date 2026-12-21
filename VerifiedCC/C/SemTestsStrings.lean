@@ -82,7 +82,7 @@ def bodyOf (p : Ast.Program) : List Stmt :=
 to another pointer type. -/
 def decayedLit : StaticInit → Bool
   | StaticInit.scalar (Expr.mk (ExprNode.conv ConvKind.pointerToPointer
-      (Expr.mk (ExprNode.conv ConvKind.arrayDecay (Expr.mk (ExprNode.stringLit s) _ _ _) _ _) _ _ _) _ _) _ _ _) =>
+      (Expr.mk (ExprNode.conv ConvKind.arrayDecay (Expr.mk (ExprNode.stringLit s) _ _ _) _ _ _) _ _ _) _ _ _) _ _ _) =>
     s == ".str.0"
   | _ => false
 
@@ -182,8 +182,8 @@ def litE : Ast.Expr := .mk (.stringLit ".str.0") (arrTy 3) .lvalue default
 /-- The typed initialiser the frontend gives `p`: the literal, decayed,
 converted to `const char *`. -/
 def pTyped : StaticInit :=
-  .scalar (.mk (.conv .pointerToPointer (.mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none)
-    .rvalue default) false false) cpTy .rvalue default)
+  .scalar (.mk (.conv .pointerToPointer (.mk (.conv .arrayDecay litE false false []) (.mk (.pointer cTy) {} none)
+    .rvalue default) false false []) cpTy .rvalue default)
 
 /-- `const char *p = "hi";`, with linkage `l`. -/
 def gP (l : Linkage) : GlobalVar :=
@@ -228,7 +228,7 @@ theorem str_links : LX.WF := by
     intro u P hP g _ _ _ _ _ g' hg' _
     rcases u with _ | u <;> simp [LX] at hP
     subst hP; simp [unitS] at hg'; subst hg'; rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LX, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -240,19 +240,19 @@ theorem str_links : LX.WF := by
      obtain ⟨rfl, rfl⟩ := hm
      have h1 : LX.resolve 0 ".str.0" = some 1 := by decide
      rw [h1] at hr; cases hr; rw [hs] at hb; cases hb) |
-    exact fun _ => .inl rfl | (intro n n' h h'; rw [h] at h'; exact Option.some.inj h') |
+    exact fun _ => rfl | (intro n n' h h'; rw [h] at h'; exact Option.some.inj h') |
     (intro h; exact absurd h (by decide)) |
     (intro n hn; obtain rfl : n = 8 := Option.some.inj (hn.symm.trans rfl); exact ⟨fragsOf 1, by decide, rfl⟩)
 
 /-- `p`'s block: a writable pointer object holding the literal's address. -/
 def bP : Block :=
   { size := 8, align := 8, contents := fun i => (fragsOf 1).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty := LS.declTy 0 (gP .internal).type }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .unit, ty := LS.declTy 0 (gP .internal).type }
 
 /-- The literal's block, read-only. -/
 def bS : Block :=
   { size := 3, align := 1, contents := fun i => (unitBytes 1 [104, 105, 0]).getD i .undef, alive := true,
-    addr := none, exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit, ty := LS.declTy 0 (strTy sHi) }
+    addr := none, exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit, ty := LS.declTy 0 (strTy sHi) }
 
 def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -296,13 +296,13 @@ theorem str_startup_witness : InitMem LS mS := by
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mS.next = 2 := rfl
@@ -415,13 +415,13 @@ theorem str_exported_witness : InitMem LX mX := by
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mX.next = 2 := rfl
@@ -479,7 +479,7 @@ def LD : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 element (C17 6.4.5p6). -/
 def bX : Block :=
   { size := 2, align := 1, contents := fun i => (unitBytes 1 [120, 0]).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit,
+    exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit,
     ty := LD.declTy 0 (arrTy 2) }
 
 /-- **The type of an ordinary literal**: `"x"` is a `char[2]`, its
@@ -525,7 +525,7 @@ theorem distinct_blocks : LD.strBlock 0 ".str.0" = some 0 ∧ LD.strBlock 0 ".st
 /-! ### Address constants of a literal at startup -/
 
 /-- The literal decayed, as a `char *` rvalue. -/
-def decayHi : Ast.Expr := .mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none) .rvalue default
+def decayHi : Ast.Expr := .mk (.conv .arrayDecay litE false false []) (.mk (.pointer cTy) {} none) .rvalue default
 
 /-- `static const char *p = ("hi" + 4) - 4;`: the frontend folds the
 relocation to `.str.0 + 0`, within the literal, but `"hi" + 4` is beyond
@@ -603,7 +603,7 @@ theorem str_lit_designates (m : Mem) : Red (staticCtx LS 0) (.src litE) m (.loc 
   .stringLit (by decide)
 
 /-- `"hi"[1]`: the read of `char` at offset 1 of the literal is `i`. -/
-theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (.local "e")) cTy .lvalue default) false false)
+theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (.local "e")) cTy .lvalue default) false false [])
     cTy [.loc (.blk 1 1) []]) mS (.val (.int 105) [⟨false, 1, 1, 1, false, false, false, .plain⟩]) m' :=
   ⟨_, .load (c := .int 1 true) (al := 1) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
@@ -612,9 +612,9 @@ theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (
 /-- `"hi"[1]` as the frontend gives it: `*("hi" + 1)`, the literal decayed,
 read through an lvalue of type `char`. -/
 def hiE : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none)
+  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay litE false false []) (.mk (.pointer cTy) {} none)
     .rvalue default) (.mk (.intConst 1) (.mk (.int .long) {} none) .rvalue default) 1 false) (.mk (.pointer cTy) {} none)
-    .rvalue default) false) cTy .lvalue default) false false) cTy .rvalue default
+    .rvalue default) false) cTy .lvalue default) false false []) cTy .rvalue default
 
 /-- **`"hi"[1]` is `'i'`**, from the source expression: the literal
 designates its block (`Red.stringLit`), decays to a pointer to its first
@@ -626,7 +626,7 @@ theorem str_subscript : ∃ fp m', RedStar (staticCtx LS 0) (.src hiE) mS (.val 
     obtain ⟨x, hx, -⟩ := hc
     have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
     subst this; cases hx
-  have hres : mS.Resolve (mS.norm (.blk 1 0)) 3 1 1 0 :=
+  have hres : mS.Resolve (mS.norm (.blk 1 0)) 0 1 1 0 :=
     .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)
   refine ⟨_, _, .step .here (.unfold rfl) (.step (.kid (i := 0) rfl .here) (.unfold rfl)
     (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
@@ -665,7 +665,7 @@ theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) 
         cases hs with
         | mk hr hb' hw' =>
           cases hr with
-          | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; rw [hw] at hw'; cases hw'
+          | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; exact absurd hw'.1 (by simp [hw])
       | assignNullptr _ ht => cases ht
     by_cases hp : ∃ st e, r' = .pend st e
     · cases h with
@@ -681,7 +681,7 @@ size, alignment and declared type are its declaration's. -/
 def blkL (ty : QualType) : Block :=
   { size := (objSize T (LS.comps 0) ty.ty).getD 0, align := (objAlign T (LS.comps 0) ty.ty).getD 1,
     contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := LS.declTy 0 ty }
+    died := none, kind := .object true, owner := .unit, ty := LS.declTy 0 ty }
 
 def mL (ty : QualType) : Mem :=
   { blocks := fun b => if b = 0 then some (blkL ty) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
@@ -777,7 +777,7 @@ def LC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- An automatic `struct S` at block 0, its first four bytes `1, 0, 0, 0`. -/
 def blkC : Block :=
   { size := 8, align := 4, contents := fun i => if i = 0 then .int 1 else if i < 4 then .int 0 else .undef,
-    alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    alive := true, addr := none, exposed := false, born := 0, died := none, kind := .object true, owner := .unit,
     ty := LC.declTy 0 (sTy {}) }
 
 def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }

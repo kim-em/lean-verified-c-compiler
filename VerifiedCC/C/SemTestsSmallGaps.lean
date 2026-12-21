@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsVolatile
@@ -216,7 +217,7 @@ def deadObj : Mem := mem1 { blk0 (fixTy npTy) 8 8 (.object true) .unit none fals
 
 def npVar : Ast.Expr := .mk (.var (.local "n")) npTy .lvalue default
 
-def npLoad : RExpr := .op (.conv .lvalue npVar false false) npTy [.loc (.blk 0 0) []]
+def npLoad : RExpr := .op (.conv .lvalue npVar false false []) npTy [.loc (.blk 0 0) []]
 
 def npE : Ast.Expr := .mk (.intConst 0) npTy .rvalue default
 
@@ -313,7 +314,7 @@ theorem exposeFrags_noFrag {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m
 of a pointer to block 1, not yet placed; the other bytes are zero. -/
 def pBlk0 : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 1 0) 0 else .int 0, alive := true,
-    addr := some 16, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := fixTy npTy }
+    addr := some 16, exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := fixTy npTy }
 
 def pmem : Mem :=
   { blocks := fun b => if b = 0 then some pBlk0 else if b = 1 then some SemTestsVolatile.bBlk1 else none,
@@ -355,7 +356,7 @@ theorem pmem_bytes (a : Nat) (m' : Mem)
         | fresh hb₁ _ ha => simp [pmemAt, Mem.update] at hb₁; subst hb₁; cases ha
         | known hb₁ _ _ =>
           simp [pmemAt, Mem.update] at hb₁ hb'; subst hb₁; subst hb'
-          simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, SemTestsVolatile.bBlk1]
+          simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, SemTestsVolatile.bBlk1]
 
 /-- With block 1 at `0x1001`, the object's low byte is 1: no null
 pointer's representation, so the read has no step. -/
@@ -422,7 +423,7 @@ theorem nullptr_assign (v : Val) (hv : v = .int 0 ∨ v = .ptr (.addr 0)) :
       (.val (.int 0) [⟨true, 0, 0, 8, false, false, false, .plain⟩]) m' ∧
       ∀ i < 8, (m'.blocks 0).map (·.contents i) = some (.frag (.addr 0) i) := by
   refine ⟨_, .assignNullptr rfl rfl (by rcases hv with rfl | rfl <;> trivial) (noConflict_nil_left _)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl) ?_, ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl) ?_, ?_⟩
   · unfold WriteClash Touch.Same
     decide
   · decide
@@ -500,7 +501,7 @@ theorem intPtrAdd_step :
       (.bool (exposeInts _ [0]) rfl (by decide))) (by simp))
     (.blk (blk := B0) rfl rfl rfl (by decide) (by decide) (by decide)) (.toBool (t := true) rfl)
     (.mk (blk := B0) (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _)
-      (Nat.one_dvd _))) rfl rfl rfl) ?_ (fun _ _ h h' => by cases h; cases h')⟩
+      (Nat.one_dvd _))) rfl (by writable_bytes) rfl) ?_ (fun _ _ h h' => by cases h; cases h')⟩
   unfold WriteClash Touch.Same
   decide
 
@@ -534,7 +535,7 @@ theorem intPtrAdd_long :
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := lObj') (blk := { lBlk with exposed := true })
-      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
@@ -579,7 +580,7 @@ theorem intPtrAdd_char_pick :
     · exact Mem.PtrToInt.blk (blk := cBlk0) rfl (by decide) (.mk (blk := cBlk0) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := cObj0') (blk := { cBlk0 with exposed := true })
-      (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
@@ -661,7 +662,7 @@ theorem intPtrAdd_after_call :
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := lObj') (blk := { lBlk with exposed := true })
-      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
@@ -884,7 +885,7 @@ def rLv : Ast.Expr := .mk (.var (.local "__range.0")) intTy .lvalue default
 def rSet : Ast.Expr := .mk (.assign rLv (ex (.intConst 5))) intTy .rvalue default
 
 /-- `__range.0`, read. -/
-def rGet : Ast.Expr := .mk (.conv .lvalue rLv false false) intTy .rvalue default
+def rGet : Ast.Expr := .mk (.conv .lvalue rLv false false []) intTy .rvalue default
 
 /-- `int a[4] = { [0 ... 1] = f() }`, as the frontend gives it: `a[0]`
 from the temporary's assignment, `a[1]` from the temporary. -/
@@ -937,7 +938,7 @@ def rLv1 : Ast.Expr := .mk (.var (.local "__range.1")) intTy .lvalue default
 
 def rSet1 : Ast.Expr := .mk (.assign rLv1 (ex (.intConst 6))) intTy .rvalue default
 
-def rGet1 : Ast.Expr := .mk (.conv .lvalue rLv1 false false) intTy .rvalue default
+def rGet1 : Ast.Expr := .mk (.conv .lvalue rLv1 false false []) intTy .rvalue default
 
 /-- `int a[4] = { [0 ... 1] = f(), [2 ... 3] = g() }`: two ranges, each
 with its own temporary. -/

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCCSpec.C.Mem
 
 /-!
@@ -112,7 +113,7 @@ def intsQ (n : Nat) : LeanCFrontend.Ast.QualType := .mk (.array intQ (.fixed n))
 /-- `int x = 0`, block 0: revealed at `0x1000`, exposed when `exp`. -/
 def xBlk (exp : Bool) : Block :=
   { size := 4, align := 4, contents := fun _ => .int 0, alive := true, addr := some 0x1000,
-    exposed := exp, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := declTy intQ }
+    exposed := exp, born := 0, died := none, kind := .object true, owner := .unit, ty := declTy intQ }
 
 /-- `x` with its address not yet revealed. -/
 def xU : Block := { xBlk false with addr := none }
@@ -120,7 +121,7 @@ def xU : Block := { xBlk false with addr := none }
 /-- `int *p`, block 1, holding the bytes `c`. -/
 def pBlk (c : Nat → AByte) : Block :=
   { size := 8, align := 8, contents := c, alive := true, addr := none, exposed := false, born := 1,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := declTy (.mk (.pointer intQ) {} none) }
+    died := none, kind := .object true, owner := .unit, ty := declTy (.mk (.pointer intQ) {} none) }
 
 /-- The bytes of `p = &x`: the 8 fragments of the pointer. -/
 def pFrags : Nat → AByte := fun i => .frag (.blk 0 0) i
@@ -141,7 +142,7 @@ def pm (x : Block) (c : Nat → AByte) : Mem :=
 /-- `int y[4]`, block 2, exposed at `0x0ff0`, just below `x`. -/
 def yBlk : Block :=
   { size := 16, align := 16, contents := fun _ => .int 0, alive := true, addr := some 0x0ff0,
-    exposed := true, born := 2, died := none, volatile := [], kind := .object true, owner := .unit, ty := declTy (intsQ 4) }
+    exposed := true, born := 2, died := none, kind := .object true, owner := .unit, ty := declTy (intsQ 4) }
 
 /-- `x` (exposed when `ex`), `p` holding `c`, and `y` just below `x`;
 `n` is the next ambiguity identifier. -/
@@ -224,8 +225,8 @@ theorem read_every {M : Mem} {c : Nat → AByte} (hB : M.blocks 1 = some (pBlk c
   | indet _ _ hE hi => exact ⟨rfl, rfl, hE, fun ints h => by rw [hi] at h; cases h⟩
 
 /-- Reading the fragment of `&x`, for `x` live and revealed, exposes it,
-and changes nothing else, in every execution (`Mem.ExposeFrags`; a dead
-block's fragment would be skipped, `fragDead`). -/
+and changes nothing else, in every execution (`Mem.ExposeFrags.fragLive`;
+a dead block's fragment takes `Mem.ExposeFrags.fragDead` instead). -/
 theorem expose_known {M m' : Mem} {X : Block} {a : Nat} (hX : M.blocks 0 = some X) (hl : X.alive = true)
     {o : Nat} (ha : X.addr = some a) (h : Mem.ExposeFrags M [.frag (.blk 0 o) 7] m') :
     m' = M.update 0 { X with exposed := true } := by
@@ -314,7 +315,17 @@ theorem revealFrags_id {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs 
         | fresh hb' _ ha' => rw [hb] at hb'; cases hb'; rw [ha] at ha'; cases ha'
     subst h1
     exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
-  | fragDead _ _ ih => exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
+  | @fragDead m m₁ m₂ p i bs _ hr _ ih =>
+    obtain ⟨b, o, blk, a, hn, hb, ha⟩ := hk p i (by simp)
+    rw [hn] at hr
+    have h1 : m₁ = m := by
+      cases hr with
+      | known => rfl
+      | fresh hb' _ ha' => rw [hb] at hb'; cases hb'; rw [ha] at ha'; cases ha'
+      | none hb' => simp [hb] at hb'
+      | other hne => exact absurd rfl (hne _ _)
+    subst h1
+    exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
   | other _ _ ih => exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
 
 /-- Every fragment of `pStored` is of a pointer that normalises to a
@@ -385,7 +396,7 @@ read, the store of `v[7] = v[7]` (`x` exposed); with no read, `v[7] = 0`
 theorem char_store (X : Block) :
     (pm X pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) 1 7 (pm X pStored) := by
   rw [← pm_upd1]
-  exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+  exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
 
 /-- **Every** such store gives `pStored`. -/
 theorem char_store_every (X : Block) (b : BlockId) (off : Nat) (m' : Mem) :
@@ -490,7 +501,7 @@ theorem charcopy_deref_every (b : BlockId) (off : Nat) (m' : Mem) (v : Val) :
 /-- `int a[2] = {0, 1}`, block 0, revealed at `0x1000`, exposed when `ex`. -/
 def aBlk (ex : Bool) : Block :=
   { size := 8, align := 4, contents := fun j => if j = 4 then .int 1 else .int 0, alive := true,
-    addr := some 0x1000, exposed := ex, born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    addr := some 0x1000, exposed := ex, born := 0, died := none, kind := .object true, owner := .unit,
     ty := declTy (intsQ 2) }
 
 /-- The bytes of `p = &a[1]`. -/
@@ -559,7 +570,7 @@ theorem interior_chain :
     exact .int (ints := [0]) (.fragLive (show Mem.isAlive (pm (aBlk false) aFrags) 0 from ⟨_, rfl, rfl⟩)
       (.blk (blk := aBlk false) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl
   · rw [← pm_upd1_a]
-    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
   · exact .mk (.blk rfl rfl rfl (by decide) (p_aligned _ _ rfl)) rfl
       (.ptrInts (ints := [4, 0x10, 0, 0, 0, 0, 0, 0]) (by decide) revealFrags_a_stored rfl
         (Mem.IntToPtr.one (v := BitVec.ofNat 64 0x1004) a_cand a_only_cand))
@@ -714,6 +725,16 @@ theorem revealPtr_exposed {m m' : Mem} {q : Ptr} (h : Mem.RevealPtr m q m') (b :
       · rfl
   | addr => rfl
 
+/-- `RevealDead` exposes nothing. -/
+theorem revealDead_exposed {m m' : Mem} {q : Ptr} (h : Mem.RevealDead m q m') (b : BlockId) :
+    (m'.blocks b).map (·.exposed) = (m.blocks b).map (·.exposed) := by
+  cases h with
+  | fresh hb =>
+    simp only [Mem.update]; split
+    · subst_vars; rw [hb]; rfl
+    · rfl
+  | _ => rfl
+
 /-- `RevealFrags` exposes nothing. -/
 theorem revealFrags_exposed {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs m') (b : BlockId) :
     (m'.blocks b).map (·.exposed) = (m.blocks b).map (·.exposed) := by
@@ -721,7 +742,7 @@ theorem revealFrags_exposed {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags 
   | nil => rfl
   | fragLive _ hr _ ih =>
     rw [ih]; exact revealPtr_exposed hr b
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hr _ ih => rw [ih]; exact revealDead_exposed hr b
   | other _ _ ih => exact ih
 
 /-- **Every** pointer the reload gives, with `x` unrevealed and `v[7] = 0`
@@ -825,7 +846,7 @@ theorem lower_only_chain :
       (qm false 0 pStored).Load .ptr 8 (.blk 1 0) 1 0 (qm false 1 pStored) (.ptr (.blk 2 16)) := by
   refine ⟨?_, fun b off m' h => ?_, lower_only_reload⟩
   · rw [← qm_upd1]
-    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
   · rw [store_every (B := pBlk pFrags) rfl h, qm_upd1]
 
 /-- And `*p`, an access of 4 bytes one past `y`'s end, is undefined: no
@@ -845,6 +866,12 @@ theorem revealPtr_ambNext {m m' : Mem} {q : Ptr} (h : Mem.RevealPtr m q m') : m'
   | blk hv | amb hv => cases hv <;> rfl
   | addr => rfl
 
+/-- `RevealDead` keeps the ambiguity counter, every class and every
+recorded choice. -/
+theorem revealDead_amb {m m' : Mem} {q : Ptr} (h : Mem.RevealDead m q m') :
+    m'.ambNext = m.ambNext ∧ m'.ambRep = m.ambRep ∧ m'.ambChoice = m.ambChoice := by
+  cases h <;> exact ⟨rfl, rfl, rfl⟩
+
 /-- `RevealFrags` keeps the ambiguity counter. -/
 theorem revealFrags_ambNext {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs m') :
     m'.ambNext = m.ambNext := by
@@ -852,7 +879,7 @@ theorem revealFrags_ambNext {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags 
   | nil => rfl
   | fragLive _ hr _ ih =>
     rw [ih]; exact revealPtr_ambNext hr
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hr _ ih => rw [ih]; exact (revealDead_amb hr).1
   | other _ _ ih => exact ih
 
 /-- A decode by `Mem.Decode.ptrInts` (bytes that are not one pointer's
@@ -891,7 +918,9 @@ theorem revealFrags_choices {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags 
   | fragLive _ hr _ ih =>
     obtain ⟨h₁, h₂⟩ := revealPtr_choices hr
     exact ⟨ih.1.trans h₁, ih.2.trans h₂⟩
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hr _ ih =>
+    obtain ⟨-, h₁, h₂⟩ := revealDead_amb hr
+    exact ⟨ih.1.trans h₁, ih.2.trans h₂⟩
   | other _ _ ih => exact ih
 
 /-- **A reconstructing decode keeps earlier links and choices**: a decode
@@ -1119,7 +1148,7 @@ theorem boundary_stored_chain :
     rw [qm_upd0] at this; subst this
     exact ⟨rfl, hv [0] rfl⟩
   · rw [← qm_upd1]
-    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
   · rw [store_every (B := pBlk pFrags) rfl h, qm_upd1]
   · exact boundary_load_every n pStored
       (fun _ h => revealFrags_id h (stored_frags _ (xBlk true) rfl rfl)) rfl (by decide)

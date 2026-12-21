@@ -606,9 +606,16 @@ def frozenMain (args : List String) (responseFiles : List String := []) : IO UIn
     let some pie := a.pie | die "lean-cc: --compile-frozen: no PIE level"
     let read (f : String) : IO String := do
       try IO.FS.readFile f catch e => die s!"lean-cc: --compile-frozen: {f}: {e}"
-    let p ← match LeanCFrontend.Ast.JsonCodec.decodeString (← read a.ast) with
-      | .ok p => pure p
+    let (p, caps) ← match LeanCFrontend.Ast.JsonCodec.decodeBytesWithCapabilities (← read a.ast).toUTF8 with
+      | .ok pc => pure pc
       | .error e => die s!"lean-cc: --compile-frozen: {a.ast}: not a program in the frontend's encoding: {e}"
+    -- The records lean-cc writes are encoded with every capability of the
+    -- pinned encoder (`Frozen.roundTrip`), which a document that does not
+    -- declare them, from an earlier frontend, does not guarantee
+    -- (`erasedVM` marks, a complete `usedExternals`): it is refused.
+    let missing := LeanCFrontend.Ast.JsonCodec.capabilities.filter (!caps.contains ·)
+    unless missing.isEmpty do
+      die s!"lean-cc: --compile-frozen: {a.ast}: the document does not declare the capabilities {missing.toList} of the pinned frontend's encoding; refused"
     let r ← match LeanCFrontend.Pinned.Record.parse (← read a.record) with
       | .ok r => pure r
       | .error e => die s!"lean-cc: --compile-frozen: {a.record}: {e}"

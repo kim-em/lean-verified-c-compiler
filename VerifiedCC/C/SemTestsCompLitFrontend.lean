@@ -50,10 +50,11 @@ representation:
   longer a compound literal and a statement expression;
 * a statement expression is `stmtExpr locals body value`: its objects,
   its statements and its last expression statement
-  (`frontend_stmt_expr_shape`), an lvalue when that is
-  (`frontend_stmt_expr_lvalue`; but not of its own literal,
-  `frontend_stmt_expr_own_literal`), with no value when the last statement is
-  no expression statement (`frontend_stmt_expr_void`);
+  (`frontend_stmt_expr_shape`), always an rvalue: a body GCC 14 folds to
+  an lvalue is that lvalue, with no `stmtExpr` node
+  (`frontend_stmt_expr_lvalue`), and a literal of its own is read inside
+  (`frontend_stmt_expr_own_literal`); a trailing null statement is skipped
+  for the value (`frontend_stmt_expr_trailing_null`);
 * a label in a statement expression is found by `seekList` in its
   statements (`Cont.seekIn`), not by the function body's `seek`
   (`frontend_stmt_expr_label_inside`), and a jump into a statement
@@ -154,7 +155,7 @@ theorem frontend_lit_loop_header_block : True := by
 conversions, the right of an assignment and the operands of a comma). -/
 partial def litSteps : Ast.Expr → List (Array InitStep)
   | .mk (.compoundLit _ steps) _ _ _ => [steps]
-  | .mk (.addrOf e) _ _ _ | .mk (.conv _ e _ _) _ _ _ | .mk (.assign _ e) _ _ _ => litSteps e
+  | .mk (.addrOf e) _ _ _ | .mk (.conv _ e _ _ _) _ _ _ | .mk (.assign _ e) _ _ _ => litSteps e
   | .mk (.comma a b) _ _ _ => litSteps a ++ litSteps b
   | _ => []
 
@@ -290,14 +291,14 @@ theorem frontend_vm_ptr_incdec : True := by
     -- the stride, the saved bound `__vla_bound.0` times 4
     let ok : Ast.Expr → Ast.Expr → Bool := fun l sz =>
       (match l.node, l.cat with
-        | .deref ⟨.conv .lvalue ⟨.var (.local "q"), _, _, _⟩ _ _, _, _, _⟩ false, .lvalue => true
+        | .deref ⟨.conv .lvalue ⟨.var (.local "q"), _, _, _⟩ _ _ _, _, _, _⟩ false, .lvalue => true
         | _, _ => false) &&
       (match sz.node with
-        | .arith .mul (.unsigned 64) ⟨.conv .lvalue ⟨.var (.local "__vla_bound.0"), _, _, _⟩ _ _, _, _, _⟩
+        | .arith .mul (.unsigned 64) ⟨.conv .lvalue ⟨.var (.local "__vla_bound.0"), _, _, _⟩ _ _ _, _, _, _⟩
             ⟨.intConst 4, _, _, _⟩ _ => true
         | _ => false)
     let shape : Stmt → Option (Bool × Bool × Bool)
-      | .expr ⟨.conv _ ⟨.vmPtrIncDec pre inc l sz, _, _, _⟩ _ _, _, _, _⟩ => some (pre, inc, ok l sz)
+      | .expr ⟨.conv _ ⟨.vmPtrIncDec pre inc l sz, _, _, _⟩ _ _ _, _, _, _⟩ => some (pre, inc, ok l sz)
       | .expr ⟨.vmPtrIncDec pre inc l sz, _, _, _⟩ => some (pre, inc, ok l sz)
       | _ => none
     expectOk ((bodyOf "int f(int n, int (**q)[n]) { ++*q; return 0; }").map fun
@@ -309,7 +310,7 @@ theorem frontend_vm_ptr_incdec : True := by
 conversions. -/
 def vlaBoundOf : Ast.Expr → Option String
   | ⟨.vlaBoundExpr b _ _, _, _, _⟩ => some b
-  | ⟨.conv _ e _ _, _, _, _⟩ => vlaBoundOf e
+  | ⟨.conv _ e _ _ _, _, _, _⟩ => vlaBoundOf e
   | _ => none
 
 /-- A VLA type name in an expression, `sizeof(int[n])`, becomes the
@@ -339,43 +340,43 @@ theorem frontend_stmt_expr_shape : True := by
   trivial
 
 /-- `({ x; }) = 3` is accepted: a statement expression whose body is an
-lvalue expression only is that lvalue (GCC), with no statements before
-it (`Step.stmtExprLoc`). -/
+lvalue expression only is that lvalue (GCC 14), and the frontend gives
+the lvalue itself, with no `stmtExpr` node (lean-c-frontend#392). -/
 theorem frontend_stmt_expr_lvalue : True := by
   run_tac do
     expectOk ((bodyOf "int f(int x) { ({ x; }) = 3; return x; }").map fun
         | .block _ ss => ss.toList.findSome? fun
-          | .expr ⟨.assign ⟨.stmtExpr xs body (some v), _, cat, _⟩ _, _, _, _⟩ =>
-              some (xs.size, body.size, v.cat == .lvalue, cat == .lvalue)
+          | .expr ⟨.assign ⟨.var (.local x), _, cat, _⟩ _, _, _, _⟩ =>
+              some (x, cat == .lvalue)
           | _ => none
-        | _ => none) (some (0, 0, true, true))
+        | _ => none) (some ("x", true))
   trivial
 
-/-- `({ (int){42}; })`: the value is the lvalue of a compound literal that
-is an object of the statement expression itself, read by the lvalue
-conversion outside it, after the object has ended: `Step.stmtExprLoc`
-refuses that result (stuck). -/
+/-- `({ (int){42}; })`: the value is the compound literal's, an object
+of the statement expression itself; a statement expression is always an
+rvalue (lean-c-frontend#392), so the lvalue conversion is inside it, read
+while the object is alive (`Step.stmtExprVal`). -/
 theorem frontend_stmt_expr_own_literal : True := by
   run_tac do
     let shape : Stmt → Option (Bool × Bool)
-      | .ret (some ⟨.conv .lvalue ⟨.stmtExpr xs _ (some ⟨.compoundLit x _, _, cat, _⟩), _, _, _⟩ _ _, _, _, _⟩) =>
-          some (xs.contains x, cat == .lvalue)
+      | .ret (some ⟨.stmtExpr xs _ (some ⟨.conv .lvalue ⟨.compoundLit x _, _, _, _⟩ _ _ _, _, vcat, _⟩), _, cat, _⟩) =>
+          some (xs.contains x, vcat == .rvalue && cat == .rvalue)
       | _ => none
     expectOk ((bodyOf "int f(void) { return ({ (int){42}; }); }").map fun
         | .block _ ss => ss.toList.findSome? shape
         | _ => none) (some (true, true))
   trivial
 
-/-- `({ x++; ; })`: the last statement is not an expression statement,
-so there is no value (GCC: the type is `void`, `Step.stmtExprVoid`). -/
-theorem frontend_stmt_expr_void : True := by
+/-- `({ x++; ; })`: as in GCC 14, the value is that of the last item that
+is not a null statement, so `x++`'s (lean-c-frontend#392); the null
+statement is the body, before the value. -/
+theorem frontend_stmt_expr_trailing_null : True := by
   run_tac do
     expectOk ((bodyOf "int f(int x) { ({ x++; ; }); return x; }").map fun
         | .block _ ss => ss.toList.findSome? fun
-          | .expr ⟨.stmtExpr _ _ v, _, _, _⟩ => some v.isSome
-          | .expr ⟨.conv _ ⟨.stmtExpr _ _ v, _, _, _⟩ _ _, _, _, _⟩ => some v.isSome
+          | .expr ⟨.stmtExpr _ #[.null] (some ⟨.incDec false true ⟨.var (.local x), _, _, _⟩ _ _ _, _, _, _⟩), _, _, _⟩ => some x
           | _ => none
-        | _ => none) (some false)
+        | _ => none) (some "x")
   trivial
 
 /-- `({ L: x++; if (x < 3) goto L; x; })`: the label `L` is in the
@@ -386,7 +387,7 @@ theorem frontend_stmt_expr_label_inside : True := by
   run_tac do
     let src := "int f(int x) { ({ L: x++; if (x < 3) goto L; x; }); return x; }"
     let inner : Stmt → Option Bool
-      | .expr ⟨.stmtExpr _ body _, _, _, _⟩ | .expr ⟨.conv _ ⟨.stmtExpr _ body _, _, _, _⟩ _ _, _, _, _⟩ =>
+      | .expr ⟨.stmtExpr _ body _, _, _, _⟩ | .expr ⟨.conv _ ⟨.stmtExpr _ body _, _, _, _⟩ _ _ _, _, _, _⟩ =>
           some (seekList (.label "L") body.toList).isSome
       | _ => none
     expectOk ((bodyOf src).map fun b => ((seek (.label "L") b).isSome, match b with
@@ -482,8 +483,8 @@ theorem frontend_lit_range_temp : True := by
 an integer constant, or a folded `sizeof`. -/
 partial def constOf : Ast.Expr → Option Int
   | .mk (.intConst v) _ _ _ => some v
-  | .mk (.sizeofType _ v) _ _ _ => some v
-  | .mk (.conv _ e _ _) _ _ _ => constOf e
+  | .mk (.sizeofType _ v _) _ _ _ => some v
+  | .mk (.conv _ e _ _ _) _ _ _ => constOf e
   | _ => none
 
 /-- A labelled final expression is the statement expression's value
