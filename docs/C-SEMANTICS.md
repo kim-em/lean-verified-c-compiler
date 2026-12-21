@@ -14500,10 +14500,7 @@ where GCC gives `int`, so a later identifier, tag or member can take a
 value or layout other than C17's (6.2.1p4 and p7; Codex rounds 4 and 5
 on PR #795). The same defects reach automatic code and the
 identifier-free static initialisers this check admits as before RC-1
-(`sizeof` operands; issue #844), which it does not cover; the driver's
-unit-wide refusals cover them (`driver.tag-scope`, `driver.self-init`,
-`Driver/FrontendDefect.lean`; docs/TRUST.md, *Known frontend defects*),
-until the frontend pin that fixes them. In the
+(`sizeof` operands; issue #844), which it does not cover. In the
 scanned tokens (outside a skipped `sizeof` or alignof operand) of an
 integer initialiser of any unit, a declarator's name (after a type
 keyword, a typedef name, a tag name or a declarator's `*`), a `(` that
@@ -14711,16 +14708,6 @@ earlier check of the driver) reports only those, with no placement
 refusal.
 
 ## Known imprecisions (TODO)
-
-* **`__builtin_types_compatible_p` of qualified array types** (GNU; issue
-  #844, v12). The pinned lean-c-frontend (`cd0ea7c5`) folds
-  `__builtin_types_compatible_p(const int[3], int[3])` to 0, where GCC,
-  which ignores the qualifiers of array elements there, gives 1. No
-  driver refusal guards it (a cheap one would refuse glibc's `<math.h>`
-  macros, which pass `__typeof` operands): the fix, lean-c-frontend
-  `7fdcaf1` (#352), is in the next re-pin (#887, `9d5795b4`).
-  docs/TRUST.md, *Known frontend defects*, lists the defects that are
-  refused until then.
 
 * **A known wrong value in the frontend's folding: `__alignof__` of an
   object with a non-natural alignment.** GNU `__alignof__` applied to an

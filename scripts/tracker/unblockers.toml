@@ -1024,19 +1024,13 @@ unblocker = "driver"
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
 unblocker = "pic"
 
-# The driver's temporary refusals of the patterns the pinned
+# The driver's temporary refusal of the pattern the pinned
 # lean-c-frontend miscompiles (Driver/FrontendDefect.lean, ledger 173 F;
-# docs/TRUST.md, Known frontend defects): a tag declaration whose scope
-# it misbinds (driver.tag-scope, issues #837 and #844), a name in the
-# initialiser of the array of unknown size it declares (driver.self-init,
-# #844) and a compound literal whose type may be volatile
-# (driver.volatile-literal, #829), and GNU __alignof__ of an expression
-# (driver.alignof-expr, #899), and a GNU mode attribute on a type name
-# (driver.mode-type, #844). Lifted by the frontend pin that fixes
-# them.
+# docs/TRUST.md, Known frontend defects): GNU __alignof__ of an
+# expression (driver.alignof-expr, #899). Lifted by the frontend pin that
+# fixes it.
 [[rule]]
-code = ["driver.tag-scope", "driver.self-init", "driver.volatile-literal", "driver.alignof-expr",
-        "driver.mode-type"]
+code = "driver.alignof-expr"
 unblocker = "frontend"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).

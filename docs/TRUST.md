@@ -214,9 +214,9 @@ C source, one trusts:
 
 **Known frontend defects.** The frontend's elaboration is trusted
 (above), and these are its known miscompiles of defined programs at the
-pinned lean-c-frontend `cd0ea7c5` (since #749; checked against GCC on 20 Dec): units whose elaborated program
-behaves differently from the source. The theorems still hold of the
-elaborated program; what fails is applying them to the source text.
+pinned lean-c-frontend (docs/TOOLCHAIN.md): units whose elaborated
+program behaves differently from the source. The theorems still hold of
+the elaborated program; what fails is applying them to the source text.
 Each is refused by the driver (`Driver/FrontendDefect.lean`, ledger 173
 F) with a scan of the preprocessed unit's tokens, system headers
 included, more broadly than the defect, until the fix that lifts it is
@@ -227,21 +227,17 @@ source's is the inputs' account.
 
 | Issue | Defect | Refusal that guards it | Fix that lifts the refusal |
 |---|---|---|---|
-| #837 | `_Generic` and `__builtin_constant_p` roll back the tags and enumeration constants declared in their unselected associations and argument, and elaborate association types before the selected expression | `driver.tag-scope`: a tag body inside parentheses or brackets, or a `struct`, `union` or `enum` keyword inside a `_Generic` or `__builtin_constant_p` (but a reference, with no body and not a whole `struct S;`, to a tag named earlier at file scope) | lean-c-frontend#344 (`e12b0f56`), in the next re-pin (#887, `9d5795b4`) |
-| #844, items 1 to 4, v2 and v4 | declarations out of source order: an initialiser's length before its own declarations, array bounds right to left, a compound literal's type under `__typeof__`, a GNU attribute's argument after the tag body it precedes, and a forward tag reference in a `__builtin_constant_p` operand | `driver.tag-scope`: the forms above, and a tag body after an attribute or `_Alignas` argument naming an identifier in the same declaration | lean-c-frontend#344 and #347 (`68481e2`, lean-c-frontend PR #371), in #887's pin |
-| #844, v1 | an array of unknown size naming itself in its initialiser (`static char a[] = { [sizeof a[0]] = 1 };`) gets an outer declaration's meaning in its length | `driver.self-init`: the array's name anywhere in its own initialiser | lean-c-frontend#347 (`68481e2`), in #887's pin |
-| #829 | in GNU modes, a volatile compound literal that initialises an object of its type is elaborated as a braced list, erasing its volatile accesses (C17 5.1.2.3p6) | `driver.volatile-literal`: a compound literal whose type name has `volatile`, a `typeof`, or a typedef or tag name declared with `volatile` in it | lean-c-frontend#342 (`f33920c`), in #887's pin. A literal of a structure with a volatile member, named through a typedef declared before the structure's body, can escape the scan; the slice refuses every structure with a volatile member (`slice.type`), so such a unit is refused anyway |
-| #899 (also #844's v10) | GNU `__alignof__` of an expression gives the alignment of its type, not of the object it designates (`long a __attribute__((aligned(4)));` then `__alignof__(a)` is 8, GCC 4) | `driver.alignof-expr`: a GNU `__alignof__` or `__alignof` whose operand does not start with a type keyword or a file-scope typedef name the unit declares as nothing else | lean-c-frontend#356, not in #887's pin: a later re-pin |
-| #844, v11 | GNU `mode` on a type name is ignored (`sizeof(int __attribute__((mode(QI))))` is 4, GCC 1) | `driver.mode-type`: a `mode` or `__mode__` attribute inside parentheses or brackets (a type name's, or a prototype parameter's), or nested in another attribute's argument; not one on a declaration outside them, as glibc's headers write it | lean-c-frontend `7fdcaf1` (#351), in #887's pin |
+| #899 (also #844's v10) | GNU `__alignof__` of an expression gives the alignment of its type, not of the object it designates (`long a __attribute__((aligned(4)));` then `__alignof__(a)` is 8, GCC 4) | `driver.alignof-expr`: a GNU `__alignof__` or `__alignof` whose operand does not start with a type keyword or a file-scope typedef name the unit declares as nothing else. This covers every expression operand, #980's function designators and assignment results included | lean-c-frontend#356, not yet pinned |
 
-One of #844's GNU items has no refusal: v12, `__builtin_types_compatible_p`
-of qualified array types (`(const int[3], int[3])` gives 0, GCC 1;
-docs/C-SEMANTICS.md, *Known imprecisions*). A cheap refusal would also
-refuse glibc's `<math.h>` macros; the fix, lean-c-frontend `7fdcaf1`
-(#352), is in #887's pin, `9d5795b4`. The other differences these issues
-record are not miscompiles: #829's override of a non-volatile literal's
-member keeps a value C17 allows (DR 413), and #844's item 5 (a GNU
-enumerator wider than `int`) follows GCC 14.
+The earlier miscompiles of #837, #829 and #844 (items 1 to 4, v1, v2,
+v4, v11 and v12) are fixed in the frontend pinned by #887, and need no
+refusal: their reproducers give GCC's values, or are refused by the
+slice (#829's volatile compound literals now reach it, `slice.type`).
+This was checked against GCC 11 on 21 Dec, and again at the pin of #978.
+The other differences these issues record are not miscompiles: #829's
+override of a non-volatile literal's member keeps a value C17 allows
+(DR 413), and #844's item 5 (a GNU enumerator wider than `int`) follows
+GCC 14.
 
 **Future work, not trusted yet because not done yet.** Inline assembly
 and the slices after the first are not accepted, so they have no contracts yet; the data flow of

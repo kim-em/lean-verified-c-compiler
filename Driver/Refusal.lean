@@ -39,26 +39,11 @@ inductive RefusalCode where
   a name this unit declares hidden and does not define, or that GCC at -O0 may
   emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
-  /-- A tag declaration whose scope the pinned frontend can roll back,
-  reorder or bind out of source order (`Driver.FrontendDefect`, issues
-  #837 and #844): a temporary refusal until the frontend pin that fixes it. -/
-  | tagScope
-  /-- A name in the initialiser of the array of unknown size it declares,
-  which the pinned frontend can bind to an outer declaration
-  (`Driver.FrontendDefect`, issue #844): temporary, as `tagScope`. -/
-  | selfInit
-  /-- A compound literal whose type may be volatile, whose volatile
-  accesses the pinned frontend can erase (`Driver.FrontendDefect`, issue
-  #829): temporary, as `tagScope`. -/
-  | volatileLiteral
   /-- GNU `__alignof__` of an expression, which the pinned frontend can fold
   to the alignment of its type rather than of the designated object
-  (`Driver.FrontendDefect`, issue #899): temporary, as `tagScope`. -/
+  (`Driver.FrontendDefect`, issue #899): a temporary refusal until the
+  frontend pin that fixes it. -/
   | alignofExpr
-  /-- A GNU `mode` attribute on a type name, which the pinned frontend
-  ignores there (`Driver.FrontendDefect`, issue #844): temporary, as
-  `tagScope`. -/
-  | modeType
   /-- A unit that has a `__builtin_constant_p` token and in which `__asm__`
   labels give one symbol several C names (`Program.sharedGlobals`,
   `Program.sharedFunctions`): the pinned frontend
@@ -78,11 +63,7 @@ def RefusalCode.name : RefusalCode → String
   | .visibility => "visibility"
   | .hiddenLibrary => "hidden-library"
   | .hiddenSysdef => "hidden-sysdef"
-  | .tagScope => "tag-scope"
-  | .selfInit => "self-init"
-  | .volatileLiteral => "volatile-literal"
   | .alignofExpr => "alignof-expr"
-  | .modeType => "mode-type"
   | .asmSharedFold => "asm-shared-fold"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
