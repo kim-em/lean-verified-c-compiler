@@ -205,12 +205,12 @@ full lift, of which `toImage` needs only the snapshot part.
   components (by `ImageCommonsFacts`' two facts of the model: its foreign
   components are foreign, and no placed section of our units misses its
   alignment). At a load bias (#1179),
-  `Main.Handoff.linkedFrom_of_checkCommons_at` gives, for an `ET_DYN`
-  image and at every bias `Elf.File.BiasOk` admits, the image facts of
-  the moved model (`PieTransfer.AtBiasImage`, which the opaque path's
-  `AtBias` extends with its link), the moved model as the `Link.linkWith`
-  of the moved common bases and components, and its `LinkedFrom`
-  witness; unlike the opaque path, every winning common alignment divides
+  `Main.Handoff.linkedFrom_of_checkCommons_at` gives, for a PIE that
+  passes `checkFileCommons` (which refuses a shared object), at every
+  bias `Elf.File.BiasOk` admits, the image facts of the moved model
+  (`PieTransfer.AtBiasImage`, which the opaque path's `AtBias` extends
+  with its link), the moved model as the `Link.linkWith` of the moved
+  common bases and components, and its `LinkedFrom` witness; unlike the opaque path, every winning common alignment divides
   the bias (`ImageFacts.commonAlign`);
 - footprint coverage, exactly as `SafeStatement` states it:
   `∀ x, Open.footprint L st F x → E.imageArea x`, with `F` the

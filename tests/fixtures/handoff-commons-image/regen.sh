@@ -16,7 +16,8 @@
 # and versions.txt. Run from anywhere. Every tool runs in the C locale (GNU
 # ld's map headings, which the evidence collection reads, and the tools'
 # version banners are translated otherwise), and the link names its
-# emulation, with GNUTARGET and LDEMULATION cleared.
+# emulation, with GNUTARGET, LDEMULATION and LD_RUN_PATH (which GNU ld
+# records in the PIE as DT_RUNPATH) cleared.
 set -euo pipefail
 check=0
 case "$#:${1:-}" in
@@ -25,7 +26,7 @@ case "$#:${1:-}" in
   *) echo "usage: $0 [--check]" >&2; exit 2 ;;
 esac
 export LC_ALL=C LANG=C
-unset GNUTARGET LDEMULATION
+unset GNUTARGET LDEMULATION LD_RUN_PATH
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 here="$root/tests/fixtures/handoff-commons-image"
 start="$root/tests/fixtures/handoff-image/start.s"

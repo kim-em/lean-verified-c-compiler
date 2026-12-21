@@ -252,14 +252,29 @@ theorem commonsImage_inputs : True := by
 fixture's position-independent executable (`HandoffCommonsImage.pie…`,
 linked by GNU ld from the same two objects). -/
 
+/-- The model the common check accepted, as the consumers below name it: the
+file `f`'s view `R`, and `modelCommons` of the units at the check's focus
+(`focusOf … (canonWitness w)`) accepting, with no problem, a model `M` whose
+link is `L`, with the common bases `commons` and the foreign components
+`foreign`. -/
+def Accepted (f : Elf.File) (units : List ImageCheck.CompiledUnit) (contracts : List ImageCheck.ForeignFn)
+    (envRet : Label) (w : CommonEvidence.InputWitness) (uobjs : List ImageCommons.UnitObj) (L : Linked)
+    (commons : List (Label × Nat)) (foreign : List Component) : Prop :=
+  ∃ R g M, f.toRawImage = .ok R ∧
+    ImageCommons.modelCommons f R units contracts envRet
+      (ImageCommons.focusOf units uobjs (ImageCommons.canonWitness w)) g = .ok ([], M) ∧
+    M.L = L ∧ M.commons = commons ∧ M.foreign = foreign
+
 /-- **The common check's handoff at a load bias, consumed** (coverage of
 `linkedFrom_of_checkCommons_at`): for any program `p` that `compileObj`
-compiles under `opts` to an object `o`, a passing common check of an
-`ET_DYN` image against `o` gives, at every bias `β` that
-`Elf.File.BiasOk` admits, the statements' `LinkedFrom compileObj` witness
-of the check's model `L` moved by `β`, at the bases and common bases
-moved by `β`, with the foreign components moved by `β`; and `L` moved by
-`β` fits the interface `F` and is well formed. -/
+compiles under `opts` to an object `o`, a passing common check of an image
+against `o` gives the link `L` of the model it accepted (`Accepted`), with
+its common bases and foreign components, as a `LinkedFrom compileObj`
+witness; and, for a PIE (`isPie`; the common check refuses a shared
+object), at every bias `β` that `Elf.File.BiasOk` admits, the
+`LinkedFrom compileObj` witness of `L` moved by `β`, at the bases and
+common bases moved by `β`, with the foreign components moved by `β`, and
+`L` moved by `β` fits the interface `F` and is well formed. -/
 theorem checkCommons_consumed_at {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object}
     (h : compileObj opts p = .ok o) {b : ByteArray} {listing : String} {contracts : List ImageCheck.ForeignFn}
     {envRet : Label} {start : Option Label} {F : Open.Iface} {protos : List ImageCheck.ForeignFn}
@@ -267,6 +282,7 @@ theorem checkCommons_consumed_at {p : LeanCFrontend.Ast.Program} {o : Backend.X6
     (hc : ImageCommons.checkFileCommons b listing (Main.Handoff.unitsOf ["u"] [o]) contracts envRet start (some F)
       protos w uobjs = []) :
     ∃ f L bases commons foreign, Elf.parse b = .ok f ∧
+      Accepted f (Main.Handoff.unitsOf ["u"] [o]) contracts envRet w uobjs L commons foreign ∧
       Main.LinkedFrom compileObj [(opts, p)] bases commons foreign envRet L ∧
       (f.isPie = true → ∀ β, f.BiasOk β →
         Main.LinkedFrom compileObj [(opts, p)] (bases.map (·.map (· + β)))
@@ -275,47 +291,52 @@ theorem checkCommons_consumed_at {p : LeanCFrontend.Ast.Program} {o : Backend.X6
         (L.rebase β).wfErrors = []) := by
   have hobjs : [(opts, p)].mapM (fun u => Compile.compileObj u.1 u.2) = .ok [o] := by
     simp [List.mapM_cons, List.mapM_nil, h, bind, Except.bind, pure, Except.pure]
-  obtain ⟨f, _, _, foreign, commons, L, _, _, hp, -, -, -, -, -, -, -, -, -, -, hL, hat⟩ :=
+  obtain ⟨f, R, _, foreign, commons, L, g, M, hp, hr, -, -, hm, -, hMf, hMc, hML, -, -, hL, hat⟩ :=
     Main.Handoff.linkedFrom_of_checkCommons_at hobjs (Nat.le_refl _) hc
-  refine ⟨f, L, _, commons, foreign, hp, hL, fun hpi β hβ => ?_⟩
+  refine ⟨f, L, _, commons, foreign, hp, ⟨R, g, M, hr, hm, hML, hMc, hMf⟩, hL, fun hpi β hβ => ?_⟩
   obtain ⟨A, -, hLβ⟩ := (hat hpi).2 β hβ
   exact ⟨hLβ, (A.fits F rfl).1, (A.fits F rfl).2, A.wf⟩
 
 /-- **A misaligned bias is refused, at the consumer** (the common
-alignments' constraint, `ImageFacts.commonAlign`, used): when a passing
-common check of an `ET_DYN` image resolves a name of its model's link to
-common storage of alignment `a`, no bias that `a` does not divide is one
-`Elf.File.BiasOk` admits, so none is one the handoff speaks of. -/
+alignments' constraint, `ImageFacts.commonAlign`, used): a passing common
+check gives the file `f` and the link `L` of the model it accepted
+(`Accepted`), a `LinkedFrom compileObj` witness, such that, for a PIE,
+when `L` resolves a name to common storage of alignment `a`, no bias that
+`a` does not divide is one `Elf.File.BiasOk` admits, so none is one the
+handoff speaks of. -/
 theorem checkCommons_misaligned {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object}
     (h : compileObj opts p = .ok o) {b : ByteArray} {listing : String} {contracts : List ImageCheck.ForeignFn}
     {envRet : Label} {start : Option Label} {iface : Option Open.Iface} {protos : List ImageCheck.ForeignFn}
     {w : CommonEvidence.InputWitness} {uobjs : List ImageCommons.UnitObj}
     (hc : ImageCommons.checkFileCommons b listing (Main.Handoff.unitsOf ["u"] [o]) contracts envRet start iface
       protos w uobjs = []) :
-    ∃ f L, Elf.parse b = .ok f ∧ (∃ bases commons foreign, Main.LinkedFrom compileObj [(opts, p)] bases commons
-        foreign envRet L) ∧
+    ∃ f L bases commons foreign, Elf.parse b = .ok f ∧
+      Accepted f (Main.Handoff.unitsOf ["u"] [o]) contracts envRet w uobjs L commons foreign ∧
+      Main.LinkedFrom compileObj [(opts, p)] bases commons foreign envRet L ∧
       ∀ n s a β, f.isPie = true → L.resolution n = some (.commonStorage s a) → ¬ a ∣ β → ¬ f.BiasOk β := by
   have hobjs : [(opts, p)].mapM (fun u => Compile.compileObj u.1 u.2) = .ok [o] := by
     simp [List.mapM_cons, List.mapM_nil, h, bind, Except.bind, pure, Except.pure]
-  obtain ⟨f, _, _, foreign, commons, L, _, _, hp, -, -, -, -, -, -, -, -, -, -, hL, hat⟩ :=
+  obtain ⟨f, R, _, foreign, commons, L, g, M, hp, hr, -, -, hm, -, hMf, hMc, hML, -, -, hL, hat⟩ :=
     Main.Handoff.linkedFrom_of_checkCommons_at hobjs (Nat.le_refl _) hc
-  exact ⟨f, L, hp, ⟨_, commons, foreign, hL⟩, fun n s a β hpi hra hnd hβ => hnd ((hat hpi).1 n s a hra β hβ)⟩
+  exact ⟨f, L, _, commons, foreign, hp, ⟨R, g, M, hr, hm, hML, hMc, hMf⟩, hL,
+    fun n s a β hpi hra hnd hβ => hnd ((hat hpi).1 n s a hra β hβ)⟩
 
-/-- `checkCommons_misaligned` at a hypothetical common of alignment 64: a
-bias of 32 is not admitted. -/
+/-- `checkCommons_misaligned` at a hypothetical common of alignment 8192,
+stricter than a page: when the accepted model's link resolves `c` to it
+in a PIE, the page-aligned bias 4096 is not admitted. -/
 example {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o) {b : ByteArray}
     {listing : String} {contracts : List ImageCheck.ForeignFn} {envRet : Label} {start : Option Label}
     {iface : Option Open.Iface} {protos : List ImageCheck.ForeignFn} {w : CommonEvidence.InputWitness}
     {uobjs : List ImageCommons.UnitObj}
     (hc : ImageCommons.checkFileCommons b listing (Main.Handoff.unitsOf ["u"] [o]) contracts envRet start iface
       protos w uobjs = [])
-    (hcommon : ∀ f L, Elf.parse b = .ok f → (∃ bases commons foreign,
-      Main.LinkedFrom compileObj [(opts, p)] bases commons foreign envRet L) →
-      f.isPie = true ∧ L.resolution "c" = some (.commonStorage 8 64)) :
-    ∃ f, Elf.parse b = .ok f ∧ ¬ f.BiasOk 32 := by
-  obtain ⟨f, L, hp, hL, hmis⟩ := checkCommons_misaligned h hc
-  obtain ⟨hpi, hra⟩ := hcommon f L hp hL
-  exact ⟨f, hp, hmis "c" 8 64 32 hpi hra (by decide)⟩
+    (hcommon : ∀ f L commons foreign, Elf.parse b = .ok f →
+      Accepted f (Main.Handoff.unitsOf ["u"] [o]) contracts envRet w uobjs L commons foreign →
+      f.isPie = true ∧ L.resolution "c" = some (.commonStorage 8 8192)) :
+    ∃ f, Elf.parse b = .ok f ∧ ¬ f.BiasOk 4096 := by
+  obtain ⟨f, L, _, commons, foreign, hp, hA, -, hmis⟩ := checkCommons_misaligned h hc
+  obtain ⟨hpi, hra⟩ := hcommon f L commons foreign hp hA
+  exact ⟨f, hp, hmis "c" 8 8192 4096 hpi hra (by decide)⟩
 
 /-- The common check of the PIE's bytes `b` against the object `o` of the
 unit `p`: `commonsProblemsOf`'s, with the PIE's listing, witness and
@@ -332,12 +353,16 @@ def pieProblems (p : LeanCFrontend.Ast.Program) (o : Backend.X64.Object) : List 
 
 /-- **`checkCommons_consumed_at` at the fixture's PIE**: for the unit
 parsed from `src` (`_hp`), compiled to `o`, a passing common check of the
-PIE gives, at every admissible bias, the moved `LinkedFrom compileObj`
-witness. Its hypotheses are the terms `pieImage_check` evaluates, which
-also evaluates that the PIE is `ET_DYN`. -/
+PIE gives the link of the model it accepted (`Accepted`, with the PIE's
+witness and replayed object) and, at every admissible bias, that link's
+moved `LinkedFrom compileObj` witness. Its hypotheses are the terms
+`pieImage_check` evaluates, which also evaluates that the PIE is
+`ET_DYN`. -/
 theorem pieImage_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object}
     (_hp : IR.Lc.LowerTests.parse src = .ok p) (h : compileObj opts p = .ok o) (hc : pieProblems p o = []) :
     ∃ f L bases commons foreign, Elf.parse HandoffCommonsImage.pieImageBytes = .ok f ∧
+      Accepted f (Main.Handoff.unitsOf ["u"] [o]) (imageForeign p) "__vcc_env_ret" HandoffCommonsImage.pieWitness
+        HandoffCommonsImage.pieUnitObjs L commons foreign ∧
       Main.LinkedFrom compileObj [(opts, p)] bases commons foreign "__vcc_env_ret" L ∧
       (f.isPie = true → ∀ β, f.BiasOk β →
         Main.LinkedFrom compileObj [(opts, p)] (bases.map (·.map (· + β)))
@@ -347,12 +372,19 @@ theorem pieImage_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Objec
   unfold pieProblems pieProblemsOf at hc
   exact checkCommons_consumed_at h hc
 
+/-- `Elf.File.BiasOk` decided: its `isPie` case, a multiple of `biasAlign`
+with every load, page-rounded and moved, ending by `2 ^ 47`. -/
+instance biasOkDecidable (f : Elf.File) (β : Nat) : Decidable (f.BiasOk β) := by
+  unfold Elf.File.BiasOk; infer_instance
+
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 /-- **The PIE meets `pieImage_consumed`'s hypotheses, by evaluation**
 (when this file is elaborated; evaluation, not proof):
 `HandoffCommonsImage.pieImageBytes` hash to the recorded
-`pieImageSha256`; they parse to an `ET_DYN` file (`isPie`) whose biases
-are the multiples of 4096 (`biasAlign`, so a bias of 8 is not admitted);
+`pieImageSha256`; they parse to an `ET_DYN` file (`isPie`) with
+`biasAlign` 4096, at which `Elf.File.BiasOk` admits the bias 4096 and
+refuses 8 (not a multiple of 4096) and `2 ^ 47 - 4096` (a multiple, at
+which the last load, page-rounded and moved, would end beyond `2 ^ 47`);
 and `pieProblems p o`, of the unit `p` parsed from `src` and its object
 `o`, is `[]`. Control: with one byte of the compiled `f` changed
 (`HandoffCommonsImage.pieFOffset`) the same check reports that the image's
@@ -366,7 +398,9 @@ theorem pieImage_check : True := by
       | .error e => throw (.error .missing s!"the PIE does not parse: {e}")
     expectEq f.isPie true
     expectEq f.biasAlign 4096
-    expectEq (decide (8 % f.biasAlign = 0)) false
+    expectEq (decide (f.BiasOk 4096)) true
+    expectEq (decide (f.BiasOk 8)) false
+    expectEq (decide (f.BiasOk (2 ^ 47 - 4096))) false
     let p ← match IR.Lc.LowerTests.parse src with
       | .ok p => pure p
       | .error e => throw (.error .missing s!"{e}")
@@ -390,7 +424,10 @@ open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 collection when this file is elaborated, as `commonsImage_inputs` does):
 `CheckImage.commonInputs` of the PIE, its map and the two input objects,
 with the unit replayed from its record, gives exactly
-`HandoffCommonsImage.pieWitness` and the unit note of `pieUnitObjs`. -/
+`HandoffCommonsImage.pieWitness` and the unit note of `pieUnitObjs`.
+Control: with bytes that are not an ELF file in place of the PIE, and the
+same map and input objects, the collection refuses, so `inputsOf` reads
+the image it is given. -/
 theorem pieImage_inputs : True := by
   run_tac do
     let p ← match IR.Lc.LowerTests.parse src with
@@ -405,6 +442,9 @@ theorem pieImage_inputs : True := by
     let got ← (inputsOf u.toObject (.record note u) HandoffCommonsImage.pieImageBytes
       HandoffCommonsImage.pieMapText : IO _)
     expectEq got (reprStr HandoffCommonsImage.pieWitness :: HandoffCommonsImage.pieUnitObjs.map (·.note))
+    let junk ← (inputsOf u.toObject (.record note u) (ByteArray.mk #[0, 1, 2, 3])
+      HandoffCommonsImage.pieMapText : IO _)
+    expectEq junk ["refused: ELF: truncated: the ELF identification needs 16 bytes at offset 0x0, but the file has 4"]
   trivial
 
 end VerifiedCC.HandoffCommonsTests

@@ -23,8 +23,8 @@ misses its alignment, `alignErrors`), then
 
 At a load bias (issue #1179), `linkedFrom_of_checkCommons_at` is the
 counterpart of the opaque path's half (`PieTransfer.checkFile_nil_at`):
-for an `ET_DYN` image, at every bias `Elf.File.BiasOk` admits, the image
-facts moved by the bias (`PieTransfer.atBiasImage_of_facts`), the link
+for a PIE that passes the common check (which refuses a shared object),
+at every bias `Elf.File.BiasOk` admits, the image facts moved by the bias (`PieTransfer.atBiasImage_of_facts`), the link
 with the common bases moved too (`PieTransfer.Rebase.linkWith_rebase`),
 and `Main.LinkedFrom` of the moved model (`Handoff.linkedFrom_rebase`).
 Unlike the opaque path, every winning common alignment constrains the
@@ -152,8 +152,8 @@ its foreign components `foreign`, common bases `commons` and link `L`
 (the same terms `linkedFrom_of_checkCommons` names: `Elf.parse`,
 `toRawImage`, `place`, `gather` and `modelCommons` are functions), the
 image facts of `L`, and `L` a `Main.LinkedFrom compileObj` link at the
-placed bases. And, for an `ET_DYN` image (`f.isPie`, a PIE or a supported
-shared object): every winning common alignment of `L` divides every bias
+placed bases. And, for a PIE (`f.isPie`; the common check refuses a
+shared object, `DynamicFacts.notShared`): every winning common alignment of `L` divides every bias
 that `Elf.File.BiasOk` admits; and at every such bias `β`, `L` moved by
 `β` (`Linked.rebase`) has the image facts `PieTransfer.AtBiasImage` lists,
 is the trusted `Link.linkWith` of the common bases moved by `β`

@@ -3,10 +3,11 @@ for the static executable, the image's bytes as hex, their sha256, the
 listing, the file offset and address of the compiled f's first byte (for
 the corrupted-byte control), the link's map and its two input objects (for
 the evidence collection at test time), the unit's assembly with its note,
-and the driver's evidence of the link as Lean terms; the same, prefixed
-`pie`, for the position-independent executable linked from the same two
-objects (its map, image, listing and evidence); and versions.txt beside
-this script.
+and the driver's evidence of the link as Lean terms; for the
+position-independent executable linked from the same two objects, its own
+bytes, sha256, f's offset and address, listing, map and evidence, prefixed
+`pie` (it shares the input objects and the unit's assembly); and
+versions.txt beside this script.
 
 Usage: python3 -I gen.py LINKDIR LISTING INPUTS.txt PIEDIR PIELISTING PIEINPUTS.txt OUT.lean VERSIONS.txt TOOLS.txt
 """
