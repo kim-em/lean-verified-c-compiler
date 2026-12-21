@@ -1136,16 +1136,17 @@ shared with the environment (`SharedAt`). -/
 def SharedFrag (m : Mem) (p : Ptr) : Prop :=
   ∃ a b blk base i, SharedAt m a b blk base ∧ blk.contents (a - base) = .frag p i
 
-/-- Every dead block that a shared byte's fragment points into or just
-past (`SharedFrag`, after `norm`) has a recorded address. -/
+/-- Every block, live or dead, that a shared byte's fragment points into
+or just past (`SharedFrag`, after `norm`) has a recorded address. -/
 def SharedResolved (m : Mem) : Prop :=
   ∀ p, m.SharedFrag p → ∀ b off blk, m.norm p = .blk b off → m.blocks b = some blk →
-    blk.alive = false → blk.addr.isSome = true
+    blk.addr.isSome = true
 
-/-- **The shared bytes' dead fragments resolved** at a handover to the
+/-- **The shared bytes' fragments resolved** at a handover to the
 environment (`Step.retOut`, `CallStep.external`; part C2b of the
 indeterminate-read fix, docs/design/CHOICE-ORACLE.md, section 10): `m'`
-is `m` after `RevealDead` steps for shared fragments' pointers, ending
+is `m` after `RevealDead` steps for shared fragments' pointers into dead
+blocks and `RevealPtr` steps for those into live ones (#1132), ending
 `SharedResolved`, so that the snapshot (`SnapOK`) and the shared view
 (`sharedView`) give such a byte the byte of its pointer's address
 (`intByte`), and the execution continues from that memory. Where no
@@ -1155,6 +1156,10 @@ issue #309). -/
 inductive RevealShared : Mem → Mem → Prop
   | done {m} : m.SharedResolved → RevealShared m m
   | step {m m₁ m₂ p} : m.SharedFrag p → RevealDead m (m.norm p) m₁ → RevealShared m₁ m₂ → RevealShared m m₂
+  /-- A live block a shared fragment points into is placed (`RevealPtr`,
+  without exposure or sharing: a lone byte makes nothing reachable,
+  `Reachable`), so that its byte is its address's (#1132). -/
+  | live {m m₁ m₂ p} : m.SharedFrag p → RevealPtr m (m.norm p) m₁ → RevealShared m₁ m₂ → RevealShared m m₂
 
 /-- **The snapshot `s` agrees with the memory `m`** at a return to the
 environment (#36's snapshot part, decision 61:a): every byte of a live
