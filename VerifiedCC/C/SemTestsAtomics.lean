@@ -2705,7 +2705,7 @@ theorem call_va_atomic_long_double_out :
     by simp [Passable, Val.Indet], rfl, rfl, rfl, Linked.compatTy_none (by decide),
     .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_aN; ⟨a', mAN, bs, h⟩,
-    .inr (.inl fun _ _ _ _ => rfl)⟩
+    .inr (.inr (.inl (by decide)))⟩
 
 /-- **A variadic call to a definition with an atomic named parameter
 and laid-out arguments is not outside the domain** (`VaCallOut`):
@@ -2725,9 +2725,10 @@ theorem call_va_atomic_not_out :
   have hf : LAV.funDefIn 0 "f" = some (fdVA, bodyVA) := rfl
   rw [hf] at hd
   cases hd
-  rcases hor with ⟨c, hc⟩ | hl | hv
+  rcases hor with ⟨c, hc⟩ | hl | ht | hv
   · cases hc
-  · exact absurd (hl 8 48 0 rfl) (by decide)
+  · cases hl
+  · revert ht; decide
   · exact hv rfl
 
 /-- `_Atomic(struct S) f(int n, ...)`, as `SemTestsVarargs.fS` with an

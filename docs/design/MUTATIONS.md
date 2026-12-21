@@ -3897,6 +3897,7 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-callout-ret` | C/Step | VaCallOut: a structure result makes the call undefined | C/SemTestsVarargs `call_va_struct_ret_out` | not measured |
 | `va-copy-provenance` | C/Expr | Red.vaCopy: a source needs a pointer with provenance | C/SemTestsVarargs `va_copy_null_copies` | not measured |
 | `va-callout-layout` | C/Step | VaCallOut: a variadic argument with no layout makes the call undefined | C/SemTestsVarargs `call_va_nullptr_out` | not measured |
+| `va-callout-types-only` | C/Step | VaCallOut: every variadic call with a trailing argument is outside the domain, whatever its type | C/SemTestsVarargs `call_va_scalars_not_out` | not measured |
 | `va-target-entry` | C/Step | CallStep.internalVa: the System V layout on any target | C/SemTestsVarargs `call_va_sysv` | not measured |
 | `va-target-callout` | C/Step | VaCallOut: a call on a non-System V target is not outside the domain | C/SemTestsVarargs `call_va_aapcs64_out` | not measured |
 | `va-target-start` | C/Expr | Red.vaStart: writes the System V layout on any target | C/SemTestsVarargs `va_start_sysv` | not measured |

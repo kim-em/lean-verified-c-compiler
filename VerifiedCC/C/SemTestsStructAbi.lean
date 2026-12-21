@@ -2141,7 +2141,7 @@ theorem call_va_named_agg_out :
     ⟨_, _, _, .consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) ones_def)
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil⟩,
-    .inr (.inl fun gp fo o h => nomatch h)⟩
+    .inr (.inl (by decide))⟩
   intro v hv
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl <;> exact ⟨by simp [Passable, Val.Indet], nofun⟩

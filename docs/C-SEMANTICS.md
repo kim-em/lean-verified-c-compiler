@@ -7236,7 +7236,11 @@ the case as unreachable, and some forbid more, as said:
   An argument that is the missing value of a function that ran off its
   end (6.9.1p12) keeps the call undefined, whatever its type
   (`call_va_missing_not_out`), and so do named parameters that cannot
-  be placed (`vaCallOut_binds`);
+  be placed (`vaCallOut_binds`). `VaCallOut` names types only
+  (`call_va_scalars_not_out`): a layout failure caused only by a value
+  that does not encode at its type's chunk (`Mem.encode`) is
+  `Step.callUB`, reachable only from ill-typed states, which a
+  well-typed C17 program never reaches (decision 72);
 * a variadic definition that returns a structure or union: the psABI
   returns one of the MEMORY class through a hidden pointer in the first
   register, `%rdi`, which moves every argument along, and the layout

@@ -2002,7 +2002,7 @@ theorem call_va_long_double_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inl fun _ _ _ _ => rfl)⟩
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
 /-- **No undefined behaviour at a variadic call outside the domain**
 (the negative of `callUB_notVa`): an expression whose redexes are all
@@ -2197,6 +2197,32 @@ theorem call_va_missing_not_out :
   cases hk
   exact (hv .void (by simp)).2 rfl
 
+/-- **Ordinary trailing arguments are not outside the domain**
+(`VaCallOut`): `f(1, 5, 2.0, &x)` passes an `int`, a `double` and a
+pointer, each with a class and a chunk (`vaClass`, `chunkOf`), to `int
+f(int n, ...)`, whose named parameter has its registers (`vaFixed`), on
+System V's `va_list`; the clause names types only, so it does not hold
+whatever the values. -/
+theorem call_va_scalars_not_out :
+    ¬ VaCallOut LV 0 mF #[exI (.intConst 1), exI (.intConst 5), .mk (.intConst 0) dblTy .rvalue default,
+        .mk (.intConst 0) (.mk (.pointer intTy) {} none) .rvalue default] fV
+      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) [], .val (.f64 0x4000000000000000) [],
+        .val (.ptr (.blk 0 0)) []] := by
+  rintro ⟨_, vs, _, _, _, _, _, d, body, hk, -, hn, hb, -, -, hkd, hd, -, -, -, -, hor⟩
+  cases hk
+  simp [mF, Mem.norm] at hn hb
+  obtain ⟨rfl, rfl⟩ := hb
+  simp [fBlk] at hkd
+  obtain ⟨rfl, rfl⟩ := hkd
+  have hf : LV.funDefIn 0 "f" = some (fdV, bodyV) := rfl
+  rw [hf] at hd
+  cases hd
+  rcases hor with ⟨c, hc⟩ | hl | ht | hv
+  · cases hc
+  · cases hl
+  · revert ht; decide
+  · exact hv rfl
+
 /-! ### The target
 
 The rules lay out System V's `va_list`, so they apply only on a target
@@ -2271,7 +2297,7 @@ theorem call_va_nullptr_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 0) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inl fun _ _ _ _ => rfl)⟩
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
 
 /-! ### `va_arg` of a pointer to a variable length array

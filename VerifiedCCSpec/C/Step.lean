@@ -958,7 +958,9 @@ X87UP classes on the default target
 class, on `x86_64_linux_ldbl64`, but the slice's policy excludes it on
 every target (`FltCallOut`, `noAbiTy`), and `vaClass` gives it none. A
 variadic definition is prototyped, so its parameters receive their
-declared types. -/
+declared types. A layout that fails only because a value does not encode
+at its type's chunk (`Mem.encode`) is undefined (`Step.callUB`), as a
+failure to bind a named parameter is: the clause names types only. -/
 def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
   ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧
@@ -968,9 +970,8 @@ def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids :
       (body.params.toList.map (·.incoming.ty.nonAtomic)) vs ∧
     (∃ a' m' bs, BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) ∧
     ((∃ c, d.type.ret.ty.nonAtomic = .composite c) ∨
-      (∀ gp fo o, vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, fo, o) →
-        vaLayout L.target gp fo o (vaArgsOf u₀ ((args.toList.map (·.ty.ty)).drop body.params.size)
-          (vs.drop body.params.size)) = none) ∨
+      vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = none ∨
+      (∃ t ∈ (args.toList.map (·.ty.ty)).drop body.params.size, vaClass L.target t = none ∨ chunkOf L.target t = none) ∨
       L.target.vaList ≠ .sysvX86_64)
 /-- Some argument type past the first `n` (the parameters of a
 prototype; the rest are its variadic arguments, C11 6.5.2.2p7) is a
