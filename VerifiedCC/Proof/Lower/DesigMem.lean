@@ -726,6 +726,16 @@ theorem recordEvs_acts : ∀ (evs : List C.Event) (stk : List C.Frame),
   | [], _ => rfl
   | ev :: evs, stk => by simp only [List.foldl_cons]; rw [recordEvs_acts evs, recordEv_acts]
 
+/-- **The scopes after a return out**: the suspended frames' blocks and
+activations, kept back (`NVBack`). -/
+theorem stateLocals_wait {stk : List C.Frame} {m m' : C.Mem} (ev : C.Event)
+    (h : LocalNoVolAt m (stkLocals stk)) (ha : ∀ f ∈ stk, ActNoVol m (frameAct f)) (hk : NVBack m m') :
+    StateLocals (.wait (C.recordEv stk ev) m') := by
+  refine ⟨by rw [recordEv_stkLocals]; exact h.back hk, fun f hf x b hx => ?_⟩
+  have : frameAct f ∈ stk.map frameAct := by rw [← recordEv_acts stk ev]; exact List.mem_map_of_mem hf
+  obtain ⟨f', hf', he⟩ := List.mem_map.1 this
+  exact (ha f' hf' x b (he ▸ hx)).back hk
+
 theorem breakOut_inits : ∀ {k : C.Cont} {bs k'}, k.breakOut = some (bs, k') → ∀ b ∈ contInits k', b ∈ contInits k
   | .stop, _, _, h => by cases h
   | .seq _ k, _, _, h => fun b hb => by simpa [contInits] using breakOut_inits (k := k) h b hb
