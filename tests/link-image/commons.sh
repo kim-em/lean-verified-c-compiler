@@ -414,7 +414,7 @@ objcopy --dump-section .note.vcc.unit=drv/f-note.bin drv/f.o drv/f-dump.o \
 unck() {
   local label=$1 want=$2; shift 2
   for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
-    rm -f drv/app; "$LCC" $shape "$@" -o drv/app > drv/app.out 2>&1; local r=$?
+    rm -f drv/app; "$LCC" $shape "$@" -o "${UO:-drv/app}" > drv/app.out 2>&1; local r=$?
     if [ "$want" = note ]; then
       if [ $r = 0 ] && grep -qF 'the linked-image check was not run' drv/app.out && ! grep -qF commonUnchecked drv/app.out; then
         pass "unchecked scope ($shape): $label: noted only"
@@ -432,6 +432,40 @@ printf 'int f(void) { return 6; }\n' > drv/f.c
 unck "a stale record (its replay fails), its object with no common row" note drv/u.o drv/f.o
 unck "a stale record carried by an object with a common row" "an object carrying its record has a common symbol" drv/u.o drv/fc.o
 unck "a stale record whose note is in assembly this link assembles (no object)" "its record is in assembly this link assembles" drv/u.s drv/f.o
+# An object with the record and no symbol table (objcopy --strip-all
+# keeps the note): its table cannot be read, refused (P2-6).
+objcopy --strip-all drv/f.o drv/fs.o || fail "objcopy --strip-all"
+if readelf -S drv/fs.o | grep -qF .note.vcc.unit && ! readelf -S drv/fs.o | grep -qF .symtab; then
+  unck "a stale record carried by an object with no symbol table" "the symbol table of an object carrying its record cannot be read" drv/u.o drv/fs.o
+else fail "objcopy --strip-all did not keep the note and drop .symtab"; fi
+# The records judged are the inputs' (settled item 25 of #1068, P2-4),
+# not the output's: a link to /dev/null, and one whose script discards
+# the notes, with the stale record in an object with a common row.
+UO=/dev/null unck "a link to /dev/null, a stale record carried by an object with a common row" "an object carrying its record has a common symbol" drv/u.o drv/fc.o
+UO=/dev/null unck "a link to /dev/null, a stale record, its object with no common row" note drv/u.o drv/f.o
+printf 'SECTIONS { /DISCARD/ : { *(.note.vcc.unit) } } INSERT AFTER .text;\n' > drv/drop-notes.ld
+unck "a script that discards the notes, a stale record carried by an object with a common row" "an object carrying its record has a common symbol" drv/u.o drv/fc.o -Wl,-T,drv/drop-notes.ld
+# Only the occurrences the link included are judged (P2-5): fc.o, with
+# f's record and a common, in an archive the link takes nothing from,
+# beside the stale, common-free f.o, is not; taken (nx.o needs x), it is.
+rm -f drv/libfc.a; ar rcs drv/libfc.a drv/fc.o || fail "ar libfc.a"
+printf 'extern int x;\nint g(void) { return x; }\n' > drv/nx.c && gcc -c drv/nx.c -o drv/nx.o || fail "gcc nx.c"
+unck "a stale f.o, and fc.o (its record, a common) in an archive the link takes nothing from" note drv/u.o drv/f.o drv/libfc.a
+unck "fc.o (a stale record, a common) taken from an archive" "an object carrying its record has a common symbol" drv/u.o drv/nx.o drv/libfc.a
+# Without a map the driver can read (-Map=-: on standard output), every
+# member counts as possibly included, and the refusal says why.
+unck "-Map=-, a stale f.o, and fc.o in an archive the link takes nothing from" "so every archive member carrying its record counts as possibly included" drv/u.o drv/f.o drv/libfc.a -Wl,-Map=-
+# The user's -Map is the map ld writes for the link (the driver's private
+# one, copied): the same bytes as the host gcc's link with that -Map.
+for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
+  rm -f drv/user.map drv/ref.map
+  if "$LCC" -v $shape drv/u.o drv/f.o drv/libfc.a -Wl,-Map=drv/user.map -o drv/app > drv/app.out 2>&1; then
+    cmd=$(grep -F -- '-Map=' drv/app.out | grep -F '"-Xlinker"' | head -1 | sed -e 's/ "-Xlinker" "-Map=[^"]*"//' -e 's/"-Wl,-Map=drv\/user.map"/"-Wl,-Map=drv\/ref.map"/')
+    if [ -n "$cmd" ] && eval "$cmd" > /dev/null 2>&1 && cmp -s drv/user.map drv/ref.map; then
+      pass "unchecked scope ($shape): the user's -Map, with the driver's private map, is the host link's map"
+    else fail "unchecked scope ($shape): the user's -Map: [$cmd] $(cmp drv/user.map drv/ref.map 2>&1 | head -c 200)"; fi
+  else fail "unchecked scope ($shape): the link with -Map: $(head -c 300 drv/app.out)"; fi
+done
 
 trailer
 [ "$nfail" -eq 0 ]

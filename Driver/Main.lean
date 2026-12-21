@@ -817,17 +817,33 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Only a link the check reads the map of gets the private one (PR 61's
   -- fourth review): one outside its scope keeps the user's map as asked.
   let readsMap := exe && unchecked.isNone && !o.dryRun
+  let printsMap := ld.any (fun a => ["-M", "-print-map", "--print-map"].contains (a.name?.getD "")) || userMap == some "-"
+  -- The last of `--no-print-map-discarded` and `--print-map-discarded`.
+  let pmd := ld.filterMap fun a => match a.name? with
+    | some n => if ["-no-print-map-discarded", "--no-print-map-discarded"].contains n then some false
+      else if ["-print-map-discarded", "--print-map-discarded"].contains n then some true else none
+    | none => none
+  -- A link outside the check's scope whose pre-scan found records in an
+  -- archive's members gets the private map too (settled item 25 of
+  -- #1068), for which members it included (`UnitRecord.selectedOwners`),
+  -- copied to the user's `-Map` as ld wrote it; not with a map the
+  -- driver cannot read (on standard output, a name with '%', the
+  -- discarded sections left out), where every member counts as possibly
+  -- included.
+  -- A user's map named by a directory, which ld names after the output,
+  -- is left to ld too.
+  let userMapIsDir ← match userMap with
+    | some m => System.FilePath.isDir m
+    | none => pure false
+  let uncheckedMap := exe && unchecked.isSome && !o.dryRun && pre.owners.any (·.member.isSome) &&
+    !printsMap && !userMap.any (·.contains '%') && !userMapIsDir && pmd.getLast? != some false
   if readsMap then
-    if ld.any (fun a => ["-M", "-print-map", "--print-map"].contains (a.name?.getD "")) || userMap == some "-" then
+    if printsMap then
       die "lean-cc: a checked link reads the linker's map to know which inputs it included; a map printed on standard output (-Wl,-M, --print-map, -Map=-) is not supported with it; name a map file (-Wl,-Map=FILE)"
     -- The map must name every input the link included, those it
     -- discarded whole too, for the records to be counted against them
     -- (#467's seventh review): `--no-print-map-discarded` (the last of
     -- it and `--print-map-discarded` wins) hides them.
-    let pmd := ld.filterMap fun a => match a.name? with
-      | some n => if ["-no-print-map-discarded", "--no-print-map-discarded"].contains n then some false
-        else if ["-print-map-discarded", "--print-map-discarded"].contains n then some true else none
-      | none => none
     if pmd.getLast? == some false then
       die "lean-cc: a checked link reads the input sections the link discarded from the linker's map; --no-print-map-discarded, which leaves them out, is not supported with it"
     -- ld 2.39 reads no `%` in a map's name, newer ones replace it by the
@@ -849,7 +865,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- `TMPDIR`'s path has one (#378's seventeenth review).
     -- Each directory is registered as soon as it is made (#442's first
     -- review: the one with `%` too, until it is removed).
-    let mapDir ← if readsMap then do
+    let mapDir ← if readsMap || uncheckedMap then do
         let d ← mkTempDir
         scratchDirs.modify (·.push d)
         if d.contains '%' then
@@ -863,11 +879,13 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     let mapFile := mapDir.map (· ++ "/link.map")
     -- Where the driver copies the private map to, for a link whose map it
     -- reads (`mapFile`, which ld writes): the user's effective `-Map`
-    -- operand, which ld does not write in this link. Only a staged link
+    -- operand, which ld does not write in this link. A staged link
     -- reads the map (`readsMap`), and it refuses a map named by a
-    -- directory (`checkStagedLink`); a link whose map the driver does not
-    -- read passes `-Map` to ld, which writes it itself (#378's sixth to
-    -- eleventh reviews).
+    -- directory (`checkStagedLink`); a link outside the check's scope
+    -- reads it only for its archives' members (`uncheckedMap`), never
+    -- with a map named by a directory; a link whose map the driver does
+    -- not read passes `-Map` to ld, which writes it itself (#378's sixth
+    -- to eleventh reviews).
     let userMapDest := if mapFile.isSome then userMap else none
     -- A link that is not staged writes its output in place: its records are
     -- read only if this link produced it (PR 61's first review: a linker
@@ -943,48 +961,74 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- `-fvcc-require-image-check` refused it before it ran.
         if let some why := unchecked then
           -- Unless one of its units has a common definition (settled items
-          -- 22 and 23 of #1068): the recorded units are replayed for that
-          -- alone, and one that has a common refuses the link
-          -- (`CheckImage.uncheckedCommonRefusal`). A unit whose replay
-          -- fails is judged by its owners' symbol tables, which the
-          -- pre-scan read (`Prescan.owners`): a common row in any, a table
-          -- that cannot be read, or no object (a note in assembly this link
-          -- assembles), refuses it (`commonUnchecked`); otherwise the note,
-          -- as before.
+          -- 22, 23 and 25 of #1068; `CheckImage.uncheckedVerdict`): the
+          -- recorded units are replayed for that alone, and one that has a
+          -- common refuses the link. A unit whose replay fails is judged by
+          -- its included owners' symbol tables, which the pre-scan read
+          -- (`Prescan.owners`): a common row in any, a table that cannot be
+          -- read, or no object (a note in assembly this link assembles),
+          -- refuses it (`commonUnchecked`); otherwise the note, as before.
           -- The output, written in place (the link is not staged), is
           -- removed on a refusal, as for a unit the scan missed (not a
           -- discarding output, /dev/null).
           let refuse {α : Type} (m : String) : IO α := do
             if !discard && (← System.FilePath.pathExists path) then IO.FS.removeFile path
             die m
-          let failed (r unit e : String) : IO Unit := do
-            if let some m := CheckImage.uncheckedOwnersRefusal out why unit e (pre.owners.filter (·.1 == r) |>.map (·.2)) then
-              refuse m
-          let mut seen : Array Target.ImageCheck.CompiledUnit := (here.map fun u => CUnit.unitOfObj u.path u.obj).toArray
-          for (r, _) in CheckImage.recordCounts extra do
+          -- The records to judge are the pre-scan's, of the occurrences
+          -- the link included (settled item 25 of #1068): not the
+          -- output's notes, which a link to /dev/null or a script that
+          -- discards them does not keep; an archive's member by the
+          -- private map (`uncheckedMap`), or, without one that can be
+          -- read, possibly included, and so judged.
+          let mapNames ← if !uncheckedMap then pure none else
+            match mapFile with
+            | none => pure none
+            | some mf => do
+              let text ← try some <$> IO.FS.readFile mf catch _ => pure none
+              pure <| text.bind fun t => match UnitRecord.mapOwners t with
+                | .ok ns => if ns.isEmpty then none else some ns
+                | .error _ => none
+          let rows ← UnitRecord.selectedOwners pre.owners mapNames
+          let unsure := if mapNames.isNone && rows.any (·.member.isSome) then
+              some "and the link has no map the driver can read (-M or --print-map, -Map=-, a '%' in the map's name, a map named by a directory, --no-print-map-discarded, or a map that cannot be read), so every archive member carrying its record counts as possibly included"
+            else none
+          let mut recs : Array (String × List (Option Bool) × Option String) := #[]
+          for r in (rows.map (·.record)) ++ extra do
+            if here.any (·.record == r) || recs.any (·.1 == r) then continue
+            let own := rows.filter (·.record == r)
+            -- A record of the output that no included occurrence carries
+            -- is judged by every occurrence the pre-scan found.
+            let own := if own.isEmpty then pre.owners.filter (·.record == r) else own
+            recs := recs.push (r, own.map (·.verdict), if own.any (·.member.isSome) then unsure else none)
+          let replay (r : String) : IO CheckImage.UncheckedReplay := do
             if CheckImage.frozenNote r then
-              let fz ← match UnitRecord.decodeFrozen r with
-                | .ok fz => pure (some fz)
-                | .error e => failed r "(a frozen unit)" e; pure none
-              let some fz := fz | continue
-              let mut found : Option Backend.X64.Obj := none
-              for f in o.frozenRecords do
-                let some text ← (try pure (some (← IO.FS.readFile f)) catch _ => pure none) | continue
-                if let .ok sc := (CheckImage.replaySidecar versionString f text).2 then
-                  if sc.note == fz then found := some sc.ob
-              match found with
-              | some ob => seen := seen.push (CUnit.unitOfObj s!"{fz.root}/{fz.path}" ob)
-              | none => failed r s!"{fz.root}/{fz.path}" "no -fvcc-frozen-record= AST record replays its note"
-              continue
+              match UnitRecord.decodeFrozen r with
+              | .error e => return .failed "(a frozen unit)" e
+              | .ok fz =>
+                let mut found : Option Backend.X64.Obj := none
+                for f in o.frozenRecords do
+                  let some text ← (try pure (some (← IO.FS.readFile f)) catch _ => pure none) | continue
+                  if let .ok sc := (CheckImage.replaySidecar versionString f text).2 then
+                    if sc.note == fz then found := some sc.ob
+                return match found with
+                  | some ob => .unit (CUnit.unitOfObj s!"{fz.root}/{fz.path}" ob)
+                  | none => .failed s!"{fz.root}/{fz.path}" "no -fvcc-frozen-record= AST record replays its note"
             match UnitRecord.decode r with
-            | .error e => failed r (UnitRecord.recordName r) e
+            | .error e => return .failed (UnitRecord.recordName r) e
             | .ok d =>
-              match ← CUnit.compileRecorded mkTempDir d with
-              | .error e => failed r d.path e
-              | .ok (_, ob, same) =>
-                if same then seen := seen.push (CUnit.unitOfObj d.path ob)
-                else failed r d.path "it recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled"
-          if let some e := CheckImage.uncheckedCommonRefusal out why seen.toList then refuse e
+              -- A replay that throws (its scratch directory or script
+              -- cannot be made, or removed) is a failed one too, decided
+              -- after its cleanup (`withReplayCpp`'s `finally`; #1115's
+              -- sixth review).
+              let res ← try CUnit.compileRecorded mkTempDir d
+                catch ex => pure (.error s!"its replay failed: {ex}")
+              return match res with
+                | .error e => .failed d.path e
+                | .ok (_, ob, same) =>
+                  if same then .unit (CUnit.unitOfObj d.path ob)
+                  else .failed d.path "it recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled"
+          let here' := here.map fun u => CUnit.unitOfObj u.path u.obj
+          if let some e ← CheckImage.uncheckedVerdict out why here' recs.toList replay then refuse e
           IO.eprintln (uncheckedNote out why)
           return
         -- Every input the link included (its map) keeps its records in the

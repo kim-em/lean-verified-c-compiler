@@ -1350,17 +1350,28 @@ as `link`'s are.
 
 **Links outside the check's scope** (`Driver.uncheckedReason`: an
 executable's `-z lazy` or `-static` link with the host C library; settled
-items 22 and 23). No `Problem` is reached, since the check is not run;
-the driver refuses instead, so that a unit with a common is never only
-noted. A unit compiled in the invocation, or a recorded one whose replay
-succeeds, with a common-form definition is refused by name
-(`CheckImage.uncheckedCommonRefusal`). A recorded unit whose replay fails
-(its record does not decode, a frozen record has no matching AST record,
-it does not compile, or it compiles to other assembly) is judged by the
-objects of the link's inputs that carry its record, read by the
-pre-scan (`UnitRecord.prescan`, through `CheckImage.commonRowsOf`, the
-reader of section 4) with no replay: a `SHN_COMMON` row in any of them,
-a symbol table that cannot be read, a record in assembly the link
+items 22, 23 and 25). No `Problem` is reached, since the check is not
+run; the driver refuses instead, so that a unit with a common is never
+only noted (`CheckImage.uncheckedVerdict`). The units judged are those
+compiled in the invocation and the records of the occurrences the link
+included (`UnitRecord.selectedOwners`), not the output's notes: every
+object on the command line and assembly the link assembles, and an
+archive's member the link's map names (the driver's private map, which
+such a link gets when its pre-scan found records in an archive's
+members, copied byte for byte to a user's `-Map`). With no map the
+driver can read (`-M` or `--print-map`, `-Map=-`, a `%` in the map's
+name, a map named by a directory, `--no-print-map-discarded`, or one
+that cannot be read), every member counts as possibly included (item 25
+(d), failing closed; the refusal says so). A unit, compiled here or a
+recorded one whose replay succeeds, with a common-form definition is
+refused by name (`CheckImage.uncheckedCommonRefusal`). A recorded unit
+whose replay fails (its record does not decode, a frozen record has no
+matching AST record, it does not compile, it compiles to other assembly,
+or the replay throws) is judged by the included objects that carry its
+record, read by the pre-scan (`UnitRecord.prescan`, through
+`CheckImage.commonRowsOf`, the reader of section 4) with no replay: a
+`SHN_COMMON` or `SHN_X86_64_LCOMMON` row in any of them, a symbol table
+that cannot be read or is absent, a record in assembly the link
 assembles (no object), or no such object at all, refuses
 (`commonUnchecked`, `CheckImage.uncheckedOwnersRefusal`); otherwise the
 link gets today's note, unchanged. A checked link never reads this.

@@ -4118,14 +4118,27 @@ error (`Driver.uncheckedNote`), never silently, and
 `-fvcc-require-image-check` refuses such a link before any step of the
 build runs (docs/DRIVER.md has the order).
 Neither is only noted when it may hold a unit with a common symbol
-(#1068, settled items 22 and 23): a unit compiled in the invocation or a
-recorded unit whose replay succeeds, with a common-form definition, is
-refused by name; a recorded unit whose replay fails is refused
-(`commonUnchecked`) unless every object of the inputs carrying its
-record has a readable symbol table with no `SHN_COMMON` row (a record in
-assembly the link assembles, or in no object, refuses). The trusted
-parts are the pre-scan's walk (`UnitRecord.scanCommons`) and the
-symbol-table reader it uses (`Driver.CommonEvidence.readRelObj`).
+(#1068, settled items 22, 23 and 25): a unit compiled in the invocation
+or a recorded unit whose replay succeeds, with a common-form definition,
+is refused by name; a recorded unit whose replay fails, or throws, is
+refused (`commonUnchecked`) unless every included object of the inputs
+carrying its record has a symbol table, readable, with no `SHN_COMMON`
+or `SHN_X86_64_LCOMMON` row (a record in assembly the link assembles, or
+in no object, refuses). The records judged are the pre-scan's, of the
+inputs the link included, not the output's notes: every object on the
+command line, and an archive's member when the link's map names it (the
+driver's private map, copied byte for byte to a user's `-Map`). A narrow
+exception (settled item 25 (d)) fails closed: with no map the driver can
+read, every member carrying the record counts as possibly included, so
+such a link with a failing replay and a possibly included common is
+refused though GNU ld would not have taken that member. Its cases:
+`-M` or `--print-map`, `-Map=-`, a `%` in the user's map name, a user's
+map named by a directory, `--no-print-map-discarded`, and a private map
+that cannot be read. The trusted parts are the pre-scan's walk
+(`UnitRecord.scanCommons`), the selection (`UnitRecord.selectedOwners`,
+by the map's names, `UnitRecord.mapOwners`), the verdict
+(`CheckImage.uncheckedVerdict`) and the symbol-table reader it uses
+(`Driver.CommonEvidence.readRelObj`, through `CheckImage.commonRowsOf`).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
 build fails, it does not pass unchecked. A PIE is not missed: the
