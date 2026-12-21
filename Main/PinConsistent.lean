@@ -101,9 +101,10 @@ The lemma is stated for `compileObj` and not for an arbitrary
   `compileObj` refuses units that use such an object: the intake's
   `Typed` asks every used global for a size (`startSize_of`). -/
 theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {commons : List (_root_.Label × Nat)} {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {st : Link.Linked.Stack}
     {s₀ : MachineState} {m : C.Mem}
-    (hL : LinkedFrom compileObj units bases foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
+    (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
     (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
     (hm : C.InitMem (srcOf .x86_64_linux units) m) (hi : ImageMem units (srcOf .x86_64_linux units) L s₀ m) :
     ∃ pl, C.Mem.Consistent (pin units (srcOf .x86_64_linux units) L m) pl := by
@@ -114,8 +115,9 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
-  have hga := Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI
-  have hWF := layout_wf hp hb hbs hl hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI hga (vols_in hp hb hbs hf hl hwf hld))
+  have hlo := linkOut_of_pipeline hp hf hl
+  have hga := Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI
+  have hWF := layout_wf hp hb hbs hlo hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI hga (vols_in hp hb hbs hf hl hwf hld))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
     intro P hP'
@@ -153,9 +155,10 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
 startup or has a consistent placement**, under the premises of the main
 theorems for `Compile.compileObj` at x86-64 Linux (`pin_consistent`). -/
 theorem imageStart_consistent {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {commons : List (_root_.Label × Nat)} {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {st : Link.Linked.Stack}
     {s₀ : MachineState} {c₀ : C.State × List C.Event}
-    (hL : LinkedFrom compileObj units bases foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
+    (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
     (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
     (hc : ImageStart units (srcOf .x86_64_linux units) L s₀ c₀) :
     c₀.1 = .wrong ∨ ∃ m, c₀.1 = .wait [] m ∧ ∃ pl, C.Mem.Consistent m pl := by
@@ -169,9 +172,9 @@ initial states of `ImageStart` may assume their disjunction: it still
 has to rule out the `.wrong` starts (an undefined static initialiser),
 and may use a consistent placement for the `.wait [] m` starts. -/
 example (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
-    (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
-    (s₀ : MachineState)
-    (hL : LinkedFrom compileObj units bases foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
+    (commons : List (_root_.Label × Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+    (st : Link.Linked.Stack) (s₀ : MachineState)
+    (hL : LinkedFrom compileObj units bases commons foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
     (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
     (hA : ∀ x, Open.footprint L st (ifaceOf .x86_64_linux units) x → E.imageArea x)
     (hsafe : ∀ c₀, ImageStart units (srcOf .x86_64_linux units) L s₀ c₀ →
@@ -183,7 +186,10 @@ example (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List
           (bt.SameBy (abiRel (ifaceOf .x86_64_linux units) L st) bs ∨
             (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel (ifaceOf .x86_64_linux units) L st) tr) ∨
             ∃ tt tr, bt = .fault tt ∧ Chop (abiRel (ifaceOf .x86_64_linux units) L st) tt tr ∧ bs.HasPrefix tr) :=
-  compile_safe prof E units bases foreign envRet L st s₀ hL hwf hld hA
-    fun c₀ hc => hsafe c₀ hc (imageStart_consistent hL hwf hld hc)
+  by
+    have h := srcAt_of_linkedFrom hL Target.x86_64_linux
+    have hs := compile_safe prof E units bases commons foreign envRet L st s₀ hL (h ▸ hwf)
+    rw [h] at hs
+    exact hs hld hA fun c₀ hc => hsafe c₀ hc (imageStart_consistent hL hwf hld hc)
 
 end VerifiedCC.Main
