@@ -4828,10 +4828,10 @@ done
 # fn-ptr (scripts/tracker/unblockers.toml): each fixture's node and
 # line. From the loop's run.
 vr="a pointer to a function type: it points to a variadic function type"
-for t in "fnptr-member:12:the lvalue conversion has type" "fnptr-member-addr:11:'&' has type" \
-         "fnptr-member-assign:8:an assignment has type" "fnptr-member-call:9:the called pointer has type" \
-         "fnptr-member-init-auto:11:the lvalue conversion has type" "fnptr-member-init-nested:10:the function-to-pointer decay has type" \
-         "fnptr-member-arr:12:the function-to-pointer decay has type"; do
+for t in "fnptr-member:11:the lvalue conversion has type" "fnptr-member-addr:9:'&' has type" \
+         "fnptr-member-assign:7:an assignment has type" "fnptr-member-call:8:the called pointer has type" \
+         "fnptr-member-init-auto:9:the lvalue conversion has type" "fnptr-member-init-nested:9:the function-to-pointer decay has type" \
+         "fnptr-member-arr:11:the function-to-pointer decay has type"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}; e="$out/reject-$n.c.err"
   f="$root/tests/intake/reject/$n.c"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "points to a variadic function type"; then
