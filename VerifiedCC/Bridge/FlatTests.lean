@@ -221,7 +221,7 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
   | 8 => .mk (.int .long) {} none
   | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
 
-def slot0 : SlotDecl := { id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }
+def slot0 : SlotDecl := { id := 0, size := 4, align := 4, type := slotTy 4 }
 
 def fSym : C.Sym := ⟨none, "f"⟩
 def gSym : C.Sym := ⟨none, "g"⟩
@@ -1473,7 +1473,7 @@ stack pointer and the frame's outgoing area `O` below that, and `free`
 of the newest segment restores the bottom entry's mark. -/
 
 /-- `f` with dynamic slots 1 and 2. -/
-def dFun : Func := { fFun with dyns := [⟨1, true⟩, ⟨2, true⟩] }
+def dFun : Func := { fFun with dyns := [⟨1⟩, ⟨2⟩] }
 
 /-- A 32-byte frame with static slot 0 at offset 16 and an extra entry
 for the dynamic slot 1 at the same offset, which only static slots use
@@ -1568,7 +1568,7 @@ theorem vla_second_instance :
 
 /-- `f` with slot 0 declared both static and dynamic, and a live
 dynamic entry for it at `0x1FF00`. -/
-def cdFun : Func := { dFun with dyns := [⟨0, true⟩, ⟨1, true⟩] }
+def cdFun : Func := { dFun with dyns := [⟨0⟩, ⟨1⟩] }
 def cAct : FAct := { dAct 4 with fn := cdFun, dyn := [⟨some 0, 0x1FF00, 4, 0x1FFE0⟩] }
 
 /-- The lookup is static-first: a slot declared static resolves by its
@@ -1820,7 +1820,7 @@ theorem live_extents :
 
 /-- `f` with dynamic slots 1, 2 and 3, and three live one-byte
 instances, slot 3 newest. -/
-def dFun3 : Func := { dFun with dyns := [⟨1, true⟩, ⟨2, true⟩, ⟨3, true⟩] }
+def dFun3 : Func := { dFun with dyns := [⟨1⟩, ⟨2⟩, ⟨3⟩] }
 def e1 : FDyn := ⟨some 1, 0x1FFD0, 1, 0x1FFE0⟩
 def e2 : FDyn := ⟨some 2, 0x1FFC0, 1, 0x1FFD0⟩
 def e3 : FDyn := ⟨some 3, 0x1FFB0, 1, 0x1FFC0⟩
@@ -2235,7 +2235,7 @@ theorem slot_above_area :
 /-- `g` with a dynamic slot whose sole `dynAlloc` is in a successor
 block of the entry. -/
 def gDynB : Func :=
-  { gFun with dyns := [⟨1, true⟩],
+  { gFun with dyns := [⟨1⟩],
               blocks := [(0, { params := [], body := [], term := .jump ⟨1, []⟩ }),
                 (1, { params := [], body := [.dynAlloc 1 (.temp ⟨3⟩)], term := .ret none [1] })] }
 

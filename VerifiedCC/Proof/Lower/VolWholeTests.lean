@@ -15,8 +15,9 @@ with `volRanges` computed:
   qualifier on its elements) and `volatile int[2][3]`: `hasVolatile`
   and an object size hold (`decide`), so `volRanges_whole` gives all
   their bytes; for the two arrays the ranges computed by `decide` are
-  all the bytes too; for each of the three, the last byte is a hit
-  (`volHit_wholeRange`);
+  all the bytes too; for each of the three, every bit of the last byte
+  is volatile in the typed blocks' sense (`C.VolatileAt`, by
+  `volatileAt_of_coversB`, its coverage decided);
 * the control `int[3]`: no volatile part, and no volatile bytes;
 * `hasVolatile_of_compat`: `volatile int[]` is compatible with
   `volatile int[3]` (C17 6.7.6.2p6), and has a volatile part, which the
@@ -51,13 +52,16 @@ theorem vArr2_whole : volRanges T #[] 24 vArr2 = wholeRange 24 := volRanges_whol
 /-- The computed ranges are all the bytes. -/
 theorem vArr_computed : volRanges T #[] 12 vArr = [(0, 12)] ∧ volRanges T #[] 24 vArr2 = [(0, 24)] := by decide
 
-/-- The last byte of each is volatile. -/
-theorem vInt_last : VolHit (volRanges T #[] 4 vInt) 3 1 := by
-  rw [vInt_whole]; exact volHit_wholeRange (by decide)
-theorem vArr_last : VolHit (volRanges T #[] 12 vArr) 11 1 := by
-  rw [vArr_whole]; exact volHit_wholeRange (by decide)
-theorem vArr2_last : VolHit (volRanges T #[] 24 vArr2) 23 1 := by
-  rw [vArr2_whole]; exact volHit_wholeRange (by decide)
+/-- Each of the three as a declared type, with no composites or enumerations. -/
+def objOf (t : QualType) : ObjType := ⟨T, 0, #[], #[], t⟩
+
+/-- The last byte of each is volatile, every bit of it (`C.VolatileAt`). -/
+theorem vInt_last {k : Nat} (hk : k < 8) : VolatileAt (objOf vInt) 4 3 k :=
+  volatileAt_of_coversB (by decide) (by decide) (by decide) (by decide) hk
+theorem vArr_last {k : Nat} (hk : k < 8) : VolatileAt (objOf vArr) 12 11 k :=
+  volatileAt_of_coversB (by decide) (by decide) (by decide) (by decide) hk
+theorem vArr2_last {k : Nat} (hk : k < 8) : VolatileAt (objOf vArr2) 24 23 k :=
+  volatileAt_of_coversB (by decide) (by decide) (by decide) (by decide) hk
 
 /-- The control has no volatile part and no volatile bytes. -/
 theorem pArr_none : hasVolatile pArr = false ∧ volRanges T #[] 12 pArr = [] := by decide
