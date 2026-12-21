@@ -2,65 +2,28 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Decimal
+import TrackerTheorems.Gcdkr.Model
+import TrackerTheorems.Text
+import TrackerTheorems.Math.Decimal
 
 /-!
-# gcdkr: the output the program is meant to write
+# gcdkr: the fact about the model
 
-The specification of `gcdkr.c` in Lean, with no reference to how the C
-code computes it. `entry i j` is the text of the table's entry for `i`
-and `j`: `Nat.gcd i j` in decimal (`Common.decimal`), then a newline
-after the last column (`j = 12`) and a space otherwise; `rowText i k` is
-the first `k` entries of row `i`, and `table k` the first `k` rows, each
-of 12 entries. `lcmTo n` is the least common multiple of `1` to `n`, the
-fold of `Nat.lcm` from 1. `rowSum i k` is the sum of `Nat.gcd i j` for
-`j` from 1 to `k`, and `gcdSum J k` the sum of `rowSum i J` for `i` from
-1 to `k`. `output` is what `main` passes to `putchar`: the 12 rows, then
-`lcmTo 40` in decimal and a newline, then `gcdSum 300 3000` in decimal
-and a newline.
-
-The statements state one fact about it, its line 12
-(`output_line12`: `5342931457063200`, the least common multiple of 1 to
-40). Its proof evaluates the table and `lcmTo 40` (`output_cons`), not
-the sum, whose 900000 terms the kernel is never asked to add: `output`
-is the table, the multiple's line and the rest, whatever the rest is.
+Line 12 of `outputS` is `5342931457063200` (`output_line12`): the least
+common multiple of 1 to 40. Its proof evaluates the table and `lcmTo 40`
+(`output_cons`), not the sum, whose 900000 terms the kernel is never
+asked to add: `output` is the table, the multiple's line and the rest,
+whatever the rest is. `outputS`'s characters are bytes (`output_bytes`).
+The bounds the proofs of the C code use (`lcmTo_lt`: every `lcmTo n` for
+`n ≤ 40` fits an `unsigned long`; `gcdSum_le`, `rowSum_le`) are here
+too. The module imports only the model, `TrackerTheorems/Text.lean` and
+`TrackerTheorems/Math/Decimal.lean` (docs/design/TRACKER-THEOREMS.md,
+section 10.1).
 -/
 
 namespace TrackerTheorems.Gcdkr
 
-open TrackerTheorems.Common
-
-/-- **The text of the table's entry for `i` and `j`**: `gcd i j` in
-decimal, then a newline after the last column and a space otherwise. -/
-def entry (i j : Nat) : List Char := decimal (Nat.gcd i j) ++ [if j = 12 then '\n' else ' ']
-
-/-- The first `k` entries of row `i`. -/
-def rowText (i : Nat) : Nat → List Char
-  | 0 => []
-  | k + 1 => rowText i k ++ entry i (k + 1)
-
-/-- The first `k` rows of the table, each of 12 entries. -/
-def table : Nat → List Char
-  | 0 => []
-  | k + 1 => table k ++ rowText (k + 1) 12
-
-/-- **The least common multiple of `1` to `n`**. -/
-def lcmTo : Nat → Nat
-  | 0 => 1
-  | n + 1 => Nat.lcm (lcmTo n) (n + 1)
-
-/-- The sum of `gcd i j` for `j` from 1 to `k`. -/
-def rowSum (i : Nat) : Nat → Nat
-  | 0 => 0
-  | k + 1 => rowSum i k + Nat.gcd i (k + 1)
-
-/-- The sum of `rowSum i J` for `i` from 1 to `k`. -/
-def gcdSum (J : Nat) : Nat → Nat
-  | 0 => 0
-  | k + 1 => gcdSum J k + rowSum (k + 1) J
-
-/-- **The output the program is meant to write** (module documentation). -/
-def output : List Char := table 12 ++ (decimal (lcmTo 40) ++ ['\n']) ++ (decimal (gcdSum 300 3000) ++ ['\n'])
+open TrackerTheorems.Common TrackerTheorems.Text
 
 /-! ### Bounds -/
 
@@ -120,9 +83,9 @@ theorem output_cons : ∃ P rest, output = P ++ '\n' :: (decimal (lcmTo 40) ++ '
   rw [hP]
   simp only [List.append_assoc, List.cons_append, List.nil_append]
 
-/-- **Line 12 of `output`** is `5342931457063200`: the least common
+/-- Line 12 of `output` is `5342931457063200`: the least common
 multiple of 1 to 40. -/
-theorem output_line12 : Piece '\n' 12 "5342931457063200" output := by
+theorem output_line12L : Piece '\n' 12 "5342931457063200" output := by
   obtain ⟨P, rest, h, hl⟩ := output_cons
   have hn : '\n' ∉ decimal (lcmTo 40) := by rw [lcmTo_40]; decide
   unfold Piece
@@ -156,7 +119,16 @@ theorem table_bytes (k : Nat) : Bytes (table k) := by
   | succ k ih => exact bytes_append ih (rowText_bytes _ _)
 
 /-- `output`'s characters are bytes. -/
-theorem output_bytes : Bytes output :=
+theorem output_bytesL : Bytes output :=
   bytes_append (bytes_append (table_bytes _) (bytes_decimal_nl _)) (bytes_decimal_nl _)
+
+/-- **Line 12 of `outputS`** is `5342931457063200`: the least common
+multiple of 1 to 40. -/
+theorem output_line12 : Text.Piece '\n' 12 "5342931457063200" outputS.toList := by
+  rw [outputS_toList]; exact output_line12L
+
+/-- `outputS`'s characters are bytes. -/
+theorem output_bytes : Text.Bytes outputS.toList := by
+  rw [outputS_toList]; exact output_bytesL
 
 end TrackerTheorems.Gcdkr

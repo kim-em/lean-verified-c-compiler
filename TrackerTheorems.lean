@@ -263,7 +263,8 @@ import TrackerTheorems.Revcast.Theorem
 import TrackerTheorems.Revcast.Machine
 import TrackerTheorems.Gcdkr.Program
 import TrackerTheorems.Gcdkr.Spec
-import TrackerTheorems.Gcdkr.Output
+import TrackerTheorems.Gcdkr.Model
+import TrackerTheorems.Gcdkr.Math
 import TrackerTheorems.Gcdkr.PrintBody
 import TrackerTheorems.Gcdkr.PrintFacts
 import TrackerTheorems.Gcdkr.Print
