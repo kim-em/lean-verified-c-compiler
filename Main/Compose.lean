@@ -87,7 +87,8 @@ SSA construction's (`Ssa.correct`) are `Cfg.Ok` of each linearised unit
 and its blocks' distinct parameters (`Linearise.noParams`). The passes'
 (`Opt.run_refines`) are `Opt.Pre` of each of the middle end's units
 (`pre_passInputs`: `Proof.Opt.pre_middle` from `Lc.Ok` and `progExtra`'s
-slot sizes through the headers) and the startup facts `Opt.Start`
+slot sizes through the headers), `Cfg.SsaInt` of each of them
+(`ssaInt_passInputs`: `Proof.Opt.ssaInt_middle`, from `Lc.Ok`) and the startup facts `Opt.Start`
 (`start_of_initRel`, from `InitRel` and `C.InitMem`). The
 bridge's premises (`Bridge.Correct`, lane C), on the units after the
 passes, are `Bridge.ProgOk`
@@ -295,6 +296,13 @@ theorem pre_passInputs {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit}
   intro p hp'
   obtain ⟨u, U, hU, rfl⟩ := mem_passInputs hp'
   exact pre_middle_of hp hU
+
+/-- `Cfg.SsaInt` of the passes' inputs of a pipeline (`passInputs`). -/
+theorem ssaInt_passInputs {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) : ∀ p ∈ passInputs (units.map (·.1)) lcs, Cfg.SsaInt p.2 := by
+  intro p hp'
+  obtain ⟨u, U, hU, rfl⟩ := mem_passInputs hp'
+  exact Proof.Opt.ssaInt_middle (hp.2.2.2.2.1 U (List.mem_of_getElem? hU))
 
 /-- `Pre` of the units after the passes (`Proof.Opt.pre_middleAt`). -/
 theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
@@ -701,7 +709,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     have hst : Proof.Opt.Start ((passInputs (units.map (·.1)) lcs).map (·.2)) (pin .x86_64_linux units L m₀) := by
       rw [passInputs_snd]; exact start_of_initRel hrel (fun b hb => hm₀.noOther b hb)
     have hrun := (Proof.Opt.run_refines (passInputs (units.map (·.1)) lcs) E (pin .x86_64_linux units L m₀)
-      (pre_passInputs hp) hst).2.1
+      (pre_passInputs hp) (ssaInt_passInputs hp) hst).2.1
     rw [passInputs_run, passInputs_snd] at hrun
     have hssa := Proof.Ssa.correct (lcs.map linearise) E hlok hlnd (pin .x86_64_linux units L m₀)
     rw [← map_middle] at hssa

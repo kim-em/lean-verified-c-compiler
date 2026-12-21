@@ -151,9 +151,13 @@ theorem voidptr_conversions : True := by
   run_tac expectEq (rejections "void *f(int *p) { return p; }") []
   run_tac expectEq (rejections "int f(void *p) { return *(int *)p; }") []
   run_tac expectEq (rejections "unsigned char f(int *p) { return *(unsigned char *)p; }") []
-  -- A member access through a type-changing conversion written inline is
-  -- refused (`slice.pun`); through a variable it is in.
-  run_tac expectEq (rejections "struct s { long a; }; long f(char *p) { return ((struct s *)(void *)p)->a; }") ["slice.pun"]
+  -- A byte member access through a type-changing conversion written
+  -- inline is refused (`slice.pun`); through a variable it is in. A wider
+  -- one is in since #361 P1 (`Slice.wideChunk`: the semantics reads the
+  -- classification only for a byte access).
+  run_tac expectEq (rejections "struct s { unsigned char a; }; unsigned char f(char *p) { return ((struct s *)(void *)p)->a; }") ["slice.pun"]
+  run_tac expectEq (rejections "struct s { unsigned char a; }; unsigned char f(char *p) { struct s *q = (struct s *)(void *)p; return q->a; }") []
+  run_tac expectEq (rejections "struct s { long a; }; long f(char *p) { return ((struct s *)(void *)p)->a; }") []
   run_tac expectEq (rejections "struct s { long a; }; long f(char *p) { struct s *q = (struct s *)(void *)p; return q->a; }") []
   run_tac expectEq (rejections "void f(void **pp, int *x) { *pp = x; }") []
   -- No code: the lowering keeps the value (`C.Conv.ptrToPtr`).
@@ -207,7 +211,7 @@ theorem voidptr_outside : True := by
   -- member, a representation), refused until subobject provenance: see
   -- `Slice.checkCondArms`.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(char *)(k ? (void *)&g.c : (void *)&g.i); }") ["slice.expr", "slice.union-addr", "slice.union-addr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned x; char f(int k) { return ((union u *)(k ? (void *)&g : (void *)&x))->c; }") ["slice.expr", "slice.expr", "slice.conv"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned x; char f(int k) { return ((union u *)(k ? (void *)&g : (void *)&x))->c; }") ["slice.expr", "slice.expr"]
   -- (Refused twice: by `C.ptrCast` for the member, `C.elemRepr` for `*q`.)
   -- Refused by slice.union-addr (#279, decision 72); see #435.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(char *)(k ? (void *)&g.c : (void *)&g.c); }") ["slice.union-addr", "slice.union-addr"]
@@ -216,7 +220,7 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, char *q) { return *(k ? &g.c : q); }") ["slice.union-addr"]
   -- A member access is classified by `C.ptrCast` (`checkMemberCondArms`;
   -- see `Slice.startsCls`).
-  run_tac expectEq (rejections "union u { unsigned i; char c; }; unsigned x; char f(int k, union u *p) { return ((union u *)(k ? (void *)p : (void *)&x))->c; }") ["slice.expr", "slice.pun", "slice.conv"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; unsigned x; char f(int k, union u *p) { return ((union u *)(k ? (void *)p : (void *)&x))->c; }") ["slice.expr", "slice.pun"]
   -- Conservative: `*q` is checked with `C.elemRepr` also as a member's
   -- operand, so arms `p` and `&g`, alike to `C.ptrCast`, are refused.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, union u *p) { return ((union u *)(k ? (void *)p : (void *)&g))->c; }") ["slice.expr"]
@@ -263,8 +267,8 @@ theorem voidptr_outside : True := by
   -- union, `C.memberBaseCast`). The member access and its `*` are refused
   -- too: their conditional, above every conversion, has an arm going
   -- through one (`Slice.convIn`).
-  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; unsigned x; char f(int k) { return *(char *)(void *)&(k ? &g : (union u *)&x)->c; }") ["slice.expr", "slice.expr", "slice.expr", "slice.conv", "slice.union-addr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; unsigned x; unsigned char f(int k) { return ((unsigned char *)(void *)(k ? &g : (union u *)&x)->b)[1]; }") ["slice.expr", "slice.expr", "slice.expr", "slice.conv", "slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; unsigned x; char f(int k) { return *(char *)(void *)&(k ? &g : (union u *)&x)->c; }") ["slice.expr", "slice.expr", "slice.expr", "slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; unsigned x; unsigned char f(int k) { return ((unsigned char *)(void *)(k ? &g : (union u *)&x)->b)[1]; }") ["slice.expr", "slice.expr", "slice.expr", "slice.union-addr"]
   -- Refused by slice.union-addr (#279, decision 72); see #435.
   run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g, h; char f(int k) { return *(char *)(void *)&(k ? &g : &h)->c; }") ["slice.union-addr"]
   -- A mixed conversion below the start of another (through `&*`): refused at
@@ -281,24 +285,26 @@ theorem voidptr_outside : True := by
   -- Refused by slice.union-addr (#279, decision 72); see #435.
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; unsigned char b[4]; }; union u g; int f(int k) { return (&*(unsigned char *)(void *)(k ? g.b : g.b))[k ? 0 : 1]; }") ["slice.union-addr", "slice.union-addr"]
   -- A conversion to a structure or union pointer of a pointer into a member
-  -- of another type, through any chain (`Slice.checkBackCast`, decision 72):
-  -- C17 6.7.2.1p15, p16 back-casts the semantics would classify as
-  -- representation accesses; refused also where no access follows it. Not
-  -- of a variable, a call's result, or a round trip to the start's type.
-  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)&g.i; }") ["slice.conv", "slice.union-addr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)(void *)&g.i; }") ["slice.conv", "slice.union-addr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)(0, (void *)&g.i); }") ["slice.conv", "slice.union-addr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u *f(union u *p) { return (union u *)&p->i; }") ["slice.conv", "slice.union-addr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; struct s { unsigned char x; }; union u g; struct s *f(void) { return (struct s *)g.b; }") ["slice.conv", "slice.union-addr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; struct s { unsigned char x; }; union u g; struct s *f(void) { return (struct s *)&g.b[1]; }") ["slice.conv", "slice.union-addr"]
+  -- of another type, through any chain: since #361's P2 (`checkBackCast`
+  -- removed) the conversion alone is in, as the same value through a
+  -- pointer variable was; an access through it is judged where it is made
+  -- (`slice.pun`, `slice.union-addr`; C17 6.7.2.1p15, p16 back-casts the
+  -- semantics classifies as representation accesses).
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)&g.i; }") ["slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)(void *)&g.i; }") ["slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)(0, (void *)&g.i); }") ["slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u *f(union u *p) { return (union u *)&p->i; }") ["slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; struct s { unsigned char x; }; union u g; struct s *f(void) { return (struct s *)g.b; }") ["slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; struct s { unsigned char x; }; union u g; struct s *f(void) { return (struct s *)&g.b[1]; }") ["slice.union-addr"]
   -- These two were also refused by `Slice.checkCompCast` until #755 PR 3:
   -- from `unsigned char *` to a union of alignment 4.
-  run_tac expectEq (reasons "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)((unsigned char *)(void *)&g.i + 0); }") ["slice.conv", "slice.union-addr"]
-  run_tac expectEq (reasons "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)((unsigned char *)(void *)&g.i + 1 - 1); }") ["slice.conv", "slice.union-addr"]
+  run_tac expectEq (reasons "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)((unsigned char *)(void *)&g.i + 0); }") ["slice.union-addr"]
+  run_tac expectEq (reasons "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)((unsigned char *)(void *)&g.i + 1 - 1); }") ["slice.union-addr"]
   run_tac expectEq (rejections "struct s { int a; }; void *malloc(unsigned long); int f(void *v) { struct s *p = (struct s *)malloc(sizeof(struct s)); struct s *q = (struct s *)v; return p->a + q->a; }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(void) { return ((union u *)(void *)&g)->c; }") []
   run_tac expectEq (rejections "struct node { int v; void *next; }; int f(struct node *n) { struct node *m = (struct node *)n->next; return m->v; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct o { struct s in; int z; }; struct o g; int f(void) { return ((struct s *)(void *)&g.in)->a; }") []
+  run_tac expectEq (rejections "struct s { unsigned char c; }; struct o { struct s in; int z; }; struct o g; unsigned char f(void) { return ((struct s *)(void *)&g.in)->c; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct o { struct s in; int z; }; struct o g; struct s *f(void) { return (struct s *)(0, (void *)&g.in); }") []
   -- A round trip through `char *`, refused by `Slice.checkCompCast` until
   -- #755 PR 3 (from `char *` to a structure of alignment 4).
@@ -306,12 +312,18 @@ theorem voidptr_outside : True := by
   -- Accesses through a type-changing conversion written inline
   -- (`slice.pun`, decision 72): see `Slice.checkCondArms`.
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return *(unsigned char *)&g.i; }") ["slice.pun", "slice.union-addr"]
-  run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[0]; }") ["slice.pun"]
+  -- A byte view of a variable of a scalar type is in since #361 P1
+  -- (`Slice.varView`): the variable is its own object, which no other
+  -- declared object overlaps; a byte view of a member, of a union member
+  -- in particular, is not (above, below).
+  run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[0]; }") []
+  run_tac expectEq (rejections "struct t { unsigned i; } y; unsigned char f(void) { return ((unsigned char *)&y.i)[0]; }") ["slice.pun"]
+  run_tac expectEq (rejections "struct t { unsigned i; } y; unsigned char f(void) { return ((unsigned char *)&y)[0]; }") ["slice.pun"]
   -- Under an index other than the literal 0, `Slice.mixedConv` judges the
   -- start in array mode (`C.arrRepr` flags every non-array address, also
   -- under `0 + 0`, which designates the byte of `g.c`), and `Slice.tcIn`
   -- finds the conversion through the pointer arithmetic.
-  run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[1]; }") ["slice.pun"]
+  run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[1]; }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned char f(void) { return ((unsigned char *)&g.c)[0 + 0]; }") ["slice.pun", "slice.union-addr"]
   run_tac expectEq (rejections "unsigned char f(int *p, int i) { return ((unsigned char *)p)[i]; }") []
   -- Pointer arithmetic below the start does not hide the conversion
@@ -321,12 +333,13 @@ theorem voidptr_outside : True := by
   -- A conversion that changes only qualifiers, also of a pointer pointee,
   -- changes no type (`identityConv`; in before the void-pointer intake).
   run_tac expectEq (rejections "int *p; int *f(void) { return *(int *const *)&p; }") []
-  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; struct s { union u u; }; struct s h; unsigned char f(void) { return ((union u *)&h)->c; }") ["slice.pun", "slice.pun", "slice.conv"]
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; struct s { union u u; }; struct s h; unsigned char f(void) { return ((union u *)&h)->c; }") ["slice.pun", "slice.pun"]
   -- The next two were also refused by `Slice.checkCompCast` until #755
   -- PR 3 (from `unsigned char *` to a union of alignment 4).
-  run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)&g + 1 - 1))->c; }") ["slice.pun", "slice.pun", "slice.conv"]
-  run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)(void *)&g.i + 1 - 1))->c; }") ["slice.pun", "slice.pun", "slice.conv", "slice.union-addr"]
-  run_tac expectEq (rejections "struct s { int a; }; int f(void *v) { return ((struct s *)v)->a; }") ["slice.pun"]
+  run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)&g + 1 - 1))->c; }") ["slice.pun", "slice.pun"]
+  run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)(void *)&g.i + 1 - 1))->c; }") ["slice.pun", "slice.pun", "slice.union-addr"]
+  run_tac expectEq (rejections "struct s { int a; }; int f(void *v) { return ((struct s *)v)->a; }") []
+  run_tac expectEq (rejections "struct s { char a; }; char f(void *v) { return ((struct s *)v)->a; }") ["slice.pun"]
   run_tac expectEq (rejections "int f(void *p) { return *(int *)p; }") []
   run_tac expectEq (rejections "unsigned x; unsigned char f(void) { unsigned char *p = (unsigned char *)&x; return p[1]; }") []
   -- Refused by slice.union-addr (#279, decision 72); see #435.
@@ -342,21 +355,23 @@ theorem voidptr_outside : True := by
   -- `char *`).
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return *(unsigned char *)(char *)(void *)&g.c; }") ["slice.pun", "slice.union-addr"]
   run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)(char *)(void *)&g)->c; }") ["slice.pun", "slice.pun"]
-  run_tac expectEq (rejections "unsigned x; unsigned char *f(void) { return &*(unsigned char *)(void *)&x; }") ["slice.pun"]
-  run_tac expectEq (rejections "unsigned x; unsigned char *f(void) { return &((unsigned char *)(void *)&x)[0]; }") ["slice.pun"]
+  -- (Since #361 P1, `&*(unsigned char *)(void *)&x` and
+  -- `&((unsigned char *)(void *)&x)[0]` are in, as byte views of a
+  -- variable, `Slice.varView`; of a member they stay out.)
+  run_tac expectEq (rejections "unsigned x; unsigned char *f(void) { return &*(unsigned char *)(void *)&x; }") []
+  run_tac expectEq (rejections "unsigned x; unsigned char *f(void) { return &((unsigned char *)(void *)&x)[0]; }") []
+  run_tac expectEq (rejections "struct t { unsigned i; } y; unsigned char *f(void) { return &*(unsigned char *)(void *)&y.i; }") ["slice.pun"]
   run_tac expectEq (rejections "int *p; int *f(int k) { return *(k ? (int **)(void *)&p : &p); }") ["slice.expr"]
-  run_tac expectEq (rejections "struct s { int a; }; struct s g; int x; int f(void) { return &g == (void *)&x; }") ["slice.conv"]
+  run_tac expectEq (rejections "struct s { int a; }; struct s g; int x; int f(void) { return &g == (void *)&x; }") []
   -- A null pointer constant converted to a structure or union pointer is
-  -- in (`Slice.nullStart`), in either operand order of an equality. C17
-  -- 6.5.9p5 converts the null pointer constant to the other operand's
-  -- type; the frontend converts the right operand to the left's type, so
-  -- `p == (void *)0` reaches `Slice.checkBackCast`. A `void *` variable on
-  -- either side is in (a direct base); `(0, v)` on the right is not.
+  -- in, in either operand order of an equality (C17 6.5.9p5 converts it to
+  -- the other operand's type; the frontend converts the right operand to
+  -- the left's), as is any `void *` operand, `(0, v)` too since #361's P2.
   run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p) { return p == (void *)0 || (void *)0 == p; }") []
   run_tac expectEq (rejections "union u { int a; }; int f(union u *p) { return p != (void *)0 && (void *)0 != p; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct s *f(void) { return (struct s *)(void *)0; }") []
   run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p, void *v) { return p == v && v == p; }") []
-  run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p, void *v) { return p == (0, v); }") ["slice.conv"]
+  run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p, void *v) { return p == (0, v); }") []
   run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p, void *v) { return (0, v) == p; }") []
   -- A null pointer converted through `char *`, refused by
   -- `Slice.checkCompCast` (which judged only the types) until #755 PR 3.
@@ -370,17 +385,24 @@ theorem voidptr_outside : True := by
   -- every permitted placement (C17 6.3.2.3p7; a value some permitted
   -- placement misaligns has no step, C-SEMANTICS `c17-129`, SemTestsR1
   -- `direct_struct_unrevealed_ub`). The rest of the intake still applies
-  -- (`slice.type`, `slice.pun`, `slice.union-addr`, `checkBackCast`'s
-  -- recognised forms).
+  -- (`slice.type`, `slice.pun`, `slice.union-addr`).
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(char *c) { return (struct s *)c; }") []
   run_tac expectEq (reasons "struct lo { char c; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") []
   run_tac expectEq (reasons "struct lo { char c; }; union hi { int x; }; union hi *f(struct lo *p) { return (union hi *)p; }") []
   -- SemTestsR1 `direct_struct_unrevealed_ub`'s source: a byte array's
   -- address read from a pointer variable is in, directly and through
-  -- `void *`; the bare decay stays `checkBackCast`'s `slice.conv`.
+  -- `void *`, and since #361's P2 the bare decay too (the same value;
+  -- `c17-129`).
   run_tac expectEq (reasons "struct S { int x; }; int f(void) { unsigned char buf[8]; unsigned char *b = buf; struct S *p = (struct S *)b; struct S *q = (struct S *)(void *)b; return (p != 0) + (q != 0); }") []
-  run_tac expectEq (reasons "struct S { int x; }; int f(void) { unsigned char buf[8]; struct S *p = (struct S *)buf; return p != 0; }") ["slice.conv"]
-  run_tac expectEq (reasons "struct S { int x; }; int f(void) { unsigned char buf[8]; struct S *p = (struct S *)(void *)buf; return p != 0; }") ["slice.conv"]
+  run_tac expectEq (reasons "struct S { int x; }; int f(void) { unsigned char buf[8]; struct S *p = (struct S *)buf; return p != 0; }") []
+  run_tac expectEq (reasons "struct S { int x; }; int f(void) { unsigned char buf[8]; struct S *p = (struct S *)(void *)buf; return p != 0; }") []
+  -- Since #361's P2, a conversion to a first member's structure type in a
+  -- builtin's operand, a static initializer's address constant, and the
+  -- direct odd-address conversion to an incomplete pointee (C17
+  -- 6.7.2.1p15, 6.6p9, 6.3.2.3p7) are in as well.
+  run_tac expectEq (rejections "struct B { int x; }; struct D { struct B b; }; struct D d = {{7}}; int f(void) { struct B out; __builtin_memcpy(&out, (struct B *)&d, sizeof out); return out.x; }") []
+  run_tac expectEq (rejections "struct B { int x; }; struct D { struct B b; }; struct D d = {{7}}; struct B *g = (struct B *)&d;") []
+  run_tac expectEq (rejections "struct opaque; static int x; struct opaque *f(void) { return (struct opaque *)((char *)&x + 1); }") []
   run_tac expectEq (reasons "struct lo { char c[4]; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") []
   run_tac expectEq (rejections "struct s { int a, b; }; struct s *f(unsigned *p) { return (struct s *)p; }") []
   run_tac expectEq (reasons "struct s { int a; }; struct s (*f(char *c))[2] { return (struct s (*)[2])c; }") ["slice.type", "slice.type"]
@@ -408,15 +430,14 @@ theorem voidptr_outside : True := by
   -- A conversion from a function pointer stays refused (`slice.type`, and
   -- a `slice.conv` of another check).
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.type", "slice.conv", "slice.type"]
-  -- `Slice.checkBackCast` no longer refuses the conversions its removed
+  -- The intake no longer refuses the conversions `Slice.checkBackCast`'s
   -- size check refused (since #755 PR 2): between pointer types of the
   -- slice, the source's pointee not `void`, the destination's an integer
   -- or pointer type of a larger `Ty.size`, a structure source counting 1
   -- (so `(int *)p` of a `struct s { int a; } *p`, of equal alignment, was
   -- refused too); the examples below pass the rest of the intake too,
-  -- which still applies (`slice.union-addr`, `slice.pun`); a structure or
-  -- union destination is judged by `checkBackCast`'s recognised forms,
-  -- above (`checkCompCast` is gone since #755 PR 3). The semantics checks
+  -- which still applies (`slice.union-addr`, `slice.pun`; `checkCompCast`
+  -- is gone since #755 PR 3, `checkBackCast` since #361's P2). The semantics checks
   -- the destination's alignment in every permitted placement, as C17
   -- 6.3.2.3p7 does at the value; a value some permitted placement
   -- misaligns has no step, less defined than C17 where another aligns it
