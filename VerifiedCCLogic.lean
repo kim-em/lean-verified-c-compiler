@@ -25,6 +25,7 @@ import VerifiedCCLogic.PEAvoid
 import VerifiedCCLogic.IncAsg
 import VerifiedCCLogic.SubVals
 import VerifiedCCLogic.AssignC
+import VerifiedCCLogic.AssignAgg
 
 /-!
 # Proof tools for C units (milestone 14, #241)
@@ -102,4 +103,10 @@ only.
 * `exec_assignC`, `exec_assignCStmt`: `x = c` for `c` a condition with
   `&&`, `||` or `!` (`condVal`), stored in a memory the start observes
   (`AssignC`).
+* `exec_assignAgg`, `exec_assignAggStmt`: `lhs = src` for lvalues
+  `locVal` locates of one structure or union type without volatile parts
+  or padding bytes, the right operand `src`'s lvalue conversion, the
+  objects overlapping exactly or not at all (C17 6.5.16.1p2, p3), and
+  `step_inertA`, `step_inert` for redexes on structure values
+  (`AggNodeIn`) that have a step (`AssignAgg`).
 -/

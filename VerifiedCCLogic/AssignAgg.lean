@@ -811,7 +811,7 @@ theorem noVolIn_int {cs : Array Composite} {q : QualType} {k : IntKind} (hv : q.
 
 /-- **A structure of integer members has no volatile part.** -/
 theorem noVolIn_ints {cs : Array Composite} {c : CompositeId} {d : Composite} (hd : cs[c]? = some d)
-    (hm : d.members.all intMember = true) {q : QualType} (hq : q.quals.volatile = false)
+    (hm : d.members.toList.all intMember = true) {q : QualType} (hq : q.quals.volatile = false)
     (ht : q.ty = .composite c) : ¬ VolIn cs q := by
   intro h
   cases h with
@@ -821,14 +821,14 @@ theorem noVolIn_ints {cs : Array Composite} {c : CompositeId} {d : Composite} (h
     rw [ht] at h; cases h
     simp only [memberOf, hd] at hmo
     have hmem := Array.mem_of_getElem? hmo
-    obtain ⟨-, h2, k, h3⟩ := intMember_ty (Array.all_eq_true_iff_forall_mem.mp hm _ hmem)
+    obtain ⟨-, h2, k, h3⟩ := intMember_ty (List.all_eq_true.mp hm _ (Array.mem_toList_iff.mpr hmem))
     exact noVolIn_int h2 h3 hv
 
 /-- **A structure of integer members is laid out.** -/
 theorem laidOut_ints {T : Target} {cs : Array Composite} {c : CompositeId} {d : Composite} (hd : cs[c]? = some d)
-    (hm : d.members.all intMember = true) : LaidOut T cs (.composite c) := by
+    (hm : d.members.toList.all intMember = true) : LaidOut T cs (.composite c) := by
   have hm' : ∀ mb ∈ d.members, ∃ k, mb.type.ty = .int k := fun mb hmb =>
-    (intMember_ty (Array.all_eq_true_iff_forall_mem.mp hm _ hmb)).2.2
+    (intMember_ty (List.all_eq_true.mp hm _ (Array.mem_toList_iff.mpr hmb))).2.2
   refine .comp hd (fun mb hmb _ _ => ?_) fun mb hmb _ => ?_
   · obtain ⟨k, hk⟩ := hm' mb hmb; simp [hk, layoutSize, scalarSize]
   · obtain ⟨k, hk⟩ := hm' mb hmb; exact .leaf (by simp [hk]) (by simp [hk])
@@ -838,7 +838,7 @@ theorem not_padAt_int {T : Target} {cs : Array Composite} {k : IntKind} {o : Nat
 
 /-- Byte `o` of the structure `d` is a byte of an integer member. -/
 def intCovered (T : Target) (cs : Array Composite) (d : Composite) (o : Nat) : Bool :=
-  d.members.any fun mb => intMember mb && match layoutSize T cs mb.type.ty with
+  d.members.toList.any fun mb => intMember mb && match layoutSize T cs mb.type.ty with
     | some s => decide (mb.offset ≤ o) && decide (o < mb.offset + s)
     | none => false
 
@@ -851,18 +851,18 @@ theorem noPad_ints {T : Target} {cs : Array Composite} {c : CompositeId} {d : Co
   | comp hd' hlt _ hp =>
     rw [hd] at hd'; cases hd'
     have hco := List.all_eq_true.mp hc o (List.mem_range.mpr hlt)
-    simp only [intCovered, Array.any_eq_true] at hco
-    obtain ⟨i, hi, hco⟩ := hco
+    simp only [intCovered, List.any_eq_true] at hco
+    obtain ⟨mb, hmb, hco⟩ := hco
     simp only [Bool.and_eq_true] at hco
     obtain ⟨him, hcov⟩ := hco
     obtain ⟨hbf, -, k, hk⟩ := intMember_ty him
     split at hcov
     · rename_i s hs
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hcov
-      have hcv : memberCovers T cs d.members[i] o := by
+      have hcv : memberCovers T cs mb o := by
         simp only [memberCovers, hbf]
         exact ⟨hcov.1, fun s' hs' => by rw [hs] at hs'; cases hs'; exact hcov.2⟩
-      have := hp _ (Array.getElem_mem hi) hcv
+      have := hp _ (Array.mem_toList_iff.mp hmb) hcv
       rw [hk] at this
       exact not_padAt_int this
     · cases hcov
