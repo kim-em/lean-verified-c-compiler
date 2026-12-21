@@ -587,6 +587,24 @@ theorem not_vaCallOut {L : Linked}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} : ¬ VaCallOut L u₀ m args fty kids := by
   rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, hv, -⟩
   rw [hV hd] at hv; cases hv
+/-- **`vaLayout` fails only on a type or an encoding** (the premise of
+`VaCallOut`'s type-only clause, decision 72, #1170): its only `none`s are
+an argument type with no class (`vaClass`) or no chunk (`chunkOf`), and a
+value that does not encode at its chunk (`Mem.encode`). The placement
+(`vaNext`) and `vaArgsOf` are total, with no bound on the offsets or the
+overflow area's size. So with every argument classed, chunked and
+encoded, it lays them out from any offsets. -/
+theorem vaLayout_isSome {T : Target} :
+    ∀ {gp fp o : Nat} {xs : List VaArg}, (∀ x ∈ xs, ∃ k c bs, vaClass T x.ty = some k ∧ chunkOf T x.ty = some c ∧
+      Mem.encode c x.val = some bs) → ∃ r, vaLayout T gp fp o xs = some r
+  | _, _, o, [], _ => ⟨([], o), rfl⟩
+  | gp, fp, o, x :: xs, h => by
+    obtain ⟨k, c, bs, hk, hc, he⟩ := h x (List.mem_cons_self ..)
+    rcases hn : vaNext gp fp o k with ⟨pl, gp', fp', o'⟩
+    obtain ⟨r, hr⟩ := vaLayout_isSome (gp := gp') (fp := fp') (o := o') (xs := xs)
+      fun y hy => h y (List.mem_cons_of_mem _ hy)
+    exact ⟨_, by simp [vaLayout, hk, hc, he, hn, hr]; rfl⟩
+
 /-- Arguments of no structure or union type have no padding layout to
 check (`AggsLaidOut`). -/
 theorem varAggs_args {n : Nat} {args : Array Ast.Expr}
