@@ -658,14 +658,20 @@ Design notes: `docs/design/LINKING.md`. A linked program is again one
 `Image`, so `X64.Step` is unchanged: only where the boundary's labels lie
 changes.
 
-**Pieces and components.** A `Piece` is one placed input section: its
+**Pieces and components.** A `Piece` is one placed input section, or
+storage the link with commons generates for a common allocation
+(`Link.commonPiecesFor`: our prefix and the foreign rest): its
 kind (`SecKind`: `.text`, `.rodata`, `.data`, `.bss`), its load address
 `base`, and its laid-out directives (`Kraken.Sized Directive`). A
 `Component` is one of our compiled units (`foreign = false`) or a foreign
 object, with its pieces and its global and weak symbol definitions
 (`SymDef`: name, weak, function or object, size, and for a foreign
 function our units may call its number of integer arguments, from its
-contract). Our units' pieces are their Kraken directives. A foreign
+contract, and its form: `regular`, with storage or code in the
+component's sections, or `common align`, a common request (`.comm`,
+`SHN_COMMON`) whose storage the linker allocates; `Link.link` reads
+every definition as regular, `Link.linkWith` resolves common requests,
+docs/design/COMMONS.md). Our units' pieces are their Kraken directives. A foreign
 piece is opaque (`opaquePiece`): the labels of its symbols, and between
 them `blank n`, an empty `byteArray` claiming `n` bytes, which Kraken runs
 as a no-op and `Fetch` refuses (no instruction): foreign code is the
@@ -1284,15 +1290,23 @@ is syntactic) must have an address too; the image check's contract rule
 already refuses an image without one, so this missing-address
 strengthening makes the driver accept no fewer images (an external
 always has one). The image check models a foreign function with a
-contract as a function unless the ELF type of the symbol the reader
-selected is an object's: a function's (`STT_FUNC`), none (`STT_NOTYPE`:
-an assembly label may have no type), or the rare section-backed
-`STT_COMMON`, which a gate on the kind's value would refuse (#552); an
-`STT_OBJECT` stays an object, whether
-global, weak, or a shared object's localised definition the reader keeps
-(`RawSym.obj`), and its contract is refused ("declared foreign function
-get is not a function defined outside our units", tests/link-image.sh
-`get-obj.s`, statically and in a shared object). That object-kind rule
+contract as a function only when the ELF type of the symbol the reader
+selected is a function's (`STT_FUNC`) or none (`STT_NOTYPE`, `RawSym.notype`:
+an assembly label may have no type). An object stays an object: an
+`STT_OBJECT`, or an allocated `STT_COMMON` (the ELF gABI's *Symbol
+Table* has a link editor that allocates a common symbol keep the type
+`STT_COMMON`, which the reader classifies as an object, `RawSym.obj`),
+even in an executable section (#1068), whether global, weak, or a shared
+object's localised definition the reader keeps. A symbol of any other
+type the reader keeps is not made a function either. Such a symbol's
+contract is refused ("declared foreign function
+get is not a function defined outside our units": tests/link-image.sh
+`get-obj.s` for an `STT_OBJECT`, statically and in a shared object;
+ImageTests `contract_kind_by_type` and ElfTests `common_is_object` for a
+synthetic final-image `STT_COMMON` row and another type, since in a
+probed x86-64 final link GNU ld 2.41 wrote an allocated common's output
+row as `STT_OBJECT`, also from an `STT_COMMON` input of
+`as --elf-stt-common=yes` placed in `.text` by a linker script). That object-kind rule
 is a refusal the driver did not make before C2c (C17 6.2.7p2). The ELF
 reader refuses `STT_GNU_IFUNC` symbols.
 (d) every entry of `F.objAligns` (a declaration of a linked object
@@ -1616,9 +1630,14 @@ part (b)*, with `m4vb-vol-entry`, is historical).
   (`Open.argWindow`); an internal call creates no pending call and no
   such permission. `AbiMatch` covers stack arguments, but no aggregate
   arguments or results.
-- Linked programs: the model has no GOT, TLS, common symbols, undefined
-  weak references, and no PLT or RELRO as
-  section kinds (milestones 6 and 9; hooks in `Linked.model` and
+- Linked programs: the model has no GOT, TLS or undefined weak
+  references, and `Link.link`, the link the theorems read, has no common
+  symbols (it reads every definition as regular). `Link.linkWith`, the
+  link with commons (docs/design/COMMONS.md), lifts that restriction:
+  it resolves common requests as GNU ld does and places their storage
+  at the allocation it is given (the main correctness statements still
+  use `Link.link`, and our compiler emits no common). The model has no PLT or RELRO as section
+  kinds (milestones 6 and 9; hooks in `Linked.model` and
   `Linked.exe`). The image check still accepts what the loader makes of
   them in an eagerly bound executable or shared object (a shared
   object's `R_X86_64_JUMP_SLOT` fields on the pages `PT_GNU_RELRO` protects, docs/TRUST.md,

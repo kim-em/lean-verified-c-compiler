@@ -275,12 +275,12 @@ def gateUnit (bs : Array LeanCFrontend.Ast.BuiltinDecl) (s : LeanCFrontend.Ast.S
                      body := some { params := #[], locals := #[], body := s } }] }
 /-- `{ int a[n]; }`, the allocation of a variable length array's block. -/
 def gateVla : LeanCFrontend.Ast.Program := gateUnit #[] (.block #[] #[.vlaAlloc "a" gateSize 16])
-/-- `__builtin_alloca(12);` in a unit elaborated with its embedder declaration. -/
+/-- `__builtin_alloca(12);`, lean-c-frontend#365's node (`VerifiedCC.C.IsAlloca`). -/
 def gateAlloca : LeanCFrontend.Ast.Program :=
-  gateUnit #[VerifiedCC.C.allocaDecl]
-    (.expr (.mk (.builtin .embedder #[gateSize] VerifiedCC.C.allocaName false) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default))
-/-- `return 12;`, with `__builtin_alloca` declared but not called. -/
-def gateStatic : LeanCFrontend.Ast.Program := gateUnit #[VerifiedCC.C.allocaDecl] (.ret (some gateSize))
+  gateUnit #[]
+    (.expr (.mk (.builtin (.alloca none none) #[gateSize] "__builtin_alloca" false) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default))
+/-- `return 12;`. -/
+def gateStatic : LeanCFrontend.Ast.Program := gateUnit #[] (.ret (some gateSize))
 
 /-- Under `-fstack-clash-protection` the gate refuses a variable length
 array and an `alloca` call, with the flag named. -/

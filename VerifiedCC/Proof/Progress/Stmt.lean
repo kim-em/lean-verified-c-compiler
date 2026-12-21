@@ -125,13 +125,39 @@ theorem stmtList_mem {X : Typed.Ctx} {ret : QualType} :
     · exact h.1
     · exact stmtList_mem h.2 x hx
 
-theorem scSL_mem : ∀ {ss : List Stmt}, scSL B ss = true → ∀ s ∈ ss, scS B s = true
-  | [], _, _, hs => by cases hs
-  | s :: ss, h, x, hx => by
-    simp only [scSL, Bool.and_eq_true] at h
+/-- A statement with the typing facts allocates no variable length array
+(`Typed` refuses `vlaAlloc` without its `vla` flag), so `scSL` adds no
+name after it. -/
+theorem vlaAllocs_of_stmt {X : Typed.Ctx} {ret : QualType} :
+    ∀ {s : Stmt}, Typed.stmt X ret s fl = true → Typed.vlaAllocs s = []
+  | .vlaAlloc .., h => by cases fl <;> simp [Typed.stmt] at h
+  | .case _ _ s, h | .default s, h | .label _ s, h => by
+    simp only [Typed.vlaAllocs]; exact vlaAllocs_of_stmt (by simpa [Typed.stmt] using h)
+  | .expr _, _ | .init .., _ | .block .., _ | .ite .., _ | .while .., _ | .doWhile .., _ | .for .., _
+  | .break, _ | .continue, _ | .ret _, _ | .null, _ | .switch .., _ | .goto _, _ | .computedGoto _, _
+  | .vlaBound .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _ | .asm .., _
+  | .pragma _, _ => rfl
+
+theorem scSL_mem {X : Typed.Ctx} {ret : QualType} :
+    ∀ {ss : List Stmt}, Typed.stmtList X ret ss fl = true → scSL B ss = true → ∀ s ∈ ss, scS B s = true
+  | [], _, _, _, hs => by cases hs
+  | s :: ss, ht, h, x, hx => by
+    simp only [Typed.stmtList, Bool.and_eq_true] at ht
+    simp only [scSL, Bool.and_eq_true, vlaAllocs_of_stmt ht.1, List.nil_append] at h
     rcases List.mem_cons.1 hx with rfl | hx
     · exact h.1
-    · exact scSL_mem h.2 x hx
+    · exact scSL_mem ht.2 h.2 x hx
+
+/-- The general form of `scSL_mem`: a statement of a list is scoped in
+the scope the list accumulates over the statements before it (each
+one's variable length arrays, `Typed.vlaAllocs`). -/
+theorem scSL_mem_prefix : ∀ {B : List String} {l₁ : List Stmt} {s : Stmt} {l₂ : List Stmt},
+    scSL B (l₁ ++ s :: l₂) = true → scS (l₁.foldl (fun B s => Typed.vlaAllocs s ++ B) B) s = true
+  | _, [], _, _, h => by
+    simp only [List.nil_append, scSL, Bool.and_eq_true] at h; exact h.1
+  | B, x :: l₁, s, l₂, h => by
+    simp only [List.cons_append, scSL, Bool.and_eq_true] at h
+    exact scSL_mem_prefix (B := Typed.vlaAllocs x ++ B) (l₁ := l₁) (s := s) (l₂ := l₂) h.2
 
 theorem blockVarsList_mem : ∀ {ss : List Stmt} {s : Stmt}, s ∈ ss →
     ∃ l₁ l₂, Typed.blockVarsList ss = l₁ ++ Typed.blockVars s ++ l₂
@@ -263,7 +289,7 @@ theorem GoodSAt.block {xs : Array String} {body : Array Stmt} (h : GoodSAt fl P 
   have hnd : (Typed.blockVars s).Nodup := by
     have := (List.nodup_append.1 h₄).2.1
     exact (List.nodup_append.1 (List.nodup_append.1 this).1).2.1
-  refine ⟨stmtList_mem h₁.2 s hs, scSL_mem h₂ s hs, fun x hx hxB => ?_, hnd,
+  refine ⟨stmtList_mem h₁.2 s hs, scSL_mem h₁.2 h₂ s hs, fun x hx hxB => ?_, hnd,
     fun r hr => h₅ r (stmtListRefs_mem hs r hr), fun l hl => h₆ l (gotoNamesList_mem hs l hl)⟩
   have hx' : x ∈ l₁ ++ Typed.blockVars s ++ l₂ := List.mem_append_left _ (List.mem_append_right _ hx)
   rcases List.mem_append.1 hxB with hxB | hxB

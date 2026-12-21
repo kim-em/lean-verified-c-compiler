@@ -93,7 +93,7 @@ def ccLink : Except (List LinkError) Linked := link [ccComp, ccEnv] envRetL
 
 def ccL : Linked := match ccLink with
   | .ok L => L
-  | .error _ => ⟨[], [], [], "", [], [], [], .exe⟩
+  | .error _ => ⟨[], [], [], "", [], [], [], .exe, [], [], [], []⟩
 
 /-- The interface: our unit calls the foreign `g`. -/
 def ccF : Open.Iface := { extNames := ["g"], objs := [], objAligns := [], vols := [] }
@@ -142,7 +142,8 @@ def ccL' : Linked :=
   ⟨[{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs },
       opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]],
     [("g", 0)], ["f"], envRetL,
-    [{ name := "f", size := 46 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], [], .exe⟩
+    [{ name := "f", size := 46 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], [], .exe,
+    [], [], [], []⟩
 
 theorem ccL_eq : ccL = ccL' := by rfl
 

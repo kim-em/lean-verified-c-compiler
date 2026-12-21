@@ -5,17 +5,19 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Emit.Correct
+import VerifiedCC.Proof.Prune.Basic
 
 /-!
 # The middle end's output after the passes, through its headers
 
 docs/design/OPT.md, section 2.1, F7, and *How a pass joins the chain*.
 The pipeline passes `middleAt o lc`, the middle end's output `middle lc`
-after the passes of `o`'s level, to selection. Every pass of the schedule keeps the
-headers (`Pass.Correct.header`), so `middleAt o lc` is `middle lc` with
-each function `middleFunc f` replaced by `postFunc o lc f`, of the same
-name, signature, slots, object tables and parameters (`middleAt_unit`, `postFunc_name`,
-…). The composition (`Main/Compose.lean`) and the lemmas it uses are
+after the passes of `o`'s level and the prune, to selection. Every pass
+of the schedule keeps the headers (`Pass.Correct.header`), and the prune
+keeps all of a header but its dynamic slots, so `middleAt o lc` is
+`middle lc` with each function `middleFunc f` replaced by
+`postFunc o lc f`, of the same name, signature, slots, object tables and
+parameters (`middleAt_unit`, `postFunc_name`, …). The composition (`Main/Compose.lean`) and the lemmas it uses are
 stated for the units after the passes, `middles os lcs` (unit `u` at
 its own options `os[u]`), through these lemmas, so no proof reads the
 schedule: they hold for any schedule whose passes meet the contract.
@@ -50,15 +52,17 @@ theorem header_runFunc : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀
   | P :: ps, h, g, f => by
     rw [runFunc, header_runFunc ps (fun Q hQ => h Q (List.mem_cons_of_mem _ hQ)), (h P List.mem_cons_self).header]
 
-/-- **`Pre` after the middle end at options `o`** (`run_pre`). -/
+/-- **`Pre` after the middle end at options `o`** (`run_pre`,
+`Prune.pre_prune`). -/
 theorem pre_middleAt (o : Opts) {lc : Lc.Unit} (h : Pre (middle lc)) : Pre (middleAt o lc) :=
-  run_pre o h
+  Prune.pre_prune (run_pre o h)
 
 /-- **The references after the middle end at options `o`** are among the
-middle end's (`run_refs`): every reference of the output is one of the
-input's (a pass may drop references, not add them). -/
+middle end's (`run_refs`, `Prune.refs_prune`): every reference of the
+output is one of the input's (a pass or the prune may drop references,
+not add them). -/
 theorem refs_middleAt (o : Opts) {lc : Lc.Unit} {k : RefKey} (h : Refs (middleAt o lc) k) : Refs (middle lc) k :=
-  run_refs o h
+  run_refs o (Prune.refs_prune h)
 
 /-! ### What the startup facts read: the headers -/
 
@@ -96,39 +100,46 @@ end VerifiedCC.Proof.Opt
 
 namespace VerifiedCC.Compile
 
-open VerifiedCC.IR VerifiedCC.Proof.Opt
+open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Proof.Opt
 
 /-- **Function `f` of `lc` after the middle end at options `o`**: its
-middle-end form `middleFunc f` after the passes of `o`'s level. -/
+middle-end form `middleFunc f` after the passes of `o`'s level, pruned. -/
 def postFunc (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : Cfg.Func :=
-  runFunc (Opt.passesAt Opt.schedule o.optLevel) (middle lc) (middleFunc f)
+  pruneFunc (runFunc (Opt.passesAt Opt.schedule o.optLevel) (middle lc) (middleFunc f))
 
-theorem header_postFunc (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : Header (postFunc o lc f) = Header (middleFunc f) :=
+theorem header_runFunc_middle (o : Opts) (lc : Lc.Unit) (f : Lc.Func) :
+    Header (runFunc (Opt.passesAt Opt.schedule o.optLevel) (middle lc) (middleFunc f)) = Header (middleFunc f) :=
   header_runFunc _ (fun P hP => schedule_correct P (List.mem_filter.mp hP).1) _ _
 
 @[simp] theorem postFunc_name (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).name = f.name :=
-  congrArg (·.1) (header_postFunc o lc f)
+  (Proof.Prune.pruneFunc_name _).trans ((congrArg (·.1) (header_runFunc_middle o lc f)).trans (middleFunc_name f))
 @[simp] theorem postFunc_sig (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).sig = f.sig :=
-  congrArg (·.2.1) (header_postFunc o lc f)
+  (Proof.Prune.pruneFunc_sig _).trans ((congrArg (·.2.1) (header_runFunc_middle o lc f)).trans (middleFunc_sig f))
 @[simp] theorem postFunc_slots (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).slots = f.slots :=
-  congrArg (·.2.2.1) (header_postFunc o lc f)
+  (Proof.Prune.pruneFunc_slots _).trans ((congrArg (·.2.2.1) (header_runFunc_middle o lc f)).trans (middleFunc_slots f))
 @[simp] theorem postFunc_tables (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).tables = f.tables :=
-  congrArg (·.2.2.2.1) (header_postFunc o lc f)
-@[simp] theorem postFunc_dyns (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).dyns = f.dyns :=
-  congrArg (·.2.2.2.2.1) (header_postFunc o lc f)
+  (Proof.Prune.pruneFunc_tables _).trans ((congrArg (·.2.2.2.1) (header_runFunc_middle o lc f)).trans (middleFunc_tables f))
 @[simp] theorem postFunc_params (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).params = f.params :=
-  congrArg (·.2.2.2.2.2) (header_postFunc o lc f)
+  (Proof.Prune.pruneFunc_params _).trans ((congrArg (·.2.2.2.2.2) (header_runFunc_middle o lc f)).trans (middleFunc_params f))
 
 /-- **The middle end's output at options `o`**, as `middle_eq`: the
-unit's fields, and each function after the passes. -/
+unit's fields, each function after the passes and the prune, and the
+prune's import witnesses. -/
 theorem middleAt_unit (o : Opts) (lc : Lc.Unit) :
     middleAt o lc =
       ({ target := lc.target, syms := lc.syms, strs := lc.strs, globals := lc.globals, decls := lc.decls,
-          funcs := lc.funcs.map (postFunc o lc), visAttrs := lc.visAttrs } : Cfg.Unit) := by
-  unfold middleAt Opt.run
+          funcs := lc.funcs.map (postFunc o lc), visAttrs := lc.visAttrs,
+          imports := (prune (Opt.run o (middle lc)).1).imports } : Cfg.Unit) := by
+  unfold middleAt
+  rw [prune_unit]
+  unfold Opt.run
   rw [Opt.runPasses_fst, foldl_unit]
   have hf : (middle lc).funcs = lc.funcs.map middleFunc := by rw [middle_eq]
-  rw [hf, List.map_map]
+  have ht : (middle lc).target = lc.target := by rw [middle_eq]
+  have hg : (middle lc).globals = lc.globals := by rw [middle_eq]
+  have hd : (middle lc).decls = lc.decls := by rw [middle_eq]
+  have hv : (middle lc).visAttrs = lc.visAttrs := by rw [middle_eq]
+  rw [hf, List.map_map, List.map_map, ht, hg, hd, hv, middle_syms, middle_strs]
   rfl
 
 theorem mem_middleAt_funcs {o : Opts} {lc : Lc.Unit} {F : Cfg.Func} :
@@ -226,7 +237,7 @@ theorem heads_middles (os : List Opts) (lcs : List Lc.Unit) :
     simp only [Option.map_some, Function.comp_apply, Option.some.injEq, unitHead, middleAt_unit, middle_eq,
       List.map_map]
     rw [List.map_congr_left (f := funcHead ∘ postFunc (optsAt os i) U) (g := funcHead ∘ middleFunc)
-      fun f _ => funcHead_eq (header_postFunc _ U f)]
+      fun f _ => (Proof.Prune.funcHead_pruneFunc _).trans (funcHead_eq (header_runFunc_middle _ U f))]
 
 /-- The function definitions of the units after the passes, by unit and
 name, are the middle end's. -/
@@ -256,7 +267,7 @@ theorem passInputs_snd (os : List Opts) (lcs : List Lc.Unit) : (passInputs os lc
   apply List.ext_getElem?; intro i; simp [passInputs, List.getElem?_mapIdx]; rfl
 
 theorem passInputs_run (os : List Opts) (lcs : List Lc.Unit) :
-    (passInputs os lcs).map (fun p => (Opt.run p.1 p.2).1) = middles os lcs := by
+    ((passInputs os lcs).map (fun p => (Opt.run p.1 p.2).1)).map prune = middles os lcs := by
   apply List.ext_getElem?; intro i; simp [passInputs, middles, List.getElem?_mapIdx, middleAt]; rfl
 
 theorem mem_passInputs {os : List Opts} {lcs : List Lc.Unit} {p : Opts × Cfg.Unit} (h : p ∈ passInputs os lcs) :
