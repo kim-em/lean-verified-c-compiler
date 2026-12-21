@@ -102,20 +102,21 @@ after #1030 lands, in batch 6.
 - #872 (`1841544aa`): the views at the last handoffs (#699, TRUSTED).
 - #1015 (`25690ed4e`): typed static initialisers' references are used
   symbols (#922, TRUSTED).
-- #1025 (`3b0cdb7c2`): GNU statement expressions at statement position
-  (TRUSTED). Follow-ups in #1044.
 - #1070 (`5dbd63811`): d72-sequencing S3, the effective type rule in
   `slice.call-order` (TRUSTED).
 - #1113 (`ba04866e1`): no objects of incomplete array type (#1107,
   TRUSTED).
 
-**Batch 6 (next)**, first in it:
+**Batch 6 (next)**, in merge order:
 
 - #1030 (`22880fe88`): choice oracle C2b, the handovers resolve shared dead
   fragments (TRUSTED).
 - #1008 (`96228d75d`): c17-profile PR 3c, writability per bit (TRUSTED).
 - #1048 (`26a7035b6`, draft): c17-profile PR 3d, volatility per bit
   (TRUSTED).
+- #1025 (`3b0cdb7c2`): GNU statement expressions at statement position
+  (TRUSTED). Follow-ups in #1044.
+- The `Resolve.blk` follow-up to #1015 (no PR on origin yet).
 
 **In review.**
 
