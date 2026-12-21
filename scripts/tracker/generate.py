@@ -1942,13 +1942,18 @@ def load_theorems(path=THEOREMS, root=REPO):
     table_rev = checkout_rev(root, os.path.relpath(os.path.realpath(path), os.path.realpath(root)), table)
     out = {}
     for r in rows:
-        prog, file, names, ns, ast, proofs = (r["program"], r["file"], r["statements"], r["namespace"], r["ast"],
-                                              r["proofs"])
+        prog, file, names, ns, proofs = r["program"], r["file"], r["statements"], r["namespace"], r["proofs"]
+        # A program of several units records no one source here: until its
+        # generated-row evidence is read (docs/design/TRACKER-THEOREMS.md
+        # section 3.6), it attaches to no result (theorem_of: no `src`).
+        ast = r["asts"][0] if len(r["asts"]) == 1 else None
         with open(os.path.join(root, file), encoding="utf-8") as f:
             text = f.read()
         spans = [(n, *statement_span(text, n, f"{file}", ns)) for n in names]
         stmts = [(n, lo, hi) for n, lo, hi, _ in spans]
         try:
+            if ast is None:
+                raise OSError("several units")
             with open(os.path.join(root, ast), encoding="utf-8") as f:
                 ast_text = f.read()
         except (OSError, UnicodeDecodeError):
@@ -1970,7 +1975,7 @@ def load_theorems(path=THEOREMS, root=REPO):
             defs = [x for x in shlex.split(cmdm.group(1)) if x.startswith(("-D", "-U"))] if cmdm else None
         except ValueError:
             defs = None
-        out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev, "summary": r["summary"],
+        out[prog] = {"file": file, "ast": ast if ast is not None else ", ".join(r["asts"]), "proofs": list(proofs), "rev": rev, "summary": r["summary"],
                      "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2]),
                      "bench": bench, "src": src, "src_sha": src_sha, "defs": defs}
     return out

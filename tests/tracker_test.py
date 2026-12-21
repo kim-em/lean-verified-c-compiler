@@ -2289,11 +2289,40 @@ try:
           " over 120 characters or not a string, is refused (theoremrows and generate.py); 120 characters and a"
           " supplementary-plane character, written as tests/run.sh writes them, are accepted",
           trows_(trows0_) == (None, None)
-          and no_sum_[0] is not None and "exactly the keys" in no_sum_[0] and "summary" in no_sum_[0]
+          and no_sum_[0] is not None and "a row has the keys" in no_sum_[0] and "summary" in no_sum_[0]
           and no_sum_[1] is not None
           and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
           and all(r_ == (None, None) for r_ in good_sums_)
           and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
+    # The row fields of the generalised statements (docs/design/TRACKER-THEOREMS.md
+    # section 3.6): ast as a list of units, world, libc, math and fact.
+    def with_(**kv_):
+        r_ = dict(trows0_[0])
+        for k_, v_ in kv_.items():
+            if v_ is None:
+                r_.pop(k_, None)
+            else:
+                r_[k_] = v_
+        return [r_] + trows0_[1:]
+    a0_ = trows0_[0]["ast"]
+    good_rows_ = [trows_(with_(**kv_))[0] for kv_ in (
+        dict(ast=[a0_]), dict(ast=[a0_, "TrackerTheorems/Gen/Other.lean"]),
+        dict(world="TrackerTheorems/Fib/World.lean", libc=["putchar", "memset"]),
+        dict(libc=["putchar"]), dict(math="TrackerTheorems/Fib/Math.lean", fact="fact"))]
+    bad_rows_ = [(trows_(with_(**kv_))[0], want_) for kv_, want_ in (
+        (dict(ast=[]), "bad ast"), (dict(ast=[a0_, a0_]), "bad ast"), (dict(ast=[3]), "bad ast"),
+        (dict(libc=["putchar", "memset"]), "putchar only"),
+        (dict(world="TrackerTheorems/Fib/World.lean", libc=["putchar", "putchar"]), "libc must be"),
+        (dict(world="TrackerTheorems/Fib/World.lean", libc=["printk"]), "libc must be"),
+        (dict(world="TrackerTheorems/Fib/World.lean", libc=[]), "libc must be"),
+        (dict(math="TrackerTheorems/Fib/Math.lean"), "math and fact"), (dict(fact="fact"), "math and fact"),
+        (dict(math="TrackerTheorems/Fib/Math.lean", fact="1x"), "bad fact"),
+        (dict(world=trows0_[0]["file"]), "is also"), (dict(math=trows0_[1]["ast"], fact="fact"), "is also"),
+        (dict(ast=[a0_, trows0_[1]["ast"]]), "is also"), (dict(extra=1), "a row has the keys"))]
+    check("theorems.toml: ast may be a list of distinct units; world, libc (LIBFNS, distinct; putchar only without a"
+          " world), and math with fact are optional; no module is named twice over the table (theoremrows)",
+          all(r_ is None for r_ in good_rows_)
+          and all(r_ is not None and want_ in r_ for r_, want_ in bad_rows_))
     sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
     check("theorems.toml: fib's, hanoi's, cells', words' and records' summaries are Kim's (ledger 167)",
           sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves"
