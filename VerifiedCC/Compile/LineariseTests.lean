@@ -833,6 +833,314 @@ theorem lin_implicit_ret (E : EnvSpec) (r : Option Sty) :
     .alloca (sz := 4) rfl ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).allocDyn (n := 4) (by decide) _)⟩,
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, rfl⟩
 
+/-- A signed 32-bit constant. -/
+def ci32 (v : BitVec 32) : Expr .cint := .const (s := true) (w := .b32) v
+/-- `x0 = 1; A; if (x0) { dynAlloc 8; dynExit [8] (goto 0); dynFree [8] } 0: F; return`,
+or with `bare` the plain `goto 0` in the `if`. -/
+def gotoLive (bare : Bool) : Lc.Func :=
+  dynFn (.seq (.instr set1) (.seq A (.seq (.ite (.temp x0)
+    (if bare then .goto 0 [] else .seq (.dynAlloc 8 n4) (.seq (.dynExit [8] (.goto 0 [])) (.dynFree [8]))) .skip)
+    (.label 0 (.seq F (.ret none))))))
+/-- `A; block { dynAlloc 8; dynExit [8] (exit 0); dynFree [8] } *slot9 = 5; F; return`:
+the exit leaves 8 and keeps 9. -/
+def exitLiveFn : Lc.Func :=
+  dynFn (.seq A (.seq (.block (.seq (.dynAlloc 8 n4) (.seq (.dynExit [8] (.exit 0)) (.dynFree [8]))))
+    (.seq (.instr (.store (.slot 9) (ci32 5) 4)) (.seq F (.ret none)))))
+/-- A live-VLA `switch` that misses `case 0` and takes `case 1` inside
+the scope of the fixed slot 0. -/
+def swScopeFn : Lc.Func := swFn (.seq (.case 0 0 0 (.instr set2)) (.scope [0] (.case 1 1 1 (.instr set2))))
+/-- `x0 = 0`. -/
+def set0 : Instr := .set x0 (ci32 0)
+/-- `x0 = x0 + 1`. -/
+def inc0 : Instr := .set x0 (.bin .add (.temp x0) (ci32 1))
+/-- `x0 = 0; block loop { A; x0++; if (x0 == 2) dynExit [9] (exit 1); F } return`:
+two iterations, each with its own instance of 9. -/
+def loop2Fn : Lc.Func :=
+  dynFn (.seq (.instr set0) (.seq (.block (.loop (.seq A (.seq (.instr inc0)
+    (.seq (.ite (.cmp .eq (.temp x0) (ci32 2)) (.dynExit [9] (.exit 1)) .skip) F))))) (.ret none)))
+/-- The runtime stride. -/
+def st : Temp .size := ⟨7⟩
+/-- The element count. -/
+def xd : Temp .offset := ⟨8⟩
+/-- `st = 4; dynAlloc 9 (8); xp = slot9 + 1 * st; xd = (xp - slot9) / st; F; return`. -/
+def ptrFn : Lc.Func :=
+  dynFn (.seq (.instr (.set st (sz 4))) (.seq (.dynAlloc 9 (sz 8))
+    (.seq (.instr (.ptrAddDyn xp (.slot 9) (ci32 1) false (.temp st)))
+    (.seq (.instr (.ptrDiffDyn xd (.temp xp) (.slot 9) (.temp st))) (.seq F (.ret none))))))
+/-- `{ slot 0: x0 = 1; xp = alloca(4) } *xp = 7; return`: the alloca
+outlives the fixed scope it was made in. -/
+def allocaScopeFn : Lc.Func :=
+  dynFn (.seq (.scope [0] (.seq (.instr set1) (.alloca xp n4))) (.seq (.instr (.store (.temp xp) (ci32 7) 4)) (.ret none)))
+
+/-- The entry code of `gotoLive`. -/
+def gotoLiveCode : List Cfg.Inst := [.op set1, .dynAlloc 9 n4]
+
+/-- The wrapped `goto` taken from inside the region of 8: 8 dies at the
+jump, and 9's block reaches the label, where `F` frees it. -/
+theorem lin_goto_live (E : EnvSpec) :
+    (lineariseFunc (gotoLive false)).blocks = [(0, blk [.free [9]] (.ret none [])),
+      (1, blk [.dynAlloc 8 n4, .free [8]] (.jump ⟨0, []⟩)), (2, blk gotoLiveCode (.branch (.temp x0) ⟨1, []⟩ ⟨0, []⟩))] ∧
+    entryState (gotoLive false) stkL Mem.empty =
+      some (.run gotoLiveCode (.branch (.temp x0) ⟨1, []⟩ ⟨0, []⟩) (startAct (gotoLive false)) stkL Mem.empty) ∧
+    ∃ a₁ a₂ a₃ a₄ a₅ a₆ a₇ m₂ m₄ m₅ m₇ m₈, Cfg.Step instrSem [] E []
+        (.run gotoLiveCode (.branch (.temp x0) ⟨1, []⟩ ⟨0, []⟩) (startAct (gotoLive false)) stkL Mem.empty) none
+        (.run (gotoLiveCode.drop 1) (.branch (.temp x0) ⟨1, []⟩ ⟨0, []⟩) a₁ stkL Mem.empty) ∧
+      Cfg.Step instrSem [] E [] (.run (gotoLiveCode.drop 1) (.branch (.temp x0) ⟨1, []⟩ ⟨0, []⟩) a₁ stkL Mem.empty) none
+        (.run [] (.branch (.temp x0) ⟨1, []⟩ ⟨0, []⟩) a₂ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.branch (.temp x0) ⟨1, []⟩ ⟨0, []⟩) a₂ stkL m₂) none
+        (.run [.dynAlloc 8 n4, .free [8]] (.jump ⟨0, []⟩) a₃ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run [.dynAlloc 8 n4, .free [8]] (.jump ⟨0, []⟩) a₃ stkL m₂) none
+        (.run [.free [8]] (.jump ⟨0, []⟩) a₄ stkL m₄) ∧
+      Cfg.Step instrSem [] E [] (.run [.free [8]] (.jump ⟨0, []⟩) a₄ stkL m₄) none (.run [] (.jump ⟨0, []⟩) a₅ stkL m₅) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.jump ⟨0, []⟩) a₅ stkL m₅) none (.run [.free [9]] (.ret none []) a₆ stkL m₅) ∧
+      Cfg.Step instrSem [] E [] (.run [.free [9]] (.ret none []) a₆ stkL m₅) none (.run [] (.ret none []) a₇ stkL m₇) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.ret none []) a₇ stkL m₇) none (.run [] (.ret none) caller [] m₈) ∧
+      a₄.slots 9 = some 0 ∧ a₄.slots 8 = some 1 ∧ a₄.live = [1, 0] ∧
+      a₅.live = [0] ∧ (m₅.blocks 1).bind (·.died) = some 2 ∧ m₅.aliveB 0 = true ∧
+      a₆.slots 9 = some 0 ∧ a₆.instances [9] = [0] ∧ a₇.live = [] ∧ (m₇.blocks 0).bind (·.died) = some 3 :=
+  ⟨rfl, rfl, _, _, _, _, _, _, _, _, _, _, _, _,
+    .op rfl rfl (.set (v := .int 1) (by decide)),
+    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .branch (b := true) (blk := blk [.dynAlloc 8 n4, .free [8]] (.jump ⟨0, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
+    .dynAlloc (sz := 4) (d := ⟨8, true⟩) (by decide) rfl
+      ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).allocDyn (n := 4) (by decide) _)⟩,
+    .free,
+    .jump (blk := blk [.free [9]] (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
+    .free,
+    .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, rfl, rfl, by decide, by decide, rfl, rfl, rfl,
+    by decide⟩
+
+/-- The control: the bare `goto` keeps 9 and frees nothing. -/
+theorem lin_goto_live_bare (E : EnvSpec) :
+    (lineariseFunc (gotoLive true)).blocks = [(0, blk [.free [9]] (.ret none [])),
+      (1, blk gotoLiveCode (.branch (.temp x0) ⟨0, []⟩ ⟨0, []⟩))] ∧
+    entryState (gotoLive true) stkL Mem.empty =
+      some (.run gotoLiveCode (.branch (.temp x0) ⟨0, []⟩ ⟨0, []⟩) (startAct (gotoLive true)) stkL Mem.empty) ∧
+    ∃ a₁ a₂ a₃ a₄ m₂ m₄ m₅, Cfg.Step instrSem [] E []
+        (.run gotoLiveCode (.branch (.temp x0) ⟨0, []⟩ ⟨0, []⟩) (startAct (gotoLive true)) stkL Mem.empty) none
+        (.run (gotoLiveCode.drop 1) (.branch (.temp x0) ⟨0, []⟩ ⟨0, []⟩) a₁ stkL Mem.empty) ∧
+      Cfg.Step instrSem [] E [] (.run (gotoLiveCode.drop 1) (.branch (.temp x0) ⟨0, []⟩ ⟨0, []⟩) a₁ stkL Mem.empty) none
+        (.run [] (.branch (.temp x0) ⟨0, []⟩ ⟨0, []⟩) a₂ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.branch (.temp x0) ⟨0, []⟩ ⟨0, []⟩) a₂ stkL m₂) none
+        (.run [.free [9]] (.ret none []) a₃ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run [.free [9]] (.ret none []) a₃ stkL m₂) none (.run [] (.ret none []) a₄ stkL m₄) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.ret none []) a₄ stkL m₄) none (.run [] (.ret none) caller [] m₅) ∧
+      a₃.slots 9 = some 0 ∧ a₃.live = [0] ∧ a₃.instances [9] = [0] ∧ m₂.aliveB 0 = true ∧
+      a₄.live = [] ∧ (m₄.blocks 0).bind (·.died) = some 1 :=
+  ⟨rfl, rfl, _, _, _, _, _, _, _,
+    .op rfl rfl (.set (v := .int 1) (by decide)),
+    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .branch (b := true) (blk := blk [.free [9]] (.ret none [])) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
+    .free,
+    .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, rfl, by decide, rfl, by decide⟩
+
+/-- The entry code of `exitLiveFn`. -/
+def exitLiveCode : List Cfg.Inst := [.dynAlloc 9 n4, .dynAlloc 8 n4, .free [8]]
+/-- The code after the block of `exitLiveFn`. -/
+def exitLiveAfter : List Cfg.Inst := [.op (.store (.slot 9) (ci32 5) 4), .free [9]]
+
+/-- The wrapped `exit` frees 8 (inside the target) and keeps 9 (outside),
+which is stored to after the block and dies at `F`. -/
+theorem lin_exit_live (E : EnvSpec) :
+    (lineariseFunc exitLiveFn).blocks = [(0, blk exitLiveAfter (.ret none [])), (1, blk exitLiveCode (.jump ⟨0, []⟩))] ∧
+    entryState exitLiveFn stkL Mem.empty = some (.run exitLiveCode (.jump ⟨0, []⟩) (startAct exitLiveFn) stkL Mem.empty) ∧
+    ∃ a₁ a₂ a₃ a₄ a₆ m₁ m₂ m₃ m₅ m₆ m₇, Cfg.Step instrSem [] E []
+        (.run exitLiveCode (.jump ⟨0, []⟩) (startAct exitLiveFn) stkL Mem.empty) none
+        (.run (exitLiveCode.drop 1) (.jump ⟨0, []⟩) a₁ stkL m₁) ∧
+      Cfg.Step instrSem [] E [] (.run (exitLiveCode.drop 1) (.jump ⟨0, []⟩) a₁ stkL m₁) none
+        (.run (exitLiveCode.drop 2) (.jump ⟨0, []⟩) a₂ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run (exitLiveCode.drop 2) (.jump ⟨0, []⟩) a₂ stkL m₂) none
+        (.run [] (.jump ⟨0, []⟩) a₃ stkL m₃) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.jump ⟨0, []⟩) a₃ stkL m₃) none (.run exitLiveAfter (.ret none []) a₄ stkL m₃) ∧
+      Cfg.Step instrSem [] E [] (.run exitLiveAfter (.ret none []) a₄ stkL m₃) none
+        (.run (exitLiveAfter.drop 1) (.ret none []) a₄ stkL m₅) ∧
+      Cfg.Step instrSem [] E [] (.run (exitLiveAfter.drop 1) (.ret none []) a₄ stkL m₅) none (.run [] (.ret none []) a₆ stkL m₆) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.ret none []) a₆ stkL m₆) none (.run [] (.ret none) caller [] m₇) ∧
+      a₂.live = [1, 0] ∧ a₂.slots 8 = some 1 ∧ a₃.live = [0] ∧ a₃.slots 9 = some 0 ∧
+      (m₃.blocks 1).bind (·.died) = some 2 ∧ m₃.aliveB 0 = true ∧ a₄.instances [9] = [0] ∧
+      a₆.live = [] ∧ (m₆.blocks 0).bind (·.died) = some 3 := by
+  have s₁ := spread_empty.allocDyn (n := 4) (by decide) (.object true)
+  have s₂ := s₁.allocDyn (n := 4) (by decide) (.object true)
+  refine ⟨rfl, rfl, _, _, _, _, _, _, _, _, _, _, _,
+    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread s₁⟩,
+    .dynAlloc (sz := 4) (d := ⟨8, true⟩) (by decide) rfl ⟨_, consistent_spread s₂⟩,
+    .free,
+    .jump (blk := blk exitLiveAfter (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
+    .op rfl rfl (.store (q := .blk 0 0) (v := .int 5) (by decide) (by decide)
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl rfl rfl) (.of_nil fun blk h => by cases h; rfl)),
+    .free,
+    .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, rfl, rfl, by decide, by decide, rfl,
+    rfl, by decide⟩
+  intro pl ⟨hc, _⟩
+  have := (hc.1 0 _ rfl).1
+  simp only [DynDecl.align] at this
+  simp only [Mem.locOf]
+  omega
+
+/-- The `case 0` test of `swScopeFn`. -/
+def t5 : Cfg.Term := .branch (inRange 0 0) ⟨0, []⟩ ⟨4, []⟩
+/-- The `case 1` test of `swScopeFn`. -/
+def t4 : Cfg.Term := .branch (inRange 1 1) ⟨3, []⟩ ⟨2, []⟩
+
+/-- The `switch` misses `case 0`, enters the scope of slot 0 to take
+`case 1`, and slot 0 dies at the scope's end, before 9. -/
+theorem lin_switch_scope (E : EnvSpec) :
+    (lineariseFunc swScopeFn).blocks = [(2, blk [.free [9]] (.ret none [])), (1, blk [.op set2, .free [0]] (.jump ⟨2, []⟩)),
+      (0, blk [.op set2, .alloc [0]] (.jump ⟨1, []⟩)), (3, blk [.alloc [0]] (.jump ⟨1, []⟩)), (4, blk [] t4),
+      (5, blk swCode t5)] ∧
+    entryState swScopeFn stkL Mem.empty = some (.run swCode t5 (startAct swScopeFn) stkL Mem.empty) ∧
+    ∃ a₁ a₂ a₃ a₄ a₅ a₆ a₇ a₈ a₉ a₁₀ m₂ m₅ m₈ m₁₀ m₁₁, Cfg.Step instrSem [] E []
+        (.run swCode t5 (startAct swScopeFn) stkL Mem.empty) none (.run (swCode.drop 1) t5 a₁ stkL Mem.empty) ∧
+      Cfg.Step instrSem [] E [] (.run (swCode.drop 1) t5 a₁ stkL Mem.empty) none (.run [] t5 a₂ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run [] t5 a₂ stkL m₂) none (.run [] t4 a₃ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run [] t4 a₃ stkL m₂) none (.run [.alloc [0]] (.jump ⟨1, []⟩) a₄ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run [.alloc [0]] (.jump ⟨1, []⟩) a₄ stkL m₂) none (.run [] (.jump ⟨1, []⟩) a₅ stkL m₅) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.jump ⟨1, []⟩) a₅ stkL m₅) none
+        (.run [.op set2, .free [0]] (.jump ⟨2, []⟩) a₆ stkL m₅) ∧
+      Cfg.Step instrSem [] E [] (.run [.op set2, .free [0]] (.jump ⟨2, []⟩) a₆ stkL m₅) none
+        (.run [.free [0]] (.jump ⟨2, []⟩) a₇ stkL m₅) ∧
+      Cfg.Step instrSem [] E [] (.run [.free [0]] (.jump ⟨2, []⟩) a₇ stkL m₅) none (.run [] (.jump ⟨2, []⟩) a₈ stkL m₈) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.jump ⟨2, []⟩) a₈ stkL m₈) none (.run [.free [9]] (.ret none []) a₉ stkL m₈) ∧
+      Cfg.Step instrSem [] E [] (.run [.free [9]] (.ret none []) a₉ stkL m₈) none (.run [] (.ret none []) a₁₀ stkL m₁₀) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.ret none []) a₁₀ stkL m₁₀) none (.run [] (.ret none) caller [] m₁₁) ∧
+      a₅.slots 0 = some 1 ∧ a₅.slots 9 = some 0 ∧ a₅.live = [1, 0] ∧ a₈.live = [0] ∧
+      (m₈.blocks 1).bind (·.died) = some 2 ∧ m₈.aliveB 0 = true ∧ a₉.instances [9] = [0] ∧
+      a₁₀.live = [] ∧ (m₁₀.blocks 0).bind (·.died) = some 3 :=
+  ⟨rfl, rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    .op rfl rfl (.set (v := .int 1) (by decide)),
+    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .branch (b := false) (blk := blk [] t4) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
+    .branch (b := true) (blk := blk [.alloc [0]] (.jump ⟨1, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
+    .alloc (.cons rfl ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).alloc (by decide) (by decide)
+      (by decide) _ _ _ _ _)⟩ .nil),
+    .jump (blk := blk [.op set2, .free [0]] (.jump ⟨2, []⟩)) ⟨rfl, [], rfl, rfl, rfl⟩,
+    .op rfl rfl (.set (v := .int 2) (by decide)),
+    .free,
+    .jump (blk := blk [.free [9]] (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
+    .free,
+    .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, rfl, rfl, by decide, by decide, rfl,
+    rfl, by decide⟩
+
+/-- The loop body's code in `loop2Fn`. -/
+def loopBody2 : List Cfg.Inst := [.dynAlloc 9 n4, .op inc0]
+/-- The loop's exit test. -/
+def tl : Cfg.Term := .branch (.cmp .eq (.temp x0) (ci32 2)) ⟨3, []⟩ ⟨2, []⟩
+
+/-- The second iteration allocates a fresh instance of 9 (block 1), after
+the first instance died at `F`; the exit frees the second. -/
+theorem lin_loop_twice (E : EnvSpec) :
+    (lineariseFunc loop2Fn).blocks = [(0, blk [] (.ret none [])), (2, blk [.free [9]] (.jump ⟨1, []⟩)),
+      (3, blk [.free [9]] (.jump ⟨0, []⟩)), (1, blk loopBody2 tl), (4, blk [.op set0] (.jump ⟨1, []⟩))] ∧
+    entryState loop2Fn stkL Mem.empty = some (.run [.op set0] (.jump ⟨1, []⟩) (startAct loop2Fn) stkL Mem.empty) ∧
+    ∃ a₁ a₂ a₃ a₄ a₅ a₆ a₇ a₈ a₉ a₁₀ a₁₁ a₁₂ m₃ m₆ m₈ m₁₁ m₁₃, Cfg.Step instrSem [] E []
+        (.run [.op set0] (.jump ⟨1, []⟩) (startAct loop2Fn) stkL Mem.empty) none (.run [] (.jump ⟨1, []⟩) a₁ stkL Mem.empty) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.jump ⟨1, []⟩) a₁ stkL Mem.empty) none (.run loopBody2 tl a₂ stkL Mem.empty) ∧
+      Cfg.Step instrSem [] E [] (.run loopBody2 tl a₂ stkL Mem.empty) none (.run (loopBody2.drop 1) tl a₃ stkL m₃) ∧
+      Cfg.Step instrSem [] E [] (.run (loopBody2.drop 1) tl a₃ stkL m₃) none (.run [] tl a₄ stkL m₃) ∧
+      Cfg.Step instrSem [] E [] (.run [] tl a₄ stkL m₃) none (.run [.free [9]] (.jump ⟨1, []⟩) a₅ stkL m₃) ∧
+      Cfg.Step instrSem [] E [] (.run [.free [9]] (.jump ⟨1, []⟩) a₅ stkL m₃) none (.run [] (.jump ⟨1, []⟩) a₆ stkL m₆) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.jump ⟨1, []⟩) a₆ stkL m₆) none (.run loopBody2 tl a₇ stkL m₆) ∧
+      Cfg.Step instrSem [] E [] (.run loopBody2 tl a₇ stkL m₆) none (.run (loopBody2.drop 1) tl a₈ stkL m₈) ∧
+      Cfg.Step instrSem [] E [] (.run (loopBody2.drop 1) tl a₈ stkL m₈) none (.run [] tl a₉ stkL m₈) ∧
+      Cfg.Step instrSem [] E [] (.run [] tl a₉ stkL m₈) none (.run [.free [9]] (.jump ⟨0, []⟩) a₁₀ stkL m₈) ∧
+      Cfg.Step instrSem [] E [] (.run [.free [9]] (.jump ⟨0, []⟩) a₁₀ stkL m₈) none (.run [] (.jump ⟨0, []⟩) a₁₁ stkL m₁₁) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.jump ⟨0, []⟩) a₁₁ stkL m₁₁) none (.run [] (.ret none []) a₁₂ stkL m₁₁) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.ret none []) a₁₂ stkL m₁₁) none (.run [] (.ret none) caller [] m₁₃) ∧
+      a₃.slots 9 = some 0 ∧ a₆.live = [] ∧ (m₆.blocks 0).bind (·.died) = some 1 ∧
+      a₈.slots 9 = some 1 ∧ a₈.live = [1] ∧ m₈.aliveB 0 = false ∧ m₈.aliveB 1 = true ∧
+      a₁₁.live = [] ∧ (m₁₁.blocks 1).bind (·.died) = some 3 :=
+  ⟨rfl, rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    .op rfl rfl (.set (v := .int 0) (by decide)),
+    .jump (blk := blk loopBody2 tl) ⟨rfl, [], rfl, rfl, rfl⟩,
+    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .op rfl rfl (.set (v := .int 1) (by decide)),
+    .branch (b := false) (blk := blk [.free [9]] (.jump ⟨1, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
+    .free,
+    .jump (blk := blk loopBody2 tl) ⟨rfl, [], rfl, rfl, rfl⟩,
+    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl
+      ⟨_, consistent_spread (((spread_empty.allocDyn (by decide) _).freeAll _).allocDyn (n := 4) (by decide) _)⟩,
+    .op rfl rfl (.set (v := .int 2) (by decide)),
+    .branch (b := true) (blk := blk [.free [9]] (.jump ⟨0, []⟩)) rfl rfl ⟨rfl, [], rfl, rfl, rfl⟩,
+    .free,
+    .jump (blk := blk [] (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
+    .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, by decide, rfl, rfl, by decide,
+    by decide, rfl, by decide⟩
+
+/-- The code of `ptrFn`. -/
+def ptrCode : List Cfg.Inst :=
+  [.op (.set st (sz 4)), .dynAlloc 9 (sz 8), .op (.ptrAddDyn xp (.slot 9) (ci32 1) false (.temp st)),
+   .op (.ptrDiffDyn xd (.temp xp) (.slot 9) (.temp st)), .free [9]]
+
+/-- `ptrAddDyn` by the runtime stride 4 lands at offset 4 of 9's block,
+and `ptrDiffDyn` back to the start counts one element. -/
+theorem lin_ptr_dyn (E : EnvSpec) :
+    (lineariseFunc ptrFn).blocks = [(0, blk ptrCode (.ret none []))] ∧
+    entryState ptrFn stkL Mem.empty = some (.run ptrCode (.ret none []) (startAct ptrFn) stkL Mem.empty) ∧
+    ∃ a₁ a₂ a₃ a₄ a₅ m₂ m₃ m₄ m₅ m₆, Cfg.Step instrSem [] E []
+        (.run ptrCode (.ret none []) (startAct ptrFn) stkL Mem.empty) none (.run (ptrCode.drop 1) (.ret none []) a₁ stkL Mem.empty) ∧
+      Cfg.Step instrSem [] E [] (.run (ptrCode.drop 1) (.ret none []) a₁ stkL Mem.empty) none
+        (.run (ptrCode.drop 2) (.ret none []) a₂ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run (ptrCode.drop 2) (.ret none []) a₂ stkL m₂) none
+        (.run (ptrCode.drop 3) (.ret none []) a₃ stkL m₃) ∧
+      Cfg.Step instrSem [] E [] (.run (ptrCode.drop 3) (.ret none []) a₃ stkL m₃) none
+        (.run (ptrCode.drop 4) (.ret none []) a₄ stkL m₄) ∧
+      Cfg.Step instrSem [] E [] (.run (ptrCode.drop 4) (.ret none []) a₄ stkL m₄) none (.run [] (.ret none []) a₅ stkL m₅) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.ret none []) a₅ stkL m₅) none (.run [] (.ret none) caller [] m₆) ∧
+      a₃.temps ⟨_, xp⟩ = .ptr (.blk 0 4) ∧ a₄.temps ⟨_, xd⟩ = .int 1 ∧ a₄.live = [0] ∧
+      a₅.live = [] ∧ (m₅.blocks 0).bind (·.died) = some 1 :=
+  ⟨rfl, rfl, _, _, _, _, _, _, _, _, _, _,
+    .op rfl rfl (.set (v := .int 4) (by decide)),
+    .dynAlloc (sz := 8) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .op rfl rfl (.ptrAddDyn (q := .blk 0 0) (n := 1) (sz := 4) (by decide) (by decide) (by decide)
+      (.blk rfl rfl rfl (by decide) (by decide) (by decide))),
+    .op rfl rfl (.ptrDiffDyn (pv := .blk 0 4) (qv := .blk 0 0) (o₁ := 4) (o₂ := 0) (sz := 4) (by decide) (by decide) (by decide)
+      (.blk ⟨_, rfl, rfl, rfl⟩) (by decide) (by decide) (by decide)),
+    .free,
+    .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, by decide, rfl, by decide⟩
+
+/-- The code of `allocaScopeFn`. -/
+def allocaCode : List Cfg.Inst :=
+  [.alloc [0], .op set1, .alloca xp n4, .free [0], .op (.store (.temp xp) (ci32 7) 4)]
+
+/-- The alloca (block 1) survives the end of slot 0's scope, is stored to
+after it, and dies at the return. -/
+theorem lin_alloca_scope (E : EnvSpec) :
+    (lineariseFunc allocaScopeFn).blocks = [(0, blk allocaCode (.ret none []))] ∧
+    entryState allocaScopeFn stkL Mem.empty = some (.run allocaCode (.ret none []) (startAct allocaScopeFn) stkL Mem.empty) ∧
+    ∃ a₁ a₂ a₃ a₄ m₁ m₃ m₄ m₅ m₆, Cfg.Step instrSem [] E []
+        (.run allocaCode (.ret none []) (startAct allocaScopeFn) stkL Mem.empty) none
+        (.run (allocaCode.drop 1) (.ret none []) a₁ stkL m₁) ∧
+      Cfg.Step instrSem [] E [] (.run (allocaCode.drop 1) (.ret none []) a₁ stkL m₁) none
+        (.run (allocaCode.drop 2) (.ret none []) a₂ stkL m₁) ∧
+      Cfg.Step instrSem [] E [] (.run (allocaCode.drop 2) (.ret none []) a₂ stkL m₁) none
+        (.run (allocaCode.drop 3) (.ret none []) a₃ stkL m₃) ∧
+      Cfg.Step instrSem [] E [] (.run (allocaCode.drop 3) (.ret none []) a₃ stkL m₃) none
+        (.run (allocaCode.drop 4) (.ret none []) a₄ stkL m₄) ∧
+      Cfg.Step instrSem [] E [] (.run (allocaCode.drop 4) (.ret none []) a₄ stkL m₄) none
+        (.run [] (.ret none []) a₄ stkL m₅) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.ret none []) a₄ stkL m₅) none (.run [] (.ret none) caller [] m₆) ∧
+      a₃.live = [0, 1] ∧ a₄.live = [1] ∧ (m₄.blocks 0).bind (·.died) = some 2 ∧ m₄.aliveB 1 = true ∧
+      (m₆.blocks 1).bind (·.died) = some 3 := by
+  refine ⟨rfl, rfl, _, _, _, _, _, _, _, _, _,
+    .alloc (.cons rfl ⟨_, consistent_spread (spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _)⟩ .nil),
+    .op rfl rfl (.set (v := .int 1) (by decide)),
+    .alloca (sz := 4) (by decide) ⟨_, consistent_spread ((spread_empty.alloc (by decide) (by decide) (by decide)
+      _ _ _ _ _).allocDyn (by decide) _)⟩,
+    .free,
+    .op rfl rfl (.store (q := .blk 1 0) (v := .int 7) (by decide) (by decide)
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl rfl rfl) (.of_nil fun blk h => by cases h; rfl)),
+    .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, by decide, by decide, by decide⟩
+  intro pl ⟨hc, _⟩
+  have := (hc.1 1 _ rfl).1
+  simp only [DynDecl.align] at this
+  simp only [Mem.locOf]
+  omega
+
+/-- The run fixtures' functions pass the checker and the `DynScoped`
+decision. -/
+theorem run_fns_ok : ∀ f ∈ [gotoLive false, gotoLive true, exitLiveFn, swScopeFn, loop2Fn, ptrFn, allocaScopeFn],
+    f.check = true ∧ f.DynScoped := by decide
+
 end run
 
 /-- A `dynExit`'s jump keeps its own checks, each beside a control: an
