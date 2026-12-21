@@ -19,8 +19,11 @@ heap of the first `n` records of `heap` (`siftL`, `Output.lean`): from
 every execution returns no value, silently, the continuation given the
 activation the call returns in (of which it may use `.fn = siftDecl`)
 and, once the frame's scopes are freed, a memory that keeps the
-caller's with the heap holding `siftL a i n` (`Keeps (heapSet m bh
-(siftL a i n))`), and sound.
+caller's with the heap holding `siftL a i n` but for its placement
+constraints (`KeepsP (heapSet m bh (siftL a i n))`: the evaluation of
+the condition `c + 1 < n && ...`, by the generic rule for conditions,
+may record constraints on the placement of live blocks, `Observed`),
+and sound.
 
 What the proof may assume: of the link, `SiftLink` (unit `u` defines
 `sift`, `heap` resolves to `bh`); of the caller's memory, `MemOK`.
@@ -93,13 +96,13 @@ continuation receiving the activation this call returns in (of which it
 may use `a'.fn = siftDecl`) and the continuation `k` (the body's blocks,
 whose scopes `k.scopes` die at the return), and, once the scopes are
 freed (`m₂.freeAll k.scopes`), `m` with the heap holding `siftL a i n`
-kept (`Keeps (heapSet m bh (siftL a i n))`) and the memory sound, from
-which the continuation goes on. -/
+kept but for placement constraints (`KeepsP (heapSet m bh (siftL a i
+n))`) and the memory sound, from which the continuation goes on. -/
 def SiftSpec (L : Linked) (E : EnvSpec) (u bh : Nat) : Prop :=
   ∀ {Q : State → Prop} (a : Arr) (i n : Nat), i < n → n ≤ 5000 → Fits a →
     ∀ (m : Mem) (log : List Event) (stk : List Frame), MemOK m → HeapHolds bh m a →
     (∀ (k : Cont) m₂ (a' : Act), a'.fn = siftDecl →
-      Keeps (heapSet m bh (siftL a i n)) (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
+      KeepsP (heapSet m bh (siftL a i n)) (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
       Exec L E log Q (.ret .void k a' stk m₂)) →
     Exec L E log Q
       (.stmt siftBody.body (.endBlock (List.range' m.next 2) .stop) (siftAct u m.next) stk (siftEntry L u m i n))
