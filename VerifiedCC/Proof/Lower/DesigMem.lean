@@ -654,4 +654,182 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
       rw [hst.2.2.2.2.2.2] at hO; cases hO
     · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
 
+/-! ### The scopes and activations of a state (`locals`, c-2a-ii settled item 14)
+
+`StateLocals s`, shaped like `ScopeObjs.StateObjs`: the blocks of the
+scopes of `s` (the current continuation's and the suspended frames'),
+and the automatic objects being initialised (`ecInits`, `contInits`),
+have no volatile bit (`LocalNoVolAt`); and so has every block an
+activation of `s` names (`ActNoVol`: the current one's and the frames'). -/
+
+/-- Every block the activation `a` names has no volatile bit. -/
+def ActNoVol (m : C.Mem) (a : C.Act) : Prop := ∀ x b, a.locals x = some b → LocalNoVol m b
+
+/-- The automatic object an expression continuation initialises. -/
+def ecInits : C.ExprCont → List C.BlockId
+  | .init b _ _ | .initBF b _ _ _ | .initHold b _ _ _ _ _ => [b]
+  | _ => []
+
+/-- The automatic objects a statement continuation is initialising. -/
+def contInits : C.Cont → List C.BlockId
+  | .stop => []
+  | .initRest b _ _ k | .initSlots b _ _ k => b :: contInits k
+  | .stmtExpr _ _ _ _ c k => ecInits c ++ contInits k
+  | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .endSwitch k => contInits k
+
+/-- The blocks of a suspended frame: its scopes and the objects it is
+initialising. -/
+def frameLocals : C.Frame → List C.BlockId
+  | .internal _ c k _ | .pending _ _ _ _ _ c k _ => k.scopes ++ ecInits c ++ contInits k
+  | .asm _ _ _ _ _ k _ => k.scopes ++ contInits k
+
+/-- A suspended frame's activation. -/
+def frameAct : C.Frame → C.Act
+  | .internal _ _ _ a | .pending _ _ _ _ _ _ _ a | .asm _ _ _ _ _ _ a => a
+
+/-- The blocks of the suspended frames. -/
+def stkLocals (stk : List C.Frame) : List C.BlockId := stk.flatMap frameLocals
+
+/-- **The scopes, the objects being initialised and the activations'
+blocks of a state have no volatile bit** (settled item 14). -/
+def StateLocals : C.State → Prop
+  | .stmt _ k a stk m | .ret _ k a stk m =>
+    LocalNoVolAt m (k.scopes ++ contInits k ++ stkLocals stk) ∧ ActNoVol m a ∧ ∀ f ∈ stk, ActNoVol m (frameAct f)
+  | .expr _ c k a stk m =>
+    LocalNoVolAt m (ecInits c ++ k.scopes ++ contInits k ++ stkLocals stk) ∧ ActNoVol m a ∧
+      ∀ f ∈ stk, ActNoVol m (frameAct f)
+  | .wait stk m => LocalNoVolAt m (stkLocals stk) ∧ ∀ f ∈ stk, ActNoVol m (frameAct f)
+  | .emit _ s => StateLocals s
+  | _ => True
+
+theorem recordEv_stkLocals : ∀ (stk : List C.Frame) (ev : C.Event), stkLocals (C.recordEv stk ev) = stkLocals stk
+  | [], _ => rfl
+  | .internal .. :: stk, ev => by
+    simp only [C.recordEv, stkLocals, List.flatMap_cons] at *
+    rw [show (C.recordEv stk ev).flatMap frameLocals = stk.flatMap frameLocals from recordEv_stkLocals stk ev]
+  | .pending .. :: _, _ => rfl
+  | .asm .. :: _, _ => rfl
+
+theorem recordEv_acts : ∀ (stk : List C.Frame) (ev : C.Event), (C.recordEv stk ev).map frameAct = stk.map frameAct
+  | [], _ => rfl
+  | .internal .. :: stk, ev => by simp only [C.recordEv, List.map_cons, recordEv_acts stk ev, frameAct]
+  | .pending .. :: _, _ => rfl
+  | .asm .. :: _, _ => rfl
+
+theorem recordEvs_stkLocals : ∀ (evs : List C.Event) (stk : List C.Frame),
+    stkLocals (evs.foldl C.recordEv stk) = stkLocals stk
+  | [], _ => rfl
+  | ev :: evs, stk => by simp only [List.foldl_cons]; rw [recordEvs_stkLocals evs, recordEv_stkLocals]
+
+theorem recordEvs_acts : ∀ (evs : List C.Event) (stk : List C.Frame),
+    (evs.foldl C.recordEv stk).map frameAct = stk.map frameAct
+  | [], _ => rfl
+  | ev :: evs, stk => by simp only [List.foldl_cons]; rw [recordEvs_acts evs, recordEv_acts]
+
+theorem breakOut_inits : ∀ {k : C.Cont} {bs k'}, k.breakOut = some (bs, k') → ∀ b ∈ contInits k', b ∈ contInits k
+  | .stop, _, _, h => by cases h
+  | .seq _ k, _, _, h => fun b hb => by simpa [contInits] using breakOut_inits (k := k) h b hb
+  | .initRest _ _ _ k, _, _, h | .initSlots _ _ _ k, _, _, h => fun b hb => by
+    simp [contInits, breakOut_inits (k := k) h b hb]
+  | .endBlock bs₀ k, bs, k', h | .stmtExpr bs₀ _ _ _ _ k, bs, k', h => by
+    simp only [C.Cont.breakOut, Option.map_eq_some_iff] at h
+    obtain ⟨⟨bs', k''⟩, h, he⟩ := h
+    cases he
+    intro b hb; simp [contInits, breakOut_inits h b hb]
+  | .loopWhile .., _, _, h | .loopDo .., _, _, h | .loopFor .., _, _, h | .endSwitch _, _, _, h => by
+    cases h; intro b hb; simpa [contInits] using hb
+
+theorem continueAt_inits : ∀ {k : C.Cont} {bs k'}, k.continueAt = some (bs, k') → ∀ b ∈ contInits k', b ∈ contInits k
+  | .stop, _, _, h => by cases h
+  | .seq _ k, _, _, h | .endSwitch k, _, _, h => fun b hb => by simpa [contInits] using continueAt_inits (k := k) h b hb
+  | .initRest _ _ _ k, _, _, h | .initSlots _ _ _ k, _, _, h => fun b hb => by
+    simp [contInits, continueAt_inits (k := k) h b hb]
+  | .endBlock bs₀ k, bs, k', h | .stmtExpr bs₀ _ _ _ _ k, bs, k', h => by
+    simp only [C.Cont.continueAt, Option.map_eq_some_iff] at h
+    obtain ⟨⟨bs', k''⟩, h, he⟩ := h
+    cases he
+    intro b hb; simp [contInits, continueAt_inits h b hb]
+  | .loopWhile .., _, _, h | .loopDo .., _, _, h | .loopFor .., _, _, h => by cases h; exact fun _ => id
+
+theorem base_inits : ∀ k : C.Cont, contInits k.base = []
+  | .stop => rfl
+  | .endBlock _ .stop => rfl
+  | .seq _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k
+  | .endSwitch k | .initSlots _ _ _ k | .stmtExpr _ _ _ _ _ k => by simp only [C.Cont.base]; exact base_inits k
+  | .endBlock _ (.seq _ k) | .endBlock _ (.endBlock _ k) | .endBlock _ (.loopWhile _ _ k)
+  | .endBlock _ (.loopDo _ _ k) | .endBlock _ (.loopFor _ _ _ _ k) | .endBlock _ (.initRest _ _ _ k)
+  | .endBlock _ (.endSwitch k) | .endBlock _ (.initSlots _ _ _ k) | .endBlock _ (.stmtExpr _ _ _ _ _ k) => by
+    simp only [C.Cont.base]; exact base_inits _
+
+theorem keptPart_inits (a : C.Act) (keep : List C.BlockId) :
+    ∀ (fs : List C.PathFrame) (k : C.Cont), contInits (C.keptPart a keep fs k).1 = contInits k
+  | [], _ => rfl
+  | .seq _ :: fs, k | .loopWhile _ _ :: fs, k | .loopDo _ _ :: fs, k | .loopFor _ _ _ _ :: fs, k
+  | .endSwitch :: fs, k => by simp only [C.keptPart]; rw [keptPart_inits a keep fs]; rfl
+  | .block xs :: fs, k => by
+    simp only [C.keptPart]
+    cases C.keptOf a keep xs with
+    | none => rfl
+    | some bs => simp only; rw [keptPart_inits a keep fs]; rfl
+
+theorem seekIn_inits {l : String} : ∀ {k : C.Cont} {fs t f}, k.seekIn l = some (fs, t, f) →
+    ∀ b ∈ contInits f, b ∈ contInits k
+  | .stop, _, _, _, h => by cases h
+  | .seq _ k, _, _, _, h | .endBlock _ k, _, _, _, h | .loopWhile _ _ k, _, _, _, h | .loopDo _ _ k, _, _, _, h
+  | .loopFor _ _ _ _ k, _, _, _, h | .endSwitch k, _, _, _, h => fun b hb => by
+    simpa [contInits] using seekIn_inits (k := k) h b hb
+  | .initRest _ _ _ k, _, _, _, h | .initSlots _ _ _ k, _, _, _, h => fun b hb => by
+    simp [contInits, seekIn_inits (k := k) h b hb]
+  | .stmtExpr _ _ body _ _ k, _, _, _, h => by
+    simp only [C.Cont.seekIn] at h
+    split at h
+    · cases h; exact fun _ => id
+    · intro b hb; simp [contInits, seekIn_inits h b hb]
+
+/-- The blocks an allocation binds are those it allocates. -/
+theorem allocLocals_locals {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : C.AllocLocals L a m xs a' m' bs) :
+    ∀ x b, a'.locals x = some b → a.locals x = some b ∨ b ∈ bs := by
+  induction h with
+  | nil => exact fun _ _ h => .inl h
+  | cons _ _ _ _ ih =>
+    intro x b hb
+    rcases ih x b hb with h | h
+    · simp only [C.Act.bind] at h
+      split at h
+      · cases h; exact .inr (List.mem_cons_self ..)
+      · exact .inl h
+    · exact .inr (List.mem_cons_of_mem _ h)
+
+theorem bindParams_locals {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {ps : List Param} {vs bs}
+    (h : C.BindParams L a m ps vs a' m' bs) : ∀ x b, a'.locals x = some b → a.locals x = some b ∨ b ∈ bs := by
+  induction h with
+  | nil => exact fun _ _ h => .inl h
+  | cons _ _ _ _ _ ih | consFlt _ _ _ _ _ _ _ _ _ _ _ ih | consAgg _ _ _ _ _ _ _ _ ih =>
+    intro x b hb
+    rcases ih x b hb with h | h
+    · simp only [C.Act.bind] at h
+      split at h
+      · cases h; exact .inr (List.mem_cons_self ..)
+      · exact .inl h
+    · exact .inr (List.mem_cons_of_mem _ h)
+
+/-- **Entering blocks by a jump** binds the blocks it enters, and keeps the
+continuation's objects being initialised. -/
+theorem enter_locals {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List PathFrame} {k k' : C.Cont}
+    (h : C.Enter L a m fs k a' m' k') : contInits k' = contInits k ∧ (∀ b ∈ k.scopes, b ∈ k'.scopes) ∧
+      ∀ x b, a'.locals x = some b → a.locals x = some b ∨ b ∈ k'.scopes := by
+  induction h with
+  | nil => exact ⟨rfl, fun _ h => h, fun _ _ h => .inl h⟩
+  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih =>
+    obtain ⟨h₁, h₂, h₃⟩ := ih
+    exact ⟨by simpa [contInits] using h₁, fun b hb => h₂ b (by simpa [C.Cont.scopes] using hb), h₃⟩
+  | block hal _ ih =>
+    obtain ⟨h₁, h₂, h₃⟩ := ih
+    refine ⟨by simpa [contInits] using h₁, fun b hb => h₂ b (by simp [C.Cont.scopes, hb]), fun x b hb => ?_⟩
+    rcases h₃ x b hb with h | h
+    · rcases allocLocals_locals hal x b h with h | h
+      · exact .inl h
+      · exact .inr (h₂ b (by simp [C.Cont.scopes, h]))
+    · exact .inr h
+
 end VerifiedCC.Proof.Lower
