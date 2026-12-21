@@ -521,8 +521,11 @@ instruction fill in alike:
     6.5.2.2p6 allows is compatible and keeps `s` (case 2). So
     `BindParams` (with `entryVal`) applies case 1 or case 3 to a pointer
     argument when the definition is old-style and the parameter's
-    declared type is a pointer to a character type or to `void`, and
-    passes it unchanged otherwise. No caller type is needed, but the
+    declared type, with any `_Atomic` removed (the assignment target's
+    non-atomic type, 6.9.1p10, 6.5.16.1p2), is a pointer to a character
+    type or to `void`, and passes it unchanged otherwise. S2a pins an
+    old-style `_Atomic(char *)` parameter's stored metadata in C and on
+    constructed IR (section 8.2). No caller type is needed, but the
     route is: a prototyped definition with the same `char *p` parameter
     receives the argument already converted by the prototype in the
     caller, so its entry converts nothing (6.5.2.2p7, 6.9.1p10). The
@@ -913,13 +916,19 @@ separately. Both routes are in S2b's obligations and corpus list.
   (no whole row: an empty bound): `des' = ⟨off, hi, u, T[k], [],
   true, false, some r, false⟩`, `k` the elements of the span, and `bound' =
   [off, off + k * size T)`.
-  When `T` has an unevaluated run-time dimension (`none` in the
-  dimension vector, section 3), there is no `ext`, and for `T[]` no row
-  size `e`: case (b) then checks no fit and the result is `s`
+  When the requested extent cannot be computed from the type and the
+  evaluated dimension vector (a `none` length that `ext`, or for an
+  incomplete view the row size `e`, depends on: the outer length of a
+  complete `int[n]` view, or a row's run-time length), there is no
+  `ext` or `e`, and case (b) then checks no fit and the result is `s`
   unchanged (the incoming bound, and a designation that does not
   resolve), so the decay narrows nothing it cannot compute; the probe is still `decayExtent`'s. S2b pins a
-  complete `int[2][n]` and an incomplete `int[][n]` constructed view
-  with no saved `n`, in C and the IR, with the legacy probe succeeding;
+  complete `int[2][n]`, a complete `int[n]` and an incomplete
+  `int[][n]` constructed view with no saved `n`, in C and the IR, with
+  the legacy probe succeeding. A missing length the extent does not
+  depend on changes nothing: `int (*a[2])[n]` with `n` missing still
+  fits by its two pointer widths, which S2b pins with room for one
+  pointer (refused) and for two;
 - (c) otherwise (`s.bound = none`: a whole or widened pointer): #885's
   rule, and a pointer at the end of its block is allowed. The result has
   `bound' = none` and, if `s.des = some d`, `des'` a fresh root as in (b)
@@ -954,7 +963,7 @@ section 10.2 gives the stage before S2c):
 
 | Case | Bytes asked |
 |---|---|
-| (a) | 0 for a bounded designation; for an unbounded one (`top = none`, Q-K), case (c)'s request, so a synthetic designation from a whole base (`int (*)[][n]` of `&p->rows` for a reconstructed `struct F *p` over a four-byte `int backing[1]`) asks what main asks and is refused at the block end. S2b pins it beside D6 and the no-designation control |
+| (a) | 0 for a bounded designation; for an unbounded one (`top = none`, Q-K), case (c)'s request, which takes precedence over every case (a) route, the outer-length one included (so `*(int (*)[n][3])(void *)&p->a` with `n == 3`, through a whole ABI pointer to a block holding only `struct S { int a[2][3]; }`, asks 36 bytes of 24 and is refused, as in main; S2b pins it), so a synthetic designation from a whole base (`int (*)[][n]` of `&p->rows` for a reconstructed `struct F *p` over a four-byte `int backing[1]`) asks what main asks and is refused at the block end. S2b pins it beside D6 and the no-designation control |
 | (b) | `total`: `decayExtent`'s request after #885, classified by `runtimeArray`: 0 for a type with no run-time dimension (the decay of `a` in `int (*a[2])[n]` asks 0, its element being a pointer, while case (b)'s structural fit still needs its two pointer widths; S2b's fixture asserts the probe and the fit separately); the run-time size of a variably modified array from the saved bounds; for an incomplete array of run-time rows (`*p` for `int (*p)[][n]`) one row's run-time size; for an incomplete array of fixed rows, #885's rule (0 bytes). So case (b) asks exactly what main asks after #885. The dimension vector is used to resolve (case (a)) and for case (b)'s structural extent, never for the probe's byte count, which comes from `decayExtent`. S2b pins both shapes, and the direct-member and indirect designators separately |
 | (c) | #885's, as main asks it, discriminated by `runtimeArray` as in (b): for a run-time array, `decayExtent`'s run-time size (for an incomplete array of run-time rows, `int [][n]`, one row's run-time size); 0 for any other type, a variably modified one with a fixed extent included (an array of two pointers to `int[n]`, 6.7.6p3). S2b pins case (c) as well as case (b) for that array-of-pointers shape |
 | an unresolved ambiguous base | 0, fixed or variably modified, judged by `ZeroPick` (below; ruling R4.A) |
@@ -1400,7 +1409,15 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   `vload` of a pointer carry the C pointee type and its dimension
   operands in an S2a payload (the IR's pointer type has no pointee), and
   apply the same function; so do the constructed atomic load and RMW
-  instructions. Compare-exchange, `memberVal` and asm have no IR
+  instructions. The dispatch is one shared function of the decoded kind
+  and the payload type, the same for C's decodes and the IR's `load`,
+  `vload`, `aload` and `armw`: a function-pointer decode (`fnWhole`)
+  keeps the reassembled `Ptr` and its metadata unchanged (6.3.2.3p8
+  governs its later use), and an object or `void *` decode takes
+  `PtrSub.reload`. S2a pins, on constructed IR and in C, the raw
+  fragments of a bounded `int *` read at a function-pointer type and
+  stored in another function-pointer cell, whose stored fragments keep
+  the bound. Compare-exchange, `memberVal` and asm have no IR
   lowering today (the lowering refuses `.asm`, and `Instr` has no asm
   instruction), so their fixtures are C-only and their IR obligations,
   this one and section 7's eventful asm parity, pass to the PR that
@@ -1720,7 +1737,7 @@ restores the old premise, and the anchor updates, body and summary row
 | D1 | a byte member, or a byte element of a member array, reached through a pointer with a declared designation, unsequenced with an overlapping wider member | 6.5p2, 6.2.5p20 | *A byte member reached through a pointer*: the syntactic routes are refused by `slice.union-addr`; a pointer from foreign code or a form outside the refusal reaches today's conflict and is fixed by S3 only where both touches carry declared paths (section 5.1) | S3 |
 | D2 | the syntactic forms `lvRepr` flags conservatively: `*(k ? &g.c : q)` when both arms designate `g.c`, `*(&g.c + (1 - 1))`, and the conversion back to an enclosing union `((union u *)&g.i)->c`; fixed in an execution only where both touches carry declared paths, so the selected arm must carry one (a foreign `q` to `g.c` keeps today's classification) | 6.5.15p4, 6.5.6p8, 6.7.2.1p16 | *The classification is syntactic and conservative*, `Slice.checkBackCast` | S3 |
 | D3 | distinct members of a union with the same size and offset, both with declared designations; and an aggregate access of one alternative against an access of a member of another, of any sizes (a read of a larger `u.a` and a write to `u.b.f`, which today match through the aggregate's bit touches) | 6.2.5p20, 6.5p2 | *Union members of the same size at the same offset*: the syntactic routes are refused by `slice.union-unseq`; other routes reach today's conflict and are fixed by S3 only with declared paths on both touches; S3 adds the aggregate-against-member route of other sizes to that entry's body and summary row | S3 |
-| D7 | a character access through a pointer to a structure or union whose byte lies in a character member that pointer can designate, unsequenced with an access of another member: `((u.i = 1) != 0) + *(unsigned char *)&u` and `(u.f = 1) + *(unsigned char *)&u` for `union U { unsigned i; unsigned char c; unsigned f:1; } u`, by any route to the pointer | 6.7.2.1p15, p16 (the converted pointer points to the member), 6.3.2.3p7, 6.5p2 under D3's reading | `lvRepr` makes the byte a representation access, which conflicts | S3 |
+| D7 | a character access through a pointer to a structure or union whose byte lies in a character member that pointer can designate, unsequenced with an access of another member: `((u.i = 1) != 0) + *(unsigned char *)&u` and `(u.f = 1) + *(unsigned char *)&u` for `union U { unsigned i; unsigned char c; unsigned f:1; } u`, by any route to the pointer | 6.7.2.1p15, p16 (the converted pointer points to the member), 6.5p2 under D3's reading. 6.3.2.3p7 also gives a byte of the union's representation, under which the pair could conflict, and which reading applies is open, so S3 names D7 as a more-defined entry, safe under either reading, as D5 is (no optimisation may assume the accepted pair unreachable) | `lvRepr` makes the byte a representation access, which conflicts | S3 |
 | D5 | a representation byte of one union member, unsequenced with an access of another member, both declared and their paths diverging at the union's member step: `(u.a = 1) + *(unsigned char *)&u.b` for `union { unsigned a, b; } u` | 6.2.5p20, 6.5p2, 6.3.2.3p7, under D3's reading that distinct members are distinct objects. Whether a representation byte of `u.b` is the same scalar object as `u.a` is open, so S3 names the case as a more-defined entry in any case, which is safe under either reading *(ruling R3.2)* | `lvRepr` makes the byte a representation access, which conflicts | S3 |
 | D6 | the designated decay of an empty incomplete array of run-time rows: `*p != 0` for `int (*p)[][n] = (void *)&s.rows`, `n == 2`, `struct S { int n; int rows[][2]; } s` with the block ending at `rows`. The address carries an object-mode designation of `s.rows`, its evaluated row type matches, and case (a) asks 0 bytes, where post-#885 `decayExtent` asks one run-time row and refuses at the block end | 6.7.2.1p18, 6.3.2.1p3: the pointer is formed, and no element is accessed | refused by #885's VLA entry | S2b |
 
@@ -1855,8 +1872,11 @@ shared by ordinary accesses and the asm items' accesses:
    section 3): `decl path₀`, with `path₀ = Des.declPath blk d R.path`,
    if `Des.Decl blk d` holds, otherwise `named`.
    For a character `T`, a byte that lies in a character-typed scalar
-   `C` that a character pointer to `B`'s start can designate is `C`'s:
-   `C` is reached from `B` by steps to an initial member of a structure
+   `C` that a character pointer to the start of `O` can designate is
+   `C`'s, where `O` is the object `Des.holder d off` gives (so an
+   interior byte is found from its containing object, within Q-L's
+   limits: elements mode only at element starts, no ancestor search).
+   `C` is reached from `O` by steps to an initial member of a structure
    (6.7.2.1p15), to any member of a union (6.7.2.1p16), or to an element
    of a character array so reached (6.5.6p8 from its first element),
    and case 1 applies with `R = C`. So for `union U { unsigned i;
@@ -1865,7 +1885,15 @@ shared by ordinary accesses and the asm items' accesses:
    stored, returned or computed. Neither conflicts with `u.i = 1` (paths
    diverging at the union's step), nor with `u.f = 1` for a bit-field
    `f` in place of `i` (N10's owner test sees no `repr`), in either
-   direction (D7). A byte in no such `C` falls to case 2. S3 pins the
+   direction (D7). If several such `C` cover the byte, the one whose
+   type is the access type exactly (qualifiers aside) is chosen when it
+   is unique; otherwise no `C` is chosen and the byte falls to case 2,
+   main's classification. So for `union { unsigned char a, b; } u`,
+   `*(unsigned char *)&u` is `repr (some u)` and conflicts with an
+   unsequenced store to `u.a` or `u.b`, in either declaration order. A
+   byte in no such `C` falls to case 2. S3 also pins the interior byte
+   `((unsigned char *)&u)[1]` of `union { unsigned i; unsigned char c[2];
+   } u`, which is `c[1]`. S3 pins the
    pairs, routed directly, through a stored pointer and through a
    return, beside `((u.i = 1) != 0) + ((unsigned char *)&u)[1]`, a byte
    no character member covers, which stays `repr (some u)` and
@@ -2400,9 +2428,16 @@ What the semantics licenses, once S2b's bounds hold in C and in the IR:
 What the IR needs (section 7 gives the proofs):
 1. The pointer-producing instructions compute `PtrSub` with the shared
    functions:
-   - `ptrAdd`'s `whole : Option Nat` becomes `nar : Narrow` (member,
-     bit-field designator, decay or complex part, with the static data
-     `PtrSub.member` and `PtrSub.decay` take). The decay variant has its
+   - `ptrAdd`'s `whole : Option Nat` becomes `nar : Narrow`: `plain`,
+     today's `none`, or member, bit-field designator, decay or complex
+     part, with the static data `PtrSub.member` and `PtrSub.decay` take.
+     `plain` is ordinary arithmetic (`a + i`, the scaled update of `++p`
+     and `p += i`): the address and the commit by displacement are
+     today's, `s` is kept (section 3.3), and the premise is the shared
+     `Mem.PtrAdd` with S2b's bound (6.5.6p8). The lowered initialiser
+     offset computations and zero-fill loops use `plain` over whole
+     synthetic addresses, whose bound is the block's, so their check is
+     today's; the lowering proof covers them. The decay variant has its
      own transition, not `ptrAdd`'s `Mem.PtrAdd` premise: the address is
      unconditionally the operand's, the metadata is the total
      construction of section 3.2, and an ambiguous operand gets
@@ -2798,7 +2833,7 @@ consolidates the existing pins and adds no scope. The index:
 | Route | Where | Intake refusal |
 |---|---|---|
 | K&R calls through a function pointer, prototyped and unprototyped, and the exact-type `char *` through a compatible prototype | section 3, *The context of a rule* | `Slice.checkCallee`, `Typed.calleeCompat` |
-| a bounded character pointer passed unconverted to a K&R `void *` parameter | section 3 | `unprotoCallOk` |
+| a bounded character pointer passed unconverted to a K&R `void *` parameter, and an old-style `_Atomic(char *)` parameter | section 3 | `unprotoCallOk` |
 | the incomplete `extern int a[]` root completed in another unit | section 6 | the lowering's `objSize` refusal |
 | the padded sole-member `_Alignas(8) char a[1]` foreign object | section 2.2 | the composite-member alignment check (`compOk`) |
 | the character round trips `(unsigned char *)(union U *)&u.c` against `u.i` and `u.f`, and their saved-ancestor and zero-offset controls | section 5.1 | `slice.union-addr` |
