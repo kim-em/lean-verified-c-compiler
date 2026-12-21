@@ -85,31 +85,6 @@ variable [Kraken.Labels] [SymbolResolver] {J : X64.Image} {F : Fault → Prop} {
   {Av : DataAccess → Prop}
   {s : MachineData} {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
 
-/-- `sub rsp, n` (any resolver). -/
-theorem wp_subRspC {n : Nat} (hp : J.canExec p)
-    (hn : ∀ d, RegRes s (s.regs.set64 .rsp (s.regs.get64 .rsp - BitVec.ofNat 64 n)) d → WpA J s.dmem Av F Q (next d)) :
-    WpA J s.dmem Av F Q (Directive.interp (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat n))))) s p next jmp) := by
-  simp only [i64, Directive.interp, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.set, Reg.interp, ConstExpr.interp!]
-  refine wpA_exec hp (hn _ ?_)
-  simp [RegRes, MachineData.setReg, Reg64s.set, Reg64s.get, Reg.base, Reg.offset, BitVec.drop, BitVec.take]
-
-/-- The stack probe `cmp byte [rsp], 0` (any resolver): flags only. -/
-theorem wp_probeC {bs : List (BitVec 8)} (hp : J.canExec p)
-    (hr : readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 1 = some bs)
-    (hS : NatAv Av (s.regs.get64 .rsp).toNat 1)
-    (hn : ∀ st, WpA J s.dmem Av F Q (next { s with status := st })) :
-    WpA J s.dmem Av F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) s p next jmp) := by
-  simp only [i64, Directive.interp, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
-  refine wpA_exec hp ?_
-  rw [addr_eq _ _, addr_ofNat]
-  refine wpA_read _ _ ?_ ?_ ?_
-  · exact (readBytes_ofNat hr (by decide)).symm ▸ rfl
-  · exact hS.read (by simp) (add_le_of_readBytes (by rw [hr]; rfl))
-  simp only [Width.bytes, Nat.add_zero, loadInt_some hr]
-  exact hn _
-
 theorem wp_probe_none' (hp : J.canExec p)
     (hr : readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 1 = none)
     (htop : byte s.dmem (2 ^ 64 - 1) = none)
@@ -162,7 +137,7 @@ theorem growStep_run {M j k : Nat} {rest : List (Kraken.Sized Directive)} {s : M
   refine oreach_head (F := fun _ => False) hG (by rw [← hsz]; rw [hsz]; exact hP) (by exact hR) rfl hpc
     (fun f hf => hf.elim) ?_
   rw [hpc]
-  refine wp_subRspC hex0 fun d hd => ?_
+  refine wp_subRsp' hex0 fun d hd _ => ?_
   obtain ⟨hdr, hdm, hdf⟩ := hd
   simp only [WpA, WpF, AccA]
   refine ⟨?_, trivial⟩
@@ -187,7 +162,7 @@ theorem growStep_run {M j k : Nat} {rest : List (Kraken.Sized Directive)} {s : M
     refine oreach_head (F := fun _ => False) (n := M) hG hP1 hR1 rfl rfl (fun f hf => hf.elim) ?_
     simp only []
     rw [atReg_rsp0]
-    refine wp_probeC hex1 hbs (hAv _ _ (by rw [hrsp]; omega) (by rw [hrsp]; omega)) fun st => ?_
+    refine wp_probe' hex1 hbs (hAv _ _ (by rw [hrsp]; omega) (by rw [hrsp]; omega)) fun st => ?_
     simp only [WpA, WpF, AccA]
     refine ⟨?_, trivial⟩
     exact hcont hin _ (by simp) (by simpa using hrsp) (by simpa using hdm)

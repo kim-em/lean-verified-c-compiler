@@ -28,7 +28,7 @@ On the link `dL` of `LayoutVolTests`, whose volatile range is
 * **The probes of a growth of 4097 bytes from `stackLo + 4096`**, in any
   placed context: after `sub rsp, 4096`, `probe_first`: the probe at
   `stackLo` reads one mapped byte, granted and avoiding the ranges
-  (`wp_probeC`, `natAv_stack`), every run to a successor makes exactly
+  (`wp_probe'`, `natAv_stack`), every run to a successor makes exactly
   that read (`outA_probe`), and the step's label is the memory event
   `[.read stackLo 1 bytes]`, the bytes the pre-state's, matching the
   empty block;
@@ -223,7 +223,7 @@ theorem probe_first {L : Kraken.Labels} {SR : SymbolResolver} {E : ECtx} (hP : P
   have hlt := Nat.succ_le_of_lt (t.data.regs.get64 .rsp).isLt
   have hb : BitVec.ofNat 64 E.I.base.stackLo = t.data.regs.get64 .rsp := by
     rw [← hsp, BitVec.ofNat_toNat, BitVec.setWidth_eq]
-  refine ⟨wp_probeC hp (by rw [hsp]; exact hr) hav fun _ => ⟨trivial, trivial⟩, fun accs s' h => ?_⟩
+  refine ⟨wp_probe' hp (by rw [hsp]; exact hr) hav fun _ => ⟨trivial, trivial⟩, fun accs s' h => ?_⟩
   rw [outA_probe hlt h s' rfl, hb]
   refine ⟨rfl, ?_, ECtx.quiet (memLabel_quietIn _ t _ ?_)⟩
   · have hm : min (E.I.base.stackLo + 1) (2 ^ 64) = E.I.base.stackLo + 1 := Nat.min_eq_left (hsp ▸ hlt)
