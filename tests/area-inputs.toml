@@ -11,9 +11,9 @@
 # head's, which the gate at B checked; if the PR's changes miss them, they
 # are main's, and main is green. So each list here must over-approximate:
 # a file a check or area reads, or whose change can alter its result, must
-# be in it. That covers the parts a rule here ignores, too (lines outside
-# an area's block, modules outside a closure): they must not affect C in
-# the merge either, which is why those rules also read the merge. When in
+# be in it. That covers the parts a rule here ignores, too (modules outside
+# a closure): they must not affect C in the merge either, which is why the
+# closures also read the merge. When in
 # doubt, list more; an entry without a careful list takes every file
 # ("**").
 #
@@ -49,13 +49,10 @@
 #             .lean paths a script names);
 #   lean_paths
 #             globs of .lean files that are inputs even outside the closure;
-#   runsh_whole
-#             true (areas): every change to tests/run.sh counts. Without
-#             it, a change counts only if it touches the area's block or a
-#             line outside every block (the shared setup and helpers). This
-#             rule decides for tests/run.sh, whatever the globs say;
-#   symlinks  true: when the tree has a symbolic link at any revision,
-#             every path counts (the repository has none).
+# Two rules hold whatever an entry says: any change to tests/run.sh counts
+# for every area (its blocks share setup, files and state), and when the
+# tree has a symbolic link at any revision, every path counts for every
+# entry (a link can lead anywhere; the repository has none).
 
 # --- The gate's checks -------------------------------------------------------
 
@@ -95,14 +92,13 @@ closure_files = ["scripts/StatementDeps.lean"]
 # Markdown documents and the golden files (tests/statement-deps/), except
 # that every .lean file counts, there too, and so does
 # docs/design/MUTATIONS.md. Comments count: the raw scan sees them.
-# docs/design/MUTATIONS.md is a conservative inclusion; it follows a
-# tracked .lean link to any file (symlinks).
+# docs/design/MUTATIONS.md is a conservative inclusion; the check follows
+# a tracked .lean link to any file (the link rule above).
 [[check]]
 name = "mct"
 paths = ["**"]
 exclude = ["**/*.md", "tests/statement-deps/**"]
 include = ["docs/design/MUTATIONS.md", "**/*.lean"]
-symlinks = true
 
 # The documents' anchors (scripts/doc_anchors.py): it scans every Markdown
 # file under docs/ and at the top, and reads the anchors of every Markdown
@@ -111,7 +107,6 @@ symlinks = true
 [[check]]
 name = "docs"
 paths = ["**/*.md", "docs/**", "*", "scripts/doc_anchors.py"]
-symlinks = true
 
 # --- tests/run.sh's areas, in area_list's order ------------------------------
 #
@@ -122,8 +117,8 @@ symlinks = true
 # file under scripts/), and their own
 # scripts and fixtures. They read no Markdown document (checked by reading
 # the blocks and their sub-scripts, 21 Dec 2026), no golden file, and not
-# the mutation harness. Every other non-Lean file stays an input, subject
-# to the run.sh rule; a .lean file counts if it is in the closure.
+# the mutation harness. Every other non-Lean file stays an input (and
+# tests/run.sh always); a .lean file counts if it is in the closure.
 
 [[area]]
 name = "fixtures"
@@ -171,7 +166,6 @@ paths = ["**"]
 exclude = ["**/*.md", "tests/statement-deps/**"]
 include = ["**/*.sh"]
 closure_auto = true
-runsh_whole = true
 
 # The scripts area runs the mutation harness's unit tests (which read
 # every .lean file raw), the census of docs/COMPLETENESS.md, the
@@ -180,7 +174,6 @@ runsh_whole = true
 [[area]]
 name = "scripts"
 paths = ["**"]
-runsh_whole = true
 
 # tests/tracker_test.py reads Slice.lean's source, the tracker's tables,
 # docs/TRACKER.md, docs/BENCHMARKS.md and run.sh's text: every file but
@@ -190,7 +183,6 @@ name = "tracker"
 paths = ["**"]
 exclude = ["**/*.md"]
 include = ["docs/TRACKER.md", "docs/BENCHMARKS.md"]
-runsh_whole = true
 
 # The sample theorems' checks (scripts/tracker/theorem-ast.py,
 # theorem-proofs.py): the theorem tables and the Lean modules, every file
@@ -265,7 +257,6 @@ name = "workflows"
 paths = ["**"]
 exclude = ["**/*.md", "tests/statement-deps/**"]
 closure_auto = true
-runsh_whole = true
 
 [[area]]
 name = "lake"
