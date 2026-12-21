@@ -151,6 +151,57 @@ def page1_err(path):
 check("pinned pick: a later page that cannot be read keeps the pages already read; a first page that cannot is an error",
       pinned.pick(REPO, page2_err, per_page=1, pages=3, log=lambda m: None, sleep=lambda s: None) == (A, 98)
       and raises_any(lambda: pinned.pick(REPO, page1_err, per_page=1, pages=3, sleep=lambda s: None)))
+# Page 1's run has no artefact, so page 2 is read; it cannot be: the listing
+# ends there (said), and no run has the artefact.
+p2log = []
+check("pinned pick: a later page that cannot be read ends the listing with a diagnostic",
+      raises(lambda: pinned.pick(REPO, lambda p: page2_err(p) if "/runs?" in p else fake_api([], {}, {A: "ahead"})[0](p),
+                                 per_page=1, pages=3, log=p2log.append, sleep=lambda s: None))
+      and any("runs page 2 could not be read" in m for m in p2log))
+
+
+class Clock:
+    """A clock each request moves on (STEP s), sleeps too."""
+
+    def __init__(self, step):
+        self.t, self.step = 0.0, step
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+def slow_pages(clk, first):
+    """Page 1 FIRST (59 s); every later page times out twice (120 s each)
+    before it answers."""
+    tries = {}
+
+    def get(path):
+        if "/actions/workflows/ci.yml/runs?" in path:
+            if re.search(r"[?&]page=1(&|$)", path):
+                clk.t += 59
+                return {"workflow_runs": first}
+            tries[path] = tries.get(path, 0) + 1
+            clk.t += 120
+            if tries[path] <= 2:
+                raise urllib.error.URLError("timed out")
+            return {"workflow_runs": [run_(90 + len(tries), D, "x")]}
+        clk.t += clk.step
+        return fake_api([], {98: art}, {A: "ahead"})[0](path)
+    return get
+
+
+ck = Clock(1)
+picked = pinned.pick(REPO, slow_pages(ck, [run_(98, A, "x")]), per_page=1, pages=4, sleep=ck.sleep, clock=ck)
+ck2, budget_log = Clock(1), []
+check("pinned pick: a usable run on the first page is picked before older (slow) pages are read; a search that "
+      "finds none makes no request once its budget is spent, and fails saying so",
+      picked == (A, 98) and ck.t < 120
+      and raises(lambda: pinned.pick(REPO, slow_pages(ck2, [run_(97, D, "x")]), per_page=1, pages=20,
+                                     log=budget_log.append, sleep=ck2.sleep, clock=ck2, budget=480))
+      and ck2.t < 480 + 3 * 120 + 6)
 
 
 

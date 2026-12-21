@@ -845,7 +845,9 @@ same `tests/MANIFEST` and repository inputs). Its steps are
    dispatch, that still has its `lean-cc` artefact, whose commit is on
    `main` (`bench/pinned.py pick`; a run whose artefacts cannot be read
    is skipped, with a warning, and an ancestry lookup that fails after
-   retries fails the job). `ci.yml` uploads that artefact as its last step, after every
+   retries fails the job; each page of runs is examined before the next
+   is read, and no request is made 8 minutes after the first,
+   `PICK_BUDGET_S`, which fails the job inside its 10). `ci.yml` uploads that artefact as its last step, after every
    check has passed: the binary, the commit it was built from and its
    sha256 (`bench/pinned.py stamp`; kept 30 days; a re-run of the job
    replaces it, and a dispatch of CI on `main` refreshes it). The compiler is built on the hosted CI runner, and runs

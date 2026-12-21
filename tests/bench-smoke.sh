@@ -2589,7 +2589,7 @@ while IFS= read -r l; do
     "FAIL: "*) fail "${l#FAIL: }"; pt_n=$((pt_n+1)) ;;
   esac
 done <<< "$pt_out"
-[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 43 ] && pass "tests/bench_pinned_test.py ran all 43 checks" \
+[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 45 ] && pass "tests/bench_pinned_test.py ran all 45 checks" \
   || fail "tests/bench_pinned_test.py (rc=$pt_rc, $pt_n checks): $(printf '%s\n' "$pt_out" | tail -n 3)"
 
 echo "bench: $passes passed, $fails failed"

@@ -157,15 +157,32 @@ def retrying(get, path, tries=3, sleep=time.sleep):
             sleep(2 * 2 ** k)
 
 
-def pick(repo, get, per_page=50, pages=4, log=lambda m: print(m, file=sys.stderr), sleep=time.sleep):
+# The picker's time: pinned-pick's job has 10 minutes (nightly.yml); past
+# this no request is made, and the job fails saying so.
+PICK_BUDGET_S = 480
+
+
+def pick(repo, get, per_page=50, pages=4, log=lambda m: print(m, file=sys.stderr), sleep=time.sleep,
+         budget=PICK_BUDGET_S, clock=time.monotonic):
     """(head_sha, run_id) of the newest successful CI run on main of REPO
     (a push or a dispatch) that still has its lean-cc artefact and whose
     commit is on main; GET(path) reads the API. At most PAGES pages of
     PER_PAGE runs are read, newest first. A run whose artefacts cannot be
     read is skipped (LOG says so); a commit the API reports missing (404,
     422) is not on main; any other failure of the ancestry lookup, after
-    retries, is an error."""
-    runs = []
+    retries, is an error. Each page's runs are examined before the next
+    page is read, and no request is made BUDGET seconds after the first
+    (SystemExit)."""
+    end = clock() + budget
+    get_api = get
+
+    def get(path):
+        if clock() > end:
+            raise SystemExit(f"pinned: the pick's {budget} s are spent before a CI run with its lean-cc artefact "
+                             f"was found")
+        return get_api(path)
+
+    seen = 0
     for page in range(1, pages + 1):
         q = urllib.parse.urlencode({"branch": "main", "status": "success",
                                     "per_page": str(per_page), "page": str(page)})
@@ -179,9 +196,18 @@ def pick(repo, get, per_page=50, pages=4, log=lambda m: print(m, file=sys.stderr
                 raise
             log(f"pinned: runs page {page} could not be read ({e}); the pages already read stand")
             break
-        runs += got
+        seen += len(got)
+        found = _pick_page(repo, get, got, log, sleep)
+        if found:
+            return found
         if len(got) < per_page:
             break
+    raise SystemExit(f"pinned: no successful CI run on main among the newest {seen} has its lean-cc artefact")
+
+
+def _pick_page(repo, get, runs, log, sleep):
+    """pick's verdict on one page of RUNS (the API lists them newest
+    first; newest first by created_at here): (head_sha, run_id) or None."""
     stamp_of = lambda r: r.get("created_at") if isinstance(r.get("created_at"), str) else ""
     for r in sorted((r for r in runs if isinstance(r, dict)), key=stamp_of, reverse=True):
         sha, rid = r.get("head_sha"), r.get("id")
@@ -213,7 +239,7 @@ def pick(repo, get, per_page=50, pages=4, log=lambda m: print(m, file=sys.stderr
         if cmp.get("status") not in ("ahead", "identical"):
             continue  # not (or no longer) on main
         return sha, rid
-    raise SystemExit(f"pinned: no successful CI run on main among the newest {len(runs)} has its lean-cc artefact")
+    return None
 
 
 def sha256_file(path):
