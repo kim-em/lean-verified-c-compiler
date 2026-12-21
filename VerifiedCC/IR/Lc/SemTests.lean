@@ -56,9 +56,10 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   null); `lc_dynFree_dead_steps` (`dynFree` of a dead binding steps,
   restamping the death, where `dynExit` is stuck), `lc_fits_boundary`
   (`Mem.addrBound - 16` fits, one more byte does not, for `dynAlloc` and
-  `alloca`), `lc_ptrAddDyn_zero_end`, `lc_ptrDiffDyn_big_stride` (a zero
-  displacement keeps a one-past pointer; the stride `2 ^ 63` is
-  positive), `cfg_ret_combined` (`Cfg.Step` with `instrSem`: a return
+  `alloca`), `lc_ptrAddDyn_zero_end`, `lc_ptrAddDyn_sub_zero`,
+  `lc_ptrDiffDyn_big_stride` (a zero displacement keeps a one-past
+  pointer, and `p - 1` at a zero stride keeps a live `p`; the stride
+  `2 ^ 63` is positive), `cfg_ret_combined` (`Cfg.Step` with `instrSem`: a return
   with `first`, an `alloca` block and a static scope live, the value
   read from the array);
 * atomic operations (milestone 9, docs/design/ATOMICS.md): `lc_astore_aload`
@@ -2178,6 +2179,17 @@ theorem lc_ptrAddDyn_zero_end :
       (ρEnd.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 16))) memArr := by
   have h := InstrStep.ptrAddDyn (X := ctxArr) (ρ := ρEnd) (x := ⟨2⟩) (p := .temp ⟨1⟩) (k := ci 3) (sub := false) (stride := szc 0)
     (m := memArr) (q := .blk 0 16) (n := 3) (sz := 0) (by decide) (by decide) (by decide)
+    (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
+  simpa [Mem.commitAdd] using h
+
+/-- Pointer minus integer at a zero stride (`sub`, `&a[2] - 1 * 0`)
+gives the live `p` back with the memory unchanged, as for addition. -/
+theorem lc_ptrAddDyn_sub_zero :
+    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 1) true (szc 0)) memArr
+      ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 8))) memArr := by
+  have h := InstrStep.ptrAddDyn (X := ctxArr) (ρ := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) (x := ⟨2⟩)
+    (p := .temp ⟨1⟩) (k := ci 1) (sub := true) (stride := szc 0)
+    (m := memArr) (q := .blk 0 8) (n := 1) (sz := 0) (by decide) (by decide) (by decide)
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
   simpa [Mem.commitAdd] using h
 

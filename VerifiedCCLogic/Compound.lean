@@ -115,9 +115,9 @@ theorem conv_int {T : Target} {P : Program} {m : Mem} {k : ConvKind} {k₁ k₂ 
 
 /-- A partly evaluated expression has no call ready. -/
 theorem PE.not_callReadyIn {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : ¬ CallReadyIn r := by
-  rintro ⟨f, args, fty, gen, ty, kids, x, e', hp, -⟩
-  obtain ⟨e₀, he₀, -⟩ := plug_PE hp h
-  cases he₀
+  rintro (⟨f, args, fty, gen, ty, kids, x, e', hp, -⟩ | ⟨b, args, nm, fe, ty, kids, x, e', -, hp, -⟩) <;>
+  · obtain ⟨e₀, he₀, -⟩ := plug_PE hp h
+    cases he₀
 
 /-! ### Positions -/
 
@@ -238,7 +238,7 @@ theorem Cpd.red_val (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe : B
     rw [har] at har'; cases har'
     obtain ⟨rfl, rfl⟩ := conv_int_inv hfc hc₂
     obtain ⟨-, -, rfl⟩ := store_cell_inv (cellAt_of_cellVal hcell) hst
-    exact ⟨rfl, rfl, by simp [incTouch, Chunk.size]⟩
+    exact ⟨rfl, rfl, by simp [incTouch, Chunk.size, MemberRepr, memberPath]⟩
   case fcompound => cases k <;> simp_all [arithIntOf, arithFltOf]
   all_goals first
     | (simp [Ast.Expr.ty, htv] at *; done)

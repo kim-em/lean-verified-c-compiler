@@ -1408,16 +1408,16 @@ a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av rp} : e.ty.quals.volatile = true →
       accessOf L.target e.ty = some (c, al) → m.LoadV c al p b off m₁ v →
-      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ → m₁.Reveal b m₂ base →
+      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
       VolStep (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.vol false (base + off) av)
-        (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m₃
+        (.val v (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩])) m₃
   | store {l r ty p v f₁ f₂ m c al b off m₁ base m₂ m₃ av} : l.ty.quals.volatile = true →
       accessOf L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ → m₁.Reveal b m₂ base →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ l.ty.ty v m₃ av →
       VolStep (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
-        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₃
+        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₃
 
 /-- Atomics: an atomic load, store or exchange of a volatile object (docs/C-SEMANTICS.md,
 *Atomics*): the atomic access (`AtomicStep`), which is also a volatile
@@ -1875,31 +1875,33 @@ inductive Step : State → Option Event → State → Prop
   one: nothing happens at run time (its bounds were set before it). -/
   | vmDeclS {x k a stk m} : Step (.stmt (.vmDecl x) k a stk m) none (.stmt .null k a stk m)
   | vmStaticS {g t k a stk m} : Step (.stmt (.vmStatic g t) k a stk m) none (.stmt .null k a stk m)
-  /-- `__builtin_alloca(n)` (GCC manual, *Other Builtins*), in a unit
-  elaborated with its declaration (`IsAlloca`, `allocaDecl`): a new object
+  /-- `__builtin_alloca(n)` (GCC manual, *Other Builtins*;
+  lean-c-frontend#365's node, `IsAlloca`): a new object
   of `n` bytes, indeterminate, with no declared type and so no volatile
   bytes, aligned to `allocaAlign`, whose lifetime
   ends when the activation returns (`Cont.addBase`); the value is a
   pointer to its first byte. `n = 0` gives a block of one byte
   (`vlaBytes`): a pointer of its own, not null. A
   function call in GCC's manual, it is sequenced as one: its operand's
-  accesses are settled, by the call (C11 6.5.2.2p10,
+  accesses are settled, by the call (C17 6.5.2.2p10,
   `Footprint.settleCall`, as in `Step.retInternal`), and so are the
   evaluated first operands of the sequenced operators around it
-  (`PlugRet`: `x += (x = 3, __builtin_alloca(1) != 0)` is defined). -/
-  | alloca {e args nm fe ty n fp e' c k a stk m P} : ¬ ExprConflict e → L.units[a.unit]? = some P →
-      IsAlloca P nm →
-      PlugRet e (.op (.builtin .embedder args nm fe) ty [.val (.int n) fp])
+  (`PlugRet`: `x += (x = 3, __builtin_alloca(1) != 0)` is defined); and,
+  as `Step.call`, it does not start while a read-modify-write has made
+  its read and not its store (`RExpr.rmwOpen`; C17 6.5.2.4p2,
+  6.5.16.2p3). -/
+  | alloca {e b args nm fe ty n fp e' c k a stk m} : ¬ ExprConflict e → IsAlloca b → e.rmwOpen = false →
+      PlugRet e (.op (.builtin b args nm fe) ty [.val (.int n) fp])
         (.val (.ptr (.blk (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).2 0)) fp.settleCall) e' →
       (∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).1 pl) →
       Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).2) a stk
         (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).1)
   /-- An undefined `alloca` (see the premises; explicit restriction, as
-  `vlaAllocUB`). -/
-  | allocaUB {e args nm fe ty kids r' e' c k a stk m P} : L.units[a.unit]? = some P → IsAlloca P nm →
-      Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
+  `vlaAllocUB`), once it could start (`RExpr.rmwOpen`, as `Step.alloca`). -/
+  | allocaUB {e b args nm fe ty kids r' e' c k a stk m} : IsAlloca b →
+      Plug e (.op (.builtin b args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
       (¬ ∃ n fp, kids = [.val (.int n) fp] ∧ ∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign .untyped [] (.object true) .unit false).1 pl) →
-      Step (.expr e c k a stk m) none .wrong
+      e.rmwOpen = false → Step (.expr e c k a stk m) none .wrong
   -- Expressions.
   /-- One redex step, at any evaluable position; a builtin's value fills
   its position as a returning call's does (`PlugRed`). -/

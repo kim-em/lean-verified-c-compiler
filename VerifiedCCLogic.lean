@@ -26,6 +26,7 @@ import VerifiedCCLogic.PEAvoid
 import VerifiedCCLogic.IncAsg
 import VerifiedCCLogic.SubVals
 import VerifiedCCLogic.AssignC
+import VerifiedCCLogic.AssignAgg
 
 /-!
 # Proof tools for C units (milestone 14, #241)
@@ -72,15 +73,19 @@ only.
   pointer, whose chunk is `.fnPtr`) through such an lvalue, of a right
   operand whose value `pureVal` or `ptrVal` computes (so not
   `s.p = next()`, a call) (`AssignLv`). (Sketch; the definition is normative.)
-* `exec_initZeroAgg`: `T x = {0};` for a local structure, union or
-  array of them whose first scalar is a non-bit-field integer other than
-  `_Bool` (`intTy`, an `.int` access chunk) and whose remaining steps
-  are ordinary zero steps (`ZeroStepOK`: no bit-field zero step,
-  `initZeroBF`, so not `struct S { int n; unsigned f : 3; } s = {0};`), which leaves its bytes
-  zero, padding included by the model's prefill (`Step.initAgg`), in a
-  live object block of sufficient size with no volatile range whose
-  recorded alignment suits the first scalar (`ReadOK`; so not
-  `volatile struct S { int n; } s = {0};`) (`InitAgg`). (Sketch; the definition is normative.)
+* `exec_initZeros`: a declaration of a local structure, union or array
+  of them whose initialiser leaves it all zero (`struct rec t = { 0, 0 };`):
+  at least one step, each a store of a value `pureVal` computes as `0`
+  into a non-bit-field integer subobject other than `_Bool` (`IntDestOK`,
+  an `.int` access chunk) or an ordinary zero step (`ZeroStepOK`: no
+  bit-field zero step, `initZeroBF`, so not
+  `struct S { int n; unsigned f : 3; } s = {0};`), which leaves its bytes
+  zero, padding included by the model's prefill (`Step.initAgg`), on
+  every evaluation order of the values (`Step.initEarly`), in a live
+  object block of sufficient size with no volatile range whose recorded
+  alignment suits each stored member (`ReadOK`; so not
+  `volatile struct S { int n; } s = {0};`); `exec_initZeroAgg` is its
+  instance for `T x = {0};` (`InitAgg`). (Sketch; the definition is normative.)
 * `Rules`: the statement rules `c_exec` applies.
 * `Cond`: conditions (`condVal`): pointer `==` and `!=` within one live
   block, which ends in an observed memory (`Observed`), and `!`, `&&`
@@ -103,4 +108,10 @@ only.
 * `exec_assignC`, `exec_assignCStmt`: `x = c` for `c` a condition with
   `&&`, `||` or `!` (`condVal`), stored in a memory the start observes
   (`AssignC`).
+* `exec_assignAgg`, `exec_assignAggStmt`: `lhs = src` for lvalues
+  `locVal` locates of one structure or union type without volatile parts
+  or padding bytes, the right operand `src`'s lvalue conversion, the
+  objects overlapping exactly or not at all (C17 6.5.16.1p2, p3), and
+  `step_inertA`, `step_inert` for redexes on structure values
+  (`AggNodeIn`) that have a step (`AssignAgg`).
 -/

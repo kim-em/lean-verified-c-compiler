@@ -1020,10 +1020,9 @@ theorem env_static_startup : InitMem LE mE := by
     match b, h with
     | 0, h =>
       cases h
-      refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_
-        (fun d hd' e n he _ => by rw [hd, List.mem_singleton] at hd'; subst hd'; cases he) rfl
+      refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ rfl
         (fun d hd' => by rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _) rfl rfl
-        (by decide) (by rw [hd]; rfl) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
+        (by decide) (by rw [hd]; rfl) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [hd, List.mem_singleton] at hd'
       subst hd'

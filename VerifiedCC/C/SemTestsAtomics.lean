@@ -2029,15 +2029,13 @@ theorem atomic_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : V
     (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome =>
+  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     exact h3 hp hc
   all_goals try (case alloca hp _ =>
     obtain ⟨_, hp⟩ := plugRet_plug hp
-    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
-  all_goals try (case allocaUB hp _ _ =>
     rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
@@ -2066,15 +2064,13 @@ theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val
       rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome =>
+  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     exact h3 hp hc
   all_goals try (case alloca hp _ =>
     obtain ⟨_, hp⟩ := plugRet_plug hp
-    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
-  all_goals try (case allocaUB hp _ _ =>
     rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
@@ -2098,15 +2094,13 @@ theorem atomic_vol_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v
       cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome =>
+  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     exact h3 hp hc
   all_goals try (case alloca hp _ =>
     obtain ⟨_, hp⟩ := plugRet_plug hp
-    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
-  all_goals try (case allocaUB hp _ _ =>
     rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
@@ -2132,15 +2126,13 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome =>
+  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     exact h3 hp hc
   all_goals try (case alloca hp _ =>
     obtain ⟨_, hp⟩ := plugRet_plug hp
-    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
-  all_goals try (case allocaUB hp _ _ =>
     rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
@@ -2205,8 +2197,8 @@ theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v 
         | simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
     · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
     · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
-  case allocaUB hp _ _ =>
-    rcases hpos hp with h | h | h | h <;> cases h
+  case allocaUB =>
+    rcases hpos ‹Plug _ _ _ _› with h | h | h | h <;> cases h
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     rcases hpos hp with h | h | h | h <;> cases h
@@ -2331,9 +2323,8 @@ __val; }`) has no size, so a program that uses an `atomic_flag` object,
 even one the environment defines (an external declaration), does not
 link (`Linked.WF.objTypes`: `DeclTypeOK`). -/
 theorem atomic_flag_decl_not_ok (cs : Array Composite) : ¬ DeclTypeOK T cs (.atomic (.composite 0) 1 1) := by
-  rintro (h | ⟨e, he, -⟩)
-  · simp [objSize, scalarSize, atomicScalarOk] at h
-  · cases he
+  intro h
+  simp [DeclTypeOK, objSize, scalarSize, atomicScalarOk] at h
 
 /-- A callback into `int g(_Atomic int x)` (its block, 3, shared at 64):
 the environment passes a 32-bit `int` (`Step.callIn` reads it as the

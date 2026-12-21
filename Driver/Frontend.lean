@@ -225,8 +225,9 @@ preprocessing pass predefines the same (`profileCppArgs`).
 
 Also refused by the profile, for now:
 * `alloca` (lean-c-frontend#365): `__builtin_alloca`, its variants and
-  GCC's `alloca` spelling of it, which the semantics has no rule for
-  until milestone 9. With the class selected, the frontend's preprocessor
+  GCC's `alloca` spelling of it, which the compiler does not admit
+  until milestone 9 (the semantics has rules for the plain node since
+  its 7c-1, none for the aligned variants). With the class selected, the frontend's preprocessor
   gives `__has_builtin` 0 for the three builtins, so a program's
   `#if __has_builtin(__builtin_alloca)` fallback is taken; the slice
   refuses the node too (`slice.builtin`);
@@ -812,6 +813,19 @@ def explicitHidden (P : Ast.Program) : Std.HashSet String :=
   let h := P.globals.foldl (fun h g => if g.attrs.visibility == some .hidden then h.insert g.symbol else h) {}
   P.functions.foldl (fun h f => if f.attrs.visibility == some .hidden then h.insert f.symbol else h) h
 
+/-- The symbols a removed object definition's code refers to in what GCC
+emits: the relocations of its flattened initialiser. Not the names of
+its typed initialiser, which `Slice.globalRefs` counts so that the
+pruning keeps what a kept typed initialiser names (#922): GCC folds a
+typed-only name away (`static int *p = a ? 0 : (int *)0;` is eight zero
+bytes, with no reference to `a`). -/
+def emittedObjRefs (g : Ast.GlobalVar) : List String :=
+  if g.status = .declaration then [] else match g.init with
+    | some i => i.flat.toList.filterMap fun
+      | .addr s _ => some s
+      | _ => none
+    | none => []
+
 /-- **A hidden reference the pruning removes** (issue #245, rounds 9 and
 10 of PR #469): a symbol the elaborated unit `p` declares hidden and does
 not define, that a definition the pruning removes (`Slice.prune`, `q` the
@@ -839,7 +853,7 @@ def prunedHiddenRef (p q : Ast.Program) : Option String :=
       (p.sharedFunctions.toList.filter fun f => !keptFuns.contains f.symbol).flatMap
         VerifiedCC.Frontend.Slice.funRefs ++
       (p.globals.toList.filter fun g => g.status != .declaration && !keptGlobals.contains g.symbol).flatMap
-        VerifiedCC.Frontend.Slice.globalRefs
+        emittedObjRefs
   removed.find? fun n => hid.contains n && !defined.contains n
 
 /-- **An external reference of a pruned definition GCC emits** (issue
@@ -886,7 +900,7 @@ def prunedEmittedRef (p q : Ast.Program) : Option (String ⊕ String) :=
   let owned : List (String × String) := removedGlobals.filterMap fun g => (ownerOf g).map (·, g.symbol)
   let nodes : List (String × List String) :=
     removedFuns.map (fun f => (f.symbol, refsOf f ++ (owned.filter (·.1 == f.symbol)).map (·.2))) ++
-      removedGlobals.map (fun g => (g.symbol, VerifiedCC.Frontend.Slice.globalRefs g))
+      removedGlobals.map (fun g => (g.symbol, emittedObjRefs g))
   -- Whether GCC saw the function as inline when it read the body: the
   -- frontend's `isInline` merges every declaration's, so a declaration
   -- that is not before the definition (in its file) makes it ambiguous,

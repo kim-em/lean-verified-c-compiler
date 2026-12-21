@@ -335,7 +335,7 @@ theorem objEnv_all_const {L : Linked} {s : Sym} {blk : Block} (hd : L.objDecls s
   | fnUnit hd' => rw [hf] at hd'; cases hd'
   | fnEnv hd' => exact absurd hfd hd'
   | objUnit hd' => rw [hdef] at hd'; cases hd'
-  | objEnv _ _ _ _ _ _ hk => rw [hk, hd]; rfl
+  | objEnv _ _ _ _ _ hk => rw [hk, hd]; rfl
 
 /-- **One declaration not `const`: writable storage.** -/
 theorem objEnv_one_writable {L : Linked} {s : Sym} {blk : Block} (hd : L.objDecls s = [(0, gC), (1, gN)])
@@ -345,7 +345,7 @@ theorem objEnv_one_writable {L : Linked} {s : Sym} {blk : Block} (hd : L.objDecl
   | fnUnit hd' => rw [hf] at hd'; cases hd'
   | fnEnv hd' => exact absurd hfd hd'
   | objUnit hd' => rw [hdef] at hd'; cases hd'
-  | objEnv _ _ _ _ _ _ hk => rw [hk, hd]; rfl
+  | objEnv _ _ _ _ _ hk => rw [hk, hd]; rfl
 
 /-! ### 10. A `const` parameter -/
 
