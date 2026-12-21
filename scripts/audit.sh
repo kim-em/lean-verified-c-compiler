@@ -11,13 +11,12 @@
 # (scripts/logic-imports.sh); that the executable lean-cc imports no
 # test module and not the umbrella VerifiedCC (scripts/exe-imports.sh);
 # that Driver/Pins.lean names the toolchain and the manifest's
-# revisions (scripts/check-pins.sh); and that no tracked .lean file
-# outside an allowlist of whole files (those that define, establish, keep
-# and bridge the lowering's no-volatile-byte invariant) names that
-# invariant, by a textual token check (scripts/check-novol-sites.sh: no
-# NoVolMem*, noVolMem_*, novol_init_of or .novol token but
-# SettingAt.novol, in code). The file list is read NUL-delimited, and each
-# producer's exit status (git ls-files, awk) is checked.
+# revisions (scripts/check-pins.sh). The file list is read NUL-delimited
+# and git's exit status checked; the executables' roots are read from
+# lakefile.toml with tomllib (as scripts/exe-imports.sh does). Where the
+# lowering's proof may name its no-volatile-byte invariant is checked
+# over the environment, by the test module
+# VerifiedCC/Proof/Lower/NoVolSitesTests.lean, which the build runs.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd) && cd "$root" || { echo "audit: cannot enter the repository" >&2; exit 2; }
 lists=$(mktemp -d) && [ -n "$lists" ] && [ -d "$lists" ] || { echo "audit: cannot make a scratch directory" >&2; exit 2; }
@@ -34,7 +33,10 @@ python3 -I scripts/audit_source.py "${files[@]}" || status=1
 # besides lean-cc's Driver.Main) each define their own top-level `main`,
 # which one environment cannot hold twice, so each is audited in an
 # environment of its own.
-awk '/^\[\[/ { e = ($0 == "[[lean_exe]]") } e && $1 == "root" { gsub(/"/, "", $3); print $3 }' lakefile.toml > "$lists/exes" \
+python3 -I -c 'import tomllib' 2>/dev/null || { echo "audit: python3 has no tomllib (Python 3.11 or later is needed to read lakefile.toml; docs/TOOLCHAIN.md)" >&2; exit 2; }
+python3 -I -c 'import tomllib
+for e in tomllib.load(open("lakefile.toml", "rb")).get("lean_exe", []):
+    print(e.get("root", e["name"]))  # Lake: the root defaults to the name' > "$lists/exes" \
   || { echo "audit: cannot read the executables of lakefile.toml" >&2; exit 2; }
 mapfile -t exes < "$lists/exes" || { echo "audit: cannot read the executables' list" >&2; exit 2; }
 [ "${#exes[@]}" -gt 0 ] || { echo "audit: lakefile.toml has no lean_exe root" >&2; exit 2; }
@@ -60,8 +62,5 @@ scripts/logic-imports.sh || status=1
 scripts/exe-imports.sh || status=1
 # The pins the AST records carry are the manifest's (Driver/Pins.lean).
 scripts/check-pins.sh || status=1
-# Outside its allowlist of files, no token names the no-volatile-byte
-# invariant (with its self-test, run first).
-scripts/check-novol-sites.sh || status=1
 [ $status -eq 0 ] && echo "audit: textual check clean"
 exit $status

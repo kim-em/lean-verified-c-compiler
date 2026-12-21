@@ -31,7 +31,7 @@ by `InvAt.volAcc` and the `LocalNoVol` lemmas `InvAt.scopeNoVol`,
 vacuously. Those lemmas are the one place the lowering's proof still
 assumes it at an access (volatile part (c), c-2a-ii, replaces
 `InvAt.novol` with a designation invariant, see `OrdAccess`;
-`scripts/check-novol-sites.sh` keeps the sites off it). Besides, the
+`NoVolSitesTests.lean` keeps the sites off it). Besides, the
 steps of an access between its read and its write keep each block's
 volatile bytes (`VolKeep`).
 -/

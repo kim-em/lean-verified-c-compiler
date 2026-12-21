@@ -4,7 +4,10 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprStuck
 import VerifiedCC.Proof.Lower.ExprMemcpy
+import VerifiedCC.Proof.Lower.InitString
+import VerifiedCC.Proof.Lower.ExprInit
 import VerifiedCC.C.SemTestsVolatile
+import VerifiedCC.C.SemTestsVolCases
 
 /-!
 # Tests of the access-level volatility facts on memories with volatile bytes
@@ -20,27 +23,48 @@ offset 4); block 1, in `mem2`, a plain `int[2]` of the same bytes.
   `NoVolHit` premise given by `LocalNoVol.hit`; the fact is kept through
   C's load, as a combined operation carries it from its read to its write
   (`VolKeep.loadV`).
-- **A cast-away-`volatile` access stuck only on the hit**: `*(int *)&v`
+- **The initialisations of a local, beside a volatile global**: the
+  scalar initialisation, the zero fill and the string initialisation of
+  block 1 in `mem2` run, their `NoVolHit` premises from `LocalNoVol`.
+- **A cast-away-`volatile` access stuck only on the hit**: `*(int *)&v[1]`
   (`SemTestsVolatile.nload`) resolves, is an ordinary access
   (`OrdAccess.scalar`) hitting a volatile byte, and its lowered load is
   stuck, while the same load steps once block 0's bytes are not volatile
   (`memN`). C's redex has a `Red` step (`vol_obj_nonvol_read_steps`), so
   `step_load_stuck` can only conclude through `RedUB`: from the location,
   and after catching up on the operand `*(int *)p` (`Red.deref`), the
-  access-level fact carried along C's steps (`VolAccAt.star`).
+  access-level fact carried along C's steps (`VolAccAt.star`). The store
+  `*(int *)&v[1] = 1` likewise, through `step_assign_stuck`.
+- **The overflow builtin's store, beside a hit**: the access-level part
+  of `ovf_tail`'s stuck branch (`OrdAccess.scalar` of the result store,
+  `Red.overflow`'s step, `RedUB`).
+- **A structure copy, from or into a volatile structure**: the lowered
+  `copy` of a padding-free `struct a` between a volatile and a plain
+  block is stuck, either way, and `copy_aggLocs` gives `Wrongs` through
+  its source's or its destination's `RedUB` branch (C's whole read and
+  store of the volatile block step: `red_aLoad`, `red_aStore`).
 - **A positive copy stuck on either operand's hit**: the lowered `copy`
   of 4 bytes from block 1 into block 0, and from block 0 into block 1, is
-  stuck, and `copy_vals`'s no-step branch gives `Wrongs`.
+  stuck, and `copy_vals`'s no-step branch gives `Wrongs`; C's
+  `Red.memcpy` steps in both directions.
 - **A zero-length copy needs no witness**: `memcpy` of 0 bytes is no
-  `OrdAccess` at all, and its lowered `copy` steps with both pointers at
-  block 0's volatile bytes.
+  `OrdAccess` at all, its lowered `copy` steps with both pointers at
+  block 0's volatile bytes (checking `ZeroArg` and `ZeroDst` only), as
+  does C's `Red.memcpyZero`, and `copy_vals` takes that step.
+- **The witness carried across a block update**: a character read that
+  picks an indeterminate byte writes it back; the read's `NoVolHit`,
+  kept into the changed memory (`VolKeep.loadV`), lets the write step.
 
 The access-level fact `VolAccAt` itself stays a hypothesis of the
 examples that use it: proving it of a concrete expression means
 following every `RStar` path from it, through `Red`'s rules (`defer`'s
 pending stores included) and `Plug`'s positions, which no lemma inverts
-today. Its instances here hold (each redex is undefined, or has no
-`OrdAccess`, and steps to a value), but that is not proved.
+today. Where an example's redex hits a volatile byte, the redex is
+undefined (`vol_obj_nonvol_read_ub`, `nstore_ub`, `ovfR_ub`,
+`aAcc_ub`), so `VolAccAt`'s premise `¬ RedUB` fails
+there; where it reads a plain block or copies nothing, it has no
+volatile hit (`LocalNoVol`) or no `OrdAccess` (`cpR_zero_no_access`).
+Its other reachable redexes, after the first step, are not examined.
 -/
 
 namespace VerifiedCC.Proof.Lower.VolAccessTests
@@ -65,6 +89,11 @@ def mem2 : Mem :=
 theorem aligned_at {m : Mem} {b : BlockId} {bk : Block} {off al a : Nat} (hb : m.blocks b = some bk)
     (ha : bk.addr = some a) (hal : (a + off) % al = 0) : m.Aligned (.blk b off) al := fun _ hc => by
   simp only [Mem.locOf, SemTestsVolatile.placed hb ha hc.1]; exact hal
+
+/-- Three empty footprints do not conflict. -/
+theorem noConflict_nil3 : NoConflict [([] : Footprint), [], []] := by
+  intro i j f g _ hf _ ⟨x, hx, _⟩
+  rcases i with _ | _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx
 
 /-! ### A volatile byte in an unrelated block -/
 
@@ -100,9 +129,47 @@ store uses its load's witness (`MidHAt.step`, `compStage_stuck`). -/
 example : IR.NoVolHit mem2 1 4 4 :=
   (mem2_local.hit 4 4).keep (VolKeep.loadV (.other (fun _ h => by cases h) plain_load))
 
+/-! ### The initialisations of a local, beside a volatile global
+
+Slot 0 is block 1 of `mem2`, a plain local; block 0 is the volatile
+global. The initialisation sites take `LocalNoVol` of the local's block
+(`InvAt.scopeNoVol`, `InvAt.initRestNoVol`, `InvAt.initNoVol`), which
+holds though the memory has a volatile byte. -/
+
+/-- Slot 0 is block 1. -/
+def Gs : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 1 else none }
+
+/-- **A scalar initialisation of the local** (`zeroRun_init`, as
+`Step.initV`'s lowered `init`): its `NoVolHit` premise from `LocalNoVol`. -/
+example : ZeroRun Gs (ρpq (.blk 1 4) (.blk 1 4)) mem2 [.instr (.init (t := .cint) (.temp ⟨1⟩) (.const 1) 4)]
+    ((mem2.commit (.blk 1 4) true).update 1 (Mem.setBytes plainB 4 ((bytesOfInt 4 1).map .int))) :=
+  zeroRun_init (s := 0) (x := .int 1) rfl (C.Mem.MemEq.refl _) (by decide) (by decide)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl rfl) mem2_local
+
+/-- **A zero fill of the local** (`zgood_zero`, as `Step.initZero`'s
+lowered `init` of an `int`): its no-volatile premise from `LocalNoVol`. -/
+example (L' : List St) (B : Lc.Cont) (ρ : Cfg.Temps) :
+    ∃ F, ZGood Gs (L', B) (mem2.update 1 (Mem.setBytes plainB 0 (List.replicate (1 * 4) (.int 0)))) F
+      ([] ++ [.instr (.init (.slot 0) (constOf .b32 false 0) 1)] ++ L', B) ρ mem2 :=
+  zgood_zero (s := 0) (n := 0) .zero (.one rfl) rfl (C.Mem.MemEq.refl _) rfl rfl rfl (by decide) (by decide)
+    (mem2_local plainB rfl)
+
+/-- **A string initialisation of the local** (`zgood_strSt`, as
+`Step.initString`'s lowered `init`s, here of the 4 bytes of `"\x07"`
+padded): its no-volatile premise from `LocalNoVol`. -/
+example {tgt : List St × Lc.Cont} {mC : C.Mem} {F : Nat} (L' : List St) (B : Lc.Cont)
+    (hk : ∀ ρ' mL', C.Mem.MemEq (mem2.update 1 (Mem.setBytes plainB 0 (([7, 0, 0, 0] : List (BitVec 8)).map .int))) mL' →
+      ZGood Gs tgt mC F (L', B) ρ' mL') (ρ : Cfg.Temps) :
+    ZGood Gs tgt mC F ([] ++ [.instr (.init (.slot 0) (constOf .b32 false (C.natOfBytes [7, 0, 0, 0] : Nat)) 1)] ++ [] ++ L', B)
+      ρ mem2 := by
+  have h := zgood_strSt (G := Gs) (s := 0) (F := F) (tgt := tgt) (mC := mC) rfl
+    (.cons (n := 0) (bs := [7, 0, 0, 0]) (by simp) rfl .zero .nil) (L := L') (B := B) (mC₀ := mem2) (blk := plainB)
+    rfl rfl rfl (by decide) (by decide) (mem2_local plainB rfl) (by simpa using hk) ρ mem2 (C.Mem.MemEq.refl _)
+  simpa [pieceLen] using h
+
 /-! ### A cast-away-`volatile` access stuck only on the hit -/
 
-/-- `*(int *)&v` is an ordinary access of block 0's bytes `[4, 8)`. -/
+/-- `*(int *)&v[1]` is an ordinary access of block 0's bytes `[4, 8)`. -/
 theorem nload_ord (a : Act) : OrdAccess ⟨L, a⟩ nload (mem 8 seven vI2) 0 4 4 :=
   .scalar (c := .int 4 true) (al := 4) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
 
@@ -157,6 +224,202 @@ example (a : Act) (hva : VolAccAt L a (.op (.conv .lvalue (lv intTy) false false
     (.inl ⟨_, _, .single (.red .deref), by decide⟩)
     lc_nload_stuck hva
 
+/-- `*(int *)p = 1`, `p` evaluated to `&v[1]`: the store through a
+non-volatile lvalue, its designator still to step (`derefK`). -/
+def nstoreK : RExpr :=
+  .op (.assign (lv intTy) (rv intTy)) intTy [derefK, .val (.int 1) []]
+
+/-- Its lowered store, of `1` through temporary 1's `&v[1]`, is stuck on
+the hit (block 0 is writable, the store resolves). -/
+theorem lc_nstore_stuck :
+    ¬ ∃ ρ' m', InstrStep G (ρpq (.blk 0 4) (.blk 0 4)) (.store (t := .cint) (.temp ⟨1⟩) (.const 1) 4)
+      (mem 8 seven vI2) ρ' m' := by
+  rintro ⟨_, _, h⟩
+  cases h with
+  | store he _ hs hnv =>
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval G (ρpq (.blk 0 4) (.blk 0 4)) = some (.ptr (.blk 0 4)) := by decide
+    rw [hq] at he; cases he
+    cases hs with
+    | mk hr _ _ _ => cases hr; exact nload_hits hnv
+
+/-- **C's store has a `Red` step** (`SemTestsVolatile.nstore`, the same
+assignment at the location) ... -/
+theorem red_nstore (a : Act) : ∃ r m', Red ⟨L, a⟩ SemTestsVolatile.nstore (mem 8 seven vI2) r m' :=
+  ⟨_, _, .assign rfl rfl (fun i j f g _ hf _ ⟨x, hx, _⟩ => by
+      rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx)
+    (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (by simp [WriteClash])⟩
+
+/-- ... and is undefined (`RedUB.volObj`), as `VolAccAt` makes it. -/
+theorem nstore_ub (a : Act) : RedUB ⟨L, a⟩ SemTestsVolatile.nstore (mem 8 seven vI2) :=
+  .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
+    ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩ (by vslice)
+
+/-- ... **and the stuck store goes wrong**, after the designator's
+catch-up (`step_assign_stuck`, through `RedUB`: `Wrongs.op2Ls` carries
+the fact along C's step to the location). -/
+example (a : Act) (hva : VolAccAt L a nstoreK (mem 8 seven vI2)) : Wrongs L a nstoreK (mem 8 seven vI2) :=
+  step_assign_stuck (lv := lv intTy) (G := G) (ρ := ρpq (.blk 0 4) (.blk 0 4)) (pa := .temp ⟨1⟩) (v := .const 1)
+    rfl rfl (.inl rfl) (.inl ⟨_, _, .single (.red .deref), by decide⟩)
+    (.inl ⟨_, _, .refl, by decide, TyOK.int (by decide)⟩) lc_nstore_stuck hva
+
+/-! ### The overflow builtin's store, beside a hit
+
+`__builtin_add_overflow(1, 2, (int *)&v[1])`: the store of the sum
+through its third argument is an ordinary access of `int` (`accessed`'s
+overflow case, `OrdAccess.scalar`), the one `ovf_tail`'s stuck branch
+discharges from `NodeEnv.volAcc`. Here it hits `v[1]`'s volatile bytes,
+C's `Red.overflow` has a step (the store resolves into writable
+storage), and the access-level fact makes the redex undefined. -/
+
+/-- `(int *)p`, the third argument's expression. -/
+def ovfArg : Ast.Expr := .mk (.intConst 0) (.mk (.pointer intTy) {} none) .rvalue default
+
+/-- The builtin, its operands evaluated. -/
+def ovfR : RExpr :=
+  .op (.builtin (.overflow .add) ⟨[rv intTy, rv intTy, ovfArg]⟩ "__builtin_add_overflow" false) (.mk (.int .bool) {} none)
+    [.val (.int 1) [], .val (.int 2) [], .val (.ptr (.blk 0 4)) []]
+
+theorem ovfR_ord (a : Act) : OrdAccess ⟨L, a⟩ ovfR (mem 8 seven vI2) 0 4 4 :=
+  .scalar (c := .int 4 true) (al := 4) (e := none) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
+
+theorem red_ovfR (a : Act) : ∃ r m', Red ⟨L, a⟩ ovfR (mem 8 seven vI2) r m' :=
+  ⟨_, _, .overflow rfl rfl rfl noConflict_nil3 (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl)⟩
+
+/-- The store's redex is undefined (`RedUB.volObj`). -/
+theorem ovfR_ub (a : Act) : RedUB ⟨L, a⟩ ovfR (mem 8 seven vI2) :=
+  .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
+    ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩ (by vslice)
+
+/-- **The access-level fact makes the store's hit undefined.** -/
+example (a : Act) (hva : VolAccAt L a ovfR (mem 8 seven vI2)) : RedUB ⟨L, a⟩ ovfR (mem 8 seven vI2) :=
+  Classical.byContradiction fun hu => nload_hits (hva.here (ovfR_ord a) hu)
+
+/-! ### A structure copy, from or into a volatile structure
+
+`struct a { int x; int y; }` (entry 7 of `SemTestsStructAbi.L`'s table,
+8 bytes, no padding). In `aMem`, block 0 is a `volatile struct a` (all 8
+bytes volatile) and block 1 a plain one. The lowered `copy` of 8 bytes
+between them is stuck on block 0's volatile bytes, in either direction,
+and `copy_aggLocs`'s no-step branch gives `Wrongs`: C's read and store
+of block 0 both step (`red_aLoad`, `red_aStore`, the store shown on
+`aMem`, before the read's commit), and are undefined (`aAcc_ub`), so it
+goes through the
+`RedUB` branch of the source (`t = *(struct a *)&va`, the read hits) or
+of the destination (`*(struct a *)&va = t`, the store hits, after the
+read), each from `VolAccAt`. -/
+
+section
+open SemTestsStructAbi (aComp aTy cs2 laidOut_flat novol_flat)
+
+/-- `L` and the activation of `SemTestsStructAbi`. -/
+abbrev La : Linked := SemTestsStructAbi.L
+abbrev aa : Act := SemTestsStructAbi.X.act
+
+/-- A `volatile struct a`, all 8 bytes volatile. -/
+def vaBlk : Block :=
+  { SemTestsStructAbi.objWith 8 (.object true) (.int 7) with
+    volatile := [(0, 8)], ty := La.declTy 0 (.mk (.composite 7) { volatile := true } none) }
+
+/-- A plain `struct a`. -/
+def paBlk : Block := { SemTestsStructAbi.objWith 8 (.object true) (.int 7) with ty := La.declTy 0 aTy }
+
+/-- Block 0 the volatile structure, block 1 the plain one. -/
+def aMem : Mem :=
+  { SemTests.mem1 vaBlk with blocks := fun b => if b = 0 then some vaBlk else if b = 1 then some paBlk else none, next := 2 }
+
+theorem aMem_hit0 : ¬ IR.NoVolHit aMem 0 0 8 := fun h => h _ rfl (by decide)
+
+/-- `struct a` has no padding byte. -/
+theorem a_nopad (o : Nat) : ¬ PadAt La.target (La.comps aa.unit) (.composite 7) o := by
+  intro h
+  cases h with
+  | comp hd hlt _ hp =>
+    have hd' : cs2[7]? = some aComp := rfl
+    change cs2[7]? = _ at hd; rw [hd'] at hd; cases hd
+    by_cases h4 : o < 4
+    · have := hp { name := some "x", type := SemTests.intTy, offset := 0, align := 4 } (by simp [aComp])
+        ⟨Nat.zero_le _, fun s hs => by
+          cases hs; have : (La.target.intLayout .int).size = 4 := rfl; dsimp only; omega⟩
+      cases this
+    · have := hp { name := some "y", type := SemTests.intTy, offset := 4, align := 4 } (by simp [aComp])
+        ⟨by dsimp only; omega, fun s hs => by
+          cases hs; have : (La.target.intLayout .int).size = 4 := rfl; dsimp only; simp only [aComp] at hlt; omega⟩
+      cases this
+
+/-- The operand that names the structure, `s` or `*(struct a *)&va`
+alike: only its type matters to the copy. -/
+def aLv : Ast.Expr := SemTestsStructAbi.lv aTy
+
+/-- `aLv = aLv`, its two operands at their locations. -/
+def aCopy (d s : Ptr) : RExpr :=
+  .op (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy
+    [.loc d [], .op (.conv .lvalue aLv false false) aTy [.loc s []]]
+
+/-- The lowered copy of 8 bytes from temporary 2's `q` into temporary
+1's `p`, one of them block 0's, is stuck. -/
+theorem lc_aCopy_stuck {p q : Ptr} (hpq : p = .blk 1 0 ∧ q = .blk 0 0 ∨ p = .blk 0 0 ∧ q = .blk 1 0) :
+    ¬ ∃ ρ' m', InstrStep G (ρpq p q) (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 8) aMem ρ' m' := by
+  rintro ⟨_, _, h⟩
+  cases h with
+  | copy _ hd hs hRd hRs _ _ _ _ hnd hns =>
+    rcases hpq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · have hq : (Expr.temp (t := .ptr) ⟨2⟩).eval G (ρpq (.blk 1 0) (.blk 0 0)) = some (.ptr (.blk 0 0)) := by decide
+      rw [hq] at hs; cases hs; cases hRs; exact aMem_hit0 hns
+    · have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval G (ρpq (.blk 0 0) (.blk 1 0)) = some (.ptr (.blk 0 0)) := by decide
+      rw [hq] at hd; cases hd; cases hRd; exact aMem_hit0 hnd
+
+theorem aggOK_assign :
+    Progress.AggOK La.target (La.comps aa.unit) (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy :=
+  ⟨⟨7, rfl⟩, rfl, rfl, novol_flat rfl rfl rfl rfl, laidOut_flat rfl rfl⟩
+
+theorem aggOK_read : Progress.AggOK La.target (La.comps aa.unit) (.conv .lvalue aLv false false) aTy :=
+  ⟨rfl, novol_flat rfl rfl rfl rfl, ⟨7, rfl⟩, rfl⟩
+
+theorem aMem_resolve0 : aMem.Resolve (aMem.norm (.blk 0 0)) 8 4 0 0 :=
+  .blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of aMem 0 _ 0 4 rfl (by decide) (Nat.dvd_zero 4))
+
+/-- **C's read of the volatile structure steps** (`Red.loadAgg`) ... -/
+theorem red_aLoad : ∃ r m', Red ⟨La, aa⟩ (.op (.conv .lvalue aLv false false) aTy [.loc (.blk 0 0) []]) aMem r m' :=
+  ⟨_, _, .loadAgg rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl (.mk aMem_resolve0 rfl) (fun _ _ h => by
+    simp [WriteClash] at h)⟩
+
+/-- ... **and so does its store into it** (`Red.assignAgg`), of the
+plain structure's bytes. -/
+theorem red_aStore (bs : List AByte) (hbs : bs.length = 8) :
+    ∃ r m', Red ⟨La, aa⟩ (.op (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy
+      [.loc (.blk 0 0) [], .val (.agg bs) []]) aMem r m' :=
+  ⟨_, _, .assignAgg rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl (by
+      intro i j f g _ hf _ ⟨x, hx, _⟩; rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx)
+    (SemTestsStructAbi.padStore_noPad (laidOut_flat rfl rfl) a_nopad) (.mk aMem_resolve0 rfl rfl hbs) (fun _ _ h => by simp [WriteClash] at h)
+    (fun ⟨_, h, _⟩ => by simp [aggTouches] at h; exact absurd h (by decide))⟩
+
+/-- Both are undefined (`RedUB.volAgg`, as `SemTestsVolCases.agg_vol_ub`),
+as `VolAccAt` makes them. -/
+theorem aAcc_ub (bs : List AByte) :
+    RedUB ⟨La, aa⟩ (.op (.conv .lvalue aLv false false) aTy [.loc (.blk 0 0) []]) aMem ∧
+      RedUB ⟨La, aa⟩ (.op (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy
+        [.loc (.blk 0 0) [], .val (.agg bs) []]) aMem := by
+  have hv : VolHit [(0, 8)] 0 8 := by decide
+  have hm : (0, 8) ∈ aggCopyRanges La.target (La.comps aa.unit) 7 := by decide
+  exact ⟨.volAgg (c := 7) rfl rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl aMem_resolve0 (fun _ _ _ _ h => by cases h)
+      rfl hm hv,
+    .volAgg (c := 7) rfl rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl aMem_resolve0
+      (fun _ _ _ _ _ => laidOut_flat rfl rfl) rfl hm hv⟩
+
+/-- **A copy from the volatile structure goes wrong**, through the
+source's `RedUB` branch. -/
+example (hva : VolAccAt La aa (aCopy (.blk 1 0) (.blk 0 0)) aMem) : Wrongs La aa (aCopy (.blk 1 0) (.blk 0 0)) aMem :=
+  (copy_aggLocs (G := G) (ρ := ρpq (.blk 1 0) (.blk 0 0)) (pa := .temp ⟨1⟩) (pb := .temp ⟨2⟩) (by decide) (by decide)
+    rfl rfl rfl (by decide) a_nopad aggOK_assign aggOK_read hva).2 (lc_aCopy_stuck (.inl ⟨rfl, rfl⟩))
+
+/-- **A copy into the volatile structure goes wrong**, through the
+destination's `RedUB` branch. -/
+example (hva : VolAccAt La aa (aCopy (.blk 0 0) (.blk 1 0)) aMem) : Wrongs La aa (aCopy (.blk 0 0) (.blk 1 0)) aMem :=
+  (copy_aggLocs (G := G) (ρ := ρpq (.blk 0 0) (.blk 1 0)) (pa := .temp ⟨1⟩) (pb := .temp ⟨2⟩) (by decide) (by decide)
+    rfl rfl rfl (by decide) a_nopad aggOK_assign aggOK_read hva).2 (lc_aCopy_stuck (.inr ⟨rfl, rfl⟩))
+
+end
+
 /-! ### A positive copy stuck on either operand's hit -/
 
 /-- `__builtin_memcpy(d, s, n)`, its operands evaluated. -/
@@ -195,6 +458,17 @@ example (a : Act) (X : ECtx) (hva : VolAccAt L a (cpR (.blk 1 4) (.blk 0 4) 4) m
     (ρ := ρpq (.blk 1 4) (.blk 0 4)) (by decide) (by decide) (.temp (by decide)) (by omega) (by decide) (by decide)
     hva).2 ⟨rfl, by rw [copyLen4]; exact lc_copy_stuck (.inr ⟨rfl, rfl⟩)⟩
 
+/-- **C's copy has a `Red` step in both directions** (disjoint blocks,
+a writable destination, empty footprints): so where the lowered copy is
+stuck on a hit, only `RedUB` makes the redex go wrong. -/
+theorem red_memcpy_both (a : Act) :
+    (∃ r m', Red ⟨L, a⟩ (cpR (.blk 0 4) (.blk 1 4) 4) mem2 r m') ∧
+      ∃ r m', Red ⟨L, a⟩ (cpR (.blk 1 4) (.blk 0 4) 4) mem2 r m' :=
+  ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide)))
+      (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl rfl rfl (.inl (by decide))⟩,
+    ⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide)))
+      (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl rfl rfl (.inl (by decide))⟩⟩
+
 /-! ### A zero-length copy needs no witness -/
 
 /-- **`memcpy` of 0 bytes is no ordinary access**, whatever its
@@ -204,10 +478,68 @@ theorem cpR_zero_no_access (X : C.Ctx) (d s : Ptr) (m : Mem) (b off n : Nat) : �
   cases h <;> simp_all [cpR, C.accessed]
 
 /-- **Its lowered copy steps with both pointers at volatile bytes**: the
-zero-length `copy` (`InstrStep.copyZero`) checks the pointers' validity
-only, no `NoVolHit`. -/
+zero-length `copy` (`InstrStep.copyZero`) checks the source as a
+zero-length argument (`ZeroArg`) and the destination's writability
+(`ZeroDst`), no `NoVolHit`. -/
 theorem lc_copy_zero_volatile :
     InstrStep G (ρpq (.blk 0 4) (.blk 0 4)) (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 0) mem2 (ρpq (.blk 0 4) (.blk 0 4)) mem2 :=
   .copyZero (pd := .blk 0 4) (ps := .blk 0 4) (by decide) (by decide) (.blk ⟨.blk rfl rfl rfl (by decide), _, rfl, rfl⟩) (.blk (.blk rfl rfl rfl (by decide)))
+
+
+/-- **C's zero-length copy steps too** (`Red.memcpyZero`), at the same
+volatile pointers, leaving the memory as it is. -/
+theorem red_memcpyZero_volatile (a : Act) :
+    Red ⟨L, a⟩ (cpR (.blk 0 4) (.blk 0 4) 0) mem2 (.val (.ptr (.blk 0 4)) ([] ++ [] ++ [] : Footprint).settleCall) mem2 :=
+  .memcpyZero noConflict_nil3 (by decide) (.blk ⟨.blk rfl rfl rfl (by decide), _, rfl, rfl⟩) (.blk (.blk rfl rfl rfl (by decide)))
+
+theorem copyLen0 : (BitVec.ofInt 64 0).toNat = 0 := by decide
+
+/-- **`copy_vals` takes the zero-length copy's step**: its forward
+branch, on the lowered `copyZero` above, gives the advance (`AdvAt`)
+by C's `Red.memcpyZero`; `VolAccAt` is passed but asks nothing of the
+redex (`cpR_zero_no_access`). -/
+example (a : Act) (X : ECtx) (hva : VolAccAt L a (cpR (.blk 0 4) (.blk 0 4) 0) mem2) :
+    AdvAt X L a G false (ρpq (.blk 0 4) (.blk 0 4)) (cpR (.blk 0 4) (.blk 0 4) 0) mem2 mem2 0
+      (flatS Lc.Stmt.skip ++ []) (some ⟨.ptr, .temp ⟨1⟩⟩) 3 :=
+  ((copy_vals (X := X) (fl := false) (n := 0) (n₁ := 3) (pd := .temp ⟨1⟩) (ps := .temp ⟨2⟩) (G := G)
+    (ρ := ρpq (.blk 0 4) (.blk 0 4)) (by decide) (by decide) (.temp (by decide)) (by omega) (by decide) (by decide)
+    hva).1 _ _ _ (.instr (by rw [copyLen0]; exact lc_copy_zero_volatile)))
+
+/-! ### The witness carried across a block update -/
+
+/-- Block 1 with its first byte indeterminate. -/
+def plainU : Block := { plainB with contents := fun i => if i = 0 then .undef else seven i }
+
+/-- `mem2` with block 1's first byte indeterminate. -/
+def memU : Mem :=
+  { mem2 with blocks := fun b => if b = 0 then some (blk 8 seven vI2) else if b = 1 then some plainU else none }
+
+theorem memU_local : LocalNoVol memU 1 := fun blk h => by
+  simp only [memU, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at h; subst h; rfl
+
+/-- A character read of that byte picks `x` and writes it back
+(`LoadChar.pick`): the memory after the read is not the one before. -/
+theorem pick_load (x : BitVec 8) :
+    memU.LoadV (.int 1 false) 1 (.blk 1 0) 1 0 (memU.update 1 (Mem.setBytes plainU 0 [.int x]))
+      (.int (intOfBytes false [x])) :=
+  .char (.pick (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl
+    (.indet (by decide) (by decide) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl)
+
+/-- The read changes block 1: its first byte is no longer indeterminate. -/
+theorem pick_changes (x : BitVec 8) : memU.update 1 (Mem.setBytes plainU 0 [.int x]) ≠ memU := fun h => by
+  have := congrArg (fun m : Mem => (m.blocks 1).map (·.contents 0)) h
+  simp [Mem.update, Mem.setBytes, memU, plainU] at this
+
+/-- **The read's witness, carried into the updated memory, lets the
+write step**: as a combined operation's store uses its load's
+(`VolKeep.loadV`), for the byte the read wrote back. -/
+theorem store_after_pick (x : BitVec 8) :
+    ∃ m', InstrStep G (ρpq (.blk 1 0) (.blk 1 0)) (.store (t := .int .b8 false) (.temp ⟨1⟩) (.const 5) 1)
+      (memU.update 1 (Mem.setBytes plainU 0 [.int x])) (ρpq (.blk 1 0) (.blk 1 0)) m' := by
+  have hb : (memU.update 1 (Mem.setBytes plainU 0 [.int x])).blocks 1 = some (Mem.setBytes plainU 0 [.int x]) := by
+    simp [Mem.update]
+  exact ⟨_, .store (q := .blk 1 0) (by decide) rfl
+    (.mk (.blk hb rfl rfl (by simp [Mem.setBytes, plainU, plainB, SemTestsVolatile.blk, Cfg.chunkOf]; decide) (aligned_at (b := 1) hb rfl (by decide))) hb rfl rfl)
+    ((memU_local.hit 0 1).keep (VolKeep.loadV (pick_load x)))⟩
 
 end VerifiedCC.Proof.Lower.VolAccessTests

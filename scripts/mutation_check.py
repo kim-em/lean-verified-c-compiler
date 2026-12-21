@@ -8125,6 +8125,10 @@ EVAL_EXEMPT = {
     ("VerifiedCC/Proof/Emit/QuietVolDepsTests.lean", 71, "run_cmd do"):
         "walks the used constants of the emission proof's endpoint theorems and throws if one reaches "
         "Placed.quietVol or ECtx.quietNil or misses a required lemma; adds no declaration",
+    ("VerifiedCC/Proof/Lower/NoVolSitesTests.lean", 249, "run_cmd liftCoreM do"):
+        "walks the environment's constants and the VerifiedCC import graph and throws if a constant outside "
+        "the invariant's modules directly uses a no-volatile-byte invariant constant or a control is judged "
+        "wrongly; adds no declaration",
     ("tests/lean/FrozenKernelTests.lean", 154, "#eval show CoreM Unit from do"):
         "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
         "and throws if one is; adds nothing",
