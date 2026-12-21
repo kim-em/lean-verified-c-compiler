@@ -170,9 +170,7 @@ a definition `Typed.func` accepts is not variadic
 (`Typed.func_noVariadicAt`), so its lowering records no variadic entry
 (`Lower.vaOf`). The lowering's totality (`func_ok`) and the composition's
 premise that no function of the units is variadic
-(`Bridge.ProgOk.plain`, `Main.progOk_of_pipeline`) read it, and so
-does the simulation's setting (`SettingAt.plain`, `plain_of_lowerAt`;
-varargs-defs 1a-i-L removes that use); varargs-defs
+(`Bridge.ProgOk.plain`, `Main.progOk_of_pipeline`) read it; varargs-defs
 1a-ii, which gives a variadic definition its back-end arms, removes it. -/
 theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (h : Typed.func T P f b fl = true) : Lower.vaOf f b = .ok none := by

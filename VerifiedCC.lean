@@ -396,6 +396,7 @@ import VerifiedCC.Proof.Lower.ProgressCodeOK
 import VerifiedCC.Proof.Lower.Progress
 import VerifiedCC.Proof.Lower.SimCallSig
 import VerifiedCC.Proof.Lower.SimCallFacts
+import VerifiedCC.Proof.Lower.SimCallVa
 import VerifiedCC.Proof.Lower.SimCall
 import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr
