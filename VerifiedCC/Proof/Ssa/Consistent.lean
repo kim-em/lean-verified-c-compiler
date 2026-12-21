@@ -87,6 +87,7 @@ theorem func_block {f : Func} (h : ok f = true) (l : Label) :
 
 theorem func_slotDecl (f : Func) : (func f).slotDecl = f.slotDecl := rfl
 @[simp] theorem func_params (f : Func) : (func f).params = f.params := rfl
+@[simp] theorem func_va (f : Func) : (func f).va = f.va := rfl
 @[simp] theorem func_sig (f : Func) : (func f).sig = f.sig := rfl
 @[simp] theorem func_name (f : Func) : (func f).name = f.name := rfl
 @[simp] theorem func_slots (f : Func) : (func f).slots = f.slots := rfl

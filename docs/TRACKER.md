@@ -803,7 +803,13 @@ initialiser that folds `0.0 / 0.0`, whose NaN C does not fix (#1036); and `bytes
 byte view of an integer variable written inline (#361 P1,
 `Slice.varView`), by `bytetype.c`, a byte member read through a
 type-changing pointer conversion written inline, as expat's
-`SB_BYTE_TYPE` reads it.
+`SB_BYTE_TYPE` reads it, and `bytetype.c`, once the intake took those
+(#599 C2), by `membyte.c`, a byte view of an array element member
+written inline; and `gcdkr.c`, the `functions` demo until the
+intake took static definitions without a prototype (PR B), by
+`powkr.c`, external ones, and `powkr.c`, once the intake took those, by
+`fwdcall.c`, calls through `T f();` declarations of later
+prototype-form definitions (#1153).
 The intake's remaining limits, which no collected program reaches
 (`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
 a variadic call of more than 22 arguments the slice counts as INTEGER,
@@ -908,7 +914,7 @@ program has:
 * **its program** (`Program.lean`, generated: do not edit), the
   post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c -x c SRC` compiles, as the
   canonical document of its AST record (`-fvcc-ast-record`), embedded by
-  `ast_document%` (`TrackerTheorems/Embed.lean`), which decodes it at
+  `ast_document%` (`VerifiedCCSpec/Frontend/Embed.lean`, which `TrackerTheorems/Embed.lean` imports), which decodes it at
   elaboration: that the term is the document's program rests on that
   elaborator, the frontend's decoder and the freezer, which the kernel
   does not check. `scripts/tracker/theorem-ast.py` writes it, with the

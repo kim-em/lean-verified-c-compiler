@@ -154,6 +154,17 @@ theorem findIdx?_lt {vars : List LocalVar} {y : String} {i : Nat} (h : vars.find
     i < vars.length :=
   (List.findIdx?_eq_some_iff_getElem.mp h).1
 
+/-- **The one use of the slice's variadic refusal** (varargs-defs 1a-i):
+a definition `Typed.func` accepts is not variadic
+(`Typed.func_noVariadicAt`), so its lowering records no variadic entry
+(`Lower.vaOf`). The lowering's totality (`func_ok`) and the composition's
+premise that no function of the units is variadic
+(`Bridge.ProgOk.plain`, `Main.progOk_of_pipeline`) read it; varargs-defs
+1a-ii, which gives a variadic definition its back-end arms, removes it. -/
+theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
+    (h : Typed.func T P f b fl = true) : Lower.vaOf f b = .ok none := by
+  simp [Lower.vaOf, Typed.func_noVariadicAt h]; rfl
+
 theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (h : Typed.func Target.x86_64_linux P f b fl = true) :
     ∃ fn, Lower.func Target.x86_64_linux P f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
@@ -192,7 +203,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites x.1)) (f := fun (x : LocalVar × Nat) => do
       let size ← liftOpt (toString "the object '" ++ toString x.fst.name ++ toString "' has a type of no size")
           (VerifiedCC.C.objSize Target.x86_64_linux P.composites x.fst.type.ty)
-      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites x.fst, writable := !C.constObj x.fst.type, volatile := C.volRanges Target.x86_64_linux P.composites size x.fst.type, regLike := C.regLikeIn b x.fst,
+      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites x.fst, regLike := C.regLikeIn b x.fst,
                type := x.fst.type } : SlotDecl))
     (l := (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).zipIdx) fun x hx => by
       obtain ⟨sz, hsz'⟩ := Option.isSome_iff_exists.mp (hsz x.1 (fst_mem_of_mem_zipIdx hx)).1.1
@@ -213,7 +224,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
       exact ⟨_, by rw [ht]; rfl, by simp [ht]⟩
   rw [hparams]
   obtain ⟨sig, hsig⟩ := sigOf?_okAt hft
-  rw [hsig]
+  rw [hsig, vaOf_typed h]
   have hc : SCompat
       { E := { T := Target.x86_64_linux, P := P, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
       { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by

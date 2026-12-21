@@ -26,17 +26,17 @@ open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy)
 /-! ### Qualifiers -/
 
 theorem plain_iff {q : Quals} : plainQuals q = true ↔ q = {} := by
-  obtain ⟨c, v, r, a⟩ := q
+  obtain ⟨c, v, r, a, m⟩ := q
   simp only [plainQuals, Quals.isNone, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq]
   constructor
-  · rintro ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩; rfl
+  · rintro ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩; rfl
   · intro h; cases h; simp
 
 theorem sliceQuals_empty : Slice.sliceQuals {} = true := rfl
 
 theorem sliceQuals_vol {q : Quals} (h : Slice.sliceQuals q = true) : q.volatile = false := by
   simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at h
-  exact h.1
+  exact h.1.1
 
 theorem slice_quals {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     Slice.sliceQuals q.quals = true := by

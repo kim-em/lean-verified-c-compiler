@@ -78,25 +78,25 @@ def bodyOf (p : Ast.Program) : List Stmt :=
   | some { body := some { body := .block _ ss, .. }, .. } => ss.toList
   | _ => []
 
-/-- A typed initialiser that is the literal `.str.0`, decayed, converted
+/-- A typed initialiser that is the literal `.str.s.0`, decayed, converted
 to another pointer type. -/
 def decayedLit : StaticInit → Bool
   | StaticInit.scalar (Expr.mk (ExprNode.conv ConvKind.pointerToPointer
       (Expr.mk (ExprNode.conv ConvKind.arrayDecay (Expr.mk (ExprNode.stringLit s) _ _ _) _ _ _) _ _ _) _ _ _) _ _ _) =>
-    s == ".str.0"
+    s == ".str.s.0"
   | _ => false
 
-/-- `const char *s = "hi";`: one literal, `.str.0`, of `char`, holding
+/-- `const char *s = "hi";`: one literal, `.str.s.0`, of `char`, holding
 `h i \0`, and the initialiser of `s` is its address (with the typed
 initialiser the decayed literal). -/
 theorem frontend_ptr_init : True := by
   run_tac do
     let p ← parseOk "const char *s = \"hi\";"
-    unless lits p == [(.char, [104, 105, 0])] && p.strings.toList.map (·.symbol) == [".str.0"] do
+    unless lits p == [(.char, [104, 105, 0])] && p.strings.toList.map (·.symbol) == [".str.s.0"] do
       throwError m!"strings: {repr (lits p)}"
     match p.globals.toList with
     | [g] =>
-      unless (g.init.map (·.flat)) == some #[.addr ".str.0" 0] do throwError "the flat initialiser"
+      unless (g.init.map (·.flat)) == some #[.addr ".str.s.0" 0] do throwError "the flat initialiser"
       unless (g.init.map (decayedLit ·.typed)) == some true do throwError "the typed initialiser"
     | _ => throwError "globals"
   trivial
@@ -247,14 +247,18 @@ theorem str_links : LX.WF := by
 /-- `p`'s block: a writable pointer object holding the literal's address. -/
 def bP : Block :=
   { size := 8, align := 8, contents := fun i => (fragsOf 1).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty := LS.declTy 0 (gP .internal).type }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .unit, ty := LS.declTy 0 (gP .internal).type }
 
 /-- The literal's block, read-only. -/
 def bS : Block :=
   { size := 3, align := 1, contents := fun i => (unitBytes 1 [104, 105, 0]).getD i .undef, alive := true,
-    addr := none, exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit, ty := LS.declTy 0 (strTy sHi) }
+    addr := none, exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit, ty := LS.declTy 0 (strTy sHi) }
 
-def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mS₀ : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mS₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mS : Mem := { mS₀ with handoffViews := [mS₀.sharedView] }
 
 theorem mS_cases (b : BlockId) (blk : Block) (h : mS.blocks b = some blk) :
     (b = 0 ∧ blk = bP) ∨ (b = 1 ∧ blk = bS) := by
@@ -262,7 +266,7 @@ theorem mS_cases (b : BlockId) (blk : Block) (h : mS.blocks b = some blk) :
   · subst h0; exact .inl ⟨rfl, (Option.some.inj h).symm⟩
   · by_cases h1 : b = 1
     · subst h1; exact .inr ⟨rfl, (Option.some.inj h).symm⟩
-    · simp [mS, h0, h1] at h
+    · simp [mS, mS₀, h0, h1] at h
 
 /-- Nothing of `LS` is reachable by the environment: `p` is `static`. -/
 theorem mS_unreached (b : BlockId) : ¬ ExportReach LS mS b := by
@@ -285,24 +289,24 @@ theorem str_startup_witness : InitMem LS mS := by
   have hd : LS.objDefs ⟨some 0, "p"⟩ = [(0, gP .internal)] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
     fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl,
-    fun _ => rfl, rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun _ => rfl, rfl, rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS, mS₀]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
-    revert hb; simp only [mS]; intro hb; repeat' split at hb
+    revert hb; simp only [mS, mS₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [mS]; intro hb; repeat' split at hb
+    revert hb; simp only [mS, mS₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mS.next = 2 := rfl
@@ -373,7 +377,11 @@ def bPX : Block := { bP with shared := true, exposed := true, addr := some 16 }
 /-- The literal, shared, exposed and revealed at 32. -/
 def bSX : Block := { bS with shared := true, exposed := true, addr := some 32 }
 
-def mX : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mX₀ : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mX₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mX : Mem := { mX₀ with handoffViews := [mX₀.sharedView] }
 
 theorem mX_cases (b : BlockId) (blk : Block) (h : mX.blocks b = some blk) :
     (b = 0 ∧ blk = bPX) ∨ (b = 1 ∧ blk = bSX) := by
@@ -381,7 +389,7 @@ theorem mX_cases (b : BlockId) (blk : Block) (h : mX.blocks b = some blk) :
   · subst h0; exact .inl ⟨rfl, (Option.some.inj h).symm⟩
   · by_cases h1 : b = 1
     · subst h1; exact .inr ⟨rfl, (Option.some.inj h).symm⟩
-    · simp [mX, h0, h1] at h
+    · simp [mX, mX₀, h0, h1] at h
 
 /-- Both blocks of `LX` are reachable by the environment: `p` by its
 external symbol, the literal through `p`'s bytes. -/
@@ -404,24 +412,24 @@ theorem str_exported_witness : InitMem LX mX := by
   have hd : LX.objDefs ⟨none, "p"⟩ = [(0, gP .external)] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
     fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl,
-    fun _ => rfl, rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun _ => rfl, rfl, rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX, mX₀]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
-    revert hb; simp only [mX]; intro hb; repeat' split at hb
+    revert hb; simp only [mX, mX₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [mX]; intro hb; repeat' split at hb
+    revert hb; simp only [mX, mX₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mX.next = 2 := rfl
@@ -479,7 +487,7 @@ def LD : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 element (C17 6.4.5p6). -/
 def bX : Block :=
   { size := 2, align := 1, contents := fun i => (unitBytes 1 [120, 0]).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit,
+    exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit,
     ty := LD.declTy 0 (arrTy 2) }
 
 /-- **The type of an ordinary literal**: `"x"` is a `char[2]`, its
@@ -495,7 +503,7 @@ def sFuncF : StringData := { symbol := "__func__.0", elem := .char, units := #[1
 ordinary literal of the same characters is a `char[2]` (`strTy_plain`). -/
 theorem strTy_func : strTy sFuncF = .mk (.array (.mk (.int .char) { const := true } none) (.fixed 2)) {} none := rfl
 
-def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`"x" == "x"` is 0** (the semantics' choice within C11 6.4.5p7, which
 leaves it unspecified whether such arrays are distinct): the two
@@ -626,7 +634,7 @@ theorem str_subscript : ∃ fp m', RedStar (staticCtx LS 0) (.src hiE) mS (.val 
     obtain ⟨x, hx, -⟩ := hc
     have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
     subst this; cases hx
-  have hres : mS.Resolve (mS.norm (.blk 1 0)) 3 1 1 0 :=
+  have hres : mS.Resolve (mS.norm (.blk 1 0)) 0 1 1 0 :=
     .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)
   refine ⟨_, _, .step .here (.unfold rfl) (.step (.kid (i := 0) rfl .here) (.unfold rfl)
     (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
@@ -665,7 +673,7 @@ theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) 
         cases hs with
         | mk hr hb' hw' =>
           cases hr with
-          | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; rw [hw] at hw'; cases hw'
+          | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; exact absurd hw'.1 (by simp [hw])
       | assignNullptr _ ht => cases ht
     by_cases hp : ∃ st e, r' = .pend st e
     · cases h with
@@ -681,10 +689,10 @@ size, alignment and declared type are its declaration's. -/
 def blkL (ty : QualType) : Block :=
   { size := (objSize T (LS.comps 0) ty.ty).getD 0, align := (objAlign T (LS.comps 0) ty.ty).getD 1,
     contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := LS.declTy 0 ty }
+    died := none, kind := .object true, owner := .unit, ty := LS.declTy 0 ty }
 
 def mL (ty : QualType) : Mem :=
-  { blocks := fun b => if b = 0 then some (blkL ty) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
+  { blocks := fun b => if b = 0 then some (blkL ty) else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false }
 
 /-- The state before the string step `st` of the object of type `ty`. -/
@@ -777,10 +785,10 @@ def LC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- An automatic `struct S` at block 0, its first four bytes `1, 0, 0, 0`. -/
 def blkC : Block :=
   { size := 8, align := 4, contents := fun i => if i = 0 then .int 1 else if i < 4 then .int 0 else .undef,
-    alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    alive := true, addr := none, exposed := false, born := 0, died := none, kind := .object true, owner := .unit,
     ty := LC.declTy 0 (sTy {}) }
 
-def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `x.s = "ab"` in `struct S x = { 1, "ab" };`: the units at the member's
 offset 4, the member `a` (bytes 0 to 3) unchanged. -/

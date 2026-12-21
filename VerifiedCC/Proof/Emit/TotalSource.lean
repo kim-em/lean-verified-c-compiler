@@ -250,18 +250,21 @@ compatible with `d`'s declared type (`C.funCompat d.type fty`) and with
 is compatible with the call's), two separate conditions, at the signature of
 `Slice.callType fty args` (for a variadic `fty` or one without a
 prototype, its parameters followed by the trailing arguments' types),
-with `Typed.callArity`. -/
+its trailing arguments' C types aside (`Sig.vaTys`), with
+`Typed.callArity`. -/
 def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop :=
   ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-    Frontend.Slice.CallDefOK d fty args ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some sig ∧
+    Frontend.Slice.CallDefOK d fty args ∧
+      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [] } ∧
     Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
 
 /-- What an indirect call's signature satisfies (fn-ptr F2, F3a): it is
 the signature of `Slice.callType fty args` for a function type `fty`,
-with at most `Slice.maxCallArgs` parameters. -/
+with at most `Slice.maxCallArgs` parameters, its trailing arguments' C
+types aside (`Sig.vaTys`). -/
 def IndKey (sig : Sig) : Prop :=
-  ∃ fty args, sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
+  ∃ fty args, sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) = some { sig with vaTys := [] } ∧
     (Frontend.Slice.callType fty args).params.length ≤ Frontend.Slice.maxCallArgs
 
 /-- A call is direct, of a callee and signature `CallKey` takes, or
@@ -739,7 +742,8 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
     · exact hpre x hx
     · rw [List.mem_singleton] at hx; subst hx
       simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
-      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, ?_, ?_,
+      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, { sig with vaTys := [] }, rfl, hl, hu, hd, hc, hpr,
+        hsig, har, ?_, ?_,
         ?_, ?_, ?_⟩
       · rw [selArgs_w, ← hok.1, List.map_map]; rfl
       · cases sig.ret <;> rfl

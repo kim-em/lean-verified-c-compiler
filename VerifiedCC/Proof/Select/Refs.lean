@@ -42,7 +42,7 @@ def instrSlots : IR.Instr → List SlotId
   | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e => exprSlots e
   | .store p v _ | .init p v _ => exprSlots p ++ exprSlots v
   | .ptrAdd _ p k _ _ => exprSlots p ++ exprSlots k
-  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprSlots p ++ exprSlots q
+  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ _ => exprSlots p ++ exprSlots q
   | .call _ (.direct _) _ args => argsSlots args
   | .call _ (.indirect p) _ args => exprSlots p ++ argsSlots args
   | .farith _ _ a b => exprSlots a ++ exprSlots b
@@ -70,7 +70,7 @@ def instrSymsIR : IR.Instr → List SymRef
   | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e => exprSyms e
   | .store p v _ | .init p v _ => exprSyms p ++ exprSyms v
   | .ptrAdd _ p k _ _ => exprSyms p ++ exprSyms k
-  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprSyms p ++ exprSyms q
+  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ _ => exprSyms p ++ exprSyms q
   | .farith _ _ a b => exprSyms a ++ exprSyms b
   | .fconv _ a => exprSyms a
   | .vload _ p _ _ => exprSyms p

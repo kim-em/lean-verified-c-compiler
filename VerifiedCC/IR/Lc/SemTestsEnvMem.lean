@@ -79,7 +79,7 @@ def fnG : Func :=
 def unitG : Lc.Unit := { target := "x86_64-linux", syms := [⟨"g", false⟩], globals := [], decls := [], funcs := [fnG] }
 
 theorem target_g {m : C.Mem} (h : m.blocks 0 = some gBlk) : CallInTarget [unitG] m 64 0 fnG :=
-  ⟨0, gBlk, "g", h, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨0, gBlk, "g", h, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem shape_g {m : C.Mem} (h : m.blocks 0 = some gBlk) (x : Nat) : CallInShape [unitG] m 64 [a64 x] :=
   .inr ⟨0, fnG, target_g h, rfl⟩

@@ -125,8 +125,8 @@ title = "Further function forms (unprototyped functions and K&R definitions)"
 order = 22
 plan = "language-scope"
 milestone = "4 (language slices)"
-prs = []
-issues = []
+prs = [1172]
+issues = [1153]
 
 [[unblocker]]
 id = "jumps"
@@ -199,7 +199,7 @@ plan = "the-compiler"
 milestone = "4 (language slices)"
 prs = []
 issues = []
-note = "block-scope statics are in since #711 (name.N, labelled tag.name.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
+note = "block-scope statics are in since #711 (name.owner.N since lean-c-frontend#405, labelled tag.name.owner.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
 
 [[unblocker]]
 id = "driver"
@@ -406,9 +406,9 @@ alone = true
 
 # A pointer to a function type without a prototype, as the only reason
 # (Slice.fnSigWhy names every parameter or result outside the slice, and
-# Slice.compFnWhy a structure's member's): the functions entry's alone,
-# in a type, a member or an object of a structure holding one, ahead of
-# fn-ptr's rules. With another reason (F3b-ii's, a second blocker), the
+# Slice.fnPtrTyMsg a member's, accessed or initialised): the functions
+# entry's alone, in a type, a member access or a member initialiser,
+# ahead of fn-ptr's rules. With another reason (F3b-ii's, a second blocker), the
 # rules below credit it first and functions is added as well.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
@@ -442,27 +442,6 @@ match = "points to a function type without a prototype"
 unblocker = "functions"
 also = true
 
-# A structure or union whose only reason is a member holding a pointer to
-# a function type outside the slice, not where that function type's only
-# reason is an array's shape or element type (Slice.fnSigWhy; the
-# aggregates entry's or the element's owner's) (Slice.compFnPtrHeld; one taking or
-# returning a pointer to a structure or union is fn-ptr F3b-ii's). The
-# refusals of such a function type itself name 'a function type' (the
-# type rules below).
-[[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
-match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(until fn-ptr F3b-ii|points to a variadic function type|the function's signature holds a type outside the slice))).*with a member holding a pointer to a function type outside the slice"
-unblocker = "fn-ptr"
-
-# A structure or union outside the slice for another reason that also
-# has a member holding a pointer to a function type outside the slice
-# (Slice.compWhy): fn-ptr is a second blocker, after the first match's.
-[[rule]]
-code = ["slice.type", "slice.member"]
-match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(until fn-ptr F3b-ii|points to a variadic function type|the function's signature holds a type outside the slice))).*a pointer to a function type outside the slice, a second blocker"
-unblocker = "fn-ptr"
-also = true
-
 # '&*' of a call returning a pointer, to a function or to an object (C17
 # 6.5.3.2p3 cancels '&*' for either), refused until the semantics cancels
 # '&*' before the dereference (#908, c17-162), ahead of the generic rules:
@@ -487,10 +466,21 @@ unblocker = "fn-ptr"
 # signature): a variadic one, and one whose signature holds a type
 # outside the slice, are fn-ptr's (that type's own unblocker, a float
 # say, is added by its quoted-type rule); an unprototyped one is
-# functions' (the rules at the top of this table).
+# functions' (the rules at the top of this table). Also in a member
+# access or a member initialiser of such a type (Slice.checkExpr's
+# .member, checkInitStep), where the structure or union itself is in the
+# slice.
 [[rule]]
-code = "slice.type"
+code = ["slice.type", "slice.member", "slice.init"]
 match = "points to a variadic function type|the function's signature holds a type outside the slice|outside the slice until fn-ptr F3b-ii"
+unblocker = "fn-ptr"
+
+# A static initialiser storing a pointer to a function type outside the
+# slice's object types into a member (Slice.StaticInit.fnMember), whose
+# message names no type: fn-ptr's.
+[[rule]]
+code = "slice.init"
+match = "where that type is not an object type of the slice"
 unblocker = "fn-ptr"
 
 # Arithmetic on a pointer to a function: GCC's extension (C17 6.5.6p2
@@ -606,11 +596,20 @@ code = "slice.function"
 match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
 
-# A call without a prototype that is not a direct call of a static
-# definition of the unit, whose merged type has no prototype, with
-# matching parameters (Slice.unprotoCallOk; "a call without a prototype
-# of 'f', whose merged type has one" for the merged-prototype
-# restriction): the functions unblocker's remaining forms.
+# A call without a prototype through a pointer to a function type
+# (Slice.unprotoIndirectMsg): not direct, so refused as a call through a
+# function pointer too (slice.expr, "only direct calls"), and credited
+# there (Quake's net_main.c, `pp->procedure(pp->arg)`).
+[[rule]]
+code = "slice.call"
+match = "\\ba call without a prototype through a pointer to a function type\\b"
+unblocker = "fn-ptr"
+
+# A call without a prototype that is not a direct call of a definition of
+# the unit, whose merged type has no prototype, with matching parameters
+# (Slice.unprotoCallOk; "a call without a prototype of 'f', whose merged
+# type has one" for the merged-prototype restriction): the functions
+# unblocker's remaining forms.
 [[rule]]
 code = "slice.call"
 match = "\\ba call without a prototype\\b"
@@ -644,7 +643,7 @@ unblocker = "functions"
 # String literals are in the slice, as expressions and as addresses in
 # static initialisers: in ordinary source a literal's object is refused
 # only when a declaration has its name as an assembler name
-# (`__asm__(".str.0")`), a naming clash; the catch-all also takes the
+# (`__asm__(".str.main.0")`), a naming clash; the catch-all also takes the
 # other slice.string reasons (a literal of 2 ^ 32 code units or more).
 [[rule]]
 code = "slice.string"
@@ -655,6 +654,15 @@ unblocker = "names"
 [[rule]]
 code = "slice.type"
 type = "\\baligned\\("
+unblocker = "attributes"
+
+# A GNU may_alias type ('may_alias int', lean-c-frontend#480), first, as
+# an aligned one: refused in any type by the slice's qualifiers
+# (Slice.sliceQuals), and with its own code in the unit's declarations
+# and table (Slice.checkMayAlias, below).
+[[rule]]
+code = "slice.type"
+type = "\\bmay_alias\\b"
 unblocker = "attributes"
 
 [[rule]]
@@ -747,6 +755,10 @@ unblocker = "d72-sequencing"
 
 [[rule]]
 code = "slice.pun"
+unblocker = "provenance"
+
+[[rule]]
+code = "slice.pun-unseq"
 unblocker = "provenance"
 
 [[rule]]
@@ -946,6 +958,13 @@ code = "slice.expr"
 match = "statement expression"
 unblocker = "gnu-ext"
 
+# A statement expression at statement position (Stmt.voidStmtExpr?) whose
+# statements have a label, a jump, a declaration or a switch: the rest of
+# the statement-expression extension, after PR 1 (gnu-ext).
+[[rule]]
+code = "slice.stmt-expr"
+unblocker = "gnu-ext"
+
 # A pointer subtraction whose element size is 2^63 bytes or more
 # (Slice.ptrDiffScaleOk): a size bound, as the bounds.* refusals are, not
 # an aggregate. The frontend's declarators refuse such types, so no
@@ -1110,6 +1129,10 @@ unblocker = "frontend"
 
 [[rule]]
 code = "slice.align"
+unblocker = "attributes"
+
+[[rule]]
+code = "slice.may-alias"
 unblocker = "attributes"
 
 # The builtin nodes of lean-c-frontend f8a2f9da (#230, #195) that the
