@@ -219,6 +219,28 @@ theorem envClosed_free {m : Mem} {b : BlockId} {blk : Block} (h : m.EnvClosed) :
     refine h b₀ blk₀ (reach_transfer (m' := m.free b blk) rfl hB (fun blk' i hb ha => ?_) e hr) hb₀
     simp [Mem.free, Mem.update] at hb; subst hb; simp at ha
 
+/-- Recording a dead block's address keeps `EnvClosed`: a dead block is
+never reachable. -/
+theorem envClosed_revealDead {m m' : Mem} {p : Ptr} (hr : Mem.RevealDead m p m') (h : m.EnvClosed) :
+    m'.EnvClosed := by
+  cases hr with
+  | @fresh b off blk a hb hal hadd _ =>
+    intro b₀ blk₀ hR hb₀
+    have hB : ∀ b', b' ≠ b → (m.update b { blk with addr := some a }).blocks b' = m.blocks b' :=
+      fun b' e => by simp [Mem.update, e]
+    by_cases e : b₀ = b
+    · subst e; obtain ⟨⟨y, hy, hya⟩, _⟩ := hR; simp [Mem.update] at hy; subst hy; simp [hal] at hya
+    · rw [hB b₀ e] at hb₀
+      refine h b₀ blk₀ (reach_transfer (m' := m.update b { blk with addr := some a }) rfl hB
+        (fun blk' i hb ha => ?_) e hR) hb₀
+      simp [Mem.update] at hb; subst hb; simp [hal] at ha
+  | _ => exact h
+
+theorem envClosed_revealShared {m m' : Mem} (hr : Mem.RevealShared m m') (h : m.EnvClosed) : m'.EnvClosed := by
+  induction hr with
+  | done => exact h
+  | step _ hd _ ih => exact ih (envClosed_revealDead hd h)
+
 /-- The environment's operations keep `EnvClosed`. -/
 theorem envClosed_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : Mem.EnvOps A m ops m') :
     m.EnvClosed → m'.EnvClosed := by
@@ -312,27 +334,28 @@ theorem admissible_of_contractOK {L : Linked} {E : EnvSpec} {log : List Event} {
 theorem good_of_noWait : ∀ {s : State}, NoWait s → Good s
   | .wait .., h => h.elim
   | .emit _ _, h => h
-  | .stmt .., _ | .expr .., _ | .ret .., _ | .wrong, _ | .envWrong, _ | .halted, _ | .trapped, _ => trivial
+  | .stmt .., _ | .expr .., _ | .ret .., _ | .wrong, _ | .envWrong, _ | .halted, _ | .trapped, _
+  | .refused, _ => trivial
 
 theorem noWait_of_good : ∀ {s : State}, Good s → (∀ stk m, s ≠ .wait stk m) → NoWait s
   | .wait stk m, _, h => (h stk m rfl).elim
   | .emit _ _, h, _ => h
   | .stmt .., _, _ | .expr .., _, _ | .ret .., _, _ | .wrong, _, _ | .envWrong, _, _ | .halted, _, _
-  | .trapped, _, _ => trivial
+  | .trapped, _, _ | .refused, _, _ => trivial
 
 variable {L : Linked} {E : EnvSpec}
 
 theorem good_callStep {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
     {m : Mem} {l : Option Event} {s : State} (h : CallStep L E log e c k a stk m l s) : Good s := by
   cases h <;> simp only [Good]
-  exact fun _ => envClosed_bindExt (envClosed_of_exposeClosure (by assumption))
+  exact fun _ => envClosed_bindExt (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption)))
 
 /-- **Every step keeps `Good`.** -/
 theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hg : Good s) :
     Good s' := by
   cases h <;> simp only [Good, NoWait] at hg ⊢
   case call => exact good_callStep (by assumption)
-  case retOut => exact fun _ => (envClosed_of_exposeClosure (by assumption)).recordRet
+  case retOut => exact fun _ => (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption))).recordRet
   case envIdle => exact hg
   case envStep => exact fun _ => envClosed_envOps (by assumption) (hg trivial)
   case asmEnter => exact fun hm => envClosed_asmShare hm (by assumption)
@@ -380,7 +403,7 @@ theorem retOut_envClosed {log : List Event} {s : State} {r : Option AbiVal} {sn 
     {m : Mem} (h : Step L E log s (some (.retOut r sn)) (.wait stk m)) : m.EnvClosed := by
   cases h
   case call h' => cases h'
-  case retOut => exact (envClosed_of_exposeClosure (by assumption)).recordRet
+  case retOut => exact (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption))).recordRet
 
 /-! ### Executions -/
 

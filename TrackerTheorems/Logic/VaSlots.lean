@@ -120,6 +120,10 @@ theorem Mem.ExposeClosure.va {roots} {m m' : Mem} (h : ExposeClosure roots m m')
   induction h with
   | done => rfl
   | step h₁ _ ih => rw [ih, h₁.va]
+theorem Mem.RevealShared.va {m m' : Mem} (h : RevealShared m m') : m'.vaSlots = m.vaSlots := by
+  induction h with
+  | done => rfl
+  | step _ h₁ _ ih => rw [ih, h₁.va]
 theorem VaPtrField.va {m m' : Mem} {bs q} (h : VaPtrField m bs m' q) : m'.vaSlots = m.vaSlots := by
   cases h with
   | dec h₁ => exact h₁.va
@@ -165,7 +169,7 @@ elab "va_close" " [" extra:ident,* "]" : tactic => withMainContext do
     ``Mem.SameObj.va, ``Mem.ZeroPick.va, ``Mem.ExposeFrags.va, ``Mem.RevealPtr.va, ``Mem.RevealFrags.va,
     ``Mem.Decode.va, ``Mem.Load.va, ``Mem.LoadChar.va, ``Mem.PickAt.va, ``Mem.LoadV.va, ``Mem.Store.va,
     ``Mem.Initialise.va, ``Mem.LoadAgg.va, ``Mem.StoreAgg.va, ``Mem.InitAgg.va, ``Mem.ExposeStep.va,
-    ``Mem.ExposeClosure.va, ``VaPtrField.va, ``VaListGet.va, ``Conv.va, ``Mem.BFRead.va, ``Mem.BFWrite.va,
+    ``Mem.ExposeClosure.va, ``Mem.RevealShared.va, ``VaPtrField.va, ``VaListGet.va, ``Conv.va, ``Mem.BFRead.va, ``Mem.BFWrite.va,
     ``Mem.ALoad.va, ``Mem.AStore.va, ``Mem.ARmw.va₁, ``Mem.ARmw.va₂, ``Mem.ACasFail.va, ``Mem.CasWriteBack.va]
   let extra : Array Name ← extra.getElems.mapM fun x => realizeGlobalConstNoOverloadWithInfo x
   let lemmas := lemmas ++ extra

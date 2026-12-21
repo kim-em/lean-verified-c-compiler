@@ -350,6 +350,7 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
     | internal => rfl
     | internalVol => rfl
     | internalVa => rfl
+    | placeRefused => rfl
     | external hp hv _ hn hb' _ hk' =>
       cases hp with
       | here =>

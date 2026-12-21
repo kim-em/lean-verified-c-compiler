@@ -295,6 +295,11 @@ theorem exposeClosure_grow {roots : List Val} {m m' : Mem} (h : Mem.ExposeClosur
   | done => exact Grow.refl _
   | step hs _ ih => cases hs with | mk _ _ _ hS => exact (share_grow hS).trans ih
 
+theorem revealShared_grow {m m' : Mem} (h : Mem.RevealShared m m') : Grow m m' := by
+  induction h with
+  | done => exact Grow.refl _
+  | step _ hd _ ih => exact (revealDead_grow hd).trans ih
+
 theorem ptrAddr_live {m : Mem} {p : Ptr} {x : Nat} (h : m.ptrAddr p = some x) : Mem.LivePtr m p := by
   cases p with
   | blk b off =>
@@ -482,6 +487,70 @@ theorem revealDead_exists (hI : MemInv ta m f) {p : Ptr} (hl : ¬ Mem.LivePtr m 
           · rw [Mem.update_ne _ _ hbb] at h; exact hI.exposed b' blk' h he
   | addr a => exact ⟨m, .other (by intro b off h; cases h), hI, Grow.refl m⟩
   | amb b₁ b₂ i => exact ⟨m, .other (by intro b off h; cases h), hI, Grow.refl m⟩
+
+/-- Whether block `b` of `m` is dead with no recorded address. -/
+def unplacedDead (m : Mem) (b : BlockId) : Bool :=
+  match m.blocks b with
+  | some blk => !blk.alive && blk.addr.isNone
+  | none => false
+
+theorem countP_range_lt {p q : Nat → Bool} {b : Nat} :
+    ∀ {N : Nat}, b < N → (∀ x, q x = true → p x = true) → p b = true → q b = false →
+      (List.range N).countP q < (List.range N).countP p
+  | 0, hb, _, _, _ => absurd hb (Nat.not_lt_zero _)
+  | N + 1, hb, hqp, hp, hq => by
+    have hle : ∀ M, (List.range M).countP q ≤ (List.range M).countP p := fun M =>
+      List.countP_mono_left (fun x _ hx => hqp x hx)
+    simp only [List.range_succ, List.countP_append, List.countP_singleton]
+    rcases Nat.lt_succ_iff_lt_or_eq.mp hb with hlt | rfl
+    · have := countP_range_lt (N := N) hlt hqp hp hq
+      have : (if q N = true then 1 else 0) ≤ (if p N = true then 1 else 0) := by
+        cases hqN : q N
+        · simp
+        · simp [hqp N hqN]
+      omega
+    · simp [hp, hq]; exact Nat.lt_succ_of_le (hle _)
+
+/-- **The source can resolve the shared bytes' dead fragments** at a
+handover (`Mem.RevealShared`), each dead block at its target address,
+keeping `MemInv` and growing the memory. -/
+theorem revealShared_exists : ∀ (n : Nat) {m : Mem}, MemInv ta m f →
+    (List.range m.next).countP (unplacedDead m) = n →
+    ∃ m', Mem.RevealShared m m' ∧ MemInv ta m' f ∧ Grow m m'
+  | n, m, hI, hn => by
+    by_cases hR : m.SharedResolved
+    · exact ⟨m, .done hR, hI, Grow.refl m⟩
+    · have hR' : ∃ p, m.SharedFrag p ∧ ∃ b off blk, m.norm p = .blk b off ∧ m.blocks b = some blk ∧
+          blk.alive = false ∧ blk.addr.isSome = false := by
+        apply Classical.byContradiction; intro hne; apply hR
+        intro p hp b off blk h1 h2 h3
+        cases hs : blk.addr.isSome
+        · exact absurd ⟨p, hp, b, off, blk, h1, h2, h3, hs⟩ hne
+        · rfl
+      obtain ⟨p, hsf, b, off, blk, hnp, hb, hal, hna⟩ := hR'
+      have hl : ¬ Mem.LivePtr m (m.norm p) := by
+        rw [hnp]; rintro ⟨blk', hb', ha'⟩; rw [hb] at hb'; cases hb'; simp [hal] at ha'
+      obtain ⟨m₁, hd, hI₁, hg₁⟩ := revealDead_exists hI hl
+      rw [hnp] at hd
+      have hna' : blk.addr = none := by simpa using hna
+      obtain ⟨a, rfl⟩ : ∃ a, m₁ = m.update b { blk with addr := some a } := by
+        cases hd with
+        | known hb' _ ha => rw [hb] at hb'; cases hb'; rw [hna'] at ha; cases ha
+        | none hb' => rw [hb] at hb'; cases hb'
+        | other h => exact absurd rfl (h b off)
+        | fresh hb' _ _ _ => rw [hb] at hb'; cases hb'; exact ⟨_, rfl⟩
+      have hlt : (List.range (m.update b { blk with addr := some a }).next).countP
+          (unplacedDead (m.update b { blk with addr := some a })) < n := by
+        rw [← hn]
+        show (List.range m.next).countP _ < _
+        refine countP_range_lt (b := b) ((hI.alloc b).1 (by simp [hb])) (fun x hx => ?_)
+          (by simp [unplacedDead, hb, hal, hna']) (by simp [unplacedDead, Mem.update])
+        by_cases e : x = b
+        · subst e; simp [unplacedDead, Mem.update] at hx
+        · simpa [unplacedDead, Mem.update, e] using hx
+      obtain ⟨m', hr, hI', hg'⟩ := revealShared_exists _ hI₁ rfl
+      exact ⟨m', .step hsf (by rw [hnp]; exact hd) hr, hI', hg₁.trans hg'⟩
+termination_by n => n
 
 /-- Reading pointer fragments as integers: the source can expose every
 live fragment's block at its target address. -/

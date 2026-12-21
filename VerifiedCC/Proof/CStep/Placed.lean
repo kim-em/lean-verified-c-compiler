@@ -657,6 +657,11 @@ theorem objPos_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp : O
     · subst b'; cases hb'; exact hp _ blk hb hal hob
     · exact hp _ _ hb' hal hob
 
+theorem objPos_revealShared {m m' : Mem} (h : RevealShared m m') (hp : ObjPos m) : ObjPos m' := by
+  induction h with
+  | done => exact hp
+  | step _ hd _ ih => exact ih (objPos_revealDead hd hp)
+
 theorem objPos_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : ObjPos m) : ObjPos m' := by
   induction h with
   | nil => exact hp

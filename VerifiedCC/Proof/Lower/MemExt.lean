@@ -136,6 +136,11 @@ theorem ExposeClosure.ext {roots} {m m' : Mem} (h : ExposeClosure roots m m') :
     cases h1 with
     | mk h1 h2 h3 h4 => exact .step (.mk h1 h2 h3 (h4.ext d)) ih
 
+theorem RevealShared.ext {m m' : Mem} (h : RevealShared m m') : RevealShared (m.withExt d) (m'.withExt d) := by
+  induction h with
+  | done h1 => exact .done h1
+  | step h1 h2 _ ih => exact .step h1 (h2.ext d) ih
+
 theorem ReadOK.ext {m m' : Mem} {a v} (h : ReadOK m a v m') : ReadOK (m.withExt d) a v (m'.withExt d) := by
   obtain ⟨b, blk, base, m₁, h1, h2, h3, h4⟩ := h
   exact ⟨b, blk, base, m₁.withExt d, h1, h2.ext d, h3, h4.ext d⟩

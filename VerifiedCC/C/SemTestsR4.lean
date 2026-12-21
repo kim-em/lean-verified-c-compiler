@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR3
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Regression tests of the C semantics: the fourth review of PR 10
@@ -199,6 +200,32 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
       rename_i i _ _
       match i, hi with
       | 0, hi => cases hi; cases hp'
+  | placeRefused hp hv _ hn hb _ hk _ _ _ hta _ hcl hno =>
+    cases hp with
+    | here =>
+      simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+      obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
+      rw [List.zip_nil_right] at hta
+      cases hta
+      -- `fMem`'s only block is shared and holds no fragment: the closure
+      -- shares nothing and the memory is resolved.
+      have hres : fMem.SharedResolved := Mem.sharedResolved_of_noFrag fun p ⟨_, b', blk', _, _, ⟨hb', _⟩, hc⟩ => by
+        simp only [fMem, mem1] at hb'
+        split at hb'
+        · cases hb'; simp [blk0] at hc
+        · cases hb'
+      cases hcl with
+      | done => exact hno ⟨_, .done hres⟩
+      | step hs _ =>
+        obtain ⟨_, hb', hsh, _⟩ := hs
+        simp only [fMem, mem1] at hb'
+        split at hb'
+        · cases hb'; simp [blk0] at hsh
+        · cases hb'
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi => cases hi; cases hp'
 
 /-! ### The precondition of `exit` when `main` returns -/
 
@@ -212,6 +239,7 @@ theorem main_ret_pre_ub :
     CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) none (.run .wrong log) :=
   .mainRetUB (r := .mk 32 0) (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    (.done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb) (by simp [noZeroExit, Mem.argView])
 
 /-- ... and it does not terminate normally through that `exit`. -/

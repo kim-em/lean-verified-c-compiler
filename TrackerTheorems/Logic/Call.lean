@@ -182,7 +182,7 @@ theorem callStep_internal {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
   | internalVa hp hv _ hn hb _ hk hf hva =>
     obtain ⟨u, sym, d, body, hk', hf', hva', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
     rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hva'] at hva
-  | external hp hv _ hn hb _ hk =>
+  | external hp hv _ hn hb _ hk | placeRefused hp hv _ hn hb _ hk =>
     obtain ⟨u, sym, d, body, hk', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
     rw [hk] at hk'; cases hk'
 /-- The block a parameter `p` gets, allocated in `m`. -/
@@ -234,6 +234,7 @@ theorem step_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {v : Val}
   | retOut hne => exact absurd rfl (hne _ _ _ _ _)
   | retOutUB hne => exact absurd rfl (hne _ _ _ _ _)
   | retOutShareUB hne => exact absurd rfl (hne _ _ _ _ _)
+  | retOutRefused hne => exact absurd rfl (hne _ _ _ _ _)
   | retNoreturnUB h => exact absurd h hnr
 
 theorem exec_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {v : Val} {k : Cont}

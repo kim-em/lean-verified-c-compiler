@@ -348,6 +348,7 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   | branchEdgeUB => trivial
   | retInternal hr => rw [retVal_genuine hg] at hr; cases hr
   | retIndetUB => trivial
+  | retOutRefused _ hr => rw [retVal_genuine hg] at hr; cases hr
   | retOut _ hr => rw [retVal_genuine hg] at hr; cases hr
   | retOutUB => trivial
   | retUB => trivial

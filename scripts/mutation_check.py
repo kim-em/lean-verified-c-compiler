@@ -1141,8 +1141,8 @@ MUTATIONS += [
          what="CallStep.external: a call to a function another unit defines is an external call (linking "
               "does not make it internal)",
          file=C_STEP,
-         hunks=[("blk.kind = .function none sym →\n      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →\n      ¬ VarAggs",
-                 "blk.kind = .function (some 1) sym →\n      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →\n      ¬ VarAggs")],
+         hunks=[("blk.kind = .function none sym →\n      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →\n      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →\n      (E.contract sym).pre",
+                 "blk.kind = .function (some 1) sym →\n      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →\n      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →\n      (E.contract sym).pre")],
          test=(C_TESTS, "call_add_silent")),
     dict(id="c-symof-linkage",
          what="symOf: every symbol is global, so two units' static objects are one",
@@ -1859,14 +1859,14 @@ MUTATIONS += [
     dict(id="c-r4-ext-def-bind",
          what="CallStep.external: the definition a call found is not recorded for later calls",
          file=C_STEP,
-         hunks=[("(.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr))",
-                 "(.wait (.pending sym abis [] fty.ret e' c k a :: stk) m₂)")],
+         hunks=[("(.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr))",
+                 "(.wait (.pending sym abis [] fty.ret e' c k a :: stk) m₃)")],
          test=(C_TESTS_R4, "ext_call_binds")),
     dict(id="c-r4-pre-log",
          what="CallStep.external: the precondition does not see the trace, so a second exit is defined",
          file=C_STEP,
-         hunks=[("      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →",
-                 "      (E.contract sym).pre (L.profile a.unit).std [] (vs.map m₂.argView) m₂.sharedView →")],
+         hunks=[("\n      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))\n",
+                 "\n      (E.contract sym).pre (L.profile a.unit).std []\n")],
          test=(C_TESTS_R4, "second_call_pre_ub")),
     dict(id="c-r4-mainret-pre",
          what="CStep.mainRet: returning from main calls exit without checking its precondition",
@@ -2448,8 +2448,10 @@ MUTATIONS += [
          what="CallStep.external: the precondition sees the memory before the call shares its arguments' blocks, "
               "so a local buffer passed to strlen is not in its view",
          file=C_STEP,
-         hunks=[("      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →",
-                 "      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m.argView) m.sharedView →")],
+         hunks=[("\n      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))\n"
+                 "        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →",
+                 "\n      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))\n"
+                 "        (m.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m.sharedView →")],
          test=(C_TESTS_ENVMEM, "pre_sees_shared_buffer")),
     dict(id="c-237-callin-postop",
          what="EnvViolation: a call in's contract sees the memory before the event's operations, "
@@ -7862,7 +7864,7 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/IR/Lc/LowerTests.lean", 734, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 336, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", 338, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 51, "#eval checkAccept"):
@@ -9412,14 +9414,16 @@ MUTATIONS += [
     dict(id="flt-fltout-extok",
          what="FltCallOut: a call to the environment through an incompatible type is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ ExtPreOK L E log u₀ sym m vs ∧",
-                 "      (h : Nat) = h ∧ (t : FunType) = t ∧ (knr : Bool) = knr ∧ ExtPreOK L E log u₀ sym m vs ∧")],
+         hunks=[("sym ∧\n      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧\n",
+                 "sym ∧\n      (h : Nat) = h ∧ (t : FunType) = t ∧ (knr : Bool) = knr ∧\n")],
          test=(C_TESTS_FLT, "not_fltCallOut_ext_incompat")),
     dict(id="flt-fltout-pre",
          what="FltCallOut: a call to the environment whose precondition fails is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ ExtPreOK L E log u₀ sym m vs ∧",
-                 "      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ True ∧")],
+         hunks=[("sym ∧\n      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧\n"
+                 "        ExtPreOK L E log u₀ sym m (args.toList.map (·.ty.ty)) vs ∧",
+                 "sym ∧\n      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧\n"
+                 "        True ∧")],
          test=(C_TESTS_FLT, "not_fltCallOut_ext_pre")),
     dict(id="flt-fltout-pass",
          what="FltCallOut: a floating call with an indeterminate argument is outside the domain, not undefined",
@@ -9458,7 +9462,8 @@ MUTATIONS += [
     dict(id="flt-ext-ret",
          what="CallStep.external: a call to the environment with a long double result is made (and its return blamed on the environment)",
          file=C_STEP,
-         hunks=[("vs h t knr → noAbiTy L.target fty.ret.ty = false →\n      ¬ VarAggs", "vs h t knr → True →\n      ¬ VarAggs")],
+         hunks=[("vs h t knr → noAbiTy L.target fty.ret.ty = false →\n      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →\n      (E.contract sym).pre",
+                 "vs h t knr → True →\n      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →\n      (E.contract sym).pre")],
          test=(C_TESTS_FLT, "external_flt_no_call")),
     dict(id="flt-initzero-width",
          what="Step.initZeroVol: the width of the zero write is abiWidth's, none for a double",
@@ -13254,8 +13259,10 @@ MUTATIONS += [
     dict(id="atom-retout-nonatomic",
          what="Step.retOut: an atomic result type is encoded as itself (no ABI value)",
          file=C_STEP,
-         hunks=[("ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll",
-                 "ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty v m₁ r → (m₁.freeAll")],
+         hunks=[("m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+                 "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll",
+                 "m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+                 "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty v m₁ r → (m₁.freeAll")],
          test=(C_TESTS_ATOM, "retOut_atomic")),
     dict(id="atom-isflt-atomic",
          what="isFltTy: an atomic floating type is not floating",
@@ -13841,15 +13848,20 @@ MUTATIONS += [
     dict(id="m4sv-extcall-unit",
          what="CallStep.external: the arguments are passed with unit 0's table",
          file=C_STEP,
-         hunks=[("      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →\n"
+         hunks=[("\n      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))\n"
+                 "        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →\n"
                  "      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args",
-                 "      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →\n"
+                 "\n      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))\n"
+                 "        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →\n"
                  "      ToAbiList L.target (L.comps 0) (L.enums 0) m ((args")],
          test=(C_TESTS_SABI, "extCall_agg_step")),
     dict(id="m4sv-retout-unit",
          what="Step.retOut: the result is returned with unit 0's table",
          file=C_STEP,
-         hunks=[("      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll", "      ToAbiRet L (L.comps 0) (L.enums 0) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll")],
+         hunks=[("m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+                 "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll",
+                 "m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+                 "      ToAbiRet L (L.comps 0) (L.enums 0) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll")],
          test=(C_TESTS_SABI, "retOut_agg_step")),
     dict(id="m4sv-bitfield-bytes",
          what="memberCovers: a bit-field covers its whole storage unit",
@@ -19498,22 +19510,24 @@ MUTATIONS += [
          what="Step.retOut: a return into an internal caller may be a return to the environment "
               "(the premise excluding an .internal head becomes True, same arity)",
          file=C_STEP,
-         hunks=[("  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →",
-                 "  | retOut {v k a stk m m₁ r m₃ s} : True →")],
+         hunks=[("  | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →",
+                 "  | retOut {v k a stk m m₁ r m₃ m₄ s} : True →")],
          test=(SNAP_TESTS, "no_retOut_into_internal")),
     dict(id="snap-retout-late-convert",
          what="Step.retOut: the result is converted after the activation's objects die, not before",
          file=C_STEP,
-         hunks=[("      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → "
+         hunks=[("m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
+                 "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → "
                  "(m₁.freeAll k.scopes).ExposeClosure [v] m₃ →",
+                 "m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →\n"
                  "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.freeAll k.scopes) a.fn.type.ret.ty.nonAtomic v m₁ r → "
                  "m₁.ExposeClosure [v] m₃ →")],
          test=(SNAP_TESTS, "return_local_addr")),
     dict(id="snap-retout-premise",
          what="Step.retOut: the snapshot need not agree with the memory (no Mem.SnapOK premise)",
          file=C_STEP,
-         hunks=[("      m₃.SnapOK s →\n      Step (.ret v k a stk m) (some (.retOut r s))",
-                 "      True →\n      Step (.ret v k a stk m) (some (.retOut r s))")],
+         hunks=[("      m₃.RevealShared m₄ → m₄.SnapOK s →\n      Step (.ret v k a stk m) (some (.retOut r s))",
+                 "      m₃.RevealShared m₄ → True →\n      Step (.ret v k a stk m) (some (.retOut r s))")],
          test=(TLS_TESTS, "main_return_snapshot")),
     dict(id="snap-values",
          what="Mem.SnapOK: a shared byte need only be mapped, to any value",
@@ -19527,6 +19541,51 @@ MUTATIONS += [
          hunks=[("    ∃ v, s a = some v ∧ ∀ w, intByte m (blk.contents (a - base)) = some w → v = w",
                  "    ∀ v, s a = some v → ∀ w, intByte m (blk.contents (a - base)) = some w → v = w")],
          test=(TLS_TESTS, "main_return_snapshot")),
+]
+
+# --- C2b of the indeterminate-read fix (docs/design/CHOICE-ORACLE.md,
+# section 10): the handovers resolve the shared bytes' dead fragments
+# (Mem.RevealShared), or the units refuse to go on (State.refused, a fault).
+REVEAL_TESTS = "VerifiedCC/C/SemTestsRevealShared.lean"
+MUTATIONS += [
+    dict(id="c2b-retout-no-reveal",
+         what="Step.retOut: the resolution of the shared bytes' dead fragments is discarded: the snapshot, "
+              "mask and record are taken at m₃, before it, and the environment continues from m₃",
+         file=C_STEP,
+         hunks=[("      m₃.RevealShared m₄ → m₄.SnapOK s →\n      Step (.ret v k a stk m) (some (.retOut r s)) "
+                 "(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)",
+                 "      m₃.RevealShared m₄ → m₃.SnapOK s →\n      Step (.ret v k a stk m) (some (.retOut r s)) "
+                 "(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)")],
+         test=(C_TESTS_SABI, "retOut_agg_step")),
+    dict(id="c2b-refused-not-fault",
+         what="openLTS: State.refused is not a fault",
+         file=C_STEP,
+         hunks=[("  fault := fun c => match c.1 with | .refused => True | _ => False",
+                 "  fault := fun c => match c.1 with | .refused => False | _ => False")],
+         test=(REVEAL_TESTS, "huge_return_fault")),
+    dict(id="c2b-retout-refused-wrong",
+         what="Step.retOutRefused: a return whose shared dead fragments cannot be resolved is undefined "
+              "(it steps to .wrong, not .refused)",
+         file=C_STEP,
+         hunks=[("(¬ ∃ m₄, m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused",
+                 "(¬ ∃ m₄, m₃.RevealShared m₄) → Step (.ret v k a stk m) none .wrong")],
+         test=(REVEAL_TESTS, "huge_return_refused")),
+    dict(id="c2b-argview-pad",
+         what="Mem.argViewAt: a padding byte of an aggregate argument is resolved too (no ¬ PadAt condition)",
+         file=C_ENV,
+         hunks=[("if LaidOut T cs t ∧ ¬ PadAt T cs t i then m.byteViewRes x else m.byteView x",
+                 "if LaidOut T cs t then m.byteViewRes x else m.byteView x")],
+         test=(REVEAL_TESTS, "argView_pad")),
+    dict(id="c2b-shared-resolved-alive",
+         what="Mem.SharedResolved: only live pointees need an address, so a shared fragment of a dead block "
+              "with none counts as resolved",
+         file=C_MEM,
+         hunks=[("    blk.alive = false → blk.addr.isSome = true",
+                 "    blk.alive = true → blk.addr.isSome = true")],
+         test=("VerifiedCC/C/RevealSharedFacts.lean", "RevealShared.eq_of_resolved")),
+]
+
+MUTATIONS += [
     dict(id="open-retout-df",
          what="Step.retOut (target): the direction flag need not be clear (the premise s.data.df = false becomes True, same arity)",
          file=OPEN,
@@ -22242,14 +22301,14 @@ MUTATIONS += [
     dict(id="p699-retout-record",
          what="Step.retOut: the return records no mask, so the masks fall out of step with the trace's returns",
          file=C_STEP,
-         hunks=[("(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)",
-                 "(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₃.sharedMask))) m₃)")],
+         hunks=[("(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)",
+                 "(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₄.sharedMask))) m₄)")],
          test=(SNAP_TESTS, "return_addr_step")),
     dict(id="p699-retout-hist-raw",
          what="Step.retOut: the pending call's history receives the full snapshot, private bytes included",
          file=C_STEP,
-         hunks=[("(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)",
-                 "(.wait (recordEv stk (.retOut r s)) m₃.recordRet)")],
+         hunks=[("(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)",
+                 "(.wait (recordEv stk (.retOut r s)) m₄.recordRet)")],
          test=(SNAP_TESTS, "callback_return_after_free")),
     dict(id="p699-toplevel-raw-history",
          what="ContractOK: the top-level caller's contract sees the raw history, a past return's private bytes included",

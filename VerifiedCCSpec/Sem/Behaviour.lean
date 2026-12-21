@@ -30,7 +30,10 @@ structure LTS (σ : Type) (ε : Type) where
   /-- Undefined behaviour has been reached. -/
   ub : σ → Prop
   /-- A permitted target fault, such as stack exhaustion witnessed at the
-  guard page (PLAN.md, *Finite stack*). Source semantics have none. -/
+  guard page (PLAN.md, *Finite stack*). The C semantics has one, a
+  resource limit: the units' refusal at a handover whose shared dead
+  fragments cannot all be placed (`C.State.refused`). A source fault
+  permits only a target fault (`Beh.Improves`). -/
   fault : σ → Prop := fun _ => False
   /-- Abnormal termination by a trap: `__builtin_trap()` in the source,
   the `ud2` it compiles to (`SIGILL`) in the target. Unlike a fault, a

@@ -62,7 +62,7 @@ elab "rm_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.rm_store, `VerifiedCC.Proof.CStep.rm_initialise, `VerifiedCC.Proof.CStep.rm_loadAgg,
     `VerifiedCC.Proof.CStep.rm_storeAgg, `VerifiedCC.Proof.CStep.rm_initAgg,
     `VerifiedCC.Proof.CStep.rm_exposeStep, `VerifiedCC.Proof.CStep.rm_exposeClosure,
-    `VerifiedCC.Proof.CStep.rm_revealMore, `VerifiedCC.Proof.CStep.rm_readOK,
+    `VerifiedCC.Proof.CStep.rm_revealMore, `VerifiedCC.Proof.CStep.rm_revealShared, `VerifiedCC.Proof.CStep.rm_readOK,
     `VerifiedCC.Proof.CStep.rm_envOps,
     `VerifiedCC.Proof.CStep.rm_aLoad, `VerifiedCC.Proof.CStep.rm_aStore, `VerifiedCC.Proof.CStep.rm_aRmw, `VerifiedCC.Proof.CStep.rm_aCasFail, `VerifiedCC.Proof.CStep.rm_casWriteBack, `VerifiedCC.Proof.CStep.rm_bfRead, `VerifiedCC.Proof.CStep.rm_bfWrite, `VerifiedCC.Proof.CStep.rm_vaPtrField, `VerifiedCC.Proof.CStep.rm_vaListGet, `VerifiedCC.Proof.CStep.rm_conv, `VerifiedCC.Proof.CStep.rm_toAbi, `VerifiedCC.Proof.CStep.rm_volAbi, `VerifiedCC.Proof.CStep.rm_toAbiList, `VerifiedCC.Proof.CStep.rm_ofAbi, `VerifiedCC.Proof.CStep.rm_ofAbiList, `VerifiedCC.Proof.CStep.rmf_allocTls,
     `VerifiedCC.Proof.CStep.rm_allocLocals, `VerifiedCC.Proof.CStep.rm_enter, `VerifiedCC.Proof.CStep.rm_bindParams, `VerifiedCC.Proof.CStep.rm_toAbiRet, `VerifiedCC.Proof.CStep.rm_ofAbiRet, `VerifiedCC.Proof.CStep.rm_asmShare, `VerifiedCC.Proof.CStep.rm_asmOps, `VerifiedCC.Proof.CStep.rm_asmArgs, `VerifiedCC.Proof.CStep.rm_asmStores,
@@ -140,6 +140,8 @@ theorem rm_reveal {m m' : Mem} {b a} (h : Reveal m b m' a) : m'.retMasks = m.ret
 theorem rm_revealDead {m m' : Mem} {p} (h : RevealDead m p m') : m'.retMasks = m.retMasks := by
   cases h <;> rfl
 theorem rm_revealMore {m m' : Mem} (h : RevealMore m m') : m'.retMasks = m.retMasks := by
+  induction h <;> rm_sat <;> rm_close
+theorem rm_revealShared {m m' : Mem} (h : RevealShared m m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
 theorem rm_expose {m m' : Mem} {b a} (h : Expose m b m' a) : m'.retMasks = m.retMasks := by
   cases h; rm_sat; rm_close
@@ -285,12 +287,12 @@ def retCount (log : List Event) : Nat := log.countP retOutB
 as many masks (`Mem.retMasks`) as its trace has returns to the
 environment (`retOut`). The events of a step not yet in the trace
 (`State.emit`) are counted with it. A state with no memory (`wrong`,
-`envWrong`, `halted`, `trapped`) is aligned. -/
+`envWrong`, `halted`, `trapped`, `refused`) is aligned. -/
 def RetAligned : State → List Event → Prop
   | .stmt _ _ _ _ m, log | .expr _ _ _ _ _ m, log | .ret _ _ _ _ m, log | .wait _ m, log =>
     m.retMasks.length = retCount log
   | .emit evs s, log => RetAligned s (log ++ evs)
-  | .wrong, _ | .envWrong, _ | .halted, _ | .trapped, _ => True
+  | .wrong, _ | .envWrong, _ | .halted, _ | .trapped, _ | .refused, _ => True
 
 theorem ev_volStep {L : Linked} {r ev r'} {m m' : Mem} (h : VolStep L r m ev r' m') : retOutB ev = false := by
   cases h <;> rfl

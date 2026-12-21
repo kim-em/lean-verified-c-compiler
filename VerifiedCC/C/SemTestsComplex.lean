@@ -2023,7 +2023,7 @@ theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
     (hkd : blk.kind = .function none "f") {h t knr} (hok : ExtCallOK L E m u₀ "f" fty [x.ty.ty] vs h t knr)
-    (hpre : ExtPreOK L E log u₀ "f" m vs) {kids' fps'}
+    (hpre : ExtPreOK L E log u₀ "f" m [x.ty.ty] vs) {kids' fps'}
     (hk' : valsOf kids' = some ([.ptr p, .mixed (List.replicate 16 .undef)], fps')) :
     ¬ Step L E log (.ret (.c32 one32 two32) k a [] m) none .wrong ∧
       FltCallOut L E log u₀ m #[x] fty kids ∧

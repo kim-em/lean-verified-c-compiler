@@ -391,6 +391,13 @@ inductive State where
   /-- The program has trapped (`__builtin_trap()`): abnormal termination,
   observable as `Beh.trap`. -/
   | trapped
+  /-- The units refused to go on at a handover to the environment: the
+  shared bytes' dead fragments cannot all be resolved (`Mem.RevealShared`,
+  `Step.retOutRefused`, `CallStep.placeRefused`; issue #309). A resource
+  limit, not undefined behaviour: the open and closed semantics classify
+  it as a fault (`LTS.fault`), which `Safe` does not count and which
+  permits only a target fault (`Beh.Improves`). -/
+  | refused
   /-- Events of one evaluation step not yet in the trace, the first
   first, before the state `s` the step reached (a volatile compound
   assignment's read and write; docs/C-SEMANTICS.md, *Multi-event steps*).
@@ -1149,7 +1156,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   the arguments and the shared view of `m₂`, the memory after that
   sharing and after the shared bytes' dead fragments are resolved
   (`Mem.RevealShared`, from `m₂` to `m₃`, the memory the call continues
-  from; where none can be, `Step.callPlaceUB`), with the arguments as
+  from; where none can be, `CallStep.placeRefused`), with the arguments as
   `Mem.argViewsAt` presents them (`Mem.sharedView`, without that record), holds
   (where it fails, the call is undefined, `Step.callPreUB`); and the
   environment has control. The result must not be a `long double`: it
@@ -1170,6 +1177,22 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       CallStep log e c k a stk m (some (.extCall sym abis sp))
         (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr))
+  /-- The placement refusal of `CallStep.external` (issue #309;
+  docs/C-SEMANTICS.md, *Restrictions*, 1): after the arguments are
+  converted and shared, the shared bytes' dead fragments cannot all be
+  resolved (`Mem.RevealShared`: no address `Mem.DeadAddr` allows). A
+  resource limit, not undefined behaviour of C17: a silent step to
+  `State.refused`, a fault. Otherwise as `CallStep.external`, without the
+  precondition. A call step, so that `Step.callUB` does not apply. -/
+  | placeRefused {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
+      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ → (¬ ∃ m₃, m₂.RevealShared m₃) →
+      CallStep log e c k a stk m none .refused
 
 /-- The function at address `fa` that the environment may call: a live
 function block of the units revealed at `fa`, shared with the
@@ -2002,22 +2025,6 @@ inductive Step : State → Option Event → State → Prop
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
-  /-- The resource fallback of `CallStep.external` (issue #309;
-  docs/C-SEMANTICS.md, *Restrictions*, 1): after the arguments are
-  converted and shared, the shared bytes' dead fragments cannot all be
-  resolved (`Mem.RevealShared`: no address `Mem.DeadAddr` allows). A
-  resource limit, not undefined behaviour of C17. Otherwise as
-  `Step.callPreUB`, without the precondition. -/
-  | callPlaceUB {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} :
-      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
-      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
-      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
-      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
-      (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) →
-      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
-      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ → (¬ ∃ m₃, m₂.RevealShared m₃) → e.rmwOpen = false →
-      Step (.expr e c k a stk m) none .wrong
   -- Full expressions.
   | discardV {v fp k a stk m} : Step (.expr (.val v fp) .discard k a stk m) none (.stmt .null k a stk m)
   | discardL {p fp k a stk m} : Step (.expr (.loc p fp) .discard k a stk m) none (.stmt .null k a stk m)
@@ -2165,18 +2172,19 @@ inductive Step : State → Option Event → State → Prop
   trace (`Mem.histView`); the trace keeps the full snapshot. The
   snapshot is taken after the shared bytes' dead fragments are resolved
   (`Mem.RevealShared`, from `m₃` to `m₄`, the memory the environment
-  then has; where none can be, `Step.retOutPlaceUB`). -/
+  then has; where none can be, `Step.retOutRefused`). -/
   | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
-  /-- The resource fallback of `Step.retOut` (issue #309;
+  /-- The placement refusal of `Step.retOut` (issue #309;
   docs/C-SEMANTICS.md, *Restrictions*, 1): the shared bytes' dead
   fragments cannot all be resolved (`Mem.RevealShared`). A resource
-  limit, not undefined behaviour of C17. -/
-  | retOutPlaceUB {v k a stk m m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+  limit, not undefined behaviour of C17: a silent step to
+  `State.refused`, a fault. -/
+  | retOutRefused {v k a stk m m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
-      (¬ ∃ m₄, m₃.RevealShared m₄) → Step (.ret v k a stk m) none .wrong
+      (¬ ∃ m₄, m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused
   /-- Returning an indeterminate value to the environment is undefined
   (explicit restriction), whatever its type. Returning any other
   `long double` to it is outside the domain (no ABI value, as for
@@ -2637,6 +2645,7 @@ def openLTS (L : Linked) (E : EnvSpec) : LTS (State × List Event) Event where
   ub := fun c => match c.1 with | .wrong => True | _ => False
   envBad := fun c => match c.1 with | .envWrong => True | _ => False
   trap := fun c => match c.1 with | .trapped => True | _ => False
+  fault := fun c => match c.1 with | .refused => True | _ => False
 
 /-- The initial states of the open semantics, for units that link
 (`Linked.WF`), with the empty trace: a startup memory, with the

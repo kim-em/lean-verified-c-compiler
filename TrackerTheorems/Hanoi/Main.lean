@@ -188,7 +188,7 @@ theorem reach_putc (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {ch : 
     hP ?_
   rintro _ ⟨fpa, hfa, rfl⟩
   refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
-    (signed_int hT) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hP (fun sp => by rw [← hx]; exact hP₁ sp) ?_
+    (signed_int hT) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hok.sharedResolved hP (fun sp => by rw [← hx]; exact hP₁ sp) ?_
   intro sp h t' knr rv ops hok' hr
   rw [← hx] at hr ⊢
   exact reach_of_rule (fun h => only_discardV.exec h) (hP₂ sp rv ops hr) (hk sp h t' knr rv ops hr hok')

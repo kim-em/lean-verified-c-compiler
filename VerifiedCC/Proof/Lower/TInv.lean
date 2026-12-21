@@ -131,7 +131,7 @@ def TInvAt (ps : List Program) (fl : Bool) : C.State → Prop
       ∀ f ∈ stk, TypedFAt ps fl f
   | .expr e c k a stk _ => ExprTAt ps fl e c k a ∧ ∀ f ∈ stk, TypedFAt ps fl f
   | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, TypedFAt ps fl f
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => TInvAt ps fl s
 
 /-- **The typing invariant** without `floats`: of the units with `Typed`. -/

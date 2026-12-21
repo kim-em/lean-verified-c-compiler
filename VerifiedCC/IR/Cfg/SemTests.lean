@@ -236,7 +236,9 @@ theorem retOut_local_exposed (E : EnvSpec) :
     · simp [act, Mem.freeAll, Mem.free, Mem.update, exposedObj, mem1, Mem.alloc, Mem.empty, h] at hb'
   refine ⟨_, .retOut (fun _ _ _ _ _ h => by cases h) rfl
     (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb))))
-    (.done fun b blk hr _ => ?_) fun _ b blk' _ ⟨hb', ha, _⟩ => by simp [hdead b blk' hb'] at ha⟩
+    (.done fun b blk hr _ => ?_)
+    (.done fun _ ⟨_, b, blk', _, _, ⟨hb', ha, _⟩, _⟩ => by simp [hdead b blk' hb'] at ha)
+    fun _ b blk' _ ⟨hb', ha, _⟩ => by simp [hdead b blk' hb'] at ha⟩
   obtain ⟨⟨blk', hb', ha⟩, -⟩ := hr
   simp [hdead b blk' hb'] at ha
 
@@ -263,6 +265,15 @@ theorem memGH_blocks (b : BlockId) (blk : C.Block) (h : memGH.blocks b = some bl
     · subst h0; simp [memGH, Mem.alloc, Mem.update, Mem.empty] at h; subst h; exact ⟨rfl, rfl⟩
     · simp [memGH, Mem.alloc, Mem.update, Mem.empty, h0, h1] at h
 
+/-- `memGH`'s blocks are functions, not objects: none can be shared
+bytes. -/
+theorem memGH_notObject (b : BlockId) (blk : C.Block) (h : memGH.blocks b = some blk) : ¬ blk.isObject := by
+  by_cases h1 : b = 1
+  · subst h1; simp [memGH, Mem.alloc, Mem.update, Mem.empty] at h; subst h; decide
+  · by_cases h0 : b = 0
+    · subst h0; simp [memGH, Mem.alloc, Mem.update, Mem.empty] at h; subst h; decide
+    · simp [memGH, Mem.alloc, Mem.update, Mem.empty, h0, h1] at h
+
 /-- Nothing in `memGH` is reachable from no roots: there is nothing to share. -/
 theorem memGH_closed : Mem.ExposeClosure [] memGH memGH := by
   refine .done fun b blk hr _ => ?_
@@ -285,7 +296,8 @@ theorem call_internal_silent (E : EnvSpec) :
 theorem call_external_event :
     Step R [unitG] EnvSpec.any [] (.run [.op (.call none (.direct ⟨"h", false⟩) voidSig [])] (.ret none) callerG [] memGH)
       (some (.extCall "h" [] 0)) (.wait [.pending "h" [] [] none none [] (.ret none) callerG] memGH) := by
-  refine .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl (by intro ds hds d hd; simp [unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl memGH_closed)
+  refine .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl (by intro ds hds d hd; simp [unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl memGH_closed
+    (.done fun _ ⟨_, b, blk, _, _, ⟨hb, _, hobj, _⟩, _⟩ => absurd hobj (memGH_notObject b blk hb)))
   decide
 
 /-- **An external call agrees with the declarations** (`Lc.ExtSigOK`,
@@ -833,12 +845,16 @@ theorem retOut_first_dynamic (E : EnvSpec) :
       (m3Out.blocks 1).bind (·.died) = some 3 ∧ (m3Out.blocks 2).bind (·.died) = some 4 := by
   have hb : memOut.blocks 1 = some blkV := rfl
   refine ⟨.retOut (v := .ptr (.blk 1 0)) (m₁ := memOut.update 1 { blkV with exposed := true }) (fun _ _ _ _ _ h => by cases h)
-    rfl (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb)))) (.done fun b blk hr hb' => ?_) ?_,
+    rfl (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb)))) (.done fun b blk hr hb' => ?_)
+    (.done fun _ ⟨_, b, blk, _, _, ⟨hb', ha, _⟩, hc⟩ => ?_) ?_,
     ?_, ?_, ?_, by decide, by decide⟩
   · obtain ⟨⟨blk', hb'', ha⟩, -⟩ := hr
     rcases m3Out_blocks b blk hb' with ⟨rfl, rfl⟩ | hd
     · rfl
     · rw [hb''] at hb'; cases hb'; simp [hd] at ha
+  · rcases m3Out_blocks b blk hb' with ⟨rfl, rfl⟩ | hd
+    · simp [blkG] at hc
+    · simp [hd] at ha
   · intro a b blk base hs
     have hm : m3Out.sharedMask a := ⟨b, blk, base, hs⟩
     rw [m3Out_shared] at hm
@@ -881,7 +897,7 @@ theorem retOut_reveal_dynamic (E : EnvSpec) :
       ⟨by decide, by decide, by simp [C.vlaBytes, Mem.addrBound],
         fun b' _ _ hne hb _ _ => by simp [mU, allocDyn, Mem.alloc, Mem.update, Mem.empty, hne] at hb,
         ⟨_, Mem.placement_of_bounded (allocDyn_consistent 4 _ (by decide)) mU_bounded, rfl⟩⟩) rfl))))
-    (.done fun b blk hr hb' => ?_) (fun a b blk base hs => ?_), ?_⟩
+    (.done fun b blk hr hb' => ?_) (.done fun _ ⟨a, b, blk, base, _, hs, _⟩ => ?_) (fun a b blk base hs => ?_), ?_⟩
   · obtain ⟨⟨blk', hb'', ha⟩, -⟩ := hr
     by_cases h : b = 0
     · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
@@ -889,6 +905,13 @@ theorem retOut_reveal_dynamic (E : EnvSpec) :
       subst hb''; simp at ha
     · simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
         Mem.alloc, Mem.empty, h] at hb''
+  · obtain ⟨hb', ha, -⟩ := hs
+    by_cases h : b = 0
+    · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+        Mem.alloc, Mem.empty] at hb'
+      subst hb'; simp at ha
+    · simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+        Mem.alloc, Mem.empty, h] at hb'
   · obtain ⟨hb', ha, -⟩ := hs
     by_cases h : b = 0
     · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,

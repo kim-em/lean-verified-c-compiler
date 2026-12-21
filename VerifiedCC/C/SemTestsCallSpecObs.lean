@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsCallSpec
 import VerifiedCC.Proof.CStep.Snap
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Tests of specifications that observe the entry, memory and trace (#239)
@@ -81,6 +82,18 @@ theorem flag_write_eq {A : Nat → Prop} {m₁} (h : flagMemR.EnvOps A opsF m₁
     · cases ha; simp [hBlk, blk0] at hlt
     · cases ha; rfl
 
+/-- Every block of `flagSetR` is alive, so its shared bytes need no
+resolution at the return (`Mem.SharedResolved`). -/
+theorem flagSetR_resolved : flagSetR.SharedResolved := by
+  intro _ _ b _ blk _ hb hal
+  by_cases h1 : b = 1
+  · subst h1; simp [flagSetR, Mem.update] at hb; subst hb; simp [Mem.setBytes, flagBlk, blk0] at hal
+  · have hb' : (hMem2 flagBlk).blocks b = some blk := by
+      simpa [flagSetR, flagMemR, Mem.update, Mem.recordRet, h1] using hb
+    rcases hMem2_block hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simp [hBlk, blk0] at hal
+    · simp [flagBlk, blk0] at hal
+
 /-- **A specification of the entry, memory and trace holds of `h`**
 (`CallInTotal.ret`: the entry's trace, operations and memory before
 them, the memory after the return, and the invocation's trace ending
@@ -93,7 +106,7 @@ theorem flag_observed : CallInTotal LH EnvSpec.any flagObs [] flagMemR logF 64 [
            halt := fun t c₀ l c h hst hin hc => (hT.halt t c₀ l c h hst hin hc).elim,
            trap := fun t c₀ l c h hst hin hc => (hT.trap t c₀ l c h hst hin hc).elim, ret := ?_ }
   intro t r sn c stk' m' h hd hc
-  rcases h_cases (stk := []) trivial (fun _ h => (flag_write_eq h) ▸ hclosed) h with ⟨ht, -⟩ | ⟨m₁, hops, ⟨ht, -⟩ | ⟨sn', t', m₃, c₂, ht, hx, hc₂, hrest⟩⟩
+  rcases h_cases (stk := []) trivial (fun _ h => (flag_write_eq h) ▸ hclosed) h with ⟨ht, -⟩ | ⟨m₁, hops, ⟨ht, -⟩ | ⟨sn', t', m₃, m₄, c₂, ht, hx, hrs, hc₂, hrest⟩⟩
   · simp at ht
   · simp at ht
   · obtain rfl := flag_write_eq hops
@@ -101,7 +114,8 @@ theorem flag_observed : CallInTotal LH EnvSpec.any flagObs [] flagMemR logF 64 [
     | nil =>
       simp at ht
       obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ht
-      rw [expose_eq hclosed hx] at hc₂
+      obtain rfl := expose_eq hclosed hx
+      obtain rfl := hrs.eq_of_resolved flagSetR_resolved
       rcases wait_silent hrest rfl hc₂ with h' | h'
       · rw [hc] at h'; cases h'
         exact ⟨flagMemR_histView, rfl, ⟨1, flagBlk, 128, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, rfl⟩,

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Logic.Putchar
 import TrackerTheorems.Logic.Open
 import TrackerTheorems.Logic.Call1
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # A call of `putchar`, in the open semantics
@@ -48,7 +49,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
     (hsg : L.target.isSigned .int = true)
     (hrt : fty.ret.ty.nonAtomic = .int .int) (hna : noAbiTy L.target fty.ret.ty = false)
     (hok : ∃ h t' knr, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr)
-    (hcl : m.EnvClosed)
+    (hcl : m.EnvClosed) (hres : m.SharedResolved)
     (hP : P log) (hP₁ : ∀ sp, P (log ++ [.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] sp]))
     (hk : ∀ sp h t' knr rv ops, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr →
       PutcharRet (BitVec.ofInt 32 v) rv ops →
@@ -70,7 +71,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
           (m.bindExt "putchar" h t' knr)) := by
     intro h t' knr hx
     refine .external .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) (by simp [Mem.norm]) hb hal hkd
-      hx hna ?_ (by rw [hE]; trivial) hta rfl hxc (sp := 0)
+      hx hna ?_ (by rw [hE]; trivial) hta rfl hxc (.done hres) (sp := 0)
     rintro ⟨t', ht', cc, rfl⟩
     have := List.mem_of_mem_drop ht'
     simp [hety] at this
@@ -94,7 +95,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
       rcases ready1_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
       simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
       simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
-    | external hp hv _ hn hb' _ hk hx _ _ _ hta' _ hxc' =>
+    | placeRefused hp hv _ hn hb' _ hk _ _ _ hta' _ hxc' hno =>
       rcases ready1_plug hp with ⟨he, rfl⟩ | ⟨w, fp, he⟩
       · cases he
         simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
@@ -103,6 +104,18 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
           simp [hety] at htv; subst htv; exact ⟨⟨_, rfl⟩, _, rfl⟩) hta'
         subst e₁
         have e₂ := exposeClosure_ints (by simp) hcl hxc'; subst e₂
+        exact absurd ⟨_, .done hres⟩ hno
+      · cases he
+    | external hp hv _ hn hb' _ hk hx _ _ _ hta' _ hxc' hrs =>
+      rcases ready1_plug hp with ⟨he, rfl⟩ | ⟨w, fp, he⟩
+      · cases he
+        simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
+        simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+        have e₁ := toAbiList_ints (fun tv htv => by
+          simp [hety] at htv; subst htv; exact ⟨⟨_, rfl⟩, _, rfl⟩) hta'
+        subst e₁
+        have e₂ := exposeClosure_ints (by simp) hcl hxc'; subst e₂
+        have e₃ := hrs.eq_of_resolved hres; subst e₃
         simp only [List.map, List.zip_cons_cons, List.zip_nil_right, hety] at hta'
         cases hta' with
         | cons ha hn' =>

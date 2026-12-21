@@ -205,6 +205,8 @@ theorem image_start_witness (s₀ : MachineState) :
       (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] mUp.recordRet) :=
     .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
       (.done fun b blk _ hb => by obtain ⟨rfl, rfl⟩ := mU_cases b blk (by simpa [mUp, Main.pin, Cont.scopes, Mem.freeAll] using hb); rfl)
+      (.done fun _ ⟨_, b, blk, _, _, ⟨hb, _, hobj, _⟩, _⟩ => by
+        obtain ⟨rfl, rfl⟩ := mU_cases b blk (by simpa [mUp, Main.pin, Cont.scopes, Mem.freeAll] using hb); cases hobj)
       (fun _ b blk _ ⟨hb, _, hobj, _⟩ => by obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases hobj)
   let S := openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any
   let e₁ : Event := .callIn 0x401000 [] [] 0 0

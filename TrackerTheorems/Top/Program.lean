@@ -6,6 +6,7 @@ import TrackerTheorems.Top.Outcome
 import TrackerTheorems.Top.Startup
 import TrackerTheorems.Says
 import Main.PinConsistent
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # The full description of a whole program, from its facts
@@ -240,13 +241,13 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event
   obtain ⟨sn, hsn⟩ := VerifiedCC.Proof.CStep.snapOK_exists hok'.minv
   refine .step ((runPrefix_of (.done hw))) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
     (by simp [openLTS]) (by simp [openLTS])
-    ⟨_, (_, _), .retOut (fun _ _ _ _ _ h => nomatch h) hta hxc hsn, rfl⟩ fun l c' hs => ?_
+    ⟨_, (_, _), .retOut (fun _ _ _ _ _ h => nomatch h) hta hxc (.done hok'.sharedResolved) hsn, rfl⟩ fun l c' hs => ?_
   obtain ⟨hs, hlog⟩ := hs
   rcases c' with ⟨s', lg⟩
   simp only at hs hlog
   subst hlog
   cases hs with
-  | @retOut _ _ _ _ _ _ _ _ sn' _ hta' hxc' _ =>
+  | @retOut _ _ _ _ _ _ _ _ _ sn' _ hta' hxc' hrs _ =>
     rw [hty] at hta'
     cases hta' with
     | val ha =>
@@ -255,8 +256,17 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event
         rw [show scalarSize (linkedOf program o).target (.int .int) = some 4 from rfl] at hsz
         cases hsz
         obtain rfl := exposeClosure_ints (by simp) hok'.envClosed hxc'
+        obtain rfl := hrs.eq_of_resolved hok'.sharedResolved
         simpa [recordEv] using reach_returned F (fa := fa) (ops := ops) (lo := lo) (top := top) (sn := sn')
           (m := (m.freeAll k.scopes).recordRet) hw
+  | retOutRefused _ hta' hxc' hno =>
+    rw [hty] at hta'
+    cases hta' with
+    | val ha =>
+      cases ha with
+      | int hsz =>
+        obtain rfl := exposeClosure_ints (by simp) hok'.envClosed hxc'
+        exact absurd ⟨_, .done hok'.sharedResolved⟩ hno
   | retOutUB _ _ _ hno => exact absurd ⟨_, _, hta⟩ hno
   | retOutShareUB _ _ _ hno => exact absurd ⟨_, _, _, hta, hxc⟩ hno
   | retNoreturnUB h => exact absurd (ha ▸ h) (F.noreturn o)

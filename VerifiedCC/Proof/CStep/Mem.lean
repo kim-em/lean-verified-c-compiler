@@ -438,6 +438,12 @@ theorem revealDead_pres {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : Pres m 
       · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hlt
       · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
 
+
+theorem revealShared_pres {m m' : Mem} (h : RevealShared m m') : Pres m m' := by
+  induction h with
+  | done => exact Pres.refl _
+  | step _ hr _ ih => exact (revealDead_pres hr).trans ih
+
 theorem exposeFrags_pres {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : Pres m m' := by
   induction h with
   | nil => exact Pres.refl _

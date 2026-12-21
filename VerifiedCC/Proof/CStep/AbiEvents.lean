@@ -231,7 +231,7 @@ theorem List.take_unitOK {evs : List Event} (h : ∀ ev ∈ evs, ev.UnitOK) (n :
 theorem CallStep.abiEvents {L E log e c k a stk m l s} (h : CallStep L E log e c k a stk m l s) :
     s.EmitsOK ∧ ∀ ev, l = some ev → ev.UnitOK := by
   cases h <;> simp_all [State.EmitsOK]
-  case external hta _ _ =>
+  case external hta _ _ _ =>
     refine ⟨by simp, by simp, ?_⟩
     simpa [Event.abiVals] using hta.not_unread
 

@@ -301,7 +301,7 @@ def SInvAt (fl : Bool) (L : Linked) : State → Prop
   | .ret _ k a stk m => MemOKAt fl L m k.scopes stk ∧ noAbiTy L.target a.fn.type.ret.ty = false ∧
       ∀ c, a.fn.type.ret.ty ≠ .composite c
   | .wait stk m => MemOKAt fl L m [] stk
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => SInvAt fl L s
 
 /-- `SInvAt` without the floats slice. -/

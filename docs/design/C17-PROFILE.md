@@ -49,7 +49,7 @@ PR 5's atomic aggregates, are to keep the rest out; the documented
 exceptions, which need not be all, are, among the entries whose
 baseline is C17, docs/C-SEMANTICS.md's *Not yet kept out* entries, *Using an
 indeterminate value* among them, and the blocking rows of its
-less-defined table, such as `c17-129`, `c17-143` and `c17-144`, whose
+less-defined table, such as `c17-129` and `c17-143`, whose
 admitted spellings stay admitted until their fix lands), with one of the
 outcomes C17 allows where it leaves the result unspecified (a character
 read of unspecified padding gives some byte, never `wrong`). Everything
@@ -1168,9 +1168,10 @@ each:
   loads pinned by `SemTestsLostFrag.lost_frag_dead`, `wide_dead`,
   `float_dead`, `double_dead`, `bool_dead_invalid`, and `ReadOK` by
   `bnd_read_only`),
-  C2b on `Mem.SnapOK`, `SharedView.byte` and `byteView`
-  (`snap_unplaced_any` pins the snapshot gap until then; for
-  `byteView`, only the bytes the argument must preserve, not padding
+  C2b on `Mem.SnapOK`, `SharedView.byte` and the precondition's
+  argument view, `Mem.argViewAt` (a handover resolves the shared dead
+  fragments first, `Mem.RevealShared`, or refuses, a fault; for the
+  argument view, only the bytes the argument must preserve, not padding
   `PadStore` may replace, C17 6.2.6.1p6, with the dead block kept out of
   its pointer provenance). PR 4 carries C2's fixed byte forward on all of them:
   rule 3 of section 5.1 keeps it for the load (its dead fragment
@@ -1281,16 +1282,14 @@ or may not meet), blocked on the choice-oracle work and #925;
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
 from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a
-`float` copied into directly), whose value a return's snapshot and the
-shared view still lose when the dead pointee has no recorded address,
-and an aggregate argument's view loses in a byte the argument must
-preserve, `byteView`), blocked on C2b of #267's indeterminate-read fix, whose result
-PR 4 keeps; within the same entry, the reload of a pointer object whose
+`float` copied into directly), whose value the boundary observations
+keep since C2b of #267's indeterminate-read fix (`Mem.RevealShared`, a
+result PR 4 keeps), the remaining case of the entry is the reload of a pointer object whose
 bytes are not one pointer's fragments in order but in C17 still
 represent a determinate pointer can lose or change that pointer's provenance,
-blocked on #514 (docs/C-SEMANTICS.md, *Subtraction in the intake*); and its sibling `c17-144` (the
+blocked on #514 (docs/C-SEMANTICS.md, *Subtraction in the intake*). Its sibling `c17-144` (the
 same snapshot and view cases for a pointer object's own byte, or a copy
-of it made after the pointee's lifetime ends), on C2b. The driver test
+of it made after the pointee's lifetime ends) was closed by C2b. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,

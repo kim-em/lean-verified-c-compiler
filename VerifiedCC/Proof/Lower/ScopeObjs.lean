@@ -145,6 +145,11 @@ theorem funBack_revealDead {m m' : Mem} {p} (h : RevealDead m p m') : FunBack m 
   | fresh hb => exact funBack_update_of hb (by rfl)
   | _ => exact .refl _
 
+theorem funBack_revealShared {m m' : Mem} (h : RevealShared m m') : FunBack m m' := by
+  induction h with
+  | done => exact .refl _
+  | step _ hr _ ih => exact (funBack_revealDead hr).trans ih
+
 theorem funBack_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
@@ -703,8 +708,10 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes, List.append_assoc] using
         stateObjs_vaEntry (by simpa [StateObjs] using hs) hb
-    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
-      have := ScopeObjs.back hs ((funBack_toAbiList ht).trans (funBack_exposeClosure hx))
+    | placeRefused => trivial
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
+      have := ScopeObjs.back hs (((funBack_toAbiList ht).trans (funBack_exposeClosure hx)).trans
+        (funBack_revealShared hrs))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this
   | initV _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
@@ -717,9 +724,10 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | retInternal =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact hs.leave _
-  | retOut _ hr hx =>
+  | retOut _ hr hx hrs =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
-    exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
+    exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx)
+      |>.back (funBack_revealShared hrs) |>.back (FunBack.refl _)
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_ofAbiRet hv))

@@ -229,10 +229,14 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
         · exact .inr ⟨none, _, .retInternal hrv hi⟩
       · have hn : ∀ dst body term a' stk₀, stk ≠ .internal dst body term a' :: stk₀ :=
           fun dst body term a' stk₀ h => hint ⟨dst, body, term, a', stk₀, h⟩
-        by_cases hex : ∃ m₁ x m₃ sn, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
-            (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
-        · obtain ⟨m₁, x, m₃, sn, hT, hE, hsn⟩ := hex
-          exact .inr ⟨_, _, .retOut hn hrv hT hE hsn⟩
+        by_cases hex : ∃ m₁ x m₃ m₄ sn, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+            (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ ∧ m₄.SnapOK sn
+        · obtain ⟨m₁, x, m₃, m₄, sn, hT, hE, hrs, hsn⟩ := hex
+          exact .inr ⟨_, _, .retOut hn hrv hT hE hrs hsn⟩
+        by_cases hrf : ∃ m₁ x m₃, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+            (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ ¬ ∃ m₄, m₃.RevealShared m₄
+        · obtain ⟨m₁, x, m₃, hT, hE, hno⟩ := hrf
+          exact .inr ⟨_, _, .retOutRefused hn hrv hT hE hno⟩
         · by_cases hT : ∃ m₁ x, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x
           · obtain ⟨m₁, x, hT⟩ := hT
             obtain ⟨kk, mm, h1, -, hA, hB⟩ := hX v hrv
@@ -241,9 +245,12 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
             cases h with
             | retInternal => exact notInternal hstk hn _ _ _ _ rfl
             | retIndetUB => exact notInternal hstk hn _ _ _ _ rfl
-            | retOut _ hT' hE' hsn' =>
+            | retOut _ hT' hE' hrs' hsn' =>
               obtain ⟨m₁', hT'', he⟩ := hB _ _ hT'
-              exact hex ⟨m₁', _, _, _, hT'', by rw [← he]; exact hE', hsn'⟩
+              exact hex ⟨m₁', _, _, _, _, hT'', by rw [← he]; exact hE', hrs', hsn'⟩
+            | retOutRefused _ hT' hE' hno' =>
+              obtain ⟨m₁', hT'', he⟩ := hB _ _ hT'
+              exact hrf ⟨m₁', _, _, hT'', by rw [← he]; exact hE', hno'⟩
             | retOutUB _ hno =>
               obtain ⟨m₁', hT', -⟩ := hA _ _ hT
               exact hno ⟨_, _, hT'⟩
@@ -280,6 +287,7 @@ theorem step_goal (hok : ∀ U ∈ us, Lc.Ok U) {i t s lg l t'} (h : Rel us i t 
   | wait hstk => exact step_wait hok hstk hs
   | halted => cases hs
   | trapped => cases hs
+  | refused => cases hs
   | envWrong => cases hs
   | wrong => cases hs
 
@@ -310,6 +318,7 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
       | cons => simp [Cfg.lts, Cfg.ltsWith] at hf
     | halted => exact .inr ⟨_, .refl _, trivial⟩
     | trapped => simp [Cfg.lts, Cfg.ltsWith] at hf
+    | refused => simp [Cfg.lts, Cfg.ltsWith] at hf
     | envWrong => simp [Cfg.lts, Cfg.ltsWith] at hf
     | wrong => simp [Cfg.lts, Cfg.ltsWith] at hf
   ub := by
@@ -362,6 +371,7 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
           exact hc ⟨l, c, hc'⟩
     | halted => exact absurd trivial hnf
     | trapped => exact .inr (.inr (.inr (.inl trivial)))
+    | refused => exact .inr (.inr (.inl trivial))
     | envWrong => exact .inl ⟨_, .refl _, .inr trivial⟩
     | wrong => exact .inl ⟨_, .refl _, .inl trivial⟩
   step := by

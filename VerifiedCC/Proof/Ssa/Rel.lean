@@ -165,6 +165,7 @@ inductive SR : Nat → State → State → Prop
   | envWrong : SR 0 .envWrong .envWrong
   | halted : SR 0 .halted .halted
   | trapped : SR 0 .trapped .trapped
+  | refused : SR 0 .refused .refused
 
 /-! ### Stacks -/
 

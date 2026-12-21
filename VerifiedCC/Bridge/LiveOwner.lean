@@ -328,11 +328,12 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
       show Good _ (_ ++ stkLive (_ :: _))
       rw [stkLive_cons]
       exact hg.append (h.mono hk)
+    | placeRefused => exact good_nil _
     | _ =>
-      rename_i hta _ hec
+      rename_i hta _ hec hrs
       show Good _ (stkLive (_ :: _))
       rw [stkLive_cons]
-      exact h.mono ((OwnK.toAbiList hta).trans (OwnK.ofGrow (exposeClosure_grow hec)))
+      exact h.mono ((OwnK.toAbiList hta).trans (OwnK.ofGrow ((exposeClosure_grow hec).trans (revealShared_grow hrs))))
   | callUB => exact good_nil _
   | alloc hal =>
     obtain ⟨hk, hg⟩ := allocSlots hal
@@ -378,13 +379,14 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
     simp only [liveOf, setDst_live] at hx
     exact List.mem_append_right _ hx
   | retIndetUB => exact good_nil _
-  | retOut _ _ hta hec =>
+  | retOut _ _ hta hec hrs =>
     refine Good.sub ?_ (h.mono (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans
-      ((OwnK.ofGrow (exposeClosure_grow hec)).trans (OwnK.ofGrow (Grow.recordRet _)))))
+      ((OwnK.ofGrow ((exposeClosure_grow hec).trans (revealShared_grow hrs))).trans (OwnK.ofGrow (Grow.recordRet _)))))
     intro x hx
     simp only [liveOf, stkLive_recordEv] at hx
     exact List.mem_append_right _ hx
   | retOutUB => exact good_nil _
+  | retOutRefused => exact good_nil _
   | retUB => exact good_nil _
   | trap => exact good_nil _
   | extRet hops hor =>

@@ -139,7 +139,7 @@ theorem loop1_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Prin
       (show refBlock (mX L u b) (.global "putchar" none) = some bc from hLp.resolvePc) hok _ .src) hPa ?_
     rintro _ ⟨fpa', hfa', rfl⟩
     refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hPa ?_ ?_
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← sepCh_arg]
       exact hPl _ (hseg ▸ WritesPre.call hw₁)

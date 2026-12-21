@@ -231,6 +231,76 @@ theorem initMem_word (hm : InitMem L m) (hna : noInitAddrs L = true) {b' : Nat} 
   rw [hb'] at hb₀; cases hb₀
   exact envCase hst.2.1 hst.1
 
+/-- **A fragment byte of a startup object is part of a whole pointer**
+to a block the environment can name, when no unit object's initialiser
+holds an address: the units' objects and string literals hold integer
+bytes, and the environment's objects integers and whole pointers
+(`EnvBytes`). -/
+theorem initMem_frag (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {blk : Block} {i : Nat} {p : Ptr}
+    {k : Nat} (hb : m.blocks b = some blk) (hobj : blk.isObject = true) (hi : i < blk.size)
+    (hc : blk.contents i = .frag p k) {b₀ : BlockId} (hpb : PtrBlock p b₀) :
+    ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) := by
+  have envCase : blk.owner = .env →
+      ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) := by
+    intro hown
+    rcases hm.envBytes b blk hb hown hobj i hi with ⟨v, hv⟩ |
+        ⟨j, b'', off, tb, hj, hij, hj8, hg', htb, hown', -⟩
+    · rw [hv] at hc; cases hc
+    · have hc' : blk.contents i = .frag (.blk b'' off) (i - j) := by
+        have := congrArg (·[i - j]?) hg'
+        simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range (show i - j < 8 by omega)] at this
+        simpa [show j + (i - j) = i by omega] using this
+      rw [hc'] at hc; injection hc with hc; subst hc
+      rcases hpb with ⟨o', ho'⟩ | ⟨_, _, _, ho', _⟩ <;> cases ho'
+      exact ⟨tb, htb, hown'⟩
+  have intCase : ∀ bs : List AByte, (∀ x ∈ bs, ∃ v, x = .int v) → blk.contents i = bs.getD i .undef → False := by
+    intro bs hbs hc'
+    rw [hc', List.getD_eq_getElem?_getD] at hc
+    cases hx : bs[i]? with
+    | none => rw [hx] at hc; cases hc
+    | some x =>
+      rw [hx] at hc
+      obtain ⟨v, rfl⟩ := hbs x (List.mem_of_getElem? hx)
+      cases hc
+  by_cases h1 : b < L.syms.length
+  · obtain ⟨s', hs'⟩ : ∃ s', L.syms[b]? = some s' := ⟨_, List.getElem?_eq_getElem h1⟩
+    obtain ⟨blk₀, hb₀, hib, -, -, -⟩ := hm.blocks b s' hs'
+    rw [hb] at hb₀; cases hb₀
+    cases hib with
+    | fnUnit _ hk => simp [Block.isObject, hk] at hobj
+    | fnEnv _ _ hk => simp [Block.isObject, hk] at hobj
+    | @objUnit u g n bs _ hd _ hbs _ _ _ _ hc' _ =>
+      have hsm : s' ∈ L.syms := List.mem_of_getElem? hs'
+      have hdm : (u, g) ∈ L.objDefs s' := by rw [hd]; simp
+      have hf := (List.all_eq_true.mp ((List.all_eq_true.mp hna) s' hsm)) (u, g) hdm
+      exact (intCase bs (initBytes_int hf hbs) (hc' i)).elim
+    | objEnv _ _ _ _ _ _ _ hown => exact envCase hown
+  by_cases h2 : b < L.syms.length + L.strs.length
+  · obtain ⟨x, hx⟩ : ∃ x, L.strs[b - L.syms.length]? = some x :=
+      ⟨_, List.getElem?_eq_getElem (by omega)⟩
+    obtain ⟨blk₀, hb₀, hst, -⟩ := hm.strs _ x hx
+    rw [show L.syms.length + (b - L.syms.length) = b by omega, hb] at hb₀; cases hb₀
+    refine (intCase _ ?_ (hst.contents i)).elim
+    intro y hy
+    simp only [unitBytes, List.mem_flatMap, List.mem_map] at hy
+    obtain ⟨_, _, v, -, rfl⟩ := hy
+    exact ⟨v, rfl⟩
+  have hlt : b < m.next := Nat.lt_of_not_le fun h => by rw [hm.noOther b h] at hb; cases hb
+  obtain ⟨blk₀, hb₀, hst⟩ := hm.envStatic b (by omega) hlt
+  rw [hb] at hb₀; cases hb₀
+  exact envCase hst.2.1
+
+/-- **A fragment byte of a startup object names a shared block with an
+address** (`initMem_frag`, `InitMem.revealed`). -/
+theorem initMem_fragsShared (hm : InitMem L m) (hna : noInitAddrs L = true) : FragsShared m := by
+  intro b blk i p k hb hobj _ hi hc b₀ hpb
+  obtain ⟨tb, htb, hn⟩ := initMem_frag hm hna hb hobj hi hc hpb
+  have hsh : tb.shared = true := (hm.sharedIff _ tb htb).2 (by
+    rcases hn with ⟨s, hs, hu⟩ | ho
+    · exact .sym hs hu
+    · exact .env htb ho)
+  exact ⟨tb, htb, hsh, by rw [hm.revealed _ tb htb]; exact hsh⟩
+
 /-- **No startup block holds a pointer stored whole to the block of a
 symbol with internal linkage owned by the unit**, when no unit object's
 initialiser holds an address (`initMem_word`). -/
@@ -298,13 +368,14 @@ theorem memOK_initMem (hm : InitMem L m) (hna : noInitAddrs L = true) {cs : List
   refine ⟨⟨hm.noOther, fun b blk hb _ => initMem_died hm hb, hpl⟩,
     fun b blk d hb hd => (by rw [initMem_died hm hb] at hd; cases hd),
     fun c hc => ⟨(hcs c hc).1.mono hm.next, (hcs c hc).2.mono hm.next⟩,
-    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_⟩
-  intro b blk i p hb _ hi hp b₀ hpb
-  obtain ⟨tb, htb, hn⟩ := initMem_word hm hna hb hi hp hpb
-  refine ⟨tb, htb, (hm.sharedIff _ tb htb).2 ?_⟩
-  rcases hn with ⟨s, hs, hu⟩ | ho
-  · exact .sym hs hu
-  · exact .env htb ho
+    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_⟩
+  · intro b blk i p hb _ hi hp b₀ hpb
+    obtain ⟨tb, htb, hn⟩ := initMem_word hm hna hb hi hp hpb
+    refine ⟨tb, htb, (hm.sharedIff _ tb htb).2 ?_⟩
+    rcases hn with ⟨s, hs, hu⟩ | ho
+    · exact .sym hs hu
+    · exact .env htb ho
+  · exact fun b blk i p k hb ho hs hi hc => initMem_fragsShared hm hna b blk i p k hb ho hs hi hc
 
 end
 

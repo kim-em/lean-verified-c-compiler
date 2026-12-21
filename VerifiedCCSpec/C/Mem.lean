@@ -1109,8 +1109,9 @@ is `m` after `RevealDead` steps for shared fragments' pointers, ending
 `SharedResolved`, so that the snapshot (`SnapOK`) and the shared view
 (`sharedView`) give such a byte the byte of its pointer's address
 (`intByte`), and the execution continues from that memory. Where no
-such `m'` exists, the handover's resource fallback applies
-(`Step.retOutPlaceUB`, `Step.callPlaceUB`; issue #309). -/
+such `m'` exists, the units refuse to go on, a fault, not undefined
+behaviour (`Step.retOutRefused`, `CallStep.placeRefused`, `State.refused`;
+issue #309). -/
 inductive RevealShared : Mem → Mem → Prop
   | done {m} : m.SharedResolved → RevealShared m m
   | step {m m₁ m₂ p} : m.SharedFrag p → RevealDead m (m.norm p) m₁ → RevealShared m₁ m₂ → RevealShared m m₂

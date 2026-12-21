@@ -88,7 +88,7 @@ theorem loop_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, Pu
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_mglobal hLp.resolvePc) (v := 10) rfl _ .src) hPa ?_
     rintro _ ⟨fpa', hfa', rfl⟩
     refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
-      (signed_int hT) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hPa ?_ ?_
+      (signed_int hT) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_nl]
       exact hPl _ (hlj ▸ WritesPre.call hw₁)

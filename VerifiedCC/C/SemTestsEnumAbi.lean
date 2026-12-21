@@ -341,12 +341,12 @@ theorem extRet_noreturn_enum (m : Mem) (hbr : ¬ RetBreach log m) :
 /-- **A function of unit 1 returning its enum 0 to the environment returns
 32 bits** (`Step.retOut`, with unit 1's table); with unit 0's table the
 value would be 8 bits wide. -/
-theorem retOut_enum_step (E : EnvSpec) {k : Cont} {m m₃ : Mem} {sn : Snapshot}
-    (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) (hsn : m₃.SnapOK sn) :
+theorem retOut_enum_step (E : EnvSpec) {k : Cont} {m m₃ m₄ : Mem} {sn : Snapshot}
+    (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) (hrs : m₃.RevealShared m₄) (hsn : m₄.SnapOK sn) :
     Step L2e E log (.ret (.int 7) k act1 [] m) (some (.retOut (some (.mk 32 7)) sn))
-        (.wait (recordEv [] (.retOut (some (.mk 32 7)) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) ∧
+        (.wait (recordEv [] (.retOut (some (.mk 32 7)) (Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet) ∧
       ToAbi L2e.target (L2e.comps 0) (L2e.enums 0) m (.enum 0) (.int 7) m (.mk 8 7) :=
-  ⟨.retOut (fun _ _ _ _ _ h => by cases h) (.val (.enum rfl rfl (.int (n := 4) rfl))) hcl hsn,
+  ⟨.retOut (fun _ _ _ _ _ h => by cases h) (.val (.enum rfl rfl (.int (n := 4) rfl))) hcl hrs hsn,
     .enum rfl rfl (.int (n := 1) rfl)⟩
 
 /-- An activation of unit 1, of a function returning its enum 1 (`enum s`,
@@ -358,14 +358,14 @@ def act1s : Act :=
 not undefined** (`Step.retOut` with unit 1's table, and no
 `Step.retOutUB`, which would hold had the step looked in unit 0's table,
 where entry 1 is missing). -/
-theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ : Mem} {sn : Snapshot}
-    (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) (hsn : m₃.SnapOK sn) :
+theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ m₄ : Mem} {sn : Snapshot}
+    (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) (hrs : m₃.RevealShared m₄) (hsn : m₄.SnapOK sn) :
     Step L2e E log (.ret (.int 7) k act1s [] m) (some (.retOut (some (.mk 32 7)) sn))
-        (.wait (recordEv [] (.retOut (some (.mk 32 7)) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) ∧
+        (.wait (recordEv [] (.retOut (some (.mk 32 7)) (Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet) ∧
       (L2e.enums 0)[1]? = none ∧ ¬ Step L2e E log (.ret (.int 7) k act1s [] m) none .wrong := by
   have hr : ToAbiRet L2e (L2e.comps act1s.unit) (L2e.enums act1s.unit) m act1s.fn.type.ret.ty (.int 7) m
       (some (.mk 32 7)) := .val (.enum rfl rfl (.int (n := 4) rfl))
-  refine ⟨.retOut (fun _ _ _ _ _ h => by cases h) hr hcl hsn, rfl, fun h => ?_⟩
+  refine ⟨.retOut (fun _ _ _ _ _ h => by cases h) hr hcl hrs hsn, rfl, fun h => ?_⟩
   have hnr : ¬ L2e.NoreturnFn act1s.fn := by unfold Linked.NoreturnFn; decide
   cases h with
   | retOutUB _ _ _ hno => exact hno ⟨_, _, hr⟩
@@ -375,7 +375,7 @@ theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ : Mem} {sn : Snap
 /-- **An external call from unit 1 passes its enum 0 argument as 32 bits**
 (`CallStep.external`, `take(get())` with unit 1's table): the event is
 `extCall sym [.mk 32 7]`. -/
-theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m m₂ : Mem}
+theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m m₂ m₃ : Mem}
     {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType} {kids : List RExpr} {p : Ptr}
     {fps : List Footprint} {b : BlockId} {blk : Block} {sym : String} {h : Nat} {t : FunType} {knr : Bool}
     (hargs : args.toList.map (·.ty.ty) = [.enum 0])
@@ -384,11 +384,13 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] h t knr)
     (hr : noAbiTy L2e.target fty.ret.ty = false)
-    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog (m₂.histView log)) [m₂.argView (.int 7)] m₂.sharedView) (hcl : m.ExposeClosure [.int 7] m₂) :
+    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog (m₃.histView log))
+      (m₃.argViewsAt L2e.target (L2e.comps act1.unit) [.enum 0] [.int 7]) m₃.sharedView)
+    (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
-      (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₂.bindExt sym h t knr)) :=
-  .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre
-    (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl
+      (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₃.bindExt sym h t knr)) :=
+  .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) (by rw [hargs]; exact hpre)
+    (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl hrs
 
 /-- **The environment's `void take(enum u)` matches unit 1's declaration**
 (`ExtCallOK`: its definition read in unit 1's table, the call
@@ -411,18 +413,18 @@ theorem take_ext_call_ok (m : Mem) (hm : m.extDefs "take" = none) :
 operand value, not an enumerated object: `get_take_roundtrip`), makes the event
 `extCall "take" [.mk 32 7]`** (`CallStep.external`, with the concrete
 `ExtCallOK` above), and fixes the definition. -/
-theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m m₂ : Mem}
+theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m m₂ m₃ : Mem}
     {fn : Ast.Expr} {args : Array Ast.Expr} {ty : QualType} {kids : List RExpr} {p : Ptr}
     {fps : List Footprint} {b : BlockId} {blk : Block}
     (hargs : args.toList.map (·.ty.ty) = [.enum 0])
     (hp : Plug e (.op (.call fn args cbTy false) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: [.int 7], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
-    (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) :
+    (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃) :
     CallStep L2e EnvSpec.any log e c k act1 stk m (some (.extCall "take" [.mk 32 7] 0))
-      (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₂.bindExt "take" 1 cbTy false)) :=
+      (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₃.bindExt "take" 1 cbTy false)) :=
   extCall_enum_step log EnvSpec.any hargs hp hv hnc hn hb hal hk (by rw [hargs]; exact take_ext_call_ok m hm) rfl
-    trivial hcl
+    trivial hcl hrs
 
 /-- **`take(get())` passes on the bits `get` returned** (`void take(enum
 u)`, `enum u get(void)`, unit 1's `enum u` of compatible type `unsigned
@@ -457,20 +459,20 @@ theorem get_ext_call_ok (m : Mem) (hm : m.extDefs "get" = none) :
 callee evaluated and `get`'s too, `CallStep.external` calls `get` with
 no arguments (`extCall "get" []`) and leaves it pending in the hole of
 `take`'s second operand, the state `take_get_trace` starts from. -/
-theorem get_call_step {m m₂ : Mem} {fn fnG : Ast.Expr} {args : Array Ast.Expr} {ty tyG : QualType} {p pG : Ptr}
+theorem get_call_step {m m₂ m₃ : Mem} {fn fnG : Ast.Expr} {args : Array Ast.Expr} {ty tyG : QualType} {p pG : Ptr}
     {b : BlockId} {blk : Block}
     (hn : m.norm pG = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "get")
-    (hm : m.extDefs "get" = none) (hcl : m.ExposeClosure [] m₂) :
+    (hm : m.extDefs "get" = none) (hcl : m.ExposeClosure [] m₂) (hrs : m₂.RevealShared m₃) :
     CallStep L2e EnvSpec.any log
       (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .op (.call fnG #[] getTy false) tyG [.val (.ptr pG) []]]) .discard .stop
       act1 [] m (some (.extCall "get" [] 0))
       (.wait [.pending "get" [] [] getTy.ret (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1]
-        (m₂.bindExt "get" 1 getTy false)) := by
+        (m₃.bindExt "get" 1 getTy false)) := by
   have hnc : NoConflict [[]] := by
     intro i j f g hij hf hg _
     rcases i with _ | i <;> rcases j with _ | j <;> simp at hf hg hij
   exact .external (fps := [[]]) (Plug.kid (i := 1) rfl .here) rfl hnc hn hb hal hk (get_ext_call_ok m hm) rfl
-    (by rintro ⟨_, h, _⟩; simp at h) trivial .nil rfl hcl
+    (by rintro ⟨_, h, _⟩; simp at h) trivial .nil rfl hcl hrs
 
 /-- **The trace of `take(get())` from unit 1**: with `get()` pending
 inside the call of `take` (its hole the second operand), `get`'s return
@@ -478,24 +480,25 @@ of the 32 bits 7 resumes unit 1 with the value 7 in that hole
 (`Step.extRet`, `OfAbi.enum`), and from there the call of `take`, every
 operand evaluated, makes the event `extCall "take" [.mk 32 7]`
 (`CallStep.external`, `ToAbi.enum`): no enumerated object is read. -/
-theorem take_get_trace {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {ty : QualType} {p : Ptr}
+theorem take_get_trace {m m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {ty : QualType} {p : Ptr}
     {b : BlockId} {blk : Block}
     (hargs : args.toList.map (·.ty.ty) = [.enum 0])
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
-    (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) (hbr : ¬ RetBreach log m) :
+    (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
+    (hbr : ¬ RetBreach log m) :
     Step L2e EnvSpec.any log
         (.wait [.pending "get" [] [] (eTy 0) (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1] m)
         (some (.extRet (some (.mk 32 7)) []))
         (.expr (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop act1 [] m) ∧
       CallStep L2e EnvSpec.any log (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop
         act1 [] m (some (.extCall "take" [.mk 32 7] 0))
-        (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₂.bindExt "take" 1 cbTy false)) := by
+        (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₃.bindExt "take" 1 cbTy false)) := by
   refine ⟨.extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
     (PlugRet.kid (i := 1) rfl .here) hbr, ?_⟩
   have hnc : NoConflict [[], []] := by
     intro i j f g _ hf _ ⟨x, hx, _⟩
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx
-  exact take_enum_step log (fps := [[], []]) hargs .here rfl hnc hn hb hal hk hm hcl
+  exact take_enum_step log (fps := [[], []]) hargs .here rfl hnc hn hb hal hk hm hcl hrs
 
 /-- **A callback into unit 1's `cb`, whose parameter has an enumerated
 type, is outside the ABI relation's domain** (`DefCovered`): its event is

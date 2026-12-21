@@ -142,12 +142,18 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       | cons hf _ =>
         cases hf with
         | internal _ => exact ⟨_, .retIndetUB hv hind⟩
-    | retOut hni hv hab hex hsn =>
+    | retOut hni hv hab hex hrs hsn =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
       rw [← h.retVal_eq] at hv
       rw [← h.retFrees_eq] at hex
-      exact ⟨_, .retOut ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex hsn⟩
+      exact ⟨_, .retOut ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex hrs hsn⟩
+    | retOutRefused hni hv hab hex hno =>
+      have e := h.cbody; simp only [rwBody] at e; subst e
+      rw [h.cterm]
+      rw [← h.retVal_eq] at hv
+      rw [← h.retFrees_eq] at hex
+      exact ⟨_, .retOutRefused ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex hno⟩
     | retOutUB hni hv hno =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
@@ -196,5 +202,6 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
   | envWrong => cases hs
   | halted => cases hs
   | trapped => cases hs
+  | refused => cases hs
 
 end VerifiedCC.Proof.Ssa

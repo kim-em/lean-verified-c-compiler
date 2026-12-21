@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsCallSpecBase
 import VerifiedCC.C.SemTestsCallSpecCbTactics
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Tests of the function specifications with callbacks (#239)
@@ -58,6 +59,11 @@ namespace VerifiedCC.C.SemTestsCallSpecCb
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsR2 VerifiedCC.C.SemTestsCallSpec
+
+/-- A memory whose blocks all have addresses has its shared bytes' dead
+fragments resolved. -/
+private theorem sharedResolved_of_placed {m : Mem} (h : m.AllPlaced) : m.SharedResolved :=
+  fun _ _ b _ blk _ hb _ => h b blk hb
 
 /-! ### Undefined behaviour at entry
 
@@ -165,7 +171,7 @@ sharing closure has an outcome). -/
 /-- Undefined behaviour, a contract violation, the end of the process or
 a trap: states with no step (not every state with no step is one). -/
 def Dead : State → Prop
-  | .wrong | .envWrong | .trapped | .halted => True
+  | .wrong | .envWrong | .trapped | .halted | .refused => True
   | _ => False
 
 theorem dead_no_step {L E log s l s'} (hd : Dead s) (h : Step L E log s l s') : False := by
@@ -248,10 +254,14 @@ theorem toAbiRet_int {L : Linked} {cs es m m₁ r} {n : Int} (hT : L.target = T)
 to return `int` and not `_Noreturn`, for the x86-64 target: an inversion
 of a given step (its event, waiting state and snapshot), given that
 the sharing closure has an outcome once the callee's scopes are freed
-(`hx`; without one the return is `Step.retOutShareUB`). -/
+(`hx`; without one the return is `Step.retOutShareUB`), and that each
+such outcome has its shared dead fragments resolved (`hres`; then
+`Mem.RevealShared` leaves it unchanged, and `Step.retOutRefused` cannot
+apply). -/
 theorem stepOutN {L E log} {n : Int} {k a stk m l s'} (hs : CallerStack stk) (hT : L.target = T)
     (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hnr : ¬ L.NoreturnFn a.fn)
     (hx : ∃ m₃, (m.freeAll k.scopes).ExposeClosure [.int n] m₃)
+    (hres : ∀ m₃, (m.freeAll k.scopes).ExposeClosure [.int n] m₃ → m₃.SharedResolved)
     (h : Step L E log (.ret (.int n) k a stk m) l s') :
     ∃ sn, l = some (.retOut (some (.mk 32 (BitVec.ofInt 32 n))) sn) ∧
       ∃ m₃, s' = .wait (recordEv stk (.retOut (some (.mk 32 (BitVec.ofInt 32 n))) (Snapshot.restrict sn m₃.sharedMask)))
@@ -262,10 +272,18 @@ theorem stepOutN {L E log} {n : Int} {k a stk m l s'} (hs : CallerStack stk) (hT
     rw [hty]; exact .val (.int (by rw [hT]; rfl : scalarSize L.target (.int .int) = some 4))
   cases h
   all_goals try (simp [CallerStack] at hs; done)
-  case retOut h₁ _ h₂ =>
+  case retOut =>
+    rename_i h₂
     rw [hty] at h₂
     obtain ⟨rfl, rfl⟩ := toAbiRet_int hT h₂
+    have h₁ : Mem.ExposeClosure [.int n] _ _ := ‹_›
+    obtain rfl := (‹Mem.RevealShared _ _›).eq_of_resolved (hres _ h₁)
     exact ⟨_, rfl, _, rfl, h₁, ‹_›⟩
+  case retOutRefused =>
+    rename_i h₂
+    rw [hty] at h₂
+    obtain ⟨rfl, rfl⟩ := toAbiRet_int hT h₂
+    exact absurd ⟨_, Mem.revealShared_self (hres _ ‹_›)⟩ ‹¬ ∃ _, _›
   case retOutUB h => exact absurd ⟨_, _, hv⟩ h
   case retNoreturnUB h => exact absurd h hnr
   case retOutShareUB h =>
@@ -365,6 +383,10 @@ theorem pqMem_closed : Mem.EnvClosed pqMem := fun _ _ _ hb => by
 
 theorem pqMem_placed : pqMem.AllPlaced := fun _ _ hb => by
   rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+
+/-- Every block of `pqMem` has an address, so its shared bytes' dead
+fragments are resolved. -/
+theorem pqMem_resolved : pqMem.SharedResolved := sharedResolved_of_placed pqMem_placed
 
 /-- A snapshot of `pqMem`: its only shared object is `dBlk`, at 96. -/
 def snP : Snapshot := fun a => if a = 96 then some 0 else none
@@ -573,6 +595,8 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
     obtain ⟨rfl, rfl⟩ := stepValN h; exact .inl .q3
   case q3 =>
     obtain ⟨_, rfl, m₃, rfl, hx, -⟩ := stepOutN (h := h) (by exact trivial) rfl rfl qF_returns (by exact ⟨_, expose_ints_done (by simp) pqMem_closed⟩)
+      (fun _ hx => by
+        obtain rfl := expose_ints (by simp) pqMem_closed hx; exact sharedResolved_of_placed fun b blk hb => pqMem_placed b blk hb)
     obtain rfl := expose_ints (by simp) pqMem_closed hx
     exact .inl .w2
   case w2 =>
@@ -607,6 +631,9 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
   case p7 =>
     obtain ⟨_, rfl, m₃, rfl, hx, -⟩ := stepOutN (h := h) (by exact trivial) rfl rfl pF_returns
       (by exact ⟨_, expose_ints_done (by simp) pqMem_closed.recordRet⟩)
+      (fun _ hx => by
+        obtain rfl := expose_ints (by simp) pqMem_closed.recordRet hx
+        exact sharedResolved_of_placed fun b blk hb => pqMem_placed b blk hb)
     obtain rfl := expose_ints (by simp) pqMem_closed.recordRet hx
     exact .inr (.inr (.inr ⟨_, _, _, rfl, rfl, rfl⟩))
 
@@ -806,7 +833,7 @@ theorem pq_to_ret :
       (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _)
   have h6 : ∀ lg, Step LPQ cbE lg (.ret (.int 8) K0 qAct [pFr [cEv]] pqMem) (some (.retOut (some eight) snP))
       (.wait [pFr [cEv, .retOut (some eight) (Snapshot.restrict snP pqMem.sharedMask)]] pqMem.recordRet) :=
-    fun _ => Step.retOut (by simp [pFr]) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) snP_ok
+    fun _ => Step.retOut (by simp [pFr]) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) (.done (sharedResolved_of_placed fun b blk hb => pqMem_placed b blk hb)) snP_ok
   have h7 : ∀ lg, Step LPQ cbE lg (.wait [pFr [cEv, .retOut (some eight) (Snapshot.restrict snP pqMem.sharedMask)]]
       pqMem.recordRet) (some (.asmRet [] [] none)) (.stmt .null KA pAct [] pqMem.recordRet) :=
     fun _ => Step.asmRet (.inr (.inl ⟨⟨_, rfl⟩, rfl⟩)) .nil .nil .nil
@@ -814,7 +841,7 @@ theorem pq_to_ret :
       (.stmt (.ret (some (ex (.intConst 7)))) KR pAct [] pqMem.recordRet) := fun _ => Step.nullSeq
   have h9 : ∀ lg, Step LPQ cbE lg (.ret (.int 7) KR pAct [] pqMem.recordRet) (some (.retOut (some seven) snP))
       (.wait [] pqMem.recordRet.recordRet) :=
-    fun _ => Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed.recordRet) snP_ok
+    fun _ => Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed.recordRet) (.done (sharedResolved_of_placed fun b blk hb => pqMem_placed b blk hb)) snP_ok
   have := Star.trans (pq_to_block (lg := pqLog)) (Star.step (spq_step (h5 _)) (Star.trans retN_star
     (Star.step (spq_step (h6 _)) (Star.step (spq_step (h7 _)) (Star.step (spq_step (h8 _)) (Star.trans retN_star
       (Star.step (spq_step (h9 _)) (.refl _))))))))
@@ -832,7 +859,7 @@ theorem pq_runs :
   have h2 : ∀ lg, Step LPQ cbE lg (.ret (.int 8) K0 qAct [] pqMem.recordRet.recordRet) (some (.retOut (some eight) snP))
       (.wait [] pqMem.recordRet.recordRet.recordRet) :=
     fun _ => Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed.recordRet.recordRet)
-      snP_ok
+      (.done (sharedResolved_of_placed fun b blk hb => pqMem_placed b blk hb)) snP_ok
   simpa using Star.trans pq_to_ret (Star.step (spq_step (h1 _)) (Star.trans retN_star (Star.step (spq_step (h2 _)) (.refl _))))
 
 /-- The block's `exit`, which `cbAsm` allows. -/
@@ -869,8 +896,8 @@ theorem pq_has_step {r s t} (h : PQ r s t) (lg : List Event) : ∃ l s', Step LP
   case q0 | p4 => exact ⟨_, _, Step.retSome⟩
   case q1 | p5 => exact ⟨_, _, (step_intConst (log := lg)).1⟩
   case q2 | p6 => exact ⟨_, _, Step.retV (by simp)⟩
-  case q3 => exact ⟨_, _, Step.retOut (by simp [pFr]) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) snP_ok⟩
-  case p7 => exact ⟨_, _, Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) snP_ok⟩
+  case q3 => exact ⟨_, _, Step.retOut (by simp [pFr]) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) (.done (sharedResolved_of_placed fun b blk hb => pqMem_placed b blk hb)) snP_ok⟩
+  case p7 => exact ⟨_, _, Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) (.done (sharedResolved_of_placed fun b blk hb => pqMem_placed b blk hb)) snP_ok⟩
 
 theorem pq_le {r s t} (h : PQ r s t) : r ≤ 13 := by
   cases h <;> decide
@@ -1574,6 +1601,9 @@ theorem pqMemN_closed : ∀ n, (pqMemN n).EnvClosed
   | 0 => pqMem_closed
   | n + 1 => (pqMemN_closed n).recordRet
 
+theorem pqMemN_placed (n : Nat) : (pqMemN n).AllPlaced := fun b blk hb =>
+  pqMem_placed b blk (pqMemN_blocks n ▸ hb)
+
 theorem pqMemN_snap : ∀ n, (pqMemN n).SnapOK snP
   | 0 => snP_ok
   | n + 1 => pqMemN_snap n
@@ -1639,7 +1669,7 @@ noncomputable def cbLoop : InfExec (openLTS LPQ EnvSpec.any) (cbS 0 0, [.callIn 
         simp [recordEv, pFr, histN, pqMemN_mask]
       rw [← he, show pqMemN (n / 5 + 1) = (pqMemN (n / 5)).recordRet from rfl]
       exact Step.retOut (by simp [pFr]) (.val (.int rfl)) (expose_ints_done (by simp) (pqMemN_closed _))
-        (pqMemN_snap _)
+        (.done (sharedResolved_of_placed (pqMemN_placed _))) (pqMemN_snap _)
 
 /-- **One operation calling back for ever is excused**: each callback
 returns to it, so it stays pending, at depth 1, with infinitely many

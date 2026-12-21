@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.Closed
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Tests of the snapshot at a return to the environment (#36's snapshot part)
@@ -391,9 +392,9 @@ theorem return_addr_snapshot (L : Linked) (E : EnvSpec) (log : List Event) (a : 
     (sn : Snapshot) (s' : State)
     (h : Step L E log (.ret (.ptr (.blk 0 0)) .stop a [] mP) (some (.retOut r sn)) s') : sn 16 = some 7 := by
   cases h with
-  | retOut _ hr hc hsn =>
+  | retOut _ hr hc hrs hsn =>
     obtain ⟨blk, hb, hcont, ha, hal, ho, hs, hsh⟩ := closure_keeps hc (toAbiRet_keeps hr keeps_mP)
-    obtain ⟨v, hv, hw⟩ := hsn 16 0 blk 16 ⟨hb, hal, ho, hsh, ha, Nat.le_refl _, by rw [hs]; decide⟩
+    obtain ⟨v, hv, hw⟩ := hsn 16 0 blk 16 ⟨hrs.blocks_live hb hal, hal, ho, hsh, ha, Nat.le_refl _, by rw [hs]; decide⟩
     rw [hv, hw 7 (by rw [hcont]; rfl)]
 
 /-- The memory after the return of `&x`: `x` exposed (the conversion to
@@ -418,6 +419,18 @@ theorem snapOK_mP2 : mP2.SnapOK snapP := by
       exact ⟨_, rfl, fun w hw => by simp [intByte, pBlk] at hw; simp [hw]⟩
   · simp [mP2, mP1, mP, Mem.update, hb0] at hb
 
+/-- `mP2` has no shared fragment, so its resolution is itself. -/
+theorem mP2_resolved : mP2.SharedResolved :=
+  Mem.sharedResolved_of_noFrag fun p ⟨a, b, blk, base, i, ⟨hb, _⟩, hc⟩ => by
+    have hpc : ∀ j, pBlk.contents j ≠ .frag p i := by
+      intro j; rcases j with _ | _ | _ | _ | j <;> simp [pBlk]
+    by_cases hb0 : b = 0
+    · subst hb0
+      simp only [mP2, Mem.update, ite_true, Option.some.injEq] at hb
+      subst hb
+      exact hpc _ hc
+    · simp [mP2, mP1, mP, Mem.update, hb0] at hb
+
 /-- **Returning `&x` is possible, and shares `x`**: with a pointer result
 type, the return gives the environment `16`, `x`'s address, and the
 snapshot `snapP` of `x`'s bytes, and leaves `x` shared. -/
@@ -437,7 +450,7 @@ theorem return_addr_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
         by_cases hb0 : b = 0
         · subst hb0; simp only [Mem.update, ite_true, Option.some.injEq] at hb; subst hb; rfl
         · simp [mP1, mP, Mem.update, hb0, Cont.scopes, Mem.freeAll] at hb)
-  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mP2
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE (.done mP2_resolved) snapOK_mP2
 
 /-! ## The snapshot is taken after the activation's objects die
 
@@ -500,6 +513,20 @@ theorem snapOK_mL_freed_other : ¬ (mL.free 1 xLBlk).SnapOK snapL' := by
   have := hw 0x20 (by simp [pfBlk, intByte, norm, fragAddr, Mem.free, Mem.update, mL, xLBlk]; decide)
   revert this; decide
 
+/-- Every block of `mL` after `x` dies has an address, so its shared
+fragments are resolved. -/
+theorem mL_freed_resolved : (mL.free 1 xLBlk).SharedResolved := by
+  intro p _ b off blk _ hb _
+  simp only [Mem.free, Mem.update, mL] at hb
+  by_cases h1 : b = 1
+  · subst h1; simp only [ite_true, Option.some.injEq] at hb; subst hb; rfl
+  · simp only [h1, ite_false] at hb
+    by_cases h0 : b = 0
+    · subst h0; simp only [ite_true, Option.some.injEq] at hb; subst hb; rfl
+    · by_cases h2 : b = 2
+      · subst h2; simp only [h0, ite_false, ite_true, Option.some.injEq] at hb; subst hb; rfl
+      · simp [h0, h2] at hb
+
 theorem mL_free_shared {b blk} (hb : (mL.free 1 xLBlk).blocks b = some blk) : blk.shared = true := by
   simp only [Mem.free, Mem.update, mL] at hb
   by_cases h1 : b = 1
@@ -526,7 +553,7 @@ theorem return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act
   have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.void] (mL.free 1 xLBlk) := by
     rw [hfree]
     exact .done fun b blk _ hb => mL_free_shared hb
-  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE (.done mL_freed_resolved) snapOK_mL_freed
 
 /-- The memory after converting `&x` (already exposed) to an address: the
 same as `mL`. -/
@@ -561,7 +588,7 @@ theorem return_local_addr (L : Linked) (E : EnvSpec) (log : List Event) (a : Act
   have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.ptr (.blk 1 0)] (mL.free 1 xLBlk) := by
     rw [hfree]
     exact .done fun b blk _ hb => mL_free_shared hb
-  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE (.done mL_freed_resolved) snapOK_mL_freed
 
 /-- **A return into an internal caller is never a return to the
 environment**, whatever is below it: a callback's helper returning into
@@ -591,7 +618,7 @@ theorem callback_return_after_free (L : Linked) (E : EnvSpec) (log : List Event)
   have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.void] (mL.free 1 xLBlk) := by
     rw [hfree]
     exact .done fun b blk _ hb => mL_free_shared hb
-  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE (.done mL_freed_resolved) snapOK_mL_freed
 
 /-- ... and a snapshot without the caller's `y` is none: it may omit the
 dead `x`, not `y`'s byte at 16. -/
@@ -636,6 +663,15 @@ theorem no_expose_mS (z : Int) (b : BlockId) (blk : Block) (hr : Reachable mS [.
     (hb : mS.blocks b = some blk) (hsh : blk.shared = false) : False :=
   no_expose_mS_aux z b blk hr.2 hb hsh
 
+/-- Every block of `mS` is alive, so its shared fragments are resolved. -/
+theorem mS_resolved : mS.SharedResolved := by
+  intro p _ b off blk _ hb hal
+  by_cases hb0 : b = 0
+  · subst hb0; simp only [mS, ite_true, Option.some.injEq] at hb; subst hb; simp [sBlk] at hal
+  by_cases hb1 : b = 1
+  · subst hb1; simp [mS] at hb; subst hb; simp [hBlk] at hal
+  · simp [mS, hb0, hb1] at hb
+
 /-- **Returning an integer from `mS` changes no block**: the wait memory
 is `mS` itself, so block 1, whose pointer's first fragment is a shared
 byte of `sBlk`, stays without an address, unexposed and unshared, whatever
@@ -645,7 +681,7 @@ theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event)
     (r : Option AbiVal) (sn : Snapshot) (s' : State)
     (h : Step L E log (.ret (.int z) .stop a [] mS) (some (.retOut r sn)) s') : s' = .wait [] mS.recordRet := by
   cases h with
-  | retOut _ hr hc _ =>
+  | retOut _ hr hc hrs _ =>
     have hm₁ : ∀ cs es t m₁ r', ToAbiRet L cs es mS t (.int z) m₁ r' → m₁ = mS := by
       intro cs es t m₁ r' h'
       cases h' with
@@ -653,7 +689,9 @@ theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event)
       | val ha => exact toAbi_int_same ha ⟨_, rfl⟩
     rw [hm₁ _ _ _ _ _ hr] at hc
     cases hc with
-    | done _ => rfl
+    | done _ =>
+      obtain rfl := hrs.eq_of_resolved mS_resolved
+      rfl
     | step hs _ =>
       cases hs with
       | mk hreach hb hsh _ => exact (no_expose_mS z _ _ hreach hb hsh).elim
@@ -672,7 +710,7 @@ theorem callback_snapshot_in_hist (L : Linked) (E : EnvSpec) (log : List Event) 
     (h : Step L E log (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) (some (.retOut r sn)) s') :
     ∃ m' : Mem, s' = .wait (.pending f args (hist ++ [.retOut r (Snapshot.restrict sn m'.sharedMask)]) rt e c k' a' :: stk) m'.recordRet ∧ m'.SnapOK sn := by
   cases h with
-  | retOut _ _ _ hsn => exact ⟨_, rfl, hsn⟩
+  | retOut _ _ _ _ hsn => exact ⟨_, rfl, hsn⟩
 
 /-- **A callback's return while a nested external call is pending is
 recorded for that call only**: a callback of the outer call `g`, through
@@ -711,8 +749,8 @@ theorem closed_callback_retOut_any (L : Linked) (E : EnvSpec) (log : List Event)
     (h : Step L E log (.ret v k a (fr :: stk) m) (some (.retOut r sn)) s') :
     CStep L E (.run (.ret v k a (fr :: stk) m) log) (some (.retOut r sn)) (.run s' (log ++ [.retOut r sn])) := by
   cases h with
-  | retOut hn hT hE hsn =>
-    exact .step (.retOut hn hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
+  | retOut hn hT hE hrs hsn =>
+    exact .step (.retOut hn hT hE hrs hsn) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
 

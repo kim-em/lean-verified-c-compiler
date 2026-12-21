@@ -79,12 +79,16 @@ that, once the activation's scopes are freed, is well formed (`MInv`,
 for the return's snapshot) and has a sharing closure (`ExposeClosure`,
 which `Step.retOut` takes; without one the return is
 `Step.retOutShareUB`), and such that `P` holds of the result and every
-memory a sharing closure can leave. `retOK_of_envClosed` gives it of a
-closed freed memory, whose only closure shares nothing. -/
+memory a successful return can leave: a sharing closure, then the
+resolution of the shared bytes' dead fragments (`Mem.RevealShared`).
+Where no resolution exists the return is the placement refusal
+(`Step.retOutRefused`), a fault, which `CallInTotal` admits, so `P` is
+not asked of it. `retOK_of_envClosed` gives it of a closed freed
+memory, whose only closure shares nothing. -/
 def RetOK (a₀ : Act) (stk : List Frame) (n : Nat) (P : AbiVal → Mem → Prop) (st : State) : Prop :=
   ∃ (x : Int) (k : Cont) (a : Act) (m : Mem), st = .ret (.int x) k a stk m ∧ a.fn = a₀.fn ∧ MInv (m.freeAll k.scopes) ∧
     (∃ m₃, (m.freeAll k.scopes).ExposeClosure [.int x] m₃) ∧
-    ∀ m₃, (m.freeAll k.scopes).ExposeClosure [.int x] m₃ → P (abiInt n x) m₃
+    ∀ m₃ m₄, (m.freeAll k.scopes).ExposeClosure [.int x] m₃ → m₃.RevealShared m₄ → P (abiInt n x) m₄
 
 theorem not_retOK_wrong {a stk n P} : ¬ RetOK a stk n P .wrong := fun ⟨_, _, _, _, h, _⟩ => by cases h
 theorem not_retOK_halted {a stk n P} : ¬ RetOK a stk n P .halted := fun ⟨_, _, _, _, h, _⟩ => by cases h
@@ -303,11 +307,13 @@ theorem expose_int_done {m : Mem} {x : Int} (hi : m.EnvClosed) : Mem.ExposeClosu
   .done fun b blk hr hb => hi b blk (reach_int hr) hb
 
 /-- `RetOK` of a return whose freed memory is closed: its only sharing
-closure shares nothing, so `P` is asked of the freed memory alone. -/
+closure shares nothing, so `P` is asked of the freed memory's
+resolutions (`Mem.RevealShared`) alone. -/
 theorem retOK_of_envClosed {a₀ a : Act} {stk : List Frame} {n : Nat} {P : AbiVal → Mem → Prop} {st : State} {x : Int}
     {k : Cont} {m : Mem} (he : st = .ret (.int x) k a stk m) (hfn : a.fn = a₀.fn) (hw : MInv (m.freeAll k.scopes))
-    (hc : (m.freeAll k.scopes).EnvClosed) (hp : P (abiInt n x) (m.freeAll k.scopes)) : RetOK a₀ stk n P st :=
-  ⟨x, k, a, m, he, hfn, hw, ⟨_, expose_int_done hc⟩, fun _ h => by rw [expose_int_eq hc h]; exact hp⟩
+    (hc : (m.freeAll k.scopes).EnvClosed) (hp : ∀ m₄, (m.freeAll k.scopes).RevealShared m₄ → P (abiInt n x) m₄) :
+    RetOK a₀ stk n P st :=
+  ⟨x, k, a, m, he, hfn, hw, ⟨_, expose_int_done hc⟩, fun _ _ h hr => by rw [expose_int_eq hc h] at hr; exact hp _ hr⟩
 
 /-- The facts about the function that make its return to the
 environment a `retOut` and nothing else. -/
@@ -318,7 +324,7 @@ theorem RetFacts.of_fn {a₀ a : Act} {n : Nat} (hfn : a.fn = a₀.fn) (h : RetF
   unfold RetFacts; rw [hfn]; exact h
 
 /-- The waiting state a return of `r` with the snapshot `sn`, to the
-stack `stk`, leaves, where its sharing closure left `m₃`: the event
+stack `stk`, leaves, where its sharing closure and resolution left `m₃`: the event
 recorded with its snapshot restricted to the shared addresses
 (`Snapshot.restrict`), and the return's mask recorded (`Mem.recordRet`). -/
 noncomputable abbrev retWait (stk : List Frame) (r : AbiVal) (sn : Snapshot) (m₃ : Mem) : State :=
@@ -326,13 +332,15 @@ noncomputable abbrev retWait (stk : List Frame) (r : AbiVal) (sn : Snapshot) (m�
 
 /-- **The return step**: from a return of an integer to a stack with no
 internal frame on top, whose freed memory has a sharing closure, the only
-step is the `retOut` of its ABI value, through a sharing closure, with a
-snapshot of the memory it leaves. -/
+steps are the placement refusal (`retOutRefused`) and the `retOut` of its
+ABI value, through a sharing closure and a resolution
+(`Mem.RevealShared`), with a snapshot of the memory it leaves. -/
 theorem ret_step {log : List Event} {a : Act} {n : Nat} {stk : List Frame} {k : Cont} {m : Mem} {x : Int}
     {l : Option Event} {s' : State} (hs : CallerStack stk) (hf : RetFacts L a n)
     (hx : ∃ m₃, (m.freeAll k.scopes).ExposeClosure [.int x] m₃) (h : Step L E log (.ret (.int x) k a stk m) l s') :
-    ∃ sn m₃, l = some (.retOut (some (abiInt n x)) sn) ∧ (m.freeAll k.scopes).ExposeClosure [.int x] m₃ ∧
-      m₃.SnapOK sn ∧ s' = retWait stk (abiInt n x) sn m₃ := by
+    (l = none ∧ s' = .refused) ∨
+      ∃ sn m₃ m₄, l = some (.retOut (some (abiInt n x)) sn) ∧ (m.freeAll k.scopes).ExposeClosure [.int x] m₃ ∧
+        m₃.RevealShared m₄ ∧ m₄.SnapOK sn ∧ s' = retWait stk (abiInt n x) sn m₄ := by
   obtain ⟨hnr, rk, hret, hsz⟩ := hf
   have hto : ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic (.int x) m (some (abiInt n x)) := by
     rw [hret]; exact .val (.int hsz)
@@ -342,7 +350,8 @@ theorem ret_step {log : List Event} {a : Act} {n : Nat} {stk : List Frame} {k : 
     have h₁ := ‹ToAbiRet _ _ _ _ _ _ _ _›
     rw [hret] at h₁
     obtain ⟨rfl, rfl⟩ := toAbiRet_int hsz h₁
-    exact ⟨_, _, rfl, ‹_›, ‹_›, rfl⟩
+    exact .inr ⟨_, _, _, rfl, ‹_›, ‹_›, ‹_›, rfl⟩
+  case retOutRefused => exact .inl ⟨rfl, rfl⟩
   case retOutUB h => exact absurd ⟨_, _, hto⟩ h
   case retOutShareUB h => obtain ⟨m₃, hx⟩ := hx; exact absurd ⟨_, _, m₃, hto, hx⟩ h
   case retNoreturnUB h => exact absurd h hnr
@@ -356,8 +365,13 @@ theorem ret_has_step {log : List Event} {a : Act} {n : Nat} {stk : List Frame} {
   have hto : ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic (.int x) m (some (abiInt n x)) := by
     rw [hret]; exact .val (.int hsz)
   have hw₃ := (VerifiedCC.Proof.CStep.exposeClosure_pres hx hw).1
-  refine ⟨_, _, Step.retOut ?_ hto hx (VerifiedCC.Proof.CStep.snapOK_snapOf hw₃)⟩
-  intro e c k' a' stk' he; subst he; exact hs
+  have hs' : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := by
+    intro e c k' a' stk' he; subst he; exact hs
+  by_cases hr : ∃ m₄, m₃.RevealShared m₄
+  · obtain ⟨m₄, hr⟩ := hr
+    have hw₄ := (VerifiedCC.Proof.CStep.revealShared_pres hr hw₃).1
+    exact ⟨_, _, Step.retOut hs' hto hx hr (VerifiedCC.Proof.CStep.snapOK_snapOf hw₄)⟩
+  · exact ⟨_, _, Step.retOutRefused hs' hto hx hr⟩
 
 /-- **The entry step** of a call in at `sym`'s address: the environment's
 violation, its placement fallback, or the start of `sym`'s body after
@@ -405,6 +419,7 @@ theorem no_step_trapped {log l s'} (h : Step L E log .trapped l s') : False := b
 theorem no_step_envWrong {log l s'} (h : Step L E log .envWrong l s') : False := by cases h
 theorem no_step_halted {log l s'} (h : Step L E log .halted l s') : False := by cases h
 theorem no_step_wrong {log l s'} (h : Step L E log .wrong l s') : False := by cases h
+theorem no_step_refused {log l s'} (h : Step L E log .refused l s') : False := by cases h
 
 theorem step_wait_silent {log stk m s'} (h : Step L E log (.wait stk m) none s') : s' = .wait stk m ∨ s' = .trapped := by
   cases h <;> simp
@@ -412,16 +427,17 @@ theorem step_wait_silent {log stk m s'} (h : Step L E log (.wait stk m) none s')
 /-! ### Executions -/
 
 theorem dead_star {c t c'} (h : Star (openLTS L E) c t c')
-    (hc : c.1 = .trapped ∨ c.1 = .envWrong ∨ c.1 = .halted ∨ c.1 = .wrong) : t = [] ∧ c' = c := by
+    (hc : c.1 = .trapped ∨ c.1 = .envWrong ∨ c.1 = .halted ∨ c.1 = .wrong ∨ c.1 = .refused) : t = [] ∧ c' = c := by
   cases h with
   | refl => exact ⟨rfl, rfl⟩
   | step h' _ =>
     have h1 := h'.1
-    rcases hc with hc | hc | hc | hc <;> rw [hc] at h1
+    rcases hc with hc | hc | hc | hc | hc <;> rw [hc] at h1
     · exact (no_step_trapped h1).elim
     · exact (no_step_envWrong h1).elim
     · exact (no_step_halted h1).elim
     · exact (no_step_wrong h1).elim
+    · exact (no_step_refused h1).elim
 
 theorem wait_silent {stk m} {c t c'} (h : Star (openLTS L E) c t c') : t = [] → c.1 = .wait stk m →
     c'.1 = .wait stk m ∨ c'.1 = .trapped := by
@@ -486,13 +502,14 @@ theorem exec_inf_silent {log Q c₀} (x : InfExec (openLTS L E) c₀) :
 theorem not_inCall_ret {r sn t} : ¬ InCall (.retOut r sn :: t) := by simp [InCall, invDepth]
 
 /-- **The executions of a body from an `Exec` to a `RetOK`**: silent and
-still in `Exec` (at the return itself, possibly), or past the return,
-which is a `retOut` through a sharing closure to a memory of which `P`
-holds. -/
+still in `Exec` (at the return itself, possibly), silent and at the
+return's placement refusal (`State.refused`), or past the return, which
+is a `retOut` through a sharing closure and a resolution to a memory of
+which `P` holds. -/
 theorem body_cases {log : List Event} {a : Act} {n : Nat} {stk : List Frame} {P : AbiVal → Mem → Prop} {s₀ : State}
     (hs : CallerStack stk) (hf : RetFacts L a n) (hE : Exec L E log (RetOK a stk n P) s₀) {t c}
     (h : Star (openLTS L E) (s₀, log) t c) :
-    (t = [] ∧ c.2 = log ∧ Exec L E log (RetOK a stk n P) c.1) ∨
+    (t = [] ∧ c.2 = log ∧ Exec L E log (RetOK a stk n P) c.1) ∨ (t = [] ∧ c.1 = .refused) ∨
       ∃ (x : Int) (m₃ : Mem) (sn : Snapshot) (t' : List Event), t = .retOut (some (abiInt n x)) sn :: t' ∧
         m₃.SnapOK sn ∧ P (abiInt n x) m₃ ∧
         Star (openLTS L E) (retWait stk (abiInt n x) sn m₃, log ++ [.retOut (some (abiInt n x)) sn]) t' c := by
@@ -504,10 +521,12 @@ theorem body_cases {log : List Event} {a : Act} {n : Nat} {stk : List Frame} {P 
     | @step _ c₂ _ l tr hstep hrest =>
       have h1 := hstep.1
       rw [he] at h1
-      obtain ⟨sn, m₃, rfl, hx₃, hsn, hs'⟩ := ret_step hs (hf.of_fn hfn) hx h1
-      have hc₂ : c₂ = (retWait stk (abiInt n x) sn m₃, log ++ [.retOut (some (abiInt n x)) sn]) :=
-        Prod.ext hs' (by rw [hstep.2, hc₁]; rfl)
-      exact .inr ⟨x, m₃, sn, tr, rfl, hsn, hp _ hx₃, hc₂ ▸ hrest⟩
+      rcases ret_step hs (hf.of_fn hfn) hx h1 with ⟨rfl, hs'⟩ | ⟨sn, m₃, m₄, rfl, hx₃, hr₄, hsn, hs'⟩
+      · obtain ⟨rfl, rfl⟩ := dead_star hrest (.inr (.inr (.inr (.inr hs'))))
+        exact .inr (.inl ⟨rfl, hs'⟩)
+      · have hc₂ : c₂ = (retWait stk (abiInt n x) sn m₄, log ++ [.retOut (some (abiInt n x)) sn]) :=
+          Prod.ext hs' (by rw [hstep.2, hc₁]; rfl)
+        exact .inr (.inr ⟨x, m₄, sn, tr, rfl, hsn, hp _ _ hx₃ hr₄, hc₂ ▸ hrest⟩)
 
 /-! ### The invocation's trace, as a specification sees it -/
 
@@ -627,7 +646,7 @@ def BodyOKWith (Pre Post : Mem → Prop) (L : Linked) (E : EnvSpec) (spec : Call
 theorem RetOK.mono {a₀ : Act} {stk : List Frame} {n : Nat} {P P' : AbiVal → Mem → Prop} {st : State}
     (h : RetOK a₀ stk n P st) (hp : ∀ r m, P r m → P' r m) : RetOK a₀ stk n P' st := by
   obtain ⟨x, k, a, m, he, hfn, hw, hx, hP⟩ := h
-  exact ⟨x, k, a, m, he, hfn, hw, hx, fun m₃ h => hp _ _ (hP m₃ h)⟩
+  exact ⟨x, k, a, m, he, hfn, hw, hx, fun m₃ m₄ h hr => hp _ _ (hP m₃ m₄ h hr)⟩
 
 theorem BodyOK.withTrue {spec : CallSpec} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {n : Nat}
     (hB : BodyOK L E spec u d body n) : BodyOKWith (fun _ => True) (fun _ => True) L E spec u d body n :=
@@ -637,7 +656,7 @@ theorem BodyOK.withTrue {spec : CallSpec} {u : Nat} {d : FunctionDecl} {body : F
 
 /-- The executions of a call in, from a waiting state: the entry's
 violation or placement fallback, or the body's executions after the
-entry (`body_cases`). -/
+entry (`body_cases`), its return's placement refusal included. -/
 theorem call_cases {Pre Post : Mem → Prop} {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl}
     {body : FunctionBody} {n : Nat}
     (hdefs : L.funDefs sym = [(u, d, body)]) (hvol : hasVolParam body = false) (hf : RetFacts L (Act.start u d body) n)
@@ -651,6 +670,7 @@ theorem call_cases {Pre Post : Mem → Prop} {spec : CallSpec} {sym : Sym} {u : 
         ((t = [] ∧ c.2 = log ++ [.callIn fa args ops lo top] ∧ Exec L E (log ++ [.callIn fa args ops lo top])
           (RetOK a' (recordEv stk (.callIn fa args ops lo top)) n
             (fun r mf => PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) r mf ∧ Post mf)) c.1) ∨
+        (t = [] ∧ c.1 = .refused) ∨
         ∃ (x : Int) (m₃ : Mem) (sn : Snapshot) (t' : List Event), t = .retOut (some (abiInt n x)) sn :: t' ∧
           m₃.SnapOK sn ∧ (PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) (abiInt n x) m₃ ∧ Post m₃) ∧
           Star (openLTS L E) (retWait (recordEv stk (.callIn fa args ops lo top)) (abiInt n x) sn m₃,
@@ -658,7 +678,7 @@ theorem call_cases {Pre Post : Mem → Prop} {spec : CallSpec} {sym : Sym} {u : 
   obtain ⟨s₁, h1, hrest⟩ := wait_first h
   rcases entry_step hdefs hsa hvol had h1 with he | ⟨he, -⟩ | ⟨m₁, m₂, vs, a', m₃, bs, hops, hcon, ht, hd, hb, he⟩
   · subst he; obtain ⟨rfl, rfl⟩ := dead_star hrest (.inr (.inl rfl)); exact .inl ⟨rfl, .inl rfl⟩
-  · subst he; obtain ⟨rfl, rfl⟩ := dead_star hrest (.inr (.inr (.inr rfl))); exact .inl ⟨rfl, .inr rfl⟩
+  · subst he; obtain ⟨rfl, rfl⟩ := dead_star hrest (.inr (.inr (.inr (.inl rfl)))); exact .inl ⟨rfl, .inr rfl⟩
   · subst he
     have hw₁ := (VerifiedCC.Proof.CStep.envOps_pres hops hw).1
     have hE := hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw hw₁ (hinv _ hops).1 (hinv _ hops).2 hinv
@@ -701,7 +721,7 @@ theorem callInTotal_of_exec {Pre Post : Mem → Prop} {spec : CallSpec} {sym : S
       simp only [List.cons_append, List.cons.injEq] at ht
       obtain ⟨rfl, rfl⟩ := ht
       have h1 := hst.1
-      rcases cases h with ⟨-, he | he⟩ | ⟨a', hf', ⟨-, hlog, hE⟩ | ⟨_, _, sn, t'', rfl, -⟩⟩
+      rcases cases h with ⟨-, he | he⟩ | ⟨a', hf', ⟨-, hlog, hE⟩ | ⟨-, he⟩ | ⟨_, _, sn, t'', rfl, -⟩⟩
       · rw [he] at h1; exact (no_step_envWrong h1).elim
       · rw [he] at h1; exact (no_step_wrong h1).elim
       · rw [hlog] at h1
@@ -709,17 +729,18 @@ theorem callInTotal_of_exec {Pre Post : Mem → Prop} {spec : CallSpec} {sym : S
             (fun r mf => PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) r mf ∧ Post mf) c₀.1
         · obtain ⟨x, k, a'', m', he, hfn, -, hx, -⟩ := hq
           rw [he] at h1
-          obtain ⟨_, _, -, -, -, hs''⟩ := ret_step hs' (hf'.of_fn hfn) hx h1
-          rw [hw'] at hs''; cases hs''
+          rcases ret_step hs' (hf'.of_fn hfn) hx h1 with ⟨-, hs''⟩ | ⟨_, _, _, -, -, -, -, hs''⟩ <;>
+            (rw [hw'] at hs''; cases hs'')
         · cases hE with
           | done h => exact absurd h hq
           | step _ hl hn =>
             have := hl _ _ h1; subst this
             exact ((hn _ h1).not_wrong (by rw [hw']; exact not_retOK_wrong) hw').elim
+      · rw [he] at h1; exact (no_step_refused h1).elim
       · exact absurd hin (by simpa using not_inCall_ret (t := t'' ++ l.toList))
   case noStuck =>
     intro t c h hin hst
-    rcases cases h with ⟨-, he | he⟩ | ⟨a', hf', ⟨-, hlog, hE⟩ | ⟨_, _, _, _, rfl, -⟩⟩
+    rcases cases h with ⟨-, he | he⟩ | ⟨a', hf', ⟨-, hlog, hE⟩ | ⟨-, he⟩ | ⟨_, _, _, _, rfl, -⟩⟩
     · exact hst.2.2.2.1 (by simp [openLTS, he])
     · exact hst.2.1 (by simp [openLTS, he])
     · by_cases hq : RetOK a' (recordEv stk (.callIn fa args ops lo top)) n
@@ -729,10 +750,12 @@ theorem callInTotal_of_exec {Pre Post : Mem → Prop} {spec : CallSpec} {sym : S
         exact hst.2.2.2.2.2 l (s', c.2 ++ l.toList) ⟨by rw [he]; exact hst', rfl⟩
       · obtain ⟨s', hst'⟩ := exec_has_step hE hq
         exact hst.2.2.2.2.2 none (s', c.2) ⟨by rw [hlog]; exact hst', by simp⟩
+    · exact hst.2.2.1 (by simp [openLTS, he])
     · exact absurd hin not_inCall_ret
   case ret =>
     intro t r sn c stk' m' h hd hc
-    rcases cases h with ⟨ht, -⟩ | ⟨a', -, ⟨ht, -⟩ | ⟨x, m₃, sn', t', ht, hsn, hpost, hrest⟩⟩
+    rcases cases h with ⟨ht, -⟩ | ⟨a', -, ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨x, m₃, sn', t', ht, hsn, hpost, hrest⟩⟩
+    · simp at ht
     · simp at ht
     · simp at ht
     · cases t with
@@ -752,35 +775,39 @@ theorem callInTotal_of_exec {Pre Post : Mem → Prop} {spec : CallSpec} {sym : S
     intro t c₀ l c h hst hin hc
     have h' : Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: (t ++ l.toList)) c := by
       simpa using Star.trans h (Star.step hst (.refl _))
-    rcases cases h' with ⟨-, he | he⟩ | ⟨a', -, ⟨-, -, hE⟩ | ⟨_, _, _, _, ht, -⟩⟩
+    rcases cases h' with ⟨-, he | he⟩ | ⟨a', -, ⟨-, -, hE⟩ | ⟨-, he⟩ | ⟨_, _, _, _, ht, -⟩⟩
     · rw [hc] at he; cases he
     · rw [hc] at he; cases he
     · rw [hc] at hE
       obtain ⟨_, h''⟩ := exec_has_step hE not_retOK_halted
       exact (no_step_halted h'').elim
+    · rw [hc] at he; cases he
     · rw [ht] at hin; exact absurd hin not_inCall_ret
   case trap =>
     intro t c₀ l c h hst hin hc
     have h' : Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: (t ++ l.toList)) c := by
       simpa using Star.trans h (Star.step hst (.refl _))
-    rcases cases h' with ⟨-, he | he⟩ | ⟨a', -, ⟨-, -, hE⟩ | ⟨_, _, _, _, ht, -⟩⟩
+    rcases cases h' with ⟨-, he | he⟩ | ⟨a', -, ⟨-, -, hE⟩ | ⟨-, he⟩ | ⟨_, _, _, _, ht, -⟩⟩
     · rw [hc] at he; cases he
     · rw [hc] at he; cases he
     · rw [hc] at hE
       obtain ⟨_, h''⟩ := exec_has_step hE not_retOK_trapped
       exact (no_step_trapped h'').elim
+    · rw [hc] at he; cases he
     · rw [ht] at hin; exact absurd hin not_inCall_ret
   case total =>
     intro c₁ h x hin _
-    rcases cases h with ⟨-, he | he⟩ | ⟨a', hf', ⟨-, hlog, hE⟩ | ⟨_, _, _, _, ht, -⟩⟩
+    rcases cases h with ⟨-, he | he⟩ | ⟨a', hf', ⟨-, hlog, hE⟩ | ⟨-, he⟩ | ⟨_, _, _, _, ht, -⟩⟩
     · have h0 := (x.steps 0).1; rw [x.start, he] at h0; exact no_step_envWrong h0
     · have h0 := (x.steps 0).1; rw [x.start, he] at h0; exact no_step_wrong h0
     · obtain ⟨j, hq, htr⟩ := exec_inf_silent x _ hE 0 (by rw [x.start, ← hlog]) x.traceUpTo_zero
       obtain ⟨y, k, a'', m', he, hfn, -, hx, -⟩ := hq
       have hj := (x.steps j).1
       rw [he] at hj
-      obtain ⟨sn, _, hl, -⟩ := ret_step hs' (hf'.of_fn hfn) hx hj
-      exact absurd (hin (j + 1)) (by rw [x.traceUpTo_succ, htr, hl]; exact not_inCall_ret)
+      rcases ret_step hs' (hf'.of_fn hfn) hx hj with ⟨-, hr⟩ | ⟨sn, _, _, hl, -⟩
+      · have hj' := (x.steps (j + 1)).1; rw [hr] at hj'; exact no_step_refused hj'
+      · exact absurd (hin (j + 1)) (by rw [x.traceUpTo_succ, htr, hl]; exact not_inCall_ret)
+    · have h0 := (x.steps 0).1; rw [x.start, he] at h0; exact no_step_refused h0
     · simp at ht
 
 /-- **The call-in bridge.** For a function `sym` with one definition
@@ -813,7 +840,8 @@ theorem keepsInv_of_exec {Pre Post Inv : Mem → Prop} {spec : CallSpec} {sym : 
   have cases := fun {t c} (h : Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c) =>
     call_cases hdefs hvol hf hB hs hw hinv hsa hp had h
   refine ⟨fun t ev c stk' m' h hin hy hc => ?_, fun t r sn c stk' m' h hd hc => ?_⟩
-  · rcases cases h with ⟨ht, -⟩ | ⟨a', -, ⟨ht, -⟩ | ⟨x, m₃, sn', t', ht, -⟩⟩
+  · rcases cases h with ⟨ht, -⟩ | ⟨a', -, ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨x, m₃, sn', t', ht, -⟩⟩
+    · simp at ht
     · simp at ht
     · simp at ht
     · cases t with
@@ -823,7 +851,8 @@ theorem keepsInv_of_exec {Pre Post Inv : Mem → Prop} {spec : CallSpec} {sym : 
       | cons y t =>
         obtain ⟨rfl, -⟩ := List.cons.inj ht
         exact absurd hin not_inCall_ret
-  · rcases cases h with ⟨ht, -⟩ | ⟨a', -, ⟨ht, -⟩ | ⟨x, m₃, sn', t', ht, hsn, hpost, hrest⟩⟩
+  · rcases cases h with ⟨ht, -⟩ | ⟨a', -, ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨x, m₃, sn', t', ht, hsn, hpost, hrest⟩⟩
+    · simp at ht
     · simp at ht
     · simp at ht
     · cases t with
@@ -857,8 +886,9 @@ theorem cImplementsFrom_of_exec {Pre Post : Mem → Prop} {spec : CallSpec} {sym
 /-- What `cImplements_of_exec_ret` asks of the body: from every admitted
 entry, every execution reaches a return of an integer, in the memory
 just after binding (`m₃`), from a continuation whose scopes are the
-parameters' blocks, that meets `spec.post` in the memory once the
-parameters' blocks are freed. A body whose `c_exec` run ends with
+parameters' blocks, that meets `spec.post` in every memory the return
+can leave once the parameters' blocks are freed: the resolutions of
+that memory's shared dead fragments (`Mem.RevealShared`). A body whose `c_exec` run ends with
 `exec_ret` and changes no memory (it declares no local and assigns to
 nothing) meets it. -/
 def BodyRetOK (L : Linked) (E : EnvSpec) (spec : CallSpec) (u : Nat) (d : FunctionDecl) (body : FunctionBody)
@@ -873,7 +903,8 @@ def BodyRetOK (L : Linked) (E : EnvSpec) (spec : CallSpec) (u : Nat) (d : Functi
     BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
     Exec L E (log ++ [.callIn fa args ops lo top])
       (fun st => ∃ (x : Int) (k : Cont), st = .ret (.int x) k a' (recordEv stk (.callIn fa args ops lo top)) m₃ ∧
-        k.scopes = bs ∧ PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) (abiInt n x) (m₃.freeAll bs))
+        k.scopes = bs ∧ ∀ m₄, (m₃.freeAll bs).RevealShared m₄ →
+          PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) (abiInt n x) m₄)
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn fa args ops lo top)) m₃)
 
 /-- A body that meets `BodyRetOK` meets `BodyOK`: the memory obligations
