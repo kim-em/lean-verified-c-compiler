@@ -2270,8 +2270,12 @@ end RevcastRules
 `t`'s steps are a store of `0` into each member (`exec_initZeros`, which
 `exec_initZeroAgg` does not cover: it wants zero steps after the first
 store). Every byte is zero after, on every order of the two values'
-evaluations (`Step.initStore` in turn, or `Step.initEarly` and
-`Step.initSlotsEarly`). -/
+evaluations: here each value is converted to `unsigned` as if by
+assignment (`convAtWrite`), so it is evaluated in its store's turn
+(`Step.initStore`) or early only as the head step (`Step.initEarly`);
+`{ 0u, 0u }` below also takes `Step.initSlotsEarly`. The composite table
+the proofs use is the frontend's entry for `struct rec`, guarded member
+by member. -/
 
 namespace InitZeros
 
@@ -2302,6 +2306,18 @@ def izP : Ast.Program :=
   { target := "x86_64-linux", composites := #[default, izComp], enums := #[], globals := #[], functions := #[],
     strings := #[] }
 def izL : Linked := { target := .x86_64_linux, units := [izP], profile := fun _ => Profile.base }
+
+/-- The layout facts of a composite the proofs read: its kind, size,
+alignment and flags, and each member's name, type, offset, bit-field
+width and alignment. -/
+def layoutOf (c : Composite) :=
+  (c.isUnion, c.size, c.align, c.complete, c.hasFlexibleArray, c.packed,
+    c.members.toList.map fun mb => (mb.name, mb.type, mb.offset, mb.bitField, mb.align))
+
+-- The frontend's `struct rec` (entry 1) is laid out as `izComp`.
+#guard (match parse' "s.c" izSrc with
+  | .ok p => p.composites[1]?.map layoutOf
+  | .error _ => none) == some (layoutOf izComp)
 def izA : Act :=
   { unit := 0, fn := default, body := izFBody, locals := (fun x => if x = "t" then some 0 else none), va := none }
 
@@ -2317,6 +2333,66 @@ theorem t_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m
   refine exec_initZeros (lv := izLv) rfl rfl rfl (by simp [izSteps]) rfl rfl hblk hal hsz ?_ (.done rfl)
   intro s hs
   simp only [izSteps, List.mem_cons, List.not_mem_nil, or_false] at hs
+  rcases hs with rfl | rfl
+  · exact .inr ⟨_, _, rfl, ⟨0, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 0 (by decide) (by decide), by decide⟩, rfl⟩
+  · exact .inr ⟨_, _, rfl, ⟨4, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 4 (by decide) (by decide), by decide⟩, rfl⟩
+
+/-! `struct rec t = { 0u, 0u };`: the values already have the members'
+type, so the frontend adds no conversion (`convAtWrite` is false) and the
+second value may be evaluated while the first is held, before the first
+write (`Step.initSlotsEarly`, C17 6.7.9p23), an order the converted
+values above cannot take. Its shape is guarded, the step witnessed from
+the first value's `Step.initEarly`, and `exec_initZeros` covers it too. -/
+
+def iuSrc : String := "struct rec { unsigned key; unsigned serial; }; void f(void) { struct rec t = { 0u, 0u }; }"
+
+def iuBody? : Option FunctionBody := match parse' "s.c" iuSrc with
+  | .ok p => (p.functions.toList.find? (·.name == "f")).bind (·.body)
+  | .error _ => none
+
+def iuZero (c : Nat) : Expr := .mk (.intConst 0) izUInt .rvalue (izPos c)
+def iuSteps : Array InitStep := #[.store #[.member 1 0] (iuZero 80), .store #[.member 1 1] (iuZero 84)]
+def iuFBody : FunctionBody := { params := #[], locals := #[izLv], body := .block #["t"] #[.init "t" iuSteps] }
+
+#guard iuBody? == some iuFBody
+
+/-- The first value is evaluated early, its write held back
+(`Step.initEarly`). -/
+example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} :
+    Step izL E log (.stmt .null (.initRest 0 izRec iuSteps.toList k) izA stk m) none
+      (.expr (.src (iuZero 80)) (.initHold 0 izRec [] #[.member 1 0] (iuZero 80)
+        [.step (.store #[.member 1 1] (iuZero 84))]) k izA stk m) :=
+  .initEarly (pre := []) rfl (.inl ⟨0, izUInt, rfl⟩) (fun ⟨i, _, _, _, _, _, _, _, _, _, h, _⟩ => by
+    match i, h with
+    | 0, h => cases h
+    | 1, h => cases h) (fun _ => rfl)
+
+/-- **With the first value held, the second is evaluated** before the
+first write (`Step.initSlotsEarly`). -/
+example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} {v : Val} {fp : Footprint} :
+    Step izL E log (.stmt .null (.initSlots 0 izRec
+        [.held #[.member 1 0] (iuZero 80) v fp, .step (.store #[.member 1 1] (iuZero 84))] k) izA stk m) none
+      (.expr (.src (iuZero 84)) (.initHold 0 izRec [.held #[.member 1 0] (iuZero 80) v fp] #[.member 1 1]
+        (iuZero 84) []) k izA stk m) :=
+  .initSlotsEarly (pre := [.held #[.member 1 0] (iuZero 80) v fp]) (post := []) rfl (.inl ⟨4, izUInt, rfl⟩)
+    (fun ⟨i, _, _, _, _, _, _, _, _, _, h, _⟩ => by
+      match i, h with
+      | 0, h => cases h)
+    (fun h => by cases h)
+
+def izAu : Act := { izA with body := iuFBody }
+
+/-- **`struct rec t = { 0u, 0u };`** leaves `t`'s 8 bytes zero, on every
+order of its values' evaluations, `Step.initSlotsEarly`'s included. -/
+theorem t_initU {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} {blk : Block}
+    (hblk : m.blocks 0 = some blk) (hok : ReadOK blk 0 4 4) (hsz : 8 ≤ blk.size) :
+    Exec izL E log (fun st => st = .stmt .null k izAu stk (zeroMem m 0 8)) (.stmt (.init "t" iuSteps) k izAu stk m) := by
+  obtain ⟨-, hal, hobj, -, hdv, -, -, hvol⟩ := hok
+  have hok' : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blk off 4 4 := fun off h4 hle =>
+    ⟨by decide, hal, hobj, by omega, hdv, h4, by decide, hvol⟩
+  refine exec_initZeros (lv := izLv) rfl rfl rfl (by simp [iuSteps]) rfl rfl hblk hal hsz ?_ (.done rfl)
+  intro s hs
+  simp only [iuSteps, List.mem_cons, List.not_mem_nil, or_false] at hs
   rcases hs with rfl | rfl
   · exact .inr ⟨_, _, rfl, ⟨0, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 0 (by decide) (by decide), by decide⟩, rfl⟩
   · exact .inr ⟨_, _, rfl, ⟨4, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 4 (by decide) (by decide), by decide⟩, rfl⟩
