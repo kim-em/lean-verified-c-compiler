@@ -11,8 +11,9 @@ Direct checks of `Common.scan`'s cut-offs (docs/design/TRACKER-THEOREMS.md,
 section 5): a failed `putchar` that wrote its byte counts that byte, and
 nothing after it counts; a successful call's byte counts; an `envStep`
 of a pending output call counts; the events of a function outside the
-output functions do not; and `Says`' `envBad` arm leaves the breaching
-event's operations out.
+output functions do not; a response is paired with its own pending call
+across a call in; and `Says`' `envBad` arm leaves the breaching event's
+operations out.
 -/
 
 namespace TrackerTheorems.SaysTest
@@ -64,6 +65,27 @@ example : scan [] [.extCall "printf" [] 0, .extRet (some (.mk 32 (BitVec.ofNat 3
 /-- `getchar`'s `EOF` is no output error: the bytes after it count. -/
 example : scan [] [.extCall "getchar" [] 0, .extRet (some (.mk 32 (BitVec.ofNat 32 eof))) [], call 65, ret 65 65] =
     (['A'], false) := by decide
+
+/-- After `getchar`'s `EOF`, the right output says its text (`Says`,
+not only `scan`): the input `EOF` is no output error (C17 7.21.7.6p2,
+7.21.7.1p3). -/
+example : Says {} (· = ['A'])
+    (.term [.extCall "getchar" [] 0, .extRet (some (.mk 32 (BitVec.ofNat 32 eof))) [], call 65, ret 65 65]) :=
+  .inr (.inl ⟨by unfold OutFailed; decide, by decide⟩)
+
+/-- **Nested responses are paired with their own call**: inside a
+pending `putchar`, the environment calls the program in, which makes and
+returns from a call of `rand` (whose byte and negative result are not
+text, nor an output error); after the call in returns, the outer call is
+still pending, so its `envStep` and answer count. -/
+example : scan [] [call 65, .callIn 0 [] [] 0 0, .extCall "rand" [] 0,
+    .extRet (some (.mk 32 (BitVec.ofNat 32 eof))) [.output 1 (BitVec.ofNat 8 90)], .retOut none default,
+    .envStep [.output 1 (BitVec.ofNat 8 65)], ret 66 66, call 67, ret 67 67] = (['A', 'B', 'C'], false) := by decide
+
+/-- The same inner call made of `putchar` writes its own byte, between
+the outer call's. -/
+example : scan [] [call 65, .envStep [.output 1 (BitVec.ofNat 8 65)], .callIn 0 [] [] 0 0, call 66, ret 66 66,
+    .retOut none default, ret 67 67] = (['A', 'B', 'C'], false) := by decide
 
 /-- After `getchar`'s `EOF`, output of the wrong byte does not say the
 right one. -/
