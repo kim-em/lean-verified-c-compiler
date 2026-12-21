@@ -38,9 +38,9 @@ def Inv (L : Linked) (u : Nat) (m : Mem) (pl : BlockId → Nat) (X n : Nat) (m' 
 section
 variable {L : Linked} {u bf N : Nat} {m m' : Mem} {pl : BlockId → Nat} {X n : Nat}
 
-theorem Inv.cell (hT : L.target = Target.x86_64_linux) (hn : n < 63) (h : Inv L u m pl X n m') :
+theorem Inv.cell (hn : n < 63) (h : Inv L u m pl X n m') :
     cellVal m' m.next 4 true 4 = some (n : Int) := by
-  rw [h.1.cellVal (by rw [entry_next]; bomega), entry_cell hT (by omega) (by omega)]
+  rw [h.1.cellVal (by rw [entry_next]; bomega), entry_cell (by omega) (by omega)]
 
 theorem Inv.next (h : Inv L u m pl X n m') : m.next + 1 ≤ m'.next := by
   have := h.1.next_le; rw [entry_next] at this; exact this
@@ -76,7 +76,7 @@ theorem bindParams_fib (hT : L.target = Target.x86_64_linux) {m : Mem} {v : Int}
     show Val.int (convInt L.target .int v) = _
     rw [convInt_int hT h0 h1]
   have := bindParams_one_exists (by rw [fibParam_type]; exact size_int hT) (by rw [fibParam_type]; exact access_int hT)
-    hev (entry_cellAt hT) hpl
+    hev entry_cellAt hpl
   rwa [fibParam_name] at this
 
 theorem bindParams_fib_inv (hT : L.target = Target.x86_64_linux) {m : Mem} {v : Int} {a' : Act} {m'' : Mem}
@@ -89,7 +89,7 @@ theorem bindParams_fib_inv (hT : L.target = Target.x86_64_linux) {m : Mem} {v : 
     show Val.int (convInt L.target .int v) = _
     rw [convInt_int hT h0 h1]
   obtain ⟨rfl, rfl, rfl⟩ := bindParams_one h (by rw [fibParam_type]; exact size_int hT)
-    (by rw [fibParam_type]; exact access_int hT) hev (entry_cellAt hT)
+    (by rw [fibParam_type]; exact access_int hT) hev entry_cellAt
   exact ⟨rfl, by rw [fibParam_name], rfl⟩
 
 /-- **A ready call of `fib` has a step**: into the body, its parameter
@@ -133,7 +133,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) [E.PreTrue] (log : List Eve
       ∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
         (∀ k ∈ kids, k.done.isSome) → ∃ s, CallStep L E log r .ret (retK m.next) (actOf u m.next) stk m' none s := by
     rintro m' r ⟨hi, hf⟩ fn args fty gen ty kids x e' hplug hkd
-    have hc := hi.cell hT hn
+    have hc := hi.cell hn
     obtain ⟨pl', hcons, hbel, -⟩ := hi.2
     have hpre := Inv.pre hp hi.1 hcons hbel
     obtain ⟨h2, fp, k, k', -, hk, rfl, rfl, hpk⟩ := hf.call_pos hplug
@@ -158,15 +158,15 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) [E.PreTrue] (log : List Eve
       exact ⟨none, s, hs⟩
     · rintro m' r ⟨hi, hf⟩ hd
       have hnc := not_exprConflict_of_reads (hf.reads fun fp he => by subst he; simp [RExpr.done] at hd)
-      rcases hf.progress hT (hi.cell hT hn) hn hd with ⟨r₀, x, r', hp₀, hb, hr⟩ | ⟨j, ls, fpa, x, r', hp₀⟩
+      rcases hf.progress hT (hi.cell hn) hn hd with ⟨r₀, x, r', hp₀, hb, hr⟩ | ⟨j, ls, fpa, x, r', hp₀⟩
       · exact ⟨_, .exprStep hnc (by unfold PlugRed; simp only [hb]; exact hp₀) hr⟩
       · obtain ⟨s, hs⟩ := hcs m' r ⟨hi, hf⟩ _ _ _ _ _ _ x r' hp₀ (by simp [RExpr.done])
         exact ⟨s, .call hnc hs hf.rmwOpen⟩
     · rintro m' r ⟨hi, hf⟩ hd r₀ x r' m'' hp₀ hin hr
-      obtain ⟨rfl, hf', hlt⟩ := hf.step hT (hi.cell hT hn) hn hL.resolve hp₀ hin hr
+      obtain ⟨rfl, hf', hlt⟩ := hf.step hT (hi.cell hn) hn hL.resolve hp₀ hin hr
       exact ⟨⟨hi, hf'⟩, hlt⟩
     · rintro m' r ⟨hi, hf⟩ hd l s hcs'
-      have hc := hi.cell hT hn
+      have hc := hi.cell hn
       obtain ⟨pl', hcons, hbel, hag⟩ := hi.2
       have hpre := Inv.pre hp hi.1 hcons hbel
       obtain ⟨blk₀, hblk₀, -, hkd₀⟩ := hpre.fblk

@@ -19,6 +19,8 @@ import VerifiedCCSpec.C.EvalOrder
 import VerifiedCCSpec.C.Tls
 import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Libc
+import VerifiedCCSpec.C.Libc.Library
+import VerifiedCCSpec.C.Libc.Glibc
 import VerifiedCCSpec.C.Builtins
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
@@ -42,12 +44,14 @@ import VerifiedCCSpec.Target.X64.Open
 import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCCSpec.Target.X64.Event
 import VerifiedCCSpec.Target.X64.Abi
+import VerifiedCCSpec.Frontend.StmtExpr
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCCSpec.Frontend.SystemFiles
+import VerifiedCCSpec.Frontend.Embed
 import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Correctness
 import VerifiedCCSpec.Target.X64.StackFrontier

@@ -178,7 +178,7 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   objs : StateObjs s
   /-- Every function block is its symbol's (`FunBlocks.lean`). -/
   funs : ∀ m, memOf s = some m → FunBlocks (srcL ps) m
-  /-- Every block's volatile range list is empty (`NoVol.lean`), which
+  /-- No block has a volatile bit (`NoVolMem`, `NoVol.lean`), which
   supplies the `NoVolHit` premise of `Lc`'s ordinary accesses
   (`NoVolMem.hit`); their other premises are discharged as before. -/
   novol : ∀ m, memOf s = some m → NoVolMem m

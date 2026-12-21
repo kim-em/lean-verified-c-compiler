@@ -70,15 +70,15 @@ theorem hexVars_ph {L : Linked} (u : Nat) (b : BlockId) : HexVars L (phBAct u b)
 
 /-- `k`'s block, allocated in `M`. -/
 abbrev kAlloc (L : Linked) (u : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) kLV) (L.declTy u kLV.type) (volRanges L.target (L.comps u) 4 kLV.type)
-    (localKind kLV.type) .unit (regLikeIn phBody kLV)
+  M.alloc 4 (localAlign L.target (L.comps u) kLV) (L.declTy u kLV.type)
+    (.object true) .unit (regLikeIn phBody kLV)
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem kAlloc_eq (M : Mem) :
-    kAlloc L u M = M.alloc 4 4 (L.declTy u kLV.type) [] (.object true) .unit (regLikeIn phBody kLV) := by
+    kAlloc L u M = M.alloc 4 4 (L.declTy u kLV.type) (.object true) .unit (regLikeIn phBody kLV) := by
   simp only [kAlloc, kLV_type]
   rw [hT]; rfl
 
@@ -91,7 +91,9 @@ theorem allocLocals_ph {b : BlockId} {M : Mem} (hpl : ∃ pl, Consistent (kAlloc
   rwa [e] at h
 
 theorem kAlloc_cellAt (M : Mem) : CellAt (kAlloc L u M).1 M.next 4 4 := by
-  rw [kAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+  rw [kAlloc_eq hT]
+  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl)
+    (tyConstFree_declared rfl rfl)
 end
 
 /-! ### What the proof assumes -/
@@ -228,7 +230,7 @@ theorem ph_spec (hL : PhLink L E u bp bc bh) {P : List Event → Prop} {W Q : St
     (by rw [kLV_type]; rfl) (by rw [kLV_type, hT]; rfl)) hP₀ ?_
   rintro _ ⟨M₂, hr, rfl⟩
   have hpe₁ : PushedE (phEntry L u m v) (kAlloc L u (phEntry L u m v)).1 1 := by
-    rw [kAlloc_eq hT]; exact PushedE.of_pushed ((Pushed.refl _).alloc _ _ _ _ _ _ _)
+    rw [kAlloc_eq hT]; exact PushedE.of_pushed ((Pushed.refl _).alloc _ _ _ _ _ _)
   have hpe₂ : PushedE (phEntry L u m v) M₂ 1 := hpe₁.resetOf (by rw [hnE]; exact Nat.le_refl _) hr
   have hblk₁ : ∃ blk, (kAlloc L u (phEntry L u m v)).1.blocks (m.next + 1) = some blk ∧ blk.alive = true ∧
       blk.shared = false := by

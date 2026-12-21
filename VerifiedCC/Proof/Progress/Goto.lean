@@ -119,6 +119,7 @@ theorem GoodKAt.base : ∀ {B : List String} {k : Cont}, GoodKAt fl P a B k →
   | _, .loopWhile _ _ k, h | _, .loopDo _ _ k, h | _, .loopFor _ _ _ _ k, h => GoodKAt.base (k := k) h.2
   | _, .initRest _ _ _ k, h | _, .initSlots _ _ _ k, h => GoodKAt.base (k := k) h.2.2
   | _, .endSwitch k, h => GoodKAt.base (k := k) h
+  | _, .stmtExpr _ _ _ _ _ k, h => GoodKAt.base (k := k) h.2.2.2.2.2
   | _, .endBlock bs k, ⟨xs, B', rfl, hxs, hk⟩ => by
     rcases hk with ⟨rfl, rfl, rfl, hon⟩ | hk
     · exact ⟨bs, rfl, ⟨pnames a.body, [], by simp [pnames], hxs, .inl ⟨rfl, rfl, rfl, hon⟩⟩, hon⟩
@@ -276,7 +277,7 @@ theorem MemOKAt.freeSub {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (
 /-! ### The jump -/
 
 theorem GoodSAt.goto_any {B B' : List String} {l : String} (h : GoodSAt fl P a B (.goto l)) : GoodSAt fl P a B' (.goto l) :=
-  ⟨h.1, rfl, by simp [Typed.blockVars], by simp [Typed.blockVars], h.2.2.2.2.1, h.2.2.2.2.2⟩
+  ⟨h.1, by simp [scS], by simp [Typed.blockVars], by simp [Typed.blockVars], h.2.2.2.2.1, h.2.2.2.2.2⟩
 
 theorem GoodSAt.goto_label {B : List String} {l : String} (h : GoodSAt fl P a B (.goto l)) :
     l ∈ Typed.labelNames a.body.body :=
