@@ -170,7 +170,7 @@ def savedL : Ast.Expr := .mk (.var (.local "saved")) ucQT .lvalue default
 def savedE : Ast.Expr := .mk (.var (.local "saved")) ucQT .rvalue default
 
 /-- The lvalue conversion of `saved`, its designator evaluated. -/
-def loadR : RExpr := .op (.conv .lvalue savedL false false) ucQT [.loc (.blk 1 0) []]
+def loadR : RExpr := .op (.conv .lvalue savedL false false []) ucQT [.loc (.blk 1 0) []]
 
 /-- An access resolved through a block pointer is in that block, at that
 offset. -/
@@ -214,7 +214,7 @@ def qElemL : Ast.Expr :=
 /-- The lvalue conversion of `q[0]`, its designator evaluated to `p`'s
 byte 0 (the read of `q` in its footprint). -/
 def beforeR : RExpr :=
-  .op (.conv .lvalue qElemL false false) ucQT [.loc (.blk 0 0) [⟨false, 3, 0, 8, false, false, false, .plain⟩]]
+  .op (.conv .lvalue qElemL false false []) ucQT [.loc (.blk 0 0) [⟨false, 3, 0, 8, false, false, false, .plain⟩]]
 
 /-- The read of `q[0]` and the read of `saved` touch the bytes they read
 and nothing written, so they clash with nothing. -/
@@ -394,7 +394,7 @@ theorem lost_frag_dead :
 /-- The promotion of an `undef` `unsigned char` to `int` has no step,
 whatever its footprint and the memory. -/
 theorem promote_undef_no_step (fe : Bool) (fp : Footprint) (m : Mem) :
-    ¬ ∃ r m', Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val .undef fp]) m r m' := by
+    ¬ ∃ r m', Red ctxA (.op (.conv .intPromotion savedE false fe []) intTy [.val .undef fp]) m r m' := by
   rintro ⟨r, m', h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -409,8 +409,8 @@ pinned target (one representation per pointer value), has a stuck redex
 of the slice (`RedInSlice`), which `Step.exprUB` makes undefined. -/
 theorem lost_frag_use_no_step (fe : Bool) (f₂ : Footprint) (a b : Ast.Expr) :
     (∀ r m', Red ctxA loadR lfDead r m' → ∃ v fp, r = .val v fp ∧
-        RedInSlice ctxA.L.target (.op (.conv .intPromotion savedE false fe) intTy [.val v fp]) ∧
-        ¬ ∃ r' m'', Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val v fp]) m' r' m'') ∧
+        RedInSlice ctxA.L.target (.op (.conv .intPromotion savedE false fe []) intTy [.val v fp]) ∧
+        ¬ ∃ r' m'', Red ctxA (.op (.conv .intPromotion savedE false fe []) intTy [.val v fp]) m' r' m'') ∧
       ∀ fp, ¬ ∃ r m', Red ctxA (.op (.cmp .eq (.signed 32) a b false) intTy
         [.val .undef fp, .val (.int 0x34) f₂]) lfDead r m' := by
   refine ⟨fun r m' h => ?_, fun fp => ?_⟩
@@ -435,13 +435,13 @@ theorem noConflict_reads : NoConflict [[savedTouch], [beforeTouch]] := by
 footprint its read has (`lost_frag_live`), the promotion gives `0x34`,
 and the comparison with `before`'s `0x34`, read too, gives 1. -/
 theorem lost_frag_use_control (fe : Bool) (a b : Ast.Expr) :
-    Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val (.int 0x34) [savedTouch]]) lfDead
+    Red ctxA (.op (.conv .intPromotion savedE false fe []) intTy [.val (.int 0x34) [savedTouch]]) lfDead
         (.val (.int 0x34) [savedTouch]) lfDead ∧
       Red ctxA (.op (.cmp .eq (.signed 32) a b false) intTy
         [.val (.int 0x34) [savedTouch], .val (.int 0x34) [beforeTouch]]) lfDead
         (.val (.int 1) [savedTouch, beforeTouch]) lfDead := by
   refine ⟨?_, ?_⟩
-  · have h := Red.conv (X := ctxA) (k := .intPromotion) (e := savedE) (cst := false) (fe := fe) (ty := intTy)
+  · have h := Red.conv (X := ctxA) (k := .intPromotion) (e := savedE) (cst := false) (fe := fe) (rp := []) (ty := intTy)
       (fp := [savedTouch]) (m := lfDead) (Conv.int (v := 0x34) (k₂ := .int) (.inl rfl) rfl rfl)
     have e : convInt ctxA.L.target .int 0x34 = 0x34 := by decide +kernel
     rw [e] at h; exact h
@@ -509,7 +509,7 @@ byte of its address under the run's placement). -/
 theorem own_bytes_dead (fe : Bool) :
     (∃ r m', Red ctxA beforeR ownDead r m') ∧
       ∀ r m', Red ctxA beforeR ownDead r m' → ∃ fp, r = .val .undef fp ∧
-        ¬ ∃ r' m'', Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val .undef fp]) m' r' m'' := by
+        ¬ ∃ r' m'', Red ctxA (.op (.conv .intPromotion savedE false fe []) intTy [.val .undef fp]) m' r' m'' := by
   have hnl : ¬ Mem.LivePtr ownDead (ownDead.norm (.blk 2 0)) := by
     rintro ⟨blk, hb, ha⟩
     simp [ownDead, lfMem0, Mem.free, Mem.update] at hb
@@ -649,7 +649,7 @@ def uintQT : QualType := .mk (.int .uint) {} none
 def uL : Ast.Expr := .mk (.var (.local "u")) uintQT .lvalue default
 
 /-- The lvalue conversion of `u`, its designator evaluated. -/
-def wideR : RExpr := .op (.conv .lvalue uL false false) uintQT [.loc (.blk 1 0) []]
+def wideR : RExpr := .op (.conv .lvalue uL false false []) uintQT [.loc (.blk 1 0) []]
 
 theorem aligned_blk (m : Mem) (b : BlockId) (blk : Block) (off al : Nat) (hb : m.blocks b = some blk)
     (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : Mem.Aligned m (.blk b off) al := by
@@ -746,7 +746,7 @@ def boolQT : QualType := .mk (.int .bool) {} none
 def flagL : Ast.Expr := .mk (.var (.local "flag")) boolQT .lvalue default
 
 /-- The lvalue conversion of `flag`, its designator evaluated. -/
-def boolR : RExpr := .op (.conv .lvalue flagL false false) boolQT [.loc (.blk 1 0) []]
+def boolR : RExpr := .op (.conv .lvalue flagL false false []) boolQT [.loc (.blk 1 0) []]
 
 /-- **A `_Bool` load once `local` is dead** gives `undef`, and nothing
 else, where C17 gives `flag` the value 0. This flips when C2 of #267's
@@ -815,7 +815,7 @@ def fltQT : QualType := .mk (.float .float) {} none
 def fL : Ast.Expr := .mk (.var (.local "f")) fltQT .lvalue default
 
 /-- The lvalue conversion of `f` (block 1, as in `wideDead`). -/
-def fltR : RExpr := .op (.conv .lvalue fL false false) fltQT [.loc (.blk 1 0) []]
+def fltR : RExpr := .op (.conv .lvalue fL false false []) fltQT [.loc (.blk 1 0) []]
 
 /-- **A floating load once `local` is dead** gives a `mixed` value, and
 nothing else. This flips when C2 of #267's indeterminate-read fix lands
@@ -891,7 +891,7 @@ def dblQT : QualType := .mk (.float .double) {} none
 def dL : Ast.Expr := .mk (.var (.local "d")) dblQT .lvalue default
 
 /-- The lvalue conversion of `d` (block 1). -/
-def dblR : RExpr := .op (.conv .lvalue dL false false) dblQT [.loc (.blk 1 0) []]
+def dblR : RExpr := .op (.conv .lvalue dL false false []) dblQT [.loc (.blk 1 0) []]
 
 /-- The bytes of `d`. -/
 def dBytes : List AByte := .frag (.blk 2 0) 0 :: List.replicate 7 (.int 0)

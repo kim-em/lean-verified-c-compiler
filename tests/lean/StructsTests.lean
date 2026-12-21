@@ -1125,7 +1125,7 @@ theorem d72_call_order_conv : True := by
 def gU : Expr := .mk (.var (.global "g")) (compTy 11) .lvalue pos0
 def gM : Expr := .mk (.member gU 11 0) intTy .lvalue pos0
 def gC : Expr := .mk (.member gU 11 1) charTy .lvalue pos0
-def rv (e : Expr) : Expr := .mk (.conv .lvalue e false false) e.ty .rvalue pos0
+def rv (e : Expr) : Expr := .mk (.conv .lvalue e false false []) e.ty .rvalue pos0
 def cpTy : QualType := .mk (.pointer charTy) {} none
 def addrGC : Expr := .mk (.addrOf gC) cpTy .rvalue pos0
 def one : Expr := .mk (.intConst 1) intTy .rvalue pos0
@@ -1137,7 +1137,7 @@ def rejIds (r : Slice.Result) : List String := r.rejections.toList.map (·.id)
 /-- `g.c` decayed, as if `c` were a `char[1]` member (a synthetic node:
 the array decay's hook of `Slice.unionAddr`). -/
 def decayGC : Expr :=
-  .mk (.conv .arrayDecay (.mk (.member gU 11 1) (.mk (.array charTy (.fixed 1)) {} none) .lvalue pos0) false false)
+  .mk (.conv .arrayDecay (.mk (.member gU 11 1) (.mk (.array charTy (.fixed 1)) {} none) .lvalue pos0) false false [])
     cpTy .rvalue pos0
 
 /-- `&g.c` is refused (`Slice.unionAddr`), as is `g.c` decayed, `*&g.c` and `&g` are not, and
@@ -1158,9 +1158,9 @@ theorem d72_union_addr :
 def qL : Expr := .mk (.var (.local "q")) cpTy .lvalue pos0
 def starQ : Expr := .mk (.deref (rv qL) false) charTy .lvalue pos0
 /-- A `char` or `_Bool` value promoted to `int` (C17 6.3.1.1p2). -/
-def prom (e : Expr) : Expr := .mk (.conv .intPromotion e false false) intTy .rvalue pos0
+def prom (e : Expr) : Expr := .mk (.conv .intPromotion e false false []) intTy .rvalue pos0
 /-- A value converted to `int` as if by assignment (C17 6.5.16.1p2). -/
-def asgConv (e : Expr) : Expr := .mk (.conv .assign e false false) intTy .rvalue pos0
+def asgConv (e : Expr) : Expr := .mk (.conv .assign e false false []) intTy .rvalue pos0
 
 /-- `(g.m = 1) + g.c` and `(g.m = 1) + *q` are refused
 (`Slice.fullChecks`), `g.m = g.c` and `g.m = *q` are not: these check
@@ -1183,7 +1183,7 @@ def addrR : Expr := .mk (.addrOf rL) ipTy0 .rvalue pos0
 def ovf : Expr := .mk (.builtin (.overflow .add) #[one, one, addrR] "__builtin_add_overflow" false)
   (.mk (.int .bool) {} none) .rvalue pos0
 def voidPtr0 : QualType := .mk (.pointer (.mk .void {} none)) {} none
-def toVoid0 (e : Expr) : Expr := .mk (.conv .pointerToPointer e false false) voidPtr0 .rvalue pos0
+def toVoid0 (e : Expr) : Expr := .mk (.conv .pointerToPointer e false false []) voidPtr0 .rvalue pos0
 def sL : Expr := .mk (.var (.local "s")) intTy .lvalue pos0
 /-- `(__builtin_memcpy(&i, &s, 4), 0)`: a copy onto `i`, from a separate
 `s`; its value is discarded (the comma's left operand). -/
@@ -1221,7 +1221,7 @@ def ptrCs : Array Composite :=
       { name := some "p", type := ipTy, offset := 8, align := 8 }] 16 8]
 def voidPtr : QualType := .mk (.pointer (.mk .void {} none)) {} none
 def toVoid (t : QualType) (n : String) : Expr :=
-  .mk (.conv .pointerToPointer (rv (.mk (.var (.local n)) (.mk (.pointer t) {} none) .lvalue pos0)) false false) voidPtr .rvalue pos0
+  .mk (.conv .pointerToPointer (rv (.mk (.var (.local n)) (.mk (.pointer t) {} none) .lvalue pos0)) false false []) voidPtr .rvalue pos0
 def n8 : Expr := .mk (.intConst 8) (.mk (.int .ulong) {} none) .rvalue pos0
 
 def gP5 : Expr := .mk (.var (.global "g")) (compTy 5) .lvalue pos0
@@ -1229,7 +1229,7 @@ def lpTy : QualType := .mk (.pointer longTy) {} none
 def gTag : Expr := .mk (.member gP5 5 0) longTy .lvalue pos0
 /-- `(void *)&g.tag`, for `g` a `struct { long tag; int *p; }`. -/
 def addrGN : Expr :=
-  .mk (.conv .pointerToPointer (.mk (.addrOf gTag) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+  .mk (.conv .pointerToPointer (.mk (.addrOf gTag) lpTy .rvalue pos0) false false []) voidPtr .rvalue pos0
 def n16 : Expr := .mk (.intConst 16) (.mk (.int .ulong) {} none) .rvalue pos0
 /-- `__builtin_memcpy(d, s, n)`. -/
 def mcpyN (d s n : Expr) : Expr :=
@@ -1239,8 +1239,8 @@ type below the conversion to `void *`, as the frontend builds it, a
 `pointerToPointer` conversion with the cast flag. -/
 def viaChar (t : QualType) (n : String) : Expr :=
   let addr : Expr := .mk (.addrOf (.mk (.var (.local n)) t .lvalue pos0)) (.mk (.pointer t) {} none) .rvalue pos0
-  let c : Expr := .mk (.conv .pointerToPointer addr true false) (.mk (.pointer charTy) {} none) .rvalue pos0
-  .mk (.conv .pointerToPointer c false false) voidPtr .rvalue pos0
+  let c : Expr := .mk (.conv .pointerToPointer addr true false []) (.mk (.pointer charTy) {} none) .rvalue pos0
+  .mk (.conv .pointerToPointer c false false []) voidPtr .rvalue pos0
 /-- `g.n` for `g` the union 0 of `ptrCs`, `union { int *p; long n; }`. -/
 def gUnionN : Expr :=
   .mk (.member (.mk (.var (.global "g")) (compTy 0) .lvalue pos0) 0 1) longTy .lvalue pos0
@@ -1289,7 +1289,7 @@ def ptrQ : QualType := .mk (.pointer intTy) {} none
 /-- The type of `int *pick(void)`, and of its decay. -/
 def pickFn : QualType := .mk (.function (.mk ptrQ [] false true)) {} none
 def pickE : Expr :=
-  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "pick")) pickFn .lvalue pos0) false false)
+  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "pick")) pickFn .lvalue pos0) false false [])
       (.mk (.pointer pickFn) {} none) .rvalue pos0) #[] (.mk ptrQ [] false true) false) ptrQ .rvalue pos0
 def starPick : Expr := .mk (.deref pickE false) intTy .lvalue pos0
 def xG : Expr := .mk (.var (.global "x")) intTy .lvalue pos0
@@ -1304,7 +1304,7 @@ def cAdd (a b : Expr) : Expr :=
 def hFn : QualType := .mk (.function (.mk intTy [intTy] false true)) {} none
 /-- `h(a)`, with `int h(int)`. -/
 def callOf (a : Expr) : Expr :=
-  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "h")) hFn .lvalue pos0) false false)
+  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "h")) hFn .lvalue pos0) false false [])
       (.mk (.pointer hFn) {} none) .rvalue pos0) #[a] (.mk intTy [intTy] false true) false) intTy .rvalue pos0
 /-- `a + q` for an integer `a` and a pointer `q` (pointer arithmetic,
 C17 6.5.6p2). -/
@@ -1370,7 +1370,7 @@ theorem d72_call_order :
 /-- `int buf[4]`. -/
 def bufG : Expr := .mk (.var (.global "buf")) (.mk (.array intTy (.fixed 4)) {} none) .lvalue pos0
 /-- The decay of an array lvalue. -/
-def decayOf (e : Expr) : Expr := .mk (.conv .arrayDecay e false false) ptrQ .rvalue pos0
+def decayOf (e : Expr) : Expr := .mk (.conv .arrayDecay e false false []) ptrQ .rvalue pos0
 /-- `q[i]`, for a pointer `q` to `int`. -/
 def elemOf (q i : Expr) : Expr := .mk (.deref (addP i q) false) intTy .lvalue pos0
 
@@ -1391,7 +1391,7 @@ theorem d72_call_order_base :
     rejIds (Slice.fullChecks cs [] (asg (elemOf (decayOf bufG) (asg xG one)) (callOf one))) = [] ∧
       rejIds (Slice.fullChecks cs [] (asg (elemOf (rv pG) (asg xG one)) (callOf one))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs []
-        (asg (elemOf (.mk (.conv .cast (decayOf bufG) false false) ptrQ .rvalue pos0) (asg xG one)) (callOf one))) =
+        (asg (elemOf (.mk (.conv .cast (decayOf bufG) false false []) ptrQ .rvalue pos0) (asg xG one)) (callOf one))) =
         ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs []
         (asg (elemOf (decayOf bufG) (asg (elemOf (decayOf bufG) one) one)) (callOf one))) =
@@ -1553,7 +1553,7 @@ theorem agg_indet_float_intake : True := by
 def cLv (x : String) (c : Nat) (vol := false) : Expr :=
   .mk (.var (.local x)) (.mk (.composite c) { volatile := vol } none) .lvalue pos0
 /-- Its lvalue conversion. -/
-def cRv (e : Expr) : Expr := .mk (.conv .lvalue e false false) e.ty .rvalue pos0
+def cRv (e : Expr) : Expr := .mk (.conv .lvalue e false false []) e.ty .rvalue pos0
 /-- The assignment `l = r` of the structure type of entry `c`. -/
 def cAsg (c : Nat) (l r : Expr) : Expr := .mk (.assign l r) (compTy c) .rvalue pos0
 
@@ -1653,7 +1653,7 @@ theorem typed_agg_assign : True := by
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) true
   run_tac expectEq (Typed.node' (aggX #[sAB, sAB]) (compTy 0) (.assign (cLv "x" 0) (cRv (cLv "y" 0)))) true
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (cLv "y" 0) (compTy 0) false) false
-  run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (.mk (.conv .cast (cLv "y" 0) false false) (compTy 0) .rvalue pos0) (compTy 0) false) false
+  run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (.mk (.conv .cast (cLv "y" 0) false false []) (compTy 0) .rvalue pos0) (compTy 0) false) false
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (cRv (cLv "w" 0)) (compTy 0) false) false
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (cRv (cLv "z" 1)) (compTy 0) false) false
   run_tac expectEq (Typed.aggAssignOk (aggX #[sPad, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) false

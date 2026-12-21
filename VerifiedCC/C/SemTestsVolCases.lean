@@ -144,7 +144,7 @@ theorem vol_fnptr_add_not_ub (a : Act) : ¬ RedUB ⟨L, a⟩ ipgR (mem 8 seven S
 /-! ### `nullptr_t` -/
 
 def nptrTy : QualType := .mk .nullptr {} none
-def nload : RExpr := .op (.conv .lvalue (lv nptrTy) false false) nptrTy [.loc (.blk 0 0) []]
+def nload : RExpr := .op (.conv .lvalue (lv nptrTy) false false []) nptrTy [.loc (.blk 0 0) []]
 def nstore : RExpr := .op (.assign (lv nptrTy) (rv nptrTy)) nptrTy [.loc (.blk 0 0) [], .val (.int 0) []]
 
 /-- Block 0's declared type in the `nullptr_t` tests: `volatile nullptr_t`. -/
@@ -202,7 +202,7 @@ def cintTy : QualType := .mk (.int .int) { const := true } none
 def cptrIntTy : QualType := .mk (.pointer cintTy) {} none
 def cvdPtrTy : QualType := .mk (.pointer (.mk .void { const := true } none)) {} none
 
-def conv (e : Ast.Expr) (t : QualType) : Ast.Expr := .mk (.conv .pointerToPointer e true false) t .rvalue default
+def conv (e : Ast.Expr) (t : QualType) : Ast.Expr := .mk (.conv .pointerToPointer e true false []) t .rvalue default
 def addrUi : Ast.Expr := .mk (.addrOf ui) ptrTy .rvalue default
 
 /-- `(const int *)(const void *)(void *)&u.i`. -/
@@ -417,12 +417,12 @@ def faTy : QualType := .mk (.composite 3) {} none
 def zbuTy : QualType := .mk (.composite 5) {} none
 def intOfUa : Ast.Expr :=
   .mk (.deref (conv (.mk (.conv .arrayDecay (.mk (.member (.mk (.var (.local "u")) faTy .lvalue default) 3 0)
-    (.mk (.array fsTy (.fixed 2)) {} none) .lvalue default) false false) (.mk (.pointer fsTy) {} none) .rvalue default) ptrTy) true)
+    (.mk (.array fsTy (.fixed 2)) {} none) .lvalue default) false false []) (.mk (.pointer fsTy) {} none) .rvalue default) ptrTy) true)
     intTy .lvalue default
 /-- `*(int *)(u.a + 1)`. -/
 def intOfUa1 : Ast.Expr :=
   .mk (.deref (conv (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.member (.mk (.var (.local "u")) faTy .lvalue default) 3 0)
-    (.mk (.array fsTy (.fixed 2)) {} none) .lvalue default) false false) (.mk (.pointer fsTy) {} none) .rvalue default)
+    (.mk (.array fsTy (.fixed 2)) {} none) .lvalue default) false false []) (.mk (.pointer fsTy) {} none) .rvalue default)
     (idxC 1) 4 false) (.mk (.pointer fsTy) {} none) .rvalue default) ptrTy) true) intTy .lvalue default
 def intOfZbS : Ast.Expr :=
   .mk (.deref (conv (.mk (.addrOf (.mk (.member (.mk (.var (.local "u")) zbuTy .lvalue default) 5 0)
@@ -441,7 +441,7 @@ theorem first_member_decay_zero_width :
       ¬ VolTouch (Xfa faTy) (some intOfUa1) (cB (Xfa faTy) 8 faTy [(0, 8)]) 4 4 ∧
       ¬ VolTouch (Xfa zbuTy) (some intOfZbS) (cB (Xfa zbuTy) 4 zbuTy [(0, 4)]) 0 4 ∧
       addrObj (conv (.mk (.conv .arrayDecay (.mk (.member (.mk (.var (.local "u")) faTy .lvalue default) 3 0)
-        (.mk (.array fsTy (.fixed 2)) {} none) .lvalue default) false false) (.mk (.pointer fsTy) {} none) .rvalue default)
+        (.mk (.array fsTy (.fixed 2)) {} none) .lvalue default) false false []) (.mk (.pointer fsTy) {} none) .rvalue default)
         (.mk (.pointer fsuTy) {} none)) = none := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, rfl⟩ <;>
   · rcases h with h | h
@@ -601,7 +601,7 @@ def ucOfE : Ast.Expr :=
 def ucOfEa1 : Ast.Expr :=
   let ea : Ast.Expr := .mk (.member (.mk (.var (.local "u")) uevTy .lvalue default) 0 2) (.mk (.array eTy (.fixed 2)) {} none)
     .lvalue default
-  let dec : Ast.Expr := .mk (.conv .arrayDecay ea false false) (.mk (.pointer eTy) {} none) .rvalue default
+  let dec : Ast.Expr := .mk (.conv .arrayDecay ea false false []) (.mk (.pointer eTy) {} none) .rvalue default
   conv (.mk (.addrOf (.mk (.deref (.mk (.ptrAdd dec (idxC 1) 4 false) (.mk (.pointer eTy) {} none) .rvalue default) true)
     eTy .lvalue default)) (.mk (.pointer eTy) {} none) .rvalue default) ucPtrTy
 
@@ -611,9 +611,9 @@ def eRowTy : QualType := .mk (.array eTy (.fixed 2)) {} none
 def ucOfA210 : Ast.Expr :=
   let a2 : Ast.Expr := .mk (.member (.mk (.var (.local "u")) uevTy .lvalue default) 0 3)
     (.mk (.array eRowTy (.fixed 2)) {} none) .lvalue default
-  let row : Ast.Expr := .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay a2 false false) (.mk (.pointer eRowTy) {} none)
+  let row : Ast.Expr := .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay a2 false false []) (.mk (.pointer eRowTy) {} none)
     .rvalue default) (idxC 1) 8 false) (.mk (.pointer eRowTy) {} none) .rvalue default) true) eRowTy .lvalue default
-  let el : Ast.Expr := .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay row false false) (.mk (.pointer eTy) {} none)
+  let el : Ast.Expr := .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay row false false []) (.mk (.pointer eTy) {} none)
     .rvalue default) (idxC 0) 4 false) (.mk (.pointer eTy) {} none) .rvalue default) true) eTy .lvalue default
   conv (.mk (.addrOf el) (.mk (.pointer eTy) {} none) .rvalue default) ucPtrTy
 
@@ -1080,12 +1080,12 @@ def XB : Ctx :=
 
 /-- The read of the bit-field `x.f`, `x` at block 0. -/
 def bfRead (x : Ast.Expr) : RExpr :=
-  .op (.conv .lvalue (.mk (.bitField x 0 0) uintTy .lvalue default) false false) uintTy
+  .op (.conv .lvalue (.mk (.bitField x 0 0) uintTy .lvalue default) false false []) uintTy
     [.op (.bitField x 0 0) uintTy [.loc (.blk 0 0) []]]
 
 /-- `*p`, for `struct sb *p`: it names no object. -/
 def starP : Ast.Expr :=
-  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) sbPtrTy .lvalue default) false false) sbPtrTy .rvalue default)
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) sbPtrTy .lvalue default) false false []) sbPtrTy .rvalue default)
     false) sbTy .lvalue default
 
 /-- `s`. -/
@@ -1242,7 +1242,7 @@ lvalue of a volatile object is undefined** (`RedUB.volAgg`; the lvalue
 names nothing here, so by the bytes): `s = *(struct pt *)&vs` and
 `*(struct pt *)&vs = t`. -/
 theorem agg_vol_ub :
-    RedUB SemTestsStructAbi.X (.op (.conv .lvalue (SemTestsStructAbi.lv SemTestsStructs.ptTy) false false)
+    RedUB SemTestsStructAbi.X (.op (.conv .lvalue (SemTestsStructAbi.lv SemTestsStructs.ptTy) false false [])
       SemTestsStructs.ptTy [.loc (.blk 0 0) []]) vAggMem ∧
     RedUB SemTestsStructAbi.X (.op (.assign (SemTestsStructAbi.lv SemTestsStructs.ptTy)
       (SemTestsStructAbi.rd SemTestsStructs.ptTy)) SemTestsStructs.ptTy
@@ -1371,7 +1371,7 @@ bytes meet `tail`'s, and neither is `w = *q` for a `union fu` holding
 such a structure (its bytes are `s`'s but `tail`'s, and `d`'s). -/
 theorem agg_vol_flex_not_ub (ty : QualType) (hty : ty = fvTy ∨ ty = fuTy) :
     aggCopyRanges T #[fvComp, fuComp] 0 = [(0, 9)] ∧ aggCopyRanges T #[fvComp, fuComp] 1 = [(0, 9)] ∧
-    ¬ RedUB Xfv (.op (.conv .lvalue (SemTestsStructAbi.lv ty) false false) ty [.loc (.blk 0 0) []]) (fvMem ty) := by
+    ¬ RedUB Xfv (.op (.conv .lvalue (SemTestsStructAbi.lv ty) false false []) ty [.loc (.blk 0 0) []]) (fvMem ty) := by
   refine ⟨by decide, by decide, fun h => ?_⟩
   rcases hty with rfl | rfl <;>
   cases h with
@@ -1487,7 +1487,7 @@ theorem agg_vol_union_member_not_ub :
 
 /-- `*p`, for `union uf *p`: it names no object. -/
 def starPuf : Ast.Expr :=
-  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) (.mk (.pointer ufTy) {} none) .lvalue default) false false)
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) (.mk (.pointer ufTy) {} none) .lvalue default) false false [])
     (.mk (.pointer ufTy) {} none) .rvalue default) false) ufTy .lvalue default
 
 /-- **Through a pointer, such a copy is judged by the bytes** (stricter

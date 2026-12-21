@@ -1625,37 +1625,36 @@ def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *f
 /-- Issue #980, `driver.alignof-function`: GNU `__alignof__` of an
 expression that may designate a function declared `aligned` above 1
 (GCC: the function's alignment; the pinned frontend: 1) is refused,
-through parentheses, `*&`, `*`, a cast to the function's pointer type, a
-zero offset, `__extension__`, `_Generic` and an integer-cast offset
-(`*((int)0 + g)`); the rvalues (`&g`, `g()`,
-`0, g`, `g + 0`), an indirection through a cast to a pointer to a type
-spelled with keywords (`*(char *)g`, GCC's 1), a type name, and a
-function with no `aligned` above 1 are not. Each value was compared with
-GCC 11's. `*(0, g)` and `*(F *)g` are right (1) but refused: the scan
-does not tell them from `*(void (*)(void))g`. -/
+through parentheses, `*&`, `*`, a zero offset, `__extension__`,
+`_Generic` and an integer-cast offset (`*((int)0 + g)`); the rvalues
+(`&g`, `g()`, `0, g`, `g + 0`), an indirection through a cast to a
+pointer to a type spelled with keywords (`*(char *)g`, GCC's 1), a type
+name, and a function with no `aligned` above 1 are not. Each value was
+compared with GCC 11's. `*(0, g)` is right (1) but refused. An operand
+with a cast to a function pointer type (`*(void (*)(void))g`, `*(F *)g`)
+is refused by the pinned frontend itself (`unsupported.alignof-expr`). -/
 theorem gnu_fold_alignof_function : True := by
   run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(g)", "__alignof__ g", "__alignof__((g))",
     "__alignof__(*&g)", "__alignof__(*g)", "__alignof__(**g)", "__alignof__(*&*&g)",
-    "__alignof__(*(void (*)(void))g)", "__alignof__(*(void (*)(void))(long)g)", "__alignof(g)",
+    "__alignof(g)",
     "__alignof__(_Generic(0, int: g))", "__alignof__(*(g + 0))", "__alignof__(*(g + 1 - 1))",
     "__alignof__(__extension__ g)", "__alignof__(*__extension__ g)", "__alignof__(*(g))",
-    "__alignof__(h)", "__alignof__ g + 1", "__alignof__(*(0, g))", "__alignof__(*(F *)g)",
+    "__alignof__(h)", "__alignof__ g + 1", "__alignof__(*(0, g))",
     "__alignof__(*((int)0 + g))", "__alignof__(*((char)0 + g))", "__alignof__(*((long)0 + &g))",
-    "__alignof__(*((int)1 + g - 1))", "__alignof__ * __extension__ (void (*)(void)) g",
-    "__alignof__ * __extension__ (void (*)(void)) &g",
-    "({ typedef void (*K)(void); __alignof__ * (K) g; })",
-    "({ typedef void (*K)(void); __alignof__(*(K) &g); })",
-    "({ typedef long K; __alignof__ * (void (*)(void)) (K) g; })",
-    "__alignof__(*((char *)g - (char *)g + g))", "__alignof__(*((char *)0, g))",
-    "__alignof__(((char *)g)[1])", "__alignof__(0[(char *)g])", "__alignof__(_Generic(0, int: &g))", "__alignof__(*((char *)g - (char *)g + &g))"]
+    "__alignof__(*((int)1 + g - 1))", "__alignof__(*((char *)0, g))",
+    "__alignof__(((char *)g)[1])", "__alignof__(0[(char *)g])", "__alignof__(_Generic(0, int: &g))"]
     (some "alignof-function")) true
+  -- The pinned frontend refuses an operand with a cast to a function
+  -- pointer type (`unsupported.alignof-expr`, lean-c-frontend#462's
+  -- interim), so these never reach the scan.
+  run_tac expectEq ((["__alignof__(*(void (*)(void))g)", "__alignof__(*(void (*)(void))(long)g)", "__alignof__(*(F *)g)", "__alignof__ * __extension__ (void (*)(void)) g", "__alignof__ * __extension__ (void (*)(void)) &g", "({ typedef void (*K)(void); __alignof__ * (K) g; })", "({ typedef void (*K)(void); __alignof__(*(K) &g); })", "({ typedef long K; __alignof__ * (void (*)(void)) (K) g; })", "__alignof__(*((char *)g - (char *)g + g))", "__alignof__(*((char *)g - (char *)g + &g))"].map fun e => (e, frontendErrors ({} : LeanCFrontend.Options).dialect (gfPre1 ++ "\nint main(void) { return " ++ e ++ "; }\n"))).filter (·.2 != ["unsupported.alignof-expr"])) []
   -- Names of a file-scope typedef declaration other than its declarator
   -- (a member, a tag, a prototype's parameter) are no typedef names.
   run_tac expectEq (gnuFoldAll (gfPre1 ++ gfPreNames) ["__alignof__((fd) + g)",
     "__alignof__((value) + g)"] none) true
-  -- A file-scope typedef name that a local object hides elsewhere.
-  run_tac expectEq (gnuFoldAll (gfPre1 ++ "\ntypedef long K;\nvoid u(void) { int K; (void)K; }")
-    ["__alignof__ * (void (*)(void)) (K) g"] (some "alignof-function")) true
+  -- A file-scope typedef name that a local object hides elsewhere: the
+  -- cast is refused by the pinned frontend.
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect (gfPre1 ++ "\ntypedef long K;\nvoid u(void) { int K; (void)K; }\nint main(void) { return __alignof__ * (void (*)(void)) (K) g; }\n")) ["unsupported.alignof-expr"]
   run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(&g)", "__alignof__(&*g)", "__alignof__(*(char *)g)",
     "__alignof__(*(char *)&g)", "__alignof__(*(long *)g)", "__alignof__(*((char *)g + 1))",
     "__alignof__(*(void *)g)", "__alignof__(*(char *)(long)g)",
@@ -1807,15 +1806,20 @@ theorem gnu_fold_stmt_expr_attr : True := by
     "sizeof (({ 1L; if (p) { } 1L; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
   -- Through unary prefix operators; and a last item that may be a
   -- declaration through a typedef name (right, but refused).
-  run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" ["sizeof *({ &x; __attribute__((fallthrough)); })",
-    "__alignof__ *({ &x; __attribute__((fallthrough)); })",
+  run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" [
     "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+  -- A statement expression ending in an attribute statement has type
+  -- `void` in the pinned frontend (lean-c-frontend#457), as in GCC, so its
+  -- indirection is refused before the scan.
+  run_tac expectEq (["sizeof *({ &x; __attribute__((fallthrough)); })", "__alignof__ *({ &x; __attribute__((fallthrough)); })"].map fun e => frontendErrors ({} : LeanCFrontend.Options).dialect ("long x;\ntypedef long T;\nint main(void) { return " ++ e ++ "; }\n")) [["expr.deref"], ["expr.deref"]]
   run_tac expectEq (gnuFoldAll "" ["sizeof (({ __attribute__((fallthrough)); 1L; }))", "sizeof (({ 1L; ; }))",
     "sizeof (({ 1L; L: ; }))",
     "sizeof (({ 1L; int x; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; { } __attribute__((fallthrough)); }))"] none) true
-  -- Not in an observer's operand.
-  run_tac expectEq (gnuFoldAll "long x;" ["sizeof x * ({ 1L; __attribute__((fallthrough)); })"] none) true
+  -- Not in an observer's operand: such a statement expression has type
+  -- `void` in the pinned frontend (lean-c-frontend#457), as in GCC, so the
+  -- product is refused before the scan.
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "long x;\nint main(void) { return sizeof x * ({ 1L; __attribute__((fallthrough)); }); }\n") ["expr.type"]
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some (some ("stmt-expr-attr", 2, 33)))
   trivial
 
@@ -2742,7 +2746,7 @@ def tlsRefUnit (tl : Bool) : LeanCFrontend.Ast.Program :=
   let tv : LeanCFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
   let addr : LeanCFrontend.Ast.Expr := .mk (.addrOf tv) (.mk (.pointer intTy) {} none) .rvalue default
   let bInit : LeanCFrontend.Ast.GlobalInit :=
-    { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
+    { typed := .scalar (.mk (.conv .toBool addr false false []) boolTy .rvalue default), flat := #[.int 1 1] }
   { (default : LeanCFrontend.Ast.Program) with
     target := "x86_64-linux",
     globals := #[
@@ -2771,7 +2775,7 @@ def tlsRefDefUnit (flatOnly : Bool) : LeanCFrontend.Ast.Program :=
   let pInit : LeanCFrontend.Ast.GlobalInit :=
     { typed := .scalar (.mk (.intConst 0) intTy .rvalue default), flat := #[.addr "t" 0] }
   let bInit : LeanCFrontend.Ast.GlobalInit :=
-    { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
+    { typed := .scalar (.mk (.conv .toBool addr false false []) boolTy .rvalue default), flat := #[.int 1 1] }
   let bG : LeanCFrontend.Ast.GlobalVar :=
     if flatOnly then
       { (default : LeanCFrontend.Ast.GlobalVar) with

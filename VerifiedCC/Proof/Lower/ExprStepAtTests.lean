@@ -390,7 +390,7 @@ partial def ppCE : Ast.Expr → String
     | .var (.global x) => "@" ++ x
     | .intConst v => toString v
     | .floatConst v => hex v.toNat
-    | .conv k e _ _ => s!"{ctor (reprStr k)}({ppCE e})"
+    | .conv k e _ _ _ => s!"{ctor (reprStr k)}({ppCE e})"
     | .arith op _ l r _ => s!"{ctor (reprStr op)}({ppCE l}, {ppCE r})"
     | .cmp op _ l r _ => s!"{ctor (reprStr op)}({ppCE l}, {ppCE r})"
     | .logNot e => s!"!({ppCE e})"

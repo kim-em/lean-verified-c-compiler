@@ -141,7 +141,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `a467f1b8` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `04bd13ea` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -12062,7 +12062,17 @@ the semantic rules of the expression it is (6.6p9, p11), so
 `(a + 3) - 2` for `int a[2]` and `(int *)(a + 1)` for an
 `_Alignas(16) char a[16]` are undefined although their flattened
 relocations `a + 4` and `a + 1` are within their objects
-(`static_init_ops_ub`). Otherwise (`StartupOK` fails) the program is
+(`static_init_ops_ub`). A pointer constant the frontend folded from an
+address converted to an integer and back (`ExprNode.conv`'s `replaced`,
+lean-c-frontend#451; only a `pointerToPointer` conversion in a static
+initialiser, which the frontend's `WellTyped` checker, run on every
+intake path, enforces) is evaluated as the `pointerToPointer`
+conversion it is in the AST, `replaced` ignored. Every integer on the
+folded path has the pointer's width, so the only check this skips is
+the source's `pointerToInt` range check (`RedUB.ptrToIntRange`, C17
+6.3.2.3p6: undefined if the address is not representable), which can
+fail only for a signed integer and an address at or above 2^63; the
+value is the flattened relocation's either way. Otherwise (`StartupOK` fails) the program is
 undefined from startup (`openInit` starts in `wrong`, `CStep.bootUB`;
 `static_addr_out_of_bounds_ub`).
 

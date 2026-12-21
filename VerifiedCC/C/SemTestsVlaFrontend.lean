@@ -140,7 +140,7 @@ theorem frontend_vla_stmts : True := by
     check (lvA.type.ty == .array (.mk (.int .int) {} none) (.variable bnd)) "a's type"
     check (ss.back? == some (.vlaFree #["a"])) "last: not a vlaFree of a"
     let some (Stmt.vlaExit #["a"] (.ret (some e))) := ss[ss.size - 2]? | .error "no vlaExit around the return"
-    let .conv .cast (.mk (.vlaSizeof t _) _ _ _) _ _ := e.node | .error "not a sizeof of a VLA"
+    let .conv .cast (.mk (.vlaSizeof t _) _ _ _) _ _ _ := e.node | .error "not a sizeof of a VLA"
     check (t == lvA.type) "sizeof's type"
   trivial
 
@@ -151,7 +151,7 @@ def isSizeOf (bnd : String) (sz : Int) (e : Ast.Expr) : Bool :=
   match e.node with
   | .arith .mul _ l r _ =>
     (match l.node with
-     | .conv .lvalue (.mk (.var (.local x)) _ _ _) _ _ => x == bnd
+     | .conv .lvalue (.mk (.var (.local x)) _ _ _) _ _ _ => x == bnd
      | _ => false) &&
     (match r.node with
      | .intConst v => v == sz
@@ -171,7 +171,7 @@ theorem frontend_vla_sizes : True := by
     let some (Stmt.vlaAlloc "a" sz _) := ss[1]? | .error "second: not a vlaAlloc of a"
     check (isSizeOf bnd 12 sz) s!"the allocation's size is not bound * 12: {repr sz.node}"
     let some (Stmt.vlaExit #["a"] (.ret (some e))) := ss[ss.size - 2]? | .error "no vlaExit around the return"
-    let .conv .cast (.mk (.vlaSizeof _ so) _ _ _) _ _ := e.node | .error "not a sizeof of a VLA"
+    let .conv .cast (.mk (.vlaSizeof _ so) _ _ _) _ _ _ := e.node | .error "not a sizeof of a VLA"
     check (isSizeOf bnd 12 so) s!"sizeof's size is not bound * 12: {repr so.node}"
   trivial
 
@@ -192,7 +192,7 @@ theorem frontend_vla_two_bounds : True := by
     let some (Stmt.vlaAlloc "a" sz _) := ss[2]? | .error "third: not a vlaAlloc of a"
     -- `len * elemSize`: `f`'s bound times the row's size, `g`'s bound times 4
     let .arith .mul _ l r _ := sz.node | .error "the size is not a product"
-    let .conv .lvalue (.mk (.var (.local x)) _ _ _) _ _ := l.node | .error "the length is not a bound's value"
+    let .conv .lvalue (.mk (.var (.local x)) _ _ _) _ _ _ := l.node | .error "the length is not a bound's value"
     check (x == b₂) "the outer length is not f's bound"
     check (isSizeOf b₁ 4 r) s!"the row size is not g's bound times 4: {repr r.node}"
     check (sz.ty.ty == .int .ulong) "the size is not a size_t"
@@ -309,7 +309,7 @@ theorem frontend_vla_lit_shape : True := by
     let (_, b) ← fnOf {} "f" "void *f(int n) { return (int (*)[n]){ 0 }; }"
     let ss : Array Stmt ← blockOf b.body
     let some (Stmt.ret (some e)) := ss[0]? | .error "not a return"
-    let .conv _ (.mk (.conv .lvalue (.mk (.deref (.mk (.vlaBoundExpr _ _ rest) _ _ _) _) _ _ _) _ _) _ _ _) _ _ := e.node
+    let .conv _ (.mk (.conv .lvalue (.mk (.deref (.mk (.vlaBoundExpr _ _ rest) _ _ _) _) _ _ _) _ _ _) _ _ _) _ _ _ := e.node
       | .error "not * of a vlaBoundExpr"
     check (rest.cat == .rvalue) "rest is not an rvalue"
     let .addrOf (.mk (.compoundLit _ _) _ _ _) := rest.node | .error "rest is not the literal's address"
@@ -344,8 +344,8 @@ theorem frontend_vla_compound_literal : True := by
 /-- The operand of an array decay, under the conversions around it. -/
 partial def decayOperand (e : Ast.Expr) : Option Ast.Expr :=
   match e.node with
-  | .conv .arrayDecay x _ _ => some x
-  | .conv _ x _ _ => decayOperand x
+  | .conv .arrayDecay x _ _ _ => some x
+  | .conv _ x _ _ _ => decayOperand x
   | _ => none
 
 /-- A flexible array member (`int data[]`) is a member of type
@@ -392,7 +392,7 @@ theorem frontend_flex_and_incomplete_rows : True := by
 partial def findPtrDiff (e : Ast.Expr) : Option (Ast.Expr × Ast.Expr × Ast.Expr) :=
   match e.node with
   | .vmPtrDiff a b sz => some (a, b, sz)
-  | .conv _ x _ _ => findPtrDiff x
+  | .conv _ x _ _ _ => findPtrDiff x
   | _ => none
 
 /-- `&a[0] - &a[2]` for `int a[3][n]`: a `vmPtrDiff` whose left operand
@@ -412,7 +412,7 @@ theorem frontend_vm_ptr_diff : True := by
 
 /-- The expression without its outer conversions. -/
 def stripConv : Ast.Expr → Ast.Expr
-  | .mk (.conv _ x _ _) .. => stripConv x
+  | .mk (.conv _ x _ _ _) .. => stripConv x
   | e => e
 
 /-- `e` is the local `x`, read or decayed. -/
@@ -433,7 +433,7 @@ def storesRowElem (e : Ast.Expr) : Bool :=
       | .ptrAdd base idx 4 false =>
         (match (stripConv idx).node with | .intConst 2 => true | _ => false) &&
         match base.node with
-        | .conv .arrayDecay row _ _ => match row.node with
+        | .conv .arrayDecay row _ _ _ => match row.node with
           | .deref q _ => match (stripConv q).node with
             | .var (.local "p") => true
             | _ => false
@@ -616,7 +616,7 @@ partial def findVaArg (e : Ast.Expr) : Option (QualType × Option String) :=
   match e.node with
   | .vaArg _ => some (e.ty, none)
   | .vlaBoundExpr bnd _ x => (findVaArg x).map fun (t, _) => (t, some bnd)
-  | .conv _ x _ _ => findVaArg x
+  | .conv _ x _ _ _ => findVaArg x
   | _ => none
 
 /-- The two ways to name a pointer-to-VLA type in `va_arg` evaluate its
@@ -668,7 +668,7 @@ theorem frontend_stmt_expr_void_vla : True := by
     let some (Stmt.vlaFree names) := body.back? | .error "the last statement is not a vlaFree"
     check (names == #["a"]) "the vlaFree does not free a"
     check (match body[body.size - 2]? with
-      | some (.expr ⟨.conv .toVoid ⟨.assign ⟨.var (.local "r"), _, _, _⟩ _, _, _, _⟩ _ _, _, _, _⟩) => true
+      | some (.expr ⟨.conv .toVoid ⟨.assign ⟨.var (.local "r"), _, _, _⟩ _, _, _, _⟩ _ _ _, _, _, _⟩) => true
       | _ => false) "the statement before the vlaFree is not (void)(r = ...)"
     let (_, c) ← fnOf {} "f" "int f(int n) { int r = 0; ({ int x = 1; (void)(r = x); }); return r; }"
     check (!c.locals.any (·.type.ty == .void)) "a void local without a VLA"
@@ -679,7 +679,7 @@ pointer arithmetic. -/
 partial def findVmAdd (e : Ast.Expr) : Option (Ast.Expr × Ast.Expr × Ast.Expr) :=
   match e.node with
   | .vmPtrAdd a i sz _ => some (a, i, sz)
-  | .deref x _ | .conv _ x _ _ => findVmAdd x
+  | .deref x _ | .conv _ x _ _ _ => findVmAdd x
   | .ptrAdd a b _ _ => (findVmAdd a).orElse fun _ => findVmAdd b
   | _ => none
 
@@ -687,7 +687,7 @@ partial def findVmAdd (e : Ast.Expr) : Option (Ast.Expr × Ast.Expr × Ast.Expr)
 partial def savedIn (e : Ast.Expr) : Option String :=
   match e.node with
   | .vlaBoundExpr bnd _ _ => some bnd
-  | .conv _ x _ _ => savedIn x
+  | .conv _ x _ _ _ => savedIn x
   | _ => none
 
 /-- `((int (*)[n])a)[1][0]`: the cast's type name saves a fresh bound in
@@ -803,11 +803,11 @@ theorem frontend_atomic_vm_ptr_add : True := by
     let some (op, v) := ss.findSome? (fun s => match s with
         | .expr e => findAtomicRMW e | _ => none) | .error "p += -1 is no atomicRMW"
     check (match op with | .ptrAdd 1 false _ => true | _ => false) "not a byte addition"
-    let .conv .cast x _ _ := v.node | .error "operand is not a cast"
+    let .conv .cast x _ _ _ := v.node | .error "operand is not a cast"
     check (v.ty.ty == .int .long) "the operand is not a long"
     let .arith .mul (.unsigned 64) idx sz _ := x.node | .error "no unsigned 64-bit product inside"
     check (match idx.node with
-      | .conv .usualArith ⟨.unary .neg (.signed 32) ⟨.intConst 1, _, _, _⟩, _, _, _⟩ _ _ => idx.ty.ty == .int .ulong
+      | .conv .usualArith ⟨.unary .neg (.signed 32) ⟨.intConst 1, _, _, _⟩, _, _, _⟩ _ _ _ => idx.ty.ty == .int .ulong
       | _ => false) "the index is not -1 converted to unsigned long"
     -- `p`'s bound, the second, after `a`'s
     let some bn := (b.locals.filter (·.name.startsWith "__vla_bound"))[1]? | .error "no bound of p"

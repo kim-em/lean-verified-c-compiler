@@ -348,7 +348,7 @@ theorem blk_struct_conv_ub (m' : Mem) (v : Val) :
 
 /-- `(struct S *)p` for a `char *p` holding address `a`. -/
 def castS (a : Nat) : RExpr :=
-  .op (.conv .pointerToPointer (rv (.pointer charQT)) true false) (qt (.pointer sQT)) [.val (.ptr (.addr a)) []]
+  .op (.conv .pointerToPointer (rv (.pointer charQT)) true false []) (qt (.pointer sQT)) [.val (.ptr (.addr a)) []]
 
 theorem red_struct_conv_no_step : ¬ ∃ r' m', Red ctxCA (castS 2) Mem.empty.bumpAmb r' m' := by
   rintro ⟨r', m', h⟩
@@ -365,7 +365,7 @@ theorem red_struct_conv_ub : RedWrong ctxCA (castS 2) Mem.empty.bumpAmb :=
 
 /-- `(struct S *)((char *)&s + 1)` as a redex: undefined, with no step. -/
 def castB (off : Nat) : RExpr :=
-  .op (.conv .pointerToPointer (rv (.pointer charQT)) true false) (qt (.pointer sQT)) [.val (.ptr (.blk 0 off)) []]
+  .op (.conv .pointerToPointer (rv (.pointer charQT)) true false []) (qt (.pointer sQT)) [.val (.ptr (.blk 0 off)) []]
 
 theorem red_blk_struct_conv_ub : RedWrong ctxCA (castB 1) intObj := by
   refine .inl ⟨⟨by simp [RExpr.done], by simp only [NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, ?_⟩
@@ -454,7 +454,7 @@ alignment 4) it steps; in unit 0, the decoy, whose enumeration entry 0
 is `enum F` (alignment 8), it has none: the rule takes the activation's
 enumeration table too. -/
 def castE (a : Nat) : RExpr :=
-  .op (.conv .pointerToPointer (rv (.pointer charQT)) true false) (qt (.pointer eQT)) [.val (.ptr (.addr a)) []]
+  .op (.conv .pointerToPointer (rv (.pointer charQT)) true false []) (qt (.pointer eQT)) [.val (.ptr (.addr a)) []]
 
 theorem red_enum_unit :
     Red ctxCA (castE 4) Mem.empty.bumpAmb (.val (.ptr (.addr 4)) []) Mem.empty.bumpAmb ∧
@@ -470,7 +470,7 @@ theorem red_enum_unit :
 caller's, 6.3.2.3p5): the intake admits the cast (equal type
 alignments), and the semantics judges the value: undefined (6.3.2.3p7). -/
 def castUS : RExpr :=
-  .op (.conv .pointerToPointer (rv (.pointer (.mk (.int .uint) {} none))) true false) (qt (.pointer sQT))
+  .op (.conv .pointerToPointer (rv (.pointer (.mk (.int .uint) {} none))) true false []) (qt (.pointer sQT))
     [.val (.ptr (.addr 2)) []]
 
 theorem red_uint_struct_conv_ub : RedWrong ctxCA castUS Mem.empty.bumpAmb := by
@@ -486,7 +486,7 @@ that removes a qualifier is checked (C17 6.3.2.3p7), so it has no step;
 the implicit operand conversion of `p == cp` (`Red.convQualImplicit`,
 6.5.9p2) steps. -/
 def castCS (cst : Bool) : RExpr :=
-  .op (.conv .pointerToPointer (rv (.pointer (.mk (.composite 0) { const := true } none))) cst false)
+  .op (.conv .pointerToPointer (rv (.pointer (.mk (.composite 0) { const := true } none))) cst false [])
     (qt (.pointer sQT)) [.val (.ptr (.addr 2)) []]
 
 theorem qual_cast_no_step : ¬ ∃ r' m', Red ctxCA (castCS true) Mem.empty.bumpAmb r' m' := by

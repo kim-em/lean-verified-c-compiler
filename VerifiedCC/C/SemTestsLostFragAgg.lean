@@ -79,7 +79,7 @@ def ubL : Ast.Expr := .mk (.var (.local "u")) bTy .lvalue default
 def outL : Ast.Expr := .mk (.var (.local "out")) bTy .lvalue default
 
 /-- The whole read of `u.b`, its designator evaluated to `u`'s byte 0. -/
-def readUB : RExpr := .op (.conv .lvalue ubL false false) bTy [.loc (.blk 0 0) []]
+def readUB : RExpr := .op (.conv .lvalue ubL false false []) bTy [.loc (.blk 0 0) []]
 
 /-- The read's footprint. -/
 def readFp : Footprint := [] ++ aggBits 0 0 1 ++ aggTouches false 0 0 1
@@ -87,7 +87,7 @@ def readFp : Footprint := [] ++ aggBits 0 0 1 ++ aggTouches false 0 0 1
 /-- `out = u.b`, its operands evaluated: `out` is block 1, the value the
 read's. -/
 def assignR (v : List AByte) : RExpr :=
-  .op (.assign outL (.mk (.conv .lvalue ubL false false) bTy .rvalue default)) bTy
+  .op (.assign outL (.mk (.conv .lvalue ubL false false []) bTy .rvalue default)) bTy
     [.loc (.blk 1 0) [], .val (.agg v) readFp]
 
 theorem b_novol : ¬ VolIn (X.L.comps X.act.unit) bTy := novol_flat (d := bComp) rfl rfl rfl rfl
@@ -111,11 +111,11 @@ theorem copy_steps (m : Mem) (hp : m.blocks 0 = some pBlk) (hs : m.blocks 1 = so
         (.val (.agg [.frag (.blk 2 0) 0]) ([] ++ readFp ++ aggBitWrites 1 0 1 ++ aggTouches true 1 0 1))
         (m.update 1 (Mem.setBytes savedBlk 0 (Mem.getBytes pBlk 0 1))) := by
   refine ⟨?_, ?_⟩
-  · have := Red.loadAgg (X := X) (e := ubL) (cst := false) (fe := false) (ty := bTy) (p := .blk 0 0) (fp := [])
+  · have := Red.loadAgg (X := X) (e := ubL) (cst := false) (fe := false) (rp := []) (ty := bTy) (p := .blk 0 0) (fp := [])
       (c := 0) (n := 1) (al := 1) rfl b_novol rfl rfl rfl
       (.mk (.blk hp rfl rfl (by decide) (aligned_one _ _)) hp) (fun _ _ ⟨_, hx, _⟩ => by cases hx)
     simpa [readUB, readFp, Mem.getBytes, pBlk, objN, Mem.commit] using this
-  · have hst := Red.assignAgg (X := X) (l := outL) (r := .mk (.conv .lvalue ubL false false) bTy .rvalue default)
+  · have hst := Red.assignAgg (X := X) (l := outL) (r := .mk (.conv .lvalue ubL false false []) bTy .rvalue default)
       (ty := bTy) (p := .blk 1 0) (bs := [.frag (.blk 2 0) 0]) (bs' := [.frag (.blk 2 0) 0]) (f₁ := []) (f₂ := readFp)
       (c := 0) (n := 1) (al := 1) rfl b_novol rfl rfl rfl (VerifiedCC.C.SemTestsR1.noConflict_nil_left _)
       ⟨laidOut_flat rfl rfl, rfl, fun i _ _ h1 h2 => .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm,

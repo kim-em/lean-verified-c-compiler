@@ -86,7 +86,7 @@ changes only the qualifiers (`C.qualsOnly`, the guard of
 `C.Red.convQualImplicit`), and whether it removes one (the source
 pointee has a qualifier the destination pointee lacks). -/
 def ptpOf : Ast.Expr → List (Bool × Bool × Bool)
-  | .mk (.conv .pointerToPointer x cst _) ty .. =>
+  | .mk (.conv .pointerToPointer x cst _ _) ty .. =>
     let removes := match x.ty.ty, ty.ty with
       | .pointer a, .pointer b => !b.quals.includes a.quals
       | _, _ => false
