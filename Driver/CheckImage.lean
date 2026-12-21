@@ -517,14 +517,17 @@ startup symbol is `start`, `none` for a shared object, which has none
 link's evidence, `commonInputs`), the check is `checkFileCommons`, and
 its accepted image and model are returned, for the freestanding
 start-call check (`startCallProblemOf`; docs/design/COMMON-EVIDENCE.md,
-section 5.7); otherwise `none`. -/
+section 5.7); otherwise `none`. `snapshot`, the image's bytes read once
+with the scratch directory for the disassembler's copy (`checkPath`'s),
+is given with `commons`, so that the evidence, the listing and the
+verdict are about one byte snapshot. -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (iface : Option VerifiedCC.Target.Open.Iface := none) (protos : List ForeignFn := [])
     (envRet : Option String := none) (start : Option String := some defaultStart) (display : String := out)
-    (commons : Option CommonInputs := none) :
+    (commons : Option CommonInputs := none) (snapshot : Option (ByteArray × IO String) := none) :
     IO (Option (VerifiedCC.Target.Elf.File × VerifiedCC.Target.Link.Linked)) := do
   if units.isEmpty then return none
-  let (ps, acc) ← checkPathWith out units foreign envRet (some start) (← defaultObjdump) iface protos none commons
+  let (ps, acc) ← checkPathWith out units foreign envRet (some start) (← defaultObjdump) iface protos snapshot commons
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))

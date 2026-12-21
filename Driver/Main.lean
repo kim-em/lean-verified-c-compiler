@@ -1219,10 +1219,14 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- directory, where the link ran (docs/design/COMMON-EVIDENCE.md,
           -- section 2), and each unit's replayed object, printed as it
           -- was compiled and assembled by the driver's assembler.
-          let commons ← if (VerifiedCC.Target.ImageCommons.ourCommonNames cus).isEmpty then pure none
+          -- The staged image is read once for such a link: the evidence,
+          -- the disassembler's private copy and the verdict all read these
+          -- bytes (`postLink`'s `snapshot`), as `--check-image` does.
+          let (commons, snapshot) ← if (VerifiedCC.Target.ImageCommons.ourCommonNames cus).isEmpty then pure (none, none)
             else do
+              let b ← IO.FS.readBinFile path
               let units := us.map fun u => (CUnit.unitOfObj u.path u.obj, CheckImage.ReplaySrc.record u.record u.obj)
-              pure (some (← CheckImage.commonInputs units (← IO.FS.readBinFile path) (some mapText) none mkTempDir))
+              pure (some (← CheckImage.commonInputs units b (some mapText) none mkTempDir), some (b, mkTempDir))
           -- The environment's return label: `__vcc_env_ret` (the driver's
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
           let accepted ← timed ref "check-image" (CheckImage.postLink path
@@ -1230,7 +1234,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag))))
             (protos := CUnit.protosOfTagged (us.map fun u => (u.prog, u.obj.tag)))
             (envRet := if o.shared then some CheckImage.sharedEnvRet else none)
-            (start := if o.shared then none else some CheckImage.defaultStart) (display := out) (commons := commons))
+            (start := if o.shared then none else some CheckImage.defaultStart) (display := out) (commons := commons) (snapshot := snapshot))
           -- A shared object: each file with records is its units alone
           -- but for read-only call frame information, and the
           -- initialisers and finalisers are the CRT's
