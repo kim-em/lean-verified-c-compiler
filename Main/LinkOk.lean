@@ -1019,6 +1019,360 @@ theorem placed_labels_nodup (hO : OursOk units ours) (hF : ForeignFor units fore
         rw [hn', hres] at hres'; cases hres'
     · exact hKC.2.2 l hl l hlc rfl
 
+/-- What the `order` check of `Link.Linked.wfErrors` asks of two pieces,
+the first placed first. -/
+def Sep (p q : Link.Piece) : Prop := p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank
+
+theorem insertBy_sep (x : Link.Piece) : ∀ ys : List Link.Piece, ys.Pairwise (fun a b => a.base ≤ b.base) →
+    ys.Pairwise Sep → (∀ y ∈ ys, Apart x y) → (Link.insertBy (·.base) x ys).Pairwise Sep
+  | [], _, _, _ => List.pairwise_singleton _ _
+  | y :: ys, hs, h, hx => by
+    unfold Link.insertBy
+    split
+    · rename_i hxy
+      refine List.Pairwise.cons ?_ h
+      intro z hz
+      have hle : x.base ≤ z.base := by
+        rcases List.mem_cons.mp hz with rfl | hz
+        · exact hxy
+        · exact Nat.le_trans hxy (List.rel_of_pairwise_cons hs hz)
+      exact (hx z hz).1 hle
+    · rename_i hxy
+      refine List.Pairwise.cons ?_ (insertBy_sep x ys (List.Pairwise.of_cons hs) (List.Pairwise.of_cons h)
+        fun z hz => hx z (List.mem_cons_of_mem _ hz))
+      intro z hz
+      rcases (mem_insertBy (·.base) x z ys).mp hz with rfl | hz'
+      · exact (hx y List.mem_cons_self).2 (by omega)
+      · exact List.rel_of_pairwise_cons h hz'
+
+/-- The linker's stable sort puts pieces apart in the order its check reads. -/
+theorem sortBy_sep : ∀ l : List Link.Piece, l.Pairwise Apart → (Link.sortBy (·.base) l).Pairwise Sep
+  | [], _ => List.Pairwise.nil
+  | x :: xs, h => by
+    simp only [Link.sortBy, List.foldr_cons]
+    exact insertBy_sep x _ (sortBy_sorted _ xs) (sortBy_sep xs (List.Pairwise.of_cons h))
+      fun y hy => List.rel_of_pairwise_cons h ((perm_sortBy' _ xs).subset hy)
+
+
+theorem content_dir (k : Link.SecKind) (d : Link.SDir)
+    (h : (∃ l, d.directive = .label l) ∨ d.directive = .byteArray ByteArray.empty) :
+    (match k, d.directive with
+      | .text, _ => true
+      | .bss, .label _ => true
+      | .bss, .byteArray arr => arr.size == 0
+      | .bss, _ => false
+      | _, .instr _ => false
+      | _, _ => true) = true := by
+  rcases h with ⟨l, h⟩ | h <;> rw [h] <;> cases k <;> rfl
+
+/-- Every directive of a placed piece: one of its component's (labels
+or opaque bytes for a foreign one), or opaque bytes from erasure. -/
+
+theorem dups_nil {ls : List Label} (h : ls.Nodup) :
+    (ls.zipIdx.filter fun (x : Label × Nat) => (ls.take x.2).contains x.1) = [] := by
+  apply List.filter_eq_nil_iff.mpr
+  intro ⟨l, i⟩ hm
+  have hi := List.mem_zipIdx_iff_getElem?.mp hm
+  simp only at hi ⊢
+  rw [List.contains_iff_mem]
+  intro ht
+  obtain ⟨j, hj, hjl⟩ := List.getElem_of_mem ht
+  rw [List.getElem_take] at hjl
+  have hj' : j < i := by simpa using (Nat.lt_min.mp (List.length_take ▸ hj)).1
+  obtain ⟨hil, hil'⟩ := List.getElem?_eq_some_iff.mp hi
+  have := (List.nodup_iff_pairwise_ne.mp h)
+  rw [List.pairwise_iff_getElem] at this
+  exact this j i (by omega) hil hj' (hjl.trans hil'.symm)
+
+
+/-- An address of a label directive of size zero in a `.data` or `.bss`
+piece is past every `.rodata` piece. -/
+theorem after_of_piece {L : Link.Linked} (hwf : L.wfErrors = []) {q : Link.Piece} (hq : q ∈ L.pieces)
+    (hqk : q.kind = .data ∨ q.kind = .bss) {l : Label} (hdq : (⟨.label l, 0⟩ : Link.SDir) ∈ q.dirs) {a : Int64}
+    (ha : L.addr l = some a) : (L.hull .rodata).2 ≤ a.toBitVec.toNat := by
+  obtain ⟨pre, post, hsplit⟩ := List.append_of_mem hdq
+  have hpl := labelPlacement hwf q hq pre l post hsplit
+  unfold symNat at hpl
+  rw [ha] at hpl
+  simp only [Option.map_some, Option.some.injEq] at hpl
+  rw [hpl]
+  unfold Link.Linked.hull
+  split
+  · exact Nat.zero_le _
+  · rename_i r rs hrs
+    have hz : (rs.getLast?.getD r) ∈ L.ofKind .rodata := by
+      rw [hrs]
+      cases h : rs.getLast? with
+      | none => exact List.mem_cons_self
+      | some z => exact List.mem_cons_of_mem _ (List.mem_of_getLast? h)
+    unfold Link.Linked.ofKind at hz
+    obtain ⟨hzm, hzk⟩ := List.mem_filter.mp hz
+    have hzk : (rs.getLast?.getD r).kind = .rodata := by simpa using hzk
+    rcases pairwise_total (wf_sorted hwf) hzm hq with he | hle | hle
+    · rw [he] at hzk; rcases hqk with h | h <;> rw [h] at hzk <;> cases hzk
+    · have := hle.1; omega
+    · have := hle.2
+      rw [hzk] at this
+      rcases hqk with h | h <;> rw [h] at this <;> simp [Link.SecKind.rank] at this
+
+theorem mem_placed_comp {cs : List Link.Component} {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    {p : Link.Piece} (hp : p ∈ c.pieces) : Link.eraseWith cs i p c ∈ placedPiecesW commons cs :=
+  List.mem_append_left _ (List.mem_flatMap.mpr ⟨(c, i), List.mem_zipIdx_iff_getElem?.mpr (by simpa using hc),
+    List.mem_map.mpr ⟨p, hp, rfl⟩⟩)
+
+/-- The placement premises, as `Placed` gives them for the link's components. -/
+structure PlacedW (commons : List (Label × Nat)) (cs : List Link.Component) : Prop where
+  bases : ∀ n s a, (n, s, a) ∈ Link.commonResolved cs → ∃ b, commons.filter (·.1 == n) = [(n, b)] ∧ b % a = 0
+  only : ∀ e ∈ commons, ∃ s a, (e.1, s, a) ∈ Link.commonResolved cs
+  high : ∀ p ∈ cs.flatMap (·.pieces) ++ commonPiecesOf commons cs, p.hi ≤ 2 ^ 47
+  apart : (cs.flatMap (·.pieces) ++ commonPiecesOf commons cs).Pairwise Apart
+
+theorem wf_of (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof)
+    (hP : PlacedW commons (ours ++ foreign))
+    (L : Link.Linked) (hp : L.pieces = Link.sortBy (·.base) (placedPiecesW commons (ours ++ foreign)))
+    (hext : ∀ x ∈ L.externs, x.2 ≤ 6) : L.wfErrors = [] := by
+  have hperm := perm_sortBy' (·.base) (placedPiecesW commons (ours ++ foreign))
+  rw [← hp] at hperm
+  have hap : (placedPiecesW commons (ours ++ foreign)).Pairwise Apart := by
+    rw [pairwise_apart_iff, placed_keys, ← pairwise_apart_iff]; exact hP.apart
+  have hsorted : L.pieces.Pairwise (fun a b => a.base ≤ b.base) := hp ▸ sortBy_sorted _ _
+  have hSA : L.pieces.Pairwise Sep := hp ▸ sortBy_sep _ hap
+  have hmem : ∀ q ∈ L.pieces, q ∈ placedPiecesW commons (ours ++ foreign) := fun q hq => hperm.subset hq
+  unfold Link.Linked.wfErrors
+  simp only [List.append_eq_nil_iff]
+  refine ⟨⟨⟨⟨⟨⟨?order, ?high⟩, ?dups⟩, ?content⟩, ?opq⟩, ?arity⟩, ?mods⟩
+  case order =>
+    apply List.filterMap_eq_nil_iff.mpr
+    intro ⟨x, y⟩ hxy
+    have hA : Sep x y := rel_of_zip_tail hSA hxy
+    simp [hA.1, hA.2]
+  case high =>
+    rw [ite_eq_left]
+    apply List.all_eq_true.mpr
+    intro q hq
+    have hk : pkey q ∈ (placedPiecesW commons (ours ++ foreign)).map pkey := List.mem_map_of_mem (hmem q hq)
+    rw [placed_keys] at hk
+    obtain ⟨p, hp', he⟩ := List.mem_map.mp hk
+    have : p.hi = q.hi := congrArg (fun x => x.2.1) he
+    simpa [← this] using hP.high p hp'
+  case dups =>
+    rw [dups_nil, List.map_nil]
+    exact (hperm.flatMap_right _).nodup_iff.mpr (placed_labels_nodup hO hF)
+  case content =>
+    apply List.filterMap_eq_nil_iff.mpr
+    intro q hq
+    rw [ite_eq_left]
+    rcases placed_cases hO hF (hmem q hq) with ⟨-, c, hc, p, hp', rfl⟩ | ⟨-, hd⟩
+    · exact hO.content c hc p hp'
+    · apply List.all_eq_true.mpr
+      intro d hdm
+      rcases hd d hdm with ⟨l, rfl⟩ | hb
+      · exact content_dir _ _ (.inl ⟨l, rfl⟩)
+      · exact content_dir _ _ (.inr hb)
+  case opq =>
+    apply List.filterMap_eq_nil_iff.mpr
+    intro q hq
+    rw [ite_eq_left]
+    rcases placed_cases hO hF (hmem q hq) with ⟨hf, -⟩ | ⟨hf, hd⟩
+    · simp [hf]
+    · simp only [hf, Bool.not_true, Bool.false_or]
+      apply List.all_eq_true.mpr
+      intro d hdm
+      rcases hd d hdm with ⟨l, rfl⟩ | hb
+      · rfl
+      · rw [hb]; rfl
+  case arity =>
+    apply List.filterMap_eq_nil_iff.mpr
+    intro ⟨g, n⟩ hx
+    simp [hext _ hx]
+  case mods =>
+    apply List.flatMap_eq_nil_iff.mpr
+    intro q hq
+    apply List.flatMap_eq_nil_iff.mpr
+    intro d hdm
+    rcases placed_cases hO hF (hmem q hq) with ⟨-, c, hc, p, hp', rfl⟩ | ⟨-, hd⟩
+    · rw [hO.noMods c hc p hp' d hdm]; rfl
+    · rcases hd d hdm with ⟨l, rfl⟩ | hb
+      · rfl
+      · rw [hb]; rfl
+
+theorem expRes_mem' {cs : List (Link.InputDefId × Link.Contribution)} {n : Label} {x : Link.InputDefId}
+    (h : Link.expectedResolution cs n = some (.regular x)) :
+    ∃ c, (x, c) ∈ cs.filter (·.2.name == n) ∧ ∀ s a, c.form ≠ .common s a := by
+  unfold Link.expectedResolution at h
+  dsimp only at h
+  split at h
+  · rename_i d c' hd
+    have hx : d = x := by injection h with h; injection h
+    subst hx
+    have : (d, c') ∈ (cs.filter (·.2.name == n)).filter (·.2.form == .strong) := by rw [hd]; simp
+    obtain ⟨h1, h2⟩ := List.mem_filter.mp this
+    refine ⟨c', h1, fun s a he => ?_⟩
+    rw [he] at h2; cases h2
+  · cases h
+  · rename_i hS
+    split at h
+    · rename_i hc
+      obtain ⟨y, hy, he⟩ := Option.map_eq_some_iff.mp h
+      have hx : y.1 = x := by injection he
+      refine ⟨y.2, by rw [← hx]; exact List.mem_of_mem_head? hy, fun s a hf => ?_⟩
+      have : (s, a) ∈ Link.commonRequests (cs.filter (·.2.name == n)) := by
+        unfold Link.commonRequests
+        exact List.mem_filterMap.mpr ⟨y, List.mem_of_mem_head? hy, by simp [hf]⟩
+      rw [hc] at this; cases this
+    · cases h
+
+/-- **A name with a regular foreign provider**: the provider's row,
+regular, at a label its component keeps. -/
+theorem foreign_provider (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) {n : Label}
+    (hn : n ∉ definedNames units) {x : Link.InputDefId}
+    (h : Link.expectedResolution (Link.linkContributions (ours ++ foreign)) n = some (.regular x)) :
+    ∃ j fc d, foreign[j]? = some fc ∧ x.comp = ours.length + j ∧ d ∈ fc.defs ∧ d.name = n ∧ d.form = .regular ∧
+      (x, d) ∈ foreignInputs units foreign ∧ n ∈ fc.labels ∧ keepsLabel units foreign j fc n = true ∧
+      Link.winningDef (ours ++ foreign) n = some (x, d) := by
+  obtain ⟨c, hc, hnc⟩ := expRes_mem' h
+  obtain ⟨j, fc, d, hfc, hx, hd, hxn, rfl, hfi⟩ := foreign_row hO hn hc
+  have hdn : d.name = n := by simpa [Link.SymDef.contribution] using (List.mem_filter.mp hc).2
+  have hdr : d.form = .regular := by
+    cases hf : d.form with
+    | regular => rfl
+    | common a => exact absurd (by simp [Link.SymDef.contribution, hf]) (hnc d.size a)
+  have hl : n ∈ fc.labels := hdn ▸ hF.defLabels fc (List.mem_of_getElem? hfc) d hd hdr
+  have hkeep : keepsLabel units foreign j fc n = true := by
+    rw [← keeps_foreign hO hF hfc]
+    unfold ErasedW Link.keepsLabel
+    rw [h]; simp [hx]
+  have hin : (x, d) ∈ Link.linkInputs (ours ++ foreign) := by
+    rw [linkInputs_split hO]; exact List.mem_append_right _ hfi
+  exact ⟨j, fc, d, hfc, hx, hd, hdn, hdr, hfi, hl, hkeep, LinkWithFacts.winningDef_of (y := (x, d)) h hin⟩
+
+theorem commonStorage_size {cs : List (Link.InputDefId × Link.Contribution)} {n : Label} {s a : Nat}
+    (h : Link.expectedResolution cs n = some (.commonStorage s a)) {y : Link.InputDefId × Link.Contribution}
+    (hy : y ∈ cs) (hyn : y.2.name = n) {s' a' : Nat} (hf : y.2.form = .common s' a') : s' ≤ s ∧ a' ≤ a := by
+  unfold Link.expectedResolution at h
+  dsimp only at h
+  split at h
+  · cases h
+  · cases h
+  · have hm : (s', a') ∈ Link.commonRequests (cs.filter (·.2.name == n)) := by
+      unfold Link.commonRequests
+      exact List.mem_filterMap.mpr ⟨y, List.mem_filter.mpr ⟨hy, by simp [hyn]⟩, by simp [hf]⟩
+    generalize hrs : Link.commonRequests (cs.filter (·.2.name == n)) = rs at h hm
+    cases rs with
+    | nil => cases hm
+    | cons r rs' =>
+      dsimp only at h
+      simp only [Option.some.injEq, Link.Resolution.commonStorage.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨LinkWithFacts.foldl_max_le (·.1) _ 0 _ hm, LinkWithFacts.foldl_max_le (·.2) _ 0 _ hm⟩
+
+/-- **A name resolving to common storage**: its allocation's piece, of
+positive size, labelled with it. -/
+theorem common_piece (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof)
+    (hP : PlacedW commons (ours ++ foreign)) {n : Label} {s a : Nat}
+    (h : Link.expectedResolution (Link.linkContributions (ours ++ foreign)) n = some (.commonStorage s a)) :
+    ∃ b, (n, s, a) ∈ Link.commonResolved (ours ++ foreign) ∧ (n, b) ∈ commons ∧ b % a = 0 ∧ 0 < s ∧
+      (n, s, 0, b) ∈ Link.commonAllocs commons (ours ++ foreign) ∧
+      cpiece n s b ∈ commonPiecesOf commons (ours ++ foreign) := by
+  obtain ⟨c, hcm, hco, d, hd, hdn⟩ := common_foreign_def hO h
+  have hmr : (n, s, a) ∈ Link.commonResolved (ours ++ foreign) := by
+    unfold Link.commonResolved
+    refine List.mem_filterMap.mpr ⟨n, List.mem_eraseDups.mpr (List.mem_map.mpr
+      ⟨d, List.mem_flatMap.mpr ⟨c, hcm, hd⟩, hdn⟩), ?_⟩
+    rw [h]
+  obtain ⟨b, hb, hba⟩ := hP.bases n s a hmr
+  have hcf : c ∈ foreign := by
+    rcases List.mem_append.mp hcm with h' | h'
+    · exact absurd h' hco
+    · exact h'
+  -- the size is positive: some foreign common of the name requests it
+  obtain ⟨y, hy, hyn, s', hf⟩ := LinkWithFacts.commonStorage_align h
+  obtain ⟨⟨zx, zd⟩, hz, rfl⟩ := List.mem_map.mp hy
+  simp only at hf hyn
+  obtain ⟨c', hc', hd', -⟩ := LinkWithFacts.linkInputs_mem hz
+  have hzc : ∃ al, zd.form = .common al ∧ s' = zd.size := by
+    unfold Link.SymDef.contribution at hf
+    cases hzf : zd.form with
+    | regular => rw [hzf] at hf; cases hw : zd.weak <;> simp [hw] at hf
+    | common al => rw [hzf] at hf; simp only [Link.Contribution.Form.common.injEq] at hf; exact ⟨al, rfl, hf.1.symm⟩
+  obtain ⟨al, hzf, rfl⟩ := hzc
+  have hc'f : c' ∈ foreign := by
+    rcases List.mem_append.mp (List.mem_of_getElem? hc') with h' | h'
+    · exact absurd (hO.regular c' h' zd hd') (by rw [hzf]; simp)
+    · exact h'
+  have hv := hF.commonValid c' hc'f zd hd'
+  unfold Link.SymDef.commonValid at hv
+  rw [hzf] at hv
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hv
+  have hsz := (commonStorage_size h hy hyn hf).1
+  have hspos : 0 < s := by omega
+  have hal : (n, s, 0, b) ∈ Link.commonAllocs commons (ours ++ foreign) := by
+    unfold Link.commonAllocs
+    refine List.mem_filterMap.mpr ⟨(n, s, a), hmr, ?_⟩
+    dsimp only
+    rw [hb, ourCommonSize_zero hO hF]
+  refine ⟨b, hmr, ?_, hba, hspos, hal, ?_⟩
+  · have : (n, b) ∈ commons.filter (·.1 == n) := by rw [hb]; simp
+    exact (List.mem_filter.mp this).1
+  · rw [cps_eq hO hF]
+    exact List.mem_flatMap.mpr ⟨_, hal, by simp [hspos]⟩
+
+/-- **Our modifiable objects are after the `.rodata` hull.** -/
+theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof)
+    (hP : PlacedW commons (ours ++ foreign))
+    (L : Link.Linked) (hp : L.pieces = Link.sortBy (·.base) (placedPiecesW commons (ours ++ foreign)))
+    (hwf : L.wfErrors = []) {c : Link.Component} (hc : c ∈ ours) {x : Label × Nat} (hx : x ∈ c.writable)
+    {a : Int64} (ha : L.addr x.1 = some a) : (L.hull .rodata).2 ≤ a.toBitVec.toNat := by
+  have hmem : ∀ {q}, q ∈ placedPiecesW commons (ours ++ foreign) → q ∈ L.pieces := fun hq => by
+    rw [hp, mem_sortBy]; exact hq
+  have hlab : ∀ {p : Link.Piece} {l : Label}, l ∈ p.labels → ∃ d ∈ p.dirs, d.directive = .label l := by
+    intro p l h
+    unfold Link.Piece.labels at h
+    obtain ⟨d, hd, hdl⟩ := List.mem_filterMap.mp h
+    refine ⟨d, hd, ?_⟩
+    split at hdl
+    · rename_i l' h'; cases hdl; exact h'
+    · cases hdl
+  rcases hO.writable c hc x hx with ⟨c', hc'm, p, hp', hk, hl⟩ | hw
+  · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc'm
+    have hq := mem_placed_comp (commons := commons) (ours_idx (foreign := foreign) hi) hp'
+    rw [eraseWith_ours hO hF hi] at hq
+    obtain ⟨d, hd, hdl⟩ := hlab hl
+    have hd0 := hO.labelSize c' hc'm p hp' d hd _ hdl
+    have : d = ⟨.label x.1, 0⟩ := by cases d; simp_all
+    exact after_of_piece hwf (hmem hq) hk (q := { p with foreign := false }) (this ▸ hd) ha
+  · have hfs := foreign_of_writable hw
+    have hnd := not_defined_of_foreign hfs
+    obtain ⟨c₀, hc₀, d₀, hd₀, hn₀⟩ := hF.defines _ hfs
+    obtain ⟨j₀, hj₀⟩ := List.mem_iff_getElem?.mp hc₀
+    obtain ⟨r, hr⟩ := res_isSome hO hF (foreign_idx hj₀) hd₀
+    rw [hn₀] at hr
+    cases r with
+    | regular y =>
+      obtain ⟨j, fc, d, hfc, hy, hd, hdn, hdr, -, hl, hkeep, -⟩ := foreign_provider hO hF hnd hr
+      obtain ⟨p, hp', hlp⟩ := List.mem_flatMap.mp hl
+      have hk := hF.writable j fc hfc p hp' x.1 hlp hkeep hw
+      have hq := mem_placed_comp (commons := commons) (foreign_idx (ours := ours) hfc) hp'
+      obtain ⟨dd, hdd, hddl⟩ := hlab hlp
+      have hdd' : dd = ⟨.label x.1, 0⟩ := by
+        rcases hF.opaqueDirs fc (List.mem_of_getElem? hfc) p hp' dd hdd with ⟨l', rfl⟩ | hb
+        · simp_all
+        · rw [hb] at hddl; cases hddl
+      have hdq : (⟨.label x.1, 0⟩ : Link.SDir) ∈ (Link.eraseWith (ours ++ foreign) (ours.length + j) p fc).dirs := by
+        unfold Link.eraseWith
+        refine List.mem_map.mpr ⟨_, hdd'.symm ▸ hdd, ?_⟩
+        dsimp only
+        have : ErasedW (ours ++ foreign) (ours.length + j) fc x.1 = false := by
+          have := keeps_foreign hO hF hfc x.1
+          rw [hkeep] at this; simpa using this
+        unfold ErasedW at this
+        rw [this]; rfl
+      exact after_of_piece hwf (hmem hq) hk hdq ha
+    | commonStorage s al =>
+      obtain ⟨b, -, -, -, -, -, hcp⟩ := common_piece hO hF hP hr
+      have hq : cpiece x.1 s b ∈ placedPiecesW commons (ours ++ foreign) := List.mem_append_right _ hcp
+      exact after_of_piece hwf (hmem hq) (.inr rfl) (by simp [cpiece]) ha
+
 end link
 
 end VerifiedCC.Main.LinkOk
