@@ -135,20 +135,6 @@ theorem symName_some {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
 
 /-! ## The functions' labels are distinct (`FuncLabelsDistinct`) -/
 
-theorem perm_insertBy {α : Type} (key : α → Nat) (x : α) : ∀ l : List α, (Link.insertBy key x l).Perm (x :: l)
-  | [] => .refl _
-  | y :: ys => by
-    unfold Link.insertBy
-    split
-    · exact .refl _
-    · exact ((perm_insertBy key x ys).cons y).trans (.swap x y ys)
-
-theorem perm_sortBy {α : Type} (key : α → Nat) : ∀ l : List α, (Link.sortBy key l).Perm l
-  | [] => .refl _
-  | x :: xs => by
-    show (Link.insertBy key x (Link.sortBy key xs)).Perm (x :: xs)
-    exact (perm_insertBy key x _).trans ((perm_sortBy key xs).cons x)
-
 /-- A function's code defines its symbol's label. -/
 theorem symLabel_mem_emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     (.label (symLabel o f.name) : Directive) ∈ emitFunc o fns fi f a := by
@@ -265,27 +251,38 @@ theorem sublist_flatMap_of_mem {α β : Type} {f : α → List β} {x : α} :
     · exact List.sublist_append_left _ _
     · exact (sublist_flatMap_of_mem h).trans (List.sublist_append_right _ _)
 
-/-- The labels of the `u`-th component, as the link places its pieces. -/
-abbrev compLabels (cs : List Link.Component) (ci : Link.Component × Nat) : List Kraken.Label :=
-  (ci.1.pieces.map fun p => Link.erase cs ci.2 p ci.1).flatMap Link.Piece.labels
+/-- The labels of the `u`-th component's pieces, if it is one of ours
+(nonforeign): the link places them unerased (`LinkOut`). -/
+abbrev compLabels (ci : Link.Component × Nat) : List Kraken.Label :=
+  if ci.1.foreign then [] else ci.1.pieces.flatMap Link.Piece.labels
 
-/-- The labels of the linked pieces, by component, are distinct. -/
-theorem compLabels_nodup {cs : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (hL : Link.link cs envRet prof = .ok L) (hwf : L.wfErrors = []) : (cs.zipIdx.flatMap (compLabels cs)).Nodup := by
-  have h1 := wf_labels_nodup hwf
-  rw [link_pieces hL] at h1
-  rw [((perm_sortBy (·.base) _).flatMap_right Link.Piece.labels).nodup_iff, List.flatMap_assoc] at h1
-  exact h1
+/-- The labels of our linked pieces, by component, are distinct. -/
+theorem compLabels_nodup {cs : List Link.Component} {L : Link.Linked}
+    (hL : LinkOut cs L) : (cs.zipIdx.flatMap compLabels).Nodup := by
+  obtain ⟨rest, hr⟩ := hL.sub
+  have h1 := wf_labels_nodup hL.wf
+  rw [(hr.flatMap_right Link.Piece.labels).nodup_iff, List.flatMap_append] at h1
+  have h2 := h1.sublist (List.sublist_append_left _ _)
+  unfold ourPieces at h2
+  rw [List.flatMap_assoc] at h2
+  have heq : (fun ci : Link.Component × Nat => List.flatMap Link.Piece.labels
+      (if ci.1.foreign = true then [] else ci.1.pieces.map fun p => { p with foreign := false })) = compLabels := by
+    funext ci
+    unfold compLabels
+    split
+    · rfl
+    · rw [List.flatMap_map]; rfl
+  rwa [heq] at h2
 
 /-- The labels of unit `u`'s functions, in order, among its component's. -/
 theorem funcs_sub_compLabels {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {foreign : List Link.Component}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hb : bases.length = objs.length)
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) (hne : un.funcs ≠ []) :
     ∃ c, (compsOf objs bases foreign)[u]? = some c ∧
-      (un.funcs.map fun f => symLabel (optsOf os u) f.name).Sublist (compLabels (compsOf objs bases foreign) (c, u)) := by
+      (un.funcs.map fun f => symLabel (optsOf os u) f.name).Sublist (compLabels (c, u)) := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
   obtain ⟨b, hbu, hc⟩ := comps_get (foreign := foreign) hb ho
   refine ⟨_, hc, ?_⟩
@@ -297,36 +294,29 @@ theorem funcs_sub_compLabels {os : List Opts} {ms : List Mx.Unit} {objs : List O
   have hpc : p ∈ (o.component b).pieces := by
     simp only [Object.component, List.mem_map]
     exact ⟨(o.sections[j], b[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
-  have hstrong : ∀ d ∈ (o.component b).defs, d.weak = false := emit_defs_strong heo
-  have herase : ((o.component b).pieces.map fun p => Link.erase (compsOf objs bases foreign) u p (o.component b)) =
-      (o.component b).pieces.map fun p => { p with foreign := false } := by
-    apply List.map_congr_left
-    intro q _
-    rw [erase_emitted hL hc hstrong]; rfl
-  show List.Sublist _ (((o.component b).pieces.map _).flatMap _)
-  rw [herase, List.flatMap_map]
-  exact hsub.trans (sublist_flatMap_of_mem (f := fun q : Link.Piece => Link.Piece.labels { q with foreign := false }) hpc)
+  show List.Sublist _ ((o.component b).pieces.flatMap _)
+  exact hsub.trans (sublist_flatMap_of_mem (f := Link.Piece.labels) hpc)
 
 /-- **The functions of the units have distinct labels**
 (`FuncLabelsDistinct`), from the link's `duplicateLabel` check: every
 function's label is in its unit's linked `.text` piece. -/
 theorem funcLabelsDistinct_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {foreign : List Link.Component} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hb : bases.length = objs.length) (hL : LinkOut (compsOf objs bases foreign) L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
     FuncLabelsDistinct os ms := by
   intro u u' un un' fi fi' f f' hu hu' hf hf' heq
   have hne : ∀ {un : Mx.Unit} {fi : Nat} {f : Mx.Func}, un.funcs[fi]? = some f → un.funcs ≠ [] := by
     intro un fi f h h'; rw [h'] at h; simp at h
-  obtain ⟨c, hc, hs⟩ := funcs_sub_compLabels he hl hb hL hcover hu (hne hf)
-  obtain ⟨c', hc', hs'⟩ := funcs_sub_compLabels he hl hb hL hcover hu' (hne hf')
-  have hx : symLabel (optsOf os u) f.name ∈ compLabels (compsOf objs bases foreign) (c, u) :=
+  obtain ⟨c, hc, hs⟩ := funcs_sub_compLabels he hl hb hcover hu (hne hf)
+  obtain ⟨c', hc', hs'⟩ := funcs_sub_compLabels he hl hb hcover hu' (hne hf')
+  have hx : symLabel (optsOf os u) f.name ∈ compLabels (c, u) :=
     hs.subset (List.mem_map.mpr ⟨f, List.mem_of_getElem? hf, rfl⟩)
-  have hy : symLabel (optsOf os u) f.name ∈ compLabels (compsOf objs bases foreign) (c', u') :=
+  have hy : symLabel (optsOf os u) f.name ∈ compLabels (c', u') :=
     heq ▸ hs'.subset (List.mem_map.mpr ⟨f', List.mem_of_getElem? hf', rfl⟩)
-  have hnd := compLabels_nodup hL hwf
+  have hnd := compLabels_nodup hL
   rw [List.nodup_iff_pairwise_ne, List.pairwise_flatMap] at hnd
   obtain ⟨hin, hpw⟩ := hnd
   have hlt : ∀ {u : Nat} {c : Link.Component}, (compsOf objs bases foreign)[u]? = some c →
@@ -372,64 +362,6 @@ theorem stackRW_of_loaded {I : X64.Image} {s₀ : MachineState} (hld : X64.Loade
   have := hld.readOnly r hr
   have := hld.order
   omega
-
-/-- The read-only ranges of a link with its RELRO ranges set to `r` (as
-`Link.link` sets them on success): the `.rodata` hull, if any, then `r`. -/
-theorem relro_set_readOnly (L : Link.Linked) (r : List (Nat × Nat)) (e : Kraken.Label) (st : Link.Linked.Stack) :
-    (({ L with relro := r, envRet := e } : Link.Linked).toImage st).readOnly =
-      (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ r := rfl
-
-/-- Setting the RELRO ranges and the return label moves no label. -/
-theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (e l : Kraken.Label) :
-    ({ L with relro := r, envRet := e } : Link.Linked).addr l = L.addr l := rfl
-
-/-- An object one of our units may modify lies outside the image's
-read-only data: the `.rodata` hull (`Link.LinkError.readOnlyObject`) and
-the kept `PT_GNU_RELRO` ranges (`Link.Linked.relroKept`, which drops
-every range such an object meets). -/
-theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (h : Link.link cs envRet prof = .ok L) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
-    {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64} (ha : L.addr l = some a)
-    (st : Link.Linked.Stack) {y : Nat} (hy1 : a.toBitVec.toNat ≤ y) (hy2 : y < a.toBitVec.toNat + n) :
-    ¬ (L.toImage st).ReadOnlyAt y := by
-  have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
-      (if b then Except.ok x else Except.error e) = Except.ok L → b ∧ x = L := by
-    intro b _ x e h
-    by_cases hb : b
-    · simp [hb] at h; exact ⟨hb, h⟩
-    · simp [hb] at h
-  unfold Link.link at h
-  obtain ⟨he, hL⟩ := key _ _ _ h
-  simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
-  have hro := he.2
-  subst hL
-  have hmem : (l, n) ∈ (cs.filter (!·.foreign)).flatMap Link.Component.writable := List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩
-  rw [relro_set_addr] at ha
-  rintro ⟨r, hr, h1, h2⟩
-  rw [relro_set_readOnly] at hr
-  simp only [List.mem_append] at hr
-  rcases hr with hr | hr
-  · split at hr
-    · simp at hr
-    · rename_i hne
-      simp only [List.mem_singleton] at hr
-      subst hr
-      simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
-      have := hro (l, n) hmem
-      simp only [ha] at this
-      split at this
-      · omega
-      · cases this
-  · -- A kept range meets no object our units may modify
-    -- (`Linked.relroKept`).
-    rw [Link.Linked.relroKept_eq] at hr
-    obtain ⟨-, hk⟩ := List.mem_filter.mp hr
-    simp only [List.all_eq_true] at hk
-    rw [Link.Linked.writableExtents_eq] at hk
-    have := hk (a.toBitVec.toNat, a.toBitVec.toNat + n)
-      (List.mem_filterMap.mpr ⟨(l, n), hmem, by rw [Option.map_eq_some_iff]; exact ⟨a, ha, rfl⟩⟩)
-    simp only [Bool.or_eq_true, decide_eq_true_eq] at this
-    omega
 
 theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.writable = (emitUnit o u alloc).writable := by
@@ -560,10 +492,10 @@ theorem emit_vols {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj
 (the loader), our modifiable objects are not (the link), and the
 environment's live allocations hold no read-only byte (`HeapRO`). -/
 theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {pl : Placement} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hb : bases.length = objs.length) (hL : LinkOut (compsOf objs bases foreign) L)
     (hld : X64.Loaded (L.toImageAs prof st) s₀) : StoreWritable (ctxOf os ms al objs L st F pl) := by
   intro h y hH hro
   unfold Mx.writable
@@ -598,7 +530,7 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
         rw [emit_writable heo]
         simp only [emitUnit, List.mem_map, List.mem_filter]
         exact ⟨g, ⟨hg, by simp [hgro]⟩, rfl⟩
-      exact link_writable_not_readOnly hL (List.mem_of_getElem? hc) rfl hw ha st hcov.1 hcov.2 hro
+      exact hL.writable _ (List.mem_of_getElem? hc) rfl hw ha st hcov.1 hcov.2 hro
   · -- the environment's live allocations
     simp only [Bool.and_eq_false_iff]
     left

@@ -138,10 +138,10 @@ theorem labelRun_disjoint {L : Link.Linked} (hwf : L.wfErrors = []) {l l' : Krak
 
 /-- A section of one of our objects, placed at its base, is a linked piece. -/
 theorem our_piece {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    {foreign : List Link.Component} {L : Link.Linked}
+    (hb : bases.length = objs.length) (hL : LinkOut (compsOf objs bases foreign) L)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    {u : Nat} {o : Obj} (ho : objs[u]? = some o) (hstrong : ∀ d ∈ o.defs, d.weak = false)
+    {u : Nat} {o : Obj} (ho : objs[u]? = some o)
     {j : Nat} (hj : j < o.sections.length) :
     ∃ b base, bases[u]? = some b ∧ b[j]? = some base ∧
       ({ foreign := false, kind := o.sections[j].kind, base, dirs := o.sections[j].dirs } : Link.Piece) ∈ L.pieces := by
@@ -152,14 +152,7 @@ theorem our_piece {objs : List Obj} {bases : List (List Nat)}
   have hpc : p ∈ (o.component b).pieces := by
     simp only [Object.component, List.mem_map]
     exact ⟨(o.sections[j], b[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
-  have hci : (o.component b, u) ∈ (compsOf objs bases foreign).zipIdx := by
-    rw [List.mem_zipIdx_iff_getElem?]; simpa using hc
-  have he := erase_emitted hL hc (fun d hd => hstrong d hd) p
-  have hmem : Link.erase (compsOf objs bases foreign) u p (o.component b) ∈ L.pieces := by
-    rw [link_pieces hL, mem_sortBy, List.mem_flatMap]
-    exact ⟨_, hci, List.mem_map.mpr ⟨p, hpc, rfl⟩⟩
-  rw [he] at hmem
-  exact hmem
+  exact hL.mem hc rfl hpc
 
 /-! ## Our defined objects -/
 
@@ -168,11 +161,11 @@ its unit's object, at base `base`), its label at an offset `sizeOf A`
 that is a multiple of `2 ^ Nat.log2 g.align`, followed by at least
 `g.size` bytes with no label. -/
 theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {foreign : List Link.Component} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hL : LinkOut (compsOf objs bases foreign) L)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
     {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
     ∃ (o : Obj) (b : List Nat) (j base : Nat) (A G C : List Link.SDir),
@@ -184,7 +177,7 @@ theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
   obtain ⟨s, hs, hk, hsa, pre, post, pad, hd, hpad⟩ := section_of_global (optsOf os u) un al hg hi
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
-  obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj
+  obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho hj
   refine ⟨o, b, j, base, pre ++ [Link.blank pad], globalSds (optsOf os u) un g items (globalKind g items == .bss), post,
     ho, hbu, hbj, by simp [List.getElem?_eq_getElem hj, hk], ?_, globalSds_noLabel _ _ _ _ _, ?_, ?_,
     by simp [List.getElem?_eq_getElem hj, hsa]⟩
@@ -196,11 +189,11 @@ theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
 piece of its kind, at an address `a` with `(a - base) % 2 ^ Nat.log2 g.align = 0`
 from the piece's base. -/
 theorem global_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {foreign : List Link.Component} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
+    (hL : LinkOut (compsOf objs bases foreign) L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
     {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
     ∃ p a, LabelRunIn L (symLabel (optsOf os u) g.name) g.size p ∧ p.foreign = false ∧ p.kind ≠ .text ∧
@@ -230,19 +223,19 @@ theorem sized_noLabel {c : Code} (h : AllI c) : ∀ d ∈ sized c, NoLabel d := 
 least one byte of instructions (its prologue and the jump to its entry
 block). -/
 theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {foreign : List Link.Component} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
+    (hL : LinkOut (compsOf objs bases foreign) L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {fi : Nat} {fn : Mx.Func} (hfn : un.funcs[fi]? = some fn) :
     ∃ p, LabelRunIn L (symLabel (optsOf os u) fn.name) 1 p ∧ p.foreign = false ∧ p.kind = .text := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
   obtain ⟨s, hs, hk, -, pre, post, hd⟩ := section_of_func (optsOf os u) un al hfn
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
-  obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj
+  obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho hj
   let c := sctxOf (optsOf os u) (funcNames un) fi fn (al fn)
   let G := sized (prologue c.toFCtx fn.params fn.pflt ++ jumpTo (blockLabel (optsOf os u) fi fn.entry))
   let C := sized (blocksCode c 0 fn.blocks ++ trampsCode c 0 fn.blocks ++ [.label (endLabel (optsOf os u) fi)]) ++ post

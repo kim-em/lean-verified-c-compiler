@@ -113,6 +113,15 @@ theorem emit_defs_strong {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignmen
   simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
   rcases hd with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
 
+/-- An emitted unit's definitions are regular: it requests no common
+storage. -/
+theorem emit_defs_regular {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) : ∀ d ∈ obj.defs, d.form = .regular := by
+  rw [(emit_ok_eq h).2.2.1]
+  intro d hd
+  simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
+  rcases hd with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+
 /-! ## A function's code in its object -/
 
 theorem lower_ofCode : ∀ (pos : Nat) (c : Code), (EItem.lower pos (EItem.ofCode c)).2 = sized c
@@ -159,33 +168,10 @@ theorem section_of_func (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
 
 /-! ## In the linked program -/
 
-/-- An emitted unit's pieces are not erased by resolution: its
-definitions are strong, so none is preempted. -/
-theorem erase_emitted {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
-    (hstrong : ∀ d ∈ c.defs, d.weak = false) (p : Link.Piece) :
-    Link.erase cs i p c = { p with foreign := c.foreign } := by
-  unfold Link.erase
-  congr 1
-  conv => rhs; rw [← List.map_id p.dirs]
-  apply List.map_congr_left
-  intro d _
-  split
-  · next l _ =>
-    have : (c.defs.any (·.name == l) && Link.preempted cs i l) = false := by
-      cases hany : c.defs.any (·.name == l)
-      · rfl
-      · obtain ⟨d', hd', hn⟩ := List.any_eq_true.mp hany
-        have hn' : d'.name = l := by simpa using hn
-        have := not_preempted hl hc hd' (hstrong d' hd')
-        rw [hn'] at this; simp [this]
-    rw [this]; rfl
-  · rfl
-
 /-- **A function's code in the linked program**: the `.text` piece of its
 unit holds it, after the unit's start label. -/
-theorem linked_func {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+theorem linked_func {cs : List Link.Component} {L : Link.Linked}
+    (hl : LinkOut cs L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     {fi : Nat} {f : Mx.Func} (hf : u.funcs[fi]? = some f) :
@@ -200,17 +186,8 @@ theorem linked_func {cs : List Link.Component} {envRet : Kraken.Label} {L : Link
   have hpc : p ∈ c.pieces := by
     rw [hcomp]; simp only [Object.component, List.mem_map]
     exact ⟨(obj.sections[j], bases[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
-  have hci : (c, i) ∈ cs.zipIdx := by
-    rw [List.mem_zipIdx_iff_getElem?]; simpa using hc
-  have hstrong : ∀ d ∈ c.defs, d.weak = false := by
-    rw [hcomp]; exact emit_defs_strong hobj
   have hfor : c.foreign = false := by rw [hcomp]; rfl
-  refine ⟨p, ?_, rfl, hk, pre, post, hd⟩
-  have hmem : Link.erase cs i p c ∈ L.pieces := by
-    rw [link_pieces hl, mem_sortBy, List.mem_flatMap]
-    exact ⟨(c, i), hci, List.mem_map.mpr ⟨p, hpc, rfl⟩⟩
-  rw [erase_emitted hl hc hstrong, hfor] at hmem
-  exact hmem
+  exact ⟨p, hl.mem hc hfor hpc, rfl, hk, pre, post, hd⟩
 
 /-- The labels of a well-formed linked program are distinct. -/
 theorem wf_labels_nodup {L : Link.Linked} (h : L.wfErrors = []) : (L.pieces.flatMap Link.Piece.labels).Nodup := by
@@ -297,6 +274,23 @@ theorem funcOf_eq {ms : List Mx.Unit} {u fi : Nat} {un : Mx.Unit} {f : Mx.Func} 
 abbrev compsOf (objs : List Obj) (bases : List (List Nat)) (foreign : List Link.Component) : List Link.Component :=
   (objs.zip bases).map (fun (o, b) => o.component b) ++ foreign
 
+/-- **The emitted units' components are strong** (`OursStrong`): every
+nonforeign component of a link of emitted objects with foreign ones has
+strong regular definitions. -/
+theorem oursStrong_compsOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
+    (hl : os.length = ms.length) (hf : ∀ c ∈ foreign, c.foreign = true) : OursStrong (compsOf objs bases foreign) := by
+  intro c hc hcf d hd
+  rcases List.mem_append.mp hc with hc | hc
+  · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.mp hc
+    obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem (List.of_mem_zip hob).1
+    have hum : u < ms.length := by rw [← objs_length os ms objs he hl]; exact hu
+    obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u ms[u] (List.getElem?_eq_getElem hum)
+    rw [List.getElem?_eq_getElem hu, Option.some.injEq] at ho'
+    rw [ho'] at hd
+    exact ⟨emit_defs_strong heo d hd, emit_defs_regular heo d hd⟩
+  · rw [hf c hc] at hcf; cases hcf
+
 theorem comps_get {objs : List Obj} {bases : List (List Nat)} {foreign : List Link.Component}
     (hb : bases.length = objs.length) {u : Nat} {o : Obj} (ho : objs[u]? = some o) :
     ∃ b, bases[u]? = some b ∧ (compsOf objs bases foreign)[u]? = some (o.component b) := by
@@ -313,9 +307,9 @@ theorem comps_get {objs : List Obj} {bases : List (List Nat)} {foreign : List Li
 /-- **Every function of the units is placed** (`FuncAt`), when the
 objects' sections are all placed (`hcover`). -/
 theorem funcAt_exists {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {foreign : List Link.Component} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hb : bases.length = objs.length) (hL : LinkOut (compsOf objs bases foreign) L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length)
     {u fi : Nat} {un : Mx.Unit} {f : Mx.Func} (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
@@ -601,10 +595,10 @@ theorem framesPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L :
 
 /-- **`FuncLabels`**, for the link's placement. -/
 theorem funcLabels {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hb : bases.length = objs.length) (hL : LinkOut (compsOf objs bases foreign) L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
     FuncLabels (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
@@ -666,10 +660,10 @@ theorem take_succ_mid {α : Type _} (D : List α) (x : α) (R : List α) :
 
 /-- **`LabelsPlaced`**, for the link's placement. -/
 theorem labelsPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hb : bases.length = objs.length) (hL : LinkOut (compsOf objs bases foreign) L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
     LabelsPlaced (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
@@ -1028,10 +1022,10 @@ theorem toNat_ofNat_lt {a : Nat} (h : a < 2 ^ 64) : (Int64.ofNat a).toBitVec.toN
 
 /-- **`Placed.plain`**, for the link's placement. -/
 theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hb : bases.length = objs.length) (hL : LinkOut (compsOf objs bases foreign) L)
     (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
     let E := ctxOf os ms al objs L st F (placementOf L os ms al)
     ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
@@ -1089,10 +1083,10 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
 
 /-- **`CodePlaced`** for the link's placement. -/
 theorem codePlaced_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hb : bases.length = objs.length) (hL : LinkOut (compsOf objs bases foreign) L)
     (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
     CodePlaced (ctxOf os ms al objs L st F (placementOf L os ms al)) where
   good := exeGood hld.link hS
@@ -1108,10 +1102,10 @@ theorem codePlaced_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
 
 /-- **`Placed`** for the link's placement. -/
 theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hb : bases.length = objs.length) (hL : LinkOut (compsOf objs bases foreign) L)
     (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
     (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f)
     (hvo : ∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) :
@@ -1244,10 +1238,10 @@ theorem placed_sub {E : ECtx} (hP : CodePlaced E) {u fi : Nat} {un : Mx.Unit} {f
 
 /-- **`TrampPlaced`** for the link's placement. -/
 theorem trampPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hb : bases.length = objs.length) (hL : LinkOut (compsOf objs bases foreign) L)
     (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
     TrampPlaced (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
   intro u un fi f l b w cc x y t fl i e hu hf hbl ht hie hne
@@ -1274,11 +1268,11 @@ theorem trampPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
 frames (`FramesPlaced`), the functions' labels (`FuncLabels`) and
 `EnvAgree`. -/
 theorem placed_ctxOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hok : ∀ m ∈ ms, m.Ok)
     (hl : os.length = ms.length) (hb : bases.length = objs.length) (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
+    (hL : LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L)
     (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
     (hD : FuncLabelsDistinct os ms) (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f)
     (hvo : ∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) :

@@ -117,21 +117,6 @@ theorem noUndefInternal_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
 
 /-! ## The linked program's directives -/
 
-/-- Resolution's erasure keeps directives placeable (a label becomes
-empty data). -/
-theorem erase_placeable {cs : List Link.Component} {i : Nat} {q : Link.Piece} {c : Link.Component}
-    (hq : ∀ d ∈ q.dirs, dirPlaceable d = true) : ∀ d ∈ (Link.erase cs i q c).dirs, dirPlaceable d = true := by
-  intro d hd
-  simp only [Link.erase, List.mem_map] at hd
-  obtain ⟨d0, hd0, rfl⟩ := hd
-  have h0 := hq d0 hd0
-  split
-  · split
-    · simp only [dirPlaceable]
-      cases d0.size <;> rfl
-    · exact h0
-  · exact h0
-
 /-- Every foreign piece of a well-formed link is opaque: labels and empty
 data only (`LinkError.notOpaque`). -/
 theorem wf_opaque {L : Link.Linked} (h : L.wfErrors = []) :
@@ -163,25 +148,19 @@ theorem obj_placeable {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
 
 /-- **Every directive of a link of emitted units is placeable.** -/
 theorem piecesPlaceable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {foreign : List Link.Component} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hf : ∀ c ∈ foreign, c.foreign = true) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hf : ∀ c ∈ foreign, c.foreign = true) (hL : LinkOut (compsOf objs bases foreign) L)
     (hwf : L.wfErrors = []) : PiecesPlaceable L := by
   intro p hp
   cases hpf : p.foreign
-  · rw [link_pieces hL, mem_sortBy, List.mem_flatMap] at hp
-    obtain ⟨⟨c, i⟩, hci, hq⟩ := hp
-    obtain ⟨q, hqc, rfl⟩ := List.mem_map.mp hq
-    have hcf : c.foreign = false := hpf
-    have hc : c ∈ compsOf objs bases foreign := by
-      rw [List.mem_zipIdx_iff_getElem?] at hci
-      exact List.mem_of_getElem? (by simpa using hci)
-    rcases List.mem_append.mp hc with hc | hc
-    · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.mp hc
+  · obtain ⟨i, c, q, hc, hcf, hqc, rfl⟩ := mem_ourPieces_iff.mp (hL.only p hp hpf)
+    rcases List.mem_append.mp (List.mem_of_getElem? hc) with hc' | hc'
+    · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.mp hc'
       simp only [Object.component, List.mem_map] at hqc
       obtain ⟨⟨sec, base⟩, hsb, rfl⟩ := hqc
-      exact erase_placeable (obj_placeable he hl (List.of_mem_zip hob).1 sec (List.of_mem_zip hsb).1)
-    · rw [hf c hc] at hcf; cases hcf
+      exact obj_placeable he hl (List.of_mem_zip hob).1 sec (List.of_mem_zip hsb).1
+    · rw [hf c hc'] at hcf; cases hcf
   · exact wf_opaque hwf p hp hpf
 
 end VerifiedCC.Proof.Emit
