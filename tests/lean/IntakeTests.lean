@@ -3754,6 +3754,27 @@ theorem vla_operands_both_float_branches :
       ["slice.vla", "slice.type"], ["slice.vla"]] := by
   decide +kernel
 
+/-- The same pairs for the other arms that pass the flag on: a `vlaExit`'s
+jump, `vlaSizeof`'s size, a `vlaBoundExpr`'s, and an operand of
+`vmPtrDiff`, `vmPtrCompoundAssign` and `vmPtrIncDec`: the `double`
+operand's `slice.type` without floats only. -/
+theorem vla_operands_float_pairs :
+    [idsOf (checkAt false (inBody #[.vlaExit #["a"] (.ret (some d0))])),
+      idsOf (checkAt true (inBody #[.vlaExit #["a"] (.ret (some d0))])),
+      idsOf (checkAt true (inBody #[.expr (ex (.vlaSizeof intQ d0) ulQ)])),
+      idsOf (checkAt false (inBody #[.expr (ex (.vlaBoundExpr "b" d0 i0) intQ)])),
+      idsOf (checkAt true (inBody #[.expr (ex (.vlaBoundExpr "b" d0 i0) intQ)])),
+      idsOf (checkAt false (inBody #[.expr (ex (.vmPtrDiff i0 d0 i0) intQ)])),
+      idsOf (checkAt true (inBody #[.expr (ex (.vmPtrDiff i0 d0 i0) intQ)])),
+      idsOf (checkAt false (inBody #[.expr (ex (.vmPtrCompoundAssign i0 d0 i0 false) intQ)])),
+      idsOf (checkAt true (inBody #[.expr (ex (.vmPtrCompoundAssign i0 d0 i0 false) intQ)])),
+      idsOf (checkAt false (inBody #[.expr (ex (.vmPtrIncDec true true i0 d0) intQ)])),
+      idsOf (checkAt true (inBody #[.expr (ex (.vmPtrIncDec true true i0 d0) intQ)]))] =
+    [["slice.vla", "slice.type"], ["slice.vla"], ["slice.vla"], ["slice.vla", "slice.type"], ["slice.vla"],
+      ["slice.vla", "slice.type"], ["slice.vla"], ["slice.vla", "slice.type"], ["slice.vla"],
+      ["slice.vla", "slice.type"], ["slice.vla"]] := by
+  decide +kernel
+
 /-- `f`'s references (`Result.refs`), which decide the used declarations
 `checkAt` checks: a callee named only in a declarator's bound or a type
 name's bound is among them. -/
@@ -3762,6 +3783,13 @@ private def fRefs? (src : String) : Option (List String) :=
 #guard (fRefs? "int g(void); int f(void) { int a[(g(), 1)]; return sizeof a; }").any (·.contains "g")
 #guard (fRefs? "int g(void); int f(void) { return (int)sizeof(int[(g(), 1)]); }").any (·.contains "g")
 #guard (fRefs? "int g(void); int f(void) { int a[2]; return sizeof a; }").any (!·.contains "g")
+-- The used-declaration check consumes them (`checkAt`): a weak `g`
+-- called only in a declarator's bound or a type name's bound is refused
+-- for its attribute (`slice.attribute`); unused, it is not.
+private def weakG : String := "int g(void) __attribute__((weak)); "
+#guard (ids? (weakG ++ "int f(void) { int a[(g(), 1)]; return sizeof a; }")).any (·.contains "slice.attribute")
+#guard (ids? (weakG ++ "int f(void) { return (int)sizeof(int[(g(), 1)]); }")).any (·.contains "slice.attribute")
+#guard ids? (weakG ++ "int f(void) { int a[2]; return sizeof a; }") == some []
 
 /-- `src` elaborated, with each `return e;` of `f`'s body replaced by the
 statements `mk e` and `return 0;`. -/
@@ -3786,6 +3814,20 @@ private def pn : String := packedS ++ "int f(struct S *p) { return p->n; }"
   (graft pn fun e => #[.expr (ex (.vmPtrCompoundAssign e i0 i0 false) intQ)]),
   (graft pn fun e => #[.expr (ex (.vmPtrIncDec true true e i0) intQ)])].all
     (·.any fun p => idsOf (check p) == ["slice.vla", "slice.member"])
+-- Each other operand of the `vmPtr*` nodes, one per probe: `vmPtrAdd`'s
+-- and `vmPtrCompoundAssign`'s index and stride, `vmPtrDiff`'s right
+-- operand and stride, `vmPtrIncDec`'s stride.
+#guard [(graft pn fun e => #[.expr (ex (.vmPtrAdd i0 e i0 false) intQ)]),
+  (graft pn fun e => #[.expr (ex (.vmPtrAdd i0 i0 e false) intQ)]),
+  (graft pn fun e => #[.expr (ex (.vmPtrCompoundAssign i0 e i0 false) intQ)]),
+  (graft pn fun e => #[.expr (ex (.vmPtrCompoundAssign i0 i0 e false) intQ)]),
+  (graft pn fun e => #[.expr (ex (.vmPtrDiff i0 e i0) intQ)]),
+  (graft pn fun e => #[.expr (ex (.vmPtrDiff i0 i0 e) intQ)]),
+  (graft pn fun e => #[.expr (ex (.vmPtrIncDec true true i0 e) intQ)])].all
+    (·.any fun p => idsOf (check p) == ["slice.vla", "slice.member"])
+-- A flexible array member (C17 6.7.2.1p18) only in a type name's bound.
+#guard (ids? "struct F { int n; int a[]; }; int f(struct F *p) { return (int)sizeof(int[p->a[0]]); }").any
+  fun r => r.contains "slice.vla" && r.contains "slice.member"
 #guard (graft pn fun _ => #[.vlaAlloc "a" i0 16, .expr (ex (.vlaSizeof intQ i0) ulQ),
   .expr (ex (.vmPtrIncDec true true i0 i0) intQ)]).any fun p =>
     (idsOf (check p)).contains "slice.vla" && !(idsOf (check p)).contains "slice.member"
@@ -3797,6 +3839,24 @@ private def pn : String := packedS ++ "int f(struct S *p) { return p->n; }"
   fun e => #[.vlaAlloc "a" e 16]).any fun p => idsOf (check p) == ["slice.vla", "slice.builtin-rmw"]
 #guard (graft "int f(void) { int i = 0; return (i + __builtin_add_overflow(5, 0, &i), 2); }"
   fun e => #[.vlaAlloc "a" e 16]).any fun p => idsOf (check p) == ["slice.vla"]
+
+-- The confinement the passes forward (`conf`): the address of a union's
+-- member passed to an external `peek` only in a declarator's bound, a
+-- `vlaExit` return or an allocation's size is `slice.union-addr`; to a
+-- static `peek` that only reads through it, it is not.
+private def uS : String := "union U { int i; short s; } u; "
+private def extPeek : String := uS ++ "int peek(int *p); "
+private def stPeek : String := uS ++ "static int peek(int *p) { return *p; } "
+private def boundPeek : String := "int f(void) { int a[peek(&u.i) + 1]; a[0] = 0; return a[0]; }"
+private def exitPeek : String := "int f(int n) { int a[n]; a[0] = 1; return peek(&u.i); }"
+private def allocPeek (pre : String) : Option Program :=
+  graft (pre ++ "int f(void) { return peek(&u.i) + 1; }") fun e => #[.vlaAlloc "a" e 16]
+#guard (ids? (extPeek ++ boundPeek)).any (·.contains "slice.union-addr")
+#guard (ids? (stPeek ++ boundPeek)).any fun r => r.contains "slice.vla" && !r.contains "slice.union-addr"
+#guard (ids? (extPeek ++ exitPeek)).any (·.contains "slice.union-addr")
+#guard (ids? (stPeek ++ exitPeek)).any fun r => r.contains "slice.vla" && !r.contains "slice.union-addr"
+#guard (allocPeek extPeek).any fun p => idsOf (check p) == ["slice.vla", "slice.union-addr"]
+#guard (allocPeek stPeek).any fun p => idsOf (check p) == ["slice.vla"]
 
 /-- `&i`. -/
 private def addrI : Expr :=
@@ -3880,6 +3940,20 @@ private def vmCallSrc : String :=
 #guard retWrites? vmCallSrc == some [(some (true, "p"), true)]
 #guard retWrites? "int g(void); int f(int n) { int a[2][n]; int (*p)[n] = a; return ((p += 1) != a) + 1; }" ==
   some [(some (true, "p"), false)]
+-- A call in the update's own operand (`*(one(), &p)`, C17 6.5.17p2,
+-- 6.5.2.2p10) may run when its write does (`reach`); through `*&p` there
+-- is none. Both update constructors.
+private def vmPre : String := "int one(void); int f(int n) { int a[2][n]; int (*p)[n] = a; return "
+#guard retWrites? (vmPre ++ "((*(one(), &p))++ != a); }") == some [(none, true)]
+#guard retWrites? (vmPre ++ "((*&p)++ != a); }") == some [(some (false, "p"), false)]
+#guard retWrites? (vmPre ++ "((*(one(), &p)) += 1) != a; }") == some [(none, true)]
+#guard retWrites? (vmPre ++ "((*&p) += 1) != a; }") == some [(some (false, "p"), false)]
+-- A call-free nested update's access is among those no call may run with
+-- (`FullFacts.accsN`); at the root, it is not counted.
+#guard (ExprNode.facts uCs [] true (.vmPtrIncDec true true vpLv i0)).accsN == [(pAcc, 1)]
+#guard (ExprNode.facts uCs [] true (.vmPtrCompoundAssign vpLv i0 i0 false)).accsN == [(pAcc, 1)]
+#guard (ExprNode.facts uCs [] true (.vmPtrIncDec true true vpLv i0) true).accsN == []
+#guard (ExprNode.facts uCs [] true (.vmPtrCompoundAssign vpLv i0 i0 false) true).accsN == []
 
 /-! ### `prune` keeps the backing global of a retained `vmStatic` marker
 
@@ -3928,3 +4002,15 @@ private def markerOnly? (src : String) : Option (List String × Bool) :=
 #guard prunedVm? (vmStaticHdrNested "int f(void) { return h(1); }\n") ==
   some (["p.1"], true, ["slice.type", "slice.expr"])
 #guard prunedVm? (vmStaticHdrNested "int f(void) { return 0; }\n") == some ([], true, [])
+-- The marker in a statement expression of a local's initialiser, and of a
+-- compound literal's (`initVmStatics`).
+private def vmStaticHdrIn (body caller : String) : String :=
+  "# 1 \"/usr/include/h.h\" 1 3\n" ++ "static inline int h(int n) { " ++ body ++ " }\n" ++ "# 2 \"t.c\" 2\n" ++ caller
+private def initBody : String := "int x = ({ typedef int Row[n]; static Row *p; n; }); return x;"
+private def litBody : String := "return (int){ ({ typedef int Row[n]; static Row *p; n; }) };"
+#guard prunedVm? (vmStaticHdrIn initBody "int f(void) { return h(1); }\n") ==
+  some (["p.1"], true, ["slice.type", "slice.expr"])
+#guard prunedVm? (vmStaticHdrIn litBody "int f(void) { return h(1); }\n") ==
+  some (["p.2"], true, ["slice.type", "slice.expr"])
+#guard prunedVm? (vmStaticHdrIn initBody "int f(void) { return 0; }\n") == some ([], true, [])
+#guard prunedVm? (vmStaticHdrIn litBody "int f(void) { return 0; }\n") == some ([], true, [])
