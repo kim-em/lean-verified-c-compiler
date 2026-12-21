@@ -41,7 +41,7 @@ elab "hv_sat" : tactic => withMainContext do
   let names : Array Name := #[
     `VerifiedCC.Proof.CStep.hv_reveal, `VerifiedCC.Proof.CStep.hv_expose, `VerifiedCC.Proof.CStep.hv_share,
     `VerifiedCC.Proof.CStep.hv_ptrToInt, `VerifiedCC.Proof.CStep.hv_sameObj, `VerifiedCC.Proof.CStep.hv_zeroPick,
-    `VerifiedCC.Proof.CStep.hv_exposeFrags, `VerifiedCC.Proof.CStep.hv_revealPtr,
+    `VerifiedCC.Proof.CStep.hv_revealDead, `VerifiedCC.Proof.CStep.hv_exposeFrags, `VerifiedCC.Proof.CStep.hv_revealPtr,
     `VerifiedCC.Proof.CStep.hv_revealFrags, `VerifiedCC.Proof.CStep.hv_decode, `VerifiedCC.Proof.CStep.hv_load,
     `VerifiedCC.Proof.CStep.hv_loadChar, `VerifiedCC.Proof.CStep.hv_pickAt, `VerifiedCC.Proof.CStep.hv_loadV,
     `VerifiedCC.Proof.CStep.hv_store, `VerifiedCC.Proof.CStep.hv_initialise, `VerifiedCC.Proof.CStep.hv_loadAgg,
@@ -49,7 +49,7 @@ elab "hv_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.hv_exposeStep, `VerifiedCC.Proof.CStep.hv_exposeClosure,
     `VerifiedCC.Proof.CStep.hv_revealMore, `VerifiedCC.Proof.CStep.hv_readOK,
     `VerifiedCC.Proof.CStep.hv_envOps,
-    `VerifiedCC.Proof.CStep.hv_aLoad, `VerifiedCC.Proof.CStep.hv_aStore, `VerifiedCC.Proof.CStep.hv_aRmw, `VerifiedCC.Proof.CStep.hv_aCasFail, `VerifiedCC.Proof.CStep.hv_casWriteBack, `VerifiedCC.Proof.CStep.hv_bfRead, `VerifiedCC.Proof.CStep.hv_bfWrite, `VerifiedCC.Proof.CStep.hv_vaPtrField, `VerifiedCC.Proof.CStep.hv_vaListGet, `VerifiedCC.Proof.CStep.hv_conv, `VerifiedCC.Proof.CStep.hv_toAbi, `VerifiedCC.Proof.CStep.hv_volAbi, `VerifiedCC.Proof.CStep.hv_toAbiList, `VerifiedCC.Proof.CStep.hv_ofAbi, `VerifiedCC.Proof.CStep.hv_ofAbiList, `VerifiedCC.Proof.CStep.hvf_allocTls,
+    `VerifiedCC.Proof.CStep.hv_aLoad, `VerifiedCC.Proof.CStep.hv_aStore, `VerifiedCC.Proof.CStep.hv_aRmw, `VerifiedCC.Proof.CStep.hv_aCasFail, `VerifiedCC.Proof.CStep.hv_casWriteBack, `VerifiedCC.Proof.CStep.hv_bfRead, `VerifiedCC.Proof.CStep.hv_bfWrite, `VerifiedCC.Proof.CStep.hv_vaPtrField, `VerifiedCC.Proof.CStep.hv_vaListGet, `VerifiedCC.Proof.CStep.hv_vaListGetFp, `VerifiedCC.Proof.CStep.hv_conv, `VerifiedCC.Proof.CStep.hv_toAbi, `VerifiedCC.Proof.CStep.hv_volAbi, `VerifiedCC.Proof.CStep.hv_toAbiList, `VerifiedCC.Proof.CStep.hv_ofAbi, `VerifiedCC.Proof.CStep.hv_ofAbiList, `VerifiedCC.Proof.CStep.hvf_allocTls,
     `VerifiedCC.Proof.CStep.hv_allocLocals, `VerifiedCC.Proof.CStep.hv_enter, `VerifiedCC.Proof.CStep.hv_inArgs, `VerifiedCC.Proof.CStep.hv_bindParams, `VerifiedCC.Proof.CStep.hv_toAbiRet, `VerifiedCC.Proof.CStep.hv_ofAbiRet, `VerifiedCC.Proof.CStep.hv_asmShare, `VerifiedCC.Proof.CStep.hv_asmOps, `VerifiedCC.Proof.CStep.hv_asmArgs, `VerifiedCC.Proof.CStep.hv_asmStores,
     `VerifiedCC.Proof.CStep.hv_atomicRMWNew, `VerifiedCC.Proof.CStep.hv_atomicSame, `VerifiedCC.Proof.CStep.hv_atomicStep, `VerifiedCC.Proof.CStep.hv_red, `VerifiedCC.Proof.CStep.hv_revealPick, `VerifiedCC.Proof.CStep.hv_redStar, `VerifiedCC.Proof.CStep.hv_volRMW, `VerifiedCC.Proof.CStep.hv_volStep, `VerifiedCC.Proof.CStep.hv_atomicVolStep,
     `VerifiedCC.Proof.CStep.hv_argStrs, `VerifiedCC.Proof.CStep.hv_argsMem]
@@ -122,6 +122,8 @@ macro "hv_close" : tactic => `(tactic| first | rfl | (simp_all; done) | omega)
 
 theorem hv_reveal {m m' : Mem} {b a} (h : Reveal m b m' a) : m'.handoffViews = m.handoffViews := by
   cases h <;> rfl
+theorem hv_revealDead {m m' : Mem} {p} (h : RevealDead m p m') : m'.handoffViews = m.handoffViews := by
+  cases h <;> rfl
 theorem hv_revealMore {m m' : Mem} (h : RevealMore m m') : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
 theorem hv_expose {m m' : Mem} {b a} (h : Expose m b m' a) : m'.handoffViews = m.handoffViews := by
@@ -187,6 +189,8 @@ theorem hv_bfWrite {m m' : Mem} {bf b o x} (h : Mem.BFWrite m bf b o x m') : m'.
 theorem hv_vaPtrField {m m' : Mem} {bs q} (h : VaPtrField m bs m' q) : m'.handoffViews = m.handoffViews := by
   cases h <;> hv_sat <;> hv_close
 theorem hv_vaListGet {m m' : Mem} {p b off gp ovf reg} (h : VaListGet m p b off m' gp ovf reg) : m'.handoffViews = m.handoffViews := by
+  cases h <;> hv_sat <;> hv_close
+theorem hv_vaListGetFp {m m' : Mem} {p b off fo ovf reg} (h : VaListGetFp m p b off m' fo ovf reg) : m'.handoffViews = m.handoffViews := by
   cases h <;> hv_sat <;> hv_close
 theorem hv_conv {T P} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close

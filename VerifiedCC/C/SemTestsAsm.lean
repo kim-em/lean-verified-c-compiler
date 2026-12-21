@@ -1502,7 +1502,7 @@ theorem asm_unplaced_not_ub (log : List Event) (k : Cont) (a : Act) :
 def dmem : Mem :=
   { blocks := fun b => if b = 0 then
         some { blkAt 0 (intBytes 0) (alive := false) with addr := none, born := 0, died := some 1 } else none,
-    next := 1, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A block whose contract asks that `z` have no recorded address. -/
 def unrecSpec : EnvSpec :=
