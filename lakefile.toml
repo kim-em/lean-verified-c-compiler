@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests", "DriverFixtureTests", "FrozenKernelFixtureTests", "TrackerTheorems"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests", "IntakeFixtureTests", "AcceptFixtureTests", "LinkImageFixtureTests", "DriverFixtureTests", "FrozenKernelFixtureTests", "TrackerTheorems"]
 
 [[require]]
 name = "Kraken"
@@ -108,18 +108,22 @@ roots = ["FrozenTests", "SystemFilesTests", "ImageCertTests", "DriverPlanTests",
 # those files (`input_dir`, `input_file`). Lake mixes a library's needs
 # into each of its modules' trace, so a change to the files' bytes gives
 # the modules another trace, which Lake elaborates unless it has a result
-# for that trace already. Lake gives a module the last declared library that has
-# it, so these come after `VerifiedCC`; `Tests` no longer has their
-# roots. A module that comes to read another file needs it added here.
+# for that trace already. Lake gives a module the last declared library
+# that has it, so these come after `VerifiedCC`; `Tests` no longer has
+# their roots. They are default targets, and no module of another
+# library imports theirs (the `VerifiedCC.lean` root does not), so the
+# libraries' imports have no cycle (`:shared` follows them) and each
+# library's `:static` has the modules its own need. A module that comes
+# to read another file needs it added here, in a library of this kind.
 #
 # Hashes are of the bytes (`text = false`): the frontend reads a CRLF
 # file otherwise than its LF form. An `input_dir` trace is its files'
 # hashes in path order, not their names, so a reader of a directory
 # reads all of its C files at any depth (`LowerTests.cFilesUnder`), as
 # the `input_dir` does, and a file a test opens or treats by its name (by
-# its exact path: LowerTests's `profileOnly`) is an `input_file`, whose
-# build fails when it is renamed away. The inputs
-# are assumed not to change while Lake builds.
+# its exact path: SliceCorpusTests's `profileOnly`) is an `input_file`,
+# whose build fails when it is renamed away. The inputs are assumed not
+# to change while Lake builds.
 
 [[input_dir]]
 name = "intake-accept"
@@ -254,7 +258,7 @@ path = "tests/lean/frozen-kernel/sys/sh.h"
 # two of `profileOnly`.
 [[lean_lib]]
 name = "IntakeFixtureTests"
-roots = ["VerifiedCC.IR.Lc.LowerTests"]
+roots = ["VerifiedCC.IR.Lc.SliceCorpusTests"]
 needs = ["intake-accept", "intake-reject", "intake-reject-atomic-lock-free", "intake-reject-atomic-struct"]
 
 # `checkPipeline`, `checkAccept`: tests/intake/accept/**/*.c.
