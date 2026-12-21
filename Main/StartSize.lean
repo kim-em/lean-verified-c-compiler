@@ -135,7 +135,7 @@ theorem sym_source {s : C.Sym} (hs : s ∈ (srcL ps).syms) :
   rcases List.mem_append.1 hs with hs | hs
   · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 hs
     obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
-    exact .inl ⟨g, hg, hk, rfl⟩
+    exact .inl ⟨g, hg, by simpa [kept] using hk, rfl⟩
   · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 hs
     obtain ⟨hf, hk⟩ := List.mem_filter.1 hf
     exact .inr ⟨f, hf, hk, rfl⟩
@@ -197,11 +197,11 @@ end
 /-- **`startSize`**: under the premises of `bridge_init`, the startup
 block of every symbol of the linked source has the symbol's size in the
 units after the passes (`Bridge.symsOf`). -/
-theorem startSize : ∀ (prof : VerifiedCC.Target.Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    StartPremises prof units lcs objs bases foreign envRet L st s₀ →
+theorem startSize : ∀ (prof : VerifiedCC.Target.Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases commons foreign envRet L st s₀,
+    StartPremises prof units lcs objs bases commons foreign envRet L st s₀ →
     ∀ s ∈ (srcOf .x86_64_linux units).syms, ∀ blk, C.InitBlock (srcOf .x86_64_linux units) s blk →
       (s, blk.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
-  intro prof units lcs objs bases foreign envRet L st s₀ hP
+  intro prof units lcs objs bases commons foreign envRet L st s₀ hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hP.1.1
   exact startSize_of hl hP.2.2.2.2.2.2.1
 

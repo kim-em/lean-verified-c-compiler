@@ -10,6 +10,7 @@ import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Proof.Emit.WfSim
 import VerifiedCCSpec.Target.X64.Abi
+import VerifiedCC.Proof.Emit.LinkOut
 
 /-!
 # The shape of `Emit.correct`
@@ -1040,14 +1041,14 @@ discharges it from the layout's well-formedness
 (`Bridge.FlatLayout.WF.volB_stack`). -/
 def EmitCorrectStatement : Prop :=
   ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (bases : List (List Nat))
-    (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
+    (foreign : List Link.Component) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) (s₀ : MachineState),
     (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
     (∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) →
     os.length = ms.length → bases.length = objs.length →
     (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     (∀ c ∈ foreign, c.foreign = true) →
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
+    LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L →
     Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
     (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
     RefinesBy (Abi.EvMatch ⟨Open.addrNat L, Open.volRangesOf L st F⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
@@ -1059,20 +1060,20 @@ obligations for every link of emitted units. The obligations may assume
 `writeWZext` proves (lane D's 6a8cbd8). -/
 theorem correct_of_sims (hw : WriteWZext)
     (h : WriteWZext → ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
-      (bases : List (List Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (bases : List (List Nat)) (foreign : List Link.Component) (L : Link.Linked)
       (st : Link.Linked.Stack) (F : Open.Iface) (s₀ : MachineState),
       (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
       (∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) →
       os.length = ms.length → bases.length = objs.length →
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
-      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
+      LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L →
       Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
       (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
       ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement := by
-  intro prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo
-  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo
+  intro prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo
+  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo
   exact correct_of_sim hs (ctx_top os ms al objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

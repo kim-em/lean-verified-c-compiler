@@ -276,17 +276,16 @@ theorem mem_addrsFrom {d : Target.Link.SDir} : ∀ {ds : List Target.Link.SDir} 
 
 /-- The names a defined global's address words refer to have addresses:
 the loaded words are its directives' bytes (`Link.InitMem.bytes`). -/
-theorem addr_items_sym {cs : List Target.Link.Component} {envRet : Kraken.Label} {L : Target.Link.Linked}
-    (hl : Target.Link.link cs envRet prof = .ok L) {mem : Nat → Option (BitVec 8)} (hI : Target.Link.InitMem L mem)
+theorem addr_items_sym {cs : List Target.Link.Component} {L : Target.Link.Linked}
+    (hl : Proof.Emit.LinkOut cs L) {mem : Nat → Option (BitVec 8)} (hI : Target.Link.InitMem L mem)
     {i : Nat} {c : Target.Link.Component} (hc : cs[i]? = some c)
     {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     {g : Lc.Global} {items : Array DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
-    (hkeep : (c.defs.any (·.name == symLabel o g.name) && Target.Link.preempted cs i (symLabel o g.name)) = false)
     (hnb : globalKind g items ≠ .bss) :
     ∀ s off, DataItem.addr s off ∈ items.toList → (Proof.Emit.symNat L (refLabel o u s)).isSome := by
   intro s off hm
-  obtain ⟨p, hp, hf, hk, -, pre, post, hd, -⟩ := Proof.Emit.linked_global hl hc hobj hcomp hlen hg hi hkeep
+  obtain ⟨p, hp, hf, hk, -, pre, post, hd, -⟩ := Proof.Emit.linked_global hl hc hobj hcomp hlen hg hi
   have hk' : p.kind = .rodata ∨ p.kind = .data := by
     rw [hk]; revert hnb; unfold globalKind; split
     · simp
@@ -611,11 +610,11 @@ open DataImageProof in
 (`Lower.strGlobal`, of `.int` items) is loaded at its address, and holds
 the literal's code units (`C.StrBlock`, `C.unitBytes`). -/
 theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List Obj}
-    {bases : List (List Nat)} {foreign : List Target.Link.Component} {envRet : Kraken.Label} {L : Target.Link.Linked}
+    {bases : List (List Nat)} {foreign : List Target.Link.Component} {L : Target.Link.Linked}
     {st : Target.Link.Linked.Stack} {s₀ : MachineState} {m₀ : C.Mem}
     (hp : Pipeline units lcs objs) (hblen : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hlink : Target.Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
+    (hlink : Proof.Emit.LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L)
     (hld : VerifiedCC.Target.Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
     (hlow : (units.map (·.2)).mapM lower = .ok lcs) (hm₀ : C.InitMem (srcOf .x86_64_linux units) m₀)
     {b : Nat} {s : C.Sym} {blk : C.Block} {a i : Nat}
@@ -645,18 +644,8 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
   obtain ⟨obj, hobj', heo⟩ := Proof.Emit.objs_get _ _ _ he hlen x.1 _ hu
   obtain ⟨bc, hbc, hc⟩ := Proof.Emit.comps_get (foreign := foreign) hblen hobj'
   have hlen' : obj.sections.length ≤ bc.length := by have := hbs x.1 obj bc hobj' hbc; omega
-  have hkeep : ((obj.component bc).defs.any (·.name == symLabel (Proof.Emit.optsOf (units.map (·.1)) x.1)
-      (Lower.strGlobal Target.x86_64_linux x.2).name) &&
-      Target.Link.preempted (Proof.Emit.compsOf objs bases foreign) x.1
-        (symLabel (Proof.Emit.optsOf (units.map (·.1)) x.1) (Lower.strGlobal Target.x86_64_linux x.2).name)) = false := by
-    cases hany : (obj.component bc).defs.any (·.name == symLabel (Proof.Emit.optsOf (units.map (·.1)) x.1)
-        (Lower.strGlobal Target.x86_64_linux x.2).name)
-    · rfl
-    · obtain ⟨d, hd, hdn⟩ := List.any_eq_true.1 hany
-      have := Proof.Emit.not_preempted hlink hc hd (Proof.Emit.emit_defs_strong heo d hd)
-      rw [beq_iff_eq.1 hdn] at this; simp [this]
   obtain ⟨A, hA, hnbss, hbss⟩ := Proof.Emit.Emit.data_of hlink hld.link.init
-    (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi hkeep
+    (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi
   have hsa : (Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr ⟨some x.1, x.2.symbol⟩ = some A := by
     rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu (globals_ms_mem hy) hyi]; rfl
   rw [ha] at hsa; cases hsa
@@ -734,8 +723,9 @@ open DataImageProof in
 /-- **Piece 3**: the loaded flat memory is the startup memory's data
 image. -/
 theorem dataImagePiece : DataImagePiece := by
-  intro prof units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh hok
-  obtain ⟨hp, hblen, hbs, -, -, hlink, hwf, hld⟩ := hP
+  intro prof units lcs objs bases commons foreign envRet L st s₀ m₀ hP hm₀ hsh hok
+  obtain ⟨hp, hblen, hbs, -, hf, hl, hwf, hld⟩ := hP
+  have hlink := linkOut_of_pipeline hp hf hl
   intro b s blk a i hs hb hobj ha hi
   have hlow : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hsyms : IR.Cfg.syms (middles (units.map (·.1)) lcs) = (srcOf .x86_64_linux units).statics := by
@@ -779,16 +769,8 @@ theorem dataImagePiece : DataImagePiece := by
     obtain ⟨obj, hobj', heo⟩ := Proof.Emit.objs_get _ _ _ he hlen u _ hu
     obtain ⟨bc, hbc, hc⟩ := Proof.Emit.comps_get (foreign := foreign) hblen hobj'
     have hlen' : obj.sections.length ≤ bc.length := by have := hbs u obj bc hobj' hbc; omega
-    have hkeep : ((obj.component bc).defs.any (·.name == symLabel (Proof.Emit.optsOf (units.map (·.1)) u) y.name) &&
-        Target.Link.preempted (Proof.Emit.compsOf objs bases foreign) u
-          (symLabel (Proof.Emit.optsOf (units.map (·.1)) u) y.name)) = false := by
-      cases hany : (obj.component bc).defs.any (·.name == symLabel (Proof.Emit.optsOf (units.map (·.1)) u) y.name)
-      · rfl
-      · obtain ⟨d, hd, hdn⟩ := List.any_eq_true.1 hany
-        have := Proof.Emit.not_preempted hlink hc hd (Proof.Emit.emit_defs_strong heo d hd)
-        rw [beq_iff_eq.1 hdn] at this; simp [this]
     obtain ⟨A, hA, hnbss, hbss⟩ := Proof.Emit.Emit.data_of hlink hld.link.init
-      (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi hkeep
+      (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi
     have hsa : (Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some A := by
       rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu (globals_ms_mem hy) hyi, hyn, symOfRef_refOf', hsym]
     rw [ha] at hsa; cases hsa
@@ -819,7 +801,7 @@ theorem dataImagePiece : DataImagePiece := by
           · simp
       have h0 : bs[i] = .int 0 := zeros_bytes _ hz hcl _ (by rw [← hbsf]; exact List.getElem_mem hil)
       exact ⟨0, hbss hk i (Nat.lt_of_lt_of_le hi' (Nat.le_max_right _ _)), by rw [hci, h0]; rfl⟩
-    · have hsome := addr_items_sym hlink hld.link.init hc heo rfl hlen' (globals_ms_mem hy) hyi hkeep hk
+    · have hsome := addr_items_sym hlink hld.link.init hc heo rfl hlen' (globals_ms_mem hy) hyi hk
       have haddr : ∀ sy off b', DataItem.addr sy off ∈ ((g.init.map (·.flat)).getD #[.zeros y.size]).toList →
           (srcOf .x86_64_linux units).resolve u sy = some b' → 0 ≤ off ∧
           ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceOf .x86_64_linux units)) b' = some a ∧

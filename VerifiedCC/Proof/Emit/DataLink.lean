@@ -6,6 +6,7 @@ import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Proof.Emit.Data
 import VerifiedCC.Proof.Emit.Total
 import VerifiedCC.Proof.Emit.Run
+import VerifiedCC.Proof.Emit.LinkOut
 
 /-!
 # Emission: the data of a linked image (`Emit.data`)
@@ -30,8 +31,9 @@ The steps:
   are `globalBytes`.
 * **Its section** (`section_of_global`) and **its piece**
   (`linked_global`): the global's directives are in the model section of
-  its kind, which the link places, with labels only erased where a
-  definition is preempted (`not_preempted`: never a strong one).
+  its kind, which the link places unerased (`LinkOut`: our components'
+  definitions are strong and regular, so resolution erases none of our
+  labels).
 * **Its address** (`labelPlacement`): in a well-formed linked program a
   label is at its piece's base plus the size of the directives before
   it.
@@ -495,31 +497,8 @@ theorem mem_sortBy {α : Type} (key : α → Nat) (y : α) :
     simp only [Link.sortBy] at this
     simp [this]
 
-theorem link_pieces {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (h : Link.link cs envRet prof = .ok L) :
-    L.pieces = Link.sortBy (·.base)
-      (cs.zipIdx.flatMap fun (c, i) => c.pieces.map fun p => Link.erase cs i p c) := by
-  have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
-      (if b then Except.ok x else Except.error e) = Except.ok L → L = x := by
-    intro b _ x e h
-    by_cases hb : b
-    · simp only [hb, ite_true, Except.ok.injEq] at h; exact h.symm
-    · simp [hb] at h
-  unfold Link.link at h
-  rw [key _ _ _ h]
-
 /-- A directive that is no label. -/
 def NoLabel (d : Link.SDir) : Prop := ∀ l, d.directive ≠ .label l
-
-theorem erase_dirs_noLabel (cs : List Link.Component) (i : Nat) (c : Link.Component)
-    (d : Link.SDir) (hd : NoLabel d) :
-    (match d.directive with
-      | .label l => if c.defs.any (·.name == l) && Link.preempted cs i l then
-          (⟨.byteArray ByteArray.empty, d.size⟩ : Link.SDir) else d
-      | _ => d) = d := by
-  split
-  · next l h => exact absurd h (hd l)
-  · rfl
 
 theorem globalSds_noLabel (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
     (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) : ∀ d ∈ globalSds o u g items bss, NoLabel d := by
@@ -535,29 +514,14 @@ theorem globalSds_noLabel (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Gl
     · simp only [List.mem_singleton] at hd; subst hd; simp [Link.blank]
     · cases hd
 
-theorem sizeOf_map_erase (cs : List Link.Component) (i : Nat) (c : Link.Component) (ds : List Link.SDir) :
-    sizeOf (ds.map fun d => match d.directive with
-      | .label l => if c.defs.any (·.name == l) && Link.preempted cs i l then
-          (⟨.byteArray ByteArray.empty, d.size⟩ : Link.SDir) else d
-      | _ => d) = sizeOf ds := by
-  induction ds with
-  | nil => rfl
-  | cons d ds ih =>
-    rw [List.map_cons, sizeOf_cons, sizeOf_cons, ih]
-    congr 1
-    split
-    · split <;> rfl
-    · rfl
-
 /-- **A defined global in the linked program**: one of our units' pieces
 holds, after the global's label at offset `sizeOf pre`, its directives
 `globalSds`. -/
-theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+theorem linked_global {cs : List Link.Component} {L : Link.Linked}
+    (hl : LinkOut cs L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
-    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
-    (hkeep : (c.defs.any (·.name == symLabel o g.name) && Link.preempted cs i (symLabel o g.name)) = false) :
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
     ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind = globalKind g items ∧
       (∃ (j : Nat) (s : ObjSection), obj.sections[j]? = some s ∧ bases[j]? = some p.base ∧ s.align = secAlign u (globalKind g items)) ∧
       ∃ pre post, p.dirs = pre ++ ⟨.label (symLabel o g.name), 0⟩ ::
@@ -572,41 +536,14 @@ theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
   have hpc : p ∈ c.pieces := by
     rw [hcomp]; simp only [Object.component, List.mem_map]
     exact ⟨(obj.sections[j], bases[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
-  have hci : (c, i) ∈ cs.zipIdx := by
-    rw [List.mem_zipIdx_iff_getElem?]; simpa using hc
-  refine ⟨Link.erase cs i p c, ?_, ?_, ?_, ⟨j, obj.sections[j], List.getElem?_eq_getElem _, by simp [Link.erase, p, List.getElem?_eq_getElem hjb], ?_⟩, ?_⟩
-  · rw [link_pieces hl, mem_sortBy, List.mem_flatMap]
-    exact ⟨(c, i), hci, List.mem_map.mpr ⟨p, hpc, rfl⟩⟩
-  · simp [Link.erase, hcomp, Object.component]
-  · simpa [Link.erase] using hk
-  · rw [hsa]
-  · let f : Link.SDir → Link.SDir := fun d => match d.directive with
-      | .label l => if c.defs.any (·.name == l) && Link.preempted cs i l then
-          (⟨.byteArray ByteArray.empty, d.size⟩ : Link.SDir) else d
-      | _ => d
-    have hfs : ∀ d, (f d).size = d.size := by
-      intro d; simp only [f]; split
-      · split <;> rfl
-      · rfl
-    have hsz : ∀ l : List Link.SDir, sizeOf (l.map f) = sizeOf l := by
-      intro l; induction l with
-      | nil => rfl
-      | cons d l ih => rw [List.map_cons, sizeOf_cons, sizeOf_cons, ih, hfs]
-    refine ⟨pre.map f ++ [f (Link.blank pad)], post.map f, ?_, ?_⟩
-    rotate_left
-    · rw [sizeOf_append, hsz, show sizeOf [f (Link.blank pad)] = pad by
-        simp only [sizeOf, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, hfs]; rfl]
-      exact hpad
-    have hG : (globalSds o u g items (globalKind g items == .bss)).map f = globalSds o u g items (globalKind g items == .bss) := by
-      conv => rhs; rw [← List.map_id (globalSds o u g items _)]
-      apply List.map_congr_left
-      intro d hd
-      exact erase_dirs_noLabel cs i c d (globalSds_noLabel o u g items _ d hd)
-    have hlab : f ⟨.label (symLabel o g.name), 0⟩ = ⟨.label (symLabel o g.name), 0⟩ := by
-      simp only [f, hkeep]; rfl
-    show p.dirs.map f = _
-    simp only [p, hd, List.map_append, List.map_cons, hlab, hG]
-    simp
+  have hfor : c.foreign = false := by rw [hcomp]; rfl
+  refine ⟨p, hl.mem hc hfor hpc, rfl, hk, ⟨j, obj.sections[j], List.getElem?_eq_getElem _, by simp [p, List.getElem?_eq_getElem hjb], hsa⟩,
+    pre ++ [Link.blank pad], post, ?_, ?_⟩
+  · show obj.sections[j].dirs = _
+    rw [hd]; simp
+  · rw [sizeOf_append, show sizeOf [Link.blank pad] = pad from by
+      simp only [sizeOf, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]; rfl]
+    exact hpad
 
 /-! ## Permissions -/
 
@@ -803,7 +740,7 @@ theorem sizeOf_globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Glo
     split <;> simp [sizeOf, Link.blank] <;> omega
 
 /-- **`Emit.data`** (COMPILER-ARCH.md, section 3.5; for lane C's
-`Bridge.init`). In a linked program `L` (`Link.link cs envRet prof = .ok L`)
+`Bridge.init`). In a linked program `L` (`LinkOut cs L`)
 whose initial data memory is `mem` (`Link.InitMem`, part of
 `Link.LinkLoaded`), for a component `cs[i]` that is an emitted unit
 (`emit o u alloc = .ok obj`, its sections placed at `bases`) and a
@@ -818,22 +755,19 @@ at some address `A` of the flat layout (`symNat L`, which is
   modulo `2 ^ 64`), then zeros up to `g.size`;
 * in `.bss`, the `max (initLen items) g.size` bytes from `A` are zero.
 
-`LabelPlacement L` holds when `L` is well formed (`labelPlacement`),
-and `hkeep` (the linker does not erase `g`'s label) holds for a symbol of
-external linkage (`not_preempted`): `Emit.data` is this theorem under
-the loader assumption. -/
-theorem Emit.data_of {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet prof = .ok L) {mem : Nat → Option (BitVec 8)} (hI : Link.InitMem L mem)
+`LabelPlacement L` holds when `L` is well formed (`labelPlacement`):
+`Emit.data` is this theorem under the loader assumption. -/
+theorem Emit.data_of {cs : List Link.Component} {L : Link.Linked}
+    (hl : LinkOut cs L) {mem : Nat → Option (BitVec 8)} (hI : Link.InitMem L mem)
     (hplace : LabelPlacement L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
-    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
-    (hkeep : (c.defs.any (·.name == symLabel o g.name) && Link.preempted cs i (symLabel o g.name)) = false) :
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
     ∃ A, symNat L (symLabel o g.name) = some A ∧
       (globalKind g items ≠ .bss → ∀ bs, globalBytes (symNat L) o u g items = some bs →
         ∀ j (h : j < bs.length), mem (A + j) = some bs[j].toBitVec) ∧
       (globalKind g items = .bss → ∀ j, j < max (initLen items) g.size → mem (A + j) = some 0) := by
-  obtain ⟨p, hp, hf, hk, -, pre, post, hd, -⟩ := linked_global hl hc hobj hcomp hlen hg hi hkeep
+  obtain ⟨p, hp, hf, hk, -, pre, post, hd, -⟩ := linked_global hl hc hobj hcomp hlen hg hi
   have hA := hplace p hp pre _ _ hd
   refine ⟨_, hA, ?_, ?_⟩
   · intro hnb bs hbs j hj
@@ -1000,55 +934,6 @@ theorem labelPlacement {L : Link.Linked} (h : L.wfErrors = []) : LabelPlacement 
 
 /-! ## Resolution keeps our strong definitions -/
 
-theorem link_multi {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (h : Link.link cs envRet prof = .ok L) (l : Kraken.Label) (hl : l ∈ (cs.flatMap (·.defs)).map (·.name)) :
-    ((Link.defsOf cs l).filter (!·.2.weak)).length ≤ 1 := by
-  have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
-      (if b then Except.ok x else Except.error e) = Except.ok L → b := by
-    intro b _ x e h
-    by_cases hb : b
-    · exact hb
-    · simp [hb] at h
-  unfold Link.link at h
-  have he := key _ _ _ h
-  simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
-  have hm := he.1.1.1.1.1.1
-  rw [List.filterMap_eq_nil_iff] at hm
-  have := hm l (List.mem_eraseDups.mpr hl)
-  revert this; split
-  · intro _; assumption
-  · simp
-
-/-- **No preemption of a strong definition**: in a successful link, a
-strong definition of `l` by component `i` is the one `l` binds to. -/
-theorem not_preempted {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (h : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
-    {d : Link.SymDef} (hd : d ∈ c.defs) (hw : d.weak = false) : Link.preempted cs i d.name = false := by
-  have hmem : (i, d) ∈ Link.defsOf cs d.name := by
-    simp only [Link.defsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
-    exact ⟨(c, i), by rw [List.mem_zipIdx_iff_getElem?]; simpa using hc, d, ⟨hd, by simp⟩, rfl⟩
-  have hlen := link_multi h d.name (List.mem_map.mpr ⟨d, List.mem_flatMap.mpr ⟨c, List.mem_of_getElem? hc, hd⟩, rfl⟩)
-  have hf : (i, d) ∈ (Link.defsOf cs d.name).filter (!·.2.weak) := List.mem_filter.mpr ⟨hmem, by simp [hw]⟩
-  unfold Link.preempted Link.winner
-  cases hfind : (Link.defsOf cs d.name).find? (fun d => !d.2.weak) with
-  | none =>
-    rw [List.find?_eq_none] at hfind
-    exact absurd (by simp [hw]) (hfind _ hmem)
-  | some w =>
-    have hw' : w ∈ (Link.defsOf cs d.name).filter (!·.2.weak) :=
-      List.mem_filter.mpr ⟨List.mem_of_find?_eq_some hfind, List.find?_some (p := fun d : Nat × Link.SymDef => !d.2.weak) hfind⟩
-    have key : ∀ (fl : List (Nat × Link.SymDef)), (i, d) ∈ fl → w ∈ fl → fl.length ≤ 1 → w = (i, d) := by
-      intro fl h1 h2 h3
-      match fl, h1, h2, h3 with
-      | [], h1, _, _ => cases h1
-      | [x], h1, h2, _ =>
-        simp only [List.mem_singleton] at h1 h2; rw [h1, h2]
-      | _ :: _ :: _, _, _, h3 => simp at h3
-    have := key _ hf hw' hlen
-    subst this
-    simp only [hfind]
-    simp
-
 theorem def_of_external {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (hobj : emit o u alloc = .ok obj) {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem}
     (hg : g ∈ u.globals) (hi : g.init = some items) (hext : g.name.internal = false) :
@@ -1080,33 +965,18 @@ Separately, `.rodata` is read-only in the image (`rodata_readOnly`),
 and an address of `.data`/`.bss` is not, given that it lies in no kept
 `PT_GNU_RELRO` range (`data_not_readOnly`, whose premise that is;
 `globalKind_rodata_iff`): these are lemmas beside this theorem, not
-among its conclusions.
-
-The one hypothesis beyond the pipeline's: for a symbol of internal
-linkage, no external symbol of the same unit is named as its label
-(`symLabel`, `tag.name`), so that resolving the unit's definitions
-cannot erase it; C identifiers have no `.`, so this holds of every unit
-the frontend produces once lane D's names are keyed by `C.Sym`. -/
-theorem Emit.data {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet prof = .ok L) {st : Link.Linked.Stack} {s₀ : MachineState}
+among its conclusions. The link is any whose facts `LinkOut` collects
+(`linkOut_of_link`, `linkOut_of_linkWith`). -/
+theorem Emit.data {cs : List Link.Component} {L : Link.Linked}
+    (hl : LinkOut cs L) {st : Link.Linked.Stack} {s₀ : MachineState}
     (hld : Link.LinkLoaded L st s₀ prof) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
-    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
-    (hint : g.name.internal = true → ∀ d ∈ obj.defs, d.name ≠ symLabel o g.name) :
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
     ∃ A, symNat L (symLabel o g.name) = some A ∧
       (globalKind g items ≠ .bss → ∀ bs, globalBytes (symNat L) o u g items = some bs →
         ∀ j (h : j < bs.length), X64.byte s₀.data.dmem (A + j) = some bs[j].toBitVec) ∧
-      (globalKind g items = .bss → ∀ j, j < max (initLen items) g.size → X64.byte s₀.data.dmem (A + j) = some 0) := by
-  have hkeep : (c.defs.any (·.name == symLabel o g.name) && Link.preempted cs i (symLabel o g.name)) = false := by
-    cases hgi : g.name.internal
-    · obtain ⟨d, hd, hw, hn⟩ := def_of_external hobj hg hi hgi
-      have := not_preempted hl hc (d := d) (by rw [hcomp]; exact hd) hw
-      rw [hn] at this; simp [this]
-    · have hno := hint hgi
-      have : c.defs.any (·.name == symLabel o g.name) = false := by
-        rw [hcomp]; simp only [Object.component, List.any_eq_false, beq_iff_eq]; exact hno
-      simp [this]
-  exact Emit.data_of hl hld.init (labelPlacement hld.wf) hc hobj hcomp hlen hg hi hkeep
+      (globalKind g items = .bss → ∀ j, j < max (initLen items) g.size → X64.byte s₀.data.dmem (A + j) = some 0) :=
+  Emit.data_of hl hld.init (labelPlacement hld.wf) hc hobj hcomp hlen hg hi
 
 end VerifiedCC.Proof.Emit

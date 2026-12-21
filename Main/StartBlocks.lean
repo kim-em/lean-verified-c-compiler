@@ -458,7 +458,7 @@ end
 shape `StartShape` is a `Bridge.StartMem` of the units after the passes
 under the layout. -/
 theorem startBlocksPiece : StartBlocksPiece := by
-  intro prof units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh
+  intro prof units lcs objs bases commons foreign envRet L st s₀ m₀ hP hm₀ hsh
   obtain ⟨hp, hb, hbs, hal, hf, hL, hwf, hld⟩ := hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
@@ -469,7 +469,7 @@ theorem startBlocksPiece : StartBlocksPiece := by
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
   exact startMem_of hl hwf hT (funcSymsUnique_of_pipeline hp hwf)
-    (Proof.Emit.globalAlign_of he hlen hb hbs hal hL hld hI) hm₀ hsh.next hsh.revealed
+    (Proof.Emit.globalAlign_of he hlen hb hbs hal (linkOut_of_pipeline hp hf hL) hld hI) hm₀ hsh.next hsh.revealed
     (vols_correspond hp hb hbs hf hL hwf hld hm₀)
 
 end VerifiedCC.Main
