@@ -493,5 +493,26 @@ for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
   else fail "unchecked scope ($shape): the link with -Map: $(head -c 300 drv/app.out)"; fi
 done
 
+# A user's -Map naming a directory (settled item 25 (e)): ld names the
+# map after the output there, so the driver adds no private map and
+# every archive member counts as possibly included; the verdict is no
+# weaker than without -Map, and the map is the host link's.
+mkdir -p drv/mapdir
+unck "-Map=DIR, a stale f.o, and fc.o in an archive the link takes nothing from" "so every archive member carrying its record counts as possibly included" drv/u.o drv/f.o drv/libfc.a -Wl,-Map=drv/mapdir
+unck "-Map=DIR, a stale record carried by an object with a common row" "an object carrying its record has a common symbol" drv/u.o drv/fc.o -Wl,-Map=drv/mapdir
+unck "-Map=DIR, fc.o (a stale record, a common) taken from an archive" "an object carrying its record has a common symbol" drv/u.o drv/nx.o drv/libfc.a -Wl,-Map=drv/mapdir
+unck "-Map=DIR, a stale record, its object with no common row" note drv/u.o drv/f.o -Wl,-Map=drv/mapdir
+for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
+  rm -f drv/mapdir/app.map drv/dir-user.map
+  "$LCC" -v $shape drv/u.o drv/f.o drv/libfc.a -Wl,-Map=drv/mapdir -o drv/app > drv/app.out 2>&1
+  cmd=$(grep -F -- '"-Wl,-Map=drv/mapdir"' drv/app.out | grep -F '"gcc"' | head -1)
+  if [ -f drv/mapdir/app.map ] && [ -n "$cmd" ] && ! printf '%s' "$cmd" | grep -qF '"-Xlinker" "-Map='; then
+    mv drv/mapdir/app.map drv/dir-user.map
+    if eval "$cmd" > /dev/null 2>&1 && cmp -s drv/dir-user.map drv/mapdir/app.map; then
+      pass "unchecked scope ($shape): -Map=DIR: no private map, and the map ld writes there is the host link's"
+    else fail "unchecked scope ($shape): -Map=DIR: [$cmd] $(cmp drv/dir-user.map drv/mapdir/app.map 2>&1 | head -c 200)"; fi
+  else fail "unchecked scope ($shape): -Map=DIR: no map in the directory, or a private map: [$cmd] $(ls drv/mapdir)"; fi
+done
+
 trailer
 [ "$nfail" -eq 0 ]
