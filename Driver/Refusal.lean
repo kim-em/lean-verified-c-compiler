@@ -52,6 +52,11 @@ inductive RefusalCode where
   `typeof`, `_Generic`), which the pinned frontend types `void`
   (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
   | stmtExprDecl
+  /-- A statement expression that ends in an attribute statement after an
+  expression statement, in an operand whose type is observed, which the
+  pinned frontend types as the expression, where GCC gives `void`
+  (`Driver.GnuFold`, issue #997). Lifted with the frontend's fix. -/
+  | stmtExprAttr
   /-- A GNU `__alignof__` or `__alignof` whose operand has a comma
   (`Driver.AlignofComma`): the pinned frontend folds the alignment of a
   comma expression from its right operand only, where GCC gives another
@@ -72,6 +77,7 @@ def RefusalCode.name : RefusalCode → String
   | .alignofFunction => "alignof-function"
   | .alignofAssign => "alignof-assign"
   | .stmtExprDecl => "stmt-expr-decl"
+  | .stmtExprAttr => "stmt-expr-attr"
   | .alignofComma => "alignof-comma"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER

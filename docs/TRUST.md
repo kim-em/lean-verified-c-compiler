@@ -173,7 +173,12 @@ C source, one trusts:
   frontend's fix is pinned. A fourth, new at `a467f1b8`,
   GNU `__alignof__` of a comma expression folded from its right operand
   only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
-  refused on the source path (`driver.alignof-comma`). And on
+  refused on the source path (`driver.alignof-comma`). A fifth, at both
+  pins, issue #997: a statement expression that ends in a GNU attribute
+  statement after an expression statement has the expression's type,
+  where GCC gives `void` (`sizeof (({ 1L; __attribute__((fallthrough));
+  }))` is 8, GCC gives 1), refused on the source path
+  (`driver.stmt-expr-attr`, `Driver/GnuFold.lean`). And on
   `--compile-frozen` only, from a producer that runs the pinned frontend
   without its VLA refusal: a statement expression the frontend folds
   away drops a marked (`erasedVM`) `sizeof` or alignof in it, so the

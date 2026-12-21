@@ -315,14 +315,23 @@ ALIGNOF_ASSIGN_MSG = (
     "*p, *q is 1, where GCC gives 8), and the scan cannot rule that out here (issue #980; "
     "refused until lean-c-frontend fixes it) [driver.alignof-assign]")
 STMT_EXPR_DECL_MSG = (
-    "this statement expression, whose last block item may be a declaration that GCC skips (a "
-    "typedef, one with the storage class of external linkage, one with no declarator or one of "
-    "functions only) after an "
+    "this statement expression, whose last block item, past null statements, static assertions, "
+    "pragmas and attribute statements (which GCC skips when it ignores the attribute), may be a "
+    "declaration that GCC skips (a typedef, one with the storage class of external linkage, one "
+    "with no declarator or one of functions only) after an "
     "expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is outside "
     "the verified subset: the pinned frontend gives such a statement expression the type void, "
     "where GCC gives it the type of that expression, and the scan cannot rule that out here "
     "(issue #980; refused until lean-c-frontend fixes it) [driver.stmt-expr-decl]")
-GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_DECL_MSG)
+STMT_EXPR_ATTR_MSG = (
+    "this statement expression, whose last block item, past null statements, static assertions "
+    "and pragmas, is an attribute statement (__attribute__((fallthrough)); or another) after what "
+    "may be an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is "
+    "outside the verified subset: the pinned frontend may take the attribute statement for a null "
+    "statement and give the statement expression the type of that expression, where GCC 14 gives "
+    "it the type void after a fallthrough or assume attribute statement, and the scan cannot rule "
+    "that out here (issue #997; refused until lean-c-frontend fixes it) [driver.stmt-expr-attr]")
+GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_DECL_MSG, STMT_EXPR_ATTR_MSG)
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.

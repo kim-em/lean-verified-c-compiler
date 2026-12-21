@@ -81,7 +81,7 @@ the frontend fixes its case.
   (`*(char *)(fn)(p = q)`), and one in an unselected generic
   association. `__real__` is looked
   through (`__real__ *(char *)(p = q)`).
-* `driver.stmt-expr-decl` (`Scan.stmtExprDeclAt`): a statement expression
+* `driver.stmt-expr-decl` (`Scan.declLast`): a statement expression
   whose last block item (past null statements, static assertions and
   pragmas) is a declaration GCC skips, after an expression statement,
   inside the operand of `sizeof`, an alignof, a `typeof` or a generic
@@ -107,13 +107,49 @@ the frontend fixes its case.
   of type `void`, or under `sizeof` of the same size (`sizeof (({
   (char)1; typedef int T; }))`; a generic selection on it is wrong), a
   parenthesised object declarator (`int (x);`), a labelled null
-  statement or a GNU `fallthrough` attribute statement (taken as a null
-  statement), and a statement expression in an unselected generic
-  association. Outside those operands the frontend refuses such a
+  statement (taken as a null statement), and a statement expression in
+  an unselected generic association, and a `fallthrough` attribute
+  statement between the expression statement and the declaration (`({
+  1L; __attribute__((fallthrough)); typedef int T; })`: `void` for
+  both) or after the declaration (`({ 1L; typedef int T;
+  __attribute__((fallthrough)); })`: `void` for both, refused under this
+  code, not `driver.stmt-expr-attr`), since an attribute statement, which
+  GCC may ignore, is taken as a null statement. Outside those operands the frontend refuses such a
   statement expression used as a value, and its type is otherwise
   observed only by `__builtin_constant_p` of a conditional with it in an
   arm (`__builtin_constant_p(0 ? ({ 1L; typedef int T; }) : 2L)`: 0,
   GCC 1), which the builtin's contract allows (docs/C-SEMANTICS.md).
+* `driver.stmt-expr-attr` (`Scan.attrLast`, issue #997): a statement
+  expression that ends in a GNU attribute statement (`__attribute__((
+  fallthrough));`, also `__attribute__((assume(1)));` or `[[...]];`),
+  past null statements, static assertions and further attribute
+  statements, after an expression statement, in the same operands as
+  `driver.stmt-expr-decl` (`sizeof (({ 1L; __attribute__((fallthrough));
+  }))`): the frontend takes the attribute statement as a null statement
+  and gives the statement expression the expression's type, so the
+  `sizeof` is 8, where GCC 14 gives it the type `void` (1). An object
+  declaration or a compound statement before the attribute statement
+  makes both `void` (a declaration GCC may skip there is refused under
+  `driver.stmt-expr-decl`), and with the attribute statement first the
+  values agree. It refuses some right values: an attribute GCC ignores,
+  which leaves a null statement (`__attribute__((unused));`, or an empty
+  `__attribute__(());`: 8 for both), an
+  expression statement of type `void`, or under `sizeof` of the same
+  size (`({ (char)1; __attribute__((fallthrough)); })`), and an
+  attribute statement after a label (`L: __attribute__((fallthrough));`,
+  which the frontend also types `void`; it rejects one after
+  `__extension__`),
+  and a last item that starts with a typedef name not followed by a name
+  (`T *p;`, `T *p = 0;`, `T *const p;`, `T (p) = 0;` with `typedef long
+  T;`), which the scan takes as a possible expression statement (a
+  local object named `T` would make `T *p;` a multiplication). Both statement-expression
+  scans reach an operand through unary prefix operators (`sizeof *({
+  ... })`), and every statement expression nested in it, also one in an
+  item of an enclosing statement expression other than its value
+  (`sizeof (({ ({ 1L; __attribute__((fallthrough)); }); 2; }))`: 4 for
+  both, right but refused), since its type can still decide whether GCC
+  diagnoses a constraint violation (`x = ({ ... });`, an assignment of a
+  `void` value).
 
 The scans are linear in the tokens but for the operands of alignof,
 each scanned once per enclosing alignof (a statement expression's body is
@@ -617,6 +653,9 @@ structure ItemKind where
   pe : Bool := false
   pd : Bool := false
   null : Bool := false
+  /-- A null statement with an attribute (`__attribute__((fallthrough));`,
+  `[[...]];`): an attribute statement, which GCC does not skip. -/
+  attr : Bool := false
   deriving Inhabited
 
 /-- The kind of the block item `[a, e)`. -/
@@ -624,7 +663,11 @@ def itemKind (s : Scan) (a e : Nat) : ItemKind :=
   let i := s.itemStart a e
   if i ≥ e then { null := true } else
   match s.kind i with
-  | .punct .semi | .pragma _ | .kw .staticAssert => { null := true }
+  | .punct .semi =>
+    -- An attribute before the `;`, past labels and `__extension__`.
+    let ks := (List.range (i - a)).map fun k => s.kind (a + k)
+    { null := true, attr := ks.any fun k => k == .kw .attribute || k == .punct .lbracket }
+  | .pragma _ | .kw .staticAssert => { null := true }
   | .kw k =>
     if declKw k then { pd := s.mayDeclareNoObject i e }
     else match k with
@@ -658,10 +701,15 @@ def items (s : Scan) (o : Nat) : Array (Nat × Nat) := Id.run do
       let h := s.itemStart st c
       -- A compound statement, or the body of a selection or iteration
       -- statement, ends the item (not before an `else`); a structure's
-      -- body or a compound literal's does not.
-      let ends := h == i || (match s.kind h with
-        | .kw .if | .kw .else | .kw .for | .kw .while | .kw .switch => true
-        | _ => false)
+      -- body or a compound literal's does not, also in an unbraced body
+      -- (`if (p) (struct S){1}.x;`): a `{` after a `)` whose `(` follows
+      -- no `if`, `for`, `while` or `switch` is a compound literal's.
+      let ctl (k : TokKind) : Bool := match k with
+        | .kw .if | .kw .for | .kw .while | .kw .switch => true
+        | _ => false
+      let lit := i > 0 && s.kind (i - 1) == .punct .rparen
+        && !(s.mateOf (i - 1) > 0 && ctl (s.kind (s.mateOf (i - 1) - 1)))
+      let ends := h == i || ((ctl (s.kind h) || s.kind h == .kw .else) && !lit)
       if ends && s.kind (m + 1) != .kw .else then
         out := out.push (st, m + 1); st := m + 1
       i := m + 1
@@ -678,24 +726,49 @@ def declLast (s : Scan) (o : Nat) : Bool := Id.run do
   if !its[l]!.pd then return false
   for k in (List.range l).reverse do
     let it := its[k]!
+    -- An attribute statement is taken as a null statement: GCC may
+    -- ignore it (`unused`; and `assume` before GCC 13), and then skips
+    -- it.
     if it.null then continue
     if it.pe then return true
     if !it.pd then return false
   return false
 
-/-- `driver.stmt-expr-decl`: the first statement expression `({` of the
-tokens, inside the parenthesised operand of an `observer` keyword (after
-`__extension__`s), whose body `declLast` takes. -/
-def stmtExprDeclAt (s : Scan) : Option SrcPos := Id.run do
+/-- The statement expression whose body is the `{` at `o` ends in an
+attribute statement, past null statements and attribute statements,
+after an expression statement (`driver.stmt-expr-attr`, the module
+docstring): the frontend takes the attribute statement as a null
+statement, and the value as the expression's, where GCC's is `void`. -/
+def attrLast (s : Scan) (o : Nat) : Bool := Id.run do
+  let its := (s.items o).map fun (a, e) => s.itemKind a e
+  let mut seen := false
+  for k in (List.range its.size).reverse do
+    let it := its[k]!
+    if it.attr then seen := true
+    else if it.null then continue
+    else return seen && it.pe
+  return false
+
+/-- The first statement expression `({` of the tokens, inside the
+parenthesised operand of an `observer` keyword (after `__extension__`s),
+whose body `body` takes. -/
+def stmtExprAt (s : Scan) (body : Scan → Nat → Bool) : Option SrcPos := Id.run do
   let mut stack : List Bool := []
   for h : j in [0:s.toks.size] do
     let k := s.toks[j].kind
     if isOpen k then
+      -- Past `__extension__`s and unary prefix operators (`sizeof
+      -- *({ ... })`): a chain of them after an observer keyword is its
+      -- operand's.
       let mut p := j
-      while p > 0 && s.kind (p - 1) == .kw .extension do p := p - 1
+      while p > 0 && (match s.kind (p - 1) with
+          | .kw .extension | .kw .real | .kw .imag => true
+          | .punct q => q == .star || q == .amp || q == .plus || q == .minus || q == .tilde
+              || q == .bang || q == .inc || q == .dec
+          | _ => false) do p := p - 1
       let obs := stack.head?.getD false || (k == .punct .lparen && p > 0 && observer (s.kind (p - 1)))
       stack := obs :: stack
-      if obs && k == .punct .lparen && s.kind (j + 1) == .punct .lbrace && s.declLast (j + 1) then
+      if obs && k == .punct .lparen && s.kind (j + 1) == .punct .lbrace && body s (j + 1) then
         return some s.toks[j].pos
     else if isClose k then stack := stack.tail
   return none
@@ -790,7 +863,7 @@ def objectTypedefs (toks : Array Token) (p : Ast.Program) (types : Std.HashSet S
 
 /-- The refusals of this module, by code. -/
 inductive Defect where
-  | alignofFunction | alignofAssign | stmtExprDecl
+  | alignofFunction | alignofAssign | stmtExprDecl | stmtExprAttr
   deriving DecidableEq, Repr
 
 /-- The scan of the tokens `toks` of a unit elaborated as `p`. -/
@@ -803,13 +876,15 @@ def scanOf (toks : Array Token) (p : Ast.Program) : Scan :=
 `file` (as the frontend lexes it, with the pragmas the parser lifts out
 taken out first, as `BoolInit.boolInitPtrsIn` does), elaborated as `p`,
 in the order `driver.alignof-function`, `driver.alignof-assign`,
-`driver.stmt-expr-decl`. -/
+`driver.stmt-expr-decl`, `driver.stmt-expr-attr`. -/
 def defectIn (d : Dialect) (file text : String) (p : Ast.Program) : Option (Defect × SrcPos) :=
   let s := scanOf (Syntax.liftPragmas (Syntax.lex d file text).1).1 p
   match s.alignofAt Scan.alignofFunction with
   | some q => some (.alignofFunction, q)
   | none => match s.alignofAt Scan.alignofAssign with
     | some q => some (.alignofAssign, q)
-    | none => s.stmtExprDeclAt.map (.stmtExprDecl, ·)
+    | none => match s.stmtExprAt Scan.declLast with
+      | some q => some (.stmtExprDecl, q)
+      | none => (s.stmtExprAt Scan.attrLast).map (.stmtExprAttr, ·)
 
 end Driver.GnuFold
