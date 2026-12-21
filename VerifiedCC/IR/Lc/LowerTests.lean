@@ -535,6 +535,18 @@ def cSyms (p : Ast.Program) : List (String × Bool) :=
 without it, is in the slice. -/
 def profileOnly : List String := ["/atomic-lock-free.c", "/atomic-struct.c"]
 
+/-- Whether `src` has a line that is a preprocessing directive: past
+blanks, a `#`, then blanks and a letter (the directive's name). A line
+marker (`# 1 "f.h" 1 3`), which preprocessed text keeps, is not one,
+nor a comment line that starts with an issue number (`#808)`). -/
+def hasDirective (src : String) : Bool :=
+  (src.splitOn "\n").any fun l =>
+    match l.toList.dropWhile Char.isWhitespace with
+    | '#' :: rest => match rest.dropWhile (fun c => c == ' ' || c == '\t') with
+      | c :: _ => c.isAlpha
+      | [] => false
+    | _ => false
+
 /-- Lower every accepted program (well formed, with the C symbols) and
 reject every rejected one but `profileOnly`'s; an exception fails the
 build. -/
@@ -546,9 +558,10 @@ def checkSlice : IO PUnit := do
     if cs.isEmpty then throw (IO.userError s!"no C files in {dir / sub}")
     for f in cs do
       let src ← IO.FS.readFile f.path
-      -- `parse` reads the text without a preprocessor: a program that
-      -- includes a header is the driver's test (`tests/run.sh`).
-      if (src.splitOn "#include").length > 1 then continue
+      -- `parse` reads the text without a preprocessor: a program with a
+      -- preprocessing directive (`#include`, `#define`, `#if`, ...) is
+      -- the driver's test (`tests/run.sh`), which preprocesses it.
+      if hasDirective src then continue
       -- So is a program the driver refuses on the syntax tree, before the
       -- intake (`Driver.alignedMemberAt`).
       if (src.splitOn "expect: slice.member-align").length > 1 then continue
