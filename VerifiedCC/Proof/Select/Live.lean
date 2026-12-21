@@ -844,10 +844,10 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
 /-- A new activation that holds zero in the temporaries live at the
 entry (`entryTemps`) and anything in the others is related to the flat
 semantics' new activation, every temporary zero. -/
-theorem entry_seq {u : Nat} {fn : Cfg.Func} {fr : FrameLayout} {B csp : Nat} {hp : Flat.Heap} {blk : Cfg.Block}
+theorem entry_seq {u : Nat} {fn : Cfg.Func} {fr : FrameLayout} {B csp sp : Nat} {hp : Flat.Heap} {blk : Cfg.Block}
     (hblk : fn.blocks.lookup fn.entry = some blk) (ρ : Regs) (stk : List Cfg.FFrame) (m : FMem) :
-    SEq (.run ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ, hp⟩ blk.body blk.term stk m)
-      (.run ⟨u, fn, fr, B, csp, FTemps.zero, hp⟩ blk.body blk.term stk m) := by
+    SEq (.run ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ, hp, sp⟩ blk.body blk.term stk m)
+      (.run ⟨u, fn, fr, B, csp, FTemps.zero, hp, sp⟩ blk.body blk.term stk m) := by
   refine .run ⟨FTemps.zero, rfl, fun v hv => ?_⟩ (.refl _)
   have hin : v ∈ Cfg.liveIn fn fn.entry := Cfg.liveIn_fix (l := fn.entry) hblk v hv
   have he : (v.2.idx, v.1) ∈ entryTemps fn := List.mem_map_of_mem (Cfg.mem_dedup.mpr hin)

@@ -70,7 +70,7 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
         refine ⟨reach_step hreach hstep,
           ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩,
-            hs.keeps hext hk, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4⟩, hgeo.2⟩, hown.keeps hk, hfn.keeps hk, ?_, ?_, hheap.keeps hk,
+            hs.keeps hext hk, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4, hgeo.1.5⟩, hgeo.2⟩, hown.keeps hk, hfn.keeps hk, ?_, ?_, hheap.keeps hk,
           by show activeCalls _ = _; simp only [Option.toList, List.append_nil]; exact hcalls, hroom⟩
         · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
           exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, hstk⟩
@@ -99,7 +99,7 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
         refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
         refine ⟨reach_step hreach hstep,
           ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩,
-            TermStep.StackRel.recordEv (hs.keeps hext hk) _, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4⟩, hgeo.2⟩, (by have h := hown.keeps hk; simp only [liveOf, memOf, TermStep.stkLive_recordEv]; exact h), hfn.keeps hk, ?_, ?_,
+            TermStep.StackRel.recordEv (hs.keeps hext hk) _, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4, hgeo.1.5⟩, hgeo.2⟩, (by have h := hown.keeps hk; simp only [liveOf, memOf, TermStep.stkLive_recordEv]; exact h), hfn.keeps hk, ?_, ?_,
           hheap.keeps hk, by show activeCalls _ = _; simp only [Option.toList]; rw [activeCalls_snoc, hs'.next_eq]; exact hcalls,
           hroom⟩
         · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
@@ -224,7 +224,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
     have hWF := ha.frame.2
     have htop := hwf.top; have hlo := hwf.stackLo
     have hsp := stkSp_le_top hn
-    have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.lo; have h4 := hf.base16
+    have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.lo; have := hf.sp_eq; have h4 := hf.base16
     -- The bounds of a slot of the running function.
     have hbd : ∀ sl d o, a.fn.slotDecl sl = some d → fa.fl.slotOff sl = some o →
         d ∈ a.fn.slots ∧ d.id = sl ∧ d.size + 8 ≤ o ∧ o ≤ fa.fl.size ∧ 0 < d.align ∧ 16 % d.align = 0 ∧
@@ -258,7 +258,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
         · refine Classical.byContradiction fun hc => ?_
           have hxy : y ≤ max (fa.base - o) y := Nat.le_max_right _ _
           obtain ⟨c, hcm, hh⟩ := run_frame_held hf hn (x := max (fa.base - o) y)
-            (by simp only [FAct.sp]; omega) (by omega)
+            (by omega) (by omega)
           exact hnh (max (fa.base - o) y - y) (by omega) c hcm (by rwa [Nat.add_sub_cancel' hxy])
         · rcases List.mem_append.1 hl with hl | hl
           · obtain ⟨sl', d', o', blk', hsl', hd', hdm', hid', ho', hta, g1', g2', hb', -, -, hsz⟩ := ha.slotAt hl

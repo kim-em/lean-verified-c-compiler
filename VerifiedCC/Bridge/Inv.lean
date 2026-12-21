@@ -50,12 +50,16 @@ def stkSp (FL : FlatLayout) : List FFrame → Nat
   | [] => FL.top
   | fr :: _ => (fframeAct fr).sp
 
-/-- An activation's frame fits on the stack below `hi`. -/
+/-- An activation's frame fits on the stack below `hi`, with its stack
+pointer at the frame's floor (no dynamic reservation: `ProgOk.static`). -/
 structure Fits (FL : FlatLayout) (a : FAct) (hi : Nat) : Prop where
+  sp : a.SpStatic
   base16 : a.base % 16 = 0
   lo : FL.stackLo + a.fl.size ≤ a.base
   caller : a.base ≤ a.callerSp
   hi : a.callerSp ≤ hi
+
+theorem Fits.sp_eq {FL : FlatLayout} {a : FAct} {hi : Nat} (h : Fits FL a hi) : a.sp = a.base - a.fl.size := h.sp
 
 /-- The suspended activations are nested. -/
 def Nested (FL : FlatLayout) : List FFrame → Prop
