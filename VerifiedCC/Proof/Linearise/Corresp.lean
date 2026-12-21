@@ -72,7 +72,7 @@ theorem mem_of_funcIn {u : Nat} {sym : String} {f : Lc.Func} (h : Lc.funcIn us u
     exact ⟨U, List.mem_of_getElem? hu, List.mem_of_find?_eq_some h⟩
 
 /-- The functions the units define are well formed. -/
-theorem check_of_funcIn (hok : ∀ U ∈ us, OkD U) {u : Nat} {sym : String} {f : Lc.Func}
+theorem check_of_funcIn (hok : ∀ U ∈ us, Lc.Ok U) {u : Nat} {sym : String} {f : Lc.Func}
     (h : Lc.funcIn us u sym = some f) : f.check = true := by
   obtain ⟨U, hU, hf⟩ := mem_of_funcIn h
   have hU := hok U hU

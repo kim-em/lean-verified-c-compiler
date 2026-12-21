@@ -927,9 +927,9 @@ def insFn : Lc.Func := dynFn (.seq A (.seq F (.seq (.alloca xp n4) (.ret none)))
 /-- `block { { slot 0: A; dynExit [9] (exit 0); F } } return`. -/
 def exitFn : Lc.Func := dynFn (.seq (.block (.scope [0] (.seq A (.seq (.dynExit [9] (.exit 0)) F)))) (.ret none))
 /-- `{ slot 0: A; dynExit [9] (goto L); F } L: return`. -/
-def gotoFn : Lc.Func := dynFn (.seq (.scope [0] (.seq A (.seq (.dynExit [9] (.goto 0 [])) F))) (.label 0 (.ret none)))
+def gotoExitFn : Lc.Func := dynFn (.seq (.scope [0] (.seq A (.seq (.dynExit [9] (.goto 0 [])) F))) (.label 0 (.ret none)))
 /-- `A; dynExit [9] (return x0)` in an `int` function. -/
-def retFn : Lc.Func :=
+def retValFn : Lc.Func :=
   { dynFn (.seq A (.dynExit [9] (.ret (some ⟨_, .temp x0⟩)))) with sig := { params := [], ret := some .cint } }
 
 /-- `insFn` is one block: `dynAlloc`, `free [9]` and `alloca` in order. -/
@@ -941,7 +941,7 @@ jump's one `free` lists 9, then 0. -/
 theorem lin_dynExit_merged :
     (lineariseFunc exitFn).blocks =
       [(0, blk [] (.ret none [])), (1, blk [.alloc [0], .dynAlloc 9 n4, .free [9, 0]] (.jump ⟨0, []⟩))] ∧
-    (lineariseFunc gotoFn).blocks =
+    (lineariseFunc gotoExitFn).blocks =
       [(0, blk [] (.ret none [])), (1, blk [.alloc [0], .dynAlloc 9 n4, .free [9, 0]] (.jump ⟨0, []⟩))] :=
   ⟨rfl, rfl⟩
 
@@ -957,7 +957,7 @@ theorem lin_dynExit_enter :
   ⟨rfl, by decide⟩
 
 /-- A wrapped return's `first` is `[9]`. -/
-theorem lin_dynExit_ret : (lineariseFunc retFn).blocks = [(0, blk [.dynAlloc 9 n4] (.ret (some ⟨_, .temp x0⟩) [9]))] :=
+theorem lin_dynExit_ret : (lineariseFunc retValFn).blocks = [(0, blk [.dynAlloc 9 n4] (.ret (some ⟨_, .temp x0⟩) [9]))] :=
   rfl
 
 /-- `A; dynExit [9] (return)`: the void return's `first` is `[9]`. -/
@@ -992,6 +992,6 @@ theorem lin_dyns_header : (lineariseFunc roFn).dyns = [⟨8, true⟩, ⟨9, fals
 
 -- These are checked `Lc` functions, and `Cfg.checkFunc` accepts their
 -- linearisations.
-#guard [insFn, exitFn, gotoFn, enterFn, retFn, voidFn, free2Fn, exit2Fn, ret2Fn, roFn].all fun f => f.check && Cfg.checkFunc (lineariseFunc f)
+#guard [insFn, exitFn, gotoExitFn, enterFn, retValFn, voidFn, free2Fn, exit2Fn, ret2Fn, roFn].all fun f => f.check && Cfg.checkFunc (lineariseFunc f)
 
 end VerifiedCC.Compile.LineariseTests
