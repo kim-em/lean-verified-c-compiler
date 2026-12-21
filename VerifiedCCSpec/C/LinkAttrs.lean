@@ -27,7 +27,9 @@ Resolution is a function of the rest of the link (`LinkEnv`: which
 symbols the environment leaves undefined, and which it defines with a
 definition that prevails over a weak one) and of a choice for the
 inline-only definitions (`LinkChoice`), which C leaves unspecified (C17
-6.7.4p7). For units without attributes and inline-only definitions, and
+6.7.4p7). For units that `Linked.plain` admits (sketch: no attributes
+but on inert entries, no inline-only entry of `functions`, no
+common symbol; the definition is normative), and
 the environment that overrides and leaves undefined nothing
 (`LinkEnv.plain`), the only resolution is the units themselves
 (`resolves_plain`), so the two semantics coincide (`openInitA_plain`,
@@ -58,9 +60,22 @@ would be the entry).
   Only sections of an allowed name (`sectionOK`) are modelled, with no
   reference to their linker-made bounds (`__start_S`, `__stop_S`), and
   a visibility other than the default only on a symbol a unit defines.
-* GCC's `common` attribute (`GlobalVar.common`): refused. The semantics
-  is that of GCC's default `-fno-common`, where a tentative definition is
-  an ordinary definition.
+* A common symbol (`GlobalVar.common`: GCC's `common` attribute, or
+  `-fcommon`): resolution keeps the `common` flag (it clears the
+  attributes of the `globals` and `functions` entries, keeping
+  `ownAttrs` and the shared-name entries), but a link with one is
+  resolved (not
+  `Linked.plain`), so that resolution's checks apply to it: a non-empty
+  assembler template, which may enlarge or define it, is refused
+  (`asmPlain`), and so is a name GNU ld's script assigns (`ldAssign`)
+  and a weak common symbol, one with a weak alternate name in its unit,
+  or one whose name has a definition weak only by another name's `weak`
+  (`commonWeak`). To resolution it is a definition as strong
+  as any other (it makes a weak definition be dropped, `defsExt`, and
+  the environment's storage for it is refused, `LinkEnv.overrides`,
+  `envStrong`), and the common definitions of a name in several units
+  are one object of the linked units themselves (`Linked.objDefs`, C17
+  J.5.11).
 * An inline-only definition (C99: every file-scope declaration of the
   function in its unit is `inline` and none has the storage class for
   external linkage; or GNU's `inline` with that storage class and
@@ -91,13 +106,23 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem
 the environment) does with the units' external symbols, as far as
 symbol resolution sees it:
 
-* `undefined s`: no component the link selects defines `s` (an archive
-  member is selected only for a strong reference, so a weak reference
-  alone leaves `s` undefined). Only a weak reference may stay undefined;
-  it is then null.
+* `undefined s`: no component the link selects defines `s`. Only a weak
+  reference may stay undefined; it is then null.
 * `overrides s`: an object file of the environment linked into the
-  executable has a strong definition of `s`, which prevails over a weak
-  definition in the units (a shared library's never does).
+  executable has a strong definition of `s` (whether or not the units
+  have one: with a strong one of theirs the link does not succeed), or a
+  common one where the units have only weak definitions of `s`, which
+  then prevails over them; or, for a common symbol `s` of the units, the
+  storage the link gives it is foreign or merged with foreign storage,
+  or its contents are a foreign definition's (a copy relocation),
+  whatever the foreign definition's binding and the relocations that
+  reach it. A shared library's definition overrides only in the last
+  case. Resolution counts a unit's common definition as strong
+  (`defsExt`; a classification of this model, not GNU ld's precedence),
+  so `ResolveOK.envStrong` refuses every case where the units have a
+  strong or common definition of `s`. How foreign storage reaches a
+  common symbol: docs/C-SEMANTICS.md, *The link environment* (a sketch;
+  this definition is normative).
 * `bounds n`: a component of the environment refers to `__start_n` or
   `__stop_n`, the linker's bounds of section `n`.
 
@@ -120,7 +145,8 @@ structure LinkEnv where
   bounds : String → Bool
 
 /-- The environment that defines every symbol the units do not, and
-overrides none of theirs: the one the semantics without attributes
+overrides none of theirs (nor gives storage to a common one of theirs,
+`overrides`): the one the semantics without attributes
 assumes. -/
 def LinkEnv.plain : LinkEnv := ⟨fun _ => false, fun _ => false, fun _ => false⟩
 
@@ -1016,6 +1042,7 @@ def stmtAsms : Stmt → List String
   | .ret e => optAsms e
   | .vlaBound _ e | .vlaAlloc _ e _ => exprAsms e
   | .vlaExit _ j => stmtAsms j
+  | .computedGoto t => exprAsms t
   | .asm i outs ins => i.template :: (exprArrAsms outs ++ exprArrAsms ins)
   | _ => []
 
@@ -1028,10 +1055,13 @@ def stmtListAsms : List Stmt → List String
 end
 
 /-- The assembler templates of unit `P`: of its file-scope `asm`s and of
-the `asm` statements of every function body, kept or not. -/
+the `asm` statements of every function body, kept or not, those of
+`sharedFunctions` included (another C name's inline definition of a
+symbol, which GCC may emit, and its template with it, though no call
+reaches it). -/
 def asmTemplates (P : Program) : List String :=
   P.fileAsms.toList.map (·.template) ++
-    P.functions.toList.flatMap fun f => match f.body with
+    (P.functions.toList ++ P.sharedFunctions.toList).flatMap fun f => match f.body with
       | some b => stmtAsms b.body
       | none => []
 
@@ -1095,7 +1125,11 @@ def Linked.aliasSeen (LE : LinkEnv) (L : Linked) (P : Program) : Bool :=
     !(refs.any fun s' => s' != s && (L.aliasOf? LE s').getD s' == (L.aliasOf? LE s).getD s)
 
 /-- Unit `P` (index `u`) defines the external symbol `t`, other than by
-an alias and not as a dropped weak definition: an alias may target it. -/
+an alias and not as a dropped weak definition: an alias may target it.
+A common definition counts, though GNU as refuses an alias of a common
+symbol: the frontend refuses such a unit (`decl.alias-common`,
+lean-c-frontend `docs/AST.md`), which units given to resolution are
+assumed to have passed. -/
 def Linked.aliasable (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (t : String) : Prop :=
   -- Every object: external ones only.
   (∃ g ∈ P.globals.toList, g.linkage = .external ∧ g.symbol = t ∧ g.status ≠ .declaration ∧
@@ -1175,26 +1209,6 @@ assembler name `x.0` is taken, where GCC gives both the one symbol
 def symLinkOK (l : Linkage) (s : String) : Bool :=
   symSpellOK s && (l == .none || !s.toList.contains '.')
 
-/-- The symbols GNU ld makes whatever the object files define: those its
-default x86-64 ELF script (`ld --verbose`) assigns unconditionally, and
-`_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`, which it makes for a dynamically
-linked executable, all of which it gives its own value over any
-definition in an object file; and `__GNU_EH_FRAME_HDR`, which it makes
-with `--eh-frame-hdr`, replacing a weak definition and rejecting a
-strong one as a multiple definition. The
-semantics takes the link to be GCC 11's default x86-64 one here, a
-dynamically linked non-PIE executable (GNU ld's `elf_x86_64.x` script),
-for which GCC passes `--eh-frame-hdr` (**model restriction**: a
-`-static` link has neither `_DYNAMIC` nor, with GCC 11, the header, and
-a PIE link's script does not provide `__rela_iplt_start`, so each may
-leave a weak reference undefined; the queued driver follow-up, lean-cc
-refusing `-static`, `-static-pie`, `-pie` and `-nostdlib` links with an
-attributed unit or checking them likewise, and a host GCC that defaults
-to PIE, enforces the profile; with M6 making PIE a supported code
-model, that follow-up may model a PIE profile instead of refusing it). -/
-def ldAssigned : List String :=
-  ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "__GNU_EH_FRAME_HDR"]
-
 /-- The symbols GNU ld defines when a reference leaves them undefined:
 the default script's `PROVIDE` and `PROVIDE_HIDDEN` symbols, and
 `__ehdr_start`. -/
@@ -1269,10 +1283,27 @@ choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
 structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop where
   /-- The environment does not both define and leave undefined a symbol. -/
   env : ∀ s, ¬ (LE.undefined s = true ∧ LE.overrides s = true)
-  /-- No common symbols (GCC's `common` attribute; the semantics is that
-  of `-fno-common`). Every object: a block-scope `static` is never
-  common. -/
-  noCommon : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = false
+  /-- No common symbol is weak (a conservative refusal of the merged
+  AST: where GCC emits both `.comm c` and `.weak c`, GNU as refuses the
+  pair, though GCC may omit `.weak c` when the weak name's reference is
+  dead). The frontend's typed check refuses such an entry, so it
+  arises only in an AST that has not passed that check, and resolution
+  would then erase the attribute and keep the common. Nor has a common
+  symbol
+  a weak alternate name in its unit (`sharedGlobals`, whether or not a
+  reference merges it: an inline definition's copy may make the
+  reference, as with `inline int r(void) { return wc; }` called from
+  another function of the unit, where GCC emits `.comm c` and `.weak c`
+  again). Nor is a definition of a common symbol's name, in any unit,
+  weak only by another name's `weak` (`GlobalVar.ownAttrs`): the frontend
+  merges it when it counts a reference to that name, which GCC may drop
+  (`if (0) return wc;`), emitting the definition strong, so that GNU ld
+  would take its storage and initialiser where resolution drops it for
+  the common. Every object: a block-scope `static` is never common. -/
+  commonWeak : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = true → g.attrs.weak = false ∧
+    (∀ g' ∈ P.sharedGlobals.toList, g'.symbol = g.symbol → g'.attrs.weak = false) ∧
+    ∀ Q ∈ L.units, ∀ h ∈ Q.globals.toList, h.symbol = g.symbol → h.status ≠ .declaration →
+      h.attrs.weak = true → (h.ownAttrs.getD h.attrs).weak = true
   /-- Sections only of the allowed names (`sectionOK`), and none for a
   thread-local object: GCC makes the named section a TLS section
   (flags `WAT`, refusing an ordinary object in it as a "section type
@@ -1353,7 +1384,8 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   (`__start_S`), neither of which the AST shows. The text cannot be
   searched (an assembler macro forms names from pieces, `.include` reads
   another file), so every such link is refused (**model
-  restriction**). -/
+  restriction**), one with a common symbol among them, which the text
+  may enlarge or define, included (`Linked.plain`). -/
   asmPlain : (L.units.any fun P => (asmTemplates P).any (· != "")) = true → L.plain = true
   /-- An external symbol with a visibility other than the default is
   defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
@@ -1737,7 +1769,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
       · simp [hd, hfd P hP f hf' hd]
   constructor
   · intro s hs; exact Bool.false_ne_true hs.1
-  · intro P hP g hg'; first | exact (hg P hP g hg').2 | trivial
+  · intro P hP g hg' hc; rw [(hg P hP g hg').2] at hc; cases hc
   · intro P hP g hg' _ hd n hn; rw [hgd P hP g hg' hd] at hn; cases hn
   · intro P hP f hf' hd n hn; rw [hfd P hP f hf' hd] at hn; cases hn
   · intro u P hP

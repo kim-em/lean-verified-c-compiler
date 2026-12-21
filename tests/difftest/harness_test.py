@@ -36,13 +36,22 @@ import harness  # noqa: E402
 import reduce as reducer  # noqa: E402
 
 fails = 0
+nresults = 0  # the result lines printed, for the completion trailer tests/difftest/quick.sh checks (#773)
 
 
 def t(name, cond):
-    global fails
-    print(("PASS" if cond else "FAIL") + " difftest unit: " + name)
+    global fails, nresults
+    nresults += 1
+    # One line: a message's later lines would be read as results.
+    print(("PASS" if cond else "FAIL") + " difftest unit: " + " ".join(name.split("\n")))
     if not cond:
         fails += 1
+
+
+def skip(name):
+    global nresults
+    nresults += 1
+    print("SKIP difftest unit: " + " ".join(name.split("\n")))
 
 
 def write(p, text):
@@ -184,6 +193,7 @@ def main():
     finally:
         import shutil
         shutil.rmtree(d, ignore_errors=True)
+    print(f"difftest unit: {nresults} results")  # the run finished (#773)
     return 1 if fails else 0
 
 
@@ -1136,7 +1146,7 @@ def run(d):
         r = difftest.classify(pid, cfgp, os.path.join(d, "w-pid"))
         t("corpus: a program whose output varies run to run (getpid) is not uninit-dependent", r["class"] == "agree")
     else:
-        print("SKIP difftest unit: init guard (no compiler with -ftrivial-auto-var-init)")
+        skip("init guard (no compiler with -ftrivial-auto-var-init)")
 
     # --- The interpreter gets absolute corpus paths (it runs in a scratch directory).
     needs = script(d, "interp-needs-file", '[ -f "$1" ] || { echo "no such file: $1" >&2; exit 3; }\n'
@@ -1229,7 +1239,7 @@ def run(d):
         t("corpus: a clean program exiting 223 agrees under the sanitizer builds",
           difftest.classify(e223, cfgz, os.path.join(d, "w-223"))["class"] == "agree")
     else:
-        print("SKIP difftest unit: exit 223 under the sanitizer builds (no sanitizer here)")
+        skip("exit 223 under the sanitizer builds (no sanitizer here)")
 
     # --- Slice diagnostics: paths with spaces; the probe's rejection rule.
     sp = wfile("has space.c", "int f(int x) { return x; }\n")
