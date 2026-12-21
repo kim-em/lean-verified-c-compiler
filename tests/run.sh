@@ -3569,6 +3569,47 @@ for pr in "fa fb" "ga gb"; do
     pass "knr-proto link: $1.c with $2.c (a prototype that disagrees with an old-style definition) does not link as C"
   else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
 done
+# Another unit's prototype against an external K&R definition whose
+# parameter the promotions change (C17 6.7.6.3p15: compatible only with
+# the promoted type). `int f(char);` or `int f(float);` against
+# `int f(c) char c;` / `int f(x) float x;` does not link as C
+# (DriverTests.link_compat_c17 pins C.Linked.WF.knrProto's refusal); the
+# intake refuses the definition before the link check, as a parameter
+# passed with another type. `int f(int);` against the `char` definition
+# is C: with the definition by gcc and the caller by lean-cc it runs as
+# gcc's. `int f(char *);` against `int f(p) char *p;` links and runs.
+printf 'int f(char);\nint main(void) { return f(3) - 4; }\n' > "$o/pca.c"
+printf 'int f(int);\nint main(void) { return f(3) - 4; }\n' > "$o/pia.c"
+printf 'int f(c) char c; { return c + 1; }\n' > "$o/pcb.c"
+printf 'int f(float);\nint main(void) { return f(3.0f) - 4; }\n' > "$o/pfa.c"
+printf 'int f(x) float x; { return (int)x + 1; }\n' > "$o/pfb.c"
+printf 'int f(char *);\nint main(void) { char s[] = "abc"; return f(s) - 98; }\n' > "$o/ppa.c"
+printf 'int f(p) char *p; { return p[1]; }\n' > "$o/ppb.c"
+for pr in "pca pcb" "pia pcb" "pfa pfb"; do
+  set -- $pr
+  if "$cc" "$o/$1.c" "$o/$2.c" -o "$o/$1$2" 2>"$o/$1$2.err"; then
+    fail "knr-proto link: $1.c with $2.c (a K&R parameter the promotions change) must be refused"
+  elif grep -q "a parameter of the function 'f' is passed with another type \[slice.function\]" "$o/$1$2.err" \
+       && [ ! -e "$o/$1$2" ]; then
+    pass "knr-proto link: $1.c with $2.c (a K&R parameter the promotions change) is refused"
+  else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
+done
+if gcc -std=c17 -O0 "$o/pia.c" "$o/pcb.c" -o "$o/gpiapcb" 2>"$o/gpiapcb.err" \
+   && gcc -std=c17 -O0 -c "$o/pcb.c" -o "$o/pcb.o" 2>>"$o/gpiapcb.err" \
+   && "$cc" -c "$o/pia.c" -o "$o/pia.o" 2>>"$o/gpiapcb.err" \
+   && gcc "$o/pia.o" "$o/pcb.o" -o "$o/lpiapcb" 2>>"$o/gpiapcb.err"; then
+  "$o/gpiapcb"; g=$?; "$o/lpiapcb"; l=$?
+  if [ "$g" = 0 ] && [ "$l" = "$g" ]; then
+    pass "knr-proto link: lean-cc's int f(int) caller of gcc's K&R char definition runs as gcc's"
+  else fail "knr-proto link: int f(int) against K&R char: gcc $g, lean-cc caller $l"; fi
+else fail "knr-proto link: int f(int) against K&R char: $(head -3 "$o/gpiapcb.err")"; fi
+if gcc -std=c17 -O0 "$o/ppa.c" "$o/ppb.c" -o "$o/gppappb" 2>"$o/ppappb.err" \
+   && "$cc" "$o/ppa.c" "$o/ppb.c" -o "$o/ppappb" 2>>"$o/ppappb.err"; then
+  "$o/gppappb"; g=$?; "$o/ppappb"; l=$?
+  if [ "$g" = 0 ] && [ "$l" = "$g" ]; then
+    pass "knr-proto link: int f(char *) against K&R char *p links and runs as gcc's"
+  else fail "knr-proto link: int f(char *) against K&R char *p: gcc $g, lean-cc $l"; fi
+else fail "knr-proto link: int f(char *) against K&R char *p: $(head -3 "$o/ppappb.err")"; fi
 # A gcc unit calling lean-cc's external definitions without a prototype
 # (`T f();`): a K&R one with a pointer, an `unsigned long` and a `double`
 # parameter (an SSE argument, `%al` set by gcc's call), and one with an
