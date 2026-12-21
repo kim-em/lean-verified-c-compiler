@@ -1318,16 +1318,18 @@ example {Q : State → Prop} {tq : QualType}
   c_exec
   exact h
 
-/-- A relational pointer comparison is no condition `condVal` takes:
-`c_exec` leaves the `while` as it is (the side condition is decided
-false). -/
+/-- A relational pointer comparison is a condition `condVal` takes (of
+two pointers into one live object, `ptrRelVal`): `c_exec` runs the
+`while`'s test, leaving its two branches. -/
 example {Q : State → Prop} {body : Stmt}
-    (h : Exec L E log Q (.stmt (.while (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1))
-      body) k a stk m)) :
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1))).isSome)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body
+      (.loopWhile (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1)) body k) a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk m')) :
     Exec L E log Q (.stmt (.while (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1))
       body) k a stk m) := by
   c_exec
-  exact h
+  all_goals first | exact ht _ ‹_› | exact hf _ ‹_›
 
 /-- A pointer comparison with an operand outside `ptrVal` (a null pointer
 constant, `nullToPointer`) is no condition `condVal` takes: `c_exec`
@@ -2022,5 +2024,87 @@ example {X : Ctx} {l r e : Expr} {ty : QualType} {p : Ptr} {fp : Footprint} {r' 
   simpa [RExpr.done] using red_assign_rdone (fun _ _ h => by cases h) (fun _ _ h => by cases h) hred
 
 end RomanRules
+
+/-! ### Relational pointer comparison, identity pointer casts and `break`
+
+The constructs of revcast.c's `reverse` and `main`:
+`while (lo < hi)` for two `char *` into one object (`Red.ptrRel`, C17
+6.5.8p5: `condVal_ptrRel`, the comparison of the offsets; pointers into
+two blocks are outside `condVal`), `(char *)s` for `char *s`, an identity
+cast the frontend elaborates as `.conv .cast` (`ptrVal_cast`, C17
+6.5.4p5; a `.cast` to an incompatible pointer type is outside `ptrVal`),
+and `break` out of `for (;;)` (`exec_break`). -/
+
+namespace RevcastRules
+
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {Q : State → Prop} {k : Cont}
+  {stk : List Frame}
+
+def tCh : QualType := .mk (.int .char) {} none
+def tPCh : QualType := .mk (.pointer tCh) {} none
+/-- `lo < hi`, two `char *` locals. -/
+def ltE : Expr := .mk (.cmp .lt .pointer (rdU "lo" tPCh 1) (rdU "hi" tPCh 2) false) tInt .rvalue (posU 1)
+/-- `(char *)s`, `s` a `char *` local. -/
+def castE : Expr := .mk (.conv .cast (rdU "s" tPCh 2) true false) tPCh .rvalue (posU 1)
+/-- `(char *)p` tagged `.cast`, `p` an `int *` local: no identity cast. -/
+def castBadE : Expr := .mk (.conv .cast (rdU "p" tPInt 2) true false) tPCh .rvalue (posU 1)
+
+/-- A `char *` local read whole. -/
+theorem chRd_val (hT : L.target = Target.x86_64_linux) {x : String} {c : Nat} {bp : BlockId} {q : Ptr}
+    (hbp : a.locals x = some bp) (hd : declVol ⟨L, a⟩ (.local x) = false) (hp : ptrCellAt m bp 0 8 = some q) :
+    ptrVal ⟨L, a⟩ m (rdU x tPCh c) = some q := by
+  have ha : accessOf L.target tPCh = some (.ptr, 8) := by rw [hT]; rfl
+  have ht : ptrTy tPCh = true := rfl
+  simp [rdU, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
+
+/-- `lo < hi` for two pointers into one live object: their offsets compared. -/
+theorem ltE_val (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
+    (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hlo : m.isLiveObject b) :
+    condVal ⟨L, a⟩ m ltE = some (if o₁ < o₂ then 1 else 0) := by
+  rw [ltE, condVal_ptrRel (.inl rfl) (chRd_val hT hbl hdl hl) (chRd_val hT hbh hdh hh) hlo]
+  by_cases h : o₁ < o₂ <;> simp [cmpNum, h]
+
+/-- Two pointers into different blocks are outside `condVal` (C17
+6.5.8p5 leaves their relational comparison undefined). -/
+theorem ltE_none (hT : L.target = Target.x86_64_linux) {bl bh b b' o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
+    (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b' o₂)) (hb : b ≠ b') :
+    condVal ⟨L, a⟩ m ltE = none := by
+  simp [ltE, condVal, ptrRelVal, chRd_val hT hbl hdl hl, chRd_val hT hbh hdh hh, hb]
+
+/-- **`while (lo < hi)` tests the offsets**: the body runs while `lo` is
+below `hi`, in the same memory (a relational comparison records nothing). -/
+example (hT : L.target = Target.x86_64_linux) {body : Stmt} {bl bh b o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
+    (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hlo : m.isLiveObject b) (h12 : o₁ < o₂)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body (.loopWhile ltE body k) a stk m')) :
+    Exec L E log Q (.stmt (.while ltE body) k a stk m) :=
+  exec_whileC (ltE_val hT hbl hbh hdl hdh hl hh hlo) (fun m' ho _ => ht m' ho)
+    (fun _ _ h0 => by simp [h12] at h0)
+
+/-- `(char *)s` keeps `s`'s pointer. -/
+theorem castE_val (hT : L.target = Target.x86_64_linux) {bs : BlockId} {q : Ptr} (hbs : a.locals "s" = some bs)
+    (hd : declVol ⟨L, a⟩ (.local "s") = false) (hp : ptrCellAt m bs 0 8 = some q) :
+    ptrVal ⟨L, a⟩ m castE = some q :=
+  ptrVal_cast (chRd_val hT hbs hd hp) (by decide)
+
+/-- A `.cast` between incompatible pointer types is no identity cast. -/
+theorem castBadE_none : ptrVal ⟨L, a⟩ m castBadE = none := by
+  cases h : ptrVal ⟨L, a⟩ m castBadE with
+  | none => rfl
+  | some p => obtain ⟨-, hc⟩ := ptrVal_cast_inv h; exact absurd hc (by decide)
+
+/-- **`break` in `for (;;) { … break; … }`**: execution continues after
+the loop, in the block of the loop's body freed. -/
+example {body : Stmt} {rest : List Stmt} {bs : List BlockId}
+    (h : Exec L E log Q (.stmt .null k a stk (m.freeAll (bs ++ [])))) :
+    Exec L E log Q (.stmt .break (.seq rest (.endBlock bs (.loopFor none none body .none k))) a stk m) :=
+  exec_break rfl h
+
+end RevcastRules
 
 end VerifiedCC.LogicTests
