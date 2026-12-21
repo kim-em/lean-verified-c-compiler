@@ -60,6 +60,15 @@ name = "Main"
 [[lean_lib]]
 name = "TrackerTheorems"
 
+# The theorems about third-party programs (docs/design/TRACKER-THEOREMS.md,
+# section 3.6, requirement 5). Their program modules are generated from
+# fetched sources into the git-ignored `TrackerTheorems/Generated/` by
+# `scripts/tracker/theorem-ast.py`, as `TrackerTheorems/Generated.toml`
+# records, so this library is outside the default target and is built
+# where those prerequisites are present.
+[[lean_lib]]
+name = "TrackerTheoremsGen"
+
 [[lean_exe]]
 name = "lean-cc"
 root = "Driver.Main"
