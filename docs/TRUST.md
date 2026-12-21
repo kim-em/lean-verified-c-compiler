@@ -936,21 +936,23 @@ and `Typed`, are the language the compiler accepts, defined as the `true`
 instances: the pin lives in the two definitions `Slice.check := checkAt
 true` and `Typed.check := checkAt true`, which are what to read to know
 whether floats are in the accepted language. They are: `float` and
-`double` objects, parameters and results, unqualified in the elaborated
-AST (a `const double` object or named parameter is `slice.type`), with their
+`double` objects, parameters and results, with the slice's qualifiers
+in the elaborated AST (`const` or `restrict`, never `volatile`, since
+#870; a `volatile double` object is `slice.type`), with their
 arithmetic, comparisons, conversions, truth values, compound assignments
 and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
 `Slice.checkVaArgs`), a variadic call's trailing `double` arguments
 among them since #868 (`Slice.checkVaArgTy`). Outside it even so: `long double` values and
 standalone objects (a member that only occupies storage, used through
-`sizeof`, stays in), qualified floating types (a `const double`
-object, element or pointee), the run-time floating
+`sizeof`, stays in), `volatile` floating types (#1004; since #870
+`const` and `restrict` ones are in, with the slice's qualifiers,
+`Slice.sliceQuals`), the run-time floating
 builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
 and `sqrt` from `<math.h>` are ordinary external calls), and, of a unit the frontend
 elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
 any pragma in a function body (`slice.pragma`). Inside it: since #869,
-arrays of unqualified `float` and `double`, to any depth, and pointers
+arrays of `float` and `double`, to any depth, and pointers
 to them (`Slice.Ty.flt`, only a pointer's target or an array's element:
 `QualType.object?`, `QualType.elem?`), with their element accesses, and
 a structure's or a union's floating array member, defined, initialised
@@ -2897,8 +2899,17 @@ written, `Driver.VisAttr`, below). What is trusted:
   hidden symbol for it (`Emit.undefVis`). Resolution's `visDef` also
   reads typed initialisers, so a reference only there (`_Bool b = s;`)
   to a hidden `s` that no unit defines is admitted by `Linked.WF` and
-  has no resolution; the driver refuses
-  every such initialiser (`Driver.BoolInit`). Resolving units whose
+  has no resolution. Sketch; the docstrings are normative
+  (`Driver.BoolInit.boolInitPtrs`, `Driver.BoolInit.compInitBad`): the
+  driver's source path refuses some such initialisers in the unit it
+  checks, with two gates: `Driver.BoolInit` (a `_Bool`'s `s`, and the
+  integer objects' and members' initialisers it scans) and the slice
+  check, which refuses some forms `Driver.BoolInit` passes
+  (`slice.builtin` for an overflow predicate in a pointer member). Not
+  all: a pointer condition stays in the typed initialiser
+  (lean-c-frontend#367), so a pointer object's or pointer member's
+  `(a + 1) ? &b : 0` keeps `a` there only and passes both gates
+  (tests/run.sh's `ri-922-cond`; issue #922). Resolving units whose
   only attributes are visibilities, on their primary entries (`globals`,
   `functions`; the shared-name entries' are not erased), with no
   inline-only definition, merged zero runs, not `Linked.plain`, in an

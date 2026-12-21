@@ -319,12 +319,13 @@ results of structures and unions, bit-field accesses (the semantics has them, *B
 for volatile ones),
 floating point beyond the floats slice in the intake (since #692's S3b
 the intake admits unqualified `float` and `double` scalars, and since
-#869 arrays of them, their element accesses and pointers to them; `long
-double` values and standalone objects (not a member that only occupies
-storage), qualified floating types and the floating
-builtins stay refused, and of the trailing arguments of a variadic call
-only a `double` one is in, since #868, a `float` one reaching the call
-promoted to it (an automatic initialisation through an
+#869 arrays of them, their element accesses and pointers to them, and
+since #870 all of these with the slice's qualifiers, `const` and
+`restrict`; `long double` values and standalone objects (not a member
+that only occupies storage), `volatile` floating types (#1004) and the
+floating builtins stay refused, and of the trailing arguments of a
+variadic call only a `double` one is in, since #868, a `float` one
+reaching the call promoted to it (an automatic initialisation through an
 array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), variadic definitions in the intake (the
 semantics has their rules: *Variadic functions*; direct calls of
 variadic functions are in the slice, with at most 22 arguments of class
@@ -677,6 +678,7 @@ rule*), apart from the character read below:
 <a id="c17-147"></a>*Less defined than C17 (6.2.6.1p5, 3.19.2, 3.19.3): not yet kept out* (*The decision-72
 refusals*, *Not yet kept out*, *Using an indeterminate value*;
 [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574)).
+Since #870 the floating loads include those at the qualified spellings: an addressed automatic `const float` or `const double` declared without an initialiser, an element of an uninitialised `const` floating array, and a read through a pointer to `const float` or `const double` of a partly written object, as `p->x >= 0.0f` for `const struct S *p` of a `struct S { float x; }` whose two high bytes alone were written (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
 A plain lvalue conversion (`Red.load`: not volatile, atomic or of a
 bit-field) at an integer type other than a character type, `_Bool` or
 an enumerated type (a chunk `Chunk.int n s` with `n > 1`), or at a
@@ -823,6 +825,7 @@ The lift of this entry is #574: #267's C3 widened to scalars, or a
 dedicated follow-up.
 
 <a id="c17-149"></a>*Less defined than C17 (6.2.6.1p4, p6, 7.24.2.1p2): not yet kept out* (coordinator ruling on #718, round 1, option a; [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719)).
+Since #870 the copies include those of an indeterminate `const` floating object (`__builtin_memcpy(b, &x, 8)` of a `const double x;` whose address is taken, and the scalar copy `const double y = *q`) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
 A copy of a byte stored as `.undef` copies the marker, not a value, and
 the first scalar character lvalue load (`Mem.LoadV`, `Mem.LoadChar`) at
 each location still holding `.undef`, in a block whose `regLike` is
@@ -1045,7 +1048,7 @@ covers a character read of a stored indeterminate byte), whose result the per-bi
 (docs/design/C17-PROFILE.md, section 5.1, rule 3, for the character
 load, and section 5.2, *Boundaries*, for the boundary reads, with the
 full obligation in section 9, *Deferred to PR 4*), tracked by
-[#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514).
+[#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514). Since #870 the floating decodes include a load through a pointer to `const double` of a `double` into which a live pointer's bytes were copied (`double d; const double *p = &d;`, the copy made while the pointee lives, then `*p == *p` after it dies) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
 Closing it also needs the shared view's projection of such a byte
 (`SharedView.byte`) to show the copied byte, which the C2 and PR 4
 plans do not list yet, and, for the pointer load of a determinate
@@ -1132,11 +1135,16 @@ died is fixed to that
 byte of its address under the run's placement; the widening later adds
 the unstable outcomes, ruling 27), tracked by
 [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514)
-with `c17-143`. The intake refuses the inline form,
+with `c17-143`. Since #870 the class is also reached through a qualified floating load of the copied bytes (a pointer's bytes copied into `double d` after its pointee died, read through `const double *`) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept). The intake refuses the inline form,
 `((unsigned char *)&p)[0]` (`slice.pun`; tests/lean/StructsTests.lean,
 the `c17-144` guards), but admits the read through a character pointer
 held in a variable, as `q` above (the same guards), and, since #440 PR 3
-lifted `slice.ptr-bytes`, the read through a union member: with `union
+lifted `slice.ptr-bytes`, the read through a union member, and, since
+#361 P1, a read wider than a byte written inline through a conversion
+of the pointer object's address (`*(unsigned *)(void *)&p`,
+`Slice.wideChunk`: the same read as through an `unsigned *` held in a
+variable, which this entry admits; the inline byte read stays
+refused, `Slice.varView` taking integer variables only): with `union
 U { int *p; unsigned char bytes[sizeof(int *)]; } u = {0};`, `u.p =
 &local` and `return u.bytes[0];` after `local` dies, the read gives
 `undef`, whose conversion to `int` for the return has no step, so the
@@ -1252,7 +1260,7 @@ choice-oracle work: docs/design/CHOICE-ORACLE.md (#267's design) gives
 the mechanism, a placement record that keeps the aligned executions, and
 [#925](https://github.com/kim-em/lean-verified-c-compiler/issues/925)
 (choice-oracle alignment) tracks the fix, the compiler's instance (`σ_gcc` permits every placement, so it
-still loses them until its placements are pinned). Since #755 PR 2
+still loses them until its placements are pinned). Since #870 the destinations include the pointers to `const float` and `const double` (`char b[8]; const double *p = (const double *)b;`), and a cast removing `const` from such a pointer (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept). Since #755 PR 2
 `Slice.checkBackCast` no longer refuses the direct spelling (`unsigned
 char buf[8]; (int *)buf`), the conversions its scalar size check refused,
 the other intake checks still applying (`(int *)g.bytes` of a `union U {
@@ -2540,10 +2548,10 @@ refuses it if its type reaches an enumerated, complex or atomic member
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
 (`<expat.h>`'s, say) leaves the unit in the slice. A
 static structure or union's initialiser is folded member by member as an
-integer object's is (`StaticInit.staticScalar`), so the driver's source path refuses a
-cast to `_Bool` in it, written, through a typedef name or by `typeof`
-(`Driver.BoolInit.compInitBad`), as it does in integer objects'
-initialisers (*Restrictions of the supported domain*).
+integer object's is (`StaticInit.staticScalar`), so the driver's source path checks
+its tokens and member initialisers by the rule of
+`Driver.BoolInit.compInitBad`'s docstring (milestone 12's RC-1b;
+*Restrictions of the supported domain*).
 
 ## Arrays of arrays (`Layout.lean`, `objSize`)
 
@@ -2561,8 +2569,9 @@ pointers to such arrays (`Slice.QualType.elem?`, `Slice.Ty.arr`: `int
 (*p)[3]`, the type `m` decays to, as a parameter, a local or a global),
 with their decay, indexing (`p[i][j]`), arithmetic and conversions
 (under the guards of any pointer conversion: `slice.pun` refuses
-`(*(int (*)[3])v)[0]` for a `void *v`, not `int (*p)[3] = v; return
-(*p)[0];`); the
+`(*(unsigned char (*)[3])v)[0]` for a `void *v`, not `unsigned char
+(*p)[3] = v; return (*p)[0];`, and since #361 P1 not the `int` read
+`(*(int (*)[3])v)[0]`, `Slice.wideChunk`); the
 compiler lowers them as it does one-dimensional arrays (the frontend's
 `ptrAdd` scale is a row's size, a decay is the row's address, an
 object's slot or block is `objSize` bytes). It still refuses an array of
@@ -5873,7 +5882,7 @@ operand or the intake to refuse it (lean-c-frontend
   ends (`SemTestsMultidim.flex_row_decay_stuck`), and defined in C17. <a id="c17-153"></a>*Less defined than C17 (6.7.2.1p18): blocking* [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix: at a decay through a pointer into a flexible array member, not asking the row's bytes, which needs a pointer's provenance to remember the member. Until it lands the case stays admitted: it needs foreign code to hand the compiled unit a pointer designating an empty flexible member (a row pointer, or a `void *` either unit converts to one), decoded at the end of its object's block, and a compiled unit to decay `*p` without accessing the element.
   Likewise `*(flag ? &s.data : &s.data)`: `addrTarget` follows `&` and
   commas, not conditionals, so it asks one element where C17 6.7.2.1p18
-  allows forming the pointer.
+  allows forming the pointer. Since #870 the rows include qualified floating rows (`const double rows[][3]`, reached through a `const double (*)[3]` that foreign code returns) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
 
 `alloca(n)` through glibc's `<alloca.h>`, a function-like macro for
 `__builtin_alloca`, expands to the embedder builtin once the embedder
@@ -12970,6 +12979,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Restrictions of the supported domain](#c17-85) | 5.1.2.2.1p2 | nothing (the strings are the host's, not the compiled code's: the model fixes `argv[1] == argv[2]` as false, and the guarantee covers only the hosts that give each string its own array) |
 | [Restrictions of the supported domain](#c17-86) | 6.6p4, 6.5p5 | , for a unit already elaborated (the driver's source path refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow |
 | [Restrictions of the supported domain](#c17-87) | 6.5.6p8 | discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic) |
+| [Restrictions of the supported domain](#c17-848-1) | 6.9p3, 6.9p5, 6.3.2.3p7, 7.19p3, 6.5p5, 6.6p4 | discarding the execution of an elaborated unit, or replacing an observable folded value, on the basis of what a static-initialiser fold erased, such as a use of a name with no definition (outside the operand of a `sizeof` or `_Alignof` whose result is an integer constant, which 6.9p3 and 6.9p5 exempt; for one with internal linkage, a constraint violation the frontend can accept with no diagnostic, not undefined behaviour), a misaligned pointer conversion of the kind `Conv.ptrToPtr` checks or an unreported overflow in a pointer's operand or in a condition selecting between pointers (undefined, 6.5p5, and in a constant expression a 6.6p4 constraint violation the frontend can accept with no diagnostic), or an `offsetof` subscript past a flexible array member's room (7.19p3); a fixed array's out-of-bounds subscript is the frontend's refusal since the pin includes lean-c-frontend#341. Summary; the c17-848-1 entry and the docstrings it names are normative |
 | [Known imprecisions (TODO)](#c17-88) | 6.5.2.5p7 | merging block-scope `const` compound literals with equal values or overlapping representations |
 | [Known imprecisions (TODO)](#c17-89) | 6.7.4p4 | rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`, and likewise, with no erasure, for a `main` that is an external inline definition (`extern inline int main(void) { return 0; }`: `closedInit`'s `Linked.WF` premise excludes only inline-only definitions, and `MainDef` does not check the specifier it keeps) |
 | [Known imprecisions (TODO)](#c17-90) | 6.7.4p8 | discarding the returning path of the inline copy on the strength of the erased `_Noreturn` specifier |
@@ -13284,7 +13294,11 @@ justified*):
    such executions from the guarantee. Pinned by
    `SemTestsRebuiltNull.rebuilt_null_after_death_stuck`,
    `SemTestsRebuiltNull.saved_reload_dead` and
-   `SemTestsRebuiltNull.saved_ne_null_no_red`.
+   `SemTestsRebuiltNull.saved_ne_null_no_red`. Since #870 the pointers
+   include foreign startup pointers to `const float` and `const double`
+   objects and elements (`static const double x = 7.0; const double *p =
+   &x;` in foreign code, `*p` in the unit) (coordinator ruling on #1016,
+   round 2: the row widened, no refusal added, the fix issue kept).
 8. **Foreign storage that an announcement cannot describe** (restricting
    the guarantee; PR 21's third review; see *External contracts*,
    *Foreign static storage exposed through a call*). A foreign function
@@ -13367,6 +13381,13 @@ justified*):
    from an allocation (an `EnvOp` that gives a block to bytes of the
    footprint that no block of the units holds, matched at the target by
    the object symbol's extent; FOLLOWUP-6).
+   Since #870 the pointers handed out include pointers to `const float`
+   and `const double` storage of the foreign `.rodata`, passed into a
+   callback (`unit_head(t + 1)` for a foreign `static const double t[]`)
+   or returned (`const double *get(void)` returning the address of a
+   foreign private `static const double`, then `*get()` in the unit):
+   the bytes cannot be announced, so the pointer is rebuilt as above
+   and can lose its provenance (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
 9. **The placement of unrevealed internal blocks** (no longer a
    restriction: PR 21's fourth review, issue #29, ledger decision 49:d).
    An unspecified comparison (`&a + 1 == &b` of two `static int`s,
@@ -13662,8 +13683,43 @@ over-approximation, and refuses more than the programs it is for:
   it (*Known imprecisions*, *A byte member reached through a pointer*,
   *The classification is syntactic and conservative*); and two pointers
   to members with the same bytes meet `Touch.Same`'s one-object reading
-  (*Union members of the same size at the same offset*). Test:
-  tests/intake/reject/union-addr.c.
+  (*Union members of the same size at the same offset*). Not refused:
+  such an address passed directly as an argument of a call that names
+  the callee (`f(...)`, not through a function pointer), under pointer
+  conversions only (`sum_bytes(w.b, 8)`, `f(&g.b[2])`; `f(g.b + 1)` is
+  refused), for a parameter the callee keeps confined (`Slice.confinedParam`): the unit defines
+  the callee with internal linkage and a prototype, and its body uses
+  the parameter's value only as the pointer of dereferences, moved by
+  pointer arithmetic (`p[k]`, `*(p + 1)`, `p->m`: not stored, returned,
+  passed on, compared, converted, incremented, or used to take an
+  address, `&p[1]`, `&p->b`, or an array member's decay, `p->a[0]`), in full expressions that, where they dereference
+  it, write only automatic objects of the callee no pointer reaches (a
+  variable, or a member of one, whose address, or any
+  part's, it never takes: `s.x = *p` for such a structure `s`), with no builtin, atomic store, exchange, read-modify-write or
+  compare-exchange, or `va_arg` (atomic loads and fences are refused on
+  their own, `slice.atomic`; and no `asm` statement names it). The
+  callee is then read-only through the parameter: an access through it
+  is a read, and every write in a full expression that reads through it
+  is to an automatic object no pointer reaches, so no write unsequenced
+  with a read through the parameter touches the union's bytes (6.5p2),
+  and two confined members of one union, read only, cannot conflict. A
+  write of the union in another full expression of the callee
+  (`g.n = 42; return *p;`, 6.8p4) or in the body of a call beside the read
+  (`return *p + set();`, indeterminately sequenced, 6.5.2.2p10) is
+  sequenced with it, as C17 has it. No pointer derived from the
+  parameter outlives the call; the accesses of the call's body are not
+  in the caller's footprints, so they meet no access of the caller's
+  full expression. The exemption concerns sequencing only: a read
+  through the parameter gives what the caller's own read of the same
+  element (`g.b[k]`, not refused) gives, with the same documented
+  imprecisions, reachable by that spelling and others without a union:
+  a pointer conversion's alignment check (`c17-129`, as for
+  `(int *)buf`), a pointer fragment copied into or still held by the
+  union's bytes (`c17-143`, `c17-144`), an indeterminate byte under a
+  wider read (`c17-147`) and a copied `.undef` byte picked twice
+  (`c17-149`). Tests: tests/intake/reject/union-addr.c,
+  tests/intake/accept/union-addr-confined.c, tests/lean/StructsTests.lean
+  `d72_union_addr_confined`.
 * `[slice.union-unseq]`: a full expression with two or more member
   accesses to unions and a write, other than at its root, to an lvalue
   through a member of a union (`(g.i = 1) + g.u`, `g.i = (g.u++ != 0)`,
@@ -13899,7 +13955,7 @@ object is there, which 6.6p10 lets the implementation accept, as GCC
 does) is admitted too; a pointer-to-integer conversion the frontend
 retains in a static initializer, as it does of an address (`unsigned
 long t = (unsigned long)&x;`, an extension 6.6p10 allows and GCC takes),
-is refused, conservatively (`slice.init`, `Slice.checkStaticInit`; a
+is refused, conservatively (`slice.init`, which `Slice.checkStaticInit` adds only when `checkExpr` finds no reason in the whole scalar, else every reason it finds: `slice.conv` for `(unsigned long)(struct S *)(int *)16`, `slice.label-address` for `(unsigned long)&&done`, both for `(unsigned long)(struct S *)(int *)&&done`; a
 numeric value it folds, `(unsigned char)(void *)256`, is an integer
 constant there and exposes nothing; through lean-cc, the driver's
 earlier check of an integer object's or integer array's static
@@ -13907,9 +13963,11 @@ initializer, `Driver.BoolInit`, refuses `unsigned long t = (unsigned
 long)&x;` and `unsigned long a[1] = { (unsigned long)&x };` (an
 object's name) and `long t = (long)(int *)0;`, `long t = (long)(int
 *)sizeof x;` and `unsigned char n = (unsigned char)(void *)256;` (a
-pointer declarator outside the operand of `sizeof`) first, while a
-structure or union member, `struct S { unsigned long n; } s = {
-(unsigned long)&x };`, reaches `slice.init`, issue #807): the semantics checks the
+pointer declarator outside the operand of `sizeof`) first, and a
+structure or union's member initialisers by the rule of
+`Driver.BoolInit.compInitBad`'s docstring, refusing `struct S {
+unsigned long n; } s = { (unsigned long)&x };` (RC-1b, issue #807); a
+retained conversion that reaches the intake is `slice.init`'s, or else gets every reason `checkExpr` finds in the whole scalar): the semantics checks the
 initializer's evaluation (`InitExprsOK`) but starts from memory that
 does not keep a new exposure it may make (`InitMem.exposedShared`
 exposes only the objects shared with the environment, such as one of
@@ -13941,10 +13999,12 @@ access through one (`*(int *)n`, `((unsigned char *)n)[i]`) is
 classified as one through a pointer held in a variable is
 (`C.elemRepr`), and admitted when it is `*q` or `q[i]` (or `*(q + i)` or `*(q - i)`,
 one outer pointer offset, 6.5.6p8) with `q` a chain of conversions applied directly
-to the integer (`Slice.punBase`, `Slice.goodPun`); other spellings that
-may designate the same object stay refused by `slice.pun`, `*(k ? p :
-(int *)n)`, `*((int *)n + 1 + 1)` and `*&*(int *)n` (6.5.15p4, 6.5.6p8,
-6.5.3.2p3), as through a type-changing pointer conversion;
+to the integer (`Slice.punBase`, `Slice.goodPun`; since #361 P1 with any
+pointer arithmetic and `&*` in the chain, `*((unsigned char *)n + 1 + 1)`
+and `*&*(unsigned char *)n`, and in any spelling for an access wider
+than a byte, `Slice.wideChunk`); a byte access through a conditional
+stays refused by `slice.pun`, `*(k ? p : (unsigned char *)n)` (6.5.15p4),
+as through a type-changing pointer conversion;
 `Slice.checkBackCast`'s forms are unchanged, so `(struct S *)(int *)n`
 stays refused. An admitted element access reaches, as one through a
 pointer variable does, the recorded gap of a member reached through
@@ -13984,8 +14044,8 @@ promises only that its side effects happen once) by `slice.range`
 its typed and flattened values (`Slice.checkStaticInit`), where neither
 refusal applies (`int *p[2] = { [0 ... 1] = (int *)16 };` at file
 scope is admitted). Tests: tests/intake/accept/ptr-int.c;
-tests/intake/reject/static-ptrtoint-agg.c (the scalars: DriverTests'
-`bool_init_idents`, tests/run.sh's `ri-obj` and `ri-lit`);
+DriverTests' `bool_init_idents` and `bool_init_comp`, tests/run.sh's
+`ri-obj`, `ri-lit` and `ri-agg-obj` (the driver's refusals);
 `conv_ptr_int_edges`, `intToPtr_pun`, `ptr_int_conv_impure`,
 `static_ptrToInt_rejected` and the #440 PR 3b source guards in
 tests/lean/IntakeTests.lean; `voidptr_outside` in
@@ -14071,9 +14131,14 @@ the first entry, from the environment, never had a refusal.
   recognised pointer storage by its type. A pointer that went through a
   conversion and is then held in a variable or returned by a call shows
   neither where it is used. An
-  access written inline through the conversion is refused (`slice.pun`:
-  `*(int **)(void *)&u`, `*(int *)(void *)&g = 1`, and the direct
-  `*(int *)&g` of a `union U { int i; } g`; the conversion `(int *)&g` alone, which
+  access written inline through the conversion was refused (`slice.pun`:
+  `*(int *)(void *)&g = 1`, and the direct
+  `*(int *)&g` of a `union U { int i; } g`) until #361 P1, which admits
+  an access wider than a byte in any spelling (`Slice.wideChunk`: the
+  semantics reads the classification only for a byte access, and the
+  pointer value is the one a variable holding the conversion would
+  have, which this entry already covers); a byte access stays refused;
+  the conversion `(int *)&g` alone, which
   `slice.conv` refused until #755 PR 2, is in, C17 6.7.2.1p16 making it
   point to the member); a `__builtin_memcpy` operand that shows
   it, which `slice.ptr-bytes` refused, is admitted since #440 PR 3
@@ -14326,13 +14391,20 @@ profile refusal):
   (`unsigned char *p = &g.c; ((g.i = 2) != 0) + p[0]`). A pointer
   conversion is admitted since #221. A type-changing access written
   inline through one is refused by `slice.pun` (tests/lean/VoidPtrTests
-  `voidptr_outside`, `((unsigned char *)&x)[0]`). Views through a
+  `voidptr_outside`, `((unsigned char *)&y.i)[0]`; since #361 P1 a byte
+  view of a variable of an integer type, `((unsigned char *)&x)[0]`, is
+  in, `Slice.varView`, as is an access wider than a byte,
+  `Slice.wideChunk`). Views through a
   converted pointer held in a variable or returned by a call are the
   entry *Byte, member and union views through converted
   pointers* (*Kept in since #440 PR 2*, above): member-aware accesses through them are #455, and
   where they rewrite pointer storage a later relational comparison of
   distinct unresolved ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is
   defined as under TS 6010, at the model's block granularity.
+  Since #870 the pointers include pointers to qualified floating members:
+  `int f(const float *p, unsigned *q) { return ((*q = 0x3f800000U) != 0)
+  + (*p >= 0.0f); }` with `&g.f` and `&g.u` of a union `{ float f;
+  unsigned u; }` (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
 * *Passing or returning an indeterminate value or a dangling pointer*
   (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
   6.8.6.4p3), where evaluating it is itself defined: not for an
@@ -14340,6 +14412,9 @@ profile refusal):
   trap representation read through a non-character type (6.2.6.1p5),
   which are undefined in C17 too. Keeping it out means refusing every argument and return
   value whose value can be indeterminate.
+  Since #870 the values include dangling pointers to qualified floating
+  objects: `const double *f(void) { const double *p; { const double x =
+  1.0; p = &x; } return p; }` (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
 * *Using an indeterminate value* (*Bytes and the uninitialised-read
   rule*): any use other than a copy is undefined in the semantics, where
   for a type with no trap representation (every integer type here other than `_Bool`, whose bytes other than 0 and 1 the model treats as traps, and
@@ -14542,7 +14617,7 @@ flattened addresses, not the typed initialisers, so with `extern int
 a[2];` defined only by foreign code and named nowhere else the typed
 form keeps `a + 100`, but its evaluation stops at `a`
 (`Red.globalVar`) and `InitExprsOK` holds (TODO: count the typed
-initialisers' references). <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased and the undefined behaviour not diagnosed: there lean-cc is more defined than C17, as c17-87 records and decision 72 allows, until the frontend change below or a wider scan (#923); a `_Bool`'s initialiser may have only integer and character
+initialisers' references; tests/run.sh's `ri-922` is that case, which the driver's scan refuses). <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do for an operation the fold erased, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased and the undefined behaviour not diagnosed: there lean-cc is more defined than C17, as c17-87 records and decision 72 allows, until the frontend change below or a wider scan (#923); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
 `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23 `(typeof(true))p`
@@ -14610,12 +14685,23 @@ enumeration constant (the frontend dispatches it first, C17 7.1.3). These refuse
 `_Bool f = a;`, `_Bool b = (_Bool)1;`, `_Bool c = E;` with an
 enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
 *)0` and `(unsigned char)(void *)1`;
-and a structure or union's none of these `_Bool` and `typeof`
-keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
-objects, `&g`, and form pointers whose arithmetic the frontend folds unchecked, issue #807; TODO: the frontend keeps the converted operand
-of every evaluated conversion of a pointer to `_Bool` that its folding
-erases (above), then a repin; the token check can then be narrowed only
-for what the typed part keeps and `InitExprsOK` reaches, above); a GNU `case`
+and a structure or union's (sketch; the docstring is normative:
+`Driver.BoolInit.compInitBad`, with `Driver.BoolInit.compKwBad`,
+`Driver.BoolInit.compLitPos` and `Driver.BoolInit.typedefScan`;
+milestone 12's RC-1b, issue #807): no `_Bool` or `typeof` keyword, or
+identifier spelled as one `typedefScan` collects (a `_Bool` typedef
+name, or a name such a declaration mentions: `.plain` after `typedef
+__typeof__(plain) T;`), anywhere in it; no
+compound literal as the whole initialiser or a whole list element; and
+the array designators' indices in its own lists and its integer members' surviving
+initialisers scanned as integer objects' initialisers. Its pointer
+members, and in an object holding a non-integer an element no typed
+scalar is matched to (one later initialisers overrode wholly, for
+instance), get only the keyword, compound-literal and designator-index
+checks (TODO: once the frontend keeps the converted operand of every
+evaluated conversion of a pointer to `_Bool` that its folding erases,
+above, and a repin, the token checks can be narrowed, only for what the
+typed part keeps and `InitExprsOK` reaches). <a id="c17-848-1"></a>*More defined than C17 (6.9p3, 6.9p5, 6.3.2.3p7, 7.19p3, 6.5p5, 6.6p4): forbids* discarding the execution of an elaborated unit, or replacing an observable folded value, on the basis of what lean-c-frontend's static-initialiser fold (`Elab/StaticInit.lean`, and elaboration's `Elab/Body.lean`) has erased (issue #807; kim-em/lean-c-frontend#334, #335, #336). The erased forms include: a use of a name with no definition (outside the operand of a `sizeof` or `_Alignof` whose result is an integer constant, which both paragraphs exempt: `sizeof(missing())` needs no definition), an external one (6.9p5) or one with internal linkage (6.9p3, a constraint, so the unit needs a diagnostic, 5.1.1.3p1: the frontend loses the missing definition, and can accept the unit with no diagnostic, `1 ? 0 : missing()`, though one given for another reason, `init.override`'s for `.n = missing(), .n = 1`, meets the requirement; docs/TRUST.md), in an operand the fold does not evaluate or evaluates and then discards (`0 && &missing`, `1 ? 7 : !&missing`, `_Generic(&missing, int *: 7)`, `(_Bool)&missing ? &live : 0`, an overridden initialiser; a pointer condition with no conversion, `&missing ? &live : 0`, stays in the typed initialiser since lean-c-frontend#367, as c17-87 says); a conversion between object pointers to one whose referenced type the value is not correctly aligned for, of the kind `Conv.ptrToPtr` checks (`(int)(unsigned *)(int *)17`); and an overflow the fold does not report in a pointer's integer operand or in a condition selecting between pointers (`(int)(void *)((2147483647 + 1) ? 0 : 0)`, which the fold gives 0 with no diagnostic, as the null pointer constant's operand is dropped; its evaluation is undefined, 6.5p5, and in a constant expression it also violates 6.6p4's constraint, 5.1.1.3p1 requiring a diagnostic that the frontend omits). The overflows `const.overflow` reports are c17-86's, which the driver refuses (`(int)(void *)(I + 1)` with `I` `INT_MAX`, and a condition `(I + 1) ? (void *)1 : (void *)2`). An out-of-bounds `offsetof` subscript, which an earlier pin folded (`offsetof(struct S, a[3])` with `int a[2]`, `a[2][0]` with `int a[2][2]`, or a negative one whose total offset stays nonnegative; 7.19p3 requires `&(t.member-designator)`, for `static type t;`, to evaluate to an address constant), is the frontend's own refusal, `expr.offsetof-bounds`, in a `sizeof` operand too, since the pin includes lean-c-frontend#341, for an array of fixed size; a terminal `a[2]` the builtin accepts, its address computation valid (6.5.3.2p3 and 6.5.6p8). It checks no upper bound for a flexible array member, or a GNU trailing zero-length array: `offsetof(struct F, a[300])` with `int a[];` folds, which 6.7.2.1p18 and 6.5.6p8 make undefined when no object has room for it, and stays an erased form. Each but the internal-linkage case is undefined behaviour in C17, and that one is a constraint violation the frontend can accept with no diagnostic (not a runtime undefined case), as is the constant-expression constraint an overflow also violates (above); where the fold still folds them, it gives each the value the remaining operations give, so no defined program's value changes. Sketch; the docstrings are normative (`Driver.BoolInit.boolInitPtrs`, `Driver.BoolInit.intInitBad`, `Driver.BoolInit.compInitBad`): `lean-cc`'s source path refuses these forms in the static initialisers of integer objects and of structures' and unions' integer members (a restriction, above), with exceptions, among them a flexible array member's `offsetof` subscript in a type name inside a skipped `sizeof` or alignof operand (`sizeof(char[1 + offsetof(struct F, a[300])])`), an enumeration constant's or an earlier type's definition, which the scan does not visit, and an overridden element of an aggregate holding a non-integer (above). A pointer object's initialiser is not scanned, nor a pointer member's beyond the aggregate-wide checks (`int *p = 0 ? &missing : 0;`, folded to the null pointer): this paragraph covers what its fold erased, c17-87 the erased pointer arithmetic (`int *p = (_Bool)((char *)0 + 0) ? a + 1 : a;`), and the typed check (`InitExprsOK`) a pointer conversion the typed initialiser keeps; a GNU `case`
 range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside
 parentheses, brackets and braces before the `:` that ends it (a `:`
@@ -15908,7 +15994,9 @@ refusal.
   refused `(struct S *)(char *)sp` for a `struct S { int x; }` also for
   a suitably aligned `sp`, issue #361); `checkBackCast`'s recognised
   forms, the type checks and the access checks still apply (an inline
-  access `((struct S *)p)->x` of a `char *p` stays `slice.pun`). The
+  access `((struct S *)p)->c` of a `char *p` to a byte member `c` stays
+  `slice.pun`; to an `int x`, `((struct S *)p)->x`, it is in since #361
+  P1, `Slice.wideChunk`). The
   semantics judges the value as for a scalar destination (`c17-129`;
   SemTestsR1 `direct_struct_unrevealed_ub`): an aligned round trip
   converts back (tests/intake/accept/struct-from-bytes.c), and for a
