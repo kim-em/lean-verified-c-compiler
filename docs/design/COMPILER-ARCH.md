@@ -369,12 +369,15 @@ the target of its simulation).
 * **Statement** (`Proof/Linearise/Correct.lean`, proved):
 
   ```lean
-  theorem Linearise.correct (us : List Lc.Unit) (E : C.EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U) (m₀ : C.Mem) :
+  theorem Linearise.correct (us : List Lc.Unit) (E : C.EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U)
+      (hds : ∀ U ∈ us, U.DynScoped) (m₀ : C.Mem) :
       Refines (Cfg.lts (us.map linearise) E) (.wait [] m₀, []) (Lc.lts us E) (.wait [] m₀, [])
   ```
 
-  For the composition (`Chain.refines`) this adds the premise
-  `∀ U ∈ lcs, Lc.Ok U`, since Theorem 2 has no `Accepted` premise (see
+  For the composition (`Chain.refines`) this adds the premises
+  `∀ U ∈ lcs, Lc.Ok U` and `∀ U ∈ lcs, U.DynScoped` (the latter from
+  `Proof.Lower.lower_dynScoped`, the lowering making no dynamic
+  statement until milestone 9's PR 3), since Theorem 2 has no `Accepted` premise (see
   `RefinesAt` for its premises). The composition takes it from the
   pipeline's check (`Compile.checkLowered`, through `checkLowered_ok`
   and `compileUnit_ok`); independently, `lower p = .ok q → Lc.Ok q` is
@@ -382,8 +385,9 @@ the target of its simulation).
 * **Relation** (`Proof/Linearise/Sim.lean`, `Linearise.Rel`). Equal
   memories; the `Cfg` activation is the `Lc` one (`cact`: same unit,
   linearised function, slot instances and temporaries), and its live
-  instances are the instances of the open scopes of the `Lc`
-  continuation (`Lc.Cont.scopes`); the `Cfg` code is what `go` produced
+  list holds the instances of the dynamic slots on the stack and, in
+  order, those of the open scopes of the `Lc` continuation
+  (`Lc.Cont.scopes`, the `alloca` blocks last; `LR`); the `Cfg` code is what `go` produced
   for the `Lc` statement and continuation (`SI`, `KI`, in
   `Proof/Linearise/Static.lean`), and is the rest of a block of the
   function (`Suffix`); call-stack frames correspond in the same way. The
@@ -1119,9 +1123,9 @@ requires).
 
 ### How they compose
 
-With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> ls`
-(the middle end, `Compile.middle`), `gs₁ = middles os lcs` (the units
-after each unit's level's passes, `Compile.middleAt`; milestone 8, PR
+With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> (prune <$> ls)`
+(the middle end, `Compile.middle`), `rs` the passes' outputs at each unit's level, `gs₁ = middles os lcs = rs.map prune` (the units
+after each unit's level's passes and the prune, `Compile.middleAt`; milestone 8, PR
 1b-ii-a: the selection, bridge and emission facts are stated over
 `gs₁`), `ms = selUnits (rulesOf os) gs₁`
 (each unit `u` selected with the rules of its own options, `rulesFor` of
@@ -1141,8 +1145,10 @@ Cfg.flatLTS gs₁ FL              ⊑  Cfg.lts gs₁ E            Bridge.correct
                                                             m₀ = pin … m, m from piece 1 (StartMemPiece);
                                                             InitRel of m₀ from Bridge.init
                                                             (Main.bridgeInit_of_pieces)
-Cfg.lts gs₁ E                   ⊑  Cfg.lts gs E             Opt.run_refines  (milestone 8)
-Cfg.lts gs E                    ⊑  Cfg.lts ls E             Ssa.correct      (milestone 7)
+Cfg.lts gs₁ E                   ⊑  Cfg.lts rs E             Prune.prune_refines (milestone 9)
+Cfg.lts rs E                    ⊑  Cfg.lts gs E             Opt.run_refines  (milestone 8)
+Cfg.lts gs E                    ⊑  Cfg.lts (ls.map prune) E Ssa.correct      (milestone 7)
+Cfg.lts (ls.map prune) E        ⊑  Cfg.lts ls E             Prune.prune_refines (milestone 9)
 Cfg.lts ls E                    ⊑  Lc.lts lcs E             Linearise.correct (B)
 Lc.lts lcs E                    ⊑  C.openLTS (srcOf units) E Lower.correct   (A)
 ```

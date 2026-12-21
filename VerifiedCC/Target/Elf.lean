@@ -250,8 +250,14 @@ def STT_OBJECT := 1
 def STT_FUNC := 2
 def STT_SECTION := 3
 def STT_FILE := 4
+/-- `STT_COMMON`, a common block: the ELF gABI's *Symbol Table* has an
+allocated one keep its type, an object's. -/
+def STT_COMMON := 5
 def STT_TLS := 6
 def STT_GNU_IFUNC := 10
+
+/-- A symbol type of an object: `STT_OBJECT`, or `STT_COMMON` (above). -/
+def objType (t : Nat) : Bool := t == STT_OBJECT || t == STT_COMMON
 
 /-- The file header fields the reader uses. -/
 structure Header where
@@ -1249,7 +1255,7 @@ looks up (`ALLOWED_STT`: no type, object, function, common, TLS,
 indirect function; #169's ninth review). -/
 def lookupCandidate (d : Symbol) : Bool :=
   (d.value != 0 || d.shndx == SHN_ABS || d.type == STT_TLS) &&
-    [STT_NOTYPE, STT_OBJECT, STT_FUNC, 5, STT_TLS, STT_GNU_IFUNC].contains d.type
+    [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_COMMON, STT_TLS, STT_GNU_IFUNC].contains d.type
 
 /-- The `n`-byte word at offset `k` of the contents of section `s`
 (callers check `k + n ≤ s.size`; `parseSectionRaw` that the contents
@@ -2148,7 +2154,7 @@ def pltSymbols : R (List RawSym) := do
 def dynDefSymbols : List RawSym :=
   (f.dynDefs.filter (!f.tlsBound ·)).map fun d =>
     ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC,
-       obj := d.type == STT_OBJECT, weak := d.bind == STB_WEAK } : RawSym)
+       obj := objType d.type, notype := d.type == STT_NOTYPE, weak := d.bind == STB_WEAK } : RawSym)
 
 /-- A symbol-table name `n@VERSION` (or `n@@VERSION`) of a dynamic symbol
 `n` the file defines at the same address: `ld`'s versioned name of
@@ -2267,13 +2273,13 @@ def dsoHandleSize (s : Symbol) : Nat :=
 
 /-- A local symbol of the `.symtab` of a shared object or a dynamically
 linked executable that may stand for a definition made local
-(`rawSymbols`): a function or object of nonzero
-size whose section index is an ordinary one (not `SHN_UNDEF`, nor a
+(`rawSymbols`): a function or object (`objType`: an `STT_OBJECT` or
+`STT_COMMON`) of nonzero size whose section index is an ordinary one (not `SHN_UNDEF`, nor a
 reserved index such as `SHN_ABS`, whatever the number of sections) and
 names an allocated, non-thread-local section holding all of it. `secs` is
 the section table as an array, made once per file. -/
 def localCandidate (secs : Array Section) (s : Symbol) : Bool :=
-  s.bind == STB_LOCAL && s.size > 0 && (s.type == STT_FUNC || s.type == STT_OBJECT) &&
+  s.bind == STB_LOCAL && s.size > 0 && (s.type == STT_FUNC || objType s.type) &&
     SHN_UNDEF < s.shndx && s.shndx < SHN_LORESERVE &&
     match secs[s.shndx]? with
     | some t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + s.size ≤ t.addr + t.size
@@ -2296,8 +2302,8 @@ def rawSymbols : R (List RawSym) := do
     if seen.contains s.name then throw (.duplicateSymbol s.name)
     seen := seen.insert s.name
     out := out.push
-      { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC, obj := s.type == STT_OBJECT,
-        weak := s.bind == STB_WEAK }
+      { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC, obj := objType s.type,
+        notype := s.type == STT_NOTYPE, weak := s.bind == STB_WEAK }
   -- In a shared object or a dynamically linked executable, a definition
   -- made local by its visibility or a version script (GNU ld 2.41 turns
   -- a hidden external definition into an `STB_LOCAL` one of `.symtab`
@@ -2341,7 +2347,7 @@ def rawSymbols : R (List RawSym) := do
       if localCandidate secs s && !taken.contains s.name && count.getD s.name 0 == 1 then
         seen := seen.insert s.name
         out := out.push
-          { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, obj := s.type == STT_OBJECT,
+          { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, obj := objType s.type,
             weak := false }
   -- The dynamic symbols the file defines (unless the symbol table
   -- has them, at the same address) and the PLT's functions.
