@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprFacts
+import VerifiedCC.Proof.Lower.DesigMem
 
 /-!
 # The invariants of the overall relation, along every C step
@@ -438,6 +439,134 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
       | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
+
+/-- A call in's arguments keep the memory invariant. -/
+theorem inArgs_pres {L : C.Linked} {m m' : C.Mem} {u d body args vs dest} (h : C.InArgs L m u d body args m' vs dest) :
+    CStep.Pres m m' := by
+  cases h with
+  | scalar _ h => exact CStep.ofAbiList_pres h
+  | mem _ ha _ _ _ _ _ _ h => exact (CStep.ofAbi_pres ha).trans (CStep.ofAbiList_pres h)
+
+/-- The memory invariant of a state's memory, from the progress invariant. -/
+theorem minv_of_sinv {fl : Bool} {L : C.Linked} : ∀ {s : C.State} {m : C.Mem}, Progress.SInvAt fl L s → memOf s = some m → C.MInv m
+  | .stmt .., _, h, hm | .expr .., _, h, hm | .ret .., _, h, hm => by cases hm; exact h.1.1
+  | .wait .., _, h, hm => by cases hm; exact h.1
+  | .emit _ s, _, h, hm => minv_of_sinv (s := s) h hm
+  | .wrong, _, _, hm | .envWrong, _, _, hm | .halted, _, _, hm | .trapped, _, _, hm => by cases hm
+
+/-- **Every step of the C semantics grows the memory by blocks with no
+volatile bit** (`TyGrow`, `NVBack`, DesigMem.lean), as `noVolMem_step`:
+the other operations keep each block's declared type and size. -/
+theorem memGrow_step (hV : ObjsNoVol ps)
+    (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
+    ∀ m', memOf s' = some m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' := by
+  have hw : ∀ m, memOf s = some m → C.MInv m := fun _ hm => minv_of_sinv hinv.sinv hm
+  have kp : ∀ {m m'}, memOf s = some m → TyKeep m m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' :=
+    fun hm hk => ⟨_, hm, hk.grow, hk.nvBack⟩
+  intro m' hm'
+  cases h with
+  | nullEnd => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | block hal =>
+    cases hm'; obtain ⟨h₁, h₂, -⟩ := allocLocals_grow hal (hV.locals hinv.acts.1) (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
+  | initZero _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
+  | initString _ _ _ _ _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
+  | initZeroBF _ _ hw' => cases hm'; exact kp rfl (TyKeep.bfWrite hw')
+  | initBFV _ _ hw' => cases hm'; exact kp rfl (TyKeep.bfWrite hw')
+  | initBFIndet _ _ _ hw' => cases hm'; exact kp rfl (TyKeep.bfWrite hw')
+  | initZeroVol _ _ _ _ hb _ _ _ hr => cases hm'; exact kp rfl ((TyKeep.setBytes hb _ _).trans (TyKeep.reveal hr))
+  | initAgg _ _ _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
+  | breakS => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | continueS => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | exprStep _ _ hr => cases hm'; exact kp rfl (TyKeep.red hr)
+  | vol _ hpl hv =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+    · exact ((sePre_pos hp hpl).no_vol hv).elim
+  | volRMW _ hpl hv =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
+  | atomic _ hpl _ ha =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomic ha).elim
+  | atomicVol _ hpl hv =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
+  | call _ hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      cases hm'; obtain ⟨h₁, h₂, -⟩ := bindParams_grow hb (hV.params hdef) (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
+    | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
+      cases hm'; exact kp rfl (((TyKeep.toAbiList ht).trans (TyKeep.exposeClosure hx)).trans (TyKeep.of_blocks rfl))
+  | initV _ _ hi => cases hm'; exact kp rfl (TyKeep.initialise hi)
+  | initNullptr _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initialise hi)
+  | initIndet _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
+  | initAggV _ _ _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initAgg hi)
+  | initVol _ hv =>
+    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
+    rw [hc.2] at hv; cases hv
+  | retInternal => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
+  | retOut _ _ hr hx =>
+    cases hm'; exact kp rfl ((((TyKeep.toAbiRet hr).trans (TyKeep.freeAll _ _)).trans (TyKeep.exposeClosure hx)).trans (TyKeep.of_blocks rfl))
+  | extRet _ hops hv _ =>
+    cases hm'
+    obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl)
+    exact ⟨_, rfl, h₁.trans (TyKeep.ofAbiRet hv).grow, h₂.trans (TyKeep.ofAbiRet hv).nvBack⟩
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
+    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
+    cases hm'
+    obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl)
+    have hk := TyKeep.inArgs hv
+    obtain ⟨h₃, h₄, -⟩ := bindParams_grow hb (hV.params hdef)
+      (inArgs_pres hv ((envOps_pres hops) (hw _ rfl)).1).1
+    exact ⟨_, rfl, (h₁.trans hk.grow).trans h₃, (h₂.trans hk.nvBack).trans h₄⟩
+  | envStep _ hops => cases hm'; obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
+  | emitCons | emitNil => exact kp hm' (TyKeep.refl _)
+  | gotoLeave => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | vlaFreeS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
+    simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim
+  | alloca _ hb _ hpl =>
+    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    · exact absurd rfl (plugRet_pos (fun h => sePre_pos hp h) hpl).not_builtinOp
+  | gotoS _ _ _ hen | switchV _ hen | gotoInS _ _ _ hen =>
+    cases hm'
+    obtain ⟨h₁, h₂, -⟩ := enter_grow hen (hV.locals hinv.acts.1) (hw _ rfl)
+    exact ⟨_, rfl, h₁, h₂⟩
+  | stmtExprS _ _ hal =>
+    cases hm'; obtain ⟨h₁, h₂, -⟩ := allocLocals_grow hal (hV.locals hinv.acts.1) (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
+  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | asmEnter | asmS0 | asmRet | asmStep =>
+    have hs := hinv.sinv
+    first
+      | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
+  | _ => first | (cases hm'; done) | (cases hm'; exact kp rfl (TyKeep.refl _)) |
+    (split at hm' <;> (cases hm'; exact kp rfl (TyKeep.refl _)))
+
+/-- **D1 along every C step.** -/
+theorem volDeclOK_step (hV : ObjsNoVol ps) (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s)
+    (hd : ∀ m, memOf s = some m → VolDeclOK m) : ∀ m, memOf s' = some m → VolDeclOK m := fun _ hm' => by
+  obtain ⟨m, hm, -, hk⟩ := memGrow_step hV hnv h hinv _ hm'
+  exact (hd m hm).back hk
+
+/-- **The symbols' blocks' types along every C step.** -/
+theorem globalTys_step (hV : ObjsNoVol ps) (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s)
+    (hg : ∀ m, memOf s = some m → GlobalTys (srcL ps) m) : ∀ m, memOf s' = some m → GlobalTys (srcL ps) m := fun _ hm' => by
+  obtain ⟨m, hm, hk, -⟩ := memGrow_step hV hnv h hinv _ hm'
+  exact (hg m hm).grow hk
 
 /-- **The invariants along every C step.** -/
 theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)

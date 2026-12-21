@@ -116,6 +116,15 @@ where
   | [] => True
   | k :: ks => DesigOK L a m k ∧ DesigOKs L a m ks
 
+/-! ### The symbols' blocks -/
+
+/-- **Each symbol's block keeps the declared type the startup memory gave
+it** (`C.InitBlock`), so that a global's block is of the type of one of
+its symbol's declarations (c-2a-ii settled item 13). Memory-level, and
+orthogonal to D1. -/
+def GlobalTys (L : C.Linked) (m : C.Mem) : Prop :=
+  ∀ b s, L.syms[b]? = some s → ∃ blk, m.blocks b = some blk ∧ ∃ blk₀, C.InitBlock L s blk₀ ∧ blk.ty = blk₀.ty
+
 /-! ### The scopes -/
 
 /-- **The scopes' blocks have no volatile bit**: of the blocks `bs`

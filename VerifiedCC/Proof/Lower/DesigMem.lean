@@ -571,4 +571,18 @@ theorem enter_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List PathF
       · exact hn b hb
       · exact (ho b hb).back h₂⟩
 
+/-- The symbols' blocks keep their types as the memory grows. -/
+theorem GlobalTys.grow {L : C.Linked} {m m' : C.Mem} (h : GlobalTys L m) (hk : TyGrow m m') : GlobalTys L m' := by
+  intro b s hs
+  obtain ⟨blk, hb, blk₀, hi, ht⟩ := h b s hs
+  obtain ⟨blk', hb', he⟩ := hk b blk hb
+  simp only [tySize, Prod.mk.injEq] at he
+  exact ⟨blk', hb', blk₀, hi, he.1.trans ht⟩
+
+/-- **The startup memory** gives each symbol's block its type. -/
+theorem globalTys_init {L : C.Linked} {m₀ : C.Mem} (hm : C.InitMem L m₀) : GlobalTys L m₀ := by
+  intro b s hs
+  obtain ⟨blk, hb, hi, -⟩ := hm.blocks b s hs
+  exact ⟨blk, hb, blk, hi, rfl⟩
+
 end VerifiedCC.Proof.Lower
