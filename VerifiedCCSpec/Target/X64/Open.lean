@@ -767,6 +767,16 @@ its size is the symbol table's. The check asks:
   too.
 * (e) every label our pieces mention has an address (`ourMentionsOf`),
   as a link resolving every reference of the sections it keeps gives.
+* (f) no interface extent meets a split tail (`Link.Linked.commonTails`,
+  the foreign suffix of a common allocation whose first bytes are our
+  units' object; docs/design/COMMONS.md, section 3): neither the source
+  extent `[a, a + n)` of an entry of `F.objs`, nor the visible range of
+  an object symbol the interface declares, from its recorded size
+  (`objRanges`, the ranges of `Image.visible` besides our pieces). A tail
+  is the environment's storage outside the interface, which it may change
+  unlisted; a symbol whose recorded size reaches into one is refused even
+  when its source extent ends before it. A link with no common
+  allocation has no tail.
 
 An image failing it is rejected, which is sound, since the theorems
 assume it. The check is the loader model's restriction, on symbol kinds,
@@ -803,7 +813,9 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
     match addrNat L l with
     | some a => decide (a % al = 0)
     | none => false) &&
-  (ourMentionsOf L).all fun l => (addrNat L l).isSome
+  (ourMentionsOf L).all (fun l => (addrNat L l).isSome) &&
+  ((F.objs.filterMap fun (l, n, _) => (addrNat L l).map fun a => (a, a + n)) ++ objRanges L F.declares).all
+    fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo)
 
 /-- **Every volatile object of no C size has the extent of a foreign
 object** (`volsFit`): an object of no C size (`VolExtent.elems k`, as

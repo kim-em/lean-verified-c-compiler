@@ -8,6 +8,7 @@ import VerifiedCCSpec.Target.X64.Open
 import VerifiedCCSpec.Target.X64.Abi
 import VerifiedCCSpec.Sem.Match
 import VerifiedCCSpec.C.Closed
+import VerifiedCCSpec.C.Commons
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
@@ -52,11 +53,16 @@ this file.
 
 Units `units` (each with its options, among them the unit tag) compile
 (`compile`); their objects, placed at `bases`, link with the foreign
-components `foreign` (GCC output, the C library, the startup files) into
-`L` (`Link.link`, which checks symbol resolution and that the labels
-surviving resolution are distinct, `duplicateLabel`: it sees only labels,
-not unit tags); the source units link (`C.Linked.WF`);
-and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
+components `foreign` (GCC output, the C library, the startup files),
+with the bases `commons` of the common allocations, into `L`
+(`Link.linkWith`, which checks symbol resolution, common symbols
+included, and that the labels surviving resolution are distinct,
+`duplicateLabel`: it sees only labels, not unit tags); the source units,
+as the link resolves them (`srcAt`: a common definition that a foreign
+definition provides is a declaration of the environment's object),
+link (`C.Linked.WF`), and the statements read that source throughout
+(its interface `F`, `Open.ifaceOf`, the initial states and the C
+semantics); and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
 the boundary's addresses and a guard of at least a page; for the
 interface's sized objects, `F.objs`, the sizes of their foreign
 definitions, `Open.objsFit`, a size comparison only (the matching
@@ -116,7 +122,7 @@ the environment (the executable, the other libraries, `ld.so` and the
 initialisers it runs) calls on its stack, `st`. The statements are the
 same for both, and so are their premises, but for the environment's return
 label `envRet`: an executable's link asks for it in a foreign `.text`
-piece (`Link.link`, `ForeignFor.envRetLabel`), the return address of
+piece (`Link.linkWith`, `ForeignFor.envRetLabel`), the return address of
 the milestone-2 machine's calls in, while a shared object has no single
 return address, and neither its link nor its load asks for one (its
 link takes a label that resolves nowhere, `Link.link_lib_envRet`, and
@@ -182,6 +188,7 @@ proves progress of the source (`C.progress_units`) under `Typed` and
 namespace VerifiedCC.Main
 
 open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
+open VerifiedCC.Target.Link (expectedResolution)
 
 /-- The linked C program of a list of units (each with its options), for
 the C-level target `T` (the frontend's `Target`: its type sizes, layouts
@@ -206,20 +213,20 @@ def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
   { target := T, units := units.map (·.2),
     profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
 
-/-- The interface of the units with the environment, at the target: the
-names of the foreign functions they declare and refer to
-(`Open.Iface.extNames`, `Open.extNamesOf`: a unit's retained references,
-`C.usedSyms`, which include a function whose address is taken and never
-called; the loader's placement check reads them: each must be placed in
-foreign code), the objects they declare that no unit defines and some
-unit uses (`Open.objsOf`, `Open.objAlignsOf`: a symbol of the linked
-program, `C.Linked.syms`; once a symbol is one, every unit's declaration
-of it, used in that unit or not, contributes its alignment and, when
-its type has one, its size), and their objects with static storage duration
-whose type has a volatile part (`Open.volsOf`). It carries no function
-signatures: how calls appear on the machine is `Abi.AbiMatch`'s. -/
-def ifaceOf (T : Target) (units : List (Opts × Ast.Program)) : Open.Iface :=
-  Open.ifaceOf (srcOf T units) (units.map (·.1.unitTag))
+/-- **The linked units under the common rule** (docs/design/COMMONS.md,
+sections 3 and 10): `srcOf`, with each common definition
+(`GlobalVar.isCommonDef`) of a name some unit also defines strongly, by
+an external object definition of the same linked symbol that is not
+common (a `static int x = 7;` elsewhere does not shadow it, C17
+6.2.2p2-3), a retained declaration of it (`C.Linked.dropShadowedCommons`:
+type and alignment kept, `common` cleared, its position among the
+symbols kept, `C.Linked.retained`). The strong definition is the object
+and the commons are its declarations. A rewrite of the linked source
+only: each unit's object still carries its common request, which the
+link preempts. `srcOf`, `C.Linked.objDefs`, `C.Linked.WF.oneDef` and the
+attribute semantics are unchanged. The totality statement reads it. -/
+def srcJ (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
+  (srcOf T units).dropShadowedCommons
 
 /-- **The intake predicate** of a unit: the first slice, with the typing
 and scoping facts `Typed` and `Scoped` (see the module documentation). -/
@@ -239,23 +246,25 @@ alignment (`ObjSection.align`: the objects of a section are aligned
 relative to its start; the linker honours a section's `sh_addralign`, and
 the linked-image check compares it, `LinkCheck.alignErrors`), are linked, in order and
 before the foreign components `foreign`, into `L`, a link of profile
-`prof` (`Link.Profile`: an executable by default, or a shared object);
+`prof` (`Link.Profile`: an executable by default, or a shared object),
+by the link with commons (`Link.linkWith`, docs/design/COMMONS.md,
+section 4), with the bases `commons` of its common allocations;
 `envRet` is the label the link model requires in foreign code of an
-executable (`Link.link`; a shared object's link ignores it; the open
+executable (`Link.linkWith`; a shared object's link ignores it; the open
 semantics does not use it). The compiler is a parameter so that its body is not
 part of what the statements depend on (docs/design/HYGIENE.md): the
 statements hold of whatever it computes. The proved instances of the
 statements (`Main`) are for `Compile.compileObj`. -/
 def LinkedFrom (compile : Compiler) (units : List (Opts × Ast.Program))
-    (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
-    (prof : Link.Profile := .exe) : Prop :=
+    (bases : List (List Nat)) (commons : List (Label × Nat)) (foreign : List Link.Component) (envRet : Label)
+    (L : Link.Linked) (prof : Link.Profile := .exe) : Prop :=
   ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧ bases.length = objs.length ∧
     (∀ (i : Nat) (o : Backend.X64.Object) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       b.length = o.sections.length ∧
       ∀ (k : Nat) (s : Backend.X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
         base % s.align = 0) ∧
     (∀ c ∈ foreign, c.foreign = true) ∧
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L
+    Link.linkWith commons ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L
 
 /-- A unit tag the asm library accepts as the prefix of the labels
 `tag.name` of internal symbols: a plain name (`VerifiedAsm.Names.isPlain`)
@@ -270,7 +279,7 @@ def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
 (`C.Linked.statics`): its name for a symbol of external linkage,
 `Open.localLabel` of its unit's tag for a symbol of internal linkage or
 an anonymous object of the unit, a string literal (the labels emission
-gives the symbols, as `ifaceOf`'s entries, and the literals: a literal's
+gives the symbols, as `Open.ifaceOf`'s entries, and the literals: a literal's
 symbol `.str.N` gives the label `tag..str.N`, #695). -/
 def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :=
   match s.unit with
@@ -331,11 +340,12 @@ component defines and a unit declares and uses (`a` in a foreign
 `C.InitMem.sharedIff`, `exposedShared`), so it is a candidate for an
 address inside it, under that rule (docs/TRUST.md, *The source's initial
 state*). -/
-def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
-  m.next = (srcOf T units).statics.length ∧
-  (∀ b s blk a, (srcOf T units).statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →
+def ImageMem (units : List (Opts × Ast.Program)) (S : C.Linked) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) :
+    Prop :=
+  m.next = S.statics.length ∧
+  (∀ b s blk a, S.statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →
     ∃ l, imageLabel units s = some l ∧ Open.addrNat L l = some a) ∧
-  (∀ b s blk, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
+  (∀ b s blk, S.syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
     ∀ i, i < blk.size → ∃ l a w, imageLabel units s = some l ∧ Open.addrNat L l = some a ∧
       X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)
 
@@ -349,15 +359,15 @@ comparison, so with these it puts every such block at its address in
 the image, revealed or not: the unspecified comparisons of unrevealed
 addresses (`C.Mem.PtrEq.unknownMay`) and the addresses revealed later
 (`C.Mem.Reveal`) are the image's. Nothing is revealed or exposed. -/
-def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : List C.PlaceCon :=
-  (srcOf T units).statics.zipIdx.filterMap fun (s, b) => do
+def pins (units : List (Opts × Ast.Program)) (S : C.Linked) (L : Link.Linked) : List C.PlaceCon :=
+  S.statics.zipIdx.filterMap fun (s, b) => do
     let a ← Open.addrNat L (← imageLabel units s)
     pure ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
 (`pins`, for the blocks whose labels have addresses in the link): the
 memory of the statements' defined initial states (`ImageStart`'s
-`.wait [] (pin T units L m)`; where `C.StartupOK` fails, the initial
+`.wait [] (pin units S L m)`; where `C.StartupOK` fails, the initial
 state is `.wrong` instead). For the
 compiler `Compile.compileObj` at `Target.x86_64_linux`, under the
 statements' premises (`LinkedFrom`, `C.Linked.WF`, `Open.LinkLoaded`)
@@ -366,8 +376,8 @@ consistent placement (`C.Mem.Consistent`): `Main.pin_consistent`. For
 `ImageStart`'s initial states, `Main.imageStart_consistent` gives, under
 the same premises, either branch: `.wrong`, or `.wait [] m'` with a
 consistent placement of `m'` (issue #733). -/
-def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
-  { m with constraints := pins T units L ++ m.constraints }
+def pin (units : List (Opts × Ast.Program)) (S : C.Linked) (L : Link.Linked) (m : C.Mem) : C.Mem :=
+  { m with constraints := pins units S L ++ m.constraints }
 
 /-- **The initial states of the source for the loaded image**: as
 `C.openInit`'s (the linked units, the empty trace, the environment in
@@ -382,36 +392,37 @@ image's address; the initialiser's other operations are checked as
 well, 6.6p9, 6.5.6p8). The statements choose their initial
 state among them, and the safe-program corollary asks safety of these
 only, not of startup states unrelated to the image. -/
-def ImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
+def ImageStart (units : List (Opts × Ast.Program)) (S : C.Linked) (L : Link.Linked) (s₀ : MachineState)
     (c : C.State × List C.Event) : Prop :=
-  (srcOf T units).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (srcOf T units) m ∧ ImageMem T units L s₀ m ∧
-    ((C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1 = .wait [] (pin T units L m)) ∨
-      (¬ C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1 = .wrong))
+  S.WF ∧ c.2 = [] ∧ ∃ m, C.InitMem S m ∧ ImageMem units S L s₀ m ∧
+    ((C.StartupOK S (pin units S L m) ∧ c.1 = .wait [] (pin units S L m)) ∨
+      (¬ C.StartupOK S (pin units S L m) ∧ c.1 = .wrong))
 
-/-- **The boundary's ABI context** for the units `units` read at `T`,
-linked into `L` with the stack `st`: the link's symbol addresses
+/-- **The boundary's ABI context** for units of interface `F`
+(`Open.ifaceOf` of the linked source the statement reads), linked into
+`L` with the stack `st`: the link's symbol addresses
 (`Open.addrNat`), where a call out to the function `f` must go, and the
 byte ranges of the objects with static storage duration whose type has a
 volatile part that the units define, or declare and use
 (`Open.volRangesOf`), which an access of our instructions that performs
 no source volatile access touches only by ending its block with
 `forbidden` (`Abi.AccsMatch`). -/
-def abiCtx (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (st : Link.Linked.Stack) : Abi.Ctx :=
-  { addr := Open.addrNat L, volRanges := Open.volRangesOf L st (ifaceOf T units) }
+def abiCtx (F : Open.Iface) (L : Link.Linked) (st : Link.Linked.Stack) : Abi.Ctx :=
+  { addr := Open.addrNat L, volRanges := Open.volRangesOf L st F }
 
 /-- **The boundary relation** the statements compare traces through: a
 machine event against a block of C events (`Abi.EvMatch`) in the
 context `abiCtx`. -/
-def abiRel (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (st : Link.Linked.Stack) :
+def abiRel (F : Open.Iface) (L : Link.Linked) (st : Link.Linked.Stack) :
     Abi.X64Event → List C.Event → Prop :=
-  Abi.EvMatch (abiCtx T units L st)
+  Abi.EvMatch (abiCtx F L st)
 
 /-! ## What linking asks of the foreign components
 
 Theorem 1 says that the objects link (`TotalStatement`, its second
 conjunct) with any foreign components that define the symbols the units
 refer to and do not define, placed apart from them. The model's linker
-(`Link.link`) checks more than symbol resolution, so `ForeignFor` lists
+(`Link.linkWith`) checks more than symbol resolution, so `ForeignFor` lists
 what each of its checks asks of foreign code, one field per check, and
 `Placed` what its layout checks ask of the placement. `ForeignFor` is
 stated in terms of the source units and the link model, never of the
@@ -501,88 +512,317 @@ def Apart (p q : Link.Piece) : Prop :=
   (p.base ≤ q.base → p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank) ∧
     (q.base < p.base → q.hi ≤ p.base ∧ q.kind.rank ≤ p.kind.rank)
 
+/-! ## Contributions, needs and resolution (docs/design/COMMONS.md, section 3)
+
+Symbol resolution is stated over what each input contributes to a name
+(`Link.Contribution`: strong, weak, or a common request of a size and an
+alignment), in link order: the units' first, then the foreign
+components'. `Link.expectedResolution` gives the resolution static
+linking gives each name: the unique strong definition, else the merged
+storage of the commons, else the first weak definition. -/
+
+/-- **The contributions of the `i`-th source unit**, from its AST: each
+external function definition (with a body) is `strong` with `func`; each
+external object definition is `strong`, except that a common one
+(`GlobalVar.isCommonDef`) is `common size align`, the object's size at
+x86-64 Linux (`C.objSize`, with the unit's composite table) and its
+alignment as the frontend gives it (`GlobalVar.align`). Declarations
+contribute nothing. The contributions are each unit's own, fixed before
+the link (C17 6.9.2p1-2 classify each unit's definitions): a unit's
+common is a request whether or not another unit defines the name
+strongly. -/
+def sourceContributions (units : List (Opts × Ast.Program)) (i : Nat) : List Link.Contribution :=
+  match units[i]? with
+  | none => []
+  | some (_, P) =>
+    (P.globals.toList.filter fun g => g.linkage == .external && g.status != .declaration).map (fun g =>
+      ({ name := g.symbol, func := false,
+         form := if g.isCommonDef then .common ((C.objSize Target.x86_64_linux P.composites g.type.ty).getD 0) g.align
+           else .strong } : Link.Contribution)) ++
+    (P.functions.toList.filter fun f => f.linkage == .external && f.body.isSome).map fun f =>
+      ({ name := f.symbol, func := true, form := .strong } : Link.Contribution)
+
+/-- The contributions `cs` of the `i`-th input, each with its input
+definition (`Link.InputDefId`): `nth` counts the earlier contributions of
+the same name in `cs`. -/
+def withInputIds (i : Nat) (cs : List Link.Contribution) : List (Link.InputDefId × Link.Contribution) :=
+  cs.zipIdx.map fun (c, k) => (⟨i, c.name, ((cs.take k).filter (·.name == c.name)).length⟩, c)
+
+/-- The input definitions of the foreign components, each with its
+input definition (`Link.Component.inputDefs`), by the component's index
+in the link, after the units (`units.length + j` for the `j`-th). -/
+def foreignInputs (units : List (Opts × Ast.Program)) (foreign : List Link.Component) :
+    List (Link.InputDefId × Link.SymDef) :=
+  foreign.zipIdx.flatMap fun (c, j) => c.inputDefs (units.length + j)
+
+/-- **The contributions of the link's inputs**: the source units' first,
+in order (`sourceContributions`), then each foreign component's (one per
+row of `Link.Component.defs`, in order, from its definitions' forms,
+`Link.SymDef.contribution`), each with its input definition. -/
+def inputContributions (units : List (Opts × Ast.Program)) (foreign : List Link.Component) :
+    List (Link.InputDefId × Link.Contribution) :=
+  ((List.range units.length).flatMap fun i => withInputIds i (sourceContributions units i)) ++
+    (foreignInputs units foreign).map fun (x, d) => (x, d.contribution)
+
+/-- **What the source asks of the storage or code of a name.** -/
+inductive Need where
+  /-- Code: the name is a function. -/
+  | code
+  /-- Storage of at least `size` bytes, aligned to `align`, which some
+  unit may modify when `writable`. -/
+  | storage (size align : Nat) (writable : Bool)
+  deriving DecidableEq, Repr
+
+/-- **What the source asks of the storage or code of interface name
+`n`**, from every unit's declarations of it (`C.Linked.funDecls`,
+`C.Linked.objDecls`, used or not): a function, code; an object, its size
+(the largest complete one declared, `C.objSize`), its alignment (the
+largest declared) and whether some unit may modify it (a declaration of
+a type that is not `const`, `C.constObj`, as `writableNames` asks).
+`none` for an object no unit declares with a complete type (the slice
+refuses a used global of incomplete type; another declaration of it may
+be incomplete, C17 6.2.7p3, 6.7.6.2p6). -/
+def need (units : List (Opts × Ast.Program)) (n : Label) : Option Need :=
+  let S := srcOf Target.x86_64_linux units
+  let s : C.Sym := ⟨none, n⟩
+  if !(S.funDecls s).isEmpty then some .code else
+    match (S.objDecls s).filterMap fun (u, g) => C.objSize S.target (S.comps u) g.type.ty with
+    | [] => none
+    | sz :: szs => some (.storage ((sz :: szs).foldl max 0) ((S.objDecls s).foldl (fun m d => max m d.2.align) 0)
+        ((S.objDecls s).any fun d => !C.constObj d.2.type))
+
+/-- **The interface names**: every symbol of external linkage of the
+linked units (`C.Linked.syms` with no unit), data included: a name some
+unit defines, or declares and uses. A name no unit defines or uses is
+not one; for one that is, every unit's declarations of it count
+(`need`). -/
+def interfaceNames (units : List (Opts × Ast.Program)) : List Label :=
+  ((srcOf Target.x86_64_linux units).syms.filter (·.unit.isNone)).map (·.name)
+
+/-- The names whose commons a foreign regular definition provides: some
+unit has a common definition (`GlobalVar.isCommonDef`) of `n`, and `n`'s
+expected resolution is a regular provider of a foreign component. -/
+def overriddenCommons (units : List (Opts × Ast.Program)) (foreign : List Link.Component) : List Label :=
+  ((units.flatMap fun u => (u.2.globals.toList.filter (·.isCommonDef)).map (·.symbol)).eraseDups).filter fun n =>
+    match expectedResolution (inputContributions units foreign) n with
+    | some (.regular x) => decide (units.length ≤ x.comp)
+    | _ => false
+
+/-- **The units as the link resolves them**: `srcJ`, with each common
+definition of a name a foreign regular definition provides
+(`overriddenCommons`) a retained declaration of it
+(`C.Linked.overrideCommons`, a direct rewrite, not the attribute
+semantics' `C.Linked.Resolves`): the object is then the environment's,
+an entity of the source still (its block, `C.Linked.retained`), so a
+foreign `int *p = &x;` dereferenced by our code reads the environment's
+`x` (C17 6.6p9, 6.5.3.2p4). The refinement statements read it. -/
+def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link.Component) : C.Linked :=
+  (srcJ T units).overrideCommons (overriddenCommons units foreign)
+
+/-- The piece `p` holds a label directive of `n` at the address `a`. -/
+def LabelAt (p : Link.Piece) (n : Label) (a : Nat) : Prop :=
+  ∃ sz, (a, (⟨.label n, sz⟩ : Link.SDir)) ∈ p.withAddrs
+
+/-- **A provider fits a need**: the input definition `d` at the address
+`a` of the piece `p` meets the need `k`, on the input definition's own
+size (`SymDef.size`) and the room its piece has past `a`, not on the
+output symbol's. For `code`, a function in `.text`, `a` inside the piece
+(`p.base ≤ a < p.hi`); for `storage sz al w`, an object, `a` a multiple
+of `al`, at least `sz` bytes (`sz ≤ d.size`), `[a, a + d.size)` inside
+the piece, and the piece `.data` or `.bss`, or, when no unit may modify
+the object, `.rodata`. A regular definition of size zero (no `.size`)
+fits no storage need. -/
+def ProviderFits : Need → Link.SymDef → Link.Piece → Nat → Prop
+  | .code, d, p, a => d.func = true ∧ p.kind = .text ∧ p.base ≤ a ∧ a < p.hi
+  | .storage sz al w, d, p, a => d.func = false ∧ a % al = 0 ∧ sz ≤ d.size ∧ p.base ≤ a ∧ a + d.size ≤ p.hi ∧
+      (p.kind = .data ∨ p.kind = .bss ∨ (w = false ∧ p.kind = .rodata))
+
+/-- **`L` realises the resolution `r` of `n`, meeting the need `k`, at
+the address `a`.**
+* Under `regular x`: the provider's input definition is `x`'s row
+  (`Link.winningRow` of `L.inputs`, whose definition is
+  `L.providerDef n`), and a label directive of `n` is at `a` in a piece
+  of `L` that `x`'s component placed (`Link.Linked.owners`), where that
+  definition fits the need (`ProviderFits`).
+* Under `commonStorage size align`: `a` is the allocation's base, a
+  multiple of `align`; its pieces (`Link.Linked.commonPieces`, the
+  linker's) are `.bss` pieces, contiguous, exactly covering `[a, a +
+  size)`, the first labelled `n` at `a` and the others unlabelled, and no
+  other piece of `L` carries `n`; the need is storage, met by the first
+  piece: no more bytes than it has, and an alignment dividing `a`. (When
+  our units contribute the common, that piece is our source extent; the
+  rest is the foreign tail.) -/
+def RealizesStorageOrCode (L : Link.Linked) (n : Label) (k : Need) : Link.Resolution → Nat → Prop
+  | .regular x, a => ∃ d, Link.winningRow L.inputs n = some (x, d) ∧
+      ∃ (i : Nat) (p : Link.Piece), L.pieces[i]? = some p ∧ L.owners[i]? = some (some x.comp) ∧ LabelAt p n a ∧ ProviderFits k d p a
+  | .commonStorage size align, a => a % align = 0 ∧
+      ∃ p ps, (p :: ps) <:+: L.commonPieces ∧ (∀ q ∈ p :: ps, q.kind = .bss) ∧ p.base = a ∧ p.labels = [n] ∧
+        (∀ q ∈ ps, q.labels = []) ∧
+        (∀ (i : Nat) q q', (p :: ps)[i]? = some q → (p :: ps)[i + 1]? = some q' → q.hi = q'.base) ∧
+        ((p :: ps).map Link.Piece.size).sum = size ∧ (∀ q ∈ L.pieces, n ∈ q.labels → q = p) ∧
+        ∃ sz al w, k = .storage sz al w ∧ sz ≤ p.size ∧ a % al = 0
+
+/-- **The objects of distinct interface names do not overlap**: their
+need extents `[a, a + sz)`, at the address `L` gives the name and of the
+size of its need (`need`; functions excluded), are pairwise disjoint.
+The extent is the source's, not the provider's: a foreign `x` of input
+size 8 with `y` four bytes in is apart from `y` for two `int`
+declarations, and not for an 8-byte declaration of `x`. -/
+def ObjectsApart (L : Link.Linked) (need : Label → Option Need) (names : List Label) : Prop :=
+  ∀ n ∈ names, ∀ m ∈ names, n ≠ m → ∀ sz al w sz' al' w' a a',
+    need n = some (.storage sz al w) → need m = some (.storage sz' al' w') →
+    Open.addrNat L n = some a → Open.addrNat L m = some a' → a + sz ≤ a' ∨ a' + sz' ≤ a
+
+/-- **The symbol `n` of `L` has the value `a`**: exactly one directive
+of `L`'s pieces labels `n` (the realiser's), and `L.addr n` is `a`. A
+reference to `n` is evaluated from that value by the model's encoding of
+the laid-out directives (`Link.Linked.exe`), as before; whether a
+reference's encoding fits is the encoder's and the image check's. -/
+def SymbolValue (L : Link.Linked) (n : Label) (a : Nat) : Prop :=
+  ((L.pieces.flatMap Link.Piece.labels).count n = 1) ∧ L.addr n = some (Int64.ofNat a)
+
+/-- The pieces `Link.linkWith commons` adds to the components `cs` for
+their common allocations (`Link.commonAllocs`, `Link.commonPiecesFor`). -/
+def commonPiecesOf (commons : List (Label × Nat)) (cs : List Link.Component) : List Link.Piece :=
+  (Link.commonAllocs commons cs).flatMap fun (n, s, o, b) => Link.commonPiecesFor n s o b
+
 /-- **A placement of the objects** at `bases` beside the foreign
-components: one base per object and one per section of each, and every
-two pieces of the link (the objects' sections and the foreign
-components' pieces) apart, ending in the canonical lower half (at most
-`2 ^ 47`). It is the layout the model's linker checks
-(`Link.Linked.wfErrors`: `layout`, `tooHigh`); the static linker
-chooses one. -/
-def Placed (objs : List Backend.X64.Object) (bases : List (List Nat)) (foreign : List Link.Component) : Prop :=
+components, with the common bases `commons`: one base per object and
+one per section of each, each a multiple of its section's alignment; one
+base for each name the components resolve to common storage
+(`Link.commonResolved`), a multiple of the allocation's alignment (the
+largest requested), and none for any other name; and every two pieces of
+the link (the objects' sections, the foreign components' pieces and the
+generated common pieces, `commonPiecesOf`, in `Link.linkWith`'s order)
+apart, ending in the canonical lower half (at most `2 ^ 47`). It is the
+layout the model's linker checks (`Link.Linked.wfErrors`: `layout`,
+`tooHigh`; `Link.LinkError.commonBase`); the static linker chooses
+one. -/
+def Placed (objs : List Backend.X64.Object) (bases : List (List Nat)) (commons : List (Label × Nat))
+    (foreign : List Link.Component) : Prop :=
+  let cs := placedComps objs bases ++ foreign
+  let ps := cs.flatMap (·.pieces) ++ commonPiecesOf commons cs
   bases.length = objs.length ∧
     (∀ (i : Nat) (o : Backend.X64.Object) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
-      b.length = o.sections.length) ∧
-    (∀ p ∈ (placedComps objs bases ++ foreign).flatMap (·.pieces), p.hi ≤ 2 ^ 47) ∧
-    ((placedComps objs bases ++ foreign).flatMap (·.pieces)).Pairwise Apart
+      b.length = o.sections.length ∧
+      ∀ (k : Nat) (s : Backend.X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
+        base % s.align = 0) ∧
+    (∀ n s a, (n, s, a) ∈ Link.commonResolved cs → ∃ b, commons.filter (·.1 == n) = [(n, b)] ∧ b % a = 0) ∧
+    (∀ e ∈ commons, ∃ s a, (e.1, s, a) ∈ Link.commonResolved cs) ∧
+    (∀ p ∈ ps, p.hi ≤ 2 ^ 47) ∧ ps.Pairwise Apart
+
+/-- The `j`-th foreign component `c` keeps its label of `l` through the
+combined resolution: it defines `l` by no regular row, or its row of `l`
+is the provider (`expectedResolution` over `inputContributions`). -/
+def keepsLabel (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (j : Nat)
+    (c : Link.Component) (l : Label) : Bool :=
+  !(c.defs.any fun d => d.name == l && d.form == .regular) ||
+    match expectedResolution (inputContributions units foreign) l with
+    | some (.regular x) => x.comp == units.length + j
+    | _ => false
 
 /-- **The foreign labels that survive resolution**: the labels of the
-foreign components that their own resolution keeps (`Link.erase` among
-`foreign` alone) and that are no name the units define. The link keeps
-exactly these of the foreign labels: the units' definitions are strong,
-so a name the units do not define resolves among the foreign components
-as it does among them alone, and a foreign label that is a name the
-units define is that of a preempted definition (`ForeignFor.definedLabels`). -/
+foreign components that the combined resolution keeps (`keepsLabel`),
+over the units' contributions and the foreign components' together. -/
 def keptLabels (units : List (Opts × Ast.Program)) (foreign : List Link.Component) : List Label :=
-  foreign.zipIdx.flatMap fun (c, j) => c.pieces.flatMap fun p =>
-    (Link.erase foreign j p c).labels.filter (· ∉ definedNames units)
+  foreign.zipIdx.flatMap fun (c, j) => c.labels.filter (keepsLabel units foreign j c)
 
-/-- **Foreign components fit for the units** (with `envRet` the label the
-link model requires in foreign code of an executable, `Link.link`, and
-`prof` the link's profile): what each check of
-the model's linker asks of foreign code, a field per check. Where the
-check reads the link after resolution, so does the field: it reads the
-foreign components' own resolution (`Link.winner`, `Link.erase` and
-`keptLabels` on `foreign` alone), which the link's agrees with on every
-name the units do not define. -/
-structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (envRet : Label)
-    (prof : Link.Profile := .exe) : Prop where
+/-- The winning foreign definition of `n` under the combined resolution,
+with its input definition: the foreign row `expectedResolution` over
+`inputContributions` names, if it names one. -/
+def foreignWinner (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (n : Label) :
+    Option (Link.InputDefId × Link.SymDef) :=
+  match expectedResolution (inputContributions units foreign) n with
+  | some (.regular x) => (foreignInputs units foreign).find? (·.1 == x)
+  | _ => none
+
+/-- A foreign label of `n` is at the address `a`: the combined
+resolution of `n` is a regular provider of a foreign component, one of
+whose pieces holds a label directive of `n` at `a`. -/
+def ForeignAt (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (n : Label) (a : Nat) : Prop :=
+  ∃ x c p, expectedResolution (inputContributions units foreign) n = some (.regular x) ∧ units.length ≤ x.comp ∧
+    foreign[x.comp - units.length]? = some c ∧ p ∈ c.pieces ∧ LabelAt p n a
+
+/-- **The provider of interface name `n` fits the source's need**
+(`ForeignFor.providerFits`). If the combined resolution of `n` is a
+foreign regular provider, that input definition (its component's `nth`
+row of `n`) fits the need at a label of `n` in one of its component's
+pieces (`ProviderFits`); if it is common storage, the need is storage,
+of no more bytes than the largest request and an alignment dividing the
+largest requested. A provider of ours is the compiler's. -/
+def ProviderFor (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (n : Label) : Prop :=
+  match expectedResolution (inputContributions units foreign) n with
+  | some (.regular x) => units.length ≤ x.comp → ∃ k d c p a, need units n = some k ∧
+      foreignWinner units foreign n = some (x, d) ∧ foreign[x.comp - units.length]? = some c ∧
+      p ∈ c.pieces ∧ LabelAt p n a ∧ ProviderFits k d p a
+  | some (.commonStorage s al) => ∃ sz al' w, need units n = some (.storage sz al' w) ∧ sz ≤ s ∧ al % al' = 0
+  | none => True
+
+/-- **Foreign components fit for the units** (with `commons` the common
+bases, `envRet` the label the link model requires in foreign code of an
+executable, `Link.linkWith`, and `prof` the link's profile): what each
+check of the model's linker asks of foreign code, a field per check.
+Where the check reads the link after resolution, so does the field: it
+reads the combined resolution of the units' contributions and the
+foreign components' (`inputContributions`, `expectedResolution`,
+`keepsLabel`), which the link's is, the units' objects contributing what
+their source does. -/
+structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.Component)
+    (commons : List (Label × Nat)) (envRet : Label) (prof : Link.Profile := .exe) : Prop where
   /-- They are foreign components (the link model's flag). -/
   isForeign : ∀ c ∈ foreign, c.foreign = true
   /-- `undefinedRef`: every symbol the units refer to and do not define
-  has a definition, strong or weak, in a foreign component. -/
+  has a definition, strong, weak or common, in a foreign component. -/
   defines : ∀ n ∈ foreignSyms units, ∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = n
-  /-- `multiplyDefined`: at most one strong definition of each name among
-  the foreign components. -/
-  oneStrong : ∀ n, ((foreign.flatMap (·.defs)).filter fun d => d.name == n && !d.weak).length ≤ 1
-  /-- `multiplyDefined`: a foreign definition of a name the units define
-  is weak (the units' definitions are strong, and preempt it). -/
-  weakOfDefined : ∀ c ∈ foreign, ∀ d ∈ c.defs, d.name ∈ definedNames units → d.weak = true
-  /-- `defNotLabel`: every foreign definition names a label of its
-  component. -/
-  defLabels : ∀ c ∈ foreign, ∀ d ∈ c.defs, d.name ∈ c.labels
-  /-- `duplicateLabel`: the foreign labels that survive resolution are
-  distinct. -/
-  labelsNodup : (keptLabels units foreign).Nodup
+  /-- `multiplyDefined`: at most one strong definition of each name
+  among the units' contributions and the foreign components' together. -/
+  oneStrong : ∀ n, ((inputContributions units foreign).filter fun x => x.2.name == n && x.2.form == .strong).length ≤ 1
+  /-- `badCommon`: every foreign common definition is valid
+  (`Link.SymDef.commonValid`: an object, strong, of positive size and a
+  positive power-of-two alignment, naming no label of its component),
+  preempted and merged ones included. -/
+  commonValid : ∀ c ∈ foreign, ∀ d ∈ c.defs, d.commonValid c = true
+  /-- `defNotLabel`: every regular foreign definition, losers included,
+  names a label of its component. -/
+  defLabels : ∀ c ∈ foreign, ∀ d ∈ c.defs, d.form = .regular → d.name ∈ c.labels
+  /-- `duplicateLabel`, before erasure: a foreign component has at most
+  one label of each name it defines, which its rows of the name share. -/
+  oneLabel : ∀ c ∈ foreign, ∀ d ∈ c.defs, c.labels.count d.name ≤ 1
+  /-- `duplicateLabel`: a foreign label that is a name the units define
+  is the label of a regular definition of its component, so the combined
+  resolution decides whether it survives (`keepsLabel`). -/
+  definedLabels : ∀ c ∈ foreign, ∀ l ∈ c.labels, l ∈ definedNames units →
+    ∃ d ∈ c.defs, d.name = l ∧ d.form = .regular
+  /-- `duplicateLabel`: the foreign labels that survive resolution and the
+  labels of the common allocations (one per base) are distinct. -/
+  labelsNodup : (keptLabels units foreign ++ commons.map (·.1)).Nodup
   /-- `duplicateLabel`: no foreign label that survives resolution is in
   the compiler's namespace (`Reserved`). -/
   labelsApart : ∀ l ∈ keptLabels units foreign, ¬ Reserved units l
-  /-- `duplicateLabel`: a foreign label that is a name the units define
-  is the label of a definition of its component (weak, `weakOfDefined`),
-  which the units' definition preempts, so the link erases the label
-  (`Link.erase`). -/
-  definedLabels : ∀ c ∈ foreign, ∀ l ∈ c.labels, l ∈ definedNames units → ∃ d ∈ c.defs, d.name = l
+  /-- `duplicateLabel`: no foreign definition, a common one included, is
+  of a name in the compiler's namespace (`Reserved`): a foreign `.comm
+  u1.slot,4,4` makes a label of that name in the link. -/
+  defsApart : ∀ c ∈ foreign, ∀ d ∈ c.defs, ¬ Reserved units d.name
   /-- `envRet`: in an executable's link (`Link.Profile.exe`), the
   environment's return label is no name the units define, and a label
   that survives resolution of a `.text` piece of a foreign component. A
   shared object's link asks for no return label. -/
   envRetLabel : prof = .exe → envRet ∉ definedNames units ∧ ∃ (j : Nat) (c : Link.Component), foreign[j]? = some c ∧
-    ∃ p ∈ c.pieces, p.kind = .text ∧ envRet ∈ (Link.erase foreign j p c).labels
-  /-- `arity` (`Link.Linked.wfErrors`): a foreign function that wins
-  resolution of a name the units do not define (an external of the link)
-  has, if it has arity metadata (`Link.SymDef.arity`; that it has some is
-  `hasArity`'s), an arity of at most six: the count of its fixed
-  INTEGER-class parameters, pointers among them, metadata that bounds no
-  call (a call of a
+    ∃ p ∈ c.pieces, p.kind = .text ∧ envRet ∈ p.labels ∧ keepsLabel units foreign j c envRet = true
+  /-- `arity` (`Link.Linked.wfErrors`): a foreign function that wins the
+  combined resolution has, if it has arity metadata
+  (`Link.SymDef.arity`), an arity of at most six: the count of its fixed
+  INTEGER-class parameters, metadata that bounds no call (a call of a
   variadic function may pass more arguments, related by `AbiMatch`). A
   check of the link model's own; abi-match PR C3 removes it (decision
   50), and this field with it. -/
-  arity : ∀ n (j : Nat) (d : Link.SymDef), n ∉ definedNames units → Link.winner foreign n = some (j, d) →
-    d.func = true → ∀ k, d.arity = some k → k ≤ 6
-  /-- `noArity`: a foreign function that wins resolution of a symbol the
-  units refer to and do not define gives its arity (the count of its
-  fixed INTEGER-class parameters). A check of the link model's own; it goes with `arity` in
-  abi-match PR C3 (decision 50). -/
-  hasArity : ∀ n ∈ foreignSyms units, ∀ (j : Nat) (d : Link.SymDef), Link.winner foreign n = some (j, d) →
+  arity : ∀ n x (d : Link.SymDef), foreignWinner units foreign n = some (x, d) → d.func = true →
+    ∀ k, d.arity = some k → k ≤ 6
+  /-- `noArity`: a foreign function that wins the combined resolution of
+  a symbol the units refer to and do not define gives its arity. A check
+  of the link model's own; it goes with `arity` in abi-match PR C3
+  (decision 50). -/
+  hasArity : ∀ n ∈ foreignSyms units, ∀ x (d : Link.SymDef), foreignWinner units foreign n = some (x, d) →
     d.func = true → d.arity.isSome
   /-- `notOpaque` (and so `content` and `modifier`): every foreign piece
   holds labels (of size zero, as `Link.opaquePiece` makes them) and opaque
@@ -597,24 +837,41 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
   object's extent not overlap the `.rodata` hull (and which a link with
   no `.rodata` skips). -/
   writable : ∀ (j : Nat) (c : Link.Component), foreign[j]? = some c → ∀ p ∈ c.pieces,
-    ∀ l ∈ (Link.erase foreign j p c).labels, l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss
+    ∀ l ∈ p.labels, keepsLabel units foreign j c l = true → l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss
+  /-- The provider of each interface name fits the source's need
+  (`ProviderFor`): kind, extent, alignment and writability, for a foreign
+  regular provider at its label and on its input definition's size, and
+  for common storage against the largest request. -/
+  providerFits : ∀ n ∈ interfaceNames units, ProviderFor units foreign n
+  /-- The need extents of distinct interface names with foreign regular
+  providers are disjoint (`ForeignAt`, `need`), as `ObjectsApart` asks. -/
+  providersApart : ∀ n ∈ interfaceNames units, ∀ m ∈ interfaceNames units, n ≠ m →
+    ∀ sz al w sz' al' w' a a', need units n = some (.storage sz al w) → need units m = some (.storage sz' al' w') →
+      ForeignAt units foreign n a → ForeignAt units foreign m a' → a + sz ≤ a' ∨ a' + sz' ≤ a
 
-/-- **Theorem 1 (totality), its statement.** Under options satisfying
-`Opts.TagOk`, every unit that satisfies the
-totality premises `Accepted` compiles to the asm library's checked
-program (`X64.Object`, whose `checked` field is the checker's acceptance);
-and units that satisfy them, each under options satisfying
-`Opts.TagOk` and the tags distinct, that link as C units (`C.Linked.WF`), compile to objects that link
-(`Link.link`) with any foreign components fit for them (`ForeignFor`:
-among others, defining the symbols the units refer to and do not
-define, `foreignSyms`), at any placement apart from them (`Placed`),
-and the link exports exactly the functions the units define
-(`definedFuns`), as an executable or as a shared object (`Link.Profile`;
-a shared object's link asks no return label of the foreign components,
-`ForeignFor.envRetLabel`); and the objects define, strongly and with its kind,
-every name the units define, so it wins resolution in every link of
-them, and no other name (so a symbol the units leave to foreign code
-resolves to foreign code). The statement takes the premise as a parameter: `TotalIntakeStatement`
+/-- **Theorem 1 (totality), its statement** (docs/design/COMMONS.md,
+section 3). Under options satisfying `Opts.TagOk`, every unit that
+satisfies the totality premises `Accepted` compiles to the asm library's
+checked program (`X64.Object`, whose `checked` field is the checker's
+acceptance); and units that satisfy them, each under options satisfying
+`Opts.TagOk` and the tags distinct, that link as C units under the
+common rule (`srcJ`, `C.Linked.WF`), compile to objects such that
+* each object contributes exactly what its source unit does
+  (`sourceContributions`, as a multiset: the order within a unit is not
+  resolution's), a common definition a common request of the source's
+  size and alignment;
+* they link (`Link.linkWith`) with any foreign components fit for them
+  (`ForeignFor`) at any placement apart from them with any common bases
+  for the names resolving to common storage (`Placed`), as an executable
+  or as a shared object (`Link.Profile`), and the link exports exactly
+  the functions the units define (`definedFuns`);
+* the objects of distinct interface names lie apart (`ObjectsApart`);
+* every interface name (`interfaceNames`) resolves in the link
+  (`Link.Linked.resolution`) as static linking resolves it among the
+  inputs (`expectedResolution` of `inputContributions`), and the link
+  realises that resolution (`RealizesStorageOrCode`), meeting the
+  source's need (`need`) at the symbol's address (`SymbolValue`).
+The statement takes the premise as a parameter: `TotalIntakeStatement`
 instantiates it with the intake, and `TotalWTStatement` with the pinned
 frontend's `WellTyped` judgement and the named source predicates
 (PLAN.md, *Totality*); both instances are proved (`Main.compile_total`,
@@ -626,15 +883,23 @@ errors, so totality against `WellTyped` owes them: `WellTyped` with
 def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop :=
   (∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj) ∧
   ∀ units : List (Opts × Ast.Program), (∀ u ∈ units, u.1.TagOk ∧ Accepted u.2) →
-    (units.map (·.1.unitTag)).Nodup → (srcOf Target.x86_64_linux units).WF →
+    (units.map (·.1.unitTag)).Nodup → (srcJ Target.x86_64_linux units).WF →
     ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
-      (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
-        (d.func = true ↔ n ∈ definedFuns units)) ∧
-      (∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units) ∧
-      ∀ (prof : Link.Profile) (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label),
-        Placed objs bases foreign → ForeignFor units foreign envRet prof →
-        ∃ L, Link.link (placedComps objs bases ++ foreign) envRet prof = .ok L ∧
-          ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units
+      -- Each object contributes exactly what its source unit does (as a
+      -- multiset: the order within a unit is not resolution's).
+      (∀ (i : Nat) (o : Backend.X64.Object), objs[i]? = some o →
+        o.contributions.Perm (sourceContributions units i)) ∧
+      ∀ (prof : Link.Profile) (bases : List (List Nat)) (commons : List (Label × Nat))
+        (foreign : List Link.Component) (envRet : Label),
+        Placed objs bases commons foreign → ForeignFor units foreign commons envRet prof →
+        ∃ L, Link.linkWith commons (placedComps objs bases ++ foreign) envRet prof = .ok L ∧
+          (∀ n, n ∈ L.exported ↔ n ∈ definedFuns units) ∧
+          ObjectsApart L (need units) (interfaceNames units) ∧
+          ∀ n ∈ interfaceNames units, ∃ k r a,
+            need units n = some k ∧
+            expectedResolution (inputContributions units foreign) n = some r ∧
+            L.resolution n = some r ∧
+            RealizesStorageOrCode L n k r a ∧ SymbolValue L n a
 
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
 that passes the intake check (`Intake`: the first slice, `Typed` and
@@ -684,8 +949,9 @@ either profile `prof`: an executable, or a shared object) and *What the
 traces cover* there: the environment's
 activity at the top level is related only as the operations of its next
 call in, `exit` or `abort`. The source units are read for the C-level
-target `T`, meant as one of the frontend's profiles (`srcOf`), for
-which `(srcOf T units).WF` asks them to have been
+target `T`, meant as one of the frontend's profiles (`srcOf`), as the
+link resolves them (`srcAt`), for which `(srcAt T units foreign).WF`
+asks them to have been
 elaborated (`srcOf`: by the name, which among the profiles names `T`;
 the values the units record, `sizeof` and the layouts, are taken as
 given); the machine is the x86-64 instance (docs/TRUST.md,
@@ -693,13 +959,15 @@ given); the machine is the x86-64 instance (docs/TRUST.md,
 `Target.x86_64_linux` (`RefinesStatement`). -/
 def RefinesAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
-    (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L prof → (srcOf T units).WF →
-    Open.LinkLoaded L st (ifaceOf T units) s₀ prof →
-    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
-    ∃ c₀, ImageStart T units L s₀ c₀ ∧
-      RefinesBy (abiRel T units L st) (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀)
-        (C.openLTS (srcOf T units) E) c₀
+    (commons : List (Label × Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
+    (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases commons foreign envRet L prof → (srcAt T units foreign).WF →
+    let F := Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))
+    Open.LinkLoaded L st F s₀ prof →
+    (∀ x, Open.footprint L st F x → E.imageArea x) →
+    ∃ c₀, ImageStart units (srcAt T units foreign) L s₀ c₀ ∧
+      RefinesBy (abiRel F L st) (Open.lts (Open.image L st F)) (Open.init s₀)
+        (C.openLTS (srcAt T units foreign) E) c₀
 
 /-- **Theorem 2, its statement for x86-64 Linux**: `RefinesAt` at the
 C-level target of the x86-64 instance. -/
@@ -716,20 +984,22 @@ activity at the top level is related only as the operations of its next
 call in, `exit` or `abort` (module documentation, *What the traces
 cover*). The C-level target is x86-64 Linux, not a parameter as in
 `RefinesAt`: the intake's `InSlice` asks it (`Slice.targetName`), so
-with `(srcOf T units).WF` at a target `T` of another name the statement
+with `(srcAt T units foreign).WF` at a target `T` of another name the statement
 would say nothing of any link with a unit of ours (only of the
 foreign-only links, `units = []`; docs/TRUST.md, *Target genericity*). -/
 def NoStuckStatement (compile : Compiler) : Prop :=
   ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
-    (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L prof → (srcOf Target.x86_64_linux units).WF →
-    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ prof →
-    (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea x) →
+    (commons : List (Label × Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
+    (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases commons foreign envRet L prof → (srcAt Target.x86_64_linux units foreign).WF →
+    let F := Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))
+    Open.LinkLoaded L st F s₀ prof →
+    (∀ x, Open.footprint L st F x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
-    ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
-      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧
-          bt.ImprovesBy (abiRel Target.x86_64_linux units L st) bs ∧ ∀ tr, bs ≠ .stuck tr
+    ∃ c₀, ImageStart units (srcAt Target.x86_64_linux units foreign) L s₀ c₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st F)) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ bs ∧
+          bt.ImprovesBy (abiRel F L st) bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The safe-program corollary, for a C-level target.** Under the premises of
 Theorem 2, if no source execution from any initial state matching the
@@ -750,17 +1020,19 @@ operations of its next call in, `exit` or `abort` (module documentation,
 `RefinesAt`. -/
 def SafeAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
-    (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L prof → (srcOf T units).WF →
-    Open.LinkLoaded L st (ifaceOf T units) s₀ prof →
-    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
-    (∀ c₀, ImageStart T units L s₀ c₀ → Safe (C.openLTS (srcOf T units) E) c₀) →
-    ∃ c₀, ImageStart T units L s₀ c₀ ∧
-      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (srcOf T units) E) c₀ bs ∧
-          (bt.SameBy (abiRel T units L st) bs ∨
-            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel T units L st) tr) ∨
-            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel T units L st) tt tr ∧ bs.HasPrefix tr)
+    (commons : List (Label × Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
+    (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases commons foreign envRet L prof → (srcAt T units foreign).WF →
+    let F := Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))
+    Open.LinkLoaded L st F s₀ prof →
+    (∀ x, Open.footprint L st F x → E.imageArea x) →
+    (∀ c₀, ImageStart units (srcAt T units foreign) L s₀ c₀ → Safe (C.openLTS (srcAt T units foreign) E) c₀) →
+    ∃ c₀, ImageStart units (srcAt T units foreign) L s₀ c₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st F)) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS (srcAt T units foreign) E) c₀ bs ∧
+          (bt.SameBy (abiRel F L st) bs ∨
+            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel F L st) tr) ∨
+            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel F L st) tt tr ∧ bs.HasPrefix tr)
 
 /-- **The safe-program corollary, its statement for x86-64 Linux**:
 `SafeAt` at `Target.x86_64_linux`. -/
