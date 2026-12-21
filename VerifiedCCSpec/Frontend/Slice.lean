@@ -4239,13 +4239,17 @@ end
 /-! ### Member addresses confined to a callee (`[slice.union-addr]`)
 
 The address of a union member, or of a subobject of one, passed as an
-argument (`sum_bytes(w.b, 8)`) is not refused when the callee is a
-function of the unit with internal linkage whose parameter is confined
+argument (`sum_bytes(w.b, 8)`: the argument is `&` or an array's decay
+under pointer-to-pointer conversions only, `Expr.unionArg`, so
+`f(g.b + 1)` stays refused) is not refused when the call designates by
+name (`Expr.directCallee?`) a function of the unit with internal linkage
+whose parameter is confined
 (`confinedParam`): its value is used only as the pointer of
 dereferences (`p[k]`, `*(p + k)`, `p->m`), so no pointer derived from it
 outlives the call or reaches other code, and every full expression that
-dereferences it writes only automatic objects of the callee that no
-pointer reaches (`Access.unreached`), with no builtin, atomic store,
+dereferences it writes only plain automatic variables of the callee,
+named directly, whose address it never takes (`Access.unreached`; a
+member write `s.x = *p` is refused even for such a structure), with no builtin, atomic store,
 exchange, read-modify-write or compare-exchange, or `va_arg`
 (`ExprNode.writesReached`; atomic loads and fences are refused on their
 own, `slice.atomic`). The inventory of automatic objects whose address is
@@ -4342,8 +4346,10 @@ def ExprNode.derefsParam (x : String) : ExprNode → Bool
 /-- The node may write an object other than an automatic object no
 pointer reaches (`Access.unreached`; `addr` lists the automatic objects
 whose address the function takes): an assignment, compound assignment,
-`++` or `--` of another lvalue, or a builtin, an atomic operation,
-`va_arg`, a statement expression or a compound literal. -/
+`++` or `--` of another lvalue, or a builtin, an atomic store,
+exchange, read-modify-write or compare-exchange, `va_arg`, a statement
+expression or a compound literal (atomic loads and fences are refused on
+their own, `slice.atomic`). -/
 def ExprNode.writesReached (addr : List String) : ExprNode → Bool
   | .assign a _ | .compoundAssign _ _ a _ _ _ _ _ | .ptrCompoundAssign a _ _ _ | .intPtrAddAssign a _ _ _
   | .incDec _ _ a _ _ _ | .ptrIncDec _ _ a _ => !Access.unreached (Access.of addr a)
@@ -4353,8 +4359,8 @@ def ExprNode.writesReached (addr : List String) : ExprNode → Bool
 
 /-- A full expression of the callee keeps parameter `x` confined: it is
 not `x`'s value itself, carries it nowhere (`ExprNode.leaksParam`), and,
-if it dereferences it, writes only automatic objects no pointer reaches
-(`ExprNode.writesReached`). -/
+if it dereferences it, writes only plain automatic variables, named
+directly, that no pointer reaches (`ExprNode.writesReached`). -/
 def Expr.confines (x : String) (addr : List String) (e : Expr) : Bool :=
   !Expr.paramChain x e && !Expr.anyNode (ExprNode.leaksParam x) e &&
     (!Expr.anyNode (ExprNode.derefsParam x) e || !Expr.anyNode (ExprNode.writesReached addr) e)

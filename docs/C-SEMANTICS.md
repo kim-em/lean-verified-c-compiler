@@ -13564,16 +13564,18 @@ over-approximation, and refuses more than the programs it is for:
   *The classification is syntactic and conservative*); and two pointers
   to members with the same bytes meet `Touch.Same`'s one-object reading
   (*Union members of the same size at the same offset*). Not refused:
-  such an address passed directly as an argument, under pointer
-  conversions only (`sum_bytes(w.b, 8)`, `f(&g.b[2])`), for a parameter
-  the callee keeps confined (`Slice.confinedParam`): the unit defines
+  such an address passed directly as an argument of a call that names
+  the callee (`f(...)`, not through a function pointer), under pointer
+  conversions only (`sum_bytes(w.b, 8)`, `f(&g.b[2])`; `f(g.b + 1)` is
+  refused), for a parameter the callee keeps confined (`Slice.confinedParam`): the unit defines
   the callee with internal linkage and a prototype, and its body uses
   the parameter's value only as the pointer of dereferences, moved by
   pointer arithmetic (`p[k]`, `*(p + 1)`, `p->m`: not stored, returned,
   passed on, compared, converted, incremented, or used to take an
   address, `&p[1]`, `&p->b`, or an array member's decay, `p->a[0]`), in full expressions that, where they dereference
-  it, write only automatic objects of the callee whose address it never
-  takes, with no builtin, atomic store, exchange, read-modify-write or
+  it, write only plain automatic variables of the callee, named
+  directly, whose address it never takes (a member write `s.x = *p` is
+  refused), with no builtin, atomic store, exchange, read-modify-write or
   compare-exchange, or `va_arg` (atomic loads and fences are refused on
   their own, `slice.atomic`; and no `asm` statement names it). The
   callee is then read-only through the parameter: an access through it

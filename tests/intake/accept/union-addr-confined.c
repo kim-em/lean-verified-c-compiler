@@ -1,7 +1,8 @@
 /* Original work, Apache-2.0. The address of a union member passed to a
    parameter the callee only dereferences (decision 72; docs/C-SEMANTICS.md,
    slice.union-addr; Slice.confinedParam): the callee's accesses through
-   it are to the member's bytes (C17 6.5.2.3p3, 6.2.6.1p7), and every
+   it are to the member's elements (C17 6.3.2.1p3, 6.5.2.1p2), reading
+   the bytes `n` stored (6.5.2.3p3 and footnote 97), and every
    write in their full expressions is to an automatic object no pointer
    reaches. A call there may write the union: its body is indeterminately
    sequenced with the read (6.5.2.2p10), so this is defined, and `rd`
