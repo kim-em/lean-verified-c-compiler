@@ -96,7 +96,10 @@ for an area run as the gate runs it:
     tests/run.sh --gate --only AREAS
 (each allowlisted variable passed only if set). tests/run.sh --gate
 checks that: without VCC_GATE_ENV=1, or with any other exported
-variable, it ignores --only and runs every area. `plan` and `changed`
+variable, or with a PATH entry that is not an absolute directory
+outside the checkout (no . or .. component), or when elan is on PATH
+and would not run the checkout's lean-toolchain in it (a directory
+override), it ignores --only and runs every area. `plan` and `changed`
 take --gate-env to say the areas will run so; without it, plan names
 every area and `changed AREA` exits 0. Under the contract, a variable a
 script reads that is not on the allowlist is unset, and edges are
@@ -1283,8 +1286,10 @@ def cmd_refresh(repo, files, out=sys.stdout):
     lock in the git directory), so none loses another's update. A writer
     that does not take that lock (an editor) is not serialised: its save
     is detected and kept, with nothing written and exit 2, if it lands
-    before refresh-lines' final byte comparison; a save in the moment
-    between that comparison and the rename is replaced. So edit the file
+    before refresh-lines' final check (the file's bytes, and that the
+    path still names the file it first read: an editor's save renames a
+    new file over it, even during the final read); a save in the moment
+    between that check and the rename is replaced. So edit the file
     while no refresh-lines runs."""
     top = repo.path
     lp = os.path.join(top, LINES)
@@ -1300,6 +1305,7 @@ def cmd_refresh(repo, files, out=sys.stdout):
 def refresh_locked(top, lp, files, out):
     with open(lp, "rb") as f:
         raw_bytes = f.read()
+        ident = file_id(os.fstat(f.fileno()))
     raw = raw_bytes.decode("utf-8")
     listed, _ = load_lines(raw, LINES)
     d = json.loads(raw)
@@ -1345,8 +1351,11 @@ def refresh_locked(top, lp, files, out):
             f.write(json.dumps(d, indent=1) + "\n")
         os.chmod(tmp, os.stat(lp).st_mode & 0o7777)
         with open(lp, "rb") as f:
-            if f.read() != raw_bytes:  # edited while this ran (by hand): keep that edit, write nothing
-                raise PlanError(f"{LINES} changed while refresh-lines ran; nothing written, run it again")
+            same = f.read() == raw_bytes and file_id(os.fstat(f.fileno())) == ident
+        # An edit made while this ran (in place, or an editor's save: a new file renamed over
+        # it, even during this last read) is kept, and nothing written.
+        if not same or file_id(os.stat(lp)) != ident:
+            raise PlanError(f"{LINES} changed while refresh-lines ran; nothing written, run it again")
         os.replace(tmp, lp)  # the old file stays whole until the new one is complete
     except BaseException as e:
         if os.path.exists(tmp):
@@ -1355,6 +1364,10 @@ def refresh_locked(top, lp, files, out):
             raise PlanError(f"{LINES}: not written: {e}")
         raise
     return 1 if bad else 0
+
+
+def file_id(st):
+    return (st.st_dev, st.st_ino)
 
 
 def worktree_texts(top):
@@ -2097,6 +2110,26 @@ def selftest_repo(scratch, check):
         globals()["inventory_of"] = saved_inv
     f06 = f06 and open(lp_, encoding="utf-8").read().endswith(" ")
     g("checkout", "-q", "--", LINES)
+    # Round 14 F03: an editor's save (a new file renamed over it) during the last read is kept too.
+    saved_fstat = os.fstat
+    calls = []
+
+    def saving(fd):
+        calls.append(fd)
+        if len(calls) == 2:  # the last read's: the file it reads is replaced by the editor's
+            with open(lp_ + ".ed", "w", encoding="utf-8") as f:
+                f.write(open(lp_, encoding="utf-8").read() + " ")
+            os.rename(lp_ + ".ed", lp_)
+        return saved_fstat(fd)
+    os.fstat = saving
+    try:
+        f03 = raises(lambda: cmd_refresh(repo, [os.path.join(repo_dir, "tests/tool.sh")], out=Buf()))
+    finally:
+        os.fstat = saved_fstat
+    f03 = f03 and len(calls) == 2 and open(lp_, encoding="utf-8").read().endswith(" ")
+    g("checkout", "-q", "--", LINES)
+    check("refresh-lines: an editor's save during its last read (a new file renamed over it) is kept and nothing "
+          "is written (round 14 F03)", f03)
     check("refresh-lines: a working-tree file it cannot read stops it (round 12 F04); an edit made while it ran is "
           "kept and nothing is written (round 12 F06)", f04 and f06)
     check("refresh-lines: an untracked helper in the working tree counts in the inventory (round 11 F02)",
