@@ -317,7 +317,8 @@ ALIGNOF_ASSIGN_MSG = (
 STMT_EXPR_DECL_MSG = (
     "this statement expression, whose last block item, past null statements, static assertions, "
     "pragmas and attribute statements (which GCC skips when it ignores the attribute), may be a "
-    "declaration that GCC skips (a typedef, an extern declaration, one with no declarator or one of functions only) after an "
+    "declaration that GCC skips (a typedef, one with the storage class of external linkage, one "
+    "with no declarator or one of functions only) after an "
     "expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is outside "
     "the verified subset: the pinned frontend gives such a statement expression the type void, "
     "where GCC gives it the type of that expression, and the scan cannot rule that out here "

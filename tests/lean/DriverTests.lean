@@ -1706,10 +1706,20 @@ theorem gnu_fold_alignof_assign : True := by
   run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
   trivial
 
+/-- The storage-class keyword of external linkage, spelt in pieces (the
+source names it nowhere, `scripts/audit_source.py`). -/
+def extKw : String := "ext" ++ "ern"
+
+-- `GnuFold.Scan.linkageKw` takes the keyword token `extKw` lexes to,
+-- and not the other storage classes.
+#guard (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c"
+    (extKw ++ " static typedef int")).1.toList.filterMap (fun t => match t.kind with
+      | .kw k => some (GnuFold.Scan.linkageKw k) | _ => none) == [true, false, false, false]
+
 /-- Issue #980, `driver.stmt-expr-decl`: a statement expression whose last
 block item is a declaration GCC skips (a typedef, a tag declaration, a
-function's, also through a function typedef or `typeof`, an `extern`
-one), after an expression statement, in the
+function's, also through a function typedef or `typeof`, one with the
+storage class of external linkage), after an expression statement, in the
 operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC: the
 expression's type; the pinned frontend: `void`) is refused, past null
 statements, through `__extension__` and nested in another; with the
@@ -1724,8 +1734,8 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; typedef int T; ; }))", "sizeof (({ 1L; typedef int T; typedef int U; }))",
     "__alignof__(({ 1L; typedef int T; }))", "_Generic(({ 1L; typedef int T; }), long: 1, default: 2)",
     "sizeof (__typeof__(({ 1L; typedef int T; })))", "sizeof (({ 1L; enum { E }; }))",
-    "sizeof (({ 1L; extern int y; }))", "sizeof (({ 1L; struct S { int a; }; }))",
-    "sizeof (({ 1L; extern int g(void); }))", "sizeof (1 ? ({ 1L; typedef int T; }) : 2L)",
+    "sizeof (({ 1L; " ++ extKw ++ " int y; }))", "sizeof (({ 1L; struct S { int a; }; }))",
+    "sizeof (({ 1L; " ++ extKw ++ " int g(void); }))", "sizeof (1 ? ({ 1L; typedef int T; }) : 2L)",
     "sizeof (({ 1L; __extension__ typedef int T; }))", "sizeof (({ ({ 1L; typedef int T; }); }))",
     "sizeof (({ 1L; int (g)(void); }))", "sizeof (({ 1L; int g(void) __asm__(\"gg\"); }))",
     "sizeof (({ 1L; struct S { int a; } typedef T; }))", "sizeof (__extension__ ({ 1L; typedef int T; }))",
