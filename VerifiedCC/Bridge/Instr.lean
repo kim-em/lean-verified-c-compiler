@@ -661,7 +661,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     (hW : Avoids ta m W kindWritable)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
-    {i : Instr} (hd : i.isDyn = false) (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    {i : Instr} (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
@@ -957,9 +957,37 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     exact ⟨_, m, a.temps.set x (fconvBits fm fm' xa), f,
       by simp [Cfg.FAct.instr, Cfg.FAct.eval, hxa], .fconv ha hC', hI, MemExt.refl _ _,
       Keeps.refl _, hρ.set x (trel_fltVal fm' _)⟩
-  -- Milestone 9's dynamic pointer arithmetic: excluded (`hd`, from
-  -- `ProgOk.static`) until milestone 9's PR 4a.
-  | ptrAddDyn | ptrDiffDyn => simp [Instr.isDyn] at hd
+  | @ptrAddDyn x p w s k sub stride _ q n sz q' hp hk hst hA =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    obtain ⟨xk, hxk, hrk⟩ := ev k hk
+    have hik : ival s xk = n := hrk.2.1 n rfl
+    obtain ⟨xs, hxs, hrs⟩ := ev stride hst
+    have his : ((xs.toNat : Nat) : Int) = sz := hrs.2.1 sz rfl
+    obtain ⟨t', ht', he⟩ := hI.ptrAdd_tgt htt.norm hA
+    have hm : (m.commitAdd q ((if sub then -n else n) * sz)).blocks = m.blocks := by simp
+    refine ⟨_, _, a.temps.set x (BitVec.ofNat 64 t'), f, ?_, .ptrAddDyn hp hk hst hA, hI.commitAdd _ _,
+      MemExt.ofBlocks hm, Keeps.ofBlocks hm,
+      (hρ.ext (MemExt.ofBlocks hm)).set x (trel_ptr (PtrTgt.congr hm ht'))⟩
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxk, hxs, Option.bind_eq_bind, Option.bind_some, hik, his]
+    rw [he]; rfl
+  | @ptrDiffDyn x p q stride _ pv qv m' bk sz o₁ o₂ hp hq hst hO hpos hdv hfit =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨t₁, ht₁, rfl⟩ := ptr_of_trel hra
+    obtain ⟨xb, hxb, hrb⟩ := ev q hq
+    obtain ⟨t₂, ht₂, rfl⟩ := ptr_of_trel hrb
+    obtain ⟨xs, hxs, hrs⟩ := ev stride hst
+    have his : ((xs.toNat : Nat) : Int) = sz := hrs.2.1 sz rfl
+    obtain ⟨a₀, -, rfl, rfl, l₁, l₂⟩ := hI.sameObj_tgt ht₁.norm ht₂.norm hO
+    obtain ⟨hI', hm⟩ := hI.sameObj_mem hO
+    have hd : (((a₀ + o₁ : Nat) : Int) - ((a₀ + o₂ : Nat) : Int)) = (o₁ : Int) - o₂ := by omega
+    refine ⟨_, _, a.temps.set x (BitVec.ofInt 64 (((o₁ : Int) - o₂) / sz)), f, ?_,
+      .ptrDiffDyn hp hq hst hO hpos hdv hfit, hI', MemExt.ofBlocks hm, Keeps.ofBlocks hm,
+      (hρ.ext (MemExt.ofBlocks hm)).set x (trel_int (w := .b64) (s := true) hfit)⟩
+    have hs0 : xs.toNat ≠ 0 := by omega
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxb, hxs, Option.bind_eq_bind, Option.bind_some, ofNat_toNat l₁,
+      ofNat_toNat l₂, hs0, ↓reduceIte, hd, his]
+    rfl
   -- The atomic operations: excluded (`hat`, from `ProgOk.static`) until
   -- docs/design/ATOMICS.md's PR A2.
   | aload | astore | armw | afence => simp [Instr.isAtomic] at hat

@@ -41,7 +41,7 @@ open VerifiedCC.Target VerifiedCC.Target.LinkTests VerifiedCC.Backend.X64 Verifi
 
 /-- `idF` with the volatile object `f` (4 bytes) and `nope`, which the
 link does not place. -/
-def vF : Open.Iface := { idF with vols := [("f", .size 4), ("nope", .size 8)] }
+def vF : Open.Iface := { idF with vols := [("f", 4), ("nope", 8)] }
 
 theorem idL_image_addr (l : Label) : (idL.toImage ldSt).addr l = idL.addr l := idL.addr_eq l
 
@@ -107,7 +107,7 @@ def dL : Link.Linked :=
          dirs := [⟨.label "v", 0⟩, ⟨.byteArray ⟨#[0, 1, 2, 3, 4, 5, 6, 7]⟩, 8⟩] }] }
 
 /-- The interface: `v`'s first 4 bytes are volatile. -/
-def dF : Open.Iface := { idF with vols := [("v", .size 4)] }
+def dF : Open.Iface := { idF with vols := [("v", 4)] }
 
 def dFL : Bridge.FlatLayout := Emit.layout dL [] ldSt dF
 

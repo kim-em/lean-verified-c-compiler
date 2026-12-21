@@ -161,8 +161,8 @@ def Instr.isAtomic : Instr → Bool
   | _ => false
 
 /-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,
-`ptrDiffDyn`), which the flat semantics and selection refuse until
-milestone 9's PRs 4a and 5 (docs/design/VLA.md section 10). -/
+`ptrDiffDyn`), which selection refuses until milestone 9's PR 5
+(docs/design/VLA.md section 10). -/
 def Instr.isDyn : Instr → Bool
   | .ptrAddDyn .. | .ptrDiffDyn .. => true
   | _ => false

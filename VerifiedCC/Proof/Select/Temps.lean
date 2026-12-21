@@ -239,7 +239,29 @@ theorem instr_congr {fa : Cfg.FAct} {e₂ : FTemps} (hA : Agree S fa.temps e₂)
     simp only [Cfg.FAct.instr, eval_congr hA (e := d) (fun r hr => hS r (by simp [Instr.temps, hr])),
       eval_congr hA (e := s) (fun r hr => hS r (by simp [Instr.temps, hr])), hv, hw,
       Option.bind_eq_bind, Option.bind_some, hm, hz]; rfl
-  | call | vload | vstore | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence => simp [Cfg.FAct.instr] at h
+  | ptrAddDyn x p n sub st =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, c, hc, z, hz, rfl, rfl⟩ := h
+    refine ⟨_, ?_, hA.set x _⟩
+    simp only [Cfg.FAct.instr, eval_congr hA (e := p) (fun q hq => hS q (by simp [Instr.temps, hq])),
+      eval_congr hA (e := n) (fun q hq => hS q (by simp [Instr.temps, hq])),
+      eval_congr hA (e := st) (fun q hq => hS q (by simp [Instr.temps, hq])), hv, hc, hz,
+      Option.bind_eq_bind, Option.bind_some]; rfl
+  | ptrDiffDyn x p q st =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+    obtain ⟨v, hv, w, hw, z, hz, h⟩ := h
+    split at h
+    · cases h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      rename_i h0
+      refine ⟨_, ?_, hA.set x _⟩
+      simp only [Cfg.FAct.instr, eval_congr hA (e := p) (fun r hr => hS r (by simp [Instr.temps, hr])),
+        eval_congr hA (e := q) (fun r hr => hS r (by simp [Instr.temps, hr])),
+        eval_congr hA (e := st) (fun r hr => hS r (by simp [Instr.temps, hr])), hv, hw, hz,
+        Option.bind_eq_bind, Option.bind_some, h0, ↓reduceIte]; rfl
+  | call | vload | vstore | aload | astore | armw | afence => simp [Cfg.FAct.instr] at h
   | farith x op p q =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
@@ -267,14 +289,15 @@ structure ActOn (S : List (Nat × Sty)) (fa : Cfg.FAct) (a : Act) : Prop where
   base : a.base = fa.base
   frame : a.frame = fa.fl
   regs : RegsOn S (ofFTemps fa.temps) a.regs
+  slots : fa.slotAddr = Cfg.slotAddrAt fa.fl fa.base
 
 theorem ActOn.merged {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) :
     ActRel { fa with temps := mergeT S fa.temps a.regs } a :=
-  ⟨h.unit, h.base, h.frame, mergeT_hold h.regs⟩
+  ⟨h.unit, h.base, h.frame, mergeT_hold h.regs, h.slots⟩
 
 theorem ActOn.withRegs {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) {ρ : Regs}
     (hρ : RegsOn S (ofFTemps fa.temps) ρ) : ActOn S fa { a with regs := ρ } :=
-  ⟨h.unit, h.base, h.frame, hρ⟩
+  ⟨h.unit, h.base, h.frame, hρ, h.slots⟩
 
 section Tiles
 

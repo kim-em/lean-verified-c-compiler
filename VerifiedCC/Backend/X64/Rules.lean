@@ -226,12 +226,14 @@ def ofFTemps (env : FTemps) : TempVals := fun _ x => toW (env.get x)
 
 /-- A flat activation and an `Mx` activation agree on what tiles read:
 the same unit, frame base and frame layout, and the registers holding the
-flat temporaries. -/
+flat temporaries, and the flat slot addresses the frame's (no dynamic
+slot: selection refuses them, `FuncExtra.dyns`). -/
 structure ActRel (fa : Cfg.FAct) (a : Mx.Act) : Prop where
   unit : a.unit = fa.unit
   base : a.base = fa.base
   frame : a.frame = fa.fl
   regs : RegsHold (ofFTemps fa.temps) a.regs
+  slots : fa.slotAddr = Cfg.slotAddrAt fa.fl fa.base
 
 end Select
 
@@ -718,14 +720,17 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 
 /-! ### Soundness -/
 
-/-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by. -/
+/-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; no
+dynamic pointer operation, which has no tile yet. -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
+  | .ptrAddDyn .. | .ptrDiffDyn .. => False
   | _ => True
 
 /-- The IR facts selection's proof assumes of an instruction
 (`ShapeExtra`, checked by `checkLinearised`): a `ptrDiff`'s scale in
-range. -/
+range, and no dynamic pointer operation (`ptrAddDyn`, `ptrDiffDyn`),
+which selection refuses until milestone 9's PR 5. -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an

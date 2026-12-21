@@ -44,7 +44,7 @@ inductive MidHAt : Bool → C.RExpr → Nat → Cfg.Temps → C.Mem → List St 
   | compound {fl op ak lv rv ct tc fc fe ty p f₁ y f₂ n₀ a al n₂ wl sl wc sc kl kc vr er b off m₁ x cs ρ mL} :
       CompTy Target.x86_64_linux ak lv ct tc fc wl wc sl sc kl kc → lv.ty.quals.volatile = false →
       C.accessOf Target.x86_64_linux lv.ty = some (Cfg.chunkOf (.int wl sl), al) →
-      C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr lv, C.touchKind (Cfg.chunkOf (.int wl sl)) lv⟩ f₂ →
+      C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off lv, C.touchKind (Cfg.chunkOf (.int wl sl)) lv⟩ f₂ →
       m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ → ReadsBelow n₂ vr.2 →
       vr.2.eval G ρ₀ = some (.int y) → a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₂ a → n₀ ≤ n₂ →
@@ -60,7 +60,7 @@ inductive MidHAt : Bool → C.RExpr → Nat → Cfg.Temps → C.Mem → List St 
         (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
   | ptrCompound {fl lv i sz sub ty p f₁ y f₂ n₀ a al n₂ b off m₁ x xr n₃ cs ρ mC mL} :
       lv.ty.quals.volatile = false → C.accessOf Target.x86_64_linux lv.ty = some (.ptr, al) →
-      C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.lvRepr lv, .plain⟩ f₂ → m.Load .ptr al p b off m₁ x →
+      C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off lv, .plain⟩ f₂ → m.Load .ptr al p b off m₁ x →
       a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₂ a → n₀ ≤ n₂ →
       PtrStage G ρ₀ n₂ a al sz x m₁ (if sub then -y else y) cs ρ mC → MemEq mC mL →
       (∃ pre, cs = pre ++ [.instr (.store a xr al)]) → ReadsBelow n₃ xr → n₀ ≤ n₃ →
@@ -79,7 +79,7 @@ inductive MidHAt : Bool → C.RExpr → Nat → Cfg.Temps → C.Mem → List St 
       {cy cz b off m₁ x cs ρ mL} :
       FCompTy Target.x86_64_linux ak op lv ct tc fc tl f fo → lv.ty.quals.volatile = false →
       C.accessOf Target.x86_64_linux lv.ty = some (Cfg.chunkOf tl, al) →
-      C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr lv, C.touchKind (Cfg.chunkOf tl) lv⟩ f₂ →
+      C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off lv, C.touchKind (Cfg.chunkOf tl) lv⟩ f₂ →
       m.LoadV (Cfg.chunkOf tl) al p b off m₁ x →
       FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy → FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz →
       ReadsBelow n₂ er → er.eval G ρ₀ = some yv → a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₂ a → n₀ ≤ n₂ →

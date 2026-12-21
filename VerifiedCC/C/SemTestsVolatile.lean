@@ -2606,7 +2606,7 @@ theorem initBlock_env_volatile {L' : Linked} {s : Sym} {b : Block} (hd : L'.objD
   | fnUnit h' => rw [hf] at h'; cases h'
   | fnEnv h' => exact absurd hfd h'
   | objUnit h' => rw [hd] at h'; cases h'
-  | objEnv _ _ _ _ _ _ _ _ _ hv => exact hv
+  | objEnv _ _ _ _ _ _ _ _ hv => exact hv
 
 /-- **The environment's own static storage is not volatile**
 (`EnvStatic`). -/
