@@ -69,7 +69,7 @@ theorem allocLocals_main {M : Mem} (hpl₁ : ∃ pl, Consistent (lAlloc L u "sum
   exact h
 
 theorem pv_cUL0 {b : BlockId} {M : Mem} (l₁ l₂ : SrcPos) :
-    pureVal (mX L u b) M (.mk (.conv .assign (cI 0 l₁) false false) tULong .rvalue l₂) = some 0 := by
+    pureVal (mX L u b) M (.mk (.conv .assign (cI 0 l₁) false false []) tULong .rvalue l₂) = some 0 := by
   simp [pureVal, intConvKind, intTy, Expr.ty, QualType.ty, convInt, hT, QualType.quals]
   rfl
 end

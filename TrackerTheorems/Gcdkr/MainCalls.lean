@@ -55,7 +55,7 @@ section
 variable {L : Linked} {E : EnvSpec} {u bp bc bg bl N : Nat} {b : BlockId} {i j l s : Nat} {M : Mem}
 
 theorem pv_cS (hT : L.target = Target.x86_64_linux) {k : Int} (h0 : 0 ≤ k) (h1 : k < 2 ^ 31) (l₁ l₂ : SrcPos) :
-    pureVal (mX L u b) M (.mk (.conv .assign (cI k l₁) false false) tULong .rvalue l₂) = some k := by
+    pureVal (mX L u b) M (.mk (.conv .assign (cI k l₁) false false []) tULong .rvalue l₂) = some k := by
   simp only [pureVal, intConvKind, intTy_tInt, Ast.Expr.ty, Bool.and_self, ↓reduceIte, Option.map_some]
   show some (convInt L.target .ulong k) = _
   rw [convInt_ulong hT h0 (by omega)]
@@ -63,7 +63,7 @@ theorem pv_cS (hT : L.target = Target.x86_64_linux) {k : Int} (h0 : 0 ≤ k) (h1
 /-- `x = k;` for the local `x` of index `n`. -/
 theorem asgM (h : MInv L E u bp bc bg bl N b i j l s M) {x : String} {n : Nat} (hx : mNames[n]? = some x)
     (hn : n < 4) {k : Int} (h0 : 0 ≤ k) (h1 : k < 2 ^ 31) (lp : List SrcPos) :
-    Asg (mX L u b) M (lvU x lp[0]!) (.mk (.conv .assign (cI k lp[1]!) false false) tULong .rvalue lp[2]!) (b + n) 8
+    Asg (mX L u b) M (lvU x lp[0]!) (.mk (.conv .assign (cI k lp[1]!) false false []) tULong .rvalue lp[2]!) (b + n) 8
       false 8 k := by
   have hxm : x ∈ mNames := List.mem_of_getElem? hx
   refine ⟨⟨.local x, tULong, lp[0]!, rfl, ?_, rfl, declVol_mA hxm, access_ulong h.target⟩,

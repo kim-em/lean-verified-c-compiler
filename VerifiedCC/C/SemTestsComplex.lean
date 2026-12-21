@@ -1297,10 +1297,10 @@ volatile redex (so not undefined by `Step.volUB`), and not a redex of the
 slice (so not undefined by `Step.exprUB`): outside the domain. A
 volatile `double`'s is a volatile redex. -/
 theorem vol_cplx_outside (p : Ptr) (fp : Footprint) :
-    ¬ VolRedex T (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) dblTy [.loc p fp]) ∧
-      ¬ RedInSlice T (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy [.loc p fp]) ∧
+    ¬ VolRedex T (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) dblTy [.loc p fp]) ∧
+      ¬ RedInSlice T (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) cdTy [.loc p fp]) ∧
       VolRedex T (.op (.conv .lvalue (ex (.var (.local "d")) (.mk (.float .double) { volatile := true } none))
-        false false) dblTy [.loc p fp]) := by
+        false false []) dblTy [.loc p fp]) := by
   refine ⟨fun h => h.2.2 rfl, fun h => ?_, ⟨rfl, rfl, fun h => h⟩⟩
   exact absurd h.2.1 (by decide)
 
@@ -1330,7 +1330,7 @@ write of the whole `z` it conflicts, as `__real__ z` does: `(z = w) +
 `carith_part_conflict_ub`'s sum. -/
 theorem qualcast_part_conflict :
     let e : Ast.Expr := ex (.deref (ex (.conv .pointerToPointer (ex (.addrOf (ex (.complexPart false zLv) dblTy))
-      (.mk (.pointer dblTy) {} none)) false false) (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none))
+      (.mk (.pointer dblTy) {} none)) false false []) (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none))
       false) (.mk (.float .double) { const := true } none)
     touchKind (.flt .f64) e = .part ∧
       Conflict [⟨true, 0, 0, 16, false, false, false, .whole⟩]
@@ -1478,7 +1478,7 @@ which no load or store can make (C11 6.5.3.2p4). A valid one has no
 event yet and is outside the domain (`vol_cplx_outside`). -/
 theorem vol_cplx_null_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
     (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (r : Ast.Expr) :
-    Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy
+    Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) cdTy
       [.loc (.addr 0) []]) c k a stk m) none .wrong ∧
       Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
         [.loc (.addr 0) [], .val (.c64 one64 two64) []]) c k a stk m) none .wrong := by
@@ -1497,7 +1497,7 @@ indeterminate value to a valid object, are undefined
 (`RedUB.volCplxLoad`, `volCplxStore`), as a volatile scalar's are. -/
 theorem vol_cplx_indet_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
     (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (r : Ast.Expr) :
-    Step L E log (.expr (.op (.conv .lvalue vzLv false false) cdTy [.loc (.blk 0 0) []]) c k a stk
+    Step L E log (.expr (.op (.conv .lvalue vzLv false false []) cdTy [.loc (.blk 0 0) []]) c k a stk
       (mem1 (blk0 (fixTy vcdTy) 16 8 (.object true) .unit none false .undef))) none .wrong ∧
       Step L E log (.expr (.op (.assign vzLv r) cdTy [.loc (.blk 0 0) [], .val (.mixed (List.replicate 16 .undef)) []])
         c k a stk (cObj (fixTy vcdTy) 16)) none .wrong := by
@@ -1522,7 +1522,7 @@ theorem vol_cplx_indet_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.
 has an unsettled write of it (C17 6.5p2, as for `Red.load`) is
 undefined (`RedUB.volCplxLoad`), though the object is valid. -/
 theorem vol_cplx_load_clash_ub (L : Linked) (hT : L.target = T) (a : Act) :
-    RedUB ⟨L, a⟩ (.op (.conv .lvalue vzLv false false) cdTy
+    RedUB ⟨L, a⟩ (.op (.conv .lvalue vzLv false false []) cdTy
       [.loc (.blk 0 0) [⟨true, 0, 0, 16, false, false, false, .whole⟩]]) (cObj (fixTy vcdTy) 16) := by
   have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
   have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
@@ -1567,7 +1567,7 @@ double` (the part has the operand's qualifiers), so reading it is one
 address (16 + 8), and a `part` touch of its 8 bytes. Only the access of
 the whole object has no event (`vol_cplx_outside`). -/
 theorem vol_imag_read :
-    VolStep SemTestsVolatile.L (.op (.conv .lvalue (ex (.complexPart true vzLv) SemTestsVolatile.vdblTy) false false)
+    VolStep SemTestsVolatile.L (.op (.conv .lvalue (ex (.complexPart true vzLv) SemTestsVolatile.vdblTy) false false [])
         dblTy [.loc (.blk 0 8) []]) (SemTestsVolatile.mem 16 imagNan (fixTy vcdTy))
       (.vol false 24 (.mk 64 SemTestsVolatile.nanPat))
       (.val (.f64 SemTestsVolatile.nanPat) [⟨false, 0, 8, 8, false, false, true, .part⟩])
@@ -1658,7 +1658,7 @@ undefined (`Step.asmConflictUB`). -/
 theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
     (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (k : Cont) (a : Act)
     (stk : List Frame) (r : Ast.Expr) :
-    ¬ Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy
+    ¬ Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) cdTy
       [.loc (.blk 0 0) []]) c k a stk (cObj (fixTy vcdTy) 16)) none .wrong ∧
       ¬ Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
         [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) c k a stk (cObj (fixTy vcdTy) 16)) none .wrong := by
@@ -1804,7 +1804,7 @@ lvalues); with `vol_cplx_valid_stuck`, they are stuck. -/
 theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
     (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (k : Cont) (a : Act)
     (stk : List Frame) (r : Ast.Expr) :
-    (¬ ∃ ev s, Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy
+    (¬ ∃ ev s, Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) cdTy
       [.loc (.blk 0 0) []]) c k a stk (cObj (fixTy vcdTy) 16)) ev s) ∧
       ¬ ∃ ev s, Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
         [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) c k a stk (cObj (fixTy vcdTy) 16)) ev s := by
@@ -1835,7 +1835,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       | here => cases hv with | load _ _ _ _ _ hab => exact hva _ _ _ _ hab
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hv
     | call _ hcs =>
-      have noCall : ∀ fn args fty gen ty kids r' e', ¬ Plug (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false)
+      have noCall : ∀ fn args fty gen ty kids r' e', ¬ Plug (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false [])
           cdTy [.loc (.blk 0 0) []]) (.op (.call fn args fty gen) ty kids) r' e' := by
         intro fn args fty gen ty kids r' e' hp
         cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
@@ -1926,7 +1926,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
 whole object (`TouchKind.whole`), which conflicts with an access of a part
 (`part_conflicts`). -/
 theorem cplx_load_touch (X : Ctx) (hX : X.L.target = T) :
-    ∃ v m', Red X (.op (.conv .lvalue zLv false false) cdTy [.loc (.blk 0 0) []]) (cObj (fixTy cdTy) 16)
+    ∃ v m', Red X (.op (.conv .lvalue zLv false false []) cdTy [.loc (.blk 0 0) []]) (cObj (fixTy cdTy) 16)
       (.val v [⟨false, 0, 0, 16, false, false, false, .whole⟩]) m' := by
   have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
   obtain ⟨m', v, hl, -⟩ := (cplx_access_one (fixTy cdTy) none).1
@@ -1936,7 +1936,7 @@ theorem cplx_load_touch (X : Ctx) (hX : X.L.target = T) :
 conflicts with an access of the whole object (`part_conflicts`) and not
 with one of another union member (`union_members_defined`). -/
 theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
-    ∃ v m', Red X (.op (.conv .lvalue (ex (.complexPart false zLv) dblTy) false false) dblTy
+    ∃ v m', Red X (.op (.conv .lvalue (ex (.complexPart false zLv) dblTy) false false []) dblTy
       [.loc (.blk 0 0) []]) (cObj (fixTy cdTy) 16) (.val v [⟨false, 0, 0, 8, false, false, true, .part⟩]) m' := by
   have ha : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
   have hres : Mem.Resolve (cObj (fixTy cdTy) 16) ((cObj (fixTy cdTy) 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
@@ -2222,8 +2222,8 @@ partial def shape (e : Ast.Expr) : String :=
   | .complexConst re im => s!"c({fbits re}, {fbits im})"
   | .complexPart imag x => s!"{if imag then "im" else "re"}({shape x}):{tyName e.ty.ty}"
   | .builtin .complex args _ _ => s!"cmplx({", ".intercalate (args.toList.map shape)})"
-  | .conv .lvalue x _ _ => s!"lv({shape x})"
-  | .conv k x _ _ => s!"{short (reprStr k)}({shape x}):{tyName e.ty.ty}"
+  | .conv .lvalue x _ _ _ => s!"lv({shape x})"
+  | .conv k x _ _ _ => s!"{short (reprStr k)}({shape x}):{tyName e.ty.ty}"
   | .unary op k a => s!"{short (reprStr op)}.{short (reprStr k)}({shape a})"
   | .logNot a => s!"not({shape a})"
   | .arith op k a b _ => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
@@ -2397,7 +2397,7 @@ theorem frontend_vol_part : True := by
     | .ok p => match p.functions.toList.find? (·.name == "f") with
       | some { body := some { body := .block _ ss, .. }, .. } =>
         match (ss.toList.findSome? fun | .ret (some e) => some e | _ => none : Option Ast.Expr) with
-        | some (Ast.Expr.mk (.conv .lvalue (Ast.Expr.mk (.complexPart true _) pt _ _) _ _) _ _ _) =>
+        | some (Ast.Expr.mk (.conv .lvalue (Ast.Expr.mk (.complexPart true _) pt _ _) _ _ _) _ _ _) =>
           unless pt.quals.volatile && pt.ty == .float .double do throwError m!"part type {repr pt}"
         | some e => throwError m!"shape {shape e}"
         | none => throwError m!"no return"
@@ -2421,14 +2421,14 @@ partial def partOperand (e : Ast.Expr) : Option Ast.Expr :=
   match e.node with
   | .complexPart _ x => some x
   | .addrOf x => partOperand x
-  | .conv _ x _ _ => partOperand x
+  | .conv _ x _ _ _ => partOperand x
   | _ => none
 
 /-- The lvalue a value conversion reads, under other conversions. -/
 partial def readLv (e : Ast.Expr) : Option Ast.Expr :=
   match e.node with
-  | .conv .lvalue x _ _ => some x
-  | .conv _ x _ _ => readLv x
+  | .conv .lvalue x _ _ _ => some x
+  | .conv _ x _ _ _ => readLv x
   | _ => none
 
 /-- From C source, the forms `isMemberLv` and `isPartLv` recognise
@@ -2800,8 +2800,8 @@ it is undefined unless the truncated real part fits (6.3.1.4p1;
 cast (`(unsigned)z`) converts to its own type first, and then reduces
 modulo `2 ^ width`. -/
 theorem bf_from_cplx :
-    bfFromFloat (ex (.conv .assign zLv false false) (.mk (.int .uint) {} none)) = true ∧
-      bfFromFloat (ex (.conv .cast zLv false false) (.mk (.int .uint) {} none)) = false := ⟨rfl, rfl⟩
+    bfFromFloat (ex (.conv .assign zLv false false []) (.mk (.int .uint) {} none)) = true ∧
+      bfFromFloat (ex (.conv .cast zLv false false []) (.mk (.int .uint) {} none)) = false := ⟨rfl, rfl⟩
 
 /-- **The store of a complex value to a bit-field checks the width**
 (`bf_from_cplx` at the store): for `int a : 3` (`SemTestsBitfields`'
@@ -2814,10 +2814,10 @@ theorem bf_from_cplx :
 `Step.initBFV`. -/
 theorem bf_assign_cplx :
     RedUB SemTestsBitfields.X (.op (.assign (SemTestsBitfields.fE 0 0 SemTests.intTy)
-        (ex (.conv .assign zLv false false) SemTests.intTy)) SemTests.intTy
+        (ex (.conv .assign zLv false false []) SemTests.intTy)) SemTests.intTy
         [SemTestsBitfields.bfL 0 0 SemTests.intTy (.blk 0 0), .val (.int 8) []]) (SemTestsBitfields.memB SemTestsBitfields.gccS1) ∧
       ∃ m', Red SemTestsBitfields.X (.op (.assign (SemTestsBitfields.fE 0 0 SemTests.intTy)
-        (ex (.conv .cast zLv false false) SemTests.intTy)) SemTests.intTy
+        (ex (.conv .cast zLv false false []) SemTests.intTy)) SemTests.intTy
         [SemTestsBitfields.bfL 0 0 SemTests.intTy (.blk 0 0), .val (.int 8) []]) (SemTestsBitfields.memB SemTestsBitfields.gccS1)
         (.val (.int 0) (bfFoot SemTestsBitfields.bfA true 0 0)) m' := by
   refine ⟨.bitField .refl (.assign rfl rfl) ?_, ⟨_, Red.bfAssign (bty := SemTests.intTy)
@@ -2841,8 +2841,8 @@ theorem bf_assign_cplx :
 /-- The initialiser `z` of `int a:3` (`double _Complex z = 8 + 1i`),
 converted implicitly to the field's declared type, and `(int)z`, the
 cast first. -/
-def czA : Ast.Expr := ex (.conv .assign zLv false false) SemTests.intTy
-def czC : Ast.Expr := ex (.conv .cast zLv false false) SemTests.intTy
+def czA : Ast.Expr := ex (.conv .assign zLv false false []) SemTests.intTy
+def czC : Ast.Expr := ex (.conv .cast zLv false false []) SemTests.intTy
 
 /-- **A complex initialiser of a declared bit-field must fit the field**
 (6.3.1.7p2, 6.3.1.4p1; `Step.initStoreBF`, `initBFV`, `initBFUB`): `struct
@@ -3066,7 +3066,7 @@ the right operand `(u.z = 2.0, (double)1.0i)` of `u.d += (u.z = 2.0,
 `__real__ z`, of an operand that has none. -/
 theorem early_ok_cplx_const :
     exprEarlyOk false (ex (.comma (ex (.assign zLv (ex (.floatConst (.binary64 two64)) dblTy)) cdTy)
-      (ex (.conv .cast (ex (.complexConst (.binary64 0) (.binary64 one64)) cdTy) false false) dblTy)) dblTy) = true ∧
+      (ex (.conv .cast (ex (.complexConst (.binary64 0) (.binary64 one64)) cdTy) false false []) dblTy)) dblTy) = true ∧
     exprEarlyOk false (ex (.complexPart false zLv) dblTy) = true := ⟨rfl, rfl⟩
 
 /-- `__builtin_complex`, sequenced as a builtin (`builtinComplex_settles`),

@@ -158,14 +158,14 @@ def atomicsOf (src : String) : Except String (List String) :=
 partial def calleeOf (e : Ast.Expr) : Option String :=
   match e.node with
   | .var (.global s) => some s
-  | .conv _ e _ _ => calleeOf e
+  | .conv _ e _ _ _ => calleeOf e
   | _ => none
 
 /-- An integer constant argument, through conversions; `_` otherwise. -/
 partial def constStr (e : Ast.Expr) : String :=
   match e.node with
   | .intConst v => toString v
-  | .conv _ e _ _ => constStr e
+  | .conv _ e _ _ _ => constStr e
   | _ => "_"
 
 /-- The calls of `e` to named functions, with their constant arguments:
@@ -188,7 +188,7 @@ def callsOf (src : String) : Except String (List String) :=
 /-- The shape of an expression: its conversions and an integer constant. -/
 partial def convShape (e : Ast.Expr) : String :=
   match e.node with
-  | .conv k e' _ _ => s!"conv {repr k} ({convShape e'})"
+  | .conv k e' _ _ _ => s!"conv {repr k} ({convShape e'})"
   | .intConst v => s!"intConst {v}"
   | _ => "other"
 
@@ -196,7 +196,7 @@ partial def convShape (e : Ast.Expr) : String :=
 type it converts to, then the operand they convert, with its type. -/
 partial def convChain (e : Ast.Expr) : List String :=
   match e.node with
-  | .conv k e' _ _ => s!"{repr k} to {repr e.ty.ty}" :: convChain e'
+  | .conv k e' _ _ _ => s!"{repr k} to {repr e.ty.ty}" :: convChain e'
   | .unary _ _ x => [s!"unary {repr e.ty.ty} of {convShape x}"]
   | _ => [s!"{convShape e} : {repr e.ty.ty}"]
 
@@ -228,8 +228,8 @@ their operands: an lvalue conversion as `rd(...)`, the other conversions
 skipped. -/
 partial def shape (e : Ast.Expr) : String :=
   match e.node with
-  | .conv .lvalue e' _ _ => s!"rd({shape e'})"
-  | .conv _ e' _ _ => shape e'
+  | .conv .lvalue e' _ _ _ => s!"rd({shape e'})"
+  | .conv _ e' _ _ _ => shape e'
   | n =>
     let name := match n with
       | .incDec pre inc .. => s!"{if pre then "pre" else "post"}{if inc then "inc" else "dec"}"
@@ -582,7 +582,7 @@ theorem frontend_test_and_set_void : True := by
     let some { body := some { body := .block _ ss, .. }, .. } := p.functions.toList.find? (·.name == "f")
       | throwError "no f"
     let ok := ss.toList.any fun
-      | .ret (some ⟨.conv .toBool ⟨.atomicExchange _ ⟨.intConst 1, _, _, _⟩ .relaxed false, _, _, _⟩ _ _, _, _, _⟩) => true
+      | .ret (some ⟨.conv .toBool ⟨.atomicExchange _ ⟨.intConst 1, _, _, _⟩ .relaxed false, _, _, _⟩ _ _ _, _, _, _⟩) => true
       | _ => false
     unless ok do throwError "the test-and-set is not the toBool of a relaxed exchange with 1"
   trivial
@@ -672,8 +672,8 @@ theorem frontend_runtime_order_evaluated : True := by
 and a compound literal's object and the values of its steps. -/
 partial def casShape (e : Ast.Expr) : String :=
   match e.node with
-  | .conv .lvalue e' _ _ => s!"rd({casShape e'})"
-  | .conv _ e' _ _ => casShape e'
+  | .conv .lvalue e' _ _ _ => s!"rd({casShape e'})"
+  | .conv _ e' _ _ _ => casShape e'
   | .comma l r => s!"comma({casShape l}, {casShape r})"
   | .atomicCompareExchange o x d w sc fl b wb =>
       s!"cas({casShape o}, {casShape x}, {casShape d}, {w}, {ordStr sc}, {ordStr fl}{bufStr b}{if wb then " writeBack" else ""})"

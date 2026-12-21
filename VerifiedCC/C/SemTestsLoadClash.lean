@@ -61,7 +61,7 @@ def ucharTy : QualType := .mk (.int .uchar) {} none
 
 /-- The lvalue conversion of the `int` object at `p`, whose designator's
 evaluation made the accesses `fp`. -/
-def loadAt (p : Ptr) (fp : Footprint) : RExpr := .op (.conv .lvalue aE false false) intTy [.loc p fp]
+def loadAt (p : Ptr) (fp : Footprint) : RExpr := .op (.conv .lvalue aE false false []) intTy [.loc p fp]
 
 /-- The footprint of `a[0]++` (block 0, offset 0): its read and its
 pending update. -/
@@ -83,7 +83,7 @@ theorem resolveAt (blk : Block) (off : Nat) (hb : (mem1 blk).blocks 0 = some blk
 
 /-- The lvalue conversion of `volatile int` at offset 4 of block 0. -/
 def vLoad (fp : Footprint) : RExpr :=
-  .op (.conv .lvalue (SemTestsVolatile.lv SemTestsVolatile.vintTy) false false) SemTestsVolatile.intTy
+  .op (.conv .lvalue (SemTestsVolatile.lv SemTestsVolatile.vintTy) false false []) SemTestsVolatile.intTy
     [.loc (.blk 0 4) fp]
 
 /-- `SemTestsVolatile`'s 8-byte block, a `volatile int[2]`, holding 7 at offset 4. -/
@@ -103,7 +103,7 @@ partial def incs (e : Ast.Expr) : Nat :=
 evaluation whose accesses are in the footprint `Red.load` checks. -/
 def desigIncs (e : Ast.Expr) : Option Nat :=
   match e.node with
-  | .conv .lvalue x _ _ => some (incs x)
+  | .conv .lvalue x _ _ _ => some (incs x)
   | _ => none
 
 /-- The returned expression's shape: for an lvalue conversion, the
@@ -164,11 +164,11 @@ def xByteE : Ast.Expr :=
   let pc : QualType := .mk (.pointer ucharTy) {} none
   .mk (.deref (.mk (.ptrAdd (.mk (.conv .pointerToPointer
       (.mk (.addrOf (.mk (.var (.local "x")) intTy .lvalue default)) (.mk (.pointer intTy) {} none) .rvalue default)
-      true false) pc .rvalue default)
+      true false []) pc .rvalue default)
     (.mk (.intConst 0) intTy .rvalue default) 1 false) pc .rvalue default) true) ucharTy .lvalue default
 
 theorem load_byte_clash_ub :
-    ¬ ∃ r' m', Red ctxA (.op (.conv .lvalue xByteE false false) intTy
+    ¬ ∃ r' m', Red ctxA (.op (.conv .lvalue xByteE false false []) intTy
       [.loc (.blk 0 0) incA0]) intObj r' m' := by
   rintro ⟨_, _, h₀⟩
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -188,7 +188,7 @@ theorem load_byte_clash_ub :
 (`n[(_Bool)(n[0] = nullptr)]`: the store to `n[0]` is pending, the index
 is 0; `RedUB.nullptrAccess`). -/
 theorem nullptr_load_clash_ub :
-    RedUB ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false) SemTestsSmallGaps.npTy
+    RedUB ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false []) SemTestsSmallGaps.npTy
       [.loc (.blk 0 0) [⟨true, 0, 0, 8, false, false, false, .plain⟩]]) SemTestsSmallGaps.ptrObj := by
   refine .nullptrAccess ⟨rfl, rfl⟩ .refl ?_
   rintro ⟨_, _, h₀⟩
@@ -229,12 +229,12 @@ def ptrQT : QualType := .mk (.pointer intTy) {} none
 /-- `*(a + x)`, read: `a` decayed to the pointer to `a[0]` (block 0), and
 the index `x`. -/
 def wrapE (x : RExpr) : RExpr :=
-  .op (.conv .lvalue aE false false) intTy [.op (.deref (ex (.intConst 0)) false) intTy
+  .op (.conv .lvalue aE false false []) intTy [.op (.deref (ex (.intConst 0)) false) intTy
     [.op (.ptrAdd (ex (.intConst 0)) (ex (.intConst 0)) 4 false) ptrQT [.val (.ptr (.blk 0 0)) [], x]]]
 
 /-- The read of `*p`, its designator evaluated to `p`. -/
 def derefE (p : Ptr) (fp : Footprint) : RExpr :=
-  .op (.conv .lvalue aE false false) intTy [.op (.deref (ex (.intConst 0)) false) intTy [.val (.ptr p) fp]]
+  .op (.conv .lvalue aE false false []) intTy [.op (.deref (ex (.intConst 0)) false) intTy [.val (.ptr p) fp]]
 
 /-- `a[0]++`, its operand designating `a[0]`. -/
 def incE : RExpr := .op (.incDec false true aE (.signed 32) intTy false) intTy [.loc (.blk 0 0) []]
@@ -464,7 +464,7 @@ theorem load_after_comma_ok :
 /-- **A `nullptr_t` load with the store settled is defined**
 (`n[((n[0] = nullptr), 0)]`). -/
 theorem nullptr_load_settled_ok :
-    Red ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false) SemTestsSmallGaps.npTy
+    Red ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false []) SemTestsSmallGaps.npTy
       [.loc (.blk 0 0) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) SemTestsSmallGaps.ptrObj
       (.val (.int 0) [⟨true, 0, 0, 8, true, false, false, .plain⟩, ⟨false, 0, 0, 8, false, false, false, .plain⟩])
       (SemTestsSmallGaps.ptrObj.commit (.blk 0 0) true) := by

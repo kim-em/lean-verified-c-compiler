@@ -108,7 +108,7 @@ def savedL : Ast.Expr := .mk (.var (.local "saved")) uQT .lvalue default
 def savedE : Ast.Expr := .mk (.var (.local "saved")) uQT .rvalue default
 
 /-- The lvalue conversion of `x`, its designator evaluated. -/
-def loadX : RExpr := .op (.conv .lvalue xL false false) uQT [.loc (.blk 0 0) []]
+def loadX : RExpr := .op (.conv .lvalue xL false false []) uQT [.loc (.blk 0 0) []]
 
 /-- The touch of the read of `x`. -/
 def xTouch : Touch := ⟨false, 0, 0, 4, false, false, lvRepr xL, touchKind (.int 4 false) xL⟩

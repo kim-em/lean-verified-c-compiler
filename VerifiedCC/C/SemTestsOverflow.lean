@@ -220,7 +220,7 @@ theorem ovf_assign_same_ok :
 def iL : Ast.Expr := .mk (.var (.local "i")) intTy .lvalue default
 
 /-- The read of `i`. -/
-def ldR : RExpr := .op (.conv .lvalue iL false false) intTy [.loc (.blk 0 0) []]
+def ldR : RExpr := .op (.conv .lvalue iL false false []) intTy [.loc (.blk 0 0) []]
 
 def rdI : Footprint := [⟨false, 0, 0, 4, false, false, false, .plain⟩]
 

@@ -518,7 +518,7 @@ step is undefined (`Step.volUB`). A volatile access of a complex object
 is not one: it has no event yet, so it is outside the domain (stuck), not
 undefined (docs/C-SEMANTICS.md, *Complex types*). -/
 def VolRedex (T : Target) : RExpr → Prop
-  | .op (.conv .lvalue e _ _) _ [.loc _ _] =>
+  | .op (.conv .lvalue e _ _ _) _ [.loc _ _] =>
       e.ty.quals.volatile = true ∧ (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
   | .op (.assign l _) _ [.loc _ _, .val _ _] =>
       l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
@@ -540,7 +540,7 @@ value its binding stored, read with no event. -/
 def paramRead (p : Param) : Ast.Expr :=
   let t := p.var.type
   .mk (.conv .lvalue (.mk (.var (.local p.var.name)) (.mk t.ty { t.quals with volatile := false } t.written)
-      .lvalue p.var.loc) false false) (.mk t.ty {} none) .rvalue p.var.loc
+      .lvalue p.var.loc) false false []) (.mk t.ty {} none) .rvalue p.var.loc
 
 /-- The body a function with volatile parameters runs on entry: first, in
 order, the initialisation of each volatile parameter with the value its
@@ -1406,11 +1406,11 @@ trace; the object is not exposed by it), and the value as an ABI value.
 Compound assignment and `++`/`--` of a volatile lvalue make two events,
 a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
-  | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
+  | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av rp} : e.ty.quals.volatile = true →
       accessOf L.target e.ty = some (c, al) → m.LoadV c al p b off m₁ v →
       ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
-      VolStep (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.vol false (base + off) av)
+      VolStep (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.vol false (base + off) av)
         (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m₃
   | store {l r ty p v f₁ f₂ m c al b off m₁ base m₂ m₃ av} : l.ty.quals.volatile = true →
       accessOf L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →

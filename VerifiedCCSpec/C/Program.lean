@@ -136,7 +136,7 @@ def nodeRefs : ExprNode → List String
   -- A label's address (GNU `&&label`) names a function's label, not a
   -- symbol the program links; outside the slice (`Slice`, `slice.label-address`).
   | .labelAddr .. => []
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprRefs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b

@@ -192,9 +192,9 @@ theorem decayExtent_recs (hP : L.prog u = program) (l : SrcPos) :
   rw [hp, hT]; rfl
 
 /-- **`recs`, decayed**: the start of its block. -/
-theorem ptrVal_recsD (hP : L.prog u = program) (hD : CellAt M b 48 16) {f₁ f₂ : Bool} {pt : QualType}
+theorem ptrVal_recsD (hP : L.prog u = program) (hD : CellAt M b 48 16) {f₁ f₂ : Bool} {rp} {pt : QualType}
     {cat : ValueCat} (l l' : SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "recs" tRecs l) f₁ f₂) pt cat l') = some (.blk b 0) := by
+    ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "recs" tRecs l) f₁ f₂ rp) pt cat l') = some (.blk b 0) := by
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, -⟩ := hD
   refine ptrVal_decay rfl (mA_recs u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
@@ -227,7 +227,7 @@ theorem locVal_elemM (hP : L.prog u = program) (hC : L.comps u = program.composi
 /-- `(unsigned)(i + 1)`, `i = j < 6`. -/
 theorem pureVal_castI1 {j : Nat} (hj : j < 6) (hi : cellVal M (b + 2) 4 true 4 = some (j : Int)) (l : List SrcPos) :
     pureVal ⟨L, mA u b⟩ M (.mk (.conv .cast (.mk (.arith .add (.signed 32) (rdV "i" tI l[1]! l[2]!) (cI 1 l[3]!) false)
-      tI .rvalue l[4]!) true false) tU .rvalue l[5]!) = some ((j : Int) + 1) := by
+      tI .rvalue l[4]!) true false []) tU .rvalue l[5]!) = some ((j : Int) + 1) := by
   have hadd : pureVal ⟨L, mA u b⟩ M (.mk (.arith .add (.signed 32) (rdV "i" tI l[1]! l[2]!) (cI 1 l[3]!) false) tI
       .rvalue l[4]!) = some ((j : Int) + 1) := by
     rw [pureVal, pureVal_rdI hT hi]
@@ -248,7 +248,7 @@ theorem pureVal_keyE {j : Nat} (hj : j < 6) (hi : cellVal M (b + 2) 4 true 4 = s
 /-- **`0x85ebca6bu ^ (unsigned)i`**, `i = j < 6`: `val j`. -/
 theorem pureVal_valE {j : Nat} (hj : j < 6) (hi : cellVal M (b + 2) 4 true 4 = some (j : Int)) (l : List SrcPos) :
     pureVal ⟨L, mA u b⟩ M (valE l) = some (val j : Int) := by
-  have hcast : pureVal ⟨L, mA u b⟩ M (.mk (.conv .cast (rdV "i" tI l[1]! l[2]!) true false) tU .rvalue l[3]!) =
+  have hcast : pureVal ⟨L, mA u b⟩ M (.mk (.conv .cast (rdV "i" tI l[1]! l[2]!) true false []) tU .rvalue l[3]!) =
       some ((j : Nat) : Int) := by
     have hr := pureVal_rdI (u := u) hT hi l[1]! l[2]!
     simp only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals] at hr ⊢

@@ -114,7 +114,7 @@ theorem slotAt_elem {M : Mem} {b : BlockId} (h : CellAt M b 32 16) {j : Nat} (hj
 
 /-- `data[i]` names no `volatile` object. -/
 theorem volFree_elemD {L : Linked} {u : Nat} {b : BlockId} (l : List SrcPos) :
-    volFree ⟨L, mA u b⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false)
+    volFree ⟨L, mA u b⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false [])
       tPU .rvalue l[1]!) (rdV "i" tI l[2]! l[3]!) 4 false) tPU .rvalue l[4]!) true) tU .lvalue l[5]!) = true := by
   simp [volFree, namedObj, ptrObj, pendAcc, subscriptObj, mLV_eq u (.inl rfl), mLV_data_type]
   constructor <;> rfl
@@ -144,8 +144,8 @@ theorem decayExtent_data (a : Act) (l : SrcPos) :
   rw [e]; rfl
 
 /-- **`data`, decayed**: the start of its block. -/
-theorem ptrVal_dataD (hD : CellAt M b 32 16) {f₁ f₂ : Bool} {pt : QualType} {cat : ValueCat} (l l' : SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "data" tData l) f₁ f₂) pt cat l') = some (.blk b 0) := by
+theorem ptrVal_dataD (hD : CellAt M b 32 16) {f₁ f₂ : Bool} {rp} {pt : QualType} {cat : ValueCat} (l l' : SrcPos) :
+    ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "data" tData l) f₁ f₂ rp) pt cat l') = some (.blk b 0) := by
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, -⟩ := hD
   refine ptrVal_decay rfl (mA_data u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
@@ -155,7 +155,7 @@ theorem ptrVal_dataD (hD : CellAt M b 32 16) {f₁ f₂ : Bool} {pt : QualType} 
 /-- **`data[i]`**, `i = j < 8`: `4 j` bytes into `data`'s block. -/
 theorem locVal_elemD (hD : CellAt M b 32 16) {j : Nat} (hj : j < 8)
     (hi : cellVal M (b + 2) 4 true 4 = some (j : Int)) (l : List SrcPos) :
-    locVal ⟨L, mA u b⟩ M (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false)
+    locVal ⟨L, mA u b⟩ M (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false [])
       tPU .rvalue l[1]!) (rdV "i" tI l[2]! l[3]!) 4 false) tPU .rvalue l[4]!) true) tU .lvalue l[5]!) =
       some (.blk b (4 * j)) := by
   have hD' := hD
@@ -168,7 +168,7 @@ theorem locVal_elemD (hD : CellAt M b 32 16) {j : Nat} (hj : j < 8)
 theorem pureVal_fillR {j : Nat} (hj : j < 8) (hi : cellVal M (b + 2) 4 true 4 = some (j : Int)) (l : List SrcPos) :
     pureVal ⟨L, mA u b⟩ M (opU .mul (.mk (.intConst 2654435769) tU .rvalue l[6]!)
       (.mk (.conv .cast (.mk (.arith .add (.signed 32) (rdV "i" tI l[7]! l[8]!) (cI 1 l[9]!) false) tI .rvalue l[10]!)
-        true false) tU .rvalue l[11]!) l[12]!) = some (word j : Int) := by
+        true false []) tU .rvalue l[11]!) l[12]!) = some (word j : Int) := by
   have hadd : pureVal ⟨L, mA u b⟩ M (.mk (.arith .add (.signed 32) (rdV "i" tI l[7]! l[8]!) (cI 1 l[9]!) false) tI
       .rvalue l[10]!) = some ((j : Int) + 1) := by
     rw [pureVal, pureVal_rdI hT hi]
@@ -176,7 +176,7 @@ theorem pureVal_fillR {j : Nat} (hj : j < 8) (hi : cellVal M (b + 2) 4 true 4 = 
     simp (config := { decide := true }) only [↓reduceIte]
     exact intArith_add_signed ⟨by omega, by omega⟩
   have hcast : pureVal ⟨L, mA u b⟩ M (.mk (.conv .cast (.mk (.arith .add (.signed 32) (rdV "i" tI l[7]! l[8]!)
-      (cI 1 l[9]!) false) tI .rvalue l[10]!) true false) tU .rvalue l[11]!) = some ((j : Int) + 1) := by
+      (cI 1 l[9]!) false) tI .rvalue l[10]!) true false []) tU .rvalue l[11]!) = some ((j : Int) + 1) := by
     simp only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals] at hadd ⊢
     rw [hadd]
     simp (config := { decide := true }) only [↓reduceIte, Option.map_some]

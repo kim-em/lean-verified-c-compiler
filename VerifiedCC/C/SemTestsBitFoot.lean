@@ -155,9 +155,9 @@ designator, which writes `a`'s bits (`aggBitWrites`), so `Red.bfLoad`'s
 `BFClash` holds and the load has no step (C17 6.5p2). Settled by a comma
 (`s[((s[0] = t), 0)].a`) it steps. The image is `t`'s. -/
 theorem bf_load_agg_store_clash :
-    RedUB X (.op (.conv .lvalue (fE 0 0 intTy) false false) intTy
+    RedUB X (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy
       [bfL 0 0 intTy (.blk 0 0) (aggBitWrites 0 0 16 ++ aggTouches true 0 0 16)]) (memB gccS1) ∧
-    Red X (.op (.conv .lvalue (fE 0 0 intTy) false false) intTy
+    Red X (.op (.conv .lvalue (fE 0 0 intTy) false false []) intTy
         [bfL 0 0 intTy (.blk 0 0) (Footprint.settle (aggBitWrites 0 0 16 ++ aggTouches true 0 0 16))]) (memB gccS1)
       (.val (.int (-1)) (Footprint.settle (aggBitWrites 0 0 16 ++ aggTouches true 0 0 16) ++ bfFoot bfA false 0 0))
       (memB gccS1) := by
@@ -269,7 +269,7 @@ representation of another object (`lvRepr`). -/
 def sByteE : Ast.Expr :=
   let pc : QualType := .mk (.pointer ucharTy) {} none
   .mk (.deref (.mk (.conv .pointerToPointer
-      (.mk (.addrOf sE) (.mk (.pointer s1Ty) {} none) .rvalue default) true false) pc .rvalue default) true)
+      (.mk (.addrOf sE) (.mk (.pointer s1Ty) {} none) .rvalue default) true false []) pc .rvalue default) true)
     ucharTy .lvalue default
 
 theorem sByteE_repr : lvRepr sByteE = true := by decide
@@ -322,7 +322,7 @@ character read of byte 0 (58 once `a` is two, `incS1`) does not clash with the
 pending store to `a` in its designator (`Red.load`'s `WriteClash`), the
 model choice of `bit_char_defined`. -/
 theorem load_byte_bf_defined :
-    Red X (.op (.conv .lvalue sByteE false false) ucharTy [.loc (.blk 0 0) incA]) (memB incS1)
+    Red X (.op (.conv .lvalue sByteE false false []) ucharTy [.loc (.blk 0 0) incA]) (memB incS1)
       (.val (.int 58) (incA ++ [⟨false, 0, 0, 1, false, false, true, .plain⟩])) (memB incS1) :=
   .load (c := .int 1 false) (al := 1) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
@@ -372,7 +372,7 @@ imprecisions*, *Overlapping members of a union*). -/
 theorem union_member_bf_steps :
     lvRepr rawE = false ∧
     Red X uAssign (memB [0xf8]) (.val (.int 5) (bfFoot bfU true 0 0)) (afterStore [0xf8] bfU 5 [0]) ∧
-    Red X (.op (.conv .lvalue rawE false false) ucharTy [.loc (.blk 0 0) []]) (afterStore [0xf8] bfU 5 [0])
+    Red X (.op (.conv .lvalue rawE false false []) ucharTy [.loc (.blk 0 0) []]) (afterStore [0xf8] bfU 5 [0])
       (.val (.int 0xfd) ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE, .plain⟩])) (afterStore [0xf8] bfU 5 [0]) ∧
     Red X (.op plusNode intTy [.val (.int 5) (bfFoot bfU true 0 0),
         .val (.int 0xfd) ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE, .plain⟩])]) (afterStore [0xf8] bfU 5 [0])
@@ -402,7 +402,7 @@ same memory as before, and the addition gives 253, where the store-first
 order of `union_member_bf_steps` gives 258. Both are results of the
 semantics (C17 leaves the order unspecified). -/
 theorem union_member_bf_steps_read_first :
-    Red X (.op (.conv .lvalue rawE false false) ucharTy [.loc (.blk 0 0) []]) (memB [0xf8])
+    Red X (.op (.conv .lvalue rawE false false []) ucharTy [.loc (.blk 0 0) []]) (memB [0xf8])
       (.val (.int 0xf8) ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE, .plain⟩])) (memB [0xf8]) ∧
     Red X uAssign (memB [0xf8]) (.val (.int 5) (bfFoot bfU true 0 0)) (afterStore [0xf8] bfU 5 [0]) ∧
     Red X (.op plusNode intTy [.val (.int 5) (bfFoot bfU true 0 0),

@@ -195,7 +195,7 @@ theorem MPre.reset (h : MPre m₀ f M) {k : Nat} (hk : k < 4) (hf : f k = none)
 /-- `x = k;` for the local `x` of index `n`, before all are set. -/
 theorem asgP {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux) (h : MPre m₀ f M) {x : String} {n : Nat}
     (hx : mNames[n]? = some x) (hn : n < 4) {k : Int} (h0 : 0 ≤ k) (h1 : k < 2 ^ 31) (lp : List SrcPos) :
-    Asg (mX L u m₀.next) M (lvU x lp[0]!) (.mk (.conv .assign (cI k lp[1]!) false false) tULong .rvalue lp[2]!)
+    Asg (mX L u m₀.next) M (lvU x lp[0]!) (.mk (.conv .assign (cI k lp[1]!) false false []) tULong .rvalue lp[2]!)
       (m₀.next + n) 8 false 8 k := by
   have hxm : x ∈ mNames := List.mem_of_getElem? hx
   refine ⟨⟨.local x, tULong, lp[0]!, rfl, ?_, rfl, declVol_mA hxm, access_ulong hT⟩, h.cell n hn, pv_cS hT h0 h1 _ _⟩

@@ -667,7 +667,7 @@ theorem vol_add_indet_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
 GCC does, so the trace is the read of `w`, then the read and the write
 of `v`. -/
 
-def wload : RExpr := .op (.conv .lvalue (lv vintTy) false false) intTy [.loc (.blk 0 0) []]
+def wload : RExpr := .op (.conv .lvalue (lv vintTy) false false []) intTy [.loc (.blk 0 0) []]
 
 def vaddW : RExpr := .op addN intTy [.loc (.blk 0 4) [], wload]
 

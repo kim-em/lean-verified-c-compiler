@@ -80,7 +80,7 @@ the field (6.3.1.4p1): the reduction modulo `2 ^ width` applies to
 integer sources only (`Red.bfAssign`, `Step.initBFV`). An explicit cast
 converts to its own type first, as written. -/
 def bfFromFloat : Ast.Expr → Bool
-  | .mk (.conv .assign e _ _) _ _ _ => match e.ty.ty with
+  | .mk (.conv .assign e _ _ _) _ _ _ => match e.ty.ty with
     | .float _ => true
     | .complex _ => true
     | _ => false

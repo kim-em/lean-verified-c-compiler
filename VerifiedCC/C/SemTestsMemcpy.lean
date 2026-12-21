@@ -1028,7 +1028,7 @@ def vintPtrTy : QualType := .mk (.pointer vintTy) {} none
 call shape of a copy to an object defined `volatile`, through an explicit
 cast to the builtin's `void *`. -/
 def mcVolN : ExprNode :=
-  .builtin .memcpy ⟨[.mk (.conv .pointerToPointer (ptrArg "v" vintPtrTy) true false) voidPtrTy .rvalue default,
+  .builtin .memcpy ⟨[.mk (.conv .pointerToPointer (ptrArg "v" vintPtrTy) true false []) voidPtrTy .rvalue default,
     ptrArg "s" cvoidPtrTy, ex (.intConst 16)]⟩ "__builtin_memcpy" false
 
 /-- `mcMem` with block 0 (the source) or block 1 (the destination)
