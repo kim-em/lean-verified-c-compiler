@@ -62,11 +62,11 @@ theorem good_array {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Qu
   rw [hasVolatile_eq] at this ⊢
   simp [Slice.QualType.volatileHeld, Slice.CType.volatileElem, this, hv]
 
-/-- An unqualified floating type (`Slice.Ty.flt`'s, #869) is `Good`. -/
+/-- A floating type with the slice's qualifiers (`Slice.Ty.flt`'s, #869;
+qualified since #870) is `Good`. -/
 theorem good_float {cs : Array Composite} {k : FloatKind} {q : Quals} {w : Option String}
-    (hp : plainQuals q = true) : Good cs ⟨.float k, q, w⟩ := by
-  rw [plain_iff.1 hp]
-  refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem], ?_⟩
+    (hp : Slice.sliceQuals q = true) : Good cs ⟨.float k, q, w⟩ := by
+  refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem, sliceQuals_vol hp], ?_⟩
   intro c hc; cases hc
 
 theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
@@ -135,8 +135,8 @@ theorem good_of_flt {cs : Array Composite} {q : QualType} {k : FloatKind} (h : S
   obtain ⟨hq, hty, -⟩ := flt_parts h
   obtain ⟨t, qs, w⟩ := q
   simp only [QualType.quals, QualType.ty] at hq hty
-  subst hq hty
-  exact ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem], fun c hc => by cases hc⟩
+  subst hty
+  exact good_float hq
 
 theorem fltAlign_ok {k : FloatKind} (hk : k ≠ .longDouble) : 0 < Slice.fltAlign k ∧ 16 % Slice.fltAlign k = 0 := by
   cases k
