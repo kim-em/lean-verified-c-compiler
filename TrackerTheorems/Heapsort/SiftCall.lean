@@ -24,7 +24,8 @@ What `main`'s proof uses of its call statements `sift(e₁, e₂);`.
   C17 6.5.2.2p4; their footprints only read, 6.5.2.2p10), and on its
   return of no value goes on to the caller's continuation after the call
   (`.stmt .null K`), in a sound memory that keeps the caller's with the
-  heap holding `siftL a i n`.
+  heap holding `siftL a i n`, but for placement constraints the
+  evaluation in `sift` may add (`KeepsP`).
 -/
 
 namespace TrackerTheorems.Heapsort
@@ -69,14 +70,14 @@ specification, the arguments `int` expressions of the pure values
 `i < n ≤ 5000`, from a sound memory whose heap holds `a` (`Fits`):
 every execution goes on to the caller's continuation after the call
 (`.stmt .null K`), in every sound memory that keeps the caller's with the
-heap holding `siftL a i n`. -/
+heap holding `siftL a i n`, but for placement constraints (`KeepsP`). -/
 theorem exec_siftCall (hL : SiftLink L u bs bh) [E.PreTrue] (hs : SiftSpec L E u bh) {Q : State → Prop}
     {a : Arr} {i n : Nat} (hi : i < n) (hn : n ≤ 5000) (hfa : Fits a) {act : Act} (hu : act.unit = u) {m : Mem}
     (hok : MemOK m) (hb : SiftBlock u bs m) (hh : HeapHolds bh m a) {es : Array Ast.Expr}
     (hes : argVals ⟨L, act⟩ m es.toList = some [.int (i : Int), .int (n : Int)])
     (hty : es.toList.map (·.ty.ty) = [.int .int, .int .int])
     {fnT pT : QualType} {lv lf l : SrcPos} {K : Cont} {stk : List Frame}
-    (hk : ∀ M, Keeps (heapSet m bh (siftL a i n)) M → MemOK M → Exec L E log Q (.stmt .null K act stk M)) :
+    (hk : ∀ M, KeepsP (heapSet m bh (siftL a i n)) M → MemOK M → Exec L E log Q (.stmt .null K act stk M)) :
     Exec L E log Q
       (.stmt (.expr (callNE (.global "sift" none) fnT lv pT lf es siftFty false tVoid .rvalue l)) K act stk m) := by
   have hT := hL.target
