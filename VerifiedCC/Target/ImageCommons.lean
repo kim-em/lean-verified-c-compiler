@@ -392,13 +392,20 @@ termination_by p s => p.length + s.length
 rows cannot be checked against it. -/
 def selectorPatterns (t : String) : Option (List String) :=
   if 1 < (t.splitOn "EXCLUDE_FILE").length || 1 < (t.splitOn "INPUT_SECTION_FLAGS").length then none else
-  let toks := (((((t.replace "KEEP" "").replace "\t" " ").replace "(" " ( ").replace ")" " ) ").splitOn " ").filter (· ≠ "")
-  let pre := toks.takeWhile (· == "(")
-  match toks.drop pre.length with
+  let toks := ((((t.replace "\t" " ").replace "(" " ( ").replace ")" " ) ").splitOn " ").filter (· ≠ "")
+  -- `KEEP (` wrappers, as whole tokens before the selector: a `KEEP`
+  -- inside a section pattern (`*(.aKEEPb)`) is part of the pattern.
+  let (k, rest) := keepPrefix toks 0
+  match rest with
   | "*" :: "(" :: more =>
     let ps := more.takeWhile fun s => s != "(" && s != ")"
-    if !ps.isEmpty && more.drop ps.length == List.replicate (pre.length + 1) ")" then some ps else none
+    if !ps.isEmpty && more.drop ps.length == List.replicate (k + 1) ")" then some ps else none
   | _ => none
+where
+  /-- The number of leading `KEEP (` token pairs, and the tokens after them. -/
+  keepPrefix : List String → Nat → Nat × List String
+    | "KEEP" :: "(" :: r, n => keepPrefix r (n + 1)
+    | r, n => (n, r)
 
 /-- Of the rows `rs` (`(owner, input-section name)`) of the statement
 `t`, the first whose name none of `t`'s patterns matches, or `("", "")`

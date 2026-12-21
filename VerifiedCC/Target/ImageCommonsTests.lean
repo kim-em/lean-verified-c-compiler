@@ -232,6 +232,12 @@ theorem orphan_rows : True := by
   run_tac (expectEq (selectorPatterns " *(.text .stub .text.*)") (some [".text", ".stub", ".text.*"]))
   run_tac (expectEq (selectorPatterns " startup.o(.text.boot)") none)
   run_tac (expectEq (selectorPatterns " *(EXCLUDE_FILE (*crtend.o) .ctors)") none)
+  -- A `KEEP` inside a section pattern is part of it (the coordinator's P3 on round 7):
+  -- `*(.aKEEPb)` names `.aKEEPb`, not `.ab`, so a row `.ab` under it is refused.
+  run_tac (expectEq (selectorPatterns " *(.aKEEPb)") (some [".aKEEPb"]))
+  run_tac (expectEq (selectorPatterns " KEEP (*(.aKEEPb))") (some [".aKEEPb"]))
+  run_tac (expectEq (unnamedRow " *(.aKEEPb)" [("a.o", ".ab")]) (some ("a.o", ".ab")))
+  run_tac (expectEq (unnamedRow " *(.aKEEPb)" [("a.o", ".aKEEPb")]) none)
   run_tac (expectEq (globMatch ".text.*_unlikely".toList ".text.f_unlikely".toList) true)
   run_tac (expectEq (globMatch ".text.*_unlikely".toList ".text.hot".toList) false)
   run_tac (expectEq (globMatch ".dat?".toList ".data".toList) true)
