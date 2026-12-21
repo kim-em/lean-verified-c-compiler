@@ -156,53 +156,62 @@ theorem argsIn_renF (fn : Func) (vs : List C.AbiVal) (ρ' : Regs) :
     ArgsIn (renF S fn).params vs ρ' ↔ ArgsIn fn.params vs (fun v => ρ' (S fn v)) := by
   rw [renF, Func.rename_params, argsIn_rename]
 
+theorem renF_va (fn : Func) : (renF S fn).va = fn.va := rfl
+
+theorem renF_plen (fn : Func) : (renF S fn).params.length = fn.params.length := by
+  rw [renF, Func.rename_params, List.length_map]
+
 theorem back_callInt {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
-    {u : Nat} {fn' : Func} {fr : Bridge.FrameLayout} {b' : Block} {ρ' : Regs}
+    {u : Nat} {fn' : Func} {fr : Bridge.FrameLayout} {b' : Block} {ρ' : Regs} {m' : FMem}
     (hrun : RunRel S a' (.call f args' ret' :: is') term' a code term) (hstk : StkRel S stk' stk)
     (h1 : findDirect (P.map (renU S)) a'.unit f = some (u, fn')) (h2 : FL.frame (Cfg.symOfRef u fn'.name) = some fr)
-    (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = true) (h4 : FL.stackLo + fr.size ≤ frameBase a'.sp)
-    (h5 : fn'.block fn'.entry = some b') (h6 : ArgsIn fn'.params (abiArgs a'.regs args') ρ') :
+    (h3 : argsFit fn'.params fn'.pflt (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) = true) (h4 : FL.stackLo + fr.size ≤ frameBase a'.sp)
+    (h4' : Cfg.avaSize fn'.va ((abiArgs a'.regs args').drop fn'.params.length) ≤ Bridge.Flat.argWindow)
+    (h4'' : Cfg.AVaEntry fr (frameBase a'.sp) fn'.va ((abiArgs a'.regs args').drop fn'.params.length) m m')
+    (h5 : fn'.block fn'.entry = some b') (h6 : ArgsIn fn'.params (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) ρ') :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
       SR S (.run (enter u fn' fr (frameBase a'.sp) 0 ρ' a'.heap) b'.body b'.term
-        (.internal a' ret' is' term' :: stk') m) s1 := by
+        (.internal { a' with vaOut := Cfg.avaSize fn'.va ((abiArgs a'.regs args').drop fn'.params.length) } ret' is' term' :: stk') m') s1 := by
   obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
   obtain ⟨args, ret, rfl, rfl, rfl⟩ := Instr.rename_call hi.symm
   have habi := regs_args hrun
   rw [hrun.same.unit] at h1
   obtain ⟨fn, hfd, rfl⟩ := findDirect_back P h1
   obtain ⟨b, hbe, rfl⟩ := entry_back h5
-  rw [argsFit_renF, habi] at h3
-  rw [argsIn_renF, habi] at h6
-  rw [hrun.same.sp] at h4
-  exact ⟨_, Step.callInt hfd h2 h3 h4 hbe h6, sr_call hrun hstk rfl rfl hbe ρ'⟩
+  rw [argsFit_renF, renF_va, renF_plen, habi] at h3
+  rw [argsIn_renF, renF_va, renF_plen, habi] at h6
+  rw [renF_va, renF_plen, habi] at h4' h4'' ⊢
+  rw [hrun.same.sp] at h4 h4''
+  exact ⟨_, Step.callInt hfd h2 h3 h4 h4' h4'' hbe h6, sr_call hrun hstk rfl rfl hbe ρ' _⟩
 
 theorem back_callFault {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     {u : Nat} {fn' : Func} {fr : Bridge.FrameLayout}
     (hrun : RunRel S a' (.call f args' ret' :: is') term' a code term)
     (h1 : findDirect (P.map (renU S)) a'.unit f = some (u, fn')) (h2 : FL.frame (Cfg.symOfRef u fn'.name) = some fr)
-    (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = true) (h4 : frameBase a'.sp < FL.stackLo + fr.size) :
+    (h3 : argsFit fn'.params fn'.pflt (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) = true)
+    (h4 : frameBase a'.sp < FL.stackLo + fr.size ∨ Bridge.Flat.argWindow < Cfg.avaSize fn'.va ((abiArgs a'.regs args').drop fn'.params.length)) :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .fault s1 := by
   obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
   obtain ⟨args, ret, rfl, rfl, rfl⟩ := Instr.rename_call hi.symm
   have habi := regs_args hrun
   rw [hrun.same.unit] at h1
   obtain ⟨fn, hfd, rfl⟩ := findDirect_back P h1
-  rw [argsFit_renF, habi] at h3
-  rw [hrun.same.sp] at h4
+  rw [argsFit_renF, renF_va, renF_plen, habi] at h3
+  rw [hrun.same.sp, renF_va, renF_plen, habi] at h4
   exact ⟨_, Step.callFault hfd h2 h3 h4, .fault⟩
 
 theorem back_callBad {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     {u : Nat} {fn' : Func}
     (hrun : RunRel S a' (.call f args' ret' :: is') term' a code term)
     (h1 : findDirect (P.map (renU S)) a'.unit f = some (u, fn'))
-    (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = false) :
+    (h3 : argsFit fn'.params fn'.pflt (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) = false) :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
   obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
   obtain ⟨args, ret, rfl, rfl, rfl⟩ := Instr.rename_call hi.symm
   have habi := regs_args hrun
   rw [hrun.same.unit] at h1
   obtain ⟨fn, hfd, rfl⟩ := findDirect_back P h1
-  rw [argsFit_renF, habi] at h3
+  rw [argsFit_renF, renF_va, renF_plen, habi] at h3
   exact ⟨_, Step.callBad hfd h3, .wrong⟩
 
 theorem back_callExt {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
@@ -229,36 +238,40 @@ theorem symAt_back {g' : VReg} {args' : List Arg} {ret' : Option (Bits × Bool �
   rw [symAt_renU, regs_uses hrun g (by simp [Mx.Instr.uses])]
 
 theorem back_callIndInt {g' : VReg} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
-    {sym : C.Sym} {u : Nat} {fn' : Func} {fr : Bridge.FrameLayout} {b' : Block} {ρ' : Regs}
+    {sym : C.Sym} {u : Nat} {fn' : Func} {fr : Bridge.FrameLayout} {b' : Block} {ρ' : Regs} {m' : FMem}
     (hrun : RunRel S a' (.callInd g' args' ret' :: is') term' a code term) (hstk : StkRel S stk' stk)
     (h0 : symAt (P.map (renU S)) FL (a'.regs g').toNat = some sym)
     (h1 : findDef (P.map (renU S)) sym = some (u, fn')) (h2 : FL.frame (Cfg.symOfRef u fn'.name) = some fr)
-    (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = true) (h4 : FL.stackLo + fr.size ≤ frameBase a'.sp)
-    (h5 : fn'.block fn'.entry = some b') (h6 : ArgsIn fn'.params (abiArgs a'.regs args') ρ') :
+    (h3 : argsFit fn'.params fn'.pflt (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) = true) (h4 : FL.stackLo + fr.size ≤ frameBase a'.sp)
+    (h4' : Cfg.avaSize fn'.va ((abiArgs a'.regs args').drop fn'.params.length) ≤ Bridge.Flat.argWindow)
+    (h4'' : Cfg.AVaEntry fr (frameBase a'.sp) fn'.va ((abiArgs a'.regs args').drop fn'.params.length) m m')
+    (h5 : fn'.block fn'.entry = some b') (h6 : ArgsIn fn'.params (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) ρ') :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
       SR S (.run (enter u fn' fr (frameBase a'.sp) 0 ρ' a'.heap) b'.body b'.term
-        (.internal a' ret' is' term' :: stk') m) s1 := by
+        (.internal { a' with vaOut := Cfg.avaSize fn'.va ((abiArgs a'.regs args').drop fn'.params.length) } ret' is' term' :: stk') m') s1 := by
   obtain ⟨g, args, ret, is, rfl, rfl, rfl, rfl, rfl, hsym, habi⟩ := symAt_back P FL hrun
   rw [hsym] at h0
   obtain ⟨fn, hfd, rfl⟩ := findDef_back P h1
   obtain ⟨b, hbe, rfl⟩ := entry_back h5
-  rw [argsFit_renF, habi] at h3
-  rw [argsIn_renF, habi] at h6
-  rw [hrun.same.sp] at h4
-  exact ⟨_, Step.callIndInt h0 hfd h2 h3 h4 hbe h6, sr_call hrun hstk rfl rfl hbe ρ'⟩
+  rw [argsFit_renF, renF_va, renF_plen, habi] at h3
+  rw [argsIn_renF, renF_va, renF_plen, habi] at h6
+  rw [renF_va, renF_plen, habi] at h4' h4'' ⊢
+  rw [hrun.same.sp] at h4 h4''
+  exact ⟨_, Step.callIndInt h0 hfd h2 h3 h4 h4' h4'' hbe h6, sr_call hrun hstk rfl rfl hbe ρ' _⟩
 
 theorem back_callIndFault {g' : VReg} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     {sym : C.Sym} {u : Nat} {fn' : Func} {fr : Bridge.FrameLayout}
     (hrun : RunRel S a' (.callInd g' args' ret' :: is') term' a code term)
     (h0 : symAt (P.map (renU S)) FL (a'.regs g').toNat = some sym)
     (h1 : findDef (P.map (renU S)) sym = some (u, fn')) (h2 : FL.frame (Cfg.symOfRef u fn'.name) = some fr)
-    (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = true) (h4 : frameBase a'.sp < FL.stackLo + fr.size) :
+    (h3 : argsFit fn'.params fn'.pflt (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) = true)
+    (h4 : frameBase a'.sp < FL.stackLo + fr.size ∨ Bridge.Flat.argWindow < Cfg.avaSize fn'.va ((abiArgs a'.regs args').drop fn'.params.length)) :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .fault s1 := by
   obtain ⟨g, args, ret, is, rfl, rfl, rfl, rfl, rfl, hsym, habi⟩ := symAt_back P FL hrun
   rw [hsym] at h0
   obtain ⟨fn, hfd, rfl⟩ := findDef_back P h1
-  rw [argsFit_renF, habi] at h3
-  rw [hrun.same.sp] at h4
+  rw [argsFit_renF, renF_va, renF_plen, habi] at h3
+  rw [hrun.same.sp, renF_va, renF_plen, habi] at h4
   exact ⟨_, Step.callIndFault h0 hfd h2 h3 h4, .fault⟩
 
 theorem back_callIndBad {g' : VReg} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
@@ -266,12 +279,12 @@ theorem back_callIndBad {g' : VReg} {args' : List Arg} {ret' : Option (Bits × B
     (hrun : RunRel S a' (.callInd g' args' ret' :: is') term' a code term)
     (h0 : symAt (P.map (renU S)) FL (a'.regs g').toNat = some sym)
     (h1 : findDef (P.map (renU S)) sym = some (u, fn'))
-    (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = false) :
+    (h3 : argsFit fn'.params fn'.pflt (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) = false) :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
   obtain ⟨g, args, ret, is, rfl, rfl, rfl, rfl, rfl, hsym, habi⟩ := symAt_back P FL hrun
   rw [hsym] at h0
   obtain ⟨fn, hfd, rfl⟩ := findDef_back P h1
-  rw [argsFit_renF, habi] at h3
+  rw [argsFit_renF, renF_va, renF_plen, habi] at h3
   exact ⟨_, Step.callIndBad h0 hfd h3, .wrong⟩
 
 theorem back_callIndExt {g' : VReg} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
@@ -344,7 +357,7 @@ theorem back_retInt (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {v' : Opt
     (h1 : FrameMem a'.sp a'.base m m')
     (h2 : ResultIn c'.regs ρ' ret' (v'.map fun (w, r) => abiOf a'.fn.rflt w (low w (a'.regs r)))) :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
-      SR S (.run { c' with regs := ρ', heap := a'.heap } is' t' stk'' m') s1 := by
+      SR S (.run { c' with regs := ρ', heap := a'.heap, vaOut := 0 } is' t' stk'' m') s1 := by
   obtain rfl := code_nil hrun.ecode
   obtain ⟨v, rfl, rfl⟩ := Term.rename_ret hrun.eterm.symm
   rw [retVal_eq hrun, show a'.fn.rflt = a.fn.rflt by simp [Mx.Func.rflt, hrun.same.sig]] at h2
@@ -354,7 +367,7 @@ theorem back_retInt (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {v' : Opt
     cases hf with
     | internal hs =>
       obtain ⟨ρ, hρ, hag⟩ := resultIn_back hS hs h2
-      exact ⟨_, Step.retInt h1 hρ, .run (runRel_resume hs _ _ hrun.same.heap hag) hstk'⟩
+      exact ⟨_, Step.retInt h1 hρ, .run ((runRel_resume hs _ _ hrun.same.heap hag).withVa 0) hstk'⟩
 
 theorem back_retOut {v' : Option (Bits × VReg)} {m' : FMem} {sn : C.Snapshot}
     (hrun : RunRel S a' [] (.ret v') a code term) (hstk : StkRel S stk' stk)
@@ -407,11 +420,11 @@ theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : S
     | execWrong h => exact back_execWrong P FL hS hrun hstk h
     | vol h => exact back_vol P FL hS hrun hstk h
     | volWrong h => exact back_volWrong P FL hrun hstk h
-    | callInt h1 h2 h3 h4 h5 h6 => exact back_callInt P FL hrun hstk h1 h2 h3 h4 h5 h6
+    | callInt h1 h2 h3 h4 h4' h4'' h5 h6 => exact back_callInt P FL hrun hstk h1 h2 h3 h4 h4' h4'' h5 h6
     | callFault h1 h2 h3 h4 => exact back_callFault P FL hrun h1 h2 h3 h4
     | callBad h1 h3 => exact back_callBad P FL hrun h1 h3
     | callExt h0 h1 => exact back_callExt P FL hrun hstk h0 h1
-    | callIndInt h0 h1 h2 h3 h4 h5 h6 => exact back_callIndInt P FL hrun hstk h0 h1 h2 h3 h4 h5 h6
+    | callIndInt h0 h1 h2 h3 h4 h4' h4'' h5 h6 => exact back_callIndInt P FL hrun hstk h0 h1 h2 h3 h4 h4' h4'' h5 h6
     | callIndFault h0 h1 h2 h3 h4 => exact back_callIndFault P FL hrun h0 h1 h2 h3 h4
     | callIndBad h0 h1 h3 => exact back_callIndBad P FL hrun h0 h1 h3
     | callIndExt h0 h1 h2 h3 => exact back_callIndExt P FL hrun hstk h0 h1 h2 h3
@@ -434,21 +447,21 @@ theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : S
           rw [hs.eret, resultFits_rename] at h1
           obtain ⟨ρ, hρ, hag⟩ := resultIn_back hS hs h3
           exact ⟨_, Step.extRet h1 h2 hρ, .run (runRel_resume hs _ _ (by rw [chainBase_rel hstk' hs.same.base]) hag) hstk'⟩
-    | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
+    | callIn h1 h2 hv h3 h4 h5 h6 h7 h8 =>
       rw [envResp_rel P FL hstk] at h1
       rw [EnvSP_rel hstk] at h5
       obtain ⟨fn, hfd, rfl⟩ := findByAddr_back P FL h2
       obtain ⟨b, hbe, rfl⟩ := entry_back h7
       rw [argsFit_renF] at h3
       rw [argsIn_renF] at h8
-      exact ⟨_, Step.callIn h1 hfd h3 h4 h5 h6 hbe h8,
-        .run ⟨Same.ofFn rfl rfl rfl rfl rfl rfl, rfl, ⟨fn.entry, b, [], hbe, rfl, rfl⟩, rfl, rfl, fun v _ => rfl⟩ hstk⟩
-    | callInFault h1 h2 h3 h4 h5 h6 =>
+      exact ⟨_, Step.callIn h1 hfd hv h3 h4 h5 h6 hbe h8,
+        .run ⟨Same.ofFn rfl rfl rfl rfl rfl rfl rfl, rfl, ⟨fn.entry, b, [], hbe, rfl, rfl⟩, rfl, rfl, fun v _ => rfl⟩ hstk⟩
+    | callInFault h1 h2 hv h3 h4 h5 h6 =>
       rw [envResp_rel P FL hstk] at h1
       rw [EnvSP_rel hstk] at h5
       obtain ⟨fn, hfd, rfl⟩ := findByAddr_back P FL h2
       rw [argsFit_renF] at h3
-      exact ⟨_, Step.callInFault h1 hfd h3 h4 h5 h6, .fault⟩
+      exact ⟨_, Step.callInFault h1 hfd hv h3 h4 h5 h6, .fault⟩
     | exit h1 =>
       rw [envResp_rel P FL hstk] at h1
       exact ⟨_, Step.exit h1, .halted⟩
