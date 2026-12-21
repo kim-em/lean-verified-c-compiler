@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsCharMember
 
 /-!
@@ -173,7 +174,7 @@ theorem backcast_assign_pending_wide_ok : ∃ m', Red X (.op (.assign backcastC 
     [.loc (.blk 0 0) [], .val (.int 5) [wI]]) unionObj
     (.val (.int 5) [wI, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
   ⟨_, .assign (c := .int 1 true) (al := 1) rfl rfl (SemTestsCharMember.noConflict_nil_left _)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
 
 /-- `((union u *)&g.i)->c += (g.i = 2, 1)` (`Red.compound`): the
@@ -184,7 +185,7 @@ theorem backcast_compound_pending_wide_ok : ∃ m', Red X (.op (.compoundAssign 
   ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
     rfl rfl ⟨SemTestsCharMember.noConflict_nil_left _, by rw [backcast_member_repr]; unfold Conflict Touch.Same; decide⟩ (.ofLoad union_pun_low_byte (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
 
 /-- `++((union u *)&g.i)->c` (`Red.incDec`). -/
@@ -193,7 +194,7 @@ theorem backcast_incdec_pending_wide_ok : ∃ m', Red X (.op (.incDec true true 
     (.val (.int 5) [wI, ⟨false, 0, 0, 1, false, false, rC, .plain⟩, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
   ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl
     (.ofLoad union_pun_low_byte (by simp))
-    (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
 
 /-- `((union u *)&g.i)->c += (g.i = 2, 1.5)` (`Red.fcompound`): computed
@@ -208,7 +209,7 @@ theorem backcast_fcompound_pending_wide_ok : ∃ m', Red X (.op (.compoundAssign
     (.ofLoad union_pun_low_byte (by simp))
     (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
 
 /-! The volatile rules (`VolStep.load`, `VolStep.store`, `VolRMW.compound`,
@@ -248,7 +249,7 @@ theorem vback_store_pending_wide_ok : ∃ ev m', VolStep SemTestsVolatile.L
           subst hf hg; obtain ⟨x, hx, y, hy, -⟩ := hc; simp at hx hy
         | 0, 0 | 1, 1 => exact absurd rfl hij
         | _ + 2, _ | _, _ + 2 => simp at hf hg)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.known rfl rfl rfl) (.int rfl)⟩
 
 theorem vback_compound_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
@@ -261,7 +262,7 @@ theorem vback_compound_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.t
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.int rfl)⟩
 
 theorem vback_incdec_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
@@ -272,7 +273,7 @@ theorem vback_incdec_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.tar
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (SemTestsVolatile.reveal16 (off := 4)) (.int rfl) (by decide)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.int rfl)⟩
 
 /-- The recorded flag is the cleared one. -/
@@ -773,5 +774,63 @@ def storedFakeRoot : Ast.Expr :=
 
 theorem stored_fake_root_lvRepr : lvRepr storedFakeRoot = true := by decide +kernel
 theorem stored_fake_root_repr : MemberRepr unionObj 0 0 storedFakeRoot = false := by decide +kernel
+
+/-! ### #1034's `((struct T *)&s)->d`, admitted since #599's C2
+
+For `struct S { char c; int i; } s` and `struct T { char d; int j; }`
+(the same layout), the intake admits `((struct T *)&s)->d` since C2
+(`Slice.memberPun`: `C.ptrRoot (&s)`). The member step is defined
+(`Red.member`: whether the member may be accessed is decided by the
+access; no `struct T` is there, which C17 6.5.2.3p4 leaves undefined and
+`c17-35` defines), and the byte read is a character-type access, which
+6.5p7 permits to `s.c`. `C.MemberRepr` keeps the flag, the path's root
+composite being `struct T`, not the declared `struct S`: a completeness
+limit, which matters only beside an overlapping write of another size
+(refused, `slice.pun-unseq`). -/
+
+def s1034Comp : Composite :=
+  { tag := some "S", isUnion := false,
+    members := #[{ name := some "c", type := charTy, offset := 0, align := 1 },
+      { name := some "i", type := intTy, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def t1034Comp : Composite :=
+  { tag := some "T", isUnion := false,
+    members := #[{ name := some "d", type := charTy, offset := 0, align := 1 },
+      { name := some "j", type := intTy, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def s1034Ty : QualType := .mk (.composite 0) {} none
+def t1034Ty : QualType := .mk (.composite 1) {} none
+def s1034Decl : DeclTy := .declared { target := T, unit := 0, comps := #[s1034Comp, t1034Comp], enums := #[], type := s1034Ty }
+def s1034Blk : Block := Mem.setBytes (blk0 s1034Decl 8 4 (.object true) .unit none false .undef) 0
+  ((bytesOfInt 8 7).map .int)
+/-- A declared `struct S s` with `s.c = 7` (and `s.i = 0`). -/
+def s1034Mem : Mem := (mem1 (blk0 s1034Decl 8 4 (.object true) .unit none false .undef)).update 0 s1034Blk
+
+/-- `((struct T *)&s)->d`. -/
+def pun1034 : Ast.Expr :=
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf (ex (.var (.global "s")) s1034Ty)) (pTy s1034Ty)) true false []) (pTy t1034Ty)
+  ex (.member (ex (.deref cast false) t1034Ty) 1 0) charTy
+
+theorem pun1034_lvRepr : lvRepr pun1034 = true := by decide +kernel
+/-- The flag is kept: `struct T` is not the declared type. -/
+theorem pun1034_repr : MemberRepr s1034Mem 0 0 pun1034 = true := by decide +kernel
+
+theorem pun1034_load_byte :
+    Mem.Load s1034Mem (.int 1 true) 1 (.blk 0 0) 0 0 s1034Mem (.int 7) := by
+  refine .mk (blk := s1034Blk) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
+  have hb : Mem.getBytes s1034Blk 0 (Chunk.int 1 true).size = [.int 7] := by decide
+  have hv : (Val.int 7) = .int (intOfBytes true [7]) := by decide
+  rw [hb, hv]
+  exact .int (.other (fun _ _ h => nomatch h) .nil) rfl
+
+/-- The read steps (no `.wrong`), giving `s.c`'s value, its touch
+flagged (`pun1034_repr`). -/
+theorem pun1034_load_steps :
+    Red X (.op (.conv .lvalue pun1034 false false []) charTy [.loc (.blk 0 0) []])
+      s1034Mem (.val (.int 7) [⟨false, 0, 0, 1, false, false, true, .plain⟩]) s1034Mem := by
+  have h := Red.load (X := X) (e := pun1034) (cst := false) (fe := false) (rp := []) (ty := charTy)
+    (fp := []) rfl rfl (.ofLoad pun1034_load_byte (by simp)) ?_
+  · rw [pun1034_repr] at h; exact h
+  · rw [pun1034_repr]; unfold WriteClash; simp
 
 end VerifiedCC.C.SemTestsMemberRepr

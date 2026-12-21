@@ -61,7 +61,7 @@ theorem exec_initW {k : Cont} {stk : List Frame} {M : Mem} (hc : CellAt M b 8 8)
   exact exec_initZeroAgg (lv := mLV "w") (off := 0) (sty := tUL) (kk := 8) (sg := false) (al := 8) (mA_w u b)
     (mA_localVar u b (.inl rfl)) rfl rfl rfl (by rw [hcs, hT]; rfl) hb hal hsz (by rw [hcs, hT]; rfl)
     (by rw [hcs, hT]; rfl) rfl (access_tUL hT)
-    ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, hdv, Nat.dvd_zero _, by decide, hvol⟩ (by decide) hv
+    ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, hdv, Nat.dvd_zero _, by decide, hvol.1⟩ (by decide) hv
     (fun s hs => by simp at hs) h
 end
 

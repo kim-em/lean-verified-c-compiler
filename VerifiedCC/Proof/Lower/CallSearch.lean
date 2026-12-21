@@ -212,8 +212,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   intro ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
   rw [← hX] at hAt
-  obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
-  obtain ⟨⟨_, _, ht, _⟩, _⟩ := hinv.typed
+  obtain ⟨hg, _, _, ht, _⟩ := hinv.gr_exprT hm
   rcases MRAt.decomp hAt hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩ |
     ⟨_, _, _, _, _, _, _, -, -, hcode, -, ho, -⟩
   · exact .inl hw.bad

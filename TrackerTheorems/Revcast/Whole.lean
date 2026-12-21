@@ -74,9 +74,9 @@ unit owns (`Top.keep_after`): `TxBlk`, holding `tx₀`. -/
 theorem text_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : TxBlk m₁ ∧ TxHas m₁ tx₀ := by
-  obtain ⟨blk, hb, hi, -, hk, -, hsh, -⟩ := init_text hm
+  obtain ⟨blk, hb, hi, -, hk, -, hsh, -, hcf⟩ := init_text hm
   have hb₁ := Top.keep_after hok hops hr hb (.inr hsh) (by rw [hi.owner]; simp)
-  refine ⟨⟨blk, hb₁, hi.alive, hk, hi.size, hi.vol, hsh⟩, fun x hx => ?_⟩
+  refine ⟨⟨blk, hb₁, hi.alive, hk, hi.size, hi.vol, hsh, hcf⟩, fun x hx => ?_⟩
   rw [cellValAt_oneByte hb₁ hi.alive (by simp [Block.isObject, hk]) (by rw [hi.size]; omega) hi.vol
     (by rw [hi.contents, txBytes_getD x hx]), txByte_val x hx]
 
