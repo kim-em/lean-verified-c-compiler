@@ -28,7 +28,8 @@ source units (ASTs) and foreign components:
   aligned control does (`common_exact`);
 * **the common realiser pins the label to the base**: a common piece
   with its label of `n` four bytes in realises nothing at its base
-  (`common_label_off_base`).
+  (`common_label_off_base`); and its pieces must be the link's: one
+  only in `commonPieces` realises nothing (`common_not_in_link`).
 -/
 
 namespace VerifiedCC.Main.ProviderForTests
@@ -165,5 +166,16 @@ theorem common_label_off_base : ¬ RealizesStorageOrCode offL "n" (.storage 8 4 
   simp only [List.cons.injEq] at hp
   obtain ⟨rfl, -⟩ := hp
   simp [offPiece, Link.Piece.withAddrs, Link.blank] at hl
+
+/-- The common pieces must be pieces of the link: `basePiece`, labelled
+at its base, but only in `commonPieces`, realises nothing. -/
+def basePiece : Link.Piece :=
+  { foreign := false, kind := .bss, base := 0x1000, dirs := [⟨.label "n", 0⟩, Link.blank 8] }
+
+theorem common_not_in_link :
+    ¬ RealizesStorageOrCode { offL with pieces := [], commonPieces := [basePiece] } "n" (.storage 8 4 true)
+      (.commonStorage 8 4) 0x1000 := by
+  rintro ⟨-, p, ps, -, hk, -⟩
+  exact absurd (hk p (List.mem_cons_self ..)).1 (by simp)
 
 end VerifiedCC.Main.ProviderForTests
