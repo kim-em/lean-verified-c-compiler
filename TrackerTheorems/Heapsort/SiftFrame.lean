@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Heapsort.SiftFacts
 import TrackerTheorems.Logic.KeepsPFrame
+import TrackerTheorems.Heapsort.Swap
 
 /-!
 # The memory of `sift`'s loop
@@ -30,10 +31,10 @@ namespace TrackerTheorems.Heapsort
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic
 
 /-- **The caller's memory**: sound, `heap`'s block `bh` one of its
-blocks, of `heap`'s shape. -/
+blocks, holding some records. -/
 structure SBase (m : Mem) (bh : BlockId) : Prop where
   ok : MemOK m
-  blk : ∃ blk, m.blocks bh = some blk ∧ HeapOK blk
+  heap : ∃ a₀, HeapHolds bh m a₀
   lt : bh < m.next
 
 section
@@ -41,22 +42,14 @@ variable {m : Mem} {bh : BlockId} (hB : SBase m bh)
 include hB
 
 theorem SBase.heapHolds (a : Arr) : HeapHolds bh (heapSet m bh a) a := by
-  obtain ⟨blk, hb, hok⟩ := hB.blk; exact heapHolds_heapSet hb hok
+  obtain ⟨a₀, blk, hb, hok, -⟩ := hB.heap; exact heapHolds_heapSet hb hok
 
 theorem SBase.heapSet_ok (a : Arr) : MemOK (heapSet m bh a) := by
-  obtain ⟨blk, hb, hok⟩ := hB.blk
+  obtain ⟨a₀, blk, hb, hok, -⟩ := hB.heap
   exact hB.ok.setMem (fun blk' h => by rw [hb] at h; cases h; exact hok.shared) _ _
 
-theorem SBase.heapSet_upd (a : Arr) {c : Nat} (hc : c < 5000) (r : Rec) :
-    setMem (heapSet m bh a) bh (8 * c) (recBytes r) = heapSet m bh (updA a c r) := by
-  rw [heapSet_setMem (hB.heapHolds a) hc r, heapSet, heapSet, heapSet]
-  obtain ⟨blk, hb, -⟩ := hB.blk
-  unfold setMem
-  simp only [hb, setMem_blocks_self hb]
-  simp only [Mem.update, setBytes_setBytes_same _ _ (Nat.le_refl _)]
-  congr 1
-  funext b'
-  by_cases e : b' = bh <;> simp [e, setBytes_setBytes_same _ _ (Nat.le_refl _)]
+theorem SBase.heapSet_heapSet (x y : Arr) : heapSet (heapSet m bh x) bh y = heapSet m bh y := by
+  obtain ⟨a₀, h⟩ := hB.heap; exact HeapHolds.heapSet_heapSet h x y
 end
 
 /-- **The memory at the head of `sift`'s loop** (module documentation). -/
@@ -72,32 +65,38 @@ variable {m : Mem} {bh : BlockId} {a' : Arr} {i n : Nat} {F M : Mem} (hB : SBase
   (h : SFrame m bh a' i n F M)
 include hB h
 
+omit hB in
 theorem SFrame.fnext : F.next = m.next + 2 := by rw [h.pushed.next, heapSet, setMem_next]
 
-theorem SFrame.next_le : m.next + 2 ≤ M.next := by rw [← h.fnext hB]; exact h.keeps.next_le
+omit hB in
+theorem SFrame.next_le : m.next + 2 ≤ M.next := by rw [← h.fnext]; exact h.keeps.next_le
 
+omit hB in
 theorem SFrame.blocks_lt {c : BlockId} (hc : c < m.next + 2) : M.blocks c = F.blocks c :=
-  h.keeps.old (by rw [h.fnext hB]; exact hc)
+  h.keeps.old (by rw [h.fnext]; exact hc)
 
+omit hB in
 theorem SFrame.ci' : cellVal M m.next 4 true 4 = some (i : Int) := by
-  rw [cellVal_eqB (h.blocks_lt hB (by omega)), h.ci]
+  rw [cellVal_eqB (h.blocks_lt (c := m.next) (by bomega)), h.ci]
 
+omit hB in
 theorem SFrame.cn' : cellVal M (m.next + 1) 4 true 4 = some (n : Int) := by
-  rw [cellVal_eqB (h.blocks_lt hB (by omega)), h.cn]
+  rw [cellVal_eqB (h.blocks_lt (c := m.next + 1) (by bomega)), h.cn]
 
 theorem SFrame.heapF : HeapHolds bh F a' :=
   (hB.heapHolds a').of_blocks (h.pushed.old bh (by rw [heapSet, setMem_next]; exact hB.lt))
 
 theorem SFrame.heap : HeapHolds bh M a' :=
-  (h.heapF hB).of_blocks (h.blocks_lt hB (by have := hB.lt; omega))
+  (h.heapF hB).of_blocks (h.blocks_lt (c := bh) (by have := hB.lt; bomega))
 
+omit hB in
 /-- A parameter's block is not shared with the environment. -/
 theorem SFrame.priv {c : BlockId} (h1 : m.next ≤ c) (h2 : c < m.next + 2) :
     ∀ blk, M.blocks c = some blk → blk.shared = false := by
   intro blk hb
   obtain ⟨blk', hb', hs, -⟩ := h.pushed.new c (by rw [heapSet, setMem_next]; exact h1)
     (by rw [heapSet, setMem_next]; exact h2)
-  rw [h.blocks_lt hB h2, hb'] at hb; cases hb; exact hs
+  rw [h.blocks_lt h2, hb'] at hb; cases hb; exact hs
 
 /-- **At a `return`**: the parameters die, and the memory left keeps
 the caller's with the heap holding `a'`, but for constraints. -/
@@ -106,9 +105,9 @@ theorem SFrame.ret : KeepsP (heapSet m bh a') (M.freeAll (List.range' m.next 2))
   have hk := KeepsP.callN (hB.heapSet_ok a').fresh h.pushed h.keeps
   rw [heapSet, setMem_next] at hk
   refine ⟨hk, ?_⟩
-  obtain ⟨b₁, hb₁, hok₁⟩ := cellAt_of_cellVal (h.ci' hB)
-  obtain ⟨b₂, hb₂, hok₂⟩ := cellAt_of_cellVal (h.cn' hB)
-  exact h.ok.freeAll_two hb₁ hok₁.2.1 hb₂ hok₂.2.1 (by omega)
+  obtain ⟨b₁, hb₁, hok₁⟩ := cellAt_of_cellVal (h.ci')
+  obtain ⟨b₂, hb₂, hok₂⟩ := cellAt_of_cellVal (h.cn')
+  exact h.ok.freeAll_two hb₁ hok₁.2.1 hb₂ hok₂.2.1 (by bomega)
 end
 
 /-- **The memory within a pass of `sift`'s loop body** (module
@@ -124,7 +123,6 @@ structure PFrame (m : Mem) (bh : BlockId) (a' : Arr) (i n : Nat) (F M P Q : Mem)
 section
 variable {m : Mem} {bh : BlockId} {a' : Arr} {i n : Nat} {F M P Q : Mem} (hB : SBase m bh)
 
-include hB in
 /-- The pass starts: `c` and `t` allocated. -/
 theorem PFrame.start {P : Mem} (h : SFrame m bh a' i n F M) (hp : Pushed M P 2) (hok : MemOK P)
     (hc : CellAt P M.next 4 4) (ht : CellAt P (M.next + 1) 8 4) : PFrame m bh a' i n F M P P :=
@@ -133,42 +131,50 @@ theorem PFrame.start {P : Mem} (h : SFrame m bh a' i n F M) (hp : Pushed M P 2) 
 variable (h : PFrame m bh a' i n F M P Q)
 include hB h
 
+omit hB in
 theorem PFrame.pnext : P.next = M.next + 2 := h.pushed.next
 
+omit hB in
 theorem PFrame.blocks_lt {c : BlockId} (hc : c < M.next) : Q.blocks c = M.blocks c := by
-  rw [h.keeps.old (by rw [h.pnext hB]; omega), h.pushed.old c hc]
+  rw [h.keeps.old (b := c) (by rw [h.pnext]; bomega), h.pushed.old c hc]
 
-theorem PFrame.mnext : m.next + 2 ≤ M.next := h.sf.next_le hB
+omit hB in
+theorem PFrame.mnext : m.next + 2 ≤ M.next := h.sf.next_le
 
+omit hB in
 theorem PFrame.ci : cellVal Q m.next 4 true 4 = some (i : Int) := by
-  rw [cellVal_eqB (h.blocks_lt hB (by have := h.mnext hB; omega)), h.sf.ci' hB]
+  rw [cellVal_eqB (h.blocks_lt (c := m.next) (by have := h.mnext; bomega)), h.sf.ci']
 
+omit hB in
 theorem PFrame.cn : cellVal Q (m.next + 1) 4 true 4 = some (n : Int) := by
-  rw [cellVal_eqB (h.blocks_lt hB (by have := h.mnext hB; omega)), h.sf.cn' hB]
+  rw [cellVal_eqB (h.blocks_lt (c := m.next + 1) (by have := h.mnext; bomega)), h.sf.cn']
 
 theorem PFrame.heap : HeapHolds bh Q a' :=
-  (h.sf.heap hB).of_blocks (h.blocks_lt hB (by have := h.mnext hB; have := hB.lt; omega))
+  (h.sf.heap hB).of_blocks (h.blocks_lt (c := bh) (by have := h.mnext; have := hB.lt; bomega))
 
+omit hB in
 theorem PFrame.priv {c : BlockId} (h1 : M.next ≤ c) (h2 : c < M.next + 2) :
     ∀ blk, Q.blocks c = some blk → blk.shared = false := by
   intro blk hb
   obtain ⟨blk', hb', hs, -⟩ := h.pushed.new c h1 h2
-  rw [h.keeps.old (by rw [h.pnext hB]; exact h2), hb'] at hb; cases hb; exact hs
+  rw [h.keeps.old (by rw [h.pnext]; exact h2), hb'] at hb; cases hb; exact hs
 
+omit hB in
 /-- **A write into `c` or `t`.** -/
 theorem PFrame.setNew {b : BlockId} (hb : b = M.next ∨ b = M.next + 1) (off : Nat) (bs : List AByte) :
     PFrame m bh a' i n F M (setMem P b off bs) (setMem Q b off bs) where
   sf := h.sf
-  pushed := h.pushed.setNew (by omega) off bs
-  keeps := h.keeps.setMem (by rw [h.pnext hB]; omega) off bs
-  ok := h.ok.setMem (h.priv hB (by omega) (by omega)) off bs
+  pushed := h.pushed.setNew (by bomega) off bs
+  keeps := h.keeps.setMem (by rw [h.pnext]; bomega) off bs
+  ok := h.ok.setMem (h.priv (by bomega) (by bomega)) off bs
   cc := cellAt_setMem h.cc
   ct := cellAt_setMem h.ct
 
+omit hB in
 /-- **A store into `c`.** -/
 theorem PFrame.storeC (v : Int) :
     PFrame m bh a' i n F M (storeMem P M.next 4 v) (storeMem Q M.next 4 v) :=
-  h.setNew hB (.inl rfl) _ _
+  h.setNew (.inl rfl) _ _
 
 omit hB in
 /-- **Constraints recorded** by a condition. -/
@@ -180,49 +186,54 @@ theorem PFrame.observed {Q' : Mem} (ho : Observed Q Q') : PFrame m bh a' i n F M
   cc := cellAt_eqB (by rw [ho.blocks]) h.cc
   ct := cellAt_eqB (by rw [ho.blocks]) h.ct
 
-/-- **A write of record `c` of the heap**, made all the way down. -/
-theorem PFrame.heapW {c : Nat} (hc : c < 5000) (r : Rec) :
-    PFrame m bh (updA a' c r) i n (setMem F bh (8 * c) (recBytes r)) (setMem M bh (8 * c) (recBytes r))
-      (setMem P bh (8 * c) (recBytes r)) (setMem Q bh (8 * c) (recBytes r)) := by
+/-- **The heap's records replaced by `a''`**, all the way down. -/
+theorem PFrame.heapSetW (a'' : Arr) :
+    PFrame m bh a'' i n (heapSet F bh a'') (heapSet M bh a'') (heapSet P bh a'') (heapSet Q bh a'') := by
   have hbm := hB.lt
-  have hmn := h.mnext hB
+  have hmn := h.mnext
+  have hfn := h.sf.fnext
+  have hpn := h.pnext
   have hshM : ∀ {X : Mem} {a : Arr}, HeapHolds bh X a → ∀ blk, X.blocks bh = some blk → blk.shared = false := by
     intro X a hX blk hb
     obtain ⟨blk', hb', hok, -⟩ := hX; rw [hb'] at hb; cases hb; exact hok.shared
-  have hne : ∀ x, m.next ≤ x → x ≠ bh := fun x hx => by omega
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, cellAt_setMem h.cc, cellAt_setMem h.ct⟩
-  · have := h.sf.pushed.setMem (by rw [heapSet, setMem_next]; exact hbm) (8 * c) (recBytes r)
-    rwa [hB.heapSet_upd a' hc r] at this
-  · exact h.sf.keeps.setMem (by rw [h.sf.fnext hB]; omega) _ _
+  have hn0 : m.next ≠ bh := by bomega
+  have hn1 : m.next + 1 ≠ bh := by bomega
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, by rw [heapSet, heapSet, setMem_next]; exact cellAt_setMem h.cc,
+    by rw [heapSet, heapSet, setMem_next]; exact cellAt_setMem h.ct⟩
+  · have := h.sf.pushed.setMem (by rw [heapSet, setMem_next]; exact hbm) 0 (heapBytes a'')
+    rwa [← heapSet, ← heapSet, hB.heapSet_heapSet] at this
+  · exact h.sf.keeps.setMem (by bomega) _ _
   · exact h.sf.ok.setMem (hshM (h.sf.heap hB)) _ _
-  · rw [cellVal_eqB (setMem_blocks_ne (hne _ (Nat.le_refl _))), h.sf.ci]
-  · rw [cellVal_eqB (setMem_blocks_ne (hne _ (by omega))), h.sf.cn]
-  · exact h.pushed.setMem (by omega) _ _
-  · exact h.keeps.setMem (by rw [h.pnext hB]; omega) _ _
+  · rw [heapSet, cellVal_eqB (setMem_blocks_ne hn0), h.sf.ci]
+  · rw [heapSet, cellVal_eqB (setMem_blocks_ne hn1), h.sf.cn]
+  · exact h.pushed.setMem (by bomega) _ _
+  · exact h.keeps.setMem (by bomega) _ _
   · exact h.ok.setMem (hshM (h.heap hB)) _ _
 
+omit hB in
 /-- **A store of `v` into `i`**, made all the way down. -/
 theorem PFrame.storeI (v : Nat) (hv : v < 2 ^ 31) :
     PFrame m bh a' v n (storeMem F m.next 4 v) (storeMem M m.next 4 v) (storeMem P m.next 4 v)
       (storeMem Q m.next 4 v) := by
-  have hmn := h.mnext hB
-  have hfn := h.sf.fnext hB
+  have hmn := h.mnext
+  have hfn := h.sf.fnext
   refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩
-  · exact h.sf.pushed.store (by rw [heapSet, setMem_next]) 4 _
-  · exact h.sf.keeps.storeMem (by omega) 4 _
-  · exact h.sf.ok.storeMem (h.sf.priv hB (Nat.le_refl _) (by omega)) 4 _
+  · exact h.sf.pushed.store (by rw [heapSet, setMem_next]; exact Nat.le_refl _) 4 _
+  · exact h.sf.keeps.storeMem (by bomega) 4 _
+  · exact h.sf.ok.storeMem (h.sf.priv (Nat.le_refl _) (by bomega)) 4 _
   · rw [cellVal_storeMem' (cellAt_of_cellVal h.sf.ci)]
-    simp only [wrapInt, ↓reduceIte]
-    congr 1; omega
-  · rw [cellVal_storeMem_ne (by omega), h.sf.cn]
-  · exact h.pushed.storeMem (by omega) 4 _
-  · exact h.keeps.storeMem (by rw [h.pnext hB]; omega) 4 _
+    have e : (2 : Int) ^ (8 * 4 - 1) = 2147483648 := by decide
+    rw [wrapInt_signed (by rw [e]; omega) (by rw [e]; omega) (by decide)]
+  · rw [cellVal_storeMem_ne (by bomega), h.sf.cn]
+  · exact h.pushed.storeMem (by bomega) 4 _
+  · exact h.keeps.storeMem (by rw [h.pnext]; bomega) 4 _
   · refine h.ok.storeMem (fun blk hb => ?_) 4 _
-    rw [h.blocks_lt hB (by omega)] at hb
-    exact h.sf.priv hB (Nat.le_refl _) (by omega) blk hb
-  · exact cellAt_setMem h.cc
-  · exact cellAt_setMem h.ct
+    rw [h.blocks_lt (by bomega)] at hb
+    exact h.sf.priv (Nat.le_refl _) (by bomega) blk hb
+  · rw [storeMem_next]; exact cellAt_setMem h.cc
+  · rw [storeMem_next]; exact cellAt_setMem h.ct
 
+omit hB in
 /-- **The end of the block**: `c` and `t` die. -/
 theorem PFrame.close : SFrame m bh a' i n F (Q.freeAll (List.range' M.next 2)) where
   pushed := h.sf.pushed
@@ -230,7 +241,7 @@ theorem PFrame.close : SFrame m bh a' i n F (Q.freeAll (List.range' M.next 2)) w
   ok := by
     obtain ⟨b₁, hb₁, hok₁⟩ := h.cc
     obtain ⟨b₂, hb₂, hok₂⟩ := h.ct
-    exact h.ok.freeAll_two hb₁ hok₁.2.1 hb₂ hok₂.2.1 (by omega)
+    exact h.ok.freeAll_two hb₁ hok₁.2.1 hb₂ hok₂.2.1 (by bomega)
   ci := h.sf.ci
   cn := h.sf.cn
 
@@ -238,7 +249,7 @@ theorem PFrame.close : SFrame m bh a' i n F (Q.freeAll (List.range' M.next 2)) w
 theorem PFrame.ret :
     KeepsP (heapSet m bh a') ((Q.freeAll (List.range' M.next 2 ++ List.range' m.next 2))) ∧
       MemOK (Q.freeAll (List.range' M.next 2 ++ List.range' m.next 2)) := by
-  rw [freeAll_append]; exact (h.close hB).ret hB
+  rw [freeAll_append]; exact h.close.ret hB
 end
 
 end TrackerTheorems.Heapsort
