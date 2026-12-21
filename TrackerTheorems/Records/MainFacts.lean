@@ -75,7 +75,7 @@ theorem declVol_mA {x : String} (hx : x = "recs" ∨ x = "s" ∨ x = "i") :
 
 theorem mLV_recs_obj (hT : L.target = Target.x86_64_linux) (hC : L.comps u = program.composites) :
     LocalObj L.target (L.comps u) (mLV "recs") 48 16 := by
-  rw [hT, hC]; exact ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inr (by decide), by decide⟩
+  rw [hT, hC]; exact ⟨rfl, rfl, by decide +kernel, by decide +kernel, by decide, by decide, .inr (by decide), by decide⟩
 
 theorem mLV_s_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (mLV "s") 4 false := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
@@ -114,9 +114,10 @@ end
 of 4 within its 48 bytes, is a slot of 4 bytes aligned to 4. -/
 theorem slotAt_mem {M : Mem} {b : BlockId} (h : CellAt M b 48 16) {off : Nat} (h4 : 4 ∣ off)
     (hoff : off + 4 ≤ 48) : SlotAt M b off 4 4 := by
-  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol⟩ := h
+  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol, hcf⟩ := h
   exact ⟨blk, hb, ⟨by decide, hal, by simp [Block.isObject, hkd], by omega,
-    Nat.dvd_trans (by decide) hdv, h4, by decide, hvol⟩, by simp [Block.isWritable, hkd]⟩
+    Nat.dvd_trans (by decide) hdv, h4, by decide, hvol⟩,
+    writableBytes_of_blockConstFree (by simp [Block.isWritable, hkd]) hcf _ _⟩
 
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {u : Nat} {b : BlockId}
@@ -129,7 +130,7 @@ and zero steps for `recs[0].val` and `recs[1]` to `recs[5]`. -/
 theorem exec_initRecs {k : Cont} {stk : List Frame} {M : Mem} (hc : CellAt M b 48 16) (l₀ l₁ : SrcPos)
     (h : Exec L E log Q (.stmt .null k (mA u b) stk (zeroMem M b 48))) :
     Exec L E log Q (.stmt (.init "recs" (recsSteps l₀ l₁)) k (mA u b) stk M) := by
-  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol⟩ := hc
+  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol, -⟩ := hc
   have hcs : L.comps (mA u b).unit = program.composites := hC
   have hz : ∀ s ∈ [InitStep.zero #[.element 0, .member 10 1], .zero #[.element 1], .zero #[.element 2],
       .zero #[.element 3], .zero #[.element 4], .zero #[.element 5]], ZeroStepOK L (mA u b) tRecs 48 s := by

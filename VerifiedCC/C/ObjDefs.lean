@@ -99,8 +99,8 @@ with no initialiser, have one alignment and one size `n`, give the same
 initial bytes, `n` zeros (`initBytes`), and the same volatile bytes
 (`volRanges`): the fields of the block `InitBlock.objUnit` makes of
 one that come from these are those it would make of the other (its
-kind, `objKind`, comes from the qualifiers, which `sameObjType` makes
-agree). -/
+kind is `object true` for both; its declared type, `Linked.declTy`, is
+each definition's own type, with its unit's tables). -/
 theorem Linked.commonDefs_agree {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms)
     {d d' : Nat × GlobalVar} (hd : d ∈ L.objDecls s) (hd' : d' ∈ L.objDecls s)
     (hc : d.2.common = true) (hc' : d'.2.common = true) :

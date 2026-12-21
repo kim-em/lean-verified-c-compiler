@@ -117,31 +117,31 @@ end MemInv
 /-! ### Allocation -/
 
 /-- The block allocated by `Mem.alloc`. -/
-def newBlock (m : Mem) (n al : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind) (owner : Owner)
+def newBlock (m : Mem) (n al : Nat) (ty : DeclTy) (kind : BlockKind) (owner : Owner)
     (regLike : Bool := false) : Block :=
   { size := n, align := al, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := m.clock, died := none, kind, owner, ty, eff := fun _ => none, volatile := vol, regLike }
+    born := m.clock, died := none, kind, owner, ty, eff := fun _ => none, regLike }
 
-theorem alloc_blocks (m : Mem) (n al : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind) (owner : Owner) {rl : Bool} (b : BlockId) :
-    (m.alloc n al ty vol kind owner rl).1.blocks b = if b = m.next then some (newBlock m n al ty vol kind owner rl) else m.blocks b :=
+theorem alloc_blocks (m : Mem) (n al : Nat) (ty : DeclTy) (kind : BlockKind) (owner : Owner) {rl : Bool} (b : BlockId) :
+    (m.alloc n al ty kind owner rl).1.blocks b = if b = m.next then some (newBlock m n al ty kind owner rl) else m.blocks b :=
   rfl
 
-@[simp] theorem alloc_id (m : Mem) (n al : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind) (owner : Owner) {rl : Bool} :
-    (m.alloc n al ty vol kind owner rl).2 = m.next := rfl
-@[simp] theorem alloc_next (m : Mem) (n al : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind) (owner : Owner) {rl : Bool} :
-    (m.alloc n al ty vol kind owner rl).1.next = m.next + 1 := rfl
-@[simp] theorem alloc_clock (m : Mem) (n al : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind) (owner : Owner) {rl : Bool} :
-    (m.alloc n al ty vol kind owner rl).1.clock = m.clock + 1 := rfl
-@[simp] theorem alloc_constraints (m : Mem) (n al : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind) (owner : Owner) {rl : Bool} :
-    (m.alloc n al ty vol kind owner rl).1.constraints = m.constraints := rfl
+@[simp] theorem alloc_id (m : Mem) (n al : Nat) (ty : DeclTy) (kind : BlockKind) (owner : Owner) {rl : Bool} :
+    (m.alloc n al ty kind owner rl).2 = m.next := rfl
+@[simp] theorem alloc_next (m : Mem) (n al : Nat) (ty : DeclTy) (kind : BlockKind) (owner : Owner) {rl : Bool} :
+    (m.alloc n al ty kind owner rl).1.next = m.next + 1 := rfl
+@[simp] theorem alloc_clock (m : Mem) (n al : Nat) (ty : DeclTy) (kind : BlockKind) (owner : Owner) {rl : Bool} :
+    (m.alloc n al ty kind owner rl).1.clock = m.clock + 1 := rfl
+@[simp] theorem alloc_constraints (m : Mem) (n al : Nat) (ty : DeclTy) (kind : BlockKind) (owner : Owner) {rl : Bool} :
+    (m.alloc n al ty kind owner rl).1.constraints = m.constraints := rfl
 
 /-- Extend the target addresses with block `b` at `a`. -/
 def extTa (ta : TA) (b : BlockId) (a : Nat) : TA := fun b' => if b' = b then some a else ta b'
 
 namespace MemInv
 
-theorem memExt_alloc (hI : MemInv ta m f) (x n al : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind) (owner : Owner) {rl : Bool} :
-    MemExt ta (extTa ta m.next x) m (m.alloc n al ty vol kind owner rl).1 where
+theorem memExt_alloc (hI : MemInv ta m f) (x n al : Nat) (ty : DeclTy) (kind : BlockKind) (owner : Owner) {rl : Bool} :
+    MemExt ta (extTa ta m.next x) m (m.alloc n al ty kind owner rl).1 where
   ta_eq b hb := by
     obtain ⟨blk, hblk⟩ := Option.isSome_iff_exists.1 hb
     simp [extTa, hI.ne_next hblk]
@@ -150,13 +150,13 @@ theorem memExt_alloc (hI : MemInv ta m f) (x n al : Nat) (ty : DeclTy) (vol : Li
 /-- Allocating a block of positive size at a target address `x` that is a
 positive multiple of its alignment, does not wrap, is mapped, and that no
 live block meets. -/
-theorem allocAt (hI : MemInv ta m f) {n al x : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner} {rl : Bool}
+theorem allocAt (hI : MemInv ta m f) {n al x : Nat} {ty : DeclTy} {kind : BlockKind} {owner : Owner} {rl : Bool}
     (hn : 0 < n) (hx : x % al = 0) (hpos : 0 < x) (hlt : x + n ≤ Mem.addrBound)
     (hclear : Clear ta m x (x + n)) (hmap : ∀ i, i < n → (f (x + i)).isSome) :
-    MemInv (extTa ta m.next x) (m.alloc n al ty vol kind owner rl).1 f := by
-  have hle := hI.memExt_alloc x n al ty vol kind owner (rl := rl)
-  have hblk : ∀ b' blk', (m.alloc n al ty vol kind owner rl).1.blocks b' = some blk' →
-      (b' = m.next ∧ blk' = newBlock m n al ty vol kind owner rl) ∨ (b' ≠ m.next ∧ m.blocks b' = some blk') := by
+    MemInv (extTa ta m.next x) (m.alloc n al ty kind owner rl).1 f := by
+  have hle := hI.memExt_alloc x n al ty kind owner (rl := rl)
+  have hblk : ∀ b' blk', (m.alloc n al ty kind owner rl).1.blocks b' = some blk' →
+      (b' = m.next ∧ blk' = newBlock m n al ty kind owner rl) ∨ (b' ≠ m.next ∧ m.blocks b' = some blk') := by
     intro b' blk' h
     rw [alloc_blocks] at h
     by_cases hbb : b' = m.next
@@ -166,7 +166,7 @@ theorem allocAt (hI : MemInv ta m f) {n al x : Nat} {ty : DeclTy} {vol : List (N
     intro b' h; simp [extTa, h]
   -- A block that overlaps the new one in time is alive.
   have hlive : ∀ b' blk', m.blocks b' = some blk' →
-      (Overlap (newBlock m n al ty vol kind owner rl) blk' ∨ Overlap blk' (newBlock m n al ty vol kind owner rl)) →
+      (Overlap (newBlock m n al ty kind owner rl) blk' ∨ Overlap blk' (newBlock m n al ty kind owner rl)) →
       blk'.alive = true := by
     intro b' blk' h hov
     rw [hI.aliveIff b' blk' h]

@@ -6,6 +6,7 @@ import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
+import VerifiedCC.C.SemTestsHostedTopAt
 import VerifiedCC.C.SemTestsEnvMem
 import VerifiedCC.C.SemTestsHandoff
 import VerifiedCC.C.SemTestsStackOwn
@@ -101,6 +102,7 @@ import VerifiedCC.IR.Pos
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Cfg
 import VerifiedCC.Bridge.Layout
+import VerifiedCC.Compile.ConstCover
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.LowerPos
 import VerifiedCC.Compile.Linearise
@@ -233,6 +235,7 @@ import VerifiedCC.Bridge.Ops
 import VerifiedCC.Bridge.Lemmas
 import VerifiedCC.Bridge.Ptr
 import VerifiedCC.Bridge.Access
+import VerifiedCC.Bridge.WSel
 import VerifiedCC.Bridge.Init
 import VerifiedCC.Bridge.Expr
 import VerifiedCC.Backend.X64.Mx.Sem
@@ -345,6 +348,7 @@ import VerifiedCC.Proof.Ssa.Form
 import VerifiedCC.Proof.Ssa.Value
 import VerifiedCC.Proof.Ssa.ValueTests
 import VerifiedCC.IR.Cfg.LtsTests
+import VerifiedCC.IR.Cfg.SemAgreeTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique
 import VerifiedCC.Proof.Lower.MatchCont
@@ -457,7 +461,9 @@ import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
 import VerifiedCC.Proof.CStep.Size
 import VerifiedCC.Proof.CStep.Sub
+import VerifiedCC.Proof.CStep.ConstCover
 import VerifiedCC.Proof.Progress.Frames
+import VerifiedCC.Proof.Progress.StmtExpr
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
@@ -509,6 +515,12 @@ import VerifiedCC.C.SemTestsQualCmp
 import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
+import VerifiedCC.C.VolFacts
+import VerifiedCC.C.VolChecks
+import VerifiedCC.C.SemTestsVolBits
+import VerifiedCC.C.SemTestsVolBitsAsm
+import VerifiedCC.C.WritableFacts
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsLostFrag
 import VerifiedCC.C.SemTestsLostFragAgg
 import VerifiedCC.C.SemTestsConvAlign
@@ -562,4 +574,11 @@ import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsMemberRepr
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsEvalOrderSteps
+import VerifiedCC.C.SemTestsR1Base
+import VerifiedCC.C.SemTestsCompLitBase
+import VerifiedCC.C.SemTestsWritable
+import VerifiedCC.C.SemTestsWritableSteps
+import VerifiedCC.C.SemTestsWritableEdges
+import VerifiedCC.C.SemTestsWritableMore
+import VerifiedCC.C.SemTestsWritableCas
 import VerifiedCC.Frontend.CallTypeFacts

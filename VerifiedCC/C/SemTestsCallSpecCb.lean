@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsCallSpecBase
 import VerifiedCC.C.SemTestsCallSpecCbTactics
 
@@ -131,7 +132,7 @@ theorem k_entry_unsafe : ¬ CallInTotal LK EnvSpec.any anySpec [] kMem [] 64 [.m
 the call's stack `[0x7000, 0x8000)`: #645 PR C2a. -/
 def kBuf : Block :=
   { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
-    born := 0, died := none, shared := true, owner := .envHeap, volatile := [], kind := .object true, ty := .unknown }
+    born := 0, died := none, shared := true, owner := .envHeap, kind := .object true, ty := .unknown }
 
 def kBufMem : Mem :=
   { kMem with blocks := fun b => if b = 2 then some kBuf else kMem.blocks b, next := 3 }
@@ -1133,7 +1134,7 @@ theorem pq_keeps : KeepsInv LPQ cbE DZero [] pqMem pqLog 64 [] pqOps 0 0 := ⟨p
 def dSet : Mem := pqMem.pushView.recordRet.popView.recordRet.update 2 (Mem.setBytes dBlk 0 [.int 1])
 
 theorem d_write {A : Nat → Prop} : pqMem.pushView.recordRet.popView.recordRet.EnvOps A [.write 96 1] dSet :=
-  .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl .nil
+  .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (by writable_bytes) .nil
 
 theorem dSet_block {b : BlockId} {blk : Block} (h : dSet.blocks b = some blk) :
     (b = 2 ∧ blk = Mem.setBytes dBlk 0 [.int 1]) ∨ (b ≠ 2 ∧ pqMem.blocks b = some blk) := by
@@ -1238,13 +1239,13 @@ def gPend : Frame := .pending "g" [] [] intTy (.hole []) .ret K0 pAct
 fragment of a pointer to block 2. -/
 def epFrag : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0, alive := true,
-    addr := some (Mem.addrBound - 8), exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit,
+    addr := some (Mem.addrBound - 8), exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit,
     ty := fixTy (fxPtr (.mk .void {} none)) }
 
 /-- A live `char` object with no address, not shared. -/
 def epObj : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := fxChar }
+    exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := fxChar }
 
 /-- Shared objects filling `[1, 64)` and `[65, 2 ^ 47 - 8)`. -/
 def epLo : Block := { epObj with size := 63, ty := fxBytes 63, addr := some 1, exposed := true, shared := true }

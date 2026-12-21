@@ -61,7 +61,7 @@ def dQT : QualType := .mk (.float .double) {} none
 /-- `a`, a `double [2]` whose byte 0 was never written. -/
 def aBlk : Block :=
   { size := 16, align := 16, contents := fun j => if j = 0 then .undef else .int (BitVec.ofNat 8 j),
-    alive := true, addr := none, exposed := false, born := 0, died := none, kind := .object true, volatile := [],
+    alive := true, addr := none, exposed := false, born := 0, died := none, kind := .object true,
     owner := .unit, ty := fixTy (fxArr dQT 2) }
 
 /-- The memory before the read. -/

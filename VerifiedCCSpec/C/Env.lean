@@ -266,6 +266,15 @@ def Event.eraseLog (log : List Event) : List Event := log.map Event.erase
 @[simp] theorem Event.eraseLog_cons (ev : Event) (l : List Event) :
     Event.eraseLog (ev :: l) = ev.erase :: Event.eraseLog l := rfl
 
+/-- The block's kind as an `asm` block's contract sees it (`Mem.envView`),
+which does not see its declared type: an object of a `const` declared
+type (`constObj`) is read-only, as `Block.shKind` shows it to an
+external contract. -/
+def Block.viewKind (blk : Block) : BlockKind :=
+  match blk.kind with
+  | .object w => .object (w && !(match blk.ty with | .declared O => constObj O.type | _ => false))
+  | k => k
+
 namespace Mem
 
 /-- The environment's permitted operations, for an area `A` it may not
@@ -285,14 +294,14 @@ one; the ordinary access and sequencing rules still apply
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
-  | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
+  | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
       EnvOps A (m.update b (setBytes blk (a - base) [.int v])) ops m' → EnvOps A m (.write a v :: ops) m'
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvOps A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      EnvOps A ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops m' →
       EnvOps A m (.alloc a n :: ops) m'
   | free {m m' a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
@@ -305,22 +314,22 @@ constructors. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)
-  | writeBad {m a v ops} : (∀ b blk base, SharedAt m a b blk base → ¬ blk.isWritable) →
+  | writeBad {m a v ops} : (∀ b blk base, SharedAt m a b blk base → ¬ blk.WritableBytes (a - base) 1) →
       EnvBadOps A m (.write a v :: ops)
-  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
-      ∀ blk, (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
-      ¬ (ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a ∧
-        KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      ∀ blk, (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
+      ¬ (ValidAddr (m.alloc n 1 .unknown (.object true) .envHeap false).1 m.next blk a ∧
+        KeepsBound m ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
           { blk with addr := some a, exposed := true, shared := true }))) →
       EnvBadOps A m (.alloc a n :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvBadOps A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      EnvBadOps A ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvBadOps A m (.alloc a n :: ops)
   | freeBad {m a ops} : (∀ b blk, m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr ≠ some a) →
@@ -350,14 +359,14 @@ inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
       (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
       (¬ ∃ m', ExposeClosure [] m₁ m') → EnvPlaceFail A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvPlaceFail A m₁ ops → EnvPlaceFail A m (.read a v :: ops)
-  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
       EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvPlaceFail A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      EnvPlaceFail A ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvPlaceFail A m (.alloc a n :: ops)
   | free {m a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
@@ -382,10 +391,13 @@ and effective-type tags (`Block.ty`, `Block.eff`) are erased too: they
 are the semantics' record of the source's types, which an `asm` block
 does not see, and a startup memory may pick either of two compatible
 declarations' types for an environment object (`InitBlock.objEnv`), so
-a contract reading them could tell equal executions apart. -/
+a contract reading them could tell equal executions apart. Whether
+the declared type is `const` stays visible in the kind
+(`Block.viewKind`); compatible declarations agree on it (6.7.3p10). -/
 def envView (m : Mem) : Mem :=
   { m with extDefs := fun _ => none, handoffViews := [], retMasks := [],
-           blocks := fun b => (m.blocks b).map fun blk => { blk with ty := .unknown, eff := fun _ => none } }
+           blocks := fun b => (m.blocks b).map fun blk =>
+             { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } }
 
 /-- The environment's view does not depend on `extDefs`. -/
 @[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
@@ -472,11 +484,16 @@ inductive ArgView where
   deriving DecidableEq, Repr
 
 
-/-- What the block is, as a contract sees it (`ShKind`). -/
+/-- What the block is, as a contract sees it (`ShKind`): an object of a
+`const` declared type (`constObj`, the whole object read-only, C17
+6.7.3p6) is read-only to a contract, as its kind made it before the
+declared type carried it; an object with some `const` part only is
+writable, its `const` bytes refused write by write (`EnvOps.write`,
+`Block.WritableBytes`). -/
 def Block.shKind (blk : Block) : ShKind :=
-  match blk.kind with
+  match blk.viewKind with
   | .object w => .object w blk.owner
-  | .function _ _ => .function
+  | .function u name => .function u name
 
 namespace Mem
 
@@ -530,9 +547,9 @@ def sharedView (m : Mem) : SharedView where
   byte a v := ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = some v
   vaSlot a s := ∃ b B off u t gp fp bo o, m.shBlock? b = some B ∧ a = B.base + off ∧
     m.vaSlots b off = some (u, t, gp, fp, bo, o) ∧ s = ⟨u, t, gp, fp, (m.shBlock? bo).map (·.base + o)⟩ ∧
-    off < B.size ∧ B.kind ≠ .function
+    off < B.size ∧ ∀ uo x, B.kind ≠ .function uo x
   vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true ∧
-    off + 24 ≤ B.size ∧ B.kind ≠ .function
+    off + 24 ≤ B.size ∧ ∀ uo x, B.kind ≠ .function uo x
 
 /-- The shared view does not depend on `extDefs`. -/
 @[simp] theorem sharedView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :

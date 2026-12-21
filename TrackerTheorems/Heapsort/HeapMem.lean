@@ -135,13 +135,15 @@ structure HeapOK (blk : Block) : Prop where
   kind : blk.kind = .object true
   size : blk.size = 40000
   align : blk.align = 16
-  vol : blk.volatile = []
+  vol : blockVolFree blk = true
   shared : blk.shared = false
+  constFree : blockConstFree blk = true
 
 theorem HeapOK.setBytes {blk : Block} (h : HeapOK blk) (off : Nat) (bs : List AByte) :
     HeapOK (Mem.setBytes blk off bs) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6⟩
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
+  exact ⟨h1, h2, h3, h4, by simpa [Mem.setBytes, blockVolFree] using h5, h6,
+    by simpa [Mem.setBytes, blockConstFree] using h7⟩
 
 theorem HeapOK.isObject {blk : Block} (h : HeapOK blk) : blk.isObject = true := by
   simp [Block.isObject, h.kind]
@@ -269,7 +271,8 @@ alignment 4 (`t = 0`, the key; `t = 4`, the serial). -/
 theorem HeapHolds.slot (h : HeapHolds bh m a) {j : Nat} (hj : j < 5000) (t : Nat) (ht : t = 0 ∨ t = 4) :
     SlotAt m bh (8 * j + t) 4 4 := by
   obtain ⟨blk, hb, hok, -⟩ := h
-  exact ⟨blk, hb, readOK_heap hok hj t ht, by simp [Block.isWritable, hok.kind]⟩
+  exact ⟨blk, hb, readOK_heap hok hj t ht,
+    writableBytes_of_blockConstFree (by simp [Block.isWritable, hok.kind]) hok.constFree _ _⟩
 
 /-- **Arrays that agree below 5000** have the same heap bytes. -/
 theorem heapBytes_congr {a a' : Arr} (h : ∀ k, k < 5000 → a k = a' k) : heapBytes a = heapBytes a' := by

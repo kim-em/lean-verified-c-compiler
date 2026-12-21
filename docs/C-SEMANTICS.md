@@ -103,7 +103,7 @@ summarised here, not re-argued.
 | `EvalOrder.lean` | the node classes of the evaluation-order rules: the stores that may be deferred (`storeLhs`), the compound reads that may be early (`compoundLhs`), the nodes a pending store is lifted out of (`liftThrough`, `liftSeqd`), call-freedom (`exprEarlyOk`, `seqRestEarlyOk`), and the read-modify-writes (`rmwNode`) |
 | `Builtins.lean` | the unknown object size, the overflow predicates' range check, the contract shape of the checking functions (`Contract.chk`) |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
-| `Volatile.lean` | an object's volatile bytes (`volRanges`, `VolHit`) |
+| `Volatile.lean` | the byte ranges of a type's volatile subobjects (`volRanges`), for the named branch of `VolTouch` |
 | `Atomic.lean` | atomic operations under the sequential semantics (`AtomicStep`, the atomic memory operations, the labels the concurrency milestone refines) |
 | `Step.lean` | statements, calls, returns, volatile accesses, atomic operations, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
@@ -193,7 +193,7 @@ also with a floating computation type: *Floating compound assignment and
 `nullptr_t` loads, stores and comparisons (*Small constructs*), and `call` (direct, through a function pointer, internal or external);
 also `compoundLit` and `stmtExpr`, with the refusals of *Compound
 literals and statement expressions* (the intake still rejects both
-nodes), and structure and union values (lvalue conversion, assignment,
+nodes, but for a statement expression at statement position), and structure and union values (lvalue conversion, assignment,
 arguments and results: *Structures and unions as values*; the intake
 does not accept them yet).
 Statements: `expr`, `init` (scalar stores into the object, an element or
@@ -335,7 +335,7 @@ parameters and, since #868, `double` trailing arguments, `slice.call`,
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
 those with a floating computation type have none yet), compound literals and
-statement expressions in the intake (the semantics has their rules: *Compound literals and statement
+statement expressions other than at statement position in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
 intake refuses them). Thread-local storage has its semantics (*Thread-local
@@ -404,13 +404,13 @@ Generalisations of the spike, each needed by C:
   (an external object or function, static storage), or to the environment
   as an object it allocated (`envHeap`), which only the environment may
   free.
-* **Volatile bytes** (`Block.volatile`, milestone 4). The byte ranges of
-  the block that belong to a volatile-qualified subobject of the object
-  defined there (`volRanges`). An access through a non-volatile lvalue
-  that does not name its object (through a pointer) and touches one is
-  undefined (6.7.3p6); one that names its object (`u.i`) is decided by
-  the designation instead (*Volatile accesses*).
-  Every allocation sets them; there is no default.
+* **Volatile bits** (`Block.VolatileAt`, of the block's declared type,
+  `Block.ty`). A bit is volatile when every leaf of the declared type
+  holding it is volatile-qualified (`C.VolatileAt`). An access through a
+  non-volatile lvalue that does not name its object (through a pointer)
+  and touches one is undefined (6.7.3p6, `Block.VolBits`); one that names
+  its object (`u.i`) is decided by the designation instead (*Volatile
+  accesses*). A block without a declared type has none.
 
 ### Lazy addresses, exposure, placements
 
@@ -1294,16 +1294,20 @@ decision 72).
 An access is defined only through a pointer into a live object, in
 bounds, aligned (above): otherwise undefined (6.5.3.2p4: invalid pointer;
 6.2.4p2: object outside its lifetime; TS 6010: empty provenance). A store
-also needs a writable object: modifying an object defined with a
-`const`-qualified type is undefined (6.7.3p6), through any lvalue. Objects with static
-storage are read-only when their declared type, or for an array its
-element type, is `const`-qualified (`objKind`, `constObj`), the units'
-definitions and the environment's objects alike: the frontend's
+also needs the bits it writes writable: modifying an object defined with a
+`const`-qualified type is undefined (6.7.3p6), through any lvalue. A store
+asks it of each bit it writes (`Block.WritableAt`): a bit is read-only
+when every leaf of the block's declared type holding it is `const`
+(`Block.ConstAt`), so an object whose declared type, or for an array its
+element type, is `const`-qualified is read-only at every bit. Objects with
+static storage are `object true` blocks typed by their definition, and an
+object no unit defines is read-only storage (`object false`) when every
+declaration of it is `const` (`InitBlock.objEnv`): the frontend's
 `GlobalVar.readOnly` says where an initialised definition is placed, not
 whether C lets it be modified, and is false for a tentative
 `const int x;` and for `extern const int y;`
-(`tentative_const_readonly`, `extern_const_readonly`); automatic objects and parameters are read-only when their type, or for an
-array its element type, is `const`-qualified (`localKind`, `constObj`), so
+(`tentative_const_readonly`, `extern_const_readonly`); automatic objects and parameters are read-only, by their declared type, when it, or for an
+array its element type, is `const`-qualified (`Block.ConstAt`), so
 `const int x = 1; *(int *)&x = 2;` is undefined (`const_local_readonly`,
 `const_param_readonly`). Their initial value is written by initialisation
 (`Mem.Initialise`: a store that may write a read-only object, used by
@@ -1786,15 +1790,16 @@ either position, in any memory (`memcpy_zero_addr_ub`). The source must be valid
 (`memcpy_zero_null_src_ub`), and the destination writable: a pointer to
 storage that cannot be modified is an invalid argument for the builtin's
 `void *` destination (7.1.4p1), even when nothing is written
-(`memcpy_zero_readonly_ub`). The check is of the block, so a
-`const` member of a writable object passes it: `memcpy((void *)&s.x,
-&src, 0)` for `struct { const int x; int y; } s` has a step, though
-7.1.4p1 and 7.24.1p2 still ask for a destination in modifiable storage. A
-nonempty copy checks only the block too (`Red.memcpy`,
-`blkd.isWritable`), so `memcpy((void *)&s.x, &src, sizeof s.x)` changes
-the `const` member, where 6.7.3p6 makes it undefined (the intake's
-refusal of `const` members limits reachability, not the semantic
-difference). <a id="c17-6"></a>*More defined than C17 (6.7.3p6): forbids* discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`). <a id="c17-7"></a>*More defined than C17 (7.1.4p1, 7.24.1p2): forbids* using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4). A nonempty copy picks the upper block of
+(`memcpy_zero_readonly_ub`). The check is of the block (`Mem.ZeroDst`):
+its kind, and whether every bit of it is `const` (`Block.ConstAt`), so a
+`const` object fails it, but a `const` member of a writable object passes
+it: `memcpy((void *)&s.x, &src, 0)` for `struct { const int x; int y; } s`
+has a step (the pointer also designates `s`, and the model does not know
+which subobject it designates), though 7.1.4p1 and 7.24.1p2 ask for a
+destination in modifiable storage. A nonempty copy asks writability of every byte it
+writes (`Red.memcpy`, `Block.WritableBytes`), so `memcpy((void *)&s.x,
+&src, sizeof s.x)` into a `const` member is undefined, as 6.7.3p6 makes
+it (the intake's refusal of `const` members, #222, limits reachability). <a id="c17-6"></a>*More defined than C17 (6.7.3p6): forbids* discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`). <a id="c17-7"></a>*More defined than C17 (7.1.4p1, 7.24.1p2): forbids* using a zero-length copy's `const`-member destination to discard the path (PR 3 judges the destination by its whole block, undefined only when every bit of it is `const`, so a pointer to a `const` member of a block with a writable bit passes; decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4). A nonempty copy picks the upper block of
 each ambiguous operand (`memcpy_commits_amb`, with the two operands the
 casts of two boundaries of three adjacent exposed objects,
 `chain_casts`). Any
@@ -1819,8 +1824,8 @@ with `p + k`, `&p[k]` and `&*p` taken as what `p` points to, so `a + 0`,
 `memcpy_nested_element_array`; so a copy from `&u.i` beside a volatile `u.v` is defined,
 `memcpy_member_not_volCopy`, and one of `s.a`'s bytes from `&s` meets no
 volatile member of `s`, while one byte of `volatile int a[1]` meets `a`,
-`memcpy_named_partial`, `memcpy_named_one_byte`; otherwise by the bytes,
-`VolHit`) is undefined, whatever the operands' pointer types: the
+`memcpy_named_partial`, `memcpy_named_one_byte`; otherwise by the bits,
+`Block.VolBits`) is undefined, whatever the operands' pointer types: the
 rule judges the bytes the copy reads and writes, through a pointer
 converted at the call or already a `void *` or `const void *`
 (`RedUB.volCopy`, `memcpy_volatile_dst_ub`, reached from the call in
@@ -2336,13 +2341,12 @@ complete object (the block), not by the member: `&s.a[0] + 3` may reach
 the next member. 6.5.6p8 bounds an element pointer by its array, so this
 is more defined than C, which only restricts the compiler. <a id="c17-14"></a>*More defined than C17 (6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2): forbids* field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow.
 
-**Writability.** A structure with a `const` member is a writable object
-(`objKind`: only a `const`-qualified object type is read-only, 6.7.3p6),
-which would make a store to the `const` member through a pointer
-(`*(int *)&s.k = 1`, undefined by 6.7.3p6) defined. Such structures and
-unions, with a `const` member at any depth, are therefore outside the
-intake (`Slice.memberOk`), until the semantics tracks `const` per
-member. <a id="c17-15"></a>*More defined than C17 (6.7.3p6): forbids* assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of docs/design/C17-PROFILE.md make the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2).
+**Writability.** A store is defined only on bits that the block's
+declared type does not make `const` (`Block.WritableAt`, `ConstAt`,
+6.7.3p6), so a store to a `const` member through a pointer
+(`*(int *)&s.k = 1`) is undefined. Structures and unions with a `const`
+member at any depth are still outside the intake (`Slice.memberOk`),
+until a later intake PR lifts that refusal. <a id="c17-15"></a>*More defined than C17 (6.7.3p6): forbids* assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the per-bit writability of docs/design/C17-PROFILE.md (PR 3c) makes the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2).
 
 **Alignment checks.** The checked branch of `Conv.ptrToPtr` (a
 pointer-to-pointer conversion not from `void *` and not one that only
@@ -2565,7 +2569,7 @@ static structure with such a member, `struct S { int m[2][3]; int x; } g
 | a checked conversion (`Conv.ptrToPtr` from an object pointer other than `void *`, not adding only qualifiers; an identity cast, `Conv.castPtr`, checks none) to a pointer to an array of arrays (`(int (*)[2][3])(char *)p`) is undefined unless the pointer is aligned for the element type at its innermost depth and for every alignment the frontend keeps along the type (`ptrAlign`; a conversion from `void *` is not checked, as for any pointer type: *Alignment*), a structure or union there included (its table entry's alignment, as for a pointer to a structure: *Structures and unions*, *Alignment checks*) | 6.3.2.3p7 | `Conv.ptrToPtr`, `ptrAlign`, `rowAlign` |
 | `p - q` of row pointers counts rows, and is undefined unless the distance is a whole number of rows | 6.5.6p9 | `Red.ptrDiff` (the frontend's scale) |
 | `sizeof a`, `sizeof a[0]`: integer constants | 6.5.3.4p2 | the frontend folds them |
-| `const int a[2][3]` is a read-only object, automatic or static | 6.7.3p6, p9 | `constObj`, `localKind`, `objKind` |
+| `const int a[2][3]` is a read-only object, automatic or static | 6.7.3p6, p9 | `Block.ConstAt` of the declared type, `Block.WritableAt` |
 | initialisers: the frontend resolves brace elision and designators (`[1][2] = 5`, `[0] = {1, 2}`, `[1][0].x = 3`) into one step per scalar or zeroed subobject, with its path; the path of `[i][j]` is `i` rows and `j` elements in | 6.7.9p6, p17–p21 | `subobject` (recursively through elements and members), `Step.initStore`, `Step.initZero` |
 | an automatic array of arrays of structures or unions is zeroed whole before its steps, as a one-dimensional one is | 6.7.9p21, 6.2.6.1p6, p7 | `holdsComp`, `Step.initAgg` |
 | a zero step over an array of arrays of volatile scalars splits into one per element, recursively, down to the scalars' volatile writes (a volatile structure or union element has no rule, as one-dimensionally: *Volatile accesses*) | 6.7.9p10 | `Step.initZeroSplit`, `Step.initZeroVol`, `hasVolatile` |
@@ -2743,7 +2747,7 @@ them yet.
 | lvalue conversion of a complete structure or union: its bytes, with the checks of a scalar access (a live object, in bounds, aligned for the type, not empty provenance, no unsettled side effect on the object in the designator's evaluation, `s[s[0].x++]`) | 6.3.2.1p2, 6.2.6.1p4, p6, 6.5p2 | `Red.loadAgg`, `Mem.LoadAgg`, `WriteClash` |
 | simple assignment: the right operand's bytes are stored; the value is the stored value | 6.5.16.1p2, 6.5.16p3 | `Red.assignAgg`, `Mem.StoreAgg` |
 | storing a structure or union value (assignment, initialisation, a parameter): its padding bytes take unspecified values, so an indeterminate one is stored as some byte | 6.2.6.1p6 | `PadStore`, `PadAt` |
-| assignment to a read-only object: undefined | 6.7.3p6 | `Mem.StoreAgg` (`isWritable`) |
+| assignment to a read-only object: undefined | 6.7.3p6 | `Mem.StoreAgg` (`Block.WritableBytes`) |
 | assignment from an object that overlaps the left one, not exactly: undefined, also through `?:` and the comma (`u.a = (0, u.b)`); `s = s` is defined; not when the value passes through a non-lvalue with an array part, which refers to an object of temporary lifetime | 6.5.16.1p3, 6.2.4p8 | `AggSrcOverlap` (the right operand's footprint ends with the read its value comes from), `TmpFp`, `tmpMark` (a value through a temporary ends with a mark, so no read is found: `cond_tmp_branch`, `cond_lvalue_branch`) |
 | a whole access touches every byte (one access of size 1 per byte), so it overlaps every member: an unsequenced access to a member conflicts with it if one of the two writes (two reads, as in `f(s, s.x)`, do not); a whole read also reads every bit, as bit-field accesses number them, and a whole write writes every bit, so it conflicts with an unsequenced access to a bit-field member if one of the two writes (`g(s, s.b = 1)`, `g(s = t, s.a)`; a bit-field access has no byte entries) | 6.5p2 | `aggTouches`, `aggBits`, `aggBitWrites`, `NoConflict`, `WriteClash` |
 | GNU's cast of a structure or union to its own type (`(struct S)s`): the value, unchanged, from an object of temporary lifetime when the type has an array part (`TmpFp`, so `u.a = (struct S)u.b` is no inexact overlap); of the missing value of a call: undefined | 6.5.4p2 (constraint, GNU extension), 6.2.4p8, 6.9.1p12 | `Red.castAgg` |
@@ -5393,11 +5397,11 @@ typedef that sets no bound (*Excluded* below).
   allocated and given to the array in the activation (6.2.4p7: the
   lifetime begins at the declaration, not at the block's entry). Its
   contents are indeterminate (6.7.9p10), it is read-only if the element
-  type is `const` at any depth (`vlaKind`, `vlaConst`, 6.7.3p9;
+  type is `const` at any depth (`Block.ConstAt` of the instantiated type, 6.7.3p9;
   `vla_alloc_const_readonly`, `vla_alloc_const_2d`), the bytes of its
-  volatile-qualified elements are volatile (`volRanges`, of the exact
-  size, as for any automatic object, *Volatile accesses*;
-  `vla_alloc_volatile_ranges`; the extra byte of an array of no bytes,
+  volatile-qualified elements are volatile (`Block.VolatileAt` of the
+  instantiated type, as for any automatic object, *Volatile accesses*;
+  `vla_alloc_volatile_bits`; the extra byte of an array of no bytes,
   `vlaBytes`, is no element's and is not volatile,
   `vla_alloc_empty_volatile_none`), and its
   alignment is `vlaAlign al = max al 16`. **Model choice:** the System V
@@ -6048,9 +6052,17 @@ above.
 
 The semantics gives rules to compound literals (C17 6.5.2.5) and to GNU
 statement expressions (GCC's manual, *Statement Exprs*) ahead of the
-compiler. The intake still refuses every `compoundLit` and `stmtExpr`
-node (`Slice`, `slice.expr`), so no proof uses these rules yet, and no
-program the intake accepts reaches the states they leave stuck. A
+compiler. The intake still refuses every `compoundLit` node, and every
+`stmtExpr` node (`Slice`, `slice.expr`) but one at statement position
+(`Frontend.Stmt.voidStmtExpr?`): the whole of an expression statement,
+alone, under a conversion to `void`, or as the right operand of a comma
+whose left operand is a `(void) sizeof` constant (glibc's `assert` in a
+GNU dialect), with no objects and no value, whose statements have no
+label, jump, declaration or `switch` (`seStmtOk`; `slice.stmt-expr`).
+Such a statement runs by `Step.stmtExprS`, its statements and
+`Step.stmtExprVoid`, which the proofs use; no other rule of this
+section is reached by a program the intake accepts, nor any state they
+leave stuck. A
 file-scope literal has no such node: the frontend lowers it to a static
 object and an address initialiser, which the intake checks as globals
 and the existing startup semantics initialises (*Storage*, below). That
@@ -6330,7 +6342,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   unsequenced: the footprint of the steps already taken sits in the
   `.seqd` node, which `KidsConflict` does not compare with the store in
   progress. So `(int[2]){i++, i++}` is defined (`lit_inits_no_conflict`).
-* **`const`.** A `const` literal's block is read-only (`localKind`). Its
+* **`const`.** A `const` literal's block is read-only by its declared type (`Block.ConstAt`). Its
   initialisation is no modification. A later store through a pointer to
   it is undefined (6.7.3p6; `lit_const_init`). *Model choice:* 6.5.2.5p7
   allows const literals with equal values to share storage. Here every
@@ -6390,9 +6402,10 @@ the intake and the semantics. Strict C17 rejects it at file scope
     the overrides leave no such read.
   * A literal of a structure or union type, not `const` itself, with a
     `const` member at any depth (`ConstPart`; `lit_const_member_stuck`).
-    Writability is tracked per block (`localKind`), so a store to that
-    member through a cast pointer would not be undefined, as 6.7.3p6
-    makes it.
+    The literal's initialisation keeps its `constObj` guard until the
+    intake lifts #222 (writability is now tracked per bit,
+    `Block.WritableAt`, so a store to that member through a cast pointer
+    is undefined, as 6.7.3p6 makes it).
 
 ### Statement expressions (`Step.stmtExprS` to `Step.gotoInUB`)
 
@@ -6551,8 +6564,10 @@ the intake and the semantics. Strict C17 rejects it at file scope
   `Step.initS` and keeps its old bytes until the steps write them, so an
   initialiser that reads an element not yet written sees the earlier
   value, not zero. So
-  when the intake accepts statement expressions, `slice.goto-reinit` must
-  cover jumps inside them (`Step.gotoInS`) too.
+  when the intake accepts labels in statement expressions (it refuses
+  them at statement position, `slice.stmt-expr`, and every other
+  statement expression), `slice.goto-reinit` must cover jumps inside
+  them (`Step.gotoInS`) too.
 * **Jumping in** (GCC: not permitted), by `goto` or by a `switch`'s
   `case` or `default` label, is refused by the frontend
   (`stmt.jump-into-stmt-expr`; `frontend_stmt_expr_jump_into`). So no
@@ -7508,25 +7523,15 @@ object or the member declared `volatile`, so `s.f` sharing a byte with
 a volatile `s.v` touches nothing), `bf_vol_read_ub`,
 `bf_member_not_touch`, `bf_shared_byte`; a whole read or assignment
 of a structure or union through an lvalue of a type without a volatile
-part (`Red.loadAgg`, `Red.assignAgg`), judged at the bytes
-`aggCopyRanges` gives (the volatility check's ranges: `Mem.LoadAgg` and
-`Mem.StoreAgg` copy all `sizeof` bytes, a flexible array member's
-within them too, 6.7.2.1p25), which leave out a flexible array
-member's bytes, whose elements the assignment need not copy, also in a
-structure that is a union's member (6.7.2.1p18, `aggCopyRanges`,
-`agg_vol_flex_not_ub`); for a union, a member that is an unnamed
-bit-field gives no bytes (6.7.2.1p12, `aggCopy_unnamed_bitfield`), and a
-named one only the bytes its bits are in (`aggCopy_named_bitfield`),
-while a structure, a union's member or not, gives its whole extent up to
-any flexible array member, bit-fields' unused bits and unnamed
-bit-fields included (the bytes are judged by `VolHit` when the lvalue
-names no object), judged, when the lvalue names an object
+part (`Red.loadAgg`, `Red.assignAgg`), judged, when the lvalue names an object
 that holds the copy, by that object alone (`VolTouchAgg`: whether it
 or one it is in is defined `volatile`; a member's volatile part is a
 volatile part of the copy's type, which the rule excludes, so `v = u`
 for a `union { struct { char a, b; volatile unsigned char tail[]; } s;
 unsigned i; } u` is defined, though `i`'s bytes meet `s.tail`'s,
-`agg_vol_union_member_not_ub`), otherwise by the bytes, and for an assignment only of a
+`agg_vol_union_member_not_ub`), otherwise by its candidate referents
+(`Block.VolAggAt`, below: a structure with a volatile flexible array
+member is no volatile candidate, `agg_vol_flex_not_ub`), and for an assignment only of a
 type with a known layout (`LaidOut`, as `AggNodeIn`; another stays a
 refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` structure that
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a
@@ -7577,7 +7582,7 @@ its compatible type's size, `nameSize`, so `*(unsigned char *)&u.e` for
 `union { enum E e; volatile long v; } u` is a byte of `u.e`,
 `enum_member_designation`; not `extern struct S s;` with `S` incomplete
 there, whose bytes another unit's definition may make volatile, so that
-an access through it is judged by the bytes, `memcpy_incomplete_global`,
+an access through it is judged by the bits, `memcpy_incomplete_global`,
 a test of the predicate on a block it is given: `Linked.WF.objTypes`
 refuses a unit that uses such a declaration, `DeclTypeOK`, so no linked
 program starts with one),
@@ -7585,177 +7590,178 @@ and the access lies in the
 bytes of the instance of that object it falls in,
 that is decided by designation: the object,
 an object it is a member of, or one of its own subobjects is declared
-`volatile` (from the declarations and the composite table; a subobject's
-bytes count where the block's are volatile too, `VolHitIn`, since the
-block's mask comes from the defining unit, and a compatible declaration
-elsewhere may lay out a flexible array member differently: `tail[1]`
-against `tail[]`, `named_block_mask`). So for
+`volatile` (from the declarations and the composite table; a
+subobject's bits count where the block's declared type makes them
+volatile too, `Block.VolBits`, since the block's type comes from the
+defining unit, and a compatible declaration elsewhere may lay out a
+flexible array member differently: `tail[1]` against `tail[]`,
+`named_block_mask`). So for
 `union { volatile int v; int i; } u;`, `u.i = 1` touches nothing, as
 6.5.2.3p3 has `u.i` designate `i` (`union_member_not_touch`,
 `union_member_write_not_volObj`; `arrow_member_not_touch`,
 `subscript_member_not_touch`, and `global_member_designation` for a
 global), and neither does `n.s.a` for a
 structure `s` with a volatile member in a union `n`
-(`nested_member_not_touch`). Otherwise the lvalue is through a pointer
+(`nested_member_not_touch`). A character access that overlaps a
+volatile member's bytes is undefined, also through the address of the
+non-volatile object containing it: `*(unsigned char *)&s` for `struct S
+{ volatile int v; int i; } s` reads a byte of `v`, and so refers to an
+object defined `volatile` through a non-volatile lvalue (6.7.3p6).
+Otherwise the lvalue is through a pointer
 (`*p`, `p[i]`, `p->f`), and the memory keeps no more of what the pointer
 designates than its block and offset, or the access leaves the named
 object's bytes (`s.a[1]` for `struct { int a[1]; volatile int v; } s`
-reaches `v`, `subscript_out_of_array_touch`), so it is decided by the
-bytes:
-each block records the byte ranges of its volatile-qualified subobjects
-(`Block.volatile`, from `volRanges`, `VerifiedCCSpec/C/Volatile.lean`:
-all of an object of volatile type, each element's ranges in an array,
-arrays of arrays included, each member's at its offset in a structure or
-union, nested ones included, a member of a floating, complex or atomic
-type sized by its storage whether or not its values are modelled
-(`volRanges_long_double`, `volRanges_complex_enum`), a volatile member of
-an enumerated type, whose size the table at hand does not give, taking
-the bytes up to the next member, its padding included; a flexible array
-member having the whole elements that fit, 6.7.2.1p18,
-`volRanges_flexible`, and an array of volatile enumerated elements, whose
-size the table at hand does not give, all its bytes (a flexible one,
-every byte to the structure's end, `volRanges_flexible_enum`); ranges that meet are joined, across array elements
-too, `volRanges_adjacent`, `volRanges_elements_join`; the ranges of a union's members are merged,
-and those of the structures and unions the object holds are computed
-once each on an acyclic table, from the type asked for, `volTable`, `compMemo`; for the fallback on a synthetic cyclic table see `volTable`), and an access of one or more bytes that intersects
-one (`VolHit`) is undefined: `*(int *)&v` for `volatile int v`, or
-`*(char *)&v`, read or written (`cast_read_vol_wrong`, from the
-expression, with `cast_read_plain_steps` for a plain `int v`;
-`vol_obj_nonvol_read_ub`,
-`vol_obj_nonvol_write_ub`); for `struct { int a; volatile int v; } x;`,
-`*(int *)&x.v` (`vol_member_nonvol_read_ub`), but not `x.a`
-(`other_member_read_not_volObj`); an access straddling into `v`
-(`straddle_hit`); `*(int *)&u.v` and `*(int *)&n.s.v`
-(`union_vol_ptr_ub`, `nested_vol_ptr_ub`). This is stricter than C17 in
-five cases: a non-volatile access through a pointer to bytes that a
-union's non-volatile member shares with a volatile member, as in
-`int *p = &u.i; *p = 1;`, is undefined here, where C makes it defined
-(`union_ptr_residual_ub`), and so is a whole copy through a pointer of a
-union whose ordinary member shares bytes with another member's volatile
-flexible array member, `v = *p` with `p = &u`, which leaves that member
-out (6.7.2.1p18; `union_ptr_copy_flex_bytes`; reject test
-`tests/intake/reject/union-flex-volatile-copy.c`); so is a `memcpy`
-or overflow-builtin operand converted from `&u`, which names the whole
-union, `addrObjP` having no composite table to pick a member
-(`__builtin_memcpy((int *)&u, &j, 4)`, `memcpy_union_cast_whole`; reject test `memcpy-union-whole.c`), or
-converted from `&m` of a member to a pointer to the structure or union it
-is in, which names nothing, `addrObjP` not knowing the member's offset
-(`(struct fs *)&u.s.x`, `first_member_deref_back`), or from a pointer to
-a structure or union to a pointer to another one, which may be the
-enclosing or an inner object (`(union fsu *)&u.s`), and an
-access through a conversion to a pointer to an enumerated type's
-compatible type, which `sameObjTy` keeps apart (`*(unsigned int *)&u.e`,
-6.7.2.2p4, 6.5p7, `enum_compat_cast_bytes`; the slice keeps enumerated
-members out, `tests/intake/reject/union-enum-compat-cast.c`); the designation follows a pointer only
-through conversions, `&*`, `+ 0` at a `void *` or character pointer,
-the right operand of a comma expression (`comma_designation`) and a
-conversion of `&s`, for a structure or union `s`, to a pointer to the
-type of its initial member, or its initial member's, and so on (6.7.2.1p15,
-`firstMemberObj`; `first_member_designation`, also through a volatile
-initial member, `first_member_volatile`, through `&*&s`, a qualification
-conversion in between and of an array of structures decayed, also plus a
-constant, `first_member_deref_back`, `first_member_decay_zero_width`,
-and through `+ 0`, `first_member_add0_back`,
-a zero-width bit-field skipped, p12), or for a union to the type of
-the one member, or member of a member, that has it (p16; with two, as
-`(int *)&u` for `union { struct { int x; } s; volatile int v; } u`, by
-the bytes, `union_cast_ambiguous_bytes`), and a conversion of `&m`, for a
-member `m` at the start of its structure or union, to a pointer to the
-type of that structure or union, or of one it is the initial member of
-(`parentObj`; `((union fsu *)&u.s)->s.x` is `u.s.x`, `first_member_deref_back`),
-so `*(int *)((unsigned char *)&u.i + 1 - 1)` is judged by the bytes too
-(`char_trip_arith_bytes`; reject test
-`tests/intake/reject/union-volatile-char-arith.c`); so is such an access through a subscript
-with an index that is not a constant inside an element picked by
-another (`s[i].a[j].i`), which the bytes of the access do not
-determine: `s[1].a[0]` and `s[0].a[2]` may share them, and the second
-is out of `s[0].a` (`nested_subscript_bytes`); and a character access through a pointer to
-the padding after a volatile member of an enumerated type, or after the
-last whole element of a flexible array of them, is too, and in a union
-through one to any byte past such a member, which takes the union's
-every byte (`union { volatile enum e x; unsigned char b[16]; }`,
-`volRanges_union_enum`; reject test
-`tests/intake/reject/union-volatile-enum-member.c`); so is a
-bit-field access through a pointer, `p->f` for `struct { unsigned f : 3;
-volatile unsigned v : 3; }`, whose byte `v` shares (`BFTouch`: the bytes
-do not tell bits apart; `s.f`, named, is judged by the field); and so is
-an `asm` statement's register output stored after the block
-(`Step.asmRetVolUB`, by the bytes: the destinations keep no lvalue), `u.i`
-of a union with a volatile member; and so is a character access through
-a cast of a union's own address, `*(unsigned char *)&u` for `union {
-unsigned char c; volatile int v; }`, which 6.7.2.1p16 lets read `u.c`:
-`convAcc` takes the character cast before `ptrObj` can pick the member,
-so the access is judged by the union's bytes (reject test
-`tests/intake/reject/union-char-cast-member.c`). No program the intake accepts reaches
-any of the six: each needs a volatile member of
-a structure or union, which `Slice.memberOk` refuses wherever the
-structure or union is used (an object of it, `Slice.checkCompObj`; a
-member access, `Slice.checkMember`; pointer arithmetic on a pointer to
-it). Foreign storage is the only other way to hold one: an object of
-the environment with a linked symbol has the volatile bytes its
-declarations in our units give (`InitBlock.objEnv`), used or not. The
-intake checks the used ones; an unused one (say `struct S; extern
-struct S g;`, left unused) is compatible with a checked one
-(`Linked.WF`, 6.2.7p1-2), and since it may be incomplete, whose members
-`C.CompMatch` does not compare, the intake refuses an incomplete table
-entry that lists members (`Slice.checkIncomplete`), so it contributes
-no volatile byte either; untracked foreign storage (a
-foreign unit's private static, `EnvStatic`, and a block announced by
-`EnvOp.alloc`) has none (tests `tests/intake/reject/union-volatile-member.c`,
-`union-volatile-member-ptr.c`, `union-volatile-char-arith.c`, `nested-union-volatile.c`,
-`struct-volatile-enum-member.c`, `union-volatile-enum-member.c`, `flexarray-volatile-enum.c`,
-`union-flex-volatile-copy.c`,
-`struct-volatile-bitfield-ptr.c`; the intake refuses every `asm`
-statement too, `asm-volatile-union-output.c`). A slice
-that admits volatile members must remove them first. *Less defined than C17 (6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7): kept out by* `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c). The
-slice keeps enumerated types out of structures and unions
-(`Slice.memberOk`). A volatile bit-field has the bytes its bits are in,
-from the frontend's layout of its storage unit (`volRanges_bitfield`):
-the ranges identify the bytes for the overlap check, so a character
-access to one of them that the model judges by its bytes is undefined,
-also where the byte holds another bit-field's bits, while a named
-access whose designation the model recovers (`u.c` of a union with
-such a bit-field) is judged by that designation (`VolTouch`, 6.5.2.3p3,
-6.7.3p6 (C17 p7)); an unnamed bit-field is padding, not a
-member (6.7.2.1p12), and has no volatile bytes, whatever its type
-(`volRanges_unnamed_bitfield`). The intake refuses volatile members (`Slice.memberOk`) of the
-structures and unions it checks (an unused table entry's members are not checked for
-volatile, though `Slice.checkIncomplete` scans the whole table), so no compiled
-program's modelled storage reaches these cases. The ranges are set at each allocation from the declared
-type, with no default: `AllocLocals` and `BindParams` (`volRanges` of
-the object's or parameter's type); the startup blocks
-(`InitBlock.objUnit`, of the definition's type; `objEnv`, those of
-each declaration's, since compatible declarations have the same
-qualifiers, 6.7.3p10; a function's block and a string literal's,
-`StrBlock`, have none); a thread's instances of the thread-local objects
-(`Linked.tlsBlockOf`, of the definition's type, as `InitBlock.objUnit`;
-`TlsInstance`, a copy of the startup block's, also for the environment's
-objects); the environment's
-own static storage (`EnvStatic`) and its allocations (`EnvOp.alloc`),
-which have no declared type in the units, have none; so has an
-`EnvOp.alloc` that announces a foreign static (*Foreign static storage
-exposed through a call*), even one defined `volatile`, whose access
-through a non-volatile lvalue is then not undefined here, as 6.7.3p6
-makes it. Of the objects
-of static storage, the bytes are recorded for those with a startup
-block of ours: a linked symbol (`Linked.syms`: those our units define,
-or declare and use by name; the bytes are those the declarations' types
-give; a program whose unit uses a declaration `extern struct S s;`
-with `S` incomplete there, `&s` included, does not link,
-`Linked.WF.objTypes`, `DeclTypeOK`, so no such access runs; the storage
-that does run without the volatile bytes it may have is the
-environment's, below), or a string literal of our units
-(`Linked.strs`, `StrBlock`, with an empty mask: a string literal is
-not `volatile`); every other static object is the
-environment's storage, whatever type it is defined or declared with
-(automatic objects, locals and parameters, are ours and have their
-ranges, above). So if a foreign unit defines `static volatile int v` and
-passes `(int *)&v` to ours, a read through that pointer is not undefined
-here, as 6.7.3p6 makes it, and neither is one when a unit declares
-`extern volatile int v;` but reaches `v` only through a pointer foreign
-code passes it, so that `v` has no symbol in the link: the semantics
-sees no block of ours for the object, and this case is outside its
-volatile check. <a id="c17-60"></a>*More defined than C17 (6.7.3p6): forbids* treating a non-volatile access to a volatile object in storage the semantics records no range for (foreign static storage, `EnvOp.alloc` blocks) as unreachable. A volatile access
+reaches `v`, `subscript_out_of_array_touch`), or the named object's type
+has no layout in its unit (`hasLayout`), so it is decided by the bits
+(`Block.VolBits`): the access touches a volatile object when a bit it
+accesses (all eight of each of its bytes; for a bit-field, the field's
+own bits, `bfMask`) is volatile at every leaf of the block's declared
+type that holds it (`Block.VolatileAt`, `C.VolatileAt`,
+`VerifiedCCSpec/C/Layout.lean`; the leaves, `C.Leaf`, are the scalar
+subobjects, the bit-fields, a structure's padding and a union's bytes
+outside a member, each with the qualifiers it inherits, 6.2.6.1p4-p7,
+6.7.3p7). The named branch asks the same of the bits it finds in the
+named object's volatile subobjects (`volRanges` of its type,
+`VerifiedCCSpec/C/Volatile.lean`), since the block's type is the
+defining unit's and a compatible declaration elsewhere may lay out a
+flexible array member differently (`tail[1]` against `tail[]`,
+`named_block_mask`). Each block has its declared type from its
+allocation (`Block.ty`, *Typed blocks*), with no default: the object's
+or parameter's type (`AllocLocals`, `BindParams`; a variable length
+array's instantiated type, `vla_alloc_volatile_bits`, whose extra byte
+of an array of no bytes is no element's and is not volatile,
+`vla_alloc_empty_volatile_none`), the definition's for a startup block
+(`InitBlock.objUnit`) or a declaration's for one the environment defines
+(`objEnv`; compatible declarations have the same qualifiers, 6.7.3p10),
+the definition's for a thread's instance of a thread-local object
+(`Linked.tlsBlockOf`, `TlsInstance`); a function's block, a string
+literal's and `main`'s argument storage have none (`untyped`), and the
+environment's own static storage and allocations have no type the units
+give (`EnvStatic`, `EnvOp.alloc`: `unknown`), so no bit of theirs is
+volatile. So `*(int *)&v` for `volatile int v`, or `*(char *)&v`, read
+or written, is undefined (`cast_read_vol_wrong`, from the expression,
+with `cast_read_plain_steps` for a plain `int v`;
+`vol_obj_nonvol_read_ub`, `vol_obj_nonvol_write_ub`); for `struct { int
+a; volatile int v; } x;`, `*(int *)&x.v` (`vol_member_nonvol_read_ub`),
+but not `x.a` (`other_member_read_not_volObj`); an access straddling
+into `v` (`straddle_hit`); and `p->g` for a volatile bit-field `g`, but
+not `p->f` for a plain one beside it in the same byte
+(`bf_vol_field_ptr_ub`, `bf_beside_vol_ptr_defined`). In a union whose
+members are all volatile, or a volatile union, every leaf is volatile
+(`union_wholly_volatile_ptr_ub`). A whole structure or union copy whose
+lvalue names nothing is judged by its candidate referents
+(`Block.VolAggAt`): the declared structures and unions of the copy's
+size at its offset, or, with none, the declared objects that contain
+the copy; it is undefined when there is a candidate and every one is
+volatile (`agg_vol_member_ptr_ub` for `*(struct I *)&s.m` with `struct S
+{ volatile struct I m; int k; } s`, `agg_vol_whole_ptr_ub`,
+`agg_union_wholly_volatile_ub`). An `asm` statement's register output
+stored after the block is judged by the bits too (`Step.asmRetVolUB`:
+the destinations keep no lvalue; `asm_ret_vol_int_ub`,
+`asm_ret_union_defined`). A bit volatile at every leaf is a bit of a
+volatile object whatever the access designates, and a copy all of whose
+candidates are volatile refers to a volatile object, through a
+non-volatile lvalue (6.7.3p6) or against 6.5p7, so no access C17
+defines is undefined here. Where the bits do not show what the access
+designates, it is defined here, more defined than C17, in six cases:
+
+* <a id="c17-1048-1"></a>**A union's overlapping members through a
+  pointer.** C17 has `*(int *)&u.v` for `union { volatile int v; int i;
+  } u` refer to `u.v`, a volatile object, through a non-volatile lvalue
+  (6.7.3p6, 6.5.2.3p3): undefined. Here each bit of `v` is also `i`'s,
+  so none is volatile at every leaf, and the access is defined
+  (`union_overlap_ptr_defined`, `union_vol_ptr_defined`,
+  `nested_vol_ptr_defined`, `union_ptr_residual_defined`; so are the
+  accesses whose designation the pointer loses, `(int *)&u` with two
+  members of type `int`, `union_cast_ambiguous_not_touch`, a character
+  round trip with arithmetic, `char_trip_arith_not_touch`, a conversion
+  to an enumerated type's compatible type, `enum_compat_cast_not_touch`,
+  a copy through `p = &u` of a union whose member has a volatile
+  flexible array member, `union_ptr_copy_flex_not_touch`, and a
+  `memcpy` operand converted from `&u`, `memcpy_union_cast_whole`). It
+  is more defined because the memory keeps no designation, and the bits
+  of a union's bytes are volatile only when every member's are.
+  *More defined than C17 (6.7.3p6): forbids* treating such an access as
+  unreachable.
+* <a id="c17-1048-2"></a>**A volatile bit-field whose bits another
+  member holds.** C17 has `p->v` for `union { volatile unsigned v : 3;
+  unsigned w : 3; } *p` refer to the volatile bit-field `v`: undefined.
+  Here bits 0 to 2 are `w`'s too, so they are not volatile at every leaf,
+  and the access is defined (`bf_union_shared_ptr_defined`; in a
+  `volatile` such union it is undefined, `bf_union_volatile_ptr_ub`). (`p->f` beside a volatile bit-field of the
+  same byte in a structure touches only `f`'s bits and is defined, as in
+  C17, `bf_beside_vol_ptr_defined`.) *More defined than C17 (6.7.3p6):
+  forbids* treating such an access as unreachable.
+* <a id="c17-1048-3"></a>**Aggregate puns.** C17 may have a copy
+  `*(struct T *)p` refer to a volatile structure or union at `p` (6.7.3p6,
+  or against 6.5p7 if `T` is not its type): undefined. Here a
+  non-volatile structure or union of the copy's size at the offset, of
+  any type, is a candidate, so the copy is defined
+  (`agg_union_same_type_sibling_defined` for `union W { volatile struct I
+  a; struct I b; char pad[8]; }`, `agg_union_other_type_sibling_defined`
+  with `struct K b` of the same size), and so is a pun of a size that no
+  structure or union at the offset has, into an object that is not
+  volatile though it has volatile members (`agg_pun_nowhere_defined`, 4
+  bytes at offset 4 of `struct P { int a; volatile int b; }`). *More
+  defined than C17 (6.7.3p6, 6.5p7): forbids* treating such a copy as
+  unreachable.
+* <a id="c17-1048-4"></a>**An object only declared `volatile` here and
+  defined by the environment.** C17 has a read through `int *` of an
+  object a unit declares `extern volatile int v;` (a declaration that is
+  no definition) refer to a volatile object: undefined. When the unit
+  reaches `v` only through a pointer foreign code passes it, `v` has no
+  symbol in the link, and its block is the environment's static storage
+  with no declared type (`EnvStatic`, `DeclTy.unknown`), so no bit of it
+  is volatile and the read is defined (`envStatic_no_vol`). *More defined
+  than C17 (6.7.3p6): forbids* treating such an access as unreachable.
+
+* <a id="c17-1048-5"></a>**Bytes of a longer volatile union member
+  beyond a shorter one.** C17 has a character access through a pointer
+  to byte 4 of `u.v`, for `union { volatile long v; int i; } u`, refer
+  to `v`, a volatile object: undefined. Here `i` holds no byte there,
+  but its alternative makes byte 4 a byte of the union's representation
+  (`Leaf.unionRepr`, with the union's own qualifiers), so the byte is not
+  volatile at every leaf and the access is defined
+  (`union_longer_member_ptr_defined`; in a `volatile` such union it is
+  undefined, `union_longer_member_vol_ptr_ub`). *More defined than C17
+  (6.7.3p6): forbids* treating such an access as unreachable.
+* <a id="c17-1048-6"></a>**A flexible array member's element in the
+  structure's padding.** For `struct fv { double d; char c; volatile
+  unsigned char tail[]; }`, 16 bytes with `tail` at 9, C17 has a
+  character access through a pointer to `tail[0]` refer to a volatile
+  object: undefined (6.7.2.1p18). Here byte 9 is `tail[0]`'s
+  (`Sub.famElem`) and also padding of the structure's own layout
+  (`Leaf.pad`: no member holds it there), so it is not volatile at every
+  leaf and the access is defined (`fam_pad_ptr_defined`). *More defined
+  than C17 (6.7.3p6, 6.7.2.1p18): forbids* treating such an access as
+  unreachable.
+
+No program the intake accepts reaches any of them but the fourth: each needs a
+volatile member of a structure or union, which `Slice.memberOk` refuses
+wherever the structure or union is used (an object of it,
+`Slice.checkCompObj`; a member access, `Slice.checkMember`; pointer
+arithmetic on a pointer to it), and the intake refuses an incomplete
+table entry that lists members (`Slice.checkIncomplete`) and every `asm`
+statement (tests `tests/intake/reject/union-volatile-member.c`,
+`union-volatile-member-ptr.c`, `union-volatile-char-arith.c`,
+`nested-union-volatile.c`, `struct-volatile-enum-member.c`,
+`union-volatile-enum-member.c`, `flexarray-volatile-enum.c`,
+`union-flex-volatile-copy.c`, `memcpy-union-whole.c`,
+`union-enum-compat-cast.c`, `union-char-cast-member.c`,
+`struct-volatile-bitfield-ptr.c`, `asm-volatile-union-output.c`). The
+compiler's proofs rely on two facts about the programs it compiles: it
+refuses volatile objects of static storage (`Proof.Iface.global_noVol`), and its
+automatic objects are in stack slots, of a declared type with no
+volatile bit (`FlatLayout.WF.volB_stack`). An unnamed bit-field is
+padding, not a member (6.7.2.1p12): its bits are its structure's padding
+leaves, volatile only when the structure is. A volatile access to an
+object whose type is not volatile is always defined (below). So if a
+foreign unit defines `static volatile int v` and passes `(int *)&v` to
+ours, a read through that pointer is not undefined here, as 6.7.3p6
+makes it, and neither is one of a block `EnvOp.alloc` announces (*Foreign
+static storage exposed through a call*), even one defined `volatile`:
+the semantics sees no declared type for these blocks, and they are
+outside its volatile check. <a id="c17-60"></a>*More defined than C17 (6.7.3p6): forbids* treating a non-volatile access to a volatile object in storage the semantics gives no declared type (foreign static storage, `EnvOp.alloc` blocks) as unreachable. A volatile access
 to an object whose type is not volatile (`*(volatile int *)&x` for a
 plain `int x`, 6.3.2.3p2) is defined, and is a volatile access with its
 event. The semantics' own
@@ -9691,7 +9697,10 @@ this projection. `AsmContract.pre` keeps
   block that is shared and has a revealed address (`Mem.shBlock?`). The
   kind is an object, writable or not, owned by the units, by the
   environment's static storage, or by an environment allocation
-  (`Owner`), or a function designator;
+  (`Owner`), or the designator of a function, with the unit that defines
+  it (or the environment) and its name, as its block's kind has them, so
+  that a contract, the top-level caller's among them, can tell which
+  function is at an address (#1072);
 * has the bytes of those blocks' objects (`SharedView.byte a v`), by
   address, masked where the source byte has no integer value
   (`intByte`). That covers an indeterminate byte and a fragment of a
@@ -10297,7 +10306,7 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   `asm_store_ub`; `asm_free_output_ub` frees a live heap output during
   the block); so is a store to bytes of an object defined `volatile`
   through the output's non-volatile lvalue (6.7.3p6, `Step.asmRetVolUB`,
-  by the bytes, `asm_vol_out_ub`);
+  by the bits, `asm_vol_out_ub`);
 * make operations and keep control (`Step.asmStep`, `asm_step_ops`);
 * compute silently, for a while or for ever (`Step.asmIdle`,
   `asm_idle`). As with `Contract.diverge`, `AsmContract.diverge` is not
@@ -12393,8 +12402,8 @@ static storage duration are initialised before program startup):
 * an object defined by a unit, holding its initialiser (the frontend's
   flattened `DataItem`s: zero runs, little-endian integers, addresses of
   symbols plus offsets, resolved through the unit's symbols), or zeros for
-  a tentative definition (6.9.2p2, 6.7.9p10); read-only if its type is
-  `const` (`objKind`). Every byte of the initialiser is an integer byte
+  a tentative definition (6.9.2p2, 6.7.9p10); read-only where its
+  declared type is `const` (`Block.ConstAt`). Every byte of the initialiser is an integer byte
   or a pointer fragment, none indeterminate: for scalars and their arrays
   that is exact, since they have no padding, unnamed bit-fields or
   unions, so the frontend's defined-bit mask (`--emit=data`, `defined`)
@@ -13284,7 +13293,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Structures and unions](#c17-12) | 6.2.6.1p6, p7 | leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost) |
 | [Structures and unions](#c17-13) | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
 | [Structures and unions](#c17-14) | 6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow |
-| [Structures and unions](#c17-15) | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of docs/design/C17-PROFILE.md make the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2) |
+| [Structures and unions](#c17-15) | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the per-bit writability of docs/design/C17-PROFILE.md (PR 3c) makes the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2) |
 | [Structures and unions](#c17-16) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say) |
 | [Structures and unions](#c17-128) | 6.3.2.3p7 | inferring, beyond any alignment the conversion checks (`Quals.align`), the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a use of a member checks only what it uses |
 | [Arrays of arrays](#c17-17) | 6.5.6p8, p9, 6.5.8p5, J.2 | assuming that an index, a pointer difference or a relational comparison stays within one row (dependence analysis that interchanges or vectorises loops over `a[i][j]`, or treating `&a[1][0] - &a[0][0]` or `&a[0][0] < &a[1][0]` as undefined) |
@@ -13343,7 +13352,13 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit step that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[2] = { (a[1] = 9, 1) };` the zero of `a[1]` comes after the store of `a[0]`, whose value writes 9 to `a[1]`, so `a[1]` ends as 0, and moved first it would end as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
 | [Volatile accesses](#c17-58) | 6.7.9p23 | an earlier element's initialisation write between two sequence points of a later initialiser's evaluation, or after the evaluation of a later initialiser with an implicit conversion as if by assignment (`convAtWrite`) ([#812](https://github.com/kim-em/lean-verified-c-compiler/issues/812); narrowed by #688, which lifted the list-order restriction on the evaluations, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |
 | [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
-| [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object in storage the semantics records no range for (a foreign unit's private static reached through a pointer, a block announced by `EnvOp.alloc`) as unreachable |
+| [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object in storage the semantics gives no declared type (a foreign unit's private static reached through a pointer, a block announced by `EnvOp.alloc`) as unreachable |
+| [Volatile accesses](#c17-1048-1) | 6.7.3p6 | treating a non-volatile access through a pointer to a union's volatile member whose bits a non-volatile member also holds as unreachable |
+| [Volatile accesses](#c17-1048-2) | 6.7.3p6 | treating a non-volatile access through a pointer to a volatile bit-field whose bits another member also holds as unreachable |
+| [Volatile accesses](#c17-1048-3) | 6.7.3p6, 6.5p7 | treating a structure or union copy through a pointer as unreachable when a non-volatile structure or union of its size is at its offset, or none is and an object containing it is not volatile |
+| [Volatile accesses](#c17-1048-4) | 6.7.3p6 | treating a non-volatile access to an object a unit only declares `volatile`, reached through a pointer foreign code passes, as unreachable |
+| [Volatile accesses](#c17-1048-5) | 6.7.3p6 | treating a non-volatile access through a pointer to bytes of a longer volatile union member beyond a shorter non-volatile one as unreachable |
+| [Volatile accesses](#c17-1048-6) | 6.7.3p6, 6.7.2.1p18 | treating a non-volatile access through a pointer to a volatile flexible array member's element that lies in the structure's padding as unreachable |
 | [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3, 6.5.16.2p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object, or, in a state where that read would still record a dead block's address, on its strength at all (C2a; judged per state, `earlyVolObj`); the non-volatile-access verdict only, as a load that fails for some placement (6.2.6.1p5) stays reported early (`RedUB.earlyRead`) |
 | [Volatile read-modify-write](#c17-61) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
 | [Volatile read-modify-write](#c17-62) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
@@ -13430,7 +13445,6 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions (summary; the cited definitions give the exact conditions: on the `Step.initIndet` path a union's other member, or a structure's unstored member or padding, starts as `.undef`, and while it holds `.undef` a load of it follows the load rule, `Mem.LoadChar`, `Mem.Decode`: a character load can pick, a plain multi-byte integer load, or a floating one, gives `mixed`, `c17-147`) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`: an automatic union, or automatic object holding one by value, declared without an initialiser; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.jump-init` (a jump past a declaration with an initialiser; tests/intake/reject/goto.c), `slice.type` (a declared object) and `slice.member` (an ordinary member selection) for `_Bool` members (`Slice.memberOk`, `Slice.checkMember`), and `slice.expr` for a bit-field access, a `_Bool` one included; receiving `.undef` bytes another way (a copy, a store, allocated storage) does not itself trigger `slice.init` (`c17-147`, `c17-149`) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Known imprecisions (a value that may read a subobject of the object it initialises before its store, which the zero prefill gives 0 unless another value's write changed it, or, in an array of scalars, an indeterminate value, `c17-147` for a multi-byte integer element, where a character element picks a byte; since `Step.initEarly` also a subobject an earlier step stores) | 6.7.9p23, 6.2.6.1p5, 6.3.2.1p2 | `slice.init-order` (`Slice.compSelfUseAt?`, `Slice.selfReadAt?`; tests/lean/IntakeTests.lean, the self-read guards; tests/intake/reject/init-self-read.c) |
-| Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
 | Atomics (a volatile byte exchange of an indeterminate byte, `__atomic_test_and_set`, `__atomic_exchange_n` or `__sync_lock_test_and_set`, `Step.atomicVolUB`: a GNU builtins' loss against main) | none (GNU) | `slice.atomic`, a **blocker** of lifting it for these builtins until [#387](https://github.com/kim-em/lean-verified-c-compiler/issues/387) (and #281's N1) |

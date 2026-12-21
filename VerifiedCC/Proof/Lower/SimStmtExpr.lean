@@ -333,7 +333,7 @@ theorem null_ahead (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallH
   generalize hL : ([] : List St) = L at hk
   generalize hB : Lc.Cont.block K₀ = B at hk
   cases hk with
-  | seq | endSwitch => exact hlk.elim
+  | seq | endSwitch | stmtExpr => exact hlk.elim
   | stop | endBlock => cases hB
   | @loopWhile X₀ _ _ _ n₀ test n₁ b n₂ K' _ hk' ht hb hK₀ =>
     cases hB

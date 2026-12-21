@@ -163,13 +163,13 @@ theorem exec_sortPass [E.PreTrue] (hL : SiftLink L u bs bh) (hs : SiftSpec L E u
   have hbs : bs < b := hi.lt.2.2.1
   have hnx := hi.next
   have hobj : LocalObj L.target (L.comps A.unit) (mLV "t") 8 4 := by
-    rw [hC, hT]; exact ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inl (by decide), by decide⟩
+    rw [hC, hT]; exact ⟨rfl, rfl, by decide +kernel, by decide +kernel, by decide, by decide, .inl (by decide), by decide⟩
   -- the block of `t`
   obtain ⟨m₁, hal, -, hcell, hok₁⟩ := allocLocals_memOK (L := L) (xs := ["t"]) (a := A)
     (by intro y hy; simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; subst hy
         exact ⟨_, 8, 4, hA.localVar_t, hobj⟩) hi.ok
   obtain ⟨lv, n', -, -, -, -, hm₁⟩ := allocLocals_one hal
-  have hO₁ : OneMore M m₁ := by rw [hm₁]; exact OneMore.alloc _ _ _ _ _ _ _ _
+  have hO₁ : OneMore M m₁ := by rw [hm₁]; exact OneMore.alloc _ _ _ _ _ _ _
   have hc₁ : CellAt m₁ M.next 8 4 := by simpa using hcell 0 (by simp) hA.localVar_t hobj
   refine exec_block hal ?_
   have hA' : MA u b (A.bind "t" M.next) := hA.bindT M.next

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.Access
+import VerifiedCC.Bridge.WSel
 import VerifiedCC.IR.Cfg.Flat
 
 /-!
@@ -50,13 +51,20 @@ def FunInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatL
     blk.alive = true ∧ blk.owner ≠ .envHeap ∧ ∃ s, genv s = some b ∧ ta b = FL.symAddr s ∧
       isFuncSym gs s = true ∧ FunKindOK gs s uo x
 
-/-- Every byte of `V` inside a live object is a volatile byte of that
-object (`C.VolHit` of its volatile ranges): of the layout's volatile
-bytes (`FlatLayout.volB`), which the flat machine's ordinary accesses
-refuse (`Cfg.ordReserved`; volatile part (c), c-1c-ii-b). -/
+/-- Every byte of `V` inside a live object is a byte of that object with
+a volatile bit (`Block.VolBits`, of its declared type): of the layout's
+volatile bytes (`FlatLayout.volB`), which the flat machine's ordinary
+accesses refuse (`Cfg.ordReserved`; volatile part (c), c-1c-ii-b). -/
 def VolAt (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
   ∀ b blk a i, m.blocks b = some blk → blk.alive = true → blk.isObject = true → ta b = some a →
-    i < blk.size → V (a + i) = true → C.VolHit blk.volatile i 1
+    i < blk.size → V (a + i) = true → blk.VolBits i 1 (fun _ => 255)
+
+/-- A block's volatile bits are its declared type's, over its size: two
+blocks of the same declared type and size have the same. -/
+theorem volBits_congr {blk blk' : C.Block} (ht : blk'.ty = blk.ty) (hs : blk'.size = blk.size)
+    {off n : Nat} {mask : Nat → BitVec 8} : blk'.VolBits off n mask ↔ blk.VolBits off n mask := by
+  unfold C.Block.VolBits C.Block.VolatileAt
+  rw [ht, hs]
 
 /-- The relation between startup memories, for a given target placement. -/
 structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (ta : TA)
@@ -76,9 +84,9 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   /-- Unrevealed blocks are the units'. -/
   unrevealedUnit : ∀ b blk, m₀.blocks b = some blk → blk.addr = none → blk.owner = .unit
   /-- No writable object meets a read-only byte (the read-only objects'
-  blocks are not writable). -/
+  blocks are read-only storage or `const` at every bit, `wSel`). -/
   readOnly : ∀ b blk a i, m₀.blocks b = some blk → blk.alive = true → blk.isObject = true →
-    blk.isWritable = true → ta b = some a → i < blk.size → IR.Cfg.readOnlyB gs FL (a + i) = false
+    wSel blk = true → ta b = some a → i < blk.size → IR.Cfg.readOnlyB gs FL (a + i) = false
   /-- Function blocks are the units' function symbols' blocks. -/
   funcs : FunInv genv gs FL ta m₀
   /-- Every block is of its symbol's size in the layout's list (so it lies
@@ -86,10 +94,10 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   symSize : ∀ b blk, m₀.blocks b = some blk → ∃ s, genv s = some b ∧ (s, blk.size) ∈ symsOf gs
   /-- No block is an allocation of the environment yet. -/
   notHeap : ∀ b blk, m₀.blocks b = some blk → blk.owner ≠ .envHeap
-  /-- A writable object is writable in the flat machine (a writable object
-  of the units). -/
+  /-- A writable object (`wSel`) is writable in the flat machine (a
+  writable object of the units). -/
   writableW : ∀ b blk a, m₀.blocks b = some blk → blk.alive = true → blk.isObject = true →
-    blk.isWritable = true → ta b = some a → ∀ i, i < blk.size → IR.Cfg.writableB gs FL [] (a + i) = true
+    wSel blk = true → ta b = some a → ∀ i, i < blk.size → IR.Cfg.writableB gs FL [] (a + i) = true
   /-- The layout's volatile bytes inside an object are its volatile bytes. -/
   vol : VolAt ta m₀ FL.volB
 

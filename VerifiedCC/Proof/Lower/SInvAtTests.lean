@@ -59,7 +59,7 @@ theorem dblUnit_unitsAt : Progress.UnitsAt true (srcL [dblUnit]) where
     intro P hP
     simp only [List.mem_singleton] at hP; subst hP
     show Progress.Scoped.check dblUnit = true
-    decide
+    decide +kernel
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
@@ -82,7 +82,7 @@ example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
 
 /-- The start of `f`'s body has the statement facts at `true`. -/
 example : Progress.GoodSAt true dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
-  unfold Progress.GoodSAt; decide
+  unfold Progress.GoodSAt; decide +kernel
 
 /-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
 example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
@@ -92,7 +92,7 @@ example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
   rw [hu] at hP; cases hP
   have he : Progress.ctxOf dblUnit a' = Progress.ctxOf dblUnit dblAct := by
     simp [Progress.ctxOf, hb, dblAct]
-  rw [he, hf] at h; revert h; decide
+  rw [he, hf] at h; revert h; decide +kernel
 
 /-- The floating constant `1.0` has the expression facts. -/
 example : Progress.GE (srcL [dblUnit]) dblAct oneD := .floatConst (fk := .double) rfl rfl rfl
@@ -159,8 +159,8 @@ slot of the floating IR type: its slot, of the size, alignment and
 access of a `double`. -/
 example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
     ParamOK Target.x86_64_linux #[] (fun n => if n = "x" then some 0 else none)
-      [{ id := 0, size := 8, align := 8, volatile := [], type := dblTy }] (param dblTy dblTy) (0, .flt fm) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl, rfl, rfl⟩, ?_⟩
+      [{ id := 0, size := 8, align := 8, type := dblTy }] (param dblTy dblTy) (0, .flt fm) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl⟩, ?_⟩
   intro fk₁ fk₂ h₁ h₂
   simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
   cases h₁; cases h₂; rfl
@@ -297,7 +297,7 @@ the call (line 2). -/
 theorem dblFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn
     (jumpBody (.block #[] #[.ret (some oneD)])) true = .ok fn := by
   have hok : (Compile.Lower.func Target.x86_64_linux dblUnit dblFn
-      (jumpBody (.block #[] #[.ret (some oneD)])) true).isOk = true := by decide
+      (jumpBody (.block #[] #[.ret (some oneD)])) true).isOk = true := by decide +kernel
   cases h : Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true with
   | ok fn => exact ⟨fn, rfl⟩
   | error e => rw [h] at hok; cases hok
@@ -346,9 +346,9 @@ def gUnit : Program := { (default : Program) with functions := #[gFn] }
 /-- `g` lowers at the flag, its parameter to slot 0 of the floating IR
 type of a `double`, an object of 8 bytes. -/
 theorem gFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true = .ok fn ∧
-    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, writable := true, volatile := [], type := dblTy }] := by
+    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, type := dblTy }] := by
   have hok : (match Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
-      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, writable := true, volatile := [], type := dblTy }]
+      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, type := dblTy }]
       | .error _ => false) = true := by decide +kernel
   cases h : Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
   | ok fn =>
@@ -377,7 +377,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
-      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
+      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
       intro fk₁ fk₂ h₁ h₂
       simp only [xParam, param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
       cases h₁; cases h₂; rfl
@@ -391,11 +391,12 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     · -- Its `double` parameter is read from the ABI unmarked.
       rw [Lc.Func.abiParams, hp, sigOf?_fnParams (func_inv hf).2.1]; rfl
     · exact fun _ h => nomatch h
-    · -- Its `double` parameter has no volatile byte.
-      intro p hp n
+    · -- Its `double` parameter has no volatile bit.
+      intro p hp
       simp only [gBody, List.mem_singleton] at hp
       subst hp
-      rfl
+      exact C.VolFree.noVolTy_nil (fun _ => False) (fun _ _ h => h.elim) rfl
+        (by simp [xParam, param, dblTy, C.topComps])
 
 /-! ### A call with a floating argument and result -/
 

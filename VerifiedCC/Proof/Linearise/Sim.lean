@@ -1456,22 +1456,22 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
       | @dynAlloc _ _ _ _ _ _ _ sz d h1 h2 h3 =>
         rw [ctx_cact] at h1
         have hsd : s' ∈ (lineariseFunc a.fn).dyns.map (·.id) := mem_of_dynDecl h2
-        have hnL : (allocDyn m sz (.object d.writable)).2 ∉ L := fun h' => Nat.lt_irrefl _ (hLA.2 _ h').1
+        have hnL : (allocDyn m sz (.object true)).2 ∉ L := fun h' => Nat.lt_irrefl _ (hLA.2 _ h').1
         have hLR' := hLR.push hsΔ hsd hnL
-        have hne : ∀ x, x ≠ s' → a.slots.bind s' (allocDyn m sz (.object d.writable)).2 x = a.slots x :=
+        have hne : ∀ x, x ≠ s' → a.slots.bind s' (allocDyn m sz (.object true)).2 x = a.slots x :=
           fun x hx => by simp [Slots.bind, hx]
-        have hk' := hk.slots (σ' := a.slots.bind s' (allocDyn m sz (.object d.writable)).2)
+        have hk' := hk.slots (σ' := a.slots.bind s' (allocDyn m sz (.object true)).2)
           (fun x hx => hne x fun e => hk.nodyn x hx (e ▸ hsd))
           (fun x hx => hne x fun e => params_not_dyn hck x hx (e ▸ hsd))
-        have hax' : AX (lineariseFunc a.fn) (a.slots.bind s' (allocDyn m sz (.object d.writable)).2) k := by
+        have hax' : AX (lineariseFunc a.fn) (a.slots.bind s' (allocDyn m sz (.object true)).2) k := by
           intro y b hy hbb
           by_cases hys : y = s'
           · subst hys
             simp only [Slots.bind, ite_true, Option.some.injEq] at hy
             exact absurd (hLR.sub b (base_sub k b hbb)) (hy ▸ hnL)
           · rw [hne y hys] at hy; exact hax y b hy hbb
-        exact Goal.step (Rel.run (a := { a with slots := a.slots.bind s' (allocDyn m sz (.object d.writable)).2 })
-          (t := kt) (L := (allocDyn m sz (.object d.writable)).2 :: L) hck hds (SI.skip hk') hLR' hax' hsuf.tail hstk)
+        exact Goal.step (Rel.run (a := { a with slots := a.slots.bind s' (allocDyn m sz (.object true)).2 })
+          (t := kt) (L := (allocDyn m sz (.object true)).2 :: L) hck hds (SI.skip hk') hLR' hax' hsuf.tail hstk)
           (.dynAlloc h1 h2 h3)
       | dynAllocUB hd' hno =>
         exact Goal.bad (.dynAllocUB hd' fun ⟨sz, h1, h2⟩ => hno ⟨sz, by rw [ctx_cact]; exact h1, h2⟩)

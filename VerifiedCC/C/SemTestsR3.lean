@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR2
+import VerifiedCC.C.WritableTactics
 
 /-!
 # Regression tests of the C semantics: the third review of PR 10
@@ -28,7 +29,7 @@ mutation (docs/design/MUTATIONS.md, *PR 10 review 3, C semantics*):
 * one-past designators of incomplete arrays (6.5.6p8):
   `one_past_incomplete_decay_ub` (`arrayExtent`);
 * `const` automatic objects (6.7.3p6): `const_local_readonly`,
-  `const_param_readonly` (`localKind`), `const_local_init_ok`
+  `const_param_readonly` (`Block.ConstAt` of the declared type), `const_local_init_ok`
   (`Step.initV`, `Mem.Initialise`);
 * the type of `main` at closing (5.1.2.2.1): `ptr_main_not_booted`
   (`MainDef`);
@@ -246,24 +247,33 @@ def constBody : FunctionBody := { params := #[], locals := #[constX], body := .n
 
 def constAct : Act := Act.start 0 (fd "main" .external .external none) constBody
 
-/-- The block of `const int x` is read-only: a store to it through any
-lvalue, as `*(int *)&x = 2`, is undefined (C11 6.7.3p6). -/
+/-- The bits of a block of declared type `const int` (of any unit of
+`L2`) are `const`, each bit of its bytes among the `int`'s 4. -/
+theorem constInt_constAt {blk : Block} {u : Nat} (hty : blk.ty = L2.declTy u constInt) {j k : Nat}
+    (hjb : j < blk.size) (hj : j < 4) (hk : k < 8) : blk.ConstAt j k :=
+  Block.constAt_scalar hty (by intro c h; cases h) (by intro e l h; cases h) (s := 4) rfl rfl hj hjb hk
+
+/-- The block of `const int x` is read-only by its declared type
+(`Block.ConstAt`; its kind is `object true`): a store of any positive
+size to it through any lvalue, as `*(int *)&x = 2`, is undefined (C11
+6.7.3p6). -/
 theorem const_local_readonly (m : Mem) (a' : Act) (m' : Mem) (bs : List BlockId)
     (h : AllocLocals L2 constAct m ["x"] a' m' bs) :
-    ∃ b, bs = [b] ∧ ∀ c al v b' off m'', ¬ m'.Store c al (.blk b 0) v b' off m'' := by
+    ∃ b, bs = [b] ∧ ∀ c al v b' off m'', 0 < c.size → ¬ m'.Store c al (.blk b 0) v b' off m'' := by
   cases h with
   | cons hlv _ _ hrest =>
     cases hrest
     have : constAct.localVar "x" = some constX := rfl
     rw [this] at hlv; cases hlv
-    refine ⟨_, rfl, fun c al v b' off m'' hs => ?_⟩
+    refine ⟨_, rfl, fun c al v b' off m'' hc hs => ?_⟩
     cases hs with
     | mk hr hb hw =>
       cases hr with
-      | blk hb₁ =>
+      | blk hb₁ _ _ hle =>
         simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb hb₁
-        subst hb
-        simp [localKind, constObj, constX, constInt, Block.isWritable] at hw
+        subst hb; subst hb₁
+        exact Block.not_writableBytes_of_constAt (j := 0) (k := 0) (Nat.zero_le _) (by omega) (by decide)
+          (constInt_constAt rfl (by omega) (by decide) (by decide)) hw
 
 def constParam : Param := ⟨constX, intTy, false, none⟩
 
@@ -271,22 +281,23 @@ def constParam : Param := ⟨constX, intTy, false, none⟩
 assigned on entry (C11 6.9.1p10). -/
 theorem const_param_readonly (m : Mem) (a a' : Act) (m' : Mem) (bs : List BlockId)
     (h : BindParams L2 a m [constParam] [.int 1] a' m' bs) :
-    ∃ b, bs = [b] ∧ ∀ c al v b' off m'', ¬ m'.Store c al (.blk b 0) v b' off m'' := by
+    ∃ b, bs = [b] ∧ ∀ c al v b' off m'', 0 < c.size → ¬ m'.Store c al (.blk b 0) v b' off m'' := by
   cases h with
   | consFlt _ _ _ _ hty => cases hty
   | cons _ _ _ hi hrest =>
     cases hrest
-    refine ⟨_, rfl, fun c al v b' off m'' hs => ?_⟩
+    refine ⟨_, rfl, fun c al v b' off m'' hc hs => ?_⟩
     cases hi with
     | mk hr₀ hb₀ _ =>
       cases hr₀
       cases hs with
       | mk hr hb hw =>
         cases hr with
-        | blk hb₁ =>
+        | blk hb₁ _ _ hle =>
           simp only [Mem.alloc, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb hb₀ hb₁
-          subst hb₀; subst hb
-          simp [Mem.setBytes, localKind, constObj, constParam, constX, constInt, Block.isWritable] at hw
+          subst hb₀; subst hb; subst hb₁
+          exact Block.not_writableBytes_of_constAt (j := 0) (k := 0) (Nat.zero_le _) (by omega) (by decide)
+            (constInt_constAt rfl (by omega) (by decide) (by decide)) hw
 
 /-- `const int x` (block 0), initialised with 1: the initialisation is no
 modification, so it is defined. -/

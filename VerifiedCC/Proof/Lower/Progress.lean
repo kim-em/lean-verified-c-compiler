@@ -94,7 +94,7 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
   | dynAlloc s n =>
     obtain ⟨d, hd⟩ := Option.isSome_iff_exists.1 (show (dynDecl a.fn.dyns s).isSome from hc (.dynAlloc s n) (kflat K).1 rfl)
     by_cases h : ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧
-        ∃ pl, C.Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl
+        ∃ pl, C.Mem.Consistent (allocDyn m sz (.object true)).1 pl
     · obtain ⟨sz, h1, h2⟩ := h; exact ⟨_, _, .dynAlloc h1 hd h2⟩
     · exact ⟨_, _, .dynAllocUB hd h⟩
   | dynFree ss => exact (hc (.dynFree ss) (kflat K).1 rfl).elim

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.WellTyped.Func
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.IR.Instr.Sem
+import VerifiedCC.Proof.Lower.NoVol
 import VerifiedCC.C.ObjDefs
 
 /-!
@@ -16,15 +17,16 @@ an unused table entry's members, are not checked for volatile, while
 the incomplete-entry check, `Slice.checkIncomplete`, covers the whole
 table; a member selection, `s.m` or `p->m`, checks the containing
 structure's or union's layout, `checkMember`, and arithmetic on a
-pointer to a structure or union its pointee, `checkPtrComp`), so the objects the units allocate have no volatile ranges
-(`C.volRanges`), which `NoVol.lean` keeps along the C operations:
+pointer to a structure or union its pointee, `checkPtrComp`), so the
+objects the units allocate have no volatile bit (`C.TyNoVol`, of
+`C.VolatileAt`), which `NoVol.lean` keeps along the C operations:
 
 * `objsNoVol_of_lower`: the parameters and locals of every definition;
 * `novol_init_of`: every block of the startup memory (`IR.NoVolMem`),
   for units that lower and link (`Linked.WF`), from a valid `InitMem`,
   given that an incomplete entry of a unit's composite table has no
-  members (`hinc`). An object no unit defines takes the volatile ranges
-  of every declaration of it, used or not (`InitBlock.objEnv`), and the
+  members (`hinc`). An object no unit defines takes the declared type of
+  one declaration of it, used or not (`InitBlock.objEnv`), and the
   intake checks only the used ones; an unused one is compatible with a
   used one (`Linked.WF.sameObjType`), but `C.CompMatch` compares the
   members of complete entries only, so an incomplete entry's members are
@@ -33,15 +35,14 @@ pointer to a structure or union its pointee, `checkPtrComp`), so the objects the
   `correctAt` derives it from the intake (`Slice.checkIncomplete`,
   `check_incompleteAt`).
 
-The route: `volRanges` of a type `t` with `hasVolatile t = false` (its
-own and its array elements' qualifiers) whose structures and unions are
-in a set `G` closed under `heldComps`, whose entries' members `m` have
-`hasVolatile m.type = false`, is `[]` (the recursion into a member's
-structures is the closure, not `hasVolatile`) (`volRanges_nil`, through
-`volRangesWith_nil`, `compRanges_nil` and the memo's `compMemo_nil`).
-For the slice's own entries `G` is `GoodC` (from `Slice.compOk`,
-`deepAll_reach`); across units, the entries related by the link's
-relation to `GoodC` ones (`transfer_closed`).
+The route: a type `t` with `hasVolatile t = false` (its own and its
+array elements' qualifiers) whose structures and unions are in a set
+`G` closed under `heldComps`, whose entries' members `m` have
+`hasVolatile m.type = false`, has no volatile bit (`C.VolFree.noVolTy_nil`,
+by induction on `C.Sub`: the recursion into a member's structures is the
+closure, not `hasVolatile`). For the slice's own entries `G` is `GoodC`
+(from `Slice.compOk`, `deepAll_reach`); across units, the entries related
+by the link's relation to `GoodC` ones (`transfer_closed`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -51,209 +52,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 namespace VolFree
 
 open VerifiedCC.C
-
-/-! ### No volatile ranges -/
-
-/-- `hasVolatile` of an array type is `false` exactly when its own and its
-element type's are (an element's structures are not looked into). -/
-theorem hasVolatile_array {e : QualType} {n : ArrayLen} {q : Quals} {w : Option String}
-    (h : hasVolatile ⟨.array e n, q, w⟩ = false) : q.volatile = false ∧ hasVolatile e = false := by
-  simpa [hasVolatile] using h
-
-/-- A type `t` with `hasVolatile t = false` (its own and its array
-elements' qualifiers) whose top-level structures and unions `tab`
-gives `[]` (the memo's entries, which cover their members) has no
-volatile ranges, at any size. -/
-theorem volRangesWith_nil (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) :
-    ∀ (t : QualType) (size : Nat), hasVolatile t = false → (∀ c ∈ topComps t, tab c = []) →
-      volRangesWith T cs tab size t = []
-  | ⟨.array e len, q, w⟩, size, hv, ht => by
-    obtain ⟨hq, he⟩ := hasVolatile_array hv
-    have ht' : ∀ c ∈ topComps e, tab c = [] := fun c hc => ht c (by simpa [topComps] using hc)
-    rw [volRangesWith]
-    simp only [hq, Bool.false_eq_true, ite_false]
-    split
-    · rename_i sz _
-      split
-      · rfl
-      · rw [volRangesWith_nil T cs tab e sz he ht']; simp
-    · simp [he]
-  | ⟨.composite c, q, w⟩, size, hv, ht => by
-    have hq : q.volatile = false := by simpa [hasVolatile] using hv
-    simp [volRangesWith, hq, ht c (by simp [topComps])]
-  | ⟨.void, q, w⟩, _, hv, _ | ⟨.int _, q, w⟩, _, hv, _ | ⟨.enum _, q, w⟩, _, hv, _
-  | ⟨.float _, q, w⟩, _, hv, _ | ⟨.complex _, q, w⟩, _, hv, _ | ⟨.pointer _, q, w⟩, _, hv, _
-  | ⟨.function _, q, w⟩, _, hv, _ | ⟨.nullptr, q, w⟩, _, hv, _ | ⟨.atomic .., q, w⟩, _, hv, _ => by
-    have hq : q.volatile = false := by simpa [hasVolatile] using hv
-    simp [volRangesWith, hq]
-
-/-- Merging no ranges gives none. -/
-theorem mergeRanges_nil (n : Nat) : mergeRanges (n + 1) [] [] = [] := by simp [mergeRanges]
-
-/-- An entry whose members `m` have `hasVolatile m.type = false` (their
-own and array elements' qualifiers; a member's own structures are the
-memo's, `tab`) has no volatile ranges
-when `tab` is pointwise `[]` (every arm of `compRanges`, and both folds). -/
-theorem compRanges_nil (T : Target) (cs : Array Composite) {tab : Nat → List (Nat × Nat)}
-    (htab : ∀ c, tab c = []) {d : Composite} (hm : ∀ m ∈ d.members.toList, hasVolatile m.type = false) :
-    compRanges T cs tab d = [] := by
-  have hv : ∀ (m : Member) (n : Nat), m ∈ d.members.toList → volRangesWith T cs tab n m.type = [] :=
-    fun m n hm' => volRangesWith_nil T cs tab m.type n (hm m hm') (fun c _ => htab c)
-  have each : ∀ rs ∈ d.members.toList.map (fun m =>
-      if m.bitField.isNone then
-        match typeSize T cs m.type with
-        | some n => (volRangesWith T cs tab n m.type).map (shiftRange m.offset)
-        | none =>
-          match m.type with
-          | .mk (.array _ .incomplete) _ _ =>
-            (volRangesWith T cs tab (d.size - m.offset) m.type).map (shiftRange m.offset)
-          | _ => if hasVolatile m.type then [(m.offset, memberEnd d m.offset)] else []
-      else match m.bitField with
-        | some bf =>
-          if hasVolatile m.type ∧ 0 < bf.width ∧ m.name.isSome then
-            [(bf.unitOffset + bf.bitPos / 8, bf.unitOffset + (bf.bitPos + bf.width + 7) / 8)]
-          else []
-        | none => []), rs = [] := by
-    intro rs hrs
-    obtain ⟨m, hm', rfl⟩ := List.mem_map.1 hrs
-    have hmv := hm m hm'
-    split
-    · split
-      · rw [hv m _ hm']; rfl
-      · split
-        · rw [hv m _ hm']; rfl
-        · simp [hmv]
-    · split
-      · simp [hmv]
-      · rfl
-  unfold compRanges
-  simp only
-  split
-  · generalize hl : List.map _ _ = l at each
-    have : ∀ (l : List (List (Nat × Nat))) (acc : List (Nat × Nat)), acc = [] → (∀ rs ∈ l, rs = []) →
-        l.foldl (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) acc = [] := by
-      intro l
-      induction l with
-      | nil => intro acc h _; exact h
-      | cons x l ih =>
-        intro acc hacc hx
-        rw [List.foldl_cons]
-        apply ih _ _ (fun rs h => hx rs (List.mem_cons_of_mem _ h))
-        rw [hacc, hx x (List.mem_cons_self ..)]; rfl
-    exact this l [] rfl each
-  · generalize hl : List.map _ _ = l at each
-    have : l.flatten = [] := List.flatten_eq_nil_iff.2 each
-    rw [this]; rfl
-
-/-! ### The memo -/
-
-/-- Every value of the memo is `[]`. -/
-def AllNil {α : Type} : NatMap (List α) → Prop
-  | .nil => True
-  | .node v z o => (v = none ∨ v = some []) ∧ AllNil z ∧ AllNil o
-
-/-- A value found in an `AllNil` memo is `[]`. -/
-theorem getGo_nil {α : Type} : ∀ (fuel : Nat) {m : NatMap (List α)} (n : Nat) {a : List α}, AllNil m →
-    m.getGo fuel n = some a → a = []
-  | _, .nil, _, _, _, h => by simp [NatMap.getGo] at h
-  | 0, .node v z o, _, _, hm, h => by
-    simp only [NatMap.getGo] at h
-    rcases hm.1 with rfl | rfl
-    · cases h
-    · cases h; rfl
-  | fuel + 1, .node v z o, n, _, hm, h => by
-    simp only [NatMap.getGo] at h
-    split at h
-    · rcases hm.1 with rfl | rfl
-      · cases h
-      · cases h; rfl
-    · split at h
-      · exact getGo_nil fuel _ hm.2.1 h
-      · exact getGo_nil fuel _ hm.2.2 h
-
-/-- Inserting `[]` keeps the memo `AllNil`. -/
-theorem insertGo_nil {α : Type} : ∀ (fuel : Nat) (m : NatMap (List α)) (n : Nat), AllNil m →
-    AllNil (m.insertGo fuel n [])
-  | 0, .nil, _, _ => ⟨.inr rfl, trivial, trivial⟩
-  | 0, .node v z o, _, hm => ⟨.inr rfl, hm.2.1, hm.2.2⟩
-  | fuel + 1, .nil, n, _ => by
-    rw [NatMap.insertGo]
-    split
-    · exact ⟨.inr rfl, trivial, trivial⟩
-    · split
-      · exact ⟨.inl rfl, insertGo_nil fuel _ _ trivial, trivial⟩
-      · exact ⟨.inl rfl, trivial, insertGo_nil fuel _ _ trivial⟩
-  | fuel + 1, .node v z o, n, hm => by
-    rw [NatMap.insertGo]
-    split
-    · exact ⟨.inr rfl, hm.2.1, hm.2.2⟩
-    · split
-      · exact ⟨hm.1, insertGo_nil fuel _ _ hm.2.1, hm.2.2⟩
-      · exact ⟨hm.1, hm.2.1, insertGo_nil fuel _ _ hm.2.2⟩
-
-theorem get?_nil {α : Type} {m : NatMap (List α)} (hm : AllNil m) (n : Nat) : (m.get? n).getD [] = [] := by
-  cases h : m.get? n with
-  | none => rfl
-  | some a => exact getGo_nil _ _ hm h
-
-theorem insert_nil {α : Type} {m : NatMap (List α)} (hm : AllNil m) (n : Nat) : AllNil (m.insert n []) :=
-  insertGo_nil _ _ _ hm
-
-/-- **`compMemo` gives `[]`** from entries of a set `G` closed under
-`deps` on which `f` gives `[]` from values all `[]`: the fuel-out base
-and the default are `[]`, and every value the memo keeps is `[]`
-(`AllNil`), so the table `f` reads is pointwise `[]`. -/
-theorem compMemo_nil {α : Type} {cs : Array Composite} {deps : Composite → List Nat}
-    {f : Composite → (Nat → List α) → List α} (G : Nat → Prop)
-    (hG : ∀ c d, G c → cs[c]? = some d → (∀ c' ∈ deps d, G c') ∧ f d (fun _ => []) = []) :
-    ∀ (fuel c : Nat) (memo : NatMap (List α)), G c → AllNil memo →
-      (compMemo cs deps f (fun _ => []) [] fuel c memo).1 = [] ∧
-        AllNil (compMemo cs deps f (fun _ => []) [] fuel c memo).2
-  | 0, c, memo, _, hm => by
-    rw [compMemo]
-    split
-    · exact ⟨rfl, insert_nil hm _⟩
-    · exact ⟨rfl, hm⟩
-  | fuel + 1, c, memo, hc, hm => by
-    rw [compMemo]
-    split
-    · rename_i a ha
-      exact ⟨getGo_nil _ _ hm ha, hm⟩
-    · split
-      · exact ⟨rfl, hm⟩
-      · rename_i d hd
-        obtain ⟨hdeps, hf⟩ := hG c d hc hd
-        have hfold : ∀ (l : List Nat) (m : NatMap (List α)), (∀ c' ∈ l, G c') → AllNil m →
-            AllNil (l.foldl (fun m c' => (compMemo cs deps f (fun _ => []) [] fuel c' m).2) m) := by
-          intro l
-          induction l with
-          | nil => intro m _ hm; exact hm
-          | cons x l ih =>
-            intro m hl hm
-            rw [List.foldl_cons]
-            exact ih _ (fun c' h => hl c' (List.mem_cons_of_mem _ h))
-              (compMemo_nil G hG fuel x m (hl x (List.mem_cons_self ..)) hm).2
-        have hm' := hfold (deps d) memo hdeps hm
-        have htab : (fun c' => ((List.foldl (fun m c' => (compMemo cs deps f (fun _ => []) [] fuel c' m).2)
-            memo (deps d)).get? c').getD []) = fun _ => [] := funext fun c' => get?_nil hm' c'
-        simp only
-        rw [htab, hf]
-        exact ⟨rfl, insert_nil hm' _⟩
-
-/-- **No volatile ranges** for an object of type `t` with
-`hasVolatile t = false` whose structures and unions are in a set `G`
-closed under `heldComps` whose entries' members `m` have
-`hasVolatile m.type = false` (the closure handles the recursion)
-(`volRangesWith_nil`, `compRanges_nil`, `compMemo_nil`). -/
-theorem volRanges_nil {T : Target} {cs : Array Composite} (G : Nat → Prop)
-    (hG : ∀ c d, G c → cs[c]? = some d →
-      (∀ c' ∈ heldComps d, G c') ∧ ∀ m ∈ d.members.toList, hasVolatile m.type = false)
-    {t : QualType} (hv : hasVolatile t = false) (ht : ∀ c ∈ topComps t, G c) (size : Nat) :
-    volRanges T cs size t = [] := by
-  unfold volRanges
-  refine volRangesWith_nil T cs _ t size hv fun c hc => ?_
-  exact (compMemo_nil G (fun c d hc hd => ⟨(hG c d hc hd).1, compRanges_nil T cs (fun _ => rfl) (hG c d hc hd).2⟩)
-    _ c .nil (ht c hc) trivial).1
+open VerifiedCC.C.VolFree (hasVolatile_array hasVolatile_quals noVolTy_nil)
 
 /-! ### The slice's structures and unions -/
 
@@ -308,10 +107,9 @@ theorem goodC_closed {cs : Array Composite} {c : Nat} {d : Composite} (hc : Good
 theorem good_topComps {cs : Array Composite} {t : QualType} (h : Good cs t) : ∀ c ∈ topComps t, GoodC cs c :=
   fun c hc => h.2 c (by rw [← heldComp_ty]; exact heldComp_of_topComps hc)
 
-/-- **An object of a `Good` type has no volatile ranges.** -/
-theorem volRanges_good {T : Target} {cs : Array Composite} {t : QualType} (h : Good cs t) (size : Nat) :
-    volRanges T cs size t = [] :=
-  volRanges_nil (GoodC cs) (fun _ _ hc hd => goodC_closed hc hd) h.1 (good_topComps h) size
+/-- **An object of a `Good` type has no volatile bit.** -/
+theorem noVolTy_good {cs : Array Composite} {t : QualType} (h : Good cs t) : TyNoVol cs t :=
+  noVolTy_nil (GoodC cs) (fun _ _ hc hd => goodC_closed hc hd) h.1 (good_topComps h)
 
 /-! ### The intake -/
 
@@ -374,7 +172,7 @@ own and array elements' `volatile` agree with `b`'s, and its structures
 and unions are related by `R`. It says nothing of their members (an
 unqualified structure with a volatile member has `hasVolatile = false`
 at its outer type): `transfer_closed` supplies the members, and
-`volRanges_compat` the empty ranges. Precisely: `hasVolatile a = false`
+`noVolTy_compat` the absent volatile bits. Precisely: `hasVolatile a = false`
 if `hasVolatile b = false`, and `a`'s top structures and unions are
 related by `R` to `b`'s. -/
 theorem compat_transfer {R : Nat → Nat → Bool} {E : EnumCmp} : ∀ {a b : QualType},
@@ -482,19 +280,18 @@ theorem transfer_closed {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Boo
       exact hv
 
 /-- **An object declared with a type compatible with a `Good` one has no
-volatile ranges** (`compat_transfer`, `transfer_closed`), given that the
+volatile bit** (`compat_transfer`, `transfer_closed`), given that the
 declaring table's incomplete entries list no members (`hinc`):
 `CompMatch` compares members only when both entries are complete
 (C17 6.2.7p1, 6.7.2.3p4), so an incomplete entry's members are not
 constrained by the match. -/
-theorem volRanges_compat {T : Target} {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
+theorem noVolTy_compat {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
     (hR : ∀ a b, R a b = true → ∃ c c', cs₁[a]? = some c ∧ cs₀[b]? = some c' ∧ CompMatch R E c c')
     (hinc : ∀ (c : Nat) (e : Composite), cs₁[c]? = some e → e.complete = false → e.members = #[])
     {a b : QualType} (hq : a.quals.volatile = b.quals.volatile) (ht : tyCompatIn R E a.ty b.ty = true)
-    (hb : Good cs₀ b) (size : Nat) : volRanges T cs₁ size a = [] := by
+    (hb : Good cs₀ b) : TyNoVol cs₁ a := by
   obtain ⟨h1, h2⟩ := compat_transfer hq ht hb.1
-  refine volRanges_nil (fun c => ∃ c', R c c' = true ∧ GoodC cs₀ c') (transfer_closed hR hinc) h1
-    (fun c hc => ?_) size
+  refine noVolTy_nil (fun c => ∃ c', R c c' = true ∧ GoodC cs₀ c') (transfer_closed hR hinc) h1 (fun c hc => ?_)
   obtain ⟨c', hc', hr⟩ := h2 c hc
   exact ⟨c', hr, good_topComps hb c' hc'⟩
 
@@ -683,76 +480,80 @@ end VolFree
 
 open VolFree in
 /-- **The objects of the definitions of units that lower have no
-volatile ranges**: their types are `Good` (`def_vars_good`, from
-`Slice.checkLocal` and `Slice.compFunction`), so `volRanges_good`. -/
+volatile bit**: their types are `Good` (`def_vars_good`, from
+`Slice.checkLocal` and `Slice.compFunction`), so `noVolTy_good`. -/
 theorem objsNoVol_of_lower {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
     (hl : ps.mapM (lowerAt fl) = .ok us) :
     ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
-      ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
-        C.volRanges Target.x86_64_linux ((srcL ps).comps u) n v.type = [] := by
-  intro u sym d body hd v hv n
+      ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
+        C.TyNoVol ((srcL ps).comps u) v.type := by
+  intro u sym d body hd v hv
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
   obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
   rw [CStep.comps_of_unit hP]
-  exact volRanges_good (def_vars_good (inSlice_of_lowers hl hP) hmem hb v hv) n
+  exact noVolTy_good (def_vars_good (inSlice_of_lowers hl hP) hmem hb v hv)
 
 open VolFree in
-/-- **The startup memory's blocks have empty volatile range lists**
-(`NoVolMem`), for units that lower and link (`Linked.WF`, which gives
-the compatibility of an object's declarations across units, C17
-6.2.7p2), from a valid startup memory (`InitMem`), given that every incomplete entry of the units' composite tables has no
-members (`hinc`, taken explicitly; `correctAt` derives it from the
-intake, `check_incompleteAt`). A function's block, a
-string literal's and the environment's own storage have none
-(`InitBlock`, `StrBlock`, `EnvStatic`); a unit's object is a kept global
-(`global_good`); an object no unit defines has the volatile ranges of
-every declaration, used or not, each compatible with a kept one
-(`kept_decl`, `Linked.WF.sameObjType`, `volRanges_compat`). -/
+/-- **The startup memory's blocks have no volatile bit** (`NoVolMem`),
+for units that lower and link (`Linked.WF`, which gives the
+compatibility of an object's declarations across units, C17 6.2.7p2),
+from a valid startup memory (`InitMem`), given that every incomplete
+entry of the units' composite tables has no members (`hinc`, taken
+explicitly; `correctAt` derives it from the intake,
+`check_incompleteAt`). A function's block and the environment's own
+storage have no declared type (`InitBlock`, `EnvStatic`), and a string
+literal's is an array of characters (`strTy`); a unit's object is a kept
+global (`global_good`); an object no unit defines has the declared type
+of one of its declarations, used or not, each compatible with a kept
+one (`kept_decl`, `Linked.WF.sameObjType`, `noVolTy_compat`). -/
 theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
     (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀)
     (hinc : ∀ P ∈ ps, ∀ e ∈ P.composites.toList, e.complete = false → e.members = #[]) :
     IR.NoVolMem m₀ := by
   intro b blk hb
+  apply IR.NoVolTy.block
   by_cases hs : b < (srcL ps).syms.length
   · obtain ⟨blk', hb', hib, -⟩ := hm.blocks b _ (List.getElem?_eq_getElem hs)
     rw [hb] at hb'; cases hb'
     have hsym : (srcL ps).syms[b] ∈ (srcL ps).syms := List.getElem_mem hs
     cases hib with
-    | fnUnit _ _ _ _ _ hv => exact hv
-    | fnEnv _ _ _ _ _ _ hv => exact hv
-    | @objUnit u g n bs _ hd _ _ _ _ _ _ _ hv =>
-      rw [hv]
+    | fnUnit _ _ _ _ _ hty => rw [hty]; trivial
+    | fnEnv _ _ _ _ _ _ hty => rw [hty]; trivial
+    | @objUnit u g n bs _ hd _ _ _ _ _ _ _ hty =>
+      rw [hty]
       have hmem : (u, g) ∈ (srcL ps).objDefs (srcL ps).syms[b] := by rw [hd]; exact List.mem_singleton_self _
       obtain ⟨hdecl, hdef⟩ := List.mem_filter.1 (VerifiedCC.C.mem_keepFirstCommon hmem)
       obtain ⟨P, hP, hg⟩ := objDecls_mem hdecl
-      rw [CStep.comps_of_unit hP]
-      exact volRanges_good (global_good (inSlice_of_lowers hl hP) hg (Bool.or_eq_true_iff.2 (.inl hdef))) _
-    | @objEnv u g _ hd0 _ _ _ _ _ _ _ hv =>
-      rw [hv]
+      have hgood : WellTyped.Good ((srcL ps).comps u) g.type := by
+        rw [CStep.comps_of_unit hP]
+        exact global_good (inSlice_of_lowers hl hP) hg (Bool.or_eq_true_iff.2 (.inl hdef))
+      exact noVolTy_good hgood _ _ _
+    | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
+      obtain ⟨d, hd, hdty, -⟩ := hdt
+      rw [hdty]
       obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
       have hgood : WellTyped.Good ((srcL ps).comps d₀.1) d₀.2.type := by
         rw [CStep.comps_of_unit hP₀]; exact global_good (inSlice_of_lowers hl hP₀) hg₀ hk₀
-      rw [List.flatMap_eq_nil_iff]
-      intro d hd
       obtain ⟨hcvr, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀
       obtain ⟨P₁, hP₁, -⟩ := objDecls_mem hd
       have hq := congrArg Quals.volatile hcvr
-      refine volRanges_compat (a := d.2.type) (b := d₀.2.type) hR ?_ hq hty hgood _
+      refine noVolTy_compat (b := d₀.2.type) hR ?_ hq hty hgood _ _ _
       intro c e hce hcomp
       rw [CStep.comps_of_unit hP₁] at hce
       exact hinc P₁ (List.mem_of_getElem? hP₁) e (Array.mem_toList_iff.2 (Array.mem_of_getElem? hce)) hcomp
   · by_cases hss : b < (srcL ps).syms.length + (srcL ps).strs.length
     · obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hs)
       have hlt : i < (srcL ps).strs.length := Nat.lt_of_add_lt_add_left hss
-      obtain ⟨blk', hb', hsb, -⟩ := hm.strs i _ (List.getElem?_eq_getElem hlt)
+      obtain ⟨blk', hb', -, -, -, -, hty⟩ := hm.strs i _ (List.getElem?_eq_getElem hlt)
       rw [hb] at hb'; cases hb'
-      exact hsb.volatile
+      rw [hty]
+      exact C.VolFree.noVolTy_nil (fun _ => False) (fun _ _ h => h.elim) (by simp [C.strTy, C.hasVolatile])
+        (by simp [C.strTy, C.topComps]) _ _ _
     by_cases hn : b < m₀.next
     · obtain ⟨blk', hb', hst⟩ := hm.envStatic b (Nat.le_of_not_lt hss) hn
       rw [hb] at hb'; cases hb'
-      exact hst.2.2.2.2.2.2.1
+      rw [hst.2.2.2.2.2.2]; trivial
     · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
-
 
 
 end VerifiedCC.Proof.Lower

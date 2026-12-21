@@ -108,7 +108,7 @@ theorem objPos_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : ObjPos m) :
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
   exact objPos_exposeClosure h4 (objPos_exposeFrags h2 hp)
 
-theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al ty v k o} {rl : Bool} (hn : 0 < n) : ObjPos (m.alloc n al ty v k o rl).1 := by
+theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al ty k o} {rl : Bool} (hn : 0 < n) : ObjPos (m.alloc n al ty k o rl).1 := by
   intro b blk hb hal hob
   rw [alloc_blocks] at hb
   split at hb
@@ -214,9 +214,9 @@ structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionB
   /-- Its result is no structure or union, so not returned in memory
   (`C.retInMem`): the call in has no result object. -/
   retNotComp : ∀ c, d.type.ret.ty ≠ .composite c
-  /-- Its parameters have no volatile part (`objsNoVol_of_lower`), so binding
+  /-- Its parameters have no volatile bit (`objsNoVol_of_lower`), so binding
   them keeps `InvAt.novol` (`noVolMem_bindParams`). -/
-  novol : ∀ p ∈ body.params.toList, ∀ n, C.volRanges Target.x86_64_linux P.composites n p.var.type = []
+  novol : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type
 
 /-- `DefOKAt` without the floats slice. -/
 abbrev DefOK := DefOKAt false
@@ -423,19 +423,23 @@ theorem funBlocks_step
   | exprStep _ _ hr => cases hm'; exact funBlocks_red hr (hp _ rfl)
   | vol _ hpl hv =>
     -- No volatile access in the slice (`GR.not_volStep`).
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+    · have := (Progress.SEPre.ok hse).plug hpl; cases hv <;> cases this
   | volRMW _ hpl hv =>
     -- Nor a volatile read-modify-write (`GR.not_volRMW`).
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
   | atomic _ hpl _ ha =>
     -- No atomic operation in the slice (`GR.not_atomicStep`).
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    · have := (Progress.SEPre.ok hse).plugRet hpl; cases ha <;> cases this
   | atomicVol _ hpl hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    · have := (Progress.SEPre.ok hse).plugRet hpl; cases hv <;> cases this
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
@@ -469,8 +473,9 @@ theorem funBlocks_step
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim
   | alloca _ hb _ hpl =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
-    exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    · have := (Progress.SEPre.ok hse).plugRet hpl; cases this
   | gotoS _ _ _ hen =>
     cases hm'
     exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
@@ -500,8 +505,8 @@ theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log
   unfold C.RetBreach; split <;> exact Iff.rfl
 
 /-- The invariants after a C step, given the positive sizes of its
-memory's live objects and that every block's volatile range list is
-empty (`NoVolMem`). -/
+memory's live objects and that no block has a volatile bit
+(`NoVolMem`). -/
 theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
     (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) (hnv : ∀ m, memOf s' = some m → NoVolMem m) :
     InvAt fl ps s' :=
@@ -800,7 +805,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt 
       cases h₄
       exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv)))) fun m₄ h₄ => by
       cases h₄
-      exact noVolMem_bindParams hb' (fun p hp n => by rw [CStep.comps_of_unit hP]; exact hok.novol p hp n)
+      exact noVolMem_bindParams hb' (fun p hp => by rw [CStep.comps_of_unit hP]; exact hok.novol p hp)
         (noVolMem_ofAbiList hv' (noVolMem_envOps hops' (hinv.novol _ rfl)))
 
 /-- A callback whose parameters cannot be placed, in `Lc`, cannot be in

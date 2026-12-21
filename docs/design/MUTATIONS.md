@@ -1319,10 +1319,11 @@ hunks follow the new text: `c-contract-extret` and `c-r2-idle-contract`
 (the contracts now see the trace, `allowed log ...`, `diverge log ...`),
 `c-r1-openinit-wf` (`openInit` is over a state and its trace),
 `c-r1-main-exit` (`CState.run` carries the trace), `c-r2-knr-entry`
-(parameters are allocated with `localKind`) and `c-r2-ext-def-type`
+(parameters were allocated with `localKind`, removed by c17-profile PR 3c) and `c-r2-ext-def-type`
 (`ExtTypeOK` takes whether the definition is old-style). The `const`
-parameter test `const_param_readonly` guards the same definition as
-`c-r3-const-local`.
+parameter test `const_param_readonly` guarded the same definition as
+`c-r3-const-local` (`localKind`, removed by c17-profile PR 3c, which
+retargets `c-r3-const-local` at the block's type `AllocLocals` gives).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -1336,7 +1337,7 @@ parameter test `const_param_readonly` guards the same definition as
 | `c-r3-ext-knr` | C/Step | ExtTypeOK: a call without a prototype to an old-style definition of the environment has no exceptions of 6.5.2.2p6 (f(1u) for int f(x) int x; is undefined) | C/SemTestsR3 `ext_knr_arg_exception` | none |
 | `c-r3-empty-oldstyle` | C/Program | Linked.WF.knrProto: an empty old-style definition int f() { ... } is not checked against prototypes | C/SemTestsR3 `empty_oldstyle_proto_unlinkable` | none |
 | `c-r3-incomplete-decay` | C/Expr | arrayExtent: an array of unknown length has extent 0, so a one-past designator decays | C/SemTestsR3 `one_past_incomplete_decay_ub` | none |
-| `c-r3-const-local` | C/Step | localKind: const automatic objects are writable, so *(int *)&x = 2 for const int x is defined | C/SemTestsR3 `const_local_readonly` | none |
+| `c-r3-const-local` | C/Step | AllocLocals: an automatic object's block is untyped, so *(int *)&x = 2 for const int x is defined | C/SemTestsR3 `const_local_readonly` | none |
 | `c-r3-const-init` | C/Step | Step.initV: an initialiser is a store, so a const automatic object cannot be initialised | C/SemTestsR3 `const_local_init_ok` | none |
 | `c-r3-main-type` | C/Closed | MainDef: main's return type is not checked, so int *main(void) boots | C/SemTestsR3 `ptr_main_not_booted` | none |
 | `c-r3-placed-ub` | C/Expr | RedUB.placed: a step that picks a placement and then computes is defined if some placement gives it a result (x += 4 overflowing for one placement of the exposed block is defined) | C/SemTestsR3 `compound_placement_ub` | none |
@@ -1416,8 +1417,8 @@ the new mutants are rejected by their own test, not before it.
 | `c-r4-conflict-call` | C/Step | Step.call: calls are still made in a conflicting expression, so a later exit ends normally | C/SemTestsR4 `conflict_only_ub` | none |
 | `c-r4-char-alias` | C/Expr | Touch.Same: a byte access to a scalar is another object, so (x = 1) + (*(unsigned char *)&x = 2) is defined | C/SemTestsR4 `char_alias_conflicts` | none |
 | `c-r4-char-alias-span` | C/Expr | Touch.Same: any two accesses to one block are to one scalar, so distinct array elements conflict | C/SemTestsR4 `elements_independent` | none |
-| `c-r4-tentative-const` | C/Program | InitBlock.objUnit: writability from GlobalVar.readOnly, so a tentative const int x; is writable | C/SemTestsR4 `tentative_const_readonly` | none |
-| `c-r4-extern-const` | C/Program | InitBlock.objEnv: writability from GlobalVar.readOnly, so extern const int y; is writable | C/SemTestsR4 `extern_const_readonly` | none |
+| `c-r4-tentative-const` | C/Program | InitBlock.objUnit: a unit's object is untyped, so a tentative const int x; is writable | C/SemTestsR4 `tentative_const_readonly` | none |
+| `c-r4-extern-const` | C/Program | InitBlock.objEnv: an object no unit defines is writable, so extern const int y; is writable | C/SemTestsWritable `objEnv_all_const` (PR 3c; `SemTestsR2`'s `objEnv_two` rejects it first otherwise) | C/SemTestsR4 `extern_const_readonly` |
 | `c-r4-void-round-trip` | C/Value | Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a misaligned int * is undefined | C/SemTestsR4 `void_ptr_round_trip` | none |
 | `c-r4-env-align` | C/Program | InitBlock.objEnv: the alignment is the witness declaration's, so _Alignas(32) on another declaration is ignored | C/SemTestsR4 `env_obj_align_all_decls` | none |
 | `c-r4-def-align` | C/Program | Linked.WF.alignDef: a definition less aligned than another unit's declaration links | C/SemTestsR4 `def_align_unlinkable` | none |
@@ -1488,6 +1489,10 @@ view*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
 | `c-237-view-mask` | C/Env | Mem.sharedView: a byte with no integer value reads as 0 instead of being masked | C/SemTestsEnvMem `view_masks_undef` | not measured |
 | `c-237-ptr-addr` | C/Env | Mem.ptrView: a pointer into a private block discloses its address | C/SemTestsEnvMem `view_frag_private_addr` | not measured |
 | `c-237-va-bounds` | C/Env | Mem.sharedView: a variadic slot record outside its shared object is in the view | C/SemTestsEnvMem `view_va_outside` | not measured |
+| `c-1072-fn-name` | C/Env | Block.shKind: a function block's name is erased from the view | C/SemTestsEnvMem `toplevel_admitted_ok` | not measured |
+| `c-1072-fn-unit` | C/Env | Block.shKind: a function block's defining unit is erased from the view | C/SemTestsEnvMem `toplevel_static_unit` | not measured |
+| `c-1072-va-slot-fn` | C/Env | Mem.sharedView: a variadic slot record in a function block is in the view | C/SemTestsEnvMem `view_va_function` | not measured |
+| `c-1072-va-live-fn` | C/Env | Mem.sharedView: a live va_list mark in a function block is in the view | C/SemTestsEnvMem `view_va_function` | not measured |
 
 ### Milestone 3, the linked file
 
@@ -3991,7 +3996,7 @@ Each was run once with
 | `asm-access-memory` | C/Asm | Mem.AsmAccess: a block without "memory" may access shared memory | VerifiedCC/C/SemTestsAsm `asm_nomem_write_shared_bad` | not measured |
 | `asm-alloc-memory` | C/Asm | Mem.AsmOps.alloc: a block without "memory" may allocate | VerifiedCC/C/SemTestsAsm `asm_nomem_alloc_bad` | not measured |
 | `asm-output-io` | C/Asm | Mem.AsmOps.output: a block may not write to a file | VerifiedCC/C/SemTestsAsm `asm_output_io_ok` | not measured |
-| `asm-outw-eager` | C/Asm | AsmArgs.outW: a register output's object must be writable when the block starts | VerifiedCC/C/SemTestsAsm `asm_readonly_reg_output_late` | not measured |
+| `asm-outw-eager` | C/Asm | AsmArgs.outW: a register output's object must be writable storage (its kind) when the block starts | VerifiedCC/C/SemTestsAsm `asm_readonly_reg_output_late` | not measured |
 | `asm-outrw-ins` | C/Asm | AsmArgs.outRW: a read-write output's current value is not received | VerifiedCC/C/SemTestsAsm `asm_rw_enter` | not measured |
 | `asm-outmem-writable` | C/Asm | AsmArgs.outMem: a memory output may be read-only | VerifiedCC/C/SemTestsAsm `asm_readonly_output_ub` | not measured |
 | `asm-inmem-region` | C/Asm | AsmArgs.inMem: a memory input's object is not the block's to read | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
@@ -4354,7 +4359,7 @@ through one, the object's own or a member's (`Slice.rowsOnPath`).
 | `md-objalign-depth` | C/Layout | objAlign: an array of arrays has no alignment | C/SemTestsMultidim `layout` | |
 | `md-extent-row` | C/Expr | arrayExtent: an array of rows of unknown length asks a scalar element's size | C/SemTestsMultidim `extent` | |
 | `md-subobject-elem` | C/Subobject | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
-| `md-constobj-depth` | C/Program | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
+| `md-constobj-depth` | C/Layout | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
 | `md-slice-rows` | Frontend/Slice | rowsOnPath: an initialiser through a member array of arrays is in the intake | tests/lean/StructsTests `comp_init_rows` | |
 | `md-ptralign-depth` | C/Value | rowAlign (for ptrAlign and arrayExtent): an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a conversion to a pointer to one (`int (*)[2][3]`) and at the decay of an array whose element is one (`int[2][2][3]`; `arrayExtent` of `int[2][3]` asks `rowAlign` of `int[3]`, unchanged) | C/SemTestsMultidim `cast_mat_ptr_align` | |
 | `md-slice-rows-elem` | Frontend/Slice | rowsOnPath: a path through an element of an array of structures is not followed | tests/lean/StructsTests `comp_init_rows` | |
@@ -4543,7 +4548,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-bound-ub` | C/Step | Step.vlaBoundUB: a size of 0 is not undefined (C17 6.7.6.2p5) | VerifiedCC/C/SemTestsVla `vla_bound_zero_ub` | not measured |
 | `vla-alloc-eval` | C/Step | Step.vlaAllocS: the allocation forgets the element alignment | VerifiedCC/C/SemTestsVla `vla_alloc_eval` | not measured |
 | `vla-alloc-bind` | C/Step | Step.vlaAllocV: the new block is not given to the array | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
-| `vla-alloc-kind` | C/Step | Step.vlaAllocV: a VLA of const elements is writable | VerifiedCC/C/SemTestsVla `vla_alloc_const_readonly` | not measured |
+| `vla-alloc-kind` | C/Step | Step.vlaAllocV: the array's block is untyped, so a VLA of const elements is writable | VerifiedCC/C/SemTestsVla `vla_alloc_const_readonly` | not measured |
 | `vla-align` | C/Vla | vlaAlign: a VLA is aligned to its element only, not to 16 (psABI 3.1.2) | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
 | `vla-dynalloc-vla` | C/Vla | hasDynAlloc: a VLA's allocation is not a dynamic allocation (the stack-clash gate, `CUnit.dynAllocGate`, lets it through) | VerifiedCC/C/SemTestsVla `dyn_vla_nested` | not measured |
 | `vla-alloc-ub` | C/Step | Step.vlaAllocUB: a VLA that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_unplaceable_ub` | not measured |
@@ -4636,7 +4641,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-rowalign-layout` | C/Value | rowAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
 | `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
 | `vla-exact-layout` | C/Expr | vlaExact: the innermost element is sized by the slice's scalars only, not the frontend's layout | VerifiedCC/C/SemTestsVla `vla_alloc_long_double_wrapped_ub` | not measured |
-| `vla-const-depth` | C/Vla | vlaConst: only the outermost element type's const counts | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
+| `vla-const-depth` | C/Expr | snapLens: an array's scalar element type loses its qualifiers (PR 3c: `vlaConst` is gone, the block's declared type says it) | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
 | `vla-alloca-rmw` | C/Step | Step.alloca: alloca starts while a read-modify-write has made its read and not its store | VerifiedCC/C/SemTestsVla `alloca_waits_rmw` | not measured |
 | `vla-allocaub-rmw` | C/Step | Step.allocaUB: an unplaceable alloca is undefined while a read-modify-write has made its read and not its store | VerifiedCC/C/SemTestsVla `alloca_ub_after_rmw` | not measured |
 | `vla-callready-alloca` | C/Expr | CallReadyIn: a ready alloca is no call ready, so a held read is not given up for it | VerifiedCC/C/SemTestsVla `alloca_ready` | not measured |
@@ -6327,6 +6332,7 @@ withdrawn.
 | `q5-inargs-mem-volatile` | C/Step | InArgs.mem: the result object may have a volatile part | C/SemTestsRetMem `vol_no_inArgs` | not measured |
 | `q5-respok-resolve` | C/Step | EnvRespOK: a call in's result object looked for in the memory before its operations | C/SemTestsRetMem `bad_respOK` | not measured |
 | `q5-retout-nodest` | C/Step | Step.retOut: a return with a result object may skip the store | C/SemTestsRetMem `ret_dest_steps` | not measured |
+| `c17-gone-writable` | C/Step | Step.retOutMemGone: a result object with a const bit is no violation (stuck return) | C/SemTestsRetMem `const_gone_envWrong` | not measured |
 | `q5-gone-wrong` | C/Step | Step.retOutMemGone: undefined, not the environment's violation | C/SemTestsRetMem `gone_envWrong` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
@@ -6826,11 +6832,12 @@ separate run then.
 
 ## Milestone 4, volatile, part (c1): a non-volatile access to a volatile object
 
-Each block records the byte ranges of its volatile-qualified subobjects
-(`Block.volatile`, from `volRanges`, set at every allocation with no
-default), and an access through a non-volatile lvalue that touches an
-object defined `volatile` (`VolTouch`: by designation for a named
-lvalue, by those bytes through a pointer) is undefined (C17 6.7.3p7 (N1570's p6),
+Each block has its declared type (`Block.ty`, set at every allocation
+with no default), whose volatile bits are those volatile at every leaf
+(`Block.VolatileAt`, since PR 3d), and an access through a non-volatile
+lvalue that touches an object defined `volatile` (`VolTouch`: by
+designation for a named lvalue, by those bits through a pointer) is
+undefined (C17 6.7.3p7 (N1570's p6),
 `RedUB.volObj`), as is a
 `__builtin_memcpy` of such bytes (`RedUB.volCopy`). The tests are in
 VerifiedCC/C/SemTestsVolatile.lean and SemTestsMemcpy.lean; each mutant
@@ -6841,17 +6848,16 @@ was run once and killed by its named test.
 | `m4vc1-volobj` | C/Expr | RedUB.volObj never applies | C/SemTestsVolatile `vol_obj_nonvol_read_ub` | not measured |
 | `m4vc1-accessed-assign` | C/Expr | accessed: a simple assignment is no access | C/SemTestsVolatile `vol_obj_nonvol_write_ub` | not measured |
 | `m4vc1-entry-read` | C/Expr | RedUB.volObj: the entry read of a volatile parameter is undefined too | C/SemTestsVolatile `entry_read_not_volObj` | not measured |
-| `m4vc1-volhit` | C/Volatile | VolHit: an access must start inside a range to touch it | C/SemTestsVolatile `straddle_hit` | not measured |
 | `m4vc1-volranges-member` | C/Volatile | volRanges: a structure's members are not looked at | C/SemTestsVolatile `volRanges_member` | not measured |
 | `m4vc1-volranges-offset` | C/Volatile | volRanges: a member's ranges are not shifted to its offset | C/SemTestsVolatile `volRanges_member` | not measured |
 | `m4vc1-volranges-elems` | C/Volatile | volRanges: only an array's first element's ranges count | C/SemTestsVolatile `volRanges_member_array` | not measured |
-| `m4vc1-volobj-nohit` | C/Expr | VolTouch: any non-volatile access through a pointer is undefined | C/SemTestsVolatile `other_member_read_not_volObj` | not measured |
-| `m4vc1-named-designation` | C/Expr | VolTouch: a named lvalue is decided by its bytes too | C/SemTestsVolatile `union_member_not_touch` | not measured |
+| `m4vc1-volobj-nohit` | C/Expr | VolTouch: an access whose lvalue names no object (namedObj = none) touches, whatever the block's bits | C/SemTestsVolatile `other_member_read_not_volObj` | not measured |
+| `m4vc1-named-designation` | C/Expr | VolTouch: the designation is ignored, every access is judged by the block's volatile bits | C/SemTestsVolatile `union_member_not_touch` | not measured |
 | `m4vc1-named-member-vol` | C/Expr | namedObj: a member declared volatile is not | C/SemTestsVolatile `named_touch` | not measured |
 | `m4vc1-named-root-vol` | C/Expr | namedObj: a local declared volatile is not | C/SemTestsVolatile `named_touch` | not measured |
 | `m4vc1-named-desc` | C/Expr | VolTouch: a named object's own volatile subobjects are not looked at | C/SemTestsVolatile `named_touch` | not measured |
 | `m4vc1-union-merge` | C/Volatile | compRanges: a union's members' ranges are concatenated, not merged | C/SemTestsVolatile `volRanges_union_order` | not measured |
-| `m4vc1-volcopy-part` | C/Expr | RedUB.volCopy: a copy from a block with any volatile byte is undefined | C/SemTestsMemcpy `memcpy_ordinary_part_not_volCopy` | not measured |
+| `m4vc1-volcopy-part` | C/Expr | RedUB.volCopy: a copy from a block with any volatile bit is undefined | C/SemTestsMemcpy `memcpy_ordinary_part_not_volCopy` | not measured |
 | `m4vc1-named-global` | C/Expr | namedObj: a global is not named | C/SemTestsVolatile `global_member_designation` | not measured |
 | `m4vc1-typesize-float` | C/Volatile | typeSize: an unmodelled floating type has no size | C/SemTestsVolatile `typeSize_storage` | not measured |
 | `m4vc1-push-all` | C/Volatile | pushRange: a range joins only the first it overlaps | C/SemTestsVolatile `merge_wide` | not measured |
@@ -6881,7 +6887,6 @@ was run once and killed by its named test.
 | `m4vc1-addrobj-elem` | C/Expr | addrObj: `p + k` points to nothing | C/SemTestsVolatile `memcpy_first_element_array` | not measured |
 | `m4vc1-elements-join` | C/Volatile | volRangesWith: ranges meeting across elements are not joined | C/SemTestsVolatile `volRanges_elements_join` | not measured |
 | `m4vc1-volcopy-offset` | C/Expr | RedUB.volCopy: checked at offset 0, not the resolved one | C/SemTestsMemcpy `memcpy_volatile_part_ub` | not measured |
-| `m4vc1-volhit-empty` | C/Volatile | VolHit: an access of no bytes inside a range touches it | C/SemTestsVolatile `empty_no_hit` | not measured |
 | `m4vc1-voltable-rounds` | C/Volatile | volTable: one level only, so the ranges inherited from an unqualified nested structure are lost | C/SemTestsVolatile `volRanges_nested` | not measured |
 | `m4vc1-typesize-2d` | C/Volatile | typeSize: an array of arrays has no size | C/SemTestsVolatile `typeSize_storage` | not measured |
 | `m4vc1-accessed-compound` | C/Expr | accessed: a compound assignment is no access | C/SemTestsVolatile `vol_obj_compound_ub` | not measured |
@@ -6889,12 +6894,7 @@ was run once and killed by its named test.
 | `m4vc1-accessed-ptr-compound` | C/Expr | accessed: a pointer compound assignment is no access | C/SemTestsVolatile `vol_obj_ptr_compound_ub` | not measured |
 | `m4vc1-accessed-ptr-incdec` | C/Expr | accessed: pointer `++`/`--` is no access | C/SemTestsVolatile `vol_obj_ptr_inc_ub` | not measured |
 | `m4vc1-accessed-overflow` | C/Expr | accessed: an overflow builtin's store is no access | C/SemTestsVolatile `vol_obj_overflow_ub` | not measured |
-| `m4vc1-alloc-locals` | C/Step | AllocLocals: a volatile local's block has no volatile bytes | C/SemTestsVolatile `allocLocals_volatile` | not measured |
-| `m4vc1-bind-params` | C/Step | BindParams: a volatile parameter's block has no volatile bytes | C/SemTestsVolatile `bindParams_volatile` | not measured |
-| `m4vc1-initblock-unit` | C/Program | InitBlock.objUnit: the ranges are not the definition's type's | C/SemTestsVolatile `initBlock_volatile` | not measured |
-| `m4vc1-initblock-env` | C/Program | InitBlock.objEnv: the ranges are not the declarations' types' | C/SemTestsVolatile `initBlock_env_volatile` | not measured |
 | `m4vc1-envstatic` | C/Program | EnvStatic: the environment's own storage may be volatile | C/SemTestsVolatile `envStatic_not_volatile` | not measured |
-| `m4vc1-env-alloc` | C/Env | EnvOps.alloc: the environment's allocation is volatile | C/SemTestsVolatile `envOps_alloc_not_volatile` | not measured |
 | `m4vc1-volcopy` | C/Expr | RedUB.volCopy never applies | C/SemTestsMemcpy `memcpy_volatile_dst_ub` | not measured |
 | `m4vc1-volcopy-src` | C/Expr | RedUB.volCopy: only the destination checked | C/SemTestsMemcpy `memcpy_volatile_src_ub` | not measured |
 | `m4vc1-addrobj-nested` | C/Expr | addrObj: `p + k` looks through a decay only | C/SemTestsVolatile `memcpy_nested_element_array` | not measured |
@@ -6916,15 +6916,14 @@ was run once and killed by its named test.
 | `m4vc1-ptrobj-trip` | C/Expr | ptrObj: a round trip through `void *` hides the designation | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
 | `m4vc1-addrobj-any-ptr` | C/Expr | addrObj: every pointer conversion keeps the designation | C/SemTestsVolatile `addrObj_conversions` | not measured |
 | `m4vc1-addrobj-void` | C/Expr | addrObj: a conversion to `void *` hides the designation | C/SemTestsVolatile `addrObj_conversions` | not measured |
-| `m4vc1-ptrobj-any-ptr` | C/Expr | ptrObj: every pointer conversion keeps the designation | C/SemTestsVolatile `identity_cast_designation` | not measured |
-| `m4vc1-bind-params-flt` | C/Step | BindParams.consFlt: a K&R volatile float parameter's block has no volatile bytes | C/SemTestsVolatile `knr_volatile_float_bind` | not measured |
+| `m4vc1-ptrobj-any-ptr` | C/Expr | ptrObj: every pointer conversion keeps the designation, so *(int *)(union uv *)&u.i is u.i | C/SemTestsVolatile `union_ptr_cast_bits` | not measured |
 | `m4vc1-ptrobj-pend` | C/Expr | ptrObj: a conversion above `&e` is not judged | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
 | `m4vc1-voltable-deps` | C/Volatile | volTable: the structures and unions a member holds are not computed | C/SemTestsVolatile `volRanges_nested` | not measured |
 | `m4vc1-compmemo-base` | C/Volatile | compMemo: the fallback past the levels is not kept, so the entry that needs it reads none | C/SemTestsVolatile `compMemo_base_kept` | not measured |
 | `m4vc1-voltable-fuel` | C/Volatile | volTable: no levels, so no structure or union has ranges | C/SemTestsVolatile `volRanges_nested` | not measured |
 | `m4vc1-accessed-intptr` | C/Expr | accessed: GNU `i += p` makes no access | C/SemTestsVolCases `intPtrAdd_vol_ub` | not measured |
 | `m4vc1-volaccess-nullptr` | C/Expr | volAccessOf: a `nullptr_t` access has no chunk | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |
-| `m4vc1-ptrobj-void-void` | C/Expr | ptrObj: a conversion between `void` pointers ends a pending round trip | C/SemTestsVolCases `qual_void_trip_designation` | not measured |
+| `m4vc1-ptrobj-void-void` | C/Expr | ptrObj: a conversion between void and character pointers ends a pending round trip, so *(int *)(void *)(unsigned char *)&u.i is judged by its bytes | C/SemTestsVolCases `qual_void_trip_designation` | not measured |
 | `m4vc1-addrobj-void-void` | C/Expr | addrObj: a conversion between `void` pointers ends a pending round trip | C/SemTestsVolCases `qual_void_trip_designation` | not measured |
 | `m4vc1-convacc-void` | C/Expr | convAcc: a conversion to `void *` is no designation | C/SemTestsVolCases `qual_void_trip_designation` | not measured |
 | `m4vc1-namesize-enum` | C/Expr | nameSize: an enumerated type has no size | C/SemTestsVolCases `enum_member_designation` | not measured |
@@ -6933,14 +6932,14 @@ was run once and killed by its named test.
 | `m4vc1-bfaccessed-load` | C/Expr | bfAccessed: a bit-field read makes no access | C/SemTestsVolCases `bf_vol_read_ub` | not measured |
 | `m4vc1-asm-rw` | C/Step | Step.asmVolUB: a write-only register output is undefined before the block | C/SemTestsVolCases `asm_vol_out_entry_not_ub` | not measured |
 | `m4vc1-asm-ret-vol` | C/Step | Step.asmRetVolUB: a register output's store never touches a volatile object | C/SemTestsVolCases `asm_vol_out_ub` | not measured |
-| `m4vc1-bftouch-bytes` | C/Expr | BFTouch: a named bit-field is judged by the bytes | C/SemTestsVolCases `bf_shared_byte` | not measured |
+| `m4vc1-bftouch-bytes` | C/Expr | BFTouch: a named bit-field is judged by its bytes, so one sharing a byte with a volatile field is touched | C/SemTestsVolCases `bf_shared_byte` | not measured |
 | `m4vc1-bftouch-member` | C/Expr | BFTouch: a bit-field member declared volatile is not a volatile object | C/SemTestsVolCases `bf_shared_byte` | not measured |
 | `m4vc1-volva-start` | C/Expr | vaAccessed: va_start accesses no va_list | C/SemTestsVolCases `va_vol_ub` | not measured |
 | `m4vc1-volva-copy-src` | C/Expr | vaAccessed: va_copy accesses only its destination | C/SemTestsVolCases `va_vol_ub` | not measured |
 | `m4vc1-volva-arg` | C/Expr | vaAccessed: va_arg accesses no va_list | C/SemTestsVolCases `va_vol_ub` | not measured |
 | `m4vc1-sameobj-array` | C/Expr | sameObjTy: array types with one bound unknown (`int [2]`, `int []`, compatible) are not the same object type; unequal constant bounds are incompatible, C17 6.7.6.2p6 | C/SemTestsVolCases `array_compat_designation` | not measured |
 | `m4vc1-volagg` | C/Expr | RedUB.volAgg never applies | C/SemTestsVolCases `agg_vol_ub` | not measured |
-| `m4vc1-volagg-desig` | C/Expr | VolTouchAgg: a copy of a named union is judged by its members' volatile parts, as a scalar access | C/SemTestsVolCases `agg_vol_union_member_not_ub` | not measured |
+| `m4vc1-volagg-desig` | C/Expr | VolTouchAgg: a copy of a named union is judged also by the block's volatile bits in its volatile ranges, as a scalar access | C/SemTestsVolCases `agg_vol_union_member_not_ub` | not measured |
 | `m4vc1-ptrobj-comma` | C/Expr | ptrObj: `*(0, &u.i)` loses the designation of `u.i` | C/SemTestsVolCases `comma_designation` | not measured |
 | `m4vc1-addrobj-comma` | C/Expr | addrObjP: `(0, &u.i)` names no object | C/SemTestsVolCases `comma_designation` | not measured |
 | `m4vc1-ptrobj-char-trip` | C/Expr | ptrObj: a round trip through a character pointer hides the designation | C/SemTestsVolCases `char_trip_designation` | not measured |
@@ -6950,54 +6949,41 @@ was run once and killed by its named test.
 | `m4vc1-volva-copy-dst` | C/Expr | vaAccessed: va_copy accesses only its source | C/SemTestsVolCases `va_vol_ub` | not measured |
 | `m4vc1-asm-vol-disjoint` | C/Step | Step.asmVolUB: overlapping register outputs are undefined, not a refusal | C/SemTestsVolCases `asm_vol_overlap_not_ub` | not measured |
 | `m4vc1-asm-vol-placed` | C/Step | Step.asmVolUB: the register outputs' overlap is judged before the placement, so outputs aligned in only some placements never overlap | C/SemTestsVolCases `asm_vol_overlap_placed_not_ub` | not measured |
-| `m4vc1-vla-vol` | C/Step | Step.vlaAllocV: a variable length array of volatile elements is allocated with no volatile bytes | C/SemTestsVla `vla_alloc_volatile_ranges` | not measured |
-| `m4vc1-vla-vol-exact` | C/Step | Step.vlaAllocV: the volatile ranges are of the block's size, so the extra byte of an array of no bytes is volatile | C/SemTestsVla `vla_alloc_empty_volatile_none` | not measured |
 | `m4vc1-asm-vol-items` | C/Step | Step.asmVolUB: a block whose operands have no meaning (`AsmItemsOK`) is undefined, not a refusal | C/SemTestsVolCases `asm_vol_mixed_not_ub` | not measured |
 | `m4vc1-volobj-slice` | C/Expr | RedUB.volObj: a node outside the slice (GNU `v += &g`) is undefined, not a refusal | C/SemTestsVolCases `vol_fnptr_add_not_ub` | not measured |
 | `m4vc1-volobj-nullptr` | C/Expr | RedUB.volObj: a `nullptr_t` access, outside `NodeInSlice`, is not judged | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |
 | `m4vc1-volva-slice` | C/Expr | RedUB.volVa: `va_arg` of a `long double`, outside the slice, is undefined, not a refusal | C/SemTestsVolCases `va_vol_long_double_not_ub` | not measured |
 | `m4vc1-volranges-unnamed` | C/Volatile | compRanges: an unnamed volatile bit-field, padding, has volatile bytes | C/SemTestsVolCases `volRanges_unnamed_bitfield` | not measured |
-| `m4vc1-volagg-flex` | C/Expr | RedUB.volAgg: a whole read or assignment is judged at all its bytes, a flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
-| `m4vc1-aggcopy-flex` | C/Volatile | aggCopyRanges: a structure's copy accesses its flexible array member's bytes too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
-| `m4vc1-aggcopy-union` | C/Volatile | aggCopyRanges: a union's structure member gives all its bytes, its flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
-| `m4vc1-aggcopy-unnamed` | C/Volatile | aggCopyRanges: an unnamed bit-field of a union gives all its type's bytes | C/SemTestsVolCases `aggCopy_unnamed_bitfield` | not measured |
 | `m4vc1-atomic-volexpected` | C/Atomic | AtomicUBSome.volExpected: a compare-exchange's `*expected` read through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_expected_ub` | not measured |
 | `m4vc1-ptrobj-first-member` | C/Expr | ptrObj: `*(int *)&u.s` loses the designation of `u.s` | C/SemTestsVolCases `first_member_designation` | not measured |
 | `m4vc1-first-member-vol` | C/Expr | firstMemberObj: a volatile initial member is not | C/SemTestsVolCases `first_member_volatile` | not measured |
-| `m4vc1-first-member-union` | C/Expr | firstMemberObjs: a union's members past the first are not candidates | C/SemTestsVolCases `union_cast_ambiguous_bytes` | not measured |
-| `m4vc1-first-member-ambiguous` | C/Expr | firstMemberObj: of several candidates, the first is taken | C/SemTestsVolCases `union_cast_ambiguous_bytes` | not measured |
+| `m4vc1-first-member-union` | C/Expr | firstMemberObjs: a union's members past the first are not candidates | C/SemTestsVolCases `union_cast_ambiguous_bits` | not measured |
+| `m4vc1-first-member-ambiguous` | C/Expr | firstMemberObj: of several candidates, the first is taken | C/SemTestsVolCases `union_cast_ambiguous_bits` | not measured |
 | `m4vc1-first-member-desc` | C/Expr | firstMemberObj: a pointer converted from `&o` designates `o`, not its initial member | C/SemTestsVolCases `first_member_volatile` | not measured |
-| `m4vc1-aggcopy-table` | C/Volatile | aggCopyRanges: no levels, so every structure or union is judged at all its bytes | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-addrobj-first-member` | C/Expr | addrObjP: `(int *)&u.s` names no object | C/SemTestsVolCases `first_member_designation` | not measured |
 | `m4vc1-volbitfield-slice` | C/Expr | RedUB.volBitField: a bit-field access outside the slice (`(*p).f += 1.0L`) is undefined, not a refusal | C/SemTestsVolCases `bf_vol_ld_not_ub` | not measured |
-| `m4vc1-aggcopy-named-bf` | C/Volatile | aggCopyRanges: a named bit-field of a union gives all its type's bytes, not its bits' | C/SemTestsVolCases `aggCopy_named_bitfield` | not measured |
 | `m4vc1-constval-wide` | C/Expr | constVal: a floating constant cast to an integer type of more than 64 bits is not a constant | C/SemTestsVolatile `constVal_float_cast` | not measured |
-| `m4vc1-tls-mask` | C/Tls | Linked.tlsBlockOf: a thread's instance of a thread-local object has no volatile bytes | C/SemTestsTls `tlsBlockOf_init` | not measured |
-| `m4vc1-tls-image-mask` | C/Tls | TlsInstance: an instance need not keep the startup block's volatile bytes | C/SemTestsTls `allocTls_instance` | not measured |
 | `m4vc1-volagg-laidout` | C/Expr | RedUB.volAgg: an assignment of a structure without a known layout is undefined, not a refusal | C/SemTestsVolCases `agg_vol_unlaid_not_ub` | not measured |
 | `m4vc1-sameobj-qual` | C/Expr | sameObjTy: the qualifiers of an array's elements count, so `(const int (*)[2])&u.a` loses `u.a` | C/SemTestsVolCases `array_qual_designation` | not measured |
 | `m4vc1-namesize-array` | C/Expr | nameSize: an array of an enumerated type has no size | C/SemTestsVolCases `enum_member_designation` | not measured |
-| `m4vc1-ptrobj-char-add0` | C/Expr | ptrObj: a pending conversion stops at `+ 0` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
-| `m4vc1-ptrobj-char-addr` | C/Expr | ptrObj: a pending conversion stops at `&*` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-addrobj-char-addr` | C/Expr | addrObj: a pending conversion stops at `&*` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-addrobj-char-add` | C/Expr | addrObj: a pending conversion stops at `+ k` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-ptrobj-deref-comp` | C/Expr | ptrObj: `*(int *)&*&u.s` loses the designation of `u.s` | C/SemTestsVolCases `first_member_deref_back` | not measured |
 | `m4vc1-addrobj-deref-comp` | C/Expr | addrObjP: `(int *)&*&u.s` names no object | C/SemTestsVolCases `first_member_deref_back` | not measured |
 | `m4vc1-parent-obj` | C/Expr | ptrObj: `((union U *)&u.s)->s.x` is judged by the bytes, not as `u.s.x` | C/SemTestsVolCases `first_member_deref_back` | not measured |
-| `m4vc1-parent-obj-type` | C/Expr | parentObj: the enclosing structure or union is designated whatever type the conversion points to | C/SemTestsVolCases `enum_compat_cast_bytes` | not measured |
+| `m4vc1-parent-obj-type` | C/Expr | parentObj: the enclosing structure or union is designated whatever type the conversion points to | C/SemTestsVolCases `enum_compat_cast_volatile_parent` | not measured |
 | `m4vc1-parent-obj-up` | C/Expr | parentObj: only the immediate structure or union | C/SemTestsVolCases `first_member_deref_back` | not measured |
 | `m4vc1-ptrobj-decay-first` | C/Expr | ptrObj: `*(int *)u.a`, for an array of structures `u.a`, loses the designation of `u.a[0]` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
 | `m4vc1-first-member-zero-width` | C/Expr | firstMemberObjs: a leading zero-width bit-field is the initial member | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
 | `m4vc1-addrobj-comp-comp` | C/Expr | addrObjP: `(union U *)&u.s` names `u.s`, though it may point to an enclosing object | C/SemTestsVolCases `first_member_deref_back` | not measured |
 | `m4vc1-addrobj-decay-comp-comp` | C/Expr | addrObjP: `(union U *)u.a`, for an array of structures, names `u.a` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
-| `m4vc1-vol-block-mask` | C/Expr | VolTouch: a named object's volatile bytes are this unit's layout alone, not also the block's | C/SemTestsVolCases `named_block_mask` | not measured |
+| `m4vc1-vol-block-mask` | C/Expr | VolTouch: a named object's volatile ranges touch where the access's mask meets them, whether or not the block's bits there are volatile | C/SemTestsVolatile `named_union_whole_not_touch` | not measured |
 | `m4vc1-ptrobj-add-first` | C/Expr | ptrObj: `*(int *)(u.a + 1)` loses the designation of `u.a[1]` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
 | `m4vc1-ptrobj-qual-conv` | C/Expr | ptrObj: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |
 | `m4vc1-sign-pointee` | C/Expr | convAcc: a conversion to a pointer to the corresponding unsigned type loses the designation | C/SemTestsVolCases `sign_cast_designation` | not measured |
 | `m4vc1-sign-pendkeeps` | C/Expr | pendKeeps: `(unsigned int *)&u.i` names no object | C/SemTestsVolCases `sign_cast_designation` | not measured |
 | `m4vc1-ptradd-zero-pend` | C/Expr | ptrObj: a pending conversion stops at `p + 0` of a pointer to a structure | C/SemTestsVolCases `first_member_add0_back` | not measured |
 | `m4vc1-fm-count-memo` | C/Expr | fmCount: no levels, so no initial member is ever found | C/SemTestsVolCases `first_member_designation` | not measured |
-| `m4vc1-aggcopy-deps` | C/Volatile | aggCopyRanges: a union's structure member's ranges are not computed | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-atomic-volexpected-plain` | C/Atomic | AtomicUBSome.volExpected: a compare-exchange is undefined whatever `*expected` touches | C/SemTestsAtomics `cas_weak_writable_no_ub` | not measured |
 | `m4vc1-early-volobj` | C/Expr | RedUB.earlyVolObj: a compound assignment's early read of a volatile object through a non-volatile lvalue is not undefined | C/SemTestsEvalOrder `early_read_vol_ub` | not measured |
 | `m4vc1-sign-void-trip` | C/Expr | ptrObj: a round trip through `void *` to the corresponding unsigned type loses the designation | C/SemTestsVolCases `sign_cast_designation` | not measured |
@@ -7006,6 +6992,19 @@ was run once and killed by its named test.
 | `m4vc1-early-volobj-held` | C/Expr | RedUB.earlyVolObj: the early read is judged where its bytes cannot be held (an indeterminate pointer), an order Red.compoundRead does not take | C/SemTestsEvalOrder `early_read_vol_indet_ptr_not_ub` | not measured |
 | `m4vc1-early-volobj-expose` | C/Expr | RedUB.earlyVolObj: the early read is judged where the load would expose an object, an order Red.compoundRead does not take | C/SemTestsEvalOrder `early_read_vol_expose_not_ub` | not measured |
 | `m4vc1-addrobj-qual-conv` | C/Expr | addrObjP: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |
+
+**Equivalent mutants, removed (PR 3d, #1048).** Two former rows,
+`m4vc1-ptrobj-char-add0` and `m4vc1-ptrobj-char-addr`, mutated
+`ptrObj`'s shortcut branches for a pending conversion through a
+character or `void` pointer, `p + 0` (`ptrAdd`, `constOff … == some 0`)
+and `&*p` (`addrOf (deref p)`), to `if false`. They are equivalent: in a
+well-typed AST, `p + 0` and `&*p` have `p`'s type, so the general path
+(`pendAcc pd ty acc`, then `constOff … == some 0` or `none`) gives the
+same designation as the shortcut. The only difference is an `acc` reset
+that `VolTouch`'s location check cannot observe. The two survived every
+test, and were removed with the coordinator's agreement. Removing the
+redundant branches themselves is a proposed trusted simplification,
+#1053.
 
 ## Objects that cannot be placed below the bound (issue #309)
 
@@ -8208,6 +8207,51 @@ All nineteen were run on 2026-12-20, and each was killed by the test it names.
 | `tb-blk-atomicat-guard` | C/Mem | Block.AtomicAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
 | `tb-memloc-run-contiguous` | C/Layout | MemLoc.bfRun: a run over ordinary members | C/SemTestsTyped `memLoc_b_not_a` | not measured |
 
+## Typed blocks: writability per bit (c17-profile PR 3c, #597)
+
+Writability judged per bit by the block's declared type
+(`Block.WritableAt`, `WritableBytes`, `BFWritable`, `Mem.ZeroDst`'s
+whole-block rule, `Block.shKind`, `InitBlock.objEnv`'s kind;
+docs/design/C17-PROFILE.md, section 4.4), and initialisation exempt from
+it (`Mem.Initialise`). The tests are `VerifiedCC/C/SemTestsWritable.lean`.
+PR 3c also retargets `c-r3-const-local`, `vla-alloc-kind`,
+`c-r4-tentative-const` and `c-r4-extern-const` (the kinds `localKind`,
+`vlaKind` and `objKind` they mutated are gone): each now makes the
+block untyped, or the environment object writable; the first three are
+killed by the same test as before, `c-r4-extern-const` by
+`objEnv_all_const` (below). It also retargets `vla-const-depth` (its
+`vlaConst` is gone) at `snapLens`, killed by the new
+`vla_alloc_const_2d` step test.
+
+The tests are in `VerifiedCC/C/SemTestsWritable.lean`, whose imports
+hold no step proof through `BindParams` or `Red.litStore` (the fixtures
+it needs are in `SemTestsR1Base.lean` and `SemTestsCompLitBase.lean`), so
+that a mutant of a rule other fixtures also prove a step of reaches the
+test that names it, and in `SemTestsWritableSteps.lean`, which uses the
+fixtures of `SemTestsVarargs` and `SemTestsR3`. `wr-writableat-const` is
+killed by the lemma `Block.not_writableBytes_of_constAt`
+(`VerifiedCC/C/WritableFacts.lean`, whose test tactics live in
+`WritableTactics.lean`), which states the property it breaks. Of the
+retargeted mutants, `c-r4-extern-const` names
+`SemTestsWritable`'s `objEnv_all_const`. All nine were run on
+2026-12-20, and each was killed by the test it names.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `wr-writableat-const` | C/Mem | Block.WritableAt: no bit's constness checked | C/WritableFacts `Block.not_writableBytes_of_constAt` | not measured |
+| `wr-bfwritable-mask` | C/BitField | Block.BFWritable: every bit of the field's bytes | C/SemTestsWritable `bf_writable_b` | not measured |
+| `wr-zerodst-noconst` | C/Mem | Mem.ZeroDst: no constness rule | C/SemTestsWritable `zeroDst_const_obj` | not measured |
+| `wr-zerodst-somebit` | C/Mem | Mem.ZeroDst: one const bit excludes the block | C/SemTestsWritable `zeroDst_const_member` | not measured |
+| `wr-vaarg-gp-bytes` | C/Expr | Red.vaArgReg: eight bytes writable, not gp_offset's four | C/SemTestsWritableSteps `va_arg_const_fp` | not measured |
+| `wr-vaarg-reg-base` | C/Expr | Red.vaArgReg: gp_offset's bytes checked from the block's start | C/SemTestsWritableSteps `va_arg_reg_const_gp_no_step` | not measured |
+| `wr-vaarg-ovf-base` | C/Expr | Red.vaArgOvf: overflow_arg_area's bytes checked from the block's start | C/SemTestsWritableSteps `va_arg_ovf_const_gp` | not measured |
+| `wr-envview-kind` | C/Env | Mem.envView: a const declared type writable to an asm contract | C/SemTestsAsm `asm_view_const` | not measured |
+| `wr-viewkind-storage` | C/Env | Block.viewKind: read-only storage of no const type writable to a contract | C/SemTestsAsm `view_readonly_storage` | not measured |
+| `wr-shkind-const` | C/Env | Block.shKind: a const declared type writable to a contract | C/SemTestsWritable `shKind_const_obj` | not measured |
+| `wr-objenv-all` | C/Program | InitBlock.objEnv: writable only if no declaration is const | C/SemTestsWritable `objEnv_one_writable` | not measured |
+| `wr-bindparams-store` | C/Step | BindParams.cons: a parameter bound by a store | C/SemTestsWritable `const_param_binds` | not measured |
+| `wr-litstore-store` | C/Expr | Red.litStore: a compound literal's member stored, not initialised | C/SemTestsWritable `const_lit_inits` | not measured |
+
 ## Arrays of floating types and pointers to them (#869)
 
 `Slice.Ty.flt` is a pointer's target and an array's element only
@@ -8224,6 +8268,43 @@ on the PR.
 | `fl869-object-double` | Frontend/Slice | QualType.object?: an array of `double` is no object type | tests/lean/IntakeTests `flt_array_object` | the floating-array `#guard`s |
 | `fl869-object-count` | Frontend/Slice | QualType.object?: an array of `float` counts one element | tests/lean/IntakeTests `flt_array_object` | not measured |
 | `fl869-size` | Frontend/Slice | Ty.size: a floating element has size 1, so `checkAlign` refuses its type's alignment | tests/lean/IntakeTests `flt_array_align` | the floating-array `#guard`s |
+
+## Volatility per bit (c17-profile PR 3d)
+
+A non-volatile access whose designation is lost is judged by the
+volatile bits of the block it reaches (`Block.VolBits`: a bit is
+volatile when every leaf of the block's declared type that holds it is),
+a bit-field access by its field's bits (`bfMask`), and a whole structure
+or union access by its candidate referents (`Block.VolAggAt`: the
+structures and unions of its size at its offset, else the objects
+containing it, undefined only when every one is volatile). The
+mutations drop the mask, make the fallback never touch, weaken "every
+candidate" to "some", drop the candidates' size, give a bit-field all
+its bytes' bits, and make every `asm` output store undefined. Registered
+and run once on the PR. The masks of volatile bytes, `VolHit` and
+`aggCopyRanges` are gone with the PR, and with them their mutations
+(`m4vc1-volhit`, `m4vc1-volhit-empty`, the `m4vc1-aggcopy-*` and
+`m4vc1-tls-*-mask` ones, `m4vc1-alloc-locals`, `m4vc1-bind-params*`,
+`m4vc1-initblock-*`, `m4vc1-env-alloc`, `m4vc1-vla-vol*`,
+`m4vc1-volagg-flex`); a block's declared type, which now gives its
+volatile bits, is mutated by the `tb-*` and `c-r3-const-local`-style
+ones.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vb-volbits-mask` | C/Mem | Block.VolBits: the access's mask is ignored, so a bit-field beside a volatile one in its byte touches it | C/SemTestsVolBits `bf_beside_vol_ptr_defined` | not measured |
+| `vb-voltouch-fallback` | C/Expr | VolTouch: an access whose lvalue names no object (namedObj = none) never touches, whatever the block's bits | C/SemTestsVolBits `union_wholly_volatile_ptr_ub` | not measured |
+| `vb-volaggat-some` | C/Expr | Block.VolAggAt: some exact candidate volatile suffices, so a union with a non-volatile sibling is undefined | C/SemTestsVolBits `agg_union_same_type_sibling_defined` | not measured |
+| `vb-volaggat-size` | C/Expr | Block.VolAggAt: every structure or union at the offset is a candidate, of any size, so the enclosing non-volatile one wins | C/SemTestsVolBits `agg_vol_member_ptr_ub` | not measured |
+| `vb-bftouch-mask` | C/Expr | BFTouch: a bit-field whose designation is lost is judged by all the bits of its bytes | C/SemTestsVolBits `bf_beside_vol_ptr_defined` | not measured |
+| `vb-asmret-voltouch` | C/Step | Step.asmRetVolUB: every register output's store after the block is undefined, volatile bits or not | C/SemTestsVolBitsAsm `asm_ret_union_defined` | not measured |
+| `vb-volbitfield-touch` | C/Expr | RedUB.volBitField: every bit-field access through a non-volatile lvalue is undefined, whatever it touches | C/SemTestsVolCases `bf_union_alt_read_not_ub` | not measured |
+
+`RedUB.volCopy`'s `0 < n` guard has no mutant: since #1048 round 2,
+`VolTouch` asks an accessed bit in its named shortcut too, so no copy
+of 0 bytes touches a volatile object, and a mutant dropping the guard
+is equivalent. `memcpy_zero_named_volatile_not_volCopy` checks both
+facts (no `volCopy` at count 0; no touch of `&v` at count 0).
 
 ## Qualified floating types (#870)
 

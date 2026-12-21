@@ -177,7 +177,7 @@ pending. -/
 theorem delta_step :
     Step L2 deltaE log (.wait [decFrame []] (memH 2)) (some (.envStep [.write 0x3000 1]))
       (.wait [decFrame [.envStep [.write 0x3000 1]]] memH₁) :=
-  .envStep ⟨0x3000#64, 2, 1, rfl, memC_byte_at 2, rfl⟩ (.write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ rfl .nil)
+  .envStep ⟨0x3000#64, 2, 1, rfl, memC_byte_at 2, rfl⟩ (.write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ (by writable_bytes) .nil)
 
 /-- **Then the return is allowed**: the count at the call was 2, and is
 now 1. -/
@@ -269,7 +269,7 @@ theorem memR₀_eq : memR₀ = { memC 0 with retMasks := memR.retMasks, handoffV
 
 /-- The write, as the call in's operations. -/
 theorem top_write {A : Nat → Prop} : memR.EnvOps A [.write 0x3000 0] memR₀ :=
-  .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ rfl .nil
+  .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ (by writable_bytes) .nil
 
 /-- **After the write, a call in is refused**: the count was 1 at the
 return. -/

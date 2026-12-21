@@ -31,7 +31,6 @@ theorem access_int : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT
 theorem size_int : C.sizeOf L.target (.int .int) = some 4 := by rw [hT]; rfl
 theorem signed_int : L.target.isSigned .int = true := by rw [hT]; rfl
 theorem width_int : L.target.intWidth .int = 32 := by rw [hT]; rfl
-theorem volRanges_int (cs : Array Composite) : volRanges L.target cs 4 tInt = [] := by rw [hT]; rfl
 
 theorem convInt_int {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) : convInt L.target .int x = x :=
   convInt_signed (by decide) (signed_int hT) (by rw [width_int hT]; decide) (by rw [width_int hT]; simpa using h0)
@@ -47,7 +46,6 @@ theorem access_ull : accessOf L.target tULL = some (.int 8 false, 8) := by rw [h
 theorem size_ull : C.sizeOf L.target (.int .ullong) = some 8 := by rw [hT]; rfl
 theorem signed_ull : L.target.isSigned .ullong = false := by rw [hT]; rfl
 theorem width_ull : L.target.intWidth .ullong = 64 := by rw [hT]; rfl
-theorem volRanges_ull (cs : Array Composite) : volRanges L.target cs 8 tULL = [] := by rw [hT]; rfl
 theorem scalar_int : scalarSize L.target (.int .int) = some 4 := by rw [hT]; rfl
 
 theorem convInt_ull {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 64) : convInt L.target .ullong x = x :=

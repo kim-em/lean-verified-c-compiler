@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.C.SemTests
 import VerifiedCC.IR.Cfg.SemTests
+import VerifiedCC.C.WritableTactics
+import VerifiedCC.C.VolFacts
 
 /-!
 # Regression tests of the `Lc` semantics, independent of any proof
@@ -28,7 +30,7 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_ptrAdd_member_at_size` (`InstrStep.ptrAdd`),
   `lc_store_load` (`InstrStep.store`, `InstrStep.load`), `lc_load_fnPtr` (`LoadAt`: a marked
   load reads C's chunk of a pointer to a function),
-  `lc_init_const` (`InstrStep.init`, `InstrStep.store`), `lc_init_not_slot` (`InstrStep.init`), `lc_slot_readonly` (`AllocSlots`),
+  `lc_init_const` (`InstrStep.init`, `InstrStep.store`), `lc_init_not_slot` (`InstrStep.init`), `lc_slot_const_typed` (`AllocSlots`),
   `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
 * dynamic slots and `alloca` (milestone 9): `lc_dynAlloc`, `lc_dynAlloc_zero`,
   `lc_dynAlloc_indet_ub` (`Step.dynAlloc`, `Step.dynAllocUB`, `allocDyn`),
@@ -301,10 +303,17 @@ def cintQ : LeanCFrontend.Ast.QualType := .mk (.int .int) { const := true } none
 4. -/
 def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    born := 0, died := none, kind := .object true, owner := .unit,
     ty := ({} : ObjTables).declTy 0 (.mk (.array intQ (.fixed 4)) {} none) }
 
 def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- A block declared of a type with no volatile qualifier and no
+structure or union, as `arr`'s `int[4]`, has no volatile bit. -/
+theorem declTy_noVol {blk : Block} {t : LeanCFrontend.Ast.QualType} (h : blk.ty = ({} : ObjTables).declTy 0 t)
+    (j k : Nat) (hv : hasVolatile t = false := by decide) (ht : topComps t = [] := by decide) :
+    ¬ blk.VolatileAt j k :=
+  TyNoVol.block (VolFree.tyNoVol_noComp hv ht) h j k
 
 /-- Slot 0 is block 0. -/
 def ctxArr : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
@@ -564,7 +573,7 @@ theorem lc_copyZero_pick :
     simp [Mem.norm, Mem.commit, Mem.choiceOf, irM]
   have bad : ¬ Mem.ZeroDst irZ (.amb 0 1 0) 0 := fun ⟨_, _, hb, hw⟩ => by
     simp at hb; subst hb; simp [blkRO, Block.isWritable] at hw
-  have ok : Mem.ZeroDst irZ (.amb 0 1 0) 1 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+  have ok : Mem.ZeroDst irZ (.amb 0 1 0) 1 := ⟨.ambHi rfl rfl rfl, _, rfl, by zero_dst⟩
   refine ⟨.copyZero ρI_eval.1 ρI_eval.1 (by rw [hn]; exact .hi bad ok)
     (by rw [h1]; exact .blk (.blk rfl rfl rfl (by decide))), fun ρ' m' h => ?_⟩
   cases h with
@@ -599,7 +608,7 @@ theorem lc_copyZero_pick_lo :
     simp [Mem.norm, Mem.commit, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr]
   have bad : ¬ Mem.ZeroDst irZlo (.amb 0 1 0) 1 := fun ⟨_, _, hb, hw⟩ => by
     simp at hb; subst hb; simp [Block.isWritable] at hw
-  have ok : Mem.ZeroDst irZlo (.amb 0 1 0) 0 := ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩
+  have ok : Mem.ZeroDst irZlo (.amb 0 1 0) 0 := ⟨.ambLo rfl rfl rfl, _, rfl, by zero_dst⟩
   refine ⟨.copyZero ρI_eval.1 ρI_eval.1 (by rw [hn]; exact .lo ok bad)
     (by rw [h1]; exact .blk (.blk (blk := blkAt 0x100) rfl rfl rfl (by decide))), fun ρ' m' h => ?_⟩
   cases h with
@@ -625,8 +634,8 @@ theorem lc_copyZero_src_keeps :
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
   have h4 : irZ.norm (.amb 1 2 2) = .amb 1 2 2 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
-  have d1 : Mem.ZeroDst irZ (.amb 1 2 2) 1 := ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩
-  have d2 : Mem.ZeroDst irZ (.amb 1 2 2) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+  have d1 : Mem.ZeroDst irZ (.amb 1 2 2) 1 := ⟨.ambLo rfl rfl rfl, _, rfl, by zero_dst⟩
+  have d2 : Mem.ZeroDst irZ (.amb 1 2 2) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, by zero_dst⟩
   have s0 : Mem.ZeroArg irZ (.amb 0 1 0) 0 := .ambLo rfl rfl rfl
   have s1 : Mem.ZeroArg irZ (.amb 0 1 0) 1 := .ambHi rfl rfl rfl
   refine ⟨.copyZero ρI_eval.2.2.1 ρI_eval.1 (by rw [h4]; exact .both (b := 1) d1 d2 (.inl rfl))
@@ -667,7 +676,7 @@ theorem lc_copyZero_src_readonly :
     simp [Mem.norm, Mem.commit, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
   have bad : ¬ Mem.ZeroDst irZ2 (.amb 1 2 2) 1 := fun ⟨_, _, hb, hw⟩ => by
     simp at hb; subst hb; simp [Block.isWritable] at hw
-  have ok : Mem.ZeroDst irZ2 (.amb 1 2 2) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+  have ok : Mem.ZeroDst irZ2 (.amb 1 2 2) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, by zero_dst⟩
   have s0 : Mem.ZeroArg (irZ2.commit (.amb 1 2 2) true) (.amb 0 1 0) 0 := .ambLo rfl rfl rfl
   have s1 : Mem.ZeroArg (irZ2.commit (.amb 1 2 2) true) (.amb 0 1 0) 1 := .ambHi rfl rfl rfl
   refine ⟨.copyZero ρI_eval.2.2.1 ρI_eval.1 (by rw [h4]; exact .hi bad ok)
@@ -787,7 +796,7 @@ theorem lc_store_load :
     ∃ v, InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v) memArr' ∧ v = .int 7 := by
   refine ⟨.store (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
     (.mk (blk := arr) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (memArr_aligned 4 (by decide)))
-      (by simp [memArr]) rfl rfl) (.of_nil fun blk h => by simp [memArr] at h; subst h; rfl), ?_⟩
+      (by simp [memArr]) (by writable_bytes) rfl) (.of_none fun blk h => by simp [memArr] at h; subst h; exact fun j k => declTy_noVol rfl j k), ?_⟩
   have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
     simp [memArr', Mem.update]
   have hal : Mem.Aligned memArr' (.blk 0 4) 4 := by
@@ -797,7 +806,7 @@ theorem lc_store_load :
     simp only [Mem.locOf]
     omega
   refine ⟨_, .load (q := .blk 0 4) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_))
-    (.of_nil fun blk h => by rw [hb] at h; cases h; rfl), ?_⟩
+    (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k), ?_⟩
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
   · rfl
@@ -809,23 +818,32 @@ def arrRO : Block :=
 
 def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-/-- The initialisation of a `const` object writes it (`InstrStep.init`,
-`Mem.Initialise`, as the C semantics' `Step.initV`), but a store into it
-has no step (`InstrStep.store`, `Mem.Store`: modifying a `const` object
-is undefined, C11 6.7.3p6). -/
+/-- A `const int[4]`, block 0, of kind `object true`, as `AllocSlots`
+allocates a `const` slot (`lc_slot_const_typed`): writable storage whose
+bytes are `const` by its declared type (`C.Block.ConstAt`). -/
+def arrC : Block := { arr with ty := ({} : ObjTables).declTy 0 (.mk (.array cintQ (.fixed 4)) {} none) }
+
+def memC : Mem := { blocks := fun b => if b = 0 then some arrC else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- **The initialisation of a `const` object writes its bytes**
+(`InstrStep.init`, `Mem.Initialise`, as the C semantics' `Step.initV`),
+**but a store at the same offset has no step** (`InstrStep.store`,
+`Mem.Store`: modifying a `const` object is undefined, C11 6.7.3p6): the
+storage is writable (`object true`), so the store is refused for the
+`const` bits of its declared type alone. -/
 theorem lc_init_const :
-    InstrStep ctxArr ρ₁ (.init (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memRO ρ₁
-      (memRO.update 0 (Mem.setBytes arrRO 4 ((bytesOfInt 4 7).map .int))) ∧
-    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memRO ρ' m' := by
-  have hal : Mem.Aligned memRO (.blk 0 4) 4 := by
+    InstrStep ctxArr ρ₁ (.init (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memC ρ₁
+      (memC.update 0 (Mem.setBytes arrC 4 ((bytesOfInt 4 7).map .int))) ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memC ρ' m' := by
+  have hal : Mem.Aligned memC (.blk 0 4) 4 := by
     intro pl ⟨hc, _⟩
-    have := (hc.1 0 arrRO (by simp [memRO])).1
-    simp only [arrRO, arr] at this
+    have := (hc.1 0 arrC (by simp [memC])).1
+    simp only [arrC, arr] at this
     simp only [Mem.locOf]
     omega
   refine ⟨.init (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
-    (.mk (blk := arrRO) (.blk (blk := arrRO) (by simp [memRO]) rfl rfl (by decide) hal) (by simp [memRO]) rfl)
-    (s := 0) rfl (.of_nil fun blk h => by simp [memRO] at h; subst h; rfl), ?_⟩
+    (.mk (blk := arrC) (.blk (blk := arrC) (by simp [memC]) rfl rfl (by decide) hal) (by simp [memC]) rfl)
+    (s := 0) rfl (.of_none fun blk h => by simp [memC] at h; subst h; exact fun j k => declTy_noVol rfl j k), ?_⟩
   rintro ⟨ρ', m', h⟩
   cases h with
   | store hp _ hs =>
@@ -833,14 +851,16 @@ theorem lc_init_const :
     cases hp
     cases hs with
     | mk hr hb hw _ =>
-      have : memRO.norm (.blk 0 4) = .blk 0 4 := rfl
+      have : memC.norm (.blk 0 4) = .blk 0 4 := rfl
       rw [this] at hr
       cases hr with
       | blk hb' =>
-        simp only [memRO, ite_true, Option.some.injEq] at hb' hb
+        simp only [memC, ite_true, Option.some.injEq] at hb' hb
         subst hb'
         subst hb
-        simp [arrRO, Block.isWritable] at hw
+        exact Block.not_writableBytes_of_constAt (blk := arrC) (j := 4) (k := 0) (by decide) (by decide) (by decide)
+          ⟨by decide, C.constAt_array1 (m := 4) (e := cintQ) (qa := {}) (w := none) rfl
+            (by intro c h; cases h) (by intro e l h; cases h) (sz := 4) (by decide +kernel) rfl (by decide) (by decide)⟩ hw
 
 /-- An initialisation of an object that is not the current instance of
 one of the activation's slots has no step (`InstrStep.init`: the
@@ -853,19 +873,20 @@ theorem lc_init_not_slot :
   cases h with
   | init _ _ _ hs => simp [ctx] at hs
 
-/-- A slot declared read-only (`SlotDecl.writable`, from a `const`
-object) is allocated as a read-only object, as the C semantics'
-`localKind` allocates it. -/
-theorem lc_slot_readonly {σ' : Slots} {m' : Mem} {bs : List BlockId}
-    (h : AllocSlots [⟨0, 4, 4, false, [], false, cintQ⟩] (({} : ObjTables).declTy 0) (fun _ => none) memArr [0] σ' m' bs) :
-    ∃ b blk, bs = [b] ∧ m'.blocks b = some blk ∧ blk.kind = .object false := by
+/-- A slot of a `const` object is allocated as the C semantics'
+`AllocLocals` allocates it: `object true`, with its declared type, which
+makes its bytes read-only (`C.Block.ConstAt`). -/
+theorem lc_slot_const_typed {σ' : Slots} {m' : Mem} {bs : List BlockId}
+    (h : AllocSlots [⟨0, 4, 4, false, cintQ⟩] (({} : ObjTables).declTy 0) (fun _ => none) memArr [0] σ' m' bs) :
+    ∃ b blk, bs = [b] ∧ m'.blocks b = some blk ∧ blk.kind = .object true ∧
+      blk.ty = ({} : ObjTables).declTy 0 cintQ := by
   cases h with
   | cons hd _ h =>
     cases h with
     | nil =>
       simp only [slotDecl, List.find?, beq_self_eq_true, Option.some.injEq] at hd
       subst hd
-      exact ⟨_, _, rfl, rfl, rfl⟩
+      exact ⟨_, _, rfl, rfl, rfl, rfl⟩
 
 /-! ### Control -/
 
@@ -925,7 +946,7 @@ theorem lc_resolve : syms [u0, u1] = [⟨none, "x"⟩, ⟨some 0, "s"⟩, ⟨som
 theorem lc_ok_exit_depth : Stmt.check none 0 (.loop (.exit 0)) = true ∧
     Stmt.check none 0 (.loop (.exit 1)) = false ∧ Stmt.check none 0 (.block (.loop (.exit 1))) = true := by decide
 
-def slot0 : SlotDecl := ⟨0, 4, 4, true, [], false, intQ⟩
+def slot0 : SlotDecl := ⟨0, 4, 4, false, intQ⟩
 
 def fnScope (params : List (SlotId × Sty)) : Func :=
   { name := ⟨"g", false⟩, sig := { params := params.map (·.2), ret := none }, slots := [slot0], params,
@@ -993,7 +1014,7 @@ theorem lc_extRet_unchecked (m : Mem) (a : Act) :
 /-- A live `int`, block 0, aligned to 4, at `addr` if revealed. -/
 def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
+    born := 0, died := none, kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
 
 def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1066,7 +1087,7 @@ def unitF : Lc.Unit := { target := "x86_64-linux", syms := [⟨"f", false⟩], g
 /-- `f`'s function block, shared, revealed at address 100. -/
 def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
+    born := 0, died := none, shared := true, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
 def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1210,7 +1231,7 @@ theorem lc_vstore_event :
       (.vol true (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7))) ρ₁ (memArr'.update 0 { arr7 with addr := some 0x1000 }) := by
   refine .store (q := .blk 0 4) (v := .int 7) (b := 0) (off := 4) (by decide) (by decide)
     (.mk (blk := arr) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (memArr_aligned 4 (by decide)))
-      (by simp [memArr]) rfl rfl)
+      (by simp [memArr]) (by writable_bytes) rfl)
     (Mem.Reveal.fresh (m := memArr') (b := 0) (blk := arr7) (a := 0x1000) (by simp [memArr', Mem.update, arr7]) rfl rfl
       ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' _ _ => (by
         have h0 : memArr'.blocks b' = none := by simp [memArr', Mem.update, memArr, hne]
@@ -1256,7 +1277,7 @@ theorem lc_vstore_ro_none : ¬ ∃ ev ρ' m', VolInstrStep ctxArr ρ₁ vsRO mem
         simp only [memRO, ite_true, Option.some.injEq] at hb' hb
         subst hb'
         subst hb
-        simp [arrRO, Block.isWritable] at hw
+        exact absurd hw.1 (by simp [arrRO, Block.isWritable])
 
 /-- ... nor has a volatile load of an object that does not exist
 (C17 6.5.3.2p4) ... -/
@@ -1301,22 +1322,88 @@ theorem lc_volVal_undef (x : BitVec 32) : VolVal memArr (.int .b32 true) .undef 
 
 /-! ### An ordinary access is undefined on a volatile byte (`NoVolHit`)
 
-A 16-byte block of four `int` words whose second word (bytes `[4, 8)`)
-is marked volatile, the layout of `struct { int a; volatile int b;
-int c, d; }` on the target (a stand-alone `int[4]` cannot declare it:
-its elements share one qualification, C17 6.7.6.2p1, 6.7.3p10, N1570's p9). By the
-IR rule (`NoVolHit`), an ordinary load, store or initialisation of the
-second word has no step, nor has an 8-byte load from offset 0 that
-reaches into it or one from offset 2 that covers it with ordinary
-first and last bytes; the 4-byte loads of the first and third words
-step. With only byte 5 marked, the store and the initialisation at
-offset 4, whose first and last bytes are ordinary, still have none. So
-a widened or speculated access that reaches a volatile byte goes
-wrong. -/
+A 16-byte block declared as a structure of sixteen `char` members
+(`bytesComp`) whose members 4 to 7 are `volatile`: the volatile bits of
+`struct { int a; volatile int b; int c, d; }` on the target (a
+stand-alone `int[4]` cannot declare them: its elements share one
+qualification, C17 6.7.6.2p1, 6.7.3p10, N1570's p9). By the IR rule
+(`NoVolHit`, `C.Block.VolBits`), an ordinary load, store or
+initialisation of the second word has no step, nor has an 8-byte load
+from offset 0 that reaches into it or one from offset 2 that covers it
+with ordinary first and last bytes; the 4-byte loads of the first and
+third words step. With only byte 5 volatile, the store and the
+initialisation at offset 4, whose first and last bytes are ordinary,
+still have none. A copy from the volatile word to an ordinary one, or
+from an ordinary one to it, has none either, each stopped by its own
+operand's `NoVolHit`. So a widened or speculated access that reaches a
+volatile byte goes wrong. -/
 
-/-- `arr` holding `int 7` in its first and third words, with bytes
-`[4, 8)` volatile. -/
-def arrV : Block := { Mem.setBytes (Mem.setBytes arr 0 ((bytesOfInt 4 7).map .int)) 8 ((bytesOfInt 4 7).map .int) with volatile := [(4, 8)] }
+/-- `struct { char c0; …; char c15; }`, entry 0 of its table, member
+`ci` `volatile` when `v i`: a 16-byte structure whose volatile bits are
+the bytes `v` picks. -/
+def bytesComp (v : Nat → Bool) : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := ((List.range 16).map fun i =>
+      ({ name := none, type := .mk (.int .char) { volatile := v i } none, offset := i } : Ast.Member)).toArray,
+    size := 16, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+
+/-- Its object type. -/
+def bytesObj (v : Nat → Bool) : ObjType :=
+  { target := .x86_64_linux, unit := 0, comps := #[bytesComp v], enums := #[], type := .mk (.composite 0) {} none }
+
+/-- A bit of a byte of a block of type `bytesObj v` is volatile exactly
+when `v` picks its byte (`flat_volatileAt`, `flat_not_volatileAt`). -/
+theorem bytes_volatileAt (v : Nat → Bool) {blk : Block} (hty : blk.ty = .declared (bytesObj v))
+    (hs : blk.size = 16) {j k : Nat} (hj : j < 16) (hk : k < 8) : blk.VolatileAt j k ↔ v j = true := by
+  unfold Block.VolatileAt
+  rw [hty, hs]
+  show j < 16 ∧ VolatileAt (bytesObj v) 16 j k ↔ v j = true
+  have hm : ∀ i, (bytesComp v).members[i]? = if i < 16 then some
+      ({ name := none, type := .mk (.int .char) { volatile := v i } none, offset := i } : Ast.Member) else none := by
+    intro i; simp [bytesComp]; split <;> simp_all
+  have hmj := hm j; simp only [hj, ↓reduceIte] at hmj
+  have hsz : (bytesObj v).size (.int .char) = some 1 := rfl
+  constructor
+  · rintro ⟨-, h⟩
+    cases hv : v j
+    · exact absurd h (flat_not_volatileAt (O := bytesObj v) rfl rfl hmj rfl (fun _ h => by cases h) (fun _ _ h => by cases h) hsz
+      (Nat.le_refl j) (Nat.lt_succ_self j) hk (by show (v j || false) = false; simp [hv]))
+    · rfl
+  · intro hv
+    refine ⟨hj, flat_volatileAt (O := bytesObj v) (d := bytesComp v) rfl rfl ?_ rfl
+      (by first | (intro h; cases h) | decide | simp [ObjType.size, bytesObj, typedSize, layoutSize, compSize, bytesComp]) hmj hsz (Nat.le_refl j) (Nat.lt_succ_self j) hk ?_
+      (by show (v j || false) = true; simp [hv])⟩
+    · intro mb hmb
+      simp only [bytesComp, List.mem_toArray, List.mem_map, List.mem_range] at hmb
+      obtain ⟨i, -, rfl⟩ := hmb
+      exact ⟨rfl, fun _ h => (by cases h), fun _ _ h => (by cases h)⟩
+    · intro i' mb' s' hm' hs' h1 h2
+      rw [hm] at hm'; split at hm' <;> cases hm'
+      change (bytesObj v).size (.int .char) = some s' at hs'; rw [hsz] at hs'; cases hs'; simp at h1 h2; omega
+/-- So a byte access to such a block touches a volatile bit
+(`Block.VolBits`) exactly when one of its bytes is picked. -/
+theorem bytes_volBits (v : Nat → Bool) {blk : Block} (hty : blk.ty = .declared (bytesObj v))
+    (hs : blk.size = 16) {off n : Nat} (h : off + n ≤ 16) :
+    blk.VolBits off n (fun _ => 255) ↔ ∃ j, off ≤ j ∧ j < off + n ∧ v j = true := by
+  constructor
+  · rintro ⟨j, k, h1, h2, hk, hv⟩
+    exact ⟨j, h1, h2, (bytes_volatileAt v hty hs (by omega) (BitVec.lt_of_getLsbD hk)).1 hv⟩
+  · rintro ⟨j, h1, h2, hv⟩
+    exact ⟨j, 0, h1, h2, by show (255 : BitVec 8).getLsbD 0 = true; decide, (bytes_volatileAt v hty hs (by omega) (by decide)).2 hv⟩
+
+/-- An access none of whose bytes is picked touches no volatile bit. -/
+theorem bytes_noVolBits (v : Nat → Bool) {blk : Block} (hty : blk.ty = .declared (bytesObj v))
+    (hs : blk.size = 16) {off n : Nat} (h : off + n ≤ 16)
+    (hv : ∀ j < 16, off ≤ j → j < off + n → v j = false) : ¬ blk.VolBits off n (fun _ => 255) := by
+  intro hb
+  obtain ⟨j, h1, h2, hj⟩ := (bytes_volBits v hty hs h).1 hb
+  rw [hv j (by omega) h1 h2] at hj; cases hj
+
+/-- `arr` holding `int 7` in its first and third words, declared of
+type `bytesObj` with bytes `[4, 8)` volatile. -/
+def arrV : Block :=
+  { Mem.setBytes (Mem.setBytes arr 0 ((bytesOfInt 4 7).map .int)) 8 ((bytesOfInt 4 7).map .int) with
+    ty := .declared (bytesObj fun j => decide (4 ≤ j ∧ j < 8)) }
 
 def memV : Mem := { memArr with blocks := fun b => if b = 0 then some arrV else none }
 
@@ -1338,7 +1425,7 @@ theorem lc_load_volatile_stuck :
     cases hl with
     | mk hr _ _ =>
       cases hr
-      exact hnv arrV (by simp [memV]) ⟨by decide, (4, 8), by simp [arrV], by decide, by decide, by decide⟩
+      exact hnv arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
 
 /-- The ordinary load of its neighbour, the first word, steps, reading `7`. -/
 theorem lc_load_beside_volatile :
@@ -1348,9 +1435,9 @@ theorem lc_load_beside_volatile :
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
   · rfl
-  · intro blk h ⟨_, r, hr, h1, h2, _⟩
+  · intro blk h
     rw [hb] at h; cases h
-    simp [arrV] at hr; subst hr; exact absurd h1 (by decide)
+    exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
   · decide
 
 /-- The 8-byte ordinary load from offset 0, whose last four bytes are
@@ -1366,7 +1453,7 @@ theorem lc_load_wide_volatile_stuck :
     cases hl with
     | mk hr _ _ =>
       cases hr
-      exact hnv arrV (by simp [memV]) ⟨by decide, (4, 8), by simp [arrV], by decide, by decide, by decide⟩
+      exact hnv arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
 
 /-- The ordinary store to the second word has no step. -/
 theorem lc_store_volatile_stuck :
@@ -1379,7 +1466,7 @@ theorem lc_store_volatile_stuck :
     cases hst with
     | mk hr _ _ _ =>
       cases hr
-      exact hnv arrV (by simp [memV]) ⟨by decide, (4, 8), by simp [arrV], by decide, by decide, by decide⟩
+      exact hnv arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
 
 /-- The ordinary initialisation of the second word (slot 0's block) has
 no step. -/
@@ -1393,7 +1480,39 @@ theorem lc_init_volatile_stuck :
     cases hi with
     | mk hr _ _ =>
       cases hr
-      exact hnv arrV (by simp [memV]) ⟨by decide, (4, 8), by simp [arrV], by decide, by decide, by decide⟩
+      exact hnv arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
+
+/-- Temporaries 1 and 3 hold `&a[0]` and `&a[1]`: the first word,
+ordinary, and the second, volatile. -/
+abbrev ρcp : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))).set ⟨.ptr, ⟨3⟩⟩ (.ptr (.blk 0 4))
+
+/-- **A copy from the volatile word to the ordinary one has no step**,
+stopped by its source's `NoVolHit`: the destination's holds. -/
+theorem lc_copy_from_volatile_stuck :
+    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨1⟩) (.temp ⟨3⟩) 4) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
+  refine ⟨?_, fun blk h => ?_⟩
+  · rintro ⟨_, _, h⟩
+    cases h with
+    | copy _ hd hs _ hrs _ _ _ _ _ hnvs =>
+      have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4)) := by decide
+      rw [hq] at hs; cases hs
+      cases hrs
+      exact hnvs arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
+  · simp only [memV, ↓reduceIte, Option.some.injEq] at h; subst h
+    exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
+
+/-- **And one from the ordinary word to the volatile one**, stopped by
+its destination's `NoVolHit`: the source's holds. -/
+theorem lc_copy_to_volatile_stuck :
+    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨3⟩) (.temp ⟨1⟩) 4) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
+  refine ⟨?_, lc_copy_from_volatile_stuck.2⟩
+  rintro ⟨_, _, h⟩
+  cases h with
+  | copy _ hd hs hrd _ _ _ _ _ hnvd _ =>
+    have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4)) := by decide
+    rw [hq] at hd; cases hd
+    cases hrd
+    exact hnvd arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
 
 /-- The store and the initialisation would otherwise step: the second
 word is writable, in bounds and aligned, so only `NoVolHit` stops them. -/
@@ -1401,7 +1520,7 @@ theorem lc_volatile_word_otherwise_ok :
     memV.Store (Cfg.chunkOf .cint) 4 (.blk 0 4) (.int 7) 0 4 (memV.update 0 (Mem.setBytes arrV 4 ((bytesOfInt 4 7).map .int))) ∧
     memV.Initialise (Cfg.chunkOf .cint) 4 (.blk 0 4) (.int 7) 0 4 (memV.update 0 (Mem.setBytes arrV 4 ((bytesOfInt 4 7).map .int))) := by
   have hb : memV.blocks 0 = some arrV := by simp [memV]
-  exact ⟨.mk (.blk hb rfl rfl (by decide) (memV_aligned 4 rfl)) hb rfl rfl, .mk (.blk hb rfl rfl (by decide) (memV_aligned 4 rfl)) hb rfl⟩
+  exact ⟨.mk (.blk hb rfl rfl (by decide) (memV_aligned 4 rfl)) hb (by writable_bytes) rfl, .mk (.blk hb rfl rfl (by decide) (memV_aligned 4 rfl)) hb rfl⟩
 
 /-- The 8-byte ordinary load from offset 2 (alignment 1), whose first
 and last bytes are ordinary and whose middle covers the volatile word,
@@ -1416,7 +1535,7 @@ theorem lc_load_interior_volatile_stuck :
     cases hl with
     | mk hr _ _ =>
       cases hr
-      exact hnv arrV (by simp [memV]) ⟨by decide, (4, 8), by simp [arrV], by decide, by decide, by decide⟩
+      exact hnv arrV (by simp [memV]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
 
 /-- The ordinary load of the third word, just past the volatile one,
 steps, reading `7`. -/
@@ -1427,13 +1546,13 @@ theorem lc_load_after_volatile :
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
   · rfl
-  · intro blk h ⟨_, r, hr, h1, h2, _⟩
+  · intro blk h
     rw [hb] at h; cases h
-    simp [arrV] at hr; subst hr; exact absurd h2 (by decide)
+    exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
   · decide
 
-/-- `arr` with only byte 5 volatile. -/
-def arrV5 : Block := { arr with volatile := [(5, 6)] }
+/-- `arr` declared of type `bytesObj` with only byte 5 volatile. -/
+def arrV5 : Block := { arr with ty := .declared (bytesObj fun j => decide (j = 5)) }
 
 def memV5 : Mem := { memArr with blocks := fun b => if b = 0 then some arrV5 else none }
 
@@ -1449,7 +1568,7 @@ theorem lc_store_partial_volatile_stuck :
     cases hst with
     | mk hr _ _ _ =>
       cases hr
-      exact hnv arrV5 (by simp [memV5]) ⟨by decide, (5, 6), by simp [arrV5], by decide, by decide, by decide⟩
+      exact hnv arrV5 (by simp [memV5]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨5, by decide, by decide, by decide⟩)
 
 /-- The ordinary initialisation at offset 4 has no step either. -/
 theorem lc_init_partial_volatile_stuck :
@@ -1462,7 +1581,7 @@ theorem lc_init_partial_volatile_stuck :
     cases hi with
     | mk hr _ _ =>
       cases hr
-      exact hnv arrV5 (by simp [memV5]) ⟨by decide, (5, 6), by simp [arrV5], by decide, by decide, by decide⟩
+      exact hnv arrV5 (by simp [memV5]) ((bytes_volBits _ rfl rfl (by decide)).2 ⟨5, by decide, by decide, by decide⟩)
 
 /-- Those two would otherwise step: their `Mem.Store` and
 `Mem.Initialise` premises hold. -/
@@ -1476,7 +1595,7 @@ theorem lc_partial_word_otherwise_ok :
     simp only [arrV5, arr] at this
     simp only [Mem.locOf]
     omega
-  exact ⟨.mk (.blk hb rfl rfl (by decide) hal) hb rfl rfl, .mk (.blk hb rfl rfl (by decide) hal) hb rfl⟩
+  exact ⟨.mk (.blk hb rfl rfl (by decide) hal) hb (by writable_bytes) rfl, .mk (.blk hb rfl rfl (by decide) hal) hb rfl⟩
 
 /-- A read through `.blk b₀ o₀` resolves to block `b₀` at `o₀`, for each
 load kind. -/
@@ -1515,10 +1634,12 @@ theorem lc_load_fnPtr_volatile_stuck :
       have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) = some (.ptr (.blk 0 0)) := by decide
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
-      exact hnv arrV hb ⟨by decide, (4, 8), by simp [arrV], by decide, by decide, by decide⟩
+      exact hnv arrV hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
 
-/-- `arr` holding `int 7` in its second word, with only byte 5 volatile. -/
-def arrV5c : Block := { Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int) with volatile := [(5, 6)] }
+/-- `arr` holding `int 7` in its second word, declared of type
+`bytesObj` with only byte 5 volatile. -/
+def arrV5c : Block :=
+  { Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int) with ty := .declared (bytesObj fun j => decide (j = 5)) }
 
 def memV5c : Mem := { memArr with blocks := fun b => if b = 0 then some arrV5c else none }
 
@@ -1541,11 +1662,11 @@ theorem lc_load_char_volatile_stuck :
       have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5))) = some (.ptr (.blk 0 5)) := by decide
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
-      exact hnv arrV5c hb ⟨by decide, (5, 6), by simp [arrV5c], by decide, by decide, by decide⟩
+      exact hnv arrV5c hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨5, by decide, by decide, by decide⟩)
   · refine .load (q := .blk 0 4) (by decide) (.char (.load (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal 4)) hb (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by decide))) ?_
-    intro blk h ⟨_, r, hr, h1, h2, _⟩
+    intro blk h
     rw [hb] at h; cases h
-    simp [arrV5c] at hr; subst hr; exact absurd h1 (by decide)
+    exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
 
 /-- The ordinary store and initialisation of `9` into the first word of
 `memV` (which holds `7`), disjoint from its volatile word, step: the check is of the access's
@@ -1555,10 +1676,10 @@ theorem lc_store_init_beside_volatile :
     InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (.init (.temp (t := .ptr) ⟨1⟩) (ci 9) 4) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (memV.update 0 (Mem.setBytes arrV 0 ((bytesOfInt 4 9).map .int))) := by
   have hb : memV.blocks 0 = some arrV := by simp [memV]
   have hnv : NoVolHit memV 0 0 4 := by
-    intro blk h ⟨_, r, hr, h1, h2, _⟩
+    intro blk h
     rw [hb] at h; cases h
-    simp [arrV] at hr; subst hr; exact absurd h1 (by decide)
-  exact ⟨.store (q := .blk 0 0) (v := .int 9) (by decide) (by decide) (.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb rfl rfl) hnv,
+    exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
+  exact ⟨.store (q := .blk 0 0) (v := .int 9) (by decide) (by decide) (.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb (by writable_bytes) rfl) hnv,
     .init (q := .blk 0 0) (v := .int 9) (s := 0) (by decide) (by decide) (.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb rfl) rfl hnv⟩
 
 /-- The ordinary 4-byte load of the second word of `memV5c`, which holds
@@ -1583,7 +1704,7 @@ theorem lc_load_determinate_volatile_stuck :
       have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
-      exact hnv arrV5c hb ⟨by decide, (5, 6), by simp [arrV5c], by decide, by decide, by decide⟩
+      exact hnv arrV5c hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨5, by decide, by decide, by decide⟩)
 
 /-- The character load of byte 5 of `memV5`, volatile and indeterminate,
 whose read alone picks a value and writes it back (`LoadChar.pick`),
@@ -1604,14 +1725,15 @@ theorem lc_load_char_pick_volatile_stuck :
       have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5))) = some (.ptr (.blk 0 5)) := by decide
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
-      exact hnv arrV5 hb ⟨by decide, (5, 6), by simp [arrV5], by decide, by decide, by decide⟩
+      exact hnv arrV5 hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨5, by decide, by decide, by decide⟩)
 
 /-- The eight bytes of the pointer `&a[0]`. -/
 def frs : List AByte := (List.range 8).map fun i => (.frag (.blk 0 0) i : AByte)
 
-/-- `arr` holding a whole pointer in each of its two 8-byte halves, with
-byte 4 (in the first) volatile. -/
-def arrFp : Block := { Mem.setBytes (Mem.setBytes arr 0 frs) 8 frs with volatile := [(4, 5)] }
+/-- `arr` holding a whole pointer in each of its two 8-byte halves,
+declared of type `bytesObj` with byte 4 (in the first) volatile. -/
+def arrFp : Block :=
+  { Mem.setBytes (Mem.setBytes arr 0 frs) 8 frs with ty := .declared (bytesObj fun j => decide (j = 4)) }
 
 def memFp : Mem := { memArr with blocks := fun b => if b = 0 then some arrFp else none }
 
@@ -1637,15 +1759,16 @@ theorem lc_load_fnPtr_whole_volatile :
       have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) = some (.ptr (.blk 0 0)) := by decide
       rw [hq] at he; cases he
       obtain ⟨rfl, rfl⟩ := loadAt_blk hl
-      exact hnv arrFp hb ⟨by decide, (4, 5), by simp [arrFp], by decide, by decide, by decide⟩
+      exact hnv arrFp hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨4, by decide, by decide, by decide⟩)
   · refine .load (q := .blk 0 8) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memFp_aligned 8 rfl)) hb (.fnWhole (by decide +kernel))) ?_
-    intro blk h ⟨_, r, hr, h1, h2, _⟩
+    intro blk h
     rw [hb] at h; cases h
-    simp [arrFp] at hr; subst hr; exact absurd h2 (by decide)
+    exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
 
-/-- `arr` with two separated volatile ranges, as `struct { volatile int a;
-int b; volatile int c; }` has. -/
-def arr2 : Block := { arr with volatile := [(0, 4), (8, 12)] }
+/-- `arr` declared of type `bytesObj` with two separated volatile
+ranges, bytes `[0, 4)` and `[8, 12)`, as `struct { volatile int a; int b;
+volatile int c; int d; }` has. -/
+def arr2 : Block := { arr with ty := .declared (bytesObj fun j => decide (j < 4 ∨ (8 ≤ j ∧ j < 12))) }
 
 def mem2 : Mem := { memArr with blocks := fun b => if b = 0 then some arr2 else none }
 
@@ -1653,49 +1776,46 @@ def mem2 : Mem := { memArr with blocks := fun b => if b = 0 then some arr2 else 
 word hits neither. -/
 theorem lc_noVolHit_two_ranges : ¬ NoVolHit mem2 0 8 4 ∧ NoVolHit mem2 0 4 4 := by
   have hb : mem2.blocks 0 = some arr2 := by simp [mem2]
-  refine ⟨fun h => h arr2 hb ⟨by decide, (8, 12), by simp [arr2], by decide, by decide, by decide⟩, ?_⟩
-  intro blk h ⟨_, r, hr, h1, h2, _⟩
+  refine ⟨fun h => h arr2 hb ((bytes_volBits _ rfl rfl (by decide)).2 ⟨8, by decide, by decide, by decide⟩), ?_⟩
+  intro blk h
   rw [hb] at h; cases h
-  simp [arr2] at hr
-  rcases hr with rfl | rfl
-  · exact absurd h2 (by decide)
-  · exact absurd h1 (by decide)
+  exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
 
 /-! ### Dynamic slots and `alloca` (milestone 9) -/
 
 /-- A size: a constant of type `size_t`. -/
 def szc (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
 
-/-- A function declaring the read-only dynamic slot 3 (a `const` array). -/
-def fnDyn : Func := { fnInt with dyns := [⟨3, false⟩] }
+/-- A function declaring the dynamic slot 3. -/
+def fnDyn : Func := { fnInt with dyns := [⟨3⟩] }
 
 def aDyn : Act := Act.start 0 fnDyn
 
 /-- `dynAlloc 3 4` begins the lifetime of a new instance of slot 3 (as C's
-`vlaAllocV`): a block of 4 bytes at 16 (`allocDyn`), read-only for a
-`const` array (`DynDecl.writable`), which the activation now gives to
-slot 3. -/
+`vlaAllocV`): a block of 4 bytes at 16 (`allocDyn`), an untyped
+`object true`, which the activation now gives to slot 3. -/
 theorem lc_dynAlloc (E : EnvSpec) (k : Cont) :
     Step [] E [] (.stmt (.dynAlloc 3 (szc 4)) k aDyn [] Mem.empty) none
-      (.stmt .skip k { aDyn with slots := aDyn.slots.bind 3 0 } [] (allocDyn Mem.empty 4 (.object false)).1) ∧
-    ((allocDyn Mem.empty 4 (.object false)).1.blocks 0).map (fun b => (b.size, b.align, b.kind)) = some (4, 16, .object false) :=
-  ⟨.dynAlloc (sz := 4) (d := ⟨3, false⟩) (by decide) rfl ⟨_, Cfg.SemTests.allocDyn_consistent 4 _ (by decide)⟩, rfl⟩
+      (.stmt .skip k { aDyn with slots := aDyn.slots.bind 3 0 } [] (allocDyn Mem.empty 4 (.object true)).1) ∧
+    ((allocDyn Mem.empty 4 (.object true)).1.blocks 0).map (fun b => (b.size, b.align, b.kind)) = some (4, 16, .object true) :=
+  ⟨.dynAlloc (sz := 4) (d := ⟨3⟩) (by decide) rfl ⟨_, Cfg.SemTests.allocDyn_consistent 4 _ (by decide)⟩, rfl⟩
 
 /-- A request of no bytes allocates one (`C.vlaBytes`). -/
 theorem lc_dynAlloc_zero (E : EnvSpec) (k : Cont) :
     Step [] E [] (.stmt (.dynAlloc 3 (szc 0)) k aDyn [] Mem.empty) none
-      (.stmt .skip k { aDyn with slots := aDyn.slots.bind 3 0 } [] (allocDyn Mem.empty 0 (.object false)).1) ∧
-    ((allocDyn Mem.empty 0 (.object false)).1.blocks 0).map (·.size) = some 1 :=
-  ⟨.dynAlloc (sz := 0) (d := ⟨3, false⟩) (by decide) rfl ⟨_, Cfg.SemTests.allocDyn_consistent 0 _ (by decide)⟩, rfl⟩
+      (.stmt .skip k { aDyn with slots := aDyn.slots.bind 3 0 } [] (allocDyn Mem.empty 0 (.object true)).1) ∧
+    ((allocDyn Mem.empty 0 (.object true)).1.blocks 0).map (·.size) = some 1 :=
+  ⟨.dynAlloc (sz := 0) (d := ⟨3⟩) (by decide) rfl ⟨_, Cfg.SemTests.allocDyn_consistent 0 _ (by decide)⟩, rfl⟩
 
 /-- An indeterminate size is undefined (as C's `vlaAllocUB`). -/
 theorem lc_dynAlloc_indet_ub (E : EnvSpec) (k : Cont) (m : Mem) :
     Step [] E [] (.stmt (.dynAlloc 3 (.temp ⟨0⟩)) k aDyn [] m) none .wrong :=
-  .dynAllocUB (d := ⟨3, false⟩) rfl fun ⟨_, h, _⟩ => by cases h
+  .dynAllocUB (d := ⟨3⟩) rfl fun ⟨_, h, _⟩ => by cases h
 
-/-- A memory where slot 3's instance, block 0, is a live 4-byte object,
-read-only as `dynAlloc` makes it for the `const` slot 3 (`lc_dynAlloc`). -/
-def mDyn : Mem := (allocDyn Mem.empty 4 (.object false)).1
+/-- A memory where slot 3's instance, block 0, is a live 4-byte object:
+a writable dynamic allocation with no declared type (`allocDyn`, kind
+`object true`). -/
+def mDyn : Mem := (allocDyn Mem.empty 4 (.object true)).1
 
 def aDyn0 : Act := { aDyn with slots := fun s => if s = 3 then some 0 else none }
 
@@ -1810,7 +1930,7 @@ theorem lc_dynAlloc_fail_size (E : EnvSpec) (k : Cont) (m : Mem) (l : Option Eve
     Step [] E [] (.stmt (.dynAlloc 3 szFail) k aDyn [] m) none .wrong ∧
       ¬ Step [] E [] (.stmt (.dynAlloc 5 szFail) k aDyn [] m) l s' ∧
       ¬ Step [] E [] (.stmt (.dynAlloc 5 (szc 4)) k aDyn [] m) l s' := by
-  refine ⟨.dynAllocUB (d := ⟨3, false⟩) rfl fun ⟨_, h, _⟩ => ?_, fun h => ?_, fun h => ?_⟩
+  refine ⟨.dynAllocUB (d := ⟨3⟩) rfl fun ⟨_, h, _⟩ => ?_, fun h => ?_, fun h => ?_⟩
   · rw [szFail_eval] at h; cases h
   all_goals cases h with
     | dynAlloc _ hd _ => cases hd
@@ -1822,7 +1942,7 @@ theorem lc_unplaceable_ub (E : EnvSpec) (k : Cont) (m : Mem) :
     Step [] E [] (.stmt (.dynAlloc 3 (szc (2 ^ 64 - 1))) k aDyn [] m) none .wrong ∧
       Step [] E [] (.stmt (.alloca ⟨5⟩ (szc (2 ^ 64 - 1))) k aDyn [] m) none .wrong := by
   have e : (szc (2 ^ 64 - 1)).eval (aDyn.ctx []) aDyn.temps = some (.int (2 ^ 64 - 1)) := by decide
-  refine ⟨.dynAllocUB (d := ⟨3, false⟩) rfl ?_, .allocaUB ?_⟩ <;>
+  refine ⟨.dynAllocUB (d := ⟨3⟩) rfl ?_, .allocaUB ?_⟩ <;>
   · rintro ⟨n, hn, pl, hpl, -⟩
     rw [e] at hn; cases hn
     have := (hpl m.next _ (by simp [allocDyn, Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
@@ -1830,7 +1950,7 @@ theorem lc_unplaceable_ub (E : EnvSpec) (k : Cont) (m : Mem) :
 
 /-- A function declaring the writable dynamic slots 3 and 4, and the
 static slot 0. -/
-def fnDynW : Func := { fnInt with slots := [slot0], dyns := [⟨3, true⟩, ⟨4, true⟩] }
+def fnDynW : Func := { fnInt with slots := [slot0], dyns := [⟨3⟩, ⟨4⟩] }
 
 /-- Slots 3 and 4 with live instances, blocks 0 and 1 (`Cfg.SemTests.mD2`,
 two writable `allocDyn` blocks, as `dynAlloc` makes them for `fnDynW`). -/
@@ -2012,9 +2132,9 @@ theorem lc_alloca_fail_size (E : EnvSpec) (k : Cont) (m : Mem) (k' : Cont) (a' :
 
 /-- The memories after slot 3's first instance (block 0) was allocated,
 then freed, then a second allocated (block 1). -/
-def mLR1 : Mem := (allocDyn Mem.empty 4 (.object false)).1
+def mLR1 : Mem := (allocDyn Mem.empty 4 (.object true)).1
 def mLR2 : Mem := mLR1.freeAll [0]
-def mLR3 : Mem := (allocDyn mLR2 4 (.object false)).1
+def mLR3 : Mem := (allocDyn mLR2 4 (.object true)).1
 
 /-- Executing a VLA declaration again after its instance's end (C17
 6.2.4p7): `dynAlloc 3`, `dynFree [3]`, `dynAlloc 3` rebinds slot 3 to the
@@ -2024,10 +2144,10 @@ theorem lc_dynAlloc_rebinds (E : EnvSpec) (k : Cont) :
       Step [] E [] (.stmt (.dynFree [3]) k a₁ [] mLR1) none (.stmt .skip k a₁ [] mLR2) ∧
       Step [] E [] (.stmt (.dynAlloc 3 (szc 4)) k a₁ [] mLR2) none (.stmt .skip k a₂ [] mLR3) ∧
       a₁.slots 3 = some 0 ∧ a₂.slots 3 = some 1 ∧ mLR3.aliveB 0 = false ∧ mLR3.aliveB 1 = true :=
-  ⟨_, _, .dynAlloc (sz := 4) (d := ⟨3, false⟩) (by decide) rfl
+  ⟨_, _, .dynAlloc (sz := 4) (d := ⟨3⟩) (by decide) rfl
       ⟨_, Cfg.SemTests.consistent_spread (Cfg.SemTests.spread_empty.allocDyn (by decide) _)⟩,
     .dynFree rfl,
-    .dynAlloc (sz := 4) (d := ⟨3, false⟩) (by decide) rfl
+    .dynAlloc (sz := 4) (d := ⟨3⟩) (by decide) rfl
       ⟨_, Cfg.SemTests.consistent_spread ((Cfg.SemTests.spread_empty.allocDyn (by decide) _).freeAll [0] |>.allocDyn
         (by decide) _)⟩,
     rfl, rfl, rfl, rfl⟩
@@ -2144,9 +2264,9 @@ theorem lc_fits_boundary (E : EnvSpec) (k : Cont) :
       (∃ s', Step [] E [] (.stmt (.alloca ⟨5⟩ (szc (Mem.addrBound - 16))) k aDyn [] Mem.empty) none s' ∧ s' ≠ .wrong) ∧
       Step [] E [] (.stmt (.alloca ⟨5⟩ (szc (Mem.addrBound - 15))) k aDyn [] Mem.empty) none .wrong := by
   have e : (szc (Mem.addrBound - 15)).eval (aDyn.ctx []) aDyn.temps = some (.int (Mem.addrBound - 15 : Nat)) := by decide
-  refine ⟨⟨_, .dynAlloc (sz := (Mem.addrBound - 16 : Nat)) (d := ⟨3, false⟩) (by decide) rfl
+  refine ⟨⟨_, .dynAlloc (sz := (Mem.addrBound - 16 : Nat)) (d := ⟨3⟩) (by decide) rfl
       ⟨_, Cfg.SemTests.allocDyn_consistent _ _ (by decide)⟩, fun h => by cases h⟩,
-    .dynAllocUB (d := ⟨3, false⟩) rfl ?_,
+    .dynAllocUB (d := ⟨3⟩) rfl ?_,
     ⟨_, .alloca (sz := (Mem.addrBound - 16 : Nat)) (by decide) ⟨_, Cfg.SemTests.allocDyn_consistent _ _ (by decide)⟩,
       fun h => by cases h⟩,
     .allocaUB ?_⟩ <;>
@@ -2193,7 +2313,7 @@ theorem lc_ptrDiffDyn_big_stride :
 
 /-- `unsigned char f(void)` with the static slot 0 (`Cfg.SemTests.fn`)
 and the writable dynamic slot 3. -/
-def fnC : Cfg.Func := { Cfg.SemTests.fn { params := [], ret := some (.int .b8 false) } [] with dyns := [⟨3, true⟩] }
+def fnC : Cfg.Func := { Cfg.SemTests.fn { params := [], ret := some (.int .b8 false) } [] with dyns := [⟨3⟩] }
 
 def tC : Temp (.int .b8 false) := ⟨9⟩
 
@@ -2222,16 +2342,16 @@ theorem cfg_ret_combined (E : EnvSpec) :
   have hal : ∀ (m : Mem) (b : BlockId), Mem.Aligned m (.blk b 0) 1 := fun _ _ _ _ => Nat.mod_one _
   refine ⟨_, _, _, _, _, _,
     .alloca (sz := 1) rfl ⟨_, Cfg.SemTests.consistent_spread (Cfg.SemTests.spread_empty.allocDyn (by decide) _)⟩,
-    .dynAlloc (sz := 1) (d := ⟨3, true⟩) rfl rfl
+    .dynAlloc (sz := 1) (d := ⟨3⟩) rfl rfl
       ⟨_, Cfg.SemTests.consistent_spread ((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _)⟩,
     .alloc (.cons rfl ⟨_, Cfg.SemTests.consistent_spread
       (((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _).alloc (by decide) (by decide)
-        (by decide) _ _ _ _ _)⟩ .nil),
+        (by decide) _ _ _ _)⟩ .nil),
     .op rfl rfl (InstrStep.store (q := .blk 1 0) (v := .int 7) rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl rfl rfl) (.of_nil fun _ h => by injection h with h; subst h; rfl)),
+      (.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl (by writable_bytes) rfl) (.of_none fun _ h => by injection h with h; subst h; exact fun _ _ h => h)),
     .op rfl rfl (InstrStep.load (q := .blk 1 0) rfl
       (Mem.Load.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl))
-      (.of_nil fun _ h => by injection h with h; subst h; rfl)),
+      (.of_none fun _ h => by injection h with h; subst h; exact fun _ _ h => h)),
     .retInternal rfl (by simp [Val.Indet]), ?_, ?_, ?_⟩ <;> decide
 
 /-! ### Atomic operations (milestone 9, docs/design/ATOMICS.md) -/
@@ -2288,8 +2408,9 @@ theorem lc_armw_add :
     omega
   refine .armw (q := .blk 0 4) (y := .int 5) (v := .int 7) (z := .int 12) (by decide) (by decide)
     (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) (by decide)
-    (.mk (blk := Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) (.blk hb rfl rfl (by decide) hal) hb rfl rfl)
-    (.of_nil fun blk h => by rw [hb] at h; cases h; rfl)
+    (.mk (blk := Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) (.blk hb rfl rfl (by decide) hal) hb
+      (by writable_bytes) rfl)
+    (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k)
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
   · rfl
@@ -2297,7 +2418,7 @@ theorem lc_armw_add :
 /-- An atomic store into a read-only (`const`) object has no step, as an
 ordinary store into it has none (`lc_init_const`; C11 6.7.3p6). -/
 theorem lc_astore_const :
-    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .relaxed) memRO ρ' m' := by
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .relaxed) memC ρ' m' := by
   rintro ⟨ρ', m', h⟩
   cases h with
   | astore hp he hS hnv => exact lc_init_const.2 ⟨_, _, .store hp he hS hnv⟩

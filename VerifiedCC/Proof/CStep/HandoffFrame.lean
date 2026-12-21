@@ -73,8 +73,8 @@ elab "hv_sat" : tactic => withMainContext do
 /-! ### The memory functions keep the views -/
 
 @[simp] theorem hvf_update (m : Mem) (b blk) : (m.update b blk).handoffViews = m.handoffViews := rfl
-@[simp] theorem hvf_alloc (m : Mem) (size align ty vol kind owner rl) :
-    (m.alloc size align ty vol kind owner rl).1.handoffViews = m.handoffViews := rfl
+@[simp] theorem hvf_alloc (m : Mem) (size align ty kind owner rl) :
+    (m.alloc size align ty kind owner rl).1.handoffViews = m.handoffViews := rfl
 @[simp] theorem hvf_free (m : Mem) (b blk) : (m.free b blk).handoffViews = m.handoffViews := rfl
 @[simp] theorem hvf_freeAll : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).handoffViews = m.handoffViews
   | _, [] => rfl

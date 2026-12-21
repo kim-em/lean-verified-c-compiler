@@ -375,16 +375,16 @@ System V AMD64 ABI §3.1.2). -/
   | .ok u => u.funcs.map (fun fn => (fn.params.map (·.1), fn.slots.map fun d => (d.id, d.size, d.align)))
   | .error _ => []) = [([0, 1], [(0, 4, 4), (1, 8, 8), (2, 20, 16), (3, 8, 8)])]
 
-/- A `const` object (outside the slice, but lowered): its slot is
-read-only, as the C semantics' `localKind` makes its block, and its
-initialiser is an `init` (`Mem.Initialise`, which a read-only object
-admits), not a `store`; a `const` parameter's slot is read-only too, and
-the other objects' slots writable. -/
+/- A `const` object (outside the slice, but lowered): its slot keeps its
+`const` declared type, which makes its block's bits read-only as the C
+semantics' (`C.Block.ConstAt`), and its initialiser is an `init`
+(`Mem.Initialise`, which a `const` object admits), not a `store`; a
+`const` parameter's slot is `const` too, and the other objects' are not. -/
 #guard (match parse "int f(const int p, int q) { const int c = p; int d = c; const int a[2] = {1}; return d; }" with
   | .ok prog => match Lower.unit Target.x86_64_linux prog with
-    | .ok u => u.funcs.map fun fn => fn.slots.map fun d => (d.id, d.writable)
+    | .ok u => u.funcs.map fun fn => fn.slots.map fun d => (d.id, C.constObj d.type)
     | .error _ => []
-  | .error _ => []) = [[(0, false), (1, true), (2, false), (3, true), (4, false)]]
+  | .error _ => []) = [[(0, true), (1, false), (2, true), (3, false), (4, true)]]
 #guard bodyTagsAny "int f(void) { const int c = 1; return c; }" "f" =
   ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
    "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
@@ -752,12 +752,12 @@ theorem typed_compound_conv :
 
 /-! ### `const` objects
 
-A `const` object's block is read-only in the C semantics (`localKind`),
-and its initialiser is an initialisation (`Mem.Initialise`), which a
-read-only object admits. The lowering declares its slot read-only
-(`SlotDecl.writable`, so that `AllocSlots` allocates the same kind of
-block) and lowers its initialiser to an `init`, not a `store` (which
-would be undefined on a read-only object). -/
+A `const` object's block is read-only in the C semantics by its declared
+type (`C.Block.ConstAt`), and its initialiser is an initialisation
+(`Mem.Initialise`), which a `const` object admits. The lowering gives its
+slot the object's type (`SlotDecl.type`, so that `AllocSlots` allocates
+the same block) and lowers its initialiser to an `init`, not a `store`
+(which would be undefined on a `const` object). -/
 
 def cintTy : Ast.QualType := .mk (.int .int) { const := true } none
 
@@ -781,9 +781,9 @@ def writes : Lc.Stmt → List Bool
 
 theorem lower_const_local :
     (match Lower.func Target.x86_64_linux default constFn constBody with
-      | .ok fn => (fn.slots.map (·.writable), writes fn.body)
-      | .error _ => ([], [])) = ([false, true], [true]) := by
-  decide
+      | .ok fn => (fn.slots.map (C.constObj ·.type), writes fn.body)
+      | .error _ => ([], [])) = ([true, false], [true]) := by
+  decide +kernel
 
 /-! ### A result that is a function pointer
 
@@ -805,7 +805,7 @@ def lowers (f : Ast.FunctionDecl) : Option Bool :=
 theorem lower_fnptr_ret :
     (lowers (retPtrFn (.mk (.function (.mk intTy [] false true)) {} none)), lowers (retPtrFn intTy)) =
       (some true, some false) := by
-  decide
+  decide +kernel
 
 /-! ### Builtins (milestone 4)
 
@@ -977,7 +977,7 @@ theorem lower_trap :
     (match Lower.func Target.x86_64_linux default trapFn trapBody with
       | .ok fn => (tags fn.body).contains "trap"
       | .error _ => false) = true := by
-  decide
+  decide +kernel
 
 /-! ### The lowered byte swaps and bit counts
 
@@ -1086,14 +1086,14 @@ theorem typed_loop_conds :
     (stmtOk (.doWhile .null readP), stmtOk (.doWhile .null voidP)) = (true, false) ∧
     (stmtOk (.for (some readP) (some voidP) .null .none), stmtOk (.for (some voidP) none .null .none),
       stmtOk (.for none none .null .none)) = (true, false, true) := by
-  decide
+  decide +kernel
 
 theorem typed_loop_parts :
     (stmtOk (.doWhile (.expr (nullP voidP)) readP), stmtOk (.doWhile .null (nullP voidP)),
       stmtOk (.for (some (nullP voidP)) none .null .none),
       stmtOk (.for none (some (nullP voidP)) .null .none), stmtOk (.for none none (.expr (nullP voidP)) .none)) =
       (false, false, false, false, false) := by
-  decide
+  decide +kernel
 
 /-- `stmtOk` with `floats`, the arms `Typed.check` uses. -/
 def stmtOkF (s : Ast.Stmt) : Bool := Frontend.Typed.stmt ctxPv intTy s true
@@ -1107,7 +1107,7 @@ theorem typed_loop_conds_flt :
     (stmtOkF (.for (some readP) (some voidP) .null .none), stmtOkF (.for (some oneF) none .null .none),
       stmtOkF (.for (some voidP) none .null .none), stmtOkF (.for none none .null .none)) =
       (true, true, false, true) := by
-  decide
+  decide +kernel
 
 theorem typed_loop_parts_flt :
     (stmtOkF (.doWhile (.expr (nullP voidP)) readP), stmtOkF (.doWhile .null (nullP voidP)),
@@ -1117,7 +1117,7 @@ theorem typed_loop_parts_flt :
     -- A floating body and step are typed with floats too.
     (stmtOkF (.doWhile (.expr oneF) readP), stmtOkF (.for none (some oneF) .null .none),
       stmtOkF (.for none none (.expr oneF) .none)) = (true, true, true) := by
-  decide
+  decide +kernel
 
 theorem typed_jumps :
     (Frontend.Typed.jumps false false .break, Frontend.Typed.jumps false false .continue,
@@ -1168,7 +1168,7 @@ theorem typed_switch :
         .case 2147483648 2147483648 .null])),
       stmtOk (.switch zeroL (.switch zeroC (.case 2147483648 2147483648 .null)))) =
       (false, true, false, false) := by
-  decide
+  decide +kernel
 
 /-- A bit-field width type (`IntKind.bits`, the frontend's type of a
 bit-field member read) is no operand type of a byte swap or bit count,
@@ -1195,7 +1195,7 @@ theorem typed_labels :
       (true, false, false, true) ∧
     (stmtOk (.label "L" .null), stmtOk (.label "L" (.expr (nullP voidP))), stmtOk (.goto "L")) =
       (true, false, true) := by
-  decide
+  decide +kernel
 
 /-- The condition, the step and the body of a loop are scoped
 (`Typed.stmtScoped`), also the body alone of a `do` loop with a
@@ -1208,7 +1208,7 @@ theorem typed_loop_scoped :
       Frontend.Typed.stmtScoped [] (.doWhile .null zeroC),
       Frontend.Typed.stmtScoped ["p"] (.for (some readP) (some readP) (.doWhile (.expr readP) readP) .none)) =
       (false, false, false, false, false, true, true) := by
-  decide
+  decide +kernel
 
 /-- `int f(void) { body }`. -/
 def jumpBody (body : Ast.Stmt) : Ast.FunctionBody := { params := #[], locals := #[], body }
@@ -1217,7 +1217,7 @@ theorem typed_func_jumps :
     (Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.block #[] #[.break])),
       Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.for none none (.block #[] #[.break]) .none))) =
       (false, true) := by
-  decide
+  decide +kernel
 
 /-! ### The unit's declarations
 
@@ -1267,7 +1267,7 @@ theorem lower_const_decl :
   decide
 
 /-- Only a `const` object is read-only: the frontend's placement flag on a
-definition whose type is not `const` (writable in C, `C.objKind`) is
+definition whose type is not `const` (writable in C: no bit of it is `C.ConstAt`) is
 ignored, so the object is not placed in `.rodata`; on a `const`
 definition it is kept. -/
 theorem lower_readonly_nonconst :
@@ -1277,6 +1277,33 @@ theorem lower_readonly_nonconst :
         (·.readOnly)) =
       (some false, some true) := by
   decide
+
+/-- `struct { enum E e; }`, whose member's size `objSize` does not give,
+so that `Compile.constCovered` cannot find a leaf for its bits, and
+`struct { int i; }`, which it covers. -/
+def enumStruct : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "e", type := .mk (.enum 0) {} none, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def intStruct : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+/-- A `const` definition the frontend places read-only keeps the flag
+only when `Compile.constCovered` finds every bit of it `const`: `const
+struct { enum E e; }` is lowered writable, `const struct { int i; }`
+read-only. -/
+theorem lower_readonly_covered :
+    ((Lower.global Target.x86_64_linux #[enumStruct]
+        { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
+        (·.readOnly),
+      (Lower.global Target.x86_64_linux #[intStruct]
+        { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
+        (·.readOnly)) =
+      (some false, some true) := by
+  decide +kernel
 
 /-! ### Globals of positive size
 
@@ -1840,7 +1867,7 @@ def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn
 floating result is refused off the floats slice, and accepted by the
 typing facts of the language the compiler accepts. -/
 theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit, Frontend.Typed.check dblUnit) = (false, true) := by
-  decide
+  decide +kernel
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating
 conditionals check in linear time. -/

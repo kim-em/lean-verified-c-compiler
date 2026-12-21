@@ -95,7 +95,7 @@ theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := by
 /-- `main`'s block, at its link address. -/
 def bMain : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
+    born := 0, died := none, shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
 def mU₀ : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -128,7 +128,7 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [syms_U] at h
     match b, h with
-    | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [syms_U, hst] at h₁
     have : mU.next = 1 := rfl
@@ -274,7 +274,7 @@ theorem pins_AB : (Main.pins .x86_64_linux unitsAB abL).map (fun c => (c.p, c.q,
 /-- An unrevealed `int` block, the one `mAB` gives `a` and `b`. -/
 def blkI : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    born := 0, died := none, kind := .object true, owner := .unit,
     ty := .declared { target := .x86_64_linux, unit := 0, comps := unitAB.composites, enums := unitAB.enums, type := intTy } }
 
 /-- Two unrevealed `int` blocks, `a`'s and `b`'s (both `blkI`). `mAB`
@@ -454,7 +454,7 @@ theorem statics_Y : (Main.srcOf .x86_64_linux unitsY).statics = [⟨none, "y"⟩
 memory. -/
 def bY (b0 : BitVec 8) : Block :=
   { size := 4, align := 4, contents := fun i => if i = 0 then .int b0 else .int 0, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := (Main.srcOf LeanCFrontend.Target.x86_64_linux unitsY).declTy 0 (gv "y" .external .declaration).type }
+    exposed := false, born := 0, died := none, shared := true, kind := .object true, owner := .env, ty := (Main.srcOf LeanCFrontend.Target.x86_64_linux unitsY).declTy 0 (gv "y" .external .declaration).type }
 
 def mY (b0 : BitVec 8) : Mem := { blocks := fun b => if b = 0 then some (bY b0) else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -497,7 +497,7 @@ def bYr (b0 : BitVec 8) : Block := { bY b0 with addr := some 0x403100, exposed :
 /-- `main`'s block, at its link address in `yL`. -/
 def bMainY : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
+    born := 0, died := none, shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
 def mYr₀ (b0 : BitVec 8) : Mem :=
   { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -541,10 +541,10 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     | 0, h =>
       cases h
       refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ rfl ?_ rfl rfl
-        (by show 0 < 4; decide) (by rw [hod]; rfl) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
+        (by show 0 < 4; decide) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
       · intro d hd n hn; rw [hod, List.mem_singleton] at hd; subst hd; cases hn; rfl
       · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
-    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
   · rw [syms_Y, hst] at h₁
     have : (mYr b0).next = 2 := rfl

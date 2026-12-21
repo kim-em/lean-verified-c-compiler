@@ -2,7 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.C.SemTests
+import VerifiedCC.C.WritableTactics
+import VerifiedCC.C.SemTestsR1Base
 import VerifiedCC.C.InitOrderFacts
 
 /-!
@@ -52,45 +53,6 @@ open VerifiedCC.C.SemTests
 -- The trace before a step: the tests hold after any.
 variable (log : List Event)
 
-/-! ### Helpers -/
-
-/-- Operands that touched nothing never conflict. -/
-theorem noConflict_empty (fs : List Footprint) (h : ∀ f ∈ fs, f = []) : NoConflict fs := by
-  rintro i j f g - hf - ⟨x, hx, -⟩
-  rw [h f (List.mem_of_getElem? hf)] at hx
-  cases hx
-
-/-- An operand that touched nothing conflicts with no other. -/
-theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
-  rintro i j f f' hij hf hf' ⟨x, hx, y, hy, -⟩
-  match i, j, hf, hf' with
-  | 0, _, hf, _ => cases hf; cases hx
-  | _, 0, _, hf' => cases hf'; cases hy
-  | 1, 1, _, _ => exact hij rfl
-  | _ + 2, _, hf, _ => cases hf
-  | _, _ + 2, _, hf' => cases hf'
-
-/-- A node whose operands are all values that touched nothing has no
-conflict at any evaluable position. -/
-theorem noExprConflict_vals (n : ExprNode) (ty : QualType) (kids : List RExpr)
-    (h : ∀ k ∈ kids, ∃ v, k = .val v []) : ¬ ExprConflict (.op n ty kids) := by
-  rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, -, hi, -, hc⟩
-  cases hp with
-  | here =>
-    obtain ⟨v, rfl⟩ := h ki (List.mem_of_getElem? (unseqKids_getElem? hi))
-    first | exact hc.elim | (obtain ⟨x, hx, -⟩ := hc; simp [RExpr.touched] at hx)
-  | kid hk hp' => obtain ⟨v, rfl⟩ := h _ (List.mem_of_getElem? hk); cases hp'
-
-/-- A pointer into a block, at an offset that the access alignment
-divides, when that alignment divides the block's, is aligned in every
-consistent placement. -/
-theorem aligned_of (m : Mem) (b : BlockId) (blk : Block) (off al : Nat) (hb : m.blocks b = some blk)
-    (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : Mem.Aligned m (.blk b off) al := by
-  intro pl hc
-  have h := (hc.1.1 b blk hb).1
-  simp only [Mem.locOf]
-  exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₁ (Nat.dvd_of_mod_eq_zero h)) h₂)
-
 /-! ### Sequence points -/
 
 def commaNode : ExprNode := .comma (ex (.intConst 0)) (ex (.intConst 0))
@@ -111,7 +73,7 @@ with it. -/
 theorem assign_after_seq_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
     .val (.int 1) [⟨false, 0, 0, 4, true, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, false, .plain⟩]]) intObj r' m' := by
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
-    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
+    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl) ?_⟩
   unfold WriteClash Touch.Same
   decide
 
@@ -161,7 +123,7 @@ clash with it (GCC gives 3). -/
 theorem assign_builtin_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
     .val (.int 3) [⟨false, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, true, false, .plain⟩]]) intObj r' m' := by
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
-    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
+    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl) ?_⟩
   unfold WriteClash Touch.Same
   decide
 
@@ -187,8 +149,6 @@ theorem incdec_clash_ub (m' : Mem) (r' : RExpr) :
       | blk => exact hcl (by unfold WriteClash Touch.Same; decide)
   | fincDec _ _ hf => simp [arithFltOf] at hf
 
-def ptrTy : QualType := .mk (.pointer intTy) {} none
-
 def ptrIncNode : ExprNode := .ptrIncDec false true (.mk (.var (.local "p")) ptrTy .lvalue default) 4
 
 /-- The same for a pointer: `*p[p[0]++ - q]++`-like updates of one
@@ -213,8 +173,6 @@ def intI : QualType := .mk (.int .int) {} (some "I")
 
 /-- `I f(I, I)`. -/
 def addTyI : FunType := .mk intI [intI, intI] false true
-
-def constInt : QualType := .mk (.int .int) { const := true } none
 
 /-- Compatibility ignores typedef spellings, keeps qualifiers (6.7.3p10),
 completes arrays (6.7.6.2p6), and tells integer types apart. -/
@@ -943,52 +901,6 @@ theorem exit_never_returns (E : EnvSpec) (r : AbiVal) (a : Act) (m : Mem) (v : O
 
 /-! ### Internal calls enter the callee -/
 
-/-- Memories whose blocks fit the placement of block `b` at `16 (b + 1)`,
-with no recorded comparison. -/
-def Small (m : Mem) : Prop :=
-  (∀ b blk, m.blocks b = some blk → b < 8 ∧ blk.size ≤ 16 ∧ blk.align ∣ 16 ∧ blk.addr = none) ∧
-    m.constraints = []
-
-theorem small_consistent (m : Mem) (h : Small m) : Mem.Consistent m (fun b => 16 * (b + 1)) := by
-  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [h.2]⟩
-  · obtain ⟨h₁, h₂, h₃, h₄⟩ := h.1 b blk hb
-    have hb8 : (b : Nat) < 8 := h₁
-    have h0 := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 (b + 1)))
-    have hpos := (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
-    have hle := (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
-    exact ⟨h0, hpos, Block.fits_of_le h0 hpos hle (by simp [h₄]), by simp [h₄]⟩
-  · obtain ⟨-, h₂, -⟩ := h.1 b blk hb
-    obtain ⟨-, h₂', -⟩ := h.1 b' blk' hb'
-    have key : ∀ x y s s' : Nat, x ≠ y → s ≤ 16 → s' ≤ 16 →
-        16 * (x + 1) + s ≤ 16 * (y + 1) ∨ 16 * (y + 1) + s' ≤ 16 * (x + 1) := by
-      intros; omega
-    exact key b b' _ _ hne h₂ h₂'
-
-theorem small_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (h : Small m) (hn : m.next < 8) (h₁ : n ≤ 16) (h₂ : al ∣ 16) :
-    Small (m.alloc n al ty [] (.object true) .unit false).1 := by
-  refine ⟨fun b blk hb => ?_, h.2⟩
-  simp only [Mem.alloc, Mem.update] at hb
-  split at hb
-  · cases hb; subst_vars; exact ⟨hn, h₁, h₂, rfl⟩
-  · exact h.1 b blk hb
-
-theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) :
-    (m.commit p s).blocks = m.blocks ∧ (m.commit p s).constraints = m.constraints := by
-  unfold Mem.commit
-  split
-  · split <;> exact ⟨rfl, rfl⟩
-  · exact ⟨rfl, rfl⟩
-
-theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off : Nat) (m' : Mem) (h : Small m)
-    (hs : m.Initialise c al p v b off m') : Small m' := by
-  cases hs with
-  | mk _ hb _ =>
-    refine ⟨fun b' blk' hb' => ?_, (commit_blocks m p true).2.trans h.2⟩
-    simp only [Mem.update] at hb'
-    split at hb'
-    · cases hb'; subst_vars; have := h.1 _ _ hb; exact this
-    · rw [(commit_blocks m p true).1] at hb'; exact h.1 b' blk' hb'
-
 /-- The function `add` of unit 1, as block 2. -/
 def addFn : Block := blk0 .untyped 1 1 (.function (some 1) "add") .unit none false
 
@@ -1001,16 +913,11 @@ theorem mC_small : Small mC := by
   · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
   · cases hb
 
-/-- The block of a parameter, fresh at clock `t`. -/
-def parBlk (t : Nat) (ty : DeclTy) : Block :=
-  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := t,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty }
-
 /-- After allocating and assigning `a`. -/
-def m1 : Mem := (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) [] (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (L2.declTy 1 (param "a").var.type)) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
+def m1 : Mem := (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (L2.declTy 1 (param "a").var.type)) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
 
 /-- After allocating and assigning `b`. -/
-def m2 : Mem := (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) [] (.object true) .unit false).1.update 6 (Mem.setBytes (parBlk 2 (L2.declTy 1 (param "b").var.type)) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
+def m2 : Mem := (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) (.object true) .unit false).1.update 6 (Mem.setBytes (parBlk 2 (L2.declTy 1 (param "b").var.type)) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
 
 /-- `add(40, 2)` written through the typedef `I f(I, I)` that spells the
 definition's type differently (C11 6.2.7: the same type). -/
@@ -1026,10 +933,10 @@ theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fram
       a'.unit = 1 ∧ a'.fn = fd "add" .external .external (some addBody) ∧ a'.locals "a" = some 5 ∧
       a'.locals "b" = some 6 ∧ bs = [5, 6] := by
   have h₁ := small_alloc mC 4 4 (L2.declTy 1 (param "a").var.type) mC_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
+  have hs₁ : Mem.Initialise (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc m1 4 4 (L2.declTy 1 (param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
-  have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
+  have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
@@ -1059,17 +966,17 @@ def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- `p`, the environment's, at 8192, holding the address 4096. -/
 def bp : Block :=
   { size := 8, align := 8, contents := fun i => .int ((bytesOfInt 8 4096).getD i 0), alive := true,
-    addr := some 8192, exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := LE.declTy 0 gEP.type }
+    addr := some 8192, exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env, ty := LE.declTy 0 gEP.type }
 
 /-- `main`, at 12288. -/
 def bm : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 12288, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
+    died := none, shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
 /-- The foreign component's private `x`, at 4096: no symbol of the units. -/
 def bx : Block :=
   { size := 4, align := 4, contents := fun _ => .int 7, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := .unknown }
+    died := none, shared := true, kind := .object true, owner := .env, ty := .unknown }
 
 def mE₀ : Mem :=
   { blocks := fun b => match b with
@@ -1119,16 +1026,16 @@ theorem env_static_startup : InitMem LE mE := by
       cases h
       refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ rfl
         (fun d hd' => by rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _) rfl rfl
-        (by decide) (by rw [hd]; rfl) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
+        (by decide) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [hd, List.mem_singleton] at hd'
       subst hd'
       injection hn
-    | 1, h => cases h; exact ⟨bm, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 1, h => cases h; exact ⟨bm, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
   · rw [hs, hst] at h₁
     match b, h₁, h₂ with
-    | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
+    | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl, by decide, rfl⟩
     | _ + 3, _, h₂ => exact absurd h₂ (by simp [mE, mE₀])
   · match b, h with
     | _ + 3, _ => rfl

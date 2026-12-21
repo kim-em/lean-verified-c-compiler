@@ -111,11 +111,12 @@ theorem paths :
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **`const` at any depth** (C11 6.7.3p9: an array's qualifiers are its
-elements'): an object of `const int [2][3]` is read-only, local or
-static (`localKind`, `objKind`); one of `int [2][3]` is not. -/
+elements'): an object of `const int [2][3]` is `const` (`constObj`), so a
+contract sees its block, of kind `object true`, read-only (`Block.shKind`);
+one of `int [2][3]` is not. -/
 theorem const_any_depth :
-    constObj cmat = true ∧ localKind cmat = .object false ∧ objKind cmat = .object false ∧
-      constObj mat = false ∧ localKind mat = .object true := by
+    constObj cmat = true ∧ (blk0 (fixTy cmat) 24 4 (.object true) .unit none false).shKind = .object false .unit ∧
+      constObj mat = false ∧ (blk0 (fixTy mat) 24 4 (.object true) .unit none false).shKind = .object true .unit := by
   decide
 
 /-- An array of arrays of structures is zeroed whole before its
@@ -180,7 +181,7 @@ def actM : Act := Act.start 0 (fd "f" .external .external none) bodyM
 theorem localAlign_mat : localAlign T #[] lvA = 16 := rfl
 
 /-- The memory after `a`'s allocation. -/
-def mA : Mem := (Mem.empty.alloc 24 16 (L2.declTy actM.unit lvA.type) [] (localKind mat) .unit false).1
+def mA : Mem := (Mem.empty.alloc 24 16 (L2.declTy actM.unit lvA.type) (.object true) .unit false).1
 
 theorem mA_consistent : mA.Consistent (fun _ => 16) := by
   refine ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' _ _ => ?_, fun c hc => by simp [mA, Mem.alloc, Mem.update, Mem.empty] at hc⟩
@@ -791,8 +792,8 @@ def src3 : String :=
 `g` is 24 bytes (`objSize`, what `Linked.WF.defTypes` asks of a
 definition, and the size `InitBlock.objUnit` gives its block), and its
 flattened initialiser gives exactly 24 bytes (`initBytes`,
-`Linked.WF.initOK`): `1, 2`, twelve zeros, `5`; `c` is read-only
-(`objKind`: `const` on its elements, C11 6.7.3p9); `e`, with no
+`Linked.WF.initOK`): `1, 2`, twelve zeros, `5`; `c` is `const`
+(`constObj`: `const` on its elements, C11 6.7.3p9); `e`, with no
 initialiser, is 24 zero bytes. -/
 theorem frontend_static : True := by
   run_tac do

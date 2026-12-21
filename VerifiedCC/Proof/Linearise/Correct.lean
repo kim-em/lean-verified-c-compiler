@@ -182,7 +182,7 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
         obtain ⟨d, hd, rfl⟩ := hs
         exact Option.isSome_iff_exists.1 (List.find?_isSome.2 ⟨d, hd, by simp⟩)
       by_cases h : ∃ sz, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧
-          ∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl
+          ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl
       · obtain ⟨sz, h1, h2⟩ := h; exact ⟨none, _, .dynAlloc h1 hd h2⟩
       · exact ⟨none, _, .dynAllocUB hd h⟩
     | alloca x n =>

@@ -550,7 +550,7 @@ theorem overflow_after_seq_settles (E : EnvSpec) :
     (by unfold PlugRed; split; exact .kid (i := 1) rfl (.kid (i := 0) rfl (.seqd .here)); exact absurd rfl ‹_›)
     (.overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 4) rfl rfl rfl
       ?_
-      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (Nat.dvd_refl 4) (Nat.dvd_refl 4))) rfl rfl rfl)),
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (Nat.dvd_refl 4) (Nat.dvd_refl 4))) rfl (by writable_bytes) rfl)),
     .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), .conv (.int (.inl rfl) rfl rfl), ?_⟩
   · rintro i j f f' hij hf hf' ⟨x, hx, -⟩
     match i, hf with
@@ -592,7 +592,7 @@ theorem memcpy_after_seq_compound_ok (E : EnvSpec) :
     (r := .op mc0Expr.node vPtrTy [.val (.ptr (.blk 0 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 0) []])
     (noConflict_le1 _ (by decide))
     (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd (.kid (i := 0) rfl .here)); exact absurd rfl ‹_›)
-    (.memcpyZero ?_ rfl (.blk ⟨.blk rfl (by decide) (by decide) (by decide), _, rfl, by decide⟩)
+    (.memcpyZero ?_ rfl (.blk ⟨.blk rfl (by decide) (by decide) (by decide), _, rfl, by zero_dst⟩)
       (.blk (.blk rfl (by decide) (by decide) (by decide)))),
     .commaL (k := .val (.ptr (.blk 0 0)) []) rfl, .intConst, .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   · rintro i j f f' hij hf hf' ⟨x, hx, -⟩
@@ -637,7 +637,7 @@ theorem memcpy4_after_seq_compound_ok (E : EnvSpec) :
     (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd (.kid (i := 0) rfl .here)); exact absurd rfl ‹_›)
     (.memcpy ?_ (by decide) (.blk rfl (by decide) (by decide) (by decide) (aligned_of _ _ _ 4 1 rfl (Nat.one_dvd _) (Nat.one_dvd _)))
       (.blk rfl (by decide) (by decide) (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _) (Nat.one_dvd _)))
-      rfl (by decide) rfl (.inr (.inr (by decide)))),
+      rfl (by writable_bytes) rfl (.inr (.inr (by decide)))),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl (.seqd .here)))
       (.commaL (k := .val (.ptr (.blk 0 4)) []) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl (.seqd (.seqd .here)))) .intConst,
@@ -835,7 +835,7 @@ theorem ptr_call_compound_ok :
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
       (.ptrWhole rfl))
     (.blk rfl rfl rfl (by decide) (by decide) (by decide))
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)⟩
 
 end VerifiedCC.C.SemTestsCompoundCall

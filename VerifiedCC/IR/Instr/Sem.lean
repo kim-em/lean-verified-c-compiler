@@ -89,48 +89,60 @@ def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → 
   | .plain => Mem.Load
   | .fnPtr => fun m c => Mem.Load m (fnChunk c)
 
-/-- No byte of the `n` bytes at offset `off` of block `b` of `m` is one
-of the block's volatile bytes (`Block.volatile`, `C.VolHit`). The four
-ordinary memory instructions (`load`, `store`, `init`, `copy`) are
-undefined on a volatile byte; the volatile accesses (`VolInstrStep`)
-are not (nor are calls' parameter bindings and the environment's
-operations, `EnvOps.write`, which these rules do not cover). This is an
-IR restriction, stricter than C: C17 6.7.3p7 (N1570's p6) judges an
-access by the lvalue that designates the object, so a direct `u.i = 1`
-of a union with a volatile member is defined in C, and in the C
-semantics (`RedUB.volObj`, `VolTouch`, #959), but not here. Which
-volatile accesses the C semantics covers, and where it falls back to
-byte overlap, is docs/C-SEMANTICS.md's (*Volatile*); this rule makes
-no claim about them. It adds no undefined behaviour to an accepted
+/-- No bit of the `n` bytes at offset `off` of block `b` of `m` is
+volatile (`Block.VolBits`, of all eight bits of each byte: its declared
+type's, `Block.VolatileAt`). The four ordinary memory instructions
+(`load`, `store`, `init`, `copy`) are undefined on a volatile bit; the
+volatile accesses (`VolInstrStep`) are not (nor are calls' parameter
+bindings and the environment's operations, `EnvOps.write`, which these
+rules do not cover). This is an IR restriction, stricter than C: C17
+6.7.3p7 (N1570's p6) judges an access by the lvalue that designates the
+object, so a direct `s.i = 1` of a structure with a volatile member `v`
+beside it is judged by `i`, as the C semantics judges it (`RedUB.volObj`,
+`VolTouch`, #959); here only the bits matter. Which volatile accesses
+the C semantics covers is docs/C-SEMANTICS.md's (*Volatile*); this rule
+makes no claim about them. It adds no undefined behaviour to an accepted
 program because no memory the lowering's simulation meets has a
-nonempty volatile range list (`NoVolMem`: the startup memory of units
-that lower and link, `Linked.WF`, from a valid `InitMem`,
-`novol_init_of`; and each step, `InvAt.novol`; volatile part (c),
-c-1c-ii). -/
+volatile bit (`NoVolMem`: the startup memory of units that lower and
+link, `Linked.WF`, from a valid `InitMem`, `novol_init_of`; and each
+step, `InvAt.novol`; volatile part (c), c-1c-ii). -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
-  ∀ blk, m.blocks b = some blk → ¬ C.VolHit blk.volatile off n
+  ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
 
-/-- A block whose volatile range list is empty has no volatile byte an access hits. -/
-theorem NoVolHit.of_nil {m : Mem} {b : BlockId} {off n : Nat}
-    (h : ∀ blk, m.blocks b = some blk → blk.volatile = []) : NoVolHit m b off n := by
-  intro blk hb ⟨_, r, hr, _⟩
-  rw [h blk hb] at hr
-  cases hr
+/-- A block with no volatile bit has none an access hits. -/
+theorem NoVolHit.of_none {m : Mem} {b : BlockId} {off n : Nat}
+    (h : ∀ blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k) : NoVolHit m b off n := by
+  intro blk hb ⟨j, k, _, _, _, hv⟩
+  exact h blk hb j k hv
 
-/-- Every block of `m` has an empty volatile range list
-(`Block.volatile = []`), which is stronger than having no volatile byte
-(a list holding only empty ranges hits nothing). The lowering's proof
-keeps it of the C memories its simulation meets (`InvAt.novol`), from
-the startup memory (a valid `InitMem`) of units that lower and link,
-`Linked.WF` (`novol_init_of`); the bridge only
-carries Cfg's `NoVolHit` premises through the steps it rebuilds. -/
-def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → blk.volatile = []
+/-- No bit of any block of `m` is volatile (`Block.VolatileAt`, of the
+block's declared type). The lowering's proof keeps it of the C memories
+its simulation meets (`InvAt.novol`), from the startup memory (a valid
+`InitMem`) of units that lower and link, `Linked.WF`
+(`novol_init_of`); the bridge only carries Cfg's `NoVolHit` premises
+through the steps it rebuilds. -/
+def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
-/-- In a memory whose blocks' volatile range lists are empty, no access hits a volatile byte. -/
+/-- A declared type with no volatile bit (`C.VolatileAt`), in an
+object of any size; storage with no declared type, or with one not
+available, has none (`Block.VolatileAt`). -/
+def NoVolTy : C.DeclTy → Prop
+  | .declared O => ∀ n j k, ¬ C.VolatileAt O n j k
+  | .untyped | .unknown => True
+
+/-- A block of a declared type with no volatile bit has none. -/
+theorem NoVolTy.block {blk : Block} (h : NoVolTy blk.ty) (j k : Nat) : ¬ blk.VolatileAt j k := by
+  unfold Block.VolatileAt
+  revert h
+  cases blk.ty with
+  | declared O => exact fun h hv => h _ _ _ hv.2
+  | untyped | unknown => exact fun _ => id
+
+/-- In a memory with no volatile bit, no access hits one. -/
 theorem NoVolMem.hit {m : Mem} (h : NoVolMem m) (b : BlockId) (off n : Nat) : NoVolHit m b off n :=
-  .of_nil (h b)
+  .of_none (h b)
 
-/-- Memories with the same blocks have the same volatile range lists. -/
+/-- Memories with the same blocks have the same volatile bits. -/
 theorem NoVolMem.of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) (hv : NoVolMem m) : NoVolMem m' :=
   fun b blk hb => hv b blk (h ▸ hb)
 
@@ -250,7 +262,7 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   | copy {d s m pd ps bd od bs os blkd blks} {n : Nat} : 0 < n → d.eval X ρ = some (.ptr pd) →
       s.eval X ρ = some (.ptr ps) →
       Mem.Resolve m (m.norm pd) n 1 bd od → Mem.Resolve m (m.norm ps) n 1 bs os →
-      m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
+      m.blocks bd = some blkd → blkd.WritableBytes od n → m.blocks bs = some blks →
       (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) → NoVolHit m bd od n → NoVolHit m bs os n →
       InstrStep X ρ (.copy d s n) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
@@ -436,16 +448,16 @@ def slotDecl (decls : List SlotDecl) (s : SlotId) : Option SlotDecl := decls.fin
 
 /-- Allocate new instances of slots `ss`, in order (C11 6.2.4p6: each
 entry into a block creates new instances, indeterminate, 6.7.9p10): the
-C semantics' `AllocLocals`, with the kind of the slot's object (`SlotDecl.writable`,
-C's `localKind`) and its declared type, through `dt` (the allocating
+C semantics' `AllocLocals`, `object true` with the slot's declared
+type, through `dt` (the allocating
 function's `ObjTables.declTy` in its activation's unit). An object no placement can hold is undefined
 (explicit restriction, "object too large to place"). -/
 inductive AllocSlots (decls : List SlotDecl) (dt : LeanCFrontend.Ast.QualType → C.DeclTy) : Slots → Mem → List SlotId → Slots → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots decls dt σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) d.volatile (.object d.writable) .unit d.regLike).1 pl) →
-      AllocSlots decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) d.volatile (.object d.writable) .unit d.regLike).2) (m.alloc d.size d.align (dt d.type) d.volatile (.object d.writable) .unit d.regLike).1 ss σ' m' bs →
-      AllocSlots decls dt σ m (s :: ss) σ' m' ((m.alloc d.size d.align (dt d.type) d.volatile (.object d.writable) .unit d.regLike).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).1 pl) →
+      AllocSlots decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).2) (m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).1 ss σ' m' bs →
+      AllocSlots decls dt σ m (s :: ss) σ' m' ((m.alloc d.size d.align (dt d.type) (.object true) .unit d.regLike).2 :: bs)
 
 /-- Allocate the parameter slots and initialise them with the arguments,
 one parameter after the other (C11 6.9.1p10, 6.5.2.2p4; `Mem.Initialise`,
@@ -454,10 +466,10 @@ inductive BindParams (decls : List SlotDecl) (dt : LeanCFrontend.Ast.QualType �
     List BlockId → Prop
   | nil {σ m} : BindParams decls dt σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) d.volatile (.object d.writable) .unit false).1 pl) →
-      (m.alloc d.size d.align (dt d.type) d.volatile (.object d.writable) .unit false).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (dt d.type) d.volatile (.object d.writable) .unit false).2 0) v
-        (m.alloc d.size d.align (dt d.type) d.volatile (.object d.writable) .unit false).2 0 m₂ →
-      BindParams decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) d.volatile (.object d.writable) .unit false).2) m₂ ps vs σ' m' bs →
-      BindParams decls dt σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (dt d.type) d.volatile (.object d.writable) .unit false).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1 pl) →
+      (m.alloc d.size d.align (dt d.type) (.object true) .unit false).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0) v
+        (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 0 m₂ →
+      BindParams decls dt (σ.bind s (m.alloc d.size d.align (dt d.type) (.object true) .unit false).2) m₂ ps vs σ' m' bs →
+      BindParams decls dt σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (dt d.type) (.object true) .unit false).2 :: bs)
 
 end VerifiedCC.IR

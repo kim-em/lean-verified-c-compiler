@@ -30,8 +30,8 @@ structure Persist (m m' : Mem) : Prop where
   kept : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧
     blk'.align = blk.align ∧ blk'.kind = blk.kind ∧ blk'.owner = blk.owner ∧
     (blk'.alive = true → blk.alive = true) ∧ (blk.owner ≠ .envHeap → blk'.alive = blk.alive)
-  /-- Each block keeps its volatile ranges. -/
-  vol : ∀ b blk blk', m.blocks b = some blk → m'.blocks b = some blk' → blk'.volatile = blk.volatile
+  /-- Every block keeps its declared type. -/
+  ty : ∀ b blk blk', m.blocks b = some blk → m'.blocks b = some blk' → blk'.ty = blk.ty
 
 namespace Persist
 
@@ -44,14 +44,14 @@ theorem trans {m m₁ m₂ : Mem} (h₁ : Persist m m₁) (h₂ : Persist m₁ m
     obtain ⟨b₂, h₂', f1, f2, f3, f4, f5, f6⟩ := h₂.kept b b₁ h₁'
     refine ⟨b₂, h₂', f1.trans e1, f2.trans e2, f3.trans e3, f4.trans e4, fun h => e5 (f5 h), fun ho => ?_⟩
     rw [f6 (by rw [e4]; exact ho), e6 ho],
-   fun b blk blk₂ h h₂' => by
-    obtain ⟨blk₁, h₁', -⟩ := h₁.kept b blk h
-    exact (h₂.vol b blk₁ blk₂ h₁' h₂').trans (h₁.vol b blk blk₁ h h₁')⟩
+  fun b blk blk₂ hb hb₂ => by
+    obtain ⟨blk₁, hb₁, -⟩ := h₁.kept b blk hb
+    exact (h₂.ty b blk₁ blk₂ hb₁ hb₂).trans (h₁.ty b blk blk₁ hb hb₁)⟩
 
 theorem ofKeeps {m m' : Mem} (h : Keeps m m') : Persist m m' :=
   ⟨fun b blk hb => by
     obtain ⟨blk', h', e1, e2, e3, e4, e5, -⟩ := h.kept b blk hb
-    exact ⟨blk', h', e1, e2, e4, e5, fun h => e3 ▸ h, fun _ => e3⟩, h.vol⟩
+    exact ⟨blk', h', e1, e2, e4, e5, fun h => e3 ▸ h, fun _ => e3⟩, h.ty⟩
 
 end Persist
 
@@ -121,7 +121,7 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
         exact NewIn.trans (NewIn.none_of fun b h => (hg₁.none_iff b).2 h) hp hle hn
     · exact Or.inl (.readBad fun b blk base h => hex ⟨b, blk, base, h⟩)
   | @write f₀ f₁ f₂ a v ops _ _ hwb _ ih =>
-    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base ∧ blk.isWritable = true
+    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base ∧ blk.WritableBytes (a - base) 1
     · obtain ⟨b, blk, base, he, hwr⟩ := hex
       have hc₁ : Covered ta (m.update b (Mem.setBytes blk (a - base) [.int v])) Q :=
         hc.update he.1 rfl id id
@@ -133,11 +133,11 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
           NewIn.trans (NewIn.none_of hk.gone) hp hle hn, fun gs FL H hg hH => hH' gs FL H hg (hH.keeps hk)⟩
     · exact Or.inl (.writeBad fun b blk base h hw => hex ⟨b, blk, base, h, hw⟩)
   | @alloc f₀ f₁ x n ops hfree _ ih =>
-    let m₀ := (m.alloc n 1 .unknown [] (.object true) .envHeap false).1
-    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 .unknown [] (.object true) .envHeap false) := by
+    let m₀ := (m.alloc n 1 .unknown (.object true) .envHeap false).1
+    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 .unknown (.object true) .envHeap false) := by
       simp [m₀, alloc_blocks]
     by_cases hok : 0 < n ∧ (∀ i, i < n → ¬ A (x + i)) ∧
-        Mem.ValidAddr m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x
+        Mem.ValidAddr m₀ m.next (newBlock m n 1 .unknown (.object true) .envHeap false) x
     · obtain ⟨hn, hnA, hva⟩ := hok
       obtain ⟨-, hpos, hlt, hdis, -⟩ := id hva
       have hclear : Clear ta m x (x + n) := by
@@ -164,23 +164,22 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
         hI.allocAt (n := n) (al := 1) (kind := .object true) (owner := .envHeap) (rl := false) hn (Nat.mod_one _) hpos hlt
           hclear fun i hi => (hfree i hi).2
       have hI₁ := hI₀.expose (b := m.next) (a := x) (sh := true) hblk₀ (by simp [extTa]) (fun _ => rfl)
-      have hext₀ := hI.memExt_alloc x n 1 .unknown [] (.object true) .envHeap (rl := false)
-      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true) Q := by
+      have hext₀ := hI.memExt_alloc x n 1 .unknown (.object true) .envHeap (rl := false)
+      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown (.object true) .envHeap false) x true) Q := by
         intro b blk a h hal hadd hta i hi
         by_cases hbb : b = m.next
         · subst hbb; simp [exposeM] at h; subst h; simp at hadd
         · simp [exposeM, m₀, alloc_blocks, hbb] at h
           simp [extTa, hbb] at hta
           exact hc b blk a h hal hadd hta i hi
-      have hp₁ : Persist m (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true) :=
+      have hp₁ : Persist m (exposeM m₀ m.next (newBlock m n 1 .unknown (.object true) .envHeap false) x true) :=
         ⟨fun b blk hb => by
           have hne := hI.ne_next hb
           exact ⟨blk, by simp [exposeM, m₀, alloc_blocks, hne, hb], rfl, rfl, rfl, rfl, id, fun _ => rfl⟩,
-         fun b blk blk' hb h' => by
+         fun b blk blk' hb hb' => by
           have hne := hI.ne_next hb
-          simp [exposeM, m₀, alloc_blocks, hne, hb] at h'
-          subst h'; rfl⟩
-      have hn₁ : NewIn (extTa ta m.next x) m (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true)
+          simp [exposeM, m₀, alloc_blocks, hne, hb] at hb'; cases hb'; rfl⟩
+      have hn₁ : NewIn (extTa ta m.next x) m (exposeM m₀ m.next (newBlock m n 1 .unknown (.object true) .envHeap false) x true)
           (fun x => O x ∨ A x) := by
         intro b blk' hnb h'
         by_cases hbb : b = m.next
@@ -190,10 +189,10 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
           have hi' : i < n := by simpa [newBlock] using hi
           exact fun h => h.elim (hfree i hi').1 (hnA i hi')
         · simp [exposeM, m₀, alloc_blocks, hbb, hnb] at h'
-      have hext₁ := hext₀.trans (memExt_update (x := (newBlock m n 1 .unknown [] (.object true) .envHeap false).flags (some x) true true)
+      have hext₁ := hext₀.trans (memExt_update (x := (newBlock m n 1 .unknown (.object true) .envHeap false).flags (some x) true true)
           hblk₀ rfl (by simp [newBlock]))
       have hH₁ : ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), (∀ y, InSym gs FL y → A y) → HeapInv gs FL ta m H →
-          HeapInv gs FL (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true)
+          HeapInv gs FL (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown (.object true) .envHeap false) x true)
           ((x, x + n) :: H) := by
         intro gs FL H hg hH
         refine ⟨fun b blk' x' hb hal hown hta => ?_, fun b blk' x' hb hal ho hown hta i hi => ?_,
@@ -256,11 +255,11 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
           · subst hbb; rw [hb] at h; cases h
             exact ⟨{ blk with alive := false, died := some m.clock }, by simp [free_blocks], rfl, rfl, rfl, rfl, fun _ => hal, fun ho => absurd hown ho⟩
           · exact ⟨blk', by simp [free_blocks, hbb, h], rfl, rfl, rfl, rfl, id, fun _ => rfl⟩,
-         fun b' blk₀ blk' h h' => by
+         fun b' blk' blk'' h h' => by
           rw [free_blocks] at h'
           by_cases hbb : b' = b
-          · subst hbb; rw [hb] at h; cases h; simp at h'; subst h'; rfl
-          · simp [hbb, h] at h'; subst h'; rfl⟩
+          · subst hbb; rw [hb] at h; cases h; simp at h'; cases h'; rfl
+          · simp [hbb, h] at h'; cases h'; rfl⟩
       have hn₁ : NewIn ta m (m.free b blk) (fun x => O x ∨ A x) := NewIn.none_of fun b' h => by
         rw [free_blocks]; by_cases hbb : b' = b
         · subst hbb; rw [hb] at h; cases h

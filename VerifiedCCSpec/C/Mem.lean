@@ -17,7 +17,8 @@ abstract bytes (`AByte`) are the spike's, unchanged. What changes:
 * **Per-block alignment.** A block records its own alignment (the
   frontend gives each object's), instead of the spike's uniform 8. The
   placement conditions (`Consistent`, `ValidAddr`) use it.
-* **Kinds and owners.** A block is an object (writable or read-only) or
+* **Kinds and owners.** A block is an object (writable storage, its `const`
+  bits read-only by its declared type, or read-only storage) or
   the designator of a function (so that function pointers are ordinary
   pointers, and a function whose address escapes can be called back). It
   is owned by the units or by the environment (external objects and
@@ -48,9 +49,18 @@ export VerifiedCC.Spike (BlockId Ptr AByte PlaceCon)
 
 /-- What a block is. -/
 inductive BlockKind where
-  /-- An object (C11 3.15). Storing to a non-writable one is undefined
-  (C11 6.7.3p6: modifying an object defined with a `const`-qualified
-  type). -/
+  /-- An object (C11 3.15). `writable` is `false` only for read-only
+  storage whose declared type does not carry it: a string literal's
+  block (6.4.5p7), an object no unit defines every declaration of
+  which is `const` (`InitBlock.objEnv`: a definition that is not
+  `const` would have a type incompatible with theirs, undefined by C17
+  6.2.7p2, so this is no less defined than C17), and any other read-only storage
+  the environment provides (`EnvStatic` leaves its kind open); modifying
+  one is undefined. Every object the program defines is `object true`,
+  and which of its
+  bits are `const` is its declared type's (`Block.ConstAt`, C11 6.7.3p6:
+  modifying an object defined with a `const`-qualified type is
+  undefined; `Block.WritableAt`). -/
   | object (writable : Bool)
   /-- The designator of function `sym`, defined in translation unit
   `unit` (an index into the linked units), or by the environment
@@ -100,17 +110,6 @@ structure Block where
   Representation only: every allocation sets `fun _ => none`, and no
   rule reads or sets it until the rule that enforces 6.5p7. -/
   eff : Nat → Option (ObjType × Nat × Nat) := fun _ => none
-  /-- The bytes of the volatile-qualified subobjects of the object, as
-  ranges `[lo, hi)` (`C.volRanges` of the type it is defined with;
-  milestone 4, volatile). They judge an access through a non-volatile
-  lvalue (C17 6.7.3p7 (N1570's p6), `RedUB.volObj`, `RedUB.volCopy`) only where its
-  designation does not (`C.VolTouch`): a named lvalue, `u.i` beside a
-  volatile `u.v`, is judged by the object it designates, so a hit on
-  these bytes alone is not undefined; an access through a pointer the
-  designation does not follow, or out of the named object's bytes, is
-  undefined when it meets one. Set at every allocation, with no
-  default. -/
-  volatile : List (Nat × Nat)
   /-- An automatic object that could have been declared with the
   `register` storage class and is uninitialised (C17 6.3.2.1p2), as
   `regLikeIn` takes it: named, not a parameter, declared with no
@@ -147,6 +146,13 @@ def Block.VolatileAt (blk : Block) (j k : Nat) : Prop :=
   | .declared O => j < blk.size ∧ C.VolatileAt O blk.size j k
   | .untyped | .unknown => False
 
+/-- Some bit `mask j` of a byte `j` in `[off, off + n)` of the block is
+volatile (`Block.VolatileAt`: volatile at every leaf covering it). A
+byte access touches all eight bits of its bytes; a bit-field access
+the field's bits. -/
+def Block.VolBits (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
+  ∃ j k, off ≤ j ∧ j < off + n ∧ (mask j).getLsbD k = true ∧ blk.VolatileAt j k
+
 /-- Byte `j` of the block lies in an atomic object (`C.AtomicAt` of its
 declared type), for a byte of the block; never without a declared type. -/
 def Block.AtomicAt (blk : Block) (j : Nat) : Prop :=
@@ -162,11 +168,27 @@ def Block.MemLoc (blk : Block) (path : List LeanCFrontend.Ast.SubobjectStep) (j 
   | .declared O => j < blk.size ∧ C.MemLoc O blk.size path j k
   | .untyped | .unknown => False
 
-/-- The block is a writable object. -/
+/-- The block is storage that may be written: an object of kind `object
+true` (not a string literal's, nor the environment's read-only storage,
+nor a function). Which of its bits a write may change is its declared
+type's (`Block.WritableAt`). -/
 def Block.isWritable (blk : Block) : Bool :=
   match blk.kind with
   | .object w => w
   | .function _ _ => false
+
+/-- The bits `mask j` of each byte `j` in `[off, off + n)` of the block
+may be modified (C17 6.7.3p6: no bit an object defined with a
+`const`-qualified type holds, `Block.ConstAt`): the block is writable
+storage (`isWritable`) and no bit written is `const`. A byte store
+writes all eight bits (`WritableBytes`); a bit-field store the field's
+bits. Initialisation is no modification and asks none (6.7.9). -/
+def Block.WritableAt (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
+  blk.isWritable = true ∧ ∀ j k, off ≤ j → j < off + n → (mask j).getLsbD k = true → ¬ blk.ConstAt j k
+
+/-- All bits of the bytes `[off, off + n)` of the block may be modified. -/
+def Block.WritableBytes (blk : Block) (off n : Nat) : Prop :=
+  blk.WritableAt off n (fun _ => 255)
 
 /-! ### Bytes, chunks and values -/
 
@@ -283,10 +305,13 @@ def cplxOfBytes : FFmt → List (BitVec 8) → Val
 
 /-- What a live shared block is: an object, writable or not, owned by the
 units, by the environment's static storage, or by its allocations
-(`Owner`); or a function designator. -/
+(`Owner`); or the designator of the function `name`, defined in unit
+`unit` or by the environment (`unit = none`), as its block's kind says
+(`BlockKind.function`), so that a contract can tell which function is at
+an address. -/
 inductive ShKind where
   | object (writable : Bool) (owner : Owner)
-  | function
+  | function (unit : Option Nat) (name : String)
   deriving DecidableEq, Repr
 
 /-- A live block shared with the environment, as a contract sees it: its
@@ -420,13 +445,14 @@ def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
 
 /-- Allocate a fresh block of `size` bytes, alignment `align`, declared
 type `ty` (`Block.ty`), with indeterminate contents and no stored
-effective-type tag (`Block.eff`); `volatile` is the bytes of its volatile-qualified subobjects
-(`Block.volatile`). Every argument is given at each allocation site. -/
-def alloc (m : Mem) (size align : Nat) (ty : DeclTy) (volatile : List (Nat × Nat)) (kind : BlockKind)
+effective-type tag (`Block.eff`); which of its bits are `const` or
+volatile is its declared type's (`Block.ConstAt`, `Block.VolatileAt`).
+Every argument is given at each allocation site. -/
+def alloc (m : Mem) (size align : Nat) (ty : DeclTy) (kind : BlockKind)
     (owner : Owner) (regLike : Bool) : Mem × BlockId :=
   let blk : Block := { size, align, contents := fun _ => .undef, alive := true, addr := none,
                        exposed := false, born := m.clock, died := none, kind, owner, ty,
-                       eff := fun _ => none, volatile, regLike }
+                       eff := fun _ => none, regLike }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
 /-- End the lifetime of a block. -/
@@ -827,9 +853,17 @@ the start of an object that immediately follows it in the address
 space, 6.5.9p6), C17 does not say how 7.1.4p1's
 restriction to modifiable storage applies when nothing is accessed; the
 model checks the writability of the block it is just past, so each
-candidate of an ambiguous pointer is judged by its own block. -/
+candidate of an ambiguous pointer is judged by its own block. A block
+`const` at every bit (`Block.ConstAt`: a `const` object) is no valid
+destination, whatever the pointer designates in it. One with a bit that
+is not `const` is, even for a pointer to its `const` member: the pointer
+may also designate a writable enclosing object, and the model does not
+know which subobject it designates (more defined than C17 for a pointer
+that designates only the `const` member, docs/C-SEMANTICS.md, `c17-7`,
+until decision 52). -/
 def ZeroDst (m : Mem) (p : Ptr) (b : BlockId) : Prop :=
-  ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable
+  ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable ∧
+    ¬ (0 < blk.size ∧ ∀ j < blk.size, ∀ k < 8, blk.ConstAt j k)
 
 /-- What a check that accesses no byte learns about a pointer `p`, valid
 as `ok p b`. A block pointer learns nothing. An ambiguous one valid under
@@ -1110,7 +1144,7 @@ theorem LoadV.toLoad {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
 
 /-- Store (C11 6.5.16.1p2). The object must be writable (C11 6.7.3p6). -/
 inductive Store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) : BlockId → Nat → Mem → Prop
-  | mk {b off blk bs} : Resolve m (m.norm p) c.size al b off → m.blocks b = some blk → blk.isWritable →
+  | mk {b off blk bs} : Resolve m (m.norm p) c.size al b off → m.blocks b = some blk → blk.WritableBytes off c.size →
       encode c v = some bs → Store m c al p v b off ((m.commit p true).update b (setBytes blk off bs))
 
 /-- The initialisation of (a scalar subobject of) an object with its
@@ -1141,7 +1175,7 @@ inductive LoadAgg (m : Mem) (n al : Nat) (p : Ptr) : BlockId → Nat → Mem →
 /-- Store the `n` bytes `bs` into a structure or union object at `p`
 (C11 6.5.16.1p2); the object must be writable (6.7.3p6). -/
 inductive StoreAgg (m : Mem) (n al : Nat) (p : Ptr) (bs : List AByte) : BlockId → Nat → Mem → Prop
-  | mk {b off blk} : Resolve m (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable →
+  | mk {b off blk} : Resolve m (m.norm p) n al b off → m.blocks b = some blk → blk.WritableBytes off n →
       bs.length = n → StoreAgg m n al p bs b off ((m.commit p true).update b (setBytes blk off bs))
 
 /-- Initialise a structure or union (sub)object at `p` with the `n` bytes

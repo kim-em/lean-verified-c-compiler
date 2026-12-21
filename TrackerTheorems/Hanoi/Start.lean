@@ -51,13 +51,6 @@ theorem initBytes_static (name : String) (h : name = "moves" ∨ name = "check")
 theorem staticDef_align (name : String) (h : name = "moves" ∨ name = "check") : (staticDef name).align = 8 := by
   rcases h with rfl | rfl <;> rfl
 
-theorem objKind_static (name : String) (h : name = "moves" ∨ name = "check") :
-    objKind (staticDef name).type = .object true := by
-  rcases h with rfl | rfl <;> rfl
-
-theorem volRanges_static (name : String) (h : name = "moves" ∨ name = "check") :
-    volRanges (linked o).target ((linked o).comps 0) 8 (staticDef name).type = [] := by
-  rcases h with rfl | rfl <;> rfl
 
 end
 
@@ -69,9 +62,10 @@ structure StaticBlk (blk : Block) : Prop where
   kind : blk.kind = .object true
   owner : blk.owner = .unit
   zero : ∀ i, blk.contents i = if i < 8 then .int 0 else .undef
-  vol : blk.volatile = []
+  vol : VerifiedCC.Logic.blockVolFree blk = true
   alive : blk.alive = true
   died : blk.died = none
+  cf : blockConstFree blk = true
 
 section
 variable {o : Compile.Opts} {m : Mem}
@@ -105,12 +99,14 @@ theorem init_static (hm : InitMem (linked o) m) {b : Nat} (hb : b < 2) :
   cases hi with
   | fnUnit hf => rw [hf0] at hf; cases hf
   | fnEnv hf => exact absurd hfd hf
-  | objUnit hd' hsz hbs hsz' hal' hk ho hc hv =>
+  | objUnit hd' hsz hbs hsz' hal' hk ho hc hty =>
     rw [hd] at hd'; cases hd'
     rw [objSize_static o _ hn] at hsz; cases hsz
     rw [initBytes_static o _ hn] at hbs; cases hbs
-    refine ⟨hsz', by rw [hal', staticDef_align _ hn], by rw [hk, objKind_static _ hn], ho, ?_,
-      by rw [hv, volRanges_static o _ hn], hal, hdied⟩
+    have hcf : blockConstFree blk = true := by unfold blockConstFree; rw [hty]; split <;> rfl
+    have hvf : VerifiedCC.Logic.blockVolFree blk = true := by
+      unfold VerifiedCC.Logic.blockVolFree; rw [hty]; split <;> rfl
+    refine ⟨hsz', by rw [hal', staticDef_align _ hn], hk, ho, ?_, hvf, hal, hdied, hcf⟩
     intro i
     rw [hc i]
     rw [List.getD_eq_getElem?_getD, List.getElem?_replicate]

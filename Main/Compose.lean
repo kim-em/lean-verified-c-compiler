@@ -638,7 +638,7 @@ set_option linter.unusedVariables false in
 pipeline's emitted units, linked and loaded with the units' interface,
 a byte of a volatile range inside the block of a static object of a
 startup memory, at the address the layout gives the object's symbol, is
-a volatile byte of the block (`C.VolHit`). The premises are those of its
+a volatile byte of the block (`C.Block.VolBits`). The premises are those of its
 call sites: a proof for admitted volatile globals needs the link's
 placement (distinct symbols at disjoint extents, `FlatLayout.WF`) to
 tie the range to the object whose label it is the extent of, and the
@@ -654,7 +654,7 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
     ∀ (b : C.BlockId) (s : C.Sym) (blk : C.Block) (a i : Nat), (srcOf .x86_64_linux units).statics[b]? = some s →
       m₀.blocks b = some blk → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a →
       i < blk.size → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).volB (a + i) = true →
-      C.VolHit blk.volatile i 1 :=
+      blk.VolBits i 1 (fun _ => 255) :=
   fun _ _ _ _ _ _ _ _ _ h => absurd h (by rw [Bridge.FlatLayout.volB_nil
     (show Open.volRangesOf L st (ifaceOf .x86_64_linux units) = [] by simp [Open.volRangesOf, ifaceOf_vols hp])]; decide)
 

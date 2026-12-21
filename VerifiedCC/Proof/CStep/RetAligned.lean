@@ -90,8 +90,8 @@ elab "rm_sat" : tactic => withMainContext do
 /-! ### The memory functions keep the masks -/
 
 @[simp] theorem rmf_update (m : Mem) (b blk) : (m.update b blk).retMasks = m.retMasks := rfl
-@[simp] theorem rmf_alloc (m : Mem) (size align ty vol kind owner rl) :
-    (m.alloc size align ty vol kind owner rl).1.retMasks = m.retMasks := rfl
+@[simp] theorem rmf_alloc (m : Mem) (size align ty kind owner rl) :
+    (m.alloc size align ty kind owner rl).1.retMasks = m.retMasks := rfl
 @[simp] theorem rmf_free (m : Mem) (b blk) : (m.free b blk).retMasks = m.retMasks := rfl
 @[simp] theorem rmf_freeAll : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).retMasks = m.retMasks
   | _, [] => rfl

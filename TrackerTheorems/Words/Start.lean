@@ -51,25 +51,23 @@ theorem objSize_hex : objSize (linked o).target ((linked o).comps 0) (staticDef 
 
 theorem initBytes_hex : initBytes (linked o) 0 (staticDef "hex") 17 = some hxBytes := by rfl
 
-theorem volRanges_hex : volRanges (linked o).target ((linked o).comps 0) 17 (staticDef "hex").type = [] := by rfl
+theorem volFreeIn_hex : volFreeIn ((linked o).comps 0) (staticDef "hex").type = true := by rfl
 
 end
 
 theorem staticDef_hex_align : (staticDef "hex").align = 16 := by rfl
 
-theorem objKind_hex : objKind (staticDef "hex").type = .object false := by rfl
-
-/-- **`hex` at startup**: block 0 is the unit's private, read-only,
+/-- **`hex` at startup**: block 0 is the unit's private (`const` by its declared type),
 live 17-byte object aligned to 16, with no volatile bytes, holding
 `"0123456789abcdef"` and its terminating null. -/
 theorem init_hex {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
     ∃ blk, m.blocks 0 = some blk ∧ InitObj (staticDef "hex") 17 hxBytes blk ∧
-      Mem.getBytes blk 0 17 = hxBytes ∧ blk.kind = .object false ∧ blk.align = 16 ∧
+      Mem.getBytes blk 0 17 = hxBytes ∧ blk.kind = .object true ∧ blk.align = 16 ∧
       blk.shared = false ∧ blk.exposed = false := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "hex"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_hex o) (funDecls_hex o) (objSize_hex o) (initBytes_hex o)
-    (volRanges_hex o)
+    (volFreeIn_hex o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
-  exact ⟨blk, hb, hi, hi.getBytes, by rw [hi.kind, objKind_hex], by rw [hi.align, staticDef_hex_align], hsh, hex⟩
+  exact ⟨blk, hb, hi, hi.getBytes, hi.kind, by rw [hi.align, staticDef_hex_align], hsh, hex⟩
 
 end TrackerTheorems.Words

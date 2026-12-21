@@ -178,7 +178,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       · exact .inl h
       · exact .inr (.inl (List.mem_append_right _ (by rw [stkLive_cons]; exact h)))
       · exact .inr (.inr h)
-  have hro : Avoids ta' m' (readOnlyB gs FL) kindWritable := by
+  have hro : Avoids ta' m' (readOnlyB gs FL) wSel := by
     intro b blk a i hb hal ho hw hta hi
     cases hm : m.blocks b with
     | none =>
@@ -220,7 +220,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     | some blk₀ =>
       have := hold b blk₀ hm
       rw [hb] at this; cases this
-      exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, hext.ta_eq b (by simp [hm]), id⟩
+      exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, rfl, hext.ta_eq b (by simp [hm]), id⟩
   exact
     { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨rfl, rfl, hI', hsr.ext hext, hact, hstk,

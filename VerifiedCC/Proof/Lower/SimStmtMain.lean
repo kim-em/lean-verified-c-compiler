@@ -247,6 +247,32 @@ theorem init_any_run {EM : EMatch} (hS : SettingAt fl ps us) (hZ : ZeroHAt fl ps
         have e : CMeas (.stmt (.init x steps) k a stk m₂) = CMeas (.stmt (.init x steps) k a stk m) := rfl
         omega
 
+/-- **A statement expression at statement position**
+(`Frontend.Stmt.voidStmtExpr?`), lowered as its statements: C starts it
+silently, with no change of memory (`sePre_run`), to its statements
+before its frame, at the same target state; or goes wrong on the way. -/
+theorem stmtExpr_run {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
+    {log i S K a' stk' m' e k a stk m l t' P X body n₀ sts n₁ L B}
+    (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hv : Frontend.Stmt.voidStmtExpr? (.expr e) = some body) (hl : LowSLAt fl X body.toList n₀ sts n₁)
+    (hk : LowKAt fl X k L B) (hc : cfg S K = (flatS (seqList sts) ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
+    (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hle : CMeas (.stmt (.expr e) k a stk m) ≤ n) (hinv : InvAt fl ps (.stmt (.expr e) k a stk m))
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    ReachAt fl EM ps us E i (.stmt (.expr e) k a stk m, log) l t' := by
+  have h₀ := cstep_star1 (L := srcL ps) (E := E) (log := log) (C.Step.exprS (e := e) (k := k) (a := a) (stk := stk) (m := m))
+  rcases sePre_run (L := srcL ps) (E := E) (k := k) (a := a) (stk := stk) (m := m) (log := log) hv 7
+      (by simp [seRank]) .src with ⟨e', -, hst⟩ | ⟨s₂, h₂, hb⟩
+  · have hs := h₀.trans hst
+    refine Reach.prepend (by simpa using hs) (IH ?_ (.stmt hA hX hV (.run (LowSAt.null (n := 0)) (.seq hl (.stmtExpr hk)) ?_ hm)
+      hi hstk hd) (InvAt.star hS.units hS.objs hS.novol hs hinv) h)
+    · have := Frontend.Stmt.voidStmtExpr?_sizeOf hv
+      obtain ⟨bl⟩ := body
+      simp only [CMeas, kMeas, Array.mk.sizeOf_spec, Stmt.expr.sizeOf_spec, Stmt.null.sizeOf_spec] at hle this ⊢
+      omega
+    · rw [hc, flatS_seqList]; simp [flatS]
+  · exact .inl ⟨s₂, by simpa using h₀.trans h₂, hb⟩
+
 theorem not_typed_of {s k a stk m} (hinv : InvAt fl ps (.stmt s k a stk m)) (hs : ∀ Y ret, Frontend.Typed.stmt Y ret s fl = false) :
     False := by
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
@@ -269,6 +295,7 @@ theorem stmt_reach (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallH
       | run hl hk hc hm =>
         cases hl with
         | expr hl => exact expr_run F hS hcall ih hA hX hV hl hk hc hm hi hstk hd hle hinv h
+        | stmtExpr hv _ hl => exact stmtExpr_run hS ih hA hX hV hv hl hk hc hm hi hstk hd hle hinv h
         | init hsl hlv his => exact init_any_run hS hZ ih hA hX hV hsl hlv his hk hc hm hi hstk hd hle hinv h
         | block hxs hb => exact block_run hS hA hX hV hxs hb hk (by simpa [flatS] using hc) hm hstk hd hst hinv h
         | ite hcs ht he => exact ite_run F hS hcall ih hA hX hV hcs ht he hk hc hm hi hstk hd hle hinv h

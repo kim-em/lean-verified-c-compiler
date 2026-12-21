@@ -61,17 +61,17 @@ theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.E
     have hne : b' ≠ b := fun e => by
       subst e; rw [hs.1] at hb'; cases hb'
       rcases hw' with hw' | hw'
-      · rw [hw'] at hwr; cases hwr
+      · exact absurd hwr.1 (by simp [hw'])
       · have := hs.2.2.2.1; rw [hw'] at this; cases this
     simp [Mem.update, hne, hb']
   | @alloc m₀ _ a n ops blk hn ha hb hv hkb hrest ih =>
-    have h₁ : EnvOps A m₀ [.alloc a n] ((m₀.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m₀.next
+    have h₁ : EnvOps A m₀ [.alloc a n] ((m₀.alloc n 1 .unknown (.object true) .envHeap false).1.update m₀.next
         { blk with addr := some a, exposed := true, shared := true }) := .alloc hn ha hb hv hkb .nil
     obtain ⟨hk, hnx, hx⟩ := ih (fun op hop => hr op (by simp [hop])) (VerifiedCC.Proof.CStep.envOps_pres h₁ hw).1
     refine ⟨fun b' blk' hb' hw' ho' => hk b' blk' ?_ hw' ho', ?_, by rw [hx]; simp [Mem.alloc, Mem.update]⟩
     · have hne : b' ≠ m₀.next := fun e => by subst e; rw [hw.bounded _ (Nat.le_refl _)] at hb'; cases hb'
       simp [Mem.alloc, Mem.update, hne, hb']
-    · have : (m₀.alloc n 1 .unknown [] (.object true) .envHeap false).1.next = m₀.next + 1 := by simp [Mem.alloc]
+    · have : (m₀.alloc n 1 .unknown (.object true) .envHeap false).1.next = m₀.next + 1 := by simp [Mem.alloc]
       have h2 : ∀ (m : Mem) b blk, (m.update b blk).next = m.next := fun _ _ _ => rfl
       rw [h2, this] at hnx; bomega
   | @free m₀ _ a ops b blk hb hal hown ha hrest ih =>

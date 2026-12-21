@@ -689,27 +689,6 @@ structure Linked.WF (L : Linked) : Prop where
 
 /-! ### The startup state -/
 
-/-- An object of type `t` is `const`: its type is `const`-qualified, or,
-for an array, its element type is, to any depth (C17 6.7.3p9: qualifiers
-in the specification of an array type qualify the element type, not the
-array type, so those of `const int a[2][3]` are on `int`, and the
-frontend keeps them there; an array object of such a type is still not
-modifiable, 6.3.2.1p1). -/
-def constObj : QualType → Bool
-  | .mk (.array q' _) q _ => q.const || constObj q'
-  | .mk _ q _ => q.const
-
-/-- The kind of the block of an object of type `t`, of any storage
-duration: an object, writable unless it is `const` (C11 6.7.3p6:
-modifying an object defined with a `const`-qualified type is undefined,
-through any lvalue, so `*(int *)&x = 2` for `const int x` is,
-`Mem.Store`). The frontend's `GlobalVar.readOnly` is where the object is
-placed (a read-only section, only for an initialised definition), not
-whether C lets it be modified: a tentative `const int x;` and a
-declaration (no definition) of `const int y` are read-only too. Its initial value is
-written by initialisation, which is no modification. -/
-def objKind (t : QualType) : BlockKind := .object (!constObj t)
-
 /-- `blk` is the startup block of symbol `s`, apart from its address,
 exposure and sharing (which `InitMem` constrains):
 * a function: size 1, alignment 1, defined by the unit that defines it,
@@ -725,11 +704,17 @@ exposure and sharing (which `InitMem` constrains):
   the environment chose (`EnvBytes`, constrained by `InitMem`), of
   positive size (C17 6.2.6.1p2, 6.7.6.2p1: an object has nonzero size).
 
-Writability comes from the declared type (`objKind`), and so do the
-bytes of its volatile-qualified subobjects (`Block.volatile`,
-`volRanges`): of the definition's type, or for an object no unit
-defines, of every declaration's (compatible declarations have the same
-qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. The block's
+An object a unit defines has kind `object true` and its writability
+comes from the declared type (`Block.ConstAt` of `Block.ty`: C17
+6.7.3p6). An object no unit defines is read-only storage (`object
+false`) when every declaration of it is `const` (`constObj`; the
+definition is too, 6.2.7p2, 6.7.3p10, and the environment may place it
+read-only, as `Correctness.writableNames` lets it), so that its bytes
+are read-only also where its declared type has no layout or the block
+is larger than that type; otherwise `object true`, writable as its
+declared type says, and so are its volatile bits
+(`Block.VolatileAt`; compatible declarations have the same qualifiers,
+C17 6.2.7p2, 6.7.3p10). The block's
 declared type (`Block.ty`) is the definition's type, with its unit's
 tables; for an object no unit defines, the type of one of its
 declarations of complete type (one `typedSize` sizes, so an array of a
@@ -738,19 +723,18 @@ one, `Linked.WF.objTypes`; 6.2.7p2: they are compatible); a function's
 block has none (`untyped`). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
-      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.volatile = [] → blk.ty = .untyped → InitBlock L s blk
+      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.ty = .untyped → InitBlock L s blk
   | fnEnv {blk} : L.funDecls s ≠ [] → L.funDefs s = [] → blk.kind = .function none s.name →
-      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.volatile = [] → blk.ty = .untyped → InitBlock L s blk
+      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.ty = .untyped → InitBlock L s blk
   | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) g.type.ty = some n →
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
-      blk.kind = objKind g.type → blk.owner = .unit →
-      (∀ i, blk.contents i = bs.getD i .undef) → blk.volatile = volRanges L.target (L.comps u) n g.type →
+      blk.kind = .object true → blk.owner = .unit →
+      (∀ i, blk.contents i = bs.getD i .undef) →
       blk.ty = L.declTy u g.type → InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
       (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
-      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size →
-      blk.volatile = (L.objDecls s).flatMap (fun d => volRanges L.target (L.comps d.1) blk.size d.2.type) →
+      blk.kind = .object ((L.objDecls s).any fun d => !constObj d.2.type) → blk.owner = .env → 0 < blk.size →
       (∃ d ∈ L.objDecls s, blk.ty = L.declTy d.1 d.2.type ∧
         (typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome) →
       InitBlock L s blk
@@ -783,7 +767,7 @@ the link, is not told apart (docs/C-SEMANTICS.md, *Volatile
 accesses*). Its declared type is not available (`DeclTy.unknown`). -/
 def EnvStatic (blk : Block) : Prop :=
   blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size ∧
-    blk.volatile = [] ∧ blk.ty = .unknown
+    blk.ty = .unknown
 
 /-- The startup bytes of an object of the environment (an external
 object, or its own static storage, `EnvStatic`): each an integer it

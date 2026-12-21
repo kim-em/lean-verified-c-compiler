@@ -92,7 +92,7 @@ def dblQT : LeanCFrontend.Ast.QualType := .mk (.float .double) {} none
 /-- A one-block function returning `int`, with one 8-byte slot of
 declared type `ty`. -/
 def fn1 (body : List Cfg.Inst) (term : Cfg.Term) (ty : LeanCFrontend.Ast.QualType := slotTy 8) : Cfg.Func :=
-  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [], type := ty }], params := [],
+  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, type := ty }], params := [],
     entry := 0, blocks := [(0, { params := [], body := body, term := term })] }
 
 /-- `g()`, its result kept in temporary 0 of type `t`. -/
@@ -145,7 +145,7 @@ type `t` the entry block's terminator `term` passes `x` (loaded into
 temporary 0) to. -/
 def edgeFnWith (t : Sty) (size : Nat) (term : Cfg.Term) (ty : LeanCFrontend.Ast.QualType) (al : Nat) : Cfg.Func :=
   { name := ⟨"f", false⟩, sig := { params := [t], ret := some t },
-    slots := [{ id := 0, size := size, align := al, volatile := [], type := ty }], params := [(0, t)], entry := 0,
+    slots := [{ id := 0, size := size, align := al, type := ty }], params := [(0, t)], entry := 0,
     blocks := [(0, { params := [], body := [.op (.load (t := t) ⟨0⟩ (.slot 0) (Mx.width t).bytes .plain)],
                      term := term }),
                (1, { params := [⟨t, ⟨1⟩⟩], body := [], term := .ret (some ⟨t, .temp ⟨1⟩⟩) })] }
@@ -204,12 +204,12 @@ def ret7 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 7⟩)
 
 def dynBody : List Cfg.Inst := [.dynAlloc 1 (.const 16), .free [1]]
 
-def dynFn16 : Cfg.Func := { fn1 dynBody ret7 with dyns := [⟨1, true⟩] }
+def dynFn16 : Cfg.Func := { fn1 dynBody ret7 with dyns := [⟨1⟩] }
 
 theorem dyn_shape_refused :
     ShapeExtra.check (unitOf dynFn16) = false ∧
       FuncExtra.check { dynFn16 with dyns := [] } = false ∧
-      FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [⟨1, true⟩] } = false ∧
+      FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [⟨1⟩] } = false ∧
       ShapeExtra.check (unitOf (fn1 [.alloc [0], .free [0]] ret7)) = true := by decide
 
 /-- Each dynamic form alone, in an otherwise static function with no
@@ -240,7 +240,7 @@ its `dynAlloc`), until milestone 9's PR 4b; it admits the dynamic
 pointer operations (PR 4a), which selection still refuses. -/
 theorem dyn_forms_not_progOk :
     ¬ Bridge.ProgOk [unitOf dynAllocOnly] ∧ ¬ Bridge.ProgOk [unitOf allocaOnly] ∧
-      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1, true⟩] }] ∧
+      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1⟩] }] ∧
       Bridge.StaticFn ptrAddDynOnly ∧ Bridge.StaticFn ptrDiffDynOnly := by
   refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_, ?_⟩ <;>
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, dynAllocOnly, allocaOnly,

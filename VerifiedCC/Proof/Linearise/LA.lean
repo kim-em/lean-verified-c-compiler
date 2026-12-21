@@ -66,8 +66,8 @@ theorem update {m : Mem} {b : BlockId} {blk blk' : C.Block} (hb : m.blocks b = s
       simp only [Block.isObject, hk] at h3 ⊢; exact h3
     · exact ⟨blk'', by simp [Mem.update, e, h1], h2, h3, h4⟩⟩
 
-theorem alloc (m : Mem) (n al : Nat) (ty : DeclTy) (v : List (Nat × Nat)) (k : BlockKind) (o : Owner) {rl : Bool} :
-    KeepA m (m.alloc n al ty v k o rl).1 :=
+theorem alloc (m : Mem) (n al : Nat) (ty : DeclTy) (k : BlockKind) (o : Owner) {rl : Bool} :
+    KeepA m (m.alloc n al ty k o rl).1 :=
   ⟨by simp [Mem.alloc, Mem.update], fun b hlt ⟨blk, h1, h2⟩ =>
     ⟨blk, by simp [Mem.alloc, Mem.update, Nat.ne_of_lt hlt, h1], h2⟩⟩
 
@@ -187,7 +187,7 @@ theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : M
   | write hs _ _ ih => exact (update hs.1 (by rfl) (by rfl) (by rfl)).trans ih
   | alloc _ _ hb _ _ _ ih =>
     refine KeepA.trans ?_ ih
-    exact (alloc _ _ _ _ _ _ _).trans (update hb (by rfl) (by rfl) (by rfl))
+    exact (alloc _ _ _ _ _ _).trans (update hb (by rfl) (by rfl) (by rfl))
   | free hb _ ho _ _ ih => exact (freeOther hb (by rw [ho]; decide)).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
@@ -259,8 +259,8 @@ objects of the units', and distinct. -/
 def Fresh (m m' : Mem) (bs : List BlockId) : Prop :=
   bs.Nodup ∧ ∀ b ∈ bs, m.next ≤ b ∧ b < m'.next ∧ ULive m' b
 
-theorem fresh_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (v : List (Nat × Nat)) (w : Bool) {rl : Bool} :
-    Fresh m (m.alloc n al ty v (.object w) .unit rl).1 [(m.alloc n al ty v (.object w) .unit rl).2] := by
+theorem fresh_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (w : Bool) {rl : Bool} :
+    Fresh m (m.alloc n al ty (.object w) .unit rl).1 [(m.alloc n al ty (.object w) .unit rl).2] := by
   refine ⟨by simp, fun b hb => ?_⟩
   simp only [List.mem_singleton] at hb
   subst hb
@@ -285,7 +285,7 @@ theorem allocSlots_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {
   | nil => exact ⟨KeepA.refl _, List.nodup_nil, fun _ h => by cases h⟩
   | @cons σ m s ss d σ' m' bs _ _ _ ih =>
     obtain ⟨hk, hf⟩ := ih
-    exact ⟨(KeepA.alloc _ _ _ _ _ _ _).trans hk, (fresh_alloc m _ _ _ _ _).cons hf hk⟩
+    exact ⟨(KeepA.alloc _ _ _ _ _ _).trans hk, (fresh_alloc m _ _ _ _).cons hf hk⟩
 
 theorem bindParams_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)}
     {vs : List Val} {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
@@ -295,11 +295,11 @@ theorem bindParams_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {
   | @cons σ m s t ps v vs d m₂ σ' m' bs _ _ hS _ ih =>
     obtain ⟨hk, hf⟩ := ih
     have hk' := (KeepA.initialise hS).trans hk
-    have hfa := fresh_alloc (rl := false) m d.size d.align (f.tables.declTy u d.type) d.volatile d.writable
+    have hfa := fresh_alloc (rl := false) m d.size d.align (f.tables.declTy u d.type) true
     have hf₁ : Fresh m _ [_] := ⟨hfa.1, fun b hb => by
       obtain ⟨h1, h2, h3⟩ := hfa.2 b hb
       exact ⟨h1, Nat.lt_of_lt_of_le h2 (KeepA.initialise hS).next, (KeepA.initialise hS).live _ h2 h3⟩⟩
-    exact ⟨(KeepA.alloc _ _ _ _ _ _ _).trans hk', hf₁.cons hf hk⟩
+    exact ⟨(KeepA.alloc _ _ _ _ _ _).trans hk', hf₁.cons hf hk⟩
 
 /-! ### The invariant -/
 
@@ -379,11 +379,11 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
   | allocUB => exact hnil
   | @dynAlloc s n body term a stk m sz d _ _ _ =>
     simp only [LA, liveOf, memOf] at h ⊢
-    exact LA.fresh (bs := [_]) h (KeepA.alloc _ _ _ _ _ _ _) (fresh_alloc m _ _ _ _ _)
+    exact LA.fresh (bs := [_]) h (KeepA.alloc _ _ _ _ _ _) (fresh_alloc m _ _ _ _)
   | dynAllocUB => exact hnil
   | @alloca x n body term a stk m sz _ _ =>
     simp only [LA, liveOf, memOf] at h ⊢
-    have h' := LA.fresh h (KeepA.alloc _ _ _ _ _ _ _) (fresh_alloc (rl := false) m (C.vlaBytes sz) DynDecl.align .untyped [] true)
+    have h' := LA.fresh h (KeepA.alloc _ _ _ _ _ _) (fresh_alloc (rl := false) m (C.vlaBytes sz) DynDecl.align .untyped true)
     have hp : ([(allocDyn m sz (.object true)).2] ++ (a.live ++ stkLive stk)).Perm
         ((a.live ++ [(allocDyn m sz (.object true)).2]) ++ stkLive stk) := by
       simp only [List.singleton_append, List.append_assoc]

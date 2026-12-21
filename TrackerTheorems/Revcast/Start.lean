@@ -58,14 +58,13 @@ theorem objSize_text : objSize (linked o).target ((linked o).comps 0) (staticDef
 
 theorem initBytes_text : initBytes (linked o) 0 (staticDef "text") 31 = some txBytes := by rfl
 
-theorem volRanges_text : volRanges (linked o).target ((linked o).comps 0) 31 (staticDef "text").type = [] := by
-  rfl
+theorem volFreeIn_text : volFreeIn ((linked o).comps 0) (staticDef "text").type = true := by
+  have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+  rw [hc]; decide +kernel
 
 end
 
 theorem staticDef_text_align : (staticDef "text").align = 16 := by rfl
-
-theorem objKind_text : objKind (staticDef "text").type = .object true := by rfl
 
 /-- **`text` at startup**: block 0 is the unit's private, writable, live
 31-byte object aligned to 16, with no volatile bytes, holding the text
@@ -73,12 +72,20 @@ and its terminating null. -/
 theorem init_text {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
     ∃ blk, m.blocks 0 = some blk ∧ InitObj (staticDef "text") 31 txBytes blk ∧
       Mem.getBytes blk 0 31 = txBytes ∧ blk.kind = .object true ∧ blk.align = 16 ∧
-      blk.shared = false ∧ blk.exposed = false := by
+      blk.shared = false ∧ blk.exposed = false ∧ blockConstFree blk = true := by
   have hs : (linked o).syms[0]? = some ⟨some 0, "text"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_text o) (funDecls_text o) (objSize_text o)
-    (initBytes_text o) (volRanges_text o)
+    (initBytes_text o) (volFreeIn_text o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
-  exact ⟨blk, hb, hi, hi.getBytes, by rw [hi.kind, objKind_text], by rw [hi.align, staticDef_text_align],
-    hsh, hex⟩
+  have hty := init_obj_ty hm hs (objDefs_text o) (funDecls_text o) hb
+  exact ⟨blk, hb, hi, hi.getBytes, hi.kind, by rw [hi.align, staticDef_text_align],
+    hsh, hex,
+    by
+      unfold blockConstFree; rw [hty]
+      have hc : (linked o).comps 0 = (linked default).comps 0 := rfl
+      have ht : (linked o).target = (linked default).target := rfl
+      have he : (linked o).enums 0 = (linked default).enums 0 := rfl
+      simp only [Linked.declTy, hc, ht, he]
+      decide +kernel⟩
 
 end TrackerTheorems.Revcast

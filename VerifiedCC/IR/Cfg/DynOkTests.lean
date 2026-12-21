@@ -50,7 +50,7 @@ namespace VerifiedCC.IR.Cfg.DynOkTests
 
 open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile
 
-def slot (i : Nat) : SlotDecl := { id := i, size := 8, align := 8, volatile := [] }
+def slot (i : Nat) : SlotDecl := { id := i, size := 8, align := 8 }
 
 /-- A size of 8. -/
 def n8 : Expr .size := .const 8

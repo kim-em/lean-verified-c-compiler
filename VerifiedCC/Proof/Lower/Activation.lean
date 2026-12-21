@@ -125,9 +125,8 @@ type `st.2`: the slot of its name, declared with its size and
 alignment; the type the caller passes converts at entry as its declared
 type does (`C.entryVal`: the same integer type, or both pointers; not
 K&R, whose promoted types convert); its
-access the slot's chunk at the slot's alignment; an object whose kind
-(writable or not, `C.localKind`) and volatile bytes (`C.volRanges`) are
-the slot's; and, when floating, of
+access the slot's chunk at the slot's alignment; an object whose
+declared type is the slot's; and, when floating, of
 the floating kind the caller passes (not a K&R `float` parameter passed
 as a `double`, which C converts at entry, `C.BindParams.consFlt`). It
 asks nothing of the flag of the floats slice: a parameter of a floating
@@ -137,7 +136,6 @@ def ParamOK (T : Target) (cs : Array Composite) (slotOf : String → Option Slot
   slotOf p.var.name = some st.1 ∧ C.entryVal T p.incoming.ty p.var.type.ty = C.entryVal T p.incoming.ty p.incoming.ty ∧
     (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
       C.accessOf T p.var.type = some (Cfg.chunkOf st.2, d.align) ∧
-      C.localKind p.var.type = .object d.writable ∧ C.volRanges T cs d.size p.var.type = d.volatile ∧
       d.type = p.var.type) ∧
     ∀ fk₁ fk₂, p.incoming.ty.nonAtomic = .float fk₁ → p.var.type.ty.nonAtomic = .float fk₂ → fk₁ = fk₂
 
@@ -151,7 +149,7 @@ theorem store_initialise {m : C.Mem} {c al p v b off m'} (h : m.Store c al p v b
   | mk hr hb _ he => exact .mk hr hb he
 
 theorem initialise_store {m : C.Mem} {c al p v b off m'} (h : m.Initialise c al p v b off m')
-    (hw : ∀ blk, m.blocks b = some blk → blk.isWritable = true) : m.Store c al p v b off m' := by
+    (hw : ∀ blk, m.blocks b = some blk → blk.WritableBytes off c.size) : m.Store c al p v b off m' := by
   cases h with
   | mk hr hb he => exact .mk hr hb (hw _ hb) he
 
@@ -168,20 +166,20 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
   | [], [], [], _, _, a, _, _, _, _, .nil, .nil, _, hr, h => by
     cases h; exact ⟨a, .nil, hr, rfl, rfl, rfl⟩
   | p :: params, (s, t) :: lps, v :: vs, σ, σ', a, m, m', bs, hdt, .cons hp hps, .cons hv hvs, hinj, hr, h => by
-    obtain ⟨hs, hinc, ⟨d, hd, hsz, hal, hacc, hk, hvd, hty⟩, -⟩ := hp
+    obtain ⟨hs, hinc, ⟨d, hd, hsz, hal, hacc, hty⟩, -⟩ := hp
     cases h with
     | cons hd' hpl hst h =>
       rw [hd] at hd'; cases hd'
       rw [hdt, hty] at hpl hst h
-      have hr' := hr.bind hinj hs (m.alloc d.size d.align (L.declTy a.unit p.var.type) d.volatile (.object d.writable) .unit false).2
-      obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align (L.declTy a.unit p.var.type) d.volatile (.object d.writable) .unit false).2)
+      have hr' := hr.bind hinj hs (m.alloc d.size d.align (L.declTy a.unit p.var.type) (.object true) .unit false).2
+      obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align (L.declTy a.unit p.var.type) (.object true) .unit false).2)
         hdt hps hvs hinj hr' h
       refine ⟨a', ?_, hr'', hfn, hb, hu⟩
       have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
       have := C.BindParams.cons (L := L) (a := a) (m := m) (p := p) (ps := params) (v := v) (vs := vs) hsz hacc
-        (by rw [hk, hvd, ← hal]; exact hpl) (by rw [hk, hvd, ← hal, hev]; exact hst)
-        (by rw [hk, hvd, ← hal]; exact ha)
-      rw [hk, hvd, ← hal] at this; exact this
+        (by rw [← hal]; exact hpl) (by rw [← hal, hev]; exact hst)
+        (by rw [← hal]; exact ha)
+      rw [← hal] at this; exact this
   | [], _ :: _, _, _, _, _, _, _, _, _, h, _, _, _, _ => nomatch h
   | _ :: _, [], _, _, _, _, _, _, _, _, h, _, _, _, _ => nomatch h
   | [], [], _ :: _, _, _, _, _, _, _, _, _, h, _, _, _ => nomatch h
@@ -203,14 +201,14 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
     | @cons _ st _ lps hp hps =>
       cases hv with
       | cons hv hvs =>
-        obtain ⟨hs, hinc, ⟨d, hd, hsz', hal, hacc', hk, hvd, hty⟩, -⟩ := hp
+        obtain ⟨hs, hinc, ⟨d, hd, hsz', hal, hacc', hty⟩, -⟩ := hp
         rw [hsz] at hsz'; cases hsz'
         rw [hacc] at hacc'; cases hacc'
         have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
-        rw [hk, hvd, ← hal] at hpl hin ih
+        rw [← hal] at hpl hin ih
         rw [hev] at hin
         rw [← hty] at hpl hin ih
-        obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align (L.declTy a.unit d.type) d.volatile (.object d.writable) .unit false).2) hdt hps hvs
+        obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align (L.declTy a.unit d.type) (.object true) .unit false).2) hdt hps hvs
         exact ⟨σ', .cons hd (by rw [hdt]; exact hpl) (by rw [hdt]; exact hin) (by rw [hdt]; exact h')⟩
   | consFlt _ _ _ hinc hty hne =>
     intro lps σ _ hp _

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsLostFrag
 import VerifiedCC.C.SemTestsStructAbi
 
@@ -125,7 +126,7 @@ theorem copy_steps (m : Mem) (hp : m.blocks 0 = some pBlk) (hs : m.blocks 1 = so
       (c := 0) (n := 1) (al := 1) rfl b_novol rfl rfl rfl (VerifiedCC.C.SemTestsR1.noConflict_nil_left _)
       ⟨laidOut_flat rfl rfl, rfl, fun i _ _ h1 h2 => .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm,
         fun h => absurd h (b_nopad i)⟩⟩
-      (.mk (.blk hs rfl rfl (by decide) (aligned_one _ _)) hs rfl rfl)
+      (.mk (.blk hs rfl rfl (by decide) (aligned_one _ _)) hs (by writable_bytes) rfl)
       (by
         intro t _ ⟨x, hx, hw, _⟩
         simp [readFp, aggTouches, aggBits] at hx
