@@ -34,7 +34,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
 `char`, is the code of `letter idx`. -/
 theorem letters_read {bl : BlockId} {M : Mem} (h : LetBlock bl M) {idx : Nat} (hi : idx < 7) :
     cellValAt M bl idx 1 true 1 = some ((letter idx).toNat : Int) := by
-  obtain ⟨blk, hb, ha, hk, hs, -, hv, hg⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, -, hv, hg, -⟩ := h
   have hc : blk.contents idx = lrBytes[idx]! := by
     have := congrArg (fun l => l[idx]!) hg
     simpa [Mem.getBytes, show idx < 8 by omega] using this
@@ -54,7 +54,7 @@ theorem LetBlock.decay {L : Linked} {A : Act} {bl : BlockId} {M : Mem} (hT : L.t
       DecayOK blk (decayExtent L A M (.mk (.var (.global "letters" none)) tLetters .lvalue l)).1
         (decayExtent L A M (.mk (.var (.global "letters" none)) tLetters .lvalue l)).2 ∧ blk.size = 8 := by
   obtain ⟨blk, hb, ha, hk, hs, hal, -, -⟩ := h
-  have he : decayExtent L A M (.mk (.var (.global "letters" none)) tLetters .lvalue l) = (8, 1) := by
+  have he : decayExtent L A M (.mk (.var (.global "letters" none)) tLetters .lvalue l) = (0, 1) := by
     rw [decayExtent_arrayVar rfl]
     have : tLetters.ty = .array tCC (.fixed 8) := rfl
     rw [this, arrayExtent_int (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)]
@@ -216,13 +216,13 @@ theorem of_blocks (h : RV b bd bl P nv pl un t) (e : ∀ c, c < b + 5 → P'.blo
   bdb := h.bdb
   blb := h.blb
 
-/-- `letters` is not `buf`: the one's block is read-only, the other's
-writable. -/
+/-- `letters` is not `buf`: the one's block is of a declared type with a
+`const` bit, the other's of one with none. -/
 theorem blbd (h : RV b bd bl P nv pl un t) : bl ≠ bd := by
   rintro rfl
-  obtain ⟨blk, hb, -, hk, -⟩ := h.lets
-  obtain ⟨blk', hb', -, hk', -⟩ := h.buf
-  rw [hb] at hb'; cases hb'; rw [hk] at hk'; cases hk'
+  obtain ⟨blk, hb, -, -, -, -, -, -, hc⟩ := h.lets
+  obtain ⟨blk', hb', -, -, -, -, -, hc'⟩ := h.buf
+  rw [hb] at hb'; cases hb'; rw [hc] at hc'; cases hc'
 
 theorem wrap4 {v : Int} (h0 : -2 ^ 31 ≤ v) (h1 : v < 2 ^ 31) : wrapInt true 4 v = v :=
   wrapInt_signed (by simpa using h0) (by simpa using h1) (by decide)

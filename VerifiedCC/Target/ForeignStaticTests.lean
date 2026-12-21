@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.C.WritableTactics
 
 /-!
 # Foreign static storage exposed through a call (PR 21's third review)
@@ -81,9 +82,9 @@ def getFrame : Frame := .pending "get" [] [] ptrTy (.hole []) .discard .stop Sem
 /-- The block `x` becomes. -/
 def xBlk : Block :=
   { size := 4, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
+    died := none, kind := .object true, owner := .envHeap, ty := .unknown }
 
-theorem alloc_x : (Mem.empty.alloc 4 1 .unknown [] (.object true) .envHeap false).1 = mem1 xBlk := rfl
+theorem alloc_x : (Mem.empty.alloc 4 1 .unknown (.object true) .envHeap false).1 = mem1 xBlk := rfl
 
 /-- The memory after the announcement's allocation, before its writes. -/
 def mA : Mem := (mem1 xBlk).update 0 { xBlk with addr := some 4096, exposed := true, shared := true }
@@ -156,13 +157,13 @@ theorem announce_source :
   · rw [alloc_x]
     change Mem.EnvOps _ mA _ _
     rw [h0]
-    refine .write (shared_x [] 4096 (by decide)) rfl ?_
+    refine .write (shared_x [] 4096 (by decide)) (by writable_bytes) ?_
     rw [write_x [] 4096 7 rfl]
-    refine .write (shared_x _ 4097 (by decide)) rfl ?_
+    refine .write (shared_x _ 4097 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4097 0 rfl]
-    refine .write (shared_x _ 4098 (by decide)) rfl ?_
+    refine .write (shared_x _ 4098 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4098 0 rfl]
-    refine .write (shared_x _ 4099 (by decide)) rfl ?_
+    refine .write (shared_x _ 4099 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4099 0 rfl]
     exact .nil
 

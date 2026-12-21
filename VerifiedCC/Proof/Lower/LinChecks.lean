@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Lower.SELow
 
 /-!
 # The checks after linearisation pass on a lowered unit
@@ -984,7 +985,7 @@ theorem lowStep_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s �
 
 theorem stmts_toList {X : Typed.Ctx} {ret : QualType} {fl : Bool} (b : Array Ast.Stmt) :
     Typed.stmts X ret b fl = Typed.stmtList X ret b.toList fl := by
-  cases b; rfl
+  cases b; rw [Typed.stmts]
 
 theorem stmt_ret {fl : Bool} {ret e} (h : Typed.stmt Y ret (.ret (some e)) fl = true) : Typed.expr Y e fl = true := by
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact h.1.1
@@ -993,8 +994,18 @@ mutual
 theorem lowS_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowSAt fl X st n s n' →
     (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmt Y ret st fl = true → s.Every (IOk N) (COk N) (ROk N)
   | _, _, _, _, _, .expr hl, hN, ht => by
-    have := lowR_ok hN hl (by simpa [Typed.stmt] using ht)
-    exact every_seqList' this.1
+    rw [Typed.stmt] at ht
+    split at ht
+    · next hv => rw [lowR_view_none hl] at hv; cases hv
+    · exact every_seqList' (lowR_ok hN hl ht).1
+  | _, _, _, _, _, .stmtExpr hv _ hl, hN, ht => by
+    rw [Typed.stmt] at ht
+    split at ht
+    · next body' hv' =>
+      rw [hv] at hv'; cases hv'
+      simp only [Bool.and_eq_true, stmts_toList] at ht
+      exact every_seqList' (lowSL_ok hl hN ht.2)
+    · next hn => rw [hv] at hn; cases hn
   | _, _, _, _, _, .init hsl _ his, hN, ht => by
     simp only [Typed.stmt] at ht
     split at ht
