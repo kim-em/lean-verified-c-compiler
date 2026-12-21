@@ -89,6 +89,10 @@ def Instr.tag : Instr → String
   | .vstore (t := t) .. => s!"vstore {reprStr t}"
   | .ptrAddDyn _ _ _ sub _ => s!"ptrAddDyn {sub}"
   | .ptrDiffDyn .. => "ptrDiffDyn"
+  | .aload (t := t) .. => s!"aload {reprStr t}"
+  | .astore (t := t) .. => s!"astore {reprStr t}"
+  | .armw (t := t) op .. => s!"armw {reprStr op} {reprStr t}"
+  | .afence o => s!"afence {reprStr o}"
 
 def tags : Lc.Stmt → List String
   | .skip => []

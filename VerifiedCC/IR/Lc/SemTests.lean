@@ -61,6 +61,14 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   positive), `cfg_ret_combined` (`Cfg.Step` with `instrSem`: a return
   with `first`, an `alloca` block and a static scope live, the value
   read from the array);
+* atomic operations (milestone 9, docs/design/ATOMICS.md): `lc_astore_aload`
+  (`InstrStep.astore`, `InstrStep.aload`), `lc_armw_apply` (`ARmwOp.apply`:
+  wrapping, the bitwise operations, exchange of a pointer, no integer
+  result from a pointer or an indeterminate value), `lc_armw_add`
+  (`InstrStep.armw`: the old value, the new one stored), `lc_astore_const`,
+  `lc_armw_ptr_add` (no step), `lc_aload_fnPtr`, `lc_armw_xchg_fnPtr`
+  (`aChunk`: C's chunk of a pointer to a function), `lc_afence` (`InstrStep.afence`),
+  `lc_atomic_isAtomic` (`Instr.isAtomic`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
@@ -2226,5 +2234,119 @@ theorem cfg_ret_combined (E : EnvSpec) :
       (Mem.Load.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl))
       (.of_nil fun _ h => by injection h with h; subst h; rfl)),
     .retInternal rfl (by simp [Val.Indet]), ?_, ?_, ?_⟩ <;> decide
+
+/-! ### Atomic operations (milestone 9, docs/design/ATOMICS.md) -/
+
+/-- `atomic_store(t1, 7)` then `atomic_load(t1)` with `t1 = &a[1]`: the
+atomic store writes the four bytes of 7 at offset 4 (`InstrStep.astore`,
+`Mem.Store`, as `Mem.AStore`), and the atomic load reads `7` back
+(`InstrStep.aload`, `Mem.Load`, as `Mem.ALoad`): a `seq_cst` store and a
+relaxed load, whose orders the sequential rules ignore. -/
+theorem lc_astore_aload :
+    InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .seqCst) memArr ρ₁ memArr' ∧
+    ∃ v, InstrStep ctxArr ρ₁ (.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v)
+      memArr' ∧ v = .int 7 := by
+  have hst : ∀ {ρ' m'}, InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memArr ρ' m' →
+      InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .seqCst) memArr ρ' m' := by
+    intro ρ' m' h; cases h with | store hp he hS hnv => exact .astore hp he hS hnv
+  have hld : ∀ {ρ' m'}, InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memArr' ρ' m' →
+      InstrStep ctxArr ρ₁ (.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false) memArr' ρ' m' := by
+    intro ρ' m' h; cases h with | load hp hL hnv => exact .aload hp hL hnv
+  obtain ⟨hs, v, hl, hv⟩ := lc_store_load
+  exact ⟨hst hs, v, hld hl, hv⟩
+
+/-- A read-modify-write's new value (`ARmwOp.apply`) wraps at the
+object's width, as the locked instructions do: `INT_MAX + 1` is
+`INT_MIN` and `0 - 1` on an `unsigned char` is 255; the bitwise
+operations act on the two's-complement bits (`-1 & 5 = 5`); `xchg`
+installs the operand, whatever its type, a pointer included. An
+integer operation on a value that is no integer has no result. -/
+theorem lc_armw_apply :
+    ARmwOp.add.apply .cint (.int 2147483647) (.int 1) = some (.int (-2147483648)) ∧
+    ARmwOp.sub.apply (.int .b8 false) (.int 0) (.int 1) = some (.int 255) ∧
+    ARmwOp.and.apply .cint (.int (-1)) (.int 5) = some (.int 5) ∧
+    ARmwOp.or.apply .cint (.int 8) (.int 5) = some (.int 13) ∧
+    ARmwOp.xor.apply .cint (.int (-1)) (.int 5) = some (.int (-6)) ∧
+    ARmwOp.xchg.apply .ptr (.ptr (.blk 0 0)) (.ptr (.blk 0 4)) = some (.ptr (.blk 0 4)) ∧
+    ARmwOp.add.apply .ptr (.ptr (.blk 0 0)) (.ptr (.blk 0 4)) = none ∧
+    ARmwOp.add.apply .cint .undef (.int 1) = none := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, rfl, rfl, rfl⟩ <;> decide
+
+/-- `atomic_fetch_add(t1, 5)` on `a[1] = 7`: the old value 7 in `t3`,
+and 12 stored, in one step (`InstrStep.armw`: the read, then the write,
+nothing between them). -/
+theorem lc_armw_add :
+    InstrStep ctxArr ρ₁ (.armw .add (t := .cint) ⟨3⟩ (.temp ⟨1⟩) (ci 5) 4 .seqCst false) memArr'
+      (ρ₁.set ⟨.cint, ⟨3⟩⟩ (.int 7)) (memArr'.update 0 (Mem.setBytes (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) 4
+        ((bytesOfInt 4 12).map .int))) := by
+  have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
+    simp [memArr', Mem.update]
+  have hal : Mem.Aligned memArr' (.blk 0 4) 4 := by
+    intro pl ⟨hc, _⟩
+    have := (hc.1 0 _ hb).1
+    simp only [Mem.setBytes, arr] at this
+    simp only [Mem.locOf]
+    omega
+  refine .armw (q := .blk 0 4) (y := .int 5) (v := .int 7) (z := .int 12) (by decide) (by decide)
+    (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) (by decide)
+    (.mk (blk := Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) (.blk hb rfl rfl (by decide) hal) hb rfl rfl)
+    (.of_nil fun blk h => by rw [hb] at h; cases h; rfl)
+  · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+      (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
+  · rfl
+
+/-- An atomic store into a read-only (`const`) object has no step, as an
+ordinary store into it has none (`lc_init_const`; C11 6.7.3p6). -/
+theorem lc_astore_const :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .relaxed) memRO ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | astore hp he hS hnv => exact lc_init_const.2 ⟨_, _, .store hp he hS hnv⟩
+
+/-- An integer read-modify-write on a pointer object has no step
+(`ARmwOp.apply` gives no new value), whatever the memory: of the
+read-modify-writes, only an exchange applies to a pointer
+(`lc_armw_apply`). -/
+theorem lc_armw_ptr_add (m : Mem) :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.armw .add (t := .ptr) ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) 8 .seqCst false) m ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | armw _ _ _ ha => simp [ARmwOp.apply] at ha
+
+/-- An atomic read of an object of a pointer-to-function type (`fn`)
+reads C's chunk of one (`aChunk`, `Chunk.fnPtr`), as C's
+`AtomicStep.load` and `AtomicStep.exchange` read it (`atomicAccessOf`),
+so it decodes as C does: an atomic load so marked steps exactly as the
+marked ordinary load (`LoadKind.fnPtr`, `lc_load_fnPtr`); an unmarked
+one, and every atomic write, at the IR type's chunk. -/
+theorem lc_aload_fnPtr {X ρ} {x : Temp .ptr} {p : Expr .ptr} {al o m ρ' m'} :
+    aChunk true .ptr = .fnPtr ∧ aChunk false .ptr = .ptr ∧ aChunk true .cint = Cfg.chunkOf .cint ∧
+    (InstrStep X ρ (.aload x p al o true) m ρ' m' ↔ InstrStep X ρ (.load x p al .fnPtr) m ρ' m') := by
+  refine ⟨rfl, rfl, rfl, ⟨fun h => ?_, fun h => ?_⟩⟩
+  · cases h with | aload hp hL hnv => exact .load hp hL hnv
+  · cases h with | load hp hL hnv => exact .aload hp hL hnv
+
+/-- An exchange on an object of a pointer-to-function type (`fn`) gives
+the old value as the marked load reads it (`lc_aload_fnPtr`): its
+result and the read's memory are a marked ordinary load's. -/
+theorem lc_armw_xchg_fnPtr {X ρ} {x : Temp .ptr} {p e : Expr .ptr} {al o m ρ' m₂} :
+    InstrStep X ρ (.armw .xchg x p e al o true) m ρ' m₂ → ∃ m₁, InstrStep X ρ (.load x p al .fnPtr) m ρ' m₁ := by
+  intro h
+  cases h with | armw hp _ hL _ _ hnv => exact ⟨_, .load hp hL hnv⟩
+
+/-- A fence steps and changes nothing (`InstrStep.afence`). -/
+theorem lc_afence : InstrStep ctxArr ρ₁ (.afence .seqCst) memArr ρ₁ memArr := .afence
+
+/-- The atomic operations are told apart from the ordinary ones
+(`Instr.isAtomic`), which the bridge's `StaticInst` reads to refuse
+them; selection's `scaleOkB` matches the constructors itself, and an
+instruction it accepts is not atomic (`isAtomic_of_scaleOkB`); until PRs
+A2 and A4
+(docs/design/ATOMICS.md; the flat refusal is `Bridge.FlatTests.atomic_wrong`). -/
+theorem lc_atomic_isAtomic :
+    (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false).isAtomic = true ∧
+    (Instr.afence .relaxed).isAtomic = true ∧
+    (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).isAtomic = false :=
+  ⟨rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.Lc.SemTests
