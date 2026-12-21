@@ -59,18 +59,46 @@ def rootL : Ast.Expr → Option VarRef
   | _ => none
 
 /-- The root variable of a pointer expression, through the nodes
-`ptrObj` follows: an array's decay, pointer arithmetic, `&*p`, `&e`,
-any conversion, a comma expression's right operand, a `vlaBoundExpr`'s
-rest. -/
+`ptrObj` follows: an array's decay, pointer arithmetic, `&*p`, `&e`, a
+conversion to a pointer type other than `toBool`, a comma expression's
+right operand, a `vlaBoundExpr`'s rest. It stops at a conversion to a
+type that is not a pointer, so at every pointer-to-integer conversion,
+and so an integer operand of an integer-to-pointer conversion has no
+root (c-2a-ii settled item 17): `ptrObj` gives such a node no object
+either (`ptrObj_root`). It stops at `toBool`, whose value is an integer
+whatever the node's type; a typed one is not of a pointer type
+(`ChainT`). -/
 def rootP : Ast.Expr → Option VarRef
   | .mk (.conv .arrayDecay a _ _ _) _ _ _ => rootL a
   | .mk (.ptrAdd p _ _ _) _ _ _ => rootP p
   | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => rootP p
   | .mk (.addrOf e) _ _ _ => rootL e
-  | .mk (.conv _ p _ _ _) _ _ _ => rootP p
+  | .mk (.conv k p _ _ _) ty _ _ => if isPtrTy ty && k != .toBool then rootP p else none
   | .mk (.comma _ b) _ _ _ => rootP b
   | .mk (.vlaBoundExpr _ _ b) _ _ _ => rootP b
   | _ => none
+end
+
+mutual
+/-- **The typing facts of a root path** (`ChainT`), taken from the
+typing invariant inside `VolAccAt`'s proof (c-2a-ii settled items 12,
+20), over the nodes `rootL` and `rootP` follow: a `toBool` conversion
+on the path is not of a pointer type (`Typed.expr`: of `_Bool`). -/
+def ChainL : Ast.Expr → Prop
+  | .mk (.member e _ _) _ _ _ => ChainL e
+  | .mk (.deref p _) _ _ _ => ChainP p
+  | _ => True
+
+/-- `ChainL` of a pointer expression. -/
+def ChainP : Ast.Expr → Prop
+  | .mk (.conv .arrayDecay a _ _ _) _ _ _ => ChainL a
+  | .mk (.ptrAdd p _ _ _) _ _ _ => ChainP p
+  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => ChainP p
+  | .mk (.addrOf e) _ _ _ => ChainL e
+  | .mk (.conv k p _ _ _) ty _ _ => (k = .toBool → isPtrTy ty = false) ∧ ChainP p
+  | .mk (.comma _ b) _ _ _ => ChainP b
+  | .mk (.vlaBoundExpr _ _ b) _ _ _ => ChainP b
+  | _ => True
 end
 
 /-- The block of the variable `r` in activation `a` of `L`. -/
@@ -79,42 +107,38 @@ def varBlock (L : C.Linked) (a : C.Act) : VarRef → Option C.BlockId
   | .global s none => L.resolve a.unit s
   | .global _ (some _) => none
 
-/-- **The address `x` lies in block `b`**, ends included: `b` is placed
-at `A` and `A ≤ x ≤ A + size`. -/
-def AddrIn (m : C.Mem) (b : C.BlockId) (x : Nat) : Prop :=
-  ∀ blk, m.blocks b = some blk → ∀ A, blk.addr = some A → A ≤ x ∧ x ≤ A + blk.size
-
-/-- **A value at a root's block `b`**: a location or pointer into `b`
-(an ambiguous one, `Ptr.amb`, with `b` one of its two blocks), or an
-address or integer in `b`'s address range. -/
-def RootAt (m : C.Mem) (b : C.BlockId) : C.RExpr → Prop
+/-- **A value at a root's block `b`**: a location or pointer into `b`,
+exactly (c-2a-ii settled item 17). An ambiguous pointer (`Ptr.amb`), an
+address and an integer are at no root: `Mem.Resolve` of `.amb b₁ b₂`
+lands in `b₂`, so a named access through one is judged by its bits
+(`rootP` stops before them). An operand not yet evaluated is at every
+root. -/
+def RootAt (b : C.BlockId) : C.RExpr → Prop
   | .loc (.blk b' _) _ | .val (.ptr (.blk b' _)) _ => b' = b
-  | .loc (.amb b₁ b₂ _) _ | .val (.ptr (.amb b₁ b₂ _)) _ => b₁ = b ∨ b₂ = b
-  | .loc (.addr x) _ | .val (.ptr (.addr x)) _ => AddrIn m b x.toNat
-  | .val (.int v) _ => AddrIn m b v.toNat
-  | .pend _ e => RootAt m b e
+  | .loc (.amb ..) _ | .val (.ptr (.amb ..)) _ | .loc (.addr _) _ | .val (.ptr (.addr _)) _ | .val (.int _) _ => False
+  | .pend _ e => RootAt b e
   | _ => True
 
 /-- An evaluated operand `k` of the source operand `e` lies in its root
 variable's block, when `e` has one. -/
-def KidOK (L : C.Linked) (a : C.Act) (m : C.Mem) (e : Ast.Expr) (k : C.RExpr) : Prop :=
-  ∀ r b, (rootL e = some r ∨ rootP e = some r) → varBlock L a r = some b → RootAt m b k
+def KidOK (L : C.Linked) (a : C.Act) (e : Ast.Expr) (k : C.RExpr) : Prop :=
+  ∀ r b, (rootL e = some r ∨ rootP e = some r) → varBlock L a r = some b → RootAt b k
 
 /-- **D2**, of a runtime expression: at every node, each evaluated
 operand lies in its source's root variable's block (`KidOK`, the
 operands paired with `kidsOf` or `vmKids`). -/
-def DesigOK (L : C.Linked) (a : C.Act) (m : C.Mem) : C.RExpr → Prop
+def DesigOK (L : C.Linked) (a : C.Act) : C.RExpr → Prop
   | .op n _ kids =>
     (∀ es, (kidsOf n = some es ∨ vmKids n = some es) →
-      ∀ (i : Nat) e k, es[i]? = some e → kids[i]? = some k → KidOK L a m e k) ∧
-    DesigOKs L a m kids
-  | .seqd _ _ _ rest => DesigOK L a m rest
-  | .pend _ e => DesigOK L a m e
+      ∀ (i : Nat) e k, es[i]? = some e → kids[i]? = some k → KidOK L a e k) ∧
+    DesigOKs L a kids
+  | .seqd _ _ _ rest => DesigOK L a rest
+  | .pend _ e => DesigOK L a e
   | _ => True
 where
-  DesigOKs (L : C.Linked) (a : C.Act) (m : C.Mem) : List C.RExpr → Prop
+  DesigOKs (L : C.Linked) (a : C.Act) : List C.RExpr → Prop
   | [] => True
-  | k :: ks => DesigOK L a m k ∧ DesigOKs L a m ks
+  | k :: ks => DesigOK L a k ∧ DesigOKs L a ks
 
 /-! ### The symbols' blocks -/
 

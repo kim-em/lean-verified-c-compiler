@@ -26,101 +26,274 @@ theorem firstMemberObj_some {X : Ctx} {d : QualType} {f : Nat} {o r} (h : firstM
 theorem bind_some {α β} {o : Option α} {f : α → Option β} {r} (h : o.bind f = some r) : ∃ a, o = some a ∧ f a = some r := by
   cases o <;> simp_all
 
-mutual
-theorem namedObj_root {X : Ctx} : ∀ (e : Ast.Expr) {o}, namedObj X e = some o → (rootL e).isSome
-  | ⟨n, ty, cat, loc⟩, o, h => by
-    cases n
-    case var r => simp [rootL]
-    case member e c i =>
-      simp only [namedObj] at h
-      split at h
-      · rename_i hn _; simp only [rootL]; exact namedObj_root e hn
-      · cases h
-    case deref p s =>
-      rcases p with ⟨pn, pty, pcat, ploc⟩
-      cases pn
-      case ptrAdd p k el sub => simp only [namedObj] at h; simp only [rootL, rootP]; exact ptrObj_root p h
-      all_goals (simp only [namedObj] at h; simp only [rootL]; exact ptrObj_root _ h)
-    all_goals simp [namedObj] at h
+theorem samePointee_ptr : ∀ {s d : QualType}, samePointee s d = true → isPtrTy d = true
+  | ⟨.pointer ⟨_, _, _⟩, _, _⟩, ⟨.pointer ⟨_, _, _⟩, _, _⟩, _ => rfl
+  | ⟨.void, _, _⟩, _, h | ⟨.int _, _, _⟩, _, h | ⟨.enum _, _, _⟩, _, h | ⟨.float _, _, _⟩, _, h
+  | ⟨.complex _, _, _⟩, _, h | ⟨.array .., _, _⟩, _, h | ⟨.function _, _, _⟩, _, h | ⟨.composite _, _, _⟩, _, h
+  | ⟨.atomic .., _, _⟩, _, h | ⟨.nullptr, _, _⟩, _, h => by simp [samePointee] at h
+  | ⟨.pointer _, _, _⟩, ⟨.void, _, _⟩, h | ⟨.pointer _, _, _⟩, ⟨.int _, _, _⟩, h
+  | ⟨.pointer _, _, _⟩, ⟨.enum _, _, _⟩, h | ⟨.pointer _, _, _⟩, ⟨.float _, _, _⟩, h
+  | ⟨.pointer _, _, _⟩, ⟨.complex _, _, _⟩, h | ⟨.pointer _, _, _⟩, ⟨.array .., _, _⟩, h
+  | ⟨.pointer _, _, _⟩, ⟨.function _, _, _⟩, h | ⟨.pointer _, _, _⟩, ⟨.composite _, _, _⟩, h
+  | ⟨.pointer _, _, _⟩, ⟨.atomic .., _, _⟩, h | ⟨.pointer _, _, _⟩, ⟨.nullptr, _, _⟩, h => by
+    simp [samePointee] at h
 
-theorem parentObj_root {X : Ctx} {dst : QualType} : ∀ (e : Ast.Expr) {o}, parentObj X dst e = some o → (rootL e).isSome
+theorem ptr_of_tests {s d : QualType} (h : signPointee s d = true ∨ ptrToChar d = true ∨ ptrToVoid d = true) :
+    isPtrTy d = true := by
+  rcases d with ⟨dt, _, _⟩
+  cases dt <;> simp_all [isPtrTy, signPointee, ptrToChar, ptrToVoid] <;>
+    (rcases s with ⟨st, _, _⟩; cases st <;> simp_all [signPointee])
+
+/-- A conversion's `convAcc` is a pointer's. -/
+theorem convAcc_ptr {s d : QualType} {acc r} (h : convAcc s d acc = some r) : isPtrTy d = true := by
+  unfold convAcc at h
+  split at h
+  · rename_i hs
+    rcases Bool.or_eq_true_iff.1 hs with hs | hs
+    · exact samePointee_ptr hs
+    · exact ptr_of_tests (.inl hs)
+  · split at h
+    · rename_i hs; exact ptr_of_tests (s := s) (.inr (.inl (Bool.and_eq_true_iff.1 hs).2))
+    · split at h
+      · rename_i hs; exact ptr_of_tests (s := s) (.inr (.inr (Bool.and_eq_true_iff.1 hs).2))
+      · cases h
+
+theorem firstMemberObjs_ptr {X : Ctx} {d : QualType} :
+    ∀ (f : Nat) (o) {r}, r ∈ firstMemberObjs X d f o → isPtrTy d = true
+  | f, ⟨t, v, pk, loc⟩, r, h => by
+    unfold firstMemberObjs at h
+    split at h
+    · rename_i hs; exact samePointee_ptr hs
+    · split at h
+      · split at h
+        · obtain ⟨mb, -, hm⟩ := List.mem_flatMap.1 h
+          exact firstMemberObjs_ptr _ _ hm
+        · simp at h
+      · simp at h
+
+theorem firstMemberObj_ptr {X : Ctx} {d : QualType} {f : Nat} {o r} (h : firstMemberObj X d f o = some r) :
+    isPtrTy d = true := by
+  unfold firstMemberObj at h
+  split at h
+  · split at h
+    · exact firstMemberObjs_ptr f _ (List.mem_of_head? h)
+    · cases h
+  · cases h
+
+theorem parentObj_ptr {X : Ctx} {d : QualType} : ∀ (e : Ast.Expr) {o}, parentObj X d e = some o → isPtrTy d = true
   | ⟨n, ty, cat, loc⟩, o, h => by
     cases n
     case member p c i =>
       simp only [parentObj] at h
-      simp only [rootL]
       split at h
       · split at h
         · split at h
-          · exact namedObj_root p h
-          · exact parentObj_root p h
+          · rename_i hs; exact samePointee_ptr hs
+          · exact parentObj_ptr p h
         · cases h
       · cases h
     all_goals simp [parentObj] at h
 
-theorem ptrObj_root {X : Ctx} : ∀ (p : Ast.Expr) {acc : Option Int} {pd : Option QualType} {o},
-    ptrObj X acc pd p = some o → (rootP p).isSome
-  | ⟨n, ty, cat, loc⟩, acc, pd, o, h => by
+theorem ptr_of_vc {d : QualType} (h : (ptrToVoid d || ptrToChar d) = true) : isPtrTy d = true := by
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · exact ptr_of_tests (s := d) (.inr (.inr h))
+  · exact ptr_of_tests (s := d) (.inr (.inl h))
+
+theorem pendAcc_some_ptr {d : QualType} {ty acc r} (h : pendAcc (some d) ty acc = some r) : isPtrTy d = true :=
+  convAcc_ptr h
+
+/-- **A pending conversion `ptrObj` finds an object through is to a
+pointer type** (c-2a-ii settled item 17 (1), from the trusted `convAcc`
+and `ptrObj` as they stand): so the operand of a conversion to a type
+that is not a pointer, such as a pointer-to-integer conversion's under
+an integer-to-pointer one, designates nothing. -/
+theorem ptrObj_some_ptr {X : Ctx} : ∀ (p : Ast.Expr) {acc : Option Int} {d : QualType} {o},
+    ptrObj X acc (some d) p = some o → isPtrTy d = true
+  | ⟨n, ty, cat, loc⟩, acc, d, o, h => by
     cases n
     case conv k a fc fe rp =>
       cases k
       case arrayDecay =>
-        simp only [ptrObj] at h; simp only [rootP]
+        simp only [ptrObj] at h
         split at h
-        · obtain ⟨_, hn⟩ := Option.isSome_iff_exists.1 (subscriptObj_some h); exact namedObj_root a hn
+        · rename_i _ hp; exact pendAcc_some_ptr hp
         · split at h
-          · obtain ⟨_, -, h⟩ := bind_some h
-            obtain ⟨_, h⟩ := Option.isSome_iff_exists.1 (firstMemberObj_some h)
-            obtain ⟨_, hn⟩ := Option.isSome_iff_exists.1 (subscriptObj_some h); exact namedObj_root a hn
+          · obtain ⟨_, he, h⟩ := bind_some h; cases he; exact firstMemberObj_ptr h
           · cases h
       all_goals
-        simp only [ptrObj] at h; simp only [rootP]
+        simp only [ptrObj] at h
         split at h
-        · exact ptrObj_root a h
+        · rename_i hs
+          simp only [Option.any_some, Bool.and_eq_true, Bool.or_eq_true] at hs
+          rcases hs.2 with hs | hs
+          · exact samePointee_ptr hs
+          · exact ptr_of_tests (s := a.ty) (.inl hs)
         · split at h
-          · exact ptrObj_root a h
+          · exact ptrObj_some_ptr a h
           · split at h
-            · exact ptrObj_root a h
-            · obtain ⟨_, -, h⟩ := bind_some h; exact ptrObj_root a h
+            · exact ptrObj_some_ptr a h
+            · obtain ⟨_, hp, -⟩ := bind_some h; exact pendAcc_some_ptr hp
     case ptrAdd q j el sub =>
-      simp only [ptrObj] at h; simp only [rootP]
+      simp only [ptrObj] at h
       split at h
-      · exact ptrObj_root q h
+      · exact ptrObj_some_ptr q h
       · split at h
-        · exact ptrObj_root q h
+        · rename_i _ hp; exact pendAcc_some_ptr hp
         · split at h
-          · exact ptrObj_root q h
+          · exact ptrObj_some_ptr q h
           · split at h
-            · obtain ⟨_, -, h⟩ := bind_some h
-              obtain ⟨_, hn⟩ := Option.isSome_iff_exists.1 (firstMemberObj_some h); exact ptrObj_root q hn
+            · obtain ⟨_, he, h⟩ := bind_some h; cases he; exact firstMemberObj_ptr h
             · cases h
     case addrOf e =>
       rcases e with ⟨en, ety, ecat, eloc⟩
       cases en
       case deref q s =>
-        simp only [ptrObj] at h; simp only [rootP]
+        simp only [ptrObj] at h
         split at h
-        · exact ptrObj_root q h
+        · exact ptrObj_some_ptr q h
         · split at h
-          · exact ptrObj_root q h
-          · exact ptrObj_root q h
+          · rename_i _ hp; exact pendAcc_some_ptr hp
+          · exact ptrObj_some_ptr q h
       all_goals
-        simp only [ptrObj] at h; simp only [rootP]
+        simp only [ptrObj] at h
+        split at h
+        · rename_i _ hp; exact pendAcc_some_ptr hp
+        · split at h
+          · obtain ⟨dst, he, h⟩ := bind_some h
+            cases he
+            cases hc : (if ptrToComp ty then firstMemberObj X _ (X.L.comps X.act.unit).size (namedObj X _) else none) with
+            | some r =>
+              rw [hc] at h; split at hc
+              · exact firstMemberObj_ptr hc
+              · cases hc
+            | none => rw [hc] at h; exact parentObj_ptr (X := X) _ (by simpa using h)
+          · cases h
+    case comma a b => simp only [ptrObj] at h; exact ptrObj_some_ptr b h
+    case vlaBoundExpr x sz b => simp only [ptrObj] at h; exact ptrObj_some_ptr b h
+    all_goals simp [ptrObj] at h
+
+/-- A conversion node `ptrObj` finds an object through is of a pointer
+type, an array's decay aside. -/
+theorem conv_ty_ptr {X : Ctx} {k : ConvKind} {a : Ast.Expr} {fc fe rp ty cat loc acc pd o}
+    (hk : k ≠ .arrayDecay) (h : ptrObj X acc pd ⟨.conv k a fc fe rp, ty, cat, loc⟩ = some o) : isPtrTy ty = true := by
+  cases k
+  case arrayDecay => exact absurd rfl hk
+  all_goals
+    simp only [ptrObj] at h
+    split at h
+    · rename_i hs
+      cases pd with
+      | none => simp at hs
+      | some T => simp only [Option.any_some, Bool.and_eq_true] at hs; exact ptr_of_vc hs.1
+    · split at h
+      · rename_i hs; simp only [Bool.and_eq_true] at hs; exact ptr_of_vc hs.1.2
+      · split at h
+        · rename_i hs; simp only [Bool.and_eq_true] at hs; exact samePointee_ptr hs.2
+        · obtain ⟨_, -, h⟩ := bind_some h; exact ptrObj_some_ptr a h
+
+mutual
+theorem namedObj_root {X : Ctx} : ∀ (e : Ast.Expr) {o}, ChainL e → namedObj X e = some o → (rootL e).isSome
+  | ⟨n, ty, cat, loc⟩, o, hc, h => by
+    cases n
+    case var r => simp [rootL]
+    case member e c i =>
+      simp only [namedObj] at h; simp only [ChainL] at hc
+      split at h
+      · rename_i hn _; simp only [rootL]; exact namedObj_root e hc hn
+      · cases h
+    case deref p s =>
+      rcases p with ⟨pn, pty, pcat, ploc⟩
+      cases pn
+      case ptrAdd p k el sub =>
+        simp only [namedObj] at h; simp only [ChainL, ChainP] at hc; simp only [rootL, rootP]; exact ptrObj_root p hc h
+      all_goals (simp only [namedObj] at h; simp only [ChainL] at hc; simp only [rootL]; exact ptrObj_root _ hc h)
+    all_goals simp [namedObj] at h
+
+theorem parentObj_root {X : Ctx} {dst : QualType} : ∀ (e : Ast.Expr) {o}, ChainL e → parentObj X dst e = some o →
+    (rootL e).isSome
+  | ⟨n, ty, cat, loc⟩, o, hc, h => by
+    cases n
+    case member p c i =>
+      simp only [parentObj] at h; simp only [ChainL] at hc
+      simp only [rootL]
+      split at h
+      · split at h
+        · split at h
+          · exact namedObj_root p hc h
+          · exact parentObj_root p hc h
+        · cases h
+      · cases h
+    all_goals simp [parentObj] at h
+
+theorem ptrObj_root {X : Ctx} : ∀ (p : Ast.Expr) {acc : Option Int} {pd : Option QualType} {o},
+    ChainP p → ptrObj X acc pd p = some o → (rootP p).isSome
+  | ⟨n, ty, cat, loc⟩, acc, pd, o, hc, h => by
+    cases n
+    case conv k a fc fe rp =>
+      cases k
+      case arrayDecay =>
+        simp only [ptrObj] at h; simp only [ChainP] at hc; simp only [rootP]
+        split at h
+        · obtain ⟨_, hn⟩ := Option.isSome_iff_exists.1 (subscriptObj_some h); exact namedObj_root a hc hn
+        · split at h
+          · obtain ⟨_, -, h⟩ := bind_some h
+            obtain ⟨_, h⟩ := Option.isSome_iff_exists.1 (firstMemberObj_some h)
+            obtain ⟨_, hn⟩ := Option.isSome_iff_exists.1 (subscriptObj_some h); exact namedObj_root a hc hn
+          · cases h
+      case toBool =>
+        have := conv_ty_ptr (by decide) h; simp only [ChainP] at hc; simp [hc.1 trivial] at this
+      all_goals
+        have hty := conv_ty_ptr (by decide) h
+        simp only [ptrObj] at h; simp only [ChainP] at hc
+        set_option linter.unusedSimpArgs false in
+        simp only [rootP, hty, Bool.true_and, bne_iff_ne, ne_eq, reduceCtorEq, not_false_eq_true, ↓reduceIte]
+        split at h
+        · exact ptrObj_root a hc.2 h
+        · split at h
+          · exact ptrObj_root a hc.2 h
+          · split at h
+            · exact ptrObj_root a hc.2 h
+            · obtain ⟨_, -, h⟩ := bind_some h; exact ptrObj_root a hc.2 h
+    case ptrAdd q j el sub =>
+      simp only [ptrObj] at h; simp only [ChainP] at hc; simp only [rootP]
+      split at h
+      · exact ptrObj_root q hc h
+      · split at h
+        · exact ptrObj_root q hc h
+        · split at h
+          · exact ptrObj_root q hc h
+          · split at h
+            · obtain ⟨_, -, h⟩ := bind_some h
+              obtain ⟨_, hn⟩ := Option.isSome_iff_exists.1 (firstMemberObj_some h); exact ptrObj_root q hc hn
+            · cases h
+    case addrOf e =>
+      rcases e with ⟨en, ety, ecat, eloc⟩
+      cases en
+      case deref q s =>
+        simp only [ptrObj] at h; simp only [ChainP] at hc; simp only [rootP]
+        split at h
+        · exact ptrObj_root q hc h
+        · split at h
+          · exact ptrObj_root q hc h
+          · exact ptrObj_root q hc h
+      all_goals
+        simp only [ptrObj] at h; simp only [ChainP] at hc; simp only [rootP]
         split at h
         · have h1 := subscriptObj_some h
           rw [Option.isSome_map] at h1
-          obtain ⟨_, hn⟩ := Option.isSome_iff_exists.1 h1; exact namedObj_root _ hn
+          obtain ⟨_, hn⟩ := Option.isSome_iff_exists.1 h1; exact namedObj_root _ hc hn
         · split at h
           · obtain ⟨dst, -, h⟩ := bind_some h
-            cases hc : (if ptrToComp ty then firstMemberObj X dst (X.L.comps X.act.unit).size (namedObj X _) else none) with
+            cases hc' : (if ptrToComp ty then firstMemberObj X dst (X.L.comps X.act.unit).size (namedObj X _) else none) with
             | some r =>
-              rw [hc] at h; split at hc
-              · obtain ⟨_, hn⟩ := Option.isSome_iff_exists.1 (firstMemberObj_some hc); exact namedObj_root _ hn
-              · cases hc
-            | none => rw [hc] at h; exact parentObj_root (X := X) (dst := dst) _ (by simpa using h)
+              rw [hc'] at h; split at hc'
+              · obtain ⟨_, hn⟩ := Option.isSome_iff_exists.1 (firstMemberObj_some hc'); exact namedObj_root _ hc hn
+              · cases hc'
+            | none => rw [hc'] at h; exact parentObj_root (X := X) (dst := dst) _ hc (by simpa using h)
           · cases h
-    case comma a b => simp only [ptrObj] at h; simp only [rootP]; exact ptrObj_root b h
-    case vlaBoundExpr x sz b => simp only [ptrObj] at h; simp only [rootP]; exact ptrObj_root b h
+    case comma a b => simp only [ptrObj] at h; simp only [ChainP] at hc; simp only [rootP]; exact ptrObj_root b hc h
+    case vlaBoundExpr x sz b =>
+      simp only [ptrObj] at h; simp only [ChainP] at hc; simp only [rootP]; exact ptrObj_root b hc h
     all_goals simp [ptrObj] at h
 end
 
