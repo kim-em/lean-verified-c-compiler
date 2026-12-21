@@ -147,6 +147,7 @@ namespace = "TrackerTheorems.Endian"
 ast = "TrackerTheorems/Endian/Program.lean"
 file = "TrackerTheorems/Endian/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
+proofs = ["c_spec", "machine_spec"]
 summary = "x86-64 stores 0x0102030405060708 low byte first"
 
 [[theorem]]
