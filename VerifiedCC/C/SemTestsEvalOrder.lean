@@ -523,7 +523,7 @@ def cNq : ExprNode :=
 def vguTy : DeclTy :=
   .declared { target := .x86_64_linux, unit := 0, comps := #[SemTestsCharMember.guComp], enums := #[],
               type := .mk (.composite 0) { volatile := true } none }
-def volU : Mem := (uMem 0).update 0 { uBlk 0 with volatile := [(0, 4)], ty := vguTy }
+def volU : Mem := (uMem 0).update 0 { uBlk 0 with ty := vguTy }
 
 /-- **An early read through a non-volatile lvalue of a volatile object is
 undefined** (`RedUB.earlyVolObj`, C17 6.7.3p6): `*(char *)q += (g.i =
@@ -531,7 +531,7 @@ undefined** (`RedUB.earlyVolObj`, C17 6.7.3p6): `*(char *)q += (g.i =
 the right operand's evaluation, so the order with the early read is
 undefined before any of its events. -/
 theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) volU :=
-  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)], ty := vguTy }) rfl rfl rfl
+  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with ty := vguTy }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
     (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
@@ -540,7 +540,7 @@ theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rh
 /-- `SemTestsR3`'s `x`, whose low byte is a fragment of a pointer to the
 unexposed block 1, declared `volatile int`, and both blocks placed. -/
 def vfragBlk : Block :=
-  { SemTestsR3.fragBlk with volatile := [(0, 4)], addr := some 16, ty := SemTests.fixTy (SemTests.fxQ .int { volatile := true }) }
+  { SemTestsR3.fragBlk with addr := some 16, ty := SemTests.fixTy (SemTests.fxQ .int { volatile := true }) }
 def vtgtBlk : Block := { SemTestsR3.tgtBlk with addr := some 0x7FFFFFFC }
 def vfragMem : Mem := (SemTestsR3.fragMem.update 0 vfragBlk).update 1 vtgtBlk
 
@@ -569,7 +569,7 @@ theorem vfrag_expose_changes (m₁ : Mem)
 (`RedUB.earlyVolObj`, as `Red.compoundRead`): `*(char *)q += (g.i = 2,
 1)` with `q` pointing to the volatile `vfragBlk`, whose first byte is a
 fragment of a pointer to the unexposed block 1. The read touches a
-volatile byte, but reading it as an integer exposes block 1, so the read
+volatile bit, but reading it as an integer exposes block 1, so the read
 is made only when the compound steps, after the right operand's events:
 no undefined behaviour before them. -/
 theorem early_read_vol_expose_not_ub :
@@ -599,7 +599,7 @@ theorem early_read_vol_expose_not_ub :
       | indet _ _ hx _ => exact vfrag_expose_changes _ hx rfl
 
 /-- A never-written volatile byte, not `register`-like, placed. -/
-def vcBlk : Block := { SemTests.blk0 (SemTests.fixTy (.mk (.int .char) { volatile := true } none)) 1 1 (.object true) .unit (some 16) false .undef with volatile := [(0, 1)] }
+def vcBlk : Block := SemTests.blk0 (SemTests.fixTy (.mk (.int .char) { volatile := true } none)) 1 1 (.object true) .unit (some 16) false .undef
 def vcMem : Mem := SemTests.mem1 vcBlk
 
 /-- **The early volatility judgement where the early read would pick**
@@ -624,7 +624,7 @@ def cNp : ExprNode :=
 
 /-- An uninitialised `int *volatile p`: eight indeterminate bytes, all
 volatile, placed. -/
-def vuBlk : Block := { SemTests.blk0 (SemTests.fixTy (.mk (.pointer intTy) { volatile := true } none)) 8 8 (.object true) .unit (some 16) false .undef with volatile := [(0, 8)] }
+def vuBlk : Block := SemTests.blk0 (SemTests.fixTy (.mk (.pointer intTy) { volatile := true } none)) 8 8 (.object true) .unit (some 16) false .undef
 def vuMem : Mem := SemTests.mem1 vuBlk
 
 theorem revealFrags_undef (m : Mem) : ∀ n, Mem.RevealFrags m (List.replicate n .undef) m
@@ -634,7 +634,7 @@ theorem revealFrags_undef (m : Mem) : ∀ n, Mem.RevealFrags m (List.replicate n
 /-- **No early volatility judgement of a read that cannot be held**
 (`RedUB.earlyVolObj`, `heldBytes`, as `Red.compoundRead`): `*(int **)q
 += (g.i = 2, 1)` with `q` pointing to the volatile `vuBlk`, whose bytes
-are indeterminate. The read touches volatile bytes and leaves the memory
+are indeterminate. The read touches volatile bits and leaves the memory
 as it is (`Mem.Decode.ptrIndet`), but indeterminate pointer bytes are not
 held, so the read is made only when the compound steps, after the right
 operand's events: no undefined behaviour before them. -/
@@ -693,7 +693,7 @@ judged** (`RedUB.earlyVolObj`): `*(char *)q += 1`, the conditional's
 result, with `g` volatile is undefined before that arm's evaluation. -/
 theorem early_read_vol_after_arm_ub :
     RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src (rv (.intConst 1) intTy)]) volU :=
-  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)], ty := vguTy }) rfl rfl rfl
+  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with ty := vguTy }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
     (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl

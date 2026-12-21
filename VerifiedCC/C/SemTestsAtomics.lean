@@ -977,17 +977,17 @@ theorem cas_weak_spurious :
     (same_int _ _) (.inr rfl) (fun h => by cases h) (writeBackCell rfl rfl)
   rw [int5] at h; exact h
 
-/-- No block of `aMem` is volatile, so no access to one touches an object
-defined `volatile` (`AtomicUBSome.volExpected`). -/
+/-- No block of `aMem` has a volatile bit, so no access to one touches
+a volatile bit (`AtomicUBSome.volExpected`). -/
 theorem aMem_noTouch {x e : Int} {t : QualType} {b : BlockId} {blk : Block} {off n : Nat}
     (hb : (aMem x e).blocks b = some blk) : ¬ VolTouch ctxA (some (lv t)) blk off n (fun _ => 255) := by
-  have hv : blk.volatile = [] := by
+  have hv : blk.volFree = true := by
     simp only [aMem] at hb; split at hb <;> (try split at hb) <;> (try split at hb) <;> (try split at hb) <;>
       (try split at hb) <;> (try split at hb) <;> cases hb <;> rfl
   intro h
   have hn : (some (lv t)).bind (namedObj ctxA) = none := rfl
-  unfold VolTouch at h; rw [hn, hv] at h
-  obtain ⟨_, _, hm, _⟩ := h; cases hm
+  unfold VolTouch at h; rw [hn] at h
+  exact Block.not_volBits_of_volFree hv _ _ _ h
 
 /-- With `*expected` writable, that weak exchange's failure is no
 undefined behaviour: the write-back has a result, so
@@ -1423,7 +1423,7 @@ def aBoolTy : QualType := .mk (.atomic (.int .bool) 1 1) {} none
 
 def abload : RExpr := .op (.atomicLoad (lv aBoolTy) .seqCst false) SemTestsVolatile.boolTy [.loc (.blk 0 0) []]
 
-theorem abload_no_step : ¬ ∃ acc r' m', AtomicStep ctxA abload (SemTestsVolatile.bmemAt 0x1002 (fixTy aBoolTy) []) acc r' m' := by
+theorem abload_no_step : ¬ ∃ acc r' m', AtomicStep ctxA abload (SemTestsVolatile.bmemAt 0x1002 (fixTy aBoolTy)) acc r' m' := by
   rintro ⟨acc, r', m', h⟩
   cases h with
   | load _ hacc hl =>
@@ -1434,7 +1434,7 @@ theorem abload_no_step : ¬ ∃ acc r' m', AtomicStep ctxA abload (SemTestsVolat
       cases hr
       simp only [SemTestsVolatile.bmemAt, SemTestsVolatile.bmem, Mem.update] at hb
       simp at hb; subst hb
-      change Mem.Decode (SemTestsVolatile.bmemAt 0x1002 (fixTy aBoolTy) []) .bool [.frag (.blk 1 0) 0] _ _ at hd
+      change Mem.Decode (SemTestsVolatile.bmemAt 0x1002 (fixTy aBoolTy)) .bool [.frag (.blk 1 0) 0] _ _ at hd
       generalize hk : Chunk.bool = c at hd
       cases hd with
       | bool he hi hv =>
@@ -1446,7 +1446,7 @@ theorem abload_no_step : ¬ ∃ acc r' m', AtomicStep ctxA abload (SemTestsVolat
       | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet | cplx => cases hk
 
 theorem atomic_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
-    Step L2 E log (.expr abload .discard k actA [] (SemTestsVolatile.bmem (fixTy aBoolTy) [])) none .wrong :=
+    Step L2 E log (.expr abload .discard k actA [] (SemTestsVolatile.bmem (fixTy aBoolTy))) none .wrong :=
   .atomicUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ (fun h => by cases h)
     (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) abload_no_step rfl
 
@@ -1456,7 +1456,7 @@ def avBoolTy : QualType := .mk (.atomic (.int .bool) 1 1) { volatile := true } n
 def avbload : RExpr := .op (.atomicLoad (lv avBoolTy) .seqCst false) SemTestsVolatile.boolTy [.loc (.blk 0 0) []]
 
 theorem avbload_no_step :
-    ¬ ∃ ev r' m', AtomicVolStep L2 actA avbload (SemTestsVolatile.bmemAt 0x1002 (fixTy avBoolTy) [(0, 1)]) ev r' m' := by
+    ¬ ∃ ev r' m', AtomicVolStep L2 actA avbload (SemTestsVolatile.bmemAt 0x1002 (fixTy avBoolTy)) ev r' m' := by
   rintro ⟨ev, r', m', h⟩
   cases h with
   | load _ hs _ _ =>
@@ -1469,7 +1469,7 @@ theorem avbload_no_step :
         cases hr
         simp only [SemTestsVolatile.bmemAt, SemTestsVolatile.bmem, Mem.update] at hb
         simp at hb; subst hb
-        change Mem.Decode (SemTestsVolatile.bmemAt 0x1002 (fixTy avBoolTy) [(0, 1)]) .bool [.frag (.blk 1 0) 0] _ _ at hd
+        change Mem.Decode (SemTestsVolatile.bmemAt 0x1002 (fixTy avBoolTy)) .bool [.frag (.blk 1 0) 0] _ _ at hd
         generalize hk : Chunk.bool = c at hd
         cases hd with
         | bool he hi hv =>
@@ -1486,7 +1486,7 @@ _Bool` holds a byte of a pointer to block 1, so its value depends on
 where block 1 is; placed at `0x1002`, the byte is 2, no `_Bool` value
 (6.2.6.1p5), so the `seq_cst` load, valid in its order, is undefined. -/
 theorem atomic_vol_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
-    Step L2 E log (.expr avbload .discard k actA [] (SemTestsVolatile.bmem (fixTy avBoolTy) [(0, 1)])) none .wrong :=
+    Step L2 E log (.expr avbload .discard k actA [] (SemTestsVolatile.bmem (fixTy avBoolTy))) none .wrong :=
   .atomicVolUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ rfl
     (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) avbload_no_step rfl
 
@@ -2449,7 +2449,7 @@ theorem callInVol_atomic_param (log : List Event) :
         exact ⟨by decide, by decide, by decide, .inr rfl⟩
       · simp [h5, h3] at hb
   have hs₁ : Mem.Initialise (mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
-      ((mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) (.object true) .unit false).1.update 5 (Mem.setBytes { parBlk 1 (LGv.declTy 0 vaIntTy) with volatile := [(0, 4)] } 0 ((bytesOfInt 4 1).map .int))) :=
+      ((mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (LGv.declTy 0 vaIntTy)) 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   exact ⟨_, _, _, .callInVol trivial ht (by decide) .nil
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
