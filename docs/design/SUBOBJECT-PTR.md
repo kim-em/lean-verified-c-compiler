@@ -679,8 +679,8 @@ S0 onward waits for 3d to merge:
   repairing.
 
 C17-PROFILE's PR 4 (the `AByte` redesign) waits for S0, the separation
-from the spike. S1 should land before PR 4 starts its proof repair *(pending
-ruling Q8)*. 3c (#1008) must have merged too: S4 reads `WritableAt`.
+from the spike. S0 and S1 land right after 3d, then S2 runs in parallel with PR 4
+(ruling Q8). 3c (#1008) must have merged too: S4 reads `WritableAt`.
 
 ### 10.2 Other in-flight work
 
