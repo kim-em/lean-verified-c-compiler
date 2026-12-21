@@ -87,7 +87,7 @@ consequences:
 2. **Missing undefined behaviour** (more defined than C17). Row bounds,
    member-array bounds, decays of non-existent arrays, members through
    loaded pointers (c17-14, c17-17, c17-98, c17-100, c17-104, c17-108,
-   and c17-160 once #885 adds it, section 10.2), and qualifier checks that fall back to "every leaf"
+   and c17-160, which #885 adds before S2b, section 10.2), and qualifier checks that fall back to "every leaf"
    (C17-PROFILE section 4.3; c17-6, c17-15; this design narrows the
    qualifier part to ordinary accesses, section 5.2).
 3. **Blocked optimisations.** Field-sensitive alias analysis, SROA of
@@ -343,9 +343,9 @@ element's path, and one past the end designates no object.
   which is what today's `Ptr.blk b off` has. A member selected through
   a whole base keeps the whole block's bound, as today, and gets a
   fresh-root designation for the attribute checks (section 3.2, ruling
-  Q-K). One consuming rule does not behave as today: a whole fixed-array
-  designator's decay asks #885's 0 bytes, where today's rule asks its
-  extent (case (c), section 3.2).
+  Q-K). A whole fixed-array designator's decay asks #885's 0 bytes
+  (case (c), section 3.2), as main does once #885 has merged, which S2b
+  requires (Q-M).
 
 **Equality and placement.** `PlaceCon`, `locOf`, `Consistent`,
 `PlaceWith`, `MayAlias`, `ptrAddr`, `LivePtr`, `PtrToInt` and `Aligned`
@@ -727,8 +727,11 @@ object. From S2b each asks that the composite `[off, off + size)` lie
 within the designator's bound (for `Red.bfMember`, as `RedUB.bitFieldAt`
 and `BFRedex` do today, only for a non-volatile field, with
 `RedUB.bitFieldAt` as its failure rule; a volatile field's designator
-reduces unchecked and its base is judged at the access by `BFAt`, as
-today, pinned separately from the non-volatile timing fixture), and keeps today's block checks (alive,
+reduces unchecked, as today; the volatile bit-field access that would
+follow has no rule in the model (`Red.bfLoad`, the stores, `BFRedex` and
+`RedUB.volBitField` need a non-volatile lvalue) and stays outside it, so
+the volatile case is a designator-only timing control, and `BFAt` is
+exercised at an access through a supported non-volatile field), and keeps today's block checks (alive,
 an object, within the block, alignment as today). S2a pins the failure
 timing of the bit-field designator, which becomes a redex of its own:
 for `p->f = g()` with a null or short base and a `g` that emits an event
@@ -790,13 +793,12 @@ separately. Both routes are in S2b's obligations and corpus list.
   none, in which case the bound is empty, `[off, off]`, and no row can be
   accessed). That fit premise (N4) is separate
   from the location probe, whose byte count is the table's below and
-  can be 0 after #885. The result is a fresh root over one span, `[off,
+  can be 0. The result is a fresh root over one span, `[off,
   hi)` with `hi = off + ext` for a complete type and `hi = r.hi` for an
-  incomplete one, so the metadata is the same in either merge order
-  with #885, and the IR computes it from the type and the dimension
+  incomplete one, and the IR computes it from the type and the dimension
   operands alone, never from the probe; S2b pins a bounded, unresolved
   `int[4]` view, and an `int [][2]` view at the start of a 4-byte bound
-  (no whole row: an empty bound), in both orders: `des' = ⟨off, hi, u, T[k], [],
+  (no whole row: an empty bound): `des' = ⟨off, hi, u, T[k], [],
   true, false, some r, false⟩`, `k` the elements of the span, and `bound' =
   [off, off + k * size T)`;
 - (c) otherwise (`s.bound = none`: a whole or widened pointer): #885's
@@ -823,19 +825,19 @@ misaligned one (an `int (*)[2]` from a misaligned `void *`) stay
 undefined, through the decay's `RedUB` rule. That location probe is
 checked against the block only, as today, never against the pointer's
 bound: the bound enters a decay only through case (b)'s structural fit.
-So the `int [][2]` view over a 4-byte bound of an 8-byte block passes
-the probe in both merge orders with #885 (8 bytes before, 0 after) and
-gets the empty bound in both. Only the byte count the probe asks
-changes, and it is stated here once (the final rule, from S2c; section
-10.2 gives the stages before it):
+So the `int [][2]` view over a 4-byte bound passes the probe and gets
+the empty bound. S2b requires #885 to have merged *(ruling Q-M)*, so
+every request below is the post-#885 one. Only the byte count the probe
+asks changes, and it is stated here once (the final rule, from S2c;
+section 10.2 gives the stage before S2c):
 
 | Case | Bytes asked |
 |---|---|
 | (a) | 0 |
-| (b) | `total`: `decayExtent`'s request, unchanged and classified as today by `runtimeArray`: the fixed size of a type with no run-time dimension (the decay of `a` in `int (*a[2])[n]` is fixed, its element being a pointer); the run-time size of a variably modified array from the saved bounds; for an incomplete array of run-time rows (`*p` for `int (*p)[][n]`) one row's run-time size; for an incomplete array of fixed rows, 0 only for `decayExtent`'s syntactic case, a member designator (`p->rows`), and otherwise, before #885, `arrayExtent`'s request, one row (`*p` for `int (*p)[][2]` asks 8 bytes), and after #885 its rule. So case (b) asks exactly what main asks at that point, in either merge order. The dimension vector is used to resolve (case (a)) and for case (b)'s structural extent, never for the probe's byte count, which comes from `decayExtent`. S2b pins both shapes, and the direct-member and indirect designators separately |
-| (c) | #885's, discriminated by `runtimeArray` as in (b): for a run-time array, `decayExtent`'s run-time size (for an incomplete array of run-time rows, `int [][n]`, one row's run-time size); 0 for any other type, a variably modified one with a fixed extent included (an array of two pointers to `int[n]`, 6.7.6p3). S2b pins case (c) as well as case (b) for that array-of-pointers shape |
+| (b) | `total`: `decayExtent`'s request, unchanged and classified as today by `runtimeArray`: the fixed size of a type with no run-time dimension (the decay of `a` in `int (*a[2])[n]` is fixed, its element being a pointer); the run-time size of a variably modified array from the saved bounds; for an incomplete array of run-time rows (`*p` for `int (*p)[][n]`) one row's run-time size; for an incomplete array of fixed rows, #885's rule (0 bytes). So case (b) asks exactly what main asks after #885. The dimension vector is used to resolve (case (a)) and for case (b)'s structural extent, never for the probe's byte count, which comes from `decayExtent`. S2b pins both shapes, and the direct-member and indirect designators separately |
+| (c) | #885's, as main asks it, discriminated by `runtimeArray` as in (b): for a run-time array, `decayExtent`'s run-time size (for an incomplete array of run-time rows, `int [][n]`, one row's run-time size); 0 for any other type, a variably modified one with a fixed extent included (an array of two pointers to `int[n]`, 6.7.6p3). S2b pins case (c) as well as case (b) for that array-of-pointers shape |
 | an unresolved ambiguous base | 0, fixed or variably modified, judged by `ZeroPick` (below; ruling R4.A) |
-| an element type of size 0 (GNU `int a[2][0]`) | today's `decayExtent` request, unchanged, except that an unresolved ambiguous base takes the row above (0 bytes) first; the request is validated against the block only, not against the pointer's bound (a designated array of zero-size elements can have an empty bound, while a run-time array's probe asks at least one byte), and the result is `PtrSub.whole`, or the sticky designation kept with
+| an element type of size 0 (GNU `int a[2][0]`) | main's `decayExtent` request after #885, unchanged, except that an unresolved ambiguous base takes the row above (0 bytes) first; the request is validated against the block only, not against the pointer's bound (a designated array of zero-size elements can have an empty bound, while a run-time array's probe asks at least one byte), and the result is `PtrSub.whole`, or the sticky designation kept with
 `bound = none` when case (a′) applies (section 3.8). S2b pins a bounded input, `*p` for `p` a round trip of `&s.a` through `void *` to `int (*)[n][0]` with `n == 2`, `struct { int a[2][0]; int tail; } s`, whose block holds the probe byte |
 
 Separately from validating the location, a variably modified `T`'s
@@ -1064,7 +1066,14 @@ below, by its existing conversion route, and can keep a designation:
    (6.3.2.3p2;
    `castPtr`, `addsQuals`, and a conversion that drops qualifiers): `s` is
    kept, `part` included. So `(int *)&u.v` still designates the volatile
-   `u.v`.
+   `u.v`. For a variably modified pointee, the case is chosen by the
+   evaluated dimension vectors (section 3), not by `tyCompat`, which
+   matches a variable length with any fixed length: case 2 applies only
+   when every evaluated dimension of the destination equals the source's
+   designated shape (an unevaluated one matching any), and otherwise
+   case 4. So `(int (*)[n])a` for `int a[2][3]` keeps the bound when `n
+   == 3` and widens when `n == 2`; S2a pins both, asserting the metadata
+   right after the cast.
 3. **To `void`** (6.3.2.3p1): `⟨none, s.des with part := false⟩`, with
    `chr` unchanged.
    This is why `memcpy(d, a, sizeof a)` works (section 3.7).
@@ -1087,8 +1096,10 @@ below, by its existing conversion route, and can keep a designation:
    If `d.chr` is not set:
    - `R` is `B`, the object `d` designates at `off`: `⟨Des.boundOf d R,
      s.des⟩`, a round trip back to the pointer's own object;
-   - `R` is the one-past position: in object mode, `⟨Des.boundOf d B,
-     s.des⟩` for the object it is one past; in elements mode, where no
+   - `R` is the one-past position: `Des.resolve` returns it as an
+     endpoint result carrying the object or array whose end it matched
+     (no `B` exists there). In object mode, `⟨Des.boundOf d O, s.des⟩`
+     for that object `O`, scalar or array-typed; in elements mode, where no
      element witnesses the position, `⟨Des.extentOf d A, s.des⟩` for the
      array `A` at `d.path`. So for `struct { int a[2][3]; int tail[3]; }
      s`, `int (*q)[3] = (void *)(s.a + 2)` is bounded by `s.a`: `q - 2`
@@ -1236,7 +1247,9 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   `CasWriteBack`) copy the original fragments unchanged; and an asm
   operand read (`AsmArgs`). `Red.vaArgReg` and `Red.vaArgOvf` keep their
   own rule above, and the qualifier checks are unchanged. S2a pins a
-  pointer atomic RMW (`cell += 0` on `_Atomic(struct S *) cell`) in C,
+  pointer atomic RMW (`cell += 0` on `_Atomic(struct S *) cell`, seeded
+  with the fragments of an initial-member `struct H *` so the reload
+  rebases; the value used and written is asserted) in C,
   the returned old pointer of a constructed IR `armw.xchg` (the IR has
   no pointer arithmetic RMW; its parity passes to the PR that lowers
   it), and both write-back routes. In the IR, `load` and
@@ -1295,7 +1308,13 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
 
   S2a proves each contract's precondition, its success and its failure,
   invariant under changing only the `PtrSub`s of fragments and values,
-  so S2a's unchanged-definedness claim holds.
+  and relates old contracts to new ones: a new contract is the old one
+  read through the erasure, and the erasure commutes with the old
+  `envView`, operand and history projections (an old state and its new
+  counterpart give the contract equal inputs), as C17-PROFILE section
+  5.2 states for PR 4. So S2a's unchanged-definedness claim holds. S2a
+  pins acceptance and refusal for one contract, comparing a stored
+  pointer's location with an operand's, on related old and new states.
 - When `Mem.norm` resolves an ambiguity, it gives the `.amb` value's
   `sub` for the upper block and `PtrSub.whole` for the lower one
   (section 3.2). `Mem.commit` is unchanged. `Conv.intToPtr` and
@@ -1501,7 +1520,7 @@ Q-K)*; their precision is #1094's.
 | N1 | forming a pointer past a member array, a row, or a non-array object, beyond one past | `s.a + 3` for `struct { int a[2]; int b; } s`, so that `a` is not trailing; `a[0] + 4` for `int a[2][3]`; `&s.a + 2` for `struct { int a, b, c; } s`; the lower edge, `&s.x - 1` for `struct { int w, x; } s`, with the defined control `(s.a + 2) - 1` for the first example's `s`; each evaluated and discarded (a static initialiser's address constant, 6.6p9, keeps `PtrSub.whole` and is not in this row: R5, #1041) | 6.5.6p7, p8, J.2; for a GNU zero-length `int a[0]` that the profile does not treat as flexible (outside C17 by 6.7.6.2p1), `a + 1` is refused by the model's empty range for that extension, read with 6.5.6p8 | c17-14 (formation), c17-17 (row index), c17-98, c17-104 (rows) | S2b |
 | N2 | an access at one past, or beyond, a member array, a row or a non-array member, the pointer's formation being defined | `*(s.a + 2)` for `int a[2]` followed by `int b`; `*(a[0] + 3)` with `a[1][0]` initialised (main reads it; the fixture asserts the old value and that the new failure is the bound's, as for every N1-N5 load example, N5's `s.b[4]` included); `(&s.x)[1]` for `struct { int x; int y; } s` with `y` initialised, where the block-only rule reads `y` and `&s.x + 1` stays formable | 6.5.6p8 (no `*` of one past), J.2 | c17-14, c17-17, c17-98, c17-104 | S2b |
 | N3 | member selection, including a bit-field designator (`BFAt`'s composite resolution), through a pointer one past its array, or with the structure overrunning its bound; and, separately, a complex part formed through a one-past pointer to a complex element (`Red.complexPartLoc`'s probe) | `(&arr[3])->m` and `(&arr[3])->f` for `struct S arr[3]` as a member followed by a member at least `sizeof(struct S)` long, so that main's composite probe succeeds for both the ordinary and the bit-field designator (asserted); `&__real__ *(z + 2)` for a member `double _Complex z[2]` followed by a full `double _Complex` | 6.5.2.3p3, p4, 6.5.6p8 for member and bit-field selection one past; for the overrun arm, 6.3.2.1p1 (an lvalue that does not designate an object) with 6.5.3.2p4 and 6.5.2.3p3, p4 for `->`; for the complex part, GNU's `__real__`/`__imag__` extension read with 6.5.6p8 | no anchor today: S2b first adds the case to c17-14's body and summary row (member selection past a member array's bound), then retires it | S2b |
-| N4 | decay of an array designator one past its bounded array, or overrunning its bound | `*(&s.a2[2])`, that is `s.a2[2]` decayed, for a member `int a2[2][3]` followed by enough members that the block has the bytes | 6.5.6p8, 6.5.3.2p4, 6.3.2.1p3 | c17-104 (decay), c17-160 for bounded pointers in N4 (if #885 has landed) | S2b |
+| N4 | decay of an array designator one past its bounded array, or overrunning its bound | `*(&s.a2[2])`, that is `s.a2[2]` decayed, for a member `int a2[2][3]` followed by enough members that the block has the bytes | 6.5.6p8, 6.5.3.2p4, 6.3.2.1p3 | c17-104 (decay), c17-160 for bounded pointers in N4 | S2b |
 | N5 | a conversion back along the designation is bounded again | `((int *)(void *)&s.a[1])[5]` for `struct { int a[2]; int b[8]; } s`; `(struct S *)(int *)&t.a[1] - 2` for `struct S { int i, j; }` and `struct { long pad[4]; struct S a[2]; } t`, whose `pad` keeps the old `- 2` within the block (both stay inside the block, so today's rule accepts them) | 6.3.2.3p1, p7; 6.5.6p8 | c17-14 (for that pointer) | S2b |
 | N7 | modifying a `const` member through a designation that keeps it, by an ordinary store (scalar, character or typed aggregate; a builtin copy keeps 3c's result, section 5.2) | `*(int *)&u.x = 1` for `union { const int x; int y; }`; `*(struct S *)&u.c = src` for `union { const struct S c; struct S w; }` (the table in section 5.2 gives each case) | 6.7.3p6 | c17-15 (designated cases); c17-6, a copy's case, stays named; c17-7 not retired *(ruling R3)* | S4 |
 | N8 | an access through a non-volatile lvalue of the program to a volatile object whose designation was kept (ordinary accesses only: every builtin consumer keeps 3d's result, section 5.2) | `int *p = (int *)&u.v; *p` | 6.7.3p6 | the anchor 3d adds for its candidate rule (C17-PROFILE 4.3's "designation lost" case); if 3d adds none, S4 first adds the case to c17-6's body and summary row | S4 |
@@ -1571,13 +1590,8 @@ restores the old premise, and the anchor updates, body and summary row
   - c17-104's decay of a whole or widened pointer (case (c)): it asks no
     bytes for an array that is not a run-time array (`runtimeArray`;
     an array of pointers to `int[n]` asks none), and allows the
-    block's end. If #885 has landed first, this is its rule and c17-160
-    names it. If not, S2b brings the rule, and the entry, with case (c).
-    In that case S2b defines more than D4: any whole or widened
-    fixed-array pointer then decays even where the block has fewer bytes
-    left than the array, with no flexible-array reading. For example,
-    `*(int (*)[4])(void *)(buf + 4)` for `_Alignas(int) char buf[8]`
-    decays, and its accesses are judged as usual;
+    block's end. This is #885's rule, which lands before S2b (Q-M), and
+    c17-160 names it;
   - an unresolved ambiguous base's decay asks 0 bytes for a variably
     modified array too, where today it asks the run-time size *(ruling
     R4.A)*. It is named under c17-160 and c17-104 in S2c, and c17-108
@@ -1681,7 +1695,12 @@ shared by ordinary accesses and the asm items' accesses:
    match it falls to case 4. So `sink(*p, u.b.x = 2)` for `struct A *p
    = (struct A *)&u`, `union U { struct A { unsigned x; } a; struct B {
    unsigned char x; } b; } u`, reads `agg u.a` and does not conflict
-   (D3), while `sink(*p, u.a.x = 2)` does; S3 pins both. Without a declared designation, `repr none`,
+   (D3), while `sink(*p, u.a.x = 2)` does; S3 pins both, and two
+   aggregate accesses of different sizes in different alternatives,
+   `sink(u.a, u.b = src)` for `struct B { unsigned x, y; } b`, with a
+   same-alternative control; and two parts of different alternatives,
+   `(__real__ u.a = 2.0) + __real__ u.b` for `union { double _Complex a,
+   b; } u`, with a same-alternative control. Without a declared designation, `repr none`,
    as today.
 4. Otherwise `unknown`: no designation (an environment pointer, a byte
    round trip), a non-unique resolution, or an offset outside the root
@@ -2380,7 +2399,12 @@ with the same functions from the same pointer.
   designator of the same type can ask different counts. S2a's `Narrow`
   for a decay computes the metadata and keeps this erasure. S2b's case
   table changes what C asks, and the IR's decay still does not check, so
-  the asymmetry is kept through every stage.
+  the asymmetry is kept through every stage. It covers case (b)'s
+  structural fit too, from S2b: the IR decay succeeds (with the total
+  metadata) where C's structural fit fails, as for `s.a[2]` decayed for
+  `struct { int a[2][3]; int tail[3]; } s`, where the block-only probe
+  passes. S2b pins C's refusal, the IR's success and the passing probe
+  in one fixture (6.5.6p8, 6.3.2.1p3).
 
   S2a checks each of these against the existing backward simulation,
   which already matches such a C failure by `SilentBad`, and pins a
@@ -2457,9 +2481,10 @@ Lean still accepts `Ptr.blk b off` as a partial application where a
 function `PtrSub → Ptr` is expected, so the mechanical audit also lists
 every use of the constructor as a function.
 
-**The subsingleton stage.** PR S1 adds the field while `PtrSub` has no
-fields (`structure PtrSub` with `PtrSub.whole := ⟨⟩`), so the change
-cannot alter any behaviour:
+**The subsingleton stage.** PR S1 adds the field, to `.blk` and to
+`.amb` alike, while `PtrSub` has no fields (`structure PtrSub` with
+`PtrSub.whole := ⟨⟩`), so the change cannot alter any behaviour, and S2a
+changes no constructor arity:
 - terms become `.blk b off .whole`;
 - patterns become `.blk b off _`;
 - trusted propositions quantify over the sub (`∀ b o s, p ≠ .blk b o s`),
@@ -2490,7 +2515,8 @@ that project a `Ptr` to its `Loc`.
 
 ### 8.1 PR sequence
 
-All of these come after 3d has merged (section 10.1). Each trusted diff
+All of these come after 3d has merged (section 10.1), and S2b also
+after #885 (Q-M, section 10.2). Each trusted diff
 goes to the coordinator as a comment-stripped token diff before pushing.
 Each PR that adds new undefined behaviour runs the corpus gate of section
 10.3 for its rows before it merges.
@@ -2498,7 +2524,7 @@ Each PR that adds new undefined behaviour runs the corpus gate of section
 | PR | Content | Trusted | Untrusted | Size |
 |---|---|---|---|---|
 | S0 | `C/Ptr.lean`: `Ptr`, `AByte`, `BlockId`, `PlaceCon` copied from the spike and used by C; spike untouched; TRUST.md | ~180 added, ~20 changed | ~50 qualification edits | S |
-| S1 | `Loc`; `PlaceCon` over `Loc`; `PtrSub` as a subsingleton; `Ptr.blk b off sub`; every site, mechanically | ~150 | ~3,300 mechanical | M (mechanical) |
+| S1 | `Loc`; `PlaceCon` over `Loc`; `PtrSub` as a subsingleton; `Ptr.blk b off sub` and `Ptr.amb b₁ b₂ i sub`; every site, mechanically | ~150 | ~3,300 mechanical | M (mechanical) |
 | S2a | `Bound`, `Des`, the `.amb` `PtrSub`, `C/PtrSub.lean`'s constructors with `PCtx`; `Profile.flexArrays`, `FlexPolicy`, `Sub`'s and `Leaf`'s policy argument and `Sub.trailElem`, read by no check yet, so the constructors compute their final metadata and S2b need not strengthen S2a's C/IR equality lemmas; `Des.resolve` and `Linked.stepMap`; roots (the IR's `root`; unless VLA.md's PR 2 or 3 lands first, the IR's VLA allocation in VLA.md section 4.1's shape, `Inst.dynAlloc s n dims` installing C's typed `Block.ty`, ruling Q-D), narrowing, conversions, `wholePtr` by location, `envView` and `Val.erase` at every contract and asm boundary; `Red.bfMember`, which keeps the existing checks and adds no commit; no check reads `PtrSub` yet, so C's definedness does not change (the IR's changes only for dynamic slots, which now get C's typed `Block.ty`, and for a misaligned explicit conversion, which `ptrConv` now refuses as C does, section 6); IR annotations and the lowering's per-instruction lemmas; the same-location fixture | ~400 | ~2,000 (lowering, IR, bridge patterns) | L |
 | S2b | the bounds: `PtrAdd`, `Resolve`, member, decay cases (a)-(c), with their `RedUB` rules (N1-N5, D4), now reading the policy S2a computes; the static-initialiser and union-extent entries; IR proofs; per-row tables, retirements, fixtures and mutants | ~150 | ~800 (C progress, IR, fixtures) | M |
 | S2c | the commit: `Red.arrayDecay`'s `ZeroPick` commit (no row: it makes no execution `wrong`), with the ambiguous-decay entry under c17-160; `Red.bfMember` commits nothing (ruling Q-J, #1093); separately, an acceptance change: an unresolved run-time-row decay with live candidates and too few upper bytes, refused today, now passes its zero-byte probe | ~30 | ~200 | S |
@@ -2530,10 +2556,10 @@ grouping.
 |---|---|---|
 | subobject-ptr-bounds (#192) | S2b | N1, N2: bounds by the array (sections 3.3, 3.4); c17-14, c17-17 and c17-98 partly retired |
 | fam-ptr-decay (#157, #300) | S2b | the decay resolves the member by designation (case (a)), and a whole pointer asks no bytes for an array that is not a run-time array (`runtimeArray`, case (c)); D4. The variably modified row routes through a block pointer stay under c17-153 (D4's two remaining routes) |
-| fam-decay (#173, #300) | S2b | the member's decay asks nothing beyond the designation in case (a), which bypasses `decayExtent`, and case (a′) asks case (c)'s request (0 bytes for a fixed row, the run-time size for a run-time row); its syntactic `.member` case stays for case (b) (section 3.2's table), and case (c) uses #885's rule if it has landed, S2b's otherwise |
+| fam-decay (#173, #300) | S2b | the member's decay asks nothing beyond the designation in case (a), which bypasses `decayExtent`, and case (a′) asks case (c)'s request (0 bytes for a fixed row, the run-time size for a run-time row); its syntactic `.member` case stays for case (b) (section 3.2's table), and case (c) uses #885's rule, merged before S2b (Q-M) |
 | char-member-followups (#192) | S3, #1067 | the enclosing-union back-cast (section 3.5, D2); members through loaded pointers (c17-100 stays named: without declared paths they are classified as today); the repr tests for VolRMW's pointer variants, rewritten against `TObj`; the compound and postfix whole-expression traces, as S3's fixtures |
 | designator-commit (#154) | S2a, #1093 | `Red.bfMember` is added in S2a, with no commit; the commit of an ambiguous base, with its consumers and the dead-fragment read repair it needs first, is #1093's (ruling Q-J; c17-112 stays named) |
-| arraydecay-commit (#181) | S2c | `Red.arrayDecay` asks 0 bytes of an unresolved ambiguous base and commits it by `ZeroPick` only when exactly one candidate is valid; with two valid candidates nothing is committed, and c17-108 stays named *(ruling R4.A)*; the zero-byte request for a run-time array updates c17-104 and, if the c17-160 entry is present (added by #885 or by S2b, whichever came first), c17-160 |
+| arraydecay-commit (#181) | S2c | `Red.arrayDecay` asks 0 bytes of an unresolved ambiguous base and commits it by `ZeroPick` only when exactly one candidate is valid; with two valid candidates nothing is committed, and c17-108 stays named *(ruling R4.A)*; the zero-byte request for a run-time array updates c17-104 and, if the c17-160 entry is present (added by #885), c17-160 |
 | #217's bit-field/character interim rule | S3 | N10 |
 | #220's flexible-array layout requirement | not changed | the same-layout requirement of `CompMatch` is about cross-unit compatibility, not provenance; `Des.Decl`'s translation needs only the member correspondence |
 | ledger 182:a's C1 and C2 | S3, #1067 | C1 stays as part of the fallback classification, for touches without declared paths (section 5.1); C2's `slice.pun` lifting is widened in #1067 |
@@ -2573,25 +2599,16 @@ integer-byte round trip giving `PtrSub.whole`.
 
 ### 10.2 Other in-flight work and follow-ups
 
-- **#885** (`decayExtent` gives 0 for non-run-time arrays; c17-160).
-  Either order works. If #885 lands first, S2b's case (c) is its rule,
-  and N4 retires c17-160 for bounded pointers in N4 only. If S2b lands
-  first, S2b brings that rule for case (c), and the c17-160 entry with
-  it, and #885 then has nothing left for non-run-time arrays on a
-  normalised `.blk` pointer. The unresolved ambiguous base is S2c's in
-  either order: until S2c, it asks what main asks at that point (#885's
-  0 if #885 has landed, today's positive request otherwise) and, as
-  main's `Red.arrayDecay` does, records no commit. Case (b)'s probe
-  changes with #885 in either order too: for an indirect incomplete
-  array of fixed rows it asks one row before #885 and 0 after. The PR
-  that lands second makes the change and updates c17-160 for it; S2b
-  pins a bounded `int [][2]` view at the start of a 4-byte block with a
-  4-byte bound, where the one-row probe fails and the zero-byte probe
-  passes, with the verdict expected for each order. So between S2b and S2c, while #885 has not landed, an
-  unresolved fixed-row pointer whose upper block is shorter than the row
-  still fails as today, under c17-104 and c17-108; once #885 has landed,
-  it asks 0 bytes and that shortage alone does not make it fail. S2c then asks 0 and commits by `ZeroPick`
-  (ruling R4.A), whichever of #885 and S2b came first.
+- **#885** (`decayExtent` gives 0 for non-run-time arrays; c17-160)
+  merges before S2b *(ruling Q-M, at the round-20 checkpoint)*: S2b
+  starts from main with #885, its case (c) is #885's rule, every probe
+  of section 3.2's table is the post-#885 request, and N4 retires
+  c17-160 for bounded pointers only. The design specifies no other
+  order. If #885 has not landed when S2b is ready to code, S2b waits and
+  the coordinator is told. Between S2b and S2c, an unresolved ambiguous
+  base asks what main asks after #885 (0 for a fixed array) and, as
+  main's `Red.arrayDecay` does, records no commit; S2c then asks 0 for a
+  variably modified array too and commits by `ZeroPick` (ruling R4.A).
 - **Ledger 182:a's C1 and C2** (the void-ptr agent) land first. S3
   keeps C1 as part of the fallback classification (section 5.1).
 - **#455** is subsumed by S3 and #1067.
@@ -3073,3 +3090,9 @@ Ruled at the round-15 checkpoint (digest item 95):
 - A sticky designation is kept by every conversion but cases 1 and 3,
   and is never rebased: the ancestor rebase of round 14 is dropped
   (section 3.5).
+
+Ruled at the round-20 checkpoint:
+
+- Q-M (sequencing). S2b requires #885 to have merged; the design
+  specifies only the post-#885 probes, and the passages and fixtures for
+  the other merge order are removed (sections 3.2, 10.2).
