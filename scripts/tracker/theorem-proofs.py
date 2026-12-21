@@ -18,8 +18,8 @@ whose program modules are generated: theoremunits.py), that:
 - W is the row's `world` module's `world` (declared there), or `{}`
   without one;
 - the world's start is `.main`, the only start so far, and the row's
-  programs.toml row is run (`run = true`, since its measured run starts at
-  `main`);
+  programs.toml row is linked and run (`link = true`, or a bench workload,
+  and `run = true`, since its measured run starts at `main`);
 - the world's `libc` is the row's resolved `libc`, every function of it
   one with a contract in this revision (`putchar`), and the world has no
   `stdin`: the parts of `Common.WorldFits` decidable without the units,
@@ -41,18 +41,22 @@ whose program modules are generated: theoremunits.py), that:
   `Quot.sound`; `#print axioms`).
 
 The result is one line per statement: PASS, FAIL (the reason is
-printed), or SKIP, for a row whose proofs are not named yet (its
-statement checks) or, but with --gate, whose generated program modules are
-not written on this host (requirement 5: a fetched record is absent; the
-row's own fields, its math and fact, its programs.toml row and its libc,
-are checked first); with --gate a missing prerequisite is a FAIL,
-reported as such.
+printed), or SKIP, for a row whose proofs are not named yet (a draft:
+every check above but the proofs' own) or, but with --gate, whose
+generated program modules are not written on this host or, with
+--replayed, not validated by the replay before it (requirement 5: a
+fetched record is absent; what needs no Lean, that a row with proofs
+names its math and fact, its programs.toml row and its libc, is checked
+first, the math closure and the Lean checks after); with --gate a missing
+prerequisite is a FAIL, reported as such. A generated row is probed
+through its own modules, not the TrackerTheoremsGen root.
 
-  theorem-proofs.py [--toml PATH] [--gate]
+  theorem-proofs.py [--toml PATH] [--gate] [--replayed FILE]
 
 Exit status 1 if any statement fails, 2 on a usage or input error.
 """
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -321,9 +325,18 @@ def programs_rows():
     return {q.get("name"): q for q in tomlsubset.load(PROGRAMS).get("program", []) if isinstance(q, dict)}
 
 
-def row_verdicts(r, q, gate):
+def runnable(q):
+    """Whether the programs.toml row `q` is built linked and run, as
+    collect.py builds it: a bench workload is always linked."""
+    return q is not None and bool(q.get("run")) and ("bench" in q or bool(q.get("link")))
+
+
+def row_verdicts(r, q, gate, replayed=None):
     """[(kind, statement, proof, reason)] for the row `r` (its programs.toml
-    row `q`): kind PASS, FAIL or SKIP."""
+    row `q`): kind PASS, FAIL or SKIP. REPLAYED, if given, is the set of
+    generated rows the replay before this check validated
+    (theorem-ast.py --replayed-out): a generated row outside it is a
+    missing prerequisite, whatever files TrackerTheorems/Generated/ holds."""
     ns, stmts, proofs = r["namespace"], r["statements"], r["proofs"]
     n = len(stmts)
 
@@ -333,14 +346,19 @@ def row_verdicts(r, q, gate):
     # row a SKIP: the row's own fields and its programs.toml row.
     if proofs and "math" not in r:
         return all_("FAIL", "a row with proofs names its math module and fact (math, fact)")
-    if q is None or not q.get("run"):
-        return all_("FAIL", "the program's programs.toml row is not run (run = true), as a hosted start's must be")
+    if not runnable(q):
+        return all_("FAIL", "the program's programs.toml row is not linked and run (link = true, run = true), as a"
+                            " hosted start's must be")
     unsupported = [x for x in r["libc"] if x not in SUPPORTED_LIBC]
     if unsupported:
         return all_("FAIL", f"the row's libc lists {', '.join(unsupported)}, with no contract in this revision"
                             f" (WorldFits: {', '.join(SUPPORTED_LIBC)} only)")
     gen = theoremunits.is_generated(r, q)
     absent = [a for a in r["asts"] if gen and not os.path.isfile(os.path.join(REPO, a))]
+    if gen and replayed is not None and r["program"] not in replayed:
+        why = ("its generated program modules were not replayed on this host (scripts/tracker/theorem-ast.py"
+               " --replay did not pass it)")
+        return all_("FAIL" if gate else "SKIP", ("a missing prerequisite: " if gate else "") + why)
     if absent:
         why = (f"its generated program modules are not written on this host ({', '.join(absent)}): fetch the"
                " record and run scripts/tracker/theorem-ast.py --replay")
@@ -349,7 +367,9 @@ def row_verdicts(r, q, gate):
         _, why = run_probe(closure_text(module_of(r["math"])))
         if why:
             return all_("FAIL", why)
-    imports = ["TrackerTheorems"] + (["TrackerTheoremsGen"] if gen else [])
+    # A generated row is probed through its own closure, not the umbrella
+    # TrackerTheoremsGen, which also needs every other generated row's units.
+    imports = ["TrackerTheorems"] + (theoremunits.row_modules(r) if gen else [])
     world_module = module_of(r["world"]) if "world" in r else None
     out = []
     for k in range(n):
@@ -368,7 +388,17 @@ def main(argv):
     ap.add_argument("--toml", default=THEOREMS)
     ap.add_argument("--gate", action="store_true",
                     help="the merge gate's host: a missing prerequisite (a generated module) is a FAIL")
+    ap.add_argument("--replayed", metavar="FILE",
+                    help="theorem-ast.py --replayed-out's file: only the generated rows it lists are checked")
     a = ap.parse_args(argv)
+    replayed = None
+    if a.replayed:
+        try:
+            with open(a.replayed, encoding="utf-8") as f:
+                replayed = set(json.load(f)["rows"])
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"theorem-proofs: {a.replayed}: {e}", file=sys.stderr)
+            return 2
     try:
         rows = load_rows(a.toml)
         progs = programs_rows()
@@ -378,7 +408,7 @@ def main(argv):
     status = 0
     for r in rows:
         prog, ns = r["program"], r["namespace"]
-        for kind, stmt, proof, why in row_verdicts(r, progs.get(prog), a.gate):
+        for kind, stmt, proof, why in row_verdicts(r, progs.get(prog), a.gate, replayed):
             what = f"{ns}.{proof} as a proof of {ns}.{stmt}" if proof else f"the statement {ns}.{stmt}"
             if kind == "FAIL":
                 print(f"FAIL {prog}: {what}: {why}")

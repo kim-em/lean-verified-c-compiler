@@ -192,6 +192,8 @@ def plan(row, p):
         prog = co.Program(p, br, os.path.join(REPO, CACHE_REL))
     except SystemExit as e:  # collect.py's refusal of a malformed row
         raise UnitsError(str(e)) from e
+    if prog.run and not prog.link:
+        raise UnitsError(f"{row['program']}: run = true without link = true: collect.py never launches it")
     asts = row["asts"]
     if len(asts) != len(prog.srcs):
         raise UnitsError(f"{row['program']}: ast names {len(asts)} modules, and the program has {len(prog.srcs)}"
@@ -252,14 +254,12 @@ def source_digest(u):
     return sha256_file(src)
 
 
-def elaborate(u, lean_cc):
-    """The unit's entry of the manifest and its document, compiling it as
-    planned (collect.py's recording_compile and unit_record). Missing or
-    RuntimeError when its source is absent (source_digest)."""
-    src_sha = source_digest(u)
-    co = collect_module()
+def _record(u, lean_cc, co):
+    """One recording compile of the unit as planned: its evidence
+    (collect.py's unit_record, with `digests`) and document."""
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
-        argv = [os.path.join(d, "unit.o") if a == "OBJ" else a for a in u["argv"]]
+        # The object is the planned argv's last operand (`-o OBJ`), by position.
+        argv = u["argv"][:-1] + [os.path.join(d, "unit.o")]
         rc, out, j, _ = co.recording_compile(lean_cc, argv, d)
     if rc != 0:
         raise RuntimeError(f"lean-cc failed on {u['src']} (exit status {rc}):\n{out}")
@@ -271,15 +271,37 @@ def elaborate(u, lean_cc):
         ev = co.unit_record(j, u["src"])
     except ValueError as e:
         raise RuntimeError(f"{u['src']}: {e}") from e
-    # The read files' digests are those just published, sampled again
-    # after the compile: a file that changed while lean-cc read it fails.
-    if sha256_file(os.path.join(REPO, u["src"])) != src_sha or any(
-            co.file_sha256(q) != h for q, h in ev["digests"].items()):
+    return ev, j["unit"]["document"]
+
+
+def elaborate(u, lean_cc):
+    """The unit's entry of the manifest and its document, compiling it as
+    planned (collect.py's recording_compile and unit_record) twice: a
+    discovery compile learns the files the preprocessing reads, and the
+    second, bracketed by samples of those files and of the source, must
+    give the same document, reads and digests (a file replaced after the
+    preprocessor read it and before its digest was taken is seen at one
+    of the samples, or changes the second compile's evidence). Missing or
+    RuntimeError when its source is absent (source_digest); RuntimeError
+    (a FAIL) for a source of this repository that includes a fetched
+    record's file (collect.py's fetched_header, the refusal of this
+    revision)."""
+    co = collect_module()
+    src_sha = source_digest(u)
+    first, _ = _record(u, lean_cc, co)
+    if not u["fetched"] and co.fetched_header(u["src"], first["reads"]):
+        raise RuntimeError(f"{u['src']}: {co.FETCHED_HEADER}")
+    before = {q: co.file_sha256(q) for q in first["digests"]}
+    ev, doc = _record(u, lean_cc, co)
+    after = {q: co.file_sha256(q) for q in first["digests"]}
+    if (source_digest(u) != src_sha or before != first["digests"] or after != first["digests"]
+            or {k: ev[k] for k in ("document_sha256", "reads", "headers", "digests")}
+            != {k: first[k] for k in ("document_sha256", "reads", "headers", "digests")}):
         raise RuntimeError(f"{u['src']} or a file it reads changed while lean-cc compiled it; run again")
     entry = dict(module=u["module"], namespace=u["namespace"], source=u["src"], source_sha256=src_sha,
                  command=command_of(u), document_sha256=ev["document_sha256"], reads=ev["reads"],
                  headers=ev["headers"])
-    return entry, j["unit"]["document"]
+    return entry, doc
 
 
 def module_text(entry, doc, lean_string, program, k, n):
@@ -326,10 +348,12 @@ def _table(name, keys, e):
         v = e[k]
         if isinstance(v, list):
             out.append(f"{k} = [")
-            out.extend(f"  {json.dumps(x)}," for x in v)
+            out.extend(f"  {json.dumps(x, ensure_ascii=False)}," for x in v)
             out.append("]")
         else:
-            out.append(f"{k} = {json.dumps(v)}")
+            # Characters as themselves (a supplementary-plane one is no
+            # surrogate pair, which tomlsubset reads as two characters).
+            out.append(f"{k} = {json.dumps(v, ensure_ascii=False)}")
     return out + [""]
 
 
@@ -461,22 +485,74 @@ def read_manifest(tomlsubset, path=None):
     return programs, units, text
 
 
-def headers_here(entry):
-    """The headers of `entry` whose digest on this host differs (the
-    frontend's own, `<cfrontend-include>/`, come with lean-cc and are
-    compared through the reads)."""
+def dependencies(entry):
+    """The unit's recorded dependencies, [(kind, sha256, name)], from its
+    read files and its system headers: "host" (an absolute path, the
+    replay host's), "cache" (a fetched record's file, `.cache/bench/...`),
+    "frontend" (`<cfrontend-include>/`, which comes with lean-cc and is
+    compared through the compile) or "repo" (a file of this repository,
+    by its path relative to the repository's root)."""
     out = []
-    for line in entry["headers"]:
-        sha, p = line.split("  ", 1)
-        if p.startswith("<cfrontend-include>/"):
-            continue
-        try:
-            ok = sha256_file(p) == sha
-        except OSError:
-            ok = False
-        if not ok:
-            out.append(p)
+    for line in entry["reads"] + entry["headers"]:
+        sha, name = line.split("  ", 1)
+        kind = ("frontend" if name.startswith("<cfrontend-include>/") else "host" if os.path.isabs(name)
+                else "cache" if name.startswith(CACHE_REL + "/") else "repo")
+        out.append((kind, sha, name))
     return out
+
+
+def changed(entry, kinds):
+    """The dependencies of `entry` of the given kinds whose digest here
+    differs (or which are absent), names resolved from the repository's
+    root, sorted."""
+    out = set()
+    for kind, sha, name in dependencies(entry):
+        if kind in kinds:
+            try:
+                ok = sha256_file(os.path.join(REPO, name)) == sha
+            except OSError:
+                ok = False
+            if not ok:
+                out.add(name)
+    return sorted(out)
+
+
+def headers_here(entry):
+    """The host files of `entry` (absolute paths in its read files and its
+    system headers, macro-only headers included) whose digest on this host
+    differs: whether the host can replay it."""
+    return changed(entry, ("host",))
+
+
+def owned_by(path, program, namespace):
+    """Whether the file PATH is a generated module of the row PROGRAM's
+    unit NAMESPACE (module_text's title line and namespace), so a replay
+    of that row may remove it."""
+    if not os.path.isfile(path) or os.path.islink(path):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return False
+    title = re.compile(rf"^# {re.escape(program)}, unit \d+ of \d+: the program \(generated; do not edit; not"
+                       r" committed\)$", re.M)
+    return bool(title.search(text)) and f"\nnamespace {namespace}\n" in text and \
+        f"\nend {namespace}\n" in text
+
+
+def row_modules(row):
+    """The Lean modules of a generated row's own closure, for its build,
+    probes and audit: its generated units' modules and every tracked
+    `.lean` module in its statement file's directory (the statements,
+    world, model, math and proofs)."""
+    mods = [m[: -len(".lean")].replace("/", ".") for m in row["asts"]]
+    d = os.path.dirname(row["file"])
+    try:
+        names = sorted(n for n in os.listdir(os.path.join(REPO, d)) if n.endswith(".lean"))
+    except OSError:
+        names = []
+    return mods + [f"{d}/{n}"[: -len(".lean")].replace("/", ".") for n in names]
 
 
 # The parts of a generated module a regeneration of its row may change:

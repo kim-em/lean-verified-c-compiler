@@ -24,15 +24,20 @@ preprocessor read (a header of macros only, as glibc's features.h, is
 not among them), so a host can match the list and still give another
 unit: the check then fails, and names this as a possible cause.
 
-  theorem-ast.py [--lean-cc PATH] [--check | --replay [--gate]] [PROGRAM...]
+  theorem-ast.py [--lean-cc PATH] [--check | --replay [--replayed-out FILE]]
+                 [--gate] [PROGRAM...]
 
 A row whose program modules are generated (several units, or a fetched
 record's: scripts/tracker/theoremunits.py) is checked against the
-committed manifest TrackerTheorems/Generated.toml instead (units_main);
---replay checks as --check does and then writes exactly the modules it
-validated, for the build, proof check and audit that follow (tests/run.sh,
-theorems); --gate, on the merge gate's replay host, makes a missing
-prerequisite (a record not fetched, other system headers) a FAIL.
+committed manifest TrackerTheorems/Generated.toml instead (units_main,
+which gives the order of its checks); --replay checks as --check does
+and then writes exactly the modules it validated, removing every other
+generated row's own modules, for the build, proof check and audit that
+follow (tests/run.sh, theorems); --replayed-out writes the rows and
+modules it validated, as JSON, for those steps; --gate, on the merge
+gate's replay host, makes a missing prerequisite (a record not fetched,
+other files of this host, and for a committed row other system headers)
+a FAIL, reported as such. --check and --replay exclude each other.
 
 With --check, nothing is written: each module is compared with what
 would be written, and the result is one line per row, PASS, FAIL (the
@@ -158,7 +163,7 @@ def load_rows():
             raise InputError(f"{r['program']}: {r['ast']}: a committed program module is not under"
                              f" {theoremunits.GENERATED}, which git ignores")
         if p is not None and "bench" not in p:
-            out.append(dict(r, src=repo_source(r["program"], p), defs=[]))
+            out.append(dict(r, ast=r["asts"][0], src=repo_source(r["program"], p), defs=[]))
             continue
         bench = p.get("bench") if p is not None else None
         if not (isinstance(bench, list) and len(bench) == 1 and isinstance(bench[0], str) and bench[0] in ws):
@@ -168,7 +173,9 @@ def load_rows():
         srcs = w["srcs"]
         if len(srcs) != 1 or srcs[0][0] != "repo" or w.get("incs") or w.get("flags_str"):
             raise InputError(f"{r['program']}: its workload is not one source of this repository with defines only")
-        out.append(dict(r, src=srcs[0][1], defs=list(w.get("defs", []))))
+        # A committed row's one module, whether `ast` is a string or a
+        # one-element list.
+        out.append(dict(r, ast=r["asts"][0], src=srcs[0][1], defs=list(w.get("defs", []))))
     return out
 
 
@@ -401,15 +408,21 @@ def unchanged(r, path, old, src_sha):
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--lean-cc", default=os.path.join(REPO, ".lake", "build", "bin", "lean-cc"))
-    ap.add_argument("--check", action="store_true")
-    ap.add_argument("--replay", action="store_true",
-                    help="--check, and write the generated rows' modules that it validated (units_main)")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--replay", action="store_true",
+                      help="--check, and write the generated rows' modules that it validated (units_main)")
     ap.add_argument("--gate", action="store_true",
                     help="the merge gate's replay host: a missing prerequisite is a FAIL")
+    ap.add_argument("--replayed-out", metavar="FILE",
+                    help="with --replay: write the rows it replayed and their modules (JSON), for the build,"
+                         " proof check and audit that follow")
     ap.add_argument("programs", nargs="*")
     a = ap.parse_args(argv)
     if a.gate and not (a.check or a.replay):
         ap.error("--gate goes with --check or --replay")
+    if a.replayed_out and not a.replay:
+        ap.error("--replayed-out goes with --replay")
     # The committed rows' modules are checked, never written, in a replay.
     a.verify = a.check or a.replay
     # An explicit path is the caller's, not the checkout's (the compile runs
@@ -430,8 +443,21 @@ def main(argv):
     status = 0
     unit_rows = [r for r in rows if r.get("kind") == "units"]
     rows = [r for r in rows if r.get("kind") != "units"]
+    replayed = []
     if unit_rows:
-        status = max(status, units_main(unit_rows, a))
+        st, replayed = units_main(unit_rows, a)
+        status = max(status, st)
+    if a.replayed_out:
+        # Exactly the rows this replay validated and wrote, and their
+        # modules' closures (theoremunits.row_modules): what the build,
+        # the proof check and the audit that follow take, never a scan of
+        # TrackerTheorems/Generated/, which can hold stale files.
+        with open(a.replayed_out, "w", encoding="utf-8") as f:
+            # `complete`: every generated row replayed, so the umbrella
+            # TrackerTheoremsGen, which imports them all, can be built.
+            json.dump({"rows": [x["program"] for x in replayed],
+                       "modules": [m for x in replayed for m in x["modules"]],
+                       "complete": bool(replayed) and len(replayed) == len(unit_rows) and not a.programs}, f)
     for r in rows:
         path = os.path.join(REPO, r["ast"])
         if a.verify:
@@ -477,8 +503,14 @@ def main(argv):
                 if not unchanged(r, path, old, src_now):
                     status = max(status, 1)
                     continue
-                print(f"SKIP {r['program']}: this host's system headers are not those {r['ast']} lists"
-                      f" ({', '.join(diff)}), so its program cannot be reproduced here")
+                why = (f"this host's system headers are not those {r['ast']} lists ({', '.join(diff)}), so its"
+                       " program cannot be reproduced here")
+                if a.gate:
+                    # The merge gate replays every row: a missing prerequisite fails.
+                    print(f"FAIL {r['program']}: a missing prerequisite: {why}")
+                    status = max(status, 1)
+                else:
+                    print(f"SKIP {r['program']}: {why}")
                 continue
         try:
             doc, headers, command, src_sha = elaborate(r, a.lean_cc)
@@ -529,31 +561,54 @@ def main(argv):
 
 def units_main(rows, a):
     """theorem-ast.py for the rows whose program modules are generated
-    (theoremunits.py). In a check (--check, or --replay) each row is
+    (theoremunits.py): (exit status, the rows replayed, each
+    {"program", "modules"}). In a check (--check, or --replay) each row is
     compared with the committed manifest, never regenerated, in this order:
-    its build (the `[[program]]` table) and the fields no host changes (its
-    units' modules in order, namespaces, sources, commands, and the
-    sources' digests now); then whether this host can replay it (its
-    fetched record in the configured cache, verified by bench/fetch.sh
-    --verify-only, and the system headers the manifest lists); then each
-    unit is compiled and its document, read files and system headers
-    compared. The verdict is PASS; FAIL (a mismatch, a source of this
-    repository that is absent, a record that does not verify, or a row of
-    a kind not replayed yet, such as one with a generation step); or SKIP,
-    for a missing prerequisite (a record not fetched, or this host's
-    system headers not those the manifest lists), which with --gate is a
+    1. what no host changes: its build (the `[[program]]` table), its units'
+       modules in order, namespaces, sources and commands, the digests of
+       its sources of this repository and of the repository's files its
+       units read (a source of this repository that reads a fetched
+       record's file is refused, the settled refusal of this revision);
+    2. its fetched record: the configured cache spelt as `.cache/bench`
+       and the record verified by bench/fetch.sh --verify-only, then the
+       digests of the record's sources and of its files the units read;
+    3. whether this host can replay it: the host files (absolute paths)
+       the manifest lists, read files and system headers alike, macro-only
+       headers included;
+    4. each unit compiled (twice, theoremunits.elaborate) and its document,
+       read files and system headers compared.
+    The verdict is PASS; FAIL (a mismatch, a source of this repository that
+    is absent, a record that does not verify, or a row of a kind not
+    replayed yet: a generation step, or a source of this repository that
+    includes a fetched record's file); or SKIP, for a missing prerequisite
+    (a record not fetched, or other host files), which with --gate is a
     FAIL reported as such. --check writes nothing, and fails a module that
     exists and is not what it validated; --replay writes exactly the
     modules of each row that passed, from the documents it validated, and
-    removes those of a row that did not (so a later build, proof check and
-    audit see only validated modules). Without either, the modules and the
-    rows' entries of the manifest are regenerated."""
+    removes the modules of a row that did not, where they are that row's
+    own (theoremunits.owned_by); the rows it returns are only those it
+    validated and wrote. Without either, the modules and the rows' entries
+    of the manifest are regenerated."""
     status = 0
+    replayed = []
+
+    def drop(r):
+        """In a replay, a row that did not pass has its modules removed,
+        each only if it is that row's generated module (owned_by)."""
+        if not a.replay or "units" not in r:
+            return
+        for u in r["units"]:
+            path = os.path.join(REPO, u["module"])
+            if theoremunits.owned_by(path, r["program"], u["namespace"]):
+                os.unlink(path)
+                print(f"removed {u['module']} (not validated)")
     try:
         man_programs, man, man_text = theoremunits.read_manifest(tomlsubset)
     except (theoremunits.UnitsError, ValueError, OSError, UnicodeDecodeError) as e:
         print(f"theorem-ast: {e}", file=sys.stderr)
-        return 2
+        for r in rows:
+            drop(r)
+        return 2, []
     new, new_programs = {}, {}
     if a.gate:
         # The gate replays the committed manifest, not a working copy's.
@@ -565,7 +620,8 @@ def units_main(rows, a):
         if head != (man_text.encode("utf-8") if man_text is not None else None):
             for r in rows:
                 print(f"FAIL {r['program']}: {theoremunits.MANIFEST} is not the one committed at HEAD")
-            return 1
+                drop(r)
+            return 1, []
 
     def missing(prog, why):
         nonlocal status
@@ -575,19 +631,8 @@ def units_main(rows, a):
         else:
             print(f"SKIP {prog}: {why}")
 
-    def drop(r):
-        """In a replay, the row's modules are removed when it did not pass:
-        only validated modules are left to build."""
-        if not a.replay or "units" not in r:
-            return
-        for u in r["units"]:
-            path = os.path.join(REPO, u["module"])
-            if os.path.isfile(path) and not os.path.islink(path):
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    generated = f"Written by `scripts/tracker/theorem-ast.py` from `" in f.read()
-                if generated:
-                    os.unlink(path)
-                    print(f"removed {u['module']} (not validated)")
+    def regenerate():
+        return " (regenerate them with scripts/tracker/theorem-ast.py, then fix the proofs)"
     for r in rows:
         prog = r["program"]
         if "unsupported" in r:
@@ -596,32 +641,50 @@ def units_main(rows, a):
             continue
         recorded = [e for e in man if e["program"] == prog]
         recorded_program = [e for e in man_programs if e["program"] == prog]
+        fetched = [u for u in r["units"] if u["fetched"]]
         try:
-            # The prerequisites of a fetched record's units: the fixed
-            # spelling of the configured cache, and the record, verified.
-            if any(u["fetched"] for u in r["units"]):
-                theoremunits.cache_spelling(arrange=not a.check)
-                theoremunits.verify_record(r["record"])
             if a.verify:
-                # What no host changes, before whether this host can replay it.
+                # 1. What no host changes.
                 if recorded_program != [r["program_table"]]:
                     raise RuntimeError(f"its build (defines, arguments, link arguments, stdin, build mode) is not"
-                                       f" the one {theoremunits.MANIFEST} records (regenerate it with"
-                                       f" scripts/tracker/theorem-ast.py)")
+                                       f" the one {theoremunits.MANIFEST} records" + regenerate())
                 fixed = [dict(module=u["module"], namespace=u["namespace"], source=u["src"],
                               command=theoremunits.command_of(u)) for u in r["units"]]
                 if [{k: e[k] for k in fixed[0]} for e in recorded] != fixed:
                     raise RuntimeError(f"its units (their modules in order, namespaces, sources and commands) are"
-                                       f" not those {theoremunits.MANIFEST} records (regenerate them with"
-                                       f" scripts/tracker/theorem-ast.py, then fix the proofs)")
-                shas = [theoremunits.source_digest(u) for u in r["units"]]
-                if shas != [e["source_sha256"] for e in recorded]:
-                    raise RuntimeError(f"a source is not the one {theoremunits.MANIFEST} records (regenerate the"
-                                       f" units with scripts/tracker/theorem-ast.py, then fix the proofs)")
+                                       f" not those {theoremunits.MANIFEST} records" + regenerate())
+                for u, e in zip(r["units"], recorded):
+                    if u["fetched"]:
+                        continue
+                    if theoremunits.source_digest(u) != e["source_sha256"]:
+                        raise RuntimeError(f"{u['src']} is not the source {theoremunits.MANIFEST} records"
+                                           + regenerate())
+                    if any(k == "cache" for k, _, _ in theoremunits.dependencies(e)):
+                        raise RuntimeError(f"{u['src']}: {theoremunits.collect_module().FETCHED_HEADER}")
+                bad = sorted({n for e in recorded for n in theoremunits.changed(e, ("repo",))})
+                if bad:
+                    raise RuntimeError(f"a file of this repository its units read ({', '.join(bad)}) is not the"
+                                       f" one {theoremunits.MANIFEST} records" + regenerate())
+            # 2. The fetched record: the configured cache's fixed spelling,
+            # and the record, verified.
+            if fetched:
+                theoremunits.cache_spelling(arrange=not a.check)
+                theoremunits.verify_record(r["record"])
+            if a.verify:
+                for u, e in zip(r["units"], recorded):
+                    if u["fetched"] and theoremunits.source_digest(u) != e["source_sha256"]:
+                        raise RuntimeError(f"{u['src']} is not the source {theoremunits.MANIFEST} records"
+                                           + regenerate())
+                bad = sorted({n for e in recorded for n in theoremunits.changed(e, ("cache",))})
+                if bad:
+                    raise RuntimeError(f"a fetched file its units read ({', '.join(bad)}) is not the one"
+                                       f" {theoremunits.MANIFEST} records" + regenerate())
+                # 3. Whether this host can replay it.
                 stale = sorted({h for e in recorded for h in theoremunits.headers_here(e)})
                 if stale:
-                    raise theoremunits.Missing(f"this host's system headers are not those {theoremunits.MANIFEST}"
-                                               f" lists ({', '.join(stale)}), so its units cannot be replayed here")
+                    raise theoremunits.Missing(f"this host's files are not those {theoremunits.MANIFEST} lists"
+                                               f" ({', '.join(stale)}), so its units cannot be replayed here")
+            # 4. The compile.
             got = [theoremunits.elaborate(u, a.lean_cc) for u in r["units"]]
         except theoremunits.Missing as e:
             missing(prog, str(e))
@@ -637,8 +700,7 @@ def units_main(rows, a):
         texts = [theoremunits.module_text(e, doc, lean_string, prog, k, n) for k, (e, doc) in enumerate(got)]
         if a.verify and entries != recorded:
             print(f"FAIL {prog}: its units are not those {theoremunits.MANIFEST} records (their documents, read"
-                  " files or system headers differ: regenerate them with scripts/tracker/theorem-ast.py, then fix"
-                  " the proofs)")
+                  " files or system headers differ" + regenerate() + ")")
             status = max(status, 1)
             drop(r)
             continue
@@ -666,6 +728,7 @@ def units_main(rows, a):
         if foreign:
             print(f"FAIL {prog}: {', '.join(foreign)} exists and is not {prog}'s generated module; not overwritten")
             status = max(status, 1)
+            drop(r)
             continue
         for e, text, path in zip(entries, texts, paths):
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -680,6 +743,7 @@ def units_main(rows, a):
             print(f"wrote {e['module']}")
         if a.replay:
             print(f"PASS {prog}: its {n} units are those {theoremunits.MANIFEST} records (written)")
+            replayed.append(dict(program=prog, modules=theoremunits.row_modules(r)))
             continue
         new[prog] = entries
         new_programs[prog] = r["program_table"]
@@ -697,7 +761,7 @@ def units_main(rows, a):
             f.write(theoremunits.manifest_text(progs, out))
         os.replace(tmp, path)
         print(f"wrote {theoremunits.MANIFEST}")
-    return status
+    return status, replayed
 
 
 if __name__ == "__main__":

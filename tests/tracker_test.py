@@ -2578,28 +2578,40 @@ try:
     tpr_ = dict(program="g", namespace="TrackerTheorems.G", asts=["TrackerTheorems/Generated/NoSuch/U.lean"],
                 file="TrackerTheorems/G/Spec.lean", statements=["CSpec", "MachineSpec"], proofs=["c", "m"],
                 libc=["putchar"], math="TrackerTheorems/G/Math.lean", fact="fact")
-    tpv_ = [tpm_.row_verdicts(tpr_, dict(run=True), g_) for g_ in (False, True)]
+    tpv_ = [tpm_.row_verdicts(tpr_, dict(run=True, link=True), g_) for g_ in (False, True)]
     tpn_ = tpm_.row_verdicts({k: v for k, v in dict(tpr_, asts=["TrackerTheorems/Fib/Program.lean"]).items()
-                              if k not in ("math", "fact")}, dict(run=True), False)
+                              if k not in ("math", "fact")}, dict(run=True, link=True), False)
     tpq_ = tpm_.row_verdicts(dict(tpr_, asts=["TrackerTheorems/Fib/Program.lean"]), dict(run=False), False)
     check("theorem-proofs: a generated row whose modules are absent is a SKIP, with --gate a FAIL as a missing"
           " prerequisite; a proved row without math and fact, or whose program is not run, is a FAIL",
           [v_[0] for v_ in tpv_[0]] == ["SKIP", "SKIP"] and "not written on this host" in tpv_[0][0][3]
           and [v_[0] for v_ in tpv_[1]] == ["FAIL", "FAIL"] and tpv_[1][0][3].startswith("a missing prerequisite")
           and [v_[0] for v_ in tpn_] == ["FAIL", "FAIL"] and "math" in tpn_[0][3]
-          and [v_[0] for v_ in tpq_] == ["FAIL", "FAIL"] and "not run" in tpq_[0][3])
+          and [v_[0] for v_ in tpq_] == ["FAIL", "FAIL"] and "not linked and run" in tpq_[0][3])
     # The row's own fields first: an absent generated row without math, not
     # run, or listing a function with no contract in this revision, is a
     # FAIL for that, not a SKIP (P2: drafts and missing modules).
-    tpo_ = [tpm_.row_verdicts({k: v for k, v in tpr_.items() if k not in ("math", "fact")}, dict(run=True), False),
+    tpo_ = [tpm_.row_verdicts({k: v for k, v in tpr_.items() if k not in ("math", "fact")}, dict(run=True, link=True), False),
             tpm_.row_verdicts(tpr_, dict(run=False), False),
-            tpm_.row_verdicts(dict(tpr_, libc=["putchar", "memset"]), dict(run=True), False),
-            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["printf"]), dict(run=True), False)]
+            tpm_.row_verdicts(dict(tpr_, libc=["putchar", "memset"]), dict(run=True, link=True), False),
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["printf"]), dict(run=True, link=True), False)]
     check("theorem-proofs: an absent generated row without math and fact, not run, or whose libc lists a function"
           " with no contract in this revision (a draft too) is a FAIL for that, before any SKIP",
           all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] for t_ in tpo_)
-          and "math" in tpo_[0][0][3] and "not run" in tpo_[1][0][3]
+          and "math" in tpo_[0][0][3] and "not linked and run" in tpo_[1][0][3]
           and "memset, with no contract" in tpo_[2][0][3] and "printf, with no contract" in tpo_[3][0][3])
+    # Round 2: a row run but not linked is not runnable (a bench workload is
+    # linked implicitly); a generated row the replay did not list is a
+    # missing prerequisite whatever files exist.
+    tpl_ = tpm_.row_verdicts(dict(tpr_, asts=["TrackerTheorems/Fib/Program.lean"]), dict(run=True, link=False), False)
+    tpb_ = tpm_.runnable(dict(run=True, bench=["fib"]))
+    tpr2_ = dict(tpr_, asts=["TrackerTheorems/Fib/Program.lean", "TrackerTheorems/Rgb/Program.lean"])
+    tpz_ = [tpm_.row_verdicts(tpr2_, dict(run=True, link=True), g_, replayed=set()) for g_ in (False, True)]
+    check("theorem-proofs: run without link is a FAIL, a bench workload is runnable; a generated row not in the"
+          " replayed set is a SKIP, with --gate a FAIL, though its module files exist",
+          [v_[0] for v_ in tpl_] == ["FAIL", "FAIL"] and "linked and run" in tpl_[0][3] and tpb_
+          and [v_[0] for v_ in tpz_[0]] == ["SKIP", "SKIP"] and "not replayed" in tpz_[0][0][3]
+          and [v_[0] for v_ in tpz_[1]] == ["FAIL", "FAIL"] and tpz_[1][0][3].startswith("a missing prerequisite"))
     # theoremunits.plan: every generated destination is under
     # TrackerTheorems/Generated/ (a repository row's too); a generation step
     # is refused as unsupported; each unit knows whether its source is the
@@ -2654,12 +2666,13 @@ try:
     fentry_ = dict(module=funit_["module"], namespace=funit_["namespace"], source="src/u.c", source_sha256=usha_,
                    command="lean-cc -O1 -c src/u.c", document_sha256="d" * 64, reads=[],
                    headers=[f"{hsha_}  {hdr_}"] if hdr_ else [])
-    frow_ = dict(program="g", units=[funit_], program_table=fprog_, record="repo")
+    frow_ = dict(program="g", units=[funit_], program_table=fprog_, record="repo", file="TrackerTheorems/G/Spec.lean",
+                 asts=[funit_["module"]])
     elab_calls_ = []
 
-    def replay_(manifest_entry, row_=frow_, gate=False, elab_entry=None, head=None):
+    def replay_(manifest_entry, row_=frow_, gate=False, elab_entry=None, head=None, mprog=None):
         with open(os.path.join(frepo_, "TrackerTheorems", "Generated.toml"), "w") as f:
-            f.write(theoremunits.manifest_text([fprog_], [dict(program="g", index=0, **manifest_entry)]))
+            f.write(theoremunits.manifest_text([mprog or fprog_], [dict(program="g", index=0, **manifest_entry)]))
         saved_ = (tam_.REPO, theoremunits.REPO, theoremunits.elaborate, tam_.subprocess)
         tam_.REPO = theoremunits.REPO = frepo_
         theoremunits.elaborate = lambda u, cc: (elab_calls_.append(u["src"]),
@@ -2673,11 +2686,11 @@ try:
         buf_ = io.StringIO()
         try:
             with contextlib.redirect_stdout(buf_):
-                rc_ = tam_.units_main([row_], argparse_.Namespace(check=False, replay=True, gate=gate, verify=True,
-                                                                  lean_cc="lean-cc"))
+                rc_, done_ = tam_.units_main([row_], argparse_.Namespace(check=False, replay=True, gate=gate,
+                                                                         verify=True, lean_cc="lean-cc"))
         finally:
             tam_.REPO, theoremunits.REPO, theoremunits.elaborate, tam_.subprocess = saved_
-        return rc_, buf_.getvalue()
+        return rc_, buf_.getvalue(), [x_["program"] for x_ in done_]
     gmod_ = os.path.join(frepo_, funit_["module"])
     del elab_calls_[:]
     rA_ = replay_(fentry_)
@@ -2709,11 +2722,12 @@ try:
           " neither compiles; differing headers alone are a SKIP (module removed), with --gate a FAIL as a missing"
           " prerequisite; a manifest that is not HEAD's fails the gate; an absent repository source, and a row"
           " with a generation step, are a FAIL; a hand-written file at a module's path is not overwritten",
-          rA_[0] == 0 and rA_[1].startswith("wrote ") and "PASS g:" in rA_[1] and wroteA_
+          rA_[0] == 0 and rA_[1].startswith("wrote ") and "PASS g:" in rA_[1] and wroteA_ and rA_[2] == ["g"]
+          and rI_[2] == [] and rC_[2] == []
           and rI_[0] == 1 and "FAIL g: its units are not those" in rI_[1] and removedI_
-          and rB_[0] == 1 and "FAIL g: a source is not the one" in rB_[1]
-          and rC_[0] == 0 and "SKIP g: this host's system headers" in rC_[1] and removedC_
-          and rD_[0] == 1 and "FAIL g: a missing prerequisite: this host's system headers" in rD_[1]
+          and rB_[0] == 1 and "FAIL g: src/u.c is not the source" in rB_[1]
+          and rC_[0] == 0 and "SKIP g: this host's files are not those" in rC_[1] and removedC_
+          and rD_[0] == 1 and "FAIL g: a missing prerequisite: this host's files" in rD_[1]
           and rDh_[0] == 1 and "is not the one committed at HEAD" in rDh_[1] and no_elab_
           and rE_[0] == 1 and "a source of this repository, is absent" in rE_[1] and "SKIP" not in rE_[1]
           and rU_[0] == 1 and "FAIL g: g: a generation step" in rU_[1]
@@ -2740,6 +2754,109 @@ try:
           " is a SKIP before any compile",
           rF_[0] == 0 and "SKIP g: the record r is not fetched" in rF_[1] and elab_calls_ == []
           and os.path.islink(flink_) and os.path.realpath(flink_) == os.path.realpath(fcache_))
+    # The order (P2 round 2): a fetched row whose cache is missing still
+    # FAILs a changed build, a reordered or missing manifest entry, or a
+    # changed repository source before any cache check; a changed file of
+    # this repository its units read FAILs before a host header can make it
+    # a SKIP; a macro-only host header (in reads, not in headers) absent
+    # here is a missing prerequisite; a source of this repository reading a
+    # fetched record's file is refused; cleanup removes only the row's own
+    # modules; a manifest not HEAD's removes them too.
+    os.environ["BENCH_CACHE"] = os.path.join(work, "no-such-cache")
+    theoremunits._verified.clear()
+    frow_f_ = dict(frow_, record="r", units=[dict(funit_, fetched=True)])
+    try:
+        rG1_ = replay_(fentry_, row_=frow_f_, mprog=dict(fprog_, args_given=True, args=["x"]))
+        rG2_ = replay_(dict(fentry_, module="TrackerTheorems/Generated/G/V.lean"), row_=frow_f_)
+        drv_ = dict(funit_, src="src/u.c", fetched=False)
+        rG3_ = replay_(dict(fentry_, source_sha256="f" * 64), row_=dict(frow_f_, units=[drv_]))
+        rG4_ = replay_(fentry_, row_=frow_f_)
+    finally:
+        if saved_cache_ is None:
+            os.environ.pop("BENCH_CACHE", None)
+        else:
+            os.environ["BENCH_CACHE"] = saved_cache_
+        theoremunits._verified.clear()
+    with open(os.path.join(frepo_, "src", "h.h"), "w") as f:
+        f.write("#define H 1\n")
+    hsha2_ = hashlib.sha256(b"#define H 1\n").hexdigest()
+    repo_read_ = dict(stale_, reads=[f"{'1' * 64}  src/h.h"])
+    rR_ = replay_(repo_read_)
+    macro_ = dict(fentry_, reads=[f"{'2' * 64}  /usr/include/no-such-lvcc-macros.h", f"{hsha2_}  src/h.h"])
+    rM_ = replay_(macro_)
+    rX_ = replay_(dict(fentry_, reads=[f"{'3' * 64}  .cache/bench/r/x.h"]))
+    # Cleanup: a hand-written file carrying the generator's marker, and
+    # another row's generated module at this row's path, are not removed.
+    os.makedirs(os.path.dirname(gmod_), exist_ok=True)
+    marker_ = "-- Written by `scripts/tracker/theorem-ast.py` from `src/u.c`\ndef x := 1\n"
+    with open(gmod_, "w") as f:
+        f.write(marker_)
+    replay_(fentry_, elab_entry=dict(fentry_, document_sha256="e" * 64))
+    with open(gmod_) as f:
+        kept1_ = f.read() == marker_
+    with open(gmod_, "w") as f:
+        f.write(other_h_ := theoremunits.module_text(dict(fentry_, namespace="TrackerTheorems.H.U"), "DOC",
+                                                     tam_.lean_string, "h", 0, 1))
+    replay_(fentry_, elab_entry=dict(fentry_, document_sha256="e" * 64))
+    with open(gmod_) as f:
+        kept2_ = f.read() == other_h_
+    os.remove(gmod_)
+    replay_(fentry_)
+    rDh2_ = replay_(fentry_, gate=True, head=b"")
+    removedH_ = not os.path.exists(gmod_)
+    check("theorem-ast --replay: what no host changes is checked first (a changed build, a manifest entry for other"
+          " modules, a changed repository source FAIL even with the record's cache missing; with all of them right"
+          " the missing record is a SKIP); a changed repository file the units read FAILs before a differing host"
+          " header; an absent macro-only host header is a SKIP; a repository source reading a fetched file is"
+          " refused; cleanup removes only the row's own module (not a hand-written file with the generator's"
+          " marker, nor another row's module), and does so when the manifest is not HEAD's",
+          rG1_[0] == 1 and "FAIL g: its build" in rG1_[1]
+          and rG2_[0] == 1 and "FAIL g: its units (their modules in order" in rG2_[1]
+          and rG3_[0] == 1 and "FAIL g: src/u.c is not the source" in rG3_[1]
+          and rG4_[0] == 0 and "SKIP g: the bench cache" in rG4_[1]
+          and rR_[0] == 1 and "a file of this repository its units read (src/h.h)" in rR_[1]
+          and rM_[0] == 0 and "SKIP g: this host's files" in rM_[1] and "no-such-lvcc-macros.h" in rM_[1]
+          and rX_[0] == 1 and "includes a fetched record's file is not supported" in rX_[1]
+          and kept1_ and kept2_ and rDh2_[0] == 1 and removedH_)
+    # A committed row under --gate (P1 round 2): a host header that differs
+    # is a SKIP without --gate and a FAIL with it, as a missing prerequisite;
+    # and a committed row whose ast is a one-element list is replayed as its
+    # one module (P2 round 2).
+    real_sha_ = tam_.sha256_file
+    tam_.sha256_file = lambda p_: ("0" * 64 if p_.startswith("/usr/") else real_sha_(p_))
+    try:
+        cg_ = []
+        for args_ in (["--replay", "rgb"], ["--replay", "--gate", "rgb"]):
+            buf_ = io.StringIO()
+            with contextlib.redirect_stdout(buf_):
+                cg_.append((tam_.main(args_), buf_.getvalue()))
+    finally:
+        tam_.sha256_file = real_sha_
+    tlist_ = os.path.join(work, "theorems-list.toml")
+    with open(tam_.THEOREMS, encoding="utf-8") as f:
+        ttext_ = f.read()
+    with open(tlist_, "w", encoding="utf-8") as f:
+        f.write(ttext_.replace('ast = "TrackerTheorems/Rgb/Program.lean"', 'ast = ["TrackerTheorems/Rgb/Program.lean"]'))
+    saved_t_ = tam_.THEOREMS
+    tam_.THEOREMS = tlist_
+    try:
+        lrow_ = [r_ for r_ in tam_.load_rows() if r_["program"] == "rgb"][0]
+    finally:
+        tam_.THEOREMS = saved_t_
+    check("theorem-ast: a committed row whose host header differs is a SKIP, and under --gate a FAIL as a missing"
+          " prerequisite; a committed row's one-element ast list is its one module",
+          cg_[0][0] == 0 and "SKIP rgb: this host's system headers" in cg_[0][1]
+          and cg_[1][0] == 1 and "FAIL rgb: a missing prerequisite: this host's system headers" in cg_[1][1]
+          and ttext_.count('ast = "TrackerTheorems/Rgb/Program.lean"') == 1
+          and lrow_["ast"] == "TrackerTheorems/Rgb/Program.lean")
+    # The manifest keeps a supplementary-plane character as itself, in an
+    # argument and in a path, and reads it back (P2 round 2).
+    mprog_u_ = dict(mprog_, args_given=True, args=["\U0001F326", "a\u00e9"])
+    munit_u_ = [dict(munit_[0], source=".cache/bench/r/\U0001F326.c"), munit_[1]]
+    mtext_u_ = theoremunits.manifest_text([mprog_u_], munit_u_)
+    check("theoremunits: the manifest writes and reads back supplementary-plane characters in arguments and paths",
+          "\\ud83c" not in mtext_u_ and "\U0001F326" in mtext_u_
+          and mread_([mprog_u_], munit_u_)[:2] == ([mprog_u_], munit_u_))
     # theoremunits.owned: a destination is replaced only if it is the same
     # row's generated module.
     gtext_ = theoremunits.module_text(dict(fentry_), "DOC", tam_.lean_string, "g", 0, 1)
@@ -2774,6 +2891,14 @@ try:
           and fpc_.unfixed(".cache/bench/r/a.c") == os.path.join(ROOT, ".cache", "bench", "r", "a.c")
           and collect.read_name("/home/u/.cache/cfrontend/include-0.1.0-ab/stddef.h") == "<cfrontend-include>/stddef.h"
           and collect.read_name("/usr/include/stdio.h") == "/usr/include/stdio.h")
+    check("collect: the repository's root is the fixed path '.'; Make's escapes are decoded and an undecodable"
+          " name refused; a repository source reading a fetched file is flagged, a fetched source is not",
+          fpc_.fixed_path(ROOT) == "."
+          and collect.make_names("x.o: a\\ b.h p$$q.h c\\#d.h \\\n e.h\n") == ["a b.h", "p$q.h", "c#d.h", "e.h"]
+          and collect.make_names("x.o: a\\xb.h\n") is None and collect.make_names("x.o: a$b.h\n") is None
+          and collect.fetched_header("scripts/d.c", ["0" * 64 + "  .cache/bench/r/h.h"])
+          and not collect.fetched_header(".cache/bench/r/a.c", ["0" * 64 + "  .cache/bench/r/h.h"])
+          and not collect.fetched_header("scripts/d.c", ["0" * 64 + "  /usr/include/stdio.h"]))
     good_rec_ = {"unit": {"document": "d", "sha256": hashlib.sha256(b"d").hexdigest()},
                  "config": {"profile": {"std": "c17"}, "codegen": {"optLevel": "O1"}},
                  "source": {"reads": ["/usr/include/stdio.h"], "cpath": "", "cIncludePath": ""},
@@ -4186,7 +4311,7 @@ try:
                  '[ "${OBJMODE:-}" = rec2 ] && [ "$n" -ge 1 ] && sed -i "s/unit document/other document/" "$rec"; '
                  '[ "${OBJMODE:-}" = rec ] && { echo other > "$obj"; exit 0; }; '
                  'else n=$(cat "' + work + '/thm-nobj" 2>/dev/null || echo 0); echo $((n + 1)) > "' + work + '/thm-nobj"; '
-                 '[ "${OBJMODE:-}" = once ] && [ "$n" -ge 1 ] && exit 0; fi\n'
+                 '[ "${OBJMODE:-}" = once ] && [ "$n" -ge 1 ] && exit 0; [ "${OBJMODE:-}" = none ] && exit 0; fi\n'
                  'echo "$*" | sed "s/ -fvcc-ast-record=[^ ]*//; s/ -o [^ ]*//" > "$obj"\n')
     thm_prog_ = os.path.join(work, "thm-programs.toml")
     with open(thm_prog_, "w") as f:
@@ -4196,21 +4321,34 @@ try:
     with open(thm_toml_, "w") as f:
         f.write('[[theorem]]\nprogram = "thmrow"\n')
 
-    def run_thm(out, theorems=thm_toml_, objmode=None, reps="1"):
+    # A gcc that, with DEPMODE=grow, names one more header in every
+    # dependency list after its first (a header newly selected between
+    # attempts).
+    thm_gcc_ = ('mf=; prev=; for a; do [ "$prev" = -MF ] && mf=$a; prev=$a; done\n'
+                f'{host_gcc} "$@"; rc=$?\n'
+                'if [ -n "$mf" ]; then n=$(cat "' + work + '/thm-ndep" 2>/dev/null || echo 0); '
+                'echo $((n + 1)) > "' + work + '/thm-ndep"; '
+                '[ "${DEPMODE:-}" = grow ] && [ "$n" -ge 1 ] && echo " /usr/include/stdlib.h" >> "$mf"; fi\n'
+                'exit $rc\n')
+
+    def run_thm(out, theorems=thm_toml_, objmode=None, reps="1", levels="-O1", depmode=None):
         stand_in("lean-cc", thm_lean_)
-        stand_in("gcc", f'exec {host_gcc} "$@"\n')
-        for x_ in ("thm-cwd", out, "thm-nrec", "thm-nobj"):
+        stand_in("gcc", thm_gcc_)
+        if depmode:
+            os.environ["DEPMODE"] = depmode
+        for x_ in ("thm-cwd", out, "thm-nrec", "thm-nobj", "thm-ndep"):
             if os.path.exists(os.path.join(work, x_)):
                 os.remove(os.path.join(work, x_))
         if objmode:
             os.environ["OBJMODE"] = objmode
         os.chdir(work)
         try:
-            rc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+            rc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", f"--levels={levels}",
                                 "--reps", reps, "--programs", thm_prog_, "--theorems", theorems, "--out", out])
         finally:
             os.chdir(cwd)
             os.environ.pop("OBJMODE", None)
+            os.environ.pop("DEPMODE", None)
         with open(os.path.join(work, out)) as f:
             j_ = json.load(f)
         with open(os.path.join(work, "thm-cwd")) as f:
@@ -4249,6 +4387,21 @@ try:
           ((ti4_.get("units") or [{}])[0]).get("object_same") is False
           and ti5_.get("stable") is False
           and ((ti6_.get("units") or [{}])[0]).get("object_same") is True and ti6_.get("stable") is True)
+    # Round 2: a gcc whose dependency set changes between attempts makes the
+    # evidence unstable though every file keeps its digest; lean-cc at
+    # another level takes its inventory from its own frontend's record, run
+    # from the repository's root as its timed compiles are; and a compile
+    # that exits 0 and writes no object is an error, not ok.
+    _, tp7_, _ = run_thm("thm7.json", reps="2", depmode="grow")
+    _, tp8_, tcwd8_ = run_thm("thm8.json", reps="2", levels="-O0,-O1")
+    _, tp9_, _ = run_thm("thm9.json", objmode="none")
+    check("collect: a changed dependency set between gcc's attempts is unstable evidence; lean-cc's -O0 inventory is"
+          " its own frontend's, from the repository's root; a compile that writes no object is an error",
+          (tp7_.get("theorem_inputs") or {}).get("stable") is False
+          and (tp8_.get("theorem_inputs") or {}).get("stable") is True
+          and tcwd8_ and all(os.path.realpath(c_) == os.path.realpath(ROOT) for c_ in tcwd8_)
+          and tp9_["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and "the compile exited 0 but wrote no object" in json.dumps(tp9_))
     _, tp2_, _ = run_thm("thm2.json", objmode="rec")
     _, tp3_, tcwd3_ = run_thm("thm3.json", theorems=os.path.join(work, "no-such-theorems.toml"))
     check("collect: a recording whose object is not the timed attempts' says so; a row no theorem names has no"

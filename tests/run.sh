@@ -6529,43 +6529,87 @@ sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
 fi # tracker
 
 if area theorems; then
-# --- The tracker's sample theorems (docs/TRACKER.md, Theorems). Each
-# committed program module is the unit lean-cc compiles now (SKIP on a
-# host whose system headers are not those the module lists); each row
-# whose program modules are generated is replayed against the committed
-# TrackerTheorems/Generated.toml (theorem-ast.py --replay: its fetched
-# record verified, every field compared, and only the modules it
-# validated written; SKIP for a missing prerequisite); those modules'
-# library TrackerTheoremsGen is then built and audited; and each proof
-# that scripts/tracker/theorems.toml names proves its statement with the
-# standard axioms only. With TRACKER_THEOREM_GATE=1 (the tracker
-# collection job's environment), or under the merge gate (whose fixed
-# environment carries VCC_GATE_ENV=1), a missing prerequisite is a FAIL
-# of both checkers, reported as such.
+# --- The tracker's sample theorems (docs/TRACKER.md, Theorems), in the
+# gate's order, each stage taking only what the one before validated:
+# 1. replay (theorem-ast.py --replay): each committed program module is
+#    the unit lean-cc compiles now (SKIP on a host whose system headers
+#    are not those the module lists), and each row whose program modules
+#    are generated is replayed against the committed
+#    TrackerTheorems/Generated.toml (every field compared, its fetched
+#    record verified; SKIP for a missing prerequisite); it writes the
+#    modules it validated and lists exactly those rows and their own
+#    module closures ($out/theorems-replayed.json; never a scan of
+#    TrackerTheorems/Generated/, which can hold stale files);
+# 2. build: those closures (and the umbrella TrackerTheoremsGen only when
+#    every generated row replayed), if the replay passed;
+# 3. proof check (theorem-proofs.py --replayed): each proof that
+#    theorems.toml names proves its statement with the standard axioms
+#    only; a generated row not replayed and built is a missing
+#    prerequisite;
+# 4. audit: the replayed closures, textual and semantic (Audit.lean
+#    audits every TrackerTheorems module its roots import), if the proof
+#    check passed.
+# With TRACKER_THEOREM_GATE=1 (the tracker collection job's environment),
+# or under the merge gate (whose fixed environment carries
+# VCC_GATE_ENV=1), a missing prerequisite is a FAIL of both checkers,
+# reported as such.
 gate=()
 if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate=(--gate); fi
+replayed="$out/theorems-replayed.json"
+rm -f "$replayed"
 for tn in theorem-ast theorem-proofs; do
-  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --replay "${gate[@]}"); else targs=("${gate[@]}"); fi
-  if [ "$tn" = theorem-proofs ] && compgen -G "$root/TrackerTheorems/Generated/*/*.lean" > /dev/null; then
-    # The replayed modules, and the library of the rows built on them,
-    # built and audited (scripts/audit.sh audits the tracked files only).
-    if (cd "$root" && lake build TrackerTheoremsGen > "$out/theorems-gen-build.log" 2>&1); then
-      pass "theorems: the replayed rows' library TrackerTheoremsGen builds"
-      mapfile -t genf < <(cd "$root" && ls TrackerTheorems/Generated/*/*.lean)
-      genm=(TrackerTheoremsGen); for f in "${genf[@]}"; do m=${f%.lean}; genm+=("${m//\//.}"); done
-      if (cd "$root" && python3 -I scripts/audit_source.py "${genf[@]}" TrackerTheoremsGen.lean \
-            && lake env lean --run scripts/Audit.lean "${genm[@]}") > "$out/theorems-gen-audit.log" 2>&1; then
-        pass "theorems: the replayed modules and TrackerTheoremsGen pass the audit"
-      else fail "theorems: the replayed modules and TrackerTheoremsGen pass the audit ($(tail -3 "$out/theorems-gen-audit.log"))"; fi
-    else fail "theorems: the replayed rows' library TrackerTheoremsGen builds ($(tail -3 "$out/theorems-gen-build.log"))"; fi
-  fi
+  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --replay --replayed-out "$replayed" "${gate[@]}")
+  else targs=(--replayed "$replayed" "${gate[@]}"); fi
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
   passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
   fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))
   if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
     fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
+  if [ "$tn" = theorem-ast ]; then
+    # A replay that did not pass validates nothing for the stages after it.
+    if [ "$trc" -ne 0 ] || [ ! -s "$replayed" ]; then printf '{"rows": [], "modules": [], "complete": false}\n' > "$replayed"; fi
+    mapfile -t genm < <(python3 -I -c 'import json, sys; j = json.load(open(sys.argv[1])); print("\n".join(j["modules"] + (["TrackerTheoremsGen"] if j["complete"] else [])))' "$replayed" | sed '/^$/d')
+    if [ "${#genm[@]}" -gt 0 ]; then
+      if (cd "$root" && lake build "${genm[@]}" > "$out/theorems-gen-build.log" 2>&1); then
+        pass "theorems: the replayed rows' modules build"
+      else
+        fail "theorems: the replayed rows' modules build ($(tail -3 "$out/theorems-gen-build.log"))"
+        printf '{"rows": [], "modules": [], "complete": false}\n' > "$replayed"; genm=()
+      fi
+    fi
+  elif [ "${#genm[@]}" -gt 0 ] && [ "$trc" -eq 0 ]; then
+    genf=(); for m in "${genm[@]}"; do genf+=("${m//.//}.lean"); done
+    if (cd "$root" && python3 -I scripts/audit_source.py "${genf[@]}" \
+          && lake env lean --run scripts/Audit.lean "${genm[@]}") > "$out/theorems-gen-audit.log" 2>&1; then
+      pass "theorems: the replayed rows' modules pass the audit"
+    else fail "theorems: the replayed rows' modules pass the audit ($(tail -3 "$out/theorems-gen-audit.log"))"; fi
+  fi
 done
+# The audit reaches a generated row's own modules: a scratch row's proof
+# module with a planted, unused @[implemented_by] helper fails when named,
+# and so does a root that only imports a helper module carrying one,
+# while the same root without it passes. Scratch modules under the
+# git-ignored TrackerTheorems/Generated/, built without the artifact cache.
+probe="$root/TrackerTheorems/Generated/AuditProbe"
+rm -rf "$probe"; mkdir -p "$probe"
+impl=implemented_by
+printf 'def plantedImpl (n : Nat) : Nat := n\n@[%s plantedImpl] def planted (n : Nat) : Nat := n\ntheorem fact : 1 = 1 := rfl\n' "$impl" > "$probe/Proof.lean"
+printf 'def helperImpl (n : Nat) : Nat := n\n@[%s helperImpl] def helper (n : Nat) : Nat := n\n' "$impl" > "$probe/Helper.lean"
+printf 'import TrackerTheorems.Generated.AuditProbe.Helper\ntheorem root : 1 = 1 := rfl\n' > "$probe/Root.lean"
+printf 'theorem clean : 1 = 1 := rfl\n' > "$probe/Clean.lean"
+pm=TrackerTheorems.Generated.AuditProbe
+if (cd "$root" && LAKE_ARTIFACT_CACHE=false lake build "$pm.Proof" "$pm.Root" "$pm.Clean" > "$out/theorems-auditprobe-build.log" 2>&1); then
+  (cd "$root" && lake env lean --run scripts/Audit.lean "$pm.Proof") > "$out/theorems-auditprobe-proof.log" 2>&1; ap=$?
+  (cd "$root" && lake env lean --run scripts/Audit.lean "$pm.Root") > "$out/theorems-auditprobe-root.log" 2>&1; ar=$?
+  (cd "$root" && lake env lean --run scripts/Audit.lean "$pm.Clean") > "$out/theorems-auditprobe-clean.log" 2>&1; ac=$?
+  if [ "$ap" -ne 0 ] && grep -q "planted is @\[$impl" "$out/theorems-auditprobe-proof.log" \
+      && [ "$ar" -ne 0 ] && grep -q "helper is @\[$impl" "$out/theorems-auditprobe-root.log" && [ "$ac" -eq 0 ]; then
+    pass "theorems: the audit fails a generated row's planted helper, named or only imported, and passes the row without it"
+  else fail "theorems: the audit fails a generated row's planted helper, named or only imported, and passes the row without it (exits $ap $ar $ac)"; fi
+else fail "theorems: the audit probe's scratch modules build ($(tail -3 "$out/theorems-auditprobe-build.log"))"; fi
+rm -rf "$probe" "$root/.lake/build/lib/lean/TrackerTheorems/Generated/AuditProbe" \
+  "$root/.lake/build/ir/TrackerTheorems/Generated/AuditProbe"
 # The negative rows (docs/design/TRACKER-THEOREMS.md section 3.6): from the
 # table's rows, independent tables, one per rule of theorem-proofs.py
 # that a change of the table can break, each with the verdicts it owes.

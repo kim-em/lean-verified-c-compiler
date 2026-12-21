@@ -1097,6 +1097,8 @@ class Program:
             return os.path.join(".cache", "bench", os.path.relpath(p, cache))
         if self.gendir and p.startswith(os.path.normpath(self.gendir) + os.sep):
             return None
+        if p == os.path.normpath(REPO):
+            return "."
         if p.startswith(os.path.normpath(REPO) + os.sep):
             rel = os.path.relpath(p, REPO)
             # The cache's own spelling only (a record's file reached
@@ -1254,10 +1256,27 @@ def unit_record(j, src):
     for q in list(named.values()) + [q for _, q in hdrs]:
         if q not in digests:
             digests[q] = file_sha256(q)
+            if digests[q] is None:
+                raise ValueError("a file the record names was removed before its digest was taken")
     return dict(document_sha256=dsha,
                 reads=[f"{digests[named[n]]}  {n}" for n in sorted(named)],
                 headers=[f"{digests[q]}  {n}" for n, q in sorted(set(hdrs))],
                 digests=digests)
+
+
+# The settled refusal of this revision (TRACKER-THEOREMS PR 2): a source
+# of this repository that includes a fetched record's file is not
+# replayed (its AST would reproduce third-party code under a committed
+# path's evidence), so it has no theorem evidence.
+FETCHED_HEADER = ("a source of this repository that includes a fetched record's file is not supported for a"
+                  " theorem's program yet")
+CACHE_PREFIX = ".cache/bench/"
+
+
+def fetched_header(src, reads):
+    """Whether the unit SRC (its fixed path) is a source of this repository
+    and one of READS ("SHA-256  NAME" lines) is a fetched record's file."""
+    return not src.startswith(CACHE_PREFIX) and any(x.split("  ", 1)[1].startswith(CACHE_PREFIX) for x in reads)
 
 
 def recording_compile(lean_cc, argv, tmp):
@@ -1310,6 +1329,8 @@ def record_unit(prog, lean_cc, src, bdir, sampler):
         ev = unit_record(j, cmd[-3])
     except ValueError as e:
         return {"none": str(e)}
+    if fetched_header(cmd[-3], ev["reads"]):
+        return {"none": FETCHED_HEADER}
     sampler.add_known(ev.pop("digests"))
     ev["profile"], ev["opt_level"] = RECORD_STD, RECORD_OPT
     ev["command_sha256"] = hashlib.sha256(shlex.join(cmd[:-2]).encode("utf-8")).hexdigest()
@@ -1317,10 +1338,45 @@ def record_unit(prog, lean_cc, src, bdir, sampler):
     return ev
 
 
+def make_names(text):
+    r"""The prerequisites of a Make rule as GCC and Clang write it with
+    `-M` (the target, a colon, then the names, lines continued by a
+    backslash), each name decoded from Make's escapes (`\ ` for a space,
+    `\#` for `#`, `$$` for `$`); None if a name holds a sequence the
+    reader does not decode (a backslash before anything else, or a lone
+    `$`), rather than a name that is no file."""
+    body = text.replace("\\\n", " ").partition(":")[2]
+    out = []
+    for raw in re.findall(r"(?:\\.|[^\s\\])+", body):
+        name, i = [], 0
+        while i < len(raw):
+            c = raw[i]
+            if c == "\\":
+                if raw[i + 1] not in " #":
+                    return None
+                name.append(raw[i + 1])
+                i += 2
+            elif c == "$":
+                if raw[i + 1:i + 2] != "$":
+                    return None
+                name.append("$")
+                i += 2
+            else:
+                name.append(c)
+                i += 1
+        out.append("".join(name))
+    return out
+
+
 def dep_files(cc, prog, level, src, bdir, cc_flags=()):
     """The files CC's own preprocessing of SRC reads (`-M`, untimed, with
-    the timed compile's arguments), or None if it does not say."""
-    dep = os.path.join(bdir, "deps.d")
+    the timed compile's arguments, from BDIR as the timed compile runs),
+    or None if it does not say. Each call writes its own dependency file,
+    so one that writes none does not inherit another's. For GCC and
+    Clang (lean-cc's `-M` is the host GCC's: lean_reads)."""
+    fd, dep = tempfile.mkstemp(dir=bdir, prefix="deps-", suffix=".d")
+    os.close(fd)
+    os.unlink(dep)
     cmd = prog.compile_cmd(cc, level, src, os.devnull, cc_flags)[:-6] + ["-M", "-MF", dep, "-x", "c", src]
     try:
         r = subprocess.run(cmd, cwd=bdir, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -1329,13 +1385,36 @@ def dep_files(cc, prog, level, src, bdir, cc_flags=()):
             text = f.read()
     except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired):
         return None
+    finally:
+        if os.path.lexists(dep):
+            os.unlink(dep)
     if r.returncode != 0:
         return None
-    # Make's syntax: the target, a colon, then the prerequisites, lines
-    # continued by a backslash, a space in a name escaped by one.
-    body = text.replace("\\\n", " ").partition(":")[2]
-    names = [n.replace("\\ ", " ") for n in re.findall(r"(?:\\ |[^\s])+", body)]
+    names = make_names(text)
+    if names is None:
+        return None
     return [n if os.path.isabs(n) else os.path.join(bdir, n) for n in names]
+
+
+def lean_reads(prog, lean_cc, level, src, bdir):
+    """The files lean-cc's own frontend reads compiling SRC at LEVEL: a
+    recording compile with the timed compile's fixed arguments, from the
+    repository's root as the timed compile runs, its record's
+    `source.reads` (absolute paths); None if it does not say. (lean-cc's
+    `-M` delegates to the host GCC, which reads other headers.)"""
+    rdir = os.path.join(bdir, "inventory")
+    os.makedirs(rdir, exist_ok=True)
+    cmd = prog.fixed_compile_cmd(lean_cc, level, src, os.path.join(rdir, "unit.o"))
+    if cmd is None:
+        return None
+    rc, out, j, _ = recording_compile(lean_cc, cmd[1:], rdir)
+    try:
+        reads = j["source"]["reads"]
+    except (KeyError, TypeError):
+        return None
+    if rc != 0 or not isinstance(reads, list) or not all(isinstance(x, str) for x in reads):
+        return None
+    return [x if os.path.isabs(x) else os.path.join(REPO, x) for x in reads]
 
 
 def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), around=lambda: None, evidence=None):
@@ -1349,18 +1428,25 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
     object, and a second recording after the last attempt must give the
     same evidence (the inventory at both ends: a header newly selected in
     between, by `__has_include` say, makes the evidence unstable); for any
-    other compiler or level, the files its own preprocessing reads
-    (dep_files), learnt before each attempt and after the last."""
+    other compiler or level, the files its preprocessing reads (GCC's and
+    Clang's `-M`, dep_files; lean-cc's own frontend at that level,
+    lean_reads), learnt before each attempt and after the last, each
+    inventory of the unit the same set as its first (a header selected
+    in between, by `__has_include` say, makes the evidence unstable). A
+    compile that exits 0 and writes no object is an error."""
     res = dict(units={}, compile_seconds=0.0)
     objs, diags, other, ok = [], [], [], True
     recording = evidence is not None and lean and level == DIAG_LEVEL
 
-    def inventory(src):
-        fs = dep_files(cc, prog, level, src, bdir, cc_flags)
+    def inventory(src, seen):
+        fs = lean_reads(prog, cc, level, src, bdir) if lean else dep_files(cc, prog, level, src, bdir, cc_flags)
         if fs is None:
             evidence["sampler"].stable = False
-        else:
-            evidence["sampler"].add(fs)
+            return
+        evidence["sampler"].add(fs)
+        if seen and set(fs) != seen[0]:
+            evidence["sampler"].stable = False
+        seen[:1] = seen[:1] or [set(fs)]
     for k, src in enumerate(prog.srcs):
         obj = os.path.join(bdir, f"{k:02d}-{os.path.basename(src)}.o")
         unit = display_path(src, prog.roots)
@@ -1372,6 +1458,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             evidence["units"].append(ev)
         # The attempts' objects are hashed only when a recording can use them.
         hashing = ev is not None and "none" not in ev
+        seen = []
         best, rc, err = None, None, ""
         # A failure (a BUG line, a panic) in any of lean-cc's attempts, not
         # only the last, makes the unit an error, whatever its exit status
@@ -1406,7 +1493,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
 
         for _ in range(max(1, reps)):
             if evidence is not None and not recording:
-                inventory(src)
+                inventory(src, seen)
             # Each attempt writes its own object: a successful attempt that
             # wrote none does not inherit the one before.
             if os.path.lexists(obj):
@@ -1443,9 +1530,15 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             if opt:
                 d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
+        # A compile that exits 0 and writes no object has not compiled.
+        no_object = rc == 0 and not failed and not os.path.isfile(obj)
+        if no_object:
+            o = o + ["the compile exited 0 but wrote no object"]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
+        if no_object:
+            res["units"][unit]["object"] = False
         if evidence is not None and not recording:
-            inventory(src)
+            inventory(src, seen)
         if hashing:
             # The recording's object is every timed attempt's (requirement 2),
             # and a recording after the last attempt gives the same evidence.
@@ -1463,7 +1556,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             # (generate.py, reasons).
             res["units"][unit]["coded"] = any(x.get("code") for x in d)
         res["compile_seconds"] += best
-        if rc != 0 or failed:
+        if rc != 0 or failed or no_object:
             ok = False
         if keep_diags:
             for x in d:
@@ -1482,7 +1575,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
     units = list(res["units"].values())
     if ok:
         res["status"] = "ok"
-    elif lean and all((u["rc"] == 0 and not u["failed"]) or u["refused"] for u in units):
+    elif lean and all((u["rc"] == 0 and not u["failed"] and u.get("object", True)) or u["refused"] for u in units):
         res["status"] = "refused"
     else:
         res["status"] = "error"
@@ -1724,7 +1817,8 @@ def _collect(argv):
             ap.error(f"unknown level {lv}")
     if DIAG_LEVEL not in levels:
         ap.error(f"--levels must include {DIAG_LEVEL}")
-    cache = os.path.realpath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
+    # An empty BENCH_CACHE is unset, as bench/fetch.sh takes it.
+    cache = os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))
     os.environ["BENCH_CACHE"] = cache
     br = load_bench_run()
     # As bench/run.py does: no variable that changes a compiler's options
