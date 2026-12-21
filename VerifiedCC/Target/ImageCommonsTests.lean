@@ -325,6 +325,26 @@ theorem row_refusals : True := by
   run_tac (expectEq (tags (run (f := cFile { xSym with bind := 2 }))) ["commonRow"])
   trivial
 
+/-- A foreign `g` in `.text` of ELF type `t`, beside the fixture. -/
+def gFile (t : Nat) : Elf.File :=
+  { cFile with symbols := cFile.symbols ++ [{ index := 3, name := "g", value := 0x401010, size := 4, bind := 1, type := t, shndx := 1 }] }
+
+def gRaw (t : Nat) : RawImage :=
+  { cRaw with symbols := cRaw.symbols ++
+      [{ name := "g", value := 0x401010, size := 4, func := t == Elf.STT_FUNC, obj := Elf.objType t,
+         notype := t == Elf.STT_NOTYPE }] }
+
+/-- **A contract makes only an `STT_NOTYPE` label a function** (P2-2, as
+the opaque builder, #1102): with the contract `g:0` and `g` in the
+executable `.text`, an `STT_NOTYPE` or `STT_FUNC` `g` is accepted, and
+one of type 13 (neither function, object nor untyped) is not made a
+function (`foreignMissing`). -/
+theorem contract_kind : True := by
+  run_tac (expectEq (tags (run (f := gFile Elf.STT_NOTYPE) (R := gRaw Elf.STT_NOTYPE) (contracts := [{ name := "g", arity := 0 }]))) [])
+  run_tac (expectEq (tags (run (f := gFile Elf.STT_FUNC) (R := gRaw Elf.STT_FUNC) (contracts := [{ name := "g", arity := 0 }]))) [])
+  run_tac (expectEq (run (f := gFile 13) (R := gRaw 13) (contracts := [{ name := "g", arity := 0 }])) [.foreignMissing "g"])
+  trivial
+
 /-! ## A regular foreign winner -/
 
 /-- `b.o` with a strong `x` in `.data`: the image's `x` is its row. -/

@@ -889,9 +889,12 @@ def modelCommons (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (cont
   let fsyms := R.symbols.filter fun s => (f.isShared || !localised.contains s.name) && !ns.contains s.name &&
     !strongOurs.contains s.name && inForeign s.value
   let decls : Std.HashMap Label ForeignFn := ofFirst (contracts.map fun c => (c.name, c))
+  -- A contract makes only an `STT_NOTYPE` label a function, as in
+  -- `ImageCheck.modelWith` (#1102): an object, or a symbol of any other
+  -- type, is not made one.
   let fdef (s : RawSym) : SymDef :=
     let decl := (decls[s.name]?).map (·.arity)
-    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && !s.obj), size := s.size, arity := decl }
+    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && s.notype), size := s.size, arity := decl }
   -- The evidence piece holding an address (by its start), and its component.
   let pieceAt (v : Nat) : Option Nat := match lastAtOrBelow evArr v evArr.size 0 evArr.size with
     | some (a, b) => if a ≤ v && v < b then some a else none
