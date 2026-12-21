@@ -1011,6 +1011,12 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   alignDiv : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome →
     0 < y.align ∧ y.align ∣ y'.align
+  /-- A symbol with a common definition has only common definitions
+  (`C.Linked.WF.oneDef`: `C.Linked.objDefs` keeps every definition that
+  is not common, beside the first common one). -/
+  commonAgree : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
+    y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.init.isSome →
+    y'.init.isSome → y.common = true → y'.common = true
   /-- No symbol is an object of one unit and a function of another
   (`C.Linked.WF.oneKind`). -/
   oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →

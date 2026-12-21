@@ -1059,11 +1059,88 @@ theorem def_of_external {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.
   simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter, List.mem_filterMap]
   refine Or.inr ⟨(g, items, globalKind g items), ⟨⟨g, hg, by simp [hi]⟩, by simp [hext]⟩, rfl⟩
 
+theorem defsOf_mem_iff {cs : List Link.Component} {l : Kraken.Label} {i : Nat} {d : Link.SymDef} :
+    (i, d) ∈ Link.defsOf cs l ↔ ∃ c, cs[i]? = some c ∧ d ∈ c.defs ∧ d.name = l := by
+  unfold Link.defsOf
+  simp only [List.mem_flatMap, List.mem_map, List.mem_filter, beq_iff_eq, Prod.mk.injEq]
+  constructor
+  · rintro ⟨⟨c, j⟩, hc, d', ⟨hd, hn⟩, rfl, rfl⟩
+    exact ⟨c, by rw [List.mem_zipIdx_iff_getElem?] at hc; simpa using hc, hd, hn⟩
+  · rintro ⟨c, hc, hd, hn⟩
+    exact ⟨(c, i), by rw [List.mem_zipIdx_iff_getElem?]; simpa using hc, d, ⟨hd, hn⟩, rfl, rfl⟩
+
+theorem winner_mem' {cs : List Link.Component} {l : Kraken.Label} {i : Nat} {d : Link.SymDef}
+    (h : Link.winner cs l = some (i, d)) : (i, d) ∈ Link.defsOf cs l := by
+  simp only [Link.winner] at h
+  split at h
+  · rename_i x hx; cases h; exact List.mem_of_find?_eq_some hx
+  · exact List.mem_of_mem_head? h
+
+theorem winner_exists {cs : List Link.Component} {l : Kraken.Label} {x : Nat × Link.SymDef}
+    (h : x ∈ Link.defsOf cs l) : ∃ y, Link.winner cs l = some y := by
+  simp only [Link.winner]
+  split
+  · exact ⟨_, rfl⟩
+  · cases hd : Link.defsOf cs l with
+    | nil => rw [hd] at h; cases h
+    | cons y ys => exact ⟨y, rfl⟩
+
+/-- **A common definition of ours wins resolution only to one of ours**
+(`LinkError.commonForeign`). -/
+theorem link_commonForeign {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
+    (h : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    (hcf : c.foreign = false) {d : Link.SymDef} (hd : d ∈ c.defs) (hdc : d.common = true) {j : Nat} {w : Link.SymDef}
+    (hw : Link.winner cs d.name = some (j, w)) : (cs[j]?.map Link.Component.foreign).getD true = false := by
+  have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
+      (if b then Except.ok x else Except.error e) = Except.ok L → b := by
+    intro b _ x e h
+    by_cases hb : b
+    · exact hb
+    · simp [hb] at h
+  unfold Link.link at h
+  have he := key _ _ _ h
+  simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
+  have hm := he.2
+  rw [List.flatMap_eq_nil_iff] at hm
+  have := hm c (List.mem_of_getElem? hc)
+  simp only [hcf, Bool.false_eq_true, ite_false, List.filterMap_eq_nil_iff] at this
+  have := this d (List.mem_filter.mpr ⟨hd, hdc⟩)
+  rw [hw] at this
+  cases hx : (cs[j]?.map Link.Component.foreign).getD true
+  · rfl
+  · simp [hx] at this
+
+/-- The definitions of an emitted unit: its external functions (strong)
+and its external defined objects (weak exactly when common). -/
+theorem emit_def_cases {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (hobj : emit o u alloc = .ok obj) {d : Link.SymDef} (hd : d ∈ obj.defs) :
+    (∃ f ∈ u.funcs, f.name.internal = false ∧ d.name = f.name.name ∧ d.weak = false ∧ d.common = false) ∨
+    (∃ g items, g ∈ u.globals ∧ g.init = some items ∧ g.name.internal = false ∧ d.name = g.name.name ∧
+      d.weak = g.common ∧ d.common = g.common) := by
+  rw [(emit_ok_eq hobj).2.2.1] at hd
+  simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
+  rcases hd with ⟨⟨f, c⟩, ⟨hfc, hint⟩, rfl⟩ | ⟨⟨g, items, k⟩, ⟨hg, hint⟩, rfl⟩
+  · obtain ⟨⟨f', fi⟩, hfi, he⟩ := hfc
+    simp only [Prod.mk.injEq] at he; obtain ⟨rfl, rfl⟩ := he
+    simp only [Bool.not_eq_true'] at hint
+    refine .inl ⟨f', ?_, hint, rfl, rfl, rfl⟩
+    have := List.mem_map_of_mem (f := Prod.fst) hfi
+    rwa [List.zipIdx_map_fst] at this
+  · obtain ⟨g', hg', he⟩ := List.mem_filterMap.mp hg
+    cases hi : g'.init with
+    | none => simp [hi] at he
+    | some its =>
+      simp only [hi, Option.map_some, Option.some.injEq, Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl, rfl⟩ := he
+      simp only [Bool.not_eq_true'] at hint
+      exact .inr ⟨g', its, hg', hi, hint, rfl, rfl, rfl⟩
+
 /-- A weak definition of an emitted unit is a common object's
 (`Lc.Global.common`). -/
 theorem emit_weak_def {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (hobj : emit o u alloc = .ok obj) {d : Link.SymDef} (hd : d ∈ obj.defs) (hw : d.weak = true) :
-    ∃ g items, g ∈ u.globals ∧ g.init = some items ∧ g.common = true ∧ d.name = symLabel o g.name := by
+    ∃ g items, g ∈ u.globals ∧ g.init = some items ∧ g.common = true ∧ g.name.internal = false ∧
+      d.name = symLabel o g.name := by
   rw [(emit_ok_eq hobj).2.2.1] at hd
   simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
   rcases hd with ⟨⟨f, c⟩, ⟨-, -⟩, rfl⟩ | ⟨⟨g, items, k⟩, ⟨hg, hint⟩, rfl⟩
@@ -1075,7 +1152,7 @@ theorem emit_weak_def {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Fu
       simp only [hi, Option.map_some, Option.some.injEq, Prod.mk.injEq] at he
       obtain ⟨rfl, rfl, rfl⟩ := he
       simp only [Bool.not_eq_true'] at hint
-      exact ⟨g', its, hg', hi, hw, by simp [symLabel, hint]⟩
+      exact ⟨g', its, hg', hi, hw, hint, by simp [symLabel, hint]⟩
 
 /-- Every definition of an emitted unit is weak exactly when it is a
 common one. -/
@@ -1132,7 +1209,7 @@ theorem emit_weak_not_text {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : 
     {j : Nat} (hj : j < obj.sections.length) (hk : obj.sections[j].kind = .text) :
     d.name ∉ dirLabels obj.sections[j].dirs := by
   intro hl
-  obtain ⟨g, items, hg, hi, -, hn⟩ := emit_weak_def hobj hd hw
+  obtain ⟨g, items, hg, hi, -, -, hn⟩ := emit_weak_def hobj hd hw
   obtain ⟨s, hs, hsk, -, pre, post, pad, hsd, -⟩ := section_of_global o u alloc hg hi
   rw [← (emit_ok_eq hobj).2.1] at hs
   obtain ⟨j', hj', rfl⟩ := List.getElem_of_mem hs

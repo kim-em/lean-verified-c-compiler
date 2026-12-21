@@ -111,68 +111,6 @@ theorem objLabel_unit {objs : List Obj} {bases : List (List Nat)}
   have := eq_of_nodup_flatMap (compLabels_nodup hL hwf) (hm hc) (hm hc') hx hy
   exact (Prod.mk.inj this).2
 
-theorem inj_of_nodup_map {α β : Type} {f : α → β} : ∀ {l : List α}, (l.map f).Nodup →
-    ∀ {a b : α}, a ∈ l → b ∈ l → f a = f b → a = b
-  | [], _, _, _, ha, _, _ => by cases ha
-  | x :: t, h, a, b, ha, hb, he => by
-    rw [List.map_cons, List.nodup_cons] at h
-    rcases List.mem_cons.mp ha with rfl | ha' <;> rcases List.mem_cons.mp hb with rfl | hb'
-    · rfl
-    · exact absurd (he ▸ List.mem_map_of_mem hb') h.1
-    · exact absurd (he.symm ▸ List.mem_map_of_mem ha') h.1
-    · exact inj_of_nodup_map h.2 ha' hb' he
-
-theorem dirLabels_noLabel : ∀ {A : List Link.SDir}, (∀ d ∈ A, NoLabel d) → dirLabels A = []
-  | [], _ => rfl
-  | d :: A, h => by
-    have hd := h d (List.mem_cons_self ..)
-    have ih := dirLabels_noLabel (A := A) fun d' hd' => h d' (List.mem_cons_of_mem _ hd')
-    simp only [dirLabels, List.filterMap_cons] at ih ⊢
-    cases hdd : d.directive <;> simp only <;> first | exact ih | exact absurd hdd (hd _)
-
-/-- The labels of the lowered items of defined globals are theirs. -/
-theorem dirLabels_globals (o : Opts) (u : Mx.Unit) (bss : Bool) :
-    ∀ (xs : List (Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind)) (pos : Nat),
-      dirLabels (EItem.lower pos (xs.flatMap fun x => emitGlobal o u x.1 x.2.1 bss)).2 =
-        xs.map fun x => symLabel o x.1.name
-  | [], pos => by simp [EItem.lower, dirLabels]
-  | x :: xs, pos => by
-    rw [List.flatMap_cons, lower_append, dirLabels_append, dirLabels_globals o u bss xs]
-    obtain ⟨pad, hp, -⟩ := lower_emitGlobal o u x.1 x.2.1 bss pos
-    rw [hp]
-    have h0 := dirLabels_noLabel (globalSds_noLabel o u x.1 x.2.1 bss)
-    simp only [List.map_cons]
-    simp only [dirLabels, List.filterMap_cons, Link.blank] at h0 ⊢
-    rw [h0]; rfl
-
-/-- **The labels of a data section of a unit** include its defined
-objects' of that kind. -/
-theorem data_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) {s : ObjSection}
-    (hs : s ∈ (emitUnit o u alloc).sections) (hk : s.kind ≠ .text) :
-    (((u.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
-      (·.2.2 == s.kind)).map fun x => symLabel o x.1.name).Sublist (dirLabels s.dirs) := by
-  simp only [emitUnit, List.mem_map, List.mem_filter] at hs
-  obtain ⟨⟨k, lw⟩, ⟨⟨k', es⟩, ⟨hk', -⟩, hkl⟩, rfl⟩ := hs
-  simp only [Prod.mk.injEq] at hkl
-  obtain ⟨h1, h2⟩ := hkl
-  subst h2; subst h1
-  simp only at hk ⊢
-  have hcons : ∀ (k : Link.SecKind) (xs : List EItem), (EItem.lower 0 (.dir (.label (startLabel o k)) :: xs)).2 =
-      ⟨.label (startLabel o k), dirSize (.label (startLabel o k))⟩ ::
-        (EItem.lower (0 + dirSize (.label (startLabel o k))) xs).2 := fun _ _ => rfl
-  rw [hcons]
-  simp only [List.mem_cons, Prod.mk.injEq, List.mem_nil_iff, or_false] at hk'
-  have hes : es = ((u.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
-      (·.2.2 == k')).flatMap fun x => emitGlobal o u x.1 x.2.1 (k' == .bss) := by
-    rcases hk' with ⟨rfl, -⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact absurd rfl hk
-    all_goals rfl
-  rw [hes]
-  refine List.Sublist.cons _ ?_
-  show List.Sublist _ (dirLabels _)
-  rw [dirLabels_globals]
-  exact List.Sublist.refl _
-
 /-- **Two defined objects of a unit with one label are one.** -/
 theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
@@ -317,6 +255,63 @@ section classify
 variable {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
   {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
   {F : Open.Iface} {s₀ : MachineState}
+
+/-- A component of the link that is not foreign is one of our objects. -/
+theorem comp_ours (hf : ∀ c ∈ foreign, c.foreign = true) (hb : bases.length = objs.length) {j : Nat}
+    {c : Link.Component} (hc : (compsOf objs bases foreign)[j]? = some c) (hcf : c.foreign = false) :
+    ∃ o b, objs[j]? = some o ∧ bases[j]? = some b ∧ c = o.component b := by
+  unfold compsOf at hc
+  by_cases hj : j < ((objs.zip bases).map fun (o, b) => o.component b).length
+  · rw [List.getElem?_append_left hj, List.getElem?_map] at hc
+    have hj' : j < objs.length := by simp at hj; omega
+    have hjb : j < bases.length := by omega
+    rw [List.getElem?_zip_eq_some.mpr ⟨List.getElem?_eq_getElem hj', List.getElem?_eq_getElem hjb⟩] at hc
+    exact ⟨_, _, List.getElem?_eq_getElem hj', List.getElem?_eq_getElem hjb, (Option.some.inj hc).symm⟩
+  · rw [List.getElem?_append_right (by omega)] at hc
+    rw [hf c (List.mem_of_getElem? hc)] at hcf; cases hcf
+
+/-- **The winner of an external common object** of our units is a common
+object of ours, which its unit's resolution keeps (`LinkError.commonForeign`,
+`IfaceMx.commonAgree`). -/
+theorem common_winner (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hI : IfaceMx os ms F)
+    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y : Lc.Global} (hy : y ∈ un.globals)
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) (hc : y.common = true)
+    (hint : y.name.internal = false) :
+    ∃ u' un' y' items', ms[u']? = some un' ∧ y' ∈ un'.globals ∧ y'.init = some items' ∧ y'.name = y.name ∧
+      y'.common = true ∧ Link.preempted (compsOf objs bases foreign) u' (symLabel (optsOf os u') y'.name) = false := by
+  obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
+  obtain ⟨b, -, hcu⟩ := comps_get (foreign := foreign) hb ho
+  obtain ⟨d, hd, hw, hdc, hn⟩ := def_of_external heo hy hi hint
+  have hmem : (u, d) ∈ Link.defsOf (compsOf objs bases foreign) d.name := defsOf_mem_iff.mpr ⟨_, hcu, hd, rfl⟩
+  obtain ⟨⟨j, w⟩, hwin⟩ := winner_exists hmem
+  have hjf := link_commonForeign hL hcu rfl hd (hdc.trans hc) hwin
+  obtain ⟨cj, hcj, hwd, hwn⟩ := defsOf_mem_iff.mp (winner_mem' hwin)
+  have hcjf : cj.foreign = false := by rw [hcj] at hjf; simpa using hjf
+  obtain ⟨o', b', ho', -, rfl⟩ := comp_ours hf hb hcj hcjf
+  have hjm : j < ms.length := by
+    rw [← objs_length os ms objs he hl]; exact (List.getElem?_eq_some_iff.mp ho').1
+  obtain ⟨un', hu'⟩ : ∃ un', ms[j]? = some un' := ⟨_, List.getElem?_eq_getElem hjm⟩
+  obtain ⟨o'', ho'', heo'⟩ := objs_get os ms objs he hl j un' hu'
+  rw [ho'] at ho''; cases ho''
+  have hyn : y.name = ⟨y.name.name, false⟩ := by cases hyn : y.name; simp_all
+  rcases emit_def_cases heo' hwd with ⟨f, hf', hfi, hfn, -, -⟩ | ⟨g, its, hg, hgi, hgint, hgn, hgw, -⟩
+  · exfalso
+    refine hI.oneKind u j un un' y f.name hu hu' hy (.inr (List.mem_map_of_mem hf')) ?_
+    have hfr : f.name = ⟨f.name.name, false⟩ := by cases hfr : f.name; simp_all
+    rw [hyn, hfr]
+    simp only [Cfg.symOfRef]
+    rw [← hfn, hwn, hn]; simp [symLabel, hint]
+  · have hgr : g.name = ⟨g.name.name, false⟩ := by cases hgr : g.name; simp_all
+    have hname : g.name = y.name := by
+      rw [hgr, hyn]; congr 1; rw [← hgn, hwn, hn]; simp [symLabel, hint]
+    have hgc : g.common = true := hI.commonAgree u j un un' y g hu hu' hy hg
+      (by rw [hname]; simp [Cfg.symOfRef]) (by simp [hi]) (by simp [hgi]) hc
+    refine ⟨j, un', g, its, hu', hg, hgi, hname, hgc, ?_⟩
+    have : symLabel (optsOf os j) g.name = d.name := by
+      rw [hn, hname]; simp [symLabel, hint]
+    rw [this]; unfold Link.preempted; rw [hwin]; simp
 
 theorem ourObj_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
