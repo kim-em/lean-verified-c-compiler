@@ -86,9 +86,10 @@
 # full run (the planner's docstring, "The fresh worktree"; run.sh's own
 # conditions, such as no FIFO in the checkout or a dependency checkout,
 # every directory writable, no default ACL, an owner-writable umask and
-# an absolute HOME, are listed there; so are the gate's own: no FIFO
-# before the build, one resolved worktree with no inherited GIT_*
-# variable, and HEAD the expected sha at each sample; a genv other than 0
+# an absolute HOME, are listed there; so are the gate's own: no
+# inherited GIT_* variable, the worktree its own git top level, no FIFO
+# before the build (.lake included), HEAD read once and compared at each
+# sample, a lock per worktree and per log directory; a genv other than 0
 # or n/a means everything re-runs, even with areas=skip).
 # Three rules hold whatever an entry says: any change to tests/run.sh
 # counts for every area (its blocks share setup, files and state); a

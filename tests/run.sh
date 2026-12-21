@@ -253,10 +253,12 @@ if [ "$gate" = 1 ]; then
     # Entries git's status does not report: no FIFO, socket or device
     # (outside .git and .lake), which a reader would block on or an
     # inventory count; and every directory readable, writable and
-    # searchable, as the run needs to write its outputs and probes.
-    gate_prune=( \( -path "$root/.git" -o -path "$root/.lake" \) -prune -o )
-    if ! gate_odd=$(find "$root" "${gate_prune[@]}" ! -type f ! -type d ! -type l -print -quit 2> /dev/null) \
-        || ! gate_perm=$(find "$root" "${gate_prune[@]}" -type d \( ! -readable -o ! -writable -o ! -executable \) -print -quit 2> /dev/null); then
+    # searchable, as the run needs to write its outputs and probes. Over
+    # the physical root (the checkout reached through a link to it would be
+    # one link to find, not a tree).
+    gate_prune=( \( -path "$root_p/.git" -o -path "$root_p/.lake" \) -prune -o )
+    if ! gate_odd=$(find "$root_p" "${gate_prune[@]}" ! -type f ! -type d ! -type l -print -quit 2> /dev/null) \
+        || ! gate_perm=$(find "$root_p" "${gate_prune[@]}" -type d \( ! -readable -o ! -writable -o ! -executable \) -print -quit 2> /dev/null); then
       gate_extra+=" checkout:status-unknown"
     else
       [ -z "$gate_odd" ] || gate_extra+=" checkout:special-file"
@@ -273,12 +275,17 @@ try:
     for top, dirs, _ in os.walk(r, onerror=stop):
         if top == r:
             dirs[:] = [x for x in dirs if x not in (".git", ".lake")]
-        if any(n.startswith("system.posix_acl_default") for n in os.listxattr(top, follow_symlinks=False)):
+        try:
+            names = os.listxattr(top, follow_symlinks=False)
+        except OSError as e:
+            if e.errno != 95:  # EOPNOTSUPP: this filesystem has no extended attributes, so no ACL
+                raise
+            names = []
+        if any(n.startswith("system.posix_acl_default") for n in names):
             print(os.path.relpath(top, r)); break
-except OSError as e:
-    if getattr(e, "errno", None) not in (95,):  # EOPNOTSUPP: no extended attributes, so no ACL
-        sys.exit(2)
-' "$root" 2> /dev/null) || gate_extra+=" checkout:status-unknown"
+except OSError:
+    sys.exit(2)
+' "$root_p" 2> /dev/null) || gate_extra+=" checkout:status-unknown"
     [ -z "$gate_acl" ] || gate_extra+=" checkout:default-acl"
     # HEAD's blobs (regular files: a link's target, compared by status,
     # has no conversion), one per line, a quoted name (a newline, tab,
@@ -6395,7 +6402,8 @@ fi
 # Round 23: a FIFO in the checkout and one in the dependency checkout
 # (a reader would block on either), a directory the run cannot write,
 # and a newline inside an allowlisted value that spells another record.
-mkfifo "$gate_repo/pipe"; g_fifo=$(gate_ce "$gate_base"); rm "$gate_repo/pipe"
+mkfifo "$gate_repo/pipe"; g_fifo=$(gate_ce "$gate_base")
+ln -s "$gate_repo" "$gate_dir/rootalias"; g_afifo=$(g_run="$gate_dir/rootalias/tests/run.sh" gate_ce "$gate_base"); rm "$gate_dir/rootalias" "$gate_repo/pipe"
 mkfifo "$g_dep/scratch.lean"; g_dfifo=$(gate_ce "$gate_base"); rm "$g_dep/scratch.lean"
 g_ro=skip; chmod a-w "$gate_repo/tests"
 if [ ! -w "$gate_repo/tests" ]; then g_ro=$(gate_ce "$gate_base"); fi  # the mode binds (not root)
@@ -6425,13 +6433,13 @@ if [[ $g_c0 =~ ^$g_hex$ ]] && [[ $g_lang =~ ^$g_hex$ ]] && [[ $g_c4 =~ ^$g_hex$ 
     && [ "$g_nob" = "$g_why PYTHONDONTWRITEBYTECODE:not-1):1" ] && [ "$g_nob0" = "$g_nob" ] && [ "$g_nob1" = "$g_nob" ] \
     && [ "$g_c1" = "$g_why PATH-entry:''):1" ] && [ "$g_c5" = "$g_why checkout:not-its-commit):1" ] \
     && [ "$g_ign" = "$g_why checkout:ignored-local-file:'stray'):1" ] && [ "$g_au" = "$g_why checkout:index-flags):1" ] \
-    && [ "$g_fifo" = "$g_why checkout:special-file):1" ] && [ "$g_dfifo" = "$g_ov" ] && [ "$g_nl" = "$g_nob" ] \
+    && [ "$g_fifo" = "$g_why checkout:special-file):1" ] && [ "$g_afifo" = "$g_fifo" ] && [ "$g_dfifo" = "$g_ov" ] && [ "$g_nl" = "$g_nob" ] \
     && { [ "$g_ro" = skip ] || [ "$g_ro" = "$g_why checkout:directory-permissions):1" ]; } \
     && [ "$g_home" = "$g_why HOME:not-absolute):1" ] && [ "$g_um" = "$g_why umask:owner-bits):1" ] \
     && { [ "$g_acl" = skip ] || [ "$g_acl" = "$g_why checkout:default-acl):1" ]; } \
     && [ "$g_c6" = "$g_why checkout:not-its-commit):1" ]; then
-  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1 (also when a newline in another value spells it), a checkout path with a blank, a FIFO in the checkout or a dependency checkout, a directory the run cannot write, a relative HOME, a umask taking the owner's bits, a default ACL on a directory), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote"
-else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] dep ignored [$g_dign] dep replace [$g_drepl] replace [$g_repl] no bytecode setting [$g_nob|$g_nob0|$g_nob1] blank path [$g_sp] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] fifo [$g_fifo|$g_dfifo] read-only [$g_ro] newline [$g_nl] home [$g_home] umask [$g_um] acl [$g_acl] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
+  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1 (also when a newline in another value spells it), a checkout path with a blank, a FIFO in the checkout (also reached through a link to it) or a dependency checkout, a directory the run cannot write, a relative HOME, a umask taking the owner's bits, a default ACL on a directory), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote"
+else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] dep ignored [$g_dign] dep replace [$g_drepl] replace [$g_repl] no bytecode setting [$g_nob|$g_nob0|$g_nob1] blank path [$g_sp] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] fifo [$g_fifo|$g_afifo|$g_dfifo] read-only [$g_ro] newline [$g_nl] home [$g_home] umask [$g_um] acl [$g_acl] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
 fi
 # The blocks themselves, by the textual convention (lines that are exactly
 # `if area NAME; then` and `fi # NAME`, from column 0; not shell parsing):

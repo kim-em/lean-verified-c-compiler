@@ -85,6 +85,7 @@ def git(path, *args):
     bytes, as surrogate escapes)."""
     env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
     env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    env["GIT_NO_LAZY_FETCH"] = "1"  # a missing object is reported, not fetched (git 2.45 or later; see partial_clone)
     try:
         r = subprocess.run(["git", "-C", path, *args], capture_output=True, env=env)
     except (OSError, ValueError) as e:  # no git to run, or a path git cannot take (a NUL)
@@ -158,10 +159,12 @@ def requirements(d, cfg):
     return [r["name"] for r in reqs], None
 
 
-def hidden_state(d):
+def hidden_state(d, strict=False):
     """What git status cannot see in the checkout at D: marked index
     entries, a sparse checkout, and tracked files whose bytes are not
-    their blobs at HEAD. Problem strings (none: none found)."""
+    their blobs at HEAD; with STRICT, also HEAD's commit, trees and blobs
+    not readable whole from the local object store. Problem strings
+    (none: none found)."""
     out = []
     rc, flags, err = git(d, "ls-files", "-v", "-z")
     if rc != 0:
@@ -174,15 +177,15 @@ def hidden_state(d):
         out.append(f"git config failed in the checkout ({err})")
     elif sparse == "true":
         out.append("the checkout is sparse (core.sparseCheckout): git status cannot see the files it omits")
-    rc, tree, err = git(d, "ls-tree", "-r", "-z", "--full-tree", "HEAD")
+    rc, tree, err = git(d, "ls-tree", "-r", "-t", "-z", "--full-tree", "HEAD")
     if rc != 0:
         return out + [f"git ls-tree failed in the checkout ({err})"]
     blobs, paths, every = [], [], []
     for e in tree.split("\0"):
         meta, _, path = e.partition("\t")
         f = meta.split(" ")
-        if len(f) == 3 and f[1] == "blob":
-            every.append(f[2])
+        if len(f) == 3 and f[1] in ("blob", "tree"):
+            every.append((f[1], f[2]))
         if len(f) == 3 and f[0] in ("100644", "100755") and f[1] == "blob":
             if "\n" in path:
                 return out + [f"a tracked path holds a newline ({path!r}): its bytes cannot be compared"]
@@ -203,49 +206,72 @@ def hidden_state(d):
             diff = [pth for pth, a, b in zip(paths, got, blobs) if a != b]
             if diff:
                 out.append(f"a tracked file's bytes are not its blob at HEAD (first: {diff[0]!r}), though git status may call it clean")
-    # A partial clone (Lake makes them) only with a git that honours
-    # GIT_NO_LAZY_FETCH (2.45 or later): an older one may fetch a missing
-    # object from the promisor remote rather than report it.
-    rc, pc, err = git(d, "config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.promisor)$")
-    if rc not in (0, 1):
-        return out + [f"git config failed in the checkout ({err})"]
-    if rc == 0 and pc and not no_lazy_fetch(d):
-        return out + [f"the checkout is a partial clone ({pc.splitlines()[0]!r}) and git is older than 2.45: "
-                      "it may fetch the pinned objects rather than read them"]
-    # Each of HEAD's blobs read whole from the object store, without
-    # fetching, and its bytes hashed (readers of the pinned objects, such
-    # as scripts/mutation_check.py, need them intact).
-    if every:
+    # (strict) HEAD's commit, its tree, every tree below and every blob,
+    # read whole from the object store without fetching, and hashed: git
+    # does not check a loose object's bytes against its name, so a damaged
+    # tree could select other intact blobs, and readers of the pinned
+    # objects (scripts/mutation_check.py) need them intact.
+    if strict:
         rc, fmt, err = git(d, "rev-parse", "--show-object-format")
         if rc != 0 or fmt not in ("sha1", "sha256"):
             return out + [f"git rev-parse --show-object-format failed in the checkout ({err or fmt})"]
+        rc, c, err = git(d, "rev-parse", "--verify", "HEAD^{commit}")
+        rc2, root, err2 = git(d, "rev-parse", "--verify", "HEAD^{tree}")
+        if rc or rc2:
+            return out + [f"git rev-parse failed in the checkout ({err or err2})"]
+        every = [("commit", c), ("tree", root)] + every
+        objs = [o for _, o in every]
         env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
         env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
         try:
             r = subprocess.run(["git", "-C", d, "cat-file", "--batch"], capture_output=True, env=env,
-                               input=("\n".join(every) + "\n").encode())
+                               input=("\n".join(objs) + "\n").encode())
         except (OSError, ValueError) as e:
             return out + [f"git cat-file could not run ({e})"]
         bad, pos, data = None, 0, r.stdout
-        for oid in every:
+        for kind, oid in every:
             nl = data.find(b"\n", pos)
             head = data[pos:nl].decode("ascii", "replace").split() if nl >= 0 else []
-            if len(head) != 3 or head[0] != oid or head[1] != "blob" or not head[2].isdigit():
+            if len(head) != 3 or head[0] != oid or head[1] != kind or not head[2].isdigit():
                 bad = oid
                 break
             n = int(head[2])
             body = data[nl + 1:nl + 1 + n]
             if len(body) != n or data[nl + 1 + n:nl + 2 + n] != b"\n" or \
-                    hashlib.new(fmt, b"blob %d\0" % n + body).hexdigest() != oid:
+                    hashlib.new(fmt, kind.encode() + b" %d\0" % n + body).hexdigest() != oid or \
+                    (kind == "commit" and not body.startswith(b"tree " + root.encode() + b"\n")):
                 bad = oid
                 break
             pos = nl + 2 + n
         if bad is not None or pos != len(data):
-            out.append(f"a blob of HEAD cannot be read whole from the checkout's object store (first: {bad}; "
-                       f"{os.fsdecode(r.stderr).strip()}): git's readers of the pinned objects cannot read it")
+            out.append(f"an object of HEAD (its commit, a tree or a blob) cannot be read whole from the checkout's object store "
+                       f"(first: {bad}; {os.fsdecode(r.stderr).strip()}): git's readers of the pinned objects cannot read it")
         elif r.returncode != 0:
             out.append(f"git cat-file failed in the checkout ({os.fsdecode(r.stderr).strip()})")
     return out
+
+
+def partial_clone(d):
+    """A problem string if the checkout at D is a partial clone (an
+    extensions.partialClone, or a remote.*.promisor true) and git is
+    older than 2.45, which does not honour GIT_NO_LAZY_FETCH and may
+    fetch a missing object from the promisor rather than report it;
+    else None. Lake's checkouts are partial clones."""
+    rc, ext, err = git(d, "config", "--get", "extensions.partialclone")
+    if rc not in (0, 1):
+        return f"git config failed in the checkout ({err})"
+    on = rc == 0 and bool(ext)
+    rc, keys, err = git(d, "config", "--name-only", "--get-regexp", r"^remote\..*\.promisor$")
+    if rc not in (0, 1):
+        return f"git config failed in the checkout ({err})"
+    for k in (keys.splitlines() if rc == 0 else []):
+        rc, v, err = git(d, "config", "--bool", "--get", k)
+        if rc not in (0, 1):
+            return f"git config failed in the checkout ({err})"
+        on = on or v == "true"
+    if on and not no_lazy_fetch(d):
+        return "the checkout is a partial clone and git is older than 2.45: it may fetch the pinned objects rather than read them"
+    return None
 
 
 def no_lazy_fetch(d):
@@ -333,6 +359,11 @@ def check(root, strict=False):
         if os.path.realpath(top) != os.path.realpath(d):
             problems.append(f"{name}: {rel} is not a git checkout of its own (git finds {top!r})")
             continue
+        if strict:  # before any command that reads its objects
+            why = partial_clone(d)
+            if why:
+                problems.append(f"{name}: {why}")
+                continue
         rc, head, err = git(d, "rev-parse", "--verify", "--end-of-options", "HEAD")
         head_rc = rc
         if rc != 0:
@@ -362,7 +393,7 @@ def check(root, strict=False):
             problems.append(f"{name}: the checkout has local changes or untracked files (first: {status.splitlines()[0]!r}); "
                             "save any work, then remove the directory and run lake build")
         elif head_rc == 0:  # clean by status, at a commit: what status cannot see
-            problems.extend(f"{name}: {x}" for x in hidden_state(d))
+            problems.extend(f"{name}: {x}" for x in hidden_state(d, strict))
             why = replace_refs(d)
             if why:
                 problems.append(f"{name}: {why}")
@@ -637,34 +668,51 @@ def selftest_cases():
             subprocess.run(["rm", "-rf", os.path.join(pkg, "sub")], check=True)
         else:
             report("a directory that cannot be listed (skipped: root)", True, [])
-        # A blob of HEAD gone from the object store, the file still there.
+        # (--strict) HEAD's objects read whole and hashed: a blob gone, a
+        # blob's body damaged under an intact header, and a tree damaged to
+        # name another intact blob; without --strict, not read.
         blob = g("rev-parse", "HEAD:A.lean")
         obj = os.path.join(pkg, ".git", "objects", blob[:2], blob[2:])
         os.rename(obj, obj + ".away")
-        expect("a blob of HEAD missing from the object store fails", root, "a blob of HEAD cannot be read whole from the checkout's object store (first: " + blob)
-        # Its header intact, its body not the blob's (other bytes, the same size).
+        unread = "an object of HEAD (its commit, a tree or a blob) cannot be read whole from the checkout's object store (first: "
+        expect_s("a blob of HEAD missing from the object store fails with --strict", "Dep: " + unread + blob)
         with open(obj + ".away", "rb") as fh:
             raw = zlib.decompress(fh.read())
         hdr, _, body = raw.partition(b"\0")
         with open(obj, "wb") as fh:
             fh.write(zlib.compress(hdr + b"\0" + bytes(len(body))))
-        expect("a blob of HEAD whose body is damaged fails", root, "a blob of HEAD cannot be read whole from the checkout's object store (first: " + blob)
+        expect_s("a blob of HEAD whose body is damaged fails with --strict", "Dep: " + unread + blob)
+        expect("without --strict, the object store is not read", root)
         os.remove(obj)
         os.rename(obj + ".away", obj)
-        expect("the blob back, passes again", root)
+        expect_s("the blob back, passes again")
+        other = g("rev-parse", old + ":A.lean")
+        tree = g("rev-parse", "HEAD^{tree}")
+        tobj = os.path.join(pkg, ".git", "objects", tree[:2], tree[2:])
+        os.rename(tobj, tobj + ".away")
+        with open(tobj + ".away", "rb") as fh:
+            raw = zlib.decompress(fh.read())
+        with open(tobj, "wb") as fh:
+            fh.write(zlib.compress(raw.replace(bytes.fromhex(blob), bytes.fromhex(other))))
+        got = check(root, True)[0]  # (git itself may refuse the tree first: newer gits hash a tree they parse)
+        report("a tree of HEAD damaged to name another intact blob fails with --strict",
+               len(got) == 1 and (unread + tree in got[0] or "hash mismatch" in got[0]), got)
+        os.remove(tobj)
+        os.rename(tobj + ".away", tobj)
+        expect_s("the tree back, passes again")
+        g("config", "remote.origin.promisor", "false")
+        expect_s("a promisor setting false is no partial clone")
         g("config", "remote.origin.promisor", "true")
+        real_nlf = no_lazy_fetch
+        globals()["no_lazy_fetch"] = lambda d: False
+        try:
+            expect_s("a partial clone fails with --strict and a git older than 2.45 (it may fetch from its promisor)",
+                     "Dep: the checkout is a partial clone")
+            expect("without --strict, a partial clone passes whatever git's version (CI's 2.43)", root)
+        finally:
+            globals()["no_lazy_fetch"] = real_nlf
         if no_lazy_fetch(pkg):
-            expect("a partial clone passes with a git that honours GIT_NO_LAZY_FETCH", root)
-            real_nlf = no_lazy_fetch
-            globals()["no_lazy_fetch"] = lambda d: False
-            try:
-                expect("a partial clone fails with an older git (it may fetch from its promisor)", root,
-                       "the checkout is a partial clone")
-            finally:
-                globals()["no_lazy_fetch"] = real_nlf
-        else:
-            expect("a partial clone fails with a git older than 2.45 (it may fetch from its promisor)", root,
-                   "the checkout is a partial clone")
+            expect_s("a partial clone passes with --strict and a git that honours GIT_NO_LAZY_FETCH")
         g("config", "--unset", "remote.origin.promisor")
         put(pkg, {".lake/build/A.olean": "x"})
         expect_s("with --strict, the checkout's own .lake passes")

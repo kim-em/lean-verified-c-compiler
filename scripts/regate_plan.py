@@ -143,18 +143,21 @@ alone, without their .lake: no build outputs, which the build takes from
 the artifact cache, and no package overrides file; it seeds each
 checkout's tracked files only, with replacement objects off, and the
 packages directory and each checkout must be real directories); failing
-any, genv=1 (`fresh=no: REASON`). The same pre-build check refuses a
-FIFO, socket or device in the checkout outside .git (the build reads
-fixture directories before the first sample). The gate resolves one
-worktree, its git directory and the expected sha once, with no GIT_*
-variable inherited, and every git command, the lock, the marker, the
-reported sha, the planner's inputs and both samples use that worktree;
-HEAD must still equal the expected sha at each sample (else genv=1,
-`head-moved`). A caller reads genv: anything but 0 or n/a means every
-check and area is re-run, even when areas=skip. One gate runs per worktree at a time
-(a lock in the worktree's private git directory; a second gate exits
-2). An empty plan (no area to run) is a skip only with genv=0, and then
-reads `areas=skip (plan: none)`; otherwise every area runs. tests/run.sh --gate --check-env adds its own
+any, genv=1 (`fresh=no: REASON`). Before anything runs, the gate also:
+unsets every inherited GIT_* variable (read from its environment as the
+kernel holds it) and verifies none remains, so every git command reads
+the worktree it is run in; requires `git rev-parse --show-toplevel` to
+equal the worktree's `pwd -P` (else exit 2); and refuses (exit 2) a
+FIFO, socket or device anywhere outside .git, .lake included (the build
+reads fixture directories before the first sample). It reads HEAD once
+(head=, and base= judged from it), and each sample compares HEAD with it
+before and after (else genv=1, `head-moved`). A caller reads genv:
+anything but 0 or n/a means every check and area is re-run, even when
+areas=skip. One gate runs per worktree at a time (a lock in the
+worktree's private git directory) and per log directory (a lock there);
+a second exits 2. An empty plan (no area to run) is a skip only with
+genv=0, and then reads `areas=skip (plan: none)`; otherwise every area
+runs. tests/run.sh --gate --check-env adds its own
 conditions: PYTHONDONTWRITEBYTECODE=1 exactly; a checkout path of
 letters, digits and . _ / + - only (the harnesses split tool paths on
 blanks); no replacement refs (git runs without replacement objects, as
@@ -164,10 +167,11 @@ default ACL on one; a umask leaving the owner every bit; HOME, TMPDIR
 and LAKE_CACHE_DIR, when set, absolute; and scripts/dep_pins.py
 --strict (no ignored file in a dependency checkout but its .lake/, real
 directories, no FIFO, socket or device, no directory it cannot list,
-executable bits compared, a partial clone only with git 2.45 or later
-(which honours GIT_NO_LAZY_FETCH), and every blob the
-checkouts' commits name read whole from the local object store and
-hashed).
+executable bits compared, and, only with --strict, a partial clone only
+with git 2.45 or later (which honours GIT_NO_LAZY_FETCH; checked before
+any of its objects is read) and each checkout's HEAD commit, its trees
+and its blobs read whole from the local object store and hashed; the
+planner hashes every commit, tree and blob it reads the same way).
 The environment it reads NUL-delimited, a record per variable. So
 no __pycache__ exists before the run, and an
 interpreter has no earlier bytecode to read; the areas run with
@@ -251,6 +255,7 @@ import sys
 import tempfile
 import time
 import types
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = "tests/area-inputs.toml"
@@ -306,11 +311,43 @@ class Repo:
     """A repository, read at revisions (cached)."""
 
     def __init__(self, path):
-        self.path = os.path.abspath(path)
-        bare = text(git(self.path, "rev-parse", "--is-bare-repository").stdout).strip()
-        if bare != "true":
-            self.path = text(git(self.path, "rev-parse", "--show-toplevel").stdout).strip()
-        self._trees, self._blobs = {}, {}
+        # PATH as given, git resolving it (in filesystem order: a .. after a
+        # link is the link target's parent); then the absolute top level git
+        # prints, only its record terminator removed (a name may end in a
+        # blank).
+        line = lambda r: text(r.stdout)[:-1] if text(r.stdout).endswith("\n") else text(r.stdout)
+        bare = line(git(path, "rev-parse", "--is-bare-repository"))
+        self.path = line(git(path, "rev-parse", "--absolute-git-dir" if bare == "true" else "--show-toplevel"))
+        fmt = line(git(self.path, "rev-parse", "--show-object-format"))
+        if fmt not in ("sha1", "sha256"):
+            raise PlanError(f"git: an unknown object format {fmt!r}")
+        self.fmt = fmt
+        self._trees, self._blobs, self._seen = {}, {}, set()
+
+    def objects(self, oids, kinds):
+        """The bytes of each object OID, read whole and hashed (git does not
+        check a loose object's bytes against its name: a damaged one could
+        read as other contents), each of a type in KINDS."""
+        need = list(dict.fromkeys(oids))
+        if not need:
+            return {}
+        data = git(self.path, "cat-file", "--batch", stdin="".join(o + "\n" for o in need).encode()).stdout
+        got, i = {}, 0
+        for o in need:
+            j = data.find(b"\n", i)
+            head = data[i:j].split() if j >= 0 else []
+            if len(head) != 3 or head[0] != o.encode() or head[1].decode() not in kinds or not head[2].isdigit():
+                raise PlanError(f"git cat-file: no {'/'.join(kinds)} {o}")
+            size = int(head[2])
+            body = data[j + 1:j + 1 + size]
+            if len(body) != size or data[j + 1 + size:j + 2 + size] != b"\n" \
+                    or hashlib.new(self.fmt, head[1] + b" %d\0" % size + body).hexdigest() != o:
+                raise PlanError(f"git cat-file: object {o} is damaged (its bytes are not its name's)")
+            got[o] = body
+            i = j + 2 + size
+        if i != len(data):
+            raise PlanError("git cat-file: unexpected output")
+        return got
 
     def rev(self, r):
         if not r:
@@ -323,29 +360,37 @@ class Repo:
     def tree(self, r):
         """Path to (mode, oid) of the blobs (files and links) at revision R."""
         if r not in self._trees:
-            out = text(git(self.path, "ls-tree", "-r", "-z", "--full-tree", r).stdout)
-            t = {}
+            # The commit, its tree and every tree below it, hashed first: git
+            # lists what those objects' bytes say.
+            # (R may also name a tree, such as merge-tree's.)
+            out = git(self.path, "rev-parse", "--verify", "-q", "--end-of-options", r + "^{tree}", ok=(0, 1, 128))
+            if out.returncode:
+                raise PlanError(f"unknown revision {r!r}")
+            root = text(out.stdout).strip()
+            c = text(git(self.path, "rev-parse", "--verify", "-q", "--end-of-options", r + "^{commit}", ok=(0, 1, 128)).stdout).strip()
+            if c:
+                commit = self.objects([c], ("commit",))[c]
+                if not commit.startswith(b"tree " + root.encode() + b"\n"):
+                    raise PlanError(f"git: commit {c} does not name the tree {root}")
+            out = text(git(self.path, "ls-tree", "-r", "-t", "-z", "--full-tree", root).stdout)
+            t, trees = {}, [root]
             for ent in out.split("\0"):
                 if ent:
                     meta, p = ent.split("\t", 1)
                     mode, typ, oid = meta.split()
+                    if typ == "tree":
+                        trees.append(oid)
+                        continue
                     t[p] = (mode, oid if typ == "blob" else typ + ":" + oid)
+            self.objects([o for o in trees if o not in self._seen], ("tree",))
+            self._seen.update(trees)
             self._trees[r] = t
         return self._trees[r]
 
     def blobs(self, oids):
         need = [o for o in dict.fromkeys(oids) if o not in self._blobs and ":" not in o]
-        if need:
-            data = git(self.path, "cat-file", "--batch", stdin="".join(o + "\n" for o in need).encode()).stdout
-            i = 0
-            for o in need:
-                j = data.index(b"\n", i)
-                head = data[i:j].split()
-                if len(head) != 3 or head[1] != b"blob":
-                    raise PlanError(f"git cat-file: no blob {o}")
-                size = int(head[2])
-                self._blobs[o] = text(data[j + 1:j + 1 + size])
-                i = j + 1 + size + 1
+        for o, b in self.objects(need, ("blob",)).items():
+            self._blobs[o] = text(b)
         return [self._blobs.get(o, "") for o in oids]
 
     def show(self, r, p):
@@ -1959,6 +2004,45 @@ def selftest_repo(scratch, check):
         "golden/s.txt": "s\n", "mc.py": "x = 1\n", "README.md": "a\n", "NOTES.md": "n1\n\n\n\nn2\n", "notes/x.txt": "x\n",
         "tests/run.sh": PLANT_RUNSH, LINES: reviewed({}), "draft.txt": "def dr := 1\n"}, "base")
     repo = Repo(repo_dir)
+
+    # Round 25: a damaged object (same size, well formed, other bytes) is
+    # refused, a blob or a tree; and --repo is resolved by git.
+    def damaged(oid, what):
+        obj = os.path.join(repo_dir, ".git", "objects", oid[:2], oid[2:])
+        os.rename(obj, obj + ".away")
+        try:
+            with open(obj + ".away", "rb") as fh:
+                hdr, _, body = zlib.decompress(fh.read()).partition(b"\0")
+            with open(obj, "wb") as fh:
+                # a tree's last entry naming another object; a blob's digits changed
+                fh.write(zlib.compress(hdr + b"\0" + (body[:-1] + bytes([body[-1] ^ 1]) if what == "tree" else body.replace(b"1", b"2"))))
+            try:
+                r = Repo(repo_dir)
+                r.show(base, "Drv/Core.lean")
+                return False
+            except PlanError as e:
+                return "damaged" in str(e)
+        finally:
+            if os.path.exists(obj):
+                os.remove(obj)
+            os.rename(obj + ".away", obj)
+    blob = text(g("rev-parse", base + ":Drv/Core.lean").stdout).strip()
+    sub = text(g("rev-parse", base + ":Drv").stdout).strip()
+    check("objects: a damaged blob (its size, other bytes) is refused", damaged(blob, "blob"))
+    check("objects: a damaged tree is refused", damaged(sub, "tree"))
+    check("objects: restored, read again", Repo(repo_dir).show(base, "Drv/Core.lean") == "def core := 1\n")
+    other = os.path.join(scratch, "other")
+    os.makedirs(os.path.join(other, "child"))
+    subprocess.run(["git", "init", "-q", other], check=True, env=git_env())
+    os.symlink(os.path.join(other, "child"), os.path.join(repo_dir, "lnk"))
+    try:
+        check("--repo: a .. after a link is the link target's parent (as the filesystem resolves it)",
+              Repo(os.path.join(repo_dir, "lnk", "..")).path == os.path.realpath(other))
+    finally:
+        os.remove(os.path.join(repo_dir, "lnk"))
+    blank = repo_dir + " "
+    subprocess.run(["git", "init", "-q", blank], check=True, env=git_env())
+    check("--repo: a name ending in a blank keeps it", Repo(blank).path == os.path.realpath(blank))
 
     def branch(name, files, frm=None):
         g("checkout", "-q", "-B", name, frm or base)

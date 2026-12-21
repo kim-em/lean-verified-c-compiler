@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "8b61831838dd54c51c2310676d9ce978082b67ddd1cf53167d70ebde5e8dec69",
+  "digest": "cce11b733936792650194ef97f81b7a7b5e4246babef479f6964bac450c14d3e",
   "none": [
    "import contextlib",
    "import io",
@@ -308,7 +308,6 @@
    "os.remove(os.path.join(pkg, \"scratch.lean\"))",
    "put(pkg, {\"A.lean\": \"def a := 2\\n\"})  # the bytes back (reset --hard may keep a file its index calls current)",
    "\"\"\"The first entry under the checkout D (not .git or .lake) that is\nneither a regular file, a directory nor a symbolic link (a FIFO,\nsocket or device, which status does not report and a reader can\nblock on), or None. A directory that cannot be listed is reported too\n(as '<name> (unreadable)').\"\"\"",
-   "# as scripts/mutation_check.py, need them intact).",
    "expect_s(\"a packages directory that is a link fails with --strict\", \".lake/packages: .lake/packages is a symbolic link\")",
    "expect_s(\"a socket in a checkout fails with --strict\", \"Dep: 'scratch.lean' is not a regular file, directory or link\")",
    "import hashlib",
@@ -316,7 +315,9 @@
    "import zlib",
    "pdir = os.path.join(root, \".lake\", \"packages\")",
    "put(pkg, {\"sub/x.lean\": \"x\"})",
-   "sk.bind(os.path.join(pkg, \"scratch.lean\"))"
+   "sk.bind(os.path.join(pkg, \"scratch.lean\"))",
+   "# objects (scripts/mutation_check.py) need them intact.",
+   "other = g(\"rev-parse\", old + \":A.lean\")"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -2131,7 +2132,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "995fbbf8fff9633f9eb2c1de238a1f88f6f2ece23820d927858c59b34cc44ef3",
+  "digest": "b1be0a95c8d35f8c9a4c20b3ea4a9eca3da238e90e2333202b40ee6356c1de07",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2495,12 +2496,12 @@
    "fail \"intake: scripts/intake-lean-h.py --check (exit $r): its log $out/intake-lean-h.log cannot be read\"",
    "# (outside .git and .lake), which a reader would block on or an",
    "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE) gate_rec+=(\"$kv\") ;;",
-   "gate_prune=( \\( -path \"$root/.git\" -o -path \"$root/.lake\" \\) -prune -o )",
    "# HOME, TMPDIR and LAKE_CACHE_DIR, when set, absolute: a relative one",
    "# No default ACL on a directory there (outside .git and .lake): it",
    "HOME=*|TMPDIR=*|LAKE_CACHE_DIR=*) gate_extra+=\" ${kv%%=*}:not-absolute\" ;;",
    "HOME=/*|TMPDIR=/*|LAKE_CACHE_DIR=/*) ;;",
-   "dirs[:] = [x for x in dirs if x not in (\".git\", \".lake\")]"
+   "dirs[:] = [x for x in dirs if x not in (\".git\", \".lake\")]",
+   "gate_prune=( \\( -path \"$root_p/.git\" -o -path \"$root_p/.lake\" \\) -prune -o )"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
