@@ -38,17 +38,23 @@ form `common` of **every recorded unit**, kept or discarded whole
 (section 5.6), never from the image. For an image where that set is
 nonempty, an accepted full model verdict establishes COMMONS.md's
 `CommonEvidence units img w foreign commons L` for one witnessed input
-selection `w`, over one byte snapshot `b` of the image (section 5.7):
+selection `w`, over one byte snapshot `b` of the image (section 5.7).
+The implemented structure is `ImageCommons.CommonEvidence units objs f
+R (canonWitness w) g L`: `objs` are the replayed objects, `f` and `R`
+the parsed image and its loader view, `canonWitness w` the witness with
+its inputs in the order of their identities, and `g` the evidence the
+pre-model phases gathered (section 5.7 lists what each conjunct says).
 
-* `linked`: `Link.linkWith commons (ours ++ foreign) envRet prof = .ok
-  L`, where `ours` is `place` of the units on the image parsed from `b`.
+* `linked`: `Link.linkWith commons (ours ++ foreign) envRet = .ok L`
+  (an executable's profile, the default: section 6 refuses a shared
+  object), where `ours` is `place` of the units on the image parsed from `b`.
   Also `ImageFacts f R L listing start iface protos contracts units`:
   the per-`L` facts that `checkFile_nil` states today, factored out and
   parameterised by their inputs, so both paths state the same ones
   (section 5.7).
 * `contributions`: for each such name, the model's contributions are the
-  link's effective static ones, compared through the association
-  `w.assoc` (section 4);
+  link's effective static ones, compared through the association the
+  checker derives from the witness (section 4);
 * `storage`: the image's symbol of each such name is the model's: the
   linker's common allocation, or the exact input provider;
 * `provider`: a foreign regular winner's model definition is the
@@ -198,16 +204,25 @@ structure InputObj where
   secs : List InputSec      -- by section index
   syms : List InputSym
 
+/-- One row of "Allocating common symbols". -/
+structure CommonRow where
+  name : String
+  size : Nat
+  file : String             -- the file of the allocated request, as the map spells it
+
 structure InputWitness where
   inputs : List InputObj
   rows : List MapRow        -- input-section rows, kept and discarded, in map order, each with its statement
-  symRows : List SymRow     -- symbol rows under each kept row: (row index, address, name)
+  symRows : List SymRow     -- symbol rows under each kept row: (row index, address, text)
   assigns : List Assign     -- active script assignments: (address, target)
-  allocs : List (String × Nat × String)  -- "Allocating common symbols": name, size, file
-  assoc : List (Nat × Nat)  -- (component index, occurrence), section 4; checked, not derived
+  allocs : List CommonRow   -- "Allocating common symbols"
   loads : List String       -- the LOAD rows naming shared objects (for diagnostics only)
   needed : List String      -- the image's direct dependencies: its DT_NEEDED entries
 ```
+
+The witness holds no association. The checker derives it from the
+witness (section 4), and its theorems are stated over the derived
+association (settled item 21).
 
 ### 3.1 Selection and occurrence
 
@@ -293,8 +308,8 @@ covering row falls under the refusal below. Without such a statement, or with an
 occurrence listed twice in it, the order cannot be identified and the
 image is refused (`commonOrderUnknown`), as COMMONS.md section 8
 requires. What is established is the **relative physical order of the
-relevant occurrences**, which is what `w.assoc` and every evidence
-field read; the selected-input inventory (every selected occurrence,
+relevant occurrences**, which is what the association (section 4) and
+every evidence field read; the selected-input inventory (every selected occurrence,
 for the owner and occurrence rules) is kept separately, in map order,
 and claims no order. The map prints the **effective** selector: with
 `--sort-section=alignment`, GNU ld 2.41 prints the default script's
@@ -312,7 +327,7 @@ else the common storage, and a weak definition never wins over a common
 in either order (P1, P2, P3); `expectedResolution` is order-independent
 for such a name. The order fixes the association's component
 numbering (section 4), which both sides of `contributions` read, and
-`w.assoc`'s relative physical order.
+the association's relative physical order.
 
 **The order is the associated occurrences' (settled item 16).** The
 witness's order is the relative order of the associated occurrences
@@ -321,17 +336,21 @@ inputs sit is not established, and the check does not depend on it.
 This is proved, not claimed:
 
 * **`checkFileCommons_unassoc_perm`**: for two witnesses `w`, `w'`
-  whose `inputs` differ only by permuting or interleaving occurrences
-  that `w.assoc` does not name (the associated ones keep their relative
-  order, records and rows), `checkFileCommons` returns the same result.
-  The proof: an unassociated occurrence has no row of a name in
-  `ourCommonNames` (the association is checked total, section 4), so
-  `effectiveContributions w` restricted to those names is unchanged,
-  hence the witness side of `contributions` and the predicted
-  resolution; the components (`ours ++ evidence ++ [opaque]`) are built
-  from the associated occurrences and the image only, so the model,
-  `expectedResolution` and every phase are unchanged; and the owner and
-  occurrence rules read the inventory as a multiset of spellings.
+  where `w'.inputs` is a permutation of `w.inputs` (`hperm`) and the
+  rest of `w'` is `w`'s (`hrest : { w' with inputs := w.inputs } = w`),
+  `checkFileCommons … w' objs = checkFileCommons … w objs`. Permuting or
+  interleaving the unassociated occurrences, the associated ones
+  keeping their relative order, records and rows, is a special case.
+  The proof: the check first refuses a witness whose occurrence
+  identities (`InputObj.occ`) are not distinct (`occDistinct`), and
+  otherwise reads the inputs only in the order of those identities
+  (`canonWitness`, a merge sort by `occ`), and two permutations of one
+  list with distinct identities sort to one list (`canonInputs_perm`).
+* The physical order the check reads is the relevant occurrences' order
+  in one `SORT`-free statement (`orderOf`, which keeps only the
+  relevant occurrences' rows of that statement); the owner and
+  occurrence rules read the inputs' spellings and the rows' owners as
+  sets and counts, not positions.
 * Any rule that would read an unassociated occurrence's position is a
   refusal, never a verdict that depends on it.
 
@@ -463,8 +482,12 @@ an error (`commonMapUnreadable`, naming the line).
 
 ## 4. The association
 
-`w.assoc : Nat → Option Nat` maps each model component index to an
-input occurrence:
+The association maps each model component index to an input
+occurrence. It is derived in the checker, from the witness, never
+supplied with it (settled item 21): `ImageCommons.associate` gives it
+as a list of `(component index, occurrence)` pairs, the gathered
+evidence holds it (`Gathered.assoc`), and the theorems are stated over
+it (`CommonEvidence.assoc`, section 5.7):
 
 * **Our units come first.** Each unit's input is the one selected
   occurrence carrying its record:
@@ -480,18 +503,24 @@ input occurrence:
   image is refused (`commonUnitInput`): no such occurrence, several, a
   second note beside it, or a table that differs.
 * **The evidence components come next**, one for each other selected
-  occurrence with a row of a name in `ourCommonNames`, in the canonical
-  order of section 3.1.
+  occurrence with an admitted definition of a name in `ourCommonNames`
+  (`evidenceOccs`), in the input order of section 3.1 (`orderOf`).
 * **The opaque component comes last** and maps to no input.
 
 Foreign inputs with no row of such a name are part of the opaque
 component. They contribute nothing to the names the evidence is about,
 on either side.
 
-The association is **checked total and injective**: every component
-but the opaque one has exactly one occurrence, no two share one, and
-every occurrence with a row of a name in `ourCommonNames` is some
-component's.
+The association is **total and injective by construction**: each unit's
+occurrence is the one carrying its note (`unitProblems` refuses none or
+several), the evidence occurrences are those of the other occurrences
+that define a name in `ourCommonNames`, and each is numbered once, from
+the input order. Two checks keep the construction honest: the input
+order must list every relevant occurrence exactly once (`orderOf`,
+`commonOrderUnknown`), and the input order must give back each
+evidence occurrence, by its spelling (else `commonOrderUnknown`). So every occurrence with an
+admitted definition of a name in `ourCommonNames` is some component's,
+and no two components share one.
 
 **`UnitIdentity`.** Three comparisons, all required:
 
@@ -548,36 +577,52 @@ refusal**: nothing main accepts today is newly refused (settled ruling,
 not checked.
 
 **The opaque transfer obligation.** PR 2 extends PR 1's
-`LinkWithFacts.linkWith_nil_of_link` in two ways, and proves the
-extended form:
+`LinkWithFacts.linkWith_nil_of_link` and splits it (settled items 18
+and 20):
 
-* **Labels.** The premise `∀ c ∈ cs, c.foreign → c.labels.Nodup` is
-  replaced by the weaker one `linkWith` actually needs: for each
-  foreign component `i` and each name `l` it labels twice and defines by
-  a regular row, `keepsLabel cs i l`. `linkWith` refuses a repeated
-  foreign label only when the component loses the name (its
-  `twoLabels`); when the component keeps it, both `link` and `linkWith`
-  see the repeat in `Linked.wfErrors`, so `link`'s success already
-  excludes it.
-* **RELRO.** A new conclusion `L'.relro = L.relro`, under the premises
-  that every nonforeign component has `relro = []` and at most one
-  component is foreign. Then `Linked.relroCandidatesWith cs []` is
-  `Linked.relroCandidates cs` (the only ranges are the foreign
-  component's, every other component is nonforeign, so both filters
-  test the same pieces, and there are no common pieces), and
-  `relroKept`'s writable-extent filter reads only what the theorem
-  already shows equal.
+* **Labels: `linkWith_nil_of_link h hreg hlab`**, the base theorem. From
+  `h : link cs envRet prof = .ok L`, `hreg : AllRegular cs` and `hlab :
+  DupLabelsKept cs`, `linkWith [] cs envRet prof` succeeds with every
+  conjunct of the transfer but RELRO. `DupLabelsKept` replaces the
+  premise `∀ c ∈ cs, c.foreign → c.labels.Nodup` by the weaker one
+  `linkWith` actually needs: for each foreign component `i` and each
+  name `l` it labels twice (`dupLabels`) and defines by a regular row,
+  `keepsLabel cs i l`. `linkWith` refuses a repeated foreign label only
+  when the component loses the name (its `twoLabels`); when the
+  component keeps it, both `link` and `linkWith` see the repeat in
+  `Linked.wfErrors`, so `link`'s success already excludes it. The old
+  premise implies the new one (`dupLabelsKept_of_nodup`).
+* **RELRO: `linkWith_nil_of_link_relro h hreg hlab hdis`**, the corollary
+  that carries `L'.relro = L.relro`, under `hdis :
+  RelroApartFromForeign cs`: no nonempty range of a component meets a
+  nonempty piece of another foreign component. That is the one overlap
+  on which `Linked.relroCandidates cs` (any other component's piece
+  drops a range) and `Linked.relroCandidatesWith cs []` (only another
+  nonforeign component's piece does, and there are no common pieces)
+  disagree (`relroCandidatesWith_nil`); `relroKept`'s writable-extent
+  filter reads only what the base theorem already shows equal. Without
+  a premise the equality fails (`LinkTests.relro_transfer_needs_nonforeign_empty`,
+  `LinkTests.relro_transfer_needs_one_foreign`).
+* **The one-foreign corollary,
+  `linkWith_nil_of_link_relro_of_one_foreign`**: `hdis` follows from
+  `hro` (every nonforeign component has `relro = []`) and `hone` (at
+  most one component is foreign), by `relroApart_of_one_foreign`.
 
-`checkFile_nil_linkWith` discharges the premises from what an accepted
-opaque verdict already establishes:
+`checkFile_nil_linkWith` (`VerifiedCC/Target/ImageOpaque.lean`)
+discharges the premises from what an accepted opaque verdict already
+establishes:
 
+* every definition is regular (`hreg`): our units' by the legacy gate
+  (`commonEntry`), the foreign component's by construction;
 * our placed components have `relro = []` (`place`), and `fc` is the
-  only foreign component;
+  only foreign component, which give `hdis` through
+  `relroApart_of_one_foreign`;
 * `fc` defines no name our units define strongly (`fsyms` excludes
   `strongOurs`), so `fc` loses a name only to an earlier weak row of
   ours, and an accepted verdict has `weakTies = []`, which refuses
   exactly a weak `fsyms` row of a name a unit defines weakly. Hence
-  `keepsLabel` holds for every name `fc` defines, repeated or not.
+  `keepsLabel` holds for every name `fc` defines, repeated or not
+  (`dupLabelsKept_ours_fc`).
   `envRet`'s label is added only when no `fsyms` row has the name, so
   it repeats nothing.
 
@@ -692,8 +737,9 @@ a common in the model. A foreign-only common of another name stays
 opaque image data, which COMMONS.md section 8 shows is sound for names
 our units only declare.
 
-The model is `linkWith commons (ours ++ evidence ++ [opaque]) envRet
-prof`. The rest of the check runs on its `L` as today:
+The model is `linkWith commons (ours ++ evidence ++ [opaque]) envRet`,
+an executable's profile (`ImageCommons.modelLink`, through
+`linkWithFast`, section 7). The rest of the check runs on its `L` as today:
 
 * `check`;
 * the relocation check;
@@ -836,8 +882,8 @@ reported through `linkProblems`.
     `SymDef.contribution`, so a common carries its size as well as its
     alignment (the raw `SymDef.form` holds only the alignment);
   * the witness side: `effectiveContributions w`, each occurrence
-    mapped to its component through the inverse of `w.assoc` (total by
-    section 4).
+    mapped to its component through the inverse of the association
+    (total by section 4).
 
   The two lists must be equal (`commonContribution`). For our units this
   is the replay's correspondence. For the evidence components it holds
@@ -845,13 +891,13 @@ reported through `linkProblems`.
   `L.resolution n` is phase 2's prediction.
 * **`storage` for a foreign `regular ⟨i, n, nth⟩`.** The row is selected
   by identity, never by name: component `i`'s `nth` definition of `n`,
-  whose occurrence is `w.assoc i`, gives its raw `.symtab` index, its
+  whose occurrence is the association's for `i`, gives its raw `.symtab` index, its
   section `k` and its value. The image symbol is defined at `A + value`
   (`A` from phase 2's cached placement of `k`), in the image section
   named by the row's output section, which contains `[A, A + sh_size)`
   (`commonProvider` otherwise).
 * **`storage` for our own `regular ⟨i, n, nth⟩`.** The same, through
-  `InputDefId` and `w.assoc`: unit `i`'s occurrence, its `nth` row of `n`,
+  `InputDefId` and the association: unit `i`'s occurrence, its `nth` row of `n`,
   phase 2's placement of its section, and the image symbol at `A +
   value`. In addition the placed label `n` of our unit (`place`, at the
   anchor's address plus the label's layout offset) must be at `A +
@@ -1030,26 +1076,58 @@ extended transfer's equalities (pieces, externs, exported names,
 symbols, vols, `envRet`, profile and `relro`); it does not transport `model`'s own
 equation, which is about `L`.
 
-`checkFileCommons_nil` (PR 2) assumes the common check of the bytes `b`,
-the units, the witness `w` and the replayed objects returns no problem.
-It concludes that there are `f`, `R`, `ours`, the foreign components
-`foreign : List Link.Component`, `commons` and `L` (the contracts
-`contracts : List ForeignFn` are a parameter, not one of these) with:
+The common-aware entry is
+
+```lean
+def checkFileCommons (b : ByteArray) (listing : String) (units : List CompiledUnit)
+    (contracts : List ForeignFn) (envRet : Label) (start : Option Label)
+    (iface : Option Open.Iface) (protos : List ForeignFn)
+    (w : InputWitness) (objs : List UnitObj) : List Problem
+```
+
+where `objs` are the units' replayed objects, in unit order
+(`UnitObj`: the note the unit's input must carry, and the replayed
+object's sections and symbol rows, for `UnitIdentity`). It refuses a
+witness whose occurrence identities are not distinct, and otherwise
+reads `canonWitness w`.
+
+`checkFileCommons_nil` (PR 2) assumes `checkFileCommons b listing units
+contracts envRet start iface protos w objs = []`. It concludes that
+there are `f`, `R`, `ours`, the foreign components `foreign : List
+Link.Component`, `commons`, `L`, the gathered evidence `g` and the model
+`M` (the contracts `contracts : List ForeignFn` are a parameter, not one
+of these) with:
 
 * `Elf.parse b = .ok f` and `f.toRawImage = .ok R`;
 * `units.mapM (place f.sections f.definedSymbols) = .ok ours`;
-* `Link.linkWith commons (ours ++ foreign) envRet prof = .ok L`;
-* `ImageFacts f R L listing start iface protos contracts units`, and
-  the common path's model-stage problem lists empty;
-* `CommonEvidence units f w foreign commons L`, with `img := f` and the
-  same `ours`;
-* the dynamic refusals of section 6 for this `f` and `L`;
-* `w.valid`: the witness's internal consistency, which the check
-  decides:
-  * the association is total and injective;
-  * the occurrences are unique where they are read;
-  * the map rows are parsed records;
-  * each input's `UnitIdentity` or form table holds.
+* `Link.linkWith commons (ours ++ foreign) envRet = .ok L` (from the
+  checker's `linkWithFast` link by `linkWithFast_apply`, section 7);
+* `gather … (canonWitness w) objs = .ok g` and `modelCommons f R units
+  contracts envRet (canonWitness w) g = .ok ([], M)`, the model-stage
+  problem lists empty, with `M.ours = ours`, `M.foreign = foreign`
+  (`evidence ++ [opaque]`), `M.commons = commons` and `M.L = L`;
+* `ImageFacts f R L listing start iface protos contracts units`;
+* `CommonEvidence units objs f R (canonWitness w) g L`: `assoc`, the
+  gathered association is the one `associate` derives from the witness
+  (section 4); and, for each name of `ourCommonNames units`,
+  `contributions` (`modelCanon L n = witnessCanon g.assoc g.rows n`),
+  `storage` (`StorageFact`: common storage with its final row, or a
+  regular winner's witnessed row, placed section and final row),
+  `provider` (`L.providerDef n` is the row `rowOfId` selects, for a
+  foreign regular winner) and `sized` (that row's `st_size` is
+  positive);
+* `DynamicFacts f units L`: `f` is not a shared object, `dynProblems`
+  and `copyIntoProblems` are empty (section 6);
+* `WitnessValid units objs (canonWitness w)`: the witness's internal
+  consistency, which the check decides:
+  * the occurrence identities are distinct;
+  * the owner and spelling rules hold (`ownerProblems`);
+  * every row of our names has an admitted form (`formProblemsOf`);
+  * each unit's input is the one occurrence carrying its note, and its
+    `UnitIdentity` holds (`unitProblems`);
+  * the input order is read (`orderOf`), so the derived association is
+    total and injective;
+  * no active assignment targets our names (`assignProblems`).
 
 **The driver keeps the accepted pair.** A freestanding checked link
 runs `checkStartCall` after `postLink`. Today it rereads the file and
@@ -1114,10 +1192,13 @@ opaque component of a hosted link has thousands.
 `linkWithFast_eq`** (settled item 17). The trusted `Link.linkWith` is
 unchanged, and the statements keep reading it. A new untrusted module,
 `VerifiedCC/Target/LinkWithFast.lean`, defines `linkWithFast` and
-proves `linkWithFast_eq : linkWithFast = Link.linkWith`, an
-unconditional function equality on complete results, errors and their
-order included. The checker calls `linkWithFast`, and its theorems
-rewrite by `linkWithFast_eq`. One index, built once per call, holds:
+proves `linkWithFast_eq : @linkWithFast = @Link.linkWith`, an
+unconditional function equality of all four arguments (the `@`s keep
+the profile an argument rather than the default `.exe`) on complete
+results, errors and their order included; `linkWithFast_apply` is the
+same equality applied. The checker calls `linkWithFast`
+(`ImageCommons.modelLink`), and `checkFileCommons_nil` rewrites by
+`linkWithFast_apply`. One index, built once per call, holds:
 
 * `names`: the distinct defined names, in order of first definition
   (one pass with a `Std.HashSet`, the order `eraseDups` gives today);
@@ -1168,16 +1249,16 @@ test fixtures, all small).
 
 `Linked.resolution` and `Linked.providerDef` keep their definitions, so
 the statements are unaffected. They scan `Linked.inputs` per query. The
-checker does not call them per name: it builds, once per check, the
-model side's canonical rows by name (one pass over `L.inputs`) and the
-witness side's (one pass over the evidence), each a
-`Std.HashMap Label (List …)` built by prepending and reversing. The
-model index stores the full `(InputDefId, SymDef)` rows, and the
-canonical projection is derived from them. `_eq` theorems prove each
-lookup equal to the displayed projection of phase 4 (`(linkInputs
-cs).filter (·.2.name = n)` and `effectiveContributions w` restricted
-to `n`), and the index's provider lookup equal to `L.providerDef n`,
-so the provider comparison is about the full row, size included.
+checker does not call `Linked.resolution` per name: it builds, once per
+check, the model index (`ImageCommons.modelIndex`, the full
+`(InputDefId, SymDef)` rows of `L.inputs` by name, one pass, by
+prepending and reversing), and reads the resolution and the model side's
+canonical rows from it; `indexResolution_eq` and `indexCanon_eq` prove
+those lookups equal to `L.resolution n` and `modelCanon L n`. The
+witness side (`witnessCanon`) filters the gathered rows by name. The
+provider comparison calls `L.providerDef n` itself, once per evidenced
+name with a foreign regular winner, so it is about the full row, size
+included; that is one scan of `L.inputs` per such name.
 
 **Measurement.** The PR reports wall time for the complete
 `linkWithFast` call beside `Link.link`'s, on the same components:

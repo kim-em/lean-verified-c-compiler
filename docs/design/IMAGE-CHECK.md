@@ -708,7 +708,11 @@ Only then does it run the image check on the replayed objects, and its
 placement result with the successful replays gives `LinkedFrom` for
 exactly that list. As today's record replay does (`CUnit.hasCheckedBytes`), it
 refuses a list, empty or declaration-only, with no unit that has
-checked bytes, so a success always compares compiled bytes.
+checked bytes. A unit whose only definitions are common symbols is a
+third case: it is not declaration-only, and it is checked through the
+link's evidence (docs/design/COMMON-EVIDENCE.md), so a success compares
+compiled bytes or, for such units, their common contributions with the
+link's.
 
 **Trust boundary.** The check is an executed program, not a kernel
 proof: its soundness lemmas (`ImageCheck.checkFile_nil`, and the
