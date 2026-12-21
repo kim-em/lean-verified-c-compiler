@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Logic.Top
 import TrackerTheorems.Logic.PutcharCall
+import TrackerTheorems.Logic.InitStatic
 
 /-!
 # The memory at `main`'s entry, for any link
@@ -19,7 +20,11 @@ block (`init_fn`), kept (`fnBlock_after`), for a definition
 (`defBlock_after`) or an external function (`extBlock_after`); no
 definition of `putchar` is fixed (`extInv_after`); and the next block id
 is past the startup blocks of the symbols and string literals
-(`next_after`). Each program's facts about its own objects at startup
+(`next_after`). A definition the environment can call in to there
+(`CallInTarget`: its block shared) is that of a symbol with external
+linkage, when no unit object's initialiser holds an address
+(`callIn_ext_after`: a static function's block is private at startup and
+stays so). Each program's facts about its own objects at startup
 are its own (`Top.Facts.start`).
 -/
 
@@ -90,6 +95,47 @@ theorem extInv_after {E : EnvSpec} {u : Nat} {fty : FunType} (hm : InitMem L m)
   rw [(envOps_keep he hr hok.minv).2.2] at hd
   have := hm.extDefs "putchar"
   simp only at hd; rw [this] at hd; cases hd
+
+/-- **A definition the environment can call in to at `main`'s entry**
+is that of a symbol with external linkage, when no unit object's
+initialiser holds an address: the operations keep function blocks with
+their sharing (`envOps_fnBlock`), the startup's function blocks are its
+symbols', and a static function's is private (`init_private`). -/
+theorem callIn_ext_after (hm : InitMem L m) (hna : noInitAddrs L = true)
+    (he : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) {fa u : Nat} {d : FunctionDecl}
+    {body : FunctionBody} (ht : CallInTarget L m₁ fa u d body) :
+    ∃ s ∈ L.syms, s.unit = none ∧ L.funDefIn u s.name = some (d, body) := by
+  obtain ⟨b, blk', f, hb', -, hsh', -, hk', hdef, -⟩ := ht
+  obtain ⟨blk, hb, hk, hsh⟩ := envOps_fnBlock he hr b blk' hb' (by simp [Block.isObject, hk'])
+  rw [hk'] at hk
+  rw [← hsh] at hsh'
+  simp only at hb
+  by_cases h1 : b < L.syms.length
+  · obtain ⟨blk₀, hb₀, hi, -⟩ := hm.blocks b _ (List.getElem?_eq_getElem h1)
+    rw [hb] at hb₀; cases hb₀
+    have hs : L.syms[b]? = some L.syms[b] := List.getElem?_eq_getElem h1
+    cases hi with
+    | fnUnit _ hkd ho =>
+      rw [hk] at hkd; cases hkd
+      refine ⟨L.syms[b], List.getElem_mem h1, ?_, hdef⟩
+      cases e : L.syms[b].unit with
+      | none => rfl
+      | some _ =>
+        have := (init_private hm hna hs (by simp [e]) hb ho).1
+        rw [this] at hsh'; cases hsh'
+    | fnEnv _ _ hkd => rw [hk] at hkd; cases hkd
+    | objUnit _ _ _ _ _ hkd => rw [hk] at hkd; cases hkd
+    | objEnv _ _ _ _ _ _ hkd => rw [hk] at hkd; cases hkd
+  · exfalso
+    by_cases h2 : b < L.syms.length + L.strs.length
+    · obtain ⟨blk₀, hb₀, hsb, -⟩ := hm.strs (b - L.syms.length) _ (List.getElem?_eq_getElem (by bomega))
+      rw [show L.syms.length + (b - L.syms.length) = b by bomega, hb] at hb₀; cases hb₀
+      rw [hsb.kind] at hk; cases hk
+    · by_cases h3 : b < m.next
+      · obtain ⟨blk₀, hb₀, hes⟩ := hm.envStatic b (by bomega) h3
+        rw [hb] at hb₀; cases hb₀
+        have := hes.1; simp [Block.isObject, hk] at this
+      · rw [hm.noOther b (by bomega)] at hb; cases hb
 
 /-- **The next block id at `main`'s entry** is past the startup blocks
 of the symbols and string literals. -/
