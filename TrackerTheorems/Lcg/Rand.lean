@@ -58,15 +58,15 @@ include hT
 theorem access_ulong' : accessOf L.target tULong = some (.int 8 false, 8) := access_ulong hT
 
 theorem pv_reseed {r : Int} (hc : cellVal m b 4 true 4 = some r) (l : List SrcPos) :
-    pureVal (rCtx L u b) m (.mk (.conv .lvalue (.mk (.var (.local "reseed")) tInt .lvalue l[0]!) false false) tInt
+    pureVal (rCtx L u b) m (.mk (.conv .lvalue (.mk (.var (.local "reseed")) tInt .lvalue l[0]!) false false []) tInt
       .rvalue l[1]!) = some r := by
   simp only [pureVal]
   rw [readVal_eq rfl declVol_reseed refBlock_reseed (access_int hT), hc]
 
 theorem pv_seed {s : Nat} (hs : s < 2 ^ 32) (hc : cellVal m (b + 1) 4 false 4 = some (s : Int)) (l : List SrcPos) :
     pureVal (rCtx L u b) m (.mk (.conv .assign (.mk (.conv .lvalue (.mk (.var (.local "seed")) tUInt .lvalue l[3]!)
-      false false) tUInt .rvalue l[4]!) false false) tULong .rvalue l[5]!) = some (s : Int) := by
-  have h₁ : pureVal (rCtx L u b) m (.mk (.conv .lvalue (.mk (.var (.local "seed")) tUInt .lvalue l[3]!) false false)
+      false false []) tUInt .rvalue l[4]!) false false []) tULong .rvalue l[5]!) = some (s : Int) := by
+  have h₁ : pureVal (rCtx L u b) m (.mk (.conv .lvalue (.mk (.var (.local "seed")) tUInt .lvalue l[3]!) false false [])
       tUInt .rvalue l[4]!) = some (s : Int) := by
     simp only [pureVal]
     rw [readVal_eq rfl declVol_seed refBlock_seed (access_uint hT), hc]

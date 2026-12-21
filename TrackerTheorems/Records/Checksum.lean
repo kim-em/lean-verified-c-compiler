@@ -288,7 +288,7 @@ include hT
 
 /-- `0` converted to `unsigned` by assignment: `unsigned s = 0;`. -/
 theorem pureVal_cvU0 (l₀ l₁ : SrcPos) :
-    pureVal ⟨L, A⟩ M (.mk (.conv .assign (cI 0 l₀) false false) tU .rvalue l₁) = some 0 := by
+    pureVal ⟨L, A⟩ M (.mk (.conv .assign (cI 0 l₀) false false []) tU .rvalue l₁) = some 0 := by
   simp only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals, Option.map_some]
   simp (config := { decide := true }) only [↓reduceIte]
   rw [convInt_uint hT (by decide) (by decide)]
