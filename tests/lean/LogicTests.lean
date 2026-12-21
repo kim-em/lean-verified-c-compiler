@@ -1913,19 +1913,28 @@ section UnnamedBitField
 /-- `struct S { volatile unsigned : 3; int x; }`: the unnamed bit-field is
 padding (C17 6.7.2.1p12) and holds no leaf, so `S` is volatile-free by
 the check, and a cell of it may be read (`blockVolFree`). -/
+def ubfVTy : QualType := .mk (.int .uint) { volatile := true } none
+
+def ubfITy : QualType := .mk (.int .int) {} none
+
 def ubfComps : Array Composite :=
   #[{ tag := some "S", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
       packed := false,
-      members := #[{ name := none, type := .mk (.int .uint) { volatile := true } none, offset := 0,
-          bitField := some { unitOffset := 0, unitSize := 4, bitPos := 0, width := 3, «signed» := false }, align := 4 },
-        { name := some "x", type := .mk (.int .int) {} none, offset := 4, align := 4 }] }]
+      members := #[{ name := none, type := ubfVTy, offset := 0, align := 4,
+                     bitField := some { unitOffset := 0, unitSize := 4, bitPos := 0, width := 3, «signed» := false } },
+        { name := some "x", type := ubfITy, offset := 4, align := 4 }] }]
 
-example : volFreeIn ubfComps (.mk (.composite 0) {} none) = true := by decide
+example : volFreeIn ubfComps (.mk (.composite 0) {} none) = true := by decide +kernel
 
 /-- A named volatile bit-field still fails the check. -/
-example : volFreeIn #[{ (ubfComps[0]!) with
-    members := (ubfComps[0]!).members.modify 0 fun mb => { mb with name := some "v" } }]
-    (.mk (.composite 0) {} none) = false := by decide
+def ubfNamedComps : Array Composite :=
+  #[{ tag := some "S", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "v", type := ubfVTy, offset := 0, align := 4,
+                     bitField := some { unitOffset := 0, unitSize := 4, bitPos := 0, width := 3, «signed» := false } },
+        { name := some "x", type := ubfITy, offset := 4, align := 4 }] }]
+
+example : volFreeIn ubfNamedComps (.mk (.composite 0) {} none) = false := by decide +kernel
 
 end UnnamedBitField
 

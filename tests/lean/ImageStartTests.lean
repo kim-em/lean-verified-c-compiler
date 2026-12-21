@@ -126,7 +126,7 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [syms_U] at h
     match b, h with
-    | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [syms_U, hst] at h₁
     have : mU.next = 1 := rfl
@@ -535,11 +535,11 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     | 0, h =>
       cases h
       refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ ?_ rfl ?_ rfl rfl
-        (by show 0 < 4; decide) (by rw [hod]; rfl) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
+        (by show 0 < 4; decide) ⟨_, by rw [hod]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
       · intro d hd n hn; rw [hod, List.mem_singleton] at hd; subst hd; cases hn; rfl
       · intro d hd e n he; rw [hod, List.mem_singleton] at hd; subst hd; cases he
       · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
-    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
   · rw [syms_Y, hst] at h₁
     have : (mYr b0).next = 2 := rfl
