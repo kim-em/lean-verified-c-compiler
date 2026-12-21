@@ -62,7 +62,7 @@ DEMOS = {
         ("bytes", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
         ("rpn", "fn-ptr"), ("powkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
-        ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
+        ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
         ("cursor", "d72-sequencing"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
@@ -79,8 +79,10 @@ DEMOS = {
 # floating types, #870; heapsort: structure assignment, #771; revcast:
 # identity pointer casts, #808, which retired void-ptr; digits: an element
 # of a named array and another variable around a call, d72-sequencing S1;
-# dprint: a trailing double of a variadic call, #868).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "dnorm", "heapsort", "revcast", "digits", "dprint"]
+# endian: a union member's address passed to a parameter the callee only
+# dereferences, d72-unions U2; dprint: a trailing double of a variadic
+# call, #868).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "dnorm", "heapsort", "revcast", "digits", "endian", "dprint"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1439,8 +1441,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; dprint, #868) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("dprint", "dprint.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1449,7 +1451,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum, dnorm, revcast, digits and dprint classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum, dnorm, revcast, digits, endian and dprint classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1584,7 +1586,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "dnorm", "mandel", "revcast", "digits", "dprint"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -4687,6 +4689,22 @@ try:
           and collect.join_refusals(["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b: rejected by lean-c-frontend"])
           == ["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b: rejected by lean-c-frontend"]
           and collect.join_refusals(["lean-cc: note", "other"]) == ["lean-cc: note", "other"])
+    # A #line name ending like a whole `driver.bool-init` refusal (its
+    # message's last words, RC-1b's) with no located start is a fragment,
+    # joined to the located refusal after it (Claude stand-in for Codex
+    # round 2 on PR #848).
+    check("join_refusals: a #line name ending as a driver.bool-init refusal does is joined",
+          collect.join_refusals(["lean-cc: first", "part as another integer object's) [driver.bool-init]",
+                                 "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
+          == ["lean-cc: first\npart as another integer object's) [driver.bool-init]\n"
+              "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
+    # The same with the name's first line a `lean-cc: ` one (TRACKER.md's
+    # form, the `strict` branch; Codex round 10 on PR #848).
+    check("join_refusals: a lean-cc: line ending as a driver.bool-init refusal does, with no location, is joined",
+          collect.join_refusals(["lean-cc: first as another integer object's) [driver.bool-init]",
+                                 "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
+          == ["lean-cc: first as another integer object's) [driver.bool-init]\n"
+              "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
     long_ = ["lean-cc: p"] + [f"q{i}" for i in range(60)] + ["r.c:1:2: outside the slice (1 reason above)"]
     check("join_refusals: no limit on the lines a #line name's newlines split a refusal over (62 here)",
           collect.join_refusals(long_) == ["\n".join(long_)])

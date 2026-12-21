@@ -792,6 +792,16 @@ root = "scripts/tracker/classics"
 srcs = ["endian.c"]
 link = true
 run = true
+
+[[program]]
+name = "wordbytes"
+title = "Bytes of integers through a pointer into a union"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["wordbytes.c"]
+link = true
+run = true
 witness = "d72-unions"
 
 [[program]]

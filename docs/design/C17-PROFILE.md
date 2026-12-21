@@ -1464,13 +1464,14 @@ admitted where the other intake checks pass (docs/C-SEMANTICS.md,
 #440 PR 3b lifts the `slice.conv` refusals of conversions between
 object pointers and integer types, both ways, `(int *)n` included,
 except a pointer-to-integer conversion the frontend retains in a
-static initializer (`slice.init`; through lean-cc, the driver's
+static initializer (`slice.init`, when `checkExpr` finds no reason in
+the whole scalar, else every reason it finds, such as `slice.conv`; through lean-cc, the driver's
 `Driver.BoolInit` refuses first a scalar or integer-array one naming an
 object or forming a pointer outside the operand of `sizeof` or an
 alignof, `unsigned long t = (unsigned long)&x;`, `long t = (long)(int
-*)0;` and `long t = (long)(int *)sizeof x;`, while a structure or union
-member reaches `slice.init` if the aggregate's token check passes and
-the conversion is retained, as `(unsigned long)&x` does, issue #807), and with neither conversion pure for the retained
+*)0;` and `long t = (long)(int *)sizeof x;`, and a structure or
+union's member initialisers by the rule of `Driver.BoolInit.compInitBad`'s
+docstring, RC-1b, issue #807), and with neither conversion pure for the retained
 values of an automatic object's initialiser-order and range checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun`,
 which now also refuses a member access through an inline conversion from
 an integer, and the other `slice.conv` refusals stay).

@@ -152,8 +152,8 @@ failure-shaped line before a line that begins `lean-cc: `
 its output is exactly that of a real panic between two of the driver's
 messages, and the tracker reads it as the failure, not as a refusal. A
 `lean-cc: ` line that ends like one of the located refusals (`(as of
-sizeof), which is discarded [driver.folded-rem]`, `no typedef name of
-_Bool) [driver.bool-init]`) but has no located start is not a refusal of
+sizeof), which is discarded [driver.folded-rem]`, `as another integer
+object's) [driver.bool-init]`) but has no located start is not a refusal of
 its own but the start of a name (`part (as of sizeof), which is discarded
 [driver.folded-rem]\nlean-cc: other.c`), and is
 read as an incomplete line. Nor is a rejection with no located start

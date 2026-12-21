@@ -4302,32 +4302,213 @@ def Stmt.listAddrLocals : List Stmt → List String
   termination_by structural x => x
 end
 
+/-! ### Member addresses confined to a callee (`[slice.union-addr]`)
+
+The address of a union member, or of a subobject of one, passed as an
+argument (`sum_bytes(w.b, 8)`: the argument is `&` or an array's decay
+under pointer-to-pointer conversions only, `Expr.unionArg`, so
+`f(g.b + 1)` stays refused) is not refused when the call designates by
+name (`Expr.directCallee?`) a function of the unit with internal linkage
+whose parameter is confined
+(`confinedParam`): its value is used only as the pointer of
+dereferences (`p[k]`, `*(p + k)`, `p->m`), so no pointer derived from it
+outlives the call or reaches other code, and every full expression that
+dereferences it writes only automatic objects of the callee that no
+pointer reaches: a variable, or a member of one (`Expr.baseName?`; an
+element of an array counts its decay as taking the address), whose address, or any part's, it
+never takes (`Access.unreached`), with no builtin, atomic store,
+exchange, read-modify-write or compare-exchange, or `va_arg`
+(`ExprNode.writesReached`; atomic loads and fences are refused on their
+own, `slice.atomic`). The inventory of automatic objects whose address is
+taken (`Stmt.addrLocals`) does not look inside `asm` operands, VLA
+bounds, computed gotos, statement expressions or compound literals, which
+the intake refuses on their own. The refusal keeps out a character access through a pointer
+to a byte member (a representation access, `C.lvRepr`) in conflict with
+an unsequenced access to an overlapping member, and two pointers to
+members with the same bytes meeting `Touch.Same`'s one-object reading,
+where C17 has distinct objects (*Known imprecisions*). Through a confined
+parameter neither can happen: no access through it is unsequenced with a
+write that may touch the union, and the accesses of a call's body are
+not in the caller's footprints (`Conflict` relates the caller's own
+operands), so they meet no access of the caller's full expression.
+The exemption concerns sequencing only: the values the callee's reads
+through the parameter give are those the caller's own reads of the
+member's elements (`g.b[k]`, not refused) give, with the same documented
+byte-value imprecisions (docs/C-SEMANTICS.md, `slice.union-addr`). -/
+
+/-- The function a call designates directly, by the symbol's own name
+(`f(...)`). -/
+def Expr.directCallee? : Expr → Option String
+  | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _) _ _ _ => some s
+  | _ => none
+
+/-- The pointer is the value of parameter `x` moved by pointer
+arithmetic (`p`, `p + k`). -/
+def Expr.paramChain (x : String) : Expr → Bool
+  | .mk (.conv .lvalue (.mk (.var (.local y)) _ _ _) _ _) _ _ _ => y == x
+  | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.paramChain x q
+  | _ => false
+
+/-- The lvalue is reached through a dereference of such a pointer
+(`p[k]`, `p->m`, `p[k].a`, `Expr.paramChain`). -/
+def Expr.paramDeref (x : String) : Expr → Bool
+  | .mk (.member e _ _) _ _ _ => Expr.paramDeref x e
+  | .mk (.deref q _) _ _ _ => Expr.paramChain x q
+  | _ => false
+
+/-- The node names the automatic object `x`. -/
+def ExprNode.namesLocal (x : String) : ExprNode → Bool
+  | .var (.local y) => y == x
+  | _ => false
+
+/-- Some direct operand of the node satisfies `g` (not looking into the
+statements and initialisers of statement expressions and compound
+literals). -/
+def ExprNode.anyOperand (g : Expr → Bool) : ExprNode → Bool
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ _ => g e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b => g a || g b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ => g a || g b || g c
+  | .call f args _ _ => g f || args.any g
+  | .builtin _ args _ _ => args.any g
+  | .compoundLit .. | .stmtExpr .. => false
+
+/-- The lvalue is the automatic object `x`. -/
+def Expr.isLocal (x : String) : Expr → Bool
+  | .mk (.var (.local y)) _ _ _ => y == x
+  | _ => false
+
+/-- An operand that would carry parameter `x` or its value on: `x`
+itself, or its value moved by pointer arithmetic (`Expr.paramChain`). -/
+def Expr.carriesParam (x : String) (k : Expr) : Bool :=
+  Expr.paramChain x k || Expr.isLocal x k
+
+/-- At this node, parameter `x` or its value is used other than as the
+pointer of a dereference: an operand is `x` other than under an lvalue
+conversion (`&p`, `p = q`, `p++`), or its value moved by pointer
+arithmetic other than under `*` or further arithmetic (`q = p + 1`,
+`g(p)`, `p == q`, `(char *)p`); the address of an lvalue reached through
+it is taken, by `&` or an array's decay (`&p[1]`, `p->arr`); or a
+statement expression or compound literal names `x`. -/
+def ExprNode.leaksParam (x : String) : ExprNode → Bool
+  | .deref _ _ | .conv .lvalue _ _ _ => false
+  | .ptrAdd _ i _ _ => Expr.carriesParam x i
+  | .addrOf e | .conv .arrayDecay e _ _ => Expr.paramDeref x e || Expr.carriesParam x e
+  | .compoundLit p s => ExprNode.anyKid (ExprNode.namesLocal x) (.compoundLit p s)
+  | .stmtExpr a b c => ExprNode.anyKid (ExprNode.namesLocal x) (.stmtExpr a b c)
+  | n => ExprNode.anyOperand (Expr.carriesParam x) n
+
+/-- The node is a dereference of parameter `x`'s value (`Expr.paramChain`). -/
+def ExprNode.derefsParam (x : String) : ExprNode → Bool
+  | .deref q _ => Expr.paramChain x q
+  | _ => false
+
+/-- The node may write an object other than an automatic object no
+pointer reaches (`Access.unreached`; `addr` lists the automatic objects
+whose address the function takes): an assignment, compound assignment,
+`++` or `--` of another lvalue, or a builtin, an atomic store,
+exchange, read-modify-write or compare-exchange, `va_arg`, a statement
+expression or a compound literal (atomic loads and fences are refused on
+their own, `slice.atomic`). -/
+def ExprNode.writesReached (addr : List String) : ExprNode → Bool
+  | .assign a _ | .compoundAssign _ _ a _ _ _ _ _ | .ptrCompoundAssign a _ _ _ | .intPtrAddAssign a _ _ _
+  | .incDec _ _ a _ _ _ | .ptrIncDec _ _ a _ => !Access.unreached (Access.of addr a)
+  | .builtin .. | .atomicStore .. | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange ..
+  | .vmPtrIncDec .. | .vmPtrCompoundAssign .. | .vaArg _ | .stmtExpr .. | .compoundLit .. => true
+  | _ => false
+
+/-- A full expression of the callee keeps parameter `x` confined: it is
+not `x`'s value itself, carries it nowhere (`ExprNode.leaksParam`), and,
+if it dereferences it, writes only automatic objects no pointer reaches
+(`Access.unreached`, `ExprNode.writesReached`). -/
+def Expr.confines (x : String) (addr : List String) (e : Expr) : Bool :=
+  !Expr.paramChain x e && !Expr.anyNode (ExprNode.leaksParam x) e &&
+    (!Expr.anyNode (ExprNode.derefsParam x) e || !Expr.anyNode (ExprNode.writesReached addr) e)
+
+mutual
+/-- Every full expression of the statement keeps parameter `x` confined
+(`Expr.confines`), and no `asm` statement names it. -/
+def Stmt.confines (x : String) (addr : List String) : Stmt → Bool
+  | .expr e | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => Expr.confines x addr e
+  | .init _ steps => steps.all fun
+      | .store _ v => Expr.confines x addr v
+      | _ => true
+  | .block _ body => Stmt.arrConfines x addr body
+  | .ite c t e => Expr.confines x addr c && Stmt.confines x addr t && Stmt.confines x addr e
+  | .while c b | .switch c b => Expr.confines x addr c && Stmt.confines x addr b
+  | .doWhile b c => Stmt.confines x addr b && Expr.confines x addr c
+  | .for c st b _ => c.all (Expr.confines x addr) && st.all (Expr.confines x addr) && Stmt.confines x addr b
+  | .case _ _ b | .default b | .label _ b | .vlaExit _ b => Stmt.confines x addr b
+  | .ret e => e.all (Expr.confines x addr)
+  | .asm _ outs ins => !Expr.anyArgs (ExprNode.namesLocal x) outs && !Expr.anyArgs (ExprNode.namesLocal x) ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => true
+  termination_by structural x => x
+
+def Stmt.arrConfines (x : String) (addr : List String) : Array Stmt → Bool
+  | ⟨ss⟩ => Stmt.listConfines x addr ss
+  termination_by structural x => x
+
+def Stmt.listConfines (x : String) (addr : List String) : List Stmt → Bool
+  | [] => true
+  | st :: ss => Stmt.confines x addr st && Stmt.listConfines x addr ss
+  termination_by structural x => x
+end
+
+/-- The argument is the address of a member of a union, or of a subobject
+of one (`Expr.unionPath`), taken by `&` or by an array's decay, under
+pointer conversions: what `d72Arg` exempts for a confined parameter. -/
+def Expr.unionArg (cs : Array Composite) : Expr → Bool
+  | .mk (.conv .pointerToPointer e _ _) _ _ _ => Expr.unionArg cs e
+  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.unionPath cs e
+  | _ => false
+
+/-- Parameter `i` of the function with symbol `s` is confined: the unit
+defines `s` with internal linkage and a prototype body (not K&R), and
+every statement of the body keeps the parameter confined
+(`Stmt.confines`). -/
+def confinedParam (p : Program) (s : String) (i : Nat) : Bool :=
+  p.functions.any fun f =>
+    f.symbol == s && f.linkage == .internal &&
+      match f.body with
+      | some b => !b.knr && match b.params[i]? with
+          | some prm => Stmt.confines prm.var.name (Stmt.addrLocals b.body) b.body
+          | none => false
+      | none => false
+
 mutual
 /-- The decision-72 refusals of the parts of an expression:
 `[slice.union-addr]` (`unionAddr`) at `&` and at an array's decay,
-unless only dereferenced (`d72Ptr`). -/
-def d72Expr (cs : Array Composite) : Expr → Result
-  | .mk node _ _ loc => d72Node cs loc node
+unless only dereferenced (`d72Ptr`) or passed directly to a confined
+parameter (`d72CallArgs`, `confinedParam`). -/
+def d72Expr (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
+  | .mk node _ _ loc => d72Node cs conf loc node
   termination_by structural x => x
 
-def d72Node (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
-  | .member e _ _ => d72Expr cs e
-  | .addrOf e => unionAddr cs loc e ++ d72Expr cs e
-  | .conv .arrayDecay e _ _ => unionAddr cs loc e ++ d72Expr cs e
-  | .deref p _ => d72Ptr cs p
-  | .builtin _ args _ _ => d72Args cs args
-  | .call f args _ _ => d72Expr cs f ++ d72Args cs args
+def d72Node (cs : Array Composite) (conf : String → Nat → Bool) (loc : SrcPos) : ExprNode → Result
+  | .member e _ _ => d72Expr cs conf e
+  | .addrOf e => unionAddr cs loc e ++ d72Expr cs conf e
+  | .conv .arrayDecay e _ _ => unionAddr cs loc e ++ d72Expr cs conf e
+  | .deref p _ => d72Ptr cs conf p
+  | .builtin _ args _ _ => d72Args cs conf args
+  | .call f args _ _ => d72Expr cs conf f ++ d72CallArgs cs conf (Expr.directCallee? f) args
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ _ => d72Expr cs e
+  | .atomicLoad e _ _ => d72Expr cs conf e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
   | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
-    d72Expr cs a ++ d72Expr cs b
+    d72Expr cs conf a ++ d72Expr cs conf b
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
-    d72Expr cs c ++ d72Expr cs t ++ d72Expr cs e
+    d72Expr cs conf c ++ d72Expr cs conf t ++ d72Expr cs conf e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _
   | .labelAddr .. => ok
@@ -4338,10 +4519,10 @@ dereferenced (`g.b[1]`, `*(&g.b[0] + 1)`, `(&g.s)->a`, `*&g.c`)
 designates the subobject (*Byte accesses through a member*), so it is no
 `[slice.union-addr]`; its operands are checked. Under pointer arithmetic,
 only an array's elements are exempt (`d72PtrArith`). -/
-def d72Ptr (cs : Array Composite) : Expr → Result
-  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs e
-  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs q ++ d72Expr cs i
-  | .mk n _ _ loc => d72Node cs loc n
+def d72Ptr (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
+  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs conf e
+  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs conf q ++ d72Expr cs conf i
+  | .mk n _ _ loc => d72Node cs conf loc n
   termination_by structural x => x
 
 /-- The pointer operand of pointer arithmetic under `*`: an array's decay
@@ -4352,20 +4533,47 @@ a computed index (`*(&g.c + (1 - 1))`, a scalar byte member) the
 semantics classifies the access a representation access; with the
 literal `0` (`*(&g.c + 0)`) `C.elemRepr` recognises the member, and the
 refusal is conservative. -/
-def d72PtrArith (cs : Array Composite) : Expr → Result
-  | .mk (.conv .arrayDecay e _ _) _ _ _ => d72Expr cs e
-  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72PtrArith cs p
-  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs q ++ d72Expr cs i
-  | .mk n _ _ loc => d72Node cs loc n
+def d72PtrArith (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
+  | .mk (.conv .arrayDecay e _ _) _ _ _ => d72Expr cs conf e
+  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72PtrArith cs conf p
+  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs conf q ++ d72Expr cs conf i
+  | .mk n _ _ loc => d72Node cs conf loc n
   termination_by structural x => x
 
-def d72Args (cs : Array Composite) : Array Expr → Result
-  | ⟨es⟩ => d72List cs es
+def d72Args (cs : Array Composite) (conf : String → Nat → Bool) : Array Expr → Result
+  | ⟨es⟩ => d72List cs conf es
   termination_by structural x => x
 
-def d72List (cs : Array Composite) : List Expr → Result
+def d72List (cs : Array Composite) (conf : String → Nat → Bool) : List Expr → Result
   | [] => ok
-  | e :: es => d72Expr cs e ++ d72List cs es
+  | e :: es => d72Expr cs conf e ++ d72List cs conf es
+  termination_by structural x => x
+/-- The arguments of a call of `g` (`Expr.directCallee?`): a union
+member's address (`Expr.unionArg`) for a parameter `conf` gives as
+confined (`confinedParam`) is checked by `d72Arg`, the others as any
+expression. -/
+def d72CallArgs (cs : Array Composite) (conf : String → Nat → Bool) (g : Option String) :
+    Array Expr → Result
+  | ⟨es⟩ => d72CallList cs conf g 0 es
+  termination_by structural x => x
+
+def d72CallList (cs : Array Composite) (conf : String → Nat → Bool) (g : Option String) (i : Nat) :
+    List Expr → Result
+  | [] => ok
+  | e :: es =>
+    (match g with
+      | some s => if Expr.unionArg cs e && conf s i then d72Arg cs conf e else d72Expr cs conf e
+      | none => d72Expr cs conf e) ++ d72CallList cs conf g (i + 1) es
+  termination_by structural x => x
+
+/-- An argument for a confined parameter: the address of a member of a
+union, or of a subobject of one, taken by `&` or by an array's decay,
+under pointer conversions, is no `[slice.union-addr]` (*Member addresses
+confined to a callee*); its operand is checked. -/
+def d72Arg (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
+  | .mk (.conv .pointerToPointer e _ _) _ _ _ => d72Arg cs conf e
+  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs conf e
+  | .mk n _ _ loc => d72Node cs conf loc n
   termination_by structural x => x
 end
 
@@ -4445,42 +4653,42 @@ def checkAggPlaced (e : Expr) : Result :=
 
 /-- The decision-72 refusals of a full expression: those of its parts
 (`d72Expr`) and those of the whole (`fullChecks`, `checkAggPlaced`). -/
-def d72Full (cs : Array Composite) (addr : List String) (e : Expr) : Result :=
-  d72Expr cs e ++ fullChecks cs addr e ++ checkAggPlaced e
+def d72Full (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) (e : Expr) : Result :=
+  d72Expr cs conf e ++ fullChecks cs addr e ++ checkAggPlaced e
 
 mutual
 /-- The decision-72 refusals of the full expressions of a statement:
 its expressions, conditions, `for` clauses, `return` values and the
 values of its initialisers (each a full expression, C17 6.8p4). -/
-def d72Stmt (cs : Array Composite) (addr : List String) : Stmt → Result
-  | .expr e => d72Full cs addr e
+def d72Stmt (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) : Stmt → Result
+  | .expr e => d72Full cs conf addr e
   | .init _ steps => steps.foldl (fun acc st => match st with
-      | .store _ v => acc ++ d72Full cs addr v
+      | .store _ v => acc ++ d72Full cs conf addr v
       | _ => acc) ok
-  | .block _ body => d72Stmts cs addr body
-  | .ite c t e => d72Full cs addr c ++ d72Stmt cs addr t ++ d72Stmt cs addr e
-  | .while c b => d72Full cs addr c ++ d72Stmt cs addr b
-  | .doWhile b c => d72Stmt cs addr b ++ d72Full cs addr c
+  | .block _ body => d72Stmts cs conf addr body
+  | .ite c t e => d72Full cs conf addr c ++ d72Stmt cs conf addr t ++ d72Stmt cs conf addr e
+  | .while c b => d72Full cs conf addr c ++ d72Stmt cs conf addr b
+  | .doWhile b c => d72Stmt cs conf addr b ++ d72Full cs conf addr c
   | .for c st b _ =>
     (match c with
-      | some c => d72Full cs addr c
+      | some c => d72Full cs conf addr c
       | none => ok) ++
     (match st with
-      | some e => d72Full cs addr e
-      | none => ok) ++ d72Stmt cs addr b
-  | .switch e b => d72Full cs addr e ++ d72Stmt cs addr b
-  | .case _ _ b | .default b | .label _ b => d72Stmt cs addr b
-  | .ret (some e) => d72Full cs addr e
+      | some e => d72Full cs conf addr e
+      | none => ok) ++ d72Stmt cs conf addr b
+  | .switch e b => d72Full cs conf addr e ++ d72Stmt cs conf addr b
+  | .case _ _ b | .default b | .label _ b => d72Stmt cs conf addr b
+  | .ret (some e) => d72Full cs conf addr e
   | _ => ok
   termination_by structural x => x
 
-def d72Stmts (cs : Array Composite) (addr : List String) : Array Stmt → Result
-  | ⟨ss⟩ => d72StmtList cs addr ss
+def d72Stmts (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) : Array Stmt → Result
+  | ⟨ss⟩ => d72StmtList cs conf addr ss
   termination_by structural x => x
 
-def d72StmtList (cs : Array Composite) (addr : List String) : List Stmt → Result
+def d72StmtList (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) : List Stmt → Result
   | [] => ok
-  | st :: ss => d72Stmt cs addr st ++ d72StmtList cs addr ss
+  | st :: ss => d72Stmt cs conf addr st ++ d72StmtList cs conf addr ss
   termination_by structural x => x
 end
 
@@ -4493,12 +4701,12 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
   p.globals.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
       match g.init with
-      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ d72Expr p.composites e) acc
+      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ d72Expr p.composites (confinedParam p) e) acc
       | none => acc
     else acc) ok ++
   p.functions.foldl (fun acc f =>
     match f.body with
-    | some b => acc ++ d72Stmt p.composites (Stmt.addrLocals b.body) b.body
+    | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok
 
 /-- **No incomplete entry with members**: in the table the frontend saves
