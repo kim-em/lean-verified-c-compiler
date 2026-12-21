@@ -43,6 +43,12 @@ theorem Typed.strStep_facts {X : Typed.Ctx} {ty : QualType} {path : Array Subobj
       exact ⟨off, sty, k, qs, a, n, hsub, hty, hk, hv, hva, hc, hn, hf⟩
     · cases ha
 
+/-- `Typed.check` is `checkAt` at `vla := false` and `vol := false`: the
+language the compiler accepts has no volatile lvalue (c-2a-iii-0; the
+flag's helpers are the strict ones there by `rfl`,
+`Slice.QualType.sliceAt?_false`). -/
+theorem Typed.check_eq_checkAt (p : Program) : Typed.check p = Typed.checkAt true p false false := rfl
+
 theorem Typed.funcsNodup (h : Typed p) : (p.functions.toList.map (·.symbol)).Nodup := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
 theorem Typed.funcs (h : Typed p) : ∀ f ∈ p.functions.toList, (match f.body with

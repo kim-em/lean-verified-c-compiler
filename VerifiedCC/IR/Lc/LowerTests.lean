@@ -1817,6 +1817,84 @@ with it (`Typed.checkAt true`, `Typed.check`'s pin). -/
 -- (an integer result, the load discarded), against an address alone.
 #guard typedAt "int f(double *p, int i) { (void)p[i]; return 0; }" = some (false, true)
 #guard typedAt "double *f(double *p) { return p + 1; }" = some (true, true)
+/-- `Typed.checkAt` of a source at every value of its flags, in the
+order `(floats, vla, vol)` = `fff, fft, ftf, ftt, tff, tft, ttf, ttt`. -/
+def typedFlags (src : String) : Option (List Bool) :=
+  match parse src with
+  | .ok p => some ([false, true].flatMap fun fl => [false, true].flatMap fun vl => [false, true].map fun vo =>
+      Frontend.Typed.checkAt fl p vl vo)
+  | .error _ => none
+
+/- The flag `vol` (volatile part (c), c-2a-iii-0): a volatile scalar
+lvalue is refused at `vol := false`, the language the compiler accepts
+(`Typed.check`), and typed at `vol := true`, read, stored and
+read-modify-written; at `vla := true` the variably modified views
+(`vmSlice?`) stay strict, so it is refused there. -/
+#guard typedFlags "int f(volatile int *p) { return *p; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(volatile int *p) { *p = 3; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(volatile int *p) { *p += 256; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(volatile int *p) { (*p)++; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "_Bool f(volatile _Bool *p) { *p = 1; return *p; }" = some [false, true, false, false, false, true, false, false]
+-- A refusal of `_Bool` reads a `volatile _Bool` as `_Bool` at `vol :=
+-- true` (`qIsBool` at `sliceAt? vol`): its compound assignment, `++` and
+-- `--` (`node'`), its floating compound assignment (`nodeF`), and a
+-- `volatile _Bool` parameter (`func`), against the `volatile int`
+-- controls above and here.
+#guard typedFlags "void f(volatile _Bool *p) { *p += 256; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile _Bool *p) { (*p)++; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile _Bool *p) { --*p; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile _Bool *p, double d) { *p += d; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile int *p, double d) { *p += d; }" = some [false, false, false, false, false, true, false, false]
+#guard typedFlags "int f(volatile _Bool b) { return b; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int f(volatile int b) { return b; }" = some [false, true, false, false, false, true, false, false]
+-- A cast's result is unqualified (C17 6.5.4p5): `(volatile _Bool)x` is
+-- `toBool` to `_Bool`, at every flag.
+#guard typedFlags "int f(int x) { return (volatile _Bool)x; }" = some [true, true, true, true, true, true, true, true]
+
+/-- A `volatile` integer type of the kind `k`, a pointer `p` to it, and
+the function whose only object is `p`. -/
+def volTy (k : IntKind) : Ast.QualType := .mk (.int k) { volatile := true } none
+def volPtrTy (k : IntKind) : Ast.QualType := .mk (.pointer (volTy k)) {} none
+def ctxVol (k : IntKind) : Frontend.Typed.Ctx :=
+  { P := default, vars := [{ name := "p", type := volPtrTy k, align := 8, loc := pos0 }] }
+/-- `*p`, a volatile lvalue, and `(*p)++` and `*p += 256` on it, as the
+frontend gives them. -/
+def volDeref (k : IntKind) : Ast.Expr :=
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) (volPtrTy k) .lvalue pos0) false false []) (volPtrTy k)
+    .rvalue pos0) false) (volTy k) .lvalue pos0
+def volInc (k : IntKind) : Ast.Expr :=
+  .mk (.incDec false true (volDeref k) (.signed 32) intTy false) (.mk (.int k) {} none) .rvalue pos0
+def volAdd (k : IntKind) : Ast.Expr :=
+  .mk (.compoundAssign .add (.signed 32) (volDeref k) (.mk (.intConst 256) intTy .rvalue pos0) intTy .usualArith .assign false)
+    (.mk (.int k) {} none) .rvalue pos0
+
+/-- **The flag `vol`'s refusals of `_Bool`** (c-2a-iii-0): at `vol :=
+true`, `(*p)++` and `*p += 256` on a `volatile int` are typed and on a
+`volatile _Bool` refused (`qIsBool` reads it as `_Bool`); at `vol :=
+false` all four are refused, a volatile lvalue having no slice type. -/
+theorem typed_vol_bool_rmw :
+    (Frontend.Typed.expr (ctxVol .int) (volInc .int) false false true = true ∧
+      Frontend.Typed.expr (ctxVol .bool) (volInc .bool) false false true = false) ∧
+    (Frontend.Typed.expr (ctxVol .int) (volAdd .int) false false true = true ∧
+      Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) false false true = false) ∧
+    (Frontend.Typed.expr (ctxVol .int) (volInc .int) = false ∧ Frontend.Typed.expr (ctxVol .int) (volAdd .int) = false) := by
+  decide
+
+/-- The intake's refusal of `_Bool` reads a `volatile _Bool` as `_Bool`
+(`Slice.notBoolTy`), and not a `volatile int`. -/
+theorem slice_notBool_vol : Frontend.Slice.notBoolTy (volTy .bool) = false ∧ Frontend.Slice.notBoolTy (volTy .int) = true := by decide
+
+/-- **`Progress.convOk`'s body is the one it had before the flag `vol`**
+(c-2a-iii-0): its `Typed.isPtr e` now takes `vol := false` by default,
+which moves its statement-deps fingerprint; written out, at the strict
+view `QualType.slice?`, the body is unchanged, by `rfl`. -/
+theorem convOk_body_pin (k : Ast.ConvKind) (e : Ast.Expr) :
+    Proof.Progress.convOk k e =
+      !(Frontend.Typed.intConv k && k != .cast &&
+        (match Frontend.Slice.QualType.slice? e.ty with
+          | some (.ptr _) => true
+          | _ => false)) := rfl
+
 /-- `double`, and the constant `1.0`. -/
 def dblTy : Ast.QualType := .mk (.float .double) {} none
 def oneD : Ast.Expr := .mk (.floatConst (.binary64 0x3FF0000000000000)) dblTy .rvalue pos0
