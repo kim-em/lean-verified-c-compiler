@@ -1235,9 +1235,9 @@ row. Its obligation is
 `wrong` one today or carries the entry's C17 clause and anchor (listed
 in the PR's table; anything else is a stop); a stuck one needs a stuck
 or `wrong` one today. This holds for every later entry, the
-fixed bit-field values included. Their anchors overlap, so a
-retirement PR is scoped to one rule and updates the part of every
-anchor that describes it, body and table row.
+fixed bit-field values included. Their anchors overlap, so each
+retirement row is scoped to one rule, and its PR updates the part of
+every anchor that describes that rule, body and table row.
 
 **Exit criterion for PR 4**: definedness preservation (section 5.2),
 proved.
