@@ -1113,6 +1113,16 @@ theorem memL1_closed : Mem.ExposeClosure [] memL1 memL1 := by
   · cases hv
   · have := (hs b' blk' hb').2; omega
 
+/-- `memL1`'s shared bytes hold no fragment: its one object, the VLA's
+block, is not shared. -/
+theorem memL1_resolved : memL1.SharedResolved := by
+  rintro _ ⟨_, b, blk, _, _, ⟨hb, _, ho, hs, _⟩, _⟩
+  by_cases h2 : b = 2
+  · subst h2; simp [memL1, allocDyn, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; cases hs
+  · have : memGH.blocks b = some blk := by
+      simpa [memL1, allocDyn, Mem.alloc, Mem.update, show memGH.next = 2 from rfl, h2] using hb
+    exact absurd ho (memGH_notObject b blk this)
+
 /-- **A one-site loop's VLA across a suspension**: `dynAlloc 3` binds
 slot 3 to block 2; the call of `h` suspends the activation with the VLA
 live; the environment takes its turn (`envStep` with no operations: a
@@ -1142,7 +1152,8 @@ theorem dynAlloc_fresh_across_call :
   refine ⟨_, _, _, _, _, _,
     .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl ⟨_, consistent_spread (memGH_spread.allocDyn (by decide) _)⟩,
     .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl
-      (by intro ds hds d hd; simp [unitLoop, unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl memL1_closed),
+      (by intro ds hds d hd; simp [unitLoop, unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl memL1_closed
+      (.done memL1_resolved)),
     .envStep .nil, .extRet .nil .void (C.RetBreach.nil _), .free, .jump (blk := loopBlk) ⟨rfl, [], rfl, rfl, rfl⟩,
     .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl
       ⟨_, consistent_spread (((memGH_spread.allocDyn (by decide) _).freeAll _).allocDyn (by decide) _)⟩, ?_⟩
@@ -1338,6 +1349,22 @@ theorem memL_snap : memL.SnapOK fun _ => none := by
     ∀ b blk, memL.blocks b = some blk → blk.isObject = true → blk.shared = false) b blk hb ho
   rw [this] at hsh; cases hsh
 
+/-- `memL`'s shared bytes hold no fragment: no object block of it is
+shared. -/
+theorem memL_resolved : memL.SharedResolved := by
+  rintro _ ⟨_, b, blk, _, _, ⟨hb, _, ho, hs, _⟩, _⟩
+  have h : blk.isObject = true → blk.shared = false := by
+    by_cases h0 : b = 0
+    · subst h0; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    · by_cases h1 : b = 1
+      · subst h1; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+      · by_cases h2 : b = 2
+        · subst h2; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+        · by_cases h3 : b = 3
+          · subst h3; simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+          · simp [memL, allocDyn, memS, shareAt, memGH, Mem.alloc, Mem.update, Mem.empty, h0, h1, h2, h3] at hb
+  rw [h ho] at hs; cases hs
+
 /-- The activation of `g` the call in starts, and that of `k`. -/
 def actG0 : Act := Act.start 0 loopG (fun _ => none) []
 def actK0 : Act := Act.start 0 kFn (fun _ => none) []
@@ -1377,10 +1404,11 @@ theorem callback_steps :
     .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl ⟨_, consistent_spreadA hL⟩,
     .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl
       (by intro ds hds d hd; simp [unitLoopK, unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl
-      (memL_closed [] (by simp))),
+      (memL_closed [] (by simp)) (.done memL_resolved)),
     .callIn (u := 0) (fn := kFn) (m₁ := memL) (m₂ := memL) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
       ⟨2, _, "k", rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
-    .retOut (fun _ _ _ _ _ h => by cases h) rfl .void (memL_closed [.void] (by simp [Mem.ValReach])) memL_snap,
+    .retOut (fun _ _ _ _ _ h => by cases h) rfl .void (memL_closed [.void] (by simp [Mem.ValReach])) (.done memL_resolved)
+      memL_snap,
     .extRet .nil .void ?_, .free, .jump (blk := loopBlk) ⟨rfl, [], rfl, rfl, rfl⟩,
     .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl
       ⟨_, consistent_spreadA ((hL.recordRet.freeAll _).allocDyn (by decide) _)⟩, ?_⟩

@@ -274,7 +274,7 @@ theorem initMem_frag (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {
       have hdm : (u, g) ∈ L.objDefs s' := by rw [hd]; simp
       have hf := (List.all_eq_true.mp ((List.all_eq_true.mp hna) s' hsm)) (u, g) hdm
       exact (intCase bs (initBytes_int hf hbs) (hc' i)).elim
-    | objEnv _ _ _ _ _ _ _ hown => exact envCase hown
+    | objEnv _ _ _ _ _ _ hown => exact envCase hown
   by_cases h2 : b < L.syms.length + L.strs.length
   · obtain ⟨x, hx⟩ : ∃ x, L.strs[b - L.syms.length]? = some x :=
       ⟨_, List.getElem?_eq_getElem (by omega)⟩

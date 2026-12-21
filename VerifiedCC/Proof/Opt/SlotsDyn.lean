@@ -285,6 +285,7 @@ theorem dyn_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hd : ∀ g ∈ gs, g.DynOk) {s 
       rcases List.mem_cons.1 hf' with rfl | hf'
       · exact h.1.keep (nd _)
       · exact h.2 fr hf'
+    | placeRefused => trivial
     | _ =>
       intro fr hf
       rcases List.mem_cons.1 hf with rfl | hf
@@ -376,6 +377,7 @@ theorem dyn_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hd : ∀ g ∈ gs, g.DynOk) {s 
     exact ⟨ActDyn.setDst hfr dst v, fun fr hf => h.2 fr (List.mem_cons_of_mem _ hf)⟩
   | retIndetUB => trivial
   | retOut _ _ hta hec => exact stkDyn_recordEv h.2 _
+  | retOutRefused => trivial
   | retOutUB => trivial
   | retUB => trivial
   | trap => trivial

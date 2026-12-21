@@ -366,10 +366,12 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
       obtain ⟨hk, hf⟩ := bindParams_fresh hbp
       simp only [LA, liveOf, memOf, LiveOwner.stkLive_cons, frameAct, Cfg.Act.start] at h ⊢
       exact LA.fresh h hk hf
+    | placeRefused => exact ⟨List.nodup_nil, fun _ h => by cases h⟩
     | _ =>
-      rename_i hta _ hec
+      rename_i hta _ hec hrs
       simp only [LA, liveOf, memOf, LiveOwner.stkLive_cons, frameAct] at h ⊢
-      exact LA.mono h ((KeepA.toAbiList hta).trans (KeepA.ofGrow (exposeClosure_grow hec)))
+      exact LA.mono h (((KeepA.toAbiList hta).trans (KeepA.ofGrow (exposeClosure_grow hec))).trans
+        (KeepA.ofGrow (revealShared_grow hrs)))
   | callUB => exact hnil
   | alloc hal =>
     obtain ⟨hk, hf⟩ := allocSlots_fresh hal
@@ -410,12 +412,14 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
     exact LA.free h (L' := a'.live ++ stkLive stk) (List.sublist_append_right _ _)
       fun b hb hb' => liveOf_disj h.1 b hb (retFrees_sub a first b hb')
   | retIndetUB => exact hnil
-  | @retOut r first a stk m v m₁ x m₃ sn _ _ hta hec _ =>
+  | @retOut r first a stk m v m₁ x m₃ m₄ sn _ _ hta hec hrs _ =>
     simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢
     have h₀ := LA.mono h (KeepA.toAbiRet hta)
     have h₁ := LA.free h₀ (L' := stkLive stk) (List.sublist_append_right _ _)
       fun b hb hb' => liveOf_disj h₀.1 b hb (retFrees_sub a first b hb')
-    exact LA.mono h₁ ((KeepA.ofGrow (exposeClosure_grow hec)).trans (KeepA.ofGrow (Grow.recordRet _)))
+    exact LA.mono h₁ ((KeepA.ofGrow (exposeClosure_grow hec)).trans
+      ((KeepA.ofGrow (revealShared_grow hrs)).trans (KeepA.ofGrow (Grow.recordRet _))))
+  | retOutRefused => exact ⟨List.nodup_nil, fun _ h => by cases h⟩
   | retOutUB => exact hnil
   | retUB => exact hnil
   | trap => exact hnil
