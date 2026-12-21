@@ -265,10 +265,12 @@ theorem seq_xspills (fr : Frame) (B : Nat) :
 
 /-- The bytes the spill leaves at the register save area `A`: each
 INTEGER argument register's eight at `A + 8 i`, the low eight of each
-`%xmm`j at `A + 48 + 16 j` (of `s`, the state before the spill). -/
+`%xmm`j at `A + 48 + 16 j` (of `s`, the state before the spill); all
+of the area's bytes mapped. -/
 def VaImage (m : DataMem) (A : Nat) (s : MachineData) : Prop :=
   (∀ i R, Backend.X64.argRegs[i]? = some R → Bytes8At m (A + 8 * i) (s.regs.get64 R)) ∧
-  (∀ j x, xmmRegs[j]? = some x → Bytes8At m (A + 48 + 16 * j) (xlo s x))
+  (∀ j x, xmmRegs[j]? = some x → Bytes8At m (A + 48 + 16 * j) (xlo s x)) ∧
+  ∀ i < 176, (byte m (A + i)).isSome
 
 theorem argRegs_zipIdx_mem {q : Reg64 × Nat} (h : q ∈ Backend.X64.argRegs.zipIdx) : q.1 ≠ .r11 ∧ q.2 < 6 := by
   simp only [Backend.X64.argRegs, List.zipIdx, List.mem_cons, List.not_mem_nil, or_false] at h
@@ -322,7 +324,7 @@ theorem seq_vaSpill (c : FCtx) {Q : MachineData → Prop} {pc : Int64} {s : Mach
       rw [hv] at hr'; cases hr'
       rw [hr1] at h3 h4
       have hxe : xlo d1 = xlo s := by funext x; simp only [xlo, hz1]
-      refine ⟨fun i R hR k hk => ?_, fun j x hx k hk => ?_⟩
+      refine ⟨fun i R hR k hk => ?_, fun j x hx k hk => ?_, fun i hi => ?_⟩
       · have hq : (R, i) ∈ Backend.X64.argRegs.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr hR
         have hi := (argRegs_zipIdx_mem hq).2
         rw [h3 _ (fun q hq' h => by have := xmmRegs_zipIdx_mem hq'; simp only at hi; omega)]
@@ -331,18 +333,20 @@ theorem seq_vaSpill (c : FCtx) {Q : MachineData → Prop} {pc : Int64} {s : Mach
         have := h4 _ hq k hk
         rw [hxe] at this
         exact this
+      · have hrd : d.regs.get64 .rsp = s.regs.get64 .rsp := (h2 .rsp (by simp)).trans hr1
+        exact (h0.2 _ (by rw [hrd]; omega) (by rw [hrd]; omega)).1
 
 theorem VaImage.congr {m : DataMem} {A : Nat} {s s' : MachineData}
     (hr : ∀ R ∈ Backend.X64.argRegs, s'.regs.get64 R = s.regs.get64 R) (hz : ZKeep s s')
     (h : VaImage m A s') : VaImage m A s := by
-  refine ⟨fun i R hR => ?_, fun j x hx => ?_⟩
+  refine ⟨fun i R hR => ?_, fun j x hx => ?_, h.2.2⟩
   · rw [← hr R (List.mem_of_getElem? hR)]; exact h.1 i R hR
   · have : xlo s' x = xlo s x := by unfold xlo; rw [hz x (List.mem_of_getElem? hx)]
-    rw [← this]; exact h.2 j x hx
+    rw [← this]; exact h.2.1 j x hx
 
 theorem VaImage.mono {m m' : DataMem} {A : Nat} {s : MachineData}
     (hm : ∀ i < 176, byte m' (A + i) = byte m (A + i)) (h : VaImage m A s) : VaImage m' A s := by
-  refine ⟨fun i R hR k hk => ?_, fun j x hx k hk => ?_⟩
+  refine ⟨fun i R hR k hk => ?_, fun j x hx k hk => ?_, fun i hi => by rw [hm i hi]; exact h.2.2 i hi⟩
   · have hi : i < 6 := by
       have := (List.getElem?_eq_some_iff.mp hR).1; simpa [Backend.X64.argRegs] using this
     rw [show A + 8 * i + k = A + (8 * i + k) by omega, hm _ (by omega), ← show A + 8 * i + k = A + (8 * i + k) by omega]
@@ -351,7 +355,7 @@ theorem VaImage.mono {m m' : DataMem} {A : Nat} {s : MachineData}
       have := (List.getElem?_eq_some_iff.mp hx).1; simpa [xmmRegs] using this
     rw [show A + 48 + 16 * j + k = A + (48 + 16 * j + k) by omega, hm _ (by omega),
       ← show A + 48 + 16 * j + k = A + (48 + 16 * j + k) by omega]
-    exact h.2 j x hx k hk
+    exact h.2.1 j x hx k hk
 
 end Store
 
