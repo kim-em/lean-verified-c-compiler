@@ -116,4 +116,86 @@ theorem count_flt (l : List Mx.Arg) :
     simp only [List.map_cons, List.count_cons, intArgs, sseArgs, List.filter_cons] at ih ⊢
     cases hx : x.flt <;> simp [ih.1, ih.2]
 
+/-! ## The trailing arguments' slots -/
+
+theorem argRegs_get_of_lt {K : Nat} (h : K < 6) : ∃ R, Backend.X64.argRegs[K]? = some R :=
+  ⟨_, List.getElem?_eq_getElem (by simp [Backend.X64.argRegs]; omega)⟩
+
+theorem xmmRegs_get_of_lt {J : Nat} (h : J < 8) : ∃ x, xmmRegs[J]? = some x :=
+  ⟨_, List.getElem?_eq_getElem (by simp [xmmRegs]; omega)⟩
+
+/-- **Each trailing argument's bytes are where the layout places it**
+(`Cfg.FVaSlotIn`): the register save area `rb` holding each INTEGER
+argument register's eight bytes at `8 i` and each `%xmm`j's low eight at
+`48 + 16 j` (`gv`, `xv`: the registers at the call), the overflow area
+`ob` each stack argument's eightbyte at `8 j` (as `stackArgs` stores it),
+the places counted from the named arguments `args.take n`
+(`vaPlaces_getElem?`). -/
+theorem va_slots {ρ : Mx.Regs} {args : List Mx.Arg} {n : Nat} {rb ob : List (BitVec 8)}
+    {gv : Reg64 → BitVec 64} {xv : RegMm → BitVec 64}
+    (hS : (sseArgs args).length ≤ 8)
+    (hlow : ∀ q ∈ (intArgs args).zip Backend.X64.argRegs, Mx.low q.1.w (gv q.2) = Mx.low q.1.w (ρ q.1.reg))
+    (hxlow : ∀ q ∈ (sseArgs args).zip xmmRegs, xv q.2 = ρ q.1.reg)
+    (hR : ∀ i R, Backend.X64.argRegs[i]? = some R → ∀ i' < 8,
+      rb[8 * i + i']? = some ((gv R).extractLsb' (8 * i') 8))
+    (hX : ∀ j x, xmmRegs[j]? = some x → ∀ i' < 8, rb[48 + 16 * j + i']? = some ((xv x).extractLsb' (8 * i') 8))
+    (hO : ∀ j y, ((intArgs args).drop 6)[j]? = some y → ∃ X, Mx.low y.w X = Mx.low y.w (ρ y.reg) ∧
+      ∀ i' < 8, ob[8 * j + i']? = some (X.extractLsb' (8 * i') 8)) :
+    ∀ x ∈ vaPlaces (((args.map (·.flt)).take n).count false) (((args.map (·.flt)).take n).count true)
+      ((Mx.abiArgs ρ args).drop n), Cfg.FVaSlotIn rb ob x.1 x.2 := by
+  intro x hx
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hx
+  have hil : i < ((Mx.abiArgs ρ args).drop n).length := by
+    rw [← vaPlaces_length (((args.map (·.flt)).take n).count false) (((args.map (·.flt)).take n).count true)]
+    exact (List.getElem?_eq_some_iff.mp hi).1
+  have hil' : n + i < args.length := by
+    simp only [List.length_drop, Mx.abiArgs, List.length_map] at hil; omega
+  obtain ⟨y, hy⟩ : ∃ y, args[n + i]? = some y := ⟨_, List.getElem?_eq_getElem hil'⟩
+  have hv : ((Mx.abiArgs ρ args).drop n)[i]? = some (Mx.abiOf y.flt y.w (Mx.low y.w (ρ y.reg))) := by
+    rw [List.getElem?_drop]; simp [Mx.abiArgs, hy]
+  rw [vaPlaces_getElem? _ _ _ i _ hv] at hi
+  cases hi
+  rw [← abiArgs_drop] at *
+  obtain ⟨c1, c2⟩ := countP_abiArgs_take ρ (args.drop n) i
+  rw [c1, c2, List.map_drop, ← count_take_add, ← count_take_add, isSseV_abiOf, abiVaBytes_abiOf]
+  generalize hK : ((args.map (·.flt)).take (n + i)).count false = K
+  generalize hJ : ((args.map (·.flt)).take (n + i)).count true = J
+  have hw8 : y.w.n / 8 ≤ 8 := by cases y.w <;> decide
+  have hb : ∀ i' (h : i' < (Bridge.Flat.bytesOf (Mx.low y.w (ρ y.reg)) (y.w.n / 8)).length),
+      (Bridge.Flat.bytesOf (Mx.low y.w (ρ y.reg)) (y.w.n / 8))[i'] = (ρ y.reg).extractLsb' (8 * i') 8 := by
+    intro i' h
+    have h' : i' < y.w.n / 8 := by simpa [Bridge.Flat.bytesOf] using h
+    exact Option.some.inj ((List.getElem?_eq_getElem h).symm.trans (bytesOf_low y.w (ρ y.reg) h'))
+  have hlen : (Bridge.Flat.bytesOf (Mx.low y.w (ρ y.reg)) (y.w.n / 8)).length = y.w.n / 8 := by
+    simp [Bridge.Flat.bytesOf]
+  have h8 : ∀ i', i' < y.w.n / 8 → 8 * i' + 8 ≤ y.w.n := fun i' h => by
+    have := Nat.div_mul_le_self y.w.n 8; omega
+  cases hf : y.flt
+  · have hia := intArgs_getElem? hy hf
+    rw [hK] at hia
+    simp only [vaPlace, Bool.false_eq_true, ite_false]
+    split
+    · rename_i hK6
+      obtain ⟨R, hR'⟩ := argRegs_get_of_lt hK6
+      have hl := hlow (y, R) (List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hia, hR'⟩))
+      intro i' hi'
+      rw [hlen] at hi'
+      rw [hR K R hR' i' (by omega), hb, extract_of_low hl (h8 i' hi')]
+    · rename_i hK6
+      obtain ⟨X, hX1, hX2⟩ := hO (K - 6) y (by rw [List.getElem?_drop, show 6 + (K - 6) = K by omega]; exact hia)
+      intro i' hi'
+      rw [hlen] at hi'
+      rw [hX2 i' (by omega), hb, extract_of_low hX1 (h8 i' hi')]
+  · have hsa := sseArgs_getElem? hy hf
+    rw [hJ] at hsa
+    have hJ8 : J < 8 := by have := (List.getElem?_eq_some_iff.mp hsa).1; omega
+    obtain ⟨x, hx'⟩ := xmmRegs_get_of_lt hJ8
+    have hl := hxlow (y, x) (List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hsa, hx'⟩))
+    simp only [vaPlace, ite_true]
+    intro i' hi'
+    rw [hlen] at hi'
+    rw [hX J x hx' i' (by omega), hb]
+    simp only at hl
+    rw [hl]
+
 end VerifiedCC.Proof.Emit
