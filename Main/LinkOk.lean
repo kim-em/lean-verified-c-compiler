@@ -281,11 +281,13 @@ structure OursOk (units : List (Opts × LeanCFrontend.Ast.Program)) (ours : List
   content : ∀ c ∈ ours, ∀ p ∈ c.pieces, contentOk p = true
   noMods : ∀ c ∈ ours, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs, Directive.symMods d.directive = []
   labelSize : ∀ c ∈ ours, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs, ∀ l, d.directive = .label l → d.size = 0
-  /-- A modifiable object of ours is in a `.data` or `.bss` piece of the
-  first of our components that defines its name, or is the environment's. -/
+  /-- A modifiable object of ours is in a `.data` or `.bss` piece of one
+  of our components, before which none of ours has a common definition
+  of its name, or is the environment's. -/
   writable : ∀ c ∈ ours, ∀ x ∈ c.writable,
     (∃ (i : Nat) (c' : Link.Component), ours[i]? = some c' ∧ ∃ p ∈ c'.pieces, (p.kind = .data ∨ p.kind = .bss) ∧
-      x.1 ∈ p.labels ∧ ∀ (j : Nat) (c'' : Link.Component) (d : Link.SymDef), j < i → ours[j]? = some c'' → d ∈ c''.defs → d.name ≠ x.1) ∨ x.1 ∈ writableNames units
+      x.1 ∈ p.labels ∧ ∀ (j : Nat) (c'' : Link.Component) (d : Link.SymDef), j < i → ours[j]? = some c'' → d ∈ c''.defs →
+        d.common = true → d.name ≠ x.1) ∨ x.1 ∈ writableNames units
   funcs : ∀ n, (∃ c ∈ ours, ∃ d ∈ c.defs, d.func = true ∧ d.name = n) ↔ n ∈ definedFuns units
 
 /-! ## List facts -/
@@ -573,11 +575,12 @@ theorem erased_foreign_eq (hO : OursOk units ours) (j : Nat) (c : Link.Component
       have h2 : (i != j) = true := bne_iff_ne.mpr h
       simp only [Option.map_some, h1, h2]
 
-/-- The first of our components to define a name keeps its label. -/
+/-- A component of ours keeps its label of a name when none before it has
+a common definition of the name. -/
 theorem not_erased_first (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {i : Nat}
     {c : Link.Component} (hc : ours[i]? = some c) {l : Label}
     (hfirst : ∀ (j : Nat) (c'' : Link.Component) (d : Link.SymDef), j < i → ours[j]? = some c'' → d ∈ c''.defs →
-      d.name ≠ l) :
+      d.common = true → d.name ≠ l) :
     Erased (ours ++ foreign) i c l = false := by
   unfold Erased
   cases hany : c.defs.any (·.name == l)
@@ -593,7 +596,7 @@ theorem not_erased_first (hO : OursOk units ours) (hF : ForeignFor units foreign
         cases hww
       · have hm : (i, d) ∈ Link.defsOf (ours ++ foreign) l := mem_defsOf.mpr ⟨c, ours_idx hc, hd, hn'⟩
         rcases Nat.lt_or_eq_of_le (winner_le hw hww hm) with h | h
-        · exact absurd hwn (hfirst k ck w h hck hwk)
+        · exact absurd hwn (hfirst k ck w h hck hwk (by rw [← hO.weakCommon ck (List.mem_of_getElem? hck) w hwk]; exact hww))
         · exact h
     subst hki
     simp [Link.preempted, hw]

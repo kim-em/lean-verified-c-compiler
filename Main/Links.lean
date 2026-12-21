@@ -433,6 +433,38 @@ theorem comp_def_obj (h : emit o m al = .ok obj) {y : DTriple} (hy : y ∈ uDefi
   rw [comp_defs h]
   exact ⟨_, List.mem_append_right _ (List.mem_map_of_mem (List.mem_filter.mpr ⟨hy, by simp [hi]⟩)), rfl⟩
 
+/-- A definition of a compiled unit is weak just when it is common. -/
+theorem comp_def_weak (h : emit o m al = .ok obj) {d : Link.SymDef} (hd : d ∈ (obj.toObject.component b).defs) :
+    d.weak = d.common := by
+  rw [comp_defs h] at hd
+  simp only [List.mem_append, List.mem_map] at hd
+  rcases hd with ⟨x, -, rfl⟩ | ⟨y, -, rfl⟩ <;> rfl
+
+theorem comp_def_funcStrong (h : emit o m al = .ok obj) {d : Link.SymDef} (hd : d ∈ (obj.toObject.component b).defs)
+    (hfn : d.func = true) : d.common = false := by
+  rw [comp_defs h] at hd
+  simp only [List.mem_append, List.mem_map] at hd
+  rcases hd with ⟨x, -, rfl⟩ | ⟨y, -, rfl⟩
+  · rfl
+  · cases hfn
+
+/-- A definition of a compiled unit: a function's (not common), or a
+defined object's (common as the object is). -/
+theorem comp_def_inv' (h : emit o m al = .ok obj) {d : Link.SymDef} (hd : d ∈ (obj.toObject.component b).defs) :
+    (∃ f ∈ m.funcs, f.name.internal = false ∧ d.name = f.name.name ∧ d.common = false) ∨
+      (∃ y ∈ uDefined m, y.1.name.internal = false ∧ d.name = y.1.name.name ∧ d.common = y.1.common) := by
+  rw [comp_defs h] at hd
+  simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.not_eq_true'] at hd
+  rcases hd with ⟨x, ⟨hx, hi⟩, rfl⟩ | ⟨y, ⟨hy, hi⟩, rfl⟩
+  · obtain ⟨q, hq, rfl⟩ := hx
+    exact .inl ⟨q.1, mem_zipIdx_fst hq, hi, rfl, rfl⟩
+  · exact .inr ⟨y, hy, hi, rfl, rfl⟩
+
+theorem comp_def_obj' (h : emit o m al = .ok obj) {y : DTriple} (hy : y ∈ uDefined m) (hi : y.1.name.internal = false) :
+    ∃ d ∈ (obj.toObject.component b).defs, d.name = y.1.name.name ∧ d.common = y.1.common := by
+  rw [comp_defs h]
+  exact ⟨_, List.mem_append_right _ (List.mem_map_of_mem (List.mem_filter.mpr ⟨hy, by simp [hi]⟩)), rfl, rfl⟩
+
 theorem filter_map_sublist {α β : Type} (P : α → Bool) (g g' : α → β) (hg : ∀ x, P x = true → g x = g' x) :
     ∀ l : List α, ((l.filter P).map g).Sublist (l.map g')
   | [] => List.Sublist.slnil
@@ -930,44 +962,120 @@ theorem Setting.ext_src_fun (hS : Setting units lcs objs bases) {i o P U obj b} 
   rw [← hsym]
   exact List.ne_nil_of_mem (a := (i, fd, bd)) (List.mem_filterMap.mpr ⟨(i, fd), mem_funDecls hP hfd, by simp [hb]⟩)
 
+theorem two_le_length {α : Type} {l : List α} {a b : α} (ha : a ∈ l) (hb : b ∈ l) (hne : a ≠ b) : 2 ≤ l.length := by
+  match l, ha, hb with
+  | [x], ha, hb =>
+    simp only [List.mem_singleton] at ha hb; exact absurd (ha.trans hb.symm) hne
+  | _ :: _ :: _, _, _ => simp
+
+/-- The source of a defined object of a compiled unit with an external
+name: a definition of its symbol in the unit, common as the object is. -/
+theorem Setting.obj_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {y : DTriple} (hy : y ∈ uDefined (mOf o U)) (hi : y.1.name.internal = false) :
+    (⟨none, y.1.name.name⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms ∧
+      ∃ g, (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩ ∧
+        g.status ≠ .declaration ∧ y.1.common = g.common := by
+  have hP := hS.ps_get hA.unit
+  obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
+  rcases global_of_mem hA.lowU (mOf_globals o U ▸ hy1) with ⟨g, hg, hk, hgy⟩ | ⟨d, -, hd⟩
+  rotate_left
+  · rw [hd] at hi; cases hi
+  obtain ⟨hn, -, -, hst⟩ := global_ok hgy
+  have hst' : g.status ≠ .declaration := hst.mp (by rw [hyi]; rfl)
+  have hi' : (Lower.refOf g.symbol g.linkage).internal = false := by rw [← hn]; exact hi
+  have hext := refOf_internal.mp hi'
+  have hsym : C.symOf i g.symbol g.linkage = ⟨none, y.1.name.name⟩ := by
+    rw [hn]; simp [C.symOf, hext, Lower.refOf]
+  refine ⟨hsym ▸ mem_syms hP (global_unitSyms hg hk), g, hsym ▸ mem_objDecls hP hg, hst', ?_⟩
+  rw [global_common hgy]
+  have : (g.status != .declaration) = true := by revert hst'; cases g.status <;> decide
+  rw [this, Bool.and_true]
+
+/-- A definition of an object's symbol makes `objDefs` nonempty (its
+first common definition stands for a common one). -/
+theorem objDefs_ne {s : C.Sym} {x : Nat × LeanCFrontend.Ast.GlobalVar}
+    (hx : x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDecls s) (hst : x.2.status ≠ .declaration) :
+    (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs s ≠ [] := by
+  cases hc : x.2.common
+  · exact List.ne_nil_of_mem (objDefs_of hx hst hc)
+  · obtain ⟨y, hy, -⟩ := C.Linked.objDefs_common hx hst hc
+    exact List.ne_nil_of_mem hy
+
+/-- The source of a function of a compiled unit with an external name: a
+definition of its symbol in the unit. -/
+theorem Setting.fun_src' (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {f : Mx.Func} (hf : f ∈ (mOf o U).funcs) (hi : f.name.internal = false) :
+    (⟨none, f.name.name⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms ∧
+      ∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs ⟨none, f.name.name⟩, x.1 = i := by
+  have hP := hS.ps_get hA.unit
+  rw [mOf_funcs] at hf
+  obtain ⟨fn, hfn, rfl⟩ := List.mem_map.mp hf
+  obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hA.lowU) fn hfn
+  have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
+  have hi' : (Lower.refOf fd.symbol fd.linkage).internal = false := by
+    rw [← hname, ← (funcA_post (opt := rulesFor o) o U fn).1]; exact hi
+  have hext := refOf_internal.mp hi'
+  have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.name⟩ := by
+    rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
+  refine ⟨hsym ▸ mem_syms hP (func_unitSyms hfd (by simp [hb])), ⟨(i, fd, bd), ?_, rfl⟩⟩
+  rw [← hsym]
+  exact List.mem_filterMap.mpr ⟨(i, fd), mem_funDecls hP hfd, by simp [hb]⟩
+
 theorem Setting.ext_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
     {l : String} (hx : ExtSym (mOf o U) l) : (⟨none, l⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms ∧
-      ((∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs ⟨none, l⟩, x.1 = i) ∨ (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, l⟩, x.1 = i)) := by
-  have hP := hS.ps_get hA.unit
+      ((∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs ⟨none, l⟩, x.1 = i) ∨
+        (∃ g, (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, l⟩ ∧ g.status ≠ .declaration)) := by
   rcases hx with ⟨f, hf, hi, rfl⟩ | ⟨y, hy, hi, rfl⟩
-  · rw [mOf_funcs] at hf
-    obtain ⟨fn, hfn, rfl⟩ := List.mem_map.mp hf
-    obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hA.lowU) fn hfn
-    have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
-    have hi' : (Lower.refOf fd.symbol fd.linkage).internal = false := by
-      rw [← hname, ← (funcA_post (opt := rulesFor o) o U fn).1]; exact hi
-    have hext := refOf_internal.mp hi'
-    have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.name⟩ := by
-      rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
-    refine ⟨hsym ▸ mem_syms hP (func_unitSyms hfd (by simp [hb])), .inl ⟨(i, fd, bd), ?_, rfl⟩⟩
-    rw [← hsym]
-    exact List.mem_filterMap.mpr ⟨(i, fd), mem_funDecls hP hfd, by simp [hb]⟩
-  · obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
-    rcases global_of_mem hA.lowU (mOf_globals o U ▸ hy1) with ⟨g, hg, hk, hgy⟩ | ⟨d, -, hd⟩
-    rotate_left
-    · rw [hd] at hi; cases hi
-    obtain ⟨hn, -, -, hst⟩ := global_ok hgy
-    have hst' : g.status ≠ .declaration := hst.mp (by rw [hyi]; rfl)
-    have hi' : (Lower.refOf g.symbol g.linkage).internal = false := by rw [← hn]; exact hi
-    have hext := refOf_internal.mp hi'
-    have hsym : C.symOf i g.symbol g.linkage = ⟨none, y.1.name.name⟩ := by
-      rw [hn]; simp [C.symOf, hext, Lower.refOf]
-    exact ⟨hsym ▸ mem_syms hP (global_unitSyms hg hk), .inr ⟨(i, g), hsym ▸ objDefs_of (mem_objDecls hP hg) hst' (noCommon_of_lower hA.low hg hst'), rfl⟩⟩
+  · obtain ⟨hs, hx⟩ := hS.fun_src' hA hf hi
+    exact ⟨hs, .inl hx⟩
+  · obtain ⟨hs, g, hg, hst, -⟩ := hS.obj_src hA hy hi
+    exact ⟨hs, .inr ⟨g, hg, hst⟩⟩
+
+theorem Setting.fun_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {f : Mx.Func} (hf : f ∈ (mOf o U).funcs) (hi : f.name.internal = false) :
+    ∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs ⟨none, f.name.name⟩, x.1 = i :=
+  (hS.fun_src' hA hf hi).2
 
 theorem Setting.defined_of_ext (hS : Setting units lcs objs bases) {i o P U obj b}
     (hA : At units lcs objs bases i o P U obj b) {l : String} (hx : ExtSym (mOf o U) l) : l ∈ definedNames units := by
   obtain ⟨hs, hd⟩ := hS.ext_src hA hx
   refine LinkOk.mem_definedNames.mpr ⟨_, hs, rfl, rfl, ?_⟩
-  rcases hd with ⟨x, hx, -⟩ | ⟨x, hx, -⟩
+  rcases hd with ⟨x, hx, -⟩ | ⟨g, hg, hst⟩
   · exact .inr (List.ne_nil_of_mem hx)
-  · exact .inl (List.ne_nil_of_mem hx)
+  · exact .inl (objDefs_ne hg hst)
 
-/-- **A name the units define is defined by a compiled unit.** -/
+/-- **A name two compiled units define is a common object's in each**
+(`Linked.WF.oneDef`, `oneKind`; `C.Linked.common_of_common`). -/
+theorem Setting.shared_common (hS : Setting units lcs objs bases) {i j o o' P P' U U' obj obj' b b'}
+    (hA : At units lcs objs bases i o P U obj b) (hA' : At units lcs objs bases j o' P' U' obj' b') (hij : i ≠ j)
+    {l : String} (hx : ExtSym (mOf o U) l) (hx' : ExtSym (mOf o' U') l) :
+    (∀ f ∈ (mOf o U).funcs, f.name.internal = false → l ≠ f.name.name) ∧
+      (∀ y ∈ uDefined (mOf o U), y.1.name.internal = false → l = y.1.name.name → y.1.common = true) := by
+  have hwf := hS.wf
+  obtain ⟨hs, hd⟩ := hS.ext_src hA hx
+  obtain ⟨-, hd'⟩ := hS.ext_src hA' hx'
+  have h1 := hwf.oneDef _ hs
+  refine ⟨fun f hf hi heq => ?_, fun y hy hi heq => ?_⟩
+  · obtain ⟨x, hx, rfl⟩ := hS.fun_src hA hf hi
+    rw [← heq] at hx
+    rcases hd' with ⟨x', hx', rfl⟩ | ⟨g', hg', hst'⟩
+    · have := two_le_length hx hx' (fun e => hij (congrArg (·.1) e)); omega
+    · have := List.length_pos_of_mem hx
+      have := List.length_pos_iff_ne_nil.mpr (objDefs_ne hg' hst'); omega
+  · obtain ⟨-, g, hg, hst, hcg⟩ := hS.obj_src hA hy hi
+    rw [← heq] at hg
+    rw [hcg]
+    refine Classical.byContradiction fun hc => ?_
+    have hc' : g.common = false := by simpa using hc
+    have hdg := objDefs_of hg hst hc'
+    rcases hd' with ⟨x', hx', rfl⟩ | ⟨g', hg', hst'⟩
+    · have := List.length_pos_of_mem hdg; have := List.length_pos_of_mem hx'; omega
+    · cases hc2 : g'.common
+      · have hdg' := objDefs_of hg' hst' hc2
+        have := two_le_length hdg hdg' (fun e => hij (congrArg (·.1) e)); omega
+      · have := C.Linked.common_of_common hwf hs hg' hst' hc2 hg hst
+        rw [hc'] at this; cases this
+
 theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} (hn : n ∈ definedNames units) :
     ∃ i o P U obj b, At units lcs objs bases i o P U obj b ∧ ExtSym (mOf o U) n := by
   obtain ⟨s, hs, hu, rfl, hd⟩ := LinkOk.mem_definedNames.mp hn
@@ -1100,8 +1208,14 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
   have hused := DataImageProof.used_of_addr hg0 hst hini hm
   have hwf : (srcL (units.map (·.2))).WF := hS.wf
   have hs0 := mem_syms hP (global_unitSyms hg0 hk)
+  -- A common definition has no initialiser (`Linked.WF.commons`).
+  have hgc : g0.common = false := by
+    cases hc : g0.common
+    · rfl
+    · have := (hwf.commons _ hs0 _ (mem_objDecls hP hg0) hc).2.1
+      rw [hini] at this; cases this
   have hdef : (i, g0) ∈ (srcL (units.map (·.2))).objDefs (C.symOf i g0.symbol g0.linkage) :=
-    objDefs_of (mem_objDecls hP hg0) hst (noCommon_of_lower hA.low hg0 hst)
+    objDefs_of (mem_objDecls hP hg0) hst hgc
   obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (hwf.defTypes _ hs0 _ hdef)
   obtain ⟨bs, hbs, -⟩ := hwf.initOK _ hs0 _ hdef n hn
   simp only [C.initBytes, hini, Option.map_eq_some_iff] at hbs
@@ -1253,6 +1367,14 @@ theorem globalKind_writable {y : Lc.Global} {items : Array LeanCFrontend.Ast.Dat
   · exact .inr rfl
   · exact .inl rfl
 
+theorem globalKind_common {y : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (h : y.common = true) :
+    globalKind y items = .data ∨ globalKind y items = .bss := by
+  unfold globalKind
+  simp only [h, Bool.not_true, Bool.and_false, Bool.false_and, Bool.false_eq_true, ite_false]
+  split
+  · exact .inr rfl
+  · exact .inl rfl
+
 theorem mem_placedComps {i : Nat} {obj : Obj} {b : List Nat} (ho : objs[i]? = some obj) (hb : bases[i]? = some b) :
     obj.toObject.component b ∈ placedComps (objs.map Obj.toObject) bases :=
   List.mem_of_getElem? (placedComps_get ho hb)
@@ -1265,14 +1387,56 @@ theorem mem_writableNames {s : C.Sym} (hs : s ∈ (srcOf LeanCFrontend.Target.x8
   simp only [hu, Option.isNone_none, ho, hf, List.isEmpty_nil, Bool.true_and, List.any_eq_true]
   exact ⟨d, hd, by simp [hc]⟩
 
+theorem Setting.tags_ne (hS : Setting units lcs objs bases) {i j : Nat} {o o' : Opts} {P P' : Ast.Program} (hij : i ≠ j)
+    (hi : units[i]? = some (o, P)) (hj : units[j]? = some (o', P')) : o.unitTag ≠ o'.unitTag := by
+  intro he
+  have hi' : (units.map (·.1.unitTag))[i]? = some o.unitTag := by simp [List.getElem?_map, hi]
+  have hj' : (units.map (·.1.unitTag))[j]? = some o.unitTag := by simp [List.getElem?_map, hj, he]
+  have hlt : i < (units.map (·.1.unitTag)).length := (List.getElem?_eq_some_iff.mp hi').1
+  exact hij ((hS.nodup.getElem?_inj hlt).mp (hi'.trans hj'.symm))
+
+theorem Setting.at_of_get (hS : Setting units lcs objs bases) {i : Nat} {c : Link.Component}
+    (h : (placedComps (objs.map Obj.toObject) bases)[i]? = some c) :
+    ∃ o P U obj b, At units lcs objs bases i o P U obj b ∧ c = obj.toObject.component b := by
+  have hi : i < objs.length := by
+    have := (List.getElem?_eq_some_iff.mp h).1
+    simp [placedComps] at this; omega
+  obtain ⟨o, P, U, obj, b, hA⟩ := hS.at_of_lt hi
+  have := (placedComps_get hA.hobj hA.base).symm.trans h
+  exact ⟨o, P, U, obj, b, hA, (Option.some.inj this).symm⟩
+
+/-- No compiled unit before the one of the definition `objDefs` keeps has
+a common definition of its name (`C.Linked.objDefs_first`; a common
+definition beside one that is not is refused, `C.Linked.common_of_common`). -/
+theorem Setting.first_of_objDefs (hS : Setting units lcs objs bases) {n : String} {j : Nat}
+    {g1 : LeanCFrontend.Ast.GlobalVar} (hx1 : (j, g1) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, n⟩) :
+    ∀ (k : Nat) (c : Link.Component) (d : Link.SymDef), k < j → (placedComps (objs.map Obj.toObject) bases)[k]? = some c →
+      d ∈ c.defs → d.common = true → d.name ≠ n := by
+  intro k c d hk hc hd hdc hdn
+  obtain ⟨o, P, U, obj, b, hA, rfl⟩ := hS.at_of_get hc
+  rcases comp_def_inv' hA.emit hd with ⟨f, -, -, -, hfc⟩ | ⟨y, hy, hi, hn, hyc⟩
+  · rw [hfc] at hdc; cases hdc
+  · obtain ⟨hs, g', hg', hst', hcg⟩ := hS.obj_src hA hy hi
+    rw [← hn, hdn] at hg' hs
+    have hgc' : g'.common = true := by rw [← hcg, ← hyc]; exact hdc
+    obtain ⟨hdec1, hst1⟩ := objDefs_mem hx1
+    cases hc1 : g1.common
+    · have := C.Linked.common_of_common hS.wf hs hg' hst' hgc' hdec1 hst1
+      rw [hc1] at this; cases this
+    · have := C.Linked.objDefs_first hx1 hc1 hg' hst' hgc'
+      simp only at this; omega
+
 /-- **A writable entry of a compiled unit** is the label of an object
 defined in a `.data` or `.bss` piece of a compiled unit, or one the
 foreign components must define writable (`writableNames`). -/
 theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Component}
     (hc : c ∈ placedComps (objs.map Obj.toObject) bases) {x : String × Nat} (hx : x ∈ c.writable) :
-    (∃ c' ∈ placedComps (objs.map Obj.toObject) bases, ∃ p ∈ c'.pieces, (p.kind = .data ∨ p.kind = .bss) ∧
-      x.1 ∈ p.labels) ∨ x.1 ∈ writableNames units := by
-  obtain ⟨i, o, P, U, obj, b, hA, rfl, -⟩ := hS.at_of_mem hc
+    (∃ (i : Nat) (c' : Link.Component), (placedComps (objs.map Obj.toObject) bases)[i]? = some c' ∧
+      ∃ p ∈ c'.pieces, (p.kind = .data ∨ p.kind = .bss) ∧ x.1 ∈ p.labels ∧
+        ∀ (j : Nat) (c'' : Link.Component) (d : Link.SymDef), j < i →
+          (placedComps (objs.map Obj.toObject) bases)[j]? = some c'' → d ∈ c''.defs → d.common = true →
+          d.name ≠ x.1) ∨ x.1 ∈ writableNames units := by
+  obtain ⟨i, o, P, U, obj, b, hA, rfl, hci⟩ := hS.at_of_mem hc
   rw [comp_writable hA.emit] at hx
   obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hx
   obtain ⟨hg, hro⟩ := List.mem_filter.mp hg
@@ -1280,8 +1444,48 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
   cases hgi : g.init with
   | some items =>
     have hy := mem_uDefined (m := mOf o U) hg hgi
-    obtain ⟨p, hp, hk, hl⟩ := comp_global_piece hA.emit hA.len hy
-    exact .inl ⟨_, hc, p, hp, hk ▸ globalKind_writable hro, hl⟩
+    by_cases hcom : g.common = true ∧ g.name.internal = false
+    · -- A common object: the first unit's definition, the one `objDefs` keeps.
+      obtain ⟨-, g0, hg0, hst0, hcg0⟩ := hS.obj_src hA hy hcom.2
+      have hc0 : g0.common = true := hcg0 ▸ hcom.1
+      obtain ⟨⟨j, g1⟩, hx1, hc1⟩ := C.Linked.objDefs_common hg0 hst0 hc0
+      obtain ⟨hdec1, hst1⟩ := objDefs_mem hx1
+      obtain ⟨P1, hP1, hg1, hsym1⟩ := objDecls_inv hdec1
+      obtain ⟨hext1, hsn1⟩ := symOf_none hsym1
+      obtain ⟨o1, U1, obj1, b1, hA1⟩ := hS.at_of_ps hP1
+      obtain ⟨y1, hy1, hgy1⟩ := mem_of_global hA1.lowU hg1 (kept_of_def hst1)
+      obtain ⟨hn1, -, -, hi1⟩ := global_ok hgy1
+      obtain ⟨items1, hitems1⟩ := Option.isSome_iff_exists.mp (hi1.mpr hst1)
+      have hyc1 : y1.common = true := by
+        rw [global_common hgy1]
+        have : (g1.status != .declaration) = true := by revert hst1; cases g1.status <;> decide
+        simp only at hc1
+        rw [hc1, this]; rfl
+      have hyd := mem_uDefined (m := mOf o1 U1) (by rw [mOf_globals]; exact hy1) hitems1
+      obtain ⟨p, hp, hk, hl⟩ := comp_global_piece hA1.emit hA1.len hyd
+      have e : symLabel o1 y1.name = symLabel o g.name := by
+        rw [hn1, hext1, show symLabel o g.name = g.name.name by simp [symLabel, hcom.2]]; exact hsn1
+      refine .inl ⟨j, _, placedComps_get hA1.hobj hA1.base, p, hp, hk ▸ globalKind_common hyc1, e ▸ hl, ?_⟩
+      intro k c'' d hk' hc'' hd hdc hdn
+      exact hS.first_of_objDefs hx1 k c'' d hk' hc'' hd hdc
+        (by rw [hdn]; simp [symLabel, hcom.2])
+    · -- Its own definition, which no other unit's common one shares.
+      obtain ⟨p, hp, hk, hl⟩ := comp_global_piece hA.emit hA.len hy
+      refine .inl ⟨i, _, hci, p, hp, hk ▸ globalKind_writable hro, hl, ?_⟩
+      intro k c'' d hk' hc'' hd hdc hdn
+      obtain ⟨o', P', U', obj', b', hA', rfl⟩ := hS.at_of_get hc''
+      have hki : k ≠ i := Nat.ne_of_lt hk'
+      rcases comp_def_inv' hA'.emit hd with ⟨f, -, -, -, hfc⟩ | ⟨y', hy', hi', hn', hyc'⟩
+      · rw [hfc] at hdc; cases hdc
+      · have he : symLabel o g.name = symLabel o' y'.1.name := by
+          rw [← hdn, hn']; simp [symLabel, hi']
+        obtain ⟨hgint, -⟩ := sym_cross (hS.tags_ne (Ne.symm hki) hA.unit hA'.unit)
+          (hA.names.toNamesOk.plain _ (glob_ref hg)) (hA'.names.toNamesOk.plain _ (glob_ref (uDefined_mem hy').1)) he
+        have hname : g.name.name = y'.1.name.name := by
+          have := he; simp only [symLabel, hgint, hi', Bool.false_eq_true, ite_false] at this; exact this
+        have := (hS.shared_common hA hA' (Ne.symm hki) (.inr ⟨_, hy, hgint, rfl⟩)
+          (.inr ⟨y', hy', hi', hname⟩)).2 _ hy hgint rfl
+        exact hcom ⟨this, hgint⟩
   | none =>
     have hP := hS.ps_get hA.unit
     cases hint : g.name.internal
@@ -1330,10 +1534,10 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
         have hro1 : y1.readOnly = false := by rw [global_readOnly hgy1, hc1]; rfl
         have hyd := mem_uDefined (m := mOf o1 U1) (by rw [mOf_globals]; exact hy1) hitems1
         obtain ⟨p, hp, hk, hl⟩ := comp_global_piece hA1.emit hA1.len hyd
-        refine ⟨_, mem_placedComps hA1.hobj hA1.base, p, hp, hk ▸ globalKind_writable hro1, ?_⟩
         have e : symLabel o1 y1.name = g.name.name := by
           rw [hn1, hext1]; exact hsn1
-        exact e ▸ hl
+        refine ⟨j, _, placedComps_get hA1.hobj hA1.base, p, hp, hk ▸ globalKind_writable hro1, e ▸ hl, ?_⟩
+        exact hS.first_of_objDefs hx1
     · exfalso
       obtain ⟨y', hy', hn, hi⟩ := objLocalDef_of hS.lower hS.wf i (mOf o U) g hA.ms_get hg hint
       have hd := hA.names.distinct
@@ -1347,12 +1551,6 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
 
 /-! ### Across units -/
 
-theorem two_le_length {α : Type} {l : List α} {a b : α} (ha : a ∈ l) (hb : b ∈ l) (hne : a ≠ b) : 2 ≤ l.length := by
-  match l, ha, hb with
-  | [x], ha, hb =>
-    simp only [List.mem_singleton] at ha hb; exact absurd (ha.trans hb.symm) hne
-  | _ :: _ :: _, _, _ => simp
-
 theorem two_defs {s : C.Sym} (hs : s ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) {i j : Nat} (hij : i ≠ j)
     (hx : (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs s, x.1 = i) ∨ (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs s, x.1 = i))
     (hy : (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs s, x.1 = j) ∨ (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs s, x.1 = j)) : False := by
@@ -1363,32 +1561,16 @@ theorem two_defs {s : C.Sym} (hs : s ∈ (srcOf LeanCFrontend.Target.x86_64_linu
   · have := List.length_pos_of_mem hx; have := List.length_pos_of_mem hy; omega
   · have := two_le_length hx hy (fun e => hij (congrArg (·.1) e)); omega
 
-theorem Setting.tags_ne (hS : Setting units lcs objs bases) {i j : Nat} {o o' : Opts} {P P' : Ast.Program} (hij : i ≠ j)
-    (hi : units[i]? = some (o, P)) (hj : units[j]? = some (o', P')) : o.unitTag ≠ o'.unitTag := by
-  intro he
-  have hi' : (units.map (·.1.unitTag))[i]? = some o.unitTag := by simp [List.getElem?_map, hi]
-  have hj' : (units.map (·.1.unitTag))[j]? = some o.unitTag := by simp [List.getElem?_map, hj, he]
-  have hlt : i < (units.map (·.1.unitTag)).length := (List.getElem?_eq_some_iff.mp hi').1
-  exact hij ((hS.nodup.getElem?_inj hlt).mp (hi'.trans hj'.symm))
-
-/-- **No label of two compiled units.** -/
-theorem Setting.cross_absurd (hS : Setting units lcs objs bases) {i j o o' P P' U U' obj obj' b b'}
+/-- **A label of two compiled units is a common object's of each.** -/
+theorem Setting.cross_common (hS : Setting units lcs objs bases) {i j o o' P P' U U' obj obj' b b'}
     (hA : At units lcs objs bases i o P U obj b) (hA' : At units lcs objs bases j o' P' U' obj' b') (hij : i ≠ j)
-    {l : String} (hl : l ∈ uLabels o (mOf o U) place) (hl' : l ∈ uLabels o' (mOf o' U') place) : False := by
+    {l : String} (hl : l ∈ uLabels o (mOf o U) place) (hl' : l ∈ uLabels o' (mOf o' U') place) :
+    ∃ y ∈ uDefined (mOf o U), y.1.name.internal = false ∧ l = y.1.name.name ∧ y.1.common = true := by
   obtain ⟨hx, hx'⟩ := uLabels_cross (hS.tags_ne hij hA.unit hA'.unit) hA.names.toNamesOk hA'.names.toNamesOk hl hl'
-  obtain ⟨hs, hd⟩ := hS.ext_src hA hx
-  obtain ⟨-, hd'⟩ := hS.ext_src hA' hx'
-  exact two_defs hs hS.wf hij hd hd'
-
-theorem Setting.at_of_get (hS : Setting units lcs objs bases) {i : Nat} {c : Link.Component}
-    (h : (placedComps (objs.map Obj.toObject) bases)[i]? = some c) :
-    ∃ o P U obj b, At units lcs objs bases i o P U obj b ∧ c = obj.toObject.component b := by
-  have hi : i < objs.length := by
-    have := (List.getElem?_eq_some_iff.mp h).1
-    simp [placedComps] at this; omega
-  obtain ⟨o, P, U, obj, b, hA⟩ := hS.at_of_lt hi
-  have := (placedComps_get hA.hobj hA.base).symm.trans h
-  exact ⟨o, P, U, obj, b, hA, (Option.some.inj this).symm⟩
+  have hsh := hS.shared_common hA hA' hij hx hx'
+  rcases hx with ⟨f, hf, hi, rfl⟩ | ⟨y, hy, hi, rfl⟩
+  · exact absurd rfl (hsh.1 f hf hi)
+  · exact ⟨y, hy, hi, rfl, hsh.2 y hy hi rfl⟩
 
 theorem nodup_flatMap_idx {α β : Type} {L : List α} {f : α → List β} (h1 : ∀ a ∈ L, (f a).Nodup)
     (h2 : ∀ (i j : Nat) a b, i < j → L[i]? = some a → L[j]? = some b → ∀ x ∈ f a, x ∉ f b) : (L.flatMap f).Nodup := by
@@ -1456,37 +1638,41 @@ theorem Setting.funcs_iff (hS : Setting units lcs objs bases) (n : String) :
 theorem Setting.oursOk (hS : Setting units lcs objs bases) :
     LinkOk.OursOk units (placedComps (objs.map Obj.toObject) bases) where
   notForeign c hc := by obtain ⟨_, _, _, _, _, _, -, rfl, -⟩ := hS.at_of_mem hc; rfl
-  strong c hc := by
-    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc; exact emit_defs_strong hA.emit
+  weakCommon c hc d hd := by
+    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc; exact comp_def_weak hA.emit hd
+  funcStrong c hc d hd hfn := by
+    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc; exact comp_def_funcStrong hA.emit hd hfn
   defLabel c hc d hd := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc; exact comp_def_label hA.emit hA.len hd
   defDefined c hc d hd := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
     exact hS.defined_of_ext hA (comp_def_inv hA.emit hd)
-  defsNodup := by
-    rw [List.map_flatMap]
-    refine nodup_flatMap_idx (fun c hc => ?_) (fun i j c c' hij hc hc' x hx hx' => ?_)
-    · obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
-      exact comp_defs_nodup hA.emit hA.names.toNamesOk
-    · obtain ⟨o, P, U, obj, b, hA, rfl⟩ := hS.at_of_get hc
-      obtain ⟨o', P', U', obj', b', hA', rfl⟩ := hS.at_of_get hc'
-      obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hx
-      obtain ⟨d', hd', he⟩ := List.mem_map.mp hx'
-      exact hS.cross_absurd hA hA' (Nat.ne_of_lt hij) (Setting.comp_uLabels hA (comp_def_label hA.emit hA.len hd))
-        (he ▸ Setting.comp_uLabels hA' (comp_def_label hA'.emit hA'.len hd'))
+  defsNodup c hc := by
+    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
+    exact comp_defs_nodup hA.emit hA.names.toNamesOk
+  defsShared i j c c' hij hc hc' d hd d' hd' hn := by
+    obtain ⟨o, P, U, obj, b, hA, rfl⟩ := hS.at_of_get hc
+    obtain ⟨o', P', U', obj', b', hA', rfl⟩ := hS.at_of_get hc'
+    have hsh := hS.shared_common hA hA' hij (comp_def_inv hA.emit hd) (hn ▸ comp_def_inv hA'.emit hd')
+    rcases comp_def_inv' hA.emit hd with ⟨f, hf, hi, hfn, -⟩ | ⟨y, hy, hi, hyn, hyc⟩
+    · exact absurd hfn (hsh.1 f hf hi)
+    · rw [hyc]; exact hsh.2 y hy hi hyn
   definedHas n hn := by
     obtain ⟨i, o, P, U, obj, b, hA, hx⟩ := hS.ext_of_defined hn
     refine ⟨_, mem_placedComps hA.hobj hA.base, ?_⟩
     rcases hx with ⟨f, hf, hi, rfl⟩ | ⟨y, hy, hi, rfl⟩
     · exact comp_def_func hA.emit hf hi
     · exact comp_def_obj hA.emit hy hi
-  labelsNodup := by
-    refine nodup_flatMap_idx (fun c hc => ?_) (fun i j c c' hij hc hc' x hx hx' => ?_)
-    · obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
-      exact (comp_labels_perm hA.emit hA.len).nodup_iff.mpr (uLabels_nodup hA.ok hA.names.toNamesOk)
-    · obtain ⟨o, P, U, obj, b, hA, rfl⟩ := hS.at_of_get hc
-      obtain ⟨o', P', U', obj', b', hA', rfl⟩ := hS.at_of_get hc'
-      exact hS.cross_absurd hA hA' (Nat.ne_of_lt hij) (Setting.comp_uLabels hA hx) (Setting.comp_uLabels hA' hx')
+  labelsNodup c hc := by
+    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
+    exact (comp_labels_perm hA.emit hA.len).nodup_iff.mpr (uLabels_nodup hA.ok hA.names.toNamesOk)
+  labelsShared i j c c' hij hc hc' l hl hl' := by
+    obtain ⟨o, P, U, obj, b, hA, rfl⟩ := hS.at_of_get hc
+    obtain ⟨o', P', U', obj', b', hA', rfl⟩ := hS.at_of_get hc'
+    obtain ⟨y, hy, hi, rfl, hyc⟩ :=
+      hS.cross_common hA hA' hij (Setting.comp_uLabels hA hl) (Setting.comp_uLabels hA' hl')
+    obtain ⟨d, hd, hdn, hdc⟩ := comp_def_obj' (b := b) hA.emit hy hi
+    exact ⟨d, hd, hdn, hdc.trans hyc⟩
   labelsIn c hc l hl := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
     exact hS.label_in hA (Setting.comp_uLabels hA hl)
