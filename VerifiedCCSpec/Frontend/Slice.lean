@@ -2784,9 +2784,9 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
   checkObjTy g.loc what g.type floats ++ checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
   (if g.threadLocal then
     reject "slice.global" g.loc s!"{what} is thread-local; thread-local storage is a later slice" else ok) ++
-  -- A common symbol (GCC's `common` attribute) is merged by the linker
-  -- with the others of its name and with a definition, which the
-  -- semantics' linking (a tentative definition is a definition) does not do.
+  -- A common symbol (GCC's `common` attribute): the semantics merges the
+  -- common definitions of a name (`Linked.objDefs`), but the compiler
+  -- emits no common symbol (`.comm`) yet.
   (if g.common then
     reject "slice.global" g.loc s!"{what} is a common symbol (the common attribute), outside the slice" else ok) ++
   -- GNU labels as values (lean-c-frontend#283): an object whose
