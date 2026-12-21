@@ -6685,9 +6685,10 @@ if area theorems; then
 # 1. theorem-ast.py --check: each program module is the unit lean-cc
 #    compiles now (SKIP on a host whose system headers are not those the
 #    module lists);
-# 2. theorem-proofs.py, only if every module checked: each proof that
+# 2. theorem-proofs.py, only if no module check failed: each proof that
 #    theorems.toml names proves its statement with the standard axioms
-#    only (a proof is not checked against a program module that failed).
+#    only (a proof is not checked against a program module that failed;
+#    a row whose module check was a SKIP has its statements a SKIP).
 # With TRACKER_THEOREM_GATE=1, or under the merge gate (whose fixed
 # environment carries VCC_GATE_ENV=1), a module whose listed headers this
 # host lacks is a FAIL, reported as a missing prerequisite.
@@ -6702,6 +6703,11 @@ for tn in theorem-ast theorem-proofs; do
     if [ "$ast_rc" -ne 0 ]; then
       fail "theorems: theorem-proofs.py not run, since theorem-ast.py --check did not pass"; continue; fi
     proofs_ran=1
+    # A row whose module check was a SKIP on this host (its listed headers
+    # absent) has its statements reported as a SKIP too, not checked
+    # against a module this host could not confirm.
+    while IFS= read -r sk; do targs+=(--skip "$sk"); done \
+      < <(sed -nE 's/^SKIP ([^:]+): .*/\1/p' "$out/theorem-ast.log")
   fi
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
@@ -6766,12 +6772,15 @@ wrong = ([proved[(i + 1) % len(proved)]["ast"] for i in range(len(proved))] if l
          else ["TrackerTheorems/Common.lean"] * len(proved))
 oa = [dict(r, ast=w) for r, w in zip(proved, wrong)]
 write("otherast", oa, [x for r, w in zip(oa, wrong) for x in
-                       fails(r, lambda i, w=w: f"unit 1 of the statement is not a program declared in {mod(w)}")])
-# Each proved row's statements (and proofs) in the other order: each
-# statement is refused, as not the generic statement of its place.
+                       fails(r, lambda i, w=w, r=r: f"{r['namespace']}.{r['statements'][0]}: unit 1 of the"
+                                    f" statement is not a program declared in {mod(w)}")])
+# Each proved row's statements (and proofs) in the other order: the
+# first is not the generic statement of its place, which refuses both
+# (the pair probe checks both statements before either verdict).
 os_ = [dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1]) for r in proved]
 write("otherstmt", os_, [x for r in os_ for x in
-                         fails(r, lambda i, r=r: f"the statement is not {templates[i]} UNITS W FACT")])
+                         fails(r, lambda i, r=r: f"{r['namespace']}.{r['statements'][0]}: the statement is"
+                                 f" not {templates[0]} UNITS W FACT")])
 # Each proved row without math and fact: refused, as a proved row must name them.
 nm = [{k: v for k, v in r.items() if k not in ("math", "fact")} for r in proved]
 write("nomath", nm, [x for r in nm for x in
@@ -6807,7 +6816,8 @@ write("impuremath", im, [x for r in im for x in
 # that module's `world`. Refused, for each statement.
 ow = [dict(r, world="TrackerTheorems/Text.lean") for r in proved if "world" not in r][:1]
 write("otherworld", ow, [x for r in ow for x in
-                         fails(r, lambda i, r=r: f"the statement's world is not {r['namespace']}.world")])
+                         fails(r, lambda i, r=r: f"{r['namespace']}.{r['statements'][0]}: the statement's"
+                                 f" world is not {r['namespace']}.world")])
 # The first proved row, its world's libc said to list memset too: no
 # contract in this revision (WorldFits), refused before any Lean.
 lc = [dict(r, world="TrackerTheorems/Text.lean", libc=["putchar", "memset"]) for r in proved][:1]
@@ -6842,6 +6852,85 @@ for neg in "${negs[@]}"; do
     pass "theorems: $nd"
   else fail "theorems: $nd (exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
 done
+# Statements no row of the table has, in scratch modules of fib's
+# program (a namespace of this run, removed after, with their build
+# outputs, which bypass the artifact cache): each a draft row, alone in
+# its table, whose statements are both refused, by the pair probe's rule
+# it names. A world with a stdin, a world whose libc is not the row's,
+# a machine statement whose fact differs from the C statement's in one
+# literal only, a math module importing the interpreter's semantics,
+# and a C statement declared in a module other than the row's file.
+scr=Scratch$$
+if ! python3 -I -B - "$root" "$scr" "$out" > "$out/theorems-scratch.log" 2>&1 <<'PY'
+import json, os, sys
+root, scr, out_dir = sys.argv[1:4]
+base = os.path.join(root, "TrackerTheorems", scr)
+fib = "TrackerTheorems.Fib.program"
+
+
+def spec(ns, w, c_fact="39088169", m_fact="39088169", imports=(), c=True):
+    say = lambda lit: f"(Common.Says {w} (Common.Piece '\\n' 38 \"{lit}\"))"
+    lines = [f"import {m}" for m in ("TrackerTheorems.Fib.Program", "TrackerTheorems.Statements", *imports)]
+    lines += [f"namespace {ns}", "open TrackerTheorems"]
+    if c:
+        lines.append(f"def CSpec : Prop := Common.CSpecOf [{fib}] {w} {say(c_fact)}")
+    lines.append(f"def MachineSpec : Prop := Common.MachineSpecOf [{fib}] {w} {say(m_fact)}")
+    return "\n".join(lines + [f"end {ns}", ""])
+
+
+cases = {}
+def case(name, why, files, **row):
+    ns = f"TrackerTheorems.{scr}.{name}"
+    d = os.path.join(base, name)
+    os.makedirs(d)
+    for fn, text in files(ns).items():
+        with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+            f.write(text)
+    rel = lambda fn: f"TrackerTheorems/{scr}/{name}/{fn}"
+    r = dict(program="fib", namespace=ns, ast="TrackerTheorems/Fib/Program.lean", file=rel("Spec.lean"),
+             statements=["CSpec", "MachineSpec"], summary="A scratch statement")
+    r.update({k: rel(v) if k in ("world", "math") else v for k, v in row.items()})
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.expect"), "w", encoding="utf-8") as f:
+        f.write("".join(f"FAIL fib: the statement {ns}.{st}: {why(ns)}\n" for st in r["statements"]))
+
+
+def world_files(value):
+    return lambda ns: {"World.lean": f"import TrackerTheorems.Statements\nnamespace {ns}\n"
+                                     f"def world : TrackerTheorems.Common.World := {value}\nend {ns}\n",
+                       "Spec.lean": spec(ns, "world", imports=(f"{ns}.World",))}
+
+
+case("Stdin", lambda ns: "the world has a stdin, which no function of this revision reads (WorldFits)",
+     world_files("{ stdin := some [] }"), world="World.lean")
+case("Libc", lambda ns: "the world's libc is not the row's (putchar)",
+     world_files("{ libc := [.putchar, .memset] }"), world="World.lean")
+case("Fact", lambda ns: f"the C and machine statements ({ns}.CSpec, {ns}.MachineSpec) do not state the same"
+                        " units, world and fact",
+     lambda ns: {"Spec.lean": spec(ns, "{}", m_fact="39088170")})
+case("Interp", lambda ns: f"the math module {ns}.Math imports the semantics",
+     lambda ns: {"Spec.lean": spec(ns, "{}"),
+                 "Math.lean": f"import LeanCFrontend.Interp.Run\nnamespace {ns}\ntheorem fact : True := trivial\n"
+                              f"end {ns}\n"},
+     math="Math.lean", fact="fact")
+case("Owner", lambda ns: f"{ns}.CSpec: the statement is declared in {ns}.Defs, not {ns}.Spec",
+     lambda ns: {"Defs.lean": spec(ns, "{}").replace("def MachineSpec", "-- def MachineSpec"),
+                 "Spec.lean": spec(ns, "{}", imports=(f"{ns}.Defs",), c=False)})
+PY
+then fail "theorems: the scratch statements are written ($(tail -3 "$out/theorems-scratch.log"))"; fi
+for nn in Stdin Libc Fact Interp Owner; do
+  LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
+    --toml "$out/theorems-scratch-$nn.toml" > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
+  sok=1
+  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-scratch-$nn.log" || sok=0; done \
+    < "$out/theorems-scratch-$nn.expect"
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && [ -s "$out/theorems-scratch-$nn.expect" ] \
+      && [ "$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-$nn.log")" = 2 ]; then
+    pass "theorems: a scratch row's statements are refused ($nn)"
+  else fail "theorems: a scratch row's statements are refused ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
+done
+rm -rf "$root/TrackerTheorems/$scr" "$root/.lake/build/lib/lean/TrackerTheorems/$scr" "$root/.lake/build/ir/TrackerTheorems/$scr"
 # A row without its summary: the table is refused (exit status 2), before
 # any statement is checked.
 if ! python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-nosummary.toml" <<'PY'

@@ -1054,10 +1054,14 @@ other unit fails; a module or source that changed during the check, from
 the bytes it validated, fails instead of either verdict; with `--gate`,
 which the area passes under the merge gate, `VCC_GATE_ENV=1`, or with
 `TRACKER_THEOREM_GATE=1`, a host whose system headers differ is a FAIL
-reported as a missing prerequisite; a compile that writes no object, a
+reported as a missing prerequisite; a program with a generation step is
+that row's FAIL before anything else is checked, and, when the recording
+compile runs (the listed headers match this host's, or there are none,
+so a host-header SKIP stops the check before it), a compile that writes
+no object, a source that resolves into a fetched record's files, and a
 unit whose preprocessing read a fetched record's file (`source.reads`
-under `.cache/bench` or `$BENCH_CACHE`), and a program with a generation
-step are that row's FAIL). Each row's program is one unit of
+under `.cache/bench` or `$BENCH_CACHE`) are that row's FAIL). Each row's
+program is one unit of
 this repository, its module committed; rows of several units or of a
 fetched record's sources, whose modules are generated, come in a later
 PR (docs/design/TRACKER-THEOREMS.md section 3.6). The area
@@ -1076,7 +1080,12 @@ a non-empty S; a proved row names its `math` module, whose import
 closure has none of the semantics, and its `fact`, a theorem declared
 there that both proofs use, as written (`RUN.mono (Common.says_of_outcome
 _ fact)`); and each proof a theorem whose declared type is that
-statement, with the standard axioms only (`theorem-proofs.py`). A row with no proofs named yet
+statement, with the standard axioms only (`theorem-proofs.py`, run only
+when no module check failed; a row whose module check was a SKIP has its
+statements a SKIP too). What both statements share (each statement's
+form, the unit, the world, the agreement of the C and machine facts,
+and the fact's module) fails both verdicts, checked before either
+proof's own check. A row with no proofs named yet
 (a draft) has every check but the proofs' own: its statements, its math
 module's closure and fact, and the world's parts `WorldFits` decides
 without the unit (`putchar` the only function of its `libc`, and no
@@ -1089,9 +1098,14 @@ The area also runs it on tables broken one rule at a time (a proof of
 the other statement, another module's program, the statements swapped,
 no math module, a fact not declared in the named math module, a fact the
 proofs do not use, a math module importing the semantics, another world
-and an unsupported `libc`), each refused for that rule's reason. No case
-yet breaks only the agreement of the C and machine facts, or a
-transitive import of the frontend's interpreter. The audit
+and an unsupported `libc`), each refused for that rule's reason, and on
+draft rows of scratch modules of `fib`'s program, written for the run and
+removed after: a world with a `stdin`, a world whose `libc` is not the
+row's, a machine statement whose fact differs from the C statement's in
+one literal only, a math module importing the frontend's interpreter
+(`LeanCFrontend.Interp.Run`) and nothing else of the semantics, and a C
+statement declared in a module other than the row's `file`; each refuses
+both statements. The audit
 (`scripts/audit.sh`) covers the library as it covers every tracked Lean
 file, textually and semantically; `scripts/Audit.lean` audits every
 `TrackerTheorems` module the named roots import. When lean-cc's unit for

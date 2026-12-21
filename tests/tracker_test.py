@@ -2359,7 +2359,7 @@ try:
           and no_sum_[1] is not None
           and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
           and all(r_ == (None, None) for r_ in good_sums_)
-          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 2 and "json.dumps(v)}" not in runsh_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
     # The row fields of the generalised statements (docs/design/TRACKER-THEOREMS.md
     # section 3.6): world, libc, math and fact.
     def with_(**kv_):
@@ -2492,6 +2492,27 @@ try:
           and "math" in tpo_[0][0][3] and "not linked and run" in tpo_[1][0][3] and "not linked and run" in tpo_[2][0][3]
           and "memset, with no contract" in tpo_[3][0][3] and "printf, with no contract" in tpo_[4][0][3]
           and tpm_.runnable(dict(run=True, bench=["fib"])))
+    # A bench row is linked only if it resolves to one bench workload:
+    # `bench = []`, two workloads or an unknown one builds no linked
+    # program, and is a FAIL of both statements as not run.
+    tpb_ = [dict(run=True, bench=[]), dict(run=True, bench=["fib", "hanoi"]), dict(run=True, bench=["no-such"]),
+            dict(run=True, bench="fib"), dict(run=True, bench=[], link=True)]
+    check("theorem-proofs: a bench row that is not one known workload (bench = [], two, an unknown one, not a"
+          " list, even with link = true) is not linked and run",
+          not any(tpm_.runnable(q_) for q_ in tpb_)
+          and all([v_[:1] for v_ in tpm_.row_verdicts(tpr_, q_)] == [("FAIL",), ("FAIL",)]
+                  and "not linked and run" in tpm_.row_verdicts(tpr_, q_)[0][3] for q_ in tpb_))
+    # A row whose module check was a SKIP (theorem-ast.py) is passed with
+    # --skip: its statements are a SKIP, not checked (no Lean runs).
+    sk_rows_ = tpm_.load_rows(tpm_.THEOREMS)
+    sk_buf_ = io.StringIO()
+    with contextlib.redirect_stdout(sk_buf_):
+        sk_rc_ = tpm_.main([x_ for r_ in sk_rows_ for x_ in ("--skip", r_["program"])])
+    sk_lines_ = sk_buf_.getvalue().splitlines()
+    check("theorem-proofs: each statement of a row passed with --skip (its module check a SKIP) is a SKIP, unchecked",
+          sk_rc_ == 0 and len(sk_lines_) == sum(len(r_["statements"]) for r_ in sk_rows_)
+          and all(l_.startswith("SKIP ") and "its program module's check (theorem-ast.py) was a SKIP" in l_
+                  for l_ in sk_lines_))
     # theorem-ast.py --check under --gate: a committed row whose host header
     # differs is a SKIP without --gate and a FAIL with it, as a missing
     # prerequisite.
