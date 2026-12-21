@@ -533,7 +533,7 @@ def cSyms (p : Ast.Program) : List (String × Bool) :=
 
 /-- The fixtures the driver's frontend profile refuses whose tree, elaborated
 without it, is in the slice. -/
-def profileOnly : List String := ["/atomic-lock-free.c", "/atomic-struct.c"]
+def profileOnly : List String := ["atomic-lock-free.c", "atomic-struct.c"]
 
 /-- Whether `src` has a line that is a preprocessing directive: past
 blanks, a `#`, then blanks and a letter (the directive's name). A line
@@ -549,8 +549,8 @@ def hasDirective (src : String) : Bool :=
 
 /-- The C files under `dir`, at any depth, sorted by path: the files
 lakefile.toml's `input_dir` of `dir` hashes (`System.FilePath.walkDir`,
-filtered on the extension `c`), so that this module is rebuilt exactly
-when one of the files it reads changes (issue #1109). -/
+filtered on the extension `c`; issue #1109): the same set of files, so
+that this module's trace has every file it reads. -/
 def cFilesUnder (dir : System.FilePath) : IO (Array System.FilePath) := do
   let ps ← (← dir.walkDir).filterM fun p => return p.extension == some "c" && !(← p.isDir)
   return ps.qsort (toString · < toString ·)
@@ -589,7 +589,9 @@ def checkSlice : IO PUnit := do
       -- external declaration that the slice check does not see). The
       -- other profile fixtures that reach `parse` (no `#include`) and
       -- elaborate are still checked to be rejected.
-      if !accept && profileOnly.any (f.toString.endsWith ·) then continue
+      -- Only the two files of that name directly in tests/intake/reject, which
+      -- lakefile.toml's `input_file`s name (a rename fails their build).
+      if !accept && profileOnly.any (f == dir / sub / ·) then continue
       match parse src with
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.

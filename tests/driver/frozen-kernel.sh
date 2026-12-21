@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The freshness of tests/lean/FrozenKernelTests.lean's include_c fixture
-# (tests/lean/frozen-kernel/, issue #731). Lake does not trace the fixture's
-# files, so a changed file could leave the module's build reused and its
-# kernel checks run on the old literal. The module lists each file's
+# (tests/lean/frozen-kernel/, issue #731). Lake traces the fixture's bytes
+# (lakefile.toml, FrozenKernelFixtureTests; issue #1109); this test checks
+# the fixture independently of Lake. The module lists each file's
 # SHA-256 (`fixtureDigests`). This test checks that list against the
 # files: exactly the files listed, with those digests. It also checks the
 # expected record against a new elaboration (vcc-frozen-fixture, which
