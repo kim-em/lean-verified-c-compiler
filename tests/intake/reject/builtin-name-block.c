@@ -3,8 +3,8 @@
    the declaration denotes (C17 6.2.1p4, 6.5.2.2p1) and returns 0; the
    pinned frontend calls the builtin by its spelling, a trap (fn-ptr F3a's
    twenty-fourth review). The driver refuses the declaration.
-   Refused by the driver's check of the syntax tree alone
-   (Driver.BuiltinNames).
+   Refused by the driver's check of the syntax tree and the
+   intake's check of the AST (Slice.checkBuiltinNames).
    expect: slice.builtin */
 static void noop(void) {}
 int main(void) {

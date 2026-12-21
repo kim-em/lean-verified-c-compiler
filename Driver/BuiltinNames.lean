@@ -30,10 +30,11 @@ system headers included, declares such a name in any scope, before the
 elaboration's result is checked or pruned (`declaredIn`): a declarator's
 name (an object, function, parameter, typedef name or member, and a K&R
 parameter's), an enumeration constant, an `__asm__` label, and a string
-argument of an attribute (`alias("__builtin_abs")`), as an expression or a
-token. The intake's own `Slice.checkBuiltinNames` checks the elaborated
-program, for a unit given as an AST (a frozen compile); this is the check
-of the source. A use of a builtin, undeclared, is no declaration: its call
+argument of an attribute that is a builtin's name, whole
+(`alias("__builtin_abs")`), as an expression or a run of tokens. The
+intake's own `Slice.checkBuiltinNames` checks the elaborated program, for
+a unit given as an AST (a frozen compile); this is the check of the
+source. A use of a builtin, undeclared, is no declaration: its call
 is in the slice when the frontend and the slice support the builtin. Tags
 and labels have name spaces of their own (C17 6.2.3p1), which neither
 GCC's builtins nor the frontend's dispatch use.
@@ -66,11 +67,29 @@ abbrev Acc := Array Hit
 def hitIf (acc : Acc) (l : Loc) (what n : String) : Acc :=
   if builtinName n then acc.push (l.pos, what, n) else acc
 
-/-- A token of an attribute's arguments: a string literal naming a
-builtin. -/
-def cTok (l : Loc) (acc : Acc) : TokKind → Acc
-  | .str s => hitIf acc l "the attribute argument" (strText s)
-  | .ident _ | .kw _ | .int _ | .float _ | .char _ | .punct _ | .pragma _ | .eof => acc
+/-- A string argument of an attribute that is, whole, a GNU builtin's
+reserved name (`alias("__builtin_abs")`), not text that begins with one
+(`deprecated("__builtin_popcount is preferred")`). -/
+def hitAttr (acc : Acc) (l : Loc) (s : String) : Acc :=
+  if s.all (fun c => c.isAlphanum || c == '_') then hitIf acc l "the attribute argument" s else acc
+
+/-- The text of a token of an attribute's arguments that is a string
+literal. -/
+def tokStr? : TokKind → Option String
+  | .str s => some (strText s)
+  | .ident _ | .kw _ | .int _ | .float _ | .char _ | .punct _ | .pragma _ | .eof => none
+
+/-- The tokens of an attribute's arguments: each run of adjacent string
+literals, concatenated (C17 6.4.5p5), checked as one argument. -/
+def cToks (l : Loc) (acc : Acc) (ts : Array TokKind) : Acc :=
+  let flush (acc : Acc) : Option String → Acc
+    | some r => hitAttr acc l r
+    | none => acc
+  let (acc, run) := ts.foldl (init := (acc, (none : Option String))) fun (acc, run) t =>
+    match tokStr? t with
+    | some s => (acc, some (run.getD "" ++ s))
+    | none => (flush acc run, none)
+  flush acc run
 
 mutual
 
@@ -79,11 +98,13 @@ argument of: a string literal there is checked as one. -/
 partial def cExpr (acc : Acc) (e : Expr) (attr : Option Loc := none) : Acc :=
   match e with
   | .string _ s => match attr with
-    | some l => hitIf acc l "the attribute argument" (strText s)
+    | some l => hitAttr acc l (strText s)
     | none => acc
   | .ident .. | .int .. | .float .. | .char .. | .bool .. | .nullptr _ | .labelAddr .. => acc
-  | .paren _ e | .postInc _ e | .postDec _ e | .unary _ _ e | .sizeofExpr _ e
-  | .alignofExpr _ e | .extension _ e | .realImag _ _ e | .member _ e _ | .arrow _ e _ =>
+  -- Transparent (C17 6.5.1p5): an attribute's string argument still.
+  | .paren _ e | .extension _ e => cExpr acc e attr
+  | .postInc _ e | .postDec _ e | .unary _ _ e | .sizeofExpr _ e
+  | .alignofExpr _ e | .realImag _ _ e | .member _ e _ | .arrow _ e _ =>
     cExpr acc e
   | .generic _ c as => as.foldl cGenericAssoc (cExpr acc c)
   | .stmtExpr _ b => cStmt acc b
@@ -118,7 +139,7 @@ partial def cInitializer (acc : Acc) : Initializer → Acc
 expression or among its tokens, and its expressions. -/
 partial def cAttribute (acc : Acc) : Attribute → Acc
   | .mk l _ _ (.exprs es) _ => es.foldl (fun acc e => cExpr acc e (some l)) acc
-  | .mk l _ _ (.tokens ts) _ => ts.foldl (cTok l) acc
+  | .mk l _ _ (.tokens ts) _ => cToks l acc ts
   | .mk _ _ _ .none _ => acc
 
 partial def cTypeSpec (acc : Acc) : TypeSpec → Acc

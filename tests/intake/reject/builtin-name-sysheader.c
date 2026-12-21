@@ -3,8 +3,8 @@
    definitions Slice.prune removes: here an object the frontend's call of
    the builtin by its spelling leaves unreferenced. GCC calls keep and
    returns 0; the frontend byte-swaps (fn-ptr F3a's twenty-fourth review).
-   Refused by the driver's check of the syntax tree alone
-   (Driver.BuiltinNames).
+   Refused by the driver's check of the syntax tree and the
+   intake's check of the AST (Slice.checkBuiltinNames).
    expect: slice.builtin (header) */
 # 1 "vendor.h" 1 3
 static unsigned keep(unsigned x) { return x; }

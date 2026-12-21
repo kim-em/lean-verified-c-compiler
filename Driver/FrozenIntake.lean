@@ -64,6 +64,9 @@ def pruned (what : String) (m : Pinned.Manifest) (r : Pinned.Record) (p : Ast.Pr
   if let .error e := Check.checkWellTyped Target.x86_64_linux p then
     throw s!"{what}: the frontend's checker rejects the program ({checkMessage e})"
   -- `SystemFiles.isSystem m r`, with the list computed once.
+  -- `Slice.intake`'s refusal of the reserved builtin names before pruning.
+  let b := (VerifiedCC.Frontend.Slice.checkBuiltinNames p).rejections
+  if !b.isEmpty then throw (intakeMessage what (.rejected b))
   let sys := VerifiedCC.Frontend.SystemFiles.systemFiles m r
   return VerifiedCC.Frontend.Slice.prune sys.contains p
 

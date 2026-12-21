@@ -4655,6 +4655,17 @@ builtin-name-unevaluated.c|11|: error: a declaration of '__builtin_xyz', a GNU b
 builtin-name-unevaluated-label.c|7|: error: the __asm__ label '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
 builtin-name-attr.c|6|: error: the attribute argument '__builtin_x', a GNU builtin's reserved name .*\[slice\.builtin\]$
 PINS
+# The two fixtures refused in their system header, at the header's line
+# (fn-ptr F3a's twenty-fifth review): FILE|HEADER:LINE|pattern.
+while IFS='|' read -r fx at pat; do
+  e="$out/reject-$fx.err"
+  if [ -f "$e" ] && grep -F -- "$at:" "$e" | grep -E -- "^$at:[0-9]+$pat" >/dev/null; then
+    pass "intake: $fx is refused at $at with its own reason"
+  else fail "intake: $fx: no diagnostic matching '$pat' at $at: $(head -3 "$e" 2>/dev/null)"; fi
+done <<'HPINS'
+builtin-name-sysheader.c|vendor.h:2|: error: a declaration of '__builtin_bswap32', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-shared-sysheader.c|vendor.h:3|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+HPINS
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver
 # alone, before the slice check (one reason, no slice.init).

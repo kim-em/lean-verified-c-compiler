@@ -3258,32 +3258,38 @@ frontend calls a builtin by its spelling whatever the declaration in scope
 (fn-ptr F3a's twenty-first to twenty-fourth reviews).
 
 The source's declarations are checked by the driver, in the syntax tree
-before elaboration (`Driver.BuiltinNames`): every declarator name in any
-scope (an object, function, parameter, typedef name or member), every
-enumeration constant, `__asm__` label and attribute string argument, in
-system headers and unevaluated operands too, which the elaborated program
-can lose (`prune` removes unused system-header definitions, and the
-frontend moves an object declared in an unevaluated operand out of the
-program, `TypedSource.SourceOnly`).
+of a unit the frontend elaborated, before `WellTyped` and pruning
+(`Driver.BuiltinNames`): every declarator name in any scope (an object,
+function, parameter, typedef name or member), every enumeration constant,
+`__asm__` label and attribute string argument naming a builtin, in system
+headers and unevaluated operands too, which the elaborated program can
+lose (`prune` removes unused system-header definitions, and the frontend
+moves an object declared in an unevaluated operand out of the program,
+`TypedSource.SourceOnly`).
 
 This check (`checkBuiltinNames`) is the intake's, of the elaborated
-program, for a unit given as an AST (a frozen compile): every such name
-the program shows with file scope or linkage, or as a symbol:
+program, for a unit given as an AST (a frozen compile), made before
+pruning (`intake`) and again in `check`: every such name the AST keeps
+as a declared name or a symbol:
 
 * a function's C name, its symbol (an `__asm__` label) and an `alias`
   target, in `functions` (each symbol's first or defining declaration)
   and in `sharedFunctions` (its other C names, through `__asm__`
   labels), whether used or not, with each name's own attributes
   (`ownAttrs`, when they give another target);
-* the same for an object, in `globals` and `sharedGlobals` (a
-  block-scope `extern` declaration is among them, and a lifted
-  block-scope `static`);
-* a file-scope typedef name (`typedefs`) and a file-scope enumeration
-  constant (`enums`, `fileScope`).
+* the name as written (`LocalVar.source`) of each parameter and
+  automatic object of a function's body;
+* the same as for a function, for an object, in `globals` and
+  `sharedGlobals` (a block-scope `extern` declaration is among them, and
+  a lifted block-scope `static`);
+* a file-scope typedef name (`typedefs`) and an enumeration constant of
+  any scope (`enums`).
 
-The elaborated program keeps no other declared names (a parameter's or an
-automatic object's is in the function's body, which the driver's check
-sees in the source); a file-scope `asm` statement is refused whole
+The AST keeps no other declared name the frontend's dispatch could
+meet: it discards block-scope typedef names (a typedef name is never
+called), and objects declared in an unevaluated operand
+(`TypedSource.SourceOnly`), and a frozen unit's AST has nothing of the
+source beyond it; a file-scope `asm` statement is refused whole
 (`checkUnitDecls`); the embedder builtins the program is elaborated with
 (`Program.builtins`, `__builtin_alloca`, `C.allocaName`) are the driver's,
 not declarations of the unit; the frontend refuses `#pragma
@@ -3343,20 +3349,34 @@ def rejectBuiltinIdent (loc : Option SrcPos) (what n : String) : Result :=
   let msg := s!"a declaration of the {what} '{n}', a GNU builtin's reserved name (C17 7.1.3p1), is outside the slice"
   { rejections := #[{ id := "slice.builtin", message := msg, loc }] }
 
-/-- Every GNU builtin's reserved name the unit declares with file scope or
-linkage, or gives a symbol (*GNU builtins' reserved names*). -/
+/-- A parameter or automatic object of a function body whose name as
+written (`LocalVar.source`) is a GNU builtin's reserved name. -/
+def checkBuiltinLocal (what : String) (v : LocalVar) : Result :=
+  if builtinName v.source then
+    reject "slice.builtin" v.loc
+      s!"a declaration of the {what} '{v.source}', a GNU builtin's reserved name (C17 7.1.3p1), is outside the slice"
+  else ok
+
+/-- The parameters and automatic objects of a function's body. -/
+def checkBuiltinBody (f : FunctionDecl) : Result :=
+  match f.body with
+  | some b =>
+    b.params.foldl (fun acc q => acc ++ checkBuiltinLocal "parameter" q.var) ok ++
+    b.locals.foldl (fun acc v => acc ++ checkBuiltinLocal "object" v) ok
+  | none => ok
+
+/-- Every GNU builtin's reserved name the unit's AST keeps as a declared
+name or a symbol (*GNU builtins' reserved names*). -/
 def checkBuiltinNames (p : Program) : Result :=
-  p.functions.foldl (fun acc f => acc ++ checkBuiltinFn f) ok ++
-  p.sharedFunctions.foldl (fun acc f => acc ++ checkBuiltinFn f) ok ++
+  p.functions.foldl (fun acc f => acc ++ checkBuiltinFn f ++ checkBuiltinBody f) ok ++
+  p.sharedFunctions.foldl (fun acc f => acc ++ checkBuiltinFn f ++ checkBuiltinBody f) ok ++
   p.globals.foldl (fun acc g => acc ++ checkBuiltinGlobal g) ok ++
   p.sharedGlobals.foldl (fun acc g => acc ++ checkBuiltinGlobal g) ok ++
   p.typedefs.foldl (fun acc t =>
     if builtinName t.1 then acc ++ rejectBuiltinIdent none "typedef name" t.1 else acc) ok ++
   p.enums.foldl (fun acc e =>
-    if e.fileScope then
-      e.enumerators.foldl (fun acc c =>
-        if builtinName c.1 then acc ++ rejectBuiltinIdent (e.defRange.map (·.start)) "enumeration constant" c.1 else acc) acc
-    else acc) ok
+    e.enumerators.foldl (fun acc c =>
+      if builtinName c.1 then acc ++ rejectBuiltinIdent (e.defRange.map (·.start)) "enumeration constant" c.1 else acc) acc) ok
 
 /-- The unit-wide checks: file-scope `asm` statements, which put
 assembler text among the unit's symbols, which the slice does not see;
@@ -5204,9 +5224,13 @@ def prune (sys : String → Bool) (p : Program) : Program :=
 
 /-- The intake of an elaborated unit whose system headers are the files of
 `sys`: the unit to compile (`prune`), and why it is outside the first
-slice (`check` of that same unit). -/
+slice: the reserved builtin names of the unit before pruning
+(`checkBuiltinNames`, since pruning removes unused system-header
+definitions and a shared name with its owner), and otherwise `check` of
+the unit to compile. -/
 def intake (sys : String → Bool) (p : Program) : Program × Array Rejection :=
   let q := prune sys p
-  (q, check q)
+  let b := (checkBuiltinNames p).rejections
+  (q, if b.isEmpty then check q else b)
 
 end VerifiedCC.Frontend.Slice
