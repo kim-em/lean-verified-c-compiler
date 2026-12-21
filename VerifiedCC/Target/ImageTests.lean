@@ -1021,6 +1021,115 @@ theorem foreign_localised_unbound : True := by
   run_tac expectEq (yLinks 0, yLinks 1, yUndefined) (false, true, true)
   trivial
 
+/-! ### A contract makes only an `STT_NOTYPE` label a function (#1068) -/
+
+/-- `alignFile 0x403010` with a foreign global `f` of ELF type `t`, 4
+bytes at `0x401080`: in `.text`, an executable section, apart from our
+pieces. -/
+def kindFile (t : Nat) : Elf.File :=
+  let f := alignFile 0x403010
+  { f with symbols := f.symbols ++ [{ symAt "f" 0x401080 with index := 4, size := 4, type := t }] }
+
+/-- `kindFile t`'s symbols as the reader gives them (`Elf.File.rawSymbols`),
+in `alignRaw`'s synthetic section view. -/
+def kindRaw (t : Nat) : RawImage :=
+  { alignRaw with symbols := ((kindFile t).rawSymbols).toOption.getD [] }
+
+/-- With a contract for `int f(void)` (arity 0), or with none when
+`contract` is false: whether `model` refuses `f` as no foreign function
+(`Problem.foreignMissing`), and the kind (`SymDef.func`) of the model's
+`f` when it builds one. -/
+def kindModel (t : Nat) (contract : Bool := true) : Bool × Option Bool :=
+  let missing (ps : List Problem) := ps.any (· == .foreignMissing "f")
+  let foreign : List ForeignFn := if contract then [{ name := "f", arity := 0 }] else []
+  match model (kindFile t) (kindRaw t) [auxAligned] foreign envRetL with
+  | .ok (ps, L) => (missing ps, (L.symbols.find? (·.name == "f")).map (·.func))
+  | .error ps => (missing ps, none)
+
+/-- **Only a label of no type is made a function by its contract**
+(#1068): with the placement (executable `.text`) and the contract
+fixed, an `STT_NOTYPE` `f` is modelled as a function, as before, while an
+`STT_OBJECT` `f`, an `STT_COMMON` one (a synthetic final-image row: the
+ELF gABI's *Symbol Table* has an allocated common keep the type
+`STT_COMMON`, which the reader classifies as an object) and one of
+another type the reader keeps (13, processor-specific) are not, and
+their contract is refused; an `STT_FUNC` `f` is a function. Without the
+contract, an `STT_NOTYPE` `f` is no function. -/
+theorem contract_kind_by_type : True := by
+  run_tac expectEq (kindModel Elf.STT_NOTYPE) (false, some true)
+  run_tac expectEq (kindModel Elf.STT_FUNC) (false, some true)
+  run_tac expectEq (kindModel Elf.STT_OBJECT) (true, some false)
+  run_tac expectEq (kindModel Elf.STT_COMMON) (true, some false)
+  run_tac expectEq (kindModel 13) (true, some false)
+  run_tac expectEq (kindModel Elf.STT_NOTYPE (contract := false)) (false, some false)
+  trivial
+
+/-- `kindRaw t` with bytes in its `.text` (`ret`s), so that an address
+in it is in an executable section's bytes (`RawImage.codeByte`). -/
+def kindRawCode (t : Nat) : RawImage :=
+  { kindRaw t with sections := (kindRaw t).sections.map fun s =>
+      if s.exec then { s with bytes := ⟨(List.replicate s.size (0xc3 : UInt8)).toArray⟩ } else s }
+
+/-- With the contract for `f`: the model's problems, whether `f` is an
+external of the model, and the boundary's problems
+(`boundaryProblems`) over `kindRawCode t`. -/
+def kindBoundary (t : Nat) : Option (List Problem × Bool × List Problem) :=
+  match model (kindFile t) (kindRawCode t) [auxAligned] [{ name := "f", arity := 0 }] envRetL with
+  | .ok (ps, L) => some (ps, L.externs.any (·.1 == "f"), boundaryProblems L (kindRawCode t))
+  | .error _ => none
+
+/-- `alignFile 0x403010` with `f` (type `t`, 4 bytes at `0x401080`) in
+its dynamic symbol table alone. -/
+def kindDynFile (t : Nat) : Elf.File :=
+  { alignFile 0x403010 with
+    dynsyms := [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+      { index := 1, name := "f", value := 0x401080, size := 4, bind := 1, type := t, shndx := 1 }] }
+
+/-- `kindModel` with `f` from `kindDynFile t`'s dynamic symbol table. -/
+def kindDynModel (t : Nat) : Bool × Option Bool :=
+  let missing (ps : List Problem) := ps.any (· == .foreignMissing "f")
+  let R : RawImage := { alignRaw with symbols := ((kindDynFile t).rawSymbols).toOption.getD [] }
+  match model (kindDynFile t) R [auxAligned] [{ name := "f", arity := 0 }] envRetL with
+  | .ok (ps, L) => (missing ps, (L.symbols.find? (·.name == "f")).map (·.func))
+  | .error ps => (missing ps, none)
+
+/-- A shared object (`ET_DYN`, no program interpreter) with
+`alignFile 0x403010`'s symbols and a local `STT_COMMON` `f` (4 bytes at
+`0x401080`, in `.text`), which the reader keeps as a localised
+definition, an object. -/
+def kindLocalFile : Elf.File :=
+  let g := alignFile 0x403010
+  let h : Elf.Header := { g.header with type := 3 }
+  let lf : Elf.Symbol := { symAt "f" 0x401080 with index := 4, bind := 0, size := 4, type := Elf.STT_COMMON }
+  { g with header := h, symbols := lf :: g.symbols }
+
+/-- `kindModel` for `kindLocalFile`'s localised common `f`. -/
+def kindLocalModel : Bool × Option Bool :=
+  let missing (ps : List Problem) := ps.any (· == .foreignMissing "f")
+  let R : RawImage := { alignRaw with symbols := (kindLocalFile.rawSymbols).toOption.getD [] }
+  match model kindLocalFile R [auxAligned] [{ name := "f", arity := 0 }] envRetL with
+  | .ok (ps, L) => (missing ps, (L.symbols.find? (·.name == "f")).map (·.func))
+  | .error ps => (missing ps, none)
+
+/-- **The kind rule on the other paths** (#1068): with code bytes at `f`,
+an `STT_NOTYPE` or `STT_FUNC` `f` with its contract is a model external
+the boundary accepts, with no model problem; an `f` the dynamic symbol
+table alone defines is a function for `STT_NOTYPE` and stays an object,
+its contract refused, for `STT_COMMON` and type 13; a shared object's
+localised `STT_COMMON` `f` is in the model as an object, its contract
+refused. -/
+theorem contract_kind_paths : True := by
+  run_tac expectEq (kindBoundary Elf.STT_NOTYPE) (some ([], true, []))
+  run_tac expectEq (kindBoundary Elf.STT_FUNC) (some ([], true, []))
+  run_tac expectEq ((kindDynFile 0).rawSymbols.toOption.map (·.any (·.name == "f"))) (some true)
+  run_tac expectEq (kindDynModel Elf.STT_NOTYPE) (false, some true)
+  run_tac expectEq (kindDynModel Elf.STT_COMMON) (true, some false)
+  run_tac expectEq (kindDynModel 13) (true, some false)
+  run_tac (expectEq (kindLocalFile.rawSymbols.toOption.map (·.find? (·.name == "f")))
+    (some (some { name := "f", value := 0x401080, size := 4, func := false, obj := true })))
+  run_tac expectEq kindLocalModel (true, some false)
+  trivial
+
 /-! ### RELRO in the model (docs/design/CODE-MODELS.md, D5) -/
 
 /-- `alignFile 0x403010` with, by default, a program interpreter and a
