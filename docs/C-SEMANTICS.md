@@ -4946,9 +4946,10 @@ element offset alone does not tell `a[0][2]` from `a[1][0]` (`((union m2
 *)&g.i)->a[0][2]`, also within its row), and a path whose composite is only a member or element of the
 declared object, since the offset does not tell its instances apart
 (`((union w *)&p.y.i)->a[-4]` at `p.x.a[0]`'s byte, `((union w *)&p.x.i
-+ 1)->c` at `p.y.c`'s, in a declared `struct pair { union w x, y; } p`):
-an interim completeness limit, as before C1, which subobject provenance
-lifts. In storage with no declared type
++ 1)->c` at `p.y.c`'s, in a declared `struct pair { union w x, y; } p`).
+Both, the in-bounds two-index path and the path whose composite is a
+member or element, are an interim completeness limit, as before C1,
+which subobject provenance lifts. In storage with no declared type
 (`malloc`ed, `Block.ty = .untyped`) or none available (`.unknown`) the
 flag of a member path is cleared too, without consulting C17's
 effective-type rules (6.5p6). A raw dereference
