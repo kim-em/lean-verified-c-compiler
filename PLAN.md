@@ -1144,6 +1144,10 @@ Csmith seeds with zero disagreements.
    - varargs;
    - volatile;
    - the builtins, including the object-size builtins.
+
+   (21 Dec 2026, #1107) Admitting incomplete-array objects requires first
+   tying an environment block's size to the image in `ImageMem` (a
+   Correctness.lean change, Kim's), plus LinkLoaded's matching fit.
 5. **Driver for real builds:** the driver flag set that real builds
    need, and the Autoconf, CMake and Meson projects. Each flag arrives
    with the slice that implements it: `-fPIC` with milestone 6, for

@@ -265,14 +265,35 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     scN_builtin hc (by simpa [Typed.nodeLocals, Typed.exprArrLocals] using hl) (scMem_of args) (scInners args)
   | .var (.global _ _), _, _, _, _, _, _ | .intConst _, _, _, _, _, _, _ | .floatConst _, _, _, _, _, _, _
   | .complexConst .., _, _, _, _, _, _ | .stringLit _, _, _, _, _, _, _ | .sizeofType .., _, _, _, _, _, _
-  | .alignofType .., _, _, _, _, _, _ | .vlaSizeof .., _, _, _, _, _, _
-  | .vmPtrAdd .., _, _, _, _, _, _ | .vmPtrDiff .., _, _, _, _, _, _ | .bitField .., _, _, _, _, _, _
+  | .alignofType .., _, _, _, _, _, _ | .bitField .., _, _, _, _, _, _
   | .complexPart .., _, _, _, _, _, _ | .intPtrAddAssign .., _, _, _, _, _, _ | .vaArg _, _, _, _, _, _, _
   | .compoundLit .., _, _, _, _, _, _ | .stmtExpr .., _, _, _, _, _, _ | .atomicLoad .., _, _, _, _, _, _
   | .atomicStore .., _, _, _, _, _, _ | .atomicExchange .., _, _, _, _, _, _ | .atomicRMW .., _, _, _, _, _, _
   | .atomicCompareExchange .., _, _, _, _, _, _ | .atomicFence _, _, _, _, _, _, _
-  | .atomicSignalFence _, _, _, _, _, _, _ | .vlaBoundExpr .., _, _, _, _, _, _
-  | .vmPtrCompoundAssign .., _, _, _, _, _, _ | .vmPtrIncDec .., _, _, _, _, _, _ => by simp [scN]
+  | .atomicSignalFence _, _, _, _, _, _, _ => by simp [scN]
+  -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands.
+  | .vlaSizeof _ e, _, _, _, _, hl, hc => by
+    simp only [checkNode] at hc
+    simp only [Typed.nodeLocals] at hl
+    simp only [scN]; exact scE_of e hl hc
+  | .vlaBoundExpr x a b, _, _, _, _, hl, hc => by
+    simp only [checkNode, rej_append, isEmpty_append] at hc
+    simp only [Typed.nodeLocals, List.mem_cons, List.mem_append] at hl
+    simp only [scN, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨⟨hl x (.inl rfl), scE_of a (fun y h => hl y (.inr (.inl h))) hc.1⟩,
+      scE_of b (fun y h => hl y (.inr (.inr h))) hc.2⟩
+  | .vmPtrIncDec _ _ a b, _, _, _, _, hl, hc => by
+    simp only [checkNode, rej_append, isEmpty_append] at hc
+    simp only [Typed.nodeLocals, List.mem_append] at hl
+    simp only [scN, Bool.and_eq_true]
+    exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1, scE_of b (fun x h => hl x (.inr h)) hc.2⟩
+  | .vmPtrAdd a b c _, _, _, _, _, hl, hc | .vmPtrDiff a b c, _, _, _, _, hl, hc
+  | .vmPtrCompoundAssign a b c _, _, _, _, _, hl, hc => by
+    simp only [checkNode, rej_append, isEmpty_append] at hc
+    simp only [Typed.nodeLocals, List.mem_append] at hl
+    simp only [scN, Bool.and_eq_true]
+    exact ⟨⟨scE_of a (fun y h => hl y (.inl (.inl h))) hc.1.1, scE_of b (fun y h => hl y (.inl (.inr h))) hc.1.2⟩,
+      scE_of c (fun y h => hl y (.inr h)) hc.2⟩
 
 theorem scMem_of : ∀ (es : List Expr) {B : List String}, ∀ a ∈ es, (∀ x ∈ Typed.exprLocals a, x ∈ B) →
     ∀ d, (checkExpr a d true).rejections.isEmpty = true → scE B a = true
@@ -390,10 +411,11 @@ theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtSc
     simp only [Typed.stmtScoped] at h
     simp only [scS]; exact scE_of e (locals_of h hAB) hc.2
   | .ret none, _, _, _, _, _, _ | .null, _, _, _, _, _, _ | .break, _, _, _, _, _, _
-  | .continue, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _ | .vlaBound .., _, _, _, _, _, _
-  | .vlaAlloc .., _, _, _, _, _, _ | .vlaFree _, _, _, _, _, _, _ | .vlaExit .., _, _, _, _, _, _
-  | .vmDecl _, _, _, _, _, _, _ | .vmStatic .., _, _, _, _, _, _ | .asm .., _, _, _, _, _, _
-  | .pragma _, _, _, _, _, _, _ => by simp [scS]
+  | .continue, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _ | .vmStatic .., _, _, _, _, _, _
+  | .asm .., _, _, _, _, _, _ | .pragma _, _, _, _, _, _, _ => by simp [scS]
+  -- Without its `vla` flag, `Typed.stmtScoped` refuses the VLA statements.
+  | .vlaBound .., _, _, _, h, _, _ | .vlaAlloc .., _, _, _, h, _, _ | .vlaFree _, _, _, _, h, _, _
+  | .vlaExit .., _, _, _, h, _, _ | .vmDecl _, _, _, _, h, _, _ => by simp [Typed.stmtScoped] at h
 
 theorem scSL_of : ∀ (ss : List Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtListScoped A ss = true →
     (∀ x ∈ A, x ∈ B) → (Slice.checkStmtList loc ss true).rejections.isEmpty = true → scSL B ss = true
@@ -402,7 +424,7 @@ theorem scSL_of : ∀ (ss : List Stmt) {A B : List String} {loc : SrcPos}, Typed
     simp only [Slice.checkStmtList, rej_append, isEmpty_append] at hc
     simp only [Typed.stmtListScoped, Bool.and_eq_true] at h
     simp only [scSL, Bool.and_eq_true]
-    exact ⟨(scS_of s h.1 hAB hc.1 :), (scSL_of ss h.2 hAB hc.2 :)⟩
+    exact ⟨(scS_of s h.1 hAB hc.1 :), (scSL_of ss h.2 (fun x hx => List.mem_append_right _ (hAB x hx)) hc.2 :)⟩
 end
 
 /-- **`Scoped` from `Typed` and the slice.** -/

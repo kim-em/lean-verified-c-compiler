@@ -307,9 +307,9 @@ theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Opt
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
     exact hc.elim
   | vlaBoundUB | vlaAllocUB | allocaUB => trivial
-  | alloca _ _ _ hp =>
+  | alloca _ hb _ hp =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
-    exact (not_GR_embedder (plugRet_GR hp he).1).elim
+    exact (not_GR_alloca hb (plugRet_GR hp he).1).elim
   | initS | initAgg => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initNil => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initStore => exact ⟨trivial, hj.2.1, hj.2.2⟩
