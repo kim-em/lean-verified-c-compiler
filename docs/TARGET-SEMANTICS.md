@@ -1581,14 +1581,14 @@ nonempty one, as the emission tests' does), and the lowering lowers no
 global object with a volatile part (`Lower.global`; the intake's
 `Bounds.checkGlobal` refuses one, `bounds.volatile`), so for programs
 compiled from C the boundary relation has no volatile range
-(`Main.volRanges_lower`: `Open.volRangesOf` is empty), and every
+(`Main.ifaceOf_vols`: `Open.volRangesOf` is empty), and every
 ordinary access is `skip`ped. Since c-1c-iii the emission proof runs
 the source under the link's ranges (`Emit.layout`'s `vols` is
-`Open.volRangesOf`, and the boundary context is `ECtx.X`), with one
-premise that they are empty, `Placed.quietVol`: an ordinary
-instruction's memory label is matched without knowing its spans. c-2
-replaces that premise by threading the spans through the proof (issue
-#998). (The backend simulation itself matches a volatile event of a
+`Open.volRangesOf`, and the boundary context is `ECtx.X`), and makes no
+assumption that they are empty: every access of an ordinary instruction
+is shown to avoid them (`WpA`, `OReachIn`), the stack's because no
+volatile byte lies in the stack (`Placed.volsOff`), so its memory label
+is matched to no source event (`ECtx.quiet`, issue #998). (The backend simulation itself matches a volatile event of a
 hand-built `Mx` unit's `vload` or `vstore`.)
 
 Tests: `Target/OpenVolTests.lean`, with mutations in
