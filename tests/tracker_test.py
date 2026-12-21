@@ -7333,7 +7333,7 @@ def fp_run_(i_, at_, **kw_):
 
 # A pinned job of any attempt's time.
 fp_ok_ = [{"name": "pinned", "conclusion": "success", "started_at": "", "completed_at": "~"}]
-fp_art_ = lambda i_, a_, **kw_: [dict(dict(name=f"bench-pinned-{i_}", id=a_, expired=False), **kw_)]
+fp_art_ = lambda i_, a_, **kw_: [dict(dict(name=f"bench-pinned-{i_}-1", id=a_, expired=False), **kw_)]
 FP_C_ = "c" * 40
 FP_RES_ = {}
 
@@ -7647,6 +7647,31 @@ fp_slow2_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-slow2"), get=fp
                      budget=600, clock=fp_clk_)
 check("fetch_pinned: the newest index set read before the budget is spent is used",
       {os.path.basename(os.path.dirname(x_)) for x_ in fp_slow2_} == {"28"} and len(fp_calls_) <= 11)
+# Run 12's pinned job ran twice: attempt 1 succeeded (a full set), attempt 2
+# failed after its upload (an index set, its own artefact): attempt 1's stays
+# and is read. With attempt 2 successful, it (the newer) is read; an
+# artefact of another name (not attempt-qualified, another run's) is not.
+def fp_attempts_(second_ok_, extra_=()):
+    jobs_ = [{"name": "pinned", "conclusion": "success", "started_at": "2026-12-16T03:00:00Z",
+              "completed_at": "2026-12-16T04:00:00Z"},
+             {"name": "pinned", "conclusion": "success" if second_ok_ else "failure",
+              "started_at": "2026-12-17T03:00:00Z", "completed_at": "2026-12-17T04:00:00Z"}]
+    arts_ = [dict(name="bench-pinned-12-1", id=121, expired=False, created_at="2026-12-16T03:50:00Z"),
+             dict(name="bench-pinned-12-2", id=122, expired=False, created_at="2026-12-17T03:50:00Z")] + list(extra_)
+    return fp_api_([fp_run_(12, "2026-12-16T03:00:00Z", updated_at="2026-12-17T04:00:00Z")], {12: jobs_}, {12: arts_},
+                   {121: fp_zip_(fp_files_("full", "attempt 1"), "https://github.com/o/r/actions/runs/12"),
+                    122: fp_zip_(fp_files_("index", "attempt 2"), "https://github.com/o/r/actions/runs/12"),
+                    123: fp_zip_(fp_files_("index", "other name"), "https://github.com/o/r/actions/runs/12")})
+
+
+fp_att_bad_ = list(fp.candidates("o/r", fp_attempts_(False)))
+fp_att_ok_ = list(fp.candidates("o/r", fp_attempts_(True)))
+fp_att_names_ = list(fp.candidates("o/r", fp_attempts_(False, [
+    dict(name="bench-pinned-12", id=123, expired=False, created_at="2026-12-16T03:55:00Z"),
+    dict(name="bench-pinned-13-1", id=123, expired=False, created_at="2026-12-16T03:55:00Z")])))
+check("fetch_pinned: each attempt's artefact is its own: a failed re-run's does not displace the earlier successful "
+      "attempt's, a successful re-run's (the newer) does, and only this run's attempt-qualified names are read",
+      fp_att_bad_ == [(12, 121)] and fp_att_ok_ == [(12, 122)] and fp_att_names_ == [(12, 121)])
 # A run re-run while the runs were being read: its newer full set is
 # yielded after an older index set. The full set's files are the newest
 # measurement; the older index set is not read after it.

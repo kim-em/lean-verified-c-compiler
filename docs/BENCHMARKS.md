@@ -884,8 +884,10 @@ same `tests/MANIFEST` and repository inputs). Its steps are
    A configuration without such a file fails the job. `measure` writes `pinned.json` (the set, the commit, the
    workflow run, the artefact's CI run and the binary's sha256). Each
    results file also records its commit and workflow run (`source`).
-   The files are uploaded as the artefact `bench-pinned-<run id>` (a
-   re-run replaces it).
+   The files are uploaded as the artefact `bench-pinned-<run id>-<attempt>`:
+   a re-run uploads its own beside the earlier attempt's, so a re-run that
+   fails cannot destroy a successful measurement; the tracker reads the
+   newest whose own attempt's `pinned` job succeeded.
 
 The tracker reads the newest run's artefact, by upload time, whose
 uploading `pinned` job (that attempt's) succeeded and which is a complete

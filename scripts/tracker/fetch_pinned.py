@@ -345,7 +345,9 @@ def dated_candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
             # job alone does not hide the earlier attempt's pinned job.
             jobs = get(f"/repos/{repo}/actions/runs/{rid}/jobs?filter=all&per_page=100").get("jobs") or []
             arts = get(f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100").get("artifacts") or []
-            art = [a for a in arts if a.get("name") == f"bench-pinned-{rid}" and not a.get("expired")
+            # bench-pinned-<run id>-<attempt>: each attempt's own (nightly.yml).
+            art = [a for a in arts if isinstance(a.get("name"), str)
+                   and re.fullmatch(rf"bench-pinned-{rid}-[1-9][0-9]*", a["name"]) and not a.get("expired")
                    and isinstance(a.get("id"), int) and isinstance(a.get("created_at"), str)]
             # The artefact's own attempt: the pinned job that was running
             # when it was uploaded, which must have succeeded.
@@ -357,7 +359,9 @@ def dated_candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
             log(f"fetch_pinned: run {rid}: skipped (its jobs or artefacts could not be read: {e})")
             continue
         if art:
-            ready.append((art[0]["created_at"], rid, art[0]["id"]))
+            # The newest attempt whose own pinned job succeeded.
+            a = max(art, key=lambda a: a["created_at"])
+            ready.append((a["created_at"], rid, a["id"]))
             ready.sort()
     while ready:
         t, rid_, aid_ = ready.pop()

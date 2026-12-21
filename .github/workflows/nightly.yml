@@ -489,10 +489,11 @@ jobs:
           BENCH_CACHE="$HOME/bench-cache" python3 -I bench/pinned.py measure --set "$SET"
           --lean-cc "$RUNNER_TEMP/lean-cc/lean-cc" --lean-cc-run "$LEAN_CC_RUN" --out "$RUNNER_TEMP/bench"
           --idle-record "$RUNNER_TEMP/idle-wait.json"
-      # A re-run of this job measures again and replaces the artefact.
+      # Each attempt's own artefact: a re-run measures again beside the
+      # earlier attempt's, which a failed re-run therefore cannot destroy
+      # (the tracker reads the newest whose own attempt succeeded).
       - uses: actions/upload-artifact@v4
         with:
-          name: bench-pinned-${{ github.run_id }}
+          name: bench-pinned-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/bench/*.json
-          overwrite: true
           if-no-files-found: error
