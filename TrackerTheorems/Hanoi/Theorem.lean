@@ -95,7 +95,7 @@ def facts : Top.Facts program output where
   main o A _ log₀ _ _ _ hpre hok hW hP hk :=
     main_spec (link_hanoi o) (link_pu o A) hW log₀ _ hok hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hpre.2.2.2.2.1
       (by decide) (by decide) hpre.2.2.2.2.2.1 hpre.2.2.2.2.2.2 hP
-      fun evs m k hw hsc hok₂ => hk evs m k _ hw rfl (by rw [hsc]; exact hok₂)
+      fun evs m k hw hsc hok₂ => hk evs m k _ hw rfl rfl (by rw [hsc]; exact hok₂)
 
 /-! ### The theorem -/
 

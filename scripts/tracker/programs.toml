@@ -461,11 +461,11 @@ args = ["hello", "lean-cc"]
 # our own, each written to be refused by lean-cc for its `witness` alone,
 # so that when that unblocker lands the row can turn green whatever order
 # the others land in (that it then compiles is to be seen, not promised:
-# later stages may refuse it). dprint, the floats demo since #870 (dnorm,
-# the demo before it, compiles, as dsum since #869 and mandel since #692's
-# S3b do), relies on the intake naming the double it passes as a trailing
-# argument of printf (#868); a result with another unblocker for it is a
-# regression.
+# later stages may refuse it). dfold, the floats demo since #868 (dprint,
+# the demo before it, compiles, as dnorm since #870, dsum since #869 and
+# mandel since #692's S3b do), relies on the intake naming the static
+# initialiser that folds 0.0 / 0.0 (#1036); a result with another
+# unblocker for it is a regression.
 
 [[program]]
 name = "collatz"
@@ -564,6 +564,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["dprint.c"]
+link = true
+run = true
+
+[[program]]
+name = "dfold"
+title = "Numbers in a table with static NaN markers"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["dfold.c"]
 link = true
 run = true
 witness = "floats"
@@ -791,6 +801,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["digits.c"]
+link = true
+run = true
+
+[[program]]
+name = "cursor"
+title = "Decimal digits through a global output cursor"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["cursor.c"]
 link = true
 run = true
 witness = "d72-sequencing"

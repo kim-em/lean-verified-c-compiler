@@ -56,6 +56,7 @@ and totality owes it.
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
 | 8 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `checkLinearised x64`: `.internal "pipeline"` when the middle end's output (`middleAt o lc`, the unit of `Opt.run o (ssa (linearise lc))`) fails x86-64's premise `x64.ready`, which is `ShapeExtra.check` (`x64_ready`; lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`) and through the schedule by `Proof.Opt.middleAt_x64` (from each scheduled pass's `X64Keeps`): `Main.lin_checks_of_slice`, which `Main.compile_total` uses |
 | 9 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes and once `x64.ready` (row 8) has succeeded | `.internal "pipeline"` when the middle end's output (`middleAt o lc`) fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size, calls agreeing with their signatures, returned values of the result type; and the x86-64 frame's restriction, slots of an alignment dividing 16, which emission's frame layout needs, `FrameLayout.WF`, and `Opt.X64Keeps` carries through the passes) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments, positive and dividing 16, from `Typed.func`'s facts on each parameter and local that gets a slot (`var_facts`, `Proof/Lower/LinChecks.lean`) and then `CStep.localAlign_ok` (lanes A, B); kept by construction (`Proof.Ssa.ssa_progExtra`) and through the schedule by `Proof.Opt.middleAt_x64`: `Main.lin_checks_of_slice` |
+| 9a | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes and the second prune (`Cfg.prune`), once rows 8 and 9 have succeeded | `.internal "pipeline"` when the pruned output fails the dynamic slots' discipline, `IR.Cfg.DynOk.checkUnit` (milestone 9, docs/design/VLA.md section 4.3: frees and returns' `first` in LIFO order, `alloca` only at an empty stack, one site per dynamic slot, uses only while live, one stack per block) | proved unreachable | on the x86-64 path, `ShapeExtra` (row 8) admits no dynamic form (`hasDyn_of_funcExtra`), so every function takes the checker's static fast path: `checkUnit_of_shapeExtra` (`Compile/Pipeline.lean`), which `checkLinearised_ok` uses. A back end whose premise admits dynamic forms owes `Cfg.DynOk` of the pruned unit; `DynOk.checkUnit` decides it of a `Cfg.Ok` unit whose dynamic functions have every block reachable (`DynOk.checkUnit_iff`), which the prune establishes (`Proof.Prune.checkUnit_prune_iff`) |
 
 Totality as a whole (emission and linking included) is proved for any
 schedule whose passes meet the contract and x86-64's `Opt.X64Keeps`
@@ -291,6 +292,14 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 1; an internal error is reported as a bug of lean-cc, also with exit
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
+
+**Refused by the link check: common definitions with a volatile part**
+(#979). `Driver.CLinkCheck.commonsOKB` (with `volPartB`) checks a
+sufficient condition for `C.Linked.WF.commons`: links it refuses, such
+as two common `volatile int c;`, may satisfy it. Tests:
+`link_commons_vol`, `link_common_vol_alone` in
+`tests/lean/StructsTests.lean`. #979 records the exact comparison that
+would lift the limit.
 
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
@@ -545,26 +554,27 @@ above; lifting the position restrictions also needs the frontend to
 agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
-**Temporarily refused: `__builtin_constant_p` with several C names of one
-symbol.** Until lean-c-frontend#382 is fixed, the driver refuses a unit in which `__asm__` labels give one
-symbol several C names (`Program.sharedGlobals` or
-`Program.sharedFunctions` non-empty, system headers' declarations
-included) and whose preprocessed tokens include `__builtin_constant_p`
-(`driver.asm-shared-fold`, `Driver/Frontend.lean`, PR #887). The pinned
-frontend takes such names for different objects, and can fold
-`__builtin_constant_p` of an expression comparing their addresses to 1,
-discarding its nonconstant operands (`(&a == &b) ? (double)x : 1.0`; the
-bare `__builtin_constant_p(&a == &b)` is 0), where GCC gives 0
-(lean-c-frontend#382), and the fold drops the references that
-`slice.asm-shared` refuses. In the static initialisers of
-`tests/intake/driver-accept` it folds the comparison itself to unequal,
-GCC 14's value; `_Static_assert`, `__builtin_choose_expr`, case labels,
-array sizes, enumerators and bit-field widths refuse it. A static
-initialiser that applies a GNU bit or overflow builtin to such a
-comparison (`__builtin_bswap16((&a == &b) ? 256 : 1)`, `__builtin_ctz`,
-`__builtin_add_overflow_p`) is accepted, where GCC 14 refuses it as not
-constant: a difference of acceptance, not of value. TODO: lifted with
-the pin of the frontend's fix.
+**Temporarily refused: three GNU folds the frontend gets wrong (#980).**
+Until lean-c-frontend fixes them, the driver refuses on the source path
+(`--compile-frozen` has no tokens to scan), by a scan of the
+preprocessed tokens (`Driver/GnuFold.lean`, system headers included; its
+docstring gives the exact shapes):
+GNU `__alignof__` of an expression that may designate a function declared
+`aligned` above 1 (`driver.alignof-function`); GNU `__alignof__` of an
+indirection through a cast of an assignment's result
+(`driver.alignof-assign`); and a statement expression whose last block
+item is a declaration GCC skips, after an expression statement, in the
+operand of `sizeof`, an alignof, `typeof` or `_Generic`
+(`driver.stmt-expr-decl`). The pinned frontend folds each to a value
+other than GCC's (docs/TRUST.md). The scans also refuse some neighbours
+whose value is right, which they cannot tell apart without types and
+scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`,
+`({ (void)1; typedef int T; })`; the module docstring lists them). TODO: lifted with
+the pin of each fix. Also refused so, from issue #997: a statement
+expression that ends in a GNU attribute statement after an expression
+statement, in the same operands (`sizeof (({ 1L;
+__attribute__((fallthrough)); }))` is 8 in the pinned frontend, GCC 1;
+`driver.stmt-expr-attr`).
 
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
@@ -582,6 +592,13 @@ until literal expressions joined the slice; it is now kept and
 compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
+
+**Refused for missing capabilities** (PR #978): a frozen AST document
+that does not declare every capability of the pinned encoding
+(`sizeof-erased-vm`, `used-externals`), as one from an older frontend
+pin, is refused before the round trip and before anything is written
+(`Driver/Main.lean`, `tests/driver/frozen-ast.sh`); regenerating it with
+the pinned frontend lifts it.
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`
@@ -639,6 +656,21 @@ the `ld -r` object at the checked link, and in the image at
 `--check-image`.
 
 ## Refusals kept for agreement with GCC
+
+* **Temporarily refused: GNU `__alignof__` of an expression with a
+  comma** (`driver.alignof-comma`, `Driver/AlignofComma.lean`, PR #978).
+  The pinned frontend (`a467f1b8`) folds the alignment of a comma
+  expression from its right operand only:
+  `__alignof__(*(char *)(tick(), p))` with `long *p` is 8, where GCC 11
+  and 14 and the frontend pin before give 1
+  (`tests/intake/driver-reject/alignof-comma.c`; the control without a
+  comma, `tests/intake/driver-accept/alignof-no-comma.c`, is 8 in both).
+  The driver refuses every `__alignof__` or `__alignof` token whose
+  operand has a `,` inside parentheses, brackets or braces, in the whole
+  preprocessed unit: a guard broader than the defect (a call's
+  arguments, a function type's parameters, GCC's own `(0, p)`). Not on
+  `--compile-frozen`, whose AST holds only the folded constant. TODO:
+  lifted with the pin of the frontend's fix.
 
 * **Designated initialisers out of layout order** (`slice.init-order`,
   `Slice.checkInitOrder`). Since lean-c-frontend 63fa194

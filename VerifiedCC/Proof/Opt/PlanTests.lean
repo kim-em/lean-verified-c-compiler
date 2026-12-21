@@ -79,7 +79,9 @@ nothing in passes whatever its candidate. -/
 example : keepsPlan plan₀ (mainF body₀) (mainF body₀) = true := keepsPlan_self _ _
 #guard keepsPlan plan₀ helperF (mainF [])
 
-/-- The plan is complete for each foreign pair (`plan_complete`). -/
+/-- The plan is complete for each foreign pair of the references
+(`ForeignRef`, `plan_complete`); import witnesses have no site, and
+passes carry them (`Pass.unit_imports`). -/
 example : ∃ w ∈ planOf g₀, w.sym = { name := "puts" } ∧ w.call = true ∧ ∃ f ∈ g₀.funcs, w.holds f :=
   plan_complete (call := true) ⟨⟨sigV, mainF body₀, by simp [g₀, unitOf], by decide⟩, by decide⟩
 
