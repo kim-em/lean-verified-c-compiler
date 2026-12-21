@@ -2629,14 +2629,16 @@ try:
     lo_got_ = []
     try:
         for rc_, o_ in ((0, ok_out_), (1, ok_out_), (1, ok_out_ + "Probe.lean:3:0: error: unknown identifier 'x'\n"),
-                        (1, one_out_)):
+                        (1, one_out_), (-9, one_out_), (2, one_out_)):
             tpm_.lean_output = lambda text_, rc_=rc_, o_=o_: (rc_, o_)
             lo_got_.append([v_[0] for v_ in tpm_.row_verdicts(tpr_, dict(run=True, link=True))])
     finally:
         tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
     check("theorem-proofs: a nonzero Lean exit not accounted for by a tagged rejection fails both verdicts, though"
-          " every marker printed; one tagged proof rejection keeps the other proof's PASS",
-          lo_got_ == [["PASS", "PASS"], ["FAIL", "FAIL"], ["FAIL", "FAIL"], ["FAIL", "PASS"]])
+          " every marker printed; one tagged proof rejection keeps the other proof's PASS under Lean's ordinary"
+          " status 1 only, not after a signal (-9) or another status",
+          lo_got_ == [["PASS", "PASS"], ["FAIL", "FAIL"], ["FAIL", "FAIL"], ["FAIL", "PASS"], ["FAIL", "FAIL"],
+                      ["FAIL", "FAIL"]])
     # theorem-ast.py --check under --gate: a committed row whose host header
     # differs is a SKIP without --gate and a FAIL with it, as a missing
     # prerequisite.

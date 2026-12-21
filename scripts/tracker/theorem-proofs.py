@@ -306,13 +306,18 @@ def lean_output(text):
 
 
 def unexplained(rc, stdout):
-    """None if Lean's exit status `rc` is accounted for: 0, or nonzero with
+    """None if Lean's exit status `rc` is accounted for: 0, or 1 with
     every error Lean reports one of the probe's tagged rejections
     (PROBE-…-FAIL), which fail their own verdicts; else why not (an error
     no check reports, or a nonzero exit with no error), which fails every
     verdict of the file."""
     if rc == 0:
         return None
+    # Only Lean's ordinary rejection status (1) can be a check's own: a
+    # signal (a negative status) or any other ended the run abnormally,
+    # and no verdict of it stands.
+    if rc != 1:
+        return f"Lean ended abnormally (exit status {rc}): " + " ".join(stdout.split())[:400]
     errors = [x for x in stdout.splitlines() if re.search(r":\d+:\d+: error: ", x) or x.startswith("error: ")]
     if errors and all(re.search(r"PROBE-[A-Z0-9]+-FAIL ", x) for x in errors):
         return None
