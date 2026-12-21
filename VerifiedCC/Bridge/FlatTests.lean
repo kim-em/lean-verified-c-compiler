@@ -509,6 +509,45 @@ theorem callIn_low_ok_not_fault : (∃ m', (flatLTS [unit1] FL1).step (flatInit 
     cases hfr
     exact absurd hlt (by decide)
 
+/-- A caller suspended at a call into a variadic function (varargs-defs
+1a-ii), with a 128-byte outgoing area and an aligned stack pointer
+`0x1FF60`, where the callee's overflow area of `n` bytes is
+(`FAct.vaOut`). -/
+def vaCaller (n : Nat) : FAct :=
+  { gAct with
+    fl := { size := 0xA0, outArea := 128, slotOff := fun s => if s = 0 then some 12 else none }
+    sp := 0x20000 - 0xA0
+    vaOut := n }
+
+/-- The variadic callee, whose frame base is its caller's aligned stack
+pointer, waiting on a call out: a 256-byte frame with its register save
+area at offset `0xC0` and its own 128-byte outgoing area at the bottom. -/
+def vaCallee : FAct :=
+  { gAct with
+    fn := { gFun with va := some (8, 48, 0) }
+    fl := { size := 0x100, outArea := 128, slotOff := fun _ => none, vaOff := some 0xC0 }
+    base := 0x1FF60
+    callerSp := 0x1FF60
+    sp := 0x1FF60 - 0x100 }
+
+/-- **The environment may read a variadic callee's overflow area**: while
+the callee waits on a call out (`vprintf` reading its `va_list`, say), the
+area's bytes at the caller's stack pointer are not reserved
+(`envReserved`), where the same byte of a caller recording no area is;
+nor are the bytes of the callee's register save area. -/
+theorem va_ovf_env_read_unreserved :
+    envReserved FL1 [.pending vaCallee none none "e" [] (.ret none), .internal (vaCaller 8) none [] (.ret none)]
+        0x1FF60 = false ∧
+      envReserved FL1 [.pending vaCallee none none "e" [] (.ret none), .internal (vaCaller 8) none [] (.ret none)]
+        (0x1FF60 + 7) = false ∧
+      envReserved FL1 [.pending vaCallee none none "e" [] (.ret none), .internal (vaCaller 8) none [] (.ret none)]
+        (0x1FF60 + 8) = true ∧
+      envReserved FL1 [.pending vaCallee none none "e" [] (.ret none), .internal (vaCaller 0) none [] (.ret none)]
+        0x1FF60 = true ∧
+      envReserved FL1 [.pending vaCallee none none "e" [] (.ret none), .internal (vaCaller 8) none [] (.ret none)]
+        (0x1FF60 - 0xC0) = false := by
+  decide
+
 /-- At a wait state during a call from `g`, the environment reads `g`'s
 return address: a contract violation. -/
 theorem env_read_reserved_bad :
