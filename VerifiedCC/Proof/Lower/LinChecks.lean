@@ -545,6 +545,10 @@ theorem every_seqList' {l : List St} (h : CodeOk N l) : (seqList l).Every (IOk N
 @[simp] theorem iOk_callDirect (d : Option ATemp) (f : SymRef) (sig : Sig) (args : List AExpr) :
     IOk N (.call d (.direct f) sig args) ↔ ∀ a ∈ args, SlotsLt N a.2 := by
   simp only [IOk, Cfg.isVol, scaleOkB, instrSlots, true_and, and_true, ← argsSlots_lt]
+@[simp] theorem iOk_callIndirect (d : Option ATemp) (p : Expr .ptr) (sig : Sig) (args : List AExpr) :
+    IOk N (.call d (.indirect p) sig args) ↔ SlotsLt N p ∧ ∀ a ∈ args, SlotsLt N a.2 := by
+  rw [← argsSlots_lt]
+  simp only [IOk, Cfg.isVol, scaleOkB, instrSlots, true_and, and_true, SlotsLt, List.mem_append, or_imp, forall_and]
 @[simp] theorem iOk_farith {f} (x : Temp (.flt f)) (o : FBin) (a b : Expr (.flt f)) :
     IOk N (.farith x o a b) ↔ SlotsLt N a ∧ SlotsLt N b := by
   simp [IOk, Cfg.isVol, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
@@ -611,6 +615,18 @@ theorem calleeR_direct {X : ECtx} {Y : Typed.Ctx} {fl fn n code callee n'} (h : 
     · simp [directOf] at hd
     · cases ht
 
+/-- An indirect callee (`directOf fn = none`) of a typed call is a typed
+expression: `Typed.callee` admits only named functions. -/
+theorem callee_expr_of_indirect {Y : Typed.Ctx} {fn : Ast.Expr} {fl : Bool} (hd : directOf fn = none)
+    (h : (Typed.callee Y fn || Typed.expr Y fn fl && Typed.isFnPtrE fn) = true) : Typed.expr Y fn fl = true := by
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · exfalso
+    unfold Typed.callee at h
+    split at h
+    · simp [directOf] at hd
+    · cases h
+  · exact (Bool.and_eq_true_iff.1 h).1
+
 end rels
 
 /-! ## Lowered expressions -/
@@ -652,8 +668,13 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .arrayDecay hl, ht => by
     have := lowL_ok hl (by typed_op ht)
     simp_all
-  | _, _, _, _, _, _, .funDecay _, ht => by
-    rcases expr_node ht with h' | ⟨rfl, h'⟩ <;> simp +decide [Typed.node', Typed.nodeF, Typed.intConv, Slice.fltConvOk] at h'
+  | _, _, _, _, _, _, .funDecay hl, ht => by
+    have := lowL_ok hl (by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩
+      · simp only [Typed.node', Bool.and_eq_true] at h'; exact h'.1.1.1
+      · simp only [Typed.nodeF, Bool.and_eq_true] at h'
+        simp +decide [Slice.fltConvOk] at h')
+    simp_all
   | _, _, _, _, _, _, .toVoid h, ht => by
     have := lowR_ok h (by typed_op ht)
     simp_all
@@ -866,25 +887,37 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have h1 : SlotsLt N (fltOneE f) := by cases f <;> simp [fltOneE]
     cases pre <;> simp_all
   | fl, _, _, _, _, _, .callVoid (fn := fn) (args := args) (fty := fty) hc ha _ _, ht => by
-    have ht' : Typed.callee Y fn = true ∧
+    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl && Typed.isFnPtrE fn) = true ∧
         Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true] at h'
         exact ⟨h'.1.1.1.1.1, h'.1.2⟩
       · simp [Typed.nodeF] at h'
-    obtain ⟨rfl, f, rfl⟩ := calleeR_direct hc ht'.1
     have := lowArgs_ok ha _ ht'.2
-    simp_all
+    have h0 := calleeR_ok hc (fun hd => callee_expr_of_indirect hd ht'.1)
+    cases hc with
+    | direct => simp_all
+    | indirect hd hr => simp_all
   | fl, _, _, _, _, _, .callVal (fn := fn) (args := args) (fty := fty) hc ha _ _, ht => by
-    have ht' : Typed.callee Y fn = true ∧
+    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl && Typed.isFnPtrE fn) = true ∧
         Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true] at h'
         exact ⟨h'.1.1.1.1.1, h'.1.2⟩
       · simp [Typed.nodeF] at h'
-    obtain ⟨rfl, f, rfl⟩ := calleeR_direct hc ht'.1
     have := lowArgs_ok ha _ ht'.2
-    simp_all
+    have h0 := calleeR_ok hc (fun hd => callee_expr_of_indirect hd ht'.1)
+    cases hc with
+    | direct => simp_all
+    | indirect hd hr => simp_all
+
+/-- A callee's code, and an indirect one's pointer, use declared slots. -/
+theorem calleeR_ok : ∀ {fl fn n code callee n'}, CalleeRAt X fl fn n code callee n' →
+    (directOf fn = none → Typed.expr Y fn fl = true) → CodeOk N code ∧ ∀ p, callee = .indirect p → SlotsLt N p
+  | _, _, _, _, _, _, .direct _ _, _ => by simp
+  | _, _, _, _, _, _, .indirect hd hr, ht => by
+    have := lowR_ok hr (ht hd)
+    simp_all [ROk]
 
 theorem lowL_ok : ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → Typed.lvalue Y e fl = true →
     CodeOk N code ∧ SlotsLt N p
@@ -1131,6 +1164,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
   | void => simp [Ty.size]
+  | fn => simp [Ty.size]
   | arr => simp [Ty.size]
   | flt k => cases k <;> decide
   | vla => simp [Ty.size]
@@ -1156,6 +1190,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
   | ptr => simp [sty, Backend.X64.Mx.width, Ty.size, Bits.bytes]; rfl
   | comp => exact (slice_ne_comp hτ).elim
   | void => exact (slice_ne_voidTy hτ).elim
+  | fn => exact (slice_ne_fn hτ).elim
   | arr => exact (slice_ne_arr hτ).elim
   | flt => exact (slice_ne_flt hτ).elim
   | vla => exact (slice_ne_vla hτ).elim

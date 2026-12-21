@@ -3913,6 +3913,9 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-callout-ret` | C/Step | VaCallOut: a structure result makes the call undefined | C/SemTestsVarargs `call_va_struct_ret_out` | not measured |
 | `va-copy-provenance` | C/Expr | Red.vaCopy: a source needs a pointer with provenance | C/SemTestsVarargs `va_copy_null_copies` | not measured |
 | `va-callout-layout` | C/Step | VaCallOut: a variadic argument with no layout makes the call undefined | C/SemTestsVarargs `call_va_nullptr_out` | not measured |
+| `va-callout-types-only` | C/Step | VaCallOut: every variadic call with a trailing argument is outside the domain, whatever its type | C/SemTestsVarargs `call_va_scalars_not_out` | not measured |
+| `va-callout-value-layout` | C/Step | VaCallOut: a trailing value that does not encode at its type's chunk puts the call outside the domain | C/SemTestsVarargs `call_va_value_mismatch_not_out` | not measured |
+| `va-callout-fixed` | C/Step | VaCallOut: a named parameter with no psABI class leaves the call inside the domain | C/SemTestsStructAbi `call_va_named_agg_out` | not measured |
 | `va-target-entry` | C/Step | CallStep.internalVa: the System V layout on any target | C/SemTestsVarargs `call_va_sysv` | not measured |
 | `va-target-callout` | C/Step | VaCallOut: a call on a non-System V target is not outside the domain | C/SemTestsVarargs `call_va_aapcs64_out` | not measured |
 | `va-target-start` | C/Expr | Red.vaStart: writes the System V layout on any target | C/SemTestsVarargs `va_start_sysv` | not measured |
@@ -7912,6 +7915,26 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
 | `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass 23 arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
 
+## Function pointers in the intake (fn-ptr F3a)
+
+Registered, run once locally before the merge (the merge policy runs
+mutations weekly on the hosted runner, never on the merge path).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fnptr-member-node` | Frontend/Slice | checkExpr (.member): a member access of a type holding a pointer to a function is admitted (fn-ptr F3b's) | tests/lean/IntakeTests `fnptr_member_node` | not measured |
+| `fnptr-member-init` | Frontend/Slice | checkInitStep: an initialiser storing a pointer to a function into a member is admitted | tests/lean/IntakeTests `fnptr_member_init` | not measured |
+| `fnptr-member-init-null` | Frontend/Slice | nullConstE: an integer constant expression other than a literal (`(long)0`) is not recognised, so a member initialised to it is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
+| `fnptr-member-init-void-null` | Frontend/Slice | nullConstE: `(void *)0` is not recognised, so a member initialised to it is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
+| `fnptr-member-init-any-ptr` | Frontend/Slice | nullConstE: any nullToPointer conversion is taken, `(void *)(void *)0` (#1121) included | tests/lean/IntakeTests `fnptr_member_init` | not measured |
+| `fnptr-member-static` | Frontend/Slice | StaticInit.fnMember: a structure's members are not taken as members, so a static initialiser storing a pointer to a function into one is admitted | tests/lean/IntakeTests `fnptr_member_static` | not measured |
+| `fnptr-sig-ok` | Frontend/Slice | Ty.fnSigOk: a function type may take a pointer to a function (fn-ptr F3b's) | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
+| `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion from or to a function pointer is admitted | tests/lean/IntakeTests `fnptr_conv_refused` | not measured |
+| `fnptr-sig-ty` | Frontend/Slice | checkSigTy: a parameter or result holding a function pointer is admitted | tests/lean/IntakeTests `fnptr_sig_refused` | tests/intake/reject/fnptr-param.c; not measured |
+| `fnptr-callee-bound` | Frontend/Slice | checkCallee: a call through a function pointer may have any number of parameters | tests/lean/IntakeTests `fnptr_callee_checked` | not measured |
+| `typed-fnptr-callee` | Frontend/Typed | calleeCompat: a call through a function pointer may be through another function type | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
+| `typed-fnptr-callee-bound` | Frontend/Typed | calleeCompat: a call through a function pointer may have any number of parameters | IR/Lc/LowerTests `typed_fnptr_callee_bound` | not measured |
+| `typed-isptr-fn` | Frontend/Typed | isPtr: a function pointer is an object pointer (arithmetic and relational comparison on it) | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
 ## Parameters and arguments per register class (floats S2b2b, #692, F16)
 
 `Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` count a

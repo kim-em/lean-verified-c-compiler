@@ -146,7 +146,7 @@ theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
   unfold Slice.checkObjTy at h
   unfold ObjTy
   cases ho : Slice.QualType.object? q <;> cases hc : Slice.QualType.compObject? q <;>
-    cases hf : Slice.QualType.flt? q <;> simp_all [reject_ne]
+    cases hf : Slice.CType.fnPtrHeld q.ty <;> cases hf' : Slice.QualType.flt? q <;> simp_all [reject_ne]
 
 /-- A slice type of an integer type is that integer type. -/
 theorem slice_int {q : QualType} {k : IntKind} {P : Program} (h : (Slice.QualType.slice? q).isSome = true)
@@ -166,7 +166,10 @@ theorem isIntTy_of {q : QualType} {P : Program} (h : ValTy q) (hk : Check.isInte
   · obtain ⟨k', hk'⟩ := Option.isSome_iff_exists.1 h
     rw [(flt_parts hk').2.1] at hk; simp [Check.intKindOf] at hk
 
-theorem isPtr_of {q : QualType} (h : ValTy q) (hp : Check.isPointerTy q.ty = true) : Typed.qIsPtr q = true := by
+/-- A pointer of a slice type: an object pointer or a pointer to a
+function. -/
+theorem ptr_of {q : QualType} (h : ValTy q) (hp : Check.isPointerTy q.ty = true) :
+    ∃ τ, Slice.QualType.slice? q = some (.ptr τ) := by
   rcases h with h | h | h
   · rw [(void_quals h).2] at hp; cases hp
   rotate_left
@@ -176,7 +179,21 @@ theorem isPtr_of {q : QualType} (h : ValTy q) (hp : Check.isPointerTy q.ty = tru
     obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
     rcases Lower.ctype_slice ht with ⟨k', -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
     · cases hp
-    · simp [Typed.qIsPtr, hτ]
+    · exact ⟨τ', hτ⟩
+
+theorem isPtr_of {q : QualType} (h : ValTy q) (hp : Check.isPointerTy q.ty = true)
+    (hnf : ∀ r ps, Slice.QualType.slice? q ≠ some (.ptr (.fn r ps))) : Typed.qIsPtr q = true := by
+  obtain ⟨τ, hτ⟩ := ptr_of h hp
+  cases τ with
+  | fn r ps => exact absurd hτ (hnf r ps)
+  | _ => simp [Typed.qIsPtr, hτ]
+
+/-- A pointer of a slice type is an object pointer or a pointer to a
+function. -/
+theorem isPtrFn_of {q : QualType} (h : ValTy q) (hp : Check.isPointerTy q.ty = true) :
+    (Typed.qIsPtr q || Typed.qIsFnPtr q) = true := by
+  obtain ⟨τ, hτ⟩ := ptr_of h hp
+  cases τ <;> simp [Typed.qIsPtr, Typed.qIsFnPtr, hτ, Slice.Ty.isFnPtr]
 
 /-- A scalar value: of a slice type or, with `floats`, of a floating type. -/
 theorem isScalarF_of {q : QualType} {T : Target} {P : Program} (h : ValTy q) (hs : Check.isScalarTy T P q.ty = true) :
@@ -275,6 +292,15 @@ theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcP
   | some r => rw [hf] at h; simp [reject_append_ne'] at h
   | none => rfl
 
+/-- The right operand's check of a comparison the slice admits
+(`Slice.checkCmpR`). -/
+theorem cmpR_ok {loc : SrcPos} {a b : Expr} {r : Slice.Result}
+    (h : (Slice.checkCmpR loc a b r).rejections.isEmpty = true) : r.rejections.isEmpty = true := by
+  unfold Slice.checkCmpR at h
+  split at h
+  · simp [reject_ne] at h
+  · exact h
+
 /-- **What `checkExpr` says of one node** other than a floating constant:
 its form is in the slice, its operands' checks (`checkNode`) find
 nothing, and it has a slice type, a floating type or `void`, or, a
@@ -303,12 +329,17 @@ theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
          exact hv.elim (fun h => h.elim .inl (fun h => .inr (.inl h))) (fun h => .inr (.inr h))
        · split at h
          · simp [reject_ne] at h
-         · unfold Slice.checkTy at h
+         · rw [rej_append, isEmpty_append] at h
+           replace h := h.1
+           unfold Slice.checkTy at h
            split at h
            · exfalso; simp_all
-           · simp only at h
+           · split at h
+             · simp [reject_ne] at h
              split at h
-             · exfalso; simp_all
+             · split at h
+               · exfalso; simp_all
+               · simp [reject_ne] at h
              · simp [reject_ne] at h)
 
 end VerifiedCC.Proof.WellTyped
@@ -395,8 +426,11 @@ theorem arithOk_of {q : QualType} {k : ArithKind} {k' : IntKind} {P : Program}
 theorem isIntTy_of_slice {q : QualType} {k : IntKind} (hq : Slice.QualType.slice? q = some (.int k)) :
     Typed.qIsIntTy q = true := by simp [Typed.qIsIntTy, hq]
 
-theorem isPtr_of_slice {q : QualType} {τ : Ty} (hq : Slice.QualType.slice? q = some (.ptr τ)) :
-    Typed.qIsPtr q = true := by simp [Typed.qIsPtr, hq]
+theorem isPtr_of_slice {q : QualType} {τ : Ty} (hq : Slice.QualType.slice? q = some (.ptr τ))
+    (hnf : ∀ r ps, τ ≠ .fn r ps) : Typed.qIsPtr q = true := by
+  cases τ with
+  | fn r ps => exact absurd rfl (hnf r ps)
+  | _ => simp [Typed.qIsPtr, hq]
 
 /-- The shapes of a slice type or `void`. -/
 theorem ValTy.cases {q : QualType} (h : ValTy q) :
