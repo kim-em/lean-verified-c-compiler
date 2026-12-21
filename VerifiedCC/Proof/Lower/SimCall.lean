@@ -287,19 +287,12 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
         rw [Frontend.Slice.callType_of_not_variadic hnv hfp] at hsig hft hal
         have hargs' := hargs
         rw [hfp, hvar, hok.incoming_nonAtomic] at hargs'
-        -- The prototype's parameters are signature types (`Typed.funTypeOk`),
-        -- none a pointer to a function (a call through one, fn-ptr F3a).
-        have hnf : ∀ q ∈ fty.params, isFnPtr q.ty = false := fun q hq => by
-          cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
-          · exact SF.isFnPtr_sliceFlt (.inl (hft.1.2 q hq))
-          · exact SF.isFnPtr_sliceFlt (hft.1.2 q hq)
         exact call_sig_old hf hdp hfp (pw_imp (fun _ _ h => h.1) hok.abi)
           (fun p hp => by
-            rcases slice_params htf p hp with h | h
-            · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-              rw [isFnPtr_slice hτ]; exact (def_slice hS hdef).noFn p hp τ hτ
-            · exact SF.isFnPtr_sliceFlt (.inr h))
-          hsig hcomp (by simpa using hargs') hal hnf
+            rcases (def_slice hS hdef).params p hp with ⟨τ, h₁, h₂, -⟩ | ⟨-, k, h₁, h₂, -⟩
+            · rw [isFnPtr_slice h₁, isFnPtr_slice h₂]
+            · rw [flt?_ty h₁, flt?_ty h₂])
+          hsig hcomp (by simpa using hargs') hal
     rw [hvar, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)

@@ -124,7 +124,8 @@ modelled entry, is stuck, docs/TARGET-SEMANTICS.md, *Known gaps*; one
 that lands at a modelled foreign entry, as of a regular object linked
 into the image, takes `Step.callOut`, `Open.lean`). The PIE slice adds **no GOT
 access to our code**. Since fn-ptr F3a the intake has function pointer
-values, so units take such addresses, and four cases arise:
+values (since F3b-i also as parameters, results and members), so units
+take such addresses, and four cases arise:
 
 * the address of a function defined in the executable needs no GOT:
   `lea f(%rip)` links as a PIE;
@@ -1665,7 +1666,18 @@ PLT-specific exception.
   the library. A non-PIE consumer can take `&f` as its canonical PLT
   entry. GCC 11's `-fno-pie -no-pie` build does, while a `-fPIC
   -no-pie` consumer goes through the GOT and gets the address that
-  `dlsym` returns. In the canonical case the two compare unequal
+  `dlsym` returns for `f` on the library's handle, when the global
+  lookup for the consumer's reference and the handle lookup resolve
+  `f` to the same definition (a single provider of `f`, and the
+  reference's version one whose body is the default's, which a bare
+  `dlsym` finds: version selection can change the address, as glibc
+  2.34's `realpath@GLIBC_2.2.5` has another body than `realpath`'s,
+  or not, as its `pthread_create@GLIBC_2.2.5` aliases the default's;
+  with two providers, the global lookup can find an earlier provider's,
+  by the lookup rules above), unless the executable's final link gives
+  the definition that reference resolves to a canonical PLT entry
+  (another unit's non-PIC body reference resolving to the same symbol
+  and version), when its GOT slot holds that entry too. In the canonical case the two compare unequal
   (tested with GCC 11 and GNU ld),
   although C17 6.5.9p6 makes pointers to the same function equal. The
   first slice therefore refuses, in a `-shared` build, taking the
@@ -1675,18 +1687,19 @@ PLT-specific exception.
   the compiler is to refuse forming the address of any function with
   external linkage, in its own unit or another (fn-ptr F3a, #752,
   `Driver.FnAddr`). That covers the implicit conversion of a function
-  designator to a pointer (C17 6.3.2.1p4: an initialiser `= f`, an
-  assignment `g = f`; `return f;` from a function returning a function
-  pointer, and explicit `&f`, the slice refuses until F3b), but not a
-  direct call `f()`. The refusal is a conservative scan of the elaborated
-  bodies and the flattened static initialisers, not of the output: it
-  refuses `(void)ext;`, whose address lowering drops (Autoconf's
-  undeclared-builtins probe, docs/design/REAL-CODE.md), and does not see
-  a static initialiser's condition the frontend folds (`static F p = ext
-  ? impl : 0;` and `(&ext != 0) ? impl : 0` are admitted under `-fPIC`,
-  and their output names no `ext`, #862).
-  Tests cover the initialiser, in a body and in static
-  data, separately from an allowed direct call. The address of a `static`
+  designator to a pointer (C17 6.3.2.1p4: `return f;`, an initialiser
+  `= f`) and explicit `&f`, where `&` suppresses that conversion and
+  forms the pointer itself (6.5.3.2p3; the slice admits it since fn-ptr
+  F3b-i, and the PIC driver refuses it in the same way for a function of
+  external linkage), but not a direct call `f()`. The refusal is a
+  conservative scan of the elaborated bodies and the flattened static
+  initialisers, not of the output: it refuses `(void)ext;`, whose address
+  lowering drops (Autoconf's undeclared-builtins probe,
+  docs/design/REAL-CODE.md), and does not see a static initialiser's
+  condition the frontend folds (`static F p = ext ? impl : 0;` and
+  `(&ext != 0) ? impl : 0` are admitted under `-fPIC`, and their output
+  names no `ext`, #862). Tests cover each implicit form separately from
+  an allowed direct call. The address of a `static`
   function, which no link exports, is unaffected. A test compiles the
   cross-unit case separately and sees the refusal. The refusal depends
   on the code model, and Theorem 1's totality (`TotalStatement`) gives
@@ -1697,8 +1710,8 @@ PLT-specific exception.
   theorem-covered compiler accepts does not depend on the code model.
   The refusal does not apply to `-fpie`, `-fPIE` or the default PIE
   build (#187). Those builds use no `-Bsymbolic-functions`, and taking
-  the address of an external function there (`= f`; `&f` and a callback
-  argument once fn-ptr F3b admits them) stays accepted at the compile:
+  the address of an external function there (`= f`, and `&f` and a callback
+  argument, which fn-ptr F3b-i admits) stays accepted at the compile:
   of a function a unit of the executable defines, the link is checked;
   of a shared library's function, the PIE link or its image check
   refuses it (section 2), until the GOT model (#859). The refusal's
@@ -1708,16 +1721,16 @@ PLT-specific exception.
   `Driver.FnAddr`, `[driver.fn-addr-pic]`; tests/run.sh, *shared*): `=
   f` in an initialiser, an assignment, a static initialiser naming `f`
   and a function only declared in the unit are each refused under
-  `-fPIC -c`, and the initialiser also at a `-fpic -shared` link, while
+  `-fPIC -c`, and also at a `-fpic -shared` link, while
   a direct call and a `static` function's address are accepted, and an
   explicit `-fPIE -pie` build and a default build (the PIE default the
   harness's fake GCC gives) of `int (*f)(int) = inc;` are linked and
-  run. `&f` and `return f;` (from a function returning a function
-  pointer) the slice refuses whatever the code model
-  until fn-ptr F3b, which adds function-pointer parameters and results;
-  the default-PIE test of a real callback, `&f` passed to an `int
-  apply(int (*g)(int), int x)` of the same program (the coordinator, on
-  round 9), is F3b's. The `-shared` link also
+  run. Since fn-ptr F3b-i, which adds `&f` and function-pointer
+  parameters and results, `&f`, `return f;` and `f` as an argument are
+  refused under `-fPIC` too, and the default-PIE test also passes a real
+  callback, `&f` to an `int apply(int (*g)(int), int x)` of the same
+  program (`qsort` with a `static` comparison is
+  tests/intake/accept-libc/qsort.c). The `-shared` link also
   requires every included recorded unit to be a PIC one, by its record's
   code-model kind. A non-PIC or PIE unit could carry a RIP-relative
   address of an export into the library, which `-Bsymbolic-functions`
@@ -1925,22 +1938,50 @@ PLT-specific exception.
   it: address references and `-fno-plt` GOT calls of foreign units
   under `-Bsymbolic-functions`, and assembler-resolved references the
   retained relocations do not show.
-* **Function pointers passed into the library.** Once the intake admits
-  function-pointer parameters, a non-PIE C consumer can pass `f` to an
-  export that calls it. GCC and GNU ld pass the executable's canonical
-  PLT address. `Mem.IntToFunPtr` looks for an exact function-block
+* **Function pointers passed into the library.** The intake admits
+  function-pointer parameters (fn-ptr F3b-i), so a non-PIE C consumer
+  can pass `f` to an export that calls it. When the link gives `f` a
+  canonical PLT entry, as a non-PIC consumer's body reference does under
+  `-fno-pie -no-pie` (GCC and GNU ld, §2), and the consumer passes that
+  entry's address, the pointer is the stub's. What decides is the final
+  link's binding of `f`, not the consumer's code model: when no unit of
+  the executable gives `f` a canonical PLT entry, a `-fPIC -no-pie`
+  consumer goes through the GOT and passes the address `dlsym` returns
+  for `f` on the library's handle, as in D1, when the relocation's
+  lookup and the handle's select the same definition (both the
+  definition and the version are the lookup's: the library `f`'s only
+  provider, and the relocation's version one whose body is the
+  default's, as an alias can be, glibc 2.34's
+  `pthread_create@GLIBC_2.2.5`, and another version need not be,
+  `realpath@GLIBC_2.2.5`; an earlier provider in the global lookup
+  scope supplies its body if it defines the version the relocation
+  requires, or if it has no version table at all, an unversioned
+  interposer, which glibc 2.34's `check_match` accepts for a versioned
+  reference; either way recovery must follow the address the loader
+  resolved, not map it to what a bare `dlsym` on the provider's handle
+  returns), and a consumer naming `f`
+  only in a static initialiser gets a loader-resolved word
+  (`fa-dso-data`, §2), neither of them this case; when one does (another
+  unit's non-PIC body reference to `f` resolving to the same symbol and
+  version: a canonical entry applies to the references that resolve to
+  it), the GOT slot and the word hold the canonical entry too (GCC 11.5, GNU ld 2.41: a `-fPIC` function
+  returning `f` in such an executable returns the stub's address, unequal
+  to `dlsym`'s), so they are this case as well. `Mem.IntToFunPtr` looks for an exact function-block
   address, so it does not recover our `f` from that pointer. Calling it
   enters the PLT stub, environment code, which jumps to `f` keeping our
   return address: the tail-jump case, outside the guarantee by its
-  premise. The slice has no function-pointer parameters until fn-ptr F3b, so
-  the case does not arise through one (through a function pointer the
-  consumer stores in an object the library shares, it can: that call has
-  no block at the supplied address and is `c17-151` in docs/C-SEMANTICS.md,
-  not yet kept out, even when the library refers to `f` and so has a
-  block for it, at another address). Resolving such an incoming
+  premise. Since fn-ptr F3b-i the slice has function-pointer parameters,
+  so the case arises through one, as it already did through a function
+  pointer the consumer stores in an object the library shares: that call
+  has no block at the supplied address and is `c17-151` in
+  docs/C-SEMANTICS.md, not yet kept out, even when the library refers to
+  `f` and so has a block for it, at another address (by external linkage
+  the consumer's `f` and the library's denote one function, 6.2.2p2, and
+  the call is at a compatible type, 6.5.2.2p9). Resolving such an incoming
   canonical PLT address, owned by the executable, to the block of the
   library's own `f`, at the library's body address, is the GOT model's
-  (#859), not callback registration's: #236 is for functions the units
+  (#859), when the lookup that gave the entry resolved `f` to the
+  library's definition and version, not callback registration's: #236 is for functions the units
   neither refer to nor were given, and this `f` is the library's own.
 
 ### The PR series
