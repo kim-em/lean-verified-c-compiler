@@ -484,8 +484,9 @@ declared type is the definition's only for a block a unit defines
 declarations, and the foreign definition may have `[]` where every
 declaration has `[1]` (6.2.7p1, 6.7.6.2p6). So for such a block the
 declared view makes flexible-like, at every level, every array that a
-compatible type could make a flexible member: the last member of the
-root's structure, or of a structure reached from the root through union
+compatible type could make a flexible member: the last member of a
+structure with more than one named member (6.7.2.1p3, p18), the root's
+structure or a structure reached from the root through union
 members only, whatever trailing padding follows it (6.7.2.1p17, p18:
 the padded `data` below ends at byte 10 of 16). No array under an
 `.element` step or a structure-member step qualifies, since 6.7.2.1p3
@@ -493,7 +494,9 @@ makes such a structure, or a union containing one, neither an array
 element nor a structure member. Its extent is then the block's, as for
 any flexible-like array, and no foreign execution of a compatible
 definition is refused. For `extern struct S { int n; int a[1]; } g[2]`
-at level 3, `g[0].a[1]` stays undefined; S2b pins that control.
+at level 3, `g[0].a[1]` stays undefined, and so does `g.a + 2` for a
+padded sole-member `extern struct T { _Alignas(8) char a[1]; } g`,
+8 bytes, whose only named member is `a`; S2b pins both controls.
 At level 3, with `struct F { long n; char tag; char data[1]; }` declared
 for an environment object whose block is 16 bytes, `g.data + 2` is
 formed and `g.data[2]` read; S2b pins this for both startup choices of
@@ -530,12 +533,13 @@ instruction fill in alike:
     declarations), and the IR binder applies the entry conversion only
     when the callee it binds has the flag, for a direct call and a call
     through a pointer alike. S2a pins identical arguments passed to a K&R
-    and a prototyped definition, directly (end to end) and through a
-    prototyped compatible function pointer (an admitted indirect
-    control), and compares the stored metadata in C and the IR; the
-    unprototyped indirect route, which the intake refuses
-    (`unprotoCallOk`), is pinned in C and on constructed IR. Those
-    admitted calls pass an already-converted `void *`, which is widened
+    and a prototyped definition, directly (end to end), and compares the
+    stored metadata in C and the IR. The intake refuses every indirect
+    callee (`Slice.checkCallee`, and `Typed.calleeCompat` independently),
+    so both indirect routes, through a prototyped compatible function
+    pointer and unprototyped, are pinned in the C semantics and on
+    constructed IR, and the intake refusal is pinned separately. Those
+    direct calls pass an already-converted `void *`, which is widened
     before entry, so they are the already-widened control only. The entry
     conversion's own effect is pinned with the exception itself: a
     bounded character pointer, the decayed `s.buf` of a `char buf[4]`
@@ -546,7 +550,9 @@ instruction fill in alike:
     indirect route's selection of `oldStyle` is pinned by a bounded,
     exact-type `char *` passed through a compatible prototyped function
     pointer to a K&R and to a prototyped definition of `char *p`: only
-    the K&R call stores widened metadata, in C and the IR. A pointer entering through the ABI is whole
+    the K&R call stores widened metadata. Both calls are run in the C
+    semantics and on constructed IR, asserting the metadata stored in
+    each callee, since the intake refuses them. A pointer entering through the ABI is whole
     already. So `f(&s.c)` for `int f();` and a K&R `int f(p) void *p; {
     … }` stores a widened pointer with `s.c`'s designation. An
     exact-type pointer to a character type passed to a K&R parameter of
@@ -629,7 +635,7 @@ and dimension operands, unevaluated ones included (section 6).
 | a string literal (`Red.stringLit`) | the same, with its array type |
 | a function designator | `PtrSub.whole`: a function block is not an object |
 | `__builtin_alloca` (`Step.alloca`), `malloc` and the other allocations | `PtrSub.whole`: untyped storage, with no declaration to snapshot (S2a pins `alloca` beside a VLA root) |
-| a static or thread-local initialiser's address constant (`initItemBytes`, the TLS template), and the typed evaluation of the same initialiser (`InitExprsOK` through `staticCtx`) | `PtrSub.whole` *(ruling R5)*. The typed evaluation runs the shared `Red` rules, so `staticCtx` sets a flag, `Ctx.static`, under which every root of this table gives `PtrSub.whole`. Then every constructor sees whole bases, no N1-N5 premise can fail at startup, and the startup verdicts are today's (the legacy, block-only checks). S2b pins them: `int *q = &a[2][0];` for `int a[2][3]` (#885's `static_row_one_past_decays`) beside its same-relocation contrast `&a[2]`, `(s.a + 3) - 2`, `&s.arr[2].m` with a full trailing structure, and `(int *)(void *)&s.a[1] + 2` with trailing storage. The gate (section 10.3) maps the typed initialiser nodes to the startup boundary (`InitExprsOK`). The relocation, likewise: the relocation records only a block and an offset, and `&s.a[1]` and `&s.b[0]` may coincide. More defined than C17 (named in S2b; #1041) |
+| a static or thread-local initialiser's address constant (`initItemBytes`, the TLS template), and the typed evaluation of the same initialiser (`InitExprsOK` through `staticCtx`; the gate maps `StartupOK` and `InitExprsOK` to the typed scalar initialisers directly, independently of any function entry, with a data-only unit holding `int a[2][3]; int *q = &a[2][0];` as a gate fixture) | `PtrSub.whole` *(ruling R5)*. The typed evaluation runs the shared `Red` rules, so `staticCtx` sets a flag, `Ctx.static`, under which every root of this table gives `PtrSub.whole`. Then every constructor sees whole bases, no N1-N5 premise can fail at startup, and the startup verdicts are today's (the legacy, block-only checks). S2b pins them: `int *q = &a[2][0];` for `int a[2][3]` (#885's `static_row_one_past_decays`) beside its same-relocation contrast `&a[2]`, `(s.a + 3) - 2`, `&s.arr[2].m` with a full trailing structure, and `(int *)(void *)&s.a[1] + 2` with trailing storage. The gate (section 10.3) maps the typed initialiser nodes to the startup boundary (`InitExprsOK`). The relocation, likewise: the relocation records only a block and an offset, and `&s.a[1]` and `&s.b[0]` may coincide. More defined than C17 (named in S2b; #1041) |
 
 A global defined in another unit gets a root in the accessing unit's
 indices. `Des.declPath` translates its paths. An environment object whose block has
@@ -1131,7 +1137,11 @@ which the conversion acts and, for a variably modified `T`, its
 evaluated dimension vector. On an ambiguous
 pointer, the rules apply to its upper interpretation (section 3.2). For
 a conversion from `S *` to `T *` on `.blk b off s`, the first of these
-rules that applies gives the result. In the equations, `⟨b, d⟩` stands
+rules that applies gives the result. An `.addr` operand carries no
+`PtrSub` and converts as today, in C and the IR alike: a null pointer
+converts to null (6.3.2.3p1, p4), and a nonzero address is decided by
+today's alignment policy. S2a pins `int *p = 0; void *q = p; int *r =
+q;` in C and the IR, and a nonzero misaligned `.addr` control. In the equations, `⟨b, d⟩` stands
 for the `PtrSub` with bound `b` and designation `d`. A sticky
 designation (an empty flexible-like array, section 2.2) comes first:
 case 1 and case 3 apply to it as written, and cases 2 and 4 give
@@ -1229,9 +1239,13 @@ beside a named function pointer as the whole control):
      the object it left: `origin := some q`, with `q` the existing
      `d.origin` if set, otherwise `B`'s path. The same holds in the `chr`
      branch above. Every designation a constructor builds anew (member
-     selection, decay, a root, a fresh root) has `origin = none`. Where
-     `s.des` is kept as it is (conversions, arithmetic), `origin` is kept
-     with it. Only S3 reads it (section 5.1). Bounds, resolution and S4's
+     selection, decay, a root, a fresh root) has `origin = none`. Only
+     the conversions keep it, so that it covers exactly the cast chain
+     main's `ptrConvQualOnly` follows: pointer arithmetic, a store and
+     `PtrSub.reload` set `origin := none`. So a stored `union U *p =
+     (union U *)&u.c` gives `*(unsigned char *)p` the union's
+     representation byte, as for `&u` (S3 pins this stored-ancestor
+     control). Only S3 reads it (section 5.1). Bounds, resolution and S4's
      anchors ignore it. `PtrSub.conv` computes it in C and in `ConvSub`
      alike;
    - otherwise (a downward match, no match, or no designation): `⟨none,
@@ -1827,7 +1841,8 @@ shared by ordinary accesses and the asm items' accesses:
    section 3): `decl path₀`, with `path₀ = Des.declPath blk d R.path`,
    if `Des.Decl blk d` holds, otherwise `named`.
    For a character `T` with `d.origin = some q` and the access inside
-   the object at `q` in `d`'s root view, cases 1 and 2 use `{d with
+   both the object at `q` and the `sizeof` bytes of the object at
+   `d.path`, in `d`'s root view, cases 1 and 2 use `{d with
    path := q, elems := false}` in place of `d`. This is the pointer's
    original object after an upward rebase. So for `union U { unsigned
    i; unsigned char c; } u`, `*(unsigned char *)(union U *)&u.c` is
@@ -1836,8 +1851,10 @@ shared by ordinary accesses and the asm items' accesses:
    union's step), nor with `u.f = 1` for a bit-field `f` in place of
    `i` (N10's owner test sees no `repr`), in either the read or the
    write direction. `*(unsigned char *)&u` has no `origin` and stays
-   `repr (some u)`, which conflicts. S3 pins the four member pairs
-   beside that representation read, as semantics fixtures, since the
+   `repr (some u)`, which conflicts. An access outside the object at
+   `d.path`, through a flexible-like origin whose extent passes that
+   object's end, keeps Q-L's rule. S3 pins the four member pairs
+   beside that representation read and that out-of-object control, as semantics fixtures, since the
    intake refuses the member-address routes.
 2. `T` is a character type, `s.des = some d`, case 1 does not apply, and
    `Des.holder d off`, the character-containment query, gives an object
@@ -2166,7 +2183,20 @@ Then, in this order:
 
    C and the IR apply the same split.
    The bytes of a flexible tail are judged by their own leaves
-   (`famElem`, `trailElem`). A typed aggregate access is judged by the
+   (`famElem`, `trailElem`). In this designated query, a bit that an
+   element of a flexible-like array occupies under the designation's
+   policy (section 3.8) is judged by that element's `Leaf.scalar`
+   witness alone: a `Leaf.pad` witness of an enclosing structure at the
+   same bit is discarded, since 6.7.2.1p18 makes the bit the element's.
+   A bit no element occupies keeps its padding witness, as does every
+   bit of the fallback queries, which pass the empty policy. So for a
+   declared `struct F { long n; char tag; const char a[]; } s`, `a` at
+   byte 9 of 16, `((unsigned char *)&s)[offsetof(struct F, a)] = 0` is
+   undefined (N7, 6.7.3p6), and so is the same write anchored at the
+   member structure of a flexible member under a union. A write to
+   genuine padding of a fixed declaration, byte 10 of `struct G { long
+   n; char tag; const char a[1]; }` at level 3, is the defined control
+   S4 pins beside it. A typed aggregate access is judged by the
    anchor's `Sub` test above, not per byte. A one-byte write through
    `(unsigned char *)&u.x` for `union { const int x; int y; } u` is
    therefore undefined (N7), though the touch is `repr`.
