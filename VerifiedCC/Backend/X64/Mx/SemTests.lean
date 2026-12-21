@@ -542,7 +542,7 @@ theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [] 
   have h1 : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] [] 0x100 0x400))
       (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) := by
     exact Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x400)
-      ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
+      ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
       (show ArgsIn _ _ _ from ⟨rfl, by decide, trivial⟩)
   have h2 : L.step (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) none
       (.run { enter 0 incF fr 0x400 0x400 ρin [] with regs := ρin.setW .b32 (r 1) 6 } [] (.ret (some (.b32, r 1))) []
@@ -561,14 +561,17 @@ theorem callIn_wrong_width_impossible : ¬ L.step (init FL mem0) (some (.callIn 
   intro h
   cases h with
   | envBad hw =>
-    rcases hw.1 with hn | ⟨u, fn, hf, hs⟩
+    have : findByAddr [U] FL 0x1000 = some (0, incF) := rfl
+    rcases hw.1 with hn | ⟨u, fn, hf, hv⟩ | ⟨u, fn, hf, -, hs⟩
     · cases hn.symm.trans rfl
-    · have : findByAddr [U] FL 0x1000 = some (0, incF) := rfl
-      rw [this] at hf; cases hf
+    · rw [this] at hf; cases hf
+      cases hv
+    · rw [this] at hf; cases hf
       cases hs
 
 theorem callIn_unread_envBad : L.step (init FL mem0) (some (.callIn 0x1000 [.unread false 32] [] 0x100 0x400)) .envWrong :=
-  Step.envBad ⟨.inr ⟨0, incF, rfl, rfl⟩, Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
+  Step.envBad ⟨.inr (.inr ⟨0, incF, rfl, rfl, rfl⟩),
+    Or.inr (Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))⟩
 
 /-- A call in at an address where no unit defines a function is a contract violation, after
 permitted operations; with operations that are neither permitted nor
@@ -588,7 +591,7 @@ theorem callIn_unknown_impossible :
         m₁ 0x2000 = some 0x10 :=
       fun m₁ he => ((he 0x2000).2 (by simp [FL, Flat.EnvFree, Flat.inWindows, pendSps]) (fun hp => hp.2.2.1 ⟨_, 8, 0x2000, hk, by simp [FL], by omega,
         by omega⟩)).trans (by simp [mem0])
-    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
+    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
     · cases hb with
       | readBad h => rcases h with h | h
                      · simp [envReserved, stkReserved] at h
@@ -596,6 +599,7 @@ theorem callIn_unknown_impossible :
       | read _ h => rw [hm mh he] at h; cases h
     · cases ho with
       | read _ h => rw [hm mh he] at h; cases h
+    · cases hf
     · cases hf
 
 /-- The state during an external call of `inc`'s activation, at its
@@ -630,7 +634,7 @@ theorem callIn_drops_stack_buffers :
     L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] [.alloc 0x380 8] 0x100 0x400))
       (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) :=
   Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x400)
-    ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
+    ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩ rfl rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
     (show ArgsIn _ _ _ from ⟨rfl, by decide, trivial⟩)
 
 /-- A discarded `int` result still has the call's width: a 32-bit result
