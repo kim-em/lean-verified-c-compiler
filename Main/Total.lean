@@ -68,7 +68,7 @@ theorem total_intake : TotalIntakeStatement compileObj :=
     (fun _ _ h hx => middleAt_cfgOk h hx)
     (lin_checks_of_slice fun _ h => h.1.1)
     (fun _ _ h hx => X64.Select.Select.ok_of_cfgOk h hx)
-    (fun _ _ _ ho _ hq => ⟨namesOk'_of hq ho, unitChecks_of_lower hq (Placeable.emitUnit_placeable' _ _ _)⟩)
+    (fun _ _ _ ho _ hq => ⟨namesOk'_of hq ho, unitChecks_of_lower hq (vaFix_of_lower hq) (Placeable.emitUnit_placeable' _ _ _)⟩)
     (fun _ _ hm hn => Emit.total' checkSpec (Proof.Destruct.prepare_ok hm) (Proof.Destruct.namesOk'_prepare hn.1)
       (Proof.Destruct.unitChecks_prepare hn.2))
 
