@@ -1379,6 +1379,29 @@ theorem iface_tail_named : True := by
 theorem iface_tail_zero_size : Open.declsFit (OpenTests.tailL 0) (OpenTests.declsF [("x", 16, 8), ("y", 0, 4)]) = true := by
   decide +kernel
 
+/-- The link of `LinkTests.common_foreign_only`: only foreign code
+requests the common `x`, 8 bytes aligned to 8, at the base `0x405000`. -/
+def commonOnlyL : Linked :=
+  match linkWith [("x", 0x405000)]
+      [LinkTests.Commons.ourC [] ["x"], libc, LinkTests.Commons.fc [LinkTests.Commons.comm "x" 8 8]] envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
+
+/-- Our units declare `int x[2]` without defining it: eight bytes, aligned to 4. -/
+def xIface : Open.Iface := { extNames := [], objs := [("x", 8, 4)], objAligns := [], vols := [] }
+
+/-- **Clause (f)'s acceptance control on a foreign-only common**: the
+successful link has no split tail, and a sized declaration of the common
+fits (`Open.objsFit`, `Open.declsFit`), with no problem named. -/
+theorem common_foreign_only_fits :
+    commonOnlyL.commonTails = [] ∧ Open.addrNat commonOnlyL "x" = some 0x405000 ∧
+      Open.objsFit commonOnlyL xIface = true ∧ Open.declsFit commonOnlyL xIface = true := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+theorem common_foreign_only_problems : True := by
+  run_tac expectEq (ifaceProblems commonOnlyL xIface) []
+  trivial
+
 /-! ### Declared foreign functions and the labels our pieces mention
 (`Open.declsFit` (c) and (e); decision 50, C2c) -/
 
