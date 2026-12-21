@@ -230,7 +230,7 @@ theorem init_fnKind {L : Linked} {m : Mem} (hm : InitMem L m) {b : Nat} {blk : B
     | fnUnit _ _ _ hsz => exact hsz
     | fnEnv _ _ _ _ hsz => exact hsz
     | objUnit _ _ _ _ _ hk' => rw [hk] at hk'; cases hk'
-    | objEnv _ _ _ _ _ _ hk' => rw [hk] at hk'; cases hk'
+    | objEnv _ _ _ _ _ hk' => rw [hk] at hk'; cases hk'
   by_cases h2 : b < L.syms.length + L.strs.length
   · obtain ⟨blk', hb', hs, -⟩ := hm.strs (b - L.syms.length) _ (List.getElem?_eq_getElem (by omega))
     rw [show L.syms.length + (b - L.syms.length) = b by omega, hb] at hb'; cases hb'
