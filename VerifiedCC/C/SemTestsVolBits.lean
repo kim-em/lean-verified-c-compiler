@@ -1,0 +1,201 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.VolFacts
+import VerifiedCCSpec.C.Expr
+
+/-!
+# Volatility per bit: the rules' cases
+
+Tests of the rules that judge an access whose designation is lost by
+the volatile bits of the block it reaches (`Block.VolBits`: a bit is
+volatile when every leaf of the block's declared type holding it is,
+C17 6.7.3p7, N1570's p6), and an aggregate access by its candidate
+referents (`Block.VolAggAt`):
+
+* `union_overlap_ptr_defined`: `*(int *)&u.v` for `union { volatile int
+  v; int i; } u`, through a pointer that designates nothing, touches no
+  volatile bit (each is also `i`'s); `union_wholly_volatile_ptr_ub`:
+  for a `volatile` union it touches one;
+* `bf_beside_vol_ptr_defined`: `p->f` for `struct { unsigned f : 3;
+  volatile unsigned g : 3; }`, the two fields in one byte, touches no
+  volatile bit (`BFTouch`, by the field's bits `bfMask`);
+  `bf_vol_field_ptr_ub`: `p->g` touches one;
+* `agg_vol_member_ptr_ub`: `*(struct I *)&s.m` for `struct S { volatile
+  struct I m; int k; } s`, by a pointer, refers to `m` (the one
+  structure or union of its size at the access), volatile;
+  `agg_vol_whole_ptr_ub`: `*(struct S *)&vs` for `volatile struct S vs`;
+  `agg_pun_nowhere_defined`: a pun of a size no aggregate at the offset
+  has, into a non-volatile object with a volatile member, refers to the
+  containing objects, not all volatile; `agg_union_same_type_sibling_defined`
+  and `agg_union_other_type_sibling_defined`: a union with a non-volatile
+  sibling of the access's size at the offset, of the accessed type or of
+  another, makes the access defined; `agg_union_wholly_volatile_ub`: in
+  a `volatile` union it is undefined;
+* `envStatic_no_vol`: a block of the environment's static storage
+  (`EnvStatic`, of no declared type, `DeclTy.unknown`) has no volatile
+  bit and no candidate referent.
+
+Each statement meets the rule's definition here, where the checks of
+`VolFacts` (stated without naming it) are applied.
+-/
+
+namespace VerifiedCC.C.SemTestsVolBits
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
+
+def T : Target := Target.x86_64_linux
+
+def intT : QualType := .mk (.int .int) {} none
+def vintT : QualType := .mk (.int .int) { volatile := true } none
+def uintT : QualType := .mk (.int .uint) {} none
+def vuintT : QualType := .mk (.int .uint) { volatile := true } none
+def floatT : QualType := .mk (.float .float) {} none
+def charT : QualType := .mk (.int .char) {} none
+
+def compT (c : Nat) (v : Bool := false) : QualType := .mk (.composite c) { volatile := v } none
+
+/-- The bit-fields `f` (bits 0 to 2) and `g` (bits 3 to 5) of byte 0. -/
+def bfF : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 0, width := 3, «signed» := false }
+def bfG : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 3, width := 3, «signed» := false }
+
+/-- The unit's table:
+0. `union U1 { volatile int v; int i; }`;
+1. `struct B { unsigned f : 3; volatile unsigned g : 3; }`;
+2. `struct I { int x; }`;
+3. `struct S { volatile struct I m; int k; }`;
+4. `struct P { int a; volatile int b; }`;
+5. `struct K { float f; }`;
+6. `union W { volatile struct I a; struct I b; char pad[8]; }`;
+7. `union W2 { volatile struct I a; struct K b; char pad[8]; }`. -/
+def comps : Array Composite :=
+  #[{ tag := some "U1", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "v", type := vintT, offset := 0, align := 4 },
+        { name := some "i", type := intT, offset := 0, align := 4 }] },
+    { tag := some "B", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "f", type := uintT, offset := 0, bitField := some bfF, align := 4 },
+        { name := some "g", type := vuintT, offset := 0, bitField := some bfG, align := 4 }] },
+    { tag := some "I", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false, members := #[{ name := some "x", type := intT, offset := 0, align := 4 }] },
+    { tag := some "S", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "m", type := compT 2 true, offset := 0, align := 4 },
+        { name := some "k", type := intT, offset := 4, align := 4 }] },
+    { tag := some "P", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "a", type := intT, offset := 0, align := 4 },
+        { name := some "b", type := vintT, offset := 4, align := 4 }] },
+    { tag := some "K", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false, members := #[{ name := some "f", type := floatT, offset := 0, align := 4 }] },
+    { tag := some "W", isUnion := true, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "a", type := compT 2 true, offset := 0, align := 4 },
+        { name := some "b", type := compT 2, offset := 0, align := 4 },
+        { name := some "pad", type := .mk (.array charT (.fixed 8)) {} none, offset := 0, align := 1 }] },
+    { tag := some "W2", isUnion := true, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "a", type := compT 2 true, offset := 0, align := 4 },
+        { name := some "b", type := compT 5, offset := 0, align := 4 },
+        { name := some "pad", type := .mk (.array charT (.fixed 8)) {} none, offset := 0, align := 1 }] }]
+
+def prog : Program where
+  target := "x86_64-linux"
+  composites := comps
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[]
+
+def X : Ctx :=
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [prog] },
+    { unit := 0, fn := default, body := default, locals := fun _ => none, va := none }⟩
+
+/-- A live block of `size` bytes, of the declared type `t` of the unit. -/
+def vb (size : Nat) (t : QualType) : Block :=
+  { size, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
+    died := none, kind := .object true, owner := .unit,
+    ty := .declared { target := T, unit := 0, comps, enums := #[], type := t } }
+
+/-- `*p`, for a pointer local `p` to `t`: it designates nothing. -/
+def starP (t : QualType) : Ast.Expr :=
+  let pt : QualType := .mk (.pointer t) {} none
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) pt .lvalue default) false false) pt .rvalue default) false)
+    t .lvalue default
+
+/-! ### A union's overlapping members -/
+
+/-- **`*(int *)&u.v` through a pointer touches no volatile bit** of
+`union U1 { volatile int v; int i; } u`: each bit of `v` is also `i`'s,
+which is not volatile, so it is not one (`Block.VolatileAt`), and the
+access is defined (C17 6.7.3p6 asks the object the lvalue refers to be
+volatile; here it may be `i`). -/
+theorem union_overlap_ptr_defined : ¬ VolTouch X (some (starP intT)) (vb 4 (compT 0)) 0 4 (fun _ => 255) :=
+  Block.not_volBits_of_noVolBitsB (by decide +kernel)
+
+/-- **In a `volatile` union it touches one**: every leaf is volatile. -/
+theorem union_wholly_volatile_ptr_ub : VolTouch X (some (starP intT)) (vb 4 (compT 0 true)) 0 4 (fun _ => 255) :=
+  Block.volBits_255 0 (by decide) (by decide) (by decide +kernel)
+
+/-! ### Bit-fields in one byte -/
+
+/-- **`p->f` beside the volatile bit-field `g` of its byte touches no
+volatile bit**: the access is of `f`'s bits (`bfMask`), not the byte. -/
+theorem bf_beside_vol_ptr_defined : ¬ BFTouch X (starP (compT 1)) 1 0 (vb 4 (compT 1)) bfF 0 :=
+  Block.not_volBits_of_noVolBitsB (by decide +kernel)
+
+/-- **`p->g` touches one**: bit 3 of byte 0, `g`'s. -/
+theorem bf_vol_field_ptr_ub : BFTouch X (starP (compT 1)) 1 1 (vb 4 (compT 1)) bfG 0 :=
+  Block.volBits_of_volAtB 0 3 (by decide) (by decide) (by decide) (by decide +kernel)
+
+/-! ### Aggregates by their candidate referents -/
+
+/-- **`*(struct I *)&s.m` by a pointer, for `struct S { volatile struct I
+m; int k; } s`, refers to `m`**, the one structure or union of 4 bytes at
+offset 0 (`s` has 8), volatile: undefined. -/
+theorem agg_vol_member_ptr_ub : VolTouchAgg X none (vb 8 (compT 3)) 0 4 :=
+  Or.inl (VolFacts.aggExact VolFacts.volDepth (by decide +kernel) (by decide +kernel))
+
+/-- **`*(struct S *)&vs` for `volatile struct S vs`** refers to `vs`,
+volatile. -/
+theorem agg_vol_whole_ptr_ub : VolTouchAgg X none (vb 8 (compT 3 true)) 0 8 :=
+  Or.inl (VolFacts.aggExact VolFacts.volDepth (by decide +kernel) (by decide +kernel))
+
+/-- **A pun of a size no aggregate at the offset has**, 4 bytes at offset
+4 of `struct P { int a; volatile int b; } p`: its candidates are the
+objects containing it, `p` and `p.b`, not all volatile, so it is defined
+(more defined than C17, which leaves the pun undefined by 6.5p7). -/
+theorem agg_pun_nowhere_defined : ¬ VolTouchAgg X none (vb 8 (compT 4)) 4 4 :=
+  VolFacts.notAggContain VolFacts.volDepth (by decide +kernel) (by decide +kernel)
+
+/-- **A non-volatile sibling of the accessed type makes the access
+defined**: `*(struct I *)&w` for `union W { volatile struct I a; struct I
+b; char pad[8]; } w` may refer to `b`. -/
+theorem agg_union_same_type_sibling_defined : ¬ VolTouchAgg X none (vb 8 (compT 6)) 0 4 :=
+  VolFacts.notAggExact VolFacts.volDepth (by decide +kernel)
+
+/-- **So does one of another type of the same size**: in `union W2 {
+volatile struct I a; struct K b; char pad[8]; } w`, `b`, a `struct K`
+of 4 bytes, is a candidate, not volatile. -/
+theorem agg_union_other_type_sibling_defined : ¬ VolTouchAgg X none (vb 8 (compT 7)) 0 4 :=
+  VolFacts.notAggExact VolFacts.volDepth (by decide +kernel)
+
+/-- **In a `volatile` union every candidate is volatile**: undefined. -/
+theorem agg_union_wholly_volatile_ub : VolTouchAgg X none (vb 8 (compT 6 true)) 0 4 :=
+  Or.inl (VolFacts.aggExact VolFacts.volDepth (by decide +kernel) (by decide +kernel))
+
+/-! ### The environment's static storage -/
+
+/-- **A block of the environment's static storage has no volatile bit
+and no candidate referent** (`EnvStatic`: of no declared type,
+`DeclTy.unknown`), so no access to it is judged volatile. -/
+theorem envStatic_no_vol {blk : Block} (h : EnvStatic blk) (off n : Nat) (mask : Nat → BitVec 8) :
+    ¬ blk.VolBits off n mask ∧ ¬ blk.VolAggAt off n := by
+  have hty : blk.ty = .unknown := h.2.2.2.2.2.2
+  refine ⟨fun ⟨j, k, _, _, _, hv⟩ => ?_, fun hv => ?_⟩
+  · unfold Block.VolatileAt at hv; rw [hty] at hv; exact hv
+  · unfold Block.VolAggAt at hv; rw [hty] at hv; exact hv
+
+end VerifiedCC.C.SemTestsVolBits
