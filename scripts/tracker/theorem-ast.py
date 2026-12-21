@@ -223,6 +223,10 @@ def elaborate(row, lean_cc):
         co = load_module("tracker_collect", os.path.join(REPO, "scripts", "tracker", "collect.py"))
         if co.failure_in(co.join_refusals(co.lines_of(p.stdout), row["src"])):
             raise RuntimeError(f"lean-cc failed (a bug line or panic, exit status 0):\n{p.stdout}")
+        # A compile that exits 0 and writes no object has not compiled
+        # (collect.py counts it an error): its record is no unit's.
+        if not os.path.isfile(os.path.join(d, "unit.o")):
+            raise RuntimeError(f"lean-cc exited 0 but wrote no object:\n{p.stdout}")
         with open(rec, encoding="utf-8") as f:
             r = json.load(f)
     doc = r["unit"]["document"]
