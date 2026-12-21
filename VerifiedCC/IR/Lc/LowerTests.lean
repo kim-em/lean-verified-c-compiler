@@ -561,6 +561,9 @@ def checkSlice : IO PUnit := do
       -- elaborated program no longer shows it, so lowering cannot check
       -- the expected diagnostic, which the driver's harness does.
       if !accept && (src.splitOn "expect: slice.placement-attribute").length > 1 then continue
+      -- Or of GCC's `may_alias` (`Driver/MayAliasAttr.lean`), for the same
+      -- reason.
+      if !accept && (src.splitOn "expect: slice.may-alias").length > 1 then continue
       -- Nor one the driver's frontend profile refuses during elaboration,
       -- before the slice check, whose unprofiled tree is in the slice
       -- (`Driver/Frontend.lean`, `frontendProfile`: a folded

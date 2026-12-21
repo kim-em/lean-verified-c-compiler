@@ -1553,8 +1553,10 @@ theorem d72_call_order_sep : True := by
   run_tac expectEq (ids? "struct B { char *b; unsigned long n, size; }; int grow(struct B *); void add(struct B *B, char c) { ((void)(B->n < B->size || grow(B)), (B->b[B->n++] = c)); }") (some [])
   -- admitted: zlib's `strm->adler = state->check = adler32(...)`, the call before both stores
   run_tac expectEq (ids? "struct S { unsigned long a; }; struct T { unsigned long c; }; unsigned long f(void); void g(struct S *s, struct T *t) { s->a = t->c = f(); }") (some [])
-  -- refused: the same with `s` global: its load may precede the call's body and the store to `t->c` follows it, a same-size pair the check pairs conservatively
-  run_tac expectEq (ids? "struct S { unsigned long a; } *s; struct T { unsigned long c; } *t; unsigned long f(void); void g(void) { s->a = t->c = f(); }") (some ["slice.call-order"])
+  -- admitted: the same with `s` global: its load may precede the call's body and the store to `t->c` follows it, but an `unsigned long` store does not reach the pointer variable `s` (`Slice.typeMayAlias`, 6.5p7)
+  run_tac expectEq (ids? "struct S { unsigned long a; } *s; struct T { unsigned long c; } *t; unsigned long f(void); void g(void) { s->a = t->c = f(); }") (some [])
+  -- refused: the same with `s` a pointer reached through a pointer, a same-size pair the check pairs conservatively
+  run_tac expectEq (ids? "struct S { unsigned long a; }; struct S **ps; struct T { unsigned long c; } *t; unsigned long f(void); void g(void) { (*ps)->a = t->c = f(); }") (some ["slice.call-order"])
   -- admitted: Expat's `poolAppendChar`, the call in the condition, the accesses in an arm
   run_tac expectEq (ids? "struct P { char *ptr, *end; } *pool; int grow(struct P *); int app(char c) { return (pool->ptr == pool->end && !grow(pool)) ? 0 : ((*(pool->ptr)++ = c), 1); }") (some [])
   -- admitted: both in the arguments of the one call
