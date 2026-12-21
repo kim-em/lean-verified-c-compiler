@@ -115,9 +115,9 @@ theorem conv_int {T : Target} {P : Program} {m : Mem} {k : ConvKind} {k₁ k₂ 
 
 /-- A partly evaluated expression has no call ready. -/
 theorem PE.not_callReadyIn {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : ¬ CallReadyIn r := by
-  rintro ⟨f, args, fty, gen, ty, kids, x, e', hp, -⟩
-  obtain ⟨e₀, he₀, -⟩ := plug_PE hp h
-  cases he₀
+  rintro (⟨f, args, fty, gen, ty, kids, x, e', hp, -⟩ | ⟨b, args, nm, fe, ty, kids, x, e', -, hp, -⟩) <;>
+  · obtain ⟨e₀, he₀, -⟩ := plug_PE hp h
+    cases he₀
 
 /-! ### Positions -/
 

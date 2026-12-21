@@ -21,15 +21,14 @@ admitted source profile defines the behaviour must never be in it, and
 a failure left out only makes the contract harder to meet.
 
 **The list.** A `.run` state is `Genuine` when some operand among those
-its next instruction evaluates (`instrOps`), or its terminator does (the
+its next instruction evaluates (`instrOps`, a dynamic allocation's size), or its terminator does (the
 terminator arms of `Genuine`: a jump's arguments, a returned value, and
 for a branch its condition, or the taken edge's arguments only, once the
 condition has a truth value), is in one of the listed undefined cases of an integer operator
 (`ExprUB`, `BinUB`), on operands that are determinate integers within
-their type's range. Only `.op` instructions count: a dynamic allocation
-whose size fails (a declared `dynAlloc s (1 / 0)`, `alloca (1 / 0)`)
-steps to `.wrong` but is left out of the list for now, so it is
-model-only (milestone 9, interim). Each case is stated by its reason, not as "the
+their type's range. The operands of an `.op` instruction count, and the
+size of a dynamic allocation (`dynAlloc s (1 / 0)`, `alloca (1 / 0)`,
+milestone 9). Each case is stated by its reason, not as "the
 operator has no result", so a change to the C semantics' operators'
 undefined cases does not change the reasons. Which states are genuine
 still follows operand evaluation and reachability: a change that newly
@@ -252,6 +251,7 @@ step (`genuine_step`: every step from it enters undefined behaviour). A branch e
 edge's arguments only, once the condition has a truth value. -/
 def Genuine (gs : List Cfg.Unit) : State → Prop
   | .run (.op i :: _) _ a _ _ => ∃ e ∈ instrOps i, ExprUB (a.ctx gs) a.temps e.2
+  | .run (.dynAlloc _ n :: _) _ a _ _ | .run (.alloca _ n :: _) _ a _ _ => ExprUB (a.ctx gs) a.temps n
   | .run [] (.jump e) a _ _ => ∃ x ∈ e.args, ExprUB (a.ctx gs) a.temps x.2
   | .run [] (.branch c t f) a _ m => ExprUB (a.ctx gs) a.temps c ∨
       ∃ v b, c.eval (a.ctx gs) a.temps = some v ∧ C.truth m v = some b ∧
@@ -333,9 +333,9 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   | alloc => exact hg.elim
   | allocUB => trivial
   | free => exact hg.elim
-  | dynAlloc => exact hg.elim
+  | dynAlloc hn => rw [show instrSem.eval _ _ _ = _ from hg.eval_none] at hn; cases hn
   | dynAllocUB => trivial
-  | alloca => exact hg.elim
+  | alloca hn => rw [show instrSem.eval _ _ _ = _ from hg.eval_none] at hn; cases hn
   | allocaUB => trivial
   | jump ht => exact absurd ht.2 (by simp [evalList_none hg])
   | branch hc ht hk =>
