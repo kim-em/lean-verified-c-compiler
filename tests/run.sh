@@ -4460,7 +4460,9 @@ else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/log
 #     (a fake `mktemp` sees the claimed probe),
 #     it stops before any build and removes the probe too. Each run is a
 #     copy of the script and its theorem lists in a scratch tree (absolute,
-#     under $TMPDIR), read by bash, under a deadline.
+#     under $TMPDIR, or /var/tmp when it is unset or empty), read by bash,
+#     under a deadline; a TERM during the first build exits through the
+#     cleanup.
 sd_case() {  # run the copy: its exit status in sdr, its output in $sd/out
   env -u mt_list -u mt_stmt LC_ALL=C TMPDIR="$sd/tmp" PATH="$sd/bin:$PATH" timeout -k 10 120 bash "$sd/scripts/statement-deps.sh" > "$sd/out" 2>&1; sdr=$?
 }
@@ -4473,12 +4475,12 @@ if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$s
   mkdir -p "$sd/scripts" "$sd/VerifiedCC" "$sd/bin" "$sd/tmp" \
     && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh \
       "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$sd/scripts/" \
-    && printf '#!/usr/bin/env bash\nif [ -f VerifiedCC/StatementDepsProbe.lean ] && [ ! -L VerifiedCC/StatementDepsProbe.lean ]; then c=claimed; else c=unclaimed; fi\necho "$1 $c" >> %s\nexit 1\n' "$(sq "$sd/lake.log")" > "$sd/bin/lake" \
+    && printf '#!/usr/bin/env bash\nif [ -f VerifiedCC/StatementDepsProbe.lean ] && [ ! -L VerifiedCC/StatementDepsProbe.lean ]; then c=claimed; else c=unclaimed; fi\necho "$1 $c" >> %s\nif [ -e %s ]; then kill -TERM "$PPID"; fi\nexit 1\n' "$(sq "$sd/lake.log")" "$(sq "$sd/lake.term")" > "$sd/bin/lake" \
     && chmod +x "$sd/bin/lake" || { sd_ok=2; fail "#1186: setup of the statement-deps probe tests"; }
 else sd=; fail "#1186: no scratch directory for the statement-deps probe tests"; fi
 if [ "$sd_ok" = 1 ]; then
   sp="$sd/VerifiedCC/StatementDepsProbe.lean"
-  refusal="statement-deps: VerifiedCC/StatementDepsProbe.lean already exists"
+  refusal="statement-deps: VerifiedCC/StatementDepsProbe.lean already exists; it is not this run's probe, so it is left as it is. Another statement-deps.sh run active in this tree may own it: wait for any such run to finish, then check the entry again, and move it away only if it is still there"
   # sd_refused WHAT: the run refused, naming the path, with no build, and the
   # entry is the one held at $sd/hold.
   sd_refused() {
@@ -4494,7 +4496,8 @@ if [ "$sd_ok" = 1 ]; then
       && pass "#1186: statement-deps.sh refuses to run over a regular file at its probe path, which survives (the same file, unchanged)" \
       || fail "#1186: statement-deps.sh over a regular file: the file changed"; }
   else fail "#1186: setup: a regular file at the probe path"; fi
-  # A FIFO: still the same FIFO (an open for writing would block: the deadline).
+  # A FIFO: still the same FIFO (a blocking open of it for writing would wait
+  # for a reader: the deadline bounds that regression).
   if rm -f "$sp" "$sd/hold" && mkfifo "$sp" && ln "$sp" "$sd/hold" && sd_log; then
     sd_case
     sd_refused "a FIFO" && { [ -p "$sp" ] && pass "#1186: statement-deps.sh refuses to run over a FIFO at its probe path, which survives" \
@@ -4530,9 +4533,19 @@ if [ "$sd_ok" = 1 ]; then
   if [ -d "$sd/VerifiedCC" ] && [ ! -e "$sp" ] && [ ! -L "$sp" ] && sd_log; then
     sd_case
     if [ "$sdr" -eq 2 ] && has -F "do not build" < "$sd/out" && [ "$(cat "$sd/lake.log")" = "build claimed" ] \
-       && [ ! -e "$sp" ] && [ ! -L "$sp" ]; then
-      pass "#1186: statement-deps.sh with its probe path free creates the probe before its first build and removes it when it stops"
+       && [ ! -e "$sp" ] && [ ! -L "$sp" ] && [ -z "$(ls -A "$sd/tmp")" ]; then
+      pass "#1186: statement-deps.sh with its probe path free creates the probe before its first build, and removes it and its scratch directory when it stops"
     else fail "#1186: statement-deps.sh with its probe path free: exit $sdr, lake saw '$(head -2 "$sd/lake.log" | tr '\n' ' ')', probe $( { [ -e "$sp" ] || [ -L "$sp" ]; } && echo left || echo removed): $(head -2 "$sd/out")"; fi
+    # TERM during the first build (the fake `lake` signals the script): exit
+    # 143 through the cleanup, the probe and the scratch directory removed.
+    if : > "$sd/lake.term" && sd_log; then
+      sd_case
+      if [ "$sdr" -eq 143 ] && [ "$(cat "$sd/lake.log")" = "build claimed" ] && [ ! -e "$sp" ] && [ ! -L "$sp" ] \
+         && [ -z "$(ls -A "$sd/tmp")" ]; then
+        pass "#1186: statement-deps.sh sent TERM during its first build exits 143 and removes the probe it created"
+      else fail "#1186: statement-deps.sh sent TERM: exit $sdr, lake saw '$(head -2 "$sd/lake.log" | tr '\n' ' ')', probe $( { [ -e "$sp" ] || [ -L "$sp" ]; } && echo left || echo removed)"; fi
+      rm -f "$sd/lake.term"
+    else fail "#1186: setup: the signalling lake"; fi
     # Its scratch directory cannot be made: stopped before any build, the probe removed.
     if printf '#!/usr/bin/env bash\nif [ -f VerifiedCC/StatementDepsProbe.lean ] && [ ! -L VerifiedCC/StatementDepsProbe.lean ]; then echo claimed; else echo unclaimed; fi >> %s\nexit 1\n' "$(sq "$sd/mktemp.log")" > "$sd/bin/mktemp" \
        && chmod +x "$sd/bin/mktemp" && : > "$sd/mktemp.log" && sd_log; then

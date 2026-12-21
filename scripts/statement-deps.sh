@@ -38,9 +38,13 @@ mt_modules=$(IFS=,; echo "${mt_mods[*]}")
 # cleanup assume the probe then stays in place. The cleanup, registered
 # before the claim, removes the probe only when `owned` is set, the probe's
 # build outputs first and its source last (so that no other run can claim
-# the path while this one still removes outputs under its name), and
-# ignores HUP, INT and TERM from its first line, so that a signal during
-# teardown cannot cut it short. Across the claim those three are deferred
+# the path while this one still removes outputs under its name), with
+# failglob off (an output glob matching nothing is no error). After the
+# claim, HUP, INT and TERM run the cleanup themselves (`on_sig`), the three
+# ignored and the EXIT trap disarmed first; the cleanup ignores them too
+# from its first command, so once teardown has begun a further signal does
+# not cut it short (one arriving before that first command runs `on_sig`,
+# which cleans up in its place). Across the claim those three are deferred
 # in the script (`sig`), and the claiming process (exec'd in the command
 # substitution, so no intermediate shell a group signal could stop) blocks
 # them before it creates the file and reports success once open(2) has
@@ -52,6 +56,7 @@ probe=VerifiedCC/StatementDepsProbe.lean
 owned=0; scratch=; sig=
 cleanup() {
   trap '' HUP INT TERM
+  shopt -u failglob
   if [ "$owned" = 1 ]; then
     rm -rf .lake/build/lib/lean/VerifiedCC/StatementDepsProbe.* .lake/build/ir/VerifiedCC/StatementDepsProbe.*
     rm -f "$probe"
@@ -59,8 +64,12 @@ cleanup() {
   if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
 }
 trap cleanup EXIT
+# on_sig STATUS: a signal after the claim (or one arriving as the EXIT trap
+# starts) runs the cleanup itself, with the three signals ignored and the
+# EXIT trap disarmed, then exits with the signal's status.
+on_sig() { trap '' HUP INT TERM; trap - EXIT; cleanup; exit "$1"; }
 occupied() {
-  echo "statement-deps: $probe already exists; it is not this run's probe, so it is left as it is. If another statement-deps.sh run is active in this tree, it is that run's probe: wait for it to finish. Otherwise move the entry away and run again" >&2
+  echo "statement-deps: $probe already exists; it is not this run's probe, so it is left as it is. Another statement-deps.sh run active in this tree may own it: wait for any such run to finish, then check the entry again, and move it away only if it is still there" >&2
   exit 2
 }
 if [ -L "$probe" ] || [ -e "$probe" ]; then occupied; fi
@@ -80,7 +89,7 @@ except OSError as e:
 os._exit(0)
 ' "$probe" 2>&1) || r=$?
 if [ "$r" -eq 0 ]; then owned=1; fi
-trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+trap 'on_sig 129' HUP; trap 'on_sig 130' INT; trap 'on_sig 143' TERM
 if [ -n "$sig" ]; then exit "$sig"; fi
 case "$r" in
   0) ;;
