@@ -1056,7 +1056,7 @@ object pointers (`identityPtrCast`), left refused, as fn-ptr F3b, lifting
 the other conversions between function pointer types, does. -/
 def identityMsg (src : QualType) : String :=
   if CType.isFnPtr src.ty then
-    s!"a cast of '{QualType.show src}' to its own type (an identity cast of a pointer to a function) is outside the slice (#808 admits the identity casts of object pointers only)"
+    s!"a cast of '{QualType.show src}' to its own type (an identity cast of a pointer to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)"
   else s!"a cast of '{QualType.show src}' to its own type (an identity pointer cast) is outside the slice"
 
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
@@ -1835,7 +1835,7 @@ def refusedOpWhy (loc : SrcPos) (ty : QualType) : ExprNode → Result
     -- classifies the cast (C17 6.7.8p3).
     if CType.isFnPtr e.ty.ty && CType.same e.ty.ty ty.ty then reject "slice.conv" loc (identityMsg e.ty) else ok
   | .conv k e _ _ _ =>
-    if (k == .pointerToPointer || k == .pointerToInt || k == .intToPointer) &&
+    if (k == .pointerToPointer || k == .pointerToInt || k == .intToPointer || k == .nullToPointer) &&
         (CType.isFnPtr e.ty.ty || CType.isFnPtr ty.ty) then
       checkConv loc k e.ty ty (nullSrc := nullVoidConst e)
     else ok

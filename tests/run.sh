@@ -1009,8 +1009,12 @@ for t in init:2 assign:3 static:2 cross:2; do
     pass "shared: --emit-c-unit -fPIC and -fsyntax-only -fPIC refuse the address of an external function: fa-$n.c"
   else fail "shared: --emit-c-unit or -fsyntax-only -fPIC of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
-for n in init assign static cross; do
-  shref "the address of an external function in a -shared compile: fa-$n.c" "[driver.fn-addr-pic]" -fpic -shared "$shd/fa-$n.c"
+for t in init:2 assign:3 static:2 cross:2; do
+  n=${t%%:*}; l=${t#*:}; rm -f "$shd/r.so"
+  if rej1 scc -fpic -shared "$shd/fa-$n.c" -o "$shd/r.so" 2>"$shd/err" && [ ! -e "$shd/r.so" ] && [ ! -L "$shd/r.so" ] \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+    pass "shared: refused: the address of an external function in a -shared compile: fa-$n.c"
+  else fail "shared: -fpic -shared of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
 for n in call local sizeof; do
   rm -f "$shd/fa.o"
@@ -4947,6 +4951,7 @@ done <<'PINS'
 fncast-blockstruct.c|13|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
 fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
 fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
+fnptr-memcpy.c|12|: error: a __builtin_memcpy operand converted from a pointer to a function to 'pointer to void' .*pass its address \('&fp'\).*\[slice\.conv\]$
 fnptr-builtin-local.c|11|: error: a use of '__builtin_memcpy', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
 fnptr-builtin-static.c|9|: error: a use of '__builtin_putchar', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
 fnptr-builtin-table.c|10|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$

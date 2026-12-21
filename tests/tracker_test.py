@@ -6311,7 +6311,7 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.conv", "a cast of 'pointer to char' to its own type (an identity pointer cast) is outside "
               "the slice") == ["unclassified"]
       and ca_("slice.conv", "a cast of 'pointer to a function type' to its own type (an identity cast of a pointer "
-              "to a function) is outside the slice (#808 admits the identity casts of object pointers only)") == ["fn-ptr"]
+              "to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)") == ["fn-ptr"]
       and ca_("slice.init", SUBINIT_.format("pointer to a function type")) == ["fn-ptr"]
       and ca_("slice.init", SUBINIT_.format("double")) == ["floats"]
       and ca_("slice.init", SUBINIT_.format("long double")) == ["unsupported"]

@@ -3599,10 +3599,10 @@ constant (`nullToPointer`, C17 6.3.2.3p3). -/
 #guard (msgs? "typedef int (*V)(int, ...); V p; void g(void) { (void)(V)p; }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
 -- An identity cast of a slice function pointer type, which #808 left
--- refused, as fn-ptr F3b does: its message does not name F3b.
+-- refused, as fn-ptr F3b-i (#782) does: its message names the later
+-- stage of F3b that admits it (#712).
 #guard (msgs? "typedef int (*F)(int); static int f(int x) { return x; } F p; int main(void) { p = (F)f; return p(0); }").map
-  (fun ms => ms.any (holds · "identity cast of a pointer to a function) is outside the slice (#808 admits the identity casts of object pointers only)")
-    && !ms.any (holds · "F3b")) == some true
+  (fun ms => ms.any (holds · "identity cast of a pointer to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)")) == some true
 -- Up to typedef spelling (C17 6.7.8p3), as the frontend classifies it.
 #guard (msgs? "typedef int T; typedef int (*V)(T, ...); typedef int (*W)(int, ...); V p; void g(void) { (void)(W)p; }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
@@ -3667,9 +3667,16 @@ conversion between a pointer to a function and one to `void` (J.5.7):
 initialised, assigned, compared, as a conditional's arm (also as a
 callee) and cast; `(void *)0` and `0` stay admitted. -/
 #guard ["F p = (void *)(void *)0;", "F p; p = (void *)(void *)0;", "F p = f; if (p == (void *)(void *)0) return 1;",
+    "F p = f; if ((void *)(void *)0 == p) return 1;",
     "F p = c ? f : (void *)(void *)0;", "F p = (F)(void *)(void *)0;", "return (c ? f : (void *)(void *)0)(0);"].all
   fun b => (msgs? s!"typedef int (*F)(int); static int f(int x) \{ return x; } int g(int c) \{ {b} return 0; }").map
-    (fun ms => ms.any (holds · "of a null pointer that is no null pointer constant") && ms.any (holds · "J.5.7")) == some true
+    (fun ms => ms.any (fun m => holds m "of a null pointer that is no null pointer constant" && holds m "J.5.7")) == some true
+-- At file scope, and to a function pointer type refused for another
+-- reason (`refusedOpWhy`), the same diagnostic.
+#guard ["typedef int (*F)(int); static F p = (void *)(void *)0; int main(void) { return p != 0; }",
+    "typedef int (*V)(int, ...); int main(void) { V p = (void *)(void *)0; return p != 0; }"].all
+  fun src => (msgs? src).map
+    (fun ms => ms.any (fun m => holds m "of a null pointer that is no null pointer constant" && holds m "J.5.7")) == some true
 #guard ["F p = (void *)0;", "F p = 0;", "F p = f; if (p == (void *)0) return 1;", "F p = c ? f : (void *)0;",
     "F p = (F)(void *)0;"].all
   fun b => msgs? s!"typedef int (*F)(int); static int f(int x) \{ return x; } int g(int c) \{ {b} return 0; }" == some []
