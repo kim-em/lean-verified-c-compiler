@@ -25,11 +25,10 @@ by neither, and for x86-64 by `ShapeExtra`'s slot references,
   successors (`tailOk`'s last case), unreachable predecessors included;
 * **respected by `alloc`**: `alloc ss` names `ss` without duplicates, none
   of them in the set at that point. `alloc ss` adds `ss` to the set and
-  `free ss` removes them;
-* **free of dynamic allocations** (interim, milestone 9, PR 1b): a block
-  with a `dynAlloc` or an `alloca` fails the check for every annotation
-  (`tailOk`), until PR 1d states the discipline of the new instructions
-  (docs/design/VLA.md section 6).
+  `free ss` removes them; a `dynAlloc` and an `alloca` leave the set
+  unchanged (docs/design/VLA.md section 6: the freshness of a dynamic
+  slot's instance comes from `Cfg.DynOk`, and an `alloca`'s block is
+  no slot's).
 
 The checked annotation over-approximates, at each block's entry, the
 slots whose current binding is live (in the activation's live list),
@@ -72,13 +71,12 @@ def bodyAfter (D : List SlotId) (is : List Inst) : List SlotId := is.foldl slots
 /-- The rest of a block, instructions `is` then the terminator `t`, from
 the set `D`, respects the annotation `A`: each `alloc ss` names distinct
 slots outside the set, and the set at the end is included in each
-successor's. **Interim (milestone 9, PR 1b):** a dynamic allocation
-(`dynAlloc`, `alloca`) fails it, until PR 1d states the discipline of
-the new instructions (docs/design/VLA.md section 6). -/
+successor's. A dynamic allocation (`dynAlloc`, `alloca`) leaves the set
+unchanged. -/
 def tailOk (A : Label → List SlotId) : List SlotId → List Inst → Term → Bool
   | D, [], t => t.edges.all fun e => D.all (· ∈ A e.target)
   | D, .op _ :: is, t => tailOk A D is t
-  | _, .dynAlloc .. :: _, _ | _, .alloca .. :: _, _ => false
+  | D, .dynAlloc .. :: is, t | D, .alloca .. :: is, t => tailOk A D is t
   | D, .alloc ss :: is, t => decide ss.Nodup && ss.all (· ∉ D) && tailOk A (ss ++ D) is t
   | D, .free ss :: is, t => tailOk A (D.filter (· ∉ ss)) is t
 
@@ -103,7 +101,7 @@ theorem tailOk_congr {A A' : Label → List SlotId} {t : Term} (h : ∀ e ∈ t.
   | D, .op _ :: is => by simp only [tailOk, tailOk_congr h D is]
   | D, .alloc ss :: is => by simp only [tailOk, tailOk_congr h _ is]
   | D, .free ss :: is => by simp only [tailOk, tailOk_congr h _ is]
-  | D, .dynAlloc .. :: is | D, .alloca .. :: is => by simp only [tailOk]
+  | D, .dynAlloc .. :: is | D, .alloca .. :: is => by simp only [tailOk, tailOk_congr h D is]
 
 /-- `tailOk` is antitone in the set: from a smaller set, an `alloc` has
 fewer slots to avoid and every set after it is smaller. -/
@@ -122,7 +120,8 @@ theorem tailOk_anti {A : Label → List SlotId} {t : Term} :
     simp only [tailOk] at h ⊢
     exact tailOk_anti is h fun x hx => by
       simp only [List.mem_filter] at hx ⊢; exact ⟨hs x hx.1, hx.2⟩
-  | D, D', .dynAlloc .. :: is, h, hs | D, D', .alloca .. :: is, h, hs => by simp only [tailOk] at h; cases h
+  | D, D', .dynAlloc .. :: is, h, hs | D, D', .alloca .. :: is, h, hs => by
+    simp only [tailOk] at h ⊢; exact tailOk_anti is h hs
 
 /-! ## Inference -/
 

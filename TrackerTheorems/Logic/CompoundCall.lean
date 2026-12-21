@@ -133,7 +133,7 @@ theorem CpdV.red_val (h : CpdV X m lhs o k ct tc fc b n s al x y z kl) {fe : Boo
     rw [har] at har'; cases har'
     obtain ⟨rfl, rfl⟩ := conv_int_inv hfc hc₂
     obtain ⟨-, -, rfl⟩ := store_cell_inv (cellAt_of_cellVal hcell) hst
-    exact ⟨rfl, rfl, by simp [incTouch, Chunk.size]⟩
+    exact ⟨rfl, rfl, by simp [incTouch, Chunk.size, MemberRepr, memberPath]⟩
   case fcompound => cases k <;> simp_all [arithIntOf, arithFltOf]
   all_goals first
     | (simp [Ast.Expr.ty, htv] at *; done)

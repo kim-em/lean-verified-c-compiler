@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Prune.Basic
 import VerifiedCC.Proof.Ssa.Form
 
 /-!
@@ -19,20 +20,25 @@ lowering (`Lc.Ok`) and positive slot sizes, which `Main/Compose.lean`
 reads from the check after the passes (`progExtra`, through the
 headers the passes keep):
 
-* `Cfg.Ok`: `Linearise.ok`, kept by SSA construction (`Ssa.ssa_ok`);
+* `Cfg.Ok`: `Linearise.ok`, kept by the prune (`Prune.prune_ok`) and
+  SSA construction (`Ssa.ssa_ok`);
 * the blocks' parameters without duplicates: none in the linearised
   code (`Linearise.noParams`), and SSA construction's are distinct
   (`Ssa.rwBlock_params_nodup`);
 * calls agreeing with their signatures and returned values of the
   result type (`ProgCommon.calls`, `.rets`): `Lc.Ok`'s (`Stmt.check`),
-  carried through linearisation (`Linearise.every_blocks`) and SSA
-  construction (`ssa_progBody`);
-* the slot discipline: `linearise_slotDisc`, kept by SSA construction
-  (`ssa_slotDisc`).
+  carried through linearisation (`Linearise.every_blocks`), the prune
+  (`progBody_prune`) and SSA construction (`ssa_progBody`);
+* the slot discipline: `linearise_slotDisc`, kept by the prune
+  (`slotDisc_prune`) and SSA construction (`ssa_slotDisc`).
+
+The prune keeps the headers and a subset of the blocks, so it keeps
+each of these.
 
 The schedule also takes SSA of the non-floating temporaries
 (`Cfg.SsaInt`) of each unit (`ssaInt_middle`): SSA construction's
-(`Ssa.construct_ssaInt`), from `Linearise.ok` and `Linearise.noParams`.
+(`Ssa.construct_ssaInt`), from `Cfg.Ok` and the blocks' distinct
+parameters of the pruned linearised unit.
 -/
 
 namespace VerifiedCC.Compile.Linearise
@@ -41,9 +47,8 @@ open VerifiedCC.IR
 
 /-- The blocks of a linearised `Lc.Ok` unit have distinct parameters
 (SSA construction's premise): they have none (`Linearise.every_blocks`
-gives the empty list, from which this follows). Milestone 9's interim:
-for a static unit. -/
-theorem noParams {q : Lc.Unit} (hok : Lc.Ok q) (hst : StaticU q) :
+gives the empty list, from which this follows). -/
+theorem noParams {q : Lc.Unit} (hok : Lc.Ok q) :
     ∀ f ∈ (linearise q).funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := by
   intro f hf lb hlb
   simp only [linearise, List.mem_map] at hf
@@ -53,7 +58,7 @@ theorem noParams {q : Lc.Unit} (hok : Lc.Ok q) (hst : StaticU q) :
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
   rw [(every_blocks (PR := fun v => ∀ e, v = some e → some e.1 = fn.sig.ret)
-    (fun _ h => nomatch h) (Lc.Stmt.Every.of_check _ h2 (hst fn hfn)) lb hlb).1]
+    (fun _ h => nomatch h) (Lc.Stmt.Every.of_check_dyn _ h2) lb hlb).1]
   exact List.nodup_nil
 
 end VerifiedCC.Compile.Linearise
@@ -89,7 +94,7 @@ every returned value is of the result type. -/
 def progBody (g : Cfg.Unit) : Bool :=
   g.funcs.all fun fn => fn.blocks.all fun lb => lb.2.body.all callTypedB && retTypedB fn lb.2.term
 
-theorem progBody_linearise {q : Lc.Unit} (hok : Lc.Ok q) (hst : Linearise.StaticU q) :
+theorem progBody_linearise {q : Lc.Unit} (hok : Lc.Ok q) :
     progBody (linearise q) = true := by
   simp only [progBody, List.all_eq_true, Bool.and_eq_true]
   intro f hf lb hlb
@@ -100,7 +105,7 @@ theorem progBody_linearise {q : Lc.Unit} (hok : Lc.Ok q) (hst : Linearise.Static
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
   have hb := Linearise.every_blocks (PR := fun v => ∀ e, v = some e → some e.1 = fn.sig.ret)
-    (fun _ h => nomatch h) (Lc.Stmt.Every.of_check _ h2 (hst fn hfn)) lb hlb
+    (fun _ h => nomatch h) (Lc.Stmt.Every.of_check_dyn _ h2) lb hlb
   refine ⟨fun i hi => ?_, ?_⟩
   · have := hb.2.1 i hi
     cases i with
@@ -151,23 +156,47 @@ theorem ssa_nodup {g : Cfg.Unit} (h : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb
     rw [e]
     exact Proof.Ssa.rwBlock_params_nodup hk hb
 
+/-- The prune keeps `progBody`: it keeps the signatures and a subset of
+the blocks. -/
+theorem progBody_prune {g : Cfg.Unit} (h : progBody g = true) : progBody (prune g) = true := by
+  simp only [progBody, List.all_eq_true, Bool.and_eq_true, Proof.Prune.prune_funcs, List.mem_map] at h ⊢
+  rintro _ ⟨f, hf, rfl⟩ ⟨l, b⟩ hb
+  have := h f hf (l, b) (Proof.Prune.mem_pruneFunc_blocks hb)
+  refine ⟨this.1, ?_⟩
+  have e : retTypedB (pruneFunc f) b.term = retTypedB f b.term := by
+    unfold retTypedB; split <;> simp
+  exact e ▸ this.2
+
+theorem noParams_prune {g : Cfg.Unit} (h : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup) :
+    ∀ f ∈ (prune g).funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := by
+  intro f hf lb hlb
+  rw [Proof.Prune.prune_funcs] at hf
+  obtain ⟨f₀, hf₀, rfl⟩ := List.mem_map.mp hf
+  exact h f₀ hf₀ lb (Proof.Prune.mem_pruneFunc_blocks (l := lb.1) (b := lb.2) hlb)
+
+theorem slotDisc_prune {g : Cfg.Unit} (h : SlotDisc g) : SlotDisc (prune g) := by
+  intro f hf
+  rw [Proof.Prune.prune_funcs] at hf
+  obtain ⟨f₀, hf₀, rfl⟩ := List.mem_map.mp hf
+  exact Proof.Prune.funcDisc_pruneFunc (h f₀ hf₀)
+
 /-- **`Pre` of the middle end's output** for an `Lc.Ok` unit whose slots
-have positive sizes (milestone 9's interim: and static). -/
-theorem pre_middle {lc : Lc.Unit} (hok : Lc.Ok lc) (hst : Linearise.StaticU lc) (hpos : ∀ fn ∈ (middle lc).funcs, ∀ d ∈ fn.slots, 0 < d.size) :
+have positive sizes. -/
+theorem pre_middle {lc : Lc.Unit} (hok : Lc.Ok lc) (hpos : ∀ fn ∈ (middle lc).funcs, ∀ d ∈ fn.slots, 0 < d.size) :
     Pre (middle lc) := by
-  have hb := ssa_progBody (progBody_linearise hok hst)
+  have hok' := Proof.Prune.prune_ok (Linearise.ok hok)
+  have hb := ssa_progBody (progBody_prune (progBody_linearise hok))
   simp only [progBody, List.all_eq_true, Bool.and_eq_true] at hb
-  refine ⟨Proof.Ssa.ssa_ok (Linearise.ok hok), ssa_nodup (Linearise.noParams hok hst), ⟨hpos, ?_, ?_⟩,
-    ssa_slotDisc (Linearise.ok hok) (linearise_slotDisc hok hst)⟩
+  refine ⟨Proof.Ssa.ssa_ok hok', ssa_nodup (noParams_prune (Linearise.noParams hok)), ⟨hpos, ?_, ?_⟩,
+    ssa_slotDisc hok' (slotDisc_prune (linearise_slotDisc hok))⟩
   · intro fn hfn l blk hl i hi
     exact callTyped_of ((hb fn hfn (l, blk) hl).1 i hi)
   · intro fn hfn l blk hl
     exact retTyped_of (hb fn hfn (l, blk) hl).2
 
 /-- **SSA of the non-floating temporaries of the middle end's output**
-for an `Lc.Ok` unit with no dynamic slots (`Linearise.StaticU`). -/
-theorem ssaInt_middle {lc : Lc.Unit} (hok : Lc.Ok lc) (hst : Linearise.StaticU lc) :
-    Cfg.SsaInt (middle lc) :=
-  Proof.Ssa.construct_ssaInt (Linearise.ok hok) (Linearise.noParams hok hst)
+for an `Lc.Ok` unit. -/
+theorem ssaInt_middle {lc : Lc.Unit} (hok : Lc.Ok lc) : Cfg.SsaInt (middle lc) :=
+  Proof.Ssa.construct_ssaInt (Proof.Prune.prune_ok (Linearise.ok hok)) (noParams_prune (Linearise.noParams hok))
 
 end VerifiedCC.Proof.Opt

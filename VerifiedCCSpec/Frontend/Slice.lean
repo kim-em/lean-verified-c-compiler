@@ -867,6 +867,21 @@ def fltKind : ArithKind → Bool
   | .float | .double => true
   | _ => false
 
+/-- The type an operation of kind `k` is computed in, spelt for a
+diagnostic: the floating and complex kinds by their own names (the
+frontend's `ct` of a compound assignment is what the left operand is
+converted to, `double` for `x += z` with an `int x` and a `double
+_Complex z`, while the operation is complex, C17 6.3.1.8p1); an integer kind by `ty`, the type
+it is computed in (#1034). -/
+def ArithKind.showIn (k : ArithKind) (ty : QualType) : String :=
+  match k with
+  | .float => "float"
+  | .double => "double"
+  | .longDouble => "long double"
+  | .complexFloat => "float _Complex"
+  | .complexDouble => "double _Complex"
+  | _ => QualType.show ty
+
 /-- A floating comparison in `float` or `double` (`C.cmpFltOf`). -/
 def fltCmpKind : CmpKind → Bool
   | .float | .double => true
@@ -1530,19 +1545,38 @@ def wideChunk (ty : QualType) : Bool :=
   | some c => c.size != 1
   | none => false
 
+/-- Whether two types have the same structure once the qualifier records
+(`Quals`: C's const, volatile and restrict, and the GNU alignment, which
+is no C qualifier) are dropped along their consecutive pointer and array
+layers, either way; below those layers the types are compared by
+`CType.same`, which ignores typedef names and keeps the qualifiers inside
+a function or atomic type. For example `double *` and `const volatile
+double *` (C17 6.3.2.3p2 converts the first to the second). Unlike
+`identityConv`, also of types outside the slice; `startsTC` uses it only
+there (#1034). -/
+def sameButQuals : CType → CType → Bool
+  | .pointer (.mk a _ _), .pointer (.mk b _ _) => sameButQuals a b
+  | .array (.mk a _ _) n, .array (.mk b _ _) m => sameButQuals a b && decide (n = m)
+  | a, b => CType.same a b
+
 /-- Whether a start of the chain of pointer conversions `q` to `dst` (as
 `C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
 right operands of comma expressions and assignments, both arms of
 conditionals, `&*q` and `q + 0`) has a type other than `dst` other than
-in qualifiers (`identityConv` false, also of a pointer pointee): the
-chain is not a round trip. -/
+in qualifiers (`identityConv` false, also of a pointer pointee, and,
+when either type is outside the slice, not `sameButQuals`: such a type,
+`const volatile double *` for one, which the type checks refuse for
+itself, has no `identityConv`; between two types of the slice
+`identityConv` alone decides, as before #1034): the chain is not a round
+trip. -/
 def startsTC (dst : QualType) : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _ _) .. | .mk (.conv .cast x _ _ _) .. => startsTC dst x
   | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsTC dst r
   | .mk (.cond _ t e) .. => startsTC dst t || startsTC dst e
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsTC dst q
   | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => startsTC dst q
-  | x => !identityConv x.ty dst
+  | x => !(identityConv x.ty dst ||
+      ((QualType.slice? x.ty).isNone || (QualType.slice? dst).isNone) && sameButQuals x.ty.ty dst.ty)
 termination_by structural q => q
 
 /-- Whether the pointer `q`, as the classifiers walk it (as `convIn`),
@@ -1767,7 +1801,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- With `floats`, also `-x` on a floating operand (`C.Red.fneg`).
   | .unary op k e, true =>
     (if intKind k || (op == .neg && fltKind k) then ok else
-      reject "slice.expr" loc "a unary operator outside integer arithmetic and floating negation") ++
+      reject "slice.expr" loc
+        s!"a unary operator computed in type '{ArithKind.showIn k ty}', outside integer arithmetic and floating negation") ++
       checkExpr e (floats := true)
   | .logNot e, fl => checkExpr e (floats := fl)
   | .arith _ k a b _, false =>
@@ -1776,7 +1811,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- With `floats`, also `+ - * /` in a floating type (`C.Red.farith`).
   | .arith op k a b _, true =>
     (if intKind k || (fltKind k && fltOp op) then ok else
-      reject "slice.expr" loc "an arithmetic operator outside integer arithmetic and floating + - * /") ++
+      reject "slice.expr" loc
+        s!"an arithmetic operator computed in type '{ArithKind.showIn k ty}', outside integer arithmetic and floating + - * /") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
   | .cmp _ k a b _, false =>
     -- The operands' type is named. After `checkExpr`'s early checks (a
@@ -1844,7 +1880,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .compoundAssign op k a b ct c₁ c₂ _, true =>
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ ||
         fltKind k && (QualType.flt? ct).isSome && fltOp op && c₁ == .usualArith && c₂ == .assign then ok else
-      reject "slice.expr" loc "a compound assignment outside integer arithmetic and floating + - * /") ++
+      reject "slice.expr" loc
+        s!"a compound assignment computed in type '{ArithKind.showIn k ct}', outside integer arithmetic and floating + - * /") ++
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "a compound assignment to a _Bool is outside the slice") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
@@ -1857,7 +1894,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- With `floats`, also on a floating object (`C.Red.fincDec`).
   | .incDec _ _ a k ct _, true =>
     (if intKind k && isIntTy ct || fltKind k && (QualType.flt? ct).isSome then ok else
-      reject "slice.expr" loc "'++' or '--' outside integer and floating arithmetic") ++
+      reject "slice.expr" loc
+        s!"'++' or '--' computed in type '{ArithKind.showIn k ct}', outside integer and floating arithmetic") ++
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a (floats := true)
   | .ptrIncDec _ _ a _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl)
@@ -5017,13 +5055,13 @@ constants of the static initialisers of the objects the unit defines, or
 declares and uses (`d72Expr`: `unsigned char *q = &g.b[0];` at file
 scope). -/
 def checkD72 (p : Program) (used : String → Bool) : Result :=
-  p.globals.foldl (fun acc g =>
+  p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
       match g.init with
       | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ d72Expr p.composites (confinedParam p) e) acc
       | none => acc
     else acc) ok ++
-  p.functions.foldl (fun acc f =>
+  p.functions.toList.foldl (fun acc f =>
     match f.body with
     | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok
@@ -5054,9 +5092,9 @@ def checkIncomplete (p : Program) : Result :=
 `check`): the objects the unit defines, or declares and uses (as
 `check` checks them), and its function definitions. -/
 def checkComps (p : Program) (used : String → Bool) (floats : Bool := false) : Result :=
-  p.globals.foldl (fun acc g =>
+  p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites p.functions g else acc) ok ++
-  p.functions.foldl (fun acc f => acc ++ compFunction p.composites p.functions f floats) ok ++
+  p.functions.toList.foldl (fun acc f => acc ++ compFunction p.composites p.functions f floats) ok ++
   checkLinkReach p used
 
 /-! ## Programs -/
@@ -5098,7 +5136,7 @@ exception for a signalling NaN in the dynamic environment. Without
 a function body is refused anyway, `slice.pragma`.) -/
 def fenvPragmas : Bool → Program → Result
   | false, _ => ok
-  | true, p => p.pragmas.foldl (fun acc d =>
+  | true, p => p.pragmas.toList.foldl (fun acc d =>
       if isFenvAccess d.text then acc ++ reject "slice.fenv" d.loc
           "#pragma STDC FENV_ACCESS with floating types is outside the slice"
       else acc) ok
@@ -5149,23 +5187,25 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let tgt : Result := if p.target == targetName then fenvPragmas floats p else
     { rejections := #[{ id := "slice.target", message := tgtMsg }] }
   let defs : Result :=
-    p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
-    p.functions.foldl (fun acc f =>
+    p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
+    p.functions.toList.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++
-    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
-  let used (s : String) : Bool := defs.refs.contains s
+    p.functions.toList.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
+  -- The references' list once, not one conversion per lookup.
+  let refs := defs.refs.toList
+  let used (s : String) : Bool := refs.contains s
   let decls : Result :=
-    p.globals.foldl (fun acc g =>
+    p.globals.toList.foldl (fun acc g =>
       if g.status == .declaration && used g.symbol then acc ++ checkGlobal g floats else acc) ok ++
-    p.functions.foldl (fun acc f =>
+    p.functions.toList.foldl (fun acc f =>
       if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction f floats else acc) ok
   -- File-scope `asm` statements put assembler text among the unit's
   -- symbols, which the slice does not see.
-  let asms : Result := p.fileAsms.foldl (fun acc a =>
+  let asms : Result := p.fileAsms.toList.foldl (fun acc a =>
     acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok ++
     -- `_Noreturn` on `main` and on names sharing a symbol, for every
     -- function of the unit, used or not (`checkNoreturn`).
-    (p.functions ++ p.sharedFunctions).foldl (fun acc f => acc ++ checkNoreturn p f) ok
+    (p.functions.toList ++ p.sharedFunctions.toList).foldl (fun acc f => acc ++ checkNoreturn p f) ok
   -- String literals (the strings slice): the semantics gives each
   -- literal of the unit an object in the startup memory (`InitMem.strs`),
   -- which the compiler emits as a read-only global of the unit
@@ -5332,8 +5372,10 @@ def initVmStatics : List InitStep → List String
 end
 
 /-- The global symbols a definition refers to, as for the symbols of a
-linked program (`VerifiedCC.C.usedSyms`): in a function's body, and as
-addresses in an object's initialiser. -/
+linked program (`VerifiedCC.C.usedSyms`): in a function's body, and in
+an object's initialiser, as addresses of its flattened form and as the
+names of its typed form (`VerifiedCC.C.staticInitRefs`), so that a
+definition only a typed initialiser names is kept (#922). -/
 def funRefs (f : FunctionDecl) : List String :=
   match f.body with
   | some b => VerifiedCC.C.stmtRefs b.body ++ stmtVmStatics b.body
@@ -5341,9 +5383,9 @@ def funRefs (f : FunctionDecl) : List String :=
 
 def globalRefs (g : GlobalVar) : List String :=
   if g.status = .declaration then [] else match g.init with
-    | some i => i.flat.toList.filterMap fun
+    | some i => i.flat.toList.filterMap (fun
       | .addr s _ => some s
-      | _ => none
+      | _ => none) ++ VerifiedCC.C.staticInitRefs i.typed
     | none => []
 
 mutual
@@ -5512,27 +5554,33 @@ def prune (sys : String → Bool) (p : Program) : Program :=
   let cs := (p.functions.toList.filter (funPrunable sys)).map (fun f => (f.symbol, refsOf f)) ++
     (p.globals.toList.filter (globalPrunable sys)).map (fun g => (g.symbol, grefsOf g))
   let kept := reachable cs roots
-  let fs := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol
-  let gs := p.globals.filter fun g => !globalPrunable sys g || kept.contains g.symbol
+  let fs := p.functions.toList.filter fun f => !funPrunable sys f || kept.contains f.symbol
+  let gs := p.globals.toList.filter fun g => !globalPrunable sys g || kept.contains g.symbol
   -- The other names of a kept symbol, and only those: a removed entry's
   -- would name a symbol the unit no longer has.
-  let sfs := p.sharedFunctions.filter fun f => fs.any (·.symbol == f.symbol)
-  let sgs := p.sharedGlobals.filter fun g => gs.any (·.symbol == g.symbol)
+  let sfs := p.sharedFunctions.toList.filter fun f => fs.any (·.symbol == f.symbol)
+  let sgs := p.sharedGlobals.toList.filter fun g => gs.any (·.symbol == g.symbol)
   -- The literals a kept definition designates (not computed for a unit
   -- with none), a kept other name's inline body included; the others
   -- would be objects no code reaches.
   let strs := if p.strings.isEmpty then [] else
-    fs.toList.flatMap funStrs ++ sfs.toList.flatMap funStrs ++ gs.toList.flatMap globalStrs
+    fs.flatMap funStrs ++ sfs.flatMap funStrs ++ gs.flatMap globalStrs
   { p with
-    functions := fs
-    globals := gs
-    sharedFunctions := sfs
-    sharedGlobals := sgs
-    strings := p.strings.filter fun d => strs.contains d.symbol }
+    functions := fs.toArray
+    globals := gs.toArray
+    sharedFunctions := sfs.toArray
+    sharedGlobals := sgs.toArray
+    strings := (p.strings.toList.filter fun d => strs.contains d.symbol).toArray }
 
 /-- The intake of an elaborated unit whose system headers are the files of
 `sys`: the unit to compile (`prune`), and why it is outside the first
-slice (`check` of that same unit). -/
+slice (`check` of that same unit). The loops of `prune` and `check` over
+the unit's top-level arrays run over their lists (`Array.toList`), so
+that in the kernel each such fold or filter walks its list once, before
+the work done for each element: the kernel has no array primitives, and
+reads an array's element `i` by walking `i` cells of its list, so a fold
+or filter over the array itself takes time quadratic in its length there
+(issue #933: a unit that includes `<lean/lean.h>`). -/
 def intake (sys : String → Bool) (p : Program) : Program × Array Rejection :=
   let q := prune sys p
   (q, check q)

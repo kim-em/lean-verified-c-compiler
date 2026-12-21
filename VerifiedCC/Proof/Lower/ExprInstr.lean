@@ -113,7 +113,7 @@ designator's footprint has no step (C17 6.5p2, `Red.load`): undefined.
 theorem CUm.loadClash {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {c c' : C.Chunk} {al al' : Nat} {b : C.BlockId} {off : Nat} {m₁ : C.Mem} {v : C.Val} {r : Option AExpr}
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (c, al))
-    (hl : m.Load c' al' q b off m₁ v) (hc : C.WriteClash fp ⟨false, b, off, c.size, false, false, C.lvRepr e, C.touchKind c e⟩) :
+    (hl : m.Load c' al' q b off m₁ v) (hc : C.WriteClash fp ⟨false, b, off, c.size, false, false, C.MemberRepr m b off e, C.touchKind c e⟩) :
     CUm L a G ρ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) m m' r := by
   refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
     hv, by rw [hacc]; rfl⟩ ?_
@@ -143,7 +143,7 @@ theorem step_load {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExp
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
-    by_cases hc : C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.lvRepr e, C.touchKind (Cfg.chunkOf t) e⟩
+    by_cases hc : C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.MemberRepr m b off e, C.touchKind (Cfg.chunkOf t) e⟩
     · obtain ⟨_, _, hl'⟩ := hl.toLoad
       exact CUm.loadClash hv hacc hl' hc
     · exact CUm.red (.load hv hacc hl hc) (valR_set (loadV_tyOK hl))
@@ -374,7 +374,7 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
     have hy' := hy.1
     rw [he] at hy'; cases hy'
     have hn : C.NodeInSlice L.target (.assign lv rv) ty := ⟨hv, by rw [hacc]; rfl⟩
-    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false, false, C.lvRepr lv, C.touchKind c lv⟩
+    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off lv, C.touchKind c lv⟩
     · exact CUm.red (.assign hv hacc hc.1 (hcr.store_iff.2 hst) hc.2) ⟨he, hy.2⟩
     · refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl, hn⟩ ?_
       refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)

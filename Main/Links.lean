@@ -845,10 +845,11 @@ theorem Setting.at_of_lt (hS : Setting units lcs objs bases) {i : Nat} (hi : i <
   obtain ⟨b, hb⟩ : ∃ b, bases[i]? = some b := ⟨_, List.getElem?_eq_getElem (by rw [hS.blen]; exact hi)⟩
   have hmem : lcs[i] ∈ lcs := List.getElem_mem hlc
   have htag : TagOk o.unitTag := hS.tags _ (List.mem_of_getElem? hu)
-  have hck := hS.pipe.2.2.2.2.2 _ (List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU))
+  have hm := List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU)
+  have hck := hS.pipe.2.2.2.2.2 _ hm
   rw [show optsAt (units.map (·.1)) i = o from hopt] at hck
   refine ⟨o, P, lcs[i], obj, b, hu, hU, hlow, ho, hb, hS.bs i obj b ho hb, hem, ?_, ?_, htag⟩
-  · exact Proof.Destruct.prepare_ok (Select.Select.ok_of_cfgOk (middleAt_cfgOk (hS.pipe.2.2.2.2.1 _ hmem).1 (hS.pipe.2.2.2.2.1 _ hmem).2 hck.2)
+  · exact Proof.Destruct.prepare_ok (Select.Select.ok_of_cfgOk (middleAt_cfgOk (hS.pipe.2.2.2.2.1 _ hmem).1 hck.2)
       hck.1)
   · exact Proof.Destruct.namesOk'_prepare (namesOk'_of hlow htag)
 
