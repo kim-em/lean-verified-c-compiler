@@ -1076,8 +1076,8 @@ each function definition (`Typed.func`, `func_of`) from its
 `FunctionBodyWT` and the slice's checks of it: the objects' types, sizes
 and alignments from `Slice.checkLocal` and `Slice.checkCompObj`
 (`local_ok`), each parameter's slice type, its prototype's, from the
-judgement's `ParamsOK` (`param_slice`), or, for a static definition
-without a prototype, its parameters' declared types (`Slice.defType`;
+judgement's `ParamsOK` (`param_slice`), or, for a definition
+without a prototype (of any linkage), its parameters' declared types (`Slice.defType`;
 the slice refuses a parameter whose passed type, the promoted one, is
 another), the body's
 statements (`stmt_of`), the objects they name being in scope
@@ -1093,7 +1093,7 @@ own (`Slice.checkCallee`), is a case of the call's: it is compatible
 with the unit's declaration, `C.funCompat`, from the judgement's
 `Compatible` when the declaration and the call's type both have a
 prototype, and otherwise, for a direct call without a prototype of a
-static definition, from `Slice.unprotoCallOk`
+definition of the unit, from `Slice.unprotoCallOk`
 (`Slice.unprotoCall_compat`; `res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any

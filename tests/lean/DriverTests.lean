@@ -4035,6 +4035,16 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [compatAnonEnumBf "A0" "B0" "; int main(void) { return get() != 0; }",
     compatAnonEnumBf "B0" "B1" " { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(x) short x; { return x; }"]) (some (true, true))
+  -- Another unit's prototype against an external old-style definition
+  -- (C17 6.7.6.3p15): compatible only with the promoted parameter types
+  -- (`Linked.WF.knrProto`). `char` comes in as `int`, `float` as
+  -- `double`, `char *` as itself.
+  run_tac expectEq (wfLinks? [knrAtomic1 "char", "int f(c) char c; { return c; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(c) char c; { return c; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [knrAtomic1 "float", "int f(x) float x; { return x > 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "double", "int f(x) float x; { return x > 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["int f(char *); int main(void) { return f(0); }",
+    "int f(p) char *p; { return p != 0; }"]) (some (true, true))
   -- GCC's `packed` on a union of one layout either way: compatible.
   run_tac expectEq (wfLinks? ["union __attribute__((packed)) U { char c; }; union U *get(void); int main(void) { return get() != 0; }",
     "union U { char c; }; union U *get(void) { return 0; }"]) (some (true, true))
