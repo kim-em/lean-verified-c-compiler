@@ -2229,10 +2229,9 @@ library form builds no dynamic linker.
 * (c) Build the shared `libc.so` (3.6 (b)) first. Tests lost: none, but
   it waits for the shared-object design.
 
-Recommended: (b), since the omission is by capability rather than by
-source.
-
-Kim chose (c) (ledger 190). The shared build's design is
+This design recommended (b), since the omission is by capability
+rather than by source. Kim chose (c) (ledger 190), which settles Q5:
+the five tests run against a shared `libc.so`, whose design is
 `docs/design/MUSL-SHARED.md`.
 
 **Q6. Aliases of static targets (3.4).** `Linked.AliasOK` admits a kept alias
@@ -2330,8 +2329,8 @@ distinct objects (also reached by overlapping union members).
 
 Recommended: (a).
 
-Not decided here: a shared `libc.so` (3.6 (b)), whose design is
-`docs/design/MUSL-SHARED.md`.
+A shared `libc.so` (3.6 (b)) is required by Q5 (c); its implementation
+is proposed in `docs/design/MUSL-SHARED.md`.
 
 ## 7. Known boundary problems and inventory obligations
 
