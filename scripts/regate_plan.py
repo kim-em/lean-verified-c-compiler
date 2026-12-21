@@ -2132,30 +2132,48 @@ def selftest_repo(scratch, check):
 
     def saving(how):
         calls.clear()
+        saved_stat = os.stat
+        orig = open(lp_, "rb").read()
+
+        def edit():
+            if how == "rename":  # a new file renamed over it
+                with open(lp_ + ".ed", "w", encoding="utf-8") as f:
+                    f.write(open(lp_, encoding="utf-8").read() + " ")
+                os.rename(lp_ + ".ed", lp_)
+            else:  # in place, the same inode and size, its mtime put back: only its ctime shows it
+                st = saved_stat(lp_)
+                with open(lp_, "r+b") as f:
+                    b = f.read()
+                    f.seek(0)
+                    f.write(b[:-1] + (b"\t" if b[-1:] != b"\t" else b" "))
+                os.utime(lp_, ns=(st.st_atime_ns, st.st_mtime_ns))
 
         def hook(fd):
             calls.append(fd)
-            if len(calls) == 4:  # after the last read: the editor saves
-                if how == "rename":  # a new file renamed over it
-                    with open(lp_ + ".ed", "w", encoding="utf-8") as f:
-                        f.write(open(lp_, encoding="utf-8").read() + " ")
-                    os.rename(lp_ + ".ed", lp_)
-                else:  # in place, the same inode
-                    with open(lp_, "a", encoding="utf-8") as f:
-                        f.write(" ")
+            if len(calls) == 4 and how != "rename":  # after the last read, before its descriptor's snapshot
+                edit()
             return saved_fstat(fd)
-        os.fstat = hook
+
+        def path_hook(fp, *a, **k):
+            if len(calls) == 4 and how == "rename" and fp == lp_ and "renamed" not in calls:
+                calls.append("renamed")  # after the descriptor's last snapshot, before the path's
+                edit()
+            return saved_stat(fp, *a, **k)
+        os.fstat, os.stat = hook, path_hook
         try:
             ok = raises(lambda: cmd_refresh(repo, [os.path.join(repo_dir, "tests/tool.sh")], out=Buf()))
         finally:
-            os.fstat = saved_fstat
-        ok = ok and len(calls) == 4 and open(lp_, encoding="utf-8").read().endswith(" ")
+            os.fstat, os.stat = saved_fstat, saved_stat
+        kept = open(lp_, "rb").read()
+        ok = ok and len([c for c in calls if c != "renamed"]) == 4 and kept != orig and (
+            "renamed" in calls if how == "rename" else len(kept) == len(orig))
         g("checkout", "-q", "--", LINES)
         return ok
     f03 = saving("rename")
     f03b = saving("in place")
     check("refresh-lines: an editor's save after its last read, a new file renamed over it (round 14 F03) or "
-          "written in place (round 15 F01), is kept and nothing is written", f03 and f03b)
+          "written in place (round 15 F01; same size and mtime, so only its ctime shows it), is kept and nothing "
+          "is written", f03 and f03b)
     check("refresh-lines: a working-tree file it cannot read stops it (round 12 F04); an edit made while it ran is "
           "kept and nothing is written (round 12 F06)", f04 and f06)
     check("refresh-lines: an untracked helper in the working tree counts in the inventory (round 11 F02)",

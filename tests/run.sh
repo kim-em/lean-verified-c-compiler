@@ -102,7 +102,12 @@ if [ "$gate" = 1 ]; then
   done
   for v in $(declare -Fx | sed 's/^declare -fx //'); do gate_extra+=" function:$v"; done
   root_p=$(cd "$root" && pwd -P)
-  inside() { case "$1/" in "$root"/*|"$root_p"/*) return 0 ;; esac; return 1; }
+  inside() {
+    case "$1/" in
+      "$root"/*|"$root_p"/*) return 0 ;;
+    esac
+    return 1
+  }
   case ${PATH:-} in *$'\n'*) gate_extra+=" PATH:newline" ;; esac
   IFS=: read -r -a gate_path <<< "${PATH:-}:"  # with the ":", read keeps a trailing empty entry
   for e in "${gate_path[@]}"; do
@@ -110,12 +115,16 @@ if [ "$gate" = 1 ]; then
       /*) case "/$e/" in */./*|*/../*) gate_extra+=" PATH-entry:'$e'" ;; esac ;;
       *) gate_extra+=" PATH-entry:'$e'"; continue ;;
     esac
-    e_n=$(realpath -m -- "$e") || e_n=$e
+    # A normalisation or a scan that fails is no evidence: it rejects too.
+    if ! e_n=$(realpath -m -- "$e" 2> /dev/null) || [ -z "$e_n" ]; then gate_extra+=" PATH-entry-unresolved:'$e'"; continue; fi
     if inside "$e" || inside "$e_n"; then gate_extra+=" PATH-entry:'$e'"; continue; fi
-    [ -d "$e_n" ] || continue
-    while IFS= read -r -d '' t; do
-      inside "$t" && { gate_extra+=" PATH-link-into-checkout:'$e'"; break; }
-    done < <(find "$e_n/" -mindepth 1 -maxdepth 1 -type l -exec realpath -m -z -- {} + 2> /dev/null)
+    [ -e "$e_n" ] || continue
+    if ! links=$(find "$e_n/" -mindepth 1 -maxdepth 1 -type l -exec realpath -m -- {} + 2> /dev/null); then
+      gate_extra+=" PATH-entry-unscanned:'$e'"; continue
+    fi
+    while IFS= read -r t; do
+      if [ -n "$t" ] && inside "$t"; then gate_extra+=" PATH-link-into-checkout:'$e'"; break; fi
+    done <<< "$links"
   done
   if command -v elan > /dev/null 2>&1; then
     tc=$(cat "$root/lean-toolchain")
@@ -125,8 +134,9 @@ if [ "$gate" = 1 ]; then
     fi
   fi
   if [ "${VCC_GATE_ENV:-}" != 1 ] || [ -n "$gate_extra" ]; then
-    echo "run.sh --gate: not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; reasons:${gate_extra:- none}): every area runs" >&2
-    [ "$check_env" = 1 ] && exit 1
+    gate_why="not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; reasons:${gate_extra:- none})"
+    if [ "$check_env" = 1 ]; then echo "run.sh --gate --check-env: $gate_why" >&2; exit 1; fi
+    echo "run.sh --gate: $gate_why: every area runs" >&2
     only_set=0; only=; only_areas=()
   fi
   [ "$check_env" = 1 ] && exit 0
@@ -5996,7 +6006,7 @@ gate_tmp=${TMPDIR:-/var/tmp}
 case $gate_tmp in /*) ;; *) gate_tmp=/var/tmp ;; esac
 case "$(realpath -m -- "$gate_tmp")/" in "$(cd "$root" && pwd -P)"/*|"$root"/*) gate_tmp=/var/tmp ;; esac
 gate_dir=$(mktemp -d "$gate_tmp/run-sh-gate.XXXXXX")
-mkdir "$gate_dir/home" "$gate_dir/bad" "$gate_dir/good" "$gate_dir/fails" "$gate_dir/link"
+mkdir "$gate_dir/home" "$gate_dir/bad" "$gate_dir/good" "$gate_dir/fails" "$gate_dir/link" "$gate_dir/norp" "$gate_dir/unlisted"
 gate_base=/usr/bin:/bin
 # gate_probe PATH ARG... -- VAR=VALUE...: the areas run.sh --selftest-areas --gate ARG...
 # selects under env -i with that PATH, the baseline HOME and the VARs,
@@ -6025,27 +6035,37 @@ printf '#!/bin/sh\necho "leanprover/lean4:v0.0.0 (overridden by '"'"'%s/lean-too
 printf '#!/bin/sh\necho "%s (overridden by '"'"'%s/lean-toolchain'"'"')"\nexit 42\n' "$tc" "$root" > "$gate_dir/fails/elan"
 chmod +x "$gate_dir/good/elan" "$gate_dir/bad/elan" "$gate_dir/fails/elan"
 ln -s "$root/tests/run.sh" "$gate_dir/link/lake"
+# A directory searchable but not listable (its link to the checkout
+# unseen: the scan fails), and a realpath that fails (the normalisation).
+ln -s "$root/tests/run.sh" "$gate_dir/unlisted/lake"
+chmod 311 "$gate_dir/unlisted"
+printf '#!/bin/sh\nexit 1\n' > "$gate_dir/norp/realpath"; chmod +x "$gate_dir/norp/realpath"
 g_ctl=$(gate_probe "$gate_dir/good:$gate_base" --only=scripts -- VCC_GATE_ENV=1)
 g_p=; g_n=0
 for pe in "tests:$gate_base" "$gate_base:" ":$gate_base" "$gate_base::/usr/bin" "$root/tests:$gate_base" "$gate_base:$root" \
     "/usr/../$root/tests:$gate_base" "$gate_base:/usr/./bin" "$gate_dir/bad:$gate_base" "$gate_dir/fails:$gate_base" \
-    "$gate_base"$'\n'":rel" "${root%/*}//${root##*/}/tests/out/no-such-dir:$gate_base" "$gate_dir/link:$gate_base"; do
+    "$gate_base"$'\n'":rel" "${root%/*}//${root##*/}/tests/out/no-such-dir:$gate_base" "$gate_dir/link:$gate_base" \
+    "/usr/lib/../bin:$gate_base" "$gate_dir/unlisted:$gate_base" "$gate_dir/norp:$gate_base"; do
   g_p+=" $(gate_probe "$pe" --only=scripts -- VCC_GATE_ENV=1)"; g_n=$((g_n + 1))
 done
 g_want=$(for _ in $(seq "$g_n"); do printf ' %s' "$all_areas:0"; done)
 if [ "$g_ctl" = scripts:0 ] && [ "$g_p" = "$g_want" ]; then
-  pass "run.sh --gate: a PATH entry relative, empty, with a . or .. component, in the checkout (also through a doubled /, or not yet made), holding a link into it, or a newline in PATH, or an elan that reports another toolchain here or fails: every area runs (an elan that reports this one: --only holds)"
+  pass "run.sh --gate: a PATH entry relative, empty, with a . or .. component, in the checkout (also through a doubled /, or not yet made), holding a link into it, one whose links cannot be listed or whose normalisation fails, or a newline in PATH, or an elan that reports another toolchain here or fails: every area runs (an elan that reports this one: --only holds)"
 else fail "run.sh --gate: PATH entries and elan: control [$g_ctl], got [$g_p]"; fi
 # --gate --check-env: the check alone, nothing run; 0 in the environment,
 # 1 outside it; with --only, or without --gate, refused.
 g_c0=$(gate_probe "$gate_base" --check-env -- VCC_GATE_ENV=1); g_c1=$(gate_probe "$gate_base:" --check-env -- VCC_GATE_ENV=1)
+g_c1e=$(env -i PATH="$gate_base:" HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$root/tests/run.sh" \
+  --selftest-areas --gate --check-env 2>&1 > /dev/null)
 g_c2=$(gate_probe "$gate_base" --check-env --only=scripts -- VCC_GATE_ENV=1)
 g_c3=$(env -i PATH="$gate_base" HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$root/tests/run.sh" \
   --selftest-areas --check-env > /dev/null 2>&1; echo $?)
+chmod 755 "$gate_dir/unlisted"
 rm -r "$gate_dir"
-if [ "$g_c0" = ":0" ] && [ "$g_c1" = ":1" ] && [ "$g_c2" = ":2" ] && [ "$g_c3" = 2 ]; then
-  pass "run.sh --gate --check-env: exit 0 in the gate's environment and 1 outside it, running nothing; with --only, or without --gate, refused"
-else fail "run.sh --gate --check-env: in [$g_c0] out [$g_c1] with --only [$g_c2] without --gate [$g_c3]"; fi
+if [ "$g_c0" = ":0" ] && [ "$g_c1" = ":1" ] && [ "$g_c2" = ":2" ] && [ "$g_c3" = 2 ] \
+    && [ "$g_c1e" = "run.sh --gate --check-env: not the gate's environment (VCC_GATE_ENV=1; reasons: PATH-entry:'')" ]; then
+  pass "run.sh --gate --check-env: exit 0 in the gate's environment and 1 outside it, with its reason (not that every area runs), running nothing; with --only, or without --gate, refused"
+else fail "run.sh --gate --check-env: in [$g_c0] out [$g_c1] ($g_c1e) with --only [$g_c2] without --gate [$g_c3]"; fi
 # The blocks themselves, by the textual convention (lines that are exactly
 # `if area NAME; then` and `fi # NAME`, from column 0; not shell parsing):
 # each such NAME is a listed area, closed by its own line before the next
