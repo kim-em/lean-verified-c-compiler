@@ -371,6 +371,44 @@ def linkOrderSecs (xs : List InputObj) : Std.HashSet (String × String) :=
 /-- A selector's text names a sort (`SORT`, `SORT_BY_NAME`, ...). -/
 def hasSort (t : String) : Bool := 1 < (t.splitOn "SORT").length
 
+/-- A linker-script wildcard `p` matches the name `s`: `*` any run of
+characters, `?` one character, any other character itself. A pattern
+with a character class (`[`) matches nothing, so a statement using one is
+not read (fails closed). -/
+def globMatch : List Char → List Char → Bool
+  | [], s => s.isEmpty
+  | '*' :: ps, s => globMatch ps s || (match s with
+      | [] => false
+      | _ :: cs => globMatch ('*' :: ps) cs)
+  | '[' :: _, _ => false
+  | '?' :: ps, _ :: cs => globMatch ps cs
+  | p :: ps, c :: cs => p == c && globMatch ps cs
+  | _ :: _, [] => false
+termination_by p s => p.length + s.length
+
+/-- The section patterns of a selector line whose file pattern is `*`:
+`*(P1 … Pn)`, possibly inside `KEEP (…)`. Any other form (a named file,
+`EXCLUDE_FILE`, `INPUT_SECTION_FLAGS`) gives `none`, and the statement's
+rows cannot be checked against it. -/
+def selectorPatterns (t : String) : Option (List String) :=
+  if 1 < (t.splitOn "EXCLUDE_FILE").length || 1 < (t.splitOn "INPUT_SECTION_FLAGS").length then none else
+  let toks := (((((t.replace "KEEP" "").replace "\t" " ").replace "(" " ( ").replace ")" " ) ").splitOn " ").filter (· ≠ "")
+  let pre := toks.takeWhile (· == "(")
+  match toks.drop pre.length with
+  | "*" :: "(" :: more =>
+    let ps := more.takeWhile fun s => s != "(" && s != ")"
+    if !ps.isEmpty && more.drop ps.length == List.replicate (pre.length + 1) ")" then some ps else none
+  | _ => none
+
+/-- Of the rows `rs` (`(owner, input-section name)`) of the statement
+`t`, the first whose name none of `t`'s patterns matches, or `("", "")`
+when `t`'s patterns cannot be read (`selectorPatterns`); `none` when
+every row is one the statement names. -/
+def unnamedRow (t : String) (rs : List (String × String)) : Option (String × String) :=
+  match selectorPatterns t with
+  | none => some ("", "")
+  | some ps => rs.find? fun (_, n) => !ps.any fun q => globMatch q.toList n.toList
+
 /-- **The relative order of the relevant occurrences** (their spellings
 `rel`, sections from `xs`): read from every `SORT`-free statement with a
 row for every one of them, which must list each once and agree on their
@@ -378,7 +416,12 @@ order; that order. Else `commonOrderUnknown`. A covering statement with
 a row of a relevant input's `SHF_LINK_ORDER` section is refused too:
 GNU ld orders those by the sections they link to, whatever the input
 order (P22: `*(.ordered)` listed `c.o b.o` for inputs `a.o b.o c.o`).
-Each statement is read once. -/
+So is one with a relevant row its patterns do not name, or whose
+patterns cannot be read (`unnamedRow`): GNU ld appends an orphan input
+section to an existing output section of its name after that section's
+last statement, and the map then prints it under that statement's
+selector, after the statement's own rows, whatever the input order
+(P24). Each statement is read once. -/
 def orderOf (xs : List InputObj) (rows : List MapRow) (rel : List String) : Except Problem (List String) :=
   let relSet : Std.HashSet String := Std.HashSet.ofList rel
   let relCount := (dedup rel).length
@@ -387,15 +430,22 @@ def orderOf (xs : List InputObj) (rows : List MapRow) (rel : List String) : Exce
     if hasSort st.2 then none else
     let rs := os.filter (relSet.contains ·.1)
     let listed := rs.map (·.1)
-    if (dedup listed).length == relCount then some (st, listed, rs.any lo.contains) else none
-  if let some (st', _, _) := readings.find? (·.2.2) then
+    if (dedup listed).length == relCount then some (st, listed, rs.any lo.contains, unnamedRow st.2 rs) else none
+  if let some (st', _, _) := readings.find? (·.2.2.1) then
     .error (.commonOrderUnknown
       s!"the statement {reprStr st'.2} has a relevant input's SHF_LINK_ORDER section, which GNU ld orders by its linked section")
+  else
+  if let some (st', _, _, u) := readings.find? (·.2.2.2.isSome) then
+    .error (.commonOrderUnknown (match u with
+      | some (o, n) =>
+        if o.isEmpty then s!"the statement {reprStr st'.2} is not a plain *(…) selector, so its rows cannot be checked against it"
+        else s!"the statement {reprStr st'.2} lists {o}'s section {n}, which none of its patterns names (an orphan GNU ld appended after it)"
+      | none => ""))
   else
   match readings with
   | [] => .error (.commonOrderUnknown
       "no input-section statement without SORT lists every relevant input (a sorted link, or one whose inputs have no common section)")
-  | (st, listed, _) :: rest =>
+  | (st, listed, _, _) :: rest =>
     if (dedup listed).length != listed.length then
       .error (.commonOrderUnknown s!"the statement {reprStr st.2} lists a relevant input twice")
     else if rest.any (·.2.1 != listed) then
@@ -2469,9 +2519,10 @@ distinct occurrence identities, such that:
   are equal (`h5`), and so are the common table's rows and the
   assignments of our names (`h6`, `h7`).
 
-Then the two checks read the same witness after intake (`focusOf`), and
-one accepts exactly when the other does; when intake passes, they
-return the same problems. -/
+Then the two checks read the same witness after intake (`focusOf`),
+intake passes for one exactly when it passes for the other (`preStage`),
+and one accepts exactly when the other does. The problems of two
+refusals are not stated equal. -/
 theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     {protos : List ForeignFn} {objs : List UnitObj} {w w' : InputWitness}

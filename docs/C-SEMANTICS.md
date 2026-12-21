@@ -11159,7 +11159,9 @@ common (docs/design/COMMON-EVIDENCE.md) refuses some links GNU ld
 accepts. These are refusals of the check, its completeness limits, not
 departures of these semantics, and no decision-72 row: a link whose
 input-section statements are all sorted (`SORT…` in a script, or
-`--sort-section`; `commonOrderUnknown`), a foreign declare-only object
+`--sort-section`; `commonOrderUnknown`), a foreign object defining
+one of our common names built with `-ffunction-sections` (two of its
+rows under one covering statement; `commonOrderUnknown`), a foreign declare-only object
 whose declared source extent runs across an evidence piece's boundary
 (`declsFit`; the image's recorded size does not decide it),
 rows of our names in forms the evidence does not admit (TLS, IFUNC,

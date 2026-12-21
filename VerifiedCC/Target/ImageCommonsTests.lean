@@ -14,7 +14,9 @@ common-only unit `a.o` (`.comm x,4,4`), a foreign `b.o` with a weak `x`
 in its `.data` (case 1, *common beats weak*), and a foreign startup
 object. The fixture is accepted, and each refusal of section 8 that the
 checker owns is reached by a minimal mutation of it, every earlier guard
-still satisfied. The tests are evaluated when the file is elaborated
+still satisfied. `commonMapUnreadable` is the collector's (the map
+parser, `Driver.CommonEvidence.parseLinkMap`), and is tested there
+(`CommonEvidenceTests`), not here. The tests are evaluated when the file is elaborated
 (`run_tac expectEq`).
 -/
 
@@ -176,7 +178,7 @@ def sorted : List MapRow :=
   cRows.map fun r => if r.name == ".text" then { r with stmt := some (10, " *(SORT_BY_ALIGNMENT(.text))") } else r
 def split : List MapRow := setAt cRows 2 { (cRows[2]!) with stmt := some (11, " *(.text.b)") }
 def both : List MapRow :=
-  cRows.map fun r => if r.name == ".text" then { r with stmt := some (10, " *(.text.a .text.b)") } else r
+  cRows.map fun r => if r.name == ".text" then { r with stmt := some (10, " *(.text.a .text.b .text)") } else r
 def sRef : InputSym := { index := 2, name := "x", bind := 1, type := 1, vis := 0, place := .undef, size := 0 }
 def stripped : Elf.File := { cF with symbols := cF.symbols.filter (·.name != "x") }
 
@@ -196,6 +198,43 @@ theorem order_refusals : True := by
   run_tac (expectEq (tags (run { cWit with rows := both })) [])
   run_tac (expectEq (tags (run { cWit with rows := rodRows "a.o" "b.o" })) [])
   run_tac (expectEq (tags (run { cWit with rows := rodRows "b.o" "a.o" })) ["commonOrderUnknown"])
+  trivial
+
+/-! ### An orphan row under a covering statement (P24) -/
+
+/-- `b.o` with its weak `x` in a section named `sec`; the map lists
+`a.o`'s empty `.data` and then that section under `*(.data .data.*)`,
+and `b.o` has no `.text` row, so that statement is the one covering both
+inputs. -/
+def orphanObj (sec : String) : InputObj :=
+  { bObj with secs := [nullSec, iText, { iData with name := sec }] }
+def orphanRows (sec : String) : List MapRow :=
+  [cRows[0]!, cRows[1]!,
+   { name := ".data", owner := "a.o", out := some ".data", addr := 0x403000, size := 0, stmt := some (20, " *(.data .data.*)") },
+   { name := sec, owner := "b.o", out := some ".data", addr := 0x403000, size := 4, stmt := some (20, " *(.data .data.*)") },
+   cRows[4]!]
+def orphanWit (sec : String) : InputWitness :=
+  { cWit with inputs := [aObj, orphanObj sec, sObj], rows := orphanRows sec }
+
+/-- **An orphan is not input order** (P24, GNU ld 2.41: an input section
+`.mydata` that no statement names, beside an output section `.mydata`,
+is printed under that section's last statement, after its rows,
+whatever the input order). `b.o`'s `.data.x`, which the statement
+names, is read and accepted; its `.mydata`, printed under the same
+statement as an orphan would be, is refused (`commonOrderUnknown`).
+The selector reader takes `*(…)`, inside `KEEP` or not, and no other
+form; the wildcards are `*` and `?`. -/
+theorem orphan_rows : True := by
+  run_tac (expectEq (tags (run (orphanWit ".data.x"))) [])
+  run_tac (expectEq (run (orphanWit ".mydata"))
+      [.commonOrderUnknown "the statement \" *(.data .data.*)\" lists b.o's section .mydata, which none of its patterns names (an orphan GNU ld appended after it)"])
+  run_tac (expectEq (selectorPatterns " KEEP (*(.init_array))") (some [".init_array"]))
+  run_tac (expectEq (selectorPatterns " *(.text .stub .text.*)") (some [".text", ".stub", ".text.*"]))
+  run_tac (expectEq (selectorPatterns " startup.o(.text.boot)") none)
+  run_tac (expectEq (selectorPatterns " *(EXCLUDE_FILE (*crtend.o) .ctors)") none)
+  run_tac (expectEq (globMatch ".text.*_unlikely".toList ".text.f_unlikely".toList) true)
+  run_tac (expectEq (globMatch ".text.*_unlikely".toList ".text.hot".toList) false)
+  run_tac (expectEq (globMatch ".dat?".toList ".data".toList) true)
   trivial
 
 /-! ### Two foreign contributors ordered by one statement (P1-1) -/
@@ -323,10 +362,29 @@ theorem allocation_refusals : True := by
   run_tac (expectEq (tags (run { cWit with rows := cRows.take 4, symRows := [] } (f := stripped))) ["commonMapIncomplete"])
   trivial
 
-/-- `contributions`: a model with our request of 2 in place of the
-replay's 4 (the unit and its replay disagree) is refused. -/
+/-- Our replayed request of 8 (`a8Rep`, and `a.o` as the input), beside
+a foreign request of 16 in `b.o` that makes the allocation, its
+`COMMON` row and the final row 16 bytes whatever our request is. -/
+def a8Syms : List InputSym := [{ index := 1, name := "x", bind := 1, type := 1, vis := 0, place := .common 8 4 false, size := 8 }]
+def a8Rep : UnitObj := { aRep with syms := a8Syms }
+def b16 : InputSym := { bX with place := .common 16 4 false, bind := 1, size := 16 }
+def rows16 : List MapRow := setAt cRows 4 { (cRows[4]!) with owner := "b.o", size := 16 }
+def allocs16 : List CommonRow := [{ name := "x", size := 16, file := "b.o" }]
+def w16 : InputWitness :=
+  { cWit with inputs := [{ aObj with syms := a8Syms }, bObj b16, sObj], rows := rows16, allocs := allocs16 }
+def run16 (ours : Nat) : List Problem :=
+  run w16 (units := [aUnit ours]) (objs := [a8Rep]) (f := cFile { xSym with size := 16 })
+    (R := cRaw { name := "x", value := 0x404000, size := 16, func := false, obj := true })
+
+/-- `contributions` (case 18): the unit's request of 8, its replay's,
+is accepted; a model with our request of 4 in place of the replay's 8
+(the unit and its replay disagree), beside the foreign 16 that fixes
+the final row, is refused by the contribution check alone
+(`commonContribution`), the allocation, its rows and the final row
+unchanged. -/
 theorem contribution_refusal : True := by
-  run_tac (expectEq (tags (run (units := [aUnit 2]))) ["commonContribution"])
+  run_tac (expectEq (tags (run16 8)) [])
+  run_tac (expectEq (tags (run16 4)) ["commonContribution"])
   trivial
 
 /-- The final row: its `st_size`, its binding. -/
@@ -715,6 +773,38 @@ theorem unassoc_helper : True := by
   run_tac (expectEq (tags (run { hWit' with assigns := [{ addr := 0, target := "x" }] }))
       (tags (run { hWit with assigns := [{ addr := 0, target := "x" }] })))
   run_tac (expectEq (tags (run { hWit' with assigns := [{ addr := 0, target := "x" }] })) ["commonAssigned"])
+  trivial
+
+/-! ## The entry on bytes -/
+
+/-- `ElfTests.elf` with its `x` moved to `.bss` (`st_shndx` 3,
+`st_value` `0x401208`): our common's allocation. -/
+def bssElf : ByteArray :=
+  ((ElfTests.elf {}).set! (0x2c8 + 6) 3 |>.set! (0x2c8 + 8) 0x08 |>.set! (0x2c8 + 9) 0x12 |>.set! (0x2c8 + 10) 0x40)
+
+/-- The startup object of `bssElf`: `main`, its `.text`. -/
+def mainObj : InputObj :=
+  { occ := 2, name := "start.o", notes := [], secs := [nullSec, iText 4],
+    syms := [{ index := 1, name := "main", bind := 1, type := 2, vis := 0, place := .section 1 0, size := 4 }] }
+
+def bssRows : List MapRow :=
+  [{ name := ".text", owner := "start.o", out := some ".text", addr := 0x400100, size := 4, stmt := textStmt },
+   { name := ".text", owner := "a.o", out := some ".text", addr := 0x400104, size := 0, stmt := textStmt },
+   { name := "COMMON", owner := "a.o", out := some ".bss", addr := 0x401208, size := 4, stmt := some (30, " *(COMMON)") }]
+
+def bssWit (size : Nat := 4) : InputWitness :=
+  { inputs := [aObj, mainObj], rows := bssRows, symRows := [{ row := 2, addr := 0x401208, text := "x" }],
+    assigns := [], allocs := [{ name := "x", size, file := "a.o" }], loads := [], needed := [] }
+
+/-- **`checkFileCommons` on bytes**: the entry itself, parse included, on
+an executable with our common `x` in `.bss`, accepted, with its accepted
+pair returned (`checkFileCommonsWith`); the common table's row of 8 in
+place of 4 is refused (`commonAllocation`), and no pair is returned. -/
+theorem entry_on_bytes : True := by
+  run_tac (expectEq (tags (checkFileCommons bssElf "" [aUnit] [] "main" none none [] bssWit [aRep])) [])
+  run_tac (expectEq (checkFileCommonsWith bssElf "" [aUnit] [] "main" none none [] bssWit [aRep]).2.isSome true)
+  run_tac (expectEq (tags (checkFileCommons bssElf "" [aUnit] [] "main" none none [] (bssWit 8) [aRep])) ["commonAllocation"])
+  run_tac (expectEq (checkFileCommonsWith bssElf "" [aUnit] [] "main" none none [] (bssWit 8) [aRep]).2.isSome false)
   trivial
 
 /-! ## The legacy gate (section 5.1) -/
