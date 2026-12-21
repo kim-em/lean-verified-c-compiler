@@ -57,4 +57,23 @@ theorem word_trailing :
   rw [h3] at hL
   cases hL
 
+/-- Other separators, read from the arguments: line 1 of `skip|a,,b`, cut
+at `|`, is `a,,b`, whose word 1, cut at `,`, is the empty field between
+the adjacent commas, and word 2 is `b`. Neither `\n` nor ` ` occurs, so
+an implementation fixed to those separators fails it. -/
+theorem word_other_seps :
+    Word '|' 1 ',' 1 "" "skip|a,,b".toList ∧ Word '|' 1 ',' 2 "b" "skip|a,,b".toList :=
+  ⟨⟨"a,,b", rfl, rfl⟩, ⟨"a,,b", rfl, rfl⟩⟩
+
+/-- A word index past the line's last word selects nothing: `a,,b` has
+three words, so there is no word 3, whatever `s`. -/
+theorem word_out_of_range (s : String) : ¬ Word '|' 1 ',' 3 s "skip|a,,b".toList := by
+  rintro ⟨L, hL, hw⟩
+  have : L.toList = "a,,b".toList := (Option.some.inj hL).symm
+  rw [this] at hw
+  have h3 : ("a,,b".toList.splitOn ',')[3]? = none := by decide
+  unfold Piece at hw
+  rw [h3] at hw
+  cases hw
+
 end TrackerTheorems.CommonTests
