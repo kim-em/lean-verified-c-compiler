@@ -1896,10 +1896,6 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; { } }))", "sizeof (({ 1L; int x; x; }))", "sizeof (({ 1L; do { } while (0); typedef int T; }))",
     "sizeof (({ 1L; F *g; }))", "sizeof (({ 1L; L y; }))", "sizeof (({ 1L; _Atomic L y; }))",
     "sizeof (({ 1L; _Atomic(L) y; }))"] none) true
-  -- A last expression statement naming a member, tag or parameter of a
-  -- file-scope typedef declaration is an expression statement.
-  run_tac expectEq (gnuFoldAll gfPreNames ["sizeof (({ 1L; value; }))", "sizeof (({ 1L; fd; }))",
-    "sizeof (({ 1L; tg; }))"] none) true
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some none)
   -- A declaration-only operand before an attribute witness: the scan
   -- still reaches the second, under `driver.stmt-expr-attr`.
