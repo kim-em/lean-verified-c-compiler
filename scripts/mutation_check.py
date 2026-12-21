@@ -23976,10 +23976,11 @@ MUTATIONS += [
 
 
 # --- Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
-# (VerifiedCCSpec/Frontend/UnionAdmit.lean). The classifier, the
-# occurrences and the pairs are proved (classify_sound, covers_sib,
-# covers_own); these mutate the designation extraction, whose link to the
-# semantics (B1) and to provenance (A3) is still to be proved.
+# (VerifiedCCSpec/Frontend/UnionAdmit.lean). The classifier is proved
+# sound (classify_sound), and the enumeration covers the pairs the
+# unsequenced-access checks compare in a covered full expression
+# (covers_sib, covers_own); these mutate the designation extraction, whose
+# link to the semantics (B1) and to provenance (A3) is still to be proved.
 UNION_ADMIT = "VerifiedCCSpec/Frontend/UnionAdmit.lean"
 UNION_ADMIT_TESTS = "tests/lean/UnionAdmitTests.lean"
 MUTATIONS += [
@@ -24000,6 +24001,12 @@ MUTATIONS += [
          hunks=[("      | some true, some (.mk (.var (.local x)) _ _ _) => [x]\n",
                  "      | some true, some (.mk (.var (.local x)) _ _ _) => []\n")],
          test=(UNION_ADMIT_TESTS, "ua_unresolved")),
+    dict(id="ua-covered-bitfield",
+         what="coveredNode: a bit-field designator is covered",
+         file=UNION_ADMIT,
+         hunks=[("  | .compoundLit .. | .stmtExpr .. | .bitField .. | .vlaSizeof ..",
+                 "  | .compoundLit .. | .stmtExpr .. | .vlaSizeof ..")],
+         test=(UNION_ADMIT_TESTS, "ua_covered")),
 ]
 
 if __name__ == "__main__":

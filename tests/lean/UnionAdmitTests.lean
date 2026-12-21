@@ -27,8 +27,9 @@ def elab? (src : String) : Option Ast.Program :=
   let (p, ds') := Elab.elaborate {} sys tu
   if ds'.any (·.severity == .error) then none else some p
 
-/-- The body and full expressions of the top-level statements of the
-last function. -/
+/-- The body of the last function, and the expressions of its top-level
+expression statements and value returns: not every full expression (an
+initialiser or a condition is one too, C17 6.8p4). -/
 def lastBody (p : Ast.Program) : Option (Stmt × List Expr) := do
   let f ← p.functions.back?
   let b ← f.body
@@ -46,18 +47,24 @@ def classOf (cs : Array Composite) (addr : List String) (e : Expr) (pq : List Na
   | some d₁, some d₂ => classify cs d₁ d₂
   | _, _ => .unresolved
 
-/-- The classes of the pairs of each full expression of the last function. -/
+/-- The classes of the pairs of each expression `lastBody` selects. -/
 def classes? (src : String) : Option (List (List PairClass)) := do
   let p ← elab? src
   let (body, es) ← lastBody p
   let addr := Stmt.addrLocals body
   some (es.map fun e => (pairs e).map (classOf p.composites addr e))
 
-/-- Whether each full expression of the last function is covered. -/
+/-- Whether each expression `lastBody` selects is covered. -/
 def covered? (src : String) : Option (List Bool) := do
   let p ← elab? src
   let (_, es) ← lastBody p
   some (es.map Expr.covered)
+
+/-- The pairs of each expression `lastBody` selects. -/
+def pairs? (src : String) : Option (List (List (List Nat × List Nat))) := do
+  let p ← elab? src
+  let (_, es) ← lastBody p
+  some (es.map pairs)
 
 def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : Lean.Elab.Tactic.TacticM Unit :=
   unless a == b do throwError m!"got {repr a}, want {repr b}"
@@ -66,7 +73,8 @@ def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : Lean.Elab.Tactic.Tactic
 
 theorem ua_admissible : True := by
   -- Members of one union of different sizes, neither a byte access
-  -- (decision Q3 of the plan; `(u.i = 1) + u.s` is defined, 6.2.5p20).
+  -- (decision Q3 of the plan): distinct objects (6.2.5p20), so the
+  -- unsequenced store and read are no pair on one object (6.5p2).
   run_tac (expectEq (classes? "union U { int i; short s; } g; int f(void) { return (g.i = 1) + g.s; }")
     (some [[.disjoint]]))
   -- An automatic union no pointer reaches, against an access through a
@@ -92,6 +100,23 @@ theorem ua_admissible : True := by
     ush next_code[16]; unsigned bi_reverse(unsigned c, int l);
     void f(int n, int len) { tree[n].fc.code = (ush)bi_reverse(next_code[len]++, len); }")
     (some [[.disjoint, .disjoint]]))
+  -- The positions of those two pairs: the increment against the read of
+  -- `n` in the store's designator, and against the read of `len` beside it.
+  run_tac (expectEq (pairs? "typedef unsigned short ush;
+    struct ct { union { ush freq; ush code; } fc; union { ush dad; ush len; } dl; } tree[10];
+    ush next_code[16]; unsigned bi_reverse(unsigned c, int l);
+    void f(int n, int len) { tree[n].fc.code = (ush)bi_reverse(next_code[len]++, len); }")
+    (some [[([0, 0, 0, 0, 1], [1, 0, 1, 0]), ([1, 0, 1, 0], [1, 0, 2])]]))
+  -- A stable automatic pointer is a `ptr` root: two members through it are
+  -- of one root, and of different sizes; the read of `p` is another object.
+  run_tac (expectEq (classes? "union U { int i; short s; } a[4];
+    int f(union U *p) { return (p->i = 1) + p->s; }") (some [[.disjoint, .disjoint]]))
+  run_tac (expectEq (pairs? "union U { int i; short s; } a[4];
+    int f(union U *p) { return (p->i = 1) + p->s; }") (some [[([0], [1, 0]), ([0], [1, 0, 0, 0, 0])]]))
+  -- A declared character member is no representation access: against a
+  -- wider member of the same union, distinct objects.
+  run_tac (expectEq (classes? "union u { unsigned i; unsigned char c; } g;
+    int f(void) { return ((g.i = 2) != 0) + g.c; }") (some [[.disjoint]]))
   trivial
 
 /-! ### Unresolved -/
@@ -101,8 +126,8 @@ theorem ua_unresolved : True := by
   -- object where C17 has two.
   run_tac (expectEq (classes? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.u; }")
     (some [[.unresolved]]))
-  -- A byte access through a pointer, against a named union member: the
-  -- foreign `_Bool` or character route.
+  -- A character access through a pointer, against a named union member:
+  -- the foreign byte route.
   run_tac (expectEq (classes? "union u { unsigned i; unsigned char c; } g;
     int f(unsigned char *q) { return ((g.i = 2) != 0) + *q; }") (some [[.unresolved, .disjoint]]))
   -- An automatic union whose address is taken, against an access through
@@ -119,6 +144,15 @@ theorem ua_unresolved : True := by
   -- two values of `p` (`Expr.writtenLocals`).
   run_tac (expectEq (classes? "union U { int i; short s; } a[4];
     int f(union U *p) { return (p->i = 1) + (p = a, p->s); }") (some [[.disjoint, .unresolved, .disjoint, .exact]]))
+  -- Nor is a pointer whose own address is taken: it may be changed through
+  -- the address.
+  run_tac (expectEq (classes? "union U { int i; short s; } a[4];
+    int f(union U *p) { union U **pp = &p; return (p->i = 1) + p->s; }") (some [[.unresolved, .unresolved]]))
+  -- A whole complex access (`C.touchKind` `.whole`) against another member.
+  run_tac (expectEq (classes? "union C { float _Complex z; double d; } g;
+    int f(void) { return (g.z = 1) + g.d; }") (some [[.unresolved]]))
+  run_tac (expectEq (classes? "union C { float _Complex z; float f[2]; } g;
+    int f(void) { return (g.z = 1) + g.f[0]; }") (some [[.unresolved]]))
   trivial
 
 /-! ### Coverage -/
@@ -127,6 +161,12 @@ theorem ua_covered : True := by
   -- A compound literal is not covered; the next statement is.
   run_tac (expectEq (covered? "struct P { int x; } ; int f(int a) { a = (struct P){ 3 }.x; return a + 1; }")
     (some [false, true]))
+  -- A bit-field, a statement expression and a builtin, each under `+`.
+  run_tac (expectEq (covered? "struct B { int b : 3; } s; int f(int a) { a = s.b + 1; a = ({ 1; }) + a;
+    a = __builtin_popcount(a) + 1; return a + 1; }") (some [false, false, false, true]))
+  -- An atomic, a volatile, and a variable-length array type.
+  run_tac (expectEq (covered? "_Atomic int x; volatile int v; int f(int n) { n = x + 1; n = v + 1;
+    n = (int)sizeof(int[n]) + 1; return n; }") (some [false, false, false, true]))
   trivial
 
 end UnionAdmitTests

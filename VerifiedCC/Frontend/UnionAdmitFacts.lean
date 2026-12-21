@@ -3,17 +3,25 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Frontend.UnionAdmit
+import VerifiedCC.Frontend.MemberReprFacts
 
 /-!
 # The pair classifier is sound (ledger 188 H a)
 
 `classify_sound`: for two accesses that `classify` places in `disjoint`,
 the semantics cannot take them for one scalar object (`C.Touch.Same`),
-and their C17 referents differ. For a pair in `exact`, the semantics
-takes them for one object exactly when their referents are equal. This
-holds under every valuation that satisfies `DVal.Wf`, for the touches
-the semantics makes for them (`Desig.At`), and whenever both have a
-referent (`Desig.ref`).
+and their syntactic referents (`Desig.ref`: root and resolved path)
+differ. For a pair in `exact`, the semantics takes them for one object
+exactly when their syntactic referents are equal. This holds under every
+valuation that satisfies `DVal.Wf`, for the touches the semantics makes
+for them (`Desig.At`), and whenever both have a referent. A syntactic
+referent is C17's object only within one root: `a[0]` and `*p` after
+`p = a` have different ones, and `classify` places pairs of different
+roots that may meet in `unresolved`.
+
+`desig?_memberRepr` and `desig?_kind` give `Desig.At`'s `repr` and
+`kind` conditions for an extracted designation (`Expr.desig?`), from
+the flag and kind the semantics records (`C.MemberRepr`, `C.touchKind`).
 -/
 
 namespace VerifiedCC.Frontend.Slice
@@ -142,8 +150,9 @@ theorem Sep.shift {d₁ d₂ : Desig} {k₁ k₂ : Int} (a : Int) (h : Sep d₁ 
   · exact Or.inr (Or.inl (by omega))
   · exact Or.inr (Or.inr (by omega))
 
-/-- Resolving a subscript step: the index is in range, and the rest
-resolves. -/
+/-- A subscript step that resolves: the rest resolves, and the step
+resolves to its index under `v`. (`resolve` succeeds only for an index
+in range when the step has a length; this lemma does not restate it.) -/
 theorem resolve_elem {v : DVal} {s : Nat} {n : Option Nat} {j : List Nat × Nat} {r : List DStep}
     {rs : List RStep} (h : resolve v (.elem s n j :: r) = some rs) :
     ∃ rs', resolve v r = some rs' ∧ rs = RStep.elem (v.idx j) :: rs' := by
@@ -384,9 +393,9 @@ theorem classify_sound' {cs : Array Composite} {d₁ d₂ : Desig} {v : DVal} (h
       | exact ⟨u2 _ _ rfl, rne⟩
 
 /-- **The admission lemma.** A pair that `classify` places in `disjoint`
-is not one object in the semantics, and has distinct referents. A pair
-in `exact` is one object in the semantics exactly when its referents
-are equal. -/
+is not one object in the semantics, and has distinct syntactic referents
+(`Desig.ref`). A pair in `exact` is one object in the semantics exactly
+when its syntactic referents are equal. -/
 theorem classify_sound {cs : Array Composite} {d₁ d₂ : Desig} {v : DVal} (hv : v.Wf)
     {t₁ t₂ : C.Touch} {r₁ r₂ : DRoot × List RStep}
     (h₁ : d₁.At cs v t₁) (h₂ : d₂.At cs v t₂)
@@ -404,5 +413,62 @@ theorem classify_sound {cs : Array Composite} {d₁ d₂ : Desig} {v : DVal} (hv
   | disjoint => exact fun hd _ => hd rfl
   | exact => exact fun _ he => he rfl
   | unresolved => exact fun _ _ => trivial
+
+/-! ## The representation flag and kind of an extracted designation -/
+
+/-- An extracted designation's `repr` is `C.lvRepr` of its lvalue. -/
+theorem desig?_repr {size : QualType → Option Nat} {addr ws : List String} {pos : List Nat} {e : Expr}
+    {d : Desig} (h : Expr.desig? size addr ws pos e = some d) : d.repr = C.lvRepr e := by
+  unfold Expr.desig? at h
+  split at h
+  · cases h
+  · split at h
+    · simp only [Option.some.injEq] at h; subst h; rfl
+    · cases h
+
+/-- The semantics flags the access to `e` as a representation access
+(`C.MemberRepr`) only where the extracted designation does: `Desig.At`'s
+`repr` condition, for the touch of a load or store of `e`. -/
+theorem desig?_memberRepr {size : QualType → Option Nat} {addr ws : List String} {pos : List Nat}
+    {e : Expr} {d : Desig} {m : C.Mem} {b : Spike.BlockId} {off : Nat}
+    (h : Expr.desig? size addr ws pos e = some d) (hr : C.MemberRepr m b off e = true) : d.repr = true := by
+  rw [desig?_repr h]; exact MemberReprFacts.MemberRepr_le hr
+
+theorem chunkOf_isCplx {T : Target} {t : CType} {c : C.Chunk} (h : C.chunkOf T t = some c) :
+    c.isCplx = true ↔ ∃ k, t = .complex k := by
+  unfold C.chunkOf at h
+  split at h <;> (try split at h) <;>
+    first
+      | (simp only [Option.some.injEq] at h; subst h; simp [C.Chunk.isCplx])
+      | (cases h)
+      | (simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; simp [C.Chunk.isCplx])
+
+/-- An extracted designation's kind is the semantics' (`C.touchKind`)
+for the chunk its lvalue's type is accessed with: `Desig.At`'s `kind`
+condition. -/
+theorem desig?_kind {size : QualType → Option Nat} {addr ws : List String} {pos : List Nat} {e : Expr}
+    {d : Desig} {T : Target} {c : C.Chunk} {al : Nat} (h : Expr.desig? size addr ws pos e = some d)
+    (hc : C.accessOf T e.ty = some (c, al)) : d.kind = C.touchKind c e := by
+  have hch : C.chunkOf T e.ty.ty = some c := by
+    unfold C.accessOf at hc
+    split at hc
+    · rename_i c' al' h1 _; simp only [Option.some.injEq, Prod.mk.injEq] at hc; rw [← hc.1]; exact h1
+    · cases hc
+  unfold Expr.desig? at h
+  split at h
+  · cases h
+  · split at h
+    · simp only [Option.some.injEq] at h; subst h
+      simp only [C.touchKind]
+      split
+      · rename_i k hk
+        rw [(chunkOf_isCplx hch).mpr ⟨k, hk⟩]; rfl
+      · rename_i hk
+        have : c.isCplx = false := by
+          cases hb : c.isCplx
+          · rfl
+          · obtain ⟨k, hk'⟩ := (chunkOf_isCplx hch).mp hb; exact absurd hk' (hk k)
+        rw [this]; rfl
+    · cases h
 
 end VerifiedCC.Frontend.Slice

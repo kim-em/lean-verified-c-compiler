@@ -19,26 +19,32 @@ same size at the same offset*).
 
 This file has the trusted definitions. The proofs are in
 VerifiedCC/Frontend/UnionAdmitFacts.lean (`classify_sound`) and
-VerifiedCC/Frontend/UnionAdmitB2.lean (`covers_sib`, `covers_own`: the
-enumeration lists every pair the semantics compares). The intake does not
-use the classifier yet.
+VerifiedCC/Frontend/UnionAdmitB2.lean (`covers_sib`, `covers_own`: for a
+covered full expression, every pair of touches of positive size compared
+by `C.KidsConflict`, `C.NoConflict`, `C.WriteClash` or
+`C.CompoundNoConflict` was made at positions the enumeration pairs,
+`CoversSib` and `CoversOwn`). The intake does not use the classifier yet.
 
 * A designation (`Desig`) describes an access lvalue syntactically. It
   starts at a root (`DRoot`): a variable, an automatic pointer object
   that the full expression does not write, or anything else (`opaque`).
   From there it follows a path of member selections and subscripts
-  (`DStep`). It also records the size, `repr` flag and kind of the
-  touch the semantics makes.
+  (`DStep`). It also records the size and kind of the touch the
+  semantics makes, and a `repr` flag that bounds the touch's from
+  above.
 * A valuation (`DVal`) supplies the base address of each root and the
   value of each subscript, for one execution of the full expression.
 * `Desig.At` is the touch the semantics makes for the access under a
-  valuation. `Desig.ref` is the access's C17 referent: the root, and the
-  path with each subscript resolved. It is `none` when a subscript of a
-  declared array lies outside the array, since then the access has no
-  referent (6.5.6p8).
+  valuation. `Desig.ref` is a syntactic referent: the root, and the path
+  with each subscript resolved. For two designations from one root it is
+  C17's identity of the designated object; designations from different
+  roots (`a[0]` and `*p`) may designate one object with different
+  referents, so the classifier decides those only by distinct blocks. It
+  is `none` when a subscript of a declared array lies outside the array
+  (6.5.6p8).
 * `classify` places a pair of designations in one of three classes.
   `disjoint`: the semantics cannot take the two for one object, and
-  their referents differ. `exact`: the semantics takes them for one
+  they are not one object. `exact`: the semantics takes them for one
   object exactly when their referents are equal. `unresolved`: anything
   else. The admission rule admits a pair only in the first two classes.
   Pairs with different roots, other than a named variable against
@@ -48,9 +54,10 @@ use the classifier yet.
 * `occs` and `pairs` enumerate a full expression's accesses, by the
   position of the node that makes each (`ownTouch`), and the pairs of
   them the semantics may compare. `occDesig` is the designation of the
-  access at a position. `ExprReach` and `Covers` state what the
-  enumeration covers, for a full expression all of whose nodes the rule
-  handles (`Expr.covered`).
+  access at a position. `ExprReachH`, with its history of which node
+  made each touch (`ProducedAt`), and `CoversSib` and `CoversOwn` state
+  what the enumeration covers, for a full expression all of whose nodes
+  the rule handles (`Expr.covered`).
 -/
 
 namespace VerifiedCC.Frontend.Slice
@@ -85,8 +92,9 @@ inductive DStep where
   | elem (stride : Nat) (len : Option Nat) (slot : List Nat × Nat)
   deriving DecidableEq, Repr
 
-/-- An access's designation, together with the size, `repr` flag and
-kind of the touch the semantics makes for it (`C.Touch`). -/
+/-- An access's designation, together with the size and kind of the
+touch the semantics makes for it (`C.Touch`), and a `repr` flag set
+wherever the touch's may be (`Desig.At`). -/
 structure Desig where
   root : DRoot
   path : List DStep
@@ -140,11 +148,13 @@ def resolve (v : DVal) : List DStep → Option (List RStep)
       (resolve v r).map (RStep.elem (v.idx k) :: ·)
     else none
 
-/-- The access's C17 referent: its root and its resolved path. Two
-accesses designate the same object exactly when their referents are
-equal. A member and an element are objects of their own, distinct from
-the other members (6.2.5p20, 6.7.2.1p6) and elements (6.5.2.1p2) of the
-same object. -/
+/-- The access's syntactic referent: its root and its resolved path. Two
+accesses from one root designate the same object exactly when their
+referents are equal: a member and an element are objects of their own,
+distinct from the other members (6.2.5p20, 6.7.2.1p6) and elements
+(6.5.2.1p2) of the same object. Accesses from different roots may
+designate one object with different referents (`a[0]` and `*p` after
+`p = a`). -/
 def Desig.ref (v : DVal) (d : Desig) : Option (DRoot × List RStep) :=
   (resolve v d.path).map (d.root, ·)
 
@@ -290,21 +300,27 @@ def Expr.desig? (size : QualType → Option Nat) (addr ws : List String) (pos : 
   match size e.ty, Expr.desigPath addr ws pos e with
   | some sz, some (r, p) =>
     some { root := r, path := p, size := sz, repr := C.lvRepr e,
-           kind := if C.isPartLv e then .part else .plain }
+           kind := match e.ty.ty with
+             | .complex _ => .whole
+             | _ => if C.isPartLv e then .part else .plain }
   | _, _ => none
 
 /-! ## The pairs of accesses a full expression compares
 
-The semantics compares the accesses of a full expression at three kinds
-of points (`C.NoConflict`, `C.WriteClash`, `C.CompoundNoConflict`). Every
+The semantics compares the accesses of a full expression at these
+points: two unsequenced operands as soon as both have made their
+accesses (`C.KidsConflict`, `C.Step.exprConflictUB`), and finished
+operands in a rule (`C.NoConflict`), and a node's own access against its
+operands' (`C.WriteClash`, `C.CompoundNoConflict`). Every
 access is made by the rule of one node (`ownTouch`), and lands in the
 footprints of the nodes above it. The enumeration names an access by the
 position of that node (`List Nat`: the indices, in `kids`, of the
 operands from the root down). -/
 
-/-- The operands of a node, in the order the semantics evaluates them:
-those `C.kidsOf` gives, then the remaining operands of a sequenced
-operator (`&&`, `||`, `?:`, `,`). -/
+/-- The operands of a node, in the order positions index them: those
+`C.kidsOf` gives (the unsequenced ones, or the first of a sequenced
+operator), then the remaining operands of a sequenced operator (`&&`,
+`||`, the two arms of `?:`, of which one is evaluated, `,`). -/
 def kids (n : ExprNode) : List Expr :=
   (C.kidsOf n).getD [] ++ match n with
     | .logAnd _ b | .logOr _ b | .comma _ b => [b]
@@ -316,7 +332,9 @@ a size-zero mark, `C.tmpMark`): `some false` when only reads, `some true`
 when it may write. A load (`conv .lvalue`), the assignments, increments
 and decrements, and the atomic operations do. A member of a structure or
 union value adds reads (`C.memberFp`) that are already in its operand's
-footprint. -/
+footprint. It matches the rules' footprints only for covered nodes
+(`coveredNode`, B2): the atomic operations report their accesses apart
+from the footprint, and are not covered. -/
 def ownTouch : ExprNode → Option Bool
   | .conv .lvalue .. => some false
   | .assign .. | .compoundAssign .. | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec ..
@@ -447,20 +465,21 @@ def Occ.up (n : ExprNode) (i : Nat) (o : Occ) : Occ :=
   { o with pos := i :: o.pos, settled := o.settled || settles n i,
            byCall := o.byCall || settlesByCall n i }
 
-/-- Whether `n`'s own access is compared with `o`, an access of one of
-its unsequenced operands counted from `n`: a write that is not settled,
-for a load (`C.WriteClash`); a write not settled by a call, for a node
-that may write (`C.WriteClash` for its store, and `C.CompoundNoConflict`
-for the read of a compound assignment, which a sequence point other than
-a call does not order). -/
+/-- Whether the enumeration pairs `n`'s own access with `o`, an access of
+one of its unsequenced operands counted from `n`: a write that is not
+settled, for a load (`C.WriteClash`); for a node that may write, a write
+not settled by a call, which covers both its store's check
+(`C.WriteClash`, which skips writes settled by any sequence point) and
+the read of a compound assignment (`C.CompoundNoConflict`, which skips
+only those settled by a call), conservatively for the store. -/
 def ownMeets (n : ExprNode) (o : Occ) : Bool :=
   o.write && match ownTouch n with
     | some false => !o.settled
     | some true => !o.byCall
     | none => false
 
-/-- The pairs of accesses of `e` that the semantics may compare, by
-their positions from the root of `e`:
+/-- The candidate pairs of accesses of `e` that the semantics may compare,
+by their positions from the root of `e`:
 * an access of one unsequenced operand with an access of another, one of
   them possibly a write (`C.NoConflict`);
 * the node's own access with an access of an unsequenced operand
@@ -516,11 +535,15 @@ def occDesig (size : QualType → Option Nat) (addr : List String) (e : Expr) (p
   | none => none
 
 /-- Whether the rule check covers the node: not a compound literal, a
-statement expression, a node of a variable length array, a builtin or an
-atomic operation (whose operands or accesses the semantics treats
-otherwise), and not an access through a `volatile` lvalue (`C.VolStep`). -/
+statement expression, a bit-field designator (whose access is made by
+the node above it, `C.Red.bfLoad`), a node that only a variably modified
+type has (`C.vmKids`, `vlaBoundExpr`), a builtin or an atomic operation
+(whose operands or accesses the semantics treats otherwise), and not an
+access through a `volatile` lvalue (`C.VolStep`). Nodes over variably
+modified types that the semantics evaluates as others (a `sizeof` the
+frontend computed, a fixed-stride difference) are covered. -/
 def coveredNode : ExprNode → Bool
-  | .compoundLit .. | .stmtExpr .. | .vlaSizeof .. | .vlaBoundExpr .. | .vmPtrAdd .. | .vmPtrDiff ..
+  | .compoundLit .. | .stmtExpr .. | .bitField .. | .vlaSizeof .. | .vlaBoundExpr .. | .vmPtrAdd .. | .vmPtrDiff ..
   | .vmPtrCompoundAssign .. | .vmPtrIncDec .. | .builtin .. | .atomicLoad .. | .atomicStore ..
   | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange .. | .atomicFence .. | .atomicSignalFence .. =>
     false
@@ -539,34 +562,95 @@ def Expr.covered : Expr → Bool
 
 /-! ## The states of a full expression's evaluation, and the pairs compared there -/
 
+/-- `t` is the touch `t₀`, possibly settled since (`C.Footprint.settle`,
+`C.Footprint.settleCall`): the same access, with its sequencing flags
+only raised. -/
+def Older (t₀ t : C.Touch) : Prop :=
+  t₀.write = t.write ∧ t₀.blk = t.blk ∧ t₀.off = t.off ∧ t₀.size = t.size ∧ t₀.repr = t.repr ∧
+    t₀.kind = t.kind ∧ (t₀.settled = true → t.settled = true) ∧ (t₀.byCall = true → t.byCall = true)
+
+/-- The touch `t` is made by the step from the redex `x` to `y`: it is in
+what `y` has touched, and is not one of `x`'s touches, settled or not. -/
+def Made (x y : C.RExpr) (t : C.Touch) : Prop :=
+  t ∈ y.touched ∧ ¬ ∃ t₀ ∈ x.touched, Older t₀ t
+
+/-- The runtime expression `r` is a state of the source node `k`'s
+evaluation, as far as its root shows: `k` itself not yet evaluated, or
+`k`'s operator. -/
+def NodeOf (k : Expr) : C.RExpr → Prop
+  | .src e => e = k
+  | .op n _ _ | .seqd n _ _ _ => ∃ ty cat loc, k = .mk n ty cat loc
+  | _ => True
+
+/-- `C.Plug` (`ret = false`) or `C.PlugRet` (`ret = true`, settling the
+first operands of the sequenced operators on the path) at the position
+`P` of the source `e`: the path from the root of the state `r` to the
+redex `x` follows the operands of the source nodes, each state of the
+path being of its node (`NodeOf` at the redex). The chosen arm of a
+`?:` is not recorded in its state; a path through the other arm fits only
+where the two arms have the same nodes along it. -/
+inductive PlugAt (ret : Bool) : Expr → C.RExpr → List Nat → C.RExpr → C.RExpr → C.RExpr → Prop
+  | here {k x y} : NodeOf k x → PlugAt ret k x [] x y y
+  | kid {n ty' cat loc ty ks i a k₀ P x y k'} : (kids n)[i]? = some a → ks[i]? = some k₀ →
+      PlugAt ret a k₀ P x y k' →
+      PlugAt ret (.mk n ty' cat loc) (.op n ty ks) (i :: P) x y (.op n ty (ks.set i k'))
+  | seqd {n ty' cat loc ty fp j b e₀ P x y e'} : (kids n)[j]? = some b → 0 < j →
+      PlugAt ret b e₀ P x y e' →
+      PlugAt ret (.mk n ty' cat loc) (.seqd n ty fp e₀) (j :: P) x y
+        (.seqd n ty (if ret then fp.settleCall else fp) e')
+  | pend {k st e₀ P x y e'} : PlugAt ret k e₀ P x y e' → PlugAt ret k (.pend st e₀) P x y (.pend st e')
+
 /-- The runtime expressions the evaluation of the full expression `e`
-passes through in its own activation, with context `X`:
+may pass through in its own activation, with context `X`, and which
+nodes made each touch so far (`H p t`: the node at position `p` made `t`,
+`Made`). It over-approximates: it forgets the memory between steps and
+the guards of the call rules.
 * a step of a redex at an evaluable position (`C.Step.exprStep`, by
-  `C.PlugRed`);
+  `C.PlugRed`), which makes the touches `Made` gives, at each position
+  of the redex (`PlugAt`, with `ret` for a builtin; more than one only
+  through the arm of a `?:` that is not evaluated, where it has the
+  same nodes);
 * the start of a call, whose node becomes a hole holding its operands'
-  footprints (`C.Step.internal` and the other call rules);
-* a call's return into the hole (`C.Step.retInternal`,
-  `C.Step.retExternal`).
+  footprints (`C.Step.call`);
+* a call's return into the hole (`C.Step.retInternal`, `C.Step.extRet`).
 
 The callee runs in another activation; its accesses are in no footprint
 of `e` (C17 6.5.2.2p10). -/
-inductive ExprReach (X : C.Ctx) (e : Expr) : C.RExpr → Prop
-  | start : ExprReach X e (.src e)
-  | red {r x y r' m m'} : ExprReach X e r → C.PlugRed r x y r' → C.Red X x m y m' → ExprReach X e r'
-  | call {r f args fty gen ty kids vs fps r'} : ExprReach X e r →
+inductive ExprReachH (X : C.Ctx) (e : Expr) : C.RExpr → (List Nat → C.Touch → Prop) → Prop
+  | start : ExprReachH X e (.src e) fun _ _ => False
+  | red {r x y r' m m' H} : ExprReachH X e r H → C.PlugRed r x y r' → C.Red X x m y m' →
+      ExprReachH X e r' fun p t => H p t ∨ (PlugAt x.isBuiltin e r p x y r' ∧ Made x y t)
+  | call {r f args fty gen ty kids vs fps r' H} : ExprReachH X e r H →
       C.Plug r (.op (.call f args fty gen) ty kids) (.hole fps.flatten) r' →
-      C.valsOf kids = some (vs, fps) → ExprReach X e r'
-  | ret {r fp v r'} : ExprReach X e r → C.PlugRet r (.hole fp) (.val v fp.settleCall) r' → ExprReach X e r'
+      C.valsOf kids = some (vs, fps) → ExprReachH X e r' H
+  | ret {r fp v r' H} : ExprReachH X e r H → C.PlugRet r (.hole fp) (.val v fp.settleCall) r' →
+      ExprReachH X e r' H
 
-/-- The touch `t` may have been made by the node at position `p` of `e`:
-a node that makes accesses (`occs`), one that may write if `t` is a
-write. -/
+/-- The node at position `p` made the touch `t`, or a touch `t` is a
+settled form of (`Older`), by the history `H`. -/
+def ProducedAt (H : List Nat → C.Touch → Prop) (p : List Nat) (t : C.Touch) : Prop :=
+  ∃ t₀, H p t₀ ∧ Older t₀ t
+
+/-- The node at position `p` of `e` makes accesses (`occs`), and may
+write if `t` is a write. -/
 def MadeAt (e : Expr) (p : List Nat) (t : C.Touch) : Prop :=
   ∃ o ∈ occs e, o.pos = p ∧ (t.write = true → o.write = true)
 
-/-- A pair of touches the enumeration covers: two positions it lists, in
-either order, at which they may have been made. -/
-def Covers (e : Expr) (x y : C.Touch) : Prop :=
-  ∃ p q, ((p, q) ∈ pairs e ∨ (q, p) ∈ pairs e) ∧ MadeAt e p x ∧ MadeAt e q y
+/-- The touches `x` and `y` of the operands `i` and `j` of the node at
+position `P` of `e` were made (`ProducedAt`) at two positions below
+those operands that the enumeration pairs, in either order. -/
+def CoversSib (e : Expr) (H : List Nat → C.Touch → Prop) (P : List Nat) (i j : Nat) (x y : C.Touch) :
+    Prop :=
+  ∃ p q, ((P ++ i :: p, P ++ j :: q) ∈ pairs e ∨ (P ++ j :: q, P ++ i :: p) ∈ pairs e) ∧
+    ProducedAt H (P ++ i :: p) x ∧ ProducedAt H (P ++ j :: q) y ∧
+    MadeAt e (P ++ i :: p) x ∧ MadeAt e (P ++ j :: q) y
+
+/-- The touch `x` of the operand `i` of the node at position `P` of `e`
+was made at a position below that operand which the enumeration pairs
+with the node's own access `t`. -/
+def CoversOwn (e : Expr) (H : List Nat → C.Touch → Prop) (P : List Nat) (i : Nat) (t x : C.Touch) :
+    Prop :=
+  ∃ q, (P, P ++ i :: q) ∈ pairs e ∧ ProducedAt H (P ++ i :: q) x ∧ MadeAt e P t ∧
+    MadeAt e (P ++ i :: q) x
 
 end VerifiedCC.Frontend.Slice

@@ -50,10 +50,14 @@ classification of a frozen unit's system files
 `intake`, `Slice.intake` with them; *The classification of a frozen
 unit's files* below). Another is the classifier of pairs of accesses
 (`Frontend/UnionAdmit.lean`: the designations of a full expression's
-accesses and their referents, the pairs the semantics compares, and
-`classify`; ledger 188 H), which the intake does not use yet, with its
-soundness (`classify_sound`) and the enumeration's coverage
-(`covers_sib`, `covers_own`) proved in `VerifiedCC/Frontend/`. The library imports nothing from the compiler, the proofs, the driver or the tests:
+accesses and their syntactic referents, the candidate pairs of accesses
+the semantics may compare, and `classify`; ledger 188 H), which the
+intake does not use yet. Its soundness (`classify_sound`) and the
+enumeration's coverage are proved in `VerifiedCC/Frontend/`: for a
+covered full expression, the touches of positive size that the
+unsequenced-access checks compare were made at positions the
+enumeration pairs (`CoversSib`, `CoversOwn`, over the history of
+`ExprReachH`). The library imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
 checks that every module of its elaborated import closure is owned by the specification or by a declared
 dependency (an allowlist: the packages of `lake-manifest.json` and the
