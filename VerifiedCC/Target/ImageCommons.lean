@@ -882,17 +882,25 @@ def rangesOfList (xs : List (Nat × Nat)) : Array (Nat × Nat) :=
 
 /-- The evidence pieces' nonempty extents, sorted by start, with the
 component of each by its start; refused if two overlap
-(`commonInputSection`), so an address lies in at most one, the last
-starting at or below it (`lastAtOrBelow`). -/
-def evidenceExtents (evPieces : List (List (Nat × Nat × SecKind × List (Label × Nat)))) :
+(`commonInputSection`, naming both input sections by `ident`: a
+component and a piece's start give its input and section name), so an
+address lies in at most one, the last starting at or below it
+(`lastAtOrBelow`). -/
+def evidenceExtents (ident : Nat → Nat → String × String)
+    (evPieces : List (List (Nat × Nat × SecKind × List (Label × Nat)))) :
     Except Problem (Array (Nat × Nat) × Std.HashMap Nat Nat) := do
-  let xs := evPieces.zipIdx.flatMap fun (ps, j) => ps.filterMap fun (a, sz, _, _) =>
-    if 0 < sz then some (a, a + sz, j) else none
-  let sorted : Array (Nat × Nat × Nat) := (sortByFast (·.1) xs).toArray
+  let xs := evPieces.zipIdx.flatMap fun (ps, j) => ps.filterMap fun (a, sz, _, ls) =>
+    if 0 < sz then some (a, a + sz, j, (ls.head?.map (·.1)).getD "") else none
+  let sorted : Array (Nat × Nat × Nat × Label) := (sortByFast (·.1) xs).toArray
   for i in [1:sorted.size] do
-    if sorted[i]!.1 < sorted[i - 1]!.2.1 then
-      throw (.commonInputSection "" "" s!"two evidence sections overlap at {Elf.hex sorted[i]!.1}")
-  pure (sorted.map fun (a, b, _) => (a, b), sorted.foldl (fun m (a, _, j) => m.insert a j) {})
+    let (a, _, j, n) := sorted[i]!
+    let (a', _, j', n') := sorted[i - 1]!
+    if a < sorted[i - 1]!.2.1 then
+      let (o, sn) := ident j a
+      let (o', sn') := ident j' a'
+      throw (.commonInputSection o n
+        s!"its section {sn} at {Elf.hex a} overlaps {o'}'s section {sn'} (of {n'}) at {Elf.hex a'}")
+  pure (sorted.map fun (a, b, _) => (a, b), sorted.foldl (fun m (a, _, j, _) => m.insert a j) {})
 
 /-- **The model of a link with commons** (section 5.2): the placed units,
 the evidence components, the opaque component (today's foreign pieces
@@ -915,7 +923,12 @@ def modelCommons (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (cont
   let k := units.length
   let evOccs := (g.assoc.filter (k ≤ ·.1)).filterMap fun (_, o) => byOcc[o]?
   let evPieces ← (evOccs.mapM fun o => evidencePieces R g (rowsByOcc.getD o.occ []) o).mapError ([·])
-  let (evArr, evStart) ← (evidenceExtents evPieces).mapError ([·])
+  -- An evidence piece's input and section name, for the overlap refusal.
+  let ident (j a : Nat) : String × String := match evOccs[j]? with
+    | some o => (o.name, (((List.range o.secs.length).find? fun i =>
+        (g.placed[(o.occ, i)]?).map (·.1) == some a).bind (o.secs[·]?)).elim "" (·.name))
+    | none => ("", "")
+  let (evArr, evStart) ← (evidenceExtents ident evPieces).mapError ([·])
   let sizes : Std.HashMap Label Nat := ofFirst g.allocSizes
   let allocIvs := g.bases.filterMap fun (n, b) => (sizes[n]?).map fun s => (b, b + s)
   let allocRanges := rangesOfList allocIvs
