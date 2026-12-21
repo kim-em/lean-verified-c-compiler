@@ -35,7 +35,7 @@ def fTy : FunType := .mk intTy [intTy] false true
 
 /-- `1 / x`. -/
 def divNode : ExprNode :=
-  .arith .div (.signed 32) (ex (.intConst 1)) (ex (.conv .lvalue (.mk (.var (.local "x")) intTy .lvalue default) false false)) false
+  .arith .div (.signed 32) (ex (.intConst 1)) (ex (.conv .lvalue (.mk (.var (.local "x")) intTy .lvalue default) false false [])) false
 
 def divBody : FunctionBody := { params := #[param "x"], locals := #[], body := .ret (some (ex divNode)) }
 
