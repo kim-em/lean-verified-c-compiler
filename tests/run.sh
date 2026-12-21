@@ -84,10 +84,9 @@ fi
 run_sh_areas=" "; for e in "${area_list[@]}"; do run_sh_areas+="${e%%:*} "; done
 readonly run_sh_areas  # area() reads it; a block reusing the name fails at once
 area() {
-  case $run_sh_areas in
-    *" $1 "*) ;;
-    *) echo "run.sh: area '$1' is not in area_list" >&2; kill -TERM "$$"; exit 2 ;;
-  esac
+  if [ $# -ne 1 ] || [[ ! $1 =~ ^[a-z-]+$ ]] || [[ $run_sh_areas != *" $1 "* ]]; then
+    echo "run.sh: area '$*' is not in area_list (one listed name)" >&2; kill -TERM "$$"; exit 2
+  fi
   [ "$only_set" = 0 ] && return 0
   local a; for a in "${only_areas[@]}"; do [ "$a" = "$1" ] && return 0; done
   return 1

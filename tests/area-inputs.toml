@@ -46,7 +46,10 @@
 #             docstring lists them: the executables, the `lake build`
 #             targets of the scripts, the imports of tests/ and scripts/
 #             Lean files and of Lean text in a script, the modules and
-#             .lean paths a script names);
+#             .lean paths a script names; the scripts are those under
+#             tests/ and every script they mention; a crude self-test
+#             detector checks that the scan classifies every lake, lean,
+#             .lean, import, LEAN_PATH and script name in them);
 #   lean_paths
 #             globs of .lean files that are inputs even outside the closure;
 # Three rules hold whatever an entry says: any change to tests/run.sh
@@ -65,14 +68,14 @@
 [[check]]
 name = "build"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", ".github/**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", ".github/**"]
 
 # scripts/check-axioms.sh: the theorems' axioms, after the build, so the
 # build's inputs and the script's lists.
 [[check]]
 name = "ax"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", ".github/**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", ".github/**"]
 
 # scripts/statement-deps.sh: the constants the statements depend on, in the
 # import closure of the theorem lists' modules and of the tool's own
@@ -82,7 +85,7 @@ exclude = ["**/*.md", "tests/statement-deps/**", ".github/**"]
 [[check]]
 name = "deps"
 paths = ["**"]
-exclude = ["**/*.md", ".github/**"]
+exclude = ["*.md", "docs/**/*.md", ".github/**"]
 closure_lists = ["scripts/main-theorems.txt", "scripts/main-statements.txt"]
 closure_files = ["scripts/StatementDeps.lean"]
 
@@ -98,7 +101,7 @@ closure_files = ["scripts/StatementDeps.lean"]
 [[check]]
 name = "mct"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**"]
 include = ["docs/design/MUTATIONS.md", "**/*.lean"]
 
 # The documents' anchors (scripts/doc_anchors.py): it scans every Markdown
@@ -118,41 +121,44 @@ paths = ["**/*.md", "docs/**", "*", "scripts/doc_anchors.py"]
 # file under scripts/), and their own
 # scripts and fixtures. They read no Markdown document (checked by reading
 # the blocks and their sub-scripts, 21 Dec 2026), no golden file, and not
-# the mutation harness. Every other non-Lean file stays an input (and
+# the mutation harness. "The documents" are the Markdown files at the top
+# and under docs/ (`*.md`, `docs/**/*.md`): a Markdown file anywhere else
+# stays an input, as a directory inventory (a fixture directory, the
+# frozen kernel's, bench/embench's, the tracker's package samples) sees it. Every other non-Lean file stays an input (and
 # tests/run.sh always); a .lean file counts if it is in the closure.
 
 [[area]]
 name = "fixtures"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "separate-link"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "intake"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "driver"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "build-systems"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
@@ -164,7 +170,7 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 [[area]]
 name = "pipefail"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**"]
 include = ["**/*.sh"]
 closure_auto = true
 
@@ -182,7 +188,7 @@ paths = ["**"]
 [[area]]
 name = "tracker"
 paths = ["**"]
-exclude = ["**/*.md"]
+exclude = ["*.md", "docs/**/*.md"]
 include = ["docs/TRACKER.md", "docs/BENCHMARKS.md"]
 
 # The sample theorems' checks (scripts/tracker/theorem-ast.py,
@@ -191,61 +197,61 @@ include = ["docs/TRACKER.md", "docs/BENCHMARKS.md"]
 [[area]]
 name = "theorems"
 paths = ["**"]
-exclude = ["**/*.md"]
+exclude = ["*.md", "docs/**/*.md"]
 
 [[area]]
 name = "link-image"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "unwind"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "visibility"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "emit"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "lines"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "debug"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "regalloc"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "bench"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
@@ -256,26 +262,26 @@ lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 [[area]]
 name = "workflows"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**"]
 closure_auto = true
 
 [[area]]
 name = "lake"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "difftest"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 [[area]]
 name = "abi"
 paths = ["**"]
-exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
