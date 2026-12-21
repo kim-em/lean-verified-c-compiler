@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.VolFree
 import VerifiedCC.Proof.Lower.SliceFactsCheck
+import VerifiedCC.Proof.Lower.PathTyped
 
 /-!
 # The admission predicate of the volatility proofs
@@ -25,10 +26,14 @@ objects of static storage duration:
   non-volatile ones;
 * no incomplete entry of the composite table lists members (`inc`), so
   that compatible declarations across units agree on the volatile bits
-  (`VolFree.noVolTy_compat`).
+  (`VolFree.noVolTy_compat`);
+* every member access of a definition's body whose operand is rooted at
+  a used global with a volatile part has an operand of a structure or
+  union type (`paths`, `MemberTyped`; c-2a-ii settled item 26).
 
 Today's intake refuses every volatile global, so `admit_of_intake` gives
-each one the first case.
+each one the first case, and `paths` holds as no used global has a
+volatile part.
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -48,6 +53,10 @@ structure Admit (p : Program) : Prop where
     WellTyped.Good p.composites g.type ∨ hasVolatile g.type = true
   /-- No incomplete entry of the table lists members. -/
   inc : ∀ e ∈ p.composites.toList, e.complete = false → e.members = #[]
+  /-- The member paths of the bodies are typed where the root is
+  volatile (`MemberTyped`), in every linked program with `p` as unit `u`. -/
+  paths : ∀ (L : C.Linked) (u : Nat), L.units[u]? = some p → ∀ d ∈ p.functions.toList, ∀ b,
+    d.body = some b → ∀ e ∈ stmtMems b.body, MemberTyped L u e
 
 open VolFree in
 /-- **The intake admits**: a unit of the slice, at either flag, satisfies
@@ -56,5 +65,11 @@ theorem admit_of_intake {fl : Bool} {p : Program} (h : Frontend.Slice.InSliceAt 
   objs _ hd _ hb v hv := noVolTy_good (def_vars_good h hd hb v hv)
   globals _ hg hk := .inl (global_good h hg hk)
   inc := SliceCheck.check_incompleteAt h
+  paths L u hL _ _ _ _ _ _ s _ P g _ hP hu hg hv := by
+    rw [hL] at hP; cases hP
+    have hs : (g.symbol == s) = true := List.find?_some (p := fun x : GlobalVar => x.symbol == s) hg
+    have hm := List.mem_of_find?_eq_some hg
+    have := (global_good h hm (by simp_all)).1
+    rw [this] at hv; cases hv
 
 end VerifiedCC.Proof.Lower

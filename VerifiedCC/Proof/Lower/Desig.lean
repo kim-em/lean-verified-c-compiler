@@ -110,35 +110,7 @@ def VolDeclOK (m : C.Mem) : Prop :=
 
 /-! ### D2: the named lvalues -/
 
-mutual
-/-- The root variable of a named lvalue, through the nodes `namedObj`
-follows: a variable, a member, a dereference of a pointer `rootP` roots. -/
-def rootL : Ast.Expr → Option VarRef
-  | .mk (.var r) _ _ _ => some r
-  | .mk (.member e _ _) _ _ _ => rootL e
-  | .mk (.deref p _) _ _ _ => rootP p
-  | _ => none
-
-/-- The root variable of a pointer expression, through the nodes
-`ptrObj` follows: an array's decay, pointer arithmetic, `&*p`, `&e`, a
-conversion to a pointer type other than `toBool`, a comma expression's
-right operand, a `vlaBoundExpr`'s rest. It stops at a conversion to a
-type that is not a pointer, so at every pointer-to-integer conversion,
-and so an integer operand of an integer-to-pointer conversion has no
-root (c-2a-ii settled item 17): `ptrObj` gives such a node no object
-either (`ptrObj_root`). It stops at `toBool`, whose value is an integer
-whatever the node's type; a typed one is not of a pointer type
-(`ChainT`). -/
-def rootP : Ast.Expr → Option VarRef
-  | .mk (.conv .arrayDecay a _ _ _) _ _ _ => rootL a
-  | .mk (.ptrAdd p _ _ _) _ _ _ => rootP p
-  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => rootP p
-  | .mk (.addrOf e) _ _ _ => rootL e
-  | .mk (.conv k p _ _ _) ty _ _ => if isPtrTy ty && k != .toBool then rootP p else none
-  | .mk (.comma _ b) _ _ _ => rootP b
-  | .mk (.vlaBoundExpr _ _ b) _ _ _ => rootP b
-  | _ => none
-end
+-- `rootL` and `rootP` are in `PathTyped.lean`.
 
 mutual
 /-- **The typing facts of a root path** (`ChainT`), taken from the
