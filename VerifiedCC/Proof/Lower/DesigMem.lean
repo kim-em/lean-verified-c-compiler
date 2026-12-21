@@ -585,4 +585,73 @@ theorem globalTys_init {L : C.Linked} {m₀ : C.Mem} (hm : C.InitMem L m₀) : G
   obtain ⟨blk, hb, hi, -⟩ := hm.blocks b s hs
   exact ⟨blk, hb, blk, hi, rfl⟩
 
+open VolFree in
+/-- **D1 at startup** (`VolDeclOK`), for units each of which `Admit`s
+and that link (`Linked.WF`), from a valid startup memory (`InitMem`), as
+`novol_init_of`: a function's block and the environment's own storage
+have no declared type, a string literal's is an array of characters; a
+unit's object is a kept global (`Admit.globals`); an object no unit
+defines has the declared type of one of its declarations, compatible
+with a kept one (`kept_decl`, `Linked.WF.sameObjType`): with no volatile
+part itself, a `Good` kept one gives it no volatile bit
+(`noVolTy_compat`, with `Admit.inc` of its own unit), and a kept one
+with a volatile part would give it one (`compat_transfer`). -/
+theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
+    (hA : ∀ (u : Nat) P, L.units[u]? = some P → Admit P) (hm : C.InitMem L m₀) : VolDeclOK m₀ := by
+  intro b blk O hb hO
+  by_cases hs : b < L.syms.length
+  · obtain ⟨blk', hb', hib, -⟩ := hm.blocks b _ (List.getElem?_eq_getElem hs)
+    rw [hb] at hb'; cases hb'
+    have hsym : L.syms[b] ∈ L.syms := List.getElem_mem hs
+    cases hib with
+    | fnUnit _ _ _ _ _ hty => rw [hty] at hO; cases hO
+    | fnEnv _ _ _ _ _ _ hty => rw [hty] at hO; cases hO
+    | @objUnit u g n bs _ hd _ _ _ _ _ _ _ hty =>
+      have hmem : (u, g) ∈ L.objDefs L.syms[b] := by rw [hd]; exact List.mem_singleton_self _
+      obtain ⟨hdecl, hdef⟩ := List.mem_filter.1 (VerifiedCC.C.mem_keepFirstCommon hmem)
+      obtain ⟨P, hP, hg⟩ := objDecls_mem hdecl
+      rw [hty] at hO; cases hO
+      rcases (hA _ _ hP).globals g hg (Bool.or_eq_true_iff.2 (.inl hdef)) with hgood | hv
+      · refine .inl (IR.NoVolTy.block ?_)
+        rw [hty]
+        have : WellTyped.Good (L.comps u) g.type := by rw [CStep.comps_of_unit hP]; exact hgood
+        exact noVolTy_good this _ _ _
+      · exact .inr hv
+    | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
+      obtain ⟨d, hd, hdty, -⟩ := hdt
+      rw [hdty] at hO; cases hO
+      cases hvd : hasVolatile d.2.type with
+      | true => exact .inr rfl
+      | false =>
+        refine .inl (IR.NoVolTy.block ?_)
+        rw [hdty]
+        obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
+        obtain ⟨P₁, hP₁, -⟩ := objDecls_mem hd
+        rcases (hA _ _ hP₀).globals _ hg₀ hk₀ with hgood | hv
+        · have hgood : WellTyped.Good (L.comps d₀.1) d₀.2.type := by rw [CStep.comps_of_unit hP₀]; exact hgood
+          obtain ⟨hcvr, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀
+          have hq := congrArg Quals.volatile hcvr
+          refine noVolTy_compat (b := d₀.2.type) hR ?_ hq hty hgood _ _ _
+          intro c e hce hcomp
+          rw [CStep.comps_of_unit hP₁] at hce
+          exact (hA _ _ hP₁).inc e (Array.mem_toList_iff.2 (Array.mem_of_getElem? hce)) hcomp
+        · obtain ⟨hcvr, R, -, -, hty⟩ := hwf.sameObjType _ hsym d₀ hd₀ d hd
+          have hq := congrArg Quals.volatile hcvr
+          have := (compat_transfer hq hty hvd).1
+          rw [hv] at this; cases this
+  · by_cases hss : b < L.syms.length + L.strs.length
+    · obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hs)
+      have hlt : i < L.strs.length := Nat.lt_of_add_lt_add_left hss
+      obtain ⟨blk', hb', -, -, -, -, hty⟩ := hm.strs i _ (List.getElem?_eq_getElem hlt)
+      rw [hb] at hb'; cases hb'
+      refine .inl (IR.NoVolTy.block ?_)
+      rw [hty]
+      exact C.VolFree.noVolTy_nil (fun _ => False) (fun _ _ h => h.elim) (by simp [C.strTy, C.hasVolatile])
+        (by simp [C.strTy, C.topComps]) _ _ _
+    by_cases hn : b < m₀.next
+    · obtain ⟨blk', hb', hst⟩ := hm.envStatic b (Nat.le_of_not_lt hss) hn
+      rw [hb] at hb'; cases hb'
+      rw [hst.2.2.2.2.2.2] at hO; cases hO
+    · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
+
 end VerifiedCC.Proof.Lower

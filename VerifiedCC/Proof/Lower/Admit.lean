@@ -16,7 +16,9 @@ objects of static storage duration:
 * no parameter or automatic object of a definition has a volatile part
   (`objs`: no volatile bit, `TyNoVol`), so a block of a scope never has a
   volatile byte;
-* a global the unit defines, or declares and uses, has no volatile bit, or
+* a global the unit defines, or declares and uses, has a type with no
+  volatile part in its composite closure (`WellTyped.Good`: its structures
+  and unions complete and with no volatile member, to any depth), or
   its type has a volatile part (`C.hasVolatile`: a volatile-qualified type
   or an array of volatile elements), so it is volatile throughout
   (`VolWhole.sub_volatile`): no global has volatile members beside
@@ -39,9 +41,11 @@ structure Admit (p : Program) : Prop where
   /-- No parameter or automatic object of a definition has a volatile bit. -/
   objs : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b →
     ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, TyNoVol p.composites v.type
-  /-- A kept global has no volatile bit, or is volatile throughout. -/
+  /-- A kept global has a `Good` type (so no volatile bit, also through a
+  compatible declaration of another unit, `VolFree.noVolTy_compat`), or
+  is volatile throughout. -/
   globals : ∀ g ∈ p.globals.toList, (g.status != .declaration || (usedSyms p).contains g.symbol) = true →
-    TyNoVol p.composites g.type ∨ hasVolatile g.type = true
+    WellTyped.Good p.composites g.type ∨ hasVolatile g.type = true
   /-- No incomplete entry of the table lists members. -/
   inc : ∀ e ∈ p.composites.toList, e.complete = false → e.members = #[]
 
@@ -50,7 +54,7 @@ open VolFree in
 `Admit`. -/
 theorem admit_of_intake {fl : Bool} {p : Program} (h : Frontend.Slice.InSliceAt fl p) : Admit p where
   objs _ hd _ hb v hv := noVolTy_good (def_vars_good h hd hb v hv)
-  globals _ hg hk := .inl (noVolTy_good (global_good h hg hk))
+  globals _ hg hk := .inl (global_good h hg hk)
   inc := SliceCheck.check_incompleteAt h
 
 end VerifiedCC.Proof.Lower
