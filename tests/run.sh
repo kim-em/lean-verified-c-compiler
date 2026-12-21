@@ -4731,11 +4731,12 @@ for d in -D__GCC_IEC_559=2 -U__GCC_IEC_559 -U__STDC_NO_THREADS__ "-D __STDC_NO_V
   else grep -q "says what the verified subset leaves out" "$out/s1.err" \
     && pass "intake: $d (a profile macro) is refused" || fail "intake: $d: $(head -3 "$out/s1.err")"; fi
 done
-# A -D of _FORTIFY_SOURCE with -D__OPTIMIZE__ is refused with C input:
-# glibc would fortify the library calls (c17-1137-1, Frontend.fortifyArg?).
+# A -D of _FORTIFY_SOURCE with a -D of __OPTIMIZE__ is refused with C
+# input, conservatively, whatever the values (c17-1137-1,
+# Frontend.fortifyArg?): the driver's diagnostic.
 if "$cc" -fsyntax-only -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2 "$out/prof/m.c" 2>"$out/s1.err"; then
   fail "intake: -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2 must be refused"
-else grep -q "'-D_FORTIFY_SOURCE=2' with '-D__OPTIMIZE__' is not supported with C input" "$out/s1.err" \
+else grep -q "'-D_FORTIFY_SOURCE=2' with a -D of __OPTIMIZE__ is not supported with C input" "$out/s1.err" \
   && pass "intake: a -D of _FORTIFY_SOURCE with -D__OPTIMIZE__ is refused" || fail "intake: fortify: $(head -3 "$out/s1.err")"; fi
 if "$cc" -fsyntax-only -D_FORTIFY_SOURCE=2 "$out/prof/m.c" 2>"$out/s1.err"; then
   pass "intake: -D_FORTIFY_SOURCE=2 alone is accepted (glibc does not fortify without __OPTIMIZE__)"
@@ -4750,11 +4751,18 @@ printf 'int x __asm__("_end");\nint main(void) { return x; }\n' > "$out/ldassign
 printf 'static int x __asm__("_edata") = 5;\nint main(void) { return x != 5; }\n' > "$out/ldassign/s.c"
 for n in d t; do
   if "$cc" -c "$out/ldassign/$n.c" -o "$out/ldassign/$n.o" 2>"$out/s1.err"; then fail "ldassign: $n.c must be refused"
-  else grep -q "GNU ld's linker script assigns over any definition" "$out/s1.err" \
+  else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
     && pass "ldassign: a definition of an ld-assigned symbol ($n.c) is refused" || fail "ldassign: $n.c: $(head -3 "$out/s1.err")"; fi
 done
+if "$cc" --emit-c-unit="$out/ldassign/d.c" -o "$out/ldassign/d.s" 2>"$out/s1.err"; then fail "ldassign: --emit-c-unit of d.c must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: --emit-c-unit of d.c is refused" || fail "ldassign: --emit-c-unit: $(head -3 "$out/s1.err")"; fi
+printf 'extern int x __asm__("_edata");\nint f(void) { return x; }\n' > "$out/ldassign/r.c"
+if "$cc" -c "$out/ldassign/r.c" -o "$out/ldassign/r.o" 2>"$out/s1.err"; then
+  pass "ldassign: a reference to an ld-assigned name (r.c) is not refused by the gate"
+else fail "ldassign: r.c: $(head -3 "$out/s1.err")"; fi
 if "$cc" -Wl,-z,lazy "$out/ldassign/d.c" -o "$out/ldassign/d" 2>"$out/s1.err"; then fail "ldassign: d.c linked -z lazy must be refused"
-else grep -q "GNU ld's linker script assigns over any definition" "$out/s1.err" \
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
   && pass "ldassign: d.c linked -z lazy (no image check) is refused" || fail "ldassign: -z lazy: $(head -3 "$out/s1.err")"; fi
 if "$cc" "$out/ldassign/s.c" -o "$out/ldassign/s" 2>"$out/s1.err" && "$out/ldassign/s"; then
   pass "ldassign: a static object named _edata is the unit's own"

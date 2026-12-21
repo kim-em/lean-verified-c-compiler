@@ -173,10 +173,10 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden settings.optLevel settings.debugLines settings.debugPrefixMap p) with
     | .ok (obj, asm) =>
       recordOutcomes ref i.path false obj
-      -- A hidden library or reserved name is refused (issue #245).
-      if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
-      -- A definition GNU ld's script assigns over (issue #984).
+      -- A definition of a name GNU ld assigns or makes (issue #984),
+      -- then a hidden library or reserved name (issue #245).
       if let some n := CUnit.ldAssignedSymbol obj then die (CUnit.ldAssignedRefusal i.path n)
+      if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
       let rd ← CUnit.recordOf i.path o settings.optLevel tag asm
       -- A mapped name the assembler's compilation-directory rule would map
       -- again (`compDirFileRefusal?`): the file table's, and the unit's

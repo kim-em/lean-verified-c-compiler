@@ -81,9 +81,9 @@ or `-U` of a macro that the frontend's force-included feature header
 defines (`__has_builtin`, `__has_feature`, `__has_extension` and its
 `__lean_cfront_has_builtin_…` table, `frontendFeatureMacros`): the header
 is read after the command line and would override it. So is a `-D` of
-`_FORTIFY_SOURCE` beside a `-D` of `__OPTIMIZE__` (`fortifyArg?`): glibc
-would fortify the library calls, whose checks abort some calls C17
-defines. The dependency
+`_FORTIFY_SOURCE` beside a `-D` of `__OPTIMIZE__`, whatever their values
+(`fortifyArg?`), conservatively: with both positive, glibc fortifies the
+library calls, whose checks abort some calls C17 defines. The dependency
 file (`-MD`, `-MMD`, `-MF`, ...) is written from the files this
 preprocessing reads (`Intake.reads`; `Driver/DepFile.lean`, issue #540);
 `-save-temps`' `.i` and `-H`'s include tree come from the host
@@ -386,12 +386,12 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
     throw (rejectMsg "-ffreestanding" "lean-c-frontend predefines __STDC_HOSTED__ as 1 (a hosted implementation), so C input would be checked as another translation unit than -ffreestanding selects")
   if let some (a, n) := macroArgIn? profileMacroNames o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: '{n}' says what the verified subset leaves out (Annex F, C17 6.10.8.3), which lean-cc sets itself for both preprocessing passes"
-  if let some a := fortifyArg? o.cppArgs.toList then
-    throw s!"lean-cc: '{a}' with '-D__OPTIMIZE__' is not supported with C input: glibc's <features.h> then fortifies the library calls (printf becomes __printf_chk), and glibc's checks abort some calls C17 defines (a '%n' through a writable format at level 2, C17 7.21.6.1p8; docs/design/HARDENING.md)"
   if let some (f, v) := lineBreakOperand? o.cppArgs.toList then
     throw s!"lean-cc: {f} '{v.replace "\n" "\\n" |>.replace "\r" "\\r"}': a newline or carriage return in a macro operand is not supported with C input (gcc's preprocessor reads the operand as lines and lean-c-frontend does not, so the two can read it differently)"
   if let some v := (undefOperands o.cppArgs.toList).find? (macroOperandName · == "") then
     throw (badUndef v)
+  if let some a := fortifyArg? o.cppArgs.toList then
+    throw s!"lean-cc: '{a}' with a -D of __OPTIMIZE__ is not supported with C input, whatever their values: with both positive, glibc's <features.h> fortifies the library calls, and its checks abort some calls C17 defines (at level 2, a '%n' in a writable format, C17 7.21.6.1p8; docs/design/HARDENING.md), so lean-cc refuses the pair"
   -- An unterminated comment after the name, which gcc refuses (#187's
   -- eighteenth review).
   -- C23's digit separators by the dialect (#187's twenty-seventh review;

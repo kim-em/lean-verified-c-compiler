@@ -200,11 +200,12 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc.2
-  | .logNot e, _, _, _, _, hl, hc | .addrOf e, _, _, _, _, hl, hc => by
+  | .logNot e, _, _, _, _, hl, hc => by
     simp only [checkNode] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc
   | .incDec _ _ e _ _ _, _, _, _, _, hl, hc | .ptrIncDec _ _ e _, _, _, _, _, hl, hc
+  | .addrOf e, _, _, _, _, hl, hc
   | .deref e _, _, _, _, _, hl, hc | .member e _ _, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl

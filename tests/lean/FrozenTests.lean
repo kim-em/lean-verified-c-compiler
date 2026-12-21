@@ -611,7 +611,7 @@ def boundSrc (extra : Nat) : String :=
 -- A definition of a symbol GNU ld's script assigns (`_edata`) is refused
 -- (issue #984, `CUnit.ldAssignedGate`); a static one is the unit's own.
 #guard match compileScp "int x __asm__(\"_edata\") = 5;\nint f(void) { return x; }\n" false with
-  | .error e => (e.splitOn "GNU ld's linker script assigns over any definition").length == 2
+  | .error e => (e.splitOn "a name lean-cc reserves because GNU ld may assign it").length == 2
   | .ok _ => false
 #guard (compileScp "static int x __asm__(\"_edata\") = 5;\nint f(void) { return x; }\n" false).toOption.isSome
 -- The profile's edition is the manifest dialect's: C99 for `c99`, C17

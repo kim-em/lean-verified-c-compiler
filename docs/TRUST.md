@@ -3954,20 +3954,26 @@ executable `lean-cc` produces from C is checked, or the build fails.
 
 A link outside the check's scope gets no comparison of the image with
 the units, so a disagreement only the image check finds would go
-unreported there. One such is known and refused at every compile
-instead (issue #984): a definition, not local, of a symbol GNU ld's
-default scripts assign over any definition (`C.ldAssigned`: `_edata`,
-`_end`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`,
-`__GNU_EH_FRAME_HDR`). In a plain link the source semantics gives
-`int x __asm__("_edata") = 5;` its own block (`C.Linked.ResolveOK.ldAssign`
-applies only to links that are not plain), so `return x;` is 5 there,
-while ld's assignment wins and the executable returns 0. A checked link
-refuses the image (a decoder displacement mismatch); a `-z lazy` or
-`-static` link made one before this refusal. The driver refuses an
-object that defines such a symbol (`CUnit.ldAssignedSymbol`, in
-`compileToAsm` and `Frozen.compile`, the paths that make an object), so
-no lean-cc object, and no link of one, has it. The fix in the source
-semantics is #984's (`Linked.WF` refusing the definition for every link).
+unreported there. One such is known, and is refused at compile time instead
+(issue #984). It is a definition, not local, of a name GNU ld may assign or
+make itself (`C.ldAssigned`). The default scripts assign `__bss_start`,
+`_edata` and `_end` over any definition. ld makes `_DYNAMIC`,
+`_GLOBAL_OFFSET_TABLE_` and `__GNU_EH_FRAME_HDR` in some links, and there
+the outcome depends on the link. In a plain link the source semantics
+gives `int x __asm__("_edata") = 5;` its own block
+(`C.Linked.ResolveOK.ldAssign` applies only to links that are not plain),
+so `return x;` is 5 there. In a hosted dynamically linked executable,
+ld's assignment wins and the program returns 0. A checked link refuses
+that image (a decoder displacement mismatch). Before the refusal, a link
+with effective `-z lazy` made the executable with only the "not checked"
+note. The driver refuses an object that defines such a name
+(`CUnit.ldAssignedSymbol`) on every path that compiles fresh C or a
+frozen AST to code: `compileToAsm`, `Frozen.compile`, and `compileC` and
+`compileCSrc`, the latter two for `--emit-c-unit` and the standalone
+check. So no object or assembly that lean-cc makes now has such a
+definition. An object made before the refusal, or by another compiler,
+is not covered. The fix in the source semantics is #984's (`Linked.WF`
+refusing the definition for every link).
 
 A recorded unit a `--gc-sections` link discarded whole is no unit of the
 checked program: once the discard is established (with a retained local

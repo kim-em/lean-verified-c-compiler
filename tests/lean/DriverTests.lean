@@ -1073,10 +1073,11 @@ theorem profile_macros : True := by
   trivial
 
 /-- A `-D` of `_FORTIFY_SOURCE` beside a `-D` of `__OPTIMIZE__`, joined or
-separate, in either order and whatever the values, is refused
-(`fortifyArg?`): glibc's `<features.h>` would fortify the library calls,
-whose checks abort some calls C17 defines (docs/C-SEMANTICS.md,
-`c17-1137-1`). Either alone, or a `-U`, is not. -/
+separate, in either order and whatever the values, a later `-U`
+included, is refused (`fortifyArg?`), conservatively: with both positive,
+glibc's `<features.h>` fortifies the library calls, whose checks abort
+some calls C17 defines (docs/C-SEMANTICS.md, `c17-1137-1`). Either
+alone is not. -/
 theorem fortify_refused : True := by
   run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "x.c"]) (some true)
   run_tac expectEq (macroRefused ["-D", "_FORTIFY_SOURCE", "-D", "__OPTIMIZE__", "x.c"]) (some true)
@@ -1084,6 +1085,7 @@ theorem fortify_refused : True := by
   run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE=2", "x.c"]) (some false)
   run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "x.c"]) (some false)
   run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-U_FORTIFY_SOURCE", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-U__OPTIMIZE__", "x.c"]) (some true)
   run_tac expectEq (fortifyArg? ["-D__OPTIMIZE__", "-D", "_FORTIFY_SOURCE=2"]) (some "-D_FORTIFY_SOURCE=2")
   trivial
 

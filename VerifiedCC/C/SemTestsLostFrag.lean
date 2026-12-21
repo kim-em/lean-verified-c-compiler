@@ -554,7 +554,7 @@ theorem snap_unplaced_any (v : BitVec 8) : bndDeadU.SnapOK (fun a => if a = 0x10
   have : bndDeadU.intByte (savedShared.contents (0x1010 - 0x1010)) = none := by decide +kernel
   rw [this] at hw; cases hw
 
-/-! ### A byte of a live pointer in shared memory (`c17-143`, the live case)
+/-! ### A byte of a live pointer in shared memory (`c17-1137-2`, the live case of `c17-143`)
 
 `int x = 0; int *p = &x; __builtin_memcpy(&saved, &p, 1); host(&saved);`
 with `x` still live: C17 gives `saved` the determinate first byte of
@@ -573,13 +573,16 @@ def liveU : Mem :=
       else none,
     next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-/-- `x` is live and unreachable by the environment: the lone byte in the
-shared `saved` does not reach it. -/
-theorem live_unreachable : liveU.isAlive 2 ∧ ¬ liveU.Reachable [] 2 := by
-  refine ⟨⟨_, rfl, rfl⟩, ?_⟩
-  rintro ⟨-, ⟨blk, hb, he⟩ | ⟨v, hv, -⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩
+/-- `x` is live, `saved` is a live shared object at `0x1010`, and `x` is
+unreachable by the environment from the call's root `&saved`: the lone
+byte in the shared `saved` does not reach it. -/
+theorem live_unreachable : liveU.isAlive 2 ∧ liveU.SharedAt 0x1010 1 savedShared 0x1010 ∧
+    ¬ liveU.Reachable [.ptr (.blk 1 0)] 2 := by
+  refine ⟨⟨_, rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
+  rintro ⟨-, ⟨blk, hb, he⟩ | ⟨v, hv, hr⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩
   · simp [liveU, objN] at hb; subst hb; simp at he
-  · simp at hv
+  · simp only [List.mem_singleton] at hv; subst hv
+    rcases hr with ⟨o, h⟩ | ⟨b₁, b₂, i, h, -⟩ <;> simp [Mem.norm] at h
   · rcases b' with _ | _ | _ | b' <;> simp [liveU, savedShared, objN] at hb' <;> subst hb' <;> simp at hi
 
 /-- **The shared view masks the byte**: no value at `saved`'s address. -/
