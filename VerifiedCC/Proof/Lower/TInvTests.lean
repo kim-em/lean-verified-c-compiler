@@ -43,7 +43,7 @@ example : condTy true oneD = true ∧ condTy false oneD = false := by decide
 
 /-- `while (1.0) ;` as a continuation: typed at `true`, not at `false`. -/
 example : TypedKAt ctxPv voidTy true (.loopWhile oneD .null .stop) :=
-  ⟨by decide, by decide, by decide, trivial⟩
+  ⟨by decide +kernel, by decide +kernel, by decide +kernel, trivial⟩
 
 example : ¬ TypedK ctxPv voidTy (.loopWhile oneD .null .stop) := fun h => by
   have h₁ : Typed.expr ctxPv oneD = true := h.1
@@ -53,14 +53,14 @@ example : ¬ TypedK ctxPv voidTy (.loopWhile oneD .null .stop) := fun h => by
 flag (`stmt_while`, which `TInvAt.cstep`'s `while` step uses), its
 condition floating. -/
 example : TypedCAt ctxPv voidTy true (.src oneD) (.whileCond oneD .null) :=
-  stmt_while (fl := true) (by decide)
+  stmt_while (fl := true) (by decide +kernel)
 
 /-- `return 1.0;` in a `double` function: what is done with the value is
 typed at `true`, and the `return` is refused at `false`. -/
 example : TypedCAt ctxPv dblTy true (.src oneD) .ret := by
-  intro e₀ h; cases h; decide
+  intro e₀ h; cases h; decide +kernel
 
-example : Typed.stmt ctxPv dblTy (.ret (some oneD)) = false := by decide
+example : Typed.stmt ctxPv dblTy (.ret (some oneD)) = false := by decide +kernel
 
 /-- `dblUnit` has the typing facts at `true`. -/
 theorem dblUnit_typedAt : ∀ P ∈ [dblUnit], TypedAt true P := by
@@ -96,10 +96,13 @@ def dblAct : C.Act :=
 /-- The full expression `-1.0`, unevaluated, of `dblAct`, discarded:
 typed at `true`, not at `false`. -/
 theorem negOne_tinv (m : C.Mem) : TInvAt [dblUnit] true (.expr (.src negOne) .discard .stop dblAct [] m) :=
-  ⟨⟨dblUnit, rfl, .src (.inl (by decide)), trivial, trivial⟩, fun _ h => nomatch h⟩
+  ⟨.inl ⟨dblUnit, rfl, .src (.inl (by decide)), trivial, trivial⟩, fun _ h => nomatch h⟩
 
 example (m : C.Mem) : ¬ TInv [dblUnit] (.expr (.src negOne) .discard .stop dblAct [] m) := by
-  rintro ⟨⟨P, hP, ht, -⟩, -⟩
+  rintro ⟨⟨P, hP, ht, -⟩ | ⟨-, P, -, -, ⟨E, body, hp, hv, -⟩ | hp⟩, -⟩
+  rotate_left
+  · cases hp; simp [Stmt.voidStmtExpr?, negOne] at hv
+  · cases hp
   cases hP
   cases ht with
   | src h =>
@@ -134,6 +137,6 @@ example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
   rintro ⟨⟨P, hP, h, -⟩, -⟩
   rw [hu] at hP; cases hP
   have he : actY dblUnit a' = actY dblUnit dblAct := by simp [actY, hb, dblAct]
-  rw [he, hf] at h; revert h; decide
+  rw [he, hf] at h; revert h; decide +kernel
 
 end VerifiedCC.Proof.Lower.TInvTests

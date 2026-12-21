@@ -3359,7 +3359,7 @@ for f in "$root"/tests/intake/accept/*.c; do
   # among them, have eligible accesses too; the -O1 harness over every
   # fixture is PR 1b's), and float-arrays.c and float-quals.c, whose
   # floating element accesses (#869, #870) the same rules see.
-  case $n in const-left|ptr-scaled|float-arrays|float-quals)
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -3550,6 +3550,81 @@ if [ -x "$o/dyn" ]; then
   done
 else fail "accept-libc printf: no checked link to replay"; fi
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
+# An external old-style definition and another unit's prototype that does
+# not agree with its promoted parameter types (C17 6.7.6.3p15, 6.2.7p2):
+# the units do not link as C (C.Linked.WF.knrProto, the driver's link
+# check), for an empty identifier list against a parameter (`int f(int);`
+# against `int f() { ... }`) and for a K&R `int` parameter against a
+# prototype's `long`. tests/fixtures/knr-proto has prototypes that agree.
+o="$out/knr-proto-link"; mkdir -p "$o"
+printf 'int f(int);\nint main(void) { return f(1); }\n' > "$o/fa.c"
+printf 'int f() { return 0; }\n' > "$o/fb.c"
+printf 'int g(long);\nint main(void) { return g(1); }\n' > "$o/ga.c"
+printf 'int g(x) int x; { return x - 1; }\n' > "$o/gb.c"
+for pr in "fa fb" "ga gb"; do
+  set -- $pr
+  if "$cc" "$o/$1.c" "$o/$2.c" -o "$o/$1$2" 2>"$o/$1$2.err"; then
+    fail "knr-proto link: $1.c with $2.c must not link as C"
+  elif grep -q "the C units do not link: the declarations of '${1%a}' do not agree" "$o/$1$2.err" && [ ! -e "$o/$1$2" ]; then
+    pass "knr-proto link: $1.c with $2.c (a prototype that disagrees with an old-style definition) does not link as C"
+  else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
+done
+# Another unit's prototype against an external K&R definition whose
+# parameter the promotions change (C17 6.7.6.3p15: compatible only with
+# the promoted type). `int f(char);` or `int f(float);` against
+# `int f(c) char c;` / `int f(x) float x;` does not link as C
+# (DriverTests.link_compat_c17 pins C.Linked.WF.knrProto's refusal); the
+# intake refuses the definition before the link check, as a parameter
+# passed with another type. `int f(int);` against the `char` definition
+# is C: with the definition by gcc and the caller by lean-cc it runs as
+# gcc's. `int f(char *);` against `int f(p) char *p;` links and runs.
+printf 'int f(char);\nint main(void) { return f(3) - 4; }\n' > "$o/pca.c"
+printf 'int f(int);\nint main(void) { return f(3) - 4; }\n' > "$o/pia.c"
+printf 'int f(c) char c; { return c + 1; }\n' > "$o/pcb.c"
+printf 'int f(float);\nint main(void) { return f(3.0f) - 4; }\n' > "$o/pfa.c"
+printf 'int f(x) float x; { return (int)x + 1; }\n' > "$o/pfb.c"
+printf 'int f(char *);\nint main(void) { char s[] = "abc"; return f(s) - 98; }\n' > "$o/ppa.c"
+printf 'int f(p) char *p; { return p[1]; }\n' > "$o/ppb.c"
+for pr in "pca pcb" "pia pcb" "pfa pfb"; do
+  set -- $pr
+  if "$cc" "$o/$1.c" "$o/$2.c" -o "$o/$1$2" 2>"$o/$1$2.err"; then
+    fail "knr-proto link: $1.c with $2.c (a K&R parameter the promotions change) must be refused"
+  elif grep -q "a parameter of the function 'f' is passed with another type \[slice.function\]" "$o/$1$2.err" \
+       && [ ! -e "$o/$1$2" ]; then
+    pass "knr-proto link: $1.c with $2.c (a K&R parameter the promotions change) is refused"
+  else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
+done
+if gcc -std=c17 -O0 "$o/pia.c" "$o/pcb.c" -o "$o/gpiapcb" 2>"$o/gpiapcb.err" \
+   && gcc -std=c17 -O0 -c "$o/pcb.c" -o "$o/pcb.o" 2>>"$o/gpiapcb.err" \
+   && "$cc" -c "$o/pia.c" -o "$o/pia.o" 2>>"$o/gpiapcb.err" \
+   && gcc "$o/pia.o" "$o/pcb.o" -o "$o/lpiapcb" 2>>"$o/gpiapcb.err"; then
+  "$o/gpiapcb"; g=$?; "$o/lpiapcb"; l=$?
+  if [ "$g" = 0 ] && [ "$l" = "$g" ]; then
+    pass "knr-proto link: lean-cc's int f(int) caller of gcc's K&R char definition runs as gcc's"
+  else fail "knr-proto link: int f(int) against K&R char: gcc $g, lean-cc caller $l"; fi
+else fail "knr-proto link: int f(int) against K&R char: $(head -3 "$o/gpiapcb.err")"; fi
+if gcc -std=c17 -O0 "$o/ppa.c" "$o/ppb.c" -o "$o/gppappb" 2>"$o/ppappb.err" \
+   && "$cc" "$o/ppa.c" "$o/ppb.c" -o "$o/ppappb" 2>>"$o/ppappb.err"; then
+  "$o/gppappb"; g=$?; "$o/ppappb"; l=$?
+  if [ "$g" = 0 ] && [ "$l" = "$g" ]; then
+    pass "knr-proto link: int f(char *) against K&R char *p links and runs as gcc's"
+  else fail "knr-proto link: int f(char *) against K&R char *p: gcc $g, lean-cc $l"; fi
+else fail "knr-proto link: int f(char *) against K&R char *p: $(head -3 "$o/ppappb.err")"; fi
+# A gcc unit calling lean-cc's external definitions without a prototype
+# (`T f();`): a K&R one with a pointer, an `unsigned long` and a `double`
+# parameter (an SSE argument, `%al` set by gcc's call), and one with an
+# empty identifier list. The arguments arrive promoted, at the
+# definitions' incoming types (C.InArgs), as lean-cc's entry expects.
+printf 'unsigned long s();\ndouble h();\nint z();\nint main(void) { int k = 3; return s(5UL, &k) == 15 && h(2.5, 4L) == 10.0 ? z() : 1; }\n' > "$o/sa.c"
+printf 'unsigned long s(v, k) unsigned long v; int *k; { return v * (unsigned long)*k; }\ndouble h(x, n) double x; long n; { return x * (double)n; }\nint z() { return 0; }\n' > "$o/sb.c"
+if ! gcc -std=c17 -O0 -c "$o/sa.c" -o "$o/sa.o" 2>"$o/sa.err"; then
+  fail "knr-proto link: gcc -c of the caller without a prototype: $(head -3 "$o/sa.err")"
+elif ! "$cc" -c "$o/sb.c" -o "$o/sb.o" 2>"$o/sb.err"; then
+  fail "knr-proto link: lean-cc -c of the external definitions without a prototype: $(head -3 "$o/sb.err")"
+elif ! gcc "$o/sa.o" "$o/sb.o" -o "$o/sasb" 2>"$o/sasb.err"; then
+  fail "knr-proto link: gcc link of the caller without a prototype: $(head -3 "$o/sasb.err")"
+elif "$o/sasb"; then pass "knr-proto link: gcc calls without a prototype of lean-cc's external K&R and empty-list definitions"
+else fail "knr-proto link: gcc's calls without a prototype of lean-cc's definitions returned $?"; fi
 fi # intake
 
 if area driver; then
@@ -4753,6 +4828,82 @@ for d in -D__GCC_IEC_559=2 -U__GCC_IEC_559 -U__STDC_NO_THREADS__ "-D __STDC_NO_V
   else grep -q "says what the verified subset leaves out" "$out/s1.err" \
     && pass "intake: $d (a profile macro) is refused" || fail "intake: $d: $(head -3 "$out/s1.err")"; fi
 done
+# A -D of _FORTIFY_SOURCE with a -D of __OPTIMIZE__ is refused with C
+# input, conservatively, whatever the values (c17-1137-1,
+# Frontend.fortifyArg?): the driver's diagnostic.
+if "$cc" -fsyntax-only -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2 "$out/prof/m.c" 2>"$out/s1.err"; then
+  fail "intake: -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2 must be refused"
+else grep -q "'-D_FORTIFY_SOURCE=2' with a -D of __OPTIMIZE__ is not supported with C input" "$out/s1.err" \
+  && pass "intake: a -D of _FORTIFY_SOURCE with -D__OPTIMIZE__ is refused" || fail "intake: fortify: $(head -3 "$out/s1.err")"; fi
+if "$cc" -fsyntax-only -D_FORTIFY_SOURCE=2 "$out/prof/m.c" 2>"$out/s1.err"; then
+  pass "intake: -D_FORTIFY_SOURCE=2 alone is accepted (glibc does not fortify without __OPTIMIZE__)"
+else fail "intake: -D_FORTIFY_SOURCE=2 alone: $(head -3 "$out/s1.err")"; fi
+# A definition of a symbol GNU ld's script assigns (_edata) is refused at
+# every compile, so no link outside the image check's scope (-z lazy,
+# -static) makes one (issue #984, CUnit.ldAssignedSymbol); a static one
+# is the unit's own and stays accepted.
+mkdir -p "$out/ldassign"
+printf 'int x __asm__("_edata") = 5;\nint main(void) { return x; }\n' > "$out/ldassign/d.c"
+printf 'int x __asm__("_end");\nint main(void) { return x; }\n' > "$out/ldassign/t.c"
+printf 'static int x __asm__("_edata") = 5;\nint main(void) { return x != 5; }\n' > "$out/ldassign/s.c"
+for n in d t; do
+  if "$cc" -c "$out/ldassign/$n.c" -o "$out/ldassign/$n.o" 2>"$out/s1.err"; then fail "ldassign: $n.c must be refused"
+  elif [ -e "$out/ldassign/$n.o" ]; then fail "ldassign: $n.c was refused but wrote its object"
+  else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+    && pass "ldassign: a definition of an ld-assigned symbol ($n.c) is refused" || fail "ldassign: $n.c: $(head -3 "$out/s1.err")"; fi
+done
+if "$cc" --emit-c-unit="$out/ldassign/d.c" -o "$out/ldassign/d.s" 2>"$out/s1.err"; then fail "ldassign: --emit-c-unit of d.c must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: --emit-c-unit of d.c is refused" || fail "ldassign: --emit-c-unit: $(head -3 "$out/s1.err")"; fi
+printf '__attribute__((visibility("hidden"))) int _DYNAMIC = 5;\nint f(void) { return _DYNAMIC; }\n' > "$out/ldassign/h.c"
+# The intake refuses it before the hidden-library check (whose visibility
+# advice would not resolve it) on every C path: -c, -S, -fsyntax-only and
+# --emit-c-unit each exit non-zero and write no output.
+for mode in -c -S -fsyntax-only --emit-c-unit; do
+  rm -f -- "$out/ldassign/h.out"
+  case $mode in
+    -fsyntax-only) args=(-fsyntax-only "$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
+    --emit-c-unit) args=("--emit-c-unit=$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
+    *) args=("$mode" "$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
+  esac
+  if "$cc" "${args[@]}" 2>"$out/s1.err"; then fail "ldassign: a hidden definition of _DYNAMIC must be refused ($mode)"
+  elif [ -e "$out/ldassign/h.out" ]; then fail "ldassign: h.c ($mode) was refused but wrote its output"
+  else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" && ! grep -q "hidden-library" "$out/s1.err" \
+    && pass "ldassign: a hidden definition of _DYNAMIC ($mode) gets the ld refusal, not visibility advice" || fail "ldassign: h.c ($mode): $(head -3 "$out/s1.err")"; fi
+done
+# The asm-labelled form with a visibility attribute gets the ld refusal
+# too, not visibility advice; a hidden declaration of such a name is
+# still the hidden-library check's; an inline-only definition emits no
+# symbol (C17 6.7.4p7) and is not the ld refusal's.
+printf '__attribute__((visibility("hidden"))) int x __asm__("_edata") = 5;\nint f(void) { return x; }\n' > "$out/ldassign/v.c"
+if "$cc" -fsyntax-only "$out/ldassign/v.c" 2>"$out/s1.err"; then fail "ldassign: v.c must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" && ! grep -q "driver.visibility" "$out/s1.err" \
+  && pass "ldassign: a hidden asm-labelled _edata definition gets the ld refusal, not visibility advice" || fail "ldassign: v.c: $(head -3 "$out/s1.err")"; fi
+printf '__attribute__((visibility("hidden"))) extern int _DYNAMIC;\nint f(void) { return _DYNAMIC; }\n' > "$out/ldassign/hd.c"
+if "$cc" -fsyntax-only "$out/ldassign/hd.c" 2>"$out/s1.err"; then fail "ldassign: a hidden declaration of _DYNAMIC must be refused"
+else grep -q "driver.hidden-library" "$out/s1.err" && ! grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: a hidden declaration of _DYNAMIC is the hidden-library check's" || fail "ldassign: hd.c: $(head -3 "$out/s1.err")"; fi
+printf 'inline int f(void) __asm__("_edata");\ninline int f(void) { return 1; }\n' > "$out/ldassign/i.c"
+if "$cc" -fsyntax-only "$out/ldassign/i.c" 2>"$out/s1.err"; then fail "ldassign: i.c's inline-only body must be refused as outside the slice"
+else grep -q "slice.function" "$out/s1.err" && ! grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: an inline-only _edata body is the slice's refusal, not the ld check's" || fail "ldassign: i.c: $(head -3 "$out/s1.err")"; fi
+# Its external counterpart, under the same label, is the ld refusal's.
+printf 'int f(void) __asm__("_edata");\nint f(void) { return 1; }\n' > "$out/ldassign/ie.c"
+if "$cc" -fsyntax-only "$out/ldassign/ie.c" 2>"$out/s1.err"; then fail "ldassign: an external _edata function definition must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: an external _edata function definition gets the ld refusal" || fail "ldassign: ie.c: $(head -3 "$out/s1.err")"; fi
+printf 'extern int x __asm__("_edata");\nint f(void) { return x; }\n' > "$out/ldassign/r.c"
+if "$cc" -c "$out/ldassign/r.c" -o "$out/ldassign/r.o" 2>"$out/s1.err"; then
+  pass "ldassign: a reference to an ld-assigned name (r.c) is not refused by the gate"
+else fail "ldassign: r.c: $(head -3 "$out/s1.err")"; fi
+rm -f -- "$out/ldassign/d"
+if "$cc" -Wl,-z,lazy "$out/ldassign/d.c" -o "$out/ldassign/d" 2>"$out/s1.err"; then fail "ldassign: d.c linked -z lazy must be refused"
+elif [ -e "$out/ldassign/d" ]; then fail "ldassign: d.c linked -z lazy was refused but wrote its executable"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: d.c linked -z lazy (no image check) is refused" || fail "ldassign: -z lazy: $(head -3 "$out/s1.err")"; fi
+if "$cc" "$out/ldassign/s.c" -o "$out/ldassign/s" 2>"$out/s1.err" && "$out/ldassign/s"; then
+  pass "ldassign: a static object named _edata is the unit's own"
+else fail "ldassign: s.c: $(head -3 "$out/s1.err")"; fi
 # Complex types are not in the profile's rejected features, so <tgmath.h>
 # works for real arguments; a use of a complex type is the slice's.
 printf '#include <tgmath.h>\nint main(void) { return sizeof(sin(1)) == sizeof(double) ? 0 : 1; }\n' > "$out/prof/tg.c"

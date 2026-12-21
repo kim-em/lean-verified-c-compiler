@@ -31,15 +31,15 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-- The block of `main`'s local `i`, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) mLV) (L.declTy u mLV.type) (volRanges L.target (L.comps u) 4 mLV.type)
-    (localKind mLV.type) .unit (regLikeIn mainBody mLV)
+  M.alloc 4 (localAlign L.target (L.comps u) mLV) (L.declTy u mLV.type)
+    (.object true) .unit (regLikeIn mainBody mLV)
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_eq (M : Mem) :
-    lAlloc L u M = M.alloc 4 4 (L.declTy u mLV.type) [] (.object true) .unit (regLikeIn mainBody mLV) := by
+    lAlloc L u M = M.alloc 4 4 (L.declTy u mLV.type) (.object true) .unit (regLikeIn mainBody mLV) := by
   simp only [lAlloc, mLV_type]
   rw [hT]; rfl
 
@@ -84,7 +84,7 @@ theorem main_spec : MainSpecOK := by
       blk.shared = false := by
     rw [lAlloc_eq hT]; simp [Mem.alloc, Mem.update]
   have hcellA : CellAt (lAlloc L u m₀).1 m₀.next 4 4 := by
-    rw [lAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+    rw [lAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
   have hold₂ : ∀ c, c < m₀.next → (lAlloc L u m₀).1.blocks c = m₀.blocks c := fun c hc => by
     rw [lAlloc_eq hT, alloc_blocks_ne (by bomega)]
   have hext₂ : (lAlloc L u m₀).1.extDefs = m₀.extDefs := by rw [lAlloc_eq hT]; rfl

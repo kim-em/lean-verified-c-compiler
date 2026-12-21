@@ -30,6 +30,21 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compExpr compNode)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne')
 
+/-- No two composite types of the unit are compatible by
+`Compatible.linkedTag` (lean-c-frontend#495): its table lists no linked
+forward entry (`Slice.checkIncomplete`, `check_linkedForwardAt`), so two
+composite types are compatible only as the same entry. -/
+def NoLinked (P : Program) : Prop := ∀ i j, P.linkedTagCompat i j = false
+
+theorem noLinked_of {P : Program} (h : ∀ e ∈ P.composites.toList, e.linkedForward = #[]) : NoLinked P := by
+  intro i j
+  unfold Program.linkedTagCompat
+  split
+  · rename_i c d hc hd
+    rw [h c (Array.mem_toList_iff.2 (Array.mem_of_getElem? hc)), h d (Array.mem_toList_iff.2 (Array.mem_of_getElem? hd))]
+    simp
+  · rfl
+
 /-- The judgement's environment `Γ` is that of a function of the unit
 `X.P`, with the objects `X.vars`, for x86-64 Linux. -/
 structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
@@ -47,6 +62,8 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   /-- The unit's string literals are as the compiler emits them
   (`Slice.checkStrings`). -/
   strs : Slice.stringsOk X.P = true
+  /-- No linked forward entry (`NoLinked`). -/
+  noLinked : NoLinked X.P
 
 /-- The slice's checks of an expression find nothing; `d` says that its
 value is discarded (`Slice.checkExpr`). -/

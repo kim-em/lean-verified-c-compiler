@@ -381,7 +381,7 @@ example (dst : ATemp) {m m₁ m₂ : C.Mem} {r : Option C.AbiVal} {ops} {v : C.V
     (hops : m.EnvOps (E.area log) ops m₁) (habi : OfAbiRet m₁ (some ⟨.ptr, false⟩) r m₂ v)
     (hbr : ¬ C.RetBreach log m₁) :
     ∃ s', Step instrSem [] E log (.wait (pendP (a₁ a) dst) m) (some (.extRet r ops)) s' ∧
-      Opt.SRel onlyZero s' (.run [] .trap (a.setDst (some dst) v) [] m₂) :=
+      Opt.SRel onlyZero s' (.run [] .trap (a.setDst (some dst) v) [] m₂.popView) :=
   (pendP_rel a dst).extRet hops habi hbr
 
 /-- A 32-bit integer result has the shape of `int`, on both stacks. -/
