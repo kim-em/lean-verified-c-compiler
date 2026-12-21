@@ -9471,11 +9471,6 @@ MUTATIONS += [
                  "  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm ..\n"
                  "  | .pragma _ => []\n  | .vlaExit _ j => labelNames j\n\ndef labelNamesArr")],
          test=(LOWER_TESTS, "typed_labels_vlaExit")),
-    dict(id="cfr-slice-common",
-         what="Slice.checkGlobal: a common symbol is accepted",
-         file=SLICE,
-         hunks=[("  (if g.common then", "  (if false && g.common then")],
-         test=(INTAKE_TESTS, "common_rejected")),
     dict(id="cfr-slice-freefloat",
          what="Slice.checkGlobal: an initialiser folding a floating operation whose result C does not fix is accepted",
          file=SLICE,

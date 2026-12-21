@@ -2293,8 +2293,9 @@ theorem conv_ptr_int_edges :
   decide
 -- An aligned typedef (`Quals.align`).
 #guard onlyType "typedef int a16 __attribute__((aligned(16))); a16 g; int f(void) { return g; }"
--- A common symbol, and a thread-local object.
-#guard ids? "int g __attribute__((common)); int f(void) { return g; }" == some ["slice.global"]
+-- A common symbol is accepted (emitted as a weak definition); a
+-- thread-local object is not.
+#guard ids? "int g __attribute__((common)); int f(void) { return g; }" == some []
 #guard ids? "_Thread_local int g; int f(void) { return g; }" == some ["slice.global"]
 -- An initialiser whose folding has a floating result C does not fix
 -- (`GlobalInit.freeFloat`); one whose results are fixed is accepted.
@@ -2457,9 +2458,9 @@ theorem static_ptrToInt_rejected :
       (["slice.init"], []) := by
   decide +kernel
 
-theorem common_rejected :
+theorem common_accepted :
     (idsOf (check (unitG #[{ mkGlob "g" intQ with align := 4, common := true }] #[])),
-      idsOf (check (unitG #[{ mkGlob "g" intQ with align := 4 }] #[]))) = (["slice.global"], []) := by
+      idsOf (check (unitG #[{ mkGlob "g" intQ with align := 4 }] #[]))) = ([], []) := by
   decide +kernel
 
 theorem freeFloat_rejected :

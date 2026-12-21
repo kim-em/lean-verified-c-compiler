@@ -10802,16 +10802,28 @@ its overview's common-symbol item). *Sketch; the definitions are
 normative:* the common definitions of a name are one object, the first
 in link order its definition; the refusals are **model restrictions**.
 The semantics without attributes takes the units' assembler text and the
-environment's storage for a common symbol as premises; the linked-image
-check is to refuse foreign storage before the intake admits commons
-(#960). GCC's own stronger alignment of a common symbol is not
+environment's storage for a common symbol as premises. GCC's own stronger alignment of a common symbol is not
 modelled; C17 guarantees only the type's (6.2.8). Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
+
+*What the compiler implements* (#960). The intake admits common
+definitions. Each is emitted as a weak definition in `.bss` (not a
+`.comm` symbol), so the linker merges the units' common definitions of a
+name into the first in link order, which is `Linked.objDefs`'s choice:
+size, alignment and volatile layout agree by `Linked.WF.commons`, and a
+const common is writable, as GCC's `.comm` is. In the link model a
+common definition is `Link.SymDef.common`. A lean-cc common linked with
+a foreign definition of the name that wins resolution (a `.comm` symbol
+of GCC's `-fcommon` among them) is refused (`Link.LinkError.commonForeign`,
+by the linked-image check), rather than merged. A strong definition
+together with a common one of the name is refused by `Linked.WF.oneDef`
+(GNU ld would let the strong one prevail): a completeness limit under
+decision 72, not a semantics (#1038). Tests: tests/link-image.sh,
+*Common definitions*.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common
 tentative definition of one object that meet `Linked.WF`: they are one
-zero-filled object. The intake still refuses common symbols
-(`Slice.checkGlobal`).
+zero-filled object, which the compiled link implements.
 
 **Visibility and interposition.** `Linked.WF` rejects symbol attributes
 (weak, alias, section, used, and the visibilities `protected` and
@@ -10883,8 +10895,8 @@ into the executable can, which over-approximates a shared library
 the source semantics (`Main.srcOf`): it changes the visibility of
 unannotated external definitions only, which changes neither the
 admission of a link (`visDef` reads attributes) nor its steps.
-Common symbols: *Common symbols* above; the intake refuses them
-(`Slice.checkGlobal`). The link is an executable, PIE or not, or a
+Common symbols: *Common symbols* above; the intake admits them since
+#960. The link is an executable, PIE or not, or a
 shared object (the profile `lib`; docs/design/CODE-MODELS.md, section
 10), and its units may be compiled under any code model (`nonPic`,
 `pie`, or `pic` for `-fpic` and `-fPIC` objects; a shared object the
@@ -11947,7 +11959,7 @@ verbatim (`Program.fileAsms`), but which the semantics does not look at
 (`slice.asm`); and the
 `__start_`/`__stop_` symbols of the units' sections (refused above).
 
-The compiler's intake still refuses every common symbol and inline-only
+The compiler's intake admits common symbols (#960, *Common symbols*). It still refuses every inline-only
 definition, and every symbol attribute (`SymbolAttrs`: a section, an
 alias, `weak`, `used`, a visibility) on a definition or on a declaration
 that a definition refers to, but a lone `visibility` of `default` or
@@ -14753,9 +14765,8 @@ entry (`Ast.SymbolAttrs`), the intake's existing check refuses them on
 the entries and references it walks (`[slice.attribute]`; with GNU
 `__asm__` names, see *Linking*: a kept other name's own body is not
 checked), and `common` and `nocommon` set whether the object is a
-common symbol (`GlobalVar.common`), the intake refusing a resulting
-common symbol (`[slice.global]`; `int x __attribute__((nocommon));`
-gives none). A position
+common symbol (`GlobalVar.common`), which the intake admits (#960;
+`int x __attribute__((nocommon));` gives none). A position
 outside the pointer part where the frontend drops `section` and GCC
 rejects it (a `typedef`'s declarator, `typedef int *P
 __attribute__((section(".bank")));`) is outside this refusal; after a

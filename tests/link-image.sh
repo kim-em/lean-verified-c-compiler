@@ -1955,6 +1955,37 @@ if gcc -c -O2 -fPIE "$src/relro-tab.c" -o "$fr/tab.o" && "$cc" -c -fPIE "$src/re
   fi
 else fail "foreign RELRO: cannot build the fixtures"; fi
 
+# Common definitions (#960, Q7): lean-cc writes a common definition as
+# a weak object in .bss (objsym: binding w, type O, section .bss), so two
+# units' commons of one name merge in either link order, run, and pass
+# the check; a const common is in .bss too, writable as GCC's .comm. A
+# lean-cc common linked with gcc -fcommon's .comm of the name is refused
+# (Link.LinkError.commonForeign), and so is a strong definition with a
+# common one (C.Linked.WF.oneDef).
+cm="$out/common"; mkdir -p "$cm"
+objsym() { objdump -t "$1" 2>/dev/null | awk -v n="$2" '$NF == n { print $(NF-4), $(NF-3), $(NF-2) }'; }
+if "$cc" -c -fPIE "$src/common-a.c" -o "$cm/a.o" && "$cc" -c -fPIE "$src/common-b.c" -o "$cm/b.o" \
+   && "$cc" -c -fPIE "$src/common-strong.c" -o "$cm/s.o" && "$cc" -c -fPIE "$src/common-const.c" -o "$cm/k.o" \
+   && gcc -c -O2 -fPIE -fcommon "$src/common-gcc.c" -o "$cm/gcc.o" \
+   && gcc -pie -Wl,-z,now "$cm/a.o" "$cm/b.o" -o "$cm/ab" && gcc -pie -Wl,-z,now "$cm/b.o" "$cm/a.o" -o "$cm/ba" \
+   && gcc -pie -Wl,-z,now "$cm/b.o" "$cm/gcc.o" -o "$cm/bgcc" && gcc -pie -Wl,-z,now "$cm/b.o" "$cm/s.o" -o "$cm/bs"; then
+  for f in a b; do
+    [ "$(objsym "$cm/$f.o" g)" == "w O .bss" ] && pass "common: $f.o defines g as a weak object in .bss" \
+      || fail "common: $f.o's g is '$(objsym "$cm/$f.o" g)', want 'w O .bss'"
+  done
+  [ "$(objsym "$cm/k.o" k)" == "w O .bss" ] && pass "common: a const common is a weak object in .bss, not .rodata" \
+    || fail "common: k.o's k is '$(objsym "$cm/k.o" k)', want 'w O .bss'"
+  gcom=$(nm "$cm/gcc.o" 2>/dev/null | awk '$3 == "g" { print $2 }')
+  [ "$gcom" == C ] || fail "common: fixture premise: gcc -fcommon's g is not a .comm symbol (nm: '$gcom')"
+  for f in ab ba; do
+    if "$cm/$f" && "$cc" --check-image="$cm/$f" > "$cm/$f.chk" 2>&1 && [ ! -s "$cm/$f.chk" ]; then
+      pass "common: two units' commons of g, linked ($f), run and pass the check"
+    else fail "common: two commons ($f): $(head -3 "$cm/$f.chk" 2>/dev/null)"; fi
+  done
+  reject "common: a lean-cc common with gcc's .comm of the name" 'LinkError.commonForeign "g"' "$cc" --check-image="$cm/bgcc"
+  reject "common: a strong definition with a common one" "the declarations of 'g' do not agree" "$cc" --check-image="$cm/bs"
+else fail "common: cannot build the fixtures"; fi
+
 # --gc-sections (issue #244): a recorded unit the link discarded whole is
 # no unit of the checked link. The check names it by its record on
 # standard output, and runs over the units the link kept. A unit the link

@@ -875,7 +875,9 @@ weak one with ours first, so neither is refused. A zero-sized weak label
 of ours at the end of a piece, at the address where foreign data starts,
 is classified as foreign and refused here (issue #20): a false refusal,
 kept. No C source lean-cc accepts makes one: the intake refuses the
-`weak` attribute and C has no zero-sized objects. The checker's other
+`weak` attribute and C has no zero-sized objects. Our common definitions
+are weak (`Link.SymDef.common`), so a weak foreign definition of a
+common's name is a weak tie too. The checker's other
 inputs can have weak definitions (the `aux` and `weakCall` units of
 `ImageUnits`), but none of them zero-sized. -/
 def weakTies (fsyms : List RawSym) (weakOurs : List Label) : List Problem :=

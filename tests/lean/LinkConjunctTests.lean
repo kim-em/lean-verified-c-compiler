@@ -186,9 +186,9 @@ theorem pair_placed : Placed [] [] pair :=
 
 theorem pair_links : ∃ L, Link.link (placedComps [] [] ++ pair) "__vcc_env_ret" = .ok L ∧
     ∀ n, n ∈ L.exported ↔ n ∈ definedFuns [] :=
-  LinkOk.link_ok (units := []) (ours := []) ⟨by simp, by simp, by simp, by simp, by simp [none_defined],
-    by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp,
-    fun n => by simp [none_funs]⟩ pair_fit
+  LinkOk.link_ok (units := []) (ours := []) ⟨by simp, by simp, by simp, by simp, by simp,
+    by simp, by simp, by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp,
+    by simp, fun n => by simp [none_funs]⟩ pair_fit
     pair_placed.2.2.1 pair_placed.2.2.2
 
 /-! ### Deciding the premises

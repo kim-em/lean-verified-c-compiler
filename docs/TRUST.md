@@ -515,7 +515,9 @@ is gone: *Totality's link conjunct*, below):
   decision 53):
   - the program names each section once (the assembler would
     concatenate two of one name) and has no common symbols (`.comm`,
-    which the model's sections do not hold);
+    which the model's sections do not hold): the compiler writes a C
+    common definition as a weak definition in `.bss` (`Link.SymDef.common`;
+    docs/C-SEMANTICS.md, *Common symbols*);
   - each model section is the program section of the same index and
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
@@ -794,7 +796,11 @@ alignment specifiers across units). The premises:
   define every symbol of external linkage the units declare and use and
   do not define (`foreignSyms`: `undefinedRef`); at most one strong
   definition per name, and only weak ones of a name the units define
-  (`multiplyDefined`); every definition names a label of its component
+  (`multiplyDefined`, and `commonForeign`: a name the units define only
+  by common definitions, which are weak, must not resolve to foreign
+  code; so a lean-cc common linked with GCC's `.comm` symbol of the name,
+  or any foreign definition that wins it, is refused, not merged, by the
+  linked-image check); every definition names a label of its component
   (`defNotLabel`); distinct surviving labels (`keptLabels`: those the
   foreign components' own resolution keeps, `Link.erase`, that are no
   name the units define), none in the compiler's namespace
