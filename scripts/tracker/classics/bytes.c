@@ -5,11 +5,12 @@
  * by byte through an unsigned char pointer, as a hash table's key
  * function does (software tracker, docs/TRACKER.md).
  *
- * The provenance demo: its only construct outside lean-cc's intake is a
- * type-changing pointer conversion used inline for an access, ((const
- * unsigned char *)&key)[i] (C17 6.3.2.3p7, 6.5p7; slice.pun, until
- * subobject provenance), so it needs no other unblocker. It prints with
- * putchar, and its hashes assume x86-64's little-endian layout.
+ * The provenance demo until #361 P1: its only construct outside lean-cc's
+ * intake was a type-changing pointer conversion used inline for an
+ * access, ((const unsigned char *)&key)[i] (C17 6.3.2.3p7, 6.5p7;
+ * slice.pun), a byte view of an integer variable, which the intake takes
+ * since (Slice.varView); bytetype.c took over. It prints with putchar,
+ * and its hashes assume x86-64's little-endian layout.
  */
 #include <stdio.h>
 
