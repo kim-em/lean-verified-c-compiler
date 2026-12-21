@@ -530,6 +530,7 @@ def constFn : Lc.Func :=
 alignment 16, writable and with no declared type (`allocDyn`: the IR's
 block is no less defined than C's, which is read-only by its
 instantiated type, C17 6.7.3p6). -/
+-- C's pin: a store through a cast pointer into it is undefined (`C.SemTestsVla.vla_const_cast_store_ub`).
 theorem lin_const_vla (E : EnvSpec) :
     constFn.check = true ∧ constFn.DynScoped ∧
     (lineariseFunc constFn).blocks = [(0, blk [.dynAlloc 6 (sz 8)] (.ret none [6]))] ∧

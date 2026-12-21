@@ -31,7 +31,9 @@ for them.
   (`vla_alloc_block`, `vla_alloc_align`, `vla_alloc_align_big`); the
   continuation is unchanged, so a jump that stays in the scope keeps it
   (`vla_alloc_keeps_cont`); a `const` element type, at any depth, gives a
-  read-only block (`vla_alloc_const_readonly`, `vla_alloc_const_2d`); one
+  read-only block (`vla_alloc_const_readonly`, `vla_alloc_const_2d`), a
+  store into which through a cast pointer is undefined
+  (`vla_const_cast_store_ub`); one
   that no placement holds is undefined (`vla_alloc_unplaceable_ub`), as
   is one whose `size_t` size is not its exact size or exceeds
   `PTRDIFF_MAX` (`vla_size_exact`, `vla_alloc_wrapped_ub`,
@@ -598,6 +600,58 @@ theorem vla_alloc_const_2d (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List
       (e := .mk (.int .int) { const := true } none) (qa := {}) (w := none) (qr := {}) (w' := none)
       (by decide +kernel) rfl (by intro c h; cases h) (by intro e l h; cases h) (sz := 4)
       (by decide +kernel) (by decide +kernel) rfl (by omega) hk⟩⟩
+
+/-- The memory after `const int c[n]`'s allocation, the bound holding 3
+(`vla_alloc_const_readonly`): `c`'s block is block 1. -/
+def mCV : Mem := (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object true) .unit false).1
+
+/-- `*(int *)c = 1`, its operands evaluated: the cast removes `const`
+from the pointer, so the lvalue is an `int` (not `const`), designating
+byte 0 of `c`'s block. -/
+def castStoreCV : RExpr :=
+  .op (.assign (.mk (.var (.local "p")) (.mk (.int .int) {} none) .lvalue default)
+    (.mk (.intConst 1) (.mk (.int .int) {} none) .rvalue default)) (.mk (.int .int) {} none)
+    [.loc (.blk 1 0) [], .val (.int 1) []]
+
+/-- **A store through a cast pointer into a `const` VLA is undefined**
+(C17 6.7.3p6): `*(int *)c = 1` for `const int c[n]` has no step, though
+its lvalue is not `const`, since `Mem.Store` checks the block's declared
+type (`Block.ConstAt`, `vla_alloc_const_readonly`), not the lvalue's;
+the redex is of the slice, so the step is `Step.exprUB`'s, to `.wrong`.
+The IR gives the same block no type (`Compile.LineariseTests.lin_const_vla`):
+C's semantics is where this is undefined. -/
+theorem vla_const_cast_store_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr castStoreCV c k actV stk mCV) none .wrong := by
+  obtain ⟨-, blk, hb, hc⟩ := vla_alloc_const_readonly log E [] k stk
+  refine .exprUB (r' := .hole []) (e' := .hole []) .here
+    ⟨fun k hk => ?_, rfl, rfl⟩ fun ⟨r', m', h⟩ => ?_
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+    rcases hk with rfl | rfl <;> rfl
+  · -- No step to a value; so none that defers the store (`Red.defer`).
+    have H : ∀ r' m', Red ⟨LV, actV⟩ castStoreCV mCV r' m' → (∀ st e, r' ≠ .pend st e) → False := by
+      intro r' m' h hnp
+      cases h with
+      | defer => exact hnp _ _ rfl
+      | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | assign _ hacc _ hs =>
+        change accessOf LV.target (.mk (.int .int) {} none) = _ at hacc
+        have e : accessOf LV.target (.mk (.int .int) {} none) = some (.int 4 true, 4) := rfl
+        rw [e] at hacc; cases hacc
+        cases hs with
+        | mk hr hb' hw' =>
+          cases hr with
+          | blk hb'' =>
+            change mCV.blocks 1 = some blk at hb; rw [hb] at hb'; cases hb'
+            exact Block.not_writableBytes_of_constAt (j := 0) (k := 0) (Nat.zero_le _) (by decide)
+              (by decide) (hc 0 0 (by decide) (by decide)) hw'
+      | assignNullptr _ ht => cases ht
+    by_cases hp : ∃ st e, r' = .pend st e
+    · cases h with
+      | defer _ _ hi => exact H _ _ hi (fun _ _ h => by cases h)
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
+    · exact H _ _ h fun st e he => hp ⟨st, e, he⟩
 
 /-- An object of at least `2 ^ 47` bytes cannot be placed (the allocation
 cause of `vla_alloc_unplaceable_ub` and `alloca_huge_ub`; see
