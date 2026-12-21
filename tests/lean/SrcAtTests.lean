@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Correctness
 import VerifiedCC.C.SemTestsCommonRewrite
 import Driver.CLinkCheck
+import VerifiedCC.C.SemTestsAtomics
+import VerifiedCC.C.SemTestsMainArgv
 
 /-!
 # The statements' linked source `srcAt`, over AST units (issue #1076)
@@ -20,9 +22,15 @@ checked C replays are PR 4's):
   survives as a symbol of `srcAt` (`retained_syms`) and as an object of
   the interface `Open.ifaceOf (srcAt …)` (`retained_objs`). Without the
   foreign `x`, the common is A's own definition, still an interface
-  object (`retained_own_objs`). The read of `*p` giving 7 is not tested
-  here: it needs the loaded image's startup memory of a foreign
-  initialiser, which the checked replay of PR 4 provides;
+  object (`retained_own_objs`);
+* **the read gives 7, at the source**: `mR` is a startup memory of that
+  `srcAt` (`mR_init`) whose environment blocks hold `x = 7` and `p = &x`;
+  A's `p` names `p`'s block (`resolve_p`), its load gives the pointer to
+  `x`'s block (`load_p`), and the load through it gives 7 (`load_x`,
+  `seven`; C17 6.6p9, 6.5.3.2p4). In every startup memory of `srcAt`,
+  `x`'s block is the environment's (`srcAt_x_env`); under `srcOf`, the
+  control, it is A's own block of four zero bytes (`srcOf_x_zero`). The
+  checked C-replay version is PR 4's;
 * **`(srcAt …).WF`, by the link check `wfCheck`, on the rewritten
   AST**: unit A has the common `x`; unit B declares `x` hidden and uses
   it; foreign code defines `int x = 7;`. Under `srcJ` A defines `x`, so
@@ -86,6 +94,209 @@ theorem retained_own_syms : ⟨none, "x"⟩ ∈ (srcAt Target.x86_64_linux uR []
 
 theorem retained_own_objs : (Open.ifaceOf (srcAt Target.x86_64_linux uR []) ["u1"]).objs.any (·.1 == "x") = false := by
   decide +kernel
+
+/-! ## The read of `*p` gives 7, at the source
+
+In the retained-entity fixture's `srcAt`, `x` and `p` are both objects
+of the environment (no unit defines them). `mR` is a startup memory of it
+(`mR_init`): block 0 is `x`, the environment's, holding `7`; block 1 is
+`p`, the environment's, holding the whole pointer `&x`; block 2 is `g`.
+A's `p` names block 1 (`resolve_p`), the load of `p` gives the pointer to
+block 0 (`load_p`), and the load through it gives 7 (`load_x`,
+`seven`): C17 6.5.3.2p4, the value of the object `p` points to, whose
+initialiser `7` is foreign (6.6p9: `&x` an address constant). The block
+of `x` is the environment's in every startup memory of `srcAt`
+(`srcAt_x_env`), never a zero-filled block of ours; under `srcOf`, which
+keeps A's common as its definition, it is always A's own block, of four
+zero bytes (`srcOf_x_zero`). -/
+
+/-- The statements' linked source of the fixture. -/
+abbrev SR : C.Linked := srcAt Target.x86_64_linux uR [fXP]
+
+theorem one_eq {α : Type} {l : List α} (a : α) (h : l.length = 1) : l = [l.headD a] := by
+  match l, h with
+  | [_], _ => rfl
+
+/-- The declaration of `x` in `srcAt`: A's common after the override. -/
+def dX : Nat × GlobalVar := (SR.objDecls ⟨none, "x"⟩).headD (0, gx)
+
+/-- The declaration of `p`. -/
+def dP : Nat × GlobalVar := (SR.objDecls ⟨none, "p"⟩).headD (0, gx)
+
+theorem sr_syms : SR.syms = [⟨none, "x"⟩, ⟨none, "p"⟩, ⟨none, "g"⟩] := by decide +kernel
+theorem sr_strs : SR.strs = [] := by decide +kernel
+theorem sr_decls_x : SR.objDecls ⟨none, "x"⟩ = [dX] := one_eq _ (by decide +kernel)
+theorem sr_decls_p : SR.objDecls ⟨none, "p"⟩ = [dP] := one_eq _ (by decide +kernel)
+
+/-- `x` is A's declaration of an `int`, no longer a common definition. -/
+theorem dX_facts : dX.1 = 0 ∧ dX.2.align = 4 ∧ dX.2.threadLocal = false ∧ dX.2.type = intTy ∧
+    dX.2.status = .declaration ∧ dX.2.common = false := by decide +kernel
+
+theorem dP_facts : dP.1 = 0 ∧ dP.2.align = 8 ∧ dP.2.threadLocal = false ∧ dP.2.type = ptrTy := by decide +kernel
+
+/-- `x`, the environment's, at `0x1000`, holding `7`. -/
+def bxR : C.Block :=
+  { size := 4, align := 4, contents := fun i => .int ((C.bytesOfInt 4 7).getD i 0), alive := true, addr := some 4096,
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env,
+    volatile := [], ty := SR.declTy dX.1 dX.2.type }
+
+/-- `p`, the environment's, at `0x2000`, holding the whole pointer `&x`. -/
+def bpR : C.Block :=
+  { size := 8, align := 8, contents := fun i => if i < 8 then .frag (.blk 0 0) i else .undef, alive := true,
+    addr := some 8192, exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env,
+    volatile := [], ty := SR.declTy dP.1 dP.2.type }
+
+/-- `g`, A's, at `0x3000`. -/
+def bgR : C.Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 12288, exposed := true, born := 0,
+    died := none, volatile := [], shared := true, kind := .function (some 0) "g", owner := .unit, ty := .untyped }
+
+def mR : C.Mem :=
+  { blocks := fun b => match b with
+      | 0 => some bxR
+      | 1 => some bpR
+      | 2 => some bgR
+      | _ => none,
+    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+theorem mR_cases (b : C.BlockId) (blk : C.Block) (h : mR.blocks b = some blk) :
+    (b = 0 ∧ blk = bxR) ∨ (b = 1 ∧ blk = bpR) ∨ (b = 2 ∧ blk = bgR) := by
+  match b, h with
+  | 0, h => exact .inl ⟨rfl, (Option.some.inj h).symm⟩
+  | 1, h => exact .inr (.inl ⟨rfl, (Option.some.inj h).symm⟩)
+  | 2, h => exact .inr (.inr ⟨rfl, (Option.some.inj h).symm⟩)
+  | _ + 3, h => cases h
+
+theorem mR_grid : VerifiedCC.C.SemTestsMainArgv.Grid mR := by
+  intro b blk hb
+  rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    exact ⟨by decide, by decide, by decide, fun a ha => by cases ha; rfl⟩
+
+/-- **`mR` is a startup memory of `srcAt`**, with `x` and `p` the
+environment's. -/
+theorem mR_init : C.InitMem SR mR := by
+  refine ⟨by rw [sr_syms, sr_strs]; decide, rfl, fun b s h => ?_, fun i x h => by simp [sr_strs] at h,
+    fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mR_grid rfl⟩,
+    fun _ _ => rfl, fun _ _ => rfl, fun b blk hb => ?_, fun b blk hb => ?_⟩
+  · rw [sr_syms] at h
+    match b, h with
+    | 0, h =>
+      cases h
+      obtain ⟨h1, h2, h3, h4, -⟩ := dX_facts
+      refine ⟨bxR, rfl, .objEnv (u := dX.1) (g := dX.2) (by rw [sr_decls_x]; exact List.mem_singleton_self _)
+        (List.isEmpty_iff.mp (by decide +kernel)) ?_
+        (fun d hd' e n he _ => by rw [sr_decls_x, List.mem_singleton] at hd'; subst hd'; rw [h4] at he; exact absurd he (fun h => by cases h))
+        h2.symm (fun d hd' => by rw [sr_decls_x, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
+        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_x, List.flatMap_singleton, h4, h1]; decide +kernel)
+        ⟨_, by rw [sr_decls_x]; exact List.mem_singleton_self _, rfl, .inl (by rw [h4, h1]; decide +kernel)⟩,
+        rfl, rfl, rfl⟩
+      intro d hd' n hn
+      rw [sr_decls_x, List.mem_singleton] at hd'
+      subst hd'
+      rw [h4, h1] at hn
+      injection hn
+    | 1, h =>
+      cases h
+      obtain ⟨h1, h2, h3, h4⟩ := dP_facts
+      refine ⟨bpR, rfl, .objEnv (u := dP.1) (g := dP.2) (by rw [sr_decls_p]; exact List.mem_singleton_self _)
+        (List.isEmpty_iff.mp (by decide +kernel)) ?_
+        (fun d hd' e n he _ => by rw [sr_decls_p, List.mem_singleton] at hd'; subst hd'; rw [h4] at he; exact absurd he (fun h => by cases h))
+        h2.symm (fun d hd' => by rw [sr_decls_p, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
+        (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_p, List.flatMap_singleton, h4, h1]; decide +kernel)
+        ⟨_, by rw [sr_decls_p]; exact List.mem_singleton_self _, rfl, .inl (by rw [h4, h1]; decide +kernel)⟩,
+        rfl, rfl, rfl⟩
+      intro d hd' n hn
+      rw [sr_decls_p, List.mem_singleton] at hd'
+      subst hd'
+      rw [h4, h1] at hn
+      injection hn
+    | 2, h => cases h; exact ⟨bgR, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | _ + 3, h => cases h
+  · rw [sr_syms, sr_strs] at h₁
+    exact absurd h₂ (by simp [mR]; omega)
+  · match b, h with
+    | _ + 3, _ => rfl
+  · intro i hi
+    rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact .inl ⟨_, rfl⟩
+    · refine .inr ⟨0, 0, 0, bxR, Nat.zero_le _, by simpa [bpR] using hi, Nat.le_refl _, ?_, rfl,
+        .inl ⟨⟨none, "x"⟩, by rw [sr_syms]; rfl, rfl⟩, by decide, ?_⟩
+      · simp [C.Mem.getBytes, bpR, List.range, List.range.loop]
+      · intro s hs d hd
+        rw [sr_syms] at hs
+        cases hs
+        rw [sr_decls_x, List.mem_singleton] at hd
+        subst hd; exact dX_facts.2.2.1
+    · cases ‹bgR.isObject = true›
+  · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "x"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "g"⟩) (by rw [sr_syms]; rfl) rfl, fun _ => rfl⟩
+  · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+
+/-- A's `p` names block 1; `x` is block 0. -/
+theorem resolve_p : SR.resolve 0 "p" = some 1 := by decide +kernel
+theorem resolve_x : SR.resolve 0 "x" = some 0 := by decide +kernel
+
+/-- The load of `p` gives the pointer to `x`'s block, with its provenance. -/
+theorem load_p : mR.Load .ptr 8 (.blk 1 0) 1 0 mR (.ptr (.blk 0 0)) :=
+  .mk (.blk rfl rfl rfl (by decide) (VerifiedCC.C.SemTestsAtomics.al8 rfl rfl)) rfl
+    (.ptrWhole (by simp [C.Mem.wholePtr, C.Mem.getBytes, bpR, C.Chunk.size, List.range, List.range.loop]))
+
+/-- The load of `*p`, an `int` in block 0, gives the environment's bytes of `7`. -/
+theorem load_x : mR.Load (.int 4 true) 4 (.blk 0 0) 0 0 mR (.int (C.intOfBytes true (C.bytesOfInt 4 7))) :=
+  .mk (.blk rfl rfl rfl (by decide) (VerifiedCC.C.SemTestsAtomics.al4 rfl rfl)) rfl
+    (.int (VerifiedCC.C.SemTestsCompoundCall.exposeInts _ (C.bytesOfInt 4 7)) rfl)
+
+theorem seven : C.intOfBytes true (C.bytesOfInt 4 7) = 7 := by decide
+
+/-- **In every startup memory of `srcAt`, `x`'s block is the
+environment's**: A's overridden common is no definition. -/
+theorem srcAt_x_env {m : C.Mem} (h : C.InitMem SR m) {blk : C.Block} (hb : m.blocks 0 = some blk) :
+    blk.owner = .env := by
+  obtain ⟨blk', hb', hi, -⟩ := h.blocks 0 ⟨none, "x"⟩ (by rw [sr_syms]; rfl)
+  rw [hb] at hb'; cases hb'
+  cases hi with
+  | fnUnit hd =>
+    have : (SR.funDefs ⟨none, "x"⟩).isEmpty = true := by decide +kernel
+    rw [hd] at this; cases this
+  | fnEnv hd => exact absurd (List.isEmpty_iff.mp (by decide +kernel)) hd
+  | objUnit hd =>
+    have : (SR.objDefs ⟨none, "x"⟩).isEmpty = true := by decide +kernel
+    rw [hd] at this; cases this
+  | objEnv _ _ _ _ _ _ _ ho => exact ho
+
+/-- **The control, under `srcOf`**: A's common is its definition, and
+`x`'s block is A's own, of four zero bytes, in every startup memory. -/
+theorem srcOf_x_zero {m : C.Mem} (h : C.InitMem (srcOf Target.x86_64_linux uR) m) {blk : C.Block}
+    (hb : m.blocks 0 = some blk) : blk.owner = .unit ∧ ∀ i < 4, blk.contents i = .int 0 := by
+  obtain ⟨blk', hb', hi, -⟩ := h.blocks 0 ⟨none, "x"⟩ (List.getElem?_eq_some_iff.mpr ⟨by decide +kernel, by decide +kernel⟩)
+  rw [hb] at hb'; cases hb'
+  cases hi with
+  | fnUnit hd =>
+    have : ((srcOf Target.x86_64_linux uR).funDefs ⟨none, "x"⟩).isEmpty = true := by decide +kernel
+    rw [hd] at this; cases this
+  | fnEnv hd => exact absurd (List.isEmpty_iff.mp (by decide +kernel)) hd
+  | objEnv _ hd =>
+    have : ((srcOf Target.x86_64_linux uR).objDefs ⟨none, "x"⟩).isEmpty = false := by decide +kernel
+    rw [hd] at this; cases this
+  | objUnit hd hsz hbs _ _ _ ho hc =>
+    have hf : ((srcOf Target.x86_64_linux uR).objDefs ⟨none, "x"⟩).map (fun d =>
+        (C.objSize (srcOf Target.x86_64_linux uR).target ((srcOf Target.x86_64_linux uR).comps d.1) d.2.type.ty,
+          C.initBytes (srcOf Target.x86_64_linux uR) d.1 d.2 4)) =
+        [(some 4, some (List.replicate 4 (.int 0)))] := by decide +kernel
+    rw [hd] at hf
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, Prod.mk.injEq, and_true] at hf
+    rw [hf.1] at hsz; cases hsz
+    rw [hf.2] at hbs; cases hbs
+    refine ⟨ho, fun i hi => ?_⟩
+    rw [hc]
+    match i, hi with
+    | 0, _ | 1, _ | 2, _ | 3, _ => rfl
 
 /-! ## `wfCheck` on the rewritten AST -/
 
