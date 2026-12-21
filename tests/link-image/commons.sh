@@ -390,5 +390,34 @@ ck "the tool's no-map entry: commonNoMap" 1 "has no link map (--link-map)" --ima
 lnk rs vstart.o am.o
 ck "the start-call check on the accepted image and model" 0 "start-call ok" $(ev rs --unit=$AM --start-call)
 
+# --- Links outside the check's scope (settled item 22): lean-cc's own
+#     links with lazy binding and with -static (against a stub C library,
+#     fakelibc/libc.a, whose __libc_start_main calls main: the host has no
+#     static glibc). A recorded unit whose replay fails is refused
+#     (commonUnchecked), never only noted; its no-common control, the
+#     same link shape with a unit that replays, is still noted only.
+#     Units with a common, compiled or recorded, cannot be made until PR 4
+#     emits commons: DriverTests' CommonDriver.unchecked_common covers
+#     that refusal on structural units.
+LCC="$root/.lake/build/bin/lean-cc"
+mkdir -p drv/fakelibc
+printf '\t.text\n\t.globl __libc_start_main\n__libc_start_main:\n\tcall *%%rdi\n\tmovl %%eax, %%edi\n\tmovl $231, %%eax\n\tsyscall\n\thlt\n\t.section .note.GNU-stack,"",@progbits\n' > drv/stub.s
+as drv/stub.s -o drv/stub.o && ar rcs drv/fakelibc/libc.a drv/stub.o || fail "the stub C library"
+printf 'int main(void) { return 3; }\n' > drv/u.c
+"$LCC" -c drv/u.c -o drv/u.o || fail "lean-cc -c drv/u.c"
+for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
+  "$LCC" $shape drv/u.o -o drv/ok > drv/ok.out 2>&1; r=$?
+  if [ $r = 0 ] && grep -qF 'the linked-image check was not run' drv/ok.out; then
+    pass "unchecked scope ($shape): a recorded unit that replays, with no common: noted only"
+  else fail "unchecked scope ($shape) control: exit $r $(head -c 300 drv/ok.out)"; fi
+done
+printf 'int main(void) { return 4; }\n' > drv/u.c
+for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
+  "$LCC" $shape drv/u.o -o drv/bad > drv/bad.out 2>&1; r=$?
+  if [ $r = 1 ] && grep -qF 'commonUnchecked' drv/bad.out && ! grep -qF 'was not run' drv/bad.out; then
+    pass "unchecked scope ($shape): a recorded unit whose replay fails: refused (commonUnchecked)"
+  else fail "unchecked scope ($shape) replay failure: exit $r $(head -c 300 drv/bad.out)"; fi
+done
+
 trailer
 [ "$nfail" -eq 0 ]

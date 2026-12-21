@@ -937,6 +937,35 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- (PR 61's second review): it gets the note, and
         -- `-fvcc-require-image-check` refused it before it ran.
         if let some why := unchecked then
+          -- Unless one of its units has a common definition (settled item
+          -- 22): the recorded units are replayed for that alone, and a
+          -- replay that fails refuses the link (`commonUnchecked`), as one
+          -- with a common does (`CheckImage.uncheckedCommonRefusal`).
+          let mut seen : Array Target.ImageCheck.CompiledUnit := (here.map fun u => CUnit.unitOfObj u.path u.obj).toArray
+          for (r, _) in CheckImage.recordCounts extra do
+            if CheckImage.frozenNote r then
+              let fz ← match UnitRecord.decodeFrozen r with
+                | .ok fz => pure fz
+                | .error e => die (CheckImage.commonUncheckedRefusal out why "(a frozen unit)" e)
+              let mut found : Option Backend.X64.Obj := none
+              for f in o.frozenRecords do
+                let some text ← (try pure (some (← IO.FS.readFile f)) catch _ => pure none) | continue
+                if let .ok sc := (CheckImage.replaySidecar versionString f text).2 then
+                  if sc.note == fz then found := some sc.ob
+              let some ob := found
+                | die (CheckImage.commonUncheckedRefusal out why s!"{fz.root}/{fz.path}" "no -fvcc-frozen-record= AST record replays its note")
+              seen := seen.push (CUnit.unitOfObj s!"{fz.root}/{fz.path}" ob)
+              continue
+            let d ← match UnitRecord.decode r with
+              | .ok d => pure d
+              | .error e => die (CheckImage.commonUncheckedRefusal out why (UnitRecord.recordName r) e)
+            match ← CUnit.compileRecorded mkTempDir d with
+            | .error e => die (CheckImage.commonUncheckedRefusal out why d.path e)
+            | .ok (_, ob, same) =>
+              unless same do
+                die (CheckImage.commonUncheckedRefusal out why d.path "it recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled")
+              seen := seen.push (CUnit.unitOfObj d.path ob)
+          if let some e := CheckImage.uncheckedCommonRefusal out why seen.toList then die e
           IO.eprintln (uncheckedNote out why)
           return
         -- Every input the link included (its map) keeps its records in the

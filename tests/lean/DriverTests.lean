@@ -6230,3 +6230,35 @@ theorem common_inputs_refusals : True := by
   trivial
 
 end CommonDriver
+
+namespace CommonDriver
+
+open VerifiedCC.Target.ImageCheck Driver
+
+/-- **A link outside the check's scope with a unit that has a common**
+(settled item 22), on structural units, since no unit with a common can
+be compiled or recorded until PR 4 emits commons: a unit compiled in
+the invocation or replayed from a record, each beside a unit without
+one, on a lazy-binding link and a `-static` one, is refused, naming the
+unit and the name; the same links without a common get no refusal (the
+driver's note, as before). The replay failure (`commonUnchecked`) is
+tests/link-image/commons.sh's, on real links. -/
+def lazyWhy : String := "-z lazy binds the C library's functions lazily"
+def staticWhy : String := "-static links the host C library statically"
+
+/-- Whether the refusal names the unit `u` and its common `x`. -/
+def refuses (why : String) (us : List CompiledUnit) (u : String) : Bool :=
+  (CheckImage.uncheckedCommonRefusal "a.out" why us).any
+    (·.startsWith s!"lean-cc: a.out: the lean-cc unit {u} has a common definition (x)")
+
+theorem unchecked_common : True := by
+  -- A common-only unit beside a kept one (the compiled case's shape), and
+  -- a unit with code and a common beside another (a recorded one's).
+  run_tac expectEq [refuses lazyWhy [keeper, commonOnly] "c", refuses staticWhy [keeper, commonOnly] "c",
+    refuses lazyWhy [plain, commonFn] "cf", refuses staticWhy [plain, commonFn] "cf"] [true, true, true, true]
+  -- The controls: no common, no refusal (the note, as before).
+  run_tac expectEq [CheckImage.uncheckedCommonRefusal "a.out" lazyWhy [keeper, plain],
+    CheckImage.uncheckedCommonRefusal "a.out" staticWhy [keeper, plain]] [none, none]
+  trivial
+
+end CommonDriver

@@ -406,6 +406,26 @@ def commonDiscards (f : VerifiedCC.Target.Elf.File) (units : List CompiledUnit) 
     List Bool × List Problem :=
   commonDiscardsOf f.hasSymtab f.definedSymbols f.dynsyms units copies
 
+/-- **A link outside the check's scope with a unit that has a common**
+(settled item 22): the refusal of the final link `out`, outside the
+linked-image check's scope for the reason `why` (`uncheckedReason`: lazy
+binding, `-static` with the C library), when one of its units `units`
+(compiled in the invocation, or replayed from the image's records) has a
+common-form definition: such a unit is checked or refused, never only
+noted. `none` when no unit has one, and the link gets its note as
+before. -/
+def uncheckedCommonRefusal (out why : String) (units : List CompiledUnit) : Option String :=
+  units.findSome? fun u => (u.defs.find? (·.form != .regular)).map fun d =>
+    s!"lean-cc: {out}: the lean-cc unit {u.name} has a common definition ({d.name}), and the link is outside the linked-image check's scope ({why}): a link with a unit that contributes a common symbol is checked or refused, never only noted; link it in the check's scope (with -z now, and without -static)"
+
+/-- **`commonUnchecked`** (settled item 22): the refusal of the final link
+`out`, outside the check's scope for the reason `why`, whose recorded
+unit `unit` cannot be replayed (`e`), so whether it has a common
+definition cannot be told. Never a note: a link that may hold a unit with
+a common is checked or refused. -/
+def commonUncheckedRefusal (out why unit e : String) : String :=
+  s!"lean-cc: {out}: commonUnchecked: the link is outside the linked-image check's scope ({why}), and the lean-cc unit {unit} it includes cannot be replayed ({e}), so whether it has a common definition cannot be told; a link that may hold a unit with a common symbol is checked or refused, never only noted"
+
 /-- `checkPath`, with the image and model a link with our commons was
 accepted with (`commonsAccepted`; `none` for any other link). When a unit
 contributes a common (`ourCommonNames units` nonempty) the check is
