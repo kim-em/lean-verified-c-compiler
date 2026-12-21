@@ -10,7 +10,7 @@ import VerifiedCC.Proof.Linearise.Sim
 **`Linearise.correct`** (docs/design/COMPILER-ARCH.md, *Linearisation*):
 the linearised units refine the `Lc` units they come from, from every
 startup memory, in every environment, provided each unit is well formed
-(`Lc.Ok`):
+(`Lc.Ok`) and dynamically scoped (`Lc.DynScoped`):
 
 ```
 Refines (Cfg.lts (us.map linearise) E) (.wait [] m₀, []) (Lc.lts us E) (.wait [] m₀, [])
@@ -23,7 +23,8 @@ of the statement and its continuation, and the index of the relation
 bounds the `Cfg` steps that `Lc` does not match. `SV` (distinct slots
 have distinct instances, `Proof/Linearise/SV.lean`) is part of the
 relation: a `goto` tells the scopes it keeps from those it leaves by
-their instances.
+their instances. So is `LA` (the live lists hold distinct live blocks,
+`Proof/Linearise/LA.lean`): an `Lc` `dynExit` frees only live blocks.
 
 Owner: lane B.
 -/
@@ -35,7 +36,7 @@ open VerifiedCC.IR VerifiedCC.C VerifiedCC.Sem
 variable {us : List Lc.Unit} {E : EnvSpec} {B : Lc.Stmt}
 
 /-- A step of the environment is matched. -/
-theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m : Mem}
+theorem step_wait (hok : ∀ U ∈ us, OkD U) {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m : Mem}
     (hs : StackR stk stk') {lg l c} (h : Cfg.Step instrSem (us.map linearise) E lg (.wait stk m) l c) :
     Goal us E 0 (.wait stk' m) lg l c := by
   cases h with
@@ -43,22 +44,28 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hk hsuf => exact Goal.step (rel_resume hck hk hsuf hs') (.extRet h2 h3 h4)
+      | pending hck hds hk hLR hax hsuf => exact Goal.step (rel_resume hck hds hk hLR hax hsuf hs') (.extRet h2 h3 h4)
   | @callIn _ _ f args ops lo top u fn m₁ m₂ vs σ m₃ bs eb h1 h2 h3 h4 h5 h6 h7 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
     obtain ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi⟩ := h2'
-    have hlf := check_of_funcIn hok hfi
+    have hlf := check_of_funcIn (fun U hU => (hok U hU).1) hfi
+    have hdl := dynScoped_of_funcIn hok hfi
     obtain ⟨-, -, hentry, hbuilt⟩ := lineariseFunc_spec hlf
     rw [hentry] at h6; cases h6
-    have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
-      (a := { Lc.Act.start u lf with slots := σ }) (m := m₃) (env := []) hlf
-      ⟨_, _, .top (bindParams_slots (bindParams_iff.1 h5) (params_nodup hlf)), stmtOK_body hlf, hbuilt, rfl⟩
+    have hbp := bindParams_iff.1 h5
+    have htop := KI.top (B := lf.body) (F := lineariseFunc lf) (σ := σ) (xs := [])
+      (bindParams_slots hbp (params_nodup hlf))
+    rw [List.append_nil] at htop
+    have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body)
+      (k := .scope bs .stop) (a := { Lc.Act.start u lf with slots := σ }) (L := bs) (m := m₃) (env := []) hlf hdl
+      ⟨_, _, [], htop, stmtOK_body hlf, hbuilt, rfl, hdl.1⟩ (by simpa [Lc.Cont.scopes] using (LR.nil : LR _ σ [] bs bs))
+      (fun y b hy _ => bindParams_none hbp hy)
       (Suffix.blk hentry) (recordEv_rel (ev := .callIn f args ops lo top) hs)
-    have hc : cact { Lc.Act.start u lf with slots := σ } (Lc.Cont.scope bs .stop).scopes =
-        Cfg.Act.start u (lineariseFunc lf) σ bs := by simp [cact, Cfg.Act.start, Lc.Act.start, Lc.Cont.scopes]
+    have hc : cact { Lc.Act.start u lf with slots := σ } bs = Cfg.Act.start u (lineariseFunc lf) σ bs := by
+      simp [cact, Cfg.Act.start, Lc.Act.start]
     rw [hc] at hr
     exact Goal.step hr (.callIn ((contractOK_iff hs).1 h1) ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi⟩ h3 h4
-      (bindParams_iff.1 h5) h7)
+      hbp h7)
   | callInUB h1 h2 h3 h4 h5 h6 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
     exact Goal.step .wrong (.callInUB ((contractOK_iff hs).1 h1) h2' h3 h4
@@ -69,12 +76,13 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hk hsuf => exact Goal.step (.wait (.cons (.pending hck hk hsuf) hs')) .envIdle
+      | pending hck hds hk hLR hax hsuf => exact Goal.step (.wait (.cons (.pending hck hds hk hLR hax hsuf) hs')) .envIdle
   | envStep h2 =>
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hk hsuf => exact Goal.step (.wait (.cons (.pending hck hk hsuf) hs')) (.envStep h2)
+      | pending hck hds hk hLR hax hsuf =>
+        exact Goal.step (.wait (.cons (.pending hck hds hk hLR hax hsuf) hs')) (.envStep h2)
   | envBad h => exact Goal.step .envWrong (.envBad (envViolation hs h))
 
 /-- Every `Lc` step of the environment is one of the linearised units. -/
@@ -167,13 +175,21 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
         exact List.find?_isSome.2 ⟨d, hd, by simp⟩ |> Option.isSome_iff_exists.1
     | free ss => exact ⟨none, _, .free⟩
     | dynAlloc s n =>
-      have := lineariseFunc_static a.fn (Proof.Lower.funcPre_of_check hck) lb blk (lookup_mem hb) (.dynAlloc s n)
-        (by rw [hbody]; simp)
-      simp [Cfg.Inst.isDyn] at this
+      have hs := hF.dynAllocs lb blk (lookup_mem hb) (.dynAlloc s n) (by rw [hbody]; simp) s
+        (by simp [Cfg.Inst.dynSlots])
+      obtain ⟨d, hd⟩ : ∃ d, (cact a live).fn.dynDecl s = some d := by
+        simp only [Cfg.Func.dynIds, List.mem_map] at hs
+        obtain ⟨d, hd, rfl⟩ := hs
+        exact Option.isSome_iff_exists.1 (List.find?_isSome.2 ⟨d, hd, by simp⟩)
+      by_cases h : ∃ sz, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧
+          ∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl
+      · obtain ⟨sz, h1, h2⟩ := h; exact ⟨none, _, .dynAlloc h1 hd h2⟩
+      · exact ⟨none, _, .dynAllocUB hd h⟩
     | alloca x n =>
-      have := lineariseFunc_static a.fn (Proof.Lower.funcPre_of_check hck) lb blk (lookup_mem hb) (.alloca x n)
-        (by rw [hbody]; simp)
-      simp [Cfg.Inst.isDyn] at this
+      by_cases h : ∃ sz, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧
+          ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl
+      · obtain ⟨sz, h1, h2⟩ := h; exact ⟨none, _, .alloca h1 h2⟩
+      · exact ⟨none, _, .allocaUB h⟩
   | nil =>
     cases term with
     | jump e =>
@@ -197,29 +213,18 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
 /-- **Progress of running code**: the `Cfg` code steps, unless it returns
 to the environment and no sharing closure exists, in which case `Lc`
 is stuck too. -/
-theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : a.fn.check = true)
-    (hsi : SI a.fn.body (lineariseFunc a.fn) a.slots env s k t) (hsuf : Suffix (lineariseFunc a.fn) t)
-    (hstk : StackR stk stk') :
+theorem run_progress {s k a stk stk' m env T Δ L} {t : Tail} (lg : List Event) (hck : a.fn.check = true)
+    (hsi : SI a.fn.body (lineariseFunc a.fn) a.slots T Δ env s k t)
+    (hLR : LR (lineariseFunc a.fn) a.slots Δ L k.scopes) (hLA : L.Nodup ∧ ∀ b ∈ L, b < m.next ∧ ULive m b)
+    (hsuf : Suffix (lineariseFunc a.fn) t) (hstk : StackR stk stk') :
     (∃ s', Star (Lc.lts us E) (.stmt s k a stk' m, lg) [] s' ∧ (Lc.lts us E).Stuck s') ∨
-      ∃ l c, Cfg.Step instrSem (us.map linearise) E lg (.run t.1 t.2 (cact a k.scopes) stk m) l c := by
-  obtain ⟨hl, hF, -, -⟩ := lineariseFunc_spec hck
+      ∃ l c, Cfg.Step instrSem (us.map linearise) E lg (.run t.1 t.2 (cact a L) stk m) l c := by
   classical
   by_cases hret : ∃ r f, t = ([], .ret r f)
   · obtain ⟨r, f, rfl⟩ := hret
-    obtain ⟨rfl, -⟩ := retnorm (us := us) (E := E) hl a stk' m lg (msize s k + 1) (Nat.lt_succ_self _) hsi
     -- The `Lc` side reaches the return.
-    have hX : ∀ v, Cfg.retVal instrSem (us.map linearise) (cact a k.scopes) r = some v →
-        RetOK us E (.stmt s k a stk' m) lg a stk' m k.scopes v := by
-      intro v hv
-      rcases (retnorm (us := us) (E := E) hl a stk' m lg (msize s k + 1) (Nat.lt_succ_self _) hsi).2 with
-        ⟨k₂, h1, h2⟩ | ⟨rfl, bs, h1, h2⟩
-      · rw [← h1] at hv ⊢
-        obtain ⟨kk, mm, h3, h4⟩ := (retOK_explicit (us := us) (E := E) a k₂ stk' m r lg).1 v hv
-        exact ⟨kk, mm, h2.trans h3, h4⟩
-      · rw [h1] at hv ⊢
-        obtain ⟨kk, mm, h3, h4⟩ := retOK_top (us := us) (E := E) a bs stk' m lg v hv
-        exact ⟨kk, mm, h2.trans h3, h4⟩
-    cases hrv : Cfg.retVal instrSem (us.map linearise) (cact a k.scopes) r with
+    have hX := (ret_ok (us := us) (E := E) (stk' := stk') (lg := lg) hck hsi hLR hLA).1
+    cases hrv : Cfg.retVal instrSem (us.map linearise) (cact a L) r with
     | none => exact .inr ⟨none, _, .retUB hrv⟩
     | some v =>
       by_cases hint : ∃ dst body term a' stk₀, stk = .internal dst body term a' :: stk₀
@@ -230,7 +235,7 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
       · have hn : ∀ dst body term a' stk₀, stk ≠ .internal dst body term a' :: stk₀ :=
           fun dst body term a' stk₀ h => hint ⟨dst, body, term, a', stk₀, h⟩
         by_cases hex : ∃ m₁ x m₃ sn, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
-            (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
+            (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
         · obtain ⟨m₁, x, m₃, sn, hT, hE, hsn⟩ := hex
           exact .inr ⟨_, _, .retOut hn hrv hT hE hsn⟩
         · by_cases hT : ∃ m₁ x, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x
@@ -248,17 +253,17 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
               obtain ⟨m₁', hT', -⟩ := hA _ _ hT
               exact hno ⟨_, _, hT'⟩
           · exact .inr ⟨none, _, .retOutUB hn hrv hT⟩
-  · exact .inr (code_progress hck k.scopes lg hsuf fun r f h => hret ⟨r, f, h⟩)
+  · exact .inr (code_progress hck L lg hsuf fun r f h => hret ⟨r, f, h⟩)
 
 /-- The simulation relation on states with their traces: related states,
-the same trace. -/
+the same trace, `SV` and `LA`. -/
 def PRel (i : Nat) (t : Cfg.State × List Event) (s : Lc.State × List Event) : Prop :=
-  Rel us i t.1 s.1 ∧ s.2 = t.2 ∧ SV t.1
+  Rel us i t.1 s.1 ∧ s.2 = t.2 ∧ SV t.1 ∧ LA t.1
 
-theorem Goal.weak {i : Nat} {s : Lc.State} {lg l c} (g : Goal us E i s lg l c) (hsv : SV c) :
+theorem Goal.weak {i : Nat} {s : Lc.State} {lg l c} (g : Goal us E i s lg l c) (hsv : SV c) (hla : LA c) :
     SilentBad (Lc.lts us E) (s, lg) ∨ ∃ i' s', PRel (us := us) i' (c, lg ++ l.toList) s' ∧
       (Plus (Lc.lts us E) (s, lg) l.toList s' ∨ (Star (Lc.lts us E) (s, lg) l.toList s' ∧ i' < i)) :=
-  g.imp (·.1) fun ⟨i', s', hr, h⟩ => ⟨i', (s', lg ++ l.toList), ⟨hr, rfl, hsv⟩, h⟩
+  g.imp (·.1) fun ⟨i', s', hr, h⟩ => ⟨i', (s', lg ++ l.toList), ⟨hr, rfl, hsv, hla⟩, h⟩
 
 /-- Every step from a related state reaches a related state (if the
 `Lc` side goes wrong first, the step goes wrong or the environment
@@ -269,14 +274,15 @@ theorem Goal.rel {i : Nat} {s : Lc.State} {lg l c} (g : Goal us E i s lg l c) : 
   · exact ⟨0, _, .envWrong⟩
   · exact ⟨i', s', hr⟩
 
-theorem step_goal (hok : ∀ U ∈ us, Lc.Ok U) {i t s lg l t'} (h : Rel us i t s) (hsv : SV t)
+theorem step_goal (hok : ∀ U ∈ us, OkD U) {i t s lg l t'} (h : Rel us i t s) (hsv : SV t) (hla : LA t)
     (hs : Cfg.Step instrSem (us.map linearise) E lg t l t') : Goal us E i s lg l t' := by
   cases h with
-  | run hck hsi hsuf hstk => exact step_run hok _ (Nat.lt_succ_self _) hck hsv.1.2 hsi hsuf hstk hs
-  | enter hck hj hl hfs hA hent hsuf hstk hkK hY hnd hout =>
-    exact step_enter hck hj hl hfs hA hent hsuf hstk hkK hY hnd hout hs
-  | chain hck hk hs' hbb hbc _ hstk hcc hne hpre =>
-    exact step_chain hck hsv.1.2 hk hs' hbb hbc hstk hcc hne hpre hs
+  | run hck hds hsi hLR hax hsuf hstk =>
+    exact step_run hok _ (Nat.lt_succ_self _) hck hds hsv.1 hla hsi hLR hax hsuf hstk hs
+  | enter hck hds hj hl hfs hA hent hsuf hstk hLR hax hKb hnd hfr hdy =>
+    exact step_enter hck hds hj hl hfs hA hent hsuf hstk hLR hax hKb hnd hfr hdy hla hsv.1 hs
+  | chain hck hds hk hs' hd hLR hax hbb hbc _ hstk hcc hne hpre =>
+    exact step_chain hck hsv.1.2 hds hk hs' hd hLR hax (LA.act hla).1 hbb hbc hstk hcc hne hpre hs
   | wait hstk => exact step_wait hok hstk hs
   | halted => cases hs
   | trapped => cases hs
@@ -285,22 +291,22 @@ theorem step_goal (hok : ∀ U ∈ us, Lc.Ok U) {i t s lg l t'} (h : Rel us i t 
 
 /-- **Every reachable state of the linearised units is related** to an
 `Lc` state. -/
-theorem reach (hok : ∀ U ∈ us, Lc.Ok U) {t t' : Cfg.State × List Event} {tr : List Event}
+theorem reach (hok : ∀ U ∈ us, OkD U) {t t' : Cfg.State × List Event} {tr : List Event}
     (h : Sem.Star (Cfg.lts (us.map linearise) E) t tr t') :
-    ∀ {i s}, Rel us i t.1 s → SV t.1 → ∃ i' s', Rel us i' t'.1 s' := by
+    ∀ {i s}, Rel us i t.1 s → SV t.1 → LA t.1 → ∃ i' s', Rel us i' t'.1 s' := by
   induction h with
-  | refl => exact fun hr _ => ⟨_, _, hr⟩
+  | refl => exact fun hr _ _ => ⟨_, _, hr⟩
   | step h₁ _ ih =>
-    intro i s hr hsv
-    obtain ⟨i', s', hr'⟩ := (step_goal hok hr hsv h₁.1).rel
-    exact ih hr' (sv_step h₁ hsv)
+    intro i s hr hsv hla
+    obtain ⟨i', s', hr'⟩ := (step_goal hok hr hsv hla h₁.1).rel
+    exact ih hr' (sv_step h₁ hsv) (la_step h₁.1 hla)
 
 /-- **The backward simulation** from the linearised units to the `Lc`
 units. -/
-def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.lts us E) where
+def sim (hok : ∀ U ∈ us, OkD U) : BSim (Cfg.lts (us.map linearise) E) (Lc.lts us E) where
   R := PRel (us := us)
   final := by
-    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -⟩ hf
+    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -, -⟩ hf
     dsimp only at h2; subst lg'
     cases h with
     | run | enter | chain => simp [Cfg.lts, Cfg.ltsWith] at hf
@@ -313,36 +319,36 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
     | envWrong => simp [Cfg.lts, Cfg.ltsWith] at hf
     | wrong => simp [Cfg.lts, Cfg.ltsWith] at hf
   ub := by
-    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -⟩ hu
+    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -, -⟩ hu
     dsimp only at h2; subst lg'
     cases h with
     | wrong => exact ⟨_, .refl _, .inl trivial⟩
     | _ => simp [Cfg.lts, Cfg.ltsWith] at hu
   envBad := by
-    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -⟩ he
+    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -, -⟩ he
     dsimp only at h2; subst lg'
     cases h with
     | envWrong => exact ⟨_, .refl _, .inr trivial⟩
     | _ => simp [Cfg.lts, Cfg.ltsWith] at he
   trap := by
-    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -⟩ ht
+    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -, -⟩ ht
     dsimp only at h2; subst lg'
     cases h with
     | trapped => exact .inr ⟨_, .refl _, trivial⟩
     | _ => simp [Cfg.lts, Cfg.ltsWith] at ht
   progress := by
-    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -⟩ hnf
+    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -, hla⟩ hnf
     dsimp only at h2; subst lg'
     cases h with
-    | run hck hsi hsuf hstk =>
-      rcases run_progress lg hck hsi hsuf hstk with h | ⟨l, c, h⟩
+    | run hck _ hsi hLR _ hsuf hstk =>
+      rcases run_progress lg hck hsi hLR (LA.act hla) hsuf hstk with h | ⟨l, c, h⟩
       · exact .inr (.inl h)
       · exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩)))
-    | @enter _ _ a stk _ _ _ K _ _ _ rs σ₁ m₁ L _ hck _ _ _ _ _ hsuf =>
+    | @enter _ _ a stk _ _ _ K _ _ _ rs σ₁ m₁ L LK _ hck _ _ _ _ _ _ hsuf =>
       obtain ⟨l, c, h⟩ := code_progress (us := us) (E := E) (a := { a with slots := σ₁ }) (stk := stk) (m := m₁)
-        hck (L ++ K.scopes) lg hsuf fun r f h => by simp [goto] at h
+        hck (L ++ LK) lg hsuf fun r f h => by simp [goto] at h
       exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩)))
-    | @chain w sg e body k a stk stk' m env kt st pre cs hck _ _ _ _ hsuf _ _ hne =>
+    | @chain w sg e body k a stk stk' m env kt st pre cs _ _ _ hck _ _ _ _ _ _ _ _ hsuf _ _ hne =>
       obtain ⟨c', tl, fl, hsh⟩ := chain_shape (cs.map (caseEntry e)) (switchFallback body (mat kt st).1)
         (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2 (by simpa using hne)
       obtain ⟨l, c, h⟩ := code_progress (us := us) (E := E) hck _ lg hsuf fun r f h => by rw [hsh] at h; cases h
@@ -358,25 +364,26 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
           exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), hc, rfl⟩)))
         · refine .inr (.inl ⟨_, .refl _, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts],
             fun l s' h => ?_⟩)
-          obtain ⟨c, hc'⟩ := wait_back hok (.cons hf hs') h.1
+          obtain ⟨c, hc'⟩ := wait_back (fun U hU => (hok U hU).1) (.cons hf hs') h.1
           exact hc ⟨l, c, hc'⟩
     | halted => exact absurd trivial hnf
     | trapped => exact .inr (.inr (.inr (.inl trivial)))
     | envWrong => exact .inl ⟨_, .refl _, .inr trivial⟩
     | wrong => exact .inl ⟨_, .refl _, .inl trivial⟩
   step := by
-    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ l ⟨t', lg''⟩ ⟨h, h2, hsv⟩ hst
+    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ l ⟨t', lg''⟩ ⟨h, h2, hsv, hla⟩ hst
     have hsv' := sv_step hst hsv
     obtain ⟨hs, h3⟩ := hst
-    dsimp only at h2 h3 hsv hsv'; subst lg' lg''
-    exact (step_goal hok h hsv hs).weak hsv'
+    dsimp only at h2 h3 hsv hsv' hla; subst lg' lg''
+    exact (step_goal hok h hsv hla hs).weak hsv' (la_step hs hla)
 
 /-- **`Linearise.correct`**: the linearised units refine the `Lc` units,
 from every startup memory, in every environment, if every unit is well
-formed. -/
-theorem correct (us : List Lc.Unit) (E : EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U) (m₀ : Mem) :
+formed and dynamically scoped. -/
+theorem correct (us : List Lc.Unit) (E : EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U) (hds : ∀ U ∈ us, U.DynScoped)
+    (m₀ : Mem) :
     Refines (Cfg.lts (us.map linearise) E) (.wait [] m₀, []) (Lc.lts us E) (.wait [] m₀, []) :=
-  (sim hok).refines (i := 0) (show PRel (us := us) 0 (.wait [] m₀, []) (.wait [] m₀, []) from
-    ⟨Rel.wait .nil, rfl, fun _ h => by cases h⟩)
+  (sim fun U hU => ⟨hok U hU, hds U hU⟩).refines (i := 0) (show PRel (us := us) 0 (.wait [] m₀, []) (.wait [] m₀, []) from
+    ⟨Rel.wait .nil, rfl, (fun _ h => by cases h), List.nodup_nil, fun _ h => by cases h⟩)
 
 end VerifiedCC.Compile.Linearise

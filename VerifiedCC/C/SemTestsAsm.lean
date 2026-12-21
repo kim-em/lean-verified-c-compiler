@@ -507,7 +507,7 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)
   | alloca _ _ _ hp _ => cases hp
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
@@ -965,7 +965,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)
   | alloca _ _ _ hp _ => cases hp
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | atomic _ hp _ ha => cases hp; cases ha
   | atomicVol _ hp hv => cases hp; cases hv
   | atomicUB hp har => cases hp; cases har
@@ -1037,7 +1037,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ _ hrm =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
@@ -1584,7 +1584,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ _ hrm =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
@@ -1901,7 +1901,7 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)
   | alloca _ _ _ hp _ => cases hp
-  | allocaUB _ _ hp _ _ => cases hp
+  | allocaUB _ hp _ _ _ => cases hp
   | atomic _ hp _ ha => cases hp; cases ha
   | atomicVol _ hp hv => cases hp; cases hv
   | atomicUB hp har => cases hp; cases har

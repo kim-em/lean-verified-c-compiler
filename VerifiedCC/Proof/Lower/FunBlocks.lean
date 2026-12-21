@@ -57,7 +57,7 @@ theorem funBlocks_init {m : Mem} (hm : InitMem L m) : FunBlocks L m := by
     | fnUnit hd hk' => rw [hk'] at hk; cases hk; exact ⟨rfl, .inl ⟨_, _, _, hd, rfl⟩⟩
     | fnEnv _ hd hk' => rw [hk'] at hk; cases hk; exact ⟨rfl, .inr ⟨hd, rfl⟩⟩
     | objUnit _ _ _ _ _ hk' => rw [hk'] at hk; cases hk
-    | objEnv _ _ _ _ _ _ hk' => rw [hk'] at hk; cases hk
+    | objEnv _ _ _ _ _ hk' => rw [hk'] at hk; cases hk
   · by_cases hss : b < L.syms.length + L.strs.length
     · obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hs)
       have hlt : i < L.strs.length := Nat.lt_of_add_lt_add_left hss

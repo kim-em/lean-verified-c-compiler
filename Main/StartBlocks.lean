@@ -354,7 +354,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       exact (halign u G y hG hy a (by rw [hys, hgs]; exact ha)).2
     · intro uo x hk'
       rw [hk] at hk'; simp [C.objKind] at hk'
-  | @objEnv u g _ hmem hdefs hsizes harr hal hdiv hk ho hpos =>
+  | @objEnv u g _ hmem hdefs hsizes hal hdiv hk ho hpos =>
     have hnoAddr : blk.addr = none → False := by
       intro hadd; obtain ⟨a, ha⟩ := henvAddr ho; rw [hadd] at ha; cases ha
     refine ⟨halive, hborn, hdied, hsize, hpos, ?_, hrevealed, hexposed, fun h => (hnoAddr h).elim,

@@ -338,6 +338,16 @@ theorem CastV.not_plug_call {nd : ExprNode} {k x k' : RExpr} {fn args fty gen ty
     · cases (plug_val hp₁).1
   | val => cases (plug_val hp).1
 
+theorem CastV.not_plug_builtin {nd : ExprNode} {k x k' : RExpr} {b args nm fe ty kids}
+    (hn : ∀ b a s f, nd ≠ .builtin b a s f)
+    (h : CastV nd tyc w w' k) (hp : Plug k (.op (.builtin b args nm fe) ty kids) x k') : False := by
+  cases h with
+  | op =>
+    rcases plug_single hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩
+    · cases he; exact hn _ _ _ _ rfl
+    · cases (plug_val hp₁).1
+  | val => cases (plug_val hp).1
+
 theorem CastV.not_plugRet_hole {nd : ExprNode} {k y k' : RExpr} {fp : Footprint} (h : CastV nd tyc w w' k)
     (hp : PlugRet k (.hole fp) y k') : False := by
   cases h with

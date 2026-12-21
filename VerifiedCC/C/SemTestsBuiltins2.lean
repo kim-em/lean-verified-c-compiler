@@ -92,6 +92,7 @@ theorem objsize_only_step (m m' : Mem) (r : RExpr) :
     cases hv; exact ⟨rfl, rfl⟩
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => cases hb
 
 /-- `__builtin_dynamic_object_size` gives the same answers, and does not
 evaluate its operand either: it is its only step. -/
@@ -107,6 +108,7 @@ theorem objsize_dynamic (m m' : Mem) (r : RExpr) :
     cases hv; exact ⟨rfl, rfl⟩
   | unfold hk => cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => cases hb
 
 /-! ### Overflow predicates -/
 
@@ -176,6 +178,7 @@ theorem ovfp_kids (m m' : Mem) (r : RExpr) :
   cases h with
   | unfold hk => simp only [kidsOf, builtinKids, ovfpN, hi] at hk; cases hk
   | vmUnfold hk => cases hk
+  | allocaUnfold hb => cases hb
 
 /-- The children are the first two operands, in order: for
 `__builtin_sub_overflow_p(1, 2, (int)0)` they are `1` then `2`, so the
@@ -785,7 +788,8 @@ theorem nodes_without_rule_stuck (X : Ctx) (b : Builtin)
     | (rintro ⟨r, m', h⟩
        cases h with
        | unfold hk => cases hk
-       | vmUnfold hk => cases hk)
+       | vmUnfold hk => cases hk
+       | allocaUnfold hb => cases hb)
     | (intro h
        cases h with
        | placed _ hs _ => exact hs
@@ -797,21 +801,23 @@ theorem nodes_without_rule_stuck (X : Ctx) (b : Builtin)
        | volVa ha => simp [vaAccessed] at ha
        | volAgg ha => simp [accessed] at ha)
 
-/-- The frontend's own `Builtin.alloca` node (`__builtin_alloca` without
-the embedder's declaration, and its aligned forms, lean-c-frontend#365)
-has no rule either: it is not in the slice, `kidsOf` does not unfold it,
-and it is neither a step nor undefined. The semantics' alloca rules are
-for the embedder builtin (`IsAlloca`, `Red.allocaUnfold`). -/
-theorem alloca_node_stuck (X : Ctx) (al mx : Option Nat)
+/-- The aligned forms of the frontend's `Builtin.alloca` node
+(`__builtin_alloca_with_align` and `__builtin_alloca_with_align_and_max`,
+lean-c-frontend#365) have no rule: they are not in the slice, `kidsOf`
+does not unfold them, and they are neither a step nor undefined. The
+semantics' alloca rules are for the plain node (`IsAlloca`,
+`Red.allocaUnfold`; `SemTestsVla.alloca_boundary`). -/
+theorem alloca_node_stuck (X : Ctx) (al : Nat) (mx : Option Nat)
     (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
-    ¬ NodeInSlice X.L.target (.builtin (.alloca al mx) args nm fe) ty ∧
-      (¬ ∃ r m', Red X (.src (.mk (.builtin (.alloca al mx) args nm fe) ty cat loc)) m r m') ∧
-      ¬ RedUB X (.src (.mk (.builtin (.alloca al mx) args nm fe) ty cat loc)) m := by
+    ¬ NodeInSlice X.L.target (.builtin (.alloca (some al) mx) args nm fe) ty ∧
+      (¬ ∃ r m', Red X (.src (.mk (.builtin (.alloca (some al) mx) args nm fe) ty cat loc)) m r m') ∧
+      ¬ RedUB X (.src (.mk (.builtin (.alloca (some al) mx) args nm fe) ty cat loc)) m := by
   refine ⟨fun h => by simp [NodeInSlice, bitWidthOk] at h, ?_, ?_⟩
   · rintro ⟨r, m', h⟩
     cases h with
     | unfold hk => cases hk
     | vmUnfold hk => cases hk
+    | allocaUnfold hb => cases hb
   · intro h
     cases h with
     | placed _ hs _ => exact hs

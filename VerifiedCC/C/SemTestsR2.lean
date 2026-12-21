@@ -21,7 +21,9 @@ fixtures they reuse), one or more per finding of the review;
 * callbacks whose parameters cannot be placed: `callIn_ub_has_event`
   (`Step.callInUB`);
 * typed static initialisers (6.6p9): `static_init_ops_ub`
-  (`InitExprsOK`);
+  (`InitExprsOK`); a name only the typed form keeps (issue #922):
+  `typed_only_ref_block`, `typed_only_misaligned_ub`,
+  `typed_only_aligned_steps` (`usedSyms`);
 * invalid indirection before array decay (6.5.3.2p4):
   `null_array_decay_ub`, `addr_deref_null_ok` (`Red.arrayDecay`);
 * K&R parameters on entry (6.9.1p10): `knr_bool_entry` (`entryVal`,
@@ -33,8 +35,8 @@ fixtures they reuse), one or more per finding of the review;
 * callbacks into K&R definitions: `callIn_knr_ok` (`CallInTarget`);
 * out-of-range placements at pointer-to-integer conversions (6.3.2.3p6):
   `ptrToInt_high_placement_ub` (`RedUB`, `Step.exprUBSome`);
-* the size of an external incomplete array (6.7.6.2p1):
-  `extern_array_size` (`InitBlock.objEnv`);
+* no external incomplete array (6.7.6.2p4; #1107):
+  `extern_array_refused` (`DeclTypeOK`);
 * internal-linkage references (6.9p3): `static_fn_undefined_unlinkable`
   (`Linked.WF.localDef`);
 * impossible reads are no violation: `impossible_read_not_envbad`
@@ -196,6 +198,142 @@ theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 (fxInts 2) 8 
     | blk hb' _ _ _ _ hle =>
       rw [hb] at hb'; cases hb'
       exact absurd hle (by decide)
+
+/-! ### A name only a typed initialiser keeps (issue #922)
+
+`int a[2]` only declared (defined by foreign code), `int b;` and
+`int *p = (int *)((char *)a + 1) ? &b : 0;`, as the frontend elaborates
+them: the typed initialiser keeps the condition,
+which names `a`, and the flattened one is the address of `b` alone.
+`usedSyms` counts the typed reference, so `a`, only declared (defined by
+foreign code), is a symbol of the program with a block, and
+`InitExprsOK` evaluates the condition. -/
+
+def charPtrTy : QualType := .mk (.pointer charQT) {} none
+
+/-- `(int *)((char *)a + k)`. -/
+def castA (k : Nat) : Ast.Expr :=
+  .mk (.conv .pointerToPointer
+    (.mk (.ptrAdd (.mk (.conv .pointerToPointer decayA true false []) charPtrTy .rvalue default) (ex (.intConst k)) 1 false)
+      charPtrTy .rvalue default) true false []) ptrTy .rvalue default
+
+def addrB : Ast.Expr := .mk (.addrOf (.mk (.var (.global "b")) intTy .lvalue default)) ptrTy .rvalue default
+
+def nullP : Ast.Expr := .mk (.conv .nullToPointer (ex (.intConst 0)) false false []) ptrTy .rvalue default
+
+/-- `(int *)((char *)a + k) ? &b : 0`. -/
+def condA (k : Nat) : Ast.Expr := .mk (.cond (castA k) addrB nullP) ptrTy .rvalue default
+
+def pCondInit (k : Nat) : GlobalInit := { typed := .scalar (condA k), flat := #[.addr "b" 0] }
+
+def gPCond (k : Nat) : GlobalVar :=
+  { gv "p" .external .definition with type := ptrTy, align := 8, init := some (pCondInit k) }
+
+/-- The unit, with `a` of status `st`: declared only (`.declaration`), or
+defined (`.tentative`, the control). -/
+def unitCond (st : DefStatus) (k : Nat) : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[{ gv "a" .external st with type := arrTy }, gv "b" .external .tentative, gPCond k]
+  functions := #[]
+
+def LCond (st : DefStatus) (k : Nat) : Linked :=
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitCond st k] }
+
+/-- **The declared-only `a` has a block** (#922), the first symbol, as
+the defined one has: the typed initialiser's reference is a use. -/
+theorem typed_only_ref_block :
+    "a" ∈ usedSyms (unitCond .declaration 1) ∧
+      (LCond .declaration 1).syms = [⟨none, "a"⟩, ⟨none, "b"⟩, ⟨none, "p"⟩] ∧
+      (LCond .declaration 1).resolve 0 "a" = some 0 ∧ (LCond .tentative 1).resolve 0 "a" = some 0 := by
+  decide
+
+/-- The condition's evaluation up to the conversion back to `int *`, from
+a memory in which `a` is block 0, an 8-byte object aligned to 4: the
+operand is `a`'s address plus `k` bytes, for `k ≤ 8`; `rest` continues. -/
+theorem condA_reaches (st : DefStatus) (k : Nat) (hk : k ≤ 8) (m : Mem)
+    (hb : m.blocks 0 = some (blk0 (fxInts 2) 8 4 (.object true) .unit none false)) {e₂ : RExpr} {m₂ : Mem}
+    (rest : RedStar (staticCtx (LCond st k) 0)
+      (.op (.cond (castA k) addrB nullP) ptrTy
+        [.op (.conv .pointerToPointer (.mk (.ptrAdd (.mk (.conv .pointerToPointer decayA true false []) charPtrTy .rvalue default)
+          (ex (.intConst k)) 1 false) charPtrTy .rvalue default) true false []) ptrTy [.val (.ptr (.blk 0 k)) []]])
+      (m.commitAdd (.blk 0 0) ((if false = true then -(k : Int) else k) * 1)) e₂ m₂) :
+    RedStar (staticCtx (LCond st k) 0) (.src (condA k)) m e₂ m₂ := by
+  have hres : (LCond st k).resolve 0 "a" = some 0 := by
+    cases st <;> rfl
+  exact .step .here (.unfold rfl)
+    (.step (.kid (i := 0) rfl .here) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
+        (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.unfold rfl)
+          (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) (.unfold rfl)
+            (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
+                (.kid (i := 0) rfl .here))))) (.globalVar hres)
+              (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))))
+                (.arrayDecay rfl (.blk hb rfl rfl (Nat.le_refl 8) (aligned_of _ _ _ 0 4 hb (Nat.dvd_refl 4)
+                  (Nat.dvd_zero 4))))
+                (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
+                  (.conv (.ptrToPtr rfl (.inr (.inr (aligned_of _ _ _ 0 1 hb (Nat.one_dvd _) (Nat.one_dvd _))))))
+                  (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))) .intConst
+                    (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+                      (.ptrAdd (VerifiedCC.C.SemTestsR1.noConflict_empty _ (by simp))
+                        (.blk hb rfl rfl (by simp [blk0]) (by simp) (by simp [blk0]; omega)))
+                      (by simpa using rest))))))))))
+
+theorem commitAdd_blk (m : Mem) (k : Int) : m.commitAdd (.blk 0 0) k = m := by
+  unfold Mem.commitAdd Mem.commit; split <;> rfl
+
+/-- **`int *p = (int *)((char *)a + 1) ? &b : 0;` is undefined at
+startup** (C17 6.3.2.3p7, 6.6p9) when `a` is only declared, as when it
+is defined: in a memory with a placement, where `a` is block 0, an
+8-byte object aligned to 4, the conversion of `a`'s address plus one
+byte to `int *` is misaligned and has no step. Before #922, `a` had no
+block when only declared, and the evaluation stopped at `a` without
+undefined behaviour. -/
+theorem typed_only_misaligned_ub (st : DefStatus) (m : Mem)
+    (hb : m.blocks 0 = some (blk0 (fxInts 2) 8 4 (.object true) .unit none false)) (hpl : ∃ pl, Mem.Placement m pl) :
+    ¬ InitExprsOK (LCond st 1) m := by
+  intro h
+  have hd : (LCond st 1).objDefs ⟨none, "p"⟩ = [(0, gPCond 1)] := by cases st <;> rfl
+  have hp : ⟨none, "p"⟩ ∈ (LCond st 1).syms := by cases st <;> decide
+  refine h ⟨none, "p"⟩ hp (0, gPCond 1) (by rw [hd]; exact List.mem_singleton_self _) (pCondInit 1) rfl (condA 1)
+    (List.mem_singleton_self _) ⟨_, _, _, .val .void [], _, condA_reaches st 1 (by decide) m hb .refl,
+      .kid (i := 0) rfl .here, .inl ⟨⟨by simp [RExpr.done], ⟨_, rfl⟩, ⟨_, rfl⟩⟩, ?_⟩⟩
+  rintro ⟨r', m', hr⟩
+  obtain ⟨pl, hpl⟩ := hpl
+  rw [commitAdd_blk] at hr
+  cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | conv hc =>
+    cases hc with
+    | ptrToPtr hdst hal =>
+      cases hdst
+      rcases hal with hv | hv | hal
+      · cases hv
+      · exact absurd hv (by decide)
+      have h1 := hal pl hpl
+      have h0 := (hpl.1.1 0 _ hb).1
+      simp only [Mem.norm, Mem.locOf, blk0] at h1 h0
+      simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse,
+        Option.getD] at h1
+      have hal4 : max 0 ((staticCtx (LCond st 1) 0).L.target.intLayout IntKind.int).align = 4 := rfl
+      rw [hal4] at h1
+      omega
+    | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | simp_all
+
+/-- **The control**: `(int *)((char *)a + 4)`, aligned, has its step,
+to `a`'s second element, whether `a` is declared only or defined, and
+the condition is then taken. -/
+theorem typed_only_aligned_steps (st : DefStatus) (m : Mem)
+    (hb : m.blocks 0 = some (blk0 (fxInts 2) 8 4 (.object true) .unit none false)) :
+    RedStar (staticCtx (LCond st 4) 0) (.src (condA 4)) m
+      (.op (.cond (castA 4) addrB nullP) ptrTy [.val (.ptr (.blk 0 4)) []]) m :=
+  condA_reaches st 4 (by decide) m hb (by
+    rw [commitAdd_blk]
+    exact .step (.kid (i := 0) rfl .here)
+      (.conv (.ptrToPtr rfl (.inr (.inr (aligned_of _ _ _ 4 4 hb (Nat.dvd_refl 4) (Nat.dvd_refl 4)))))) .refl)
 
 /-! ### Invalid indirection before array decay: `int (*p)[2] = 0; int *q = *p;` -/
 
@@ -377,7 +515,7 @@ theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk 
     (by decide))
   simp [intObj, mem1, hne] at hb
 
-/-! ### External incomplete arrays: an external incomplete array `int a[]` no unit defines -/
+/-! ### External incomplete arrays: `int a[]` is no type a used declaration may have -/
 
 def gAI : GlobalVar := { gv "a" .external .declaration with type := .mk (.array intTy .incomplete) {} none }
 
@@ -389,42 +527,19 @@ def unitAI : Program where
   globals := #[gAI]
   functions := #[]
 
-def LAI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAI] }
-
-/-- The environment's `a` cannot be one byte long: any definition of it
-holds a whole number of `int`s, at least one (C11 6.7.6.2p1). -/
-theorem extern_array_size :
-    ¬ InitBlock LAI ⟨none, "a"⟩ (blk0 (LAI.declTy 0 gAI.type) 1 4 (.object true) .env none true) := by
-  intro h
-  have hd : LAI.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
-  cases h with
-  | fnUnit hd' => cases hd'
-  | fnEnv hd' => exact hd' rfl
-  | objUnit hd' => cases hd'
-  | objEnv _ _ _ hsz =>
-    have := hsz (0, gAI) (by rw [hd]; exact List.mem_singleton_self _) intTy 4 rfl rfl
-    exact absurd this (by decide)
-
-/-- The control: four bytes, one `int`, with the declaration's type, is
-an environment block of `a` (so `extern_array_size` fails on the size). -/
-theorem extern_array_size_four :
-    InitBlock LAI ⟨none, "a"⟩ (blk0 (LAI.declTy 0 gAI.type) 4 gAI.align (objKind gAI.type) .env none true) := by
-  have hd : LAI.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
-  refine .objEnv (u := 0) (g := gAI) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ ?_ rfl ?_ rfl rfl
-    (by decide) ?_ ⟨(0, gAI), by rw [hd]; exact List.mem_singleton_self _, rfl, .inr ?_⟩
-  · intro d hd' n hn; rw [hd, List.mem_singleton] at hd'; subst hd'; cases hn
-  · intro d hd' e n hty hn; rw [hd, List.mem_singleton] at hd'; subst hd'
-    cases hty; cases hn; decide
-  · intro d hd'; rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _
-  · rw [hd]; rfl
-  · intro d' hd'; rw [hd, List.mem_singleton] at hd'; subst hd'; rfl
+/-- **An incomplete array is no declared type of the semantics**
+(`DeclTypeOK`, `Linked.WF.objTypes`; #1107): nothing would bound the
+size of the environment's block of an `int a[]` that no declaration
+completes, so a used declaration of one is refused. -/
+theorem extern_array_refused : ¬ DeclTypeOK T #[] gAI.type.ty := by
+  unfold DeclTypeOK; decide
 
 /-! ### Two declarations of an environment object: `a` declared (not
 defined) as `int a[]` in one unit and as `int a[2]` in another
 
 Startup gives the environment's `a` the type of a declaration with a
-size, whichever unit's it is (`InitBlock.objEnv`: an incomplete
-declaration's type only when no declaration has one). Both orders of
+size, whichever unit's it is (`InitBlock.objEnv`: never an incomplete
+declaration's type). Both orders of
 the units, so that taking the first declaration fails one of them. -/
 
 def gAC : GlobalVar := { gv "a" .external .declaration with type := .mk (.array intTy (.fixed 2)) {} none }
@@ -444,16 +559,12 @@ theorem objEnv_two {L : Linked} {u u' : Nat} (hd : L.objDecls ⟨none, "a"⟩ = 
     InitBlock L ⟨none, "a"⟩ (envA (L.declTy u' gAC.type)) := by
   have hmem : ∀ d, d ∈ L.objDecls ⟨none, "a"⟩ ↔ d = (u, gAI) ∨ d = (u', gAC) := by
     intro d; rcases hd with hd | hd <;> rw [hd] <;> simp [or_comm]
-  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ ?_ rfl ?_ rfl rfl (Nat.succ_pos 7) ?_
-    ⟨(u', gAC), (hmem _).2 (.inr rfl), rfl, .inl ?_⟩
+  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ rfl ?_ rfl rfl (Nat.succ_pos 7) ?_
+    ⟨(u', gAC), (hmem _).2 (.inr rfl), rfl, ?_⟩
   · intro d hd' n hn
     rcases (hmem d).1 hd' with rfl | rfl
     · cases hn
     · rw [ht, hcu'] at hn; cases hn; rfl
-  · intro d hd' e n hty hn
-    rcases (hmem d).1 hd' with rfl | rfl
-    · cases hty; rw [ht] at hn; cases hn; exact ⟨Nat.succ_pos 7, show 8 % 4 = 0 from rfl⟩
-    · cases hty
   · intro d hd'; rcases (hmem d).1 hd' with rfl | rfl <;> exact Nat.dvd_refl _
   · rcases hd with hd | hd <;> rw [hd] <;> simp [envA, blk0, List.flatMap, ht, hcu, hcu'] <;> decide
   · rw [ht, hcu', heu']; rfl
@@ -466,6 +577,35 @@ theorem objEnv_complete_either_order :
   ⟨objEnv_two (u := 0) (u' := 1) (.inl rfl) rfl rfl rfl rfl rfl,
     objEnv_two (u := 1) (u' := 0) (.inr rfl) rfl rfl rfl rfl rfl⟩
 
+/-- `int a[2]` declared and used (`main` evaluates `a`) in unit 1, and
+`int a[]` declared but unused in unit 0. -/
+def unitACUsed : Program :=
+  { unitAC with functions := #[mainFd { mainRet0 with body := .expr (.mk (.var (.global "a")) gAC.type .lvalue default) }] }
+
+def LUse : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAI, unitACUsed] }
+
+/-- **A used sized declaration beside an unused incomplete one** (#1107):
+`a` is a symbol of the program, only through unit 1's use, so it needs a
+startup block; that block exists, of the sized declaration's size and
+type (`InitBlock.objEnv`, whose declared-type premise has a witness
+whenever a declaration is used, `Linked.WF.objTypes`). -/
+theorem objEnv_used_sized :
+    (⟨none, "a"⟩ : Sym) ∈ LUse.syms ∧ (usedSyms unitAI).contains "a" = false ∧
+      InitBlock LUse ⟨none, "a"⟩ (envA (LUse.declTy 1 gAC.type)) :=
+  ⟨by decide, by decide, objEnv_two (u := 0) (u' := 1) (.inl rfl) rfl rfl rfl rfl rfl⟩
+
+/-- **Every startup block of `LUse`'s `a` has the sized declaration's
+eight bytes** (`InitBlock.objEnv`'s size premise): a four-byte block of
+the right type is no startup block. -/
+theorem objEnv_used_size_eight (blk : Block) (h : InitBlock LUse ⟨none, "a"⟩ blk) : blk.size = 8 := by
+  cases h with
+  | fnUnit hd' => cases hd'
+  | fnEnv hd' => exact absurd rfl hd'
+  | objUnit hd' => cases hd'
+  | objEnv _ _ hsz =>
+    have hds : LUse.objDecls ⟨none, "a"⟩ = [(0, gAI), (1, gAC)] := rfl
+    exact hsz (1, gAC) (by rw [hds]; simp) 8 rfl
+
 /-- **And not the incomplete declaration's type, in either order**. -/
 theorem objEnv_incomplete_neither_order :
     ¬ InitBlock LIC ⟨none, "a"⟩ (envA (LIC.declTy 0 gAI.type)) ∧
@@ -476,31 +616,27 @@ theorem objEnv_incomplete_neither_order :
     | fnUnit hd' => cases hd'
     | fnEnv hd' => exact hd' rfl
     | objUnit hd' => cases hd'
-    | objEnv _ _ _ _ _ _ _ _ _ _ hsel =>
+    | objEnv _ _ _ _ _ _ _ _ _ hsel =>
       obtain ⟨d, hd, hty, hs⟩ := hsel
       have hds : LIC.objDecls ⟨none, "a"⟩ = [(0, gAI), (1, gAC)] := rfl
-      rw [hds] at hd hs
+      rw [hds] at hd
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
       rcases hd with rfl | rfl
-      · rcases hs with hs | hs
-        · exact absurd hs (by decide)
-        · exact absurd (hs (1, gAC) (by simp)) (by decide)
+      · exact absurd hs (by decide)
       · simp [envA, blk0, Linked.declTy, gAI, gAC] at hty
   · intro h
     cases h with
     | fnUnit hd' => cases hd'
     | fnEnv hd' => exact hd' rfl
     | objUnit hd' => cases hd'
-    | objEnv _ _ _ _ _ _ _ _ _ _ hsel =>
+    | objEnv _ _ _ _ _ _ _ _ _ hsel =>
       obtain ⟨d, hd, hty, hs⟩ := hsel
       have hds : LCI.objDecls ⟨none, "a"⟩ = [(0, gAC), (1, gAI)] := rfl
-      rw [hds] at hd hs
+      rw [hds] at hd
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
       rcases hd with rfl | rfl
       · simp [envA, blk0, Linked.declTy, gAI, gAC] at hty
-      · rcases hs with hs | hs
-        · exact absurd hs (by decide)
-        · exact absurd (hs (0, gAC) (by simp)) (by decide)
+      · exact absurd hs (by decide)
 
 /-! ### Internal-linkage references: `static int f(void); int main(void) { return f(); }` -/
 
