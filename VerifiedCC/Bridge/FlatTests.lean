@@ -60,6 +60,14 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   stack pointer (`internal_call_base`), its return resumes the caller
   with the caller's stack pointer (`internal_return_sp`), and an external call is an event
   carrying the arguments' bits (`ext_call_event`);
+* the rules use an activation's stored stack pointer: the argument
+  window's bound (`ext_call_window_uncapped`), each resumption
+  (`extRet_keeps_sp`, `retInternal_keeps_sp`), an internal callee's
+  aligned base and fault threshold (`internal_call_unaligned`,
+  `internal_call_aligned_fault`), the frame each return may change
+  (`ret_frame_at_sp`, `ret_frame_below_sp`), the pending window's ends
+  (`envStep_window_bounds`) and the running reservation's floor
+  (`vload1_running_floor`);
 * a program store writes only bytes known to be writable (`writableB`):
   `store_global_ok`, `store_declared_ok`, `store_stack_ok`,
   `store_heap_ok`; not `store_padding_wrong`, `store_foreign_wrong`,
@@ -464,13 +472,21 @@ theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (
 
 /-- A call in that leaves exactly `f`'s 32-byte frame above the stack's
 bottom does not fault: `f` runs at frame base `0x10020` with stack
-pointer `0x10000`, and returns to the environment's bound `0x20000`. -/
-theorem callIn_low_ok_not_fault : ∃ m', (flatLTS [unit1] FL1).step (flatInit FL1 m1)
+pointer `0x10000`, saving the environment's bound `0x20000`. -/
+theorem callIn_low_ok_not_fault : (∃ m', (flatLTS [unit1] FL1).step (flatInit FL1 m1)
     (some (.callIn 0x1000 [] [] 0x10000 0x10020))
-    (.run ⟨0, fFun, frame32, 0x10020, 0x20000, FTemps.zero, [], 0x10000⟩ fBody fTerm [] m') :=
-  ⟨_, .callIn (sp' := 0x10020) (sp := 0x20000) (h := []) (u := 0) (fn := fFun) (fl := frame32)
+    (.run ⟨0, fFun, frame32, 0x10020, 0x20000, FTemps.zero, [], 0x10000⟩ fBody fTerm [] m')) ∧
+    ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0x10000 0x10020)) .fault := by
+  refine ⟨⟨_, .callIn (sp' := 0x10020) (sp := 0x20000) (h := []) (u := 0) (fn := fFun) (fl := frame32)
     notInternal_nil rfl (envResp_nil _ _ _ _)
-    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl⟩
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl⟩, fun h => ?_⟩
+  cases h with
+  | callInFault _ hf _ _ _ hfr hlt =>
+    rw [show findByAddr [unit1] FL1 0x1000 = some (0, fFun) from rfl] at hf
+    cases hf
+    rw [show FL1.frame (symOfRef 0 fFun.name) = some frame32 from rfl] at hfr
+    cases hfr
+    exact absurd hlt (by decide)
 
 /-- At a wait state during a call from `g`, the environment reads `g`'s
 return address: a contract violation. -/
@@ -1323,7 +1339,8 @@ def hAct18 : FAct := { hAct with base := 0x18000, sp := 0x18000 - hAct.fl.size }
 def m17 : FMem := fun x => if x = 0x17FFF then some 5 else m1 x
 
 /-- The frame `[0x17FF0, 0x18000)` of `h` called in at `0x18000` may hold
-anything after its return: the return may change its byte `0x17FFF`. -/
+any bytes after its return, its mapping unchanged: the return may change
+its mapped byte `0x17FFF`. -/
 theorem ret_frame_changes :
     (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7)) m17))
       (.wait [] m17 0x20000 []) := by
@@ -1637,5 +1654,146 @@ theorem atomic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr
   ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl,
     .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
 
+
+/-! ### Stored stack pointers
+
+Raw activations whose stored `sp` differs from `base - fl.size`, and a
+frame large enough that the argument window is not capped by the top,
+so that the rules' use of the stored pointer is observable. -/
+
+/-- `h` with a `0x90`-byte frame at the static floor `0x1FF70`. -/
+def hAct90 : FAct := { hAct with fl := { size := 0x90, slotOff := fun _ => none }, sp := 0x20000 - 0x90 }
+
+/-- A call out from it passes the window bound `0x1FFF0` (`sp + 128`,
+not capped at the top) and waits at `0x1FF70`; the return resumes `h`
+at `0x1FF70`. -/
+theorem ext_call_window_uncapped : (flatLTS [unit1] FL1).step (.run hAct90 [hCallE] hTerm [] m1)
+      (some (.extCall "e" [.mk 32 7] 0x1FFF0))
+      (.wait [.pending hAct90 (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 0x1FF70 []) ∧
+    ∃ a m, (flatLTS [unit1] FL1).step (.wait [.pending hAct90 (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 0x1FF70 [])
+      (some (.extRet (some (.mk 32 5)) [])) (.run a [] hTerm [] m) ∧ a.sp = 0x1FF70 :=
+  ⟨.call (.external (s := ⟨none, "e"⟩) (vs := [⟨.cint, 7⟩]) rfl rfl rfl
+    (by intro ds hds d hd _; simp [unit1] at hds; subst hds; simp at hd; subst hd; rfl) rfl),
+    _, _, .extRet ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩ rfl rfl, rfl⟩
+
+/-- `h` with a stored stack pointer `0x1FF48`, apart from its static
+floor `0x1FFF0`. -/
+def hActD : FAct := { hAct with sp := 0x1FF48 }
+
+/-- The external call's return resumes `h` with its stored pointer. -/
+theorem extRet_keeps_sp : ∃ a m, (flatLTS [unit1] FL1).step
+    (.wait [.pending hActD (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 0x1FF48 [])
+    (some (.extRet (some (.mk 32 5)) [])) (.run a [] hTerm [] m) ∧ a.sp = 0x1FF48 :=
+  ⟨_, _, .extRet ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩ rfl rfl, rfl⟩
+
+/-- A callee of `hActD`, with frame `[0x1FF20, 0x1FF40)`. -/
+def fActD : FAct := ⟨0, fFun, frame32, 0x1FF40, 0x1FF48, FTemps.zero, [], 0x1FF20⟩
+
+def ret3 : Term := .ret (some ⟨.cint, Expr.const (w := .b32) (s := true) 3⟩)
+
+def stkD : List FFrame := [.internal hActD (some ⟨.cint, ti 0⟩) [] hTerm]
+
+/-- Both internal returns resume `h` with its stored pointer. -/
+theorem retInternal_keeps_sp :
+    (∃ a m, (flatLTS [unit1] FL1).step (.run fActD [] ret3 stkD m1) none (.run a [] hTerm [] m) ∧ a.sp = 0x1FF48) ∧
+    ∃ a m, (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) stkD m1) none (.run a [] hTerm [] m) ∧ a.sp = 0x1FF48 :=
+  ⟨⟨_, _, .retInternal (r := some ⟨.cint, 3⟩) rfl rfl (frameMem_refl _ _ _) rfl, rfl⟩,
+    ⟨_, _, .retInternalMissing (t := .cint) (x := 3) rfl (frameMem_refl _ _ _) rfl, rfl⟩⟩
+
+/-- `h` with the unaligned stored pointer `0x10028` calls `f`: `f`'s frame
+base is `frameBase 0x10028 = 0x10020`, the lowest that holds its frame,
+with saved bound `0x10028` and stack pointer `0x10000` ... -/
+theorem internal_call_unaligned : ∃ m', (flatLTS [unit1] FL1).step (.run { hAct with sp := 0x10028 } hBody hTerm [] m1)
+    none (.run ⟨0, fFun, frame32, 0x10020, 0x10028, FTemps.zero, [], 0x10000⟩ fBody fTerm
+      [.internal { hAct with sp := 0x10028 } (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
+  ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := { hAct with sp := 0x10028 }) (s := fSym) (fl := frame32)
+    rfl rfl rfl rfl rfl (by decide) rfl rfl)⟩
+
+/-- ... and at `0x1001F`, whose aligned base `0x10010` cannot hold it, the
+call faults. -/
+theorem internal_call_aligned_fault :
+    (flatLTS [unit1] FL1).step (.run { hAct with sp := 0x1001F } hBody hTerm [] m1) none .fault :=
+  .call (.fault (gs := [unit1]) (FL := FL1) (a := { hAct with sp := 0x1001F }) (s := fSym) (fl := frame32)
+    rfl rfl rfl rfl rfl (by decide))
+
+/-- `m1` with byte 5 at `x`. -/
+def mSet (x : Nat) : FMem := fun y => if y = x then some 5 else m1 y
+
+theorem frameMem_at_sp : FrameMem 0x1FF20 0x1FF40 m1 (mSet 0x1FF20) := by
+  intro y
+  by_cases hy : y = 0x1FF20
+  · subst hy; exact ⟨fun _ => rfl, fun h => absurd ⟨by decide, by decide⟩ h⟩
+  · exact ⟨fun _ => by simp [mSet, hy], fun _ => by simp [mSet, hy]⟩
+
+theorem frameMem_below_sp : ¬ FrameMem 0x1FF20 0x1FF40 m1 (mSet 0x1FF1F) := fun h => by
+  have := (h 0x1FF1F).2 (by decide); simp [mSet, m1] at this
+
+/-- **A return may change the frame's byte at its stack pointer, and not
+the byte below**, by each of the four return rules. -/
+theorem ret_frame_at_sp :
+    (flatLTS [unit1] FL1).step (.run fActD [] ret3 [] m1) (some (.retOut (some (.mk 32 3)) (mSet 0x1FF20)))
+      (.wait [] (mSet 0x1FF20) 0x1FF48 []) ∧
+    (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) [] m1) (some (.retOut (some (.mk 32 3)) (mSet 0x1FF20)))
+      (.wait [] (mSet 0x1FF20) 0x1FF48 []) ∧
+    (∃ a, (flatLTS [unit1] FL1).step (.run fActD [] ret3 stkD m1) none (.run a [] hTerm [] (mSet 0x1FF20))) ∧
+    ∃ a, (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) stkD m1) none (.run a [] hTerm [] (mSet 0x1FF20)) :=
+  ⟨.retOut (r := some ⟨.cint, 3⟩) notInternal_nil rfl rfl frameMem_at_sp (fun _ _ _ => rfl),
+    .retOutMissing (t := .cint) (x := 3) notInternal_nil rfl frameMem_at_sp (fun _ _ _ => rfl),
+    ⟨_, .retInternal (r := some ⟨.cint, 3⟩) rfl rfl frameMem_at_sp rfl⟩,
+    ⟨_, .retInternalMissing (t := .cint) (x := 3) rfl frameMem_at_sp rfl⟩⟩
+
+theorem ret_frame_below_sp {r s sp h a l} :
+    ¬ (flatLTS [unit1] FL1).step (.run fActD [] ret3 [] m1) l (.wait [] (mSet 0x1FF1F) sp h) ∧
+    ¬ (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) [] m1) (some (.retOut r s)) (.wait [] (mSet 0x1FF1F) sp h) ∧
+    ¬ (flatLTS [unit1] FL1).step (.run fActD [] ret3 stkD m1) l (.run a [] hTerm [] (mSet 0x1FF1F)) ∧
+    ¬ (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) stkD m1) l (.run a [] hTerm [] (mSet 0x1FF1F)) := by
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩ <;> cases h <;>
+    first | (exact frameMem_below_sp ‹_›) | skip
+
+
+/-- A read the pending window permits is no contract violation. -/
+theorem envStep_read_not_wrong {x : Nat} (hx : envReserved FL1 gPend x = false) (hm : 0x10000 ≤ x ∧ x < 0x20000) :
+    ¬ (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read x 0])) .envWrong := by
+  intro h
+  cases h with
+  | envWrong hw =>
+    obtain ⟨_, _, _, _, _, _, _, -, m₁, hs, hb⟩ := hw
+    have hsome : (m₁ x).isSome := by
+      by_cases hF : EnvFree FL1.stackLo FL1.top gActP.sp (pendSps gPend) [] x
+      · rw [(hs x).1 hF]; simp [m1]; omega
+      · rw [(hs x).2 hF (fun hp => hp.2.1 ⟨by simp [FL1]; omega, by simp [FL1]; omega⟩)]; simp [m1]; omega
+    cases hb with
+    | readBad h => rcases h with h | h
+                   · simp [hx] at h
+                   · simp [h] at hsome
+    | read _ _ hb' => cases hb'
+
+/-- **The pending window `[0x1FF60, 0x1FFE8)`**, its lower end the
+aligned `frameBase 0x1FF68`: the environment may read `0x1FF60` and
+`0x1FFE7` (and that is no violation), and a read of `0x1FFE8` is a
+violation with no other outcome. -/
+theorem envStep_window_bounds :
+    (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FF60 0]))
+        (.wait gPend m1 gActP.sp []) ∧
+      ¬ (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FF60 0])) .envWrong ∧
+      ¬ (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FFE7 0])) .envWrong ∧
+      ∀ m h, ¬ (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FFE8 0]))
+        (.wait gPend m gActP.sp h) :=
+  ⟨.envStep ⟨m1, m1, scribble_refl _ _ _, .read (by decide) rfl .nil, scribble_refl _ _ _⟩,
+    envStep_read_not_wrong (by decide) (by decide), envStep_read_not_wrong (by decide) (by decide),
+    fun _ _ h => by
+      cases h with
+      | envStep hr =>
+        obtain ⟨_, _, -, hops, -⟩ := hr
+        cases hops with
+        | read hR _ _ => exact hR (by decide)⟩
+
+/-- The running activation's reservation starts at its stack pointer
+`0x1fef0`: a byte load there is undefined, and one from the byte below
+is not. -/
+theorem vload1_running_floor :
+    (flatLTS [unitW] FLW).step (vstWS vloadIt 0x1fef0) none .wrong ∧
+      ∃ s, (flatLTS [unitW] FLW).step (vstWS vloadIt 0x1feef) (some (.vol false 0x1feef (.mk 8 0))) s :=
+  ⟨.volWrong rfl rfl, _, .vol rfl rfl⟩
 
 end VerifiedCC.Bridge.FlatTests
