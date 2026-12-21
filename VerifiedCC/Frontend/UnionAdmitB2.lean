@@ -703,4 +703,263 @@ theorem St.red {X : C.Ctx} {x y : C.RExpr} {m m' : C.Mem} (h : C.Red X x m y m')
       obtain ⟨_, _, rfl⟩ := ht <;> simp
 
 
+/-! ## Calls, returns, and every state of the evaluation -/
+
+theorem mem_valsOf {ks : List C.RExpr} {vs : List C.Val} {fps : List C.Footprint} {t : C.Touch}
+    (h : C.valsOf ks = some (vs, fps)) (ht : t ∈ fps.flatten) :
+    ∃ (i : Nat) (v : C.Val) (fp : C.Footprint), ks[i]? = some (C.RExpr.val v fp) ∧ t ∈ fp := by
+  induction ks generalizing vs fps with
+  | nil => simp only [C.valsOf, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨_, rfl⟩ := h; cases ht
+  | cons k ks ih =>
+    cases k <;> simp only [C.valsOf, reduceCtorEq] at h
+    rename_i v fp
+    cases hv : C.valsOf ks with
+    | none => rw [hv] at h; cases h
+    | some p =>
+      rw [hv] at h
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨_, rfl⟩ := h
+      simp only [List.flatten_cons, List.mem_append] at ht
+      rcases ht with ht | ht
+      · exact ⟨0, v, fp, rfl, ht⟩
+      · obtain ⟨i, v', fp', hi, ht'⟩ := ih (vs := p.1) (fps := p.2) (by rw [hv]) ht
+        exact ⟨i + 1, v', fp', hi, ht'⟩
+
+theorem St.call {k : Expr} {f : Expr} {args : Array Expr} {fty : FunType} {gen : Bool} {ty : QualType}
+    {ks : List C.RExpr} {vs : List C.Val} {fps : List C.Footprint}
+    (h : St k (.op (.call f args fty gen) ty ks)) (hv : C.valsOf ks = some (vs, fps)) :
+    St k (.hole fps.flatten) := by
+  obtain ⟨⟨ty', cat, loc, rfl⟩, hks⟩ := st_op.mp h
+  simp only [St]
+  intro t ht
+  obtain ⟨i, v, fp, hi, ht⟩ := mem_valsOf hv ht
+  rcases hks i _ hi with ⟨_, a, ha, hs⟩ | ⟨_, bs, hb⟩
+  · simp only [St] at hs
+    exact AttrW.up ha hs.attrW t ht
+  · simp only [C.RExpr.val.injEq] at hb; obtain ⟨_, rfl⟩ := hb; cases ht
+
+theorem red_not_done {X : C.Ctx} {x y : C.RExpr} {m m' : C.Mem} (h : C.Red X x m y m') :
+    x.done = none := by
+  cases h <;> rfl
+
+/-- Every state of a covered full expression's evaluation is attributed. -/
+theorem St.reach {X : C.Ctx} {e : Expr} {r : C.RExpr} (hc : Expr.covered e = true)
+    (h : ExprReach X e r) : St e r := by
+  induction h with
+  | start => simp [St]
+  | red _ hp hred ih =>
+    unfold C.PlugRed at hp
+    split at hp
+    · exact St.plugRet hp (red_not_done hred) (St.red hred) hc ih
+    · exact St.plug hp (red_not_done hred) (St.red hred) hc ih
+  | call _ hp hv ih =>
+    exact St.plug hp rfl (fun _ _ hs => hs.call hv) hc ih
+  | ret _ hp ih =>
+    refine St.plugRet hp rfl (fun _ _ hs => ?_) hc ih
+    simp only [St] at hs ⊢
+    exact hs.settleCall
+
+/-! ## The node at an evaluable position -/
+
+theorem nodeAt_cons {n : ExprNode} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {i : Nat} {a : Expr}
+    {P : List Nat} (ha : (kids n)[i]? = some a) : nodeAt (.mk n ty cat loc) (i :: P) = nodeAt a P := by
+  simp only [nodeAt, ha]
+
+/-- The operator at an evaluable position of a state is a state of the
+node at a position of the source. -/
+theorem St.descend {r x y r' : C.RExpr} (hp : C.Plug r x y r') (hx : x.done = none) :
+    ∀ {e : Expr}, Expr.covered e = true → St e r →
+      ∃ P k, nodeAt e P = some k ∧ Expr.covered k = true ∧ St k x := by
+  induction hp with
+  | here => exact fun hc hs => ⟨[], _, rfl, hc, hs⟩
+  | @kid n ty ks i k₀ x y k' hk hp ih =>
+    intro e hc hs
+    obtain ⟨⟨ty', cat, loc, rfl⟩, hks⟩ := st_op.mp hs
+    rcases hks i k₀ hk with ⟨_, a, ha, hsa⟩ | ⟨_, bs, rfl⟩
+    · obtain ⟨P, k, hP, hck, hsk⟩ := ih hx (covered_kid hc ha) hsa
+      exact ⟨i :: P, k, by rw [nodeAt_cons ha]; exact hP, hck, hsk⟩
+    · obtain ⟨rfl, _⟩ := plug_done (by simp [C.RExpr.done]) hp
+      simp [C.RExpr.done] at hx
+  | seqd _ ih =>
+    intro e hc hs
+    simp only [St] at hs
+    obtain ⟨⟨ty', cat, loc, rfl⟩, a, j, b, ha, hf, hb, hj, hsb⟩ := hs
+    obtain ⟨P, k, hP, hck, hsk⟩ := ih hx (covered_kid hc hb) hsb
+    exact ⟨j :: P, k, by rw [nodeAt_cons hb]; exact hP, hck, hsk⟩
+  | pend _ ih =>
+    intro e hc hs
+    simp only [St] at hs
+    exact ih hx hc hs
+
+theorem nodeAt_occs : ∀ {e : Expr} {P : List Nat} {k : Expr} {o : Occ}, nodeAt e P = some k → o ∈ occs k →
+    ∃ o' ∈ occs e, o'.pos = P ++ o.pos ∧ o'.write = o.write
+  | e, [], k, o, h, ho => by
+    simp only [nodeAt, Option.some.injEq] at h; subst h; exact ⟨o, ho, rfl, rfl⟩
+  | .mk n ty cat loc, i :: P, k, o, h, ho => by
+    simp only [nodeAt] at h
+    split at h
+    · rename_i a ha
+      obtain ⟨o', ho', hp, hw⟩ := nodeAt_occs h ho
+      exact ⟨o'.up n i, up_mem_occs ha ho', by simp [Occ.up, hp], hw⟩
+    · cases h
+
+theorem mem_pairs_kid {n : ExprNode} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {i : Nat} {a : Expr}
+    {p q : List Nat} (ha : (kids n)[i]? = some a) (h : (p, q) ∈ pairs a) :
+    (i :: p, i :: q) ∈ pairs (.mk n ty cat loc) := by
+  rw [pairs]
+  simp only [List.mem_append, List.mem_flatMap, List.mem_map]
+  refine .inr ?_
+  obtain ⟨hm, hz⟩ := mem_zipIdx_attach.mpr ha
+  exact ⟨(⟨a, hm⟩, i), hz, (p, q), h, rfl⟩
+
+theorem nodeAt_pairs : ∀ {e : Expr} {P : List Nat} {k : Expr} {p q : List Nat}, nodeAt e P = some k →
+    (p, q) ∈ pairs k → (P ++ p, P ++ q) ∈ pairs e
+  | e, [], k, p, q, h, hm => by
+    simp only [nodeAt, Option.some.injEq] at h; subst h; exact hm
+  | .mk n ty cat loc, i :: P, k, p, q, h, hm => by
+    simp only [nodeAt] at h
+    split at h
+    · rename_i a ha
+      exact mem_pairs_kid ha (nodeAt_pairs h hm)
+    · cases h
+
+theorem Covers.lift {e k : Expr} {P : List Nat} {x y : C.Touch} (h : nodeAt e P = some k)
+    (hc : Covers k x y) : Covers e x y := by
+  obtain ⟨p, q, hpq, ⟨o, ho, rfl, hx⟩, ⟨o', ho', rfl, hy⟩⟩ := hc
+  obtain ⟨u, hu, hup, huw⟩ := nodeAt_occs h ho
+  obtain ⟨u', hu', hup', huw'⟩ := nodeAt_occs h ho'
+  refine ⟨P ++ o.pos, P ++ o'.pos, ?_, ⟨u, hu, hup, huw ▸ hx⟩, ⟨u', hu', hup', huw' ▸ hy⟩⟩
+  rcases hpq with hpq | hpq
+  · exact .inl (nodeAt_pairs h hpq)
+  · exact .inr (nodeAt_pairs h hpq)
+
+/-! ## The pairs compared at a node -/
+
+theorem mem_ops {n : ExprNode} {i : Nat} {a : Expr} (ha : (kids n)[i]? = some a) :
+    (i, (occs a).map (Occ.up n i)) ∈
+      ((kids n).attach.zipIdx.map fun (x : {k // k ∈ kids n} × Nat) =>
+        (x.2, (occs x.1.1).map (Occ.up n x.2))) := by
+  obtain ⟨hm, hz⟩ := mem_zipIdx_attach.mpr ha
+  exact List.mem_map.mpr ⟨(⟨a, hm⟩, i), hz, rfl⟩
+
+theorem mem_pairs_sib {n : ExprNode} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {i j : Nat}
+    {a b : Expr} {o o' : Occ} (ha : (kids n)[i]? = some a) (hb : (kids n)[j]? = some b)
+    (hi : i < nk n) (hj : j < nk n) (hij : i < j) (ho : o ∈ occs a) (ho' : o' ∈ occs b)
+    (hw : (o.write || o'.write) = true) :
+    (i :: o.pos, j :: o'.pos) ∈ pairs (.mk n ty cat loc) := by
+  rw [pairs]
+  simp only [List.mem_append, List.mem_flatMap, List.mem_filter]
+  refine .inl (.inl ?_)
+  refine ⟨_, ⟨mem_ops ha, by simpa [nk] using hi⟩, _, ⟨mem_ops hb, by simpa [nk] using hj⟩, ?_⟩
+  simp only [hij, ite_true, List.mem_flatMap, List.mem_map, List.mem_filter]
+  refine ⟨o.up n i, ⟨o, ho, rfl⟩, o'.up n j, ⟨⟨o', ho', rfl⟩, by simpa [Occ.up] using hw⟩, rfl⟩
+
+theorem mem_pairs_own {n : ExprNode} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {i : Nat} {w : Bool}
+    {a : Expr} {o : Occ} (hn : ownTouch n = some w) (ha : (kids n)[i]? = some a) (hi : i < nk n)
+    (ho : o ∈ occs a) (hm : ownMeets n (o.up n i) = true) :
+    ([], i :: o.pos) ∈ pairs (.mk n ty cat loc) := by
+  rw [pairs]
+  simp only [List.mem_append, List.mem_flatMap, List.mem_filter]
+  refine .inl (.inr ?_)
+  simp only [hn, Option.isSome_some, ite_true]
+  simp only [List.mem_flatMap, List.mem_filter]
+  refine ⟨_, ⟨mem_ops ha, by simpa [nk] using hi⟩, ?_⟩
+  exact List.mem_map.mpr ⟨o.up n i, List.mem_filter.mpr ⟨List.mem_map.mpr ⟨o, ho, rfl⟩, hm⟩, rfl⟩
+
+theorem settles_own {n : ExprNode} {w : Bool} {i : Nat} (h : ownTouch n = some w) :
+    settles n i = false ∧ settlesByCall n i = false := by
+  cases n <;> simp [ownTouch] at h <;> simp [settles, settlesByCall]
+
+/-- Two unsequenced operands' touches: a pair the enumeration lists. -/
+theorem St.covers_sib {k : Expr} {n : ExprNode} {ty : QualType} {ks : List C.RExpr} {i j : Nat}
+    {ki kj : C.RExpr} {x y : C.Touch} (h : St k (.op n ty ks)) (hi : ks[i]? = some ki)
+    (hj : ks[j]? = some kj) (hij : i ≠ j) (hx : x ∈ ki.touched) (hy : y ∈ kj.touched)
+    (hx0 : 0 < x.size) (hy0 : 0 < y.size) (hw : x.write = true ∨ y.write = true) : Covers k x y := by
+  obtain ⟨⟨ty', cat, loc, rfl⟩, hks⟩ := st_op.mp h
+  have pick : ∀ {l : Nat} {kl : C.RExpr} {t : C.Touch}, ks[l]? = some kl → t ∈ kl.touched → 0 < t.size →
+      ∃ a o, (kids n)[l]? = some a ∧ l < nk n ∧ o ∈ occs a ∧ (t.write = true → o.write = true) := by
+    intro l kl t hl ht ht0
+    rcases hks l kl hl with ⟨hl', a, ha, hs⟩ | ⟨_, bs, rfl⟩
+    · rcases (St.touched _ hs) t ht with h0 | ⟨o, ho, hw⟩
+      · omega
+      · exact ⟨a, o, ha, hl', ho, hw⟩
+    · cases ht
+  obtain ⟨a, o, ha, hi', ho, hxo⟩ := pick hi hx hx0
+  obtain ⟨b, o', hb, hj', ho', hyo⟩ := pick hj hy hy0
+  have hw' : (o.write || o'.write) = true := by
+    rcases hw with hw | hw <;> simp [hxo, hyo, hw]
+  have mx : MadeAt (.mk n ty' cat loc) (i :: o.pos) x := ⟨o.up n i, up_mem_occs ha ho, rfl, hxo⟩
+  have my : MadeAt (.mk n ty' cat loc) (j :: o'.pos) y := ⟨o'.up n j, up_mem_occs hb ho', rfl, hyo⟩
+  rcases Nat.lt_or_gt_of_ne hij with hlt | hlt
+  · exact ⟨_, _, .inl (mem_pairs_sib ha hb hi' hj' hlt ho ho' hw'), mx, my⟩
+  · exact ⟨_, _, .inr (mem_pairs_sib hb ha hj' hi' hlt ho' ho (by rw [Bool.or_comm]; exact hw')), mx, my⟩
+
+/-- A node's own access and an operand's write that is not settled
+before it (`C.WriteClash`; for a node that may write, also
+`C.CompoundNoConflict`, one not settled by a call): a pair the
+enumeration lists. -/
+theorem St.covers_own {k : Expr} {n : ExprNode} {ty : QualType} {ks : List C.RExpr} {i : Nat} {w : Bool}
+    {ki : C.RExpr} {fp : C.Footprint} {t x : C.Touch} (h : St k (.op n ty ks)) (hn : ownTouch n = some w)
+    (hi : ks[i]? = some ki) (hd : ki.done = some fp) (hx : x ∈ fp) (hxw : x.write = true)
+    (hx0 : 0 < x.size) (hr : w = false → x.settled = false)
+    (hs : w = true → x.settled = false ∨ x.byCall = false) (ht : t.write = true → w = true) :
+    Covers k t x := by
+  obtain ⟨⟨ty', cat, loc, rfl⟩, hks⟩ := st_op.mp h
+  rcases hks i ki hi with ⟨hi', a, ha, hsa⟩ | ⟨_, bs, rfl⟩
+  · have hf : AttrF (occs a) fp := by
+      cases ki <;> simp only [C.RExpr.done, Option.some.injEq, reduceCtorEq] at hd <;> subst hd <;>
+        exact hsa
+    rcases hf x hx with h0 | ⟨o, ho, hwo, hso, hbo⟩
+    · omega
+    · obtain ⟨hs1, hs2⟩ := settles_own (i := i) hn
+      have hm : ownMeets n (o.up n i) = true := by
+        simp only [ownMeets, Occ.up, hs1, hs2, Bool.or_false, hn, hwo hxw, Bool.true_and]
+        cases w
+        · have : o.settled = false := by
+            cases hos : o.settled
+            · rfl
+            · rw [hr rfl] at hso; exact absurd (hso hos) (by simp)
+          simp [this]
+        · have : o.byCall = false := by
+            cases hob : o.byCall
+            · rfl
+            · rcases hs rfl with h' | h'
+              · have := hso (occ_byCall_settled a ho hob); rw [h'] at this; cases this
+              · have := hbo hob; rw [h'] at this; cases this
+          simp [this]
+      exact ⟨[], i :: o.pos, .inl (mem_pairs_own hn ha hi' ho hm),
+        ⟨_, own_mem_occs hn, rfl, ht⟩, ⟨o.up n i, up_mem_occs ha ho, rfl, fun _ => hwo hxw⟩⟩
+  · simp only [C.RExpr.done, Option.some.injEq] at hd; subst hd; cases hx
+
+/-! ## B2 -/
+
+/-- B2, for two unsequenced operands of a node at an evaluable position
+of a state of a covered full expression's evaluation (`C.KidsConflict`,
+`C.NoConflict` in the rules of `C.Red`): two touches of positive size,
+one a write, are a pair the enumeration covers. -/
+theorem covers_sib {X : C.Ctx} {e : Expr} {r z r' : C.RExpr} {n : ExprNode} {ty : QualType}
+    {ks : List C.RExpr} {i j : Nat} {ki kj : C.RExpr} {x y : C.Touch}
+    (hc : Expr.covered e = true) (hr : ExprReach X e r) (hp : C.Plug r (.op n ty ks) z r')
+    (hi : ks[i]? = some ki) (hj : ks[j]? = some kj) (hij : i ≠ j) (hx : x ∈ ki.touched)
+    (hy : y ∈ kj.touched) (hx0 : 0 < x.size) (hy0 : 0 < y.size) (hw : x.write = true ∨ y.write = true) :
+    Covers e x y := by
+  obtain ⟨P, k, hP, _, hs⟩ := St.descend hp rfl hc (St.reach hc hr)
+  exact Covers.lift hP (hs.covers_sib hi hj hij hx hy hx0 hy0 hw)
+
+/-- B2, for a node's own access `t` at an evaluable position of a state
+of a covered full expression's evaluation, and a write `x` of positive
+size in a finished operand's footprint, not settled (for a read,
+`C.WriteClash`) or not settled by a call (for a write,
+`C.WriteClash` and `C.CompoundNoConflict`): a pair the enumeration
+covers. -/
+theorem covers_own {X : C.Ctx} {e : Expr} {r z r' : C.RExpr} {n : ExprNode} {ty : QualType}
+    {ks : List C.RExpr} {i : Nat} {w : Bool} {ki : C.RExpr} {fp : C.Footprint} {t x : C.Touch}
+    (hc : Expr.covered e = true) (hr : ExprReach X e r) (hp : C.Plug r (.op n ty ks) z r')
+    (hn : ownTouch n = some w) (hi : ks[i]? = some ki) (hd : ki.done = some fp) (hx : x ∈ fp)
+    (hxw : x.write = true) (hx0 : 0 < x.size) (hrd : w = false → x.settled = false)
+    (hs : w = true → x.settled = false ∨ x.byCall = false) (ht : t.write = true → w = true) :
+    Covers e t x := by
+  obtain ⟨P, k, hP, _, hst⟩ := St.descend hp rfl hc (St.reach hc hr)
+  exact Covers.lift hP (hst.covers_own hn hi hd hx hxw hx0 hrd hs ht)
+
 end VerifiedCC.Frontend.Slice
