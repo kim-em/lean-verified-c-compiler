@@ -90,10 +90,12 @@ import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
 import VerifiedCC.Target.ImageOpaque
+import VerifiedCC.Target.ImageCommons
 import VerifiedCC.Target.PieTransfer
 import VerifiedCC.Target.LibLink
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.ImageTests
+import VerifiedCC.Target.ImageCommonsTests
 import VerifiedCC.Target.ElfTests
 import VerifiedCC.Target.PieCommonsTests
 import VerifiedCC.Spike.LinkedSingle
