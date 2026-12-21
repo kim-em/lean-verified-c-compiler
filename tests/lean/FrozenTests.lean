@@ -499,6 +499,32 @@ def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
                    record := { manifest := plainManifest.digest, main := "src/m.c", events := sysEvents } } { pie := 2 }
 -- (Without the duplicate, the pruning removes `g`.)
 #guard ((compileSrc "c17" sysSrc (events := sysEvents)).toOption.map (·.unit.functions.map (·.name))) == some #["f"]
+-- The checks of the definitions the pruning removes run as on the source
+-- path (`FrozenIntake.prunedRefs`, `Driver.prunedRefRefusal?`; issue
+-- #1133): an unused static function of a system header that is not
+-- inline, which GCC at -O0 emits, refers to `h`, a name with external
+-- linkage, so the unit is refused; one with an asm statement is refused
+-- for its assembly; a `static inline` one, which GCC does not emit
+-- unreferenced, is pruned and the unit accepted.
+def sysRefSrc (g : String) : String :=
+  s!"#line 1 \"<cfrontend-include>/h.h\"\nint h(int x);\n{g}\n#line 4 \"src/m.c\"\nint f(int x) \{ return x; }\n"
+#guard match compileSrc "c17" (sysRefSrc "static int g(int x) { return h(x); }") (events := sysEvents) with
+  | .error e => e.startsWith "lean-cc: src/m.c (frozen): " && (e.splitOn "refers to h, a name with external linkage").length == 2 &&
+      (e.splitOn "[driver.hidden-sysdef]").length == 2
+  | .ok _ => false
+#guard match compileSrc "c17" (sysRefSrc "static void g(void) { __asm__(\"nop\"); }") (events := sysEvents) with
+  | .error e => e.startsWith "lean-cc: src/m.c (frozen): " && (e.splitOn "has assembly (an asm statement)").length == 2
+  | .ok _ => false
+#guard ((compileSrc "c17" (sysRefSrc "static inline int g(int x) { return h(x); }") (events := sysEvents)).toOption.map
+  (·.unit.functions.filter (·.body.isSome) |>.map (·.name))) == some #["f"]
+-- The source path's diagnostic is the same function's.
+#guard match LeanCFrontend.elaborate {} (sysRefSrc "static int g(int x) { return h(x); }") "src/m.c" with
+  | .ok e =>
+    let q := VerifiedCC.Frontend.Slice.prune (· == "<cfrontend-include>/h.h") e.program
+    match FrozenIntake.prunedRefs "x" e.program q, prunedRefRefusal? "x" e.program q with
+    | .error a, some b => a == b
+    | _, _ => false
+  | .error _ => false
 -- A location spelled as the lookup path, `frontend/h.h`, is not the
 -- frontend's header as a pinned run names it, so `g` there is user and kept.
 #guard ((compileSrc "c17" ("#line 1 \"frontend/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n")
