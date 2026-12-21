@@ -749,22 +749,26 @@ try:
               "tempfile's choice"
               + (": wrong for " + ", ".join(bad) if bad else ""), not bad and mc.SCRATCH_DEFAULT == "/var/tmp")
         # Every process the checker starts is given TMPDIR by child_env.
-        # Statically (launches): each subprocess launch is a call
-        # `subprocess.NAME(..., env=child_env(...))` on the module imported
-        # by its own name; any other reference to a launch function (an
-        # alias, an import of it, a call without child_env), an import of a
-        # process module under another name, and the other process APIs
-        # (os's exec, spawn, fork and system families, pty, multiprocessing,
-        # asyncio's subprocesses, ProcessPoolExecutor, a dynamic import) are
-        # refused; planted controls check both verdicts. Dynamically, what
-        # run's child sees with the run's directory injected into
-        # _CHILD_TMP, and child_env's choice with none.
+        # Statically (launches), over a closed world: mutation_check.py may
+        # import only the modules of IMPORTS, each by its own name (none of
+        # them starts a process but subprocess and os), and from-import only
+        # FROM_IMPORTS; a new import fails this check by design until it is
+        # reviewed and added here. Each subprocess launch must be a call
+        # `subprocess.NAME(..., env=child_env(...))` (getoutput and
+        # getstatusoutput take no env: refused); os's exec, spawn, fork,
+        # system and popen families, the module itself bound or passed on
+        # (getattr(os, ...)), and dynamic code (__import__, __builtins__,
+        # eval, exec, compile) are refused. Planted controls check both
+        # verdicts. Dynamically, what run's child sees with the run's
+        # directory injected into _CHILD_TMP, and child_env's choice with
+        # none.
         import ast
-        SUB = {"Popen", "run", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
+        IMPORTS = {"atexit", "contextlib", "fcntl", "json", "os", "re", "shutil", "signal", "stat", "subprocess", "sys",
+                   "tempfile", "threading", "time", "tomllib"}
+        FROM_IMPORTS = {("concurrent.futures", "ThreadPoolExecutor")}
+        SUB = {"Popen", "run", "call", "check_call", "check_output"}
         OS = {"system", "popen", "fork", "forkpty", "posix_spawn", "posix_spawnp", "startfile"}
-        PROC_MODS = {"subprocess", "os", "pty", "multiprocessing", "asyncio", "concurrent", "importlib"}
-        ANY_RECV = {"create_subprocess_exec", "create_subprocess_shell", "subprocess_exec", "subprocess_shell",
-                    "ProcessPoolExecutor", "Process", "Pool", "import_module", "spawn"}
+        DYNAMIC = {"__import__", "__builtins__", "eval", "exec", "compile"}
 
         def launches(src):
             """(routed, refused): line numbers of SRC's child_env-routed
@@ -774,30 +778,25 @@ try:
             routed, refused = [], []
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
-                    for a in node.names:
-                        root = a.name.split(".")[0]
-                        if root in PROC_MODS and (a.asname or root in ("pty", "multiprocessing", "asyncio", "importlib")):
-                            refused.append(node.lineno)
-                elif isinstance(node, ast.ImportFrom):
-                    root = (node.module or "").split(".")[0]
-                    names = {a.name for a in node.names}
-                    if root in ("subprocess", "pty", "multiprocessing", "asyncio", "importlib") or (
-                            root == "os" and (names & (OS | {"*"}) or any(n.startswith(("exec", "spawn")) for n in names))) \
-                            or (root == "concurrent" and names & {"ProcessPoolExecutor", "process", "*"}):
+                    if any(a.name not in IMPORTS or a.asname for a in node.names):
                         refused.append(node.lineno)
-                elif isinstance(node, ast.Name) and node.id in ("__import__", "ProcessPoolExecutor"):
+                elif isinstance(node, ast.ImportFrom):
+                    if any((node.module, a.name) not in FROM_IMPORTS or a.asname for a in node.names) or node.level:
+                        refused.append(node.lineno)
+                elif isinstance(node, ast.Name) and node.id in DYNAMIC:
                     refused.append(node.lineno)
                 elif isinstance(node, ast.Name) and node.id in ("subprocess", "os") and not (
                         isinstance(parent.get(id(node)), ast.Attribute) and parent[id(node)].value is node):
                     refused.append(node.lineno)  # the module itself, passed on or bound (getattr(os, ...))
-                elif isinstance(node, ast.Attribute):
-                    recv = node.value.id if isinstance(node.value, ast.Name) else None
+                elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                    recv = node.value.id
                     if recv == "subprocess" and node.attr in SUB:
                         up = parent.get(id(node))
                         env = [k.value for k in up.keywords if k.arg == "env"] if isinstance(up, ast.Call) and up.func is node else []
                         ok = env and isinstance(env[0], ast.Call) and isinstance(env[0].func, ast.Name) and env[0].func.id == "child_env"
                         (routed if ok else refused).append(node.lineno)
-                    elif (recv == "os" and (node.attr in OS or node.attr.startswith(("exec", "spawn")))) or node.attr in ANY_RECV:
+                    elif (recv == "subprocess" and node.attr in ("getoutput", "getstatusoutput")) or (
+                            recv == "os" and (node.attr in OS or node.attr.startswith(("exec", "spawn")))):
                         refused.append(node.lineno)
             return routed, refused
         with open(os.path.join(ROOT, "scripts", "mutation_check.py"), encoding="utf-8") as fh:
@@ -808,18 +807,22 @@ try:
             "a launch function bound to a name": "spawn = subprocess.run\nspawn(['x'], env=child_env())\n",
             "a launch without child_env": "subprocess.run(['x'], env=dict(os.environ))\n",
             "a launch with child_env's result changed": "subprocess.Popen(['x'], env=env)\n",
-            "asyncio's subprocess": "async def f():\n    await asyncio.subprocess.create_subprocess_exec('x')\n",
-            "a loop's subprocess": "loop.subprocess_exec(f, 'x')\n",
+            "getoutput, which takes no env": "subprocess.getoutput('x', env=child_env())\n",
+            "asyncio": "import asyncio\n",
             "multiprocessing": "import multiprocessing\nmultiprocessing.Process(target=f).start()\n",
             "a process pool": "from concurrent.futures import ProcessPoolExecutor\nProcessPoolExecutor().submit(f)\n",
+            "posix": "import posix\nposix.posix_spawn('x', [], {})\n",
+            "platform (it runs file and uname)": "import platform\nplatform.architecture()\n",
             "os.system and os.execv": "os.system('x')\nos.execv('x', [])\n",
             "an os launch imported": "from os import posix_spawn\n",
             "getattr on the module": "getattr(subprocess, 'run')(['x'])\n",
             "a dynamic import": "__import__('subprocess').run(['x'])\n",
+            "a dynamic import from builtins": "from builtins import __import__ as imp\nimp('subprocess')\n",
+            "eval": "eval('1')\n",
         }
-        ok_ctl = "import subprocess\nimport os\nfrom concurrent.futures import ThreadPoolExecutor\n" \
+        ok_ctl = "import subprocess\nimport os\nimport tempfile\nfrom concurrent.futures import ThreadPoolExecutor\n" \
                  "subprocess.run(['x'], env=child_env(None))\nsubprocess.Popen(['x'], env=child_env(e, d))\n" \
-                 "loop = asyncio.get_running_loop()\nx = subprocess.PIPE\nos.path.join('a')\n"
+                 "x = subprocess.PIPE\nos.path.join('a')\nos.environ.get('TMPDIR')\n"
         missed = [k for k, src in bad_ctl.items() if not launches(src)[1]]
         ok_r, ok_x = launches(ok_ctl)
         check("child_env: every subprocess launch of mutation_check.py passes env=child_env(...), and nothing else "
@@ -842,6 +845,8 @@ try:
             os.environ["TMPDIR"] = given
             tempfile.tempdir = None  # tempfile caches its choice
             caller = mc.child_env()["TMPDIR"]
+            tempfile.tempdir = "."  # tempfile's choice relative (TMPDIR=. on 3.11): absolute for a child elsewhere
+            rel = mc.child_env()["TMPDIR"]
         finally:
             for v in ("TMPDIR", "TEMP", "TMP"):
                 os.environ.pop(v, None)
@@ -849,8 +854,8 @@ try:
             tempfile.tempdir, mc.SCRATCH_DEFAULT = saved_td, saved_def
             mc._CHILD_TMP[:] = saved_ct
         check("child_env: a child's TMPDIR is SCRATCH_DEFAULT before main's directory for it exists, that directory after, "
-              "run's tmpdir when given, and the caller's TMPDIR's choice when set",
-              (before, seen, gv, caller) == (disk, (0, own), (0, given), given))
+              "run's tmpdir when given, and the caller's TMPDIR's choice when set, made absolute",
+              (before, seen, gv, caller) == (disk, (0, own), (0, given), given) and rel == os.path.abspath("."))
         per = {"A": {"modules": {"A": rec(["I"]), "I": rec([]), "N": rec([])}},
                "B": {"modules": {"B": rec(["I"]), "I": rec([])}}}
         asked = []

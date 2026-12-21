@@ -7093,7 +7093,7 @@ def child_env(env=None, tmpdir=None):
     checks of the candidates). Every process this script starts gets its
     environment from here."""
     d = tmpdir or (_CHILD_TMP[-1] if _CHILD_TMP else (scratch_root() or tempfile.gettempdir()))
-    return dict(os.environ if env is None else env, TMPDIR=d)
+    return dict(os.environ if env is None else env, TMPDIR=os.path.abspath(d))  # a child may run elsewhere
 
 
 def scratch_dir(prefix, keep=False):
@@ -7101,7 +7101,7 @@ def scratch_dir(prefix, keep=False):
     KEEP (`--keep`) it is registered once made, and remove_scratch tries to
     remove it or, if a stop skips that (a signal at the entry to its
     `finally`), the exit sweep of registered directories tries."""
-    d = tempfile.mkdtemp(prefix=prefix, dir=scratch_root())
+    d = os.path.abspath(tempfile.mkdtemp(prefix=prefix, dir=scratch_root()))  # TMPDIR=. gives a relative one
     if not keep:
         _SCRATCH.append(d)
     return d
