@@ -903,9 +903,12 @@ so the order of frees is observable in the memory).
 
 ### 4.3 `Cfg.DynOk`, a proved checker
 
-Linearisation can leave blocks no path from the entry reaches (code
-after a `return`, kept because a label in it is a `goto` target that
-is itself unreachable), and can drop a declaration's straight-line
+Linearisation can leave blocks no path from the entry reaches: it emits
+a block for every labelled statement whether or not a `goto` names the
+label, so code after a `return` that a label begins is kept (C17
+6.8.1p4: the label leaves control flow unchanged, and 6.8.6.4p2: the
+`return` has already left; `return; dead: side();` keeps the block), and
+it can drop a declaration's straight-line
 allocation while keeping such a block (`int f(int n) { return 0; int
 a[n]; dead: a[0] = 7; return a[0]; }`). So the pipeline first prunes
 the blocks unreachable from the entry (`Cfg.prune`, a proved pass: no
@@ -915,7 +918,7 @@ slot expression names it (so a reachable `free [s]` whose only `dynAlloc
 s` was pruned keeps `s` declared, and the checker rejects the missing
 site, rather than leaving an undeclared operand that breaks `Cfg.Ok`);
 the same rule holds for both prunes; selection then visits
-only reachable blocks. Both prunes apply only to functions with a
+only reachable blocks of dynamic functions. Both prunes apply only to functions with a
 dynamic form (a `DynDecl` or an `Inst.alloca`), so a static function's
 output is unchanged. A prune also keeps the imports (docs/design/OPT.md,
 *Imports are kept*): the witnesses preserve, per kind, the relocation
@@ -926,8 +929,10 @@ checker's model through the PLT entry of a direct call, which GNU `ld`
 makes only for a used symbol. So removing the last reference,
 `dead: (void)puts("x");`, could turn an accepted link into
 `foreignMissing` when no separately linked object defines `puts` (one
-that does keeps the link accepted either way). Each kind the removed
-blocks held keeps a witness, so the image keeps the evidence the
+that does keeps the link accepted either way). Each (symbol, kind) pair
+the removed blocks held keeps a witness, unless a kept block of the
+unit still refers to that pair or the unit defines the symbol (as
+stated below), so the image keeps the evidence the
 source body gave it (C17 6.9p5). The claim covers the references still
 present in the linearised CFG (in `return a[0]; if (c) puts("x");`
 `Linearise.go` can materialise the unlabelled branch body, whose call
@@ -937,8 +942,15 @@ by `Linearise.go` before any prune, as in static code today, and keeps
 today's outcome (a checked link can report `foreignMissing`; the
 existing limitation, recorded on #781, is not changed here; tested as
 such). The prune records each (symbol, kind)
-pair that only removed blocks referenced in the unit's import
-witnesses, which the middle end's `imports` rule counts and emission
+pair that only removed blocks referenced, that no kept block of the unit
+references, and whose symbol the unit does not define (a removed direct call to a
+function in the unit's definition set records nothing, nor does a
+removed address of an object it defines, `&obj` in a dead block: such a
+pair is not in the per-unit `Opt.Foreign g`, which excludes the
+symbols `g` defines, whichever definition the link finally binds; a
+weak definition in the unit can lose to another object's strong one,
+LINKING.md, but the per-unit contract does not track that), in
+the unit's import witnesses, which the middle end's `imports` rule counts and emission
 emits as a local stub with a reference of that kind, unreachable along
 compiled control flow (an environment call-in at its address is a
 contract violation at the source, `.envWrong`, as no callable function
@@ -968,20 +980,34 @@ functions, which can keep unreachable blocks (`extern void side(void);
 void f(void) { return; dead: side(); }`), and the reachability
 requirement below is the dynamic functions' only. The decision theorem
 covers both cases; the static dead-label example is pinned through
-`checkLinearised` and emission (accepted, output unchanged).
+`checkLinearised` and emission (accepted; both prunes the identity, by
+printed form, with no witness; and `compileUnit`'s object has the same
+printed assembly and definitions, `asm.print` and `defs`, as the
+object emitted from the middle end's output without the prunes, still
+making the dead block's call; frame metadata and pass counts are not
+compared).
 
 `Cfg.Ok` is extended with the declaration facts: the identifiers of
 `slots` and `dyns` are distinct; every `dynAlloc s` has `s ∈ dyns`;
 every identifier of a `free` is in `slots` or `dyns`; a `Term.ret`'s
 `first` is in `dyns`; no static `alloc` names a dynamic slot (`Lc.Ok`
-checks that no `scope` does, `Cfg` having no `scope`). `Cfg.Ok` is a premise of `DynOk`'s decision theorem (with `dyns
-= []`, `dynAlloc unknown; ret []` passes the conditions below and is
-rejected by `Cfg.Ok`), and the tests check declaration failures
-(`dynAlloc unknown`, `free [unknown]`) at the `Cfg.Ok` boundary. For a function with a dynamic form, `Cfg.DynOk f` asks,
-of the pruned function, every block of which is reachable:
+checks that no `scope` does, `Cfg` having no `scope`). `Cfg.Ok` is a premise of `DynOk`'s decision theorem, for completeness:
+a dynamic function whose entry `dynAlloc 1; jump 5` targets a label
+with no block satisfies `Cfg.DynOk` (the stack map gives the missing
+label `[1]`) and is rejected by the checker, which reads a label it
+never recorded as `[]`; `Cfg.Ok` rejects the dangling edge. Separately,
+the tests check declaration failures at the `Cfg.Ok` boundary
+(`dynAlloc unknown`, `free [unknown]`): with `dyns = []`, `dynAlloc
+unknown; ret []` passes the conditions below and the checker, and
+`Cfg.Ok` rejects it. For a function with a dynamic form, `Cfg.DynOk f` asks
+the following; the site count is over every block of the function,
+reachable or not, and the stack rules (a stack per point, uses while
+live, `alloca` alone) are over its reachable blocks only, so removing
+an unreachable block can change the verdict (a second `dynAlloc s`
+there breaks the count):
 
 * **one site:** each slot of `dyns` has exactly one `dynAlloc` in the
-  function;
+  function, counted over all its blocks;
 * **a stack per point:** there is a map from each reachable block to a
   list of dynamic slots, its *dynamic stack* at entry, with the entry
   block's `[]`, such that along the block's instructions
@@ -1011,11 +1037,13 @@ block's stack when first reached and compares it at every other edge
 into the block (joins and back edges), with the site and use checks
 over all blocks (all reachable after pruning). Since the entry's stack
 is `[]` and each reachable edge determines its target's stack, it
-decides the predicate: PR 1 proves both directions for a function that is the output of `Cfg.prune` (all blocks reachable), under `Cfg.FuncOk f` (lifted to the unit with `Cfg.Ok`); on an unpruned dynamic function, a direct caller gets a rejection whenever some block is unreached
-(so its equivalence with `Cfg.DynOk` is stated on pruned inputs only, and outside them it is a sound rejection; a test calls it directly on an entry block holding a valid `Inst.alloca` then `ret`, with a second unreachable `ret` block, asserting rejection before pruning and acceptance after it, beside the static control, the same shape without the `alloca`, accepted unpruned by the fast path). Tests: the dead declaration and the retained
+decides the predicate: PR 1 proves both directions under `Cfg.FuncOk f` (lifted to the unit with `Cfg.Ok`) for a function all of whose blocks are reachable when it has a dynamic form (`AllReach`, whenever `hasDyn` holds; a static function is decided by the fast path whatever its blocks), whether or not it came from `Cfg.prune`: the prune is one way to establish that premise (`pruneFunc_allReach`), and a hand-built all-reachable function, such as one block `ret []` with an unused `DynDecl`, is decided directly (rejected, for the missing site, where the prune would drop the declaration and accept). On a dynamic function outside that premise, a direct caller gets a rejection whenever some block is unreached
+(so the equivalence with `Cfg.DynOk` is stated on that domain only; outside it a rejection enforces the checker's domain and does not mean that `Cfg.DynOk` fails: the unpruned `alloca` function below satisfies `Cfg.DynOk` and is rejected; a test calls it directly on an entry block holding a valid `Inst.alloca` then `ret`, with a second unreachable `ret` block, asserting rejection before pruning and acceptance after it, beside the static control, the same shape without the `alloca`, accepted unpruned by the fast path). Tests: the dead declaration and the retained
 dead label above. It is run by `Compile.checkLinearised` (after SSA
 construction too, which keeps it). That check runs after the middle
-end, so a CFG-changing pass (the scheduled branch folding) can leave a
+end, so a CFG-changing pass (a future branch-folding pass, once one is
+scheduled; today's schedule, constant folding, keeps both edges of
+`if (0)`) can leave a
 VLA branch unreachable, or a `DynDecl` with no site, after the first
 prune: the pipeline prunes again (with the `DynDecl` cleanup) after the
 middle end and before the check, and each such pass's proof keeps
