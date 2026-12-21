@@ -32,6 +32,12 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 * the return address of a frame is reserved: a store to it is undefined
   (`store_retaddr_wrong`), and so is a load from unmapped memory
   (`load_unmapped_wrong`);
+* a well-formed frame (`FrameLayout.WF`) keeps a dynamic function's
+  saved `%rbp` free of slots (`slot_below_header_ok`,
+  `slot_on_saved_rbp_bad`, `slot_on_saved_rbp_static_ok`), and its
+  outgoing area has 0 or 128 bytes, 128 if the function calls out, below
+  the header (`out_area_ok`, `out_area_over_header_bad`,
+  `out_area_missing_bad`, `out_area_odd_bad`);
 * a call in with too little stack faults (`callIn_low_faults`), one with
   exactly enough does not, and runs with the stack pointer at the stack's
   bottom (`callIn_low_ok_not_fault`);
@@ -246,14 +252,14 @@ def unit1 : Cfg.Unit where
   decls := [⟨⟨"e", false⟩, eSig, false⟩]
   funcs := [fFun, gFun, hFun]
 
-def frame16 : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 12 else none }
+def frame16 : FrameLayout := { size := 16, outArea := 0, slotOff := fun s => if s = 0 then some 12 else none }
 
-def frame32 : FrameLayout := { size := 32, slotOff := fun s => if s = 0 then some 12 else none }
+def frame32 : FrameLayout := { size := 32, outArea := 0, slotOff := fun s => if s = 0 then some 12 else none }
 
 def FL1 : FlatLayout where
   symAddr s := if s = fSym then some 0x1000 else if s = gSym then some 0x1010 else
     if s = hSym then some 0x1020 else if s = ⟨none, "e"⟩ then some 0x1030 else none
-  frame s := if s = fSym then some frame32 else if s = gSym then some frame16 else if s = hSym then some { size := 16, slotOff := fun _ => none }
+  frame s := if s = fSym then some frame32 else if s = gSym then some frame16 else if s = hSym then some { size := 16, outArea := 0, slotOff := fun _ => none }
     else none
   stackLo := 0x10000
   top := 0x20000
@@ -354,7 +360,7 @@ def unitC : Cfg.Unit where
 
 def FLC : FlatLayout where
   symAddr s := if s = ⟨none, "c"⟩ then some 0x1000 else if s = ⟨none, "e2"⟩ then some 0x1030 else none
-  frame s := if s = ⟨none, "c"⟩ then some { size := 16, slotOff := fun _ => none } else none
+  frame s := if s = ⟨none, "c"⟩ then some { size := 16, outArea := 0, slotOff := fun _ => none } else none
   stackLo := 0x10000
   top := 0x20000
   vols := []
@@ -406,7 +412,7 @@ return address, as a frame of a function that calls out: the pending
 call's argument window `[0x1FF60, 0x1FFE8)` leaves the return address
 `0x1FFF8` reserved. -/
 def gActP : FAct :=
-  { gAct with fl := { size := 0x98, slotOff := fun s => if s = 0 then some 12 else none }, sp := 0x20000 - 0x98 }
+  { gAct with fl := { size := 0x98, outArea := 128, slotOff := fun s => if s = 0 then some 12 else none }, sp := 0x20000 - 0x98 }
 
 /-- A conversion between the formats keeps a quiet NaN's payload as far
 as it fits, as `cvtss2sd` and `cvtsd2ss` do: `float` payload `0x123`
@@ -619,7 +625,7 @@ theorem callIn_decl_addr_bad :
   .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
 
 /-- `h`'s activation at frame base `0x20000`. -/
-def hAct : FAct := ⟨0, hFun, { size := 16, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16⟩
+def hAct : FAct := ⟨0, hFun, { size := 16, outArea := 0, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16⟩
 
 /-- `h` calls `f`: `f`'s frame base is `frameBase` of `h`'s stack pointer. -/
 theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody hTerm [] m1)
@@ -1637,5 +1643,72 @@ theorem atomic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr
   ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl,
     .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
 
+
+/-! ### The frame's header and outgoing area (`FrameLayout.WF`) -/
+
+/-- `g` with an `alloca`: a function with a dynamic allocation, whose
+header holds the saved `%rbp` below the return word. -/
+def gDyn : Func := { gFun with blocks := [(0, { params := [], body := [.alloca ⟨2⟩ (.temp ⟨3⟩)], term := .ret none })] }
+
+/-- A 32-byte frame with slot 0 at offset `o` and outgoing area `O`. -/
+def flG (o O : Nat) : FrameLayout := { size := 32, outArea := O, slotOff := fun s => if s = 0 then some o else none }
+
+theorem header_sizes : gDyn.headerSize = 16 ∧ gFun.headerSize = 8 ∧ gDyn.callsOut = false ∧ gFun.callsOut = false ∧
+    hFun.callsOut = true := by
+  decide
+
+theorem flG_wf {f : Func} (hs : f.slots = [slot0]) (hc : f.callsOut = false) {o : Nat} (h1 : 4 + f.headerSize ≤ o)
+    (h2 : o + 0 ≤ 32) (h3 : o % 4 = 0) (hh : f.headerSize ≤ 32) : (flG o 0).WF f where
+  size16 := by show 32 % 16 = 0; decide
+  slot d hd := by
+    rw [hs, List.mem_singleton] at hd; subst hd
+    exact ⟨o, rfl, h1, by show o ≤ 32; omega, by decide, by decide, h3⟩
+  disjoint d hd d' hd' hne := by
+    rw [hs, List.mem_singleton] at hd hd'; subst hd hd'; exact absurd rfl hne
+  outSize := .inl rfl
+  outCalls h := absurd (hc ▸ h) Bool.false_ne_true
+  outHeader := by show 0 + f.headerSize ≤ 32; omega
+  outSlots d hd o' ho := by
+    rw [hs, List.mem_singleton] at hd; subst hd; cases ho; exact h2
+
+/-- **No slot of a dynamic function occupies its saved `%rbp`**: a slot
+`[B - 20, B - 16)`, immediately below the header, is accepted, and one at
+`[B - 16, B - 12)`, the saved `%rbp`, rejected, which a static function
+accepts. -/
+theorem slot_below_header_ok : (flG 20 0).WF gDyn :=
+  flG_wf rfl header_sizes.2.2.1 (by rw [header_sizes.1]; decide) (by decide) (by decide) (by rw [header_sizes.1]; decide)
+
+theorem slot_on_saved_rbp_bad : ¬ (flG 16 0).WF gDyn := by
+  intro h
+  obtain ⟨o, ho, h1, -⟩ := h.slot slot0 List.mem_cons_self
+  cases ho; rw [header_sizes.1] at h1; exact absurd h1 (by decide)
+
+theorem slot_on_saved_rbp_static_ok : (flG 16 0).WF gFun :=
+  flG_wf rfl header_sizes.2.2.2.1 (by rw [header_sizes.2.1]; decide) (by decide) (by decide) (by rw [header_sizes.2.1]; decide)
+
+/-- A frame of `h`, which calls out, with no slots. -/
+def flH (size O : Nat) : FrameLayout := { size, outArea := O, slotOff := fun _ => none }
+
+/-- **The outgoing area lies below the header, has 0 or 128 bytes, and
+has 128 in a function that calls out**: `h`'s 144-byte frame with a
+128-byte area is accepted; a 128-byte frame that is all area, the return
+word inside it, is rejected, as are an area of 0 bytes and one of 1. -/
+theorem out_area_ok : (flH 144 128).WF hFun where
+  size16 := rfl
+  slot d hd := by simp [hFun] at hd
+  disjoint d hd := by simp [hFun] at hd
+  outSize := .inr rfl
+  outCalls _ := rfl
+  outHeader := by show 128 + hFun.headerSize ≤ 144; rw [show hFun.headerSize = 8 by decide]; decide
+  outSlots d hd := by simp [hFun] at hd
+
+theorem out_area_over_header_bad : ¬ (flH 128 128).WF hFun := fun h => by
+  have := h.outHeader; rw [show hFun.headerSize = 8 by decide] at this; exact absurd this (by decide)
+
+theorem out_area_missing_bad : ¬ (flH 144 0).WF hFun := fun h =>
+  absurd (h.outCalls header_sizes.2.2.2.2) (by decide)
+
+theorem out_area_odd_bad : ¬ (flG 16 1).WF gFun := fun h => by
+  rcases h.outSize with e | e <;> exact absurd e (by decide)
 
 end VerifiedCC.Bridge.FlatTests

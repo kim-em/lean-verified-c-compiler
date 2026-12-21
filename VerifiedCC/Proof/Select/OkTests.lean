@@ -268,7 +268,7 @@ def selRegs (p q : BitVec 64) : Mx.Regs := fun r =>
   if r = tempReg (⟨1⟩ : Temp .ptr) then p else if r = tempReg (⟨2⟩ : Temp .ptr) then q else 0
 
 def selAct (p q : BitVec 64) : Mx.Act :=
-  { unit := 0, fn := selFn, base := 0x20000, frame := { size := 16, slotOff := fun _ => none }, outSP := 0x20000,
+  { unit := 0, fn := selFn, base := 0x20000, frame := { size := 16, outArea := 0, slotOff := fun _ => none }, outSP := 0x20000,
     regs := selRegs p q, heap := [] }
 
 /-- The selected code of `t3 := (t1 - t2) / 4` (`selInstr`), run on the
@@ -281,7 +281,7 @@ def selDiff (p q : BitVec 64) : Option (BitVec 64) :=
 
 /-- The flat `t3 := (t1 - t2) / t4` (`ptrDiffDyn`), with `t4 = 4`. -/
 def flatDiff (p q : BitVec 64) : Option (BitVec 64) :=
-  let fa : Cfg.FAct := ⟨0, fn1 [] ret7, { size := 16, slotOff := fun _ => none }, 0x20000, 0x20000,
+  let fa : Cfg.FAct := ⟨0, fn1 [] ret7, { size := 16, outArea := 0, slotOff := fun _ => none }, 0x20000, 0x20000,
     ((FTemps.zero.set (⟨1⟩ : Temp .ptr) p).set (⟨2⟩ : Temp .ptr) q).set (⟨4⟩ : Temp .size) 4, [], 0x20000 - 16⟩
   (fa.instr selFL (fun _ => false) (fun _ => false) (fun _ => some 0)
     (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.temp ⟨4⟩))).map fun r => r.1.get (⟨3⟩ : Temp .offset)
