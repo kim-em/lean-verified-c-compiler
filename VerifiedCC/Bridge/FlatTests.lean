@@ -1352,4 +1352,20 @@ theorem dyn_ptr_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p q : E
       FStep gs FL (.run a (.op (.ptrDiffDyn ⟨0⟩ p q st) :: b) t stk m) none .wrong :=
   ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
 
+/-! ### Atomic operations (interim, docs/design/ATOMICS.md)
+
+Until PR A2, an atomic operation has a flat step, to `.wrong`
+(`FAct.instr` gives it none), and `Bridge.ProgOk.static` excludes it
+(`StaticInst`; `Proof.Select.OkTests.atomic_not_progOk`). -/
+
+theorem atomic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr) (v : Expr .cint)
+    (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
+    FStep gs FL (.run a (.op (.aload (t := .cint) ⟨0⟩ p 4 .seqCst false) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.astore p v 4 .release) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.armw .add ⟨0⟩ p v 4 .relaxed false) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.afence .seqCst) :: b) t stk m) none .wrong :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl,
+    .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+
+
 end VerifiedCC.Bridge.FlatTests

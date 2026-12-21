@@ -171,6 +171,10 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | ptrDiff _ _ hO => exact sameObj hO
   | ptrAddDyn => exact commitAdd _ _ _
   | ptrDiffDyn _ _ _ hO => exact sameObj hO
+  | aload _ hL => exact load hL
+  | astore _ _ hS => exact store hS
+  | armw _ _ hL _ hS => exact (load hL).trans (store hS)
+  | afence => exact refl _
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _

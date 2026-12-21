@@ -216,6 +216,31 @@ theorem dyn_forms_not_progOk :
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, dynAllocOnly, allocaOnly,
       ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1]
 
+/-! ### Atomic operations (interim, docs/design/ATOMICS.md)
+
+Until PR A4 selection refuses each atomic operation (`scaleOkB`), and
+until PR A2 the bridge's premise excludes it (`StaticInst`); a plain
+load of the same object is accepted by both. -/
+
+def aloadOnly : Cfg.Func := fn1 [.op (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst false)] ret7
+def astoreOnly : Cfg.Func := fn1 [.op (.astore (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst)] ret7
+def armwOnly : Cfg.Func := fn1 [.op (.armw .add ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .relaxed false)] ret7
+def afenceOnly : Cfg.Func := fn1 [.op (.afence .seqCst)] ret7
+def plainLoadOnly : Cfg.Func := fn1 [.op (.load (t := .cint) ⟨1⟩ (.slot 0) 4 .plain)] ret7
+
+theorem atomic_refused :
+    ShapeExtra.check (unitOf aloadOnly) = false ∧ ShapeExtra.check (unitOf astoreOnly) = false ∧
+      ShapeExtra.check (unitOf armwOnly) = false ∧ ShapeExtra.check (unitOf afenceOnly) = false ∧
+      ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
+
+theorem atomic_not_progOk :
+    ¬ Bridge.ProgOk [unitOf aloadOnly] ∧ ¬ Bridge.ProgOk [unitOf astoreOnly] ∧
+      ¬ Bridge.ProgOk [unitOf armwOnly] ∧ ¬ Bridge.ProgOk [unitOf afenceOnly] ∧
+      Bridge.StaticFn plainLoadOnly := by
+  refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, IR.Instr.isAtomic, aloadOnly,
+      astoreOnly, armwOnly, afenceOnly, plainLoadOnly, fn1, ret7]
+
 /-! ### Volatile accesses (volatile part (c))
 
 Selection lowers a volatile access by its fixed rule (`Rules.vloadRule`,
