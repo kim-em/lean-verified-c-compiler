@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported"
@@ -4446,6 +4446,85 @@ else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-
 (cd "$root" && scripts/logic-imports.sh) > "$out/logic-imports.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "logic-imports: VerifiedCCLogic imports only the specification, nothing trusted imports it, and the checks fail on planted imports"
 else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/logic-imports.log")"; fi
+# --- statement-deps.sh keeps its self-test's probe module in its own
+#     scratch directory (#1186): it writes nothing under VerifiedCC/ or
+#     .lake/build, so a file of the user's at the old probe path
+#     VerifiedCC/StatementDepsProbe.lean keeps its inode and bytes, and it
+#     removes the scratch directory when it ends, normally or on TERM. A copy
+#     of the script and its theorem lists runs in a scratch tree (absolute,
+#     under $TMPDIR, or /var/tmp when it is unset or empty) under a deadline,
+#     with a fake `lake` (`build` succeeds, `env` runs its command) and a fake
+#     `lean` that records, for each probe command, the first LEAN_PATH entry
+#     and its arguments, and writes no listing (so the run ends with exit 1).
+#     A TMPDIR with a ':', which LEAN_PATH would split, is refused.
+sd_case() {  # run the copy: its exit status in sdr, its output in $sd/out
+  : > "$sd/lean.log" || return 1
+  env -u mt_list -u mt_stmt LC_ALL=C TMPDIR="${sdt:-$sd/tmp}" LEAN_PATH=/lake-path PATH="$sd/bin:$PATH" \
+    timeout -k 10 120 bash "$sd/scripts/statement-deps.sh" > "$sd/out" 2>&1; sdr=$?
+}
+sd_tree() { (cd "$sd" && find VerifiedCC .lake -printf '%p %y %i %s\n' | LC_ALL=C sort); }
+sd_tmpempty() { local l; [ -d "$sd/tmp" ] && [ ! -L "$sd/tmp" ] && l=$(ls -A -- "$sd/tmp") && [ -z "$l" ]; }
+# sd_probes: every probe command had a directory of this run's TMPDIR first
+# on LEAN_PATH, then the inherited path, and named only files under it; it
+# prints how many compiles (`-o`) ran.
+sd_probes() {
+  awk -F'|' -v t="$sd/tmp/" '
+    { n++; d = $1; sub(/:\/lake-path$/, "", d)
+      if (index(d, t) != 1 || d !~ /\/probe$/ || $1 != d ":/lake-path") bad = 1
+      k = split($2, a, " "); for (i = 1; i <= k; i++) if (a[i] ~ /StatementDepsProbe\./ && index(a[i], d "/") != 1) bad = 1
+      if ($2 ~ /(^| )-o /) c++ }
+    END { if (bad || !n) exit 1; print c + 0 }' "$sd/lean.log"
+}
+sd=; sdp=; sd_ok=0
+if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$sdp" ] \
+   && sd=$(mktemp -d "$sdp/vcc-sdeps.XXXXXX") && [ -d "$sd" ]; then
+  sd_ok=1
+  mkdir -p "$sd/scripts" "$sd/VerifiedCC" "$sd/.lake/build/lib/lean/VerifiedCC" "$sd/.lake/build/ir/VerifiedCC" "$sd/bin" "$sd/tmp" \
+    && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh \
+      "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$sd/scripts/" \
+    && printf '#!/usr/bin/env bash\ncase "$1" in build) exit 0 ;; env) shift; exec "$@" ;; esac\nexit 1\n' > "$sd/bin/lake" \
+    && printf '#!/usr/bin/env bash\ncase " $* " in *StatementDepsProbe*) printf "%%s|%%s\\n" "$LEAN_PATH" "$*" >> %s\n  if [ -e %s ]; then kill -TERM "$PPID"; fi ;; esac\nexit 0\n' \
+      "$(sq "$sd/lean.log")" "$(sq "$sd/lean.term")" > "$sd/bin/lean" \
+    && chmod +x "$sd/bin/lake" "$sd/bin/lean" \
+    && printf 'theorem mine : True := trivial\n' > "$sd/VerifiedCC/StatementDepsProbe.lean" \
+    && cp "$sd/VerifiedCC/StatementDepsProbe.lean" "$sd/mine.lean" && ln "$sd/VerifiedCC/StatementDepsProbe.lean" "$sd/hold" \
+    || { sd_ok=2; fail "#1186: setup of the statement-deps probe tests"; }
+else sd=; fail "#1186: no scratch directory for the statement-deps probe tests"; fi
+if [ "$sd_ok" = 1 ]; then
+  sp="$sd/VerifiedCC/StatementDepsProbe.lean"
+  sd_mine() { [ -f "$sp" ] && [ ! -L "$sp" ] && cmp -s "$sp" "$sd/mine.lean" && [ "$(stat -c %d:%i -- "$sp")" = "$(stat -c %d:%i -- "$sd/hold")" ]; }
+  before=$(sd_tree)
+  if sd_case; then :; fi
+  if [ "$sdr" -eq 1 ] && nc=$(sd_probes) && [ "$nc" -gt 0 ]; then
+    pass "#1186: statement-deps.sh compiles and lists its probe ($nc compiles) in its own directory, first on LEAN_PATH"
+    sd_mine && pass "#1186: statement-deps.sh leaves a file at VerifiedCC/StatementDepsProbe.lean as it is (the same inode, the same bytes)" \
+      || fail "#1186: statement-deps.sh changed the file at VerifiedCC/StatementDepsProbe.lean"
+    [ "$(sd_tree)" = "$before" ] && pass "#1186: statement-deps.sh writes nothing under VerifiedCC/ or .lake/build" \
+      || fail "#1186: statement-deps.sh changed VerifiedCC/ or .lake/build: $(diff <(echo "$before") <(sd_tree) | head -3 | tr '\n' ' ')"
+    sd_tmpempty && pass "#1186: statement-deps.sh removes its scratch directory when it ends" \
+      || fail "#1186: statement-deps.sh left $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ') in its TMPDIR"
+  else fail "#1186: statement-deps.sh with fake lake and lean: exit $sdr: $(head -2 "$sd/out" | tr '\n' ' '); lean saw $(head -2 "$sd/lean.log" | tr '\n' ' ')"; fi
+  # TERM during the first probe command (the fake `lean` signals the script).
+  if : > "$sd/lean.term"; then
+    sd_case
+    if [ "$sdr" -eq 143 ] && [ "$(wc -l < "$sd/lean.log")" -eq 1 ] && sd_tmpempty && sd_mine && [ "$(sd_tree)" = "$before" ]; then
+      pass "#1186: statement-deps.sh sent TERM during its self-test exits 143 and removes its scratch directory"
+    else fail "#1186: statement-deps.sh sent TERM: exit $sdr, $(wc -l < "$sd/lean.log") probe commands, TMPDIR: $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ')"; fi
+  else fail "#1186: setup: the signalling lean"; fi
+  rm -f "$sd/lean.term"
+  # A TMPDIR with a ':' (LEAN_PATH's separator): refused before any build.
+  if sdt="$sd/tmp:x" && mkdir "$sdt"; then
+    sd_case
+    l=$(ls -A -- "$sdt")
+    if [ "$sdr" -eq 2 ] && has -F "which LEAN_PATH cannot carry" < "$sd/out" && [ ! -s "$sd/lean.log" ] && [ -z "$l" ]; then
+      pass "#1186: statement-deps.sh refuses a scratch directory with a ':' in its path (LEAN_PATH's separator), and removes it"
+    else fail "#1186: statement-deps.sh with a ':' in TMPDIR: exit $sdr: $(head -2 "$sd/out" | tr '\n' ' ')"; fi
+  else fail "#1186: setup: a TMPDIR with a ':'"; fi
+  sdt=
+fi
+# Only the scratch directory made above is removed.
+if [ "$sd_ok" != 0 ]; then rm -rf "$sd" && [ ! -e "$sd" ] || fail "#1186: the probe tests' scratch $sd could not be removed"; fi
+sd=
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
