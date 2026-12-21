@@ -11,7 +11,8 @@
 # The corpus is every C source under DIR/tests (DIR is the repository by
 # default; `--corpus` names another checkout: the smoke tests' fixture, or
 # the baseline's commit for a same-input comparison) that is not generated output
-# (tests/out), not an intake rejection test (tests/intake/reject) and not
+# (tests/out), not an intake rejection test (tests/intake/reject,
+# tests/intake/driver-reject) and not
 # a build-system fixture (tests/build-systems, whose `config.h` the build
 # systems generate), plus the difftest generator's programs at seeds 1..N
 # (default 50, at most 100000; 0 for none) with the default features and
@@ -352,7 +353,7 @@ diagline=':[0-9]+:[0-9]+: ((warning|error|fatal error): .*[[][^]]+[]]|note: .*)$
 # message ends: the source path comes first and is the source's to
 # choose, so a path containing rejection wording cannot make another
 # failure a rejection.
-rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows| \[driver\.(overflow|overflow-check|folded-rem|bool-init|visibility|hidden-library|hidden-sysdef|alignof-expr|asm-shared-fold)\])$'
+rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows| \[driver\.(overflow|overflow-check|folded-rem|bool-init|visibility|hidden-library|hidden-sysdef|alignof-function|alignof-assign|stmt-expr-decl|stmt-expr-attr|alignof-expr|alignof-comma)\])$'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
   case "$f" in

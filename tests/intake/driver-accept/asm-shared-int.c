@@ -2,8 +2,7 @@
    are two C names of the symbol "shared"; the pinned frontend folds
    &a == &b to unequal (s.n = 0), as GCC 14 does (GCC 11 refuses the
    initialiser as not constant, so this is not compared with the host's
-   gcc). The driver's guard for lean-c-frontend#382 (driver.asm-shared-fold)
-   is for units that use __builtin_constant_p, which this one does not.
+   gcc).
    expect-exit: 0 */
 int a __asm__("shared");
 extern int b __asm__("shared");

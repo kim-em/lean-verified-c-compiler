@@ -306,10 +306,30 @@ def Linked.objDecls (L : Linked) (s : Sym) : List (Nat × GlobalVar) :=
   (L.unitsOf s).flatMap fun (u, P) =>
     (P.globals.toList.filter fun g => decide (symOf u g.symbol g.linkage = s)).map (u, ·)
 
+/-- Of a symbol's definitions, in link order, the first common one
+(`GlobalVar.common`) and every one that is not common: each later common
+definition is dropped. -/
+def keepFirstCommon : List (Nat × GlobalVar) → List (Nat × GlobalVar)
+  | [] => []
+  | d :: ds => d :: if d.2.common then ds.filter (fun e => !e.2.common) else keepFirstCommon ds
+
 /-- The definitions of the object `s` (a tentative definition is a
-definition, with a zero initialiser: C11 6.9.2p2). -/
+definition, with a zero initialiser: C11 6.9.2p2).
+
+**Common symbols** (GCC's `-fcommon` and `common` attribute, C17 J.5.11;
+docs/C-SEMANTICS.md, *Common symbols*): the common definitions of
+`s` in several units are one object, as the linker merges them. Only the
+first in link order (`keepFirstCommon`; `objDecls` lists the units in
+order) counts as the definition; each later one is a declaration of it
+(it stays in `objDecls`, so `Linked.WF` still checks it against the
+others). Which one is kept does not matter in a well-formed link
+(`Linked.WF.commons`, with `sameSize`): each would give the same block
+(`Linked.commonDefs_agree`, VerifiedCC/C/ObjDefs.lean). A common
+definition together with one that is not common is two definitions
+(`oneDef`), refused: the linker would let the other prevail (a weak one
+aside, which resolution drops, `defsExt`). -/
 def Linked.objDefs (L : Linked) (s : Sym) : List (Nat × GlobalVar) :=
-  (L.objDecls s).filter fun (_, g) => g.status != .declaration
+  keepFirstCommon ((L.objDecls s).filter fun (_, g) => g.status != .declaration)
 
 /-- Every declaration of the function `s`, with its unit. -/
 def Linked.funDecls (L : Linked) (s : Sym) : List (Nat × FunctionDecl) :=
@@ -439,6 +459,27 @@ def Linked.unitUses (L : Linked) (u : Nat) (n : String) : Bool :=
   | some P => (usedSyms P).contains n
   | none => false
 
+/-- The symbols GNU ld makes whatever the object files define: those its
+default x86-64 ELF script (`ld --verbose`) assigns unconditionally, and
+`_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`, which it makes for a dynamically
+linked executable, all of which it gives its own value over any
+definition in an object file; and `__GNU_EH_FRAME_HDR`, which it makes
+with `--eh-frame-hdr` when the link has frame entries to build the
+header from (with none, an object's definition stays), replacing a weak
+definition and rejecting a strong one as a multiple definition. The
+semantics takes the link to be GCC 11's default x86-64 one here, a
+dynamically linked non-PIE executable (GNU ld's `elf_x86_64.x` script),
+for which GCC passes `--eh-frame-hdr` (**model restriction**: a
+`-static` link has neither `_DYNAMIC` nor, with GCC 11, the header, and
+a PIE link's script does not provide `__rela_iplt_start`, so each may
+leave a weak reference undefined; the queued driver follow-up, lean-cc
+refusing `-static`, `-static-pie`, `-pie` and `-nostdlib` links with an
+attributed unit or checking them likewise, and a host GCC that defaults
+to PIE, enforces the profile; with M6 making PIE a supported code
+model, that follow-up may model a PIE profile instead of refusing it). -/
+def ldAssigned : List String :=
+  ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "__GNU_EH_FRAME_HDR"]
+
 /-- The C names (`FunctionDecl.name`) of an external symbol are one when
 any declaration of it is `_Noreturn` (or has GNU's `noreturn`
 attribute): over every unit's functions, its entries and the other C
@@ -463,7 +504,8 @@ structure Linked.WF (L : Linked) : Prop where
   /-- At most one definition of each symbol (C11 6.9p5: one external
   definition of an identifier with external linkage in the whole program;
   6.9.2p2: a tentative definition is a definition, so two units with
-  `int n;` do not link, as with GCC's default `-fno-common`). -/
+  `int n;` do not link, as with GCC's default `-fno-common`; but the
+  common definitions of a symbol count as one, `objDefs`, C17 J.5.11). -/
   oneDef : ∀ s ∈ L.syms, (L.objDefs s).length + (L.funDefs s).length ≤ 1
   /-- A symbol is an object or a function, not both. -/
   oneKind : ∀ s ∈ L.syms, L.objDecls s = [] ∨ L.funDecls s = []
@@ -606,9 +648,36 @@ structure Linked.WF (L : Linked) : Prop where
   /-- Every defined object's initialiser is in the slice, and covers it. -/
   initOK : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
     ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n
+  /-- Every common definition of an object (`GlobalVar.common`) is a
+  tentative definition with no initialiser and a size, and all of them
+  have one alignment and give the object the same volatile bytes, so
+  that the one `objDefs` keeps gives the object no property another
+  would not (`Linked.commonDefs_agree`): a requirement of this model
+  (C17 J.5.11 leaves definitions that disagree undefined; GCC's linker
+  would merge different alignments into the largest). The volatile bytes
+  may differ between compatible types of one size: a flexible array
+  member and an array of one element (6.7.2.1p18), or a volatile member
+  of an enumerated type and one of its compatible integer type
+  (6.7.2.2p4), through `volRanges`'s approximation of the former (it
+  takes the bytes up to the next member, `compRanges`; issue #956). Nor
+  has a common definition a symbol GNU ld assigns or makes itself
+  (`ldAssigned`: ld would place `_edata` where another object may be),
+  or a weak alternate name in its unit (`Program.sharedGlobals`, used or
+  not: GCC may emit `.weak c` beside `.comm c`, which GNU as refuses,
+  when a reference to the alternate name survives), as
+  `ResolveOK.ldAssign` and `ResolveOK.commonWeak` refuse on the
+  resolution's side. -/
+  commons : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →
+    d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
+    (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
+    ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+      ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
+        volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type
   /-- An external symbol that a unit declares `_Noreturn` has one C name
   in the units (`Linked.noreturnNamesOK`). -/
   noreturnNames : L.noreturnNamesOK = true
+
+@[simp] theorem keepFirstCommon_nil : keepFirstCommon [] = [] := rfl
 
 /-! ### The startup state -/
 

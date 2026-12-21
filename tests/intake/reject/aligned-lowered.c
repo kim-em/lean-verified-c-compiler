@@ -9,10 +9,9 @@
    such a structure is slice.type, a member access slice.member);
    otherwise the attribute on a member is slice.member-align. A typedef's is the
    frontend's unsupported.attribute. (An alignment query of a declaration the unit does not
-   otherwise refer to is folded and not refused: a known wrong value,
-   lean-c-frontend#356, #899; the driver refuses `__alignof__` of an
-   expression before the slice check, driver.alignof-expr, so this unit
-   only reads `a`.)
+   otherwise refer to is folded and not refused, to GCC's value since
+   lean-c-frontend#356: accept/alignof-expr-aligned.c.)
    expect: slice.align */
 long a __attribute__((aligned(4)));
-int main(void) { return (int)a; }
+static unsigned long x = __alignof__(a);
+int main(void) { return x; }

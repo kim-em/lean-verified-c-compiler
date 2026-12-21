@@ -1034,7 +1034,10 @@ that every access an ordinary instruction makes touches no volatile
 range, threaded through `WpF` and `OReach` at every machine-memory site
 (about 300 uses across 25 files of Proof/Emit). The chain discharges it
 from the lowering, which refuses every volatile object of static storage
-duration (`Proof.Iface.vols_of`). -/
+duration (`Proof.Iface.vols_of`). The premise that no byte of those
+ranges lies in the stack (`Placed.volsOff`) makes the stack's accesses
+avoid them (`Placed.spanAvoid_stack`); the chain discharges it from the
+layout's well-formedness (`Bridge.FlatLayout.WF.volB_stack`). -/
 def EmitCorrectStatement : Prop :=
   ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
@@ -1046,6 +1049,7 @@ def EmitCorrectStatement : Prop :=
     (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
     Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → Open.volRangesOf L st F = [] →
+    (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
     RefinesBy (Abi.EvMatch ⟨Open.addrNat L, Open.volRangesOf L st F⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
       (Mx.lts ms (Emit.layout L objs st F) (.windows (Emit.layout L objs st F))) (Mx.init (Emit.layout L objs st F) (flatOf s₀))
 
@@ -1064,10 +1068,11 @@ theorem correct_of_sims (hw : WriteWZext)
       (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
       Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → Open.volRangesOf L st F = [] →
+      (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
       ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement := by
-  intro prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv
-  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv
+  intro prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv hvo
+  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv hvo
   exact correct_of_sim hs (ctx_top os ms al objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit
