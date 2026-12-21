@@ -106,6 +106,16 @@ theorem desig_seHole {e e'} (h : Progress.SEHole e) (hp : Plug e (.hole []) (.va
 theorem not_rootAt_call {lv b fn args fty gen ty kids} : ¬ RootAt L a lv b (.op (.call fn args fty gen) ty kids) :=
   not_rootAt_op (by simp [rootL]) (by simp [rootP])
 
+/-- **No statement expression gives a value in the slice**: the progress
+invariant excludes an expression state evaluating one's value
+(`Progress.GoodCAt` of `.stmtVal` is `False`), so the enclosing
+expression a statement expression's continuation holds is filled only
+with `void` (`Step.stmtExprVoid`), and `StateDesig` need not track it
+(c-2a-ii settled item 23). Admitting statement expressions with a value
+breaks this lemma, and with it `stateDesig_step`. -/
+theorem stmtVal_excluded {fl : Bool} {e k a stk m} : ¬ Progress.SInvAt fl L (.expr e .stmtVal k a stk m) := by
+  simp [Progress.SInvAt, Progress.GoodCAt]
+
 /-- A call suspends its caller with a hole at the call's position, which
 has no root. -/
 theorem desig_call {E log e c k stk m l s} (h : CallStep L E log e c k a stk m l s) (hd : DesigOK L a e)
@@ -149,7 +159,7 @@ theorem stateDesig_step {fl : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     simp only [StateDesig, FrameDesig, List.mem_cons, forall_eq_or_imp] at hs ⊢
     refine ⟨(desig_plugRet ‹PlugRet _ _ _ _› (desig_unrooted (fun _ _ => not_rootAt_hole) ?_) hs.1).1, hs.2⟩
     trivial
-  case stmtExprVal | stmtExprLoc => simp [Progress.SInvAt, Progress.GoodCAt] at hinv
+  case stmtExprVal | stmtExprLoc => exact absurd hinv stmtVal_excluded
   case stmtExprVoid =>
     simp only [StateDesig] at hs ⊢
     obtain ⟨-, -, P, B, -, -, hk⟩ := hinv

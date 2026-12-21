@@ -64,6 +64,12 @@ recorded so that they need not be derived again:
   `f32`, `f64`, `c32`, `c64`) are at every root; `int`, `undef`, `mixed`,
   `agg` (which may hold pointer fragments), `amb` and address pointers,
   and `.hole` are at none.
+* **23** `StateDesig` tracks the full expression being evaluated and the
+  call stack's suspended ones, not the enclosing expression a statement
+  expression's continuation holds: in the slice that hole is filled only
+  with `void` (the `SEHole` forms), which is at every root, because no
+  statement expression gives a value (`stmtVal_excluded`, used by
+  `stateDesig_step`, so admitting one breaks the build).
 -/
 
 namespace VerifiedCC.Proof.Lower

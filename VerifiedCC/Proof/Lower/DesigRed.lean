@@ -449,4 +449,19 @@ theorem desig_rstarB {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem} 
   · exact desig_rstar hs hd
   · exact desig_rstepA ht (desig_rstar hs hd)
 
+/-- A redex in a context keeps the context's `DesigOK`. -/
+theorem DesigOK.of_plug {L : C.Linked} {a : C.Act} {e r r' e' : C.RExpr} (hp : Plug e r r' e')
+    (hd : DesigOK L a e) : DesigOK L a r := by
+  induction hp with
+  | here => exact hd
+  | kid hi _ ih => exact ih (hd.mem (List.mem_of_getElem? hi))
+  | seqd _ ih => exact ih hd
+  | pend _ ih => exact ih hd
+
+/-- **`DesigOK` at every redex C reaches** from an expression that has it
+(the form `VolAccAt` quantifies over). -/
+theorem desig_redex {L : C.Linked} {a : C.Act} {x : C.RExpr} {m : C.Mem} {K : C.RExpr → C.RExpr} {r m'}
+    (hK : IsCtx K) (hs : RStar L a x m (K r) m') (hd : DesigOK L a x) : DesigOK L a r :=
+  (desig_rstar hs hd).of_plug (hK r r)
+
 end VerifiedCC.Proof.Lower
