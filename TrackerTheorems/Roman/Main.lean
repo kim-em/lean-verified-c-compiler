@@ -160,8 +160,8 @@ theorem main_spec (hLp : PLink L E u bp bc) (hL : RmLink L u bl) (hrr : L.resolv
   refine only_exprS.reach hPb ?_
   refine Exec.reach (exec_call1 notAsm_discard
     (show refBlock ⟨L, mA u b⟩ (.global "putchar" none) = some bc from hLp.resolvePc) (v := 10) rfl _ .src) hPb ?_
-  rintro _ ⟨fpa', hfa', rfl⟩
-  refine reach_pcReadyR hLp hW hi₉ rfl charArg_nl hfa' (seg_pre hP hout' hw₁₂ hl₂) fun evs₃ M₃ hw₃ hi₁₀ _ => ?_
+  rintro _ ⟨fpa', -, rfl⟩
+  refine reach_pcReadyR hLp hW hi₉ rfl charArg_nl (seg_pre hP hout' hw₁₂ hl₂) fun evs₃ M₃ hw₃ hi₁₀ _ => ?_
   have hw : Writes output (evs₁ ++ evs₂ ++ evs₃) := by rw [hout', List.append_nil]; exact hw₁₂.append hw₃
   have hPc := hP _ (WritesPre.done hw)
   -- `return 0;`

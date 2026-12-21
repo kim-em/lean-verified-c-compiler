@@ -576,7 +576,10 @@ def replayRefused (src : String) (equalUnit : Bool) : Bool :=
 -- the slice refuses for their pragmas) are pruned as system ones, as
 -- the record's lookup of `frontend/math.h` through the frontend's system
 -- root makes them (`SystemFiles.presumedName`). The pinned run's record
--- of the two lookups is written by hand.
+-- of the two lookups is written by hand here; FrozenKernelTests
+-- (`kernel_frontend_system_files`, `kernel_frontend_pruned`) checks the
+-- same unit on the record a pinned run writes (#1112), which
+-- tests/driver/frozen-kernel.sh keeps fresh.
 def mathManifest : Pinned.Manifest :=
   { roots := #[{ name := "frontend", system := true, kind := .frontend },
                { name := "sys", system := true, kind := .package "sys" },

@@ -176,8 +176,8 @@ theorem main_spec (hL : MLink L E u bp bc bh bf N) (hW : ∀ c, PutW c → W c) 
   -- `putchar('\n');`
   refine only_exprS.reach hPd ?_
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_global_m hH.resolvePc) (v := 10) rfl _ .src) hPd ?_
-  rintro _ ⟨fpa', hfa', rfl⟩
-  refine reach_pcReady hL hW hi₅ rfl charArg_nl hfa' (pre_seg hP h₃ hw₁₂ hl₂) fun evs₃ M₆ hw₃ hi₆ => ?_
+  rintro _ ⟨fpa', -, rfl⟩
+  refine reach_pcReady hL hW hi₅ rfl charArg_nl (pre_seg hP h₃ hw₁₂ hl₂) fun evs₃ M₆ hw₃ hi₆ => ?_
   have hw : Writes output (evs₁ ++ evs₂ ++ evs₃) := by
     rw [hout]; have := hw₁₂.append hw₃; simpa only [List.append_assoc] using this
   have hPg := hP _ (WritesPre.done hw)
