@@ -68,12 +68,13 @@ def checkDeps (n : Name) (avoid : List Name) (need : List Name := []) : CommandE
 /-- The constants of the empty-range bridge. -/
 def emptyRange : List Name := [``Placed.quietVol, ``ECtx.quietNil]
 
-run_cmd checkDeps ``simAt_body_run emptyRange
-run_cmd checkDeps ``simAt_jmp_body emptyRange
-run_cmd checkDeps ``simAt_trap_body emptyRange
-run_cmd checkDeps ``simAt_br_body emptyRange
-run_cmd checkDeps ``simAt_ret_body emptyRange
-run_cmd checkDeps ``simAt_body_last emptyRange
-run_cmd checkDeps ``QuietInTests.stack_ends emptyRange [``Placed.spanAvoid_stack]
+run_cmd do
+  checkDeps ``simAt_body_run emptyRange
+  checkDeps ``simAt_jmp_body emptyRange
+  checkDeps ``simAt_trap_body emptyRange
+  checkDeps ``simAt_br_body emptyRange
+  checkDeps ``simAt_ret_body emptyRange
+  checkDeps ``simAt_body_last emptyRange
+  checkDeps ``QuietInTests.stack_ends emptyRange [``Placed.spanAvoid_stack]
 
 end VerifiedCC.Proof.Emit.QuietVolDepsTests
