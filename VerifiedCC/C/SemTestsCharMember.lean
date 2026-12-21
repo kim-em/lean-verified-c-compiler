@@ -1076,4 +1076,29 @@ theorem vla_bound_ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) (x 
     ptrObj X acc pd (.mk (.vlaBoundExpr x n e) ty c l) = ptrObj X acc pd e := by
   simp [ptrObj]
 
+/-! ### Through an integer, a copy's pointer names no object
+
+`memcpy((void *)(long)&g, src, n)`: the pointer operand's object
+(`addrObj`) is none, so the copy is judged by the bytes it touches, not
+by `g`'s designation; `addrObjP` passes a pending conversion only
+through nodes of a pointer type (`pendKeeps`), and the integer
+`(long)&g` is not one (c-2a-ii settled item 28, suspected 3). -/
+
+def longTy : QualType := .mk (.int .long) {} none
+def voidPtrTy : QualType := ptrTo (.mk .void {} none)
+def gE : Ast.Expr := ex (.var (.global "g")) uTy
+def addrG : Ast.Expr := rv (.addrOf gE) (ptrTo uTy)
+/-- `(long)&g`. -/
+def longG : Ast.Expr := rv (.conv .pointerToInt addrG false false []) longTy
+
+/-- `(void *)(long)&g` names nothing; `(void *)&g` names `g`. The bare
+integer `(long)&g`, which no pointer operand of a well-typed copy is,
+would name `g` (the pending conversion is the integer's): so the root
+of `addrObj`'s operand needs its pointer type from the typing. -/
+theorem addr_through_int_none :
+    addrObj (rv (.conv .intToPointer longG false false []) voidPtrTy) = none ∧
+      addrObj (rv (.conv .pointerToPointer addrG false false []) voidPtrTy) = some gE ∧
+      addrObj longG = some gE :=
+  ⟨rfl, rfl, rfl⟩
+
 end VerifiedCC.C.SemTestsCharMember
