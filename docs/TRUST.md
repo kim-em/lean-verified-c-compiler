@@ -777,8 +777,9 @@ owns its object (the `srcAt` rewrite) and the declaration is sized, the
 object stays in the interface (`Open.objsOf`, `Iface.objs`); one that
 another unit's definition shadows (the `srcJ` rewrite) has no
 `Iface.objs` entry, since that unit defines the object. A retained
-declaration with a volatile part (`C.hasVolatile`) keeps its volatile
-range (`Open.volsOf`); an ordinary `int` has none. The link premise `LinkedFrom`
+declaration with a volatile part (`C.hasVolatile`) is selected for a
+volatile range (`Open.volsOf`), which has a row only when `C.objSize`
+gives its type a size; an ordinary `int` has none. The link premise `LinkedFrom`
 names the common bases (`Link.linkWith commons`) and the foreign
 components that `srcAt` reads. For the compiler's units, which have no
 common definition, `srcAt` is `srcOf` (`srcAt_eq_srcOf`); the proofs
@@ -988,8 +989,13 @@ alignment specifiers across units). The premises:
   conjunct over `Link.link` that this replaces asked only weak foreign
   definitions of a name the units define (`weakOfDefined`): `oneStrong`
   now counts the units' strong contributions with the foreign ones, so
-  it refuses a strong foreign definition of a name the units define, as
-  `weakOfDefined` did, and admits a weak or common one. A function's arity is metadata: the count of its
+  it refuses a strong foreign definition of a name a unit also defines
+  strongly, as `weakOfDefined` did, and admits a weak or common one. A
+  unit's common request is not a strong contribution, so a strong
+  foreign definition beside it is admitted: that is the override case
+  that `srcAt` resolves (`C.Linked.overrideCommons`). Today's compiled
+  units have no common definitions, so for them the refusal covers every
+  name they define. A function's arity is metadata: the count of its
   prototype's INTEGER-class parameters (pointers among them; SSE ones are
   counted apart), for a variadic one (`printf`) of its fixed parameters
   only, not the arguments a call passes (since issue #687, `Abi.AbiMatch` relates those;

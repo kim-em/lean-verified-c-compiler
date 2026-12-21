@@ -11150,8 +11150,16 @@ in ISO C), so they have no semantics (`Linked.WF.oneDef`). Under
 (docs/TOOLCHAIN.md), GCC makes two units' tentative `int n;` ordinary
 definitions in their objects (6.9.2p2), and GNU ld refuses the
 duplicate definition when it links them. Common definitions of a symbol count as
-one definition there (`objDefs`): two units with compatible common
-`int n;` satisfy the raw `Linked.WF` and describe one object. This is
+one definition there (`objDefs`): two units with common `int n;`
+satisfy the raw `Linked.WF` and describe one object. Compatible types
+(6.2.7p2) are not enough for that: `Linked.WF.commons` also asks each
+common definition's type to have a size (`objSize`), every common
+definition of the name to have the same alignment, and the same volatile
+bytes (`volRanges`). So the same `int` type with an alignment specifier
+in one unit only (`_Alignas(16) int n;`; C17 6.7.5 leaves declarations
+of one object in different units with different alignment specifiers
+undefined) is refused (`common_align_refused`), where GNU ld would take
+the larger alignment. This is
 the GNU common extension (C17 J.5.11), not ISO C, for which 6.9p5 and
 6.9.2p2 make them two definitions (*Common symbols*). All of this is the
 raw `Linked.WF` of the units as elaborated (`srcOf`), under which a

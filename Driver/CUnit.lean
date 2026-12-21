@@ -683,11 +683,14 @@ def staleMessage (out : String) (d : UnitRecord.Record) : String :=
 in link order) with the environment: `Open.ifaceOf` of the raw units,
 each with `Profile.base` (where `Main.srcOf` takes each unit's recorded
 profile). The statements read `Open.ifaceOf` of the resolved source
-`Main.srcAt`. The two agree here only because the compiler admits no
-common definition: for units `compileObj` compiles, `srcAt` is `srcOf`
-(`Main.srcAt_of_linkedFrom`). For units with a common that a foreign
-regular definition overrides (`SrcAtTests.uR`), the resolved interface
-has the retained `x` and this one does not. -/
+`Main.srcAt`. The two agree here by two facts. First, the compiler
+admits no common definition, so for units `compileObj` compiles `srcAt`
+is `srcOf` (`Main.srcAt_of_linkedFrom`). Second, `Open.ifaceOf` reads
+the units, the target and the retained names, never a unit's profile,
+so `srcOf`'s recorded profiles and the `Profile.base` given here yield
+the same interface. For units with a common that a foreign regular
+definition overrides (`SrcAtTests.uR`), the first fact fails: the
+resolved interface has the retained `x` and this one does not. -/
 def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.Open.Iface :=
   Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
 
