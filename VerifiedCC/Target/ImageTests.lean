@@ -1373,6 +1373,41 @@ theorem iface_tail_named : True := by
   -- A zero-size declared `y` at the tail's start: its source extent and
   -- recorded range are empty, so (f) holds and nothing is named.
   run_tac expectEq (ifaceProblems (OpenTests.tailL 0) (OpenTests.declsF [("x", 16, 8), ("y", 0, 4)])) []
+  -- A zero-size declared `y` strictly inside the tail, at `0x2014`: its
+  -- empty extent and recorded range fail both endpoint comparisons.
+  run_tac expectEq (ifaceProblems (OpenTests.tailAt 0 0x14) (OpenTests.declsF [("y", 0, 4)])) [.declsFit ["y"] [] []]
+  trivial
+
+/-- **The rendered refusal of (f) states its rules** (code round 2 of
+#1076, P2-1): the endpoint rule for a declared extent or recorded range
+(the empty range strictly inside the tail, and `x`'s recorded size of
+24), and the placement rule for a size-free declaration (the size-free
+`x` at `0x2000`, whose recorded range `[0x2000, 0x2010)` ends where the
+tail starts). -/
+def tailRule : String :=
+  "or, when the link has a split common tail [s, e) (the foreign suffix of a common allocation), meeting it: " ++
+    "a declared extent or recorded symbol range [lo, hi) with neither hi <= s nor e <= lo, or a size-free " ++
+    "declaration (an alignment and no size) at an address below e, as a size-free declaration must be placed " ++
+    "at or past the end of every split common tail;"
+
+/-- The whole rendered refusal of the size-free `x` before the tail. -/
+def tailRenderedX : List String :=
+  ["Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects [x]: " ++
+    "misaligned, outside one foreign data piece, not an object, or overlapping; " ++ tailRule ++
+    " functions []: with no address, outside a foreign .text piece that labels them, or not a function symbol; " ++
+    "labels our pieces mention with no address: [])"]
+
+/-- The size-free `x` of the rendered test. -/
+def tailFreeX : Open.Iface := { OpenTests.declsF [] with objAligns := [("x", 4)] }
+
+def renderProblems (ps : List Problem) : List String := ps.map toString
+
+theorem iface_tail_rendered : True := by
+  run_tac expectEq ((renderProblems (ifaceProblems (OpenTests.tailL 16)
+      { OpenTests.declsF [] with objAligns := [("x", 4)] })).all fun t => (t.splitOn tailRule).length == 2) true
+  run_tac expectEq ((renderProblems (ifaceProblems (OpenTests.tailAt 0 0x14)
+      (OpenTests.declsF [("y", 0, 4)]))).all fun t => (t.splitOn tailRule).length == 2) true
+  run_tac expectEq (renderProblems (ifaceProblems (OpenTests.tailL 16) (tailFreeX))) tailRenderedX
   trivial
 
 /-- The zero-size case agrees with the decision. -/

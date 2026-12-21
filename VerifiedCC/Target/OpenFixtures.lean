@@ -41,4 +41,12 @@ def tailL (ySize : Nat) : Link.Linked :=
     symbols := declsL.symbols.map fun d => if d.name == "y" then { d with size := ySize } else d
     commonTails := [(0x2010, 0x2018)] }
 
+/-- `tailL ySize` with the data piece's labels moved: `x` at `0x2000`
+and `y` at `0x2000 + yOff`. -/
+def tailAt (ySize yOff : Nat) (tails : List (Nat × Nat) := [(0x2010, 0x2018)]) : Link.Linked :=
+  { tailL ySize with
+    pieces := [Link.opaquePiece .text 0x1000 16 [("f", 0), ("t", 8)],
+      Link.opaquePiece .data 0x2000 48 [("x", 0), ("y", yOff)]]
+    commonTails := tails }
+
 end VerifiedCC.Target.OpenTests

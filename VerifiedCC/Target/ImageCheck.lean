@@ -599,8 +599,10 @@ instance : ToString Problem where
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit os fs us =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects {os}: " ++
-        "misaligned, outside one foreign data piece, not an object, overlapping, or meeting a split common tail " ++
-        "(the foreign suffix of a common allocation); functions " ++
+        "misaligned, outside one foreign data piece, not an object, or overlapping; or, when the link has a split common tail " ++
+        "[s, e) (the foreign suffix of a common allocation), meeting it: a declared extent or recorded symbol range [lo, hi) " ++
+        "with neither hi <= s nor e <= lo, or a size-free declaration (an alignment and no size) at an address below e, " ++
+        "as a size-free declaration must be placed at or past the end of every split common tail; functions " ++
         s!"{fs}: with no address, outside a foreign .text piece that labels them, or not a function symbol; labels our pieces " ++
         s!"mention with no address: {us})"
     | .pieceAtZero f hi =>
@@ -3388,9 +3390,10 @@ structure ImageFacts (f : Elf.File) (R : RawImage) (L : Linked) (listing : Strin
   commonAlign : f.isPie = true → ∀ n s a, L.resolution n = some (.commonStorage s a) →
     a ≠ 0 ∧ f.biasAlign % a = 0
 
-/-- `L` without what only `linkWith` records (its input definitions, the
-pieces' owners, the common pieces and the split tails): what every fact
-of `ImageFacts` but `commonAlign` reads. -/
+/-- `L` without its input definitions, the pieces' owners and the common
+pieces, which only `linkWith` records: what every fact of `ImageFacts`
+but `commonAlign` reads. The split tails (`commonTails`) are kept, since
+`ifaceFits` reads them (`Open.declsFit` (f)). -/
 def stripLinked (L : Linked) : Linked :=
   { L with inputs := [], owners := [], commonPieces := [] }
 
