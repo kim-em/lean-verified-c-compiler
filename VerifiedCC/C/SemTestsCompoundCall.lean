@@ -529,7 +529,7 @@ def addOvfNode : ExprNode := .builtin (.overflow .add) ⟨[ex (.intConst 1), ex 
 /-- The integer promotion of a `_Bool` operand to `int`, as the frontend
 gives the right operand of `y += (y = 3, b)` with `b` a `_Bool` (only
 the operand's type matters to the rules). -/
-def boolToIntNode : ExprNode := .conv .intPromotion (.mk (.intConst 0) bTy .rvalue default) false false
+def boolToIntNode : ExprNode := .conv .intPromotion (.mk (.intConst 0) bTy .rvalue default) false false []
 
 /-- `x += (x = 3, __builtin_add_overflow(1, 2, &y))` (`Red.overflow`), in
 the frontend's shape: the builtin and the comma are `_Bool`, converted

@@ -45,8 +45,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   `QualType.object?`); pointers may point to those arrays (`Ty.arr`:
   `int (*)[3]`, the type `m` decays to, `QualType.elem?`). Since #869,
   with or without the floats flag, objects may be arrays, to any depth,
-  of unqualified `float` and `double`, and pointers may point to those
-  and to unqualified `float` and `double` (`Ty.flt`, never a value's
+  of `float` and `double`, and pointers may point to those and to
+  `float` and `double` (`Ty.flt`, never a value's
   type: `QualType.slice?` gives no floating type), as storage and
   addresses; their floating values, and a floating element's
   designator, need the flag. A structure's or a union's floating array
@@ -146,9 +146,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   by assignment and casts, C17 6.3.1), conversion of an integer or a
   pointer to `_Bool` (`toBool`, 6.3.1.2) and conversions
   between pointer types of the slice, `void *` included, implicit or cast
-  (`ptrToPtrConv`, 6.3.2.3p1, p7, the type check; `checkBackCast` and
-  `checkCondArms` restrict which such conversions and accesses through
-  them are in); the integer operators in a promoted
+  (`ptrToPtrConv`, 6.3.2.3p1, p7, the type check; `checkCondArms`
+  restricts which accesses through them are in); the integer operators in a promoted
   type, signed or unsigned, of 32 or 64 bits (all arithmetic,
   bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
   comparison, pointer plus or minus an integer (scaled by the element
@@ -223,9 +222,10 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     through a union member or a dereference;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
-  - `slice.call-order`: a call or builtin, and a write not at the root
-    with another access unsequenced with it that may be to the same
-    object; also any call with a write not at the root once two
+  - `slice.call-order`: a write not at the root with another access
+    unsequenced with it that may be to the same object, and a call or
+    builtin whose body may run between them (conservatively: some
+    sequenced pairs are counted too); also any call with a write not at the root once two
     summaries being merged (at every merge: a nested operator's operands
     and its own access, a call's arguments joined in turn; the root's
     store and read are kept apart and do not count) have more than 64
@@ -233,8 +233,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     their sets are merged, so conservatively).
 
 * **The floats slice, behind a flag** (`checkAt true`, floats PR 3b-1;
-  docs/design/FLOATS.md). Also the floating scalars: unqualified `float`
-  and `double` objects, parameters and results, floating constants, their
+  docs/design/FLOATS.md). Also the floating scalars: `float` and
+  `double` objects (since #870 with the slice's qualifiers, `sliceQuals`:
+  `const` or not, never `volatile`), parameters and results, floating constants, their
   arithmetic, comparisons, negation, truth values and conversions (to and
   from the integer types, to `_Bool` by the truth value, and between the
   formats), assignment, compound assignment and `++`/`--` at a
@@ -312,8 +313,7 @@ structure or union type: a structure or union is no scalar, and its
 objects are `QualType.compObject?`). So is `void`, of any qualifiers of
 the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), whose
 conversions to and from every other pointer type of the slice pass the
-type check (`checkConv`, 6.3.2.3p1; `checkBackCast` refuses some of
-them). `void` is an
+type check (`checkConv`, 6.3.2.3p1). `void` is an
 incomplete object type that cannot be completed (6.2.5p19): the slice has
 no objects, values or lvalues of type `void`, and `CType.slice?` never
 gives it. -/
@@ -327,7 +327,8 @@ inductive Ty where
   -- (`QualType.elem?`), as a pointer's target only (`int (*)[3]`, the
   -- type `int a[2][3]` decays to), never a value's type.
   | arr (t : Ty) (n : Nat)
-  -- `float` or `double` (#869), unqualified (`plainQuals`): as a
+  -- `float` or `double` (#869), with the slice's qualifiers (`sliceQuals`,
+  -- since #870, which it forgets): as a
   -- pointer's target (`double *`) or an array's element (`double a[4]`,
   -- `QualType.object?`) only, never a value's type. A floating scalar is
   -- `QualType.flt?`'s, not a `Ty`, and `CType.slice?` never gives `flt`.
@@ -372,8 +373,7 @@ def Quals.show (q : Quals) : String :=
 
 /-- No qualifier, and no alignment of an aligned typedef (`Quals.align`,
 GNU `__attribute__((aligned(N)))` on a typedef or at a pointer
-declarator): `void` and the floating types of the slice are unqualified
-(`isVoidTy`, `QualType.flt?`). -/
+declarator): `void` is unqualified (`isVoidTy`). -/
 def plainQuals (q : Quals) : Bool := q.isNone && q.align == 0
 
 /-- The qualifiers of the slice's types (milestone 4, *Qualifiers*,
@@ -415,7 +415,8 @@ end
 mutual
 /-- The slice type of a `CType` (without its own qualifiers), if it has one.
 A pointer's target is a slice type, a structure or union, `void`, an
-unqualified `float` or `double` (`Ty.flt`, since #869), or an array of
+`float` or `double` (`Ty.flt`, since #869; with the slice's qualifiers
+since #870), or an array of
 the slice (`QualType.elem?`: `int (*)[3]`, since aggregates PR C, and
 `double (*)[3]`). -/
 def CType.slice? : CType → Option Ty
@@ -434,8 +435,8 @@ def QualType.slice? : QualType → Option Ty
 target (aggregates PR C, arrays of arrays): a slice type, or an array,
 with the slice's qualifiers, of a positive, fixed number of such
 elements (`Ty.arr`; C17 6.7.6.2p3: `int a[2][3]` is an array of two
-arrays of three `int`s, to any depth), or since #869 an unqualified
-`float` or `double` (`Ty.flt`), though that is no `QualType.slice?`. Not an array of structures or
+arrays of three `int`s, to any depth), or since #869 a `float` or
+`double` (`Ty.flt`; with the slice's qualifiers since #870), though that is no `QualType.slice?`. Not an array of structures or
 unions (`QualType.compObject?` has the one-dimensional ones), of
 unknown or variable length, or of length 0 (a GNU extension). The
 frontend keeps an array's qualifiers on its element type, so `const int
@@ -443,10 +444,11 @@ frontend keeps an array's qualifiers on its element type, so `const int
 def QualType.elem? : QualType → Option Ty
   | .mk (.array e (.fixed n)) q _ =>
     if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none
-  -- `float` and `double`, unqualified (#869; `QualType.flt?`), so that
+  -- `float` and `double`, with the slice's qualifiers (#869, #870;
+  -- `QualType.flt?`), so that
   -- `CType.slice?` has `double *` and `object?`'s arrays decay.
-  | .mk (.float .float) q _ => if plainQuals q then some (.flt .float) else none
-  | .mk (.float .double) q _ => if plainQuals q then some (.flt .double) else none
+  | .mk (.float .float) q _ => if sliceQuals q then some (.flt .float) else none
+  | .mk (.float .double) q _ => if sliceQuals q then some (.flt .double) else none
   -- `QualType.slice?`, unfolded (so that the recursion is structural).
   | .mk t q _ => if sliceQuals q then CType.slice? t else none
 end
@@ -455,13 +457,14 @@ end
 
 The floating types are checked with `floats := true` only
 (docs/design/FLOATS.md, *Status (floats PR 3b-1)*): `float` and `double`
-(binary32 and binary64, `C.fltFmt`), unqualified. They are not values'
+(binary32 and binary64, `C.fltFmt`), with the slice's qualifiers
+(`sliceQuals`: `const` or not, never `volatile`; since #870). They are not values'
 `Ty`s: `QualType.slice?` has none, so the checks with `floats := false`
 are those of the integer slice for every value. The language the
 compiler accepts (`check`, `InSlice`) is `floats := true` since #692's
 S3b.
 
-Since #869 the slice also has arrays of unqualified `float` and `double`
+Since #869 the slice also has arrays of `float` and `double`
 (`QualType.object?`) and pointers to them (`QualType.elem?`), through
 `Ty.flt`, which is only a pointer's target or an array's element, so
 that `QualType.slice?` still gives no floating type. The floating values
@@ -473,13 +476,17 @@ refuses a floating scalar without the flag, so a floating element's
 designator is refused there even under `&` (`&a[1]`, `&*p`), while
 `a + 1` and `p` are not. -/
 
-/-- The floating type of the floats slice that `q` is: unqualified `float`
-or `double`. Not `long double` (PLAN.md, *Not supported*), whose values
+/-- The floating type of the floats slice that `q` is: `float` or `double`
+with the slice's qualifiers (`sliceQuals`, since #870: `const double` is
+`double`'s kind, as `const int` is `int`'s slice type; C17 6.2.5p26, the
+same representation and alignment; a modification of a `const` object
+is undefined, 6.7.3p6, read by the semantics from the declared type,
+`C.objKind`, `C.localKind`). Not `long double` (PLAN.md, *Not supported*), whose values
 this intake refuses (it has no slice type), though the pinned frontend
 elaborates them. -/
 def QualType.flt? : QualType → Option FloatKind
-  | .mk (.float .float) q _ => if plainQuals q then some .float else none
-  | .mk (.float .double) q _ => if plainQuals q then some .double else none
+  | .mk (.float .float) q _ => if sliceQuals q then some .float else none
+  | .mk (.float .double) q _ => if sliceQuals q then some .double else none
   | _ => none
 
 /-- The alignment of a floating type on x86-64 (the frontend's
@@ -487,8 +494,8 @@ def QualType.flt? : QualType → Option FloatKind
 def fltAlign (k : FloatKind) : Nat := (Target.x86_64_linux.floatLayout k).align
 
 /-- The object types of the slice: a slice type, or an array of a
-positive, fixed number of elements of a slice type, of an unqualified
-`float` or `double` (`Ty.flt`, since #869) or, since aggregates
+positive, fixed number of elements of a slice type, of a `float` or
+`double` with the slice's qualifiers (`Ty.flt`, since #869) or, since aggregates
 PR C, of such arrays, to any depth (`int a[2][3]`; the frontend keeps an
 array's qualifiers on its element type). The result is the scalar
 element type and the number of scalar elements, in all dimensions (`1`
@@ -497,12 +504,13 @@ for a scalar; `(int, 6)` for `int [2][3]`, whose layout is that of
 An array decays to a pointer to the type `QualType.elem?` gives of its
 element (`checkConv`: `int [2][3]` to `.ptr (.arr (.int .int) 3)`). -/
 def QualType.object? : QualType → Option (Ty × Nat)
-  -- An array of `float` or `double`, unqualified (#869; `QualType.flt?`).
+  -- An array of `float` or `double`, with the slice's qualifiers (#869,
+  -- #870; `QualType.flt?`).
   -- A floating scalar is not an `object?` (it is `flt?`'s).
   | .mk (.array (.mk (.float .float) q' _) (.fixed n)) q _ =>
-    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .float, n) else none
+    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .float, n) else none
   | .mk (.array (.mk (.float .double) q' _) (.fixed n)) q _ =>
-    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .double, n) else none
+    if sliceQuals q && sliceQuals q' && n > 0 then some (.flt .double, n) else none
   | .mk (.array e (.fixed n)) q _ =>
     if sliceQuals q && n > 0 then (QualType.object? e).map (fun (t, m) => (t, n * m)) else none
   | t => (QualType.slice? t).map (·, 1)
@@ -533,9 +541,9 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
   | none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, the float and double pointed to unqualified)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
 type, a structure or union, a one-dimensional array of either, or an
@@ -546,9 +554,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   | none, none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, the float and double elements and pointees unqualified)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator)"
 
 /-- Check a function type: slice parameters and a slice or `void` result.
 It may be variadic (`...`): a variadic function may be declared and
@@ -629,9 +637,8 @@ def intToIntConv (src dst : QualType) : Bool :=
 
 /-- The type check of a conversion between two pointer types of the
 slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
-cast (`pointerToPointer`; `checkBackCast` refuses some of them,
-structure or union destinations outside its recognised forms, and
-`checkCondArms` some accesses through them):
+cast (`pointerToPointer`; `checkCondArms` refuses some accesses
+through them):
 between `void *` and a pointer to an object type of the slice, either
 way, and between two pointers to object types of the slice. Its value is
 the operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
@@ -789,7 +796,7 @@ def ExprNode.what : ExprNode → String
   | .sizeofType .. => "sizeof" | .alignofType .. => "_Alignof"
   | .labelAddr .. => "the address of a label"
   | .vlaSizeof .. => "sizeof of a variable length array"
-  | .conv k _ _ _ => s!"the {ConvKind.show k}" | .unary .. => "a unary operator" | .logNot _ => "'!'"
+  | .conv k _ _ _ _ => s!"the {ConvKind.show k}" | .unary .. => "a unary operator" | .logNot _ => "'!'"
   | .arith .. => "an arithmetic operator" | .cmp .. => "a comparison"
   | .ptrAdd .. => "pointer arithmetic" | .ptrDiff .. => "pointer subtraction"
   | .vmPtrAdd .. => "pointer arithmetic on a variably modified type"
@@ -816,7 +823,7 @@ mode and raises exception flags. The flag is checked on every node that
 has it, whatever its kind; the slice has no floating-point operations at
 all, so every flagged node is refused. -/
 def ExprNode.fenvAccess : ExprNode → Bool
-  | .conv _ _ _ f | .arith _ _ _ _ f | .cmp _ _ _ _ f | .compoundAssign _ _ _ _ _ _ _ f
+  | .conv _ _ _ f _ | .arith _ _ _ _ f | .cmp _ _ _ _ f | .compoundAssign _ _ _ _ _ _ _ f
   | .incDec _ _ _ _ _ f | .builtin _ _ _ f => f
   | .atomicRMW (.arith _ _ _ _ _ f) .. => f
   | _ => false
@@ -908,7 +915,7 @@ def memcpyLen? : Expr → Option Int
   -- The constant converted has an integer type of the slice, not
   -- `volatile` (issue #28: the judgement admits an enumerated, `__int128`
   -- or `volatile` one, which the frontend never gives a literal).
-  | .mk (.conv k (.mk (.intConst v) ty₀ _ _) _ _) ty _ _ =>
+  | .mk (.conv k (.mk (.intConst v) ty₀ _ _) _ _ _) ty _ _ =>
     if (k == .assign || k == .cast) && isIntTy ty₀ then memcpySize? ty v else none
   | _ => none
 
@@ -945,7 +952,7 @@ def Expr.readsNothing : Expr → Bool
 
 def ExprNode.readsNothing : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType .. => true
-  | .conv k e _ _ => k != .lvalue && k != .pointerToInt && k != .intToPointer && Expr.readsNothing e
+  | .conv k e _ _ _ => k != .lvalue && k != .pointerToInt && k != .intToPointer && Expr.readsNothing e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b => Expr.readsNothing a && Expr.readsNothing b
@@ -995,7 +1002,7 @@ def Expr.anyNode (f : ExprNode → Bool) : Ast.Expr → Bool
 def ExprNode.anyKid (f : ExprNode → Bool) : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => Expr.anyNode f e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -1205,7 +1212,7 @@ and `q + 0` to `q`):
 `!C.qualOnlyPtrConv start dst || cls start`, the terms of the
 `pointerToPointer` arms of `C.elemRepr`, `C.arrRepr` and `C.ptrCast`. -/
 def startsCls (m : ReprMode) (dst : QualType) : Expr → List Bool
-  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsCls m dst x
+  | .mk (.conv .pointerToPointer x _ _ _) .. | .mk (.conv .cast x _ _ _) .. => startsCls m dst x
   | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsCls m dst r
   | .mk (.cond _ t e) .. => startsCls m dst t ++ startsCls m dst e
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsCls m dst q
@@ -1225,16 +1232,16 @@ arm of `k ? &g.c : (void *)0`, the frontend's `nullToPointer` of a
 `nullToPointer`) is one too; the integer constant `0` converted to a
 pointer is not. -/
 def convIn : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) dst .. => !identityConv x.ty dst || convIn x
-  | .mk (.conv .nullToPointer x _ _) dst .. =>
+  | .mk (.conv .pointerToPointer x _ _ _) dst .. => !identityConv x.ty dst || convIn x
+  | .mk (.conv .nullToPointer x _ _ _) dst .. =>
     ((x.ty.ty matches .pointer _) && !identityConv x.ty dst) || convIn x
-  | .mk (.conv .cast x _ _) .. => convIn x
+  | .mk (.conv .cast x _ _ _) .. => convIn x
   | .mk (.comma _ r) .. => convIn r
   | .mk (.assign _ r) .. => convIn r
   | .mk (.cond _ t e) .. => convIn t || convIn e
   | .mk (.ptrAdd q _ _ _) .. => convIn q
   | .mk (.addrOf a) .. => convIn a
-  | .mk (.conv .arrayDecay a _ _) .. => convIn a
+  | .mk (.conv .arrayDecay a _ _ _) .. => convIn a
   | .mk (.member e ..) .. => convIn e
   | .mk (.deref q _) .. => convIn q
   | _ => false
@@ -1261,8 +1268,8 @@ through a conversion between different types (`convIn`:
 `*(k ? &g.c : (char *)&g.i)`, refused); `*(k ? &g.c : q)`, with none, is
 not. -/
 def mixedConv : Bool → ReprMode → Expr → Bool
-  | _, m, .mk (.conv .pointerToPointer x _ _) dst .. => mixed (startsCls m dst x) || mixedStarts m x
-  | c, m, .mk (.conv .cast x _ _) .. => mixedConv c m x
+  | _, m, .mk (.conv .pointerToPointer x _ _ _) dst .. => mixed (startsCls m dst x) || mixedStarts m x
+  | c, m, .mk (.conv .cast x _ _ _) .. => mixedConv c m x
   | c, m, .mk (.comma _ r) .. => mixedConv c m r
   | c, m, .mk (.assign _ r) .. => mixedConv c m r
   | c, m, .mk (.cond _ t e) .. =>
@@ -1273,14 +1280,14 @@ def mixedConv : Bool → ReprMode → Expr → Bool
   | c, .arr, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv c .arr q
   | _, .arr, .mk (.addrOf _) .. => false
   | c, m, .mk (.addrOf a) .. => mixedLv c (m matches .base) a
-  | c, m, .mk (.conv .arrayDecay a _ _) .. => mixedLv c (m matches .base) a
+  | c, m, .mk (.conv .arrayDecay a _ _ _) .. => mixedLv c (m matches .base) a
   | _, _, _ => false
 termination_by structural _ _ e => e
 /-- `mixedConv` below a conversion of each start of the chain `x` (as
 `startsCls`). -/
 def mixedStarts : ReprMode → Expr → Bool
-  | m, .mk (.conv .pointerToPointer x _ _) .. => mixedStarts m x
-  | m, .mk (.conv .cast x _ _) .. => mixedStarts m x
+  | m, .mk (.conv .pointerToPointer x _ _ _) .. => mixedStarts m x
+  | m, .mk (.conv .cast x _ _ _) .. => mixedStarts m x
   | m, .mk (.comma _ r) .. => mixedStarts m r
   | m, .mk (.assign _ r) .. => mixedStarts m r
   | m, .mk (.cond _ t e) .. => mixedStarts m t || mixedStarts m e
@@ -1292,7 +1299,7 @@ def mixedStarts : ReprMode → Expr → Bool
   | m, .mk (.ptrAdd q _ _ _) .. => mixedConv true m q
   | .arr, .mk (.addrOf _) .. => false
   | m, .mk (.addrOf a) .. => mixedLv true (m matches .base) a
-  | m, .mk (.conv .arrayDecay a _ _) .. => mixedLv true (m matches .base) a
+  | m, .mk (.conv .arrayDecay a _ _ _) .. => mixedLv true (m matches .base) a
   | _, _ => false
 termination_by structural _ e => e
 /-- `mixedConv` through the lvalue `a` whose address or decay the
@@ -1315,9 +1322,9 @@ by a call, possibly through a chain of pointer conversions and identity
 casts applied to it directly. `C.elemRepr` flags such a pointer whatever
 the conversions; `C.ptrCast` still judges its conversion chain. -/
 def directBase : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => directBase x
-  | .mk (.conv .cast x _ _) .. => directBase x
-  | .mk (.conv .lvalue _ _ _) .. => true
+  | .mk (.conv .pointerToPointer x _ _ _) .. => directBase x
+  | .mk (.conv .cast x _ _ _) .. => directBase x
+  | .mk (.conv .lvalue _ _ _ _) .. => true
   | .mk (.call ..) .. => true
   | _ => false
 termination_by structural q => q
@@ -1326,14 +1333,59 @@ termination_by structural q => q
 PR 3b), through a chain of pointer conversions and identity casts applied
 to it directly: the bases of an element access `slice.pun` admits
 (`goodPun`). `C.elemRepr` flags an access through a conversion from an
-integer as it does one through a pointer read from an object. Not used
-by `checkBackCast`, whose recognised forms stay `directBase`'s. -/
+integer as it does one through a pointer read from an object. -/
 def punBase : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => punBase x
-  | .mk (.conv .cast x _ _) .. => punBase x
-  | .mk (.conv .intToPointer _ _ _) .. => true
+  | .mk (.conv .pointerToPointer x _ _ _) .. => punBase x
+  | .mk (.conv .cast x _ _ _) .. => punBase x
+  | .mk (.conv .intToPointer _ _ _ _) .. => true
+  -- Since #361 P1: pointer arithmetic, of any offset, and `&*q` (which is
+  -- `q`, 6.5.3.2p3), at any place in the chain. `C.elemRepr` and
+  -- `C.arrRepr` flag an access through every such chain, as they flag
+  -- `*p` for a pointer `p` read from an object
+  -- (`Frontend.PunFacts.punBase_repr`).
+  | .mk (.ptrAdd q _ _ _) .. => punBase q
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => punBase q
   | q => directBase q
 termination_by structural q => q
+
+/-- Since #361 P1: whether the pointer `q` is the address of a variable
+of an integer type (one with an integer chunk, `C.chunkOf`), through a chain of
+pointer conversions, identity casts and pointer arithmetic applied to it
+directly: `(unsigned char *)&x`, `((unsigned char *)&x)[1]` for an
+`unsigned x`. An access
+through it is to the bytes of that variable's object, which no other
+declared object overlaps (a variable is its own object, never a member
+of a union). The semantics classifies a byte access through it as a
+representation access (`C.elemRepr`), which conflicts with an unsequenced
+access to the variable (`Touch.Same`: `(x = 1) + (*(unsigned char *)&x
+= 2)` modifies the representation of `x` twice), the model choice that
+a byte view of `x` is an access to `x`. A union member's address
+(`(unsigned char *)&g.i`) or a structure's is no such start: a view of
+a member of a union could designate another member it overlaps. Nor is a
+pointer variable's (`((unsigned char *)&p)[0]`): a byte read of a
+pointer object is docs/C-SEMANTICS.md `c17-143` and `c17-144`'s, whose
+inline spellings stay refused. -/
+def varView : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _ _) .. => varView x
+  | .mk (.conv .cast x _ _ _) .. => varView x
+  | .mk (.ptrAdd q _ _ _) .. => varView q
+  | .mk (.addrOf (.mk (.var _) vty _ _)) .. => (C.chunkOf Target.x86_64_linux vty.ty matches some (.int ..))
+  | _ => false
+termination_by structural q => q
+
+/-- Since #361 P1: whether an access of type `ty` is of a chunk other
+than one byte (`C.chunkOf`, `C.Chunk.size`): an integer wider than a
+character, a pointer, a floating value. The semantics' classification
+of the access's lvalue (`Touch.repr`) is read only for an access of one
+byte (`Touch.Same`), so for such an access it changes nothing
+(`Frontend.PunFacts.wideChunk_size`, `C.Touch.same_repr_left`,
+`C.Touch.same_repr_right`, `C.writeClash_repr`). A type with no chunk (a
+structure, a union, an array, a bit-field) is not one: an access of a
+member or element of it is classified through it. -/
+def wideChunk (ty : QualType) : Bool :=
+  match C.chunkOf Target.x86_64_linux ty.ty with
+  | some c => c.size != 1
+  | none => false
 
 /-- Whether a start of the chain of pointer conversions `q` to `dst` (as
 `C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
@@ -1342,7 +1394,7 @@ conditionals, `&*q` and `q + 0`) has a type other than `dst` other than
 in qualifiers (`identityConv` false, also of a pointer pointee): the
 chain is not a round trip. -/
 def startsTC (dst : QualType) : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsTC dst x
+  | .mk (.conv .pointerToPointer x _ _ _) .. | .mk (.conv .cast x _ _ _) .. => startsTC dst x
   | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsTC dst r
   | .mk (.cond _ t e) .. => startsTC dst t || startsTC dst e
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsTC dst q
@@ -1359,16 +1411,16 @@ integer (`(struct s *)n`, admitted since #440 PR 3b) is one too: like a
 type-changing pointer conversion, `C.ptrCast` flags a member access
 through it as a possible representation access. -/
 def tcIn : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) dst .. =>
+  | .mk (.conv .pointerToPointer x _ _ _) dst .. =>
     ((!(dst.ty matches .pointer (.mk .void _ _))) && startsTC dst x) || tcIn x
-  | .mk (.conv .intToPointer _ _ _) .. => true
-  | .mk (.conv .cast x _ _) .. => tcIn x
+  | .mk (.conv .intToPointer _ _ _ _) .. => true
+  | .mk (.conv .cast x _ _ _) .. => tcIn x
   | .mk (.comma _ r) .. => tcIn r
   | .mk (.assign _ r) .. => tcIn r
   | .mk (.cond _ t e) .. => tcIn t || tcIn e
   | .mk (.ptrAdd q _ _ _) .. => tcIn q
   | .mk (.addrOf a) .. => tcIn a
-  | .mk (.conv .arrayDecay a _ _) .. => tcIn a
+  | .mk (.conv .arrayDecay a _ _ _) .. => tcIn a
   | .mk (.member e ..) .. => tcIn e
   | .mk (.deref q _) .. => tcIn q
   | _ => false
@@ -1376,16 +1428,19 @@ termination_by structural e => e
 
 /-- The recognised forms of an access through a type-changing conversion
 (`tcIn`) the intake accepts: an element access (`*q`, `q[i]`; not a
-member of `*q`) through a chain of conversions applied directly to a
-pointer read from an object, returned by a call or converted from an
-integer (`punBase`: `*(int *)p`, `((unsigned char *)p)[i]`,
-`*((int *)v + 1)`, `*(int *)n`), which the semantics classifies as it
-does `*p`, whatever the conversion. A member access through such a
-chain is refused (`((struct s *)n)->a`). -/
+member of `*q`) through a chain of conversions and pointer arithmetic
+applied directly to a pointer read from an object, returned by a call or
+converted from an integer (`punBase`: `*(int *)p`, `((unsigned char
+*)p)[i]`, `*((int *)v + 1)`, `*(int *)n`, and since #361 P1
+`((unsigned char *)p + 8)[1]`), which the semantics classifies as it
+does `*p`, whatever the conversion; and since #361 P1 an element access
+through a chain applied to the address of a variable of a scalar type
+(`varView`: `*(unsigned char *)&x`). A member access through such a
+chain is refused (`((struct s *)n)->c`) unless its type is wider than a
+byte (`wideChunk`, `checkCondArms`). -/
 def goodPun : ReprMode → Expr → Bool
   | .base, _ => false
-  | _, .mk (.ptrAdd q _ _ _) .. => punBase q
-  | _, q => punBase q
+  | _, q => punBase q || varView q
 
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
@@ -1411,100 +1466,50 @@ conservative, as the intake does not see the context of `*q`.
 Also refused (`slice.pun`, Codex rounds 14 to 16; decision 72): an
 access through `q` when `q` goes through a type-changing pointer
 conversion (`tcIn`: not a round trip), unless it has a recognised form
-(`goodPun`): `*q` or `q[i]` (or `*(q + i)`, `*(q - i)`: one outer
-pointer offset) with `q` a chain of conversions applied
+(`goodPun`): `*q` or `q[i]` with `q` a chain of conversions and
+pointer arithmetic applied
 directly to a pointer read from an object, returned by a call or (since
-#440 PR 3b) converted from an integer (`*(int *)n`); never a member
-access through such a chain. `mixedConv` is checked first, so where it
+#440 PR 3b) converted from an integer (`*(int *)n`; since #361 P1 with
+offsets anywhere in the chain, `((unsigned char *)p + 8)[1]`), or since
+#361 P1 applied to the address of a variable of a scalar type
+(`varView`: `*(unsigned char *)&x`); never a member access through such
+a chain. Nor is an access refused, since #361 P1, whose type has a chunk
+other than one byte (`wideChunk`: `*(long *)&g.i`, `((struct s *)v)->a`
+for an `int a`, `&((struct s *)v)->a`): the semantics reads the
+classification only for a byte access (`Touch.Same`), so it cannot be
+spurious for this one. `mixedConv` is checked first, so where it
 applies (`((const struct s *)(k ? &g : (struct s *)n))->a`) the
 refusal is `slice.expr`'s, not this one's.
-Everything else is refused, conservatively: a type-punned access written
-inline (`*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]`), a forward
+Everything else is refused, conservatively: a byte access written
+inline through the address of a member or of a structure or union
+(`*(unsigned char *)&g.i`, `((unsigned char *)&s)[1]`), a forward
 cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
 between conversions (`((union U *)((unsigned char *)&g + 1 - 1))->c`),
-offsets between or below conversions, conditionals, and a member access through any
-type-changing conversion (`((struct s *)v)->a`) or a conversion from an
-integer (`((struct s *)n)->a`, since #440 PR 3b). C17 makes many of these
+conditionals, an access of a structure, union or array type (a member
+or element of it is classified through it), and a byte member access
+through any type-changing conversion (`((struct s *)v)->c`) or a
+conversion from an integer (`((struct s *)n)->c`, since #440 PR 3b). C17 makes many of these
 designate a declared member, which the semantics' syntactic
 classification cannot tell from a representation access, so an
 unsequenced store to an overlapping member would be a spurious conflict.
 Round trips through `void *` alone and qualifier-only conversions pass
 this check (see `tcIn`; `mixedConv` is checked first). Conservative: may refuse other spellings C17 defines (#361);
 subobject provenance (ledger decision 52) widens both lists. -/
-def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
+def checkCondArms (m : ReprMode) (loc : SrcPos) (ty : QualType) (q : Expr) : Result :=
   if mixedConv false m q then
     reject "slice.expr" loc
       "a pointer conversion of a conditional whose arms the semantics classifies differently (one a member access, the other a possible representation access) is outside the slice"
-  else if tcIn q && !goodPun m q then
+  else if tcIn q && !goodPun m q && !wideChunk ty then
     reject "slice.pun" loc
       "a type-changing pointer conversion used inline for an access is outside the slice until subobject provenance (see Slice.checkCondArms)"
   else ok
 
 /-- `checkCondArms` for a member access `e.m`, with `e` the operand: when
 `e` is `*q`, the semantics classifies the access by `C.ptrCast q`
-(`C.memberBaseCast`). -/
-def checkMemberCondArms (loc : SrcPos) : Expr → Result
-  | .mk (.deref q _) .. => checkCondArms .base loc q
+(`C.memberBaseCast`); `ty` is the member's type. -/
+def checkMemberCondArms (loc : SrcPos) (ty : QualType) : Expr → Result
+  | .mk (.deref q _) .. => checkCondArms .base loc ty q
   | _ => ok
-
-/-- Whether `q` is a null pointer constant converted to a pointer
-(`(void *)0`, C17 6.3.2.3p3), possibly through a chain of pointer
-conversions and identity casts: a pointer that points to no object. -/
-def nullStart : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x
-  | .mk (.conv .cast x _ _) .. => nullStart x
-  | .mk (.conv .nullToPointer _ _ _) .. => true
-  | _ => false
-termination_by structural q => q
-
-/-- Interim refusal (#221, Codex rounds 13 to 16; decision 72): a
-conversion to a pointer to a structure or union (`dst`) is accepted only
-in recognised forms: a null pointer constant (`nullStart`: the frontend
-converts the right operand of `p == (void *)0` to the type of `p`, C17
-6.5.9p5), a round trip, every start of its chain (as
-`C.ptrConvQualOnly` follows it) of `dst`'s type up to qualifiers
-(`startsTC` false: `(union u *)(void *)&g`, `(struct s *)(void *)&o.in`),
-or a chain of conversions applied directly to a pointer read from an
-object or returned by a call (`directBase`: `(struct s *)malloc(n)`,
-`(struct s *)v`, `(struct node *)n->next`). Every other one is refused:
-the address of a member or of an object of another type, nonzero
-arithmetic between the conversions, and the rest (`(union U *)&g.i`,
-`(union U *)(void *)&g.i`, `(struct s *)g.b`, `(union U *)((unsigned char
-*)&g.i + 1 - 1)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make many of
-these point to an enclosing or first-member object, so a member access
-through them designates a declared member, which the semantics
-classifies by syntax as a possible representation access (`C.ptrCast`):
-a spurious unsequenced conflict. The list is conservative, refusing
-defined forms too; subobject provenance (ledger decision 52) widens it.
-
-A conversion between two pointer types of the slice whose source pointee
-is not `void` and whose destination pointee is an integer or pointer type
-of a larger `Ty.size`, or an array of them (`Ty.arr`, since aggregates
-PR C: `(int (*)[3])cp`; `C.Conv.ptrToPtr` asks `C.ptrAlign`, the
-element's alignment) (`(unsigned *)b` for an `unsigned char *b`; a
-structure or union source counted 1, so `(int *)` of a `struct S { long
-x; } *` too) is not refused here (since #755 PR 2; #221's round 17
-refused it by that size comparison): `C.Conv.ptrToPtr` checks the
-destination's alignment in every placement the memory permits
-(`Mem.Aligned`). A value aligned in all of them converts and one
-misaligned in all of them is undefined, as in C17 (6.3.2.3p7). A value
-that some permitted placement misaligns has no step, though C17 defines
-the conversion in the placements that align it (an unrevealed `unsigned
-char buf[8]`, recorded alignment 1, and `(int *)buf`): less defined than
-C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue #925), a class the
-intake already admitted through a checked conversion from a source of
-equal alignment (`int *p = v; (unsigned *)p`, `v` such a buffer's `void
-*`). Through `void *` alone (`(int *)(void *)buf`, unchecked,
-`fromVoidPtr`) the loss comes only at a later operation that needs the
-destination's alignment, such as an `int` load. -/
-def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
-  match k, dst.ty with
-  | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
-    if !directBase e && !nullStart e && startsTC dst e then
-      reject "slice.conv" loc
-        s!"a conversion to '{QualType.show dst}' of a pointer that is neither of that type nor a pointer read from an object or returned by a call (an address, pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
-    else ok
-  | _, _ => ok
 
 /-- The shape of a structure assignment of the slice (`checkExpr`): `l =
 r` of a structure or union type, the right operand the lvalue
@@ -1611,8 +1616,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- Refused by `ExprNode.forbidden?` before this is reached.
   | .labelAddr .., _ =>
     reject "slice.label-address" loc "the address of a label ('&&label', a GNU extension) is outside the slice"
-  | .conv .toVoid e _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
-  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
+  | .conv .toVoid e _ _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
+  | .conv k e _ _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
@@ -1671,19 +1676,19 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     match ty.ty with
     | .composite _ =>
       match b with
-      | .mk (.conv .lvalue e _ _) rty _ _ =>
+      | .mk (.conv .lvalue e _ _ _) rty _ _ =>
         if aggAssignShape ty a e rty then checkExpr a (floats := fl) ++ checkExpr e (floats := fl)
         else reject "slice.type" loc aggShapeMsg
       | _ => reject "slice.type" loc aggRhsMsg
     | _ => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   | .cond c a b, fl => checkExpr c (floats := fl) ++ checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
-  | .deref e _, fl => checkCondArms .elem loc e ++ checkExpr e (floats := fl)
+  | .deref e _, fl => checkCondArms .elem loc ty e ++ checkExpr e (floats := fl)
   | .addrOf e, fl => checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
   -- (`checkComps`).
-  | .member e _ _, fl => checkMemberCondArms loc e ++ checkExpr e (floats := fl)
+  | .member e _ _, fl => checkMemberCondArms loc ty e ++ checkExpr e (floats := fl)
   | .compoundAssign _ k a b ct c₁ c₂ _, false =>
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ then ok else
       reject "slice.expr" loc "a compound assignment outside integer arithmetic") ++
@@ -1750,7 +1755,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
 `void *` or `const void *`; the pointer is checked as an expression
 (`Typed` checks that it has a pointer type of the slice). -/
 def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
-  | .mk (.conv .pointerToPointer e _ _) ty _ _, fl =>
+  | .mk (.conv .pointerToPointer e _ _ _) ty _ _, fl =>
     if isVoidPtrTy ty then checkExpr e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
@@ -1829,9 +1834,9 @@ arguments, if it is variadic, of the slice's scalar types or, with
 `floats`, `double` (`checkVaArgs`, `checkVaArgTy`). -/
 def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (floats : Bool := false) : Result :=
   match fn with
-  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ =>
     refer f ++ checkFunType loc f fty floats ++ checkVaArgs loc f fty args floats
-  | .mk (.conv .functionDecay (.mk (.var (.global _ (some n))) _ _ _) _ _) _ _ _ =>
+  | .mk (.conv .functionDecay (.mk (.var (.global _ (some n))) _ _ _) _ _ _) _ _ _ =>
     reject "slice.asm-shared" loc s!"a call through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   | _ => reject "slice.expr" loc "only direct calls of a named function are in the slice"
 
@@ -1937,7 +1942,7 @@ def Expr.floatValued : Expr → Bool
       Expr.anyNode (fun
         | .arith _ k _ _ _ | .unary _ k _ => !(k matches .signed _ || k matches .unsigned _)
         | .cmp _ k _ _ _ => !(k matches .signed _ || k matches .unsigned _ || k matches .pointer)
-        | .conv _ (.mk _ (.mk (.float _) _ _) _ _) _ _ | .conv _ (.mk _ (.mk (.complex _) _ _) _ _) _ _ => true
+        | .conv _ (.mk _ (.mk (.float _) _ _) _ _) _ _ _ | .conv _ (.mk _ (.mk (.complex _) _ _) _ _) _ _ _ => true
         | _ => false) e
 
 /-- The first of two adjacent positions with the same offset. -/
@@ -2123,7 +2128,7 @@ initialisation step's path. -/
 def Expr.selfPath? (x : String) : Expr → Option (List SubobjectStep)
   | .mk (.var (.local y)) _ _ _ => if y == x then some [] else none
   | .mk (.member e c i) _ _ _ => (Expr.selfPath? x e).map (· ++ [.member c i])
-  | .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay e _ _) _ _ _) (.mk (.intConst k) _ _ _) _ false) _ _ _) true) _ _ _ =>
+  | .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay e _ _ _) _ _ _) (.mk (.intConst k) _ _ _) _ false) _ _ _) true) _ _ _ =>
     if 0 ≤ k then (Expr.selfPath? x e).map (· ++ [.element k.toNat]) else none
   | _ => none
 
@@ -2137,7 +2142,7 @@ expression, which the slice refuses (`slice.expr`), is not looked into. -/
 def Expr.selfUsesStored (x : String) (writes : List (List SubobjectStep)) : Expr → Bool
   | e@(.mk n _ _ _) => !Expr.mentionsLocal x e || match n with
     | .conv .lvalue .. => false
-    | .conv _ a _ _ | .unary _ _ a | .logNot a => Expr.selfUsesStored x writes a
+    | .conv _ a _ _ _ | .unary _ _ a | .logNot a => Expr.selfUsesStored x writes a
     | .arith _ _ a b _ | .cmp _ _ a b _ | .logAnd a b | .logOr a b | .comma a b =>
       Expr.selfUsesStored x writes a && Expr.selfUsesStored x writes b
     | .cond c a b =>
@@ -3404,7 +3409,7 @@ a prototype of a function declared with one is not checked here.
 -/
 def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : Array Expr) : Bool :=
   match fn with
-  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ =>
     match fs.toList.find? (·.symbol == f) with
     | some d =>
       d.type.prototyped && fty.prototyped ||
@@ -3426,7 +3431,7 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
     Result :=
   if unprotoCallOk fs fn fty args then ok else
     reject "slice.call" loc (match fn with
-      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ =>
         match fs.toList.find? (·.symbol == f) with
         | some d =>
           if d.type.prototyped && !fty.prototyped then
@@ -3461,8 +3466,7 @@ misaligns has no step, where C17 defines the placements that align it
 #925), a class already admitted through a checked conversion from a
 source of equal alignment. Through `void *` (unchecked, `fromVoidPtr`)
 a member access checks only the member's alignment (`c17-4`), so that
-spelling is more defined. `checkBackCast`'s recognised forms still
-apply to such a destination (subobject provenance). -/
+spelling is more defined. -/
 
 mutual
 /-- The composite-layout checks of an expression: its member accesses
@@ -3477,7 +3481,7 @@ def compNode (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) : E
   | .member e c i => checkMember cs loc c i ++ compExpr cs fs e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. => ok
-  | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .bitField e _ _
+  | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .bitField e _ _
   | .incDec _ _ e _ _ _ | .vaArg e => compExpr cs fs e
   | .ptrIncDec _ _ e _ => checkPtrComp cs loc e ++ compExpr cs fs e
   | .ptrAdd a b _ _ | .ptrDiff a b _ | .ptrCompoundAssign a b _ _ =>
@@ -3703,13 +3707,14 @@ While a byte still holds `.undef`:
 Stores to ordinary scalar members write only their member's bytes
 (`C.Mem.Store`; a bit-field store, `C.Mem.BFWrite`, has its own rule). An object
 initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
-is determinate after that zeroing. It can read as indeterminate again
-through a byte copy of a pointer's fragment into it, once the pointee
-dies (docs/C-SEMANTICS.md, `c17-143`), or through a store of `.undef`
+is determinate after that zeroing. A byte copy of a pointer's fragment
+into it reads as `C.Mem.intByte` gives it, also after the pointee dies
+(docs/C-SEMANTICS.md, `c17-143`). A
+store of `.undef`
 bytes into it (a byte copy, `__builtin_memcpy`, from an uninitialised object, also
 from one of the list's own expressions, or a scalar store of an
-indeterminate value through a character view) brings them back
-(docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
+indeterminate value through a character view) makes it read as
+indeterminate again (docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
 (`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed: its
 bytes outside padding are the value's, and its padding bytes are chosen
 concrete bytes, which may differ from the value's (`C.PadStore`, C17
@@ -3824,7 +3829,7 @@ def Expr.unionPath (cs : Array Composite) : Expr → Bool
 /-- The pointer is the address of such a subobject (`Expr.unionPath`),
 or an element offset from one: `&g.s`, `g.b` decayed, `g.b + 1`. -/
 def Expr.unionPtr (cs : Array Composite) : Expr → Bool
-  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.unionPath cs e
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.unionPath cs e
   | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.unionPtr cs q
   | _ => false
   termination_by structural x => x
@@ -3878,7 +3883,7 @@ pointer arithmetic (`buf + i`, `&x.b[0] + 1`). A conversion other than
 an array's decay, a conditional, a comma, an assignment or a load does
 not show one. -/
 def Expr.ptrBase? : Expr → Option (Bool × String)
-  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.baseName? e
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.baseName? e
   | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.ptrBase? q
   | _ => none
   termination_by structural x => x
@@ -3942,41 +3947,112 @@ def AccSet.union (s t : AccSet) : AccSet := t.foldl (fun r (k, n) => r.add k n) 
 def AccSet.meet (w : Access) (s : AccSet) : Nat :=
   s.foldl (fun n (k, m) => if mayMeet w k then n + m else n) 0
 
-/-- A write other than at the root of its full expression: its access,
-how many accesses that may meet it (`mayMeet`) are not to be paired
-with it (`ordered`: itself, every access of its own operands, and those
-across a sequence point from it, or in the other arm of a conditional).
-Its store follows only its operands' value computations (6.5.16p3), so
-counting their side effects too over-counts: an unsequenced pair among
-them, as in `x = (x = 1)`, is caught from the inner write's own count
-instead. Then whether it is sequenced
-before the root's store (`beforeRoot`: it is before a sequence point, or
-`byCall`), and whether it is in a call's designator or arguments
-(`byCall`), which the semantics also orders before the read of a root
-compound assignment (`CompoundNoConflict`); `condCalls`, if not zero,
-counts the calls of an operand after a sequence point from it that may be
-skipped, which settle it when they run: when they are all the calls of
-the full expression, a run that skips them has no call to order the
-write, and is undefined in C17 too. -/
+/-- A write other than at the root of its full expression, for
+`slice.call-order`: its access, and what the calls of the part of the
+expression summarised so far can do to it. A call can order two
+accesses that are otherwise unsequenced only when its body can run
+between them: the body is indeterminately sequenced with every
+evaluation not otherwise sequenced with it (6.5.2.2p10), but follows the
+evaluations of its designator and arguments and those before a sequence
+point from it, and precedes those after one and every operator's access
+whose operand holds the call (an access follows its operands' value
+computations, 6.5p1, 6.5.16p3, and a call's value follows its body). So
+a call cannot separate two accesses both before it or both after it, or
+when either is in the other arm of a conditional from it. Fields:
+* `reach`: some call is not in the other arm of a conditional from the
+  write (it may run when the write does);
+* `precede`: some call's body may run after the write: the write is
+  sequenced before it, or indeterminately sequenced with it
+  (6.5.2.2p10), and not in the other arm from it (the root's
+  store and read follow every call: the store its operands' value
+  computations, 6.5.16p3, and the read of a compound assignment,
+  increment or decrement is part of a single evaluation with it,
+  6.5.16.2p3, 6.5.2.4p2, 6.5.3.1p2; so only such a call can separate the
+  write from them);
+* `pending`: some pair of the write with an access that may meet it
+  (`mayMeet`), not sequenced with it, had, when it was formed, no call
+  that could run between them;
+* `bad`: for some such pair a call can run between them: the pair the
+  check refuses. Both accumulate over the write's pairs (and `bad`
+  suffices for refusal whatever `pending` says).
+The tracking is conservative: it may pair a write with an access the
+two are sequenced by (in `(x = (x = 1, f())) + 1` the outer store is
+paired with the inner one), and a refusal is always sound.
+`pending` records that a pair was formed with no call known to separate
+it; when an operand not sequenced with both, with a call, joins them
+(`NestedWrite.join`), that call may run between them, and the pair is
+also `bad` (`pending` stays set; `bad` decides).
+Then whether it is sequenced before the root's store (`beforeRoot`: it
+is before a sequence point, or `byCall`), and whether a call's return
+settles it in the semantics (`byCall`: it is in a call's designator or
+arguments, or before a sequence point before a call evaluated whenever
+it is, `PlugRet`), which then also orders it before the read of a root
+compound assignment (`CompoundNoConflict`, 6.5.16.2p3: the compound
+assignment is a single evaluation with respect to the call);
+`condCalls`, if not zero, counts the calls of an operand after a
+sequence point from it that may be skipped, which settle it when they
+run: when they are all the calls of the full expression, a run that
+skips them has no call to order the write, and is undefined in C17
+too. -/
 structure NestedWrite where
   access : Access
-  ordered : Nat
-  beforeRoot : Bool
-  byCall : Bool
+  reach : Bool := false
+  precede : Bool := false
+  pending : Bool := false
+  bad : Bool := false
+  beforeRoot : Bool := false
+  byCall : Bool := false
   condCalls : Nat := 0
 
-/-- The writes, now also sequenced with `others` (across a sequence
-point), and, when `before`, before the root's store; when `call`, a call
-that is evaluated whenever they are follows them across the sequence
-point, whose return the semantics marks them settled by (`PlugRet`), as
+/-- The writes `ws` of one of two operands not sequenced with each other,
+the other operand having `n` calls and the accesses `others`, of which
+`othersN` are those no call of it may run with (each call there in the
+other arm of a conditional from them: `FullFacts.accsN`). Each call of
+the other operand is not sequenced with the writes, so it may run
+before or after each, and between a write and an access of its own
+operand still `pending` with it. A new pair, a write with an access of
+the other operand that may meet it, can be separated by a call of the
+write's operand that may run when it does (`reach`), or by a call of the
+other operand that may run when the access does; otherwise it is
+`pending`. -/
+def NestedWrite.join (track : Bool) (ws : List NestedWrite) (n : Nat) (others othersN : AccSet) :
+    List NestedWrite :=
+  if !track then ws else
+  ws.map fun w =>
+    let m := AccSet.meet w.access others
+    let mN := AccSet.meet w.access othersN
+    { w with reach := w.reach || 0 < n, precede := w.precede || 0 < n,
+             bad := w.bad || 0 < n && w.pending || (if w.reach then 0 < m else mN < m),
+             pending := w.pending || !w.reach && 0 < mN }
+
+/-- The writes of an operand of a sequenced operator, the other operand
+having `n` calls, all after them when `before` (and before them
+otherwise): those calls, when they run (an operand of `&&`, `||` or
+`?:` may be skipped), cannot separate a pair within the operand; when `before`, each may run after the writes.
+Each write is also sequenced with the other operand's accesses, and,
+when `before`, before the root's store; when `call`, a call that is
+evaluated whenever they are follows them across the sequence point,
+whose return the semantics marks them settled by (`PlugRet`), as
 `byCall`. -/
-def NestedWrite.seq (track : Bool) (ws : List NestedWrite) (others : AccSet)
+def NestedWrite.seq (track : Bool) (ws : List NestedWrite) (n : Nat)
     (before : Bool) (call : Bool := false) (condCalls : Nat := 0) : List NestedWrite :=
   if !track then ws else
   ws.map fun w =>
-    { w with ordered := w.ordered + AccSet.meet w.access others,
+    { w with reach := w.reach || 0 < n, precede := w.precede || before && 0 < n,
              beforeRoot := w.beforeRoot || before, byCall := w.byCall || call,
              condCalls := max w.condCalls condCalls }
+
+/-- The writes `ws` of the operands of an operator whose own access `s`
+(a read, a store or a read-modify-write's store) follows their value
+computations, and so their calls, but not their side effects: each that
+may meet `s` is paired with it, `bad` when a call may run after the
+write (`precede`), and so between it and `s`, `pending` otherwise. -/
+def NestedWrite.pairAccess (track : Bool) (ws : List NestedWrite) (s : Access) : List NestedWrite :=
+  if !track then ws else
+  ws.map fun w =>
+    if mayMeet w.access s then
+      if w.precede then { w with bad := true } else { w with pending := true }
+    else w
 
 /-- The automatic object the lvalue names, if it is one (`x`). -/
 def Expr.localName? : Expr → Option String
@@ -4014,9 +4090,11 @@ the check refuses for a full expression with a call and a nested write
 (the root's store and compound read are kept apart, `rootWrite` and
 `rootRead`, and do not count toward the cap); the cap is tested on the two summaries'
 sets before they are merged, so it is conservative: two operands with
-the same 40 accesses set it too), the root's store and, for a
-read-modify-write, read (`rootWrite`, `rootRead`), and its writes other
-than at its root (`nestedWrites`). -/
+the same 40 accesses set it too), those of its accesses no call of it may
+run with (`accsN`: each call in the other arm of a conditional from
+them; every access is there when it has no call), the root's store and,
+for a read-modify-write, read (`rootWrite`, `rootRead`), and its writes
+other than at its root (`nestedWrites`). -/
 structure FullFacts where
   unionAcc : Nat := 0
   unionWrite : Bool := false
@@ -4028,6 +4106,7 @@ structure FullFacts where
   sureCall : Bool := false
   calls : Nat := 0
   accs : AccSet := []
+  accsN : AccSet := []
   manyAccs : Bool := false
   nWrites : Nat := 0
   rootWrite : Option Access := none
@@ -4040,10 +4119,21 @@ def FullFacts.join (a b : FullFacts) : FullFacts :=
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
     call := a.call || b.call, sureCall := a.sureCall || b.sureCall,
     calls := a.calls + b.calls, accs := if a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length then [] else AccSet.union a.accs b.accs,
+    accsN := if a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length then [] else
+      AccSet.union (if 0 < b.calls then [] else a.accsN) (if 0 < a.calls then [] else b.accsN),
     manyAccs := a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length || 64 < a.nWrites + b.nWrites, rootWrite := a.rootWrite <|> b.rootWrite,
     rootRead := a.rootRead <|> b.rootRead,
     nWrites := a.nWrites + b.nWrites,
     nestedWrites := if 64 < a.nWrites + b.nWrites then [] else a.nestedWrites ++ b.nestedWrites }
+
+/-- The facts of two operands not sequenced with each other (of an
+operator, or a call's designator and arguments): each write of one is
+paired with the other's accesses that may meet it (`NestedWrite.join`). -/
+def FullFacts.sib (track : Bool) (a b : FullFacts) : FullFacts :=
+  { FullFacts.join a b with
+    nestedWrites := if 64 < a.nWrites + b.nWrites then [] else
+      NestedWrite.join track a.nestedWrites b.calls b.accs b.accsN ++
+        NestedWrite.join track b.nestedWrites a.calls a.accs a.accsN }
 
 /-- The facts of the two operands of a sequenced operator (`,`, `&&`,
 `||`, and `?:` with its arms together): each write is sequenced with the
@@ -4055,14 +4145,17 @@ def FullFacts.seq (track : Bool) (a b : FullFacts) (runs : Bool) : FullFacts :=
   { FullFacts.join a b with
     sureCall := a.sureCall || sure,
     nestedWrites := if 64 < a.nWrites + b.nWrites then [] else
-      NestedWrite.seq track a.nestedWrites b.accs true sure (if sure then 0 else b.calls) ++
-        NestedWrite.seq track b.nestedWrites a.accs false }
+      NestedWrite.seq track a.nestedWrites b.calls true sure (if sure then 0 else b.calls) ++
+        NestedWrite.seq track b.nestedWrites a.calls false }
 
-/-- The facts of a call's designator and arguments, `a`: its writes are
-sequenced before the root's store. -/
+/-- The facts of a call's designator and arguments, `a`: they precede
+the call's body (6.5.2.2p10), so the call may run after each, but
+cannot separate two of them; its writes are sequenced before the root's
+store. -/
 def FullFacts.callee (a : FullFacts) : FullFacts :=
-  let ws := a.nestedWrites.map fun w => { w with beforeRoot := true, byCall := true }
-  { a with call := true, sureCall := true, calls := a.calls + 1, nestedWrites := ws }
+  let ws := a.nestedWrites.map fun w =>
+    { w with reach := true, precede := true, beforeRoot := true, byCall := true }
+  { a with call := true, sureCall := true, calls := a.calls + 1, accsN := [], nestedWrites := ws }
 
 instance : Append FullFacts := ⟨FullFacts.join⟩
 
@@ -4075,51 +4168,65 @@ def Expr.facts (cs : Array Composite) (addr : List String) (track : Bool) : Expr
 
 def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : ExprNode → (root : Bool := false) → FullFacts
   | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs addr track e
-  | .conv .toVoid e _ _, root => Expr.facts cs addr track e root
+  | .conv .toVoid e _ _ _, root => Expr.facts cs addr track e root
   | .assign a b, root =>
-    let fa := Expr.facts cs addr track a
-    let fb := Expr.facts cs addr track b
+    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
     let w : Access := if track then Access.of addr a else (none, none)
+    let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
-      nWrites := if root || !track then 0 else 1,
-      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
+      accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
+      rootWrite := if root then some w else none,
+      nWrites := if nested then 1 else 0,
+      nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls }] else [] } ++
+      (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
-    let fa := Expr.facts cs addr track a
-    let fb := Expr.facts cs addr track b
+    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
     let w : Access := if track then Access.of addr a else (none, none)
+    let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
+      accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
+      rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
-      nWrites := if root || !track then 0 else 1,
-      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
+      nWrites := if nested then 1 else 0,
+      nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls }] else [] } ++
+      (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
     let fa := Expr.facts cs addr track a
     let w : Access := if track then Access.of addr a else (none, none)
+    let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
+      accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
+      rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
-      nWrites := if root || !track then 0 else 1,
-      nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w (fa.accs.add w 1) else 0, false, false, 0⟩] } ++ fa
+      nWrites := if nested then 1 else 0,
+      nestedWrites := if nested then [{ access := w, reach := 0 < fa.calls }] else [] } ++
+      (if nested then { fa with nestedWrites := NestedWrite.pairAccess track fa.nestedWrites w } else fa)
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++
       (Expr.argsFacts cs addr track args).callee
-  | .call f args _ _, _ => (Expr.facts cs addr track f ++ Expr.argsFacts cs addr track args).callee
+  | .call f args _ _, _ =>
+    (FullFacts.sib track (Expr.facts cs addr track f) (Expr.argsFacts cs addr track args)).callee
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
-  | .conv .lvalue e _ _, _ => { accs := if track then [(Access.of addr e, 1)] else [] } ++ Expr.facts cs addr track e
+  | .conv .lvalue e _ _ _, _ =>
+    let fe := Expr.facts cs addr track e
+    let r := Access.of addr e
+    { accs := if track then [(r, 1)] else [], accsN := if track then [(r, 1)] else [] } ++
+      { fe with nestedWrites := NestedWrite.pairAccess track fe.nestedWrites r }
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false
   | .comma a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) true
   | .cond c t e, _ =>
     let ft := Expr.facts cs addr track t
     let fe := Expr.facts cs addr track e
+    -- The arms never both run: their accesses are not paired, and no call
+    -- of one arm runs with an access of the other.
     let arms := { ft ++ fe with
       sureCall := ft.sureCall && fe.sureCall,
-      nestedWrites := if 64 < ft.nWrites + fe.nWrites then [] else
-        NestedWrite.seq track ft.nestedWrites fe.accs false ++ NestedWrite.seq track fe.nestedWrites ft.accs false }
+      accsN := if ft.manyAccs || fe.manyAccs || 64 < ft.accs.length + fe.accs.length then [] else
+        AccSet.union ft.accsN fe.accsN }
     FullFacts.seq track (Expr.facts cs addr track c) arms true
-  | .vlaSizeof _ e, _ | .conv _ e _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
+  | .vlaSizeof _ e, _ | .conv _ e _ _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
   | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _ _, _ => Expr.facts cs addr track e
   | .arith _ _ a b _, _ | .cmp _ _ a b _, _ | .ptrAdd a b _ _, _ | .ptrDiff a b _, _
   | .intPtrAddAssign a b _ _, _ | .atomicStore a b _ _, _
@@ -4128,10 +4235,12 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   -- `vla_nodes_forbidden`, mutants `s1-vla-bound-expr`, `s1-vla-ptr-rmw`);
   -- their own writes are not counted here, and lifting that refusal must
   -- count them.
-  | .vlaBoundExpr _ a b, _ | .vmPtrIncDec _ _ a b, _ => Expr.facts cs addr track a ++ Expr.facts cs addr track b
+  | .vlaBoundExpr _ a b, _ | .vmPtrIncDec _ _ a b, _ =>
+    FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
   | .vmPtrAdd c t e _, _ | .vmPtrDiff c t e, _ | .atomicCompareExchange c t e _ _ _ _ _, _
   | .vmPtrCompoundAssign c t e _, _ =>
-    Expr.facts cs addr track c ++ Expr.facts cs addr track t ++ Expr.facts cs addr track e
+    FullFacts.sib track (FullFacts.sib track (Expr.facts cs addr track c) (Expr.facts cs addr track t))
+      (Expr.facts cs addr track e)
   | .var _, _ | .intConst _, _ | .floatConst _, _ | .complexConst .., _ | .stringLit _, _
   | .sizeofType .., _ | .alignofType .., _ | .atomicFence _, _ | .atomicSignalFence _, _
   | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .labelAddr .., _ => {}
@@ -4143,7 +4252,7 @@ def Expr.argsFacts (cs : Array Composite) (addr : List String) (track : Bool) : 
 
 def Expr.listFacts (cs : Array Composite) (addr : List String) (track : Bool) : List Expr → FullFacts
   | [] => {}
-  | e :: es => Expr.facts cs addr track e ++ Expr.listFacts cs addr track es
+  | e :: es => FullFacts.sib track (Expr.facts cs addr track e) (Expr.listFacts cs addr track es)
   termination_by structural x => x
 end
 
@@ -4164,15 +4273,19 @@ initialiser's value).
   computed by the environment from `&g`, and a character access through
   it is a representation access (`C.lvRepr`; *A byte member reached
   through a pointer*).
-* `[slice.call-order]`: a call (or a builtin), and a write other than
-  at the root with another access unsequenced with it that may be to the
-  same object (`mayMeet`). The body of a call is indeterminately
+* `[slice.call-order]`: a write other than at the root with another
+  access unsequenced with it that may be to the same object
+  (`mayMeet`), and a call (or a builtin) whose body may run between
+  them (`NestedWrite`). The body of a call is indeterminately
   sequenced with every evaluation of the expression not otherwise
   sequenced with it (6.5.2.2p10: its arguments and designator precede
   it),
   so it can order two of them when one precedes the body and the other
-  follows it (two of its own arguments both precede it; such a pair is
-  still counted, conservatively), and the program can depend on which
+  follows it (it cannot when both are in its arguments, both before a
+  sequence point before it or after one after it, both after it as an
+  operator's own access and a write in that operator's operands that
+  also follows the call, or when one is in the other arm of a
+  conditional from it), and the program can depend on which
   order it took: with `x = y = flag = 0`, `*pick() += (x = 1, 1)` (`pick`
   returning `x ? &x : &y`), `(x = 1) + (peek() && x)`, `((x = 1) +
   mark()) + (flag && x)` (`mark` doing `flag = x` and returning 0), `(x =
@@ -4191,7 +4304,24 @@ initialiser's value).
   across a sequence point from it (`NestedWrite.seq`), the root's store
   after a write before a sequence point or in a call's arguments, and the
   root compound assignment's read after a write the semantics marks
-  settled by a call (`NestedWrite.byCall`).
+  settled by a call (`NestedWrite.byCall`). Nor are pairs no call can
+  separate: such a pair is unsequenced in C17 as in the semantics, so
+  an execution where the two touch one scalar object is undefined in
+  both (6.5p2). So `B->b[B->n++] = c` after `(B->n < B->size ||
+  grow(B))` and a comma (Lua's `luaL_addchar`), `s->a = t->c = f()`
+  with `s` and `t` parameters (the call precedes both stores; with `s` a
+  global its load is paired with the store to `t->c`, conservatively), and `h(x = 1, x)` (both precede
+  `h`'s body) stay in. The check is conservative (it may pair accesses
+  that are sequenced), and it reads the program as lowered: a call the
+  frontend lowers away, as `__builtin_expect` (issue #358), is no call
+  here. Two caveats, gaps this rule does not keep out, as they are not
+  kept out without a call: where the semantics takes two distinct
+  objects for one (`Touch.Same`, union members of the same size at the
+  same offset reached through pointers the environment hands over), a
+  pair is undefined here only (docs/C-SEMANTICS.md, *Pointers the
+  environment hands over*); and `__builtin_expect`'s erased call
+  boundary (*`__builtin_expect`'s erased call boundary and dropped
+  hint*).
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin, and
   a `++`, `--` or compound assignment other than at the root, of an
   lvalue the builtin may reach: any but an automatic object whose address
@@ -4214,10 +4344,9 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
       "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or compound assignment inside it: the semantics lets the builtin run between the read and the store of the read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.call && (f.manyAccs && 0 < f.nWrites || f.nestedWrites.any (fun w =>
-       decide (w.ordered <
-         AccSet.meet w.access f.accs +
-           (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet w.access)).toList.length) +
-           (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet w.access)).toList.length)))) then
+       w.bad || w.precede &&
+         (!w.beforeRoot && (f.rootWrite.any (mayMeet w.access)) ||
+          !(w.byCall || 0 < w.condCalls && w.condCalls == f.calls) && (f.rootRead.any (mayMeet w.access))))) then
     reject "slice.call-order" e.loc
       "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes at any merge of two summaries, a nested operator's own access included and the root's not, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)
@@ -4241,8 +4370,8 @@ def Expr.addrLocals : Expr → List String
 
 def ExprNode.addrLocals : ExprNode → List String
   | .addrOf e => (Expr.baseLocal? e).toList ++ Expr.addrLocals e
-  | .conv .arrayDecay e _ _ => (Expr.baseLocal? e).toList ++ Expr.addrLocals e
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .member e _ _
+  | .conv .arrayDecay e _ _ _ => (Expr.baseLocal? e).toList ++ Expr.addrLocals e
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => Expr.addrLocals e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -4297,32 +4426,213 @@ def Stmt.listAddrLocals : List Stmt → List String
   termination_by structural x => x
 end
 
+/-! ### Member addresses confined to a callee (`[slice.union-addr]`)
+
+The address of a union member, or of a subobject of one, passed as an
+argument (`sum_bytes(w.b, 8)`: the argument is `&` or an array's decay
+under pointer-to-pointer conversions only, `Expr.unionArg`, so
+`f(g.b + 1)` stays refused) is not refused when the call designates by
+name (`Expr.directCallee?`) a function of the unit with internal linkage
+whose parameter is confined
+(`confinedParam`): its value is used only as the pointer of
+dereferences (`p[k]`, `*(p + k)`, `p->m`), so no pointer derived from it
+outlives the call or reaches other code, and every full expression that
+dereferences it writes only automatic objects of the callee that no
+pointer reaches: a variable, or a member of one (`Expr.baseName?`; an
+element of an array counts its decay as taking the address), whose address, or any part's, it
+never takes (`Access.unreached`), with no builtin, atomic store,
+exchange, read-modify-write or compare-exchange, or `va_arg`
+(`ExprNode.writesReached`; atomic loads and fences are refused on their
+own, `slice.atomic`). The inventory of automatic objects whose address is
+taken (`Stmt.addrLocals`) does not look inside `asm` operands, VLA
+bounds, computed gotos, statement expressions or compound literals, which
+the intake refuses on their own. The refusal keeps out a character access through a pointer
+to a byte member (a representation access, `C.lvRepr`) in conflict with
+an unsequenced access to an overlapping member, and two pointers to
+members with the same bytes meeting `Touch.Same`'s one-object reading,
+where C17 has distinct objects (*Known imprecisions*). Through a confined
+parameter neither can happen: no access through it is unsequenced with a
+write that may touch the union, and the accesses of a call's body are
+not in the caller's footprints (`Conflict` relates the caller's own
+operands), so they meet no access of the caller's full expression.
+The exemption concerns sequencing only: the values the callee's reads
+through the parameter give are those the caller's own reads of the
+member's elements (`g.b[k]`, not refused) give, with the same documented
+byte-value imprecisions (docs/C-SEMANTICS.md, `slice.union-addr`). -/
+
+/-- The function a call designates directly, by the symbol's own name
+(`f(...)`). -/
+def Expr.directCallee? : Expr → Option String
+  | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _ _) _ _ _ => some s
+  | _ => none
+
+/-- The pointer is the value of parameter `x` moved by pointer
+arithmetic (`p`, `p + k`). -/
+def Expr.paramChain (x : String) : Expr → Bool
+  | .mk (.conv .lvalue (.mk (.var (.local y)) _ _ _) _ _ _) _ _ _ => y == x
+  | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.paramChain x q
+  | _ => false
+
+/-- The lvalue is reached through a dereference of such a pointer
+(`p[k]`, `p->m`, `p[k].a`, `Expr.paramChain`). -/
+def Expr.paramDeref (x : String) : Expr → Bool
+  | .mk (.member e _ _) _ _ _ => Expr.paramDeref x e
+  | .mk (.deref q _) _ _ _ => Expr.paramChain x q
+  | _ => false
+
+/-- The node names the automatic object `x`. -/
+def ExprNode.namesLocal (x : String) : ExprNode → Bool
+  | .var (.local y) => y == x
+  | _ => false
+
+/-- Some direct operand of the node satisfies `g` (not looking into the
+statements and initialisers of statement expressions and compound
+literals). -/
+def ExprNode.anyOperand (g : Expr → Bool) : ExprNode → Bool
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ _ => g e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b => g a || g b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ => g a || g b || g c
+  | .call f args _ _ => g f || args.any g
+  | .builtin _ args _ _ => args.any g
+  | .compoundLit .. | .stmtExpr .. => false
+
+/-- The lvalue is the automatic object `x`. -/
+def Expr.isLocal (x : String) : Expr → Bool
+  | .mk (.var (.local y)) _ _ _ => y == x
+  | _ => false
+
+/-- An operand that would carry parameter `x` or its value on: `x`
+itself, or its value moved by pointer arithmetic (`Expr.paramChain`). -/
+def Expr.carriesParam (x : String) (k : Expr) : Bool :=
+  Expr.paramChain x k || Expr.isLocal x k
+
+/-- At this node, parameter `x` or its value is used other than as the
+pointer of a dereference: an operand is `x` other than under an lvalue
+conversion (`&p`, `p = q`, `p++`), or its value moved by pointer
+arithmetic other than under `*` or further arithmetic (`q = p + 1`,
+`g(p)`, `p == q`, `(char *)p`); the address of an lvalue reached through
+it is taken, by `&` or an array's decay (`&p[1]`, `p->arr`); or a
+statement expression or compound literal names `x`. -/
+def ExprNode.leaksParam (x : String) : ExprNode → Bool
+  | .deref _ _ | .conv .lvalue _ _ _ _ => false
+  | .ptrAdd _ i _ _ => Expr.carriesParam x i
+  | .addrOf e | .conv .arrayDecay e _ _ _ => Expr.paramDeref x e || Expr.carriesParam x e
+  | .compoundLit p s => ExprNode.anyKid (ExprNode.namesLocal x) (.compoundLit p s)
+  | .stmtExpr a b c => ExprNode.anyKid (ExprNode.namesLocal x) (.stmtExpr a b c)
+  | n => ExprNode.anyOperand (Expr.carriesParam x) n
+
+/-- The node is a dereference of parameter `x`'s value (`Expr.paramChain`). -/
+def ExprNode.derefsParam (x : String) : ExprNode → Bool
+  | .deref q _ => Expr.paramChain x q
+  | _ => false
+
+/-- The node may write an object other than an automatic object no
+pointer reaches (`Access.unreached`; `addr` lists the automatic objects
+whose address the function takes): an assignment, compound assignment,
+`++` or `--` of another lvalue, or a builtin, an atomic store,
+exchange, read-modify-write or compare-exchange, `va_arg`, a statement
+expression or a compound literal (atomic loads and fences are refused on
+their own, `slice.atomic`). -/
+def ExprNode.writesReached (addr : List String) : ExprNode → Bool
+  | .assign a _ | .compoundAssign _ _ a _ _ _ _ _ | .ptrCompoundAssign a _ _ _ | .intPtrAddAssign a _ _ _
+  | .incDec _ _ a _ _ _ | .ptrIncDec _ _ a _ => !Access.unreached (Access.of addr a)
+  | .builtin .. | .atomicStore .. | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange ..
+  | .vmPtrIncDec .. | .vmPtrCompoundAssign .. | .vaArg _ | .stmtExpr .. | .compoundLit .. => true
+  | _ => false
+
+/-- A full expression of the callee keeps parameter `x` confined: it is
+not `x`'s value itself, carries it nowhere (`ExprNode.leaksParam`), and,
+if it dereferences it, writes only automatic objects no pointer reaches
+(`Access.unreached`, `ExprNode.writesReached`). -/
+def Expr.confines (x : String) (addr : List String) (e : Expr) : Bool :=
+  !Expr.paramChain x e && !Expr.anyNode (ExprNode.leaksParam x) e &&
+    (!Expr.anyNode (ExprNode.derefsParam x) e || !Expr.anyNode (ExprNode.writesReached addr) e)
+
+mutual
+/-- Every full expression of the statement keeps parameter `x` confined
+(`Expr.confines`), and no `asm` statement names it. -/
+def Stmt.confines (x : String) (addr : List String) : Stmt → Bool
+  | .expr e | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => Expr.confines x addr e
+  | .init _ steps => steps.all fun
+      | .store _ v => Expr.confines x addr v
+      | _ => true
+  | .block _ body => Stmt.arrConfines x addr body
+  | .ite c t e => Expr.confines x addr c && Stmt.confines x addr t && Stmt.confines x addr e
+  | .while c b | .switch c b => Expr.confines x addr c && Stmt.confines x addr b
+  | .doWhile b c => Stmt.confines x addr b && Expr.confines x addr c
+  | .for c st b _ => c.all (Expr.confines x addr) && st.all (Expr.confines x addr) && Stmt.confines x addr b
+  | .case _ _ b | .default b | .label _ b | .vlaExit _ b => Stmt.confines x addr b
+  | .ret e => e.all (Expr.confines x addr)
+  | .asm _ outs ins => !Expr.anyArgs (ExprNode.namesLocal x) outs && !Expr.anyArgs (ExprNode.namesLocal x) ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => true
+  termination_by structural x => x
+
+def Stmt.arrConfines (x : String) (addr : List String) : Array Stmt → Bool
+  | ⟨ss⟩ => Stmt.listConfines x addr ss
+  termination_by structural x => x
+
+def Stmt.listConfines (x : String) (addr : List String) : List Stmt → Bool
+  | [] => true
+  | st :: ss => Stmt.confines x addr st && Stmt.listConfines x addr ss
+  termination_by structural x => x
+end
+
+/-- The argument is the address of a member of a union, or of a subobject
+of one (`Expr.unionPath`), taken by `&` or by an array's decay, under
+pointer conversions: what `d72Arg` exempts for a confined parameter. -/
+def Expr.unionArg (cs : Array Composite) : Expr → Bool
+  | .mk (.conv .pointerToPointer e _ _ _) _ _ _ => Expr.unionArg cs e
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.unionPath cs e
+  | _ => false
+
+/-- Parameter `i` of the function with symbol `s` is confined: the unit
+defines `s` with internal linkage and a prototype body (not K&R), and
+every statement of the body keeps the parameter confined
+(`Stmt.confines`). -/
+def confinedParam (p : Program) (s : String) (i : Nat) : Bool :=
+  p.functions.any fun f =>
+    f.symbol == s && f.linkage == .internal &&
+      match f.body with
+      | some b => !b.knr && match b.params[i]? with
+          | some prm => Stmt.confines prm.var.name (Stmt.addrLocals b.body) b.body
+          | none => false
+      | none => false
+
 mutual
 /-- The decision-72 refusals of the parts of an expression:
 `[slice.union-addr]` (`unionAddr`) at `&` and at an array's decay,
-unless only dereferenced (`d72Ptr`). -/
-def d72Expr (cs : Array Composite) : Expr → Result
-  | .mk node _ _ loc => d72Node cs loc node
+unless only dereferenced (`d72Ptr`) or passed directly to a confined
+parameter (`d72CallArgs`, `confinedParam`). -/
+def d72Expr (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
+  | .mk node _ _ loc => d72Node cs conf loc node
   termination_by structural x => x
 
-def d72Node (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
-  | .member e _ _ => d72Expr cs e
-  | .addrOf e => unionAddr cs loc e ++ d72Expr cs e
-  | .conv .arrayDecay e _ _ => unionAddr cs loc e ++ d72Expr cs e
-  | .deref p _ => d72Ptr cs p
-  | .builtin _ args _ _ => d72Args cs args
-  | .call f args _ _ => d72Expr cs f ++ d72Args cs args
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e
+def d72Node (cs : Array Composite) (conf : String → Nat → Bool) (loc : SrcPos) : ExprNode → Result
+  | .member e _ _ => d72Expr cs conf e
+  | .addrOf e => unionAddr cs loc e ++ d72Expr cs conf e
+  | .conv .arrayDecay e _ _ _ => unionAddr cs loc e ++ d72Expr cs conf e
+  | .deref p _ => d72Ptr cs conf p
+  | .builtin _ args _ _ => d72Args cs conf args
+  | .call f args _ _ => d72Expr cs conf f ++ d72CallArgs cs conf (Expr.directCallee? f) args
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ _ => d72Expr cs e
+  | .atomicLoad e _ _ => d72Expr cs conf e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
   | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
-    d72Expr cs a ++ d72Expr cs b
+    d72Expr cs conf a ++ d72Expr cs conf b
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
-    d72Expr cs c ++ d72Expr cs t ++ d72Expr cs e
+    d72Expr cs conf c ++ d72Expr cs conf t ++ d72Expr cs conf e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _
   | .labelAddr .. => ok
@@ -4333,10 +4643,10 @@ dereferenced (`g.b[1]`, `*(&g.b[0] + 1)`, `(&g.s)->a`, `*&g.c`)
 designates the subobject (*Byte accesses through a member*), so it is no
 `[slice.union-addr]`; its operands are checked. Under pointer arithmetic,
 only an array's elements are exempt (`d72PtrArith`). -/
-def d72Ptr (cs : Array Composite) : Expr → Result
-  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs e
-  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs q ++ d72Expr cs i
-  | .mk n _ _ loc => d72Node cs loc n
+def d72Ptr (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs conf e
+  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs conf q ++ d72Expr cs conf i
+  | .mk n _ _ loc => d72Node cs conf loc n
   termination_by structural x => x
 
 /-- The pointer operand of pointer arithmetic under `*`: an array's decay
@@ -4347,20 +4657,47 @@ a computed index (`*(&g.c + (1 - 1))`, a scalar byte member) the
 semantics classifies the access a representation access; with the
 literal `0` (`*(&g.c + 0)`) `C.elemRepr` recognises the member, and the
 refusal is conservative. -/
-def d72PtrArith (cs : Array Composite) : Expr → Result
-  | .mk (.conv .arrayDecay e _ _) _ _ _ => d72Expr cs e
-  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72PtrArith cs p
-  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs q ++ d72Expr cs i
-  | .mk n _ _ loc => d72Node cs loc n
+def d72PtrArith (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ => d72Expr cs conf e
+  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72PtrArith cs conf p
+  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs conf q ++ d72Expr cs conf i
+  | .mk n _ _ loc => d72Node cs conf loc n
   termination_by structural x => x
 
-def d72Args (cs : Array Composite) : Array Expr → Result
-  | ⟨es⟩ => d72List cs es
+def d72Args (cs : Array Composite) (conf : String → Nat → Bool) : Array Expr → Result
+  | ⟨es⟩ => d72List cs conf es
   termination_by structural x => x
 
-def d72List (cs : Array Composite) : List Expr → Result
+def d72List (cs : Array Composite) (conf : String → Nat → Bool) : List Expr → Result
   | [] => ok
-  | e :: es => d72Expr cs e ++ d72List cs es
+  | e :: es => d72Expr cs conf e ++ d72List cs conf es
+  termination_by structural x => x
+/-- The arguments of a call of `g` (`Expr.directCallee?`): a union
+member's address (`Expr.unionArg`) for a parameter `conf` gives as
+confined (`confinedParam`) is checked by `d72Arg`, the others as any
+expression. -/
+def d72CallArgs (cs : Array Composite) (conf : String → Nat → Bool) (g : Option String) :
+    Array Expr → Result
+  | ⟨es⟩ => d72CallList cs conf g 0 es
+  termination_by structural x => x
+
+def d72CallList (cs : Array Composite) (conf : String → Nat → Bool) (g : Option String) (i : Nat) :
+    List Expr → Result
+  | [] => ok
+  | e :: es =>
+    (match g with
+      | some s => if Expr.unionArg cs e && conf s i then d72Arg cs conf e else d72Expr cs conf e
+      | none => d72Expr cs conf e) ++ d72CallList cs conf g (i + 1) es
+  termination_by structural x => x
+
+/-- An argument for a confined parameter: the address of a member of a
+union, or of a subobject of one, taken by `&` or by an array's decay,
+under pointer conversions, is no `[slice.union-addr]` (*Member addresses
+confined to a callee*); its operand is checked. -/
+def d72Arg (cs : Array Composite) (conf : String → Nat → Bool) : Expr → Result
+  | .mk (.conv .pointerToPointer e _ _ _) _ _ _ => d72Arg cs conf e
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs conf e
+  | .mk n _ _ loc => d72Node cs conf loc n
   termination_by structural x => x
 end
 
@@ -4400,7 +4737,7 @@ store, call, builtin or read of a volatile object (C17 5.1.2.3p2), by its
 form alone, so a call or builtin with no side effect is excluded too;
 its operands are `Expr.anyNode`'s. -/
 def ExprNode.noEffect : ExprNode → Bool
-  | .conv .lvalue e _ _ => !e.ty.quals.volatile
+  | .conv .lvalue e _ _ _ => !e.ty.quals.volatile
   | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType ..
   | .conv .. | .unary .. | .logNot _ | .deref .. | .addrOf _ | .member .. | .arith .. | .cmp ..
   | .ptrAdd .. | .ptrDiff .. | .logAnd .. | .logOr .. | .comma .. | .cond .. => true
@@ -4424,7 +4761,7 @@ def Expr.aggPlaced : Expr → Bool
 
 def ExprNode.aggPlaced : ExprNode → Bool
   | .comma a b => Expr.aggPlaced a && Expr.aggPlaced b
-  | .conv .toVoid e _ _ => Expr.aggPlaced e
+  | .conv .toVoid e _ _ _ => Expr.aggPlaced e
   | .assign a b =>
     if ExprNode.isAggAssign (.assign a b) then
       !Expr.anyNode (fun n => !ExprNode.noEffect n) a && !Expr.anyNode (fun n => !ExprNode.noEffect n) b
@@ -4440,42 +4777,42 @@ def checkAggPlaced (e : Expr) : Result :=
 
 /-- The decision-72 refusals of a full expression: those of its parts
 (`d72Expr`) and those of the whole (`fullChecks`, `checkAggPlaced`). -/
-def d72Full (cs : Array Composite) (addr : List String) (e : Expr) : Result :=
-  d72Expr cs e ++ fullChecks cs addr e ++ checkAggPlaced e
+def d72Full (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) (e : Expr) : Result :=
+  d72Expr cs conf e ++ fullChecks cs addr e ++ checkAggPlaced e
 
 mutual
 /-- The decision-72 refusals of the full expressions of a statement:
 its expressions, conditions, `for` clauses, `return` values and the
 values of its initialisers (each a full expression, C17 6.8p4). -/
-def d72Stmt (cs : Array Composite) (addr : List String) : Stmt → Result
-  | .expr e => d72Full cs addr e
+def d72Stmt (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) : Stmt → Result
+  | .expr e => d72Full cs conf addr e
   | .init _ steps => steps.foldl (fun acc st => match st with
-      | .store _ v => acc ++ d72Full cs addr v
+      | .store _ v => acc ++ d72Full cs conf addr v
       | _ => acc) ok
-  | .block _ body => d72Stmts cs addr body
-  | .ite c t e => d72Full cs addr c ++ d72Stmt cs addr t ++ d72Stmt cs addr e
-  | .while c b => d72Full cs addr c ++ d72Stmt cs addr b
-  | .doWhile b c => d72Stmt cs addr b ++ d72Full cs addr c
+  | .block _ body => d72Stmts cs conf addr body
+  | .ite c t e => d72Full cs conf addr c ++ d72Stmt cs conf addr t ++ d72Stmt cs conf addr e
+  | .while c b => d72Full cs conf addr c ++ d72Stmt cs conf addr b
+  | .doWhile b c => d72Stmt cs conf addr b ++ d72Full cs conf addr c
   | .for c st b _ =>
     (match c with
-      | some c => d72Full cs addr c
+      | some c => d72Full cs conf addr c
       | none => ok) ++
     (match st with
-      | some e => d72Full cs addr e
-      | none => ok) ++ d72Stmt cs addr b
-  | .switch e b => d72Full cs addr e ++ d72Stmt cs addr b
-  | .case _ _ b | .default b | .label _ b => d72Stmt cs addr b
-  | .ret (some e) => d72Full cs addr e
+      | some e => d72Full cs conf addr e
+      | none => ok) ++ d72Stmt cs conf addr b
+  | .switch e b => d72Full cs conf addr e ++ d72Stmt cs conf addr b
+  | .case _ _ b | .default b | .label _ b => d72Stmt cs conf addr b
+  | .ret (some e) => d72Full cs conf addr e
   | _ => ok
   termination_by structural x => x
 
-def d72Stmts (cs : Array Composite) (addr : List String) : Array Stmt → Result
-  | ⟨ss⟩ => d72StmtList cs addr ss
+def d72Stmts (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) : Array Stmt → Result
+  | ⟨ss⟩ => d72StmtList cs conf addr ss
   termination_by structural x => x
 
-def d72StmtList (cs : Array Composite) (addr : List String) : List Stmt → Result
+def d72StmtList (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) : List Stmt → Result
   | [] => ok
-  | st :: ss => d72Stmt cs addr st ++ d72StmtList cs addr ss
+  | st :: ss => d72Stmt cs conf addr st ++ d72StmtList cs conf addr ss
   termination_by structural x => x
 end
 
@@ -4488,12 +4825,12 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
   p.globals.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
       match g.init with
-      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ d72Expr p.composites e) acc
+      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ d72Expr p.composites (confinedParam p) e) acc
       | none => acc
     else acc) ok ++
   p.functions.foldl (fun acc f =>
     match f.body with
-    | some b => acc ++ d72Stmt p.composites (Stmt.addrLocals b.body) b.body
+    | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok
 
 /-- **No incomplete entry with members**: in the table the frontend saves
@@ -4760,7 +5097,7 @@ def nodeStrs : ExprNode → List String
   | .stringLit s => [s]
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprStrs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b

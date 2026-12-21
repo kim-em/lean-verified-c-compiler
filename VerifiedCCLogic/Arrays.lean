@@ -55,12 +55,12 @@ variable {X : Ctx} {m : Mem}
 
 /-- **The decay of a named array** of a size known at compile time: the
 start of its block, when the block passes the decay's check. -/
-theorem ptrVal_decay {r : VarRef} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool} {pt : QualType} {cat : ValueCat}
+theorem ptrVal_decay {r : VarRef} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool} {rp} {pt : QualType} {cat : ValueCat}
     {l' : SrcPos} {b : BlockId} {blk : Block} (hrt : runtimeArray t.ty = false) (hb : refBlock X r = some b)
     (hblk : m.blocks b = some blk)
     (hok : DecayOK blk (decayExtent X.L X.act m (.mk (.var r) t .lvalue l)).1
       (decayExtent X.L X.act m (.mk (.var r) t .lvalue l)).2) :
-    ptrVal X m (.mk (.conv .arrayDecay (.mk (.var r) t .lvalue l) f₁ f₂) pt cat l') = some (.blk b 0) := by
+    ptrVal X m (.mk (.conv .arrayDecay (.mk (.var r) t .lvalue l) f₁ f₂ rp) pt cat l') = some (.blk b 0) := by
   simp only [ptrVal, decayPtr, hrt, hb, hblk]
   simp [hok]
 
@@ -77,21 +77,21 @@ theorem ptrVal_ptrAdd {p i : Ast.Expr} {sz : Nat} {pt : QualType} {cat : ValueCa
 
 /-- **The read of an integer through a pointer** `*p`, of a type `t`
 whose access is the chunk `.int n s` at alignment `al`. -/
-theorem pureVal_derefInt {p : Ast.Expr} {sb : Bool} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool} {ty : QualType}
+theorem pureVal_derefInt {p : Ast.Expr} {sb : Bool} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool} {rp} {ty : QualType}
     {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} (ht : intTy t = true)
     (hv : volFree X (.mk (.deref p sb) t .lvalue l) = true) (hp : ptrVal X m p = some (.blk b off))
     (hacc : accessOf X.L.target t = some (.int n s, al)) :
-    pureVal X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂) ty cat l') = cellValAt m b off n s al := by
+    pureVal X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) f₁ f₂ rp) ty cat l') = cellValAt m b off n s al := by
   rw [pureVal.eq_3]
   simp [ht, hv, hp, hacc]
 
 /-- **An element of a global array is not `volatile`** when neither the
 array's declaration in the unit nor its element type is. -/
 theorem volFree_globalElem {P : Program} {g : GlobalVar} {s : String} {el : QualType} {len : ArrayLen}
-    {q : Quals} {an : Option String} {t pt pt' et : QualType} {l l₁ l₂ l₃ : SrcPos} {f₁ f₂ sb : Bool} {i : Ast.Expr}
+    {q : Quals} {an : Option String} {t pt pt' et : QualType} {l l₁ l₂ l₃ : SrcPos} {f₁ f₂ sb : Bool} {rp} {i : Ast.Expr}
     {sz : Nat} (hu : X.L.units[X.act.unit]? = some P) (hg : P.globals.toList.find? (·.symbol == s) = some g)
     (hgt : g.type = .mk (.array el len) q an) (hq : q.volatile = false) (hel : el.quals.volatile = false) :
-    volFree X (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global s none)) t .lvalue l) f₁ f₂)
+    volFree X (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global s none)) t .lvalue l) f₁ f₂ rp)
       pt .rvalue l₁) i sz false) pt' .rvalue l₂) sb) et .lvalue l₃) = true := by
   obtain ⟨_, _, _⟩ := el
   simp only [QualType.quals] at hel
@@ -113,7 +113,7 @@ are the unit's declaration of `a` (for `volFree`), its block, which
 passes the decay's check, and the element type's access. -/
 theorem pureVal_globalElem {X : Ctx} {m : Mem} {P : Program} {g : GlobalVar} {s : String} {el : QualType}
     {len : ArrayLen} {q : Quals} {an : Option String} {t pt pt' ty : QualType} {cat : ValueCat}
-    {l l₁ l₂ l₃ l₄ : SrcPos} {f₁ f₂ f₃ f₄ sb : Bool} {i : Ast.Expr} {sz : Nat} {b : BlockId} {blk : Block} {k : Int}
+    {l l₁ l₂ l₃ l₄ : SrcPos} {f₁ f₂ f₃ f₄ sb : Bool} {rp₂} {rp} {i : Ast.Expr} {sz : Nat} {b : BlockId} {blk : Block} {k : Int}
     {n : Nat} {sg : Bool} {al : Nat}
     (hu : X.L.units[X.act.unit]? = some P) (hg : P.globals.toList.find? (·.symbol == s) = some g)
     (hgt : g.type = .mk (.array el len) q an) (hq : q.volatile = false) (hel : el.quals.volatile = false)
@@ -123,10 +123,10 @@ theorem pureVal_globalElem {X : Ctx} {m : Mem} {P : Program} {g : GlobalVar} {s 
     (hi : pureVal X m i = some k) (h0 : 0 ≤ k) (hle : k * sz ≤ blk.size)
     (hint : intTy el = true) (hacc : accessOf X.L.target el = some (.int n sg, al)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
-        (.mk (.var (.global s none)) t .lvalue l) f₁ f₂) pt .rvalue l₁) i sz false) pt' .rvalue l₂) sb) el .lvalue l₃)
-        f₃ f₄) ty cat l₄) =
+        (.mk (.var (.global s none)) t .lvalue l) f₁ f₂ rp₂) pt .rvalue l₁) i sz false) pt' .rvalue l₂) sb) el .lvalue l₃)
+        f₃ f₄ rp) ty cat l₄) =
       cellValAt m b (k * sz).toNat n sg al := by
-  have hd := ptrVal_decay (X := X) (m := m) (f₁ := f₁) (f₂ := f₂) (pt := pt) (cat := .rvalue) (l' := l₁) hrt
+  have hd := ptrVal_decay (X := X) (m := m) (f₁ := f₁) (f₂ := f₂) (rp := rp₂) (pt := pt) (cat := .rvalue) (l' := l₁) hrt
     (r := .global s none) hres hblk hok
   have hp := ptrVal_ptrAdd (sz := sz) (pt := pt') (cat := .rvalue) (l := l₂) hd hi hblk hok.1 hok.2.1
     (Nat.zero_le _) h0 (by simpa using hle)
