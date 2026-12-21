@@ -59,7 +59,8 @@ theorem slot_loc {fa : FAct} {s : SlotId} {d : SlotDecl} {x : Nat} (hwf : fa.fl.
   obtain ⟨hdm, hid⟩ := slotDecl_mem hd
   obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot8 d hdm
   rw [hid] at ho
-  simp only [FAct.slotAddr, slotAddrAt, ho, Option.map_some, Option.some.injEq] at hx
+  rw [FAct.slotAddr_decl hd] at hx
+  simp only [slotAddrAt, ho, Option.map_some, Option.some.injEq] at hx
   refine ⟨o, ho, hx.symm, h1, h2, fun i hi => ?_⟩
   simp only [FAct.inSlot, List.any_eq_true]
   refine ⟨d, hdm, ?_⟩
@@ -143,7 +144,7 @@ theorem stk_avoid : ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, StackRel FL
     rcases hb with hb | hb
     · obtain ⟨h1, h2, h3⟩ := live_loc ha (by omega) hf.sp_eq hb hblk hx
       refine ⟨h1, fun i hi => ?_⟩
-      simp only [stackReserved, FAct.reserved, h3 i hi, Bool.not_true, Bool.and_false, Bool.false_or]
+      simp only [stackReserved, FAct.reserved, h3 i hi, Bool.not_true, Bool.and_false, Bool.false_and, Bool.false_or]
       cases hr : stackReserved fstk (x + i)
       · rfl
       · have := hres _ hr
@@ -165,7 +166,7 @@ theorem stk_avoid : ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, StackRel FL
     rcases hb with hb | hb
     · obtain ⟨h1, h2, h3⟩ := live_loc ha (by omega) hf.sp_eq hb hblk hx
       refine ⟨h1, fun i hi => ?_⟩
-      simp only [stackReserved, FAct.reserved, h3 i hi, Bool.not_true, Bool.and_false, Bool.or_false]
+      simp only [stackReserved, FAct.reserved, h3 i hi, Bool.not_true, Bool.and_false, Bool.false_and, Bool.or_false]
       cases hr : stackReserved fstk (x + i)
       · simp only [Bool.or_false, decide_eq_false_iff_not]; omega
       · have := hres _ hr

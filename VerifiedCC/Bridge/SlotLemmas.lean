@@ -52,7 +52,7 @@ theorem ActRel.slotAt {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : 
   obtain ⟨o, ho', h1, h2, -⟩ := hwf.slot8 d hdm.1
   rw [hdm.2] at ho'
   have : x = fa.base - o := by
-    simp [FAct.slotAddr, slotAddrAt, ho'] at hx; omega
+    rw [FAct.slotAddr_decl (h.fn ▸ hd)] at hx; simp [slotAddrAt, ho'] at hx; omega
   subst this
   exact ⟨s, d, o, blk, hs, hd, hdm.1, hdm.2, ho', hta, h1, h2, hblk, hal, ho, hsz⟩
 
@@ -99,7 +99,7 @@ theorem stkLive_above {FL : FlatLayout} {ta : TA} {m : Mem} :
 /-! ### Reserved bytes -/
 
 theorem FAct.reserved_bounds {a : FAct} {z : Nat} (h : a.reserved z = true) : a.sp ≤ z ∧ z < a.base := by
-  simp only [FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1
+  simp only [FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1
 
 /-- Every reserved byte of a nested call stack is in the stack, at or
 above the innermost suspended activation's frame base. -/

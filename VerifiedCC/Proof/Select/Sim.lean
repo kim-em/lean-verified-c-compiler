@@ -172,12 +172,12 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
 theorem ARel.update {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a)
     {temps : FTemps} {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps temps) ρ) :
     ARel gs opt FL { fa with temps } { a with regs := ρ } :=
-  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap, h.spFloor⟩
+  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap, h.spFloor⟩
 
 theorem ARel.updateH {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a)
     {temps : FTemps} {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps temps) ρ) {hm hf : Flat.Heap}
     (hh : hm = hf) : ARel gs opt FL { fa with temps, heap := hf } { a with regs := ρ, heap := hm } :=
-  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ⟩, h.fn, h.mem, h.fl, h.top, h.lo, hh, h.spFloor⟩
+  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, hh, h.spFloor⟩
 
 theorem ARel.withRegs {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a)
     {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps fa.temps) ρ) : ARel gs opt FL fa { a with regs := ρ } :=

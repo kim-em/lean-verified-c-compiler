@@ -329,7 +329,7 @@ theorem tileHole_ok (T : ETiler) (b : Bound) (hT : TilerOK P FL R T b.size) {fa 
     | slot sl =>
       refine ⟨a.regs, rfl, .refl _ _ _, Nat.le_refl _, fun _ _ _ _ v' hv' => addrOf_plain _ _ _ ?_⟩
       rw [hv] at hv'; cases hv'
-      simp only [Cfg.FAct.eval, Expr.feval, Cfg.FAct.slotAddr, Cfg.slotAddrAt] at hv
+      simp only [Cfg.FAct.eval, Expr.feval, h.slots, Cfg.slotAddrAt] at hv
       simp only [baseVal, h.base, h.frame]
       rw [← hv]; simp [Option.map_map, Function.comp_def]
   | temp => exact ⟨a.regs, rfl, .refl _ _ _, Nat.le_refl _, fun _ _ _ _ => trivial⟩

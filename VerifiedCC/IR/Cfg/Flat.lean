@@ -27,9 +27,14 @@ promoted:
   frame base `B` (the spike's `frameBase` of the caller's stack pointer,
   or the stack pointer the environment calls in with), with slot `s` at
   `B - off s` (`FrameLayout`), and runs with stack pointer `B - size`.
-  `alloc` and `free` change no byte: a slot's bytes are where the layout
-  put them for the whole activation, and the block semantics decides
-  which accesses to them are defined.
+  `alloc` and `free` of static slots change no byte: a slot's bytes are
+  where the layout put them for the whole activation, and the block
+  semantics decides which accesses to them are defined. A dynamic
+  allocation (`dynAlloc`, `alloca`) places its block below the stack
+  pointer, which it lowers past the block and the outgoing area, and the
+  `free` of dynamic slots restores it (docs/design/VLA.md section 4.4);
+  a return ends every block and leaves `[sp, B)`, the dynamic blocks
+  included, to `FrameMem`, whatever its `first`.
 * **Reserved bytes.** The frame bytes that are not slots, and a pending
   external call's alignment pad, are the back end's (return address,
   spills, saved registers). A program access to one is undefined
@@ -91,15 +96,29 @@ open VerifiedCC.Bridge VerifiedCC.Bridge.Flat VerifiedCC.Sem
 
 /-! ### Activations, frames and reserved bytes -/
 
+/-- A live dynamic block of an activation (docs/design/VLA.md section
+4.4): an instance of the dynamic slot `slot` (`some s`, from `dynAlloc
+s n`) or an `alloca` block (`none`), with its exact extent `[addr, addr +
+size)` and its mark, the stack pointer before its allocation, which the
+release of a `dynAlloc` instance restores. -/
+structure FDyn where
+  slot : Option SlotId
+  addr : Nat
+  size : Nat
+  mark : Nat
+  deriving DecidableEq, Repr
+
 /-- An activation of a function of unit `unit`: its frame layout, its
 frame base `base`, the environment's free-stack bound to give back
 when it returns there (`callerSp`: its wait state's bound when it
 called in, not the stack pointer of the call in), its temporaries, the
 environment's live allocations (`heap`: the running activation's is
-current, a suspended one's is replaced when it resumes), and its current
+current, a suspended one's is replaced when it resumes), its current
 stack pointer `sp` (docs/design/VLA.md section 4.4), which calls,
-returns and the reserved bytes read. Every rule sets it to `base -
-fl.size` at entry and keeps it (`FAct.SpStatic`). -/
+returns and the reserved bytes read, and its live dynamic blocks `dyn`,
+newest first. Entry (`FCallStep.internal`, `FStep.callIn`) sets `sp` to
+`base - fl.size` and `dyn` to `[]` (`FAct.SpStatic`); only `dynAlloc`,
+`alloca` and the release of dynamic slots change them. -/
 structure FAct where
   unit : Nat
   fn : Func
@@ -109,15 +128,33 @@ structure FAct where
   temps : FTemps
   heap : Heap
   sp : Nat
+  dyn : List FDyn
 
-/-- The stack pointer is the static frame's floor (no dynamic
-reservation). -/
-def FAct.SpStatic (a : FAct) : Prop := a.sp = a.base - a.fl.size
+/-- The activation has no live dynamic block, and its stack pointer is
+the static frame's floor. -/
+def FAct.SpStatic (a : FAct) : Prop := a.sp = a.base - a.fl.size ∧ a.dyn = []
 
 /-- The address of slot `s` in the frame with base `base`. -/
 def slotAddrAt (fl : FrameLayout) (base : Nat) (s : SlotId) : Option Nat := (fl.slotOff s).map (base - ·)
 
-def FAct.slotAddr (a : FAct) (s : SlotId) : Option Nat := slotAddrAt a.fl a.base s
+/-- `s` is a dynamic slot of the activation's function (`Func.dyns`). -/
+def FAct.isDynSlot (a : FAct) (s : SlotId) : Bool := a.fn.dyns.any (·.id == s)
+
+/-- The address of slot `s`: a dynamic slot's (declared in `Func.dyns`
+and not in `Func.slots`, from which `Cfg.Ok` keeps it apart) is its live
+instance's base (none if it has none), never through `slotOff`, which
+`FrameLayout.WF` constrains on static slots only; any other slot's is
+its frame offset's. -/
+def FAct.slotAddr (a : FAct) (s : SlotId) : Option Nat :=
+  if !(a.fn.slots.any (·.id == s)) && a.isDynSlot s then (a.dyn.find? (·.slot == some s)).map (·.addr)
+  else slotAddrAt a.fl a.base s
+
+theorem FAct.slotAddr_static {a : FAct} (h : a.fn.dyns = []) : a.slotAddr = slotAddrAt a.fl a.base := by
+  funext s; simp [FAct.slotAddr, FAct.isDynSlot, h]
+
+theorem FAct.slotAddr_of_slots {a : FAct} {s : SlotId} (h : a.fn.slots.any (·.id == s) = true) :
+    a.slotAddr s = slotAddrAt a.fl a.base s := by
+  simp [FAct.slotAddr, h]
 
 /-- Address `x` lies in one of the activation's slots. -/
 def FAct.inSlot (a : FAct) (x : Nat) : Bool :=
@@ -125,9 +162,19 @@ def FAct.inSlot (a : FAct) (x : Nat) : Bool :=
     | some o => decide (a.base - o ≤ x ∧ x < a.base - o + d.size)
     | none => false
 
-/-- Address `x` is a reserved byte of the activation's frame: in the frame,
-not in a slot. -/
-def FAct.reserved (a : FAct) (x : Nat) : Bool := decide (a.sp ≤ x ∧ x < a.base) && !a.inSlot x
+/-- Address `x` lies in the extent of one of the activation's live
+dynamic blocks. -/
+def FAct.inDyn (a : FAct) (x : Nat) : Bool := a.dyn.any fun e => decide (e.addr ≤ x ∧ x < e.addr + e.size)
+
+/-- Address `x` is a reserved byte of the activation's frame: between its
+stack pointer and its base, in no static slot and no live dynamic block's
+extent (the dynamic rounding padding and outgoing areas are reserved,
+docs/design/VLA.md section 4.4). -/
+def FAct.reserved (a : FAct) (x : Nat) : Bool := decide (a.sp ≤ x ∧ x < a.base) && !a.inSlot x && !a.inDyn x
+
+theorem FAct.reserved_static {a : FAct} (h : a.dyn = []) (x : Nat) :
+    a.reserved x = (decide (a.sp ≤ x ∧ x < a.base) && !a.inSlot x) := by
+  simp [FAct.reserved, FAct.inDyn, h]
 
 /-- Call-stack frames: a caller suspended at an internal call, or at a
 pending external call (with the call's result type and callee). -/
@@ -257,6 +304,21 @@ def FAct.symAddr (FL : FlatLayout) (a : FAct) (g : SymRef) : Option Nat := FL.sy
 
 def FAct.eval (FL : FlatLayout) (a : FAct) {t : Sty} (e : Expr t) : Option (BitVec t.width) :=
   e.feval (a.symAddr FL) a.slotAddr a.temps
+
+/-- The size of a dynamic allocation, as it evaluates (`some none` if it
+fails to); none for any other instruction, and for a `dynAlloc` of an
+undeclared slot, which has no step, as in the block semantics. -/
+def FAct.dynSize (FL : FlatLayout) (a : FAct) : Inst → Option (Option (BitVec 64))
+  | .dynAlloc s n => if a.isDynSlot s then some (a.eval FL n) else none
+  | .alloca _ n => some (a.eval FL n)
+  | _ => none
+
+/-- A dynamic allocation's stack reservation for `n` bytes: `n` rounded
+up to 16 (docs/design/VLA.md section 4.4). -/
+def dynRound (n : Nat) : Nat := (n + 15) / 16 * 16
+
+/-- The dynamic slots among `ss`, in order. -/
+def FAct.dynOf (a : FAct) (ss : List SlotId) : List SlotId := ss.filter a.isDynSlot
 
 def FAct.evalList (FL : FlatLayout) (a : FAct) (es : List AExpr) : Option (List FVal) :=
   Expr.fevalList (a.symAddr FL) a.slotAddr a.temps es
@@ -566,7 +628,7 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
       bindParams (slotAddrAt fl (frameBase a.sp)) m fn.params vs = some m' →
       fn.blocks.lookup fn.entry = some blk →
       FCallStep a dst f sig args rest term stk m none
-        (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap, frameBase a.sp - fl.size⟩ blk.body blk.term
+        (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap, frameBase a.sp - fl.size, []⟩ blk.body blk.term
           (.internal a dst rest term :: stk) m')
   | fault {a dst f sig args rest term stk m s u fn fl vs} :
       resolveCallee gs FL a f = some s → findDef gs s = some (u, fn) → fn.sig = sig →
@@ -608,9 +670,52 @@ def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → 
   | _ => False
 
 inductive FStep : FState → Option C.Event → FState → Prop
-  /-- `alloc` and `free` change no byte. -/
+  /-- `alloc`, and `free` of static slots only, change no byte. -/
   | alloc {a ss body term stk m} : FStep (.run a (.alloc ss :: body) term stk m) none (.run a body term stk m)
-  | free {a ss body term stk m} : FStep (.run a (.free ss :: body) term stk m) none (.run a body term stk m)
+  | free {a ss body term stk m} : a.dynOf ss = [] →
+      FStep (.run a (.free ss :: body) term stk m) none (.run a body term stk m)
+  /-- The release of dynamic slots (with any static ones): their live
+  instances must be the newest dynamic blocks `seg`, in `ss`'s order
+  (`Cfg.DynOk`'s top segment; otherwise there is no step); the stack
+  pointer becomes the oldest one's mark, and the reclaimed bytes `[sp,
+  mark)` may hold anything afterwards, their mapping unchanged
+  (`FrameMem`, as at a return). -/
+  | freeDyn {a ss body term stk m seg rest e m'} : a.dyn = seg ++ rest →
+      seg.map (·.slot) = (a.dynOf ss).map some → seg.getLast? = some e → FrameMem a.sp e.mark m m' →
+      FStep (.run a (.free ss :: body) term stk m) none (.run { a with sp := e.mark, dyn := rest } body term stk m')
+  /-- A new instance of the declared dynamic slot `s` of the size `n`
+  evaluates to (`vlaBytes`), below the stack pointer: with `N` the size
+  rounded up to 16 and `O` the frame's outgoing area, the block is
+  `[sp - N, sp - N + vlaBytes)`, and the stack pointer becomes `sp - N -
+  O`, the old one its mark (docs/design/VLA.md section 4.4). -/
+  | dynAlloc {a s n body term stk m v} : a.isDynSlot s = true → a.eval FL n = some v →
+      16 + C.vlaBytes v.toNat ≤ C.Mem.addrBound → FL.stackLo + dynRound (C.vlaBytes v.toNat) + a.fl.outArea ≤ a.sp →
+      FStep (.run a (.dynAlloc s n :: body) term stk m) none
+        (.run { a with sp := a.sp - dynRound (C.vlaBytes v.toNat) - a.fl.outArea,
+                       dyn := ⟨some s, a.sp - dynRound (C.vlaBytes v.toNat), C.vlaBytes v.toNat, a.sp⟩ :: a.dyn }
+          body term stk m)
+  /-- `x := __builtin_alloca(n)`: a block as for `dynAlloc`, its base in
+  `x`; no `free` names it (it ends at the return). -/
+  | alloca {a x n body term stk m v} : a.eval FL n = some v →
+      16 + C.vlaBytes v.toNat ≤ C.Mem.addrBound → FL.stackLo + dynRound (C.vlaBytes v.toNat) + a.fl.outArea ≤ a.sp →
+      FStep (.run a (.alloca x n :: body) term stk m) none
+        (.run { a with temps := a.temps.set x (BitVec.ofNat 64 (a.sp - dynRound (C.vlaBytes v.toNat))),
+                       sp := a.sp - dynRound (C.vlaBytes v.toNat) - a.fl.outArea,
+                       dyn := ⟨none, a.sp - dynRound (C.vlaBytes v.toNat), C.vlaBytes v.toNat, a.sp⟩ :: a.dyn }
+          body term stk m)
+  /-- A dynamic allocation (of a declared dynamic slot) in the size
+  domain that the stack cannot hold: the stack fault, as for a call's
+  frame. -/
+  | dynFault {a i body term stk m v} : a.dynSize FL i = some (some v) →
+      16 + C.vlaBytes v.toNat ≤ C.Mem.addrBound → a.sp < FL.stackLo + dynRound (C.vlaBytes v.toNat) + a.fl.outArea →
+      FStep (.run a (i :: body) term stk m) none .fault
+  /-- A dynamic allocation (of a declared dynamic slot) whose size fails
+  to evaluate (`Expr.feval`, as unsigned `1 / 0`, C17 6.5.5p5), or
+  outside the size domain, `16 + vlaBytes n ≤ addrBound`, where no block
+  can be placed (the source's `dynAllocUB`, `allocaUB`): undefined. -/
+  | dynWrong {a i body term stk m} :
+      (a.dynSize FL i = some none ∨ ∃ v, a.dynSize FL i = some (some v) ∧ C.Mem.addrBound < 16 + C.vlaBytes v.toNat) →
+      FStep (.run a (i :: body) term stk m) none .wrong
   | instr {a i body term stk m temps m'} :
       a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = some (temps, m') →
       FStep (.run a (.op i :: body) term stk m) none (.run { a with temps } body term stk m')
@@ -645,18 +750,18 @@ inductive FStep : FState → Option C.Event → FState → Prop
       FStep (.run a [] (@Term.branch w s c t f) stk m) none .wrong
   /-- Returning into a caller of the units; the frame may hold anything
   afterwards. -/
-  | retInternal {a v r stk m m' c dst rest term temps} :
+  | retInternal {a v r stk m m' c dst rest term temps first} :
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r →
       (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' → setDst c.temps dst r = some temps →
-      FStep (.run a [] (.ret v []) (.internal c dst rest term :: stk) m) none
+      FStep (.run a [] (.ret v first) (.internal c dst rest term :: stk) m) none
         (.run { c with temps, heap := a.heap } rest term stk m')
   /-- Returning to the environment, which resumes with the free-stack
   bound it had when it called in (`callerSp`); the event carries the
   memory at the return (`SnapAt`). -/
-  | retOut {a v r stk m m' s} : NotInternal stk →
+  | retOut {a v r stk m m' s first} : NotInternal stk →
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r →
       (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' → SnapAt FL stk a.callerSp a.heap m' s →
-      FStep (.run a [] (.ret v []) stk m) (some (.retOut (r.map FVal.abi) s)) (.wait stk m' a.callerSp a.heap)
+      FStep (.run a [] (.ret v first) stk m) (some (.retOut (r.map FVal.abi) s)) (.wait stk m' a.callerSp a.heap)
   /-- A `ret none` of a non-`void` function (it reached the end of its
   body, or ran `return;`) returns bits of the function's type that mean
   nothing, any of them: the source returns `.void`, which only a use by
@@ -664,22 +769,22 @@ inductive FStep : FState → Option C.Event → FState → Prop
   `return;` there violates the constraint of 6.8.6.4p1;
   `Cfg.ToAbiRet.missing`). Into
   a caller of the units ... -/
-  | retInternalMissing {a t x stk m m' c dst rest term temps} : a.fn.sig.ret = some t →
+  | retInternalMissing {a t x stk m m' c dst rest term temps first} : a.fn.sig.ret = some t →
       FrameMem a.sp a.base m m' → setDst c.temps dst (some ⟨t, x⟩) = some temps →
-      FStep (.run a [] (.ret none []) (.internal c dst rest term :: stk) m) none
+      FStep (.run a [] (.ret none first) (.internal c dst rest term :: stk) m) none
         (.run { c with temps, heap := a.heap } rest term stk m')
   /-- ... and to the environment. -/
-  | retOutMissing {a t x stk m m' s} : NotInternal stk → a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
+  | retOutMissing {a t x stk m m' s first} : NotInternal stk → a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
       SnapAt FL stk a.callerSp a.heap m' s →
-      FStep (.run a [] (.ret none []) stk m) (some (.retOut (some (FVal.abi ⟨t, x⟩)) s)) (.wait stk m' a.callerSp a.heap)
+      FStep (.run a [] (.ret none first) stk m) (some (.retOut (some (FVal.abi ⟨t, x⟩)) s)) (.wait stk m' a.callerSp a.heap)
   /-- A return whose value is undefined or not of the function's type. -/
-  | retWrong {a v stk m} :
+  | retWrong {a v stk m first} :
       (¬ ∃ r, (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧
         (r.map (·.1)) = a.fn.sig.ret ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
           (setDst c.temps dst r).isSome) →
       (¬ ∃ t x, v = none ∧ a.fn.sig.ret = some t ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
           (setDst c.temps dst (some ⟨t, x⟩)).isSome) →
-      FStep (.run a [] (.ret v []) stk m) none .wrong
+      FStep (.run a [] (.ret v first) stk m) none .wrong
   /-- A trap (`Cfg.Step.trap`). -/
   | trap {a stk m} : FStep (.run a [] .trap stk m) none .trapped
   -- The environment.
@@ -706,7 +811,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
       FL.frame (symOfRef u fn.name) = some fl → FL.stackLo + fl.size ≤ sp' →
       bindParams (slotAddrAt fl sp') m₁ fn.params vs = some m' → fn.blocks.lookup fn.entry = some blk →
       FStep (.wait stk m sp h) (some (.callIn f args ops FL.stackLo sp'))
-        (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter h ops), sp' - fl.size⟩ blk.body blk.term stk m')
+        (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter h ops), sp' - fl.size, []⟩ blk.body blk.term stk m')
   /-- The environment calls in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h sp' f args ops u fn m₁ vs fl} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →

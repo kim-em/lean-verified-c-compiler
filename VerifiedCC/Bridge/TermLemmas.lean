@@ -243,7 +243,8 @@ theorem live_in {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} 
   obtain ⟨hdm, rfl⟩ := slotDecl_mem hd
   obtain ⟨o, ho, h1, h2, -⟩ := ha.frame.2.slot8 d hdm
   have hx' : fa.base - o = x := by
-    simpa only [FAct.slotAddr, slotAddrAt, ho, Option.map_some, Option.some.injEq] using hx
+    rw [FAct.slotAddr_decl (ha.fn ▸ hd)] at hx
+    simpa only [slotAddrAt, ho, Option.map_some, Option.some.injEq] using hx
   have := hf.lo; have := hf.sp_eq
   refine ⟨x, blk, hta, hblk, ?_, ?_⟩ <;> omega
 

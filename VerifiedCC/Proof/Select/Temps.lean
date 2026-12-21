@@ -289,14 +289,15 @@ structure ActOn (S : List (Nat × Sty)) (fa : Cfg.FAct) (a : Act) : Prop where
   base : a.base = fa.base
   frame : a.frame = fa.fl
   regs : RegsOn S (ofFTemps fa.temps) a.regs
+  slots : fa.slotAddr = Cfg.slotAddrAt fa.fl fa.base
 
 theorem ActOn.merged {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) :
     ActRel { fa with temps := mergeT S fa.temps a.regs } a :=
-  ⟨h.unit, h.base, h.frame, mergeT_hold h.regs⟩
+  ⟨h.unit, h.base, h.frame, mergeT_hold h.regs, h.slots⟩
 
 theorem ActOn.withRegs {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) {ρ : Regs}
     (hρ : RegsOn S (ofFTemps fa.temps) ρ) : ActOn S fa { a with regs := ρ } :=
-  ⟨h.unit, h.base, h.frame, hρ⟩
+  ⟨h.unit, h.base, h.frame, hρ, h.slots⟩
 
 section Tiles
 

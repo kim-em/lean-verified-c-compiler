@@ -49,6 +49,13 @@ open C IR Flat IR.Cfg
 
 /-! ### Symbols, activations, call stacks -/
 
+/-- A declared static slot's flat address is its frame offset's. -/
+theorem FAct.slotAddr_decl {fa : FAct} {s : SlotId} {d : SlotDecl} (h : fa.fn.slotDecl s = some d) :
+    fa.slotAddr s = slotAddrAt fa.fl fa.base s := by
+  unfold Func.slotDecl at h
+  have h2 : d.id = s := by simpa using List.find?_some h
+  exact FAct.slotAddr_of_slots (List.any_eq_true.2 ⟨d, List.mem_of_find?_eq_some h, by simp [h2]⟩)
+
 /-- Every symbol's block is at the symbol's address. -/
 def SymRel (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) : Prop :=
   ∀ u, AddrRel ta m (Cfg.resolve gs u) fun g => FL.symAddr (Cfg.symOfRef u g)
@@ -245,6 +252,8 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
   | callWrong => simp [isCall] at hi
   | vol hv' => rw [hv] at hv'; cases hv'
   | volWrong hv' => rw [hv] at hv'; cases hv'
+  | dynFault h => simp [FAct.dynSize] at h
+  | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
 
 /-! ### The initial states -/
 
