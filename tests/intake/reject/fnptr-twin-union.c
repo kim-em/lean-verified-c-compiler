@@ -3,8 +3,8 @@
    (Slice.compTwin) carries a pointer from one function type to the other
    without a cast. The union's type names neither entry directly, so it
    is not refused itself: each member access is, by its type: the
-   initialiser at line 13, the store at line 14 and the call's callee at
-   line 15 (slice.fnptr-twin).
+   initialiser at line 14, the store at line 15 and the call's callee at
+   line 16 (slice.fnptr-twin).
    expect: slice.fnptr-twin */
 typedef struct { int a; } A;
 typedef struct { int a; } B;

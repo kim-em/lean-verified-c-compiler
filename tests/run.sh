@@ -4590,8 +4590,8 @@ done
 # run.
 tw="whose function type names"
 for t in "fncast-blockstruct:12:slice.fnptr-twin:$tw" "fnptr-twin-tag:16:slice.fnptr-twin:$tw" \
-         "fnptr-twin-untagged:15:slice.fnptr-twin:$tw" "fnptr-twin-union:15:slice.fnptr-twin:$tw" \
-         "fnptr-twin-flex:15:slice.fnptr-twin:$tw" "fnptr-twin-flex:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-untagged:15:slice.fnptr-twin:$tw" "fnptr-twin-union:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-flex:18:slice.fnptr-twin:$tw" "fnptr-twin-flex:19:slice.fnptr-twin:$tw" \
          "fnptr-twin-bytes:10:slice.fnptr-twin:'fa' in 'use' has type" \
          "fnptr-twin-bytes:11:slice.fnptr-twin:'fb' in 'use' has type" \
          "fnptr-twin-member:10:slice.fnptr-twin:an expression has type"; do

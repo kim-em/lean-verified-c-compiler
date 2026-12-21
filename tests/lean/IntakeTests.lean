@@ -3472,6 +3472,7 @@ theorem fnptr_twin_site :
 #guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("b", 0), ("a", 4)] 8)
 #guard compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true)
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp (some "A") [("a", 0)] 4)
+#guard !compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4 true)
 -- Each checked key alone: one name and order, another offset; one
 -- member, one with a bit-field layout; and what is not compared: the size
 -- (`struct { int n; char d[]; }` against `char d[8]`, compatible in C17
@@ -3499,6 +3500,12 @@ theorem fnptr_twin_site :
 #guard ids? "typedef struct { int a; } A; typedef struct { int b; } B; void (*p)(void (*)(A *)); int h(B *b) { return b != 0; }" == some []
 #guard ids? "typedef struct { int a; } A; typedef struct { int b; } B; int (*(*p)(void))(A *); int h(B *b) { return b != 0; }" == some []
 #guard ids? "typedef struct { int a; } A; typedef struct { int b; } B; void (*p)(A *(*)[2]); int h(B *b) { return b != 0; }" == some []
+-- A static initialiser's and a variadic argument's expressions are sites;
+-- with untagged entries of other member names, not refused.
+#guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); static int (*gp)(void) = (int (*)(void))get; int h(B *b) { return gp == 0; }" == some ["slice.fnptr-twin"]
+#guard ids? "typedef struct { int a; } A; typedef struct { int b; } B; int get(A *p); static int (*gp)(void) = (int (*)(void))get; int h(B *b) { return gp == 0; }" == some []
+#guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int sink(int, ...); int h(void) { return sink(1, (int (*)(B *))get); }" == some ["slice.fnptr-twin"]
+#guard ids? "typedef struct { int a; } A; typedef struct { int b; } B; int get(A *p); int sink(int, ...); int h(void) { return sink(1, (int (*)(B *))get); }" == some []
 -- A flexible array member against an array of fixed length: twins.
 #guard ids? "typedef struct { int n; char d[]; } A; typedef struct { int n; char d[8]; } B; int (*p)(A *); int h(B *b) { return b != 0; }" == some ["slice.fnptr-twin"]
 -- A call through a member of an untwinned structure whose member type

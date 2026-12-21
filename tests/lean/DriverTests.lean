@@ -2088,8 +2088,9 @@ theorem fn_named_all : True := by
 
 /-- **Twins across units** (fn-ptr F3b-ii, `CLinkCheck.twinUnitsOK`,
 `slice.fnptr-twin`): `struct S` of tests/link-units/twin-get.c and
-twin-call.c, each unit without a twin of its own, the first naming its
-`struct S` in a function type, are refused; so are the untagged
+twin-call.c, each unit without a twin of its own, both naming their
+`struct S` in a function type, are refused, and so is twin-call.c with
+twin-plain-a.c, whose `struct S` no function type names; so are the untagged
 structures of sizes 4 and 12 of twin-flex-get.c and twin-flex-call.c.
 Twins no function type names link (twin-plain-a.c, twin-plain-b.c, and
 the untagged pair with no function type), and so do twins found
@@ -2099,6 +2100,10 @@ theorem link_twins : True := by
   run_tac do expectEq (links? [← linkUnit "twin-call", ← linkUnit "twin-get"]) (some false)
   run_tac do expectEq (links? [← linkUnit "twin-flex-get", ← linkUnit "twin-flex-call"]) (some false)
   run_tac do expectEq (links? [← linkUnit "twin-plain-a", ← linkUnit "twin-plain-b"]) (some true)
+  -- One unit naming its entry in a function type is enough: the other
+  -- unit's twin need appear in none.
+  run_tac do expectEq (links? [← linkUnit "twin-call", ← linkUnit "twin-plain-a"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "twin-plain-a", ← linkUnit "twin-call"]) (some false)
   run_tac do expectEq (links? [← linkUnit "twin-get",
     "struct S { int a; }; int (*get_f(void))(void); int g(struct S *s) { return ((int (*)(struct S *))get_f())(s); }"]) (some true)
   run_tac expectEq (links? ["typedef struct { int n; char d[]; } A; A *pa; int ga(void) { return pa != 0; }",

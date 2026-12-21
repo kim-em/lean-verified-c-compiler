@@ -603,8 +603,13 @@ check("classify: fn-ptr's refusals (a variadic signature, F5, a second blocker) 
               "to a function type outside the slice (such as a variadic or unprototyped one) is outside the slice") == ["fn-ptr"])
 check("classify: the twin refusal (slice.fnptr-twin, fn-ptr F3b-ii) is fn-ptr's",
       ca_("slice.fnptr-twin", "an expression has type 'pointer to a function type', whose function type names "
-          "'struct S' (defined at t.c:1:1), and the unit has another structure or union, 'struct S' (defined at "
-          "t.c:3:16), that a type of another translation unit may be compatible with as well (C17 6.2.7p1)") == ["fn-ptr"])
+          "'struct S' (defined at t.c:15:3), and the unit has another structure or union, 'struct S' (defined at "
+          "t.c:12:1), of the same tag and kind or, untagged, of the same member names, offsets and bit-field "
+          "layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call "
+          "through a pointer converted between function types naming the two may be defined in C17 where the "
+          "semantics, which compares them as distinct types when this unit is the home of the function's "
+          "definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision "
+          "72; docs/C-SEMANTICS.md, the home of an external definition)") == ["fn-ptr"])
 check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
