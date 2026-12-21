@@ -155,9 +155,25 @@ theorem main_sig : F.mainDecl.type.ret.ty.nonAtomic = .int .int ∧ F.mainBody.p
     split at hd
     · rename_i P hP; exact (List.getElem?_eq_some_iff.1 hP).1
     · cases hd
+  -- `main`'s one definition has external linkage: it is a definition of
+  -- the external symbol `main`.
+  have hext : F.mainDecl.linkage = .external := by
+    have hm : (F.mainUnit, F.mainDecl, F.mainBody) ∈ (linkOf units os).funDefs ⟨none, "main"⟩ := by
+      rw [F.mainDefs os ho]; simp
+    simp only [Linked.funDefs, Linked.funDecls, List.mem_filterMap, List.mem_flatMap, List.mem_map,
+      List.mem_filter, decide_eq_true_eq] at hm
+    obtain ⟨⟨u', f⟩, ⟨⟨u'', P⟩, -, f', ⟨-, hs⟩, hf'⟩, hb⟩ := hm
+    cases hf'
+    simp only [Option.map_eq_some_iff] at hb
+    obtain ⟨b, -, hb⟩ := hb
+    cases hb
+    unfold symOf at hs
+    split at hs
+    · assumption
+    · cases hs
   have hmem : F.mainUnit ∈ (List.range (linkOf units os).units.length).filter
-      (fun u => ((linkOf units os).funDefIn u "main").isSome) := by
-    simp [List.mem_filter, hlt, hd]
+      (fun u => ((linkOf units os).funDefIn u "main").any (·.1.linkage == .external)) := by
+    simp only [List.mem_filter, List.mem_range, hlt, hd, hext, Option.any_some, true_and]; rfl
   rw [hfil, List.mem_singleton] at hmem
   subst hmem
   rw [hd] at hdef; cases hdef
