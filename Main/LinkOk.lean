@@ -262,19 +262,30 @@ def contentOk (p : Link.Piece) : Bool :=
 of linked C units satisfy (`Main/Links.lean`). -/
 structure OursOk (units : List (Opts × LeanCFrontend.Ast.Program)) (ours : List Link.Component) : Prop where
   notForeign : ∀ c ∈ ours, c.foreign = false
-  strong : ∀ c ∈ ours, ∀ d ∈ c.defs, d.weak = false
+  /-- A weak definition of ours is a common object's (`Link.SymDef.common`). -/
+  weakCommon : ∀ c ∈ ours, ∀ d ∈ c.defs, d.weak = d.common
+  funcStrong : ∀ c ∈ ours, ∀ d ∈ c.defs, d.func = true → d.common = false
   defLabel : ∀ c ∈ ours, ∀ d ∈ c.defs, d.name ∈ c.labels
   defDefined : ∀ c ∈ ours, ∀ d ∈ c.defs, d.name ∈ definedNames units
-  defsNodup : ((ours.flatMap (·.defs)).map (·.name)).Nodup
+  defsNodup : ∀ c ∈ ours, (c.defs.map (·.name)).Nodup
+  /-- Two of our components define one name only as common objects. -/
+  defsShared : ∀ (i j : Nat) (c c' : Link.Component), i ≠ j → ours[i]? = some c → ours[j]? = some c' →
+    ∀ d ∈ c.defs, ∀ d' ∈ c'.defs, d.name = d'.name → d.common = true
   definedHas : ∀ n ∈ definedNames units, ∃ c ∈ ours, ∃ d ∈ c.defs, d.name = n
-  labelsNodup : (ours.flatMap Link.Component.labels).Nodup
+  labelsNodup : ∀ c ∈ ours, c.labels.Nodup
+  /-- A label of two of our components is a common object's they define. -/
+  labelsShared : ∀ (i j : Nat) (c c' : Link.Component), i ≠ j → ours[i]? = some c → ours[j]? = some c' →
+    ∀ l ∈ c.labels, l ∈ c'.labels → ∃ d ∈ c.defs, d.name = l ∧ d.common = true
   labelsIn : ∀ c ∈ ours, ∀ l ∈ c.labels, Reserved units l ∨ l ∈ definedNames units
   mentions : ∀ c ∈ ours, ∀ l ∈ c.mentions, l ∈ c.labels ∨ l ∈ definedNames units ∨ l ∈ foreignSyms units
   content : ∀ c ∈ ours, ∀ p ∈ c.pieces, contentOk p = true
   noMods : ∀ c ∈ ours, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs, Directive.symMods d.directive = []
   labelSize : ∀ c ∈ ours, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs, ∀ l, d.directive = .label l → d.size = 0
+  /-- A modifiable object of ours is in a `.data` or `.bss` piece of the
+  first of our components that defines its name, or is the environment's. -/
   writable : ∀ c ∈ ours, ∀ x ∈ c.writable,
-    (∃ c' ∈ ours, ∃ p ∈ c'.pieces, (p.kind = .data ∨ p.kind = .bss) ∧ x.1 ∈ p.labels) ∨ x.1 ∈ writableNames units
+    (∃ (i : Nat) (c' : Link.Component), ours[i]? = some c' ∧ ∃ p ∈ c'.pieces, (p.kind = .data ∨ p.kind = .bss) ∧
+      x.1 ∈ p.labels ∧ ∀ (j : Nat) (c'' : Link.Component) (d : Link.SymDef), j < i → ours[j]? = some c'' → d ∈ c''.defs → d.name ≠ x.1) ∨ x.1 ∈ writableNames units
   funcs : ∀ n, (∃ c ∈ ours, ∃ d ∈ c.defs, d.func = true ∧ d.name = n) ↔ n ∈ definedFuns units
 
 /-! ## List facts -/
@@ -345,6 +356,62 @@ theorem mem_defsOf_of {cs : List Link.Component} {c : Link.Component} (hc : c �
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc
   exact ⟨i, hi, mem_defsOf.mpr ⟨c, hi, hd, rfl⟩⟩
 
+theorem nodup_flatMap_idx' {α β : Type} {L : List α} {f : α → List β} (h1 : ∀ a ∈ L, (f a).Nodup)
+    (h2 : ∀ (i j : Nat) a b, i < j → L[i]? = some a → L[j]? = some b → ∀ x ∈ f a, x ∉ f b) : (L.flatMap f).Nodup := by
+  unfold List.Nodup
+  rw [List.pairwise_flatMap]
+  refine ⟨h1, List.pairwise_iff_getElem.mpr fun i j hi hj hij x hx y hy hxy => ?_⟩
+  subst hxy
+  exact h2 i j _ _ hij (List.getElem?_eq_getElem hi) (List.getElem?_eq_getElem hj) x hx hy
+
+theorem nodup_flatMap_zipIdx {α β : Type} {L : List α} {f : α × Nat → List β}
+    (h1 : ∀ i a, L[i]? = some a → (f (a, i)).Nodup)
+    (h2 : ∀ (i j : Nat) a b, i < j → L[i]? = some a → L[j]? = some b → ∀ x ∈ f (a, i), x ∉ f (b, j)) :
+    (L.zipIdx.flatMap f).Nodup := by
+  refine nodup_flatMap_idx' (fun x hx => ?_) (fun i j a b hij ha hb x hx hx' => ?_)
+  · obtain ⟨a, i⟩ := x
+    exact h1 i a (List.mem_zipIdx_iff_getElem?.mp hx)
+  · have hi : i < L.length := by have := (List.getElem?_eq_some_iff.mp hb).1; simp at this; omega
+    have hj : j < L.length := by have := (List.getElem?_eq_some_iff.mp hb).1; simpa using this
+    rw [List.getElem?_eq_getElem (by simpa using hi), List.getElem_zipIdx] at ha
+    rw [List.getElem?_eq_getElem (by simpa using hj), List.getElem_zipIdx] at hb
+    cases ha; cases hb
+    exact h2 i j _ _ hij (List.getElem?_eq_getElem hi) (List.getElem?_eq_getElem hj) x
+      (by simpa using hx) (by simpa using hx')
+
+/-- The names of our strong definitions are distinct. -/
+theorem strong_names_nodup (hO : OursOk units ours) :
+    ((ours.flatMap fun c => c.defs.filter (!·.weak)).map (·.name)).Nodup := by
+  rw [List.map_flatMap]
+  refine nodup_flatMap_idx' (fun c hc => ?_) (fun i j c c' hij hc hc' x hx hx' => ?_)
+  · exact (List.filter_sublist.map _).nodup (hO.defsNodup c hc)
+  · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hx
+    obtain ⟨d', hd', he⟩ := List.mem_map.mp hx'
+    obtain ⟨hdm, hdw⟩ := List.mem_filter.mp hd
+    obtain ⟨hdm', -⟩ := List.mem_filter.mp hd'
+    have := hO.defsShared i j c c' (Nat.ne_of_lt hij) hc hc' d hdm d' hdm' he.symm
+    rw [hO.weakCommon c (List.mem_of_getElem? hc) d hdm, this] at hdw
+    simp at hdw
+
+theorem filter_mono_sub {α : Type} (p q : α → Bool) (h : ∀ d, p d = true → q d = true) :
+    ∀ l : List α, (l.filter p).Sublist (l.filter q)
+  | [] => by simp
+  | a :: l => by
+    have ih := filter_mono_sub p q h l
+    simp only [List.filter_cons]
+    cases hpa : p a <;> cases hqa : q a
+    · simpa using ih
+    · simpa using ih.cons a
+    · exact absurd (h a hpa) (by simp [hqa])
+    · simpa using ih.cons₂ a
+
+theorem filter_flatMap_sub (p q : Link.SymDef → Bool) (h : ∀ d, p d = true → q d = true) :
+    ∀ cs : List Link.Component, ((cs.flatMap (·.defs)).filter p).Sublist (cs.flatMap fun c => c.defs.filter q)
+  | [] => by simp
+  | c :: cs => by
+    simp only [List.flatMap_cons, List.filter_append]
+    exact (filter_mono_sub p q h c.defs).append (filter_flatMap_sub p q h cs)
+
 /-- At most one strong definition of each name: `multiplyDefined`. -/
 theorem strong_le (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) (l : Label) :
     ((Link.defsOf (ours ++ foreign) l).filter (!·.2.weak)).length ≤ 1 := by
@@ -358,9 +425,9 @@ theorem strong_le (hO : OursOk units ours) (hF : ForeignFor units foreign envRet
       · simp [hF.weakOfDefined c hc d hd (hn ▸ hl)]
       · simp [hn]
     rw [h1, List.length_nil, Nat.add_zero]
-    have hnd := hO.defsNodup
     have hsub : (((ours.flatMap (·.defs)).filter fun d => d.name == l && !d.weak).map (·.name)).Nodup :=
-      (List.filter_sublist.map _).nodup hnd
+      ((filter_flatMap_sub _ (!·.weak) (fun d h => by simp only [Bool.and_eq_true] at h; exact h.2) ours).map _).nodup
+        (strong_names_nodup hO)
     have hall : ∀ d ∈ ((ours.flatMap (·.defs)).filter fun d => d.name == l && !d.weak), d.name = l := by
       intro d hd
       have := (List.mem_filter.mp hd).2
@@ -391,19 +458,35 @@ theorem foreign_idx {j : Nat} {c : Link.Component} (hc : foreign[j]? = some c) :
     (ours ++ foreign)[ours.length + j]? = some c := by
   rw [List.getElem?_append_right (by omega)]; simpa using hc
 
-/-- Our definitions win resolution. -/
+/-- Our strong definitions win resolution. -/
 theorem winner_ours (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {i : Nat} {c : Link.Component}
-    (hc : ours[i]? = some c) {d : Link.SymDef} (hd : d ∈ c.defs) :
+    (hc : ours[i]? = some c) {d : Link.SymDef} (hd : d ∈ c.defs) (hw : d.weak = false) :
     Link.winner (ours ++ foreign) d.name = some (i, d) :=
-  winner_strong (mem_defsOf.mpr ⟨c, ours_idx hc, hd, rfl⟩) (hO.strong c (List.mem_of_getElem? hc) d hd)
-    (strong_le hO hF _)
+  winner_strong (mem_defsOf.mpr ⟨c, ours_idx hc, hd, rfl⟩) hw (strong_le hO hF _)
 
+/-- A name the units define resolves to a definition of ours: a strong
+one, or else the first common one (foreign definitions of it are weak,
+`ForeignFor.weakOfDefined`, and come after ours). -/
 theorem winner_defined (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {l : Label}
     (hl : l ∈ definedNames units) : ∃ i c d, ours[i]? = some c ∧ d ∈ c.defs ∧ d.name = l ∧
       Link.winner (ours ++ foreign) l = some (i, d) := by
   obtain ⟨c, hc, d, hd, rfl⟩ := hO.definedHas l hl
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc
-  exact ⟨i, c, d, hi, hd, rfl, winner_ours hO hF hi hd⟩
+  have hm : (i, d) ∈ Link.defsOf (ours ++ foreign) d.name := mem_defsOf.mpr ⟨c, ours_idx hi, hd, rfl⟩
+  obtain ⟨⟨k, w⟩, hw⟩ := Option.isSome_iff_exists.mp (winner_isSome hm)
+  obtain ⟨ck, hck, hwk, hwn⟩ := mem_defsOf.mp (winner_mem hw)
+  have hkl : k < ours.length := by
+    cases hww : w.weak
+    · rcases idx_cases hF hck with ⟨hk, -⟩ | ⟨-, hck', -⟩
+      · exact hk
+      · have := hF.weakOfDefined ck (List.mem_of_getElem? hck') w hwk (hwn ▸ hl)
+        rw [hww] at this; cases this
+    · have h1 := winner_le hw hww hm
+      have h2 := (List.getElem?_eq_some_iff.mp hi).1
+      omega
+  rcases idx_cases hF hck with ⟨-, hck'⟩ | ⟨hk, -, -⟩
+  · exact ⟨k, ck, w, hck', hwk, hwn, hw⟩
+  · omega
 
 /-- The winner of a name the units do not define is a foreign definition. -/
 theorem winner_not_defined (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {l : Label}
@@ -490,17 +573,43 @@ theorem erased_foreign_eq (hO : OursOk units ours) (j : Nat) (c : Link.Component
       have h2 : (i != j) = true := bne_iff_ne.mpr h
       simp only [Option.map_some, h1, h2]
 
-/-- Our components lose no label. -/
-theorem not_erased_ours (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {i : Nat}
-    {c : Link.Component} (hc : ours[i]? = some c) (l : Label) : Erased (ours ++ foreign) i c l = false := by
+/-- The first of our components to define a name keeps its label. -/
+theorem not_erased_first (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {i : Nat}
+    {c : Link.Component} (hc : ours[i]? = some c) {l : Label}
+    (hfirst : ∀ (j : Nat) (c'' : Link.Component) (d : Link.SymDef), j < i → ours[j]? = some c'' → d ∈ c''.defs →
+      d.name ≠ l) :
+    Erased (ours ++ foreign) i c l = false := by
   unfold Erased
   cases hany : c.defs.any (·.name == l)
   · rfl
   · obtain ⟨d, hd, hn⟩ := List.any_eq_true.mp hany
     have hn' : d.name = l := by simpa using hn
-    have hw := winner_ours hO hF hc hd
-    rw [hn'] at hw
+    obtain ⟨k, ck, w, hck, hwk, hwn, hw⟩ := winner_defined hO hF (hn' ▸ hO.defDefined c (List.mem_of_getElem? hc) d hd)
+    have hki : k = i := by
+      cases hww : w.weak
+      · refine Classical.byContradiction fun hne => ?_
+        have := hO.defsShared k i ck c hne hck hc w hwk d hd (hwn.trans hn'.symm)
+        rw [hO.weakCommon ck (List.mem_of_getElem? hck) w hwk, this] at hww
+        cases hww
+      · have hm : (i, d) ∈ Link.defsOf (ours ++ foreign) l := mem_defsOf.mpr ⟨c, ours_idx hc, hd, hn'⟩
+        rcases Nat.lt_or_eq_of_le (winner_le hw hww hm) with h | h
+        · exact absurd hwn (hfirst k ck w h hck hwk)
+        · exact h
+    subst hki
     simp [Link.preempted, hw]
+
+/-- A label a component of ours keeps, of a definition of it, is the winner's. -/
+theorem kept_winner {i : Nat} {c : Link.Component} (hc : ours[i]? = some c) {d : Link.SymDef} (hd : d ∈ c.defs)
+    {l : Label} (hn : d.name = l) (he : Erased (ours ++ foreign) i c l = false) :
+    ∃ w, Link.winner (ours ++ foreign) l = some (i, w) := by
+  have hm : (i, d) ∈ Link.defsOf (ours ++ foreign) l := mem_defsOf.mpr ⟨c, ours_idx hc, hd, hn⟩
+  obtain ⟨⟨k, w⟩, hw⟩ := Option.isSome_iff_exists.mp (winner_isSome hm)
+  have hany : c.defs.any (·.name == l) = true := List.any_eq_true.mpr ⟨d, hd, by simp [hn]⟩
+  unfold Erased Link.preempted at he
+  rw [hany, hw] at he
+  simp only [Bool.true_and, bne_eq_false_iff_eq] at he
+  subst he
+  exact ⟨w, hw⟩
 
 /-- A foreign label that is a name the units define is erased. -/
 theorem erased_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {j : Nat}
@@ -670,6 +779,30 @@ theorem keptOf_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign e
   simp only [List.flatMap_map]
   exact flatMap_congr' fun p hp => erase_labels_foreign hO hF hc hp
 
+/-- The labels the link keeps of our components are distinct: a label
+of two of them is a common object's, kept by the winner only. -/
+theorem keptOurs_nodup (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) :
+    (keptOf (ours ++ foreign) ours 0).Nodup := by
+  unfold keptOf
+  refine nodup_flatMap_zipIdx (fun i c hc => ?_) (fun i j c c' hij hc hc' x hx hx' => ?_)
+  · exact (comp_kept_sub _ i c).nodup (hO.labelsNodup c (List.mem_of_getElem? hc))
+  · have hmem : ∀ {k : Nat} {c : Link.Component}, x ∈ (c.pieces.map fun p => Link.erase (ours ++ foreign) k p c).flatMap
+        Link.Piece.labels → x ∈ c.labels ∧ Erased (ours ++ foreign) k c x = false := by
+      intro k c h
+      obtain ⟨q, hq, hxq⟩ := List.mem_flatMap.mp h
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
+      obtain ⟨hl, he⟩ := mem_erase_labels.mp hxq
+      exact ⟨List.mem_flatMap.mpr ⟨p, hp, hl⟩, he⟩
+    obtain ⟨hl, he⟩ := hmem hx
+    obtain ⟨hl', he'⟩ := hmem hx'
+    obtain ⟨d, hd, hn, -⟩ := hO.labelsShared i j c c' (Nat.ne_of_lt hij) hc hc' x hl hl'
+    obtain ⟨d', hd', hn', -⟩ := hO.labelsShared j i c' c (Nat.ne_of_gt hij) hc' hc x hl' hl
+    obtain ⟨w, hw⟩ := kept_winner hc hd hn he
+    obtain ⟨w', hw'⟩ := kept_winner hc' hd' hn' he'
+    rw [hw] at hw'
+    cases hw'
+    omega
+
 /-- The labels of the placed pieces are distinct. -/
 theorem placed_labels_nodup (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) :
     ((placedPieces (ours ++ foreign)).flatMap Link.Piece.labels).Nodup := by
@@ -678,7 +811,7 @@ theorem placed_labels_nodup (hO : OursOk units ours) (hF : ForeignFor units fore
     unfold placedPieces keptOf
     rw [List.flatMap_assoc, List.zipIdx_append, List.flatMap_append, Nat.zero_add]
   rw [he, keptOf_foreign hO hF, List.nodup_append]
-  refine ⟨(keptOf_sub _ ours 0).nodup hO.labelsNodup, hF.labelsNodup, ?_⟩
+  refine ⟨keptOurs_nodup hO hF, hF.labelsNodup, ?_⟩
   intro l hl l' hl' heq
   subst heq
   obtain ⟨c, hc, hlc⟩ := List.mem_flatMap.mp ((keptOf_sub _ ours 0).subset hl)
@@ -809,9 +942,9 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign e
   obtain ⟨i, c', p, hc', hp', hk, hl, hne, hsz⟩ : ∃ i c' p, (ours ++ foreign)[i]? = some c' ∧ p ∈ c'.pieces ∧
       (p.kind = .data ∨ p.kind = .bss) ∧ x.1 ∈ p.labels ∧ Erased (ours ++ foreign) i c' x.1 = false ∧
       ∀ d ∈ p.dirs, ∀ l, d.directive = .label l → d.size = 0 := by
-    rcases hO.writable c hc x hx with ⟨c', hc'm, p, hp', hk, hl⟩ | hw
-    · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc'm
-      exact ⟨i, c', p, ours_idx hi, hp', hk, hl, not_erased_ours hO hF hi _, hO.labelSize c' hc'm p hp'⟩
+    rcases hO.writable c hc x hx with ⟨i, c', hi, p, hp', hk, hl, hfst⟩ | hw
+    · exact ⟨i, c', p, ours_idx hi, hp', hk, hl, not_erased_first hO hF hi hfst,
+        hO.labelSize c' (List.mem_of_getElem? hi) p hp'⟩
     · have hfs := foreign_of_writable hw
       have hnd := not_defined_of_foreign hfs
       obtain ⟨c₀, hc₀, d₀, hd₀, hn₀⟩ := hF.defines _ hfs
@@ -934,7 +1067,7 @@ theorem link_ok {units : List (Opts × LeanCFrontend.Ast.Program)} {ours foreign
       obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc
       refine ⟨(false, d), ⟨d.name, List.mem_eraseDups.mpr (List.mem_map.mpr
         ⟨d, List.mem_flatMap.mpr ⟨c, List.mem_append_left _ hc, hd⟩, rfl⟩), ?_⟩, ?_⟩
-      · rw [winner_ours hO hF hi hd]
+      · rw [winner_ours hO hF hi hd (by rw [hO.weakCommon c hc d hd, hO.funcStrong c hc d hd hfn])]
         simp [ours_idx hi, hO.notForeign c hc]
       · simp [hfn]
   simp only [List.isEmpty_iff, List.append_eq_nil_iff]

@@ -385,7 +385,8 @@ theorem comp_defs (h : emit o m al = .ok obj) : (obj.toObject.component b).defs 
     ((m.funcs.zipIdx.map fun q => (q.1, emitFunc o (funcNames m) q.2 q.1 (al q.1))).filter (!·.1.name.internal)).map
       (fun x => ({ name := x.1.name.name, func := true, size := (x.2.map dirSize).sum } : Link.SymDef)) ++
     ((uDefined m).filter (!·.1.name.internal)).map
-      (fun x => ({ name := x.1.name.name, func := false, size := x.1.size } : Link.SymDef)) := by
+      (fun x => ({ name := x.1.name.name, weak := x.1.common, func := false, size := x.1.size,
+        common := x.1.common } : Link.SymDef)) := by
   show obj.defs = _
   rw [(emit_fields h).2.1]; rfl
 
