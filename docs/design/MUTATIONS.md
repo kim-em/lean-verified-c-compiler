@@ -9,7 +9,7 @@ regression tests must catch. `scripts/mutation-check.sh` does this.
 The mutations change trusted code only (`trusted` in
 `scripts/mutation_check.py`): the specification (`VerifiedCCSpec/`: the C
 semantics, the intake's checks, the x86-64 model, linking and the open
-loader assumption), the pinned frontend it includes (`LeanCFrontend`), and the
+loader assumption), the pinned frontend it includes (`LeanCFrontend`), the driver (`Driver/`), and the
 linked-image check (`VerifiedCC/Target/ImageCheck.lean`, `ImageUnits.lean`,
 `LinkCheck.lean`, `Elf.lean`, `Disasm.lean`; docs/TRUST.md, *Trusted tooling outside the
 specification*). For that code the regression tests are the only check
@@ -17,14 +17,20 @@ that the models say what C17 and x86-64 say: no proof can tell a wrong
 definition from a right one, so a test that no bug fails would leave a
 wrong model unnoticed. The compiler (the IRs, the lowering, the backend,
 the bridge) is covered by the proofs against those models, and by its
-regression tests, which stay as ordinary tests. The driver is outside
-the mutation scope: its trusted parts (docs/TRUST.md: its IO, the unit
-records, the staging and publication of outputs, and the adapters that
-choose the image check's input, `CUnit.unitOfObj` and
-`CheckImage.postLink`) are not proved, and are covered by their
-regression tests (tests/lean/DriverTests.lean, `tests/link-image.sh`,
-`tests/run.sh`), not by mutations. The mutations of everything outside
-the scope were removed (1090 mutations before, 712 after).
+regression tests, which stay as ordinary tests. The driver (`Driver/`)
+is in the scope (issue #1171): its trusted parts (docs/TRUST.md: its
+source refusals, its IO, the unit records, the staging and publication
+of outputs, and the adapters that choose the image check's input,
+`CUnit.unitOfObj` and `CheckImage.postLink`) are mostly not proved, so,
+as for the models, a regression test that no bug fails would leave a
+wrong refusal unnoticed. The mutations registered so far are of its
+source scans, in *The driver's refusals*; the rest of the driver keeps
+its existing checks (its proofs, such as `CLinkCheck`'s soundness and
+`CUnit`'s equations, and its regression tests:
+tests/lean/DriverTests.lean, `tests/link-image.sh`, `tests/run.sh`).
+The mutations of everything outside the scope were removed (1090
+mutations before, 712 after), the driver's among them, before the
+driver was added to it.
 `scripts/mutation_trim.py` removes any mutation of another file, with its
 rows and sections here, and `tests/mutation_check_test.py` fails if one is
 listed.
@@ -7911,26 +7917,31 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
 | `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass 23 arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
 
-## Function pointers in the intake (fn-ptr F3a)
+## Function pointers in the intake (fn-ptr F3a, F3b-i, F3b-ii)
 
 Registered, run once locally before the merge (the merge policy runs
 mutations weekly on the hosted runner, never on the merge path).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `fnptr-member-node` | Frontend/Slice | checkExpr (.member): a member access of a type holding a pointer to a function is admitted (fn-ptr F3b's) | tests/lean/IntakeTests `fnptr_member_node` | not measured |
-| `fnptr-member-init` | Frontend/Slice | checkInitStep: an initialiser storing a pointer to a function into a member is admitted | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-init-null` | Frontend/Slice | nullConstE: an integer constant expression other than a literal (`(long)0`) is not recognised, so a member initialised to it is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-init-void-null` | Frontend/Slice | nullConstE: `(void *)0` is not recognised, so a member initialised to it is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-init-any-ptr` | Frontend/Slice | nullConstE: any nullToPointer conversion is taken, `(void *)(void *)0` (#1121) included | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-static` | Frontend/Slice | StaticInit.fnMember: a structure's members are not taken as members, so a static initialiser storing a pointer to a function into one is admitted | tests/lean/IntakeTests `fnptr_member_static` | not measured |
-| `fnptr-sig-ok` | Frontend/Slice | Ty.fnSigOk: a function type may take a pointer to a function (fn-ptr F3b's) | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
-| `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion from or to a function pointer is admitted | tests/lean/IntakeTests `fnptr_conv_refused` | not measured |
-| `fnptr-sig-ty` | Frontend/Slice | checkSigTy: a parameter or result holding a function pointer is admitted | tests/lean/IntakeTests `fnptr_sig_refused` | tests/intake/reject/fnptr-param.c; not measured |
+| `fnptr-twin-tag` | Frontend/Slice | compTwin: two entries of one tag are twins only with the same member data | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
+| `fnptr-twin-untagged` | Frontend/Slice | compTwin: two untagged entries are never twins, complete or not | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
+| `fnptr-twin-site` | Frontend/Slice | CType.fnTwin?: an entry a function type names counts only outside a function type | tests/lean/IntakeTests `fnptr_twin_site` | not measured |
+| `fnptr-twin-size` | Frontend/Slice | compTwin: two complete untagged entries are twins only of one size | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
+| `fnptr-twin-union` | Frontend/Slice | compTwin: two complete untagged unions are twins only with their members in one order | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
+| `fnptr-twin-callee` | Frontend/Slice | ExprNode.twin?: an indirect call's callee is not walked | tests/lean/IntakeTests `fnptr_twin_expr` | not measured |
+| `fnptr-twin-stmt` | Frontend/Slice | twinStmt: an expression statement is not walked | tests/lean/IntakeTests `fnptr_twin_expr` | not measured |
+| `fnptr-param-plain` | Frontend/Slice | QualType.sliceParams?: a function type of the slice may have a qualified parameter | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
+| `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion between two function pointers is refused | tests/lean/IntakeTests `fnptr_conv` | not measured |
+| `fnptr-ptr-conv-mixed` | Frontend/Slice | ptrToPtrConv: a conversion between a function pointer and void * is admitted | tests/lean/IntakeTests `fnptr_conv` | not measured |
+| `fnptr-addr-type` | Frontend/Slice | checkNode: &f may be at a pointer to another function type | tests/lean/IntakeTests `fnptr_addr_type` | not measured |
 | `fnptr-callee-bound` | Frontend/Slice | checkCallee: a call through a function pointer may have any number of parameters | tests/lean/IntakeTests `fnptr_callee_checked` | not measured |
 | `typed-fnptr-callee` | Frontend/Typed | calleeCompat: a call through a function pointer may be through another function type | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
 | `typed-fnptr-callee-bound` | Frontend/Typed | calleeCompat: a call through a function pointer may have any number of parameters | IR/Lc/LowerTests `typed_fnptr_callee_bound` | not measured |
 | `typed-isptr-fn` | Frontend/Typed | isPtr: a function pointer is an object pointer (arithmetic and relational comparison on it) | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
+| `typed-ptrptr-fn` | Frontend/Typed | node': a function pointer converts to any type (the destination unchecked, void * included) | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
+| `typed-addrof-fn` | Frontend/Typed | node': &f may be at a pointer to another function type | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
+
 ## Parameters and arguments per register class (floats S2b2b, #692, F16)
 
 `Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` count a
@@ -8477,3 +8488,43 @@ guard (`noLocalCommon`) that replaced `noCommon`, and the mutations of
 | `m53-obj-common-align` | Target/X64/Obj | SymDef.FormModels: a common's alignment need not be the definition's | Target/ObjModelsTests `common_align_rejected` | not measured |
 | `m53-obj-common-size` | Target/X64/Obj | SymDef.Models: a common's size need not be the definition's | Target/ObjModelsTests `common_size_rejected` | not measured |
 | `m53-obj-form-mixed` | Target/X64/Obj | SymDef.FormModels: a regular definition may model a common symbol | Target/ObjModelsTests `form_regular_vs_comm` | not measured |
+
+## The driver's refusals (issue #1171)
+
+The driver refuses, before lowering, units its source scans find
+outside what lean-cc supports (docs/TRUST.md, the driver's refusals):
+constructs the pinned frontend translates differently from GCC or folds
+without checking, or once did and the driver still refuses
+conservatively (`CaseRange`, `AlignofComma`); attributes GCC honours
+and the frontend discards (`PlacementAttr`, `NoreturnAttr`, `VisAttr`);
+a second elaboration that fails closed when it cannot be completed
+(`Overflow`); and function addresses that the code model or the link
+cannot give their C meaning (`FnAddr`). Each mutation in the table
+changes one scan so that a construct it refused gets through, except
+`drv-folded-rem-compound`, `drv-fnaddr-direct-callee`,
+`drv-fnaddr-static`, `drv-fnaddr-declared-only` and
+`drv-fnaddr-link-defined`, which refuse what the scan accepted. Each is
+killed by the scan's case in tests/lean/DriverTests.lean. The
+function-address scans were tested through the driver's entry points
+(tests/run.sh, tests/driver/frozen-ast.sh, the differential harness),
+but no Lean declaration tested them directly, so `fn_addr_scans` was
+added for their mutations. The scans of `Driver/GnuFold.lean` get their mutations once the
+change in flight there has landed. Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `drv-case-range-ellipsis` | Driver/CaseRange | CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range | tests/lean/DriverTests `case_ranges` | not measured |
+| `drv-bool-init-ident` | Driver/BoolInit | BoolInit.boolOk: an identifier is on the `_Bool` initialiser allowlist | tests/lean/DriverTests `bool_init_ptrs` | not measured |
+| `drv-folded-rem-compound` | Driver/FoldedRem | FoldedRem.exprRems: a kept `%=` node is not recorded, so its token is refused as folded | tests/lean/DriverTests `folded_rems` | not measured |
+| `drv-alignof-comma-group` | Driver/AlignofComma | AlignofComma.group: a comma inside the operand's parentheses is not found | tests/lean/DriverTests `alignof_comma_scan` | not measured |
+| `drv-overflow-incomplete` | Driver/Overflow | Overflow.overflowIn: when the second pass reports no `const.overflow`, an error the first pass did not report counts as clean, not incomplete | tests/lean/DriverTests `overflow_fail_closed` | not measured |
+| `drv-vol-designator-comma` | Driver/VolInit | VolInit.designatorAt: a designator after a `,` is not found, only one after a `{` | tests/lean/DriverTests `vol_designators` | not measured |
+| `drv-placement-noinit` | Driver/PlacementAttr | PlacementAttr.refused?: a written `noinit` attribute is not refused (the table, and so the query refusal, unchanged) | tests/lean/DriverTests `placement_attrs` | not measured |
+| `drv-noreturn-conflict-pure` | Driver/NoreturnAttr | NoreturnAttr.scan: a written `pure` attribute is not taken to conflict with `noreturn` (`conflicting`, and so the feature-query answers, unchanged) | tests/lean/DriverTests `noreturn_attrs` | not measured |
+| `drv-noreturn-builtins` | Driver/NoreturnAttr | NoreturnAttr.builtinRefusals: a noreturn function named as a GCC built-in with a conflicting attribute is not refused | tests/lean/DriverTests `noreturn_builtins` | not measured |
+| `drv-vis-gnu-spelling` | Driver/VisAttr | VisAttr.visEntry: the `__visibility__` spelling is not a visibility attribute | tests/lean/DriverTests `visibility_attr_guard` | not measured |
+| `drv-fnaddr-direct-callee` | Driver/FnAddr | FnAddr.nodeAddrs: the callee of a direct call counts as an address taken | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-static` | Driver/FnAddr | FnAddr.externalFns: a static function counts as one with external linkage | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-declared-only` | Driver/FnAddr | FnAddr.externalFns: a function with external linkage that the unit defines counts as one it only declares | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's are, by the body walk) | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |

@@ -180,7 +180,7 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
     | none =>
       rw [hco] at hobj
       simp only at hobj
-      cases hfp : Slice.CType.fnPtrHeld v.type.ty
+      cases hfp : Slice.CType.fnTyOut v.type.ty
       rotate_left
       · rw [hfp] at hobj; simp [reject_ne] at hobj
       rw [hfp] at hobj
@@ -269,7 +269,7 @@ theorem param_slice {T : Target} {P : Program} (hP : NoLinked P) {a : CType} {q 
     split at hvs
     · exact hvs
     · cases hvs
-  have e := compat_erase hP a ⟨by rw [fnPtrHeld_compat hc]; exact hqs.1, .inr (.inl hva)⟩ hqs hc
+  have e := compat_erase hP (.inr (.inl hva)) hqs hc
   rw [he] at e
   exact slice_eq_of_erase (slice_quals' hvs) hqq e
 
@@ -345,10 +345,8 @@ theorem params_slice {T : Target} {P : Program} {cs : Array Composite} (hP : NoL
       (fun q h => hq q (by simp [h]))
     refine ⟨⟨h1.1, ih.1⟩, ⟨h1.2, ih.2.1⟩, ?_, ih.2.2⟩
     have := hq q (by simp)
-    have hfp : Slice.CType.fnPtrHeld pa.var.type.ty = Slice.CType.fnPtrHeld q.ty := by
-      rw [← fnPtrHeld_erase, ← he pa (by simp), fnPtrHeld_erase, fnPtrHeld_compat (hc (pa, q) (by simp))]
     unfold ParTy Typed.sigTyOk at this ⊢
-    rw [h1.1, h1.2, hfp]; exact this
+    rw [h1.1, h1.2]; exact this
   | [], _ :: _, hl, _, _, _, _, _ | _ :: _, [], hl, _, _, _, _, _ => by simp at hl
 
 /-! ### Function definitions -/

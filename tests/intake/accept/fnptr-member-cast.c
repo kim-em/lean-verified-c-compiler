@@ -9,9 +9,11 @@
    stored members back as members (and calls the union's), and the tag
    beside one. The first-member conversion may also be used inline, on a
    pointer a call returns (`(*(F *)get_s())(41)`, `Slice.goodPun`); the
-   offset form is held in an `F *` first (inline, it is `slice.pun`). A member access (`s->cb`), aggregate
-   assignment and definitions of these types stay refused until fn-ptr
-   F3b. */
+   offset form is held in an `F *` first (inline, it is `slice.pun`). F3a
+   refused a member access (`s->cb`), aggregate assignment and
+   definitions of these types, hence the object pointer; F3b-i admits
+   them for an admitted member type, and a structure copy under
+   `Slice.copyOk` (accept/fnptr-member-access.c, accept/fnptr-sig.c). */
 typedef int (*F)(int);
 struct S;
 union U;

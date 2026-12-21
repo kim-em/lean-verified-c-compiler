@@ -51,12 +51,6 @@ theorem RC.sub {r : Result} {l l' : List String} (h : RC r l) (hs : ∀ s ∈ l'
 theorem RC.reject {id : String} {loc : SrcPos} {msg : String} (l : List String) : RC (reject id loc msg) l :=
   fun h => nomatch h
 
-theorem RC.cmpR {loc : SrcPos} {a b : Expr} {r : Result} {l : List String} (h : RC r l) :
-    RC (checkCmpR loc a b r) l := by
-  unfold checkCmpR; split
-  · exact RC.reject l
-  · exact h
-
 theorem RC.rejectApp {id : String} {loc : SrcPos} {msg : String} {a : Result} (l : List String) :
     RC (Slice.reject id loc msg ++ a) l :=
   fun h => by rw [VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at h; cases h
@@ -206,7 +200,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .arith _ k a b _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
     cases fl <;> exact RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .cmp _ k a b _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
-    cases fl <;> exact RC.app (RC.skip (expr_rc a)) (RC.cmpR (expr_rc b))
+    cases fl <;> exact RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrAdd a b _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrDiff a b _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .logAnd a b, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
@@ -225,7 +219,17 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .cond a b d, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ =>
     RC.app (RC.app (expr_rc a) (expr_rc b)) (expr_rc d)
   | .deref e _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.skip (expr_rc e)
-  | .addrOf e, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => by simp only [checkNode]; exact RC.skip (expr_rc e)
+  | .addrOf (.mk n t c' l'), _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+    simp only [checkNode]
+    split
+    · -- Of a function designator (fn-ptr F3b-i), as a decay's operand.
+      refine RC.skip ?_
+      cases n
+      case deref q sb _ _ =>
+        simp only [checkFnDesignator]
+        exact RC.sub (expr_rc q (fl := fl)) (by simp [C.nodeRefs, C.exprRefs])
+      all_goals exact RC.sub (fnDesig_rc _ _ _ (fun _ _ _ _ _ h => by cases h)) (by simp [C.nodeRefs])
+    · exact RC.skip (RC.sub (expr_rc _) (by simp [C.nodeRefs]))
   | .member e _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.skip (expr_rc e)
   | .bitField _ _ _, _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .compoundAssign _ k a b _ _ _ _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
@@ -319,7 +323,7 @@ theorem stepListRefs_eq : ∀ l : List InitStep, C.stepListRefs l = l.flatMap st
   | .string _ _ _ :: l => by simp [C.stepListRefs, stepRefs, stepListRefs_eq l]
 
 theorem step_rc (loc : SrcPos) {fl : Bool} : ∀ st : InitStep, RC (checkInitStep loc st fl) (stepRefs st)
-  | .store _ e => RC.skipR (RC.skip (expr_rc e))
+  | .store _ e => RC.skip (expr_rc e)
   | .zero _ => RC.nil _
   | .string _ _ _ => RC.nil _
 
@@ -464,7 +468,7 @@ theorem global_rc (g : GlobalVar) {fl : Bool} (hd : (g.status == .declaration) =
     rw [← Array.foldl_toList]
     have hf := RC.foldl DataItem.refs addrRefs dataItem_rc i.flat.toList ok [] (RC.nil _)
     simp only [List.nil_append] at hf
-    refine RC.sub (RC.app (RC.skipR (RC.skipR (RC.skipR (RC.skipR (staticInit_rc g.loc i.typed))))) hf) ?_
+    refine RC.sub (RC.app (RC.skipR (RC.skipR (RC.skipR (staticInit_rc g.loc i.typed)))) hf) ?_
     intro s hs
     rcases List.mem_append.1 hs with hs | hs
     · exact List.mem_append_right _ hs

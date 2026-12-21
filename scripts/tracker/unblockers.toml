@@ -396,7 +396,7 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 
 # An identity cast of a function pointer to its own type (`(F)f`, after
 # the decay), which #808, admitting the identity casts of object
-# pointers, left refused, as fn-ptr F3b does: fn-ptr's, once (not also
+# pointers, left refused, as fn-ptr F3b-i does: fn-ptr's, once (not also
 # for the quoted type).
 [[rule]]
 code = "slice.conv"
@@ -404,37 +404,77 @@ match = "an identity cast of a pointer to a function"
 unblocker = "fn-ptr"
 alone = true
 
-# fn-ptr F3b's refusals name it ("... outside the slice until fn-ptr
-# F3b"): function-pointer parameters and results, variadic arguments
-# holding one, conversions between function pointers, '(void *)0'
-# against one given as 'pointerToPointer' (historical: since #887's pin
-# the frontend converts it by 'nullToPointer', admitted, and only another
-# frontend's output still meets this message),
-# '&f', and a member access or member initialiser holding one
-# (Slice.checkExpr's .member, checkInitStep, StaticInit.fnMember).
+# A pointer to a function type without a prototype, as the only reason
+# (Slice.fnSigWhy names every parameter or result outside the slice, and
+# Slice.fnPtrTyMsg the type of a node using a member of such a type): the
+# functions entry's alone, ahead of fn-ptr's rules. With another reason
+# (a variadic signature, a second blocker), the rules below credit it
+# first and functions is added as well.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
-match = "until fn-ptr F3b"
-unblocker = "fn-ptr"
-
-# A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
-# signature): an unprototyped one is functions'; a variadic one, and one
-# whose signature holds a type outside the slice, fn-ptr's (that type's
-# own unblocker, a float say, is added by its quoted-type rule).
-[[rule]]
-code = "slice.type"
-match = "points to a function type without a prototype"
+match = "^(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*the function's signature holds a type outside the slice).*points to a function type without a prototype"
 unblocker = "functions"
 
 # A pointer to a qualified function type (`const FT *` of a typedef'd
 # function type): undefined in C17 (6.7.3p9), which GCC accepts with a
-# pedantic warning, so gnu-ext's alone; no fn-ptr stage lifts it.
+# pedantic warning, so gnu-ext's; no fn-ptr stage lifts it. Alone when it
+# is the only reason (also through a conversion between function pointer
+# types, a member or an object of a structure holding one, nested in a
+# signature included: Slice.fnQualWhy); beside another reason (a
+# variadic or unprototyped signature, Slice.fnQualWhy names
+# both), gnu-ext is added by the also-rule below and the other reason's
+# rules credit theirs.
 [[rule]]
-code = "slice.type"
-match = "points to a qualified function type"
+code = ["slice.conv", "slice.member", "slice.expr", "slice.init", "slice.type"]
+match = "^(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*without a prototype)(?!.*the function's signature holds a type outside the slice).*points to a qualified function type"
 unblocker = "gnu-ext"
 alone = true
 
+[[rule]]
+code = ["slice.conv", "slice.member", "slice.expr", "slice.init", "slice.type"]
+match = "points to a qualified function type"
+unblocker = "gnu-ext"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
+match = "points to a function type without a prototype"
+unblocker = "functions"
+also = true
+
+# The twin refusal (fn-ptr F3b-ii, decision-72 case 2; Slice.checkTwins):
+# a function type naming a structure or union with a twin in the unit.
+# fn-ptr's, the coordinator's routing; a d72 unblocker of its own only if
+# a tracker program reaches it.
+[[rule]]
+code = "slice.fnptr-twin"
+unblocker = "fn-ptr"
+
+# '&*' of a call returning a pointer, to a function or to an object (C17
+# 6.5.3.2p3 cancels '&*' for either), refused until the semantics cancels
+# '&*' before the dereference (#908, c17-162), ahead of the generic rules:
+# fn-ptr's.
+[[rule]]
+code = "slice.expr"
+match = "outside the slice until the semantics cancels '&\\*' before the dereference"
+unblocker = "fn-ptr"
+alone = true
+
+# A conversion between two pointers to function types, defined by C17
+# (6.3.2.3p8), one of whose function types is outside the slice: that
+# type's (fn-ptr's: a variadic one; the type rules add another
+# owner the quoted types name), not void-ptr's; not where the only reason
+# is an array's shape in the signature (aggregates').
+[[rule]]
+code = "slice.conv"
+match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice))).*between two pointers to function types, one of them a function type outside the slice"
+unblocker = "fn-ptr"
+
+# A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
+# signature): a variadic one, and one whose signature holds a type
+# outside the slice, are fn-ptr's (that type's own unblocker, a float
+# say, is added by its quoted-type rule); an unprototyped one is
+# functions' (the rules at the top of this table).
 [[rule]]
 code = "slice.type"
 match = "points to a variadic function type|the function's signature holds a type outside the slice"
@@ -469,7 +509,7 @@ unblocker = "fn-ptr"
 
 # The restricted features a quoted type can name, each an unblocker of its
 # own whatever the first match: a diagnostic of the intake whose quoted
-# type names one needs its unblocker too. Only the four codes whose
+# type names one needs its unblocker too. Only the codes whose
 # messages quote types (QualType.show in Slice.lean) take these rules, and
 # they read only the types those messages quote (`type`), not the names
 # (a local 'x́__int128' or 'cache$__int128') or pragma text they also
@@ -477,13 +517,13 @@ unblocker = "fn-ptr"
 # not complex (PLAN.md, Language scope); the floating and complex
 # patterns leave it, and double _Complex, to their own rules.
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 also = true
@@ -494,25 +534,25 @@ also = true
 # (Codex #1016 rounds 3 and 4). The trailing floating variadic argument
 # (#868) is a first match, below.
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\bvolatile\\b"
 unblocker = "volatile"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\ban enumerated type\\b"
 unblocker = "enums-abi"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\baligned\\("
 unblocker = "attributes"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
 also = true
@@ -520,12 +560,13 @@ also = true
 # Not where the function type is the slice's and something else about
 # the pointer (a qualifier, an alignment, an array of arrays) is refused
 # (Slice.fnPtrTyMsg), which has its own unblocker; nor where it is
-# unprototyped, the functions entry's (the other `also` rules still
+# unprototyped, the functions entry's, or its signature's only reason is
+# an array's shape, the aggregates entry's (the other `also` rules still
 # add their unblockers beside it).
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
-match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype|points to a qualified function type))"
+match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype|points to a qualified function type))(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice)))"
 unblocker = "fn-ptr"
 also = true
 
@@ -540,7 +581,7 @@ also = true
 # printed type names no length, so a zero-length or incomplete array of a
 # restricted element is credited to that element alone: #666.)
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
 unblocker = "aggregates"
 also = true
@@ -635,11 +676,15 @@ type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
 # Not where the function type is the slice's (Slice.fnPtrTyMsg): the
-# rules below find what else is refused (an array of arrays, say).
+# rules below find what else is refused (an array of arrays, say); nor
+# where its signature's only reasons are arrays' shapes or element types
+# (Slice.fnSigWhy: "of a shape outside the slice", "whose element type is
+# outside the slice"), at any nesting level, the aggregates entry's or the
+# element's owner's.
 [[rule]]
 code = "slice.type"
 type = "function type"
-match = "^(?!.*though its function type is the slice's)"
+match = "^(?!.*though its function type is the slice's)(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice)))"
 unblocker = "fn-ptr"
 
 # long double (PLAN.md, Language scope: not supported) and __int128 (the

@@ -228,7 +228,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           rw [hS.prog] at hpt
           have hS' := subobject_pathType path.toList ty hsub hpt
           subst hS'
-          obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨hc.1.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
+          obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨hc.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
           have hpv : ValTy sty := by
             rcases hcond.1 with h | h
             · exact .inr (.inl h)
