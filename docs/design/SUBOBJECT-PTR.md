@@ -2337,13 +2337,15 @@ Then, in this order:
    | 1 | the element (array named) | unit, frozen replay | declared or extra elements | char, scalar | refused (N7, N8; 6.7.3p6) |
    | 2 | the element | `objEnv` | the same | char, scalar | refused under both startup views |
    | 3 | enclosing structure, union member, whole object | unit, frozen | padding where elements may lie | char | 3c's (writable padding) |
-   | 4 | the same | unit, frozen | the same | wider scalar, `*(int *)((unsigned char *)&s + offsetof(struct F, a)) = 0` | 3c's: resolution from the anchor selects no flexible element |
+   | 4 | the same | unit, frozen | the same | wider scalar, `*(int *)((unsigned char *)&s + offsetof(struct F, a)) = 0` | 3c's: resolution from the anchor selects no flexible element. This is an interior-offset control; the discriminator is at the same address: GNU `union U { struct F { const int a[0]; } s; int raw[4]; } u` at level 0, `*(int *)(void *)&u.s = 1` (no element anchor) against `*(int *)u.s.a = 1` (the array named: refused) |
    | 5 | the same | unit, frozen | the declared array's own elements (`[1]`, `[N]`) | char, scalar | refused (N7): a member object |
-   | 6 | the same | `objEnv` | the foreign rule's arrays | char, scalar | 3c's |
+   | 6 | the same | `objEnv` | the foreign rule's arrays | char, scalar | the uncertain element witnesses are dropped and the enclosing object's inherited qualifiers kept: no `const` refusal, and a `volatile struct F s` anchor still makes a byte access through a non-volatile lvalue refused (N8), beside an unqualified control |
    | 7 | a union member | any | past the member structure's `sizeof`, inside the union | char, scalar | outside the anchor: case 2, 3c over every alternative |
    | 8 | any | untyped (`malloc`, `alloca`) | any | any | not declared: 3c and 3d; `*(char *)&p->a[0] = 1` is defined (6.7.3p6 is about objects defined `const`) |
-   | 9 | any | any | past the flexible end or the block | any | N2 or the block check, before any qualifier |
-   | 10 | a typed aggregate copy | any | the flexible tail | aggregate | the anchor's `Sub` test over its `sizeof` bytes, the tail ignored (a non-`const` `union W { struct F s; unsigned char raw[16]; }` copy over `const` elements in padding is defined); `memcpy` keeps 3c and 3d | A typed aggregate access is judged by the
+   | 9 | any | any | past the flexible end | any | with the bound retained, N2 before any qualifier; through a widened pointer (R1) still inside the block, outside the anchor: case 2 and 3c (`((unsigned char *)&u.in.f.a[0])[k]` past `u.in` inside the outer union); past the block, the block check |
+   | 10 | a typed aggregate copy | any | the flexible tail | aggregate | the anchor's `Sub` test over its `sizeof` bytes, the tail ignored: an assignment of `union W { struct F s; unsigned char raw[16]; }` with a `volatile char a[]` tail is judged by `W`'s own qualifiers; with a `const char a[]` tail the assignment is a constraint violation (6.3.2.1p1, 6.5.16p2), pinned as the frontend's refusal, and its byte copy by `memcpy` keeps 3c and 3d |
+
+   A typed aggregate access is judged by the
    anchor's `Sub` test above, not per byte. A one-byte write through
    `(unsigned char *)&u.x` for `union { const int x; int y; } u` is
    therefore undefined (N7), though the touch is `repr`.
@@ -2490,7 +2492,9 @@ What the semantics licenses, once S2b's bounds hold in C and in the IR:
   requires.
 - **SROA.** A slot may be split into one slot per part only when:
   - no volatile access to the slot is reachable, or the split keeps the
-    address of every `Event.vol` it produces;
+    address of every `Event.vol` it produces, and every pointer value
+    such an event carries (`out = &s.b` for `int *volatile out`; OPT
+    section 6's event equality);
   - the parts are a disjoint partition of its bytes in every alternative:
     a union, and any aggregate with overlapping alternatives, stays one
     region;
