@@ -37,6 +37,7 @@ import math
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -61,6 +62,12 @@ SETS = {"index": list(PINNED.INDEX), "full": list(PINNED.FULL)}
 PINNED_SCHEMA = "lvcc-bench-pinned/1"
 # The errors of an API request: the request, its transport or its body.
 TRANSPORT = (urllib.error.URLError, ValueError, OSError, http.client.HTTPException)
+
+# The whole fetch's time: an API that answers the runs list but times out
+# on each run's jobs (120 s a request, up to 120 runs) would otherwise hold
+# the tracker job past its timeout, never reaching the sample fallback.
+# Past it, no request is made: the runs already read stand.
+BUDGET_S = 900
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
@@ -357,9 +364,23 @@ def dated_candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
         yield rid_, aid_, t
 
 
-def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
+def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr), budget=BUDGET_S,
+          clock=time.monotonic):
     """Writes the chosen runs' files under OUT; returns the results files'
-    paths, the full set's first."""
+    paths, the full set's first. No request is made BUDGET seconds after
+    the first: each later one fails (TimeoutError), so the search ends with
+    the runs already read."""
+    end = clock() + budget
+    spent = []
+
+    def get_(path, raw=False):
+        if clock() > end:
+            if not spent:
+                spent.append(path)
+                log(f"fetch_pinned: the fetch's {budget} s are spent; no further run is read")
+            raise TimeoutError(f"the fetch's {budget} s are spent")
+        return get(path, raw=raw)
+
     chosen = []
     # The directory OUT names, not one it leads to: trailing separators and
     # "." components removed (not "..", which names another directory).
@@ -372,9 +393,9 @@ def fetch(repo, out, get=http_get, log=lambda m: print(m, file=sys.stderr)):
         last = t
     if os.path.islink(last or out):
         raise ValueError(f"{out} is a symlink")
-    for rid, aid, at in dated_candidates(repo, get, log=log):
+    for rid, aid, at in dated_candidates(repo, get_, log=log):
         try:
-            files = unpack(get(f"/repos/{repo}/actions/artifacts/{aid}/zip", raw=True))
+            files = unpack(get_(f"/repos/{repo}/actions/artifacts/{aid}/zip", raw=True))
             prov = check_artifact(files, f"{SERVER}/{repo}/actions/runs/{rid}")
         except TRANSPORT + (KeyError, TypeError, AttributeError, zipfile.BadZipFile, zlib.error, EOFError,
                             NotImplementedError, RuntimeError, OverflowError) as e:

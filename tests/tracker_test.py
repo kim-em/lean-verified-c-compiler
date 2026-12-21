@@ -7607,6 +7607,46 @@ check("fetch_pinned: a newest artefact with a results file the generator cannot 
       all({os.path.basename(os.path.dirname(x_)) for x_ in v_} == {"11"} for v_ in fp_enc_paths_.values())
       and any("run 12: skipped (gcc-O1.json: begins with a byte-order mark)" in l_ for l_ in fp_enc_log_)
       and any("run 12: skipped (gcc-O1.json: not UTF-8" in l_ for l_ in fp_enc_log_))
+# An API that lists the runs but times out on every run's jobs: the fetch
+# stops requesting once its budget is spent (a clock 60 s on per request),
+# and the page falls back to the sample set; the runs read before stand.
+class FpClock_:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+fp_clk_, fp_calls_, fp_blog_ = FpClock_(), [], []
+
+
+def fp_slow_(ok_runs_):
+    base_ = fp_api_([fp_run_(i_, f"2026-12-{i_:02d}") for i_ in range(1, 29)], {i_: fp_ok_ for i_ in ok_runs_},
+                    {i_: fp_art_(i_, 100 + i_) for i_ in ok_runs_},
+                    {100 + i_: fp_zip_(fp_files_("index", "s")) for i_ in ok_runs_})
+
+    def get_(path_, raw=False):
+        fp_calls_.append(path_)
+        fp_clk_.t += 60
+        m_ = re.search(r"/actions/runs/(\d+)/jobs", path_)
+        if m_ and int(m_.group(1)) not in ok_runs_:
+            raise urllib.error.URLError("timed out")
+        return base_(path_, raw)
+    return get_
+
+
+fp_slow_paths_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-slow"), get=fp_slow_(()), log=fp_blog_.append,
+                          budget=600, clock=fp_clk_)
+check("fetch_pinned: a fetch whose API times out on every run makes no request once its budget is spent, and gives "
+      "the sample fallback (no files)",
+      fp_slow_paths_ == [] and len(fp_calls_) <= 11
+      and any("s are spent; no further run is read" in l_ for l_ in fp_blog_))
+fp_clk_.t, fp_calls_[:] = 0.0, []
+fp_slow2_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-slow2"), get=fp_slow_((28,)), log=fp_blog_.append,
+                     budget=600, clock=fp_clk_)
+check("fetch_pinned: the newest index set read before the budget is spent is used",
+      {os.path.basename(os.path.dirname(x_)) for x_ in fp_slow2_} == {"28"} and len(fp_calls_) <= 11)
 # A run re-run while the runs were being read: its newer full set is
 # yielded after an older index set. The full set's files are the newest
 # measurement; the older index set is not read after it.

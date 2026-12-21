@@ -364,7 +364,10 @@ set's, if that run measured only the index set: docs/BENCHMARKS.md,
 workload is read from the last file given that has it, so the nightly
 files take the place of the sample set's where they measured it. If no
 nightly results can be read (none yet, or the API unreachable), the
-workflow warns and the page shows the sample set. A results file
+workflow warns and the page shows the sample set. The fetch makes no
+request 15 minutes after its first (`BUDGET_S`), so an API that answers
+slowly or times out on every run ends the search with the runs already
+read rather than holding the job past its timeout. A results file
 of the nightly run records its commit and workflow run (`source`,
 bench/run.py), and the page shows them beside every file it compares,
 with the file's date: the index lists the files its runtime columns
