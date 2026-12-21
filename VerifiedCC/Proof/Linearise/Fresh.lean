@@ -189,14 +189,14 @@ theorem rel_alloc {us : List Lc.Unit} {i T s} (h : Rel us i T s) {ss body term a
         · exact hs'.disj x (hsub.subset hx) h
         · exact hs'.par x (hsub.subset hx) h
       · obtain ⟨l, fs, t, hseek, hss, hnot⟩ := hg _ hs'.gotos
-        have hB := stmtOK_body hck
+        have hB := body_binders hck
         have hm := Lc.mem_cands_binders (Lc.mem_of_seek hseek).1
         have hsub' : ss.Sublist a₀.fn.body.binders :=
           ((List.sublist_flatten_of_mem hss).trans (List.sublist_append_left _ _)).trans hm
-        refine ⟨hB.nodup.sublist hsub', fun x hx hx' => ?_⟩
+        refine ⟨hB.1.sublist hsub', fun x hx hx' => ?_⟩
         rcases List.mem_append.1 hx' with h | h
         · exact hnot x hx h
-        · exact hB.par x (hsub'.subset hx) h
+        · exact hB.2 x (hsub'.subset hx) h
     refine ⟨hfresh.1, fun x hx => ?_⟩
     simp only [Cfg.Act.instances, List.filterMap_cons, List.filterMap_nil]
     cases hσ : a₀.slots x with
@@ -247,7 +247,7 @@ theorem rel_alloc {us : List Lc.Unit} {i T s} (h : Rel us i T s) {ss body term a
 /-- **No `alloc` of the linearised units allocates a slot whose instance
 is live, or a slot twice** (`Bridge.FreshAllocs'`), if every unit is
 well formed. -/
-theorem freshAllocs {us : List Lc.Unit} (hok : ∀ U ∈ us, Lc.Ok U) (E : EnvSpec) (m₀ : Mem) :
+theorem freshAllocs {us : List Lc.Unit} (hok : ∀ U ∈ us, OkS U) (E : EnvSpec) (m₀ : Mem) :
     Bridge.FreshAllocs' (us.map linearise) E m₀ := by
   intro tr ss body term a stk m lg h
   obtain ⟨i, s, hr⟩ := reach hok h (Rel.wait .nil) (fun _ h => by cases h)

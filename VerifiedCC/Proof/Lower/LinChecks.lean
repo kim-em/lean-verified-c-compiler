@@ -19,7 +19,7 @@ the passes produce:
 
 * **`Lc` statements** (`Lc.Stmt.Every PI PC PR s`): every instruction of
   `s` satisfies `PI`, every condition of an `ite` `PC`, every returned
-  value `PR`. `Every.of_check`: an `Lc.Ok` function's body has calls
+  value `PR`. `Every.of_check`: a static `Lc.Ok` function's body has calls
   agreeing with their signatures and returns of its result type.
 * **Linearisation** (`Linearise.every_blocks`): if a function body is
   `Every PI PC PR` (and `PR none`), every block of its linearisation is
@@ -60,7 +60,7 @@ def Stmt.Every : Stmt → Prop
   | .goto _ _ => True
   -- The compare chain's tests (`Linearise.caseTest`) branch on `e`.
   | .switch e b => (PC (.cmp .eq e e) ∧ ∀ lo hi, PC (Compile.Linearise.caseTest e lo hi)) ∧ b.Every
-  -- Milestone 9's dynamic statements: `Lc.Ok` has none (`Stmt.check`).
+  -- Milestone 9's dynamic statements: the lowering makes none.
   | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => False
 end
 
@@ -96,26 +96,44 @@ theorem Stmt.Every.mono (hI : ∀ i, PI i → PI' i) (hC : ∀ {w s} (c : Expr (
   | switch e b ih => exact ⟨⟨hC _ h.1.1, fun lo hi => hC _ (h.1.2 lo hi)⟩, ih h.2⟩
   | dynAlloc | dynFree | dynExit | alloca => exact h.elim
 
-/-- An `Lc.Ok` body (`Stmt.check`): calls agree with their signatures,
-returned values have the result type. -/
+/-- A statement with every item as given is static: `Every` refuses the
+dynamic statements. -/
+theorem Stmt.Every.isStatic {s : Stmt} (h : s.Every PI PC PR) : s.isStatic = true := by
+  induction s with
+  | skip | exit _ | trap | instr _ | ret _ | goto => rfl
+  | seq a b iha ihb => simp only [Stmt.isStatic, Bool.and_eq_true]; exact ⟨iha h.1, ihb h.2⟩
+  | ite c a b iha ihb => simp only [Stmt.isStatic, Bool.and_eq_true]; exact ⟨iha h.2.1, ihb h.2.2⟩
+  | block b ih | loop b ih | scope _ b ih | label _ b ih | case _ _ _ b ih | dflt _ b ih =>
+    simp only [Stmt.isStatic]; exact ih h
+  | switch e b ih => simp only [Stmt.isStatic]; exact ih h.2
+  | dynAlloc | dynFree | dynExit | alloca => exact h.elim
+
+/-- A static `Lc.Ok` body (`Stmt.check`): calls agree with their
+signatures, returned values have the result type. -/
 theorem Stmt.Every.of_check {ret : Option Sty} (s : Stmt) : ∀ {depth : Nat}, s.check ret depth = true →
+    s.isStatic = true →
     s.Every (fun i => i.sigOk = true) (fun _ => True) (fun v => ∀ e, v = some e → some e.1 = ret) := by
   induction s with
   | skip | exit _ | trap => intros; trivial
-  | instr _ => intro _ h; exact h
+  | instr _ => intro _ h _; exact h
   | seq a b iha ihb =>
-    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h; exact ⟨iha h.1, ihb h.2⟩
+    intro _ h hs; simp only [Stmt.check, Stmt.isStatic, Bool.and_eq_true] at h hs
+    exact ⟨iha h.1 hs.1, ihb h.2 hs.2⟩
   | ite c a b iha ihb =>
-    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h; exact ⟨trivial, iha h.1, ihb h.2⟩
-  | block b ih | loop b ih | scope _ b ih => intro _ h; simp only [Stmt.check] at h; exact ih h
-  | label _ b ih | case _ _ _ b ih | dflt _ b ih => intro _ h; simp only [Stmt.check] at h; exact ih h
+    intro _ h hs; simp only [Stmt.check, Stmt.isStatic, Bool.and_eq_true] at h hs
+    exact ⟨trivial, iha h.1 hs.1, ihb h.2 hs.2⟩
+  | block b ih | loop b ih | scope _ b ih =>
+    intro _ h hs; simp only [Stmt.check, Stmt.isStatic] at h hs; exact ih h hs
+  | label _ b ih | case _ _ _ b ih | dflt _ b ih =>
+    intro _ h hs; simp only [Stmt.check, Stmt.isStatic] at h hs; exact ih h hs
   | goto => intros; trivial
   | switch e b ih =>
-    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h; exact ⟨⟨trivial, fun _ _ => trivial⟩, ih h.1⟩
+    intro _ h hs; simp only [Stmt.check, Stmt.isStatic, Bool.and_eq_true] at h hs
+    exact ⟨⟨trivial, fun _ _ => trivial⟩, ih h.1 hs⟩
   | ret v =>
-    intro _ h e he; subst he
+    intro _ h _ e he; subst he
     simp only [Stmt.check, beq_iff_eq, Option.map_some] at h; exact h
-  | dynAlloc | dynFree | dynExit | alloca => intro _ h; simp [Stmt.check] at h
+  | dynAlloc | dynFree | dynExit | alloca => intro _ _ hs; simp [Stmt.isStatic] at hs
 
 theorem every_seqList : ∀ {l : List Stmt}, (∀ s ∈ l, s.Every PI PC PR) → (Compile.Lower.seqList l).Every PI PC PR
   | [], _ => trivial
@@ -139,7 +157,7 @@ variable (PI : IR.Instr → Prop) (PC : ∀ {w : Bits} {s : Bool}, Expr (.int w 
 def InstEvery : Cfg.Inst → Prop
   | .op i => PI i
   | .alloc _ | .free _ => True
-  -- Milestone 9's dynamic allocations: linearisation of an `Lc.Ok` unit
+  -- Milestone 9's dynamic allocations: linearisation of a lowered unit
   -- makes none.
   | .dynAlloc .. | .alloca .. => False
 
@@ -1002,7 +1020,7 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
     hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
-  exact (h1.and _ (Lc.Stmt.Every.of_check _ h2)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
+  exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
 
 /-- A slot number below the number of objects is declared. -/
 theorem slot_declared (hfn : func Target.x86_64_linux p f b true = .ok fn) {s : SlotId} (hs : s < (funcVars b).length) :
@@ -1147,6 +1165,17 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
     exact Proof.Iface.global_noVol hgy
   rw [hu] at hq'; cases hq'; exact hok
 
+/-- The lowering makes no dynamic statement (milestone 9's interim
+premise of `Linearise.correct`, `Linearise.StaticU`). -/
+theorem lower_static {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) :
+    ∀ fn ∈ q.funcs, fn.body.isStatic = true := by
+  intro fn hfn
+  obtain ⟨f, hf, b, hb, hlow⟩ := lowered_func hq hfn
+  have hck : fn.check = true := by
+    have hok := lower_lcOk hq
+    simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn hfn
+  exact (body_every (lower_ok hq).2.1 hf hb hlow hck).isStatic
+
 /-- **The checks after linearisation pass on a lowered unit**
 (`Main.total_of_passes`'s `lin_checks`): lane D's `ShapeExtra` and the
 bridge's `progExtra` of its linearisation. -/
@@ -1173,8 +1202,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
     obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
     refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq',
-      Lc.Func.dyns_of_check (by
-        simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn hfn)⟩
+      func_dyns hlow⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with
       | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
