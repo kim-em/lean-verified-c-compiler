@@ -551,6 +551,8 @@ import VerifiedCC.Proof.Lower.VolWholeTests
 import VerifiedCC.Proof.Lower.Admit
 import VerifiedCC.Proof.Lower.PathTyped
 import VerifiedCC.Proof.Lower.PathTypedState
+import VerifiedCC.Proof.Lower.PathTypedRed
+import VerifiedCC.Proof.Lower.PathTypedStep
 import VerifiedCC.Proof.Lower.Desig
 import VerifiedCC.Proof.Lower.DesigRoot
 import VerifiedCC.Proof.Lower.DesigMem
