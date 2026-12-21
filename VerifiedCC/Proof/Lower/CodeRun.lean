@@ -75,13 +75,16 @@ theorem run_emitI {i : Instr} {s u s'} (h : (emitI i).run s = .ok (u, s')) :
 
 /-- A read through an lvalue of type `q` emits `ldInstr` at `q`'s
 volatility, a volatile one only in `volOk`. -/
-theorem run_loadI {t : Sty} {x : Temp t} {a : Expr .ptr} {al : Nat} {k : LoadKind} {q : QualType} {s u s'}
-    (h : (loadI x a al k q).run s = .ok (u, s')) :
+theorem run_loadI {t : Sty} {x : Temp t} {a : Expr .ptr} {al : Nat} {k : LoadKind} {q : QualType}
+    {rmw : Bool} {s u s'}
+    (h : (loadI x a al k q rmw).run s = .ok (u, s')) :
     s'.next = s.next ∧ s'.out = s.out.push (.instr (ldInstr x a al k q.quals.volatile)) ∧
       (q.quals.volatile = true → volOk t k = true) := by
   unfold loadI at h; split at h
   · cases h
   · rename_i hc
+    split at h
+    · cases h
     obtain ⟨h₁, h₂⟩ := run_emitI h
     refine ⟨h₁, h₂, fun hv => ?_⟩
     simpa [hv] using hc

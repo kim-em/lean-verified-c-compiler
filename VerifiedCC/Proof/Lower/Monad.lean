@@ -185,7 +185,8 @@ theorem succ_emitI (i : IR.Instr) (h : i.sigOk = true := by rfl) : Succ (emitI i
 
 /-- A read through a non-volatile lvalue is a `load` (`loadI`). -/
 theorem succ_loadI {t : IR.Sty} (x : IR.Temp t) (a : IR.Expr .ptr) (al : Nat) (k : IR.LoadKind) {q : LeanCFrontend.Ast.QualType}
-    (hv : q.quals.volatile = false) : Succ (loadI x a al k q) (fun _ => True) := by
+    {rmw : Bool}
+    (hv : q.quals.volatile = false) : Succ (loadI x a al k q rmw) (fun _ => True) := by
   unfold loadI ldInstr; simp only [hv, Bool.false_and, Bool.false_eq_true, ↓reduceIte]; exact succ_emitI _
 
 /-- A store through a non-volatile lvalue is a `store` (`storeI`). -/
