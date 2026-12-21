@@ -26,8 +26,8 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-- **The objects of the units' definitions have no volatile bit** (a
 fact of the intake, `objsNoVol_of_lower`): the declared types of the
-parameters and automatic objects of every definition (`TyNoVol`), so that allocating them keeps `InvAt.novol`
-(`noVolMem_allocLocals`, `noVolMem_bindParams`); and their bodies have
+parameters and automatic objects of every definition (`TyNoVol`), so that allocating them adds no volatile bit
+(`allocLocals_grow`, `bindParams_grow`); and their bodies have
 `PathTyped`'s facts (`BodiesPT`, from `Admit.paths`), so that C's steps
 keep `InvAt.paths` (`statePT_step`). -/
 structure ObjsNoVol (ps : List Program) [Profiles ps] : Prop where
@@ -101,7 +101,7 @@ theorem localNoVolAt_append_pair {m : C.Mem} {bs : List C.BlockId} {R O : C.Bloc
     · exact hO
 
 /-- **Every step of the C semantics grows the memory by blocks with no
-volatile bit** (`TyGrow`, `NVBack`, DesigMem.lean), as `noVolMem_step`:
+volatile bit** (`TyGrow`, `NVBack`, DesigMem.lean):
 the other operations keep each block's declared type and size. -/
 theorem memGrow_step (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :

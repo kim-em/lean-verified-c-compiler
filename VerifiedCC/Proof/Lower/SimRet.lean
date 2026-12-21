@@ -148,8 +148,7 @@ theorem retInternal_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)
         (Nat.le_refl _) hs₀ (hdc.2.setDst dst v), ?_⟩)⟩
       exact InvAt.step hU hV hst hinv (fun m₃ h₃ => by
-          cases h₃; exact objPos_freeAll _ (ret_objPos hinv)) fun m₃ h₃ => by
-          cases h₃; exact noVolMem_freeAll _ (hinv.novol _ rfl)
+          cases h₃; exact objPos_freeAll _ (ret_objPos hinv))
     · exact ⟨_, .retIndetUB hp, .inl rfl⟩
 
 /-- Returning an indeterminate value into the units. -/
@@ -185,10 +184,6 @@ theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR
     exact InvAt.step hU hV hst hinv (fun m₄ h₄ => by
       cases h₄
       exact (objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv))) : ObjPos (m₃.withExt m.extDefs)))
-      fun m₄ h₄ => by
-      cases h₄
-      exact (noVolMem_exposeClosure hx' (noVolMem_freeAll _ (noVolMem_toAbiRet hr' (hinv.novol _ rfl))) :
-        NoVolMem (m₃.withExt m.extDefs))
 
 /-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
 cannot either, and goes wrong. -/

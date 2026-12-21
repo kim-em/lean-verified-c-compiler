@@ -213,8 +213,7 @@ structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionB
   /-- Its result is no structure or union, so not returned in memory
   (`C.retInMem`): the call in has no result object. -/
   retNotComp : ∀ c, d.type.ret.ty ≠ .composite c
-  /-- Its parameters have no volatile bit (`objsNoVol_of_lower`), so binding
-  them keeps `InvAt.novol` (`noVolMem_bindParams`). -/
+  /-- Its parameters have no volatile part (`objsNoVol_of_lower`). -/
   novol : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type
 
 /-- `DefOKAt` without the floats slice. -/
@@ -512,15 +511,14 @@ theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log
   unfold C.RetBreach; split <;> exact Iff.rfl
 
 /-- The invariants after a C step, given the positive sizes of its
-memory's live objects and that no block has a volatile bit
-(`NoVolMem`). -/
+memory's live objects. -/
 theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {s s' : C.State} {l}
     (hst : C.Step (srcL ps) E log s l s')
-    (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) (hnv : ∀ m, memOf s' = some m → NoVolMem m) :
+    (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) :
     InvAt fl ps s' :=
   ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
     stateObjs_step hst hinv.objs, funBlocks_step hst hinv,
-    hnv, volDeclOK_step hV hst hinv hinv.vdecl,
+    volDeclOK_step hV hst hinv hinv.vdecl,
     globalTys_step hV hst hinv hinv.globalTys, volSyms_step hV hst hinv hinv.volSyms,
     stateLocals_step hV hst hinv hinv.locals,
     stateDesig_step hst hinv.desig hinv.sinv, statePT_step hst hV.paths hinv.sinv hinv.paths, hinv.wf⟩
@@ -681,8 +679,7 @@ theorem envStep_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i
       (stk := stk₀) ha (hm.envOps hops)
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (.cons (.pending hf hr) hs₀) (fun r => hdc r) (memEq_withExt _ _), ?_⟩)⟩
     exact InvAt.step hU hV hst hinv (fun m₂ h₂ => by
-      cases h₂; exact objPos_envOps (hm.envOps hops) (wait_objPos hinv)) fun m₂ h₂ => by
-      cases h₂; exact noVolMem_envOps (hm.envOps hops) (hinv.novol _ rfl)
+      cases h₂; exact objPos_envOps (hm.envOps hops) (wait_objPos hinv))
 
 /-- The environment terminates the process, or, where its contract at
 the pending call's edition forbids that (`C.ContractOK`, which `Lc` does
@@ -697,7 +694,7 @@ theorem exit_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i st
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hm.envOps hops, hc⟩), .inr (.inl rfl)⟩
     have hst := C.Step.exit (L := srcL ps) hc (hm.envOps hops)
-    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hV hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
+    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hV hst hinv (fun _ h => by cases h)⟩)⟩
 
 /-- The environment aborts the process, or breaks its contract in C, as
 `exit_step`. -/
@@ -711,7 +708,7 @@ theorem abort_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i s
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hm.envOps hops, hc⟩), .inr (.inl rfl)⟩
     have hst := C.Step.abort (L := srcL ps) hc (hm.envOps hops)
-    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hV hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
+    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hV hst hinv (fun _ h => by cases h)⟩)⟩
 
 /-- A suspended frame of the progress invariant has its call hole. -/
 theorem pending_hole {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
@@ -755,8 +752,7 @@ theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hr
         (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (by exact memEq_withExt m₂.popView m.extDefs))
       (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
     exact InvAt.step hU hV hst hinv (fun m₃ h₃ => by
-        cases h₃; have h₄ := objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv)); exact h₄) fun m₃ h₃ => by
-        cases h₃; have h₄ := noVolMem_ofAbiRet hv' (noVolMem_envOps hops' (hinv.novol _ rfl)); exact h₄
+        cases h₃; have h₄ := objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv)); exact h₄)
 
 /-- The arguments of a call read from the ABI need no conversion at
 entry. -/
@@ -815,10 +811,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hl
       (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
     exact InvAt.step hU hV hst hinv (fun m₄ h₄ => by
       cases h₄
-      exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv)))) fun m₄ h₄ => by
-      cases h₄
-      exact noVolMem_bindParams hb' (fun p hp => by rw [CStep.comps_of_unit hP]; exact hok.novol p hp)
-        (noVolMem_ofAbiList hv' (noVolMem_envOps hops' (hinv.novol _ rfl)))
+      exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv))))
 
 /-- A callback whose parameters cannot be placed, in `Lc`, cannot be in
 C either; or C's environment breaks its contract (`C.ContractOK`). -/

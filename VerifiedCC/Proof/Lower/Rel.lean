@@ -183,10 +183,6 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   objs : StateObjs s
   /-- Every function block is its symbol's (`FunBlocks.lean`). -/
   funs : ∀ m, memOf s = some m → FunBlocks (srcL ps) m
-  /-- No block has a volatile bit (`NoVolMem`, `NoVol.lean`), which
-  supplies the `NoVolHit` premise of `Lc`'s ordinary accesses
-  (`NoVolMem.hit`); their other premises are discharged as before. -/
-  novol : ∀ m, memOf s = some m → NoVolMem m
   /-- D1: every declared block has no volatile bit or a declared type
   with a volatile part (`VolDeclOK`, `Desig.lean`). -/
   vdecl : ∀ m, memOf s = some m → VolDeclOK m
@@ -220,21 +216,11 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
 /-- `InvAt` without the floats slice. -/
 abbrev Inv := InvAt false
 
-/-! ### The volatility facts of the sites, from `InvAt.novol`
+/-! ### The volatility facts of the sites
 
-The lowering's proof reads `InvAt.novol` only here (and where the
-invariant is kept, `InvStep.lean`): every site uses `VolAccAt` and
-`LocalNoVol` (VolAccess.lean). Volatile part (c), c-2a-ii, replaces
-these proofs, not their statements. -/
-
-/-- Redex steps add no volatile byte. -/
-theorem noVolMem_rstar {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem}
-    (h : CStep.RStar L a x m x' m') (hp : NoVolMem m) : NoVolMem m' := by
-  induction h with
-  | refl => exact hp
-  | step hs _ ih =>
-    obtain ⟨_, _, _, _, hr⟩ := hs
-    exact ih (noVolMem_red hr hp)
+Every site uses `VolAccAt` and `LocalNoVol` (VolAccess.lean): the first
+from the designation invariant (`volAccAt_of`, DesigAcc.lean), the
+second from `InvAt.locals`. -/
 
 /-- **The access-level fact at a state's expression.** -/
 theorem InvAt.volAcc {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}

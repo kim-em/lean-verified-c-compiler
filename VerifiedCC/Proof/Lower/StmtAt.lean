@@ -122,25 +122,22 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes
-(`ObjPos`) and whose blocks have no volatile bit (`NoVolMem`): `Lower.correct`'s
-conclusion at `fl`. `correctAt` discharges all three premises: the setting from the lowering at `fl` and the linked
+(`ObjPos`): `Lower.correct`'s
+conclusion at `fl`. `correctAt` discharges both premises: the setting from the lowering at `fl` and the linked
 source's `WF` (`settingAt`; the units' lowerings alone do not give it,
 since two of them may define one external symbol, C17 6.9p5), and the
 object sizes from the lowering and the startup memory's `InitMem`
-(`objPos_init`), and the absent volatile bits (`hnv`, the start of
-`InvAt.novol`) from `novol_init_of`, with the incomplete-entry fact from
-the intake (`check_incompleteAt`). The memory is a startup memory up to
+(`objPos_init`). The memory is a startup memory up to
 recorded placement facts (`Progress.InitMemUpTo`), as in
 `CorrectStatement`. -/
 theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {m₀ : C.Mem}
-    (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀) (hnv : IR.NoVolMem m₀)
+    (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀)
     (hA : ∀ (u : Nat) P, (srcL ps).units[u]? = some P → Admit P) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) := by
   refine (bsimAt fl hS E).refines (i := 0) ?_
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (C.Mem.MemEq.refl _), ?_⟩⟩
   exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact hpos), (fun _ h => nomatch h), (fun _ h => nomatch h),
     (fun _ h => nomatch h), fun m h => by cases h; exact (funBlocks_init hm.1 : FunBlocks _ { m₀ with constraints := [] }),
-    (fun m h => by cases h; exact hnv),
     (fun m h => by cases h; exact (volDeclOK_init hS.wf hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (globalTys_init hm.1 : GlobalTys _ { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (volSyms_init hS.wf hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
@@ -171,8 +168,6 @@ theorem correctAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=
   refinesAt (settingAt hl hwf) hm
     (objPos_init (m₀ := { m₀ with constraints := [] }) hl (SF.lowerAt_units hl) hm.1 : CStep.ObjPos _)
-    (IR.NoVolMem.of_blocks (m := { m₀ with constraints := [] }) rfl (novol_init_of hl hwf hm.1 fun _ hP =>
-      SliceCheck.check_incompleteAt (VolFree.inSlice_of_lowers hl (List.mem_iff_getElem?.1 hP).choose_spec)))
     (fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP))
 
 end VerifiedCC.Proof.Lower
