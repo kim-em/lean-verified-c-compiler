@@ -27,8 +27,9 @@ start of a full expression, with the floats slice (`fl = true`):
   never `FullR`;
 - a `while` on a floating condition decided at `0.5` runs the body and
   at `-0.0` leaves the loop (`DecRAt.whileCond`, C17 6.8.5p4);
-- `const double` lowers at the flag but no initialiser of it is related
-  (`initTy`);
+- `const double` lowers at the flag and its initialiser's value is
+  admitted (`initTy`, since #870); `volatile double` lowers but no
+  initialiser of it is related;
 - the end of a `while (1.0)` body is related at the flag
   (`LowKAt.loopWhile`);
 - `exprMatchAt true` is the match at `true` before and after a call, and
@@ -145,17 +146,24 @@ example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_l
   cases h with
   | init _ ht => rw [hT] at ht; revert ht; decide
 
-/-- `const double`, refused as an initialised subobject by `Typed.initStep`
-(`flt?` is of unqualified types), though the lowering stores to it. -/
+/-- `const double`, an initialised subobject `Typed.initStep` admits since
+#870 (`flt?` takes the slice's qualifiers, `sliceQuals`). -/
 def cDblTy : Ast.QualType := .mk (.float .double) { const := true } none
 
+/-- `volatile double`, refused as an initialised subobject by
+`Typed.initStep` (`sliceQuals` excludes `volatile`, #1004), though the
+lowering stores to it. -/
+def vDblTy : Ast.QualType := .mk (.float .double) { volatile := true } none
+
 /-- The match's guard, `initTy`, independently of the scalar lowering: at
-the flag `const double` lowers (`styOf?`), but no initialiser's value of
-that type is related (`FullRAt.init`). -/
-example : styOf? Target.x86_64_linux cDblTy.ty true = some (.flt .f64) ∧ initTy true cDblTy = false := by decide
+the flag `const double` lowers (`styOf?`) and is admitted; `volatile
+double` lowers, but no initialiser's value of that type is related
+(`FullRAt.init`). -/
+example : styOf? Target.x86_64_linux cDblTy.ty true = some (.flt .f64) ∧ initTy true cDblTy = true ∧
+    styOf? Target.x86_64_linux vDblTy.ty true = some (.flt .f64) ∧ initTy true vDblTy = false := by decide
 
 example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} {b off ty₀ rest k} {v : Expr (.flt .f64)} {n tail B} :
-    ¬ FullRAt true G rt X (.init b off cDblTy) (.initRest b ty₀ rest k) (some ⟨.flt .f64, v⟩) n tail B := by
+    ¬ FullRAt true G rt X (.init b off vDblTy) (.initRest b ty₀ rest k) (some ⟨.flt .f64, v⟩) n tail B := by
   intro h
   cases h with
   | init _ _ _ _ _ _ hi => revert hi; decide

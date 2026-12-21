@@ -28,7 +28,7 @@ scalar and simple pointer `va_arg` types these tests request: it holds
 whatever the recorded type. (Not for every type with no variable length:
 `int (*)[2]` against `int (*)[3]` compares the fixed lengths.) -/
 macro "va_shape" : tactic =>
-  `(tactic| (intro _ t _ _ _ _; cases t <;> (try (rename_i q; cases q)) <;> trivial))
+  `(tactic| (intro _ t _ _ _ _ _; cases t <;> (try (rename_i q; cases q)) <;> trivial))
 
 set_option hygiene false in
 macro "not_env" : term => `(⟨notEnv_of (by decide), notEnv_of (by decide)⟩)
@@ -41,6 +41,11 @@ macro "ovf_al" : term =>
 set_option hygiene false in
 macro "ap_inv" : term =>
   `(fun h => apAt_inv (by decide) (by decide) (by decide) (by decide) h)
+
+set_option hygiene false in
+/-- `ap` in `apF gp fp o m`, read, for `va_arg_sse_reads_slot`. -/
+macro "apF_get" : term =>
+  `(fun h => apF_inv (by decide) (by decide) (by decide) (by decide) h)
 
 set_option hygiene false in
 /-- The bound as `VaShape` reads it. -/
