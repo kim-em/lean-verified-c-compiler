@@ -1305,7 +1305,6 @@ on the whole list kills 171/171 mutants by their named tests.
 | `c-r2-ext-def-type` | C/Step | ExtCallOK: the call is checked against every declaration too, so a call compatible with the definition but not with a declaration is undefined | C/SemTestsR2 `ext_call_def_type_ok` | none |
 | `c-r2-callin-knr` | C/Step | CallInTarget: the environment may call only prototyped definitions, not K&R ones | C/SemTestsR2 `callIn_knr_ok` | none |
 | `c-r2-ptrtoint-placement` | C/Expr | RedUB.ptrToIntRange: a placement putting the address out of range is not undefined when another placement fits ((int)&x for an unrevealed x) | C/SemTestsR2 `ptrToInt_high_placement_ub` | none |
-| `c-r2-extern-array-size` | C/Program | InitBlock.objEnv: an external incomplete array may have any size (one byte for extern int a[]) | C/SemTestsR2 `extern_array_size` | none |
 | `c-r2-local-def` | C/Program | Linked.WF.localDef: a used internal-linkage function need not be defined in its unit | C/SemTestsR2 `static_fn_undefined_unlinkable` | none |
 | `c-r2-impossible-read` | C/Step | EnvViolation: a return the contract forbids is a violation even if a read in it disagrees with memory | C/SemTestsR2 `impossible_read_not_envbad` | none |
 | `c-r2-idle-contract` | C/Step | Step.envIdle needs the contract's `diverge` (reverted rule; PR 21 round 2: idling is unconditional) | C/SemTestsR2 `exit_idle_stays` | none |
@@ -1898,8 +1897,8 @@ it and uses it), every declaration of it, used in its own unit or not,
 as `C.InitBlock.objEnv` asks of the environment's block; an object only
 declared, used by no unit, is not listed, so a normal link does not
 fail `declsFit` on it (as `extOf` intercepts used declarations only).
-The declarations of such an object that have no size (an array of
-unknown length) give their alignments (`Iface.objAligns`,
+The declarations of such an object that have no size (unused ones, as
+of an incomplete structure type) give their alignments (`Iface.objAligns`,
 `Open.objAlignsOf`), which `declsFit` checks against the object's
 address: `objEnv` aligns the block to every declaration's alignment.
 
@@ -2356,6 +2355,11 @@ loop (C17 6.8.6.2p1, 6.8.6.3p1).
 | `m4-dowhile-body` | Frontend/Typed | Typed.stmt: the body of a do statement is not typed | IR/Lc/LowerTests `typed_loop_parts` | not measured |
 | `m4-for-scalar` | Frontend/Typed | Typed.stmt: the condition of a for statement need not be scalar | IR/Lc/LowerTests `typed_loop_conds` | not measured |
 | `m4-for-step` | Frontend/Typed | Typed.stmt: the step of a for statement is not typed | IR/Lc/LowerTests `typed_loop_parts` | not measured |
+| `m4-dowhile-scalar-flt` | Frontend/Typed | Typed.stmt with floats: the condition of a do statement need not be scalar or floating | IR/Lc/LowerTests `typed_loop_conds_flt` | not measured |
+| `m4-dowhile-body-flt` | Frontend/Typed | Typed.stmt with floats: the body of a do statement is not typed | IR/Lc/LowerTests `typed_loop_parts_flt` | not measured |
+| `m4-for-scalar-flt` | Frontend/Typed | Typed.stmt with floats: the condition of a for statement need not be scalar or floating | IR/Lc/LowerTests `typed_loop_conds_flt` | not measured |
+| `m4-for-step-flt` | Frontend/Typed | Typed.stmt with floats: the step of a for statement is not typed | IR/Lc/LowerTests `typed_loop_parts_flt` | not measured |
+| `m4-for-body-flt` | Frontend/Typed | Typed.stmt with floats: the body of a for statement is not typed | IR/Lc/LowerTests `typed_loop_parts_flt` | not measured |
 | `m4-for-scoped` | Frontend/Typed | Typed.stmtScoped: the condition of a for statement is not scoped | IR/Lc/LowerTests `typed_loop_scoped` | not measured |
 | `m4-dowhile-scoped` | Frontend/Typed | Typed.stmtScoped: the condition of a do statement is not scoped | IR/Lc/LowerTests `typed_loop_scoped` | not measured |
 | `m4-slice1-dowhile-cond` | Frontend/Slice | Slice.checkStmt: the condition of a do statement is not checked | tests/lean/IntakeTests `doWhile_parts_checked` | not measured |
@@ -3482,18 +3486,7 @@ sixth review of PR #142).
 | `m4vb-vol-single` | Target/X64/Open | Step.vol: further accesses allowed | OpenVolTests `vol_two_accesses_no_step` | not measured |
 | `m4vb-vol-value` | Target/X64/Open | Step.vol: a write's value read before the step | OpenVolTests `vol_write_event` | not measured |
 | `m4vb-image-vol` | Target/X64/Open | image: an empty table | OpenVolTests `image_vol` | not measured |
-| `m4vb-range-size` | Target/X64/Open | volRangesOf: no symbol size fallback | OpenVolTests `image_volRanges` | not measured |
-| `m4vb-volsfit` | Target/X64/Open | volsFit: a zero-size symbol allowed | OpenVolTests `vols_fit` | not measured |
-| `m4vb-volsfit-elems` | Target/X64/Open | volsFit: a symbol size not a whole number of elements allowed | OpenVolTests `vols_fit` | not measured |
-| `m4vb-volsfit-func` | Target/X64/Open | volsFit: a function symbol allowed | OpenVolTests `vols_fit` | not measured |
-| `m4vb-volsfit-piece` | Target/X64/Open | volsFit: an extent outside a foreign data piece allowed | OpenVolTests `vols_fit_placed` | not measured |
-| `m4vb-volsfit-disjoint` | Target/X64/Open | volsFit: an extent overlapping another object allowed | OpenVolTests `vols_fit_placed` | not measured |
-| `m4vb-volsfit-sizeless` | Target/X64/Open | volsFit: an extent overlapping a declared object of no size allowed | OpenVolTests `vols_fit_placed` | not measured |
-| `m4vb-volsfit-complete` | Target/X64/Open | volsFit: a volatile object with a C size not checked | OpenVolTests `vols_fit_complete` | not measured |
-| `m4vb-volsfit-sizeless-elems` | Target/X64/Open | volsFit: a declaration of no size with a symbol not a whole number of its elements | OpenVolTests `vols_fit_complete` | not measured |
-| `m4vb-volsfit-zero` | Target/X64/Open | volsFit: a declaration of no size with a zero-size symbol counts as empty | OpenVolTests `vols_fit_complete` | not measured |
-| `m4vb-volsof-elemsize` | Target/X64/Open | volsOf: element size 1 for an array of unknown length | OpenVolTests `iface_vols` | not measured |
-| `m4vb-volsof-complete` | Target/X64/Open | volsOf: no completion by another declaration | OpenVolTests `iface_vols` | not measured |
+| `m4vb-volsfit-disjoint` | Target/X64/Open | volsFit: a volatile extent overlapping a declared foreign object allowed | OpenVolTests `vols_fit_placed` | not measured |
 | `m4vb-volsof-volatile` | Target/X64/Open | volsOf: every object volatile | OpenVolTests `iface_vols` | not measured |
 | `m4vb-volsof-unused` | Target/X64/Open | volsOf: unused declarations kept | OpenVolTests `iface_vols` | not measured |
 | `m4vb-link-foreign` | Target/X64/Link | link: foreign components' entries kept | OpenVolTests `link_vols_ours` | not measured |
@@ -4579,8 +4572,9 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-alloca-ub` | C/Step | Step.allocaUB: an alloca that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `alloca_huge_ub` | not measured |
 | `vla-alloca-ub-placeable` | C/Step | Step.allocaUB: an alloca that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `alloca_placeable_not_ub` | not measured |
 | `vla-alloca-unfold` | C/Expr | Red.allocaUnfold: alloca's operand is dropped | VerifiedCC/C/SemTestsVla `alloca_unfolds` | not measured |
-| `vla-isalloca` | C/Vla | IsAlloca: an embedder builtin named __builtin_alloca is alloca without its declaration | VerifiedCC/C/SemTestsVla `alloca_needs_decl` | not measured |
-| `vla-isalloca-first` | C/Vla | IsAlloca: any declaration of the name in the table counts, not the one the frontend used | VerifiedCC/C/SemTestsVla `alloca_first_decl` | not measured |
+| `vla-isalloca-embedder` | C/Vla | IsAlloca: an embedder builtin (one named __builtin_alloca, say) is alloca | VerifiedCC/C/SemTestsVla `alloca_boundary` | not measured |
+| `vla-isalloca-aligned` | C/Vla | IsAlloca: __builtin_alloca_with_align is alloca, its alignment ignored | VerifiedCC/C/SemTestsVla `alloca_boundary` | not measured |
+| `vla-dyn-alloca-node` | C/Vla | allocaNode: the plain alloca node is no dynamic allocation (the gate's predicate misses it) | VerifiedCC/C/SemTestsVla `dyn_alloca_node` | not measured |
 | `vla-extent-rows` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks nothing, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
 | `vla-bytes-min` | C/Vla | vlaBytes: a request of no bytes is a block of no bytes | VerifiedCC/C/SemTestsVla `alloca_zero_unique` | not measured |
 | `vla-extent-align` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks no alignment | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
@@ -4643,7 +4637,11 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
 | `vla-exact-layout` | C/Expr | vlaExact: the innermost element is sized by the slice's scalars only, not the frontend's layout | VerifiedCC/C/SemTestsVla `vla_alloc_long_double_wrapped_ub` | not measured |
 | `vla-const-depth` | C/Vla | vlaConst: only the outermost element type's const counts | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
-| `vla-alloca-decl` | C/Vla | allocaDecl: alloca's operand is an int, not a size_t | VerifiedCC/C/SemTestsVlaFrontend `frontend_alloca` | not measured |
+| `vla-alloca-rmw` | C/Step | Step.alloca: alloca starts while a read-modify-write has made its read and not its store | VerifiedCC/C/SemTestsVla `alloca_waits_rmw` | not measured |
+| `vla-allocaub-rmw` | C/Step | Step.allocaUB: an unplaceable alloca is undefined while a read-modify-write has made its read and not its store | VerifiedCC/C/SemTestsVla `alloca_ub_after_rmw` | not measured |
+| `vla-callready-alloca` | C/Expr | CallReadyIn: a ready alloca is no call ready, so a held read is not given up for it | VerifiedCC/C/SemTestsVla `alloca_ready` | not measured |
+| `vla-earlyok-alloca-src` | C/EvalOrder | nodeEarlyOk: an alloca not yet reached forbids an early read, as a builtin does | VerifiedCC/C/SemTestsVla `alloca_arm_early_read` | not measured |
+| `vla-earlyok-alloca-op` | C/Expr | RExpr.earlyOk: an unfolded alloca forbids an early read, as a builtin does | VerifiedCC/C/SemTestsVla `alloca_arm_early_read` | not measured |
 | `vla-alloca-bycall` | C/Step | Step.alloca: the return settles the operand as a sequence point, not as a call's | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-addbase` | C/Step | Cont.addBase: the block is not added to the function's outermost block | VerifiedCC/C/SemTestsVla `alloca_survives_break` | not measured |
 | `vla-boundexpr-settle` | C/Expr | Red.vlaBoundL: the size's accesses are dropped once the bound is stored | VerifiedCC/C/SemTestsVla `vla_bound_expr_stores` | not measured |
@@ -4663,6 +4661,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-compound-stride-held` | C/Expr | Red.vmCompoundStrideHeld: the index is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_stride` | not measured |
 | `vla-compound-held-mem` | C/Expr | Red.vmCompoundHeld: the update reads the memory as it is now, not the held bytes | VerifiedCC/C/SemTestsVolRMW `vm_ptr_sub_held` | not measured |
 | `vla-compound-drop-keeps` | C/Expr | Red.vmCompoundDrop: the held read is kept when the element size has a call ready | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop` | not measured |
+| `vla-compound-drop-native` | C/Expr | Red.vmCompoundDrop: only an ordinary call ready in the element size gives the held read up, not a ready alloca | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop_alloca` | not measured |
 | `vla-heldread-stride` | C/Expr | heldRead: a held read with the element size started is not a read-modify-write in progress | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_open` | not measured |
 | `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
 | `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
@@ -5514,6 +5513,22 @@ a member*).
 | `cm-assign-result-member` | C/Expr | Red.assign: the store is recorded as a member access whatever its lvalue, so (g.i = 1) + (*q = 5) is defined | C/SemTestsCharMember `assign_deref_conflicts` | not measured |
 | `cm-volrmw-incdec-result-repr` | C/VolRMW | VolRMW.incDec: the increment's read and write are recorded as member accesses whatever the lvalue, so (*q)++ + g.i is defined | C/SemTestsCharMember `vol_incdec_deref_touch` | not measured |
 | `cm-member-cast-none` | C/Expr | lvRepr: a member access is never a representation access, so ((union u *)&g.i)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `mr-exempt-none` | C/Expr | MemberRepr: no member path is exempt, so ((union u *)&g.i)->c in a declared union u is a representation access | C/SemTestsMemberRepr `backcast_member_repr` (intended; not run) | not measured |
+| `mr-leaf-none` | C/Expr | pathAt: no path ends at a scalar, so ((union u *)&g.i)->c in a declared union u is a representation access | C/SemTestsMemberRepr `backcast_member_repr` (intended; not run) | not measured |
+| `mr-untyped-flag` | C/Expr | MemberRepr: a member path in storage with no declared type keeps lvRepr's flag | C/SemTestsMemberRepr `untyped_member_repr` (intended; not run) | not measured |
+| `mr-addr-ptradd` | C/Expr | addrPath: an index on a member array's decay is no step, so the expat shape ((const struct ne *)enc)->type[i] is a representation access | C/SemTestsMemberRepr `expat_member_repr` (intended; not run) | not measured |
+| `mr-root-any` | C/Expr | MemberRepr: the declared type need not be the path's composite, so ((union q *)&g2.i)->d in a declared union w is a member access | C/SemTestsMemberRepr `other_union_repr` (intended; not run) | not measured |
+| `mr-size-pin` | C/Expr | MemberRepr: the block need not have its declared type's size, so ((union u *)&g.i)->c in an 8-byte block is a member access | C/SemTestsMemberRepr `oversized_block_repr` (intended; not run) | not measured |
+| `mr-one-index` | C/Expr | MemberRepr: a path may have two element steps, so ((union m2 *)&g3.i)->a[0][2] at a[1][0]'s byte is a member access | C/SemTestsMemberRepr `two_index_repr` (intended; not run) | not measured |
+| `mr-ptrroot-any` | C/Expr | ptrRoot: a pointer form it does not recognise (not a conversion, a load, an address or a decay) may start a path, so ((union u *)(&g.c + 2 - 2))->c is a member access | C/SemTestsMemberRepr `arith_root_repr` (intended; not run) | not measured |
+| `mr-ptrroot-addr` | C/Expr | ptrRoot: the address of a flagged lvalue over a root base may start a path, so ((union w *)&((struct fake *)&g2.i)->first)->c is a member access | C/SemTestsMemberRepr `fake_root_repr` (intended; not run) | not measured |
+| `mr-no-restart` | C/Expr | memberPath: a member access through a dereference starts a path anew after the inner path is rejected, so (((union z *)&k.i)->arr + 2 - 2)->b has a path | C/SemTestsMemberRepr `restart_after_index_path` (intended; not run) | not measured |
+| `mr-leaf-off` | C/Expr | pathAt: the leaf does not check the offset, so the int member lvalue ((union u *)&g.i)->i is classified as a member access at the interior offset 1 | C/SemTestsMemberRepr `leaf_interior_repr` (intended; not run) | not measured |
+| `mr-leaf-type` | C/Expr | pathAt: the leaf does not check the access's type, so a char access at the start of the int member i is a member access | C/SemTestsMemberRepr `leaf_type_repr` (intended; not run) | not measured |
+| `mr-lvbase-deref` | C/Expr | lvBase: a member of any dereference is a root base, so ((union U5 *)&(&g5.s + 2 - 2)->b)->c is a member access | C/SemTestsMemberRepr `arith_addr_root_repr` (intended; not run) | not measured |
+| `mr-ptrroot-decay-lvrepr` | C/Expr | ptrRoot: the decay of a flagged member over a root base may start a path, so ((union U5 *)((struct fake *)&g5.i)->a)->c is a member access | C/SemTestsMemberRepr `fake_decay_root_repr` (intended; not run) | not measured |
+| `mr-zero-len` | C/Expr | ptrRoot: the decay of an array with no element may start a path, so ((union U0 *)&g0.a->b)->c through a zero-length g0.a is a member access | C/SemTestsMemberRepr `zero_len_addr_root_repr` (intended; not run) | not measured |
+| `mr-index-nested` | C/Expr | addrPath: an index after an index is followed, so *(((union v *)&h.i)->s.a + 2 - 2) is a member access | C/SemTestsMemberRepr `nested_index_repr` (intended; not run) | not measured |
 | `cm-memberbase-deref` | C/Expr | memberBaseCast: a member through a dereference is never through a converted pointer | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-memberbase-member` | C/Expr | memberBaseCast: a member of a member is not looked through, so ((struct s *)&g)->m.c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-ptrcast-conv` | C/Expr | ptrCast: a pointer conversion to another type is not a cast | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
@@ -6069,7 +6084,7 @@ killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
 | `m53-obj-globals` | Target/X64/Obj | Object.Models: a defined global symbol of the program need not be a definition | Target/ObjModelsTests `globals_rejected` | not measured |
 | `m53-obj-names` | Target/X64/Obj | Object.Models: two program sections may have one name | Target/ObjModelsTests `names_rejected` | not measured |
 | `m53-obj-defnames` | Target/X64/Obj | Object.Models: two definitions may have one name | Target/ObjModelsTests `defNames_rejected` | not measured |
-| `m53-obj-nocommon` | Target/X64/Obj | Object.Models: the program may have common symbols | Target/ObjModelsTests `noCommon_rejected` | not measured |
+| `m53-obj-nocommon` | Target/X64/Obj | Object.Models: the program may have a local common symbol | Target/ObjModelsTests `localCommon_rejected` | not measured |
 | `m53-layout-jmp` | Target/X64/Obj | layoutBranch: a jmp to a label is not refused, so it gets its near size | Target/ObjModelsTests `jmp_refused` | not measured |
 | `m53-layout-jcc` | Target/X64/Obj | layoutBranch: a jcc is not refused, so it gets its near size | Target/ObjModelsTests `jcc_refused` | not measured |
 | `m53-layout-jrcxz` | Target/X64/Obj | layoutBranch: a jrcxz is not refused, whatever its reach | Target/ObjModelsTests `jrcxz_refused` | not measured |
@@ -7899,6 +7914,8 @@ registered mutation names.
 | `sf-beside-any` | Frontend/SystemFiles | roleOf: every search with a recorded includer directory is a beside hit, also a quoted search that fell back to the search list | tests/lean/SystemFilesTests `quoted_fallback_system` | not measured |
 | `sf-user-role` | Frontend/SystemFiles | systemFiles: an unplaced (user) role does not seed the user files | tests/lean/SystemFilesTests `conflicting_user_role` | not measured |
 | `sf-dirof-slash` | Frontend/SystemFiles | dirOf: no final `/`, which changes the directories that match a beside hit's | tests/lean/SystemFilesTests `dirOf_cases` | FrozenTests' `dirOf` comparison; not measured |
+| `sf-presumed-none` | Frontend/SystemFiles | systemFiles: each system lookup path listed as recorded, not as locations name it (`presumedName`), so the entry of a frontend header's lookup under its `<cfrontend-include>/` name is omitted | tests/lean/SystemFilesTests `frontend_presumed_name` | FrozenTests' `#guard`s on the frontend's `<math.h>`; not measured |
+| `sf-presumed-collide` | Frontend/SystemFiles | systemFiles: a system name kept though a user included path has the same name (a root named `<cfrontend-include>`) | tests/lean/SystemFilesTests `presumed_collision_user` | not measured |
 
 ## The stack frontier (milestone 11, S1b2)
 
@@ -8229,3 +8246,70 @@ Registered and run once on the PR.
 | `c2a-revealdead-unrecorded` | C/Mem | Mem.RevealDead.fresh: the revealed address is not recorded, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `own_unplaced_reads` | not measured |
 | `c2a-expose-noreveal` | C/Mem | ExposeFrags.fragDead: a dead block with no address is not revealed, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `ownU_expose` | not measured |
 | `c2a-allplaced-live` | C/Asm | Mem.AllPlaced: only the live blocks need an address, so an asm entry can leave a dead block unplaced | C/SemTestsAsm `asm_entry_places_dead` | not measured |
+
+## An allocated `STT_COMMON` is an object; only an `STT_NOTYPE` label is made a function (#1068)
+
+The reader classifies an `STT_OBJECT` or allocated `STT_COMMON` row as an
+object (`Elf.objType`, `RawSym.obj`) on its static, dynamic and
+localised paths, and marks an `STT_NOTYPE` definition `RawSym.notype` in
+its static and dynamic definition conversions (a PLT entry it makes for
+an import is a function); `ImageCheck.modelWith` makes a contract's
+symbol a function only for an `STT_FUNC` or `STT_NOTYPE` row. Each
+mutation in the table undoes one of these, as its Change column says.
+Runs of 2026-12-21 on the PR (`scripts/mutation-check.sh -j 4`): these
+mutations and `so-locals-size` and `so-locals-type`, whose text the PR
+changed, 10/10 killed by their named test; then, with
+`contract_kind_paths` added, the four it now kills first, retargeted to
+it, 4/4 killed by it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-contract-any-kind` | ImageCheck | modelWith: a contract makes a foreign symbol of any ELF type a function | ImageTests `contract_kind_by_type` | not measured |
+| `img-contract-not-obj` | ImageCheck | modelWith: a contract makes any symbol that is not an object a function (the rule before #1068) | ImageTests `contract_kind_by_type` | not measured |
+| `img-contract-uncontracted` | ImageCheck | modelWith: an `STT_NOTYPE` label is a function without a contract | ImageTests `contract_kind_by_type` | not measured |
+| `common-not-object` | Target/Elf | objType: an allocated STT_COMMON is not an object | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+| `common-local-dropped` | Target/Elf | localCandidate: a local STT_COMMON is not in a shared object's loader view | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+| `notype-static-lost` | Target/Elf | rawSymbols: a symbol-table row of no type is not marked notype | ImageTests `contract_kind_by_type` | not measured |
+| `notype-dyn-lost` | Target/Elf | dynDefSymbols: a dynamic row of no type is not marked notype | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+| `notype-dyn-broad` | Target/Elf | dynDefSymbols: a dynamic row of any type but a function's or an object's is marked notype | ImageTests `contract_kind_paths` (ElfTests `common_is_object` too, after it) | not measured |
+
+## Common symbols (issue #1075, docs/design/COMMONS.md)
+
+The rules are `SymDef.commonValid`, `expectedResolution`,
+`inputDefsFrom`, `keepsLabel`, `Link.linkWith`'s guards, `itemsModel`'s
+`.comm` item,
+`commonBaseErrors`, `commonPiecesFor`, `commonTailFor`,
+`Linked.relroCandidatesWith`, `Object.Models`' `noCommonLabel` and
+`SymDef.FormModels`; each mutation in the table changes one of them, as
+its Change column says (most weaken a rule; `m53-obj-comm-item` and
+`q7-multi-common` instead refuse a valid input). `m53-obj-nocommon` now weakens the local-common
+guard (`noLocalCommon`) that replaced `noCommon`, and the mutations of
+`Link.link` whose text `linkWith` repeats carry enough context to name
+`Link.link`'s copy. Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q7-common-weak` | Target/X64/Link | SymDef.commonValid: a weak common is valid | Target/LinkTests `bad_common_guards` | not measured |
+| `q7-common-func` | Target/X64/Link | SymDef.commonValid: a function common is valid | Target/LinkTests `bad_common_guards` | not measured |
+| `q7-common-pow2` | Target/X64/Link | SymDef.commonValid: a common's alignment need not be a power of two | Target/LinkTests `bad_common_guards` | not measured |
+| `q7-common-label` | Target/X64/Link | SymDef.commonValid: a common may name a label of its component | Target/LinkTests `bad_common_label` | not measured |
+| `q7-res-align-first` | Target/X64/Link | expectedResolution: the common storage takes the first request's alignment, not the largest | Target/LinkTests `common_two_maxima` | not measured |
+| `q7-res-weak-common` | Target/X64/Link | expectedResolution: the first weak definition beats a common | Target/LinkTests `res_weak_loses_to_common` | not measured |
+| `q7-input-nth` | Target/X64/Link | inputDefsFrom: nth counts every earlier definition, not those of the same name | Target/LinkTests `res_identity_by_name` | not measured |
+| `q7-erase-common` | Target/X64/Link | keepsLabel: a regular row of a common-storage name keeps its label | Target/LinkTests `res_weak_loses_to_common` | not measured |
+| `q7-two-labels` | Target/X64/Link | linkWith: a foreign component may have two labels of one name before erasure | Target/LinkTests `two_erased_labels` | not measured |
+| `q7-multi-common` | Target/X64/Link | linkWith: two common requests of a name are a multiple definition | Target/LinkTests `common_storage` | not measured |
+| `q7-notlabel-common` | Target/X64/Link | linkWith: a common definition must name a label (defNotLabel) | Target/LinkTests `common_storage` | not measured |
+| `q7-base-align` | Target/X64/Link | commonBaseErrors: a common base need not be a multiple of the alignment | Target/LinkTests `common_base_causes` | not measured |
+| `q7-common-ours-foreign` | Target/X64/Link | commonPiecesFor: our part of a common allocation is a foreign piece | Target/LinkTests `common_storage` | not measured |
+| `q7-common-tail` | Target/X64/Link | commonTailFor: the split tail starts at the allocation's base | Target/LinkTests `common_storage` | not measured |
+| `q7-common-symbol` | Target/X64/Link | linkWith: a common allocation's output symbol has size 0 | Target/LinkTests `common_storage` | not measured |
+| `q7-relro-with-foreign` | Target/X64/Link | relroCandidatesWith: another foreign component's piece drops a range | Target/LinkTests `relro_two_gcc_kept` | not measured |
+| `q7-relro-with-common` | Target/X64/Link | relroCandidatesWith: a nonforeign common piece does not drop a range | Target/LinkTests `relro_const_common_dropped` | not measured |
+| `q7-relro-with-owner` | Target/X64/Link | relroCandidatesWith: an input piece is classified by its own flag, not its component | Target/LinkTests `relro_placed_owner` | not measured |
+| `q7-two-labels-twice` | Target/X64/Link | linkWith: a duplicate label that survives erasure is reported before erasure too | Target/LinkTests `two_labels_refused` | not measured |
+| `m53-obj-comm-item` | Target/X64/Obj | itemsModel: a .comm item in a section has no model, so the object is refused | Target/ObjModelsTests `common_models_inline` | not measured |
+| `m53-obj-common-label` | Target/X64/Obj | Object.Models: a common symbol may name a label in a section | Target/ObjModelsTests `common_label_rejected` | not measured |
+| `m53-obj-common-align` | Target/X64/Obj | SymDef.FormModels: a common's alignment need not be the definition's | Target/ObjModelsTests `common_align_rejected` | not measured |
+| `m53-obj-common-size` | Target/X64/Obj | SymDef.Models: a common's size need not be the definition's | Target/ObjModelsTests `common_size_rejected` | not measured |
+| `m53-obj-form-mixed` | Target/X64/Obj | SymDef.FormModels: a regular definition may model a common symbol | Target/ObjModelsTests `form_regular_vs_comm` | not measured |

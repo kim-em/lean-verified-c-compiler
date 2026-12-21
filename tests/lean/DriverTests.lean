@@ -275,12 +275,12 @@ def gateUnit (bs : Array LeanCFrontend.Ast.BuiltinDecl) (s : LeanCFrontend.Ast.S
                      body := some { params := #[], locals := #[], body := s } }] }
 /-- `{ int a[n]; }`, the allocation of a variable length array's block. -/
 def gateVla : LeanCFrontend.Ast.Program := gateUnit #[] (.block #[] #[.vlaAlloc "a" gateSize 16])
-/-- `__builtin_alloca(12);` in a unit elaborated with its embedder declaration. -/
+/-- `__builtin_alloca(12);`, lean-c-frontend#365's node (`VerifiedCC.C.IsAlloca`). -/
 def gateAlloca : LeanCFrontend.Ast.Program :=
-  gateUnit #[VerifiedCC.C.allocaDecl]
-    (.expr (.mk (.builtin .embedder #[gateSize] VerifiedCC.C.allocaName false) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default))
-/-- `return 12;`, with `__builtin_alloca` declared but not called. -/
-def gateStatic : LeanCFrontend.Ast.Program := gateUnit #[VerifiedCC.C.allocaDecl] (.ret (some gateSize))
+  gateUnit #[]
+    (.expr (.mk (.builtin (.alloca none none) #[gateSize] "__builtin_alloca" false) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default))
+/-- `return 12;`. -/
+def gateStatic : LeanCFrontend.Ast.Program := gateUnit #[] (.ret (some gateSize))
 
 /-- Under `-fstack-clash-protection` the gate refuses a variable length
 array and an `alloca` call, with the flag named. -/
@@ -3425,8 +3425,11 @@ declaration of `int h[2][3][2]` (md-decl-swapped.c), of the same size
 and outer length, is of an incompatible type (C17 6.2.7p2, 6.7.6.2p6:
 the element types `int [2][3]` and `int [3][2]` differ, in their inner
 lengths) and fails them. A used declaration of an incomplete
-array of rows, `int m[][3]` (md-inc-rows.c), is refused (`C.DeclTypeOK`),
-also beside a unit that defines `int m[2][3]`. -/
+array, of rows, `int m[][3]` (md-inc-rows.c), or of scalars, `int a[]`,
+is refused (`C.DeclTypeOK`), also beside a unit that defines it,
+and so is one of `struct S a[]` (its fixed-length counterpart links);
+for `int a[]`, `problem` names that rule, not a disagreement. An unused
+`int a[]` beside a used `int a[2]` links. -/
 theorem link_check_multidim : True := by
   run_tac do
     let def_ := "int g[2][3] = {{1, 2, 3}, [1][2] = 6};"
@@ -3437,6 +3440,25 @@ theorem link_check_multidim : True := by
     -- Refused: an incomplete array of rows, declared and used (`C.DeclTypeOK`).
     expectEq (wfLinks? [← linkUnit "md-inc-rows"]) (some (false, false))
     expectEq (wfLinks? ["int m[2][3] = {{1}};", ← linkUnit "md-inc-rows"]) (some (false, false))
+    -- Refused: an incomplete array of scalars, declared and used, also
+    -- beside a unit that defines it (`C.DeclTypeOK`; #1107: nothing would
+    -- bound the environment's block of an `a` no declaration completes).
+    expectEq (wfLinks? [declKw ++ " int a[]; int f(void) { return a[1]; }"]) (some (false, false))
+    expectEq (wfLinks? ["int a[4] = {1};", declKw ++ " int a[]; int f(void) { return a[1]; }"]) (some (false, false))
+    -- Admitted: an unused `int a[]` beside a used `int a[2]` in another
+    -- unit, with no unit defining `a` (C17 6.2.7p2, 6.7.6.2p6): only
+    -- used declarations need a size.
+    expectEq (wfLinks? [declKw ++ " int a[];", declKw ++ " int a[2]; int f(void) { return a[1]; }"]) (some (true, true))
+    -- Refused: an incomplete array of complete structures, declared and
+    -- used, alone or beside a definition; its fixed-length counterpart links.
+    let sDef := "struct S { int x; }; "
+    expectEq (wfLinks? [sDef ++ declKw ++ " struct S a[]; int f(void) { return a[1].x; }"]) (some (false, false))
+    expectEq (wfLinks? [sDef ++ "struct S a[2] = {{1}};", sDef ++ declKw ++ " struct S a[]; int f(void) { return a[1].x; }"]) (some (false, false))
+    expectEq (wfLinks? [sDef ++ "struct S a[2] = {{1}};", sDef ++ declKw ++ " struct S a[2]; int f(void) { return a[1].x; }"]) (some (true, true))
+    -- The diagnostic names the rule, not a disagreement.
+    let incMsg := "a used declaration of 'a' has a type the C semantics gives no size, such as an array of unknown size (a model restriction, #1107: C.DeclTypeOK, C.Linked.WF.objTypes)"
+    expectEq (([declKw ++ " int a[]; int f(void) { return a[1]; }"].mapM elabUnit?).map CLinkCheck.problem) (some (some incMsg))
+    expectEq ((["int a[4] = {1};", declKw ++ " int a[]; int f(void) { return a[1]; }"].mapM elabUnit?).map CLinkCheck.problem) (some (some incMsg))
     -- Row pointers in signatures (aggregates PR C): a parameter and a
     -- result `int (*)[2][3][4]` declared alike in the other unit link;
     -- with the inner lengths swapped, `int (*)[2][4][3]` (the same first

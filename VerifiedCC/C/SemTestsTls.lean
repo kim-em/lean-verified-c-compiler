@@ -260,7 +260,7 @@ theorem LP_wf_but_noAddr
     | exact fun n n' h h' => by injection h.symm.trans h'
     | (intro h; exact absurd h (by decide))
     | exact ⟨trivial, Linked.compatTy_none (by decide)⟩
-    | exact fun _ => .inl rfl
+    | exact fun _ => rfl
     | (intro i hi; simp [gv] at hi; done)
     | (intro i hi sym off hm; simp [gv] at hi; done)
     | skip
@@ -321,7 +321,7 @@ theorem LB_wf_but_noRef
     | (intro h; exact absurd h (by decide))
     | (intro i hi sym off hm; simp only [bRefT, gv, Option.some.injEq] at hi; subst hi; simp at hm)
     | exact ⟨trivial, Linked.compatTy_none (by decide)⟩
-    | exact fun _ => .inl rfl
+    | exact fun _ => rfl
 
 /-- `(_Bool)&t`, a scalar that names the thread-local `t`. -/
 def tRefE : StaticInit :=
@@ -536,8 +536,8 @@ theorem LV_wf : LV.WF := by
     | exact ⟨Linked.compatTy_none (by decide), Linked.compatTy_none (by decide)⟩
     | (intro h; exact absurd h (by decide))
     | (refine ⟨⟨?_, ?_, ?_⟩, ⟨?_, ?_⟩, ?_⟩ <;> first | rfl | exact Linked.compatTy_none (by decide))
-    | exact ⟨fun _ => Or.inl rfl, fun _ => Or.inl rfl⟩
-    | exact fun _ => Or.inl rfl
+    | exact ⟨fun _ => rfl, fun _ => rfl⟩
+    | exact fun _ => rfl
     | exact fun n n' h h' => by injection h.symm.trans (Eq.trans (by decide) h')
     | (refine ⟨⟨?_, ?_⟩, ?_, ?_⟩ <;> exact fun n n' h h' => by injection h.symm.trans (Eq.trans (by decide) h'))
     | (intro i hi; simp [gv] at hi; done)

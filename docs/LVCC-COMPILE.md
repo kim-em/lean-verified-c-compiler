@@ -527,7 +527,12 @@ and under which the check re-runs the dynamic-allocation gate; and
 a function of the manifest and the pinned record only, so that a check
 replays it exactly. A location's file is the lookup path the
 preprocessor used (`sys/./h.h` for `<./h.h>` found in the root `sys`),
-or the presumed name a `#line` (C17 6.10.4p4) or a GNU linemarker
+with a frontend header's lookup path under the frontend's root named in
+the frontend's presumed directory (`frontend/math.h` is
+`<cfrontend-include>/math.h`, lean-c-frontend#290; the classification
+names its system files so, `SystemFiles.presumedName`, and a name that
+a user included path also has, under a root named `<cfrontend-include>`,
+is user), or the presumed name a `#line` (C17 6.10.4p4) or a GNU linemarker
 (`# 42 "generated/header.h" 3`, a GNU extension) gives (the limitation
 below). The classification reads the record's lookup roles only, so a
 linemarker's system flag (`3`) is no system evidence: a name no recorded

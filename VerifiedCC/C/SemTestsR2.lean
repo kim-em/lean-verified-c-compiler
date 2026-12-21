@@ -35,8 +35,8 @@ fixtures they reuse), one or more per finding of the review;
 * callbacks into K&R definitions: `callIn_knr_ok` (`CallInTarget`);
 * out-of-range placements at pointer-to-integer conversions (6.3.2.3p6):
   `ptrToInt_high_placement_ub` (`RedUB`, `Step.exprUBSome`);
-* the size of an external incomplete array (6.7.6.2p1):
-  `extern_array_size` (`InitBlock.objEnv`);
+* no external incomplete array (6.7.6.2p4; #1107):
+  `extern_array_refused` (`DeclTypeOK`);
 * internal-linkage references (6.9p3): `static_fn_undefined_unlinkable`
   (`Linked.WF.localDef`);
 * impossible reads are no violation: `impossible_read_not_envbad`
@@ -515,7 +515,7 @@ theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk 
     (by decide))
   simp [intObj, mem1, hne] at hb
 
-/-! ### External incomplete arrays: an external incomplete array `int a[]` no unit defines -/
+/-! ### External incomplete arrays: `int a[]` is no type a used declaration may have -/
 
 def gAI : GlobalVar := { gv "a" .external .declaration with type := .mk (.array intTy .incomplete) {} none }
 
@@ -527,42 +527,19 @@ def unitAI : Program where
   globals := #[gAI]
   functions := #[]
 
-def LAI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAI] }
-
-/-- The environment's `a` cannot be one byte long: any definition of it
-holds a whole number of `int`s, at least one (C11 6.7.6.2p1). -/
-theorem extern_array_size :
-    ¬ InitBlock LAI ⟨none, "a"⟩ (blk0 (LAI.declTy 0 gAI.type) 1 4 (.object true) .env none true) := by
-  intro h
-  have hd : LAI.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
-  cases h with
-  | fnUnit hd' => cases hd'
-  | fnEnv hd' => exact hd' rfl
-  | objUnit hd' => cases hd'
-  | objEnv _ _ _ hsz =>
-    have := hsz (0, gAI) (by rw [hd]; exact List.mem_singleton_self _) intTy 4 rfl rfl
-    exact absurd this (by decide)
-
-/-- The control: four bytes, one `int`, with the declaration's type, is
-an environment block of `a` (so `extern_array_size` fails on the size). -/
-theorem extern_array_size_four :
-    InitBlock LAI ⟨none, "a"⟩ (blk0 (LAI.declTy 0 gAI.type) 4 gAI.align (objKind gAI.type) .env none true) := by
-  have hd : LAI.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
-  refine .objEnv (u := 0) (g := gAI) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ ?_ rfl ?_ rfl rfl
-    (by decide) ?_ ⟨(0, gAI), by rw [hd]; exact List.mem_singleton_self _, rfl, .inr ?_⟩
-  · intro d hd' n hn; rw [hd, List.mem_singleton] at hd'; subst hd'; cases hn
-  · intro d hd' e n hty hn; rw [hd, List.mem_singleton] at hd'; subst hd'
-    cases hty; cases hn; decide
-  · intro d hd'; rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _
-  · rw [hd]; rfl
-  · intro d' hd'; rw [hd, List.mem_singleton] at hd'; subst hd'; rfl
+/-- **An incomplete array is no declared type of the semantics**
+(`DeclTypeOK`, `Linked.WF.objTypes`; #1107): nothing would bound the
+size of the environment's block of an `int a[]` that no declaration
+completes, so a used declaration of one is refused. -/
+theorem extern_array_refused : ¬ DeclTypeOK T #[] gAI.type.ty := by
+  unfold DeclTypeOK; decide
 
 /-! ### Two declarations of an environment object: `a` declared (not
 defined) as `int a[]` in one unit and as `int a[2]` in another
 
 Startup gives the environment's `a` the type of a declaration with a
-size, whichever unit's it is (`InitBlock.objEnv`: an incomplete
-declaration's type only when no declaration has one). Both orders of
+size, whichever unit's it is (`InitBlock.objEnv`: never an incomplete
+declaration's type). Both orders of
 the units, so that taking the first declaration fails one of them. -/
 
 def gAC : GlobalVar := { gv "a" .external .declaration with type := .mk (.array intTy (.fixed 2)) {} none }
@@ -582,16 +559,12 @@ theorem objEnv_two {L : Linked} {u u' : Nat} (hd : L.objDecls ⟨none, "a"⟩ = 
     InitBlock L ⟨none, "a"⟩ (envA (L.declTy u' gAC.type)) := by
   have hmem : ∀ d, d ∈ L.objDecls ⟨none, "a"⟩ ↔ d = (u, gAI) ∨ d = (u', gAC) := by
     intro d; rcases hd with hd | hd <;> rw [hd] <;> simp [or_comm]
-  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ ?_ rfl ?_ rfl rfl (Nat.succ_pos 7) ?_
-    ⟨(u', gAC), (hmem _).2 (.inr rfl), rfl, .inl ?_⟩
+  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ rfl ?_ rfl rfl (Nat.succ_pos 7) ?_
+    ⟨(u', gAC), (hmem _).2 (.inr rfl), rfl, ?_⟩
   · intro d hd' n hn
     rcases (hmem d).1 hd' with rfl | rfl
     · cases hn
     · rw [ht, hcu'] at hn; cases hn; rfl
-  · intro d hd' e n hty hn
-    rcases (hmem d).1 hd' with rfl | rfl
-    · cases hty; rw [ht] at hn; cases hn; exact ⟨Nat.succ_pos 7, show 8 % 4 = 0 from rfl⟩
-    · cases hty
   · intro d hd'; rcases (hmem d).1 hd' with rfl | rfl <;> exact Nat.dvd_refl _
   · rcases hd with hd | hd <;> rw [hd] <;> simp [envA, blk0, List.flatMap, ht, hcu, hcu'] <;> decide
   · rw [ht, hcu', heu']; rfl
@@ -604,6 +577,35 @@ theorem objEnv_complete_either_order :
   ⟨objEnv_two (u := 0) (u' := 1) (.inl rfl) rfl rfl rfl rfl rfl,
     objEnv_two (u := 1) (u' := 0) (.inr rfl) rfl rfl rfl rfl rfl⟩
 
+/-- `int a[2]` declared and used (`main` evaluates `a`) in unit 1, and
+`int a[]` declared but unused in unit 0. -/
+def unitACUsed : Program :=
+  { unitAC with functions := #[mainFd { mainRet0 with body := .expr (.mk (.var (.global "a")) gAC.type .lvalue default) }] }
+
+def LUse : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAI, unitACUsed] }
+
+/-- **A used sized declaration beside an unused incomplete one** (#1107):
+`a` is a symbol of the program, only through unit 1's use, so it needs a
+startup block; that block exists, of the sized declaration's size and
+type (`InitBlock.objEnv`, whose declared-type premise has a witness
+whenever a declaration is used, `Linked.WF.objTypes`). -/
+theorem objEnv_used_sized :
+    (⟨none, "a"⟩ : Sym) ∈ LUse.syms ∧ (usedSyms unitAI).contains "a" = false ∧
+      InitBlock LUse ⟨none, "a"⟩ (envA (LUse.declTy 1 gAC.type)) :=
+  ⟨by decide, by decide, objEnv_two (u := 0) (u' := 1) (.inl rfl) rfl rfl rfl rfl rfl⟩
+
+/-- **Every startup block of `LUse`'s `a` has the sized declaration's
+eight bytes** (`InitBlock.objEnv`'s size premise): a four-byte block of
+the right type is no startup block. -/
+theorem objEnv_used_size_eight (blk : Block) (h : InitBlock LUse ⟨none, "a"⟩ blk) : blk.size = 8 := by
+  cases h with
+  | fnUnit hd' => cases hd'
+  | fnEnv hd' => exact absurd rfl hd'
+  | objUnit hd' => cases hd'
+  | objEnv _ _ hsz =>
+    have hds : LUse.objDecls ⟨none, "a"⟩ = [(0, gAI), (1, gAC)] := rfl
+    exact hsz (1, gAC) (by rw [hds]; simp) 8 rfl
+
 /-- **And not the incomplete declaration's type, in either order**. -/
 theorem objEnv_incomplete_neither_order :
     ¬ InitBlock LIC ⟨none, "a"⟩ (envA (LIC.declTy 0 gAI.type)) ∧
@@ -614,31 +616,27 @@ theorem objEnv_incomplete_neither_order :
     | fnUnit hd' => cases hd'
     | fnEnv hd' => exact hd' rfl
     | objUnit hd' => cases hd'
-    | objEnv _ _ _ _ _ _ _ _ _ _ hsel =>
+    | objEnv _ _ _ _ _ _ _ _ _ hsel =>
       obtain ⟨d, hd, hty, hs⟩ := hsel
       have hds : LIC.objDecls ⟨none, "a"⟩ = [(0, gAI), (1, gAC)] := rfl
-      rw [hds] at hd hs
+      rw [hds] at hd
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
       rcases hd with rfl | rfl
-      · rcases hs with hs | hs
-        · exact absurd hs (by decide)
-        · exact absurd (hs (1, gAC) (by simp)) (by decide)
+      · exact absurd hs (by decide)
       · simp [envA, blk0, Linked.declTy, gAI, gAC] at hty
   · intro h
     cases h with
     | fnUnit hd' => cases hd'
     | fnEnv hd' => exact hd' rfl
     | objUnit hd' => cases hd'
-    | objEnv _ _ _ _ _ _ _ _ _ _ hsel =>
+    | objEnv _ _ _ _ _ _ _ _ _ hsel =>
       obtain ⟨d, hd, hty, hs⟩ := hsel
       have hds : LCI.objDecls ⟨none, "a"⟩ = [(0, gAC), (1, gAI)] := rfl
-      rw [hds] at hd hs
+      rw [hds] at hd
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
       rcases hd with rfl | rfl
       · simp [envA, blk0, Linked.declTy, gAI, gAC] at hty
-      · rcases hs with hs | hs
-        · exact absurd hs (by decide)
-        · exact absurd (hs (0, gAC) (by simp)) (by decide)
+      · exact absurd hs (by decide)
 
 /-! ### Internal-linkage references: `static int f(void); int main(void) { return f(); }` -/
 

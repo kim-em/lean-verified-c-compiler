@@ -41,7 +41,7 @@ open VerifiedCC.IR VerifiedCC.Backend.X64 VerifiedCC.Target X64
 theorem outArea_eq : outArea = Open.argWindow := rfl
 
 theorem outAreaOf_of_callsOut {f : Mx.Func} (h : callsOut f = true) : outAreaOf f = Open.argWindow := by
-  simp [outAreaOf, h, outArea_eq]
+  simp only [outAreaOf, Bridge.outAreaFor, h, ↓reduceIte]; rfl
 
 theorem envBound_ext (I : Open.Image) (sv : Saved) (ra : BitVec 64) (dest : Open.Dest)
     (ctl : List Open.Ctl) :

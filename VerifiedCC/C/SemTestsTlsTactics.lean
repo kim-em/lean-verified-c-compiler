@@ -45,7 +45,7 @@ macro "agg_wf_tac" : tactic => `(tactic| (
     | (intro h; exact absurd h (by decide))
     | (intro i hi sym off hm; simp only [bAgg, gv, Option.some.injEq] at hi; subst hi; simp at hm)
     | exact ⟨trivial, Linked.compatTy_none (by decide)⟩
-    | exact fun _ => .inl rfl
+    | exact fun _ => rfl
     | exact ⟨trivial, ⟨fun a b => a == 0 && b == 0, fun a b h => by
         simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
         exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
