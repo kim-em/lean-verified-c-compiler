@@ -23,7 +23,8 @@ whose program modules are generated: theoremunits.py), that:
 - the world's `libc` is the row's resolved `libc` (whether the world fits
   the units, `Common.WorldFits`, is a conjunct of `CSpecOf`, which the
   row's proof proves);
-- FACT is `Common.Says W (Common.Piece SEP K S)`, with literal arguments
+- FACT is `Common.Says W (Common.Piece SEP K S)` or
+  `Common.Says W (Common.Word LSEP L WSEP N S)`, with literal arguments
   and a non-empty S;
 - for a row with `math` and `fact` (required with `proofs`): the math
   module's import closure holds no module of the semantics
@@ -130,10 +131,23 @@ def pieceOK (pieces : List Name) (e : Expr) : Bool :=
     (natLit? e.appFn!.appArg!).isSome &&
     (match e.appArg!.consumeMData with | .lit (.strVal s) => s ≠ "" | _ => false)
 
-/-- Whether `fact` is `Says W piece`, the piece with literal arguments. -/
+def charLit (c : Expr) : Bool :=
+  let c := c.consumeMData
+  c.isAppOfArity ``Char.ofNat 1 && (natLit? c.appArg!).isSome
+
+/-- `Word LSEP L WSEP W S`, with literal arguments and a non-empty `S`. -/
+def wordOK (e : Expr) : Bool :=
+  let e := e.consumeMData
+  e.isAppOfArity ``TrackerTheorems.Text.Word 5 &&
+    (let as := e.getAppArgs
+     charLit as[0]! && (natLit? as[1]!).isSome && charLit as[2]! && (natLit? as[3]!).isSome &&
+       (match as[4]!.consumeMData with | .lit (.strVal s) => s ≠ "" | _ => false))
+
+/-- Whether `fact` is `Says W piece` or `Says W word`, with literal arguments. -/
 def factOK (says : Name) (pieces : List Name) (W fact : Expr) : Bool :=
   let fact := fact.consumeMData
-  fact.isAppOfArity says 2 && fact.appFn!.appArg!.consumeMData == W && pieceOK pieces fact.appArg!
+  fact.isAppOfArity says 2 && fact.appFn!.appArg!.consumeMData == W &&
+    (pieceOK pieces fact.appArg! || wordOK fact.appArg!)
 
 def impure (roots prefixes : List Name) (m : Name) : Bool :=
   roots.contains m.getRoot || prefixes.any (·.isPrefixOf m)
@@ -228,7 +242,7 @@ run_cmd do
   let some us := TheoremProbe.listElems units | throwError "PROBE-FAIL the statement's units are not a list as written"
   unless us.length == {len(ast_modules)} do throwError "PROBE-FAIL the statement has {{us.length}} units, and the row {len(ast_modules)}"
 {units_part}{world_part}  unless TheoremProbe.factOK `{SAYS} {lean_names(PIECES)} W v.getAppArgs[2]! do
-    throwError "PROBE-FAIL the statement's fact is not {SAYS} W ({PIECES[0]} SEP K S), with literal arguments and a non-empty S"
+    throwError "PROBE-FAIL the statement's fact is not {SAYS} W ({PIECES[0]} SEP K S) or {SAYS} W (TrackerTheorems.Text.Word LSEP L WSEP N S), with literal arguments and a non-empty S"
 {check_part}{first_part}{fact_part}{proof_part}  logInfo "PROBE-OK"
 {axioms}"""
 

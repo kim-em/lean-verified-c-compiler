@@ -65,6 +65,8 @@ file = "TrackerTheorems/Hanoi/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "27 discs take 134217727 moves"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Hanoi/Math.lean"
+fact = "output_first"
 
 [[theorem]]
 program = "rgb"
@@ -74,6 +76,8 @@ file = "TrackerTheorems/Rgb/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "Alpha 0 blend gives pure #0040ff"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Rgb/Math.lean"
+fact = "output_first"
 
 [[theorem]]
 program = "ptrdiff"
@@ -83,6 +87,8 @@ file = "TrackerTheorems/Ptrdiff/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "9 first occurs at index 5"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Ptrdiff/Math.lean"
+fact = "output_line9"
 
 [[theorem]]
 program = "cells"
@@ -92,6 +98,8 @@ file = "TrackerTheorems/Cells/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "First chain sums to 63042"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Cells/Math.lean"
+fact = "output_line0"
 
 [[theorem]]
 program = "words"
@@ -101,6 +109,8 @@ file = "TrackerTheorems/Words/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "Word checksum is 45442d69"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Words/Math.lean"
+fact = "output_line0"
 
 [[theorem]]
 program = "records"
@@ -110,6 +120,8 @@ file = "TrackerTheorems/Records/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "Record checksum is a0ac0164"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Records/Math.lean"
+fact = "output_line0"
 
 [[theorem]]
 program = "lcg"
@@ -146,6 +158,8 @@ file = "TrackerTheorems/Gcdkr/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "lcm(1..40) is 5342931457063200"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Gcdkr/Math.lean"
+fact = "output_line12"
 
 [[theorem]]
 program = "heapsort"
@@ -155,3 +169,5 @@ file = "TrackerTheorems/Heapsort/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "Heap sort keeps every record: the serials sum to 12497500"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Heapsort/Math.lean"
+fact = "output_word"
