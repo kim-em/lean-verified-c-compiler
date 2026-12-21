@@ -34,8 +34,9 @@ mt_modules=$(IFS=,; echo "${mt_mods[*]}")
 # O_NOFOLLOW, which fails on anything there, a symbolic link (dangling or to
 # a device) or a FIFO included; so the early -L/-e test below only refuses
 # sooner, and an entry made after it is not taken over either. `owned`
-# records that this run's create succeeded; the later writes and the
-# cleanup assume the probe then stays in place. The cleanup, registered
+# records that this run's create succeeded, and `probe_id` the device and
+# inode of the file it created; the later writes assume the probe stays in
+# place (#1215), and the cleanup removes it only if it is still that file. The cleanup, registered
 # before the claim, removes the probe only when `owned` is set, the probe's
 # build outputs first and its source last (so that no other run can claim
 # the path while this one still removes outputs under its name), with
@@ -53,13 +54,18 @@ mt_modules=$(IFS=,; echo "${mt_mods[*]}")
 # signal the script inherited as ignored (bash cannot trap it); later runs
 # then refuse until it is removed by hand.
 probe=VerifiedCC/StatementDepsProbe.lean
-owned=0; scratch=; sig=
+owned=0; probe_id=; scratch=; sig=
 cleanup() {
   trap '' HUP INT TERM
   shopt -u failglob
   if [ "$owned" = 1 ]; then
     rm -rf .lake/build/lib/lean/VerifiedCC/StatementDepsProbe.* .lake/build/ir/VerifiedCC/StatementDepsProbe.*
-    rm -f "$probe"
+    # Only the file this run created (#1210): the same device and inode as
+    # at the claim, and not a link. A file put at the path after this run's
+    # probe was moved away is not removed.
+    if [ -n "$probe_id" ] && [ ! -L "$probe" ] && [ "$(stat -c %d:%i -- "$probe" 2>/dev/null)" = "$probe_id" ]; then
+      rm -f "$probe"
+    fi
   fi
   if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
 }
@@ -69,7 +75,7 @@ trap cleanup EXIT
 # EXIT trap disarmed, then exits with the signal's status.
 on_sig() { trap '' HUP INT TERM; trap - EXIT; cleanup; exit "$1"; }
 occupied() {
-  echo "statement-deps: $probe already exists; it is not this run's probe, so it is left as it is. Another statement-deps.sh run active in this tree may own it: wait for any such run to finish, then check the entry again, and move it away only if it is still there" >&2
+  echo "statement-deps: $probe already exists; it is not this run's probe, so it is left as it is. If a statement-deps.sh run may be active in this tree, wait until none is, then move the entry away" >&2
   exit 2
 }
 if [ -L "$probe" ] || [ -e "$probe" ]; then occupied; fi
@@ -88,7 +94,7 @@ except OSError as e:
     print(e.strerror or e, file=sys.stderr); sys.stderr.flush(); os._exit(4)
 os._exit(0)
 ' "$probe" 2>&1) || r=$?
-if [ "$r" -eq 0 ]; then owned=1; fi
+if [ "$r" -eq 0 ]; then owned=1; probe_id=$(stat -c %d:%i -- "$probe") || probe_id=; fi
 trap 'on_sig 129' HUP; trap 'on_sig 130' INT; trap 'on_sig 143' TERM
 if [ -n "$sig" ]; then exit "$sig"; fi
 case "$r" in

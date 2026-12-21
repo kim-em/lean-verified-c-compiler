@@ -4476,12 +4476,12 @@ if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$s
   mkdir -p "$sd/scripts" "$sd/VerifiedCC" "$sd/bin" "$sd/tmp" \
     && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh \
       "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$sd/scripts/" \
-    && printf '#!/usr/bin/env bash\nif [ -f VerifiedCC/StatementDepsProbe.lean ] && [ ! -L VerifiedCC/StatementDepsProbe.lean ]; then c=claimed; else c=unclaimed; fi\necho "$1 $c" >> %s\nif [ -e %s ]; then kill -TERM "$PPID"; fi\nexit 1\n' "$(sq "$sd/lake.log")" "$(sq "$sd/lake.term")" > "$sd/bin/lake" \
+    && printf '#!/usr/bin/env bash\nif [ -f VerifiedCC/StatementDepsProbe.lean ] && [ ! -L VerifiedCC/StatementDepsProbe.lean ]; then c=claimed; else c=unclaimed; fi\necho "$1 $c" >> %s\nif [ -e %s ]; then kill -TERM "$PPID"; fi\nif [ -e %s ]; then mv VerifiedCC/StatementDepsProbe.lean %s && printf "theorem users : True := trivial\\n" > VerifiedCC/StatementDepsProbe.lean; fi\nexit 1\n' "$(sq "$sd/lake.log")" "$(sq "$sd/lake.term")" "$(sq "$sd/lake.replace")" "$(sq "$sd/moved.lean")" > "$sd/bin/lake" \
     && chmod +x "$sd/bin/lake" || { sd_ok=2; fail "#1186: setup of the statement-deps probe tests"; }
 else sd=; fail "#1186: no scratch directory for the statement-deps probe tests"; fi
 if [ "$sd_ok" = 1 ]; then
   sp="$sd/VerifiedCC/StatementDepsProbe.lean"
-  refusal="statement-deps: VerifiedCC/StatementDepsProbe.lean already exists; it is not this run's probe, so it is left as it is. Another statement-deps.sh run active in this tree may own it: wait for any such run to finish, then check the entry again, and move it away only if it is still there"
+  refusal="statement-deps: VerifiedCC/StatementDepsProbe.lean already exists; it is not this run's probe, so it is left as it is. If a statement-deps.sh run may be active in this tree, wait until none is, then move the entry away"
   # sd_refused WHAT: the run refused, naming the path, with no build, and the
   # entry is the one held at $sd/hold.
   sd_refused() {
@@ -4547,6 +4547,16 @@ if [ "$sd_ok" = 1 ]; then
       else fail "#1186: statement-deps.sh sent TERM: exit $sdr, lake saw '$(head -2 "$sd/lake.log" | tr '\n' ' ')', probe $( { [ -e "$sp" ] || [ -L "$sp" ]; } && echo left || echo removed)"; fi
       rm -f "$sd/lake.term"
     else fail "#1186: setup: the signalling lake"; fi
+    # The probe replaced during the first build (the fake `lake` moves it away
+    # and puts another file at the path): the cleanup leaves that file.
+    if printf 'theorem users : True := trivial\n' > "$sd/users.lean" && : > "$sd/lake.replace" && sd_log; then
+      sd_case
+      if [ "$sdr" -eq 2 ] && [ "$(cat "$sd/lake.log")" = "build claimed" ] && [ -f "$sp" ] && [ ! -L "$sp" ] \
+         && cmp -s "$sp" "$sd/users.lean" && [ -f "$sd/moved.lean" ]; then
+        pass "#1186: statement-deps.sh whose probe is replaced during its run leaves the replacement (not the file it created) in place"
+      else fail "#1186: statement-deps.sh with its probe replaced: exit $sdr, the path $( [ -f "$sp" ] && echo kept || echo removed): $(head -2 "$sd/out")"; fi
+      rm -f "$sd/lake.replace" "$sp" "$sd/moved.lean"
+    else fail "#1186: setup: the replacing lake"; fi
     # Its scratch directory cannot be made: stopped before any build, the probe removed.
     if printf '#!/usr/bin/env bash\nif [ -f VerifiedCC/StatementDepsProbe.lean ] && [ ! -L VerifiedCC/StatementDepsProbe.lean ]; then echo claimed; else echo unclaimed; fi >> %s\nexit 1\n' "$(sq "$sd/mktemp.log")" > "$sd/bin/mktemp" \
        && chmod +x "$sd/bin/mktemp" && : > "$sd/mktemp.log" && sd_log; then
