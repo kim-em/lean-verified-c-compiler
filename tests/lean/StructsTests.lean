@@ -1259,6 +1259,11 @@ theorem d72_union_unseq_members : True := by
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(unsigned *q) { return ((g.i = 2) != 0) + (int)*q; }") (some [])
   -- admitted: a character access to a named object cannot share the union's bytes
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(unsigned *q) { unsigned char c; return ((g.i = (c = 2)) != 0) + (int)*q; }") (some [])
+  -- admitted: a byte copy by a callee-like builtin through a pointer that may be into `g`, beside a member's
+  -- write: the copy is a callee's accesses, indeterminately sequenced with the write and not in the value's
+  -- footprint (`C.Red.memcpy`, `C.Red.overflow`, 6.5.2.2p10), so no conflict arises in the semantics either
+  run_tac expectEq (ids? "union U { int i; unsigned u; } g; unsigned x; int f(void *p) { return (g.i = 1) + (__builtin_memcpy(&x, p, 4), 0); }") (some [])
+  run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(int *p) { return (g.i = 1) + __builtin_add_overflow(1, 2, p); }") (some [])
   -- refused: two members, one written, unsequenced
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.u; }") (some ["slice.union-unseq"])
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int h(int, unsigned); int f(void) { return h(g.i = 1, g.u); }") (some ["slice.union-unseq"])
