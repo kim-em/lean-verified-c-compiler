@@ -258,7 +258,7 @@ def failure_in(lines):
 # tests/tracker_test.py checks are these).
 DRIVER_REFUSAL_CODES = ("overflow", "overflow-check", "folded-rem", "bool-init", "visibility",
                         "hidden-library", "hidden-sysdef", "alignof-function", "alignof-assign",
-                        "stmt-expr-decl", "stmt-expr-attr", "alignof-comma")
+                        "stmt-expr-attr", "alignof-comma")
 DRIVER_CODED = r" \[(?P<dcode>driver\.(?:" + "|".join(DRIVER_REFUSAL_CODES) + r"))\]"
 DRIVER_CODED_LINE = re.compile(r"^lean-cc: .*" + DRIVER_CODED + r"$", re.S)
 REJECTED = re.compile(
@@ -290,7 +290,7 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
 LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.folded-rem\]"
                               r"|as another integer object's\) \[driver\.bool-init\]"
                               r"|\(issue #980; refused until lean-c-frontend fixes it\) "
-                              r"\[driver\.(?:alignof-function|alignof-assign|stmt-expr-decl)\]"
+                              r"\[driver\.(?:alignof-function|alignof-assign)\]"
                               r"|\(issue #997; refused until lean-c-frontend fixes it\) \[driver\.stmt-expr-attr\])$")
 
 
