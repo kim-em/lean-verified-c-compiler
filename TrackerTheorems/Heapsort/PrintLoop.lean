@@ -165,7 +165,7 @@ theorem print_loop (hLp : PLink L E u bp bc) (hL : SiftLink L u bs bh) (hA : MA 
       · have : cmpNum .eq (j : Int) 9 = false := by simp [cmpNum]; omega
         simp only [this, h, ↓reduceIte]; rfl
     refine Exec.reach (exec_call1Cond notAsm_discard (refBlock_global_m hA hLp.resolvePc) hok _ .src) hPa ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     refine reach_pcReadyM hLp hW hA hi₁ rfl (sep_arg j)
       (fun p hp => by rw [List.append_assoc]; exact hPl _ (hpiece ▸ hp.prepend hw₁)) fun evs₂ M₂ hw₂ hi₂ => ?_
     have hw' : Writes (pieces (j + 1)) (evs ++ (evs₁ ++ evs₂)) := by

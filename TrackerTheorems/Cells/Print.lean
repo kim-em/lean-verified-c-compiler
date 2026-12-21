@@ -117,7 +117,7 @@ theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc := by
     refine Exec.reach (exec_call1 notAsm_discard
       (show refBlock (plCtx L u m.next) (.global "putchar" none) = some bc from hL.resolvePc)
       (pureVal_digitL hT hc₂ hn l₄) _ .src) hPb ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
       (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
     · intro sp

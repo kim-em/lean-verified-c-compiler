@@ -300,7 +300,7 @@ theorem main_spec : MainSpecOK := by
   -- `putchar(' ');`
   refine only_exprS.reach hPb ?_
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_global_m hA₁₀ hLp.resolvePc) (v := 32) rfl _ .src) hPb ?_
-  rintro _ ⟨fpa, hfa, rfl⟩
+  rintro _ ⟨fpa, -, rfl⟩
   refine reach_pcReadyM hLp hW hA₁₀ hi₂ rfl charArg_sp (mpre_seg hP h₂ hw₁₂ hl₂) fun evs₃ M₃ hw₃ hi₃ => ?_
   have hw₁₃ : Writes (line0 ++ decimal serialSum ++ [' ']) (evs₁ ++ evs₂ ++ evs₃) := hw₁₂.append hw₃
   have hl₃ : log₀ ++ evs₁ ++ evs₂ ++ evs₃ = log₀ ++ (evs₁ ++ evs₂ ++ evs₃) := by simp only [List.append_assoc]
@@ -321,7 +321,7 @@ theorem main_spec : MainSpecOK := by
   -- `putchar('\n');`
   refine only_exprS.reach hPd ?_
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_global_m hA₁₀ hLp.resolvePc) (v := 10) rfl _ .src) hPd ?_
-  rintro _ ⟨fpa, hfa, rfl⟩
+  rintro _ ⟨fpa, -, rfl⟩
   refine reach_pcReadyM hLp hW hA₁₀ hi₄ rfl charArg_nl (mpre_seg hP h₄ hw₁₄ hl₄) fun evs₅ M₅' hw₅ hi₅ => ?_
   have hw : Writes output (evs₁ ++ evs₂ ++ evs₃ ++ evs₄ ++ evs₅) := by
     rw [hout]; have := hw₁₄.append hw₅; simpa only [List.append_assoc] using this

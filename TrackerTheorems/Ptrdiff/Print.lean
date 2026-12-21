@@ -153,7 +153,7 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
       refine Exec.reach (exec_call1 notAsm_discard
         (show refBlock (plCtx L u m.next) (.global "putchar" none) = some bc from hL.resolvePc)
         (pureVal_digitL hT hc₂ hn l₄) _ .src) hPb ?_
-      rintro _ ⟨fpa, hfa, rfl⟩
+      rintro _ ⟨fpa, -, rfl⟩
       refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
         (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
       · intro sp
@@ -218,7 +218,7 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
     obtain ⟨-, blkc, hbc, halc, hkc⟩ := he.blocks hok.fresh hblk
     refine Exec.reach (exec_call1 (v := 45) notAsm_discard
       (show refBlock (plCtx L u m.next) (.global "putchar" none) = some bc from hL.resolvePc) rfl _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     have hch : BitVec.ofInt 32 45 = charArg '-' := by decide
     have htext : longText v = ['-'] ++ decimal n := by
       rw [longText, signedDecimal_neg hneg0, hvn]; rfl

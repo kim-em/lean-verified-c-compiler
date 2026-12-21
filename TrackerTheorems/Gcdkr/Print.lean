@@ -265,7 +265,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     obtain ⟨-, blkc, hbc, halc, hkc⟩ := hblk'
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global hL.resolvePc)
       (pureVal_digitV hT hc' l₃) _ .src) hPa ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
       (signed_int hT) rfl (by rw [hT]; rfl) (hext'.callOK hd₀ rfl _) hok'.envClosed hPa ?_ ?_
     · intro sp

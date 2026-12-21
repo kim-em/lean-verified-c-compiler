@@ -292,7 +292,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩⟩ := hi₃.inv.pb
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global (a := mAt u b c) hL.pl.resolvePc)
       (pv_digitV hT hi₃.inv.cv (by omega) (by omega) ld') _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
       (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₃.inv.ext.callOK hd₀ rfl _) hi₃.inv.ok.envClosed hP₀
       ?_ ?_
@@ -313,7 +313,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩⟩ := hi₄.inv.pb
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global (a := mAt u b c) hL.pl.resolvePc) (v := 32) rfl _
       .src) hPa ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
       (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₄.inv.ext.callOK hd₀ rfl _) hi₄.inv.ok.envClosed hPa
       ?_ ?_
@@ -375,7 +375,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩⟩ := hi₆.inv.pb
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global (a := mAt u b c) hL.pl.resolvePc) (v := 10) rfl _
       .src) (by simpa only [List.append_assoc] using hPc) ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
       (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₆.inv.ext.callOK hd₀ rfl _) hok₃.envClosed
       (by simpa only [List.append_assoc] using hPc) ?_ ?_
