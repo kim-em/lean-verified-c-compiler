@@ -393,12 +393,20 @@ def check(root, strict=False):
             problems.append(f"{name}: the checkout has no origin remote" + (f" ({err})" if err else ""))
         elif urls[0] != p["url"]:
             problems.append(f"{name}: the checkout's origin is configured as {redact(urls[0])}, lake-manifest.json's url is {redact(p['url'])}")
-        rc, status, err = git(d, "-c", "core.fileMode=true", "status", "--porcelain", "--untracked-files=all",
-                              *(["--ignored"] if strict else []), "--", ".", ":(exclude).lake/build")
+        if strict:
+            # The whole checkout (.lake/build too), NUL-delimited records (a
+            # path is never quoted); only an ignored entry under its own
+            # .lake/ (Lake's outputs) is allowed: an untracked or tracked one
+            # there still counts.
+            rc, status, err = git(d, "-c", "core.fileMode=true", "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                                  "--ignored", "--", ".")
+        else:
+            rc, status, err = git(d, "-c", "core.fileMode=true", "status", "--porcelain", "--untracked-files=all",
+                                  "--", ".", ":(exclude).lake/build")
         if rc == 0 and strict and err:  # a warning (a directory it could not open): the listing is partial
             rc = 1
-        if rc == 0 and strict:  # ignored entries under its own .lake/ (Lake's outputs) only; tracked or untracked ones still count
-            status = "\n".join(x for x in status.splitlines() if not x.startswith("!! .lake/"))
+        if rc == 0 and strict:
+            status = "\n".join(repr(x)[1:-1] for x in status.split("\0") if x and not (x.startswith("!! ") and x[3:].startswith(".lake/")))
             sp = special_entries(d)
             if sp is not None:
                 problems.append(f"{name}: {sp!r} is not a regular file, directory or link (--strict)")
@@ -738,12 +746,24 @@ def selftest_cases():
             expect_s("a partial clone passes with --strict and a git that honours GIT_NO_LAZY_FETCH")
         g("config", "--unset", "remote.origin.promisor")
         put(pkg, {".lake/build/A.olean": "x"})
-        expect_s("with --strict, the checkout's own .lake passes")
+        put(pkg, {".lake/build/scratch": "x"})
+        got, _ = check(root)
+        report("without --strict, an untracked, unignored file under .lake/build passes (excluded)", got == [], got)
+        expect_s("with --strict, an untracked, unignored file under .lake/build fails (only ignored ones are Lake's outputs)",
+                 "(first: '?? .lake/build/scratch')")
+        os.remove(os.path.join(pkg, ".lake", "build", "scratch"))
         with open(os.path.join(pkg, ".git", "info", "exclude"), "a") as fh:
             fh.write(".lake/\n")
-        put(pkg, {".lake/build.log": "x"})
-        expect_s("with --strict, an ignored file under its .lake/ outside .lake/build passes")
+        expect_s("with --strict, the checkout's own .lake, ignored, passes")
+        olean = os.path.join(pkg, ".lake", "build", "A.olean")
+        os.chmod(olean, 0o755)
+        expect_s("with --strict, a mode change on a tracked file under an ignored .lake/build fails",
+                 "(first: ' M .lake/build/A.olean')")
+        os.chmod(olean, 0o644)
+        put(pkg, {".lake/build.log": "x", ".lake/compiler trace \u00e9.log": "x"})
+        expect_s("with --strict, ignored files under its .lake/ outside .lake/build pass (also one whose name git quotes)")
         os.remove(os.path.join(pkg, ".lake", "build.log"))
+        os.remove(os.path.join(pkg, ".lake", "compiler trace \u00e9.log"))
         real = os.path.join(tmp, "real-dep")
         os.rename(pkg, real)
         os.symlink(real, pkg)

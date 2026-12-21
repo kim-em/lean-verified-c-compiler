@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "07dec8696763a79941722f7e875e6ad08bdf3ef321d3afdb7b5c560cde967d3c",
+  "digest": "46bac69bd76fde108522bbe862ef18b91e8d1ecd4af46101f5c5a82b1ffe6071",
   "none": [
    "import contextlib",
    "import io",
@@ -289,13 +289,11 @@
    "commit({\"run.sh\": \"#!/bin/sh\\n\"}, \"a script\")",
    "expect(\"a lost executable bit fails, whatever core.fileMode says\", root, \"has local changes or untracked files (first: ' M run.sh')\")",
    "expect_s(\"a checkout that is a link fails with --strict\", \"Dep: .lake/packages/Dep is a symbolic link\")",
-   "expect_s(\"with --strict, the checkout's own .lake passes\")",
    "g(\"add\", \"run.sh\")",
    "os.chmod(os.path.join(pkg, \"run.sh\"), 0o644)",
    "os.chmod(os.path.join(pkg, \"run.sh\"), 0o755)",
    "print(\"usage: dep_pins.py [--strict] [--root DIR] | dep_pins.py --selftest\", file=sys.stderr)",
    "put(pkg, {\".lake/build/A.olean\": \"x\"})",
-   "rc, status, err = git(d, \"-c\", \"core.fileMode=true\", \"status\", \"--porcelain\", \"--untracked-files=all\",\n*([\"--ignored\"] if strict else []), \"--\", \".\", \":(exclude).lake/build\")",
    "subprocess.run([\"rm\", \"-rf\", os.path.join(pkg, \".lake\")], check=True)",
    "blob = g(\"rev-parse\", \"HEAD:A.lean\")",
    "dirs[:] = [x for x in dirs if x not in (\".git\", \".lake\")]",
@@ -317,12 +315,22 @@
    "other = g(\"rev-parse\", old + \":A.lean\")",
    "for odd in (\"../shared-packages\", os.path.join(root, \".lake\", \"packages\")):",
    "sk.bind(\"scratch.lean\")",
-   "expect_s(\"with --strict, an ignored file under its .lake/ outside .lake/build passes\")",
    "fh.write(\".lake/\\n\")",
-   "if rc == 0 and strict:  # ignored entries under its own .lake/ (Lake's outputs) only; tracked or untracked ones still count",
    "os.remove(os.path.join(pkg, \".lake\", \"build.log\"))",
-   "put(pkg, {\".lake/build.log\": \"x\"})",
-   "status = \"\\n\".join(x for x in status.splitlines() if not x.startswith(\"!! .lake/\"))"
+   "# .lake/ (Lake's outputs) is allowed: an untracked or tracked one",
+   "# The whole checkout (.lake/build too), NUL-delimited records (a",
+   "expect_s(\"with --strict, a mode change on a tracked file under an ignored .lake/build fails\",\n\"(first: ' M .lake/build/A.olean')\")",
+   "expect_s(\"with --strict, an untracked, unignored file under .lake/build fails (only ignored ones are Lake's outputs)\",\n\"(first: '?? .lake/build/scratch')\")",
+   "expect_s(\"with --strict, ignored files under its .lake/ outside .lake/build pass (also one whose name git quotes)\")",
+   "expect_s(\"with --strict, the checkout's own .lake, ignored, passes\")",
+   "olean = os.path.join(pkg, \".lake\", \"build\", \"A.olean\")",
+   "os.remove(os.path.join(pkg, \".lake\", \"build\", \"scratch\"))",
+   "os.remove(os.path.join(pkg, \".lake\", \"compiler trace \\u00e9.log\"))",
+   "put(pkg, {\".lake/build.log\": \"x\", \".lake/compiler trace \\u00e9.log\": \"x\"})",
+   "put(pkg, {\".lake/build/scratch\": \"x\"})",
+   "rc, status, err = git(d, \"-c\", \"core.fileMode=true\", \"status\", \"--porcelain\", \"--untracked-files=all\",\n\"--\", \".\", \":(exclude).lake/build\")",
+   "report(\"without --strict, an untracked, unignored file under .lake/build passes (excluded)\", got == [], got)",
+   "status = \"\\n\".join(repr(x)[1:-1] for x in status.split(\"\\0\") if x and not (x.startswith(\"!! \") and x[3:].startswith(\".lake/\")))"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -2138,7 +2146,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "58e9cb2b727587caa59527a1b72a022bcb74b2a5369095d5ecea13b012f5cd21",
+  "digest": "ed597b259c8bb1fe29fcb4e4f13d0e17b33cc900afbcf2666e94da93e1738ca0",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
