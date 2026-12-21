@@ -4,7 +4,8 @@ lifting).
 
 Each mutation is a small textual change to a definition of trusted code
 (`trusted`: the specification, `VerifiedCCSpec/`, with the pinned
-frontend, and the linked-image check; docs/design/MUTATIONS.md, *Scope*),
+frontend, the driver, `Driver/`, and the linked-image check;
+docs/design/MUTATIONS.md, *Scope*),
 paired with the regression test that must reject it. For each mutation the script copies the repository
 (its tracked and untracked-but-not-ignored files, and `.lake`) to a
 scratch directory, applies the change there, runs `lake build` of the
@@ -105,11 +106,12 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # The trusted code the mutations may change (docs/design/MUTATIONS.md,
-# *Scope*): the specification, the pinned frontend it includes, and the
+# *Scope*): the specification, the pinned frontend it includes, the
+# driver (its refusals, IO and unit records; docs/TRUST.md) and the
 # linked-image check (docs/TRUST.md, *Trusted tooling outside the
 # specification*). scripts/mutation_trim.py deletes the mutations of any
 # other file; tests/mutation_check_test.py checks that none is listed.
-TRUSTED_DIRS = ("VerifiedCCSpec/", ".lake/packages/LeanCFrontend/")
+TRUSTED_DIRS = ("VerifiedCCSpec/", ".lake/packages/LeanCFrontend/", "Driver/")
 TRUSTED_FILES = frozenset((
     "VerifiedCC/Target/ImageCheck.lean",
     "VerifiedCC/Target/ImageUnits.lean",
@@ -125,7 +127,7 @@ def trusted(path):
     beside them, e.g. ImageTests.lean, is not trusted). PATH must be
     normalised (no `..`, `.` or doubled `/`)."""
     if os.path.isabs(path) or os.path.normpath(path) != path:
-        return False  # `VerifiedCCSpec/../Driver/X.lean` is not under VerifiedCCSpec/
+        return False  # `VerifiedCCSpec/../VerifiedCC/X.lean` is not under VerifiedCCSpec/
     return path.startswith(TRUSTED_DIRS) or path in TRUSTED_FILES
 
 MEM = "VerifiedCCSpec/Spike/Mem.lean"
@@ -23719,6 +23721,77 @@ MUTATIONS += [
          file=OBJ,
          hunks=[("  | _, _ => False\n\n/-- A symbol definition of the model", "  | _, _ => True\n\n/-- A symbol definition of the model")],
          test=(OBJ_MODELS_TESTS, "form_regular_vs_comm")),
+]
+
+# --- The driver's source refusals (issue #1171): the driver is trusted
+# (docs/TRUST.md), so each scan that refuses a construct the frontend
+# would mistranslate has a mutation weakening it, killed by the scan's
+# DriverTests case (docs/design/MUTATIONS.md, *The driver's refusals*).
+DRV_TESTS = "tests/lean/DriverTests.lean"
+DRV_CASERANGE = "Driver/CaseRange.lean"
+DRV_BOOLINIT = "Driver/BoolInit.lean"
+DRV_FOLDEDREM = "Driver/FoldedRem.lean"
+DRV_ALIGNOF = "Driver/AlignofComma.lean"
+DRV_OVERFLOW = "Driver/Overflow.lean"
+DRV_VOLINIT = "Driver/VolInit.lean"
+DRV_PLACEMENT = "Driver/PlacementAttr.lean"
+DRV_NORETURN = "Driver/NoreturnAttr.lean"
+DRV_VISATTR = "Driver/VisAttr.lean"
+MUTATIONS += [
+    dict(id="drv-case-range-ellipsis",
+         what="CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range",
+         file=DRV_CASERANGE,
+         hunks=[("    | .punct .ellipsis => if d = 0 then true else isRange ts d q",
+                 "    | .punct .ellipsis => if d = 0 then false else isRange ts d q")],
+         test=(DRV_TESTS, "case_ranges")),
+    dict(id="drv-bool-init-ident",
+         what="BoolInit.boolOk: an identifier is on the `_Bool` initialiser allowlist",
+         file=DRV_BOOLINIT,
+         hunks=[("  | .int _ | .char _ => true\n  | .punct p => boolPunct p",
+                 "  | .int _ | .char _ | .ident _ => true\n  | .punct p => boolPunct p")],
+         test=(DRV_TESTS, "bool_init_ptrs")),
+    dict(id="drv-folded-rem-compound",
+         what="FoldedRem.exprRems: a kept `%=` node is not recorded, so its token is refused as folded",
+         file=DRV_FOLDEDREM,
+         hunks=[("    | .compoundAssign .rem _ a b _ _ _ _ => loc :: (exprRems a ++ exprRems b)\n", "")],
+         test=(DRV_TESTS, "folded_rems")),
+    dict(id="drv-alignof-comma-group",
+         what="AlignofComma.group: a comma inside the operand's parentheses is not found",
+         file=DRV_ALIGNOF,
+         hunks=[("    | .punct .comma => (true, none)\n", "    | .punct .comma => group ts d\n")],
+         test=(DRV_TESTS, "alignof_comma_scan")),
+    dict(id="drv-overflow-incomplete",
+         what="Overflow.overflowIn: an error the first pass did not report counts as clean, not incomplete (the check no longer fails closed)",
+         file=DRV_OVERFLOW,
+         hunks=[("    | some d => .incomplete d", "    | some _ => .clean")],
+         test=(DRV_TESTS, "overflow_fail_closed")),
+    dict(id="drv-vol-designator-comma",
+         what="VolInit.designatorAt: a designator after a `,` is not found, only one after a `{`",
+         file=DRV_VOLINIT,
+         hunks=[("    let start := prev == .punct .lbrace || prev == .punct .comma",
+                 "    let start := prev == .punct .lbrace")],
+         test=(DRV_TESTS, "vol_designators")),
+    dict(id="drv-placement-noinit",
+         what="PlacementAttr.placementAttrs: `noinit` is not refused",
+         file=DRV_PLACEMENT,
+         hunks=[('[("noinit", "GCC can put', '[("xnoinit", "GCC can put')],
+         test=(DRV_TESTS, "placement_attrs")),
+    dict(id="drv-noreturn-conflict-pure",
+         what="NoreturnAttr.conflicting: `pure` does not conflict with `noreturn`",
+         file=DRV_NORETURN,
+         hunks=[('["pure", "const", ', '["const", ')],
+         test=(DRV_TESTS, "noreturn_attrs")),
+    dict(id="drv-noreturn-builtins",
+         what="NoreturnAttr.builtinRefusals: a noreturn function named as a GCC built-in with a conflicting attribute is not refused",
+         file=DRV_NORETURN,
+         hunks=[("    if NoreturnBuiltins.names.contains n then", "    if false then")],
+         test=(DRV_TESTS, "noreturn_builtins")),
+    dict(id="drv-vis-gnu-spelling",
+         what="VisAttr.visEntry: the `__visibility__` spelling is not a visibility attribute",
+         file=DRV_VISATTR,
+         hunks=[('    if a != "visibility" && a != "__visibility__" then none else',
+                 '    if a != "visibility" then none else')],
+         test=(DRV_TESTS, "visibility_attr_guard")),
 ]
 
 
