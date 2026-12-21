@@ -94,12 +94,48 @@ structure AtBiasImage (f : Elf.File) (R : RawImage) (L : Linked) (units : List C
   fits : ∀ F, iface = some F → Open.objsFit (L.rebase β) F = true ∧ Open.declsFit (L.rebase β) F = true
 
 /-- **What a passing check gives at the bias `β`** (see the module
-documentation): `AtBiasImage`, and the moved model is the link of the
+documentation): the facts `AtBiasImage` lists (the same fields, by the
+same names: `AtBias.toImage`), and the moved model is the link of the
 moved components (`link`). -/
 structure AtBias (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (ours : List Component)
-    (fc : Component) (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (β : Nat) : Prop
-    extends AtBiasImage f R L units ours start iface β where
+    (fc : Component) (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (β : Nat) : Prop where
   link : Link.link ((ours ++ [fc]).map (·.rebase β)) envRet = .ok (L.rebase β)
+  wf : (L.rebase β).wfErrors = []
+  init : InitMem (L.rebase β) (Elf.dataByteAt R f.biasRelocs β)
+  codeUnmapped : ∀ a, ((L.rebase β).hull .text).1 ≤ a → a < ((L.rebase β).hull .text).2 →
+    Elf.dataByteAt R f.biasRelocs β a = none
+  code : ∀ p ∈ (L.rebase β).pieces, p.foreign = false → p.kind = .text → ∀ x ∈ p.withAddrs,
+    codeDirOk (L.rebase β) (R.shift β) x.1 x.2 = true
+  codeByte : ∀ a, (R.shift β).codeByte a = Elf.codeByteAt R β a
+  segCode : ∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, ((L.rebase β).hull .text).1 ≤ a →
+    a < ((L.rebase β).hull .text).2 → ¬ (g.pages.1 + β ≤ a ∧ a < g.pages.2 + β)
+  segRo : ∀ g ∈ f.loads, (g.write = true ∨ g.exec = true) → ∀ a, ((L.rebase β).hull .rodata).1 ≤ a →
+    a < ((L.rebase β).hull .rodata).2 → ¬ (g.pages.1 + β ≤ a ∧ a < g.pages.2 + β)
+  boundary : ∀ st, BoundaryAddrs ((L.rebase β).toImage st) (R.shift β)
+  exports : ∀ st g, ((L.rebase β).toImage st).exported g →
+    ∃ pc, ((L.rebase β).toImage st).addr g = some pc ∧ Fetch ((L.rebase β).toImage st) pc
+  entry : f.isShared = false → (Elf.codeByteAt R β (f.header.entry + β)).isSome ∧
+    (∀ p ∈ (L.rebase β).pieces, p.foreign = false → ¬ (p.base ≤ f.header.entry + β ∧ f.header.entry + β < p.hi)) ∧
+    (∀ l, start = some l → ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value + β = f.header.entry + β)
+  pieces : ∀ p ∈ (L.rebase β).pieces, 0 < p.base
+  aligned : ∀ x ∈ placements units (ours.map (·.rebase β)), x.2 % x.1 = 0
+  fits : ∀ F, iface = some F → Open.objsFit (L.rebase β) F = true ∧ Open.declsFit (L.rebase β) F = true
+
+/-- `AtBias` without its link. -/
+theorem AtBias.toImage {f : Elf.File} {R : RawImage} {L : Linked} {units : List CompiledUnit}
+    {ours : List Component} {fc : Component} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {β : Nat} (A : AtBias f R L units ours fc envRet start iface β) : AtBiasImage f R L units ours start iface β :=
+  ⟨A.wf, A.init, A.codeUnmapped, A.code, A.codeByte, A.segCode, A.segRo, A.boundary, A.exports, A.entry, A.pieces,
+    A.aligned, A.fits⟩
+
+/-- `AtBiasImage` with the link of the moved components. -/
+theorem AtBiasImage.withLink {f : Elf.File} {R : RawImage} {L : Linked} {units : List CompiledUnit}
+    {ours : List Component} {fc : Component} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {β : Nat} (A : AtBiasImage f R L units ours start iface β)
+    (h : Link.link ((ours ++ [fc]).map (·.rebase β)) envRet = .ok (L.rebase β)) :
+    AtBias f R L units ours fc envRet start iface β :=
+  ⟨h, A.wf, A.init, A.codeUnmapped, A.code, A.codeByte, A.segCode, A.segRo, A.boundary, A.exports, A.entry,
+    A.pieces, A.aligned, A.fits⟩
 
 /-! ## The rules of a PIE, unpacked -/
 
@@ -192,8 +228,10 @@ theorem mem_placements {units : List CompiledUnit} {ours : List Component} {x : 
 
 /-- **Image facts of a PIE or a shared object hold at every load bias**:
 `ImageFacts` of a model `L` of an `isPie` file `f`, with the placement
-`ours` of the units aligned at the link addresses (`alignErrors`), give
-`AtBiasImage` at every bias `β` that `Elf.File.BiasOk` admits. The
+`ours` of the units aligned at the link addresses (`alignErrors`), give,
+at every bias `β` that `Elf.File.BiasOk` admits, the moved pieces' bound
+(`Rebase.Fits β L`, which `Rebase.link_rebase` and
+`Rebase.linkWith_rebase` take) and `AtBiasImage`. The
 common-free check (`checkFile_nil_at`) and the common check
 (`Main.Handoff.linkedFrom_of_checkCommons_at`) both read their image
 facts here. -/
@@ -296,7 +334,7 @@ theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List Compil
   obtain ⟨f, R, L, hp, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hF, -⟩ := checkFile_nil_facts h
   refine ⟨f, R, L, ours, fc, hp, hr, hm, hu, hf, hl, fun hpi β hβ => ?_⟩
   obtain ⟨hfits, A⟩ := atBiasImage_of_facts hF (model_alignErrors hm hu) hpi hβ
-  exact { A with link := Rebase.link_rebase hl hfits }
+  exact A.withLink (Rebase.link_rebase hl hfits)
 
 /-- The transfer's interface for a shared object: a passing check, `isPie`
 and `BiasOk` alone give `AtBias` (no `isShared = false` premise). -/

@@ -22,8 +22,10 @@ misses its alignment, `alignErrors`), then
 `Handoff.linkedFrom_of_components`.
 
 At a load bias (issue #1179), `linkedFrom_of_checkCommons_at` is the
-counterpart of the opaque path's half (`PieTransfer.checkFile_nil_at`):
-for a PIE that passes the common check (which refuses a shared object),
+counterpart of the opaque path's half (`PieTransfer.checkFile_nil_at`).
+With `linkedFrom_of_checkCommons`'s premises (the units' `compileObj`
+objects, at least one name per object), for a PIE that passes the common
+check (which refuses a shared object),
 at every bias `Elf.File.BiasOk` admits, the image facts moved by the bias (`PieTransfer.atBiasImage_of_facts`), the link
 with the common bases moved too (`PieTransfer.Rebase.linkWith_rebase`),
 and `Main.LinkedFrom` of the moved model (`Handoff.linkedFrom_rebase`).
