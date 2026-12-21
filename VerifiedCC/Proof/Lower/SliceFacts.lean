@@ -546,7 +546,7 @@ theorem objPos_init {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.
     | fnUnit _ hk => simp [C.Block.isObject, hk] at hob
     | fnEnv _ _ hk => simp [C.Block.isObject, hk] at hob
     | objUnit hd hsz _ hsize => rw [hsize]; exact objDef_pos ht (by rw [hd]; exact List.mem_singleton_self _) hsz
-    | objEnv _ _ _ _ _ _ _ _ hpos _ => exact hpos
+    | objEnv _ _ _ _ _ _ _ hpos _ => exact hpos
   · by_cases hss : b < (srcL ps).syms.length + (srcL ps).strs.length
     · -- A string literal's block: its code units, at least one, each 1, 2 or
       -- 4 bytes wide (`Slice.strOk`).

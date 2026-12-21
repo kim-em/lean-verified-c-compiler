@@ -817,11 +817,12 @@ r["ast"]["document"]=d; r["ast"]["sha256"]=hashlib.sha256(d.encode()).hexdigest(
        && has "the record's AST: the frontend's checker rejects the program" < t1c.log && ! has "after pruning" < t1c.log \
        && pass "check: a pre-intake AST the checker rejects (a system helper the pruning removes, defined twice) is refused before the pruning" \
        || fail "check: pre-pruning checker: $(tail -1 t1c.log)"; }
-# The checker runs on the replayed intake after the pruning: the record of
-# a unit with `_Bool b = 1;` (and a system `static int hidden;`, pruned),
-# its AST replaced by that of `_Bool b = &hidden;` (#503: the reference
-# scan misses the typed initializer's, so the pruning removes `hidden`):
-# refused by the checker's diagnostic after pruning, before the comparison.
+# The record of a unit with `_Bool b = 1;` (and a system `static int
+# hidden;`, pruned), its AST replaced by that of `_Bool b = &hidden;`: the
+# pruning's reference scan reads the typed initializer (#922; it missed it
+# before, #503, and the checker after pruning refused the unit), so it
+# keeps `hidden`, the checker accepts the pruned unit, and the comparison
+# with the record's unit refuses it.
 mkpkg bh; printf 'static int hidden;\n' >> bh/sys/h.h; printf '_Bool b = 1;\n' >> bh/src/m.c
 cp -r bh bh2; sed -i 's/^_Bool b = 1;$/_Bool b = \&hidden;/' bh2/src/m.c
 if fixture bh fbh && frozen bh fbh pkg bh.o -fPIE > bh.log 2>&1 && fixture bh2 fbh2; then
@@ -829,10 +830,10 @@ if fixture bh fbh && frozen bh fbh pkg bh.o -fPIE > bh.log 2>&1 && fixture bh2 f
 r=json.load(open(sys.argv[1])); d=open(sys.argv[2]).read()
 r["ast"]["document"]=d; r["ast"]["sha256"]=hashlib.sha256(d.encode()).hexdigest()
 open(sys.argv[3],"w").write(json.dumps(r,separators=(",",":"))+"\n")' bh.o.vcc.json fbh2.ast.json t1d.json
-  "$cc" --check-ast-record=t1d.json bh.o > t1d.log 2>&1 && fail "check: a replayed intake the checker rejects after pruning accepted" \
-    || { has "the record's AST: the frontend's checker rejects the unit after pruning" < t1d.log && ! has "not the intake of its AST" < t1d.log \
-         && pass "check: a replayed intake the checker rejects after pruning is refused by that diagnostic, before the comparison" \
-         || fail "check: post-pruning checker: $(tail -1 t1d.log)"; }
+  "$cc" --check-ast-record=t1d.json bh.o > t1d.log 2>&1 && fail "check: another unit's AST accepted" \
+    || { has "not the intake of its AST" < t1d.log && ! has "rejects the unit after pruning" < t1d.log \
+         && pass "check: a system object only a typed initializer names is kept by the pruning, and the other unit is refused by the comparison" \
+         || fail "check: typed-only pruning: $(tail -1 t1d.log)"; }
 else fail "check: post-pruning fixture: $(cat fbh.fx.log bh.log fbh2.fx.log 2>/dev/null | tail -2)"; fi
 tamper 'r["config"]["unitTag"]["namespace"]="other@"+r["frozen"]["manifest"]' t2.json
 "$cc" --check-ast-record=t2.json a.o > t2.log 2>&1 && fail "check: another namespace accepted" \

@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.EmitFacts
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Prune.Basic
 
 /-!
 # Emission's premises, from the source
@@ -312,7 +313,7 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
     rfl rfl hl rfl rfl htf.1.1.1.2 (stmtRefs_used hf hb)
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
-  exact (h1.and _ (Lc.Stmt.Every.of_check _ h2)).mono (fun _ h => ⟨⟨h.1.1, callK_of_callGood h.1.2⟩, h.2⟩)
+  exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)).mono (fun _ h => ⟨⟨h.1.1, callK_of_callGood h.1.2⟩, h.2⟩)
     (fun _ h => h.1) (fun _ h => h)
 
 /-- The blocks of the linearisation of a lowered function. -/
@@ -456,7 +457,7 @@ theorem BlockGood.rw {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) 
 /-- The blocks of the middle end's output for a lowered function. -/
 theorem middle_good {q : Lc.Unit} (hq : Compile.lower p = .ok q) (hok : Lc.Ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :
     ∀ lb ∈ (Compile.middleFunc fn).blocks, BlockGood p fn.sig.ret lb.2 :=
-  Proof.Ssa.func_blocks (P := BlockGood p fn.sig.ret) (fun lb hlb => BlockGood.of_every (lin_good hq hok h lb hlb))
+  Proof.Ssa.func_blocks (P := BlockGood p fn.sig.ret) (fun lb hlb => BlockGood.of_every (lin_good hq hok h lb (Proof.Prune.mem_pruneFunc_blocks (l := lb.1) (b := lb.2) hlb)))
     ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩ (fun _ _ _ h => h.rw _ _)
 
 end

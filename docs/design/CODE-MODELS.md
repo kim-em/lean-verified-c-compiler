@@ -1877,7 +1877,18 @@ PLT-specific exception.
   range that meets another component's piece or an object our units may
   modify is dropped by the link (`Linked.relroKept`; the coordinator's
   ruling on PR 2, replacing a link refusal, which Theorem 1 rules out),
-  and refused by the image check. The
+  and refused by the image check. The link with commons
+  (`Link.linkWith`, docs/design/COMMONS.md, settled items 13 and 14)
+  first drops empty and reversed candidates, then a nonempty one only
+  where it meets a nonempty piece of another
+  component that is not foreign, or a nonforeign common piece
+  (`Linked.relroCandidatesWith`), classifying each piece by its placed
+  owner, so a range of one foreign object over another foreign
+  object's piece, as GNU ld lays out two GCC objects' `.data.rel.ro` in
+  one PIE, survives the candidate filter; it then applies `relroKept`,
+  which still drops a range meeting an object our units may modify, even
+  when every piece it meets is foreign. `Link.link` keeps the rule
+  above. The
   candidates are the page-rounded ranges of the headers
   (`ImageCheck.relroRanges`, empty ones included: none for a supported static
   `ET_EXEC`; a static PIE, `ET_DYN` without `PT_INTERP`, would count as

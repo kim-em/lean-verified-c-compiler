@@ -269,10 +269,9 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
   | .vlaFree _, _, _, _, _, _, _, hc, _, _
   | .vmDecl _, _, _, _, _, _, _, hc, _, _ | .vmStatic .., _, _, _, _, _, _, hc, _, _
   | .asm .., _, _, _, _, _, _, hc, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _ | .computedGoto _, _, _, _, _, _, _, hc, _, _ => by
-    simp [Slice.checkStmt, reject_ne] at hc
+    simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at hc
   | .vlaExit .., _, _, _, _, _, _, hc, _, _ => by
-    simp only [Slice.checkStmt] at hc
-    rw [VerifiedCC.Proof.Lower.SliceCheck.append_reject_ne] at hc
+    rw [VerifiedCC.Proof.Lower.SliceCheck.vlaExit_ne] at hc
     cases hc
 
 theorem stmtList_of (hO : Objs X ret) : ∀ (ss : List Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X →
@@ -289,7 +288,7 @@ theorem stmtList_of (hO : Objs X ret) : ∀ (ss : List Stmt) {Γ : Env} {loc loc
       simp only [Typed.stmtList, Bool.and_eq_true]
       exact ⟨(stmt_of hO s hS hR h1 hc.1 hm.1 fun x h => hr x (.inl h) :),
         (stmtList_of hO ss (Γ := Γ.after s) (hS.mod rfl rfl rfl) hR h2 hc.2 hm.2 fun x h => hr x (.inr h) :)⟩
-    all_goals simp [Slice.checkStmt, reject_ne] at hc
+    all_goals simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne', rej_append, Slice.reject] at hc
 end
 
 end VerifiedCC.Proof.WellTyped
