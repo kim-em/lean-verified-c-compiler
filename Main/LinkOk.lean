@@ -412,9 +412,6 @@ theorem mem_append_idx {α : Type} {xs ys : List α} {i : Nat} {c : α} (h : (xs
   · rw [List.getElem?_append_left hi] at h; exact .inl ⟨hi, h⟩
   · rw [List.getElem?_append_right (by omega)] at h; exact .inr ⟨by omega, h⟩
 
-/-! ## The link -/
-
-
 /-! ## The link with commons -/
 
 section link

@@ -8,9 +8,10 @@ import VerifiedCCSpec.Target.X64.Open
 # Fixtures of the declaration-fit tests (`Open.declsFit`)
 
 Definitions only, no assertions: `OpenTests` and `ImageTests` share
-them, so a mutant of the loader check is caught by the named test of
-the module that imports these, not by an assertion of the other
-(code round 1 of #1076, P2-9).
+them here, so neither test module imports the other (code round 1 of
+#1076, P2-9). That removes the one import dependency between them; it
+does not by itself make every mutant fail first at its named test
+(issue #1103 tracks the remaining attribution cases).
 -/
 
 namespace VerifiedCC.Target.OpenTests

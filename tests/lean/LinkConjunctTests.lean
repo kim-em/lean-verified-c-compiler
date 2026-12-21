@@ -339,6 +339,26 @@ instance (commons : List (Label × Nat)) (envRet : Label) (prof : Link.Profile) 
     Decidable (ForeignFor units foreign commons envRet prof) :=
   decidable_of_iff _ foreignFor_iff.symm
 
+/-- The writable condition alone, decided: `ForeignFor.writable` with its
+indices bounded (as `ForeignForB` bounds it). -/
+def writableOK (units : List (Opts × LeanCFrontend.Ast.Program)) (fs : List Link.Component) : Bool :=
+  decide (∀ x ∈ fs.zipIdx, ∀ p ∈ x.1.pieces, ∀ l ∈ p.labels, keepsLabel units fs x.2 x.1 l = true →
+    l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss)
+
+/-- `writableOK` is the `writable` field of `ForeignFor`, projected: it
+holds of every foreign list the premise accepts, and it is exactly the
+field's statement (so a change to the field breaks this, not a copy). -/
+theorem writableOK_iff {fs : List Link.Component} :
+    writableOK units fs = true ↔ ∀ (j : Nat) (c : Link.Component), fs[j]? = some c → ∀ p ∈ c.pieces,
+      ∀ l ∈ p.labels, keepsLabel units fs j c l = true → l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss := by
+  unfold writableOK; rw [decide_eq_true_iff]
+  exact (idx_all (P := fun j c => ∀ p ∈ c.pieces, ∀ l ∈ p.labels, keepsLabel units fs j c l = true →
+    l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss)).symm
+
+theorem writableOK_of_foreignFor {fs : List Link.Component} {commons : List (Label × Nat)} {envRet : Label}
+    {prof : Link.Profile} (h : ForeignFor units fs commons envRet prof) : writableOK units fs = true :=
+  writableOK_iff.mpr h.writable
+
 theorem secs_iff {objs : List Backend.X64.Object} {bases : List (List Nat)} :
     (∀ (i : Nat) (o : Backend.X64.Object) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       b.length = o.sections.length ∧
@@ -565,10 +585,12 @@ is refused, arity zero fits, arity seven is refused. The premise reads
 the source, so the discarded `(void)&f` counts as a reference. Neither
 unit compiles today: `&f` has a pointer-to-function type, outside the
 slice, so `compileObj` refuses both (`slice.type`), and there is no
-emitted object whose mentions could differ from the source's. -/
+emitted object whose mentions could differ from the source's. The
+refusal's reason ids are checked as listed, multiplicity included: one
+`slice.type` for `(void)&f`, two for the stored `&f`. -/
 theorem arity_address_premise : True := by
   run_tac do
-    for s in [srcVoidAddrF, srcStoreAddrF] do
+    for (s, ids) in [(srcVoidAddrF, ["slice.type"]), (srcStoreAddrF, ["slice.type", "slice.type"])] do
       let p ← match IR.Lc.LowerTests.parse s with
         | .ok p => pure p
         | .error e => throw (.error .missing s!"{e}")
@@ -579,7 +601,7 @@ theorem arity_address_premise : True := by
       expectEq (decide (ForeignFor units (commonThenFn (some 0)) [] "__vcc_env_ret")) true
       -- Owed (settled item 32): whichever of #752 and #1119 lands second replaces this with the emitted `Component.mentions` check (`f` absent for `(void)&f`, present for a stored `&f`).
       match compileObj opts p with
-      | .error (.rejected rs) => expectEq ((rs.toList.map (·.id)).eraseDups) ["slice.type"]
+      | .error (.rejected rs) => expectEq (rs.toList.map (·.id)) ids
       | .error e => throw (.error .missing s!"compileObj fails otherwise: {reprStr e}")
       | .ok _ => throw (.error .missing "compileObj accepts a unit taking a function's address")
   trivial
@@ -688,12 +710,9 @@ theorem two_units : True := by
       let roW : Link.Component :=
         ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], [], []⟩
       expectEq (decide (ForeignFor units (roW :: env2.drop 1) [] "__vcc_env_ret")) false
-      -- The writable condition alone (`ForeignFor.writable`, as `ForeignForB` bounds it): refused for the
-      -- `.rodata` `w`, met by the `.data` one.
-      let writableOK (fs : List Link.Component) : Bool :=
-        decide (∀ x ∈ fs.zipIdx, ∀ p ∈ x.1.pieces, ∀ l ∈ p.labels, keepsLabel units fs x.2 x.1 l = true →
-          l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss)
-      expectEq (writableOK (roW :: env2.drop 1), writableOK env2) (false, true)
+      -- The writable condition alone (`writableOK`, the `ForeignFor.writable` field by
+      -- `writableOK_iff`): refused for the `.rodata` `w`, met by the `.data` one.
+      expectEq (writableOK units (roW :: env2.drop 1), writableOK units env2) (false, true)
       expectEq (decide (Placed objs bases [] env2)) true
       match Link.linkWith [] (placedComps objs bases ++ env2) "__vcc_env_ret" with
       | .error e => throw (.error .missing s!"the objects do not link: {reprStr e}")
