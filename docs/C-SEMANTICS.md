@@ -14658,6 +14658,7 @@ profile refusal):
   stays refused, as do two distinct members named by the expression;
   with no member access, character writes through converted pointers
   were already admitted (the #455 entries of tests/lean/IntakeTests).
+  Fix issue: #1097 (a type-classed `Touch.Same`).
 * *Passing or returning an indeterminate value or a dangling pointer*
   (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
   6.8.6.4p3), where evaluating it is itself defined: not for an
