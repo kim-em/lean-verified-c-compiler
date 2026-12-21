@@ -116,6 +116,45 @@ theorem count_flt (l : List Mx.Arg) :
     simp only [List.map_cons, List.count_cons, intArgs, sseArgs, List.filter_cons] at ih ⊢
     cases hx : x.flt <;> simp [ih.1, ih.2]
 
+theorem countP_isFlt (ts : List Sty) :
+    ts.countP (fun t => !t.isFlt) = (ts.map Sty.isFlt).count false ∧
+    ts.countP Sty.isFlt = (ts.map Sty.isFlt).count true := by
+  induction ts with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons t ts ih =>
+    simp only [List.map_cons, List.countP_cons, List.count_cons, ih.1, ih.2]
+    cases t.isFlt <;> simp
+
+/-- **The layout of a variadic callee's trailing arguments**: with its
+offsets those past the named parameters `ts` (`vaFixedOk`), whose classes
+are the named arguments' (`args.take n`), the places counted from the
+named arguments (`vaPlaces`), and the overflow area the eightbytes of the
+INTEGER arguments past the sixth (at least one byte). -/
+theorem va_layout {ρ : Mx.Regs} {args : List Mx.Arg} {n : Nat} {ts : List Sty} {gp fp o : Nat}
+    (hts : ts.map Sty.isFlt = (args.map (·.flt)).take n) (hS : (sseArgs args).length ≤ 8)
+    (hfix : (gp, fp, o) = fvaFix 0 C.vaGpEnd 0 ts) :
+    (Cfg.avaLayout gp fp o ((Mx.abiArgs ρ args).drop n)).1 =
+        vaPlaces (((args.map (·.flt)).take n).count false) (((args.map (·.flt)).take n).count true)
+          ((Mx.abiArgs ρ args).drop n) ∧
+      Cfg.avaSize (some (gp, fp, o)) ((Mx.abiArgs ρ args).drop n) = max (8 * ((intArgs args).length - 6)) 1 := by
+  obtain ⟨cK, cJ⟩ := countP_isFlt ts
+  rw [hts] at cK cJ
+  obtain ⟨tK, tJ⟩ := count_flt args
+  obtain ⟨rK, rJ⟩ := countP_abiArgs_cls ρ (args.drop n)
+  rw [abiArgs_drop, List.map_drop] at rK rJ
+  have eK := List.count_append (l₁ := (args.map (·.flt)).take n) (l₂ := (args.map (·.flt)).drop n) (a := false)
+  have eJ := List.count_append (l₁ := (args.map (·.flt)).take n) (l₂ := (args.map (·.flt)).drop n) (a := true)
+  rw [List.take_append_drop] at eK eJ
+  have h8 : ts.countP Sty.isFlt ≤ 8 := by omega
+  rw [fvaFix_zero ts h8, cK, cJ] at hfix
+  simp only [Prod.mk.injEq] at hfix
+  obtain ⟨rfl, rfl, rfl⟩ := hfix
+  have hL := avaLayout_eq ((Mx.abiArgs ρ args).drop n) (((args.map (·.flt)).take n).count false)
+    (((args.map (·.flt)).take n).count true) (by omega)
+  refine ⟨by rw [hL], ?_⟩
+  simp only [Cfg.avaSize, hL]
+  omega
+
 /-! ## The trailing arguments' slots -/
 
 theorem argRegs_get_of_lt {K : Nat} (h : K < 6) : ∃ R, Backend.X64.argRegs[K]? = some R :=
