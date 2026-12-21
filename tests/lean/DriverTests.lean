@@ -1764,8 +1764,9 @@ the pinned frontend: the expression's type) is refused; with the
 attribute statement first, with no attribute statement, or with a
 declaration or a compound statement before the attribute statement (both
 `void`), it is not. Each value was compared with GCC 14's. An ignored attribute
-(`unused`), a `char` expression and a labelled attribute statement are
-right but refused. -/
+(`unused`, or an empty `__attribute__(())`), a `char` expression, a
+labelled attribute statement and one nested in an enclosing statement
+expression's discarded item are right but refused. -/
 theorem gnu_fold_stmt_expr_attr : True := by
   run_tac expectEq (gnuFoldAll "" ["sizeof (({ 1L; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; __attribute__((__fallthrough__)); }))", "sizeof (({ 1L; __attribute__((assume(1))); }))",
@@ -1777,13 +1778,29 @@ theorem gnu_fold_stmt_expr_attr : True := by
     "__alignof__(({ 1L; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; __attribute__((unused)); }))", "sizeof (({ (char)1; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; L: __attribute__((fallthrough)); }))",
-    "sizeof (__extension__ ({ 1L; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+    "sizeof (__extension__ ({ 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__(()); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough));\n#pragma GCC diagnostic push\n}))",
+    "sizeof (({ ({ 1L; __attribute__((fallthrough)); }); 2; }))"] (some "stmt-expr-attr")) true
+  -- The frontend rejects an attribute statement after `__extension__`.
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __extension__ __attribute__((fallthrough)); }))") none
+  -- A compound literal in an unbraced control body does not end the
+  -- statement (both `void`); a brace after a label in one does.
+  run_tac expectEq (gnuFoldAll "struct S { long x; };\nint p;" ["sizeof (({ 1L; if (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; if (p) 2; else (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; for (; p;) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; while (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; switch (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; if (p) ((struct S){1}).x; __attribute__((fallthrough)); }))"] none) true
+  run_tac expectEq (gnuFoldAll "int p;" ["sizeof (({ 1L; if (p) L: { } 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; if (p) { } 1L; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
   -- Through unary prefix operators; and a last item that may be a
   -- declaration through a typedef name (right, but refused).
   run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" ["sizeof *({ &x; __attribute__((fallthrough)); })",
     "__alignof__ *({ &x; __attribute__((fallthrough)); })",
     "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
   run_tac expectEq (gnuFoldAll "" ["sizeof (({ __attribute__((fallthrough)); 1L; }))", "sizeof (({ 1L; ; }))",
+    "sizeof (({ 1L; L: ; }))",
     "sizeof (({ 1L; int x; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; { } __attribute__((fallthrough)); }))"] none) true
   -- Not in an observer's operand.

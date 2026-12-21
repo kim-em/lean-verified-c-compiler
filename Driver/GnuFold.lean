@@ -109,8 +109,10 @@ the frontend fixes its case.
   an unselected generic association, and a `fallthrough` attribute
   statement between the expression statement and the declaration (`({
   1L; __attribute__((fallthrough)); typedef int T; })`: `void` for
-  both), since an attribute statement, which GCC may ignore, is taken as
-  a null statement. Outside those operands the frontend refuses such a
+  both) or after the declaration (`({ 1L; typedef int T;
+  __attribute__((fallthrough)); })`: `void` for both, refused under this
+  code, not `driver.stmt-expr-attr`), since an attribute statement, which
+  GCC may ignore, is taken as a null statement. Outside those operands the frontend refuses such a
   statement expression used as a value, and its type is otherwise
   observed only by `__builtin_constant_p` of a conditional with it in an
   arm (`__builtin_constant_p(0 ? ({ 1L; typedef int T; }) : 2L)`: 0,
@@ -123,21 +125,29 @@ the frontend fixes its case.
   `driver.stmt-expr-decl` (`sizeof (({ 1L; __attribute__((fallthrough));
   }))`): the frontend takes the attribute statement as a null statement
   and gives the statement expression the expression's type, so the
-  `sizeof` is 8, where GCC 14 gives it the type `void` (1). A
+  `sizeof` is 8, where GCC 14 gives it the type `void` (1). An object
   declaration or a compound statement before the attribute statement
-  makes both `void`, and with the attribute statement first the values
-  agree. It refuses some right values: an attribute GCC ignores, which
-  leaves a null statement (`__attribute__((unused));`: 8 for both), an
+  makes both `void` (a declaration GCC may skip there is refused under
+  `driver.stmt-expr-decl`), and with the attribute statement first the
+  values agree. It refuses some right values: an attribute GCC ignores,
+  which leaves a null statement (`__attribute__((unused));`, or an empty
+  `__attribute__(());`: 8 for both), an
   expression statement of type `void`, or under `sizeof` of the same
   size (`({ (char)1; __attribute__((fallthrough)); })`), and an
-  attribute statement after a label or `__extension__` (`L:
-  __attribute__((fallthrough));`, which the frontend also types `void`),
+  attribute statement after a label (`L: __attribute__((fallthrough));`,
+  which the frontend also types `void`; it rejects one after
+  `__extension__`),
   and a last item that starts with a typedef name not followed by a name
   (`T *p;`, `T *p = 0;`, `T *const p;`, `T (p) = 0;` with `typedef long
   T;`), which the scan takes as a possible expression statement (a
   local object named `T` would make `T *p;` a multiplication). Both statement-expression
   scans reach an operand through unary prefix operators (`sizeof *({
-  ... })`).
+  ... })`), and every statement expression nested in it, also one in an
+  item of an enclosing statement expression other than its value
+  (`sizeof (({ ({ 1L; __attribute__((fallthrough)); }); 2; }))`: 4 for
+  both, right but refused), since its type can still decide whether GCC
+  diagnoses a constraint violation (`x = ({ ... });`, an assignment of a
+  `void` value).
 
 The scans are linear in the tokens but for the operands of alignof,
 each scanned once per enclosing alignof (a statement expression's body is
@@ -680,10 +690,15 @@ def items (s : Scan) (o : Nat) : Array (Nat × Nat) := Id.run do
       let h := s.itemStart st c
       -- A compound statement, or the body of a selection or iteration
       -- statement, ends the item (not before an `else`); a structure's
-      -- body or a compound literal's does not.
-      let ends := h == i || (match s.kind h with
-        | .kw .if | .kw .else | .kw .for | .kw .while | .kw .switch => true
-        | _ => false)
+      -- body or a compound literal's does not, also in an unbraced body
+      -- (`if (p) (struct S){1}.x;`): a `{` after a `)` whose `(` follows
+      -- no `if`, `for`, `while` or `switch` is a compound literal's.
+      let ctl (k : TokKind) : Bool := match k with
+        | .kw .if | .kw .for | .kw .while | .kw .switch => true
+        | _ => false
+      let lit := i > 0 && s.kind (i - 1) == .punct .rparen
+        && !(s.mateOf (i - 1) > 0 && ctl (s.kind (s.mateOf (i - 1) - 1)))
+      let ends := h == i || ((ctl (s.kind h) || s.kind h == .kw .else) && !lit)
       if ends && s.kind (m + 1) != .kw .else then
         out := out.push (st, m + 1); st := m + 1
       i := m + 1
