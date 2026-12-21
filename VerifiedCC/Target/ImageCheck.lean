@@ -2548,7 +2548,14 @@ def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     match addr l with
     | some a => decide (a % al = 0)
     | none => false) &&
-  (Open.ourMentionsOf L).all fun l => (addr l).isSome
+  (Open.ourMentionsOf L).all (fun l => (addr l).isSome) &&
+  (L.commonTails.isEmpty ||
+    F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l) ||
+      match addr l with
+      | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
+      | none => false) &&
+    ((F.objs.filterMap fun (l, n, _) => (addr l).map fun a => (a, a + n)) ++ Open.objRanges L F.declares).all
+      fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
 theorem declsFitWith_addrNat (L : Linked) (F : Open.Iface) : declsFitWith (Open.addrNat L) L F = Open.declsFit L F :=
   rfl
@@ -2629,13 +2636,20 @@ def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     match addr l with
     | some a => decide (a % al = 0)
     | none => false) &&
-  (Open.ourMentionsOf L).all fun l => (addr l).isSome
+  (Open.ourMentionsOf L).all (fun l => (addr l).isSome) &&
+  (L.commonTails.isEmpty ||
+    F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l) ||
+      match addr l with
+      | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
+      | none => false) &&
+    ((F.objs.filterMap fun (l, n, _) => (addr l).map fun a => (a, a + n)) ++ Open.objRanges L F.declares).all
+      fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
 theorem declsFitFast_eq (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) :
     declsFitFast addr L F = declsFitWith addr L F := by
   unfold declsFitFast declsFitWith
   simp only
-  congr 3
+  congr 4
   exact congrArg (List.all _) (funext (funFits_eq addr L))
 
 /-- The labels' addresses from the one-pass map (`labelMap`), as numbers. -/
