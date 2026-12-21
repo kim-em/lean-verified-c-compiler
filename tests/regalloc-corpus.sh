@@ -75,7 +75,9 @@ def main (args : List String) : IO Unit := do
     | .error e => throw (IO.userError s!"{path} ({name}): {e}")
     | .ok s => IO.FS.writeFile s!"{dir}/{name}.s" s
 EOF
-TMPDIR="$work" lake env lean --run "$work/Main.lean" "$work"
+# Its summary lines (the sources checked, the allocator's totals) are
+# notes, which tests/run.sh replays (#773).
+TMPDIR="$work" lake env lean --run "$work/Main.lean" "$work" | sed 's/^regalloc corpus: /# regalloc corpus: /'
 # Allocated code from C, run: values live across external calls, the
 # calls' results used. The host compiler's build is the reference.
 as --fatal-warnings "$work/call.s" -o "$work/call.o"
@@ -186,4 +188,8 @@ gcc -std=c17 -pedantic-errors -fsyntax-only tests/regalloc/cond-conv.c || { echo
 gcc -no-pie -o "$work/cond-conv" tests/regalloc/host/condconv-main.c "$work/cond-conv.o"
 timeout 10 "$work/cond-conv" > "$work/cond-conv.out" || { echo "regalloc corpus: cond-conv failed or timed out (exit $?)" >&2; exit 1; }
 [ "$(cat "$work/cond-conv.out")" = "1 4294967299" ] || { echo "regalloc corpus: cond-conv: expected '1 4294967299', got '$(cat "$work/cond-conv.out")'" >&2; exit 1; }
-echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (0 10 11 6 6), cond-ptr.c (42 41 7 -1) and cond-conv.c (1 4294967299), both -std=c17, through lean-cc"
+# One result line, then the completion trailer tests/run.sh checks (#773).
+echo "PASS regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (0 10 11 6 6), cond-ptr.c (42 41 7 -1) and cond-conv.c (1 4294967299), both -std=c17, through lean-cc"
+# The scratch directory is removed first: the trailer is the last line.
+trap - EXIT; rm -rf -- "$work"
+echo "regalloc corpus: 1 results"

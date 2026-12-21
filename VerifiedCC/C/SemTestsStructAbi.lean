@@ -1622,8 +1622,8 @@ def bsU : List AByte := [.int 7, .undef] ++ List.replicate 14 (.int 7)
 
 def bsF : List AByte := [.int 7, .frag (.blk 0 0) 0] ++ List.replicate 14 (.int 7)
 
-/-- Nor is a pointer fragment in padding (it would be indeterminate once
-its object dies). -/
+/-- Nor is a pointer fragment in padding: a kept padding byte must be an
+integer byte (`PadStore`), and a fragment is not one. -/
 theorem pad_store_no_frag : ¬ PadStore T cs2 (.composite 0) bsF bsF := by
   rintro ⟨_, _, h⟩
   rcases h 1 _ _ rfl rfl with ⟨-, h⟩ | ⟨-, v, h⟩
@@ -1836,16 +1836,19 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
       (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) hpre (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl
 
-/-- A function of unit 1 returning a `union u` to the environment
-returns its bytes with unit 1's table (`Step.retOut`). -/
+/-- A function of unit 1 returning a `union u` to the environment, from
+a return state given as a premise, returns its four bytes with unit 1's
+table (`Step.retOut`). The state is synthetic: no call in reaches it,
+since `DefCovered` refuses a definition with a union result; it has no
+result object (`hd`), as `retInMem` puts no union in memory. -/
 theorem retOut_agg_step (E : EnvSpec) (log : List Event) {k : Cont} {a : Act} {stk : List Frame} {m m₃ : Mem}
     {sn : Snapshot}
     (ha : a.unit = 1) (hrt : a.fn.type.ret.ty = .composite 0)
-    (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk')
+    (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hd : a.resDest = none)
     (hcl : (m.freeAll k.scopes).ExposeClosure [.agg zeros4] m₃) (hsn : m₃.SnapOK sn) :
     Step L2u E log (.ret (.agg zeros4) k a stk m) (some (.retOut (some (.agg (List.replicate 4 0))) sn))
       (.wait (recordEv stk (.retOut (some (.agg (List.replicate 4 0))) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) :=
-  .retOut hn (by rw [ha, hrt]; exact .val (toAbi_u1 m)) hcl hsn
+  .retOut hn hd (by rw [ha, hrt]; exact .val (toAbi_u1 m)) hcl hsn
 
 /-! ### Unknown layouts are outside the domain, not undefined -/
 
@@ -2138,7 +2141,7 @@ theorem call_va_named_agg_out :
     ⟨_, _, _, .consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) ones_def)
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil⟩,
-    .inr (.inr (.inr (.inl fun gp o h => nomatch h)))⟩
+    .inr (.inl fun gp fo o h => nomatch h)⟩
   intro v hv
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl <;> exact ⟨by simp [Passable, Val.Indet], nofun⟩
@@ -2363,7 +2366,7 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
         obtain ⟨rfl, rfl⟩ := hvals hv
         obtain ⟨rfl, rfl⟩ := lv_callee hn hb hk hd
         have hs : ∀ m, snapLens a m (.composite 0) = .composite 0 := fun _ => rfl
-        simp [vaArgsOf, vaLayout, vaWords, missingE, SemTestsVarargs.bodyV, Ast.Expr.ty, ptTy, QualType.ty, hs] at hl
+        simp [vaArgsOf, vaLayout, vaClass, vaWords, missingE, SemTestsVarargs.bodyV, Ast.Expr.ty, ptTy, QualType.ty, hs] at hl
       | kid hi hp' =>
         rename_i i _ _
         rcases i with _ | _ | _ | i <;> simp at hi <;> subst hi <;> cases hp'

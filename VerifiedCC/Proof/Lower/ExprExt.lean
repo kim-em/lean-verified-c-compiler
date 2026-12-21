@@ -34,7 +34,7 @@ theorem RevealFrags.ext {m m' : Mem} {bs} (h : RevealFrags m bs m') : RevealFrag
   induction h with
   | nil => exact .nil
   | fragLive h1 h2 _ ih => exact .fragLive h1 (h2.ext d) ih
-  | fragDead h1 _ ih => exact .fragDead h1 ih
+  | fragDead h1 h2 _ ih => exact .fragDead h1 (h2.ext d) ih
   | other h1 _ ih => exact .other h1 ih
 
 theorem Decode.ext {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : Decode (m.withExt d) c bs (m'.withExt d) v := by

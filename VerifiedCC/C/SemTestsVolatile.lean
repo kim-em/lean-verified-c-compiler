@@ -283,6 +283,16 @@ theorem private_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Private m) (hr 
     · cases h'; obtain ⟨h1, h2⟩ := h _ _ hb; exact ⟨h1, h2⟩
     · exact h b' bk' h'
 
+theorem private_revealDead {m m' : Mem} {q : Ptr} (h : Private m) (hr : m.RevealDead q m') : Private m' := by
+  cases hr with
+  | fresh hb =>
+    intro b' bk' h'
+    simp only [Mem.update] at h'
+    split at h'
+    · cases h'; obtain ⟨h1, h2⟩ := h _ _ hb; exact ⟨h1, h2⟩
+    · exact h b' bk' h'
+  | _ => exact h
+
 theorem private_revealPtr {m m' : Mem} {p : Ptr} (h : Private m) (hr : m.RevealPtr p m') : Private m' := by
   cases hr with
   | blk hr => exact private_reveal h hr
@@ -293,7 +303,7 @@ theorem private_revealFrags {m m' : Mem} {bs : List AByte} (h : Private m) (hr :
   induction hr with
   | nil => exact h
   | fragLive _ hp _ ih => exact ih (private_revealPtr h hp)
-  | fragDead _ _ ih => exact ih h
+  | fragDead _ hd _ ih => exact ih (private_revealDead h hd)
   | other _ _ ih => exact ih h
 
 /-- **A volatile access's event value exposes nothing** (`VolAbi`). -/
@@ -513,7 +523,7 @@ theorem bmem_byte {ty : DeclTy} {vol : List (Nat × Nat)} (a : Nat) (m' : Mem)
         | fresh hb₁ _ ha => simp [bmemAt, Mem.update] at hb₁; subst hb₁; cases ha
         | known hb₁ _ _ =>
           simp [bmemAt, Mem.update] at hb₁ hb'; subst hb₁; subst hb'
-          simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, bBlk1]
+          simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, bBlk1]
 
 /-- **Some placement gives the read a step:** block 1 at `0x1000`, whose
 low byte is 0, makes `v` read 0. -/
@@ -522,7 +532,7 @@ theorem vol_bool_some_placement : ∃ ev r' m', VolStep L vbload bmem ev r' m' :
       ((bmemAt 0x1000).update 1 { bBlk1 with addr := some 0x1000, exposed := true }) (.int 0) := by
     refine .bool (v := 0) (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (bmem_reveal 0x1000 (by decide) (by decide))
       rfl)) .nil) ?_ (by decide)
-    simp [Mem.getBytes, bBlk0, Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, bmemAt]
+    simp [Mem.getBytes, bBlk0, Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, bmemAt]
     decide
   exact ⟨_, _, _, .load (c := .bool) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hd) (by simp)) (by simp [WriteClash]) (.known rfl rfl rfl) (.int rfl)⟩
@@ -1223,7 +1233,7 @@ theorem knr_float_callIn_linked (log : List Event) :
         (.stmt knrBody.body (.endBlock [1] .stop) a₁ (recordEv [] (.callIn 64 [.sse 64 d2p24p1] [] 0 0)) m₁) ∧
       ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
   obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
-  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil ?_ rfl hb
+  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl ?_) rfl hb
     (Mem.not_envMeets_zero _ _), hm⟩
   show OfAbiList LK.target (LK.comps 0) (LK.enums 0) mK [.float .double] _ _ _
   exact .cons (.f64 rfl) .nil
@@ -1247,7 +1257,9 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
       subst hb
       cases hk
       cases hd
-      cases hv with
+      rcases hv with ⟨-, hl⟩ | ⟨hm⟩
+      rotate_left; · exact absurd hm (by decide)
+      cases hl with
       | cons h₁ h₂ =>
         cases h₂
         cases h₁

@@ -534,7 +534,7 @@ theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : 
   | litEval => cases hr with | seqd hs => obtain ⟨c, l, hs⟩ := hs; exact absurd hs not_srcT_compoundLit
   | litPickBF | litZeroBF | litStoreBF | litBFIndet =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
-  | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
+  | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf | vaArgSse | vaArgSseOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
   | vlaSizeof | vmPtrAdd | vmPtrDiff => exact .val
   | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
