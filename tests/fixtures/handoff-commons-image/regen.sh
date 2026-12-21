@@ -4,10 +4,12 @@
 # tests/lean/CompiledLoadedTests.lean with its lean-cc unit note, as the
 # driver writes it (scripts/HandoffCommonsImageEmit.lean, stage `asm`),
 # assembled by gcc, linked by GNU ld with the Handoff image fixture's
-# start.s (read, not changed) into a static executable with a link map;
-# objdump's listing of it; and the driver's evidence of that link
+# start.s (read, not changed) into a static executable with a link map,
+# and from the same two objects into a position-independent executable
+# (`ET_DYN`, with a program interpreter, issue #1179) with its own map;
+# objdump's listing of each; and the driver's evidence of each link
 # (`CheckImage.commonInputs`, stage `inputs`). The scratch directory is
-# under /var/tmp. Nothing here runs the image.
+# under /var/tmp. Nothing here runs either image.
 #
 # With --check, writes into the scratch directory instead and fails unless
 # the result is byte for byte the checked-out tests/lean/HandoffCommonsImage.lean
@@ -29,7 +31,7 @@ here="$root/tests/fixtures/handoff-commons-image"
 start="$root/tests/fixtures/handoff-image/start.s"
 work=$(mktemp -d -p /var/tmp handoff-commons-image.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
-mkdir "$work/link" "$work/tmp"
+mkdir "$work/link" "$work/pie" "$work/tmp"
 cd "$root"
 # The script's `main`, run by `lake lean` on a copy of it in the scratch
 # directory that ends by evaluating `main` (`lake lean` reads its imports
@@ -38,19 +40,29 @@ cd "$root"
 # repository's Lean sources, whose EVAL_WORDS tokens
 # scripts/mutation_check.py limits to its EVAL_EXEMPT list.
 { cat scripts/HandoffCommonsImageEmit.lean; printf '\n#%s main\n' eval; } > "$work/Emit.lean"
+# emit STAGE OUT [DIR]: the stage, for the link in DIR (default the
+# executable's).
 emit() {
+  local dir=${3:-$work/link}
   HANDOFF_COMMONS_STAGE="$1" HANDOFF_COMMONS_OUT="$2" HANDOFF_COMMONS_ASM="$work/link/u.s" \
-    HANDOFF_COMMONS_IMAGE="$work/link/image" HANDOFF_COMMONS_MAP="$work/link/map.txt" \
-    HANDOFF_COMMONS_DIR="$work/link" TMPDIR="$work/tmp" lake lean "$work/Emit.lean"
+    HANDOFF_COMMONS_IMAGE="$dir/image" HANDOFF_COMMONS_MAP="$dir/map.txt" \
+    HANDOFF_COMMONS_DIR="$dir" TMPDIR="$work/tmp" lake lean "$work/Emit.lean"
 }
 emit asm "$work/link/u.s"
 # The link runs in its directory, with relative input names, so that the
 # map names no scratch path.
 (cd "$work/link" && gcc -c u.s -o u.o && cp -- "$start" start.s && gcc -c start.s -o start.o &&
   ld -m elf_x86_64 -static --emit-relocs -z noseparate-code -Map=map.txt start.o u.o -o image)
-# The listing names the file it reads: read it as `image`.
+# The PIE: the same two objects, linked in a directory of its own (so its
+# map names the same relative inputs).
+cp -- "$work/link/u.o" "$work/link/start.o" "$work/pie/"
+(cd "$work/pie" && ld -m elf_x86_64 -pie -dynamic-linker /lib64/ld-linux-x86-64.so.2 -z now --emit-relocs \
+  -z noseparate-code -Map=map.txt start.o u.o -o image)
+# The listing names the file it reads: read each as `image`.
 (cd "$work/link" && objdump -d -z -w --insn-width=16 -- image) > "$work/listing.txt"
+(cd "$work/pie" && objdump -d -z -w --insn-width=16 -- image) > "$work/pie-listing.txt"
 emit inputs "$work/inputs.txt"
+emit inputs "$work/pie-inputs.txt" "$work/pie"
 # The versions, each probe's failure failing the script; the assembler is
 # the one gcc runs (`gcc -print-prog-name=as`), probed in the link
 # directory, where gcc assembled the inputs (a relative tool search path
@@ -64,15 +76,17 @@ ldv=$(cd "$work/link" && ld --version); objdumpv=$(cd "$work/link" && objdump --
   echo "ld: ${ldv%%$'\n'*}"
   echo "objdump: ${objdumpv%%$'\n'*}"
   echo "link: ld -m elf_x86_64 -static --emit-relocs -z noseparate-code -Map=map.txt start.o u.o -o image"
+  echo "PIE link: ld -m elf_x86_64 -pie -dynamic-linker /lib64/ld-linux-x86-64.so.2 -z now --emit-relocs -z noseparate-code -Map=map.txt start.o u.o -o image"
 } > "$work/tools.txt"
 if [ "$check" = 1 ]; then
   out="$work/HandoffCommonsImage.lean"; vers="$work/versions.txt"
 else
   out="$root/tests/lean/HandoffCommonsImage.lean"; vers="$here/versions.txt"
 fi
-python3 -I "$here/gen.py" "$work/link" "$work/listing.txt" "$work/inputs.txt" "$out" "$vers" "$work/tools.txt"
+python3 -I "$here/gen.py" "$work/link" "$work/listing.txt" "$work/inputs.txt" "$work/pie" "$work/pie-listing.txt" \
+  "$work/pie-inputs.txt" "$out" "$vers" "$work/tools.txt"
 if [ "$check" = 1 ]; then
   cmp -- "$out" "$root/tests/lean/HandoffCommonsImage.lean"
   cmp -- "$vers" "$here/versions.txt"
-  echo "handoff-commons-image: regeneration matches the checked-out fixture and versions.txt"
+  echo "handoff-commons-image: regeneration of both links matches the checked-out fixture and versions.txt"
 fi
