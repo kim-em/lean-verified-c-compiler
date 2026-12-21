@@ -611,6 +611,36 @@ theorem live_snap_any (v : BitVec 8) : liveU.SnapOK (fun a => if a = 0x1010 then
     rw [this] at hw; cases hw
   · simp at hadr
 
+/-- `saved` as an eight-byte shared object (`unsigned char saved[8]`,
+the memcpy of one byte into it), so that a candidate word exists: its
+first byte is `&x`'s first fragment, the other seven are integers. -/
+def saved8 : Block :=
+  { objN (fixTy (fxQ .uchar)) 8 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with
+    addr := some 0x1010, exposed := true, shared := true }
+
+/-- `liveU` with the eight-byte `saved`. -/
+def liveU8 : Mem := { liveU with blocks := fun b => if b = 1 then some saved8 else liveU.blocks b }
+
+/-- **A word beginning with the lone fragment is no pointer**: the one
+eight-byte window of `saved` is a candidate (`i + 8 ≤ size`), and
+`WordReach` refuses it, so `x` stays unreachable. -/
+theorem live_word_unreachable : ¬ liveU8.WordReach (Mem.getBytes saved8 0 8) 2 ∧
+    ¬ liveU8.Reachable [.ptr (.blk 1 0)] 2 := by
+  have hw : ∀ i, i + 8 ≤ 8 → ¬ liveU8.WordReach (Mem.getBytes saved8 i 8) 2 := by
+    rintro i hi ⟨p, hp, -⟩
+    have : i = 0 := by omega
+    subst this
+    have hn : Mem.wholePtr (Mem.getBytes saved8 0 8) = none := by decide +kernel
+    rw [hn] at hp; cases hp
+  refine ⟨hw 0 (by omega), ?_⟩
+  rintro ⟨-, ⟨blk, hb, he⟩ | ⟨v, hv, hr⟩ | ⟨b', blk', i, hb', -, -, hi, hr⟩⟩
+  · simp [liveU8, liveU, objN] at hb; subst hb; simp at he
+  · simp only [List.mem_singleton] at hv; subst hv
+    rcases hr with ⟨o, h⟩ | ⟨b₁, b₂, i, h, -⟩ <;> simp [Mem.norm] at h
+  · rcases b' with _ | _ | _ | b' <;> simp [liveU8, liveU, objN] at hb' <;> subst hb'
+    · exact hw i (by simpa [saved8, objN] using hi) hr
+    · simp at hi
+
 /-! ### The pointer object's own bytes (`c17-144`)
 
 `static int *p; unsigned char *q = (unsigned char *)&p; { int x; p = &x; }

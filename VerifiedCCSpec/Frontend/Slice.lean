@@ -679,7 +679,7 @@ def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
   match e.node with
   | .deref p _ =>
     if Expr.callValued p then
-      reject "slice.expr" loc s!"'&*' of a function call's result, {if CType.isFnPtr p.ty.ty then "a pointer to a function" else "a pointer"}, is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)"
+      reject "slice.expr" loc s!"'&*' of an operand that may be a function call's result, {if CType.isFnPtr p.ty.ty then "a pointer to a function" else "a pointer"} (a call, unconverted, as the operand, a comma's right operand or a conditional's arm, whether or not that arm is evaluated), is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)"
     else ok
   | _ => ok
 
