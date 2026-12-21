@@ -62,71 +62,76 @@ theorem hanoiDecl_noreturn (L : Linked) : ¬ L.NoreturnFn hanoiDecl := by
 abbrev hAct (u : Nat) (b : BlockId) : Act :=
   ((((Act.start u hanoiDecl hanoiBody).bind "n" b).bind "from" (b + 1)).bind "to" (b + 2)).bind "via" (b + 3)
 
-/-- An `int` parameter pushed: a block allocated at the next block,
-holding the bytes of `x`. -/
-abbrev push1 (m : Mem) (x : Int) : Mem := storeMem (m.alloc 4 4 [] (.object true)).1 m.next 4 x
+/-- An `int` parameter pushed: a block of declared type `ty` allocated
+at the next block, holding the bytes of `x`. -/
+abbrev push1 (ty : DeclTy) (m : Mem) (x : Int) : Mem := storeMem (m.alloc 4 4 ty [] (.object true) .unit false).1 m.next 4 x
 
-/-- The memory at `hanoi`'s entry from `m`, its four parameters pushed. -/
-abbrev hEntry (m : Mem) (x₀ x₁ x₂ x₃ : Int) : Mem := push1 (push1 (push1 (push1 m x₀) x₁) x₂) x₃
+/-- The memory at `hanoi`'s entry from `m`, its four parameters pushed,
+each of declared type `ty` (`Linked.declTy` of `int` in `hanoi`'s unit,
+as `BindParams` gives it). -/
+abbrev hEntry (ty : DeclTy) (m : Mem) (x₀ x₁ x₂ x₃ : Int) : Mem :=
+  push1 ty (push1 ty (push1 ty (push1 ty m x₀) x₁) x₂) x₃
+
+variable {ty : DeclTy}
 
 /-- The blocks of `hanoi`'s parameters, for a call from `m`. -/
 abbrev hBlocks (m : Mem) : List BlockId := [m.next, m.next + 1, m.next + 2, m.next + 3]
 
-theorem push1_next (m : Mem) (x : Int) : (push1 m x).next = m.next + 1 := by
+theorem push1_next (m : Mem) (x : Int) : (push1 ty m x).next = m.next + 1 := by
   simp [push1, storeMem_next, alloc_next]
 
-theorem push1_blocks_ne {m : Mem} {b : BlockId} (hb : b ≠ m.next) (x : Int) : (push1 m x).blocks b = m.blocks b := by
+theorem push1_blocks_ne {m : Mem} {b : BlockId} (hb : b ≠ m.next) (x : Int) : (push1 ty m x).blocks b = m.blocks b := by
   simp [push1, storeMem_blocks_ne hb, alloc_blocks_ne hb]
 
 theorem push1_cellVal_ne {m : Mem} {b : BlockId} (hb : b ≠ m.next) (x : Int) (n : Nat) (s : Bool) (al : Nat) :
-    cellVal (push1 m x) b n s al = cellVal m b n s al := by
+    cellVal (push1 ty m x) b n s al = cellVal m b n s al := by
   simp only [cellVal, push1_blocks_ne hb]
 
-theorem push1_cellAt (m : Mem) : CellAt (m.alloc 4 4 [] (.object true)).1 m.next 4 4 :=
+theorem push1_cellAt (m : Mem) : CellAt (m.alloc 4 4 ty [] (.object true) .unit false).1 m.next 4 4 :=
   cellAt_alloc (by decide) (by decide) (by decide) (by decide)
 
 theorem push1_cell (m : Mem) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) :
-    cellVal (push1 m x) m.next 4 true 4 = some x := by
-  rw [push1, cellVal_storeMem' (push1_cellAt m), wrapInt_signed (by simpa using h0) (by simpa using h1) (by decide)]
+    cellVal (push1 ty m x) m.next 4 true 4 = some x := by
+  rw [push1, cellVal_storeMem' (push1_cellAt (ty := ty) m), wrapInt_signed (by simpa using h0) (by simpa using h1) (by decide)]
 
-theorem hEntry_next (m : Mem) (x₀ x₁ x₂ x₃ : Int) : (hEntry m x₀ x₁ x₂ x₃).next = m.next + 4 := by
+theorem hEntry_next (m : Mem) (x₀ x₁ x₂ x₃ : Int) : (hEntry ty m x₀ x₁ x₂ x₃).next = m.next + 4 := by
   simp only [hEntry, push1_next]
 
 theorem hEntry_cell {m : Mem} {x₀ x₁ x₂ x₃ : Int} (h : ∀ x ∈ [x₀, x₁, x₂, x₃], -2 ^ 31 ≤ x ∧ x < 2 ^ 31) :
-    cellVal (hEntry m x₀ x₁ x₂ x₃) m.next 4 true 4 = some x₀ ∧
-      cellVal (hEntry m x₀ x₁ x₂ x₃) (m.next + 1) 4 true 4 = some x₁ ∧
-      cellVal (hEntry m x₀ x₁ x₂ x₃) (m.next + 2) 4 true 4 = some x₂ ∧
-      cellVal (hEntry m x₀ x₁ x₂ x₃) (m.next + 3) 4 true 4 = some x₃ := by
+    cellVal (hEntry ty m x₀ x₁ x₂ x₃) m.next 4 true 4 = some x₀ ∧
+      cellVal (hEntry ty m x₀ x₁ x₂ x₃) (m.next + 1) 4 true 4 = some x₁ ∧
+      cellVal (hEntry ty m x₀ x₁ x₂ x₃) (m.next + 2) 4 true 4 = some x₂ ∧
+      cellVal (hEntry ty m x₀ x₁ x₂ x₃) (m.next + 3) 4 true 4 = some x₃ := by
   simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at h
   obtain ⟨⟨a0, a1⟩, ⟨b0, b1⟩, ⟨c0, c1⟩, ⟨d0, d1⟩⟩ := h
-  have n1 := push1_next m x₀
-  have n2 := push1_next (push1 m x₀) x₁
-  have n3 := push1_next (push1 (push1 m x₀) x₁) x₂
+  have n1 := push1_next (ty := ty) m x₀
+  have n2 := push1_next (ty := ty) (push1 ty m x₀) x₁
+  have n3 := push1_next (ty := ty) (push1 ty (push1 ty m x₀) x₁) x₂
   refine ⟨?_, ?_, ?_, ?_⟩
   · rw [hEntry, push1_cellVal_ne (by bomega), push1_cellVal_ne (by bomega), push1_cellVal_ne (by bomega),
       push1_cell m a0 a1]
-  · rw [hEntry, push1_cellVal_ne (by bomega), push1_cellVal_ne (by bomega), show m.next + 1 = (push1 m x₀).next by
+  · rw [hEntry, push1_cellVal_ne (by bomega), push1_cellVal_ne (by bomega), show m.next + 1 = (push1 ty m x₀).next by
       bomega, push1_cell _ b0 b1]
-  · rw [hEntry, push1_cellVal_ne (by bomega), show m.next + 2 = (push1 (push1 m x₀) x₁).next by bomega,
+  · rw [hEntry, push1_cellVal_ne (by bomega), show m.next + 2 = (push1 ty (push1 ty m x₀) x₁).next by bomega,
       push1_cell _ c0 c1]
-  · rw [hEntry, show m.next + 3 = (push1 (push1 (push1 m x₀) x₁) x₂).next by bomega, push1_cell _ d0 d1]
+  · rw [hEntry, show m.next + 3 = (push1 ty (push1 ty (push1 ty m x₀) x₁) x₂).next by bomega, push1_cell _ d0 d1]
 
 theorem hEntry_blocks_lt {m : Mem} {b : BlockId} (hb : b < m.next) (x₀ x₁ x₂ x₃ : Int) :
-    (hEntry m x₀ x₁ x₂ x₃).blocks b = m.blocks b := by
-  have n1 := push1_next m x₀
-  have n2 := push1_next (push1 m x₀) x₁
-  have n3 := push1_next (push1 (push1 m x₀) x₁) x₂
+    (hEntry ty m x₀ x₁ x₂ x₃).blocks b = m.blocks b := by
+  have n1 := push1_next (ty := ty) m x₀
+  have n2 := push1_next (ty := ty) (push1 ty m x₀) x₁
+  have n3 := push1_next (ty := ty) (push1 ty (push1 ty m x₀) x₁) x₂
   rw [hEntry, push1_blocks_ne (by bomega), push1_blocks_ne (by bomega), push1_blocks_ne (by bomega),
     push1_blocks_ne (by bomega)]
 
 theorem hEntry_cellVal_lt {m : Mem} {b : BlockId} (hb : b < m.next) (x₀ x₁ x₂ x₃ : Int) (n : Nat) (s : Bool)
-    (al : Nat) : cellVal (hEntry m x₀ x₁ x₂ x₃) b n s al = cellVal m b n s al := by
+    (al : Nat) : cellVal (hEntry ty m x₀ x₁ x₂ x₃) b n s al = cellVal m b n s al := by
   simp only [cellVal, hEntry_blocks_lt hb]
 
 /-- The entry memory is `m` with four blocks pushed at `m.next` on (`Pushed`; that they are fresh is the caller's invariant, `Pre.fresh`). -/
-theorem hEntry_pushed (m : Mem) (x₀ x₁ x₂ x₃ : Int) : Pushed m (hEntry m x₀ x₁ x₂ x₃) 4 :=
-  ((((Pushed.refl m).push 4 4 [] (.object true) 4 x₀).push 4 4 [] (.object true) 4 x₁).push 4 4 [] (.object true) 4
-    x₂).push 4 4 [] (.object true) 4 x₃
+theorem hEntry_pushed (m : Mem) (x₀ x₁ x₂ x₃ : Int) : Pushed m (hEntry ty m x₀ x₁ x₂ x₃) 4 :=
+  ((((Pushed.refl m).push 4 4 ty [] (.object true) 4 x₀).push 4 4 ty [] (.object true) 4 x₁).push 4 4 ty [] (.object true) 4
+    x₂).push 4 4 ty [] (.object true) 4 x₃
 
 theorem hBlocks_eq (m : Mem) : hBlocks m = List.range' m.next 4 := by
   simp [List.range'_succ]
@@ -138,7 +143,7 @@ variable {L : Linked} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem paramAlloc_hP (a : Act) (m : Mem) {i : Nat} (hi : i < 4) :
-    paramAlloc L a m (hP i) 4 = m.alloc 4 4 [] (.object true) := by
+    paramAlloc L a m (hP i) 4 = m.alloc 4 4 (L.declTy a.unit tInt) [] (.object true) .unit false := by
   simp only [paramAlloc, hP_type i hi, hP_align i hi, volRanges_int hT]; rfl
 
 theorem entryVal_hP {i : Nat} (hi : i < 4) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) :
@@ -147,22 +152,22 @@ theorem entryVal_hP {i : Nat} (hi : i < 4) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : 
   show Val.int (convInt L.target .int x) = _
   rw [convInt_int hT h0 h1]
 
-theorem bindParams_step {a : Act} {m : Mem} {i : Nat} (hi : i < 4) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31)
+theorem bindParams_step {a : Act} {u : Nat} {m : Mem} {i : Nat} (hi : i < 4) (hu : a.unit = u) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31)
     {ps : List Param} {vs : List Val} {a' : Act} {m' : Mem} {bs : List BlockId}
-    (hpl : ∃ pl, Consistent (m.alloc 4 4 [] (.object true)).1 pl)
-    (hrest : BindParams L (a.bind (hP i).var.name m.next) (push1 m x) ps vs a' m' bs) :
+    (hpl : ∃ pl, Consistent (m.alloc 4 4 (L.declTy u tInt) [] (.object true) .unit false).1 pl)
+    (hrest : BindParams L (a.bind (hP i).var.name m.next) (push1 (L.declTy u tInt) m x) ps vs a' m' bs) :
     BindParams L a m (hP i :: ps) (.int x :: vs) a' m' (m.next :: bs) :=
   bindParams_cons_int_exists (by rw [hP_type i hi]; exact size_int hT) (by rw [hP_type i hi]; exact access_int hT)
     (entryVal_hP hT hi h0 h1) (by rw [paramAlloc_hP hT a m hi]; exact push1_cellAt m)
-    (by rw [paramAlloc_hP hT a m hi]; exact hpl) (by rw [paramAlloc_hP hT a m hi]; exact hrest)
+    (by rw [paramAlloc_hP hT a m hi, hu]; exact hpl) (by rw [paramAlloc_hP hT a m hi, hu]; exact hrest)
 
-theorem bindParams_step_inv {a : Act} {m : Mem} {i : Nat} (hi : i < 4) {x : Int} (h0 : -2 ^ 31 ≤ x)
+theorem bindParams_step_inv {a : Act} {u : Nat} {m : Mem} {i : Nat} (hi : i < 4) (hu : a.unit = u) {x : Int} (h0 : -2 ^ 31 ≤ x)
     (h1 : x < 2 ^ 31) {ps : List Param} {vs : List Val} {a' : Act} {m' : Mem} {bs : List BlockId}
     (h : BindParams L a m (hP i :: ps) (.int x :: vs) a' m' bs) :
-    ∃ bs', bs = m.next :: bs' ∧ BindParams L (a.bind (hP i).var.name m.next) (push1 m x) ps vs a' m' bs' := by
+    ∃ bs', bs = m.next :: bs' ∧ BindParams L (a.bind (hP i).var.name m.next) (push1 (L.declTy u tInt) m x) ps vs a' m' bs' := by
   have := bindParams_cons_int h (by rw [hP_type i hi]; exact size_int hT) (by rw [hP_type i hi]; exact access_int hT)
     (entryVal_hP hT hi h0 h1) (by rw [paramAlloc_hP hT a m hi]; exact push1_cellAt m)
-  rwa [paramAlloc_hP hT a m hi] at this
+  rwa [paramAlloc_hP hT a m hi, hu] at this
 end
 
 /-! ### Stack slots -/
@@ -182,27 +187,27 @@ section
 variable {m : Mem} {pl : BlockId → Nat} {X : Nat}
 
 theorem Slot.alloc (h : Slot m pl X) :
-    Consistent (m.alloc 4 4 [] (.object true)).1 (plAt m pl X) ∧
-      Below (m.alloc 4 4 [] (.object true)).1 (plAt m pl X) (X + 4) :=
+    Consistent (m.alloc 4 4 ty [] (.object true) .unit false).1 (plAt m pl X) ∧
+      Below (m.alloc 4 4 ty [] (.object true) .unit false).1 (plAt m pl X) (X + 4) :=
   consistent_allocAt h.cons h.fresh h.clocked h.below h.consBelow (Nat.le_refl _) h.align h.pos (by decide)
 
-theorem Slot.push (h : Slot m pl X) (x : Int) : Slot (push1 m x) (plAt m pl X) (X + 4) where
-  cons := consistent_storeMem h.alloc.1 _ _ _
+theorem Slot.push (h : Slot m pl X) (ty : DeclTy) (x : Int) : Slot (push1 ty m x) (plAt m pl X) (X + 4) where
+  cons := consistent_storeMem (h.alloc (ty := ty)).1 _ _ _
   fresh := fresh_storeMem (fresh_alloc h.fresh) _ _ _
   clocked := clocked_storeMem (clocked_alloc h.clocked) _ _ _
-  below := below_storeMem h.alloc.2 _ _ _
+  below := below_storeMem (h.alloc (ty := ty)).2 _ _ _
   consBelow := (consBelow_storeMem (consBelow_alloc h.consBelow) _ _ _).mono (by rw [push1_next]; bomega)
   align := by have := h.align; omega
   pos := by omega
 
 /-- The entry memory's slot, sixteen bytes on, its placement agreeing
 with `pl` below `m.next`. -/
-theorem Slot.entry (h : Slot m pl X) (x₀ x₁ x₂ x₃ : Int) :
-    ∃ pl', Slot (hEntry m x₀ x₁ x₂ x₃) pl' (X + 16) ∧ ∀ b, b < m.next → pl' b = pl b := by
-  have n1 := push1_next m x₀
-  have n2 := push1_next (push1 m x₀) x₁
-  have n3 := push1_next (push1 (push1 m x₀) x₁) x₂
-  refine ⟨_, (((h.push x₀).push x₁).push x₂).push x₃, fun b hlt => ?_⟩
+theorem Slot.entry (h : Slot m pl X) (ty : DeclTy) (x₀ x₁ x₂ x₃ : Int) :
+    ∃ pl', Slot (hEntry ty m x₀ x₁ x₂ x₃) pl' (X + 16) ∧ ∀ b, b < m.next → pl' b = pl b := by
+  have n1 := push1_next (ty := ty) m x₀
+  have n2 := push1_next (ty := ty) (push1 ty m x₀) x₁
+  have n3 := push1_next (ty := ty) (push1 ty (push1 ty m x₀) x₁) x₂
+  refine ⟨_, (((h.push ty x₀).push ty x₁).push ty x₂).push ty x₃, fun b hlt => ?_⟩
   simp only [plAt, n1, n2, n3, show b ≠ m.next + 1 + 1 + 1 by bomega, show b ≠ m.next + 1 + 1 by bomega,
     show b ≠ m.next + 1 by bomega, show b ≠ m.next by bomega, ↓reduceIte]
 
@@ -217,23 +222,23 @@ next blocks. -/
 theorem bindParams_hanoi {m : Mem} {pl : BlockId → Nat} {X : Nat} (hs : Slot m pl X) {x₀ x₁ x₂ x₃ : Int}
     (h : ∀ x ∈ [x₀, x₁, x₂, x₃], -2 ^ 31 ≤ x ∧ x < 2 ^ 31) :
     BindParams L (Act.start u hanoiDecl hanoiBody) m hanoiBody.params.toList [.int x₀, .int x₁, .int x₂, .int x₃]
-      (hAct u m.next) (hEntry m x₀ x₁ x₂ x₃) (hBlocks m) := by
+      (hAct u m.next) (hEntry (L.declTy u tInt) m x₀ x₁ x₂ x₃) (hBlocks m) := by
   simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at h
   obtain ⟨⟨a0, a1⟩, ⟨b0, b1⟩, ⟨c0, c1⟩, ⟨d0, d1⟩⟩ := h
-  have n1 := push1_next m x₀
-  have n2 := push1_next (push1 m x₀) x₁
-  have n3 := push1_next (push1 (push1 m x₀) x₁) x₂
-  have hs1 := hs.push x₀
-  have hs2 := hs1.push x₁
-  have hs3 := hs2.push x₂
+  have n1 := push1_next (ty := L.declTy u tInt) m x₀
+  have n2 := push1_next (ty := L.declTy u tInt) (push1 (L.declTy u tInt) m x₀) x₁
+  have n3 := push1_next (ty := L.declTy u tInt) (push1 (L.declTy u tInt) (push1 (L.declTy u tInt) m x₀) x₁) x₂
+  have hs1 := hs.push (L.declTy u tInt) x₀
+  have hs2 := hs1.push (L.declTy u tInt) x₁
+  have hs3 := hs2.push (L.declTy u tInt) x₂
   rw [hanoiBody_params']
-  refine bindParams_step hT (by decide) a0 a1 ⟨_, hs.alloc.1⟩ ?_
-  rw [show m.next + 1 = (push1 m x₀).next by bomega]
-  refine bindParams_step hT (by decide) b0 b1 ⟨_, hs1.alloc.1⟩ ?_
-  rw [show m.next + 2 = (push1 (push1 m x₀) x₁).next by bomega]
-  refine bindParams_step hT (by decide) c0 c1 ⟨_, hs2.alloc.1⟩ ?_
-  rw [show m.next + 3 = (push1 (push1 (push1 m x₀) x₁) x₂).next by bomega]
-  refine bindParams_step hT (by decide) d0 d1 ⟨_, hs3.alloc.1⟩ ?_
+  refine bindParams_step hT (u := u) (by decide) rfl a0 a1 ⟨_, hs.alloc.1⟩ ?_
+  rw [show m.next + 1 = (push1 (L.declTy u tInt) m x₀).next by bomega]
+  refine bindParams_step hT (u := u) (by decide) rfl b0 b1 ⟨_, hs1.alloc.1⟩ ?_
+  rw [show m.next + 2 = (push1 (L.declTy u tInt) (push1 (L.declTy u tInt) m x₀) x₁).next by bomega]
+  refine bindParams_step hT (u := u) (by decide) rfl c0 c1 ⟨_, hs2.alloc.1⟩ ?_
+  rw [show m.next + 3 = (push1 (L.declTy u tInt) (push1 (L.declTy u tInt) (push1 (L.declTy u tInt) m x₀) x₁) x₂).next by bomega]
+  refine bindParams_step hT (u := u) (by decide) rfl d0 d1 ⟨_, hs3.alloc.1⟩ ?_
   rw [hP_name0, hP_name1, hP_name2, hP_name3, n3, n2, n1]
   exact .nil
 
@@ -241,17 +246,17 @@ theorem bindParams_hanoi_inv {m : Mem} {x₀ x₁ x₂ x₃ : Int} (h : ∀ x �
     {a' : Act} {m' : Mem} {bs : List BlockId}
     (hb : BindParams L (Act.start u hanoiDecl hanoiBody) m hanoiBody.params.toList
       [.int x₀, .int x₁, .int x₂, .int x₃] a' m' bs) :
-    bs = hBlocks m ∧ a' = hAct u m.next ∧ m' = hEntry m x₀ x₁ x₂ x₃ := by
+    bs = hBlocks m ∧ a' = hAct u m.next ∧ m' = hEntry (L.declTy u tInt) m x₀ x₁ x₂ x₃ := by
   simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at h
   obtain ⟨⟨a0, a1⟩, ⟨b0, b1⟩, ⟨c0, c1⟩, ⟨d0, d1⟩⟩ := h
-  have n1 := push1_next m x₀
-  have n2 := push1_next (push1 m x₀) x₁
-  have n3 := push1_next (push1 (push1 m x₀) x₁) x₂
+  have n1 := push1_next (ty := L.declTy u tInt) m x₀
+  have n2 := push1_next (ty := L.declTy u tInt) (push1 (L.declTy u tInt) m x₀) x₁
+  have n3 := push1_next (ty := L.declTy u tInt) (push1 (L.declTy u tInt) (push1 (L.declTy u tInt) m x₀) x₁) x₂
   rw [hanoiBody_params'] at hb
-  obtain ⟨bs₁, rfl, hb₁⟩ := bindParams_step_inv hT (i := 0) (by decide) a0 a1 hb
-  obtain ⟨bs₂, rfl, hb₂⟩ := bindParams_step_inv hT (i := 1) (by decide) b0 b1 hb₁
-  obtain ⟨bs₃, rfl, hb₃⟩ := bindParams_step_inv hT (i := 2) (by decide) c0 c1 hb₂
-  obtain ⟨bs₄, rfl, hb₄⟩ := bindParams_step_inv hT (i := 3) (by decide) d0 d1 hb₃
+  obtain ⟨bs₁, rfl, hb₁⟩ := bindParams_step_inv hT (u := u) (i := 0) (by decide) rfl a0 a1 hb
+  obtain ⟨bs₂, rfl, hb₂⟩ := bindParams_step_inv hT (u := u) (i := 1) (by decide) rfl b0 b1 hb₁
+  obtain ⟨bs₃, rfl, hb₃⟩ := bindParams_step_inv hT (u := u) (i := 2) (by decide) rfl c0 c1 hb₂
+  obtain ⟨bs₄, rfl, hb₄⟩ := bindParams_step_inv hT (u := u) (i := 3) (by decide) rfl d0 d1 hb₃
   cases hb₄
   simp [hP_name0, hP_name1, hP_name2, hP_name3, n1, n2, n3]
 end

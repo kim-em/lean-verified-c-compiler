@@ -112,6 +112,9 @@ structure Func where
   name : SymRef
   sig : Sig
   slots : List SlotDecl
+  /-- The tables interpreting the slots' types (`SlotDecl.type`): the
+  target and the function's unit's composite and enum tables. -/
+  tables : ObjTables := {}
   /-- The dynamic slots (milestone 9), as `Lc.Func.dyns`. -/
   dyns : List DynDecl := []
   /-- At entry the parameter slots are allocated and hold the arguments,

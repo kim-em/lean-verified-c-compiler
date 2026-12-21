@@ -118,7 +118,8 @@ abbrev ckIAct (A : Act) (c : BlockId) : Act := bindFrom A ["b", "w"] c
 
 /-- The memory at `checksum`'s entry from the caller's `m`, for the call
 `checksum(data, 8)` with `data` the start of block `bd`. -/
-abbrev ckEntry (m : Mem) (bd : BlockId) : Mem := pushArgs m ckBody.params.toList [.ptr (.blk bd 0), .int 8]
+abbrev ckEntry (L : Linked) (u : Nat) (m : Mem) (bd : BlockId) : Mem :=
+  pushArgs (L.declTy u) m ckBody.params.toList [.ptr (.blk bd 0), .int 8]
 
 /-- `checksum`'s local `x`. -/
 def ckLV (x : String) : LocalVar := ((Act.start 0 ckDecl ckBody).localVar x).get!
