@@ -6285,7 +6285,6 @@ conversions between pointer types of the slice pass the type check
 | `vp-align-restored` | Frontend/Slice | checkExpr: the scalar size refusal restored (before #755 PR 2: `(int *)(unsigned char *)p` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-lvalue` | Frontend/Slice | directBase: a pointer read from an object not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-call` | Frontend/Slice | directBase: a call's result not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-direct-chain` | Frontend/Slice | directBase: a chain of conversions not followed (`(struct s *)(void *)p` refused) | tests/lean/VoidPtrTests `voidptr_conversions` | not measured |
 | `vp-starttc-identity` | Frontend/Slice | startsTC: every start changes the type | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-starttc-chain` | Frontend/Slice | startsTC: a chain not followed past a conversion | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-pun-off` | Frontend/Slice | checkCondArms: the `slice.pun` check removed (the mixed-arm rejection stays, so a mixed conditional cast is still refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
