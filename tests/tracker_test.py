@@ -284,7 +284,8 @@ check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
 check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* limits are unclassified (bounds "
-      "finished, #755), bounds.volatile volatile, a variadic definition varargs-defs",
+      "finished, #755), bounds.volatile volatile, the retired variadic-definition message the slice.function "
+      "catch-all (functions)",
       gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes "
                    "at most 22", rules) == "unclassified"
       and gen.classify("slice.call", "a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice "
@@ -293,7 +294,7 @@ check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* 
       and gen.classify("bounds.align", "x", rules) == "unclassified"
       and gen.classify("bounds.volatile", "x", rules) == "volatile"
       and gen.classify("slice.function", "the function 'f' has a variadic definition; variadic definitions are a "
-                       "later slice", rules) == "varargs-defs")
+                       "later slice", rules) == "functions")
 check("classify: a call without a prototype outside the slice is functions",
       gen.classify("slice.call", "a call without a prototype (of a function declared without one, or through a type "
                    "without one) that is not a direct call of a definition of the unit whose parameters its arguments "
@@ -530,7 +531,7 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments of class INTEGER; the slice "
               "passes at most 22") == ["unclassified"]
       and ca_("slice.function", "the function 'my_Complex_log' has a variadic definition; variadic definitions "
-              "are a later slice") == ["varargs-defs"]
+              "are a later slice") == ["functions"]
       and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
               "relation's domain, outside the slice") == ["abi-domain"])
 # Codex #642 round 4: a GNU name with '$' is a name, not a type; a
@@ -561,12 +562,13 @@ p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                file="a.c", line=1, col=1)])
 check("reasons: a diagnostic needing two unblockers is under both",
       sorted(gen.reasons(p642_, rules)) == ["unsupported", "volatile"])
-# A variadic definition's refusal at its location, slice.function's
-# "has a variadic definition" (#335: it says it is a definition), is
-# varargs-defs (lean-cc before varargs-defs PR 1a, which admits variadic
-# definitions, emitted it with slice.abi's "is variadic", whose rule is
-# gone: see the remap check below); a floating trailing argument of a
-# variadic call is floats, a structure or union one aggregates.
+# A variadic definition is in the slice since varargs-defs PR 1a, so
+# lean-cc no longer emits slice.function's "has a variadic definition"
+# (#335) or slice.abi's "is variadic"; both rules are deleted, and the
+# remap checks pin that no rule's pattern matches either message (an
+# older lean-cc's, which now fall to their codes' catch-alls); a
+# floating trailing argument of a variadic call is floats, a structure
+# or union one aggregates.
 VF_ = "the function '{}' has a variadic definition; variadic definitions are a later slice"
 VD_ = ("the function '{}' is variadic, and a variadic definition is outside the ABI relation's domain, outside "
        "the slice")
@@ -576,9 +578,11 @@ def vrs_(*ds):
     return sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                    diagnostics=[dict(code=c_, message=m_, file=f_, line=l_, col=k_)
                                                 for c_, m_, f_, l_, k_ in ds]), rules))
-check("reasons: a variadic definition's slice.function refusal is varargs-defs alone",
-      vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-defs"]
-      and vrs_(("slice.function", VF_.format("t"), None, None, None),) == ["varargs-defs"])
+check("reasons: the retired 'has a variadic definition' slice.function message matches no rule's pattern "
+      "(varargs-defs PR 1a remap) and falls to the slice.function catch-all",
+      not any(r["match"] is not None and r["match"].search(VF_.format("t")) for r in rules)
+      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["functions"]
+      and vrs_(("slice.function", VF_.format("t"), None, None, None),) == ["functions"])
 # Codex #690 round 4: a call passing 23 int arguments and a trailing
 # long double (counted as INTEGER too, Slice.sseTy) has both refusals at the call, at the same position (the Lean
 # test variadic_call_both_refusals; a trailing double is accepted since

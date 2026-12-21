@@ -466,11 +466,6 @@ type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) 
 unblocker = "aggregates"
 also = true
 
-[[rule]]
-code = "slice.function"
-match = "\\bhas a variadic definition\\b"
-unblocker = "varargs-defs"
-
 # A call without a prototype that is not a direct call of a static
 # definition of the unit, whose merged type has no prototype, with
 # matching parameters (Slice.unprotoCallOk; "a call without a prototype
