@@ -7715,7 +7715,11 @@ a volatile `s.v` touches nothing), `bf_vol_read_ub`,
 of a structure or union through an lvalue of a type without a volatile
 part (`Red.loadAgg`, `Red.assignAgg`), judged, when the lvalue names an object
 that holds the copy, by that object alone (`VolTouchAgg`: whether it
-or one it is in is defined `volatile`; a member's volatile part is a
+or one it is in is defined `volatile`, or it is an array whose elements
+are, `arrayQuals`, as for the candidates below, C17 6.7.3p7, so a copy of
+`struct pt` through an lvalue naming `volatile long v[2]` is undefined,
+`agg_named_vol_array_ub`, and through one naming `long v[2]` defined,
+`agg_named_array_defined`; a member's volatile part is a
 volatile part of the copy's type, which the rule excludes, so `v = u`
 for a `union { struct { char a, b; volatile unsigned char tail[]; } s;
 unsigned i; } u` is defined, though `i`'s bytes meet `s.tail`'s,

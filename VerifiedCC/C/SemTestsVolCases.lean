@@ -1531,6 +1531,50 @@ theorem agg_array_pun_defined :
       (.mk (arr_resolve false) rfl) (fun _ _ ⟨_, hx, _⟩ => by cases hx)⟩,
     VolFacts.notAggContain VolFacts.volDepth (by decide +kernel) (by decide +kernel)⟩
 
+/-- The local `v`, declared `arrTy v` (`long v[2]`, `volatile long`
+elements when `v`), at block 0. -/
+def namedArrLocals (v : Bool) : Array LocalVar := #[{ name := "v", type := arrTy v, align := 8, loc := default }]
+def namedArrX (v : Bool) : Ctx :=
+  ⟨SemTestsStructAbi.L,
+    { unit := 0, fn := default, va := none, locals := fun x => if x = "v" then some 0 else none,
+      body := { params := #[], body := .block #[] #[], locals := namedArrLocals v } }⟩
+
+/-- `v`, annotated `struct pt` (as Typed lets an lvalue's annotation
+differ from the named object's type, #1208): it names `v` itself. -/
+def namedLv : Ast.Expr := .mk (.var (.local "v")) SemTestsStructs.ptTy .lvalue default
+def namedRead : RExpr :=
+  .op (.conv .lvalue namedLv false false []) SemTestsStructs.ptTy [.loc (.blk 0 0) []]
+def namedAssign : RExpr :=
+  .op (.assign namedLv (SemTestsStructAbi.rd SemTestsStructs.ptTy))
+    SemTestsStructs.ptTy [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones) []]
+
+theorem namedArr_obj (v : Bool) :
+    namedObj (namedArrX v) namedLv = some (arrTy v, false, false, fun _ => some (0, some 16)) := by
+  cases v <;> rfl
+
+/-- **An aggregate access through a named lvalue whose object is an
+array of volatile elements is undefined** (C17 6.7.3p7): the copy of
+`struct pt` through `v`, read or assigned, for `volatile long v[2]`.
+The designation's own flag is false (the array type is not qualified,
+C17 6.7.3p10), but every byte is a volatile element's (`arrayQuals`),
+so `VolTouchAgg`'s named branch counts it, as `Block.VolAggAt` does
+for the unnamed pun (`agg_vol_array_pun_ub`). -/
+theorem agg_named_vol_array_ub : RedUB (namedArrX true) namedRead (arrMem true) ∧
+    RedUB (namedArrX true) namedAssign (arrMem true) := by
+  have hv : VolTouchAgg (namedArrX true) (some namedLv) (arrBlk true) 0 16 := by
+    simp only [VolTouchAgg, Option.bind_some, namedArr_obj]
+    simp [hasLayout, arrTy, SemTests.fxArr, SemTests.fxQ, arrayQuals, Quals.union]
+  exact ⟨.volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl (arr_resolve true)
+      (fun _ _ _ _ h => by cases h) rfl hv,
+    .volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl (arr_resolve true)
+      (fun _ _ _ _ _ => SemTestsStructAbi.laidOut_flat rfl rfl) rfl hv⟩
+
+/-- **The same named access over `long v[2]`, elements not volatile,
+touches nothing**. -/
+theorem agg_named_array_defined : ¬ VolTouchAgg (namedArrX false) (some namedLv) (arrBlk false) 0 16 := by
+  simp only [VolTouchAgg, Option.bind_some, namedArr_obj]
+  simp [hasLayout, arrTy, SemTests.fxArr, SemTests.fxQ, arrayQuals, Quals.union]
+
 /-- `struct fv { double d; char c; volatile unsigned char tail[]; }`:
 16 bytes, `tail` at 9. -/
 def fvComp : Composite :=
@@ -1718,7 +1762,8 @@ theorem agg_vol_union_member_not_ub :
     ¬ VolTouch Xuf (some varUf) ufBlk 0 4 (fun _ => 255) ∧
     ¬ VolTouchAgg Xuf (some varUf) ufBlk 0 4 ∧
     ¬ VolTouchAgg Xuf (some varUf) (SemTestsVolatile.vB 4) 0 4 := by
-  refine ⟨fun h => ?_, fun h => (by cases h), fun h => by cases h⟩
+  refine ⟨fun h => ?_, fun h => (by rcases h with h | h <;> revert h <;> decide),
+    fun h => by rcases h with h | h <;> revert h <;> decide⟩
   rcases h with h | h
   · cases h.1
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
@@ -1742,7 +1787,7 @@ is judged by `s.u`, not volatile, and does not reach the volatile `s.c`
 at byte 1 (`VolTouchAgg`). -/
 theorem agg_named_bitfield_union_not_touch :
     ¬ VolTouchAgg Xspb (some sU) { blk 2 with ty := Xspb.L.declTy 0 spbTy } 0 1 :=
-  fun h => by cases h
+  fun h => by rcases h with h | h <;> revert h <;> decide
 
 /-! ### Atomic operations -/
 

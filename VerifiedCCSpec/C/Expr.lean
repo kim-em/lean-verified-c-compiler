@@ -3547,7 +3547,10 @@ offset `off` of `blk`, through the lvalue `e` of a type without a
 volatile part (`VolIn`), touches an object defined `volatile`: by
 designation when `e` names its object (`namedObj`) and the access lies
 in its bytes, when the named object, or one it is a member of, is
-declared `volatile` (a flexible array member's bytes, which the copy
+declared `volatile`, or is an array whose elements are (`arrayQuals`, as
+in `Block.VolAggAt`: each of its bytes is a volatile element's, C17
+6.7.3p7), so `a = p` through an lvalue `a` of a structure type naming
+`volatile int a[2]` touches it (a flexible array member's bytes, which the copy
 ignores, C17 6.7.2.1p18, do not count, so `v = u` for `union { struct {
 char a, b; volatile unsigned char t[]; } s; unsigned i; } u` touches
 nothing); otherwise by its candidate referents (`Block.VolAggAt`). -/
@@ -3556,7 +3559,8 @@ def VolTouchAgg (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Pr
   | some (t, v, _, loc) =>
     match loc off with
     | some (lo, hi) =>
-      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then v = true
+      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then
+        v = true ∨ (arrayQuals t).volatile = true
       else blk.VolAggAt off n
     | none => blk.VolAggAt off n
   | none => blk.VolAggAt off n

@@ -2746,6 +2746,8 @@ theorem asgTS_pre : AsgAgg ⟨LR, aR⟩ mR tL sL 1 0 0 0 8 4 sBytes where
   srcLoc := rfl
   vol := by decide
   srcVol := by decide
+  arrVol := by decide
+  srcArrVol := by decide
   nonvol := rfl
   srcNonvol := rfl
   sameTy := rfl
@@ -2810,6 +2812,8 @@ theorem asgOv_iff :
       srcLoc := rfl
       vol := by decide
       srcVol := by decide
+      arrVol := by decide
+      srcArrVol := by decide
       nonvol := rfl
       srcNonvol := rfl
       sameTy := rfl
