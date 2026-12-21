@@ -888,9 +888,9 @@ theorem const_double_store :
       objKind (.mk (.array cdQT (.fixed 2)) {} none) = .object false ∧
       localKind (.mk (.array cdQT (.fixed 2)) {} none) = .object false ∧
       objKind dQT = .object true ∧ localKind dQT = .object true ∧
-      (∀ v b off m', ¬ (mem1 (blk0 8 8 (objKind cdQT) .unit none false)).Store (.flt .f64) 8 (.blk 0 0)
+      (∀ v b off m', ¬ (mem1 (blk0 (fixTy cdQT) 8 8 (objKind cdQT) .unit none false)).Store (.flt .f64) 8 (.blk 0 0)
         (.f64 v) b off m') ∧
-      (∀ v, ∃ m', (mem1 (blk0 8 8 (objKind dQT) .unit none false)).Store (.flt .f64) 8 (.blk 0 0)
+      (∀ v, ∃ m', (mem1 (blk0 (fixTy dQT) 8 8 (objKind dQT) .unit none false)).Store (.flt .f64) 8 (.blk 0 0)
         (.f64 v) 0 0 m') := by
   refine ⟨by decide, by decide, by decide, by decide, by decide, by decide, fun v b off m' h => ?_, fun v => store_d v⟩
   cases h with
