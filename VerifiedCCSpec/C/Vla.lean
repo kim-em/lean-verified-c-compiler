@@ -63,16 +63,6 @@ at least 16 bytes", as `localAlign` for fixed arrays of 16 bytes or
 more). -/
 def vlaAlign (al : Nat) : Nat := max al 16
 
-/-- A variable length array of type `t` is defined with a
-`const`-qualified type: the array or, at any depth of its dimensions, its
-element type is `const` (C11 6.7.3p9: qualifying an array type
-qualifies its element type; the frontend puts the qualifier on the
-innermost element, as in `const int a[2][n]`). -/
-def vlaConst : QualType → Bool
-  | .mk (.array e _) q _ => q.const || vlaConst e
-  | .mk _ q _ => q.const
-  termination_by structural q => q
-
 /-- The bytes of the block of a variable length array or an `alloca` of
 `n` bytes: `n`, and one for `n = 0` (an array of zero-sized elements,
 `alloca(0)`). **Model choice:** the block of a
