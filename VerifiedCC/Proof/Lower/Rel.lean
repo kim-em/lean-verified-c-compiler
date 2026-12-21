@@ -13,6 +13,7 @@ import VerifiedCC.Proof.Lower.FunBlocks
 import VerifiedCC.Proof.Lower.NoVol
 import VerifiedCC.Proof.Lower.VolAccess
 import VerifiedCC.Proof.Lower.DesigMem
+import VerifiedCC.Proof.Lower.PathTypedState
 
 /-!
 # The overall relation of `Lower.correct`
@@ -198,6 +199,11 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   the call stack keep their named operands at their roots' blocks
   (`StateDesig`, `Desig.lean`; kept by `stateDesig_step`). -/
   desig : StateDesig (srcL ps) s
+  /-- `PathTyped`: every source expression of the state has its member
+  operands typed where the root is volatile, and names only globals its
+  unit uses (`StatePT`, `PathTypedState.lean`; kept by `statePT_step`;
+  c-2a-ii settled item 26). -/
+  paths : StatePT (srcL ps) s
 
 /-- `InvAt` without the floats slice. -/
 abbrev Inv := InvAt false

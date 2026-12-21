@@ -143,7 +143,7 @@ theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E
     (fun m h => by cases h; exact hnv),
     (fun m h => by cases h; exact (volDeclOK_init hS.wf hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (globalTys_init hm.1 : GlobalTys _ { m₀ with constraints := [] })),
-    by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig]⟩
+    by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT]⟩
 
 /-- **The setting at the flag `fl`, from the lowering**: units that
 lower at `fl` (`lowerAt fl`) and link are `SettingAt fl`, with the
@@ -152,7 +152,8 @@ theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
     (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) : SettingAt fl ps us := by
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
-  exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2⟩, hD, hR, hO, hwf, objsNoVol_of_lower hl⟩
+  exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2⟩, hD, hR, hO, hwf,
+    ⟨objsNoVol_of_lower hl, bodiesPT_of_admit fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP)⟩⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
 lower at `fl` and link, run from a startup memory of their C sources

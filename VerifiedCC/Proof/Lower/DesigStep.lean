@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Rel
 import VerifiedCC.Proof.Lower.DesigState
+import VerifiedCC.Proof.Lower.PathTypedStep
 
 /-!
 # The designation invariant's memory facts along every C step
@@ -26,21 +27,24 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 /-- **The objects of the units' definitions have no volatile bit** (a
 fact of the intake, `objsNoVol_of_lower`): the declared types of the
 parameters and automatic objects of every definition (`TyNoVol`), so that allocating them keeps `InvAt.novol`
-(`noVolMem_allocLocals`, `noVolMem_bindParams`). -/
-def ObjsNoVol (ps : List Program) [Profiles ps] : Prop :=
-  ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
+(`noVolMem_allocLocals`, `noVolMem_bindParams`); and their bodies have
+`PathTyped`'s facts (`BodiesPT`, from `Admit.paths`), so that C's steps
+keep `InvAt.paths` (`statePT_step`). -/
+structure ObjsNoVol (ps : List Program) [Profiles ps] : Prop where
+  objs : ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, C.TyNoVol ((srcL ps).comps u) v.type
+  paths : BodiesPT (srcL ps)
 
 theorem ObjsNoVol.locals {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
     ∀ x lv, a.localVar x = some lv → C.TyNoVol ((srcL ps).comps a.unit) lv.type := by
   intro x lv hlv
   obtain ⟨sym, hd⟩ := ha
-  exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
+  exact h.objs _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
 
 theorem ObjsNoVol.params {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {u sym d body}
     (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∀ p ∈ body.params.toList, C.TyNoVol ((srcL ps).comps u) p.var.type :=
-  fun p hp => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
+  fun p hp => h.objs _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
 
 variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event}
 
