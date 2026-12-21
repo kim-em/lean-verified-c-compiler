@@ -107,7 +107,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)
     (hfit : FL.stackLo + fl.size ≤ frameBase fa.sp) (hfev : fa.evalList FL args = some fvs) :
     ∃ f', bindParams (slotAddrAt fl (frameBase fa.sp)) f fn.params fvs = some f' ∧
-      ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, []⟩ eb.body eb.term
+      ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩ eb.body eb.term
           (.internal fa dst body term :: fstk) f')
         (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') (log ++ []) := by
   obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap, hcalls, hroom⟩ := hI
@@ -140,7 +140,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       hfok.paramsNodup hlr (fun _ _ h => by cases h) (fun x h1 h2 => hmapped x (by omega) (by omega))
   refine ⟨f', hbind, ta', ?_⟩
   -- The new state.
-  have hact : ActRel FL ta' m' (Act.start u fn σ bs) ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, []⟩ :=
+  have hact : ActRel FL ta' m' (Act.start u fn σ bs) ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩ :=
     { unit := rfl, fn := rfl, frame := ⟨hfr, hflwf⟩,
       temps := fun t x => ⟨trivial, (fun i h => by simp [Cfg.Act.start, Cfg.Temps.init] at h),
         (fun p h => by simp [Cfg.Act.start, Cfg.Temps.init] at h), by simp [Cfg.Act.start, Cfg.Temps.init, FltOk]⟩,
@@ -154,7 +154,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
           exact ⟨blk, hblk, fun _ => hb⟩ }
   have hstk : StackRel FL ta' m' (.internal dst body term ca :: stk) (.internal fa dst body term :: fstk) :=
     .internal (actRel_adds ha hext hold) (stackRel_adds hext hold hs)
-  have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, []⟩
+  have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩
       (stkSp FL (.internal fa dst body term :: fstk)) :=
     ⟨⟨rfl, rfl⟩, frameBase_mod _, hfit, frameBase_le _, Nat.le_refl _⟩
   have hnest' : Nested FL (.internal fa dst body term :: fstk) := ⟨hfits, hnest⟩
@@ -224,7 +224,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
   exact
     { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨rfl, rfl, hI', hsr.ext hext, hact, hstk,
-        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, []⟩) hheap' hfits' hnest' hroom), hro, hcov, hvol⟩⟩
+        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩) hheap' hfits' hnest' hroom), hro, hcov, hvol⟩⟩
       geo := ⟨hfits', hnest'⟩
       own := hown'
       fn := funInv_adds hfun hext hold fun b blk hb hm => (hN b blk hb hm).2.1

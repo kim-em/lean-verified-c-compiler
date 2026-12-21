@@ -98,8 +98,6 @@ theorem stkLive_above {FL : FlatLayout} {ta : TA} {m : Mem} :
 
 /-! ### Reserved bytes -/
 
-theorem FAct.reserved_bounds {a : FAct} {z : Nat} (h : a.reserved z = true) : a.sp ≤ z ∧ z < a.base := by
-  simp only [FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1
 
 /-- Every reserved byte of a nested call stack is in the stack, at or
 above the innermost suspended activation's frame base. -/

@@ -140,6 +140,10 @@ structure Act where
   /-- The environment's live allocations (the running activation's is
   current; a suspended one's is replaced when it resumes). -/
   heap : Heap
+  /-- The size of the overflow area of the variadic call the activation
+  is suspended at, at the bottom of its outgoing area (as
+  `Cfg.FAct.vaOut`); 0 otherwise. -/
+  vaOut : Nat := 0
 
 /-- The stack pointer during the body. -/
 def Act.sp (a : Act) : Nat := a.base - a.frame.size
@@ -150,10 +154,23 @@ def Act.inSlot (a : Act) (x : Nat) : Bool :=
     | some off => decide (a.base - off ≤ x) && decide (x < a.base - off + d.size)
     | none => false
 
+/-- The byte `x` is in the register save area of a variadic activation
+(as `Cfg.FAct.inVa`). -/
+def Act.inVa (a : Act) (x : Nat) : Bool :=
+  a.fn.va.isSome && match a.frame.vaOff with
+    | some r => decide (a.base - r ≤ x ∧ x < a.base - r + C.vaRegSaveSize)
+    | none => false
+
+/-- The byte `x` is in the overflow area of the variadic call the
+activation is suspended at (as `Cfg.FAct.inOut`). -/
+def Act.inOut (a : Act) (x : Nat) : Bool := decide (frameBase a.sp ≤ x ∧ x < frameBase a.sp + a.vaOut)
+
 /-- The bytes of the activation's frame that are not slots: the code
-generator's own (return address, spill slots, saved registers). -/
+generator's own (return address, spill slots, saved registers), but for
+the register save area and the overflow area of the variadic call the
+activation is suspended at (varargs-defs 1a-ii). -/
 def Act.reserved (a : Act) (x : Nat) : Bool :=
-  decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x
+  decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x && !a.inVa x && !a.inOut x
 
 /-- A suspended activation. -/
 inductive Frame where

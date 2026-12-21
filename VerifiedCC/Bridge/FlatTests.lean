@@ -428,7 +428,7 @@ theorem flt_ext_call_resume : ∃ a m, Star (flatLTS [unitC] FLC) (flatInit FLC 
   all_goals rfl
 
 /-- The activation of `g` at frame base `0x20000`. -/
-def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16, []⟩
+def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16, [], 0⟩
 
 /-- `g`'s activation with a 128-byte outgoing area below its slot and
 return address, as a frame of a function that calls out: the pending
@@ -496,7 +496,7 @@ bottom does not fault: `f` runs at frame base `0x10020` with stack
 pointer `0x10000`, saving the environment's bound `0x20000`. -/
 theorem callIn_low_ok_not_fault : (∃ m', (flatLTS [unit1] FL1).step (flatInit FL1 m1)
     (some (.callIn 0x1000 [] [] 0x10000 0x10020))
-    (.run ⟨0, fFun, frame32, 0x10020, 0x20000, FTemps.zero, [], 0x10000, []⟩ fBody fTerm [] m')) ∧
+    (.run ⟨0, fFun, frame32, 0x10020, 0x20000, FTemps.zero, [], 0x10000, [], 0⟩ fBody fTerm [] m')) ∧
     ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0x10000 0x10020)) .fault := by
   refine ⟨⟨_, .callIn (sp' := 0x10020) (sp := 0x20000) (h := []) (u := 0) (fn := fFun) (fl := frame32)
     notInternal_nil rfl (envResp_nil _ _ _ _)
@@ -656,11 +656,11 @@ theorem callIn_decl_addr_bad :
   .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
 
 /-- `h`'s activation at frame base `0x20000`. -/
-def hAct : FAct := ⟨0, hFun, { size := 16, outArea := 0, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16, []⟩
+def hAct : FAct := ⟨0, hFun, { size := 16, outArea := 0, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16, [], 0⟩
 
 /-- `h` calls `f`: `f`'s frame base is `frameBase` of `h`'s stack pointer. -/
 theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody hTerm [] m1)
-    none (.run ⟨0, fFun, frame32, 0x20000 - 16, 0x20000 - 16, FTemps.zero, [], 0x20000 - 16 - 32, []⟩ fBody fTerm
+    none (.run ⟨0, fFun, frame32, 0x20000 - 16, 0x20000 - 16, FTemps.zero, [], 0x20000 - 16 - 32, [], 0⟩ fBody fTerm
       [.internal hAct (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
   ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl rfl rfl rfl
     (by decide) rfl rfl)⟩
@@ -1487,7 +1487,7 @@ def szT : Temp .size := ⟨3⟩
 /-- `dFun`'s activation at frame base `base`, stack pointer `base - 32`,
 the size temporary holding `n`. -/
 def dActAt (base O : Nat) (n : BitVec 64) : FAct :=
-  ⟨0, dFun, frameD O, base, base, FTemps.zero.set szT n, [], base - 32, []⟩
+  ⟨0, dFun, frameD O, base, base, FTemps.zero.set szT n, [], base - 32, [], 0⟩
 
 /-- At the stack's top, with no outgoing area. -/
 def dAct (n : BitVec 64) : FAct := dActAt 0x20000 0 n
@@ -2282,7 +2282,7 @@ theorem extRet_keeps_sp : ∃ a m, (flatLTS [unit1] FL1).step
   ⟨_, _, .extRet ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩ rfl rfl, rfl⟩
 
 /-- A callee of `hActD`, with frame `[0x1FF20, 0x1FF40)`. -/
-def fActD : FAct := ⟨0, fFun, frame32, 0x1FF40, 0x1FF48, FTemps.zero, [], 0x1FF20, []⟩
+def fActD : FAct := ⟨0, fFun, frame32, 0x1FF40, 0x1FF48, FTemps.zero, [], 0x1FF20, [], 0⟩
 
 def ret3 : Term := .ret (some ⟨.cint, Expr.const (w := .b32) (s := true) 3⟩)
 
@@ -2299,7 +2299,7 @@ theorem retInternal_keeps_sp :
 base is `frameBase 0x10028 = 0x10020`, the lowest that holds its frame,
 with saved bound `0x10028` and stack pointer `0x10000` ... -/
 theorem internal_call_unaligned : ∃ m', (flatLTS [unit1] FL1).step (.run { hAct with sp := 0x10028 } hBody hTerm [] m1)
-    none (.run ⟨0, fFun, frame32, 0x10020, 0x10028, FTemps.zero, [], 0x10000, []⟩ fBody fTerm
+    none (.run ⟨0, fFun, frame32, 0x10020, 0x10028, FTemps.zero, [], 0x10000, [], 0⟩ fBody fTerm
       [.internal { hAct with sp := 0x10028 } (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
   ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := { hAct with sp := 0x10028 }) (s := fSym) (fl := frame32)
     rfl rfl rfl rfl rfl (by decide) rfl rfl)⟩
