@@ -660,6 +660,10 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   -- not repeated; one that is not is checked first (its intake's
   -- diagnostic before the comparison's).
   let u ← FrozenIntake.pruned "the record's AST" m r p
+  -- The checks of the definitions the pruning removed, which compare the
+  -- AST with its pruned unit (`FrozenIntake.prunedRefs`), whether or
+  -- not the pruned program is the record's unit.
+  FrozenIntake.prunedRefs "the record's AST" p u
   let same := (Ast.JsonCodec.encodeChecked u).toOption == some doc
   unless same do FrozenIntake.checkPruned "the record's AST" u
   ensure same
