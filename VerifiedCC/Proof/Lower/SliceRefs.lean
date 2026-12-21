@@ -127,7 +127,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
   obtain ⟨nd, ty, c, l⟩ := k
-  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rfl, -⟩ <;>
+  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, e, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rfl, -⟩ <;>
     simp [C.exprRefs, C.nodeRefs]
 
 theorem memcpy_rc {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a b k : Expr}
@@ -135,14 +135,17 @@ theorem memcpy_rc {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a
     RC (checkNode loc ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl) (C.nodeRefs (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) := by
   simp only [checkNode, C.nodeRefs, C.exprArrRefs, C.exprListRefs, List.append_nil]
   have hl : RC (if (memcpyLen? k).isSome = true then ok else
-      reject "slice.expr" loc
+      if (match k.node with | .sizeofType _ _ true | .alignofType _ _ true => true | _ => false) then
+        reject "slice.vla" k.loc
+          "a sizeof or alignof whose operand, which the frontend drops, had a variable length array declarator's size expression or a variably modified typeof operand (erasedVM) is outside the slice"
+      else reject "slice.expr" loc
         "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
       (C.exprRefs k) := by
     split
     · rename_i hk
       obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hk
       rw [memcpyLen_refs hv]; exact RC.nil _
-    · exact RC.reject _
+    · split <;> (simp only [Bool.false_eq_true, ↓reduceIte]; exact RC.reject _)
   refine RC.sub (((RC.skip ha).app hb).app hl) ?_
   intro s h; simpa [List.append_assoc] using h
 

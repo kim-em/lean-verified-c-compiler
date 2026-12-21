@@ -1597,12 +1597,55 @@ theorem bool_init_typeof : True := by
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") none
   run_tac expectEq (frontendErrors { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") ["init.not-constant"]
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\nint x = (typeof(true))(a + 1);") (some [(2, 10)])
+  -- C23's `typeof` is its own keyword since lean-c-frontend#384
+  -- (`Keyword.typeofStd`, apart from `__typeof__`): refused alike, and a
+  -- typedef name declared with it may name `_Bool`.
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\ntypedef typeof(true) B;\nint x = (B)(a + 1);") (some [(3, 10)])
+  -- A typedef name declared with C23 `typeof` is taken to name `_Bool`
+  -- whatever its type (`typedefScan`), as for `__typeof__`.
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "typedef typeof(1) I;\nint x = (I)1;") (some [(2, 10)])
+  -- A structure's initialiser (`compInitBad`) refuses the keyword too.
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\nstruct S { int n; };\nstruct S s = { (typeof(true))(a + 1) };") (some [(3, 17)])
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := true } "int a[2];\nint x = (typeof(true))(a + 1);") (some [(2, 10)])
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int y = (typeof_unqual(true))1;\nint z = (bool)2;\nunsigned long n = sizeof (typeof(true));") (some [(1, 10), (2, 10)])
   -- The operand of C23 `alignof` is not evaluated either (#54).
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "unsigned long n = alignof(typeof(true));") (some [])
   -- And GNU `__alignof__`'s (its own keyword).
   run_tac expectEq (boolInitCols "unsigned long n = __alignof__(__typeof__((_Bool)0));") (some [])
   run_tac expectEq (boolInitCols "int g[2];\nint w = (__typeof__((_Bool)0))1;\nint v = (__typeof__(1))3;") (some [(2, 10), (3, 10)])
+  trivial
+
+/-- The columns of the GNU alignof tokens of `src` (one line, GNU C17)
+whose operand has a comma (`Driver.AlignofComma`). -/
+def alignofCommaCols (src : String) : List Nat :=
+  (AlignofComma.alignofCommasIn ({} : LeanCFrontend.Options).dialect "test.c" src).map (·.col)
+
+/-- GNU `__alignof__` of an expression with a comma is refused
+(`driver.alignof-comma`, PR #978 review round 3): the pinned frontend
+folds `__alignof__(*(char *)(tick(), p))` to 8, GCC's value is 1. The
+guard is broader than the defect, and stops where the operand ends. -/
+theorem alignof_comma_scan : True := by
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)(tick(), p));") [9]
+  run_tac expectEq (alignofCommaCols "int x = __alignof *(char *)(tick(), p);") [9]
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)p);") []
+  -- Broader than the defect: GCC's fold of `(0, p)` agrees, and a type's
+  -- parameter list is no comma operator.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)(0, p));") [9]
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(int (*)(int, int));") [9]
+  -- A postfix after the parenthesised operand continues it.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(a)[f(1, 2)];") [9]
+  -- The operand ends before a binary operator after its parentheses, and
+  -- at a comma, `;`, `)` or `?` outside them.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(long) * f(1, 2);") []
+  run_tac expectEq (alignofCommaCols "int x = g(__alignof__ y, f(1, 2));") []
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ y ? f(1, 2) : 0;") []
+  run_tac expectEq (alignofCommaCols "int x = (__alignof__ y) + f(1, 2);") []
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ y; int z = f(1, 2);") []
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ s.m + f(1, 2);") [9]
+  -- A compound literal's braces are part of the operand.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ (struct S){1, 2};") [9]
+  -- `_Alignof`, which the frontend refuses of an expression, is not scanned.
+  run_tac expectEq (alignofCommaCols "int x = _Alignof(int (*)(int, int));") []
   trivial
 
 /-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,

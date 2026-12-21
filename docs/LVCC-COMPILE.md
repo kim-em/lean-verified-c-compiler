@@ -421,7 +421,9 @@ and the dynamic-allocation gate's setting) and
 list);
 
 with the program in the frontend's encoding (the program compiled is the
-one `AST.json` decodes to), the pinned record and the manifest in the
+one `AST.json` decodes to; the document must declare the pinned
+encoding's capabilities, `sizeof-erased-vm` and `used-externals`, so an
+AST from an older frontend pin is refused and must be regenerated), the pinned record and the manifest in the
 frontend's own formats (`cfrontend/record`, `cfrontend/manifest`),
 the record's text published as for `-c` (docs/DRIVER.md, *Frozen units*).
 

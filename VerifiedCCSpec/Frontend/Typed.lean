@@ -428,7 +428,7 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .intConst v, _ => qIsIntTy ty && constOk ty v
   -- `sizeof` and `_Alignof` of a type that is not a variable length array:
   -- integer constants (C17 6.5.3.4p2, p3), of type `size_t`.
-  | .sizeofType _ v, _ | .alignofType _ v, _ => qIsIntTy ty && constOk ty v
+  | .sizeofType _ v _, _ | .alignofType _ v _, _ => qIsIntTy ty && constOk ty v
   | .conv .lvalue e _ _, fl => lvalue X e fl && isScalar e && QualType.slice? ty == tyOf e
   | .conv .arrayDecay e _ _, fl => lvalue X e fl && qIsPtr ty
   | .conv .toVoid e _ _, fl => expr X e fl && isVoidTy ty
