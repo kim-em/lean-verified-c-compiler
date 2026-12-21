@@ -1402,12 +1402,15 @@ def wideChunk (ty : QualType) : Bool :=
   | some c => c.size != 1
   | none => false
 
-/-- Whether two types are the same but for their qualifiers (`Quals`:
-const, volatile, restrict and the GNU alignment), added or removed, at
-every depth of pointers and arrays, and for typedef names (`CType.same`
-below them): `double *` and `const volatile double *`, for one (C17
-6.3.2.3p2 converts the one to the other). Unlike `identityConv`, also of
-types outside the slice; `startsTC` uses it only there (#1034). -/
+/-- Whether two types have the same structure once the qualifier records
+(`Quals`: C's const, volatile and restrict, and the GNU alignment, which
+is no C qualifier) are dropped along their consecutive pointer and array
+layers, either way; below those layers the types are compared by
+`CType.same`, which ignores typedef names and keeps the qualifiers inside
+a function or atomic type. For example `double *` and `const volatile
+double *` (C17 6.3.2.3p2 converts the first to the second). Unlike
+`identityConv`, also of types outside the slice; `startsTC` uses it only
+there (#1034). -/
 def sameButQuals : CType → CType → Bool
   | .pointer (.mk a _ _), .pointer (.mk b _ _) => sameButQuals a b
   | .array (.mk a _ _) n, .array (.mk b _ _) m => sameButQuals a b && decide (n = m)

@@ -3547,9 +3547,11 @@ theorem unproto_param_passed :
 
 /-! ### #1034: refusals name what they refuse
 
-A qualifier-only conversion out of the slice is no longer also refused
-as a type-changing pointer conversion (`slice.pun`; `Slice.sameButQuals`,
-`startsTC`), and the unit is still refused, by the type checks (and,
+A chain of pointer conversions whose start and destination differ only
+in what `Slice.sameButQuals` drops (qualifiers and the GNU alignment),
+one of them outside the slice, is no longer also refused as a
+type-changing pointer conversion (`slice.pun`, `startsTC`), and the unit
+is still refused, by the type checks (and,
 where they apply, the conversion check): the set of refused units is
 unchanged. A byte member access through a conversion
 that changes the structure type is still `slice.pun`, and an admitted
@@ -3588,16 +3590,17 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
     (·.contains ("slice.expr", "a compound assignment computed in type '__int128', outside integer arithmetic and floating + - * /")) ==
   some true
 
--- Between types of the slice `identityConv` alone decides (`startsTC`):
--- an access through a volatile or nested qualifier-only conversion of an
--- in-slice object keeps its refusals (the type checks'), and a const one
--- stays in.
+-- An access through a volatile, or nested volatile, conversion of an
+-- in-slice object keeps exactly its type checks' refusals; and between
+-- types of the slice `identityConv` alone decides (`startsTC`), so the
+-- const forms stay in.
 #guard ids? "int f(void) { int x = 1; return *(volatile int *)&x; }" == some ["slice.type", "slice.type"]
 #guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *volatile *)&p; }" == some ["slice.type", "slice.type"]
 #guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *const *)&p + **(const int *const *)&p; }" == some []
 
--- An aligned typedef's qualifier-only conversion, either way, is refused
--- by the type checks (and the conversion check), not as `slice.pun`.
+-- A conversion that changes only a GNU alignment (an aligned typedef of
+-- the structure), either way, is refused by the type checks (and the
+-- conversion check), not as `slice.pun`.
 private def alignedS : String :=
   "typedef struct S { char c; int i; } S; typedef S SA __attribute__((aligned(16))); "
 #guard (ids? (alignedS ++ "S s; int f(void) { return ((SA *)&s)->c; }")).map
@@ -3634,3 +3637,19 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
 #guard (pairs? "int f(void) { double _Complex z = 1.0; int x = 1; return x += z; }").map
     (·.contains ("slice.expr", "a compound assignment computed in type 'double _Complex', outside integer arithmetic and floating + - * /")) ==
   some true
+
+-- A genuinely type-changing conversion with an endpoint outside the slice
+-- is still `slice.pun`, beside the type checks' refusals.
+#guard (ids? (puns ++ "struct T { char d; int j; }; struct T t; int f(void) { return ((volatile struct S *)&t)->c; }")).map
+    (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
+
+-- The array shapes the tracker credits to aggregates (#1034): an
+-- incomplete or zero-length array of pointers to double is refused, one of
+-- a positive length is in; so is a subobject pointing to an incomplete or
+-- zero-length array of double, and one pointing to an array of one is in.
+#guard (ids? "extern double *a[]; double **f(void) { return a; }").map (·.contains "slice.type") == some true
+#guard (ids? "double *a[0]; double **f(void) { return a; }").map (·.contains "slice.type") == some true
+#guard ids? "extern double *a[1]; double **f(void) { return a; }" == some []
+#guard (ids? "int f(void) { struct S { double (*p)[]; } s = {0}; return s.p == 0; }").map (·.contains "slice.init") == some true
+#guard (ids? "int f(void) { struct S { double (*p)[0]; } s = {0}; return s.p == 0; }").map (·.contains "slice.init") == some true
+#guard ids? "int f(void) { struct S { double (*p)[1]; } s = {0}; return s.p == 0; }" == some []

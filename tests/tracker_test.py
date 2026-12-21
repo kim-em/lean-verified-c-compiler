@@ -6186,11 +6186,14 @@ check("classify_all: a float or double pointee conversion is floats only; a type
 # shape, or the words listing what the slice takes. Some messages are
 # lean-cc's at this revision, from source (marked "source"); the others
 # are classifier inputs in the intake's templates, synthetic or from the
-# floats-off path (the variadic double). A volatile or atomic pointee
-# converted to _Bool, an integer or another pointer, and a volatile
-# pointee subobject initialiser, are volatile's (atomics') alone; an
-# incomplete or zero-length array of float or double, or of pointers to
-# them, is aggregates' (one of fixed length is in the slice); a refused
+# floats-off path (the variadic double). A pointer with a volatile pointee
+# converted to _Bool or an integer, one with an atomic pointee converted
+# to _Bool or another pointer, and a subobject initialiser of a pointer to
+# a volatile type, are volatile's (atomics') alone; a bit-field's integer
+# converted to double, or computed in, is aggregates'; an incomplete or
+# zero-length array of float or double, or of pointers to them, is
+# aggregates' (one of positive fixed length in every dimension, of slice
+# elements, is in); a refused
 # operation names the type it is computed in, so one in long double is
 # unsupported's, one in a complex type complex's and one in double
 # floats'; the variadic double stays floats'; and the static fold whose
@@ -6232,6 +6235,15 @@ check("classify_all: #1034, floats only for a refused floating type",
               "intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step")
       == ["aggregates"]
       and ca_("slice.conv", TOBOOL_.format("pointer to _Atomic double")) == ["atomics"]
+      # source: double f(double x) { struct S { unsigned long b:40; } s = {1}; return s.b + x; } (and x * s.b, signed)
+      and ca_("slice.conv", CONV_.format("usual arithmetic conversion", "unsigned 40-bit integer (of a bit-field)",
+                                         "double")) == ["aggregates"]
+      and ca_("slice.conv", CONV_.format("usual arithmetic conversion", "40-bit integer (of a bit-field)",
+                                         "double")) == ["aggregates"]
+      # source: struct S { unsigned long b:40; } s = {1}; s.b += 1; s.b++;
+      and ca_("slice.expr", OP_.format("a compound assignment", "unsigned 40-bit integer (of a bit-field)")) == ["aggregates"]
+      and ca_("slice.expr", "'++' or '--' computed in type 'unsigned 40-bit integer (of a bit-field)', outside integer "
+              "and floating arithmetic") == ["aggregates"]
       and ca_("slice.conv", PCONV_.format("pointer to _Atomic double", "pointer to double")) == ["atomics"]
       # source: int f(void) { double _Complex z = 1.0; int x = 1; return x += z; }
       and ca_("slice.expr", OP_.format("a compound assignment", "double _Complex")) == ["complex"]

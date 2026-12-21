@@ -679,11 +679,21 @@ code = "slice.conv"
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
-# A conversion from or to a float or double the check refuses (the
+# A conversion from or to a bit-field's integer type (IntKind.show: 'unsigned
+# 40-bit integer (of a bit-field)'), to 'double' for one: the bit-field is
+# refused, as its other refusals are (aggregates, the catch-all's), not the
+# floating type at the other end (#1034).
+[[rule]]
+code = "slice.conv"
+type = "-bit integer \\(of a bit-field\\)"
+unblocker = "aggregates"
+
+# The floating fallback, after the causes above (aligned, complex,
+# unsupported, enumerated, array shapes, volatile, function, atomic and
+# bit-field types): a refused conversion quoting a float or double (the
 # pointer conversions with a float or double pointee, Lua's, glibc-libm's
 # and sqlite3-shell's 'pointer to double' to 'pointer to void', before
-# #869 and #870 admitted them): floats. By the quoted types only, after
-# volatile and function types (#1034).
+# #869 and #870 admitted them): floats, by the quoted types only (#1034).
 [[rule]]
 code = "slice.conv"
 type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
@@ -749,11 +759,13 @@ code = "slice.expr"
 type = "enumerated type"
 unblocker = "enums-abi"
 
-# A refused operation names the type it is computed in (Slice.lean,
-# checkExpr: "computed in type 'T'", since #1034; a comparison its
-# operands' type), so the floating rule reads that type, not the words
-# "floating + - * /" listing what the slice takes (#1034: a compound
-# assignment in 'long double' is unsupported's, by the rule above).
+# The four arithmetic refusals of checkNode (unary, arithmetic, compound
+# assignment, '++'/'--') name the type they are computed in ("computed in
+# type 'T'", since #1034), and a comparison's names its operands' type,
+# so the floating rule reads that type, not the words "floating + - * /"
+# listing what the slice takes (#1034: a compound assignment in 'long
+# double' is unsupported's, by the rule above; one in a bit-field's type
+# the catch-all's aggregates).
 [[rule]]
 code = "slice.expr"
 match = "volatile"
@@ -854,8 +866,8 @@ code = "slice.init"
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
-# A subobject of an array (or a pointer to an array) of float or double,
-# or of pointers to them, refused for its shape, as slice.type's
+# A subobject whose type is an array, or a pointer to an array, of float
+# or double, or of pointers to them, refused for its shape, as slice.type's
 # (in a function, `struct S { double (*p)[]; } s = {0};`, #1034):
 # aggregates.
 [[rule]]
