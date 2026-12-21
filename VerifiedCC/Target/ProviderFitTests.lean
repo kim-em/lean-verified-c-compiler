@@ -14,6 +14,8 @@ piece:
 
 * kind, both ways: a function for a storage need, and an object for a
   code need, are refused (`kind_fun_for_object`, `kind_object_for_code`);
+  the function row is sized and placed so that, with only `func` changed,
+  it fits (`kind_fun_for_object_ctrl`);
   `.text` for storage and `.data` for code are refused
   (`kind_text_for_object`, `kind_data_for_code`);
 * extent: a provider of size 8 with only 4 bytes left in its piece is
@@ -43,8 +45,17 @@ def obj (n : Nat) : Link.SymDef := { name := "x", func := false, size := n }
 /-- A function row. -/
 def fn : Link.SymDef := { name := "f", func := true }
 
-theorem kind_fun_for_object : ¬ ProviderFits (.storage 4 4 true) fn (piece .data 8) 0x1000 := by
-  simp [ProviderFits, fn]
+/-- A function row of size 4 at the label `x`: the kind is the only thing
+that keeps it from fitting a 4-byte storage need in `piece .data 8`. -/
+def fnSized : Link.SymDef := { name := "x", func := true, size := 4 }
+
+theorem kind_fun_for_object : ¬ ProviderFits (.storage 4 4 true) fnSized (piece .data 8) 0x1000 := by
+  simp [ProviderFits, fnSized]
+/-- The control for `kind_fun_for_object`: the same row with only `func`
+changed fits. -/
+theorem kind_fun_for_object_ctrl :
+    ProviderFits (.storage 4 4 true) { fnSized with func := false } (piece .data 8) 0x1000 := by
+  simp [ProviderFits, fnSized, piece, Link.Piece.hi, Link.Piece.size, Link.blank]
 theorem kind_object_for_code : ¬ ProviderFits .code (obj 4) (piece .text 8) 0x1000 := by
   simp [ProviderFits, obj]
 theorem kind_text_for_object : ¬ ProviderFits (.storage 4 4 false) (obj 4) (piece .text 8) 0x1000 := by

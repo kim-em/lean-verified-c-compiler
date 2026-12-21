@@ -38,9 +38,10 @@ import Driver.CLinkCheck
   arity zero fits; with no metadata, an unreferenced `f` fits and one a
   unit calls is refused.
 * `arity_address_premise` (issue #1076): the same, for an `f` the unit
-  refers to only by address, by a discarded `(void)&f` (C17 6.8.3p2;
-  6.9p5) whose emission drops the reference, or by a stored `&f`: `f`
-  stays a foreign symbol of the units, and no metadata is refused.
+  refers to only by address, by a discarded `(void)&f` (C17 6.3.2.2p1,
+  6.8.3p2; 6.9p5) or by a stored `&f`: `f` stays a foreign symbol of the
+  units, and no metadata is refused; the compiler refuses both units
+  (`slice.type`: a pointer to a function is outside the slice).
 * `loser_labels_premise` (issue #1076): `ForeignFor.defLabels` reads the
   regular rows before erasure: a losing weak `x` with no label of its own
   is refused beside a labelled strong winner, and fits with its label.
@@ -545,10 +546,11 @@ theorem arity_combined_premise : True := by
   trivial
 
 /-- A unit that refers to `f` only by address, in a discarded expression
-statement: C17 6.8.3p2 evaluates `(void)&f` as a void expression and
-discards its value, but 6.9p5 still asks for one definition of `f`, as
-the expression uses the identifier. The emitted code drops the
-reference; the source keeps it. -/
+statement: the cast discards the value of `&f` (C17 6.3.2.2p1), and the
+expression statement evaluates the resulting void expression for its
+side effects only (6.8.3p2). The expression still uses the identifier
+`f`, so 6.9p5 still asks for one definition of it. The source keeps the
+reference whatever code would be emitted for it. -/
 def srcVoidAddrF : String := "void f(void);\nint g(void) { (void)&f; return 0; }\n"
 
 /-- A unit whose only reference to `f` is its address, stored in an
@@ -559,8 +561,11 @@ open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 /-- **The winner's metadata, for a function referenced only by address**
 (`ForeignFor.hasArity`): `f` stays a foreign symbol of the units, from
 the source, with the earlier foreign common request kept; no metadata
-is refused, arity zero fits, arity seven is refused. The retained
-`(void)&f` reference counts though its emission drops it. -/
+is refused, arity zero fits, arity seven is refused. The premise reads
+the source, so the discarded `(void)&f` counts as a reference. Neither
+unit compiles today: `&f` has a pointer-to-function type, outside the
+slice, so `compileObj` refuses both (`slice.type`), and there is no
+emitted object whose mentions could differ from the source's. -/
 theorem arity_address_premise : True := by
   run_tac do
     for s in [srcVoidAddrF, srcStoreAddrF] do
@@ -572,6 +577,10 @@ theorem arity_address_premise : True := by
       expectEq (decide (ForeignFor units (commonThenFn none) [] "__vcc_env_ret")) false
       expectEq (decide (ForeignFor units (commonThenFn (some 7)) [] "__vcc_env_ret")) false
       expectEq (decide (ForeignFor units (commonThenFn (some 0)) [] "__vcc_env_ret")) true
+      match compileObj opts p with
+      | .error (.rejected rs) => expectEq ((rs.toList.map (·.id)).eraseDups) ["slice.type"]
+      | .error e => throw (.error .missing s!"compileObj fails otherwise: {reprStr e}")
+      | .ok _ => throw (.error .missing "compileObj accepts a unit taking a function's address")
   trivial
 
 /-! ### A losing regular row, before erasure (issue #1076) -/
@@ -624,11 +633,12 @@ theorem loser_labels_unit_winner : True := by
       expectEq (decide (ForeignFor units lab [] "__vcc_env_ret")) true
       expectEq (keptLabels units lab) ["__vcc_env_ret"]
       expectEq (decide (Placed [o] (basesFor [o]) [] lab)) true
-      let errs (r : Except (List Link.LinkError) Link.Linked) : List Link.LinkError :=
-        match r with | .ok _ => [] | .error e => e
-      expectEq (errs (Link.linkWith [] (placedComps [o] (basesFor [o]) ++ unl) "__vcc_env_ret"))
-        [.defNotLabel 1 "x"]
-      expectEq (errs (Link.linkWith [] (placedComps [o] (basesFor [o]) ++ lab) "__vcc_env_ret")) []
+      match Link.linkWith [] (placedComps [o] (basesFor [o]) ++ unl) "__vcc_env_ret" with
+      | .error e => expectEq e [.defNotLabel 1 "x"]
+      | .ok _ => throw (.error .missing "the unlabelled weak x links")
+      match Link.linkWith [] (placedComps [o] (basesFor [o]) ++ lab) "__vcc_env_ret" with
+      | .ok _ => pure ()
+      | .error e => throw (.error .missing s!"the labelled weak x does not link: {reprStr e}")
   trivial
 
 /-! ### Two compiled units -/
