@@ -634,11 +634,11 @@ range is `g`'s label's linked address and `y.size` bytes
 (`Emit.symName`, `Proof.Emit.symName_some`, with the unit's tag,
 `emit_tag`), and the symbol has an address (`Proof.Emit.symClass_of`). -/
 theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {lcs objs} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {commons : List (_root_.Label × Nat)} {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {s₀ : MachineState} (hp : Pipeline units lcs objs) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
+    (hL : Link.linkWith commons ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
     (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
     {x : Nat} (h : (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).volB x = true) :
     ∃ (u : Nat) (P : Ast.Program) (U : Lc.Unit) (g : Ast.GlobalVar) (y : Lc.Global) (a : Nat),
@@ -652,6 +652,7 @@ theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
+  have hlo := linkOut_of_pipeline hp hf hL
   -- The range, and the interface's entry it is the extent of.
   obtain ⟨r, hr, hx⟩ := List.any_eq_true.1 h
   simp only [decide_eq_true_eq] at hx
@@ -668,7 +669,7 @@ theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {
   -- Its address.
   have hm' := hmem
   rw [← X64.Select.symsOf_selUnits (O := rulesOf (units.map (·.1))), ← Proof.Destruct.symsOf_prepare] at hm'
-  obtain ⟨a, ha, -⟩ := Proof.Emit.symClass_of (st := st) he hlen hb hbs hf hL hld hI hm'
+  obtain ⟨a, ha, -⟩ := Proof.Emit.symClass_of (st := st) he hlen hb hbs hf hlo hld hI hm'
   refine ⟨u, P, U, g, y, a, hP, hU, hg, hv, hk, hgy, hy, hmem, ha, ?_⟩
   -- The layout's address is the label's.
   have hu : u < lcs.length := (List.getElem?_eq_some_iff.1 hU).1

@@ -548,20 +548,21 @@ theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) {tags : List String} {l : Stri
       l = (if g.linkage == .external then g.symbol else VerifiedCC.Target.Open.localLabel tag g.symbol) ∧ x = y.size := by
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.mem_flatMap,
     List.mem_filterMap] at h
-  obtain ⟨⟨P, tag⟩, hz, g, hg, he⟩ := h
-  obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hz
+  obtain ⟨⟨⟨P, tag⟩, u⟩, hz, g, hg, he⟩ := h
+  have hu := List.mem_zipIdx_iff_getElem?.1 hz
   rw [List.getElem?_zip_eq_some] at hu
   obtain ⟨hP, ht⟩ := hu
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   split at he
   · next hc =>
     rw [Bool.and_eq_true] at hc
-    obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hc.2
+    have hk : kept P g = true := by simpa [Thunk.get, kept] using hc.2
+    obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
     obtain ⟨-, hsz, -, -⟩ := global_ok hgy
     have hs : C.objSize (srcL ps).target P.composites g.type.ty = some y.size := hsz
     rw [hs] at he
     cases he
-    exact ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hc.2, hgy, hy, rfl, rfl⟩
+    exact ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hk, hgy, hy, rfl, rfl⟩
   · cases he
 
 /-- **`IfaceMx` of the lowered units after the middle end and the passes, selected and allocated**, with the
