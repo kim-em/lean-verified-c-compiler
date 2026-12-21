@@ -232,4 +232,93 @@ theorem ph_spec (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × L
   rw [extDefs_freeAll, extDefs_freeAll]
 end
 
+/-! ### A call of `print_hex` -/
+
+section
+variable {L : Linked} {E : EnvSpec} {u : Nat} {I : Ids} {log : List Event} {a : Act} {m : Mem} {t : QualType}
+  {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} {x : Int} {fpa : Footprint} {c : ExprCont} {kk : Cont}
+  {stk : List Frame}
+
+/-- The ready call of `print_hex`, its function `bp`, its argument `x`. -/
+abbrev phReady (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos) (e : Ast.Expr) (bp : BlockId) (x : Int)
+    (fpa : Footprint) : RExpr :=
+  ready1 (.global "print_hex" none) t lv pT lf e phFty false tVoid bp x fpa
+
+theorem ph_callsInternal (hL : CLink L E u I) (hb : PhBlock u I.ph m) :
+    CallsInternal L m (phReady t lv pT lf e I.ph x fpa) := by
+  intro fn args fty gen ty kids x' e' p vs fps b blk hplug hv hn hb'
+  obtain ⟨blk₀, hb₀, -, hk₀⟩ := hb
+  rcases ready1_plug hplug with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
+  simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
+  simp [Mem.norm] at hn; subst hn
+  rw [hb₀] at hb'; cases hb'
+  exact ⟨u, "print_hex", phDecl, phBody, hk₀, hL.defnPh, phDecl_variadic, phBody_hasVolParam⟩
+
+theorem bindParams_ph (hT : L.target = Target.x86_64_linux) {v : Nat} (hv : v < 2 ^ 32)
+    {pl : BlockId → Nat} {X : Nat} (hs : CallSlot m pl X) :
+    BindParams L (Act.start u phDecl phBody) m phBody.params.toList [.int (v : Int)]
+      (phPA u m.next) (phEntry L u m v) (List.range' m.next 1) := by
+  have := bindParams_args (phArgs_fit hT hv) (a := Act.start u phDecl phBody) hs
+  rwa [phBody_names] at this
+
+theorem bindParams_ph_inv (hT : L.target = Target.x86_64_linux) {v : Nat} (hv : v < 2 ^ 32)
+    {a' : Act} {m' : Mem} {bs' : List BlockId}
+    (h : BindParams L (Act.start u phDecl phBody) m phBody.params.toList [.int (v : Int)] a' m' bs') :
+    bs' = List.range' m.next 1 ∧ a' = phPA u m.next ∧ m' = phEntry L u m v := by
+  have := bindParams_args_inv (phArgs_fit hT hv) h
+  rwa [phBody_names] at this
+
+/-- **The call of `print_hex`** enters its body. -/
+theorem ph_callStep (hL : CLink L E u I) (hu : a.unit = u) (hok : MemOK m) (hb : PhBlock u I.ph m)
+    (he : e.ty.ty = .int .uint) {v : Nat} (hv : v < 2 ^ 32) (hfa : Reads fpa) :
+    CallStep L E log (phReady t lv pT lf e I.ph (v : Int) fpa) c kk a stk m none
+      (.stmt phBody.body (.endBlock (List.range' m.next 1) .stop) (phPA u m.next)
+        (.internal (.hole [[], fpa].flatten) c kk a :: stk) (phEntry L u m v)) := by
+  obtain ⟨blk, hblk, hal, hkd⟩ := hb
+  obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
+  refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defnPh
+    phDecl_variadic (by rw [hu, phDecl_type]; exact hL.compatPh) ?_
+    (fun w hw => by simp at hw; subst hw; simp [Passable, Val.Indet]) phBody_hasVolParam
+    (bindParams_ph hL.target hv hs)
+  rw [phBody_incoming]
+  simp only [List.map, he]
+  exact .cons (.inl (hu ▸ hL.argU)) .nil
+
+theorem ph_callStep_inv (hL : CLink L E u I) (hb : PhBlock u I.ph m) {v : Nat} (hv : v < 2 ^ 32)
+    {s : State} (hs : CallStep L E log (phReady t lv pT lf e I.ph (v : Int) fpa) c kk a stk m none s) :
+    s = .stmt phBody.body (.endBlock (List.range' m.next 1) .stop) (phPA u m.next)
+        (.internal (.hole [[], fpa].flatten) c kk a :: stk) (phEntry L u m v) := by
+  obtain ⟨-, fn, args, fty, gen, ty, kids, e', p, vs, fps, b', blk, u', sym, d, body, a', m'', bs, hplug, hv',
+    hnorm, hb', hkd, hdef, hbind, rfl⟩ := callStep_internal (ph_callsInternal hL hb) hs
+  obtain ⟨blk₀, hb₀, -, hk₀⟩ := hb
+  rcases ready1_plug hplug with ⟨he, rfl⟩ | ⟨w, fp, he⟩ <;> cases he
+  simp [valsOf] at hv'; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
+  simp [Mem.norm] at hnorm; subst hnorm
+  rw [hb₀] at hb'; cases hb'
+  rw [hk₀] at hkd; cases hkd
+  rw [hL.defnPh] at hdef; cases hdef
+  obtain ⟨rfl, rfl, rfl⟩ := bindParams_ph_inv hL.target hv hbind
+  rfl
+
+/-- **A ready call `print_hex(v)`** makes the calls of `putchar` for
+`phText v` and returns to the caller, whose memory is kept but for its
+external-definition map, or ends allowed. -/
+theorem reach_phReady (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × List Event → Prop} {K : Cont}
+    (hW : ∀ c, PutW c → W c) (hu : a.unit = u) (he : e.ty.ty = .int .uint) {v : Nat} (hv : v < 2 ^ 32)
+    (hfa : Reads fpa) (hok : MemOK m) (hext : ExtInv L E u pcFty m) (hpc : PcBlock I.pc m) (htb : hxTable I.hex m)
+    (hph : PhBlock u I.ph m) (hP : ∀ p, WritesPre (phText v) p → P (log ++ p))
+    (hk : ∀ evs m₂, Writes (phText v) evs → KeepsE m m₂ → MemOK m₂ → ExtInv L E u pcFty m₂ →
+      Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K a stk m₂, log ++ evs)) :
+    Reach (openLTS L E) (fun c => P c.2) W Q
+      (.expr (phReady t lv pT lf e I.ph (v : Int) fpa) .discard K a stk m, log) := by
+  haveI := hL.pre
+  have hP₀ : P log := by simpa using hP [] ⟨[], phText v, [], rfl, .nil, .inl rfl⟩
+  refine reach_ready1_internal notAsm_discard hfa (ph_callsInternal hL hph)
+    ⟨_, ph_callStep hL hu hok hph he hv hfa⟩ hP₀ fun s hs => ?_
+  rw [ph_callStep_inv hL hph hv hs]
+  refine ph_spec hL hW v hv m log _ hok hext hpc htb hP fun evs m₂ hw hk₂ hok₂ hext₂ => ?_
+  exact reach_of_rule (fun h => exec_retVoid (phDecl_noreturn L) h) (hP _ (WritesPre.done hw))
+    (hk evs m₂ hw hk₂ hok₂ hext₂)
+end
+
 end TrackerTheorems.Crc32
