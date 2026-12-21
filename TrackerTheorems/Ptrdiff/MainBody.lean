@@ -50,7 +50,7 @@ abbrev tArr : QualType := .mk (.array tI (.fixed 12)) {} none
 
 /-- `table`, decayed to a pointer to its first element. -/
 abbrev tableE (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .arrayDecay (.mk (.var (.global "table" none)) tArr .lvalue l₁) false false) tP .rvalue l₂
+  .mk (.conv .arrayDecay (.mk (.var (.global "table" none)) tArr .lvalue l₁) false false []) tP .rvalue l₂
 
 /-- `table + 12`. -/
 abbrev endE (l : List SrcPos) : Expr :=
@@ -61,7 +61,7 @@ abbrev lvI (x : String) (l : SrcPos) : Expr := .mk (.var (.local x)) tI .lvalue 
 
 /-- The rvalue of the `long` variable `at`. -/
 abbrev rdAt (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "at")) tL .lvalue l₁) false false) tL .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local "at")) tL .lvalue l₁) false false []) tL .rvalue l₂
 
 /-- `v = 0;`. -/
 abbrev zeroV (l : List SrcPos) : Stmt :=
@@ -101,7 +101,7 @@ abbrev digitV (l : List SrcPos) : Expr :=
 abbrev shownE (l : List SrcPos) : Expr :=
   .mk (.cond (.mk (.cmp .eq (.signed 64) (rdAt l[0]! l[1]!) (cL 12 l[2]! l[3]!) false) tI .rvalue l[4]!)
     (.mk (.conv .usualArith (.mk (.unary .neg (.signed 32) (.mk (.intConst 1) tI .rvalue l[5]!)) tI .rvalue l[6]!)
-      false false) tL .rvalue l[7]!)
+      false false []) tL .rvalue l[7]!)
     (rdAt l[8]! l[9]!)) tL .rvalue l[10]!
 
 /-- `print_long(at == 12 ? -1 : at);`. -/

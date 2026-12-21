@@ -195,12 +195,12 @@ theorem copyOk_facts {cs : Array Composite} {c : Nat} {q : QualType} (h : Slice.
 /-- What `Typed` asks of a structure assignment (`Typed.aggAssignOk`). -/
 theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Expr} {ty : QualType} {fl : Bool}
     (h : Typed.aggAssignOk Y l r ty fl = true) :
-    ∃ k e cf fe rty c lc, r = .mk (.conv .lvalue e cf fe) rty c lc ∧ l.ty.ty = .composite k ∧ ty.ty = .composite k ∧
+    ∃ k e cf fe rp rty c lc, r = .mk (.conv .lvalue e cf fe rp) rty c lc ∧ l.ty.ty = .composite k ∧ ty.ty = .composite k ∧
       e.ty.ty = .composite k ∧ rty.ty = .composite k ∧ l.ty.quals.volatile = false ∧
       e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl = true ∧ Slice.copyOk Y.P.composites k = true := by
   unfold Typed.aggAssignOk at h
   split at h
-  · rename_i e cf fe rty c lc
+  · rename_i e cf fe rp rty c lc
     split at h
     · rename_i k hk
       simp only [Bool.and_eq_true] at h
@@ -211,7 +211,7 @@ theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Expr} {ty : QualType} {fl : Bool
         simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hsh
         obtain ⟨⟨⟨⟨e1, e2⟩, e3⟩, v1⟩, v2⟩ := hsh
         rw [hk] at h1; cases h1; subst e1 e2 e3
-        exact ⟨_, e, cf, fe, rty, c, lc, rfl, hk, h0, h2, h3, v1, v2, he, hok⟩
+        exact ⟨_, e, cf, fe, rp, rty, c, lc, rfl, hk, h0, h2, h3, v1, v2, he, hok⟩
       · cases hsh
     · cases h
   · cases h
