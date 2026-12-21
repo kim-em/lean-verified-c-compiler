@@ -29,7 +29,8 @@ Tests of `GlobalVar.isCommonDef`, `Linked.dropShadowedCommons` and
   `x` and never names it; `overrideCommons ["x"]` makes it a retained
   declaration, so `x` is still a symbol (`override_syms`), has no
   definition (`override_objDefs`), and is an object of the environment
-  in the interface (`override_objsOf`).
+  in the interface (`override_objsOf`), and a volatile one keeps its
+  volatile range (`override_vols`, with the unretained control).
 -/
 
 namespace VerifiedCC.C.SemTestsCommonRewrite
@@ -108,5 +109,20 @@ theorem override_objsOf :
 of the interface. -/
 theorem override_unretained_syms :
     ({ LX.overrideCommons ["x"] with retained := fun _ => [] } : Linked).syms = [] := by decide +kernel
+
+/-- `volatile int x;`, a common definition, never named. -/
+def LV : Linked := LOf [unitOf #[{ gx with type := .mk (.int .int) { volatile := true } none }] #[]]
+
+/-- **The overridden volatile common keeps its volatile range**
+(`Open.volsOf` reads `Linked.retained`): a foreign `int *p = &x;` read
+through by our code reaches volatile bytes the interface lists. -/
+theorem override_vols :
+    VerifiedCC.Target.Open.volsOf (LV.overrideCommons ["x"]) ["u"] = [("x", .size 4)] := by decide +kernel
+
+/-- The control: without the retention, the declaration is unused and
+has no volatile range. -/
+theorem override_unretained_vols :
+    VerifiedCC.Target.Open.volsOf ({ LV.overrideCommons ["x"] with retained := fun _ => [] } : Linked) ["u"] = [] := by
+  decide +kernel
 
 end VerifiedCC.C.SemTestsCommonRewrite

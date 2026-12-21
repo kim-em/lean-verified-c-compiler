@@ -25,7 +25,10 @@ source units (ASTs) and foreign components:
   merged to too few bytes (`common_short`) or too small an alignment
   (`common_underaligned`) do not fit; a declared function does not fit
   common storage of enough bytes (`common_for_code`); the exact-size,
-  aligned control does (`common_exact`).
+  aligned control does (`common_exact`);
+* **the common realiser pins the label to the base**: a common piece
+  with its label of `n` four bytes in realises nothing at its base
+  (`common_label_off_base`).
 -/
 
 namespace VerifiedCC.Main.ProviderForTests
@@ -136,5 +139,31 @@ theorem common_exact : ProviderFor uA [fA 8 4] "a" := by
   unfold ProviderFor
   rw [hr]
   exact ⟨8, 4, true, need_a, by decide, by decide⟩
+
+/-! ## The common realiser pins its label -/
+
+/-- A `.bss` common piece of 8 bytes at `0x1000` whose label of `n` is
+4 bytes in. -/
+def offPiece : Link.Piece :=
+  { foreign := false, kind := .bss, base := 0x1000, dirs := [Link.blank 4, ⟨.label "n", 0⟩, Link.blank 4] }
+
+/-- A link holding `offPiece` alone, as a piece and as its common pieces. -/
+def offL : Link.Linked :=
+  { relro := [], profile := .exe, pieces := [offPiece], externs := [], exported := [], envRet := "r",
+    commonPieces := [offPiece] }
+
+/-- Every other condition of the common realiser holds at the piece's
+base, but its label is not there (`LabelAt`), so it does not realise
+`n`'s common storage at `0x1000`. -/
+theorem common_label_off_base : ¬ RealizesStorageOrCode offL "n" (.storage 8 4 true) (.commonStorage 8 4) 0x1000 := by
+  rintro ⟨-, p, ps, hs, -, hb, -, ⟨sz, hl⟩, -⟩
+  have hp : p :: ps = [offPiece] := by
+    obtain ⟨t, ht⟩ := hs
+    cases t with
+    | nil => simpa [offL] using ht
+    | cons q t => simp [offL] at ht
+  simp only [List.cons.injEq] at hp
+  obtain ⟨rfl, -⟩ := hp
+  simp [offPiece, Link.Piece.withAddrs, Link.blank] at hl
 
 end VerifiedCC.Main.ProviderForTests
