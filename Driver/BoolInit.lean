@@ -1601,8 +1601,9 @@ def condAgg (ok tds : Std.HashSet String) (idx : Std.HashMap SrcPos Nat) (hf hp 
         else none
       | none => if hf then condBad ok tds false ts else if hp then condBad ok tds true ts else none
 
-/-- The index just past the bracket closing the one at index `i` of
-`toks` (at depth `d`, 1 just after it), or the end. -/
+/-- The index just past the bracket that closes, at depth `d`, the
+scan from index `i` of `toks` (`i` just after the opening bracket, with
+`d = 1`), or the end. -/
 def closeAfter (toks : Array Token) (i d : Nat) : Nat :=
   if h : i < toks.size then
     let k := toks[i].kind
@@ -1624,7 +1625,8 @@ finds in blocks (`TdSt.block`, `TdSt.bool`). The initialiser is found as
 checked over its brace-enclosed list (from the `{` after its type name's
 `)`); an object whose initialiser is not found, and is not a zero one,
 is refused at its own position. Linear in the unit's tokens, the scanned
-spans and the typed initialisers. -/
+spans, the typed initialisers, the composites' members (`leafComps`) and
+the array depths of the types. -/
 def floatCondPtrs (toks : Array Token) (p : Program) : List SrcPos :=
   let idx : Std.HashMap SrcPos Nat :=
     (toks.foldl (init := (({} : Std.HashMap SrcPos Nat), 0)) fun (m, i) t =>

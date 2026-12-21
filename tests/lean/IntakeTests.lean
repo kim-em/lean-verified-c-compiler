@@ -4758,7 +4758,7 @@ and a conditional with `(void *)0` stay admitted. -/
 -- comma's result is no null pointer constant, `(c, (void *)0)` either, so
 -- the frontend converts it as a pointer, and admitted.)
 #guard ["VP v = 0; int *p = (VP)(VP)0;", "int *p = (void *)(void *)(1 - 1);", "h((void *)(void *)0);",
-    "int *p = (int *)(VP)(VP)0 + 0, *q = c ? &x : (VP)(VP)0;"].all
+    "int *p = (int *)(VP)(VP)0 + 0;", "int *q = c ? &x : (VP)(VP)0;"].all
   fun b => (nnMsgs? s!"typedef void *VP; int x; void h(int *q) \{ (void)q; } int g(int c) \{ {b} return 0; }").map
     (fun ms => ms.any (nnHolds · "of a null pointer that is no null pointer constant")) == some true
 #guard (nnMsgs? "int *r(void) { return (void *)(void *)0; }").map

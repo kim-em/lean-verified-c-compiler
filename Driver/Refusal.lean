@@ -63,11 +63,12 @@ inductive RefusalCode where
   value. A temporary guard, broader than the defect, until the frontend
   fix lands. -/
   | alignofComma
-  /-- A floating object or member with static or thread storage duration
-  whose initialiser has a conditional and a token that may form a pointer
-  (`Driver.BoolInit.floatCondPtrs`): the pinned frontend folds it to a
-  constant, typing a conditional with `(void *)(void *)0` as an operand
-  wrongly (issue #1121). Lifted with the frontend's fix. -/
+  /-- A floating or pointer object or member with static or thread
+  storage duration whose initialiser has a conditional and a token that
+  may form a pointer, and for a pointer one that may spell a pointer to
+  `void` (`Driver.BoolInit.floatCondPtrs`): the pinned frontend folds the
+  arithmetic around a conditional with `(void *)(void *)0` as an operand,
+  typing it wrongly (issue #1121). Lifted with the frontend's fix. -/
   | nullCondFloat
   deriving DecidableEq, Repr
 

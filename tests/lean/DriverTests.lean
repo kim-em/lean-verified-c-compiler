@@ -2008,6 +2008,11 @@ theorem null_cond_float_scan : True := by
   run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = ((1 ? a : (__typeof(a + 0))0) + 1 == a + 1) ? a : 0;") (some [(2, 21)])
   run_tac expectEq (floatCondCols "typedef void *VP;\nint a[4];\nstatic int *p = ((1 ? a : (VP)(VP)0) + 1 == a + 1) ? a : 0;") (some [(3, 21)])
   run_tac expectEq (floatCondCols "int a[4];\nstatic int *p = ((1 ? a : (__typeof__((void *)0))(__typeof__((void *)0))0) + 1 == a + 1) ? a : 0;") (some [(2, 21)])
+  -- In a unit with a scope hazard (an enumeration whose constants have its
+  -- type, `BoolInit.scopeHazard`) no identifier is admitted, an
+  -- enumeration constant neither (round 3 on PR #1149).
+  run_tac expectEq (floatCondCols "enum { BIG = 0x100000000 };\nenum { E = 1 };\nstatic double f = E ? 1.5 : 2.5;") (some [(3, 21)])
+  run_tac expectEq (floatCondCols "enum { E = 1 };\nstatic double f = E ? 1.5 : 2.5;") (some [])
   -- A typedef name of another type counts too (every typedef name).
   run_tac expectEq (floatCondCols "typedef int I;\nint a[4];\nstatic int *p = 1 ? a : (I *)0;") (some [(3, 19)])
   -- A compound literal's object, at its brace-enclosed list, and the pointer

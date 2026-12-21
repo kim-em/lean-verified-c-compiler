@@ -343,8 +343,9 @@ GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_DECL_MSG, S
 NULL_COND_MSG = (
     "this conditional in the initialiser of a floating or pointer object or member with static or "
     "thread storage duration, whose initialiser may also form a pointer (an identifier other than "
-    "an enumeration constant or integer typedef name, a & or a string literal), is outside the "
-    "verified subset: the frontend folds a conditional in a floating or pointer static "
+    "an admitted enumeration constant or integer typedef name, none in a unit with a scope hazard, a "
+    "& or a string literal) and, for a pointer, may spell a pointer to void (the void keyword, a "
+    "typeof keyword or a typedef name), is outside the verified subset: the frontend folds a conditional in a floating or pointer static "
     "initialiser, whose type may be wrong for a null pointer that is no null pointer constant "
     "('(void *)(void *)0', C17 6.3.2.3p3, 6.5.15p6, #1121) [driver.null-cond-float]")
 POSITION = re.compile(r".*:\d+(:\d+)?")

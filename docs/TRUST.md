@@ -248,12 +248,14 @@ C source, one trusts:
 lean-c-frontend (docs/TOOLCHAIN.md), units whose elaborated program
 behaves differently from the source, are those GNU folds the driver
 refuses on the source path for agreement with GCC (#980 and #997,
-above), and #1121's. The theorems would still hold of the
+above), and #1121's typing of a null pointer that is no null pointer
+constant (below). The theorems would still hold of the
 elaborated program; what would fail is applying them to the source
 text. A new one is refused by the driver with a scan of the preprocessed
 unit's tokens until the fix that lifts it is pinned (ledger 173 F),
-unless no scan can refuse it precisely, as for #1121's outside
-floating and pointer static initialisers (below); such
+unless no scan can refuse it precisely, as for #1121's in the
+unevaluated contexts (below; evaluated code the slice refuses, and
+floating and pointer static initialisers a scan); such
 a scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
 *Frozen units*), whose intake runs no check that needs tokens
 (`Driver/FrozenIntake.lean`), is not covered by it.

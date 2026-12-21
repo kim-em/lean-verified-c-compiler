@@ -8,6 +8,8 @@
    driver refuses a pointer static initialiser with a `?`, a token that
    may form a pointer and one that may spell a pointer to `void`
    (Driver/BoolInit.lean, floatCondPtrs) until pin bump 4 (#1168). main returns 0 under GCC and 1 as the frontend folds it.
+   The control is tests/intake/accept/null-const-forms.c (`1 ? a : 0`,
+   no `void` spelling: admitted).
    expect: driver.null-cond-float */
 int a[4];
 static int *p = ((1 ? a : (void *)(void *)0) + 1 == a + 1) ? a : 0;
