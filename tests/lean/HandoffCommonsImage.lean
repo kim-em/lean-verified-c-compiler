@@ -18,7 +18,9 @@ the map and the two input objects; the unit's assembly as the driver
 writes it, with its lean-cc unit note (`UnitRecord.noteAsm`,
 `scripts/HandoffCommonsImageEmit.lean`); and the driver's evidence of the
 link (`CheckImage.commonInputs`: the input witness and the replayed
-object), as `lean-cc` collects it for a link with commons of ours. The
+object), with the unit replayed from its record and object
+(`ReplaySrc.record`), as `lean-cc`'s checked link collects it for a link
+with commons of ours. The
 unit has no common: the fixture shows that the common check's hypotheses
 can be met, not a common (issue #1167; a real common's fixture is
 #1077's). Nothing runs the image. `HandoffCommonsTests` checks it, by
@@ -167,6 +169,9 @@ def imageSha256 : String := "d120b2f9d157d28691dc336b434eb3c1e18790c789ea335db2f
 
 /-- The file offset of the compiled `f`'s first byte in `imageBytes`. -/
 def fOffset : Nat := 407
+
+/-- The address of the compiled `f`'s first byte (its symbol's value). -/
+def fAddr : Nat := 4194711
 
 /-- `objdump -d -z -w --insn-width=16` of the image (`Disasm.listingArgs`),
 in the C locale. -/

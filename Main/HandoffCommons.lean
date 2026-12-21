@@ -80,7 +80,9 @@ theorem linkedFrom_of_placedWith
 the checker's units of them (`unitsOf names objs`), with any input
 witness `w` and replayed objects `uobjs`, gives everything
 `ImageCommons.checkFileCommons_nil` does, for the one model `M` the check
-accepted (`modelCommons … = .ok ([], M)`): the file `f`, its view `R`, the
+accepted (`modelCommons … = .ok ([], M)`, at the check's focus
+`focusOf (unitsOf names objs) uobjs (canonWitness w)`, which `gather` and
+the common evidence and witness facts are also at): the file `f`, its view `R`, the
 components the check placed (`ours`, `M.ours`), the model's foreign
 components (`foreign`, `M.foreign`: the evidence components and the
 opaque one), its common bases (`commons`, `M.commons`) and its link `L`
@@ -90,8 +92,10 @@ dynamic facts of that `L`; the witness's consistency and the intake. And
 of the same `L`: every component of `foreign` is foreign, and `L` is a
 `Main.LinkedFrom compileObj` link of `units` at the placed bases, with
 those common bases and foreign components, of the default profile `.exe`,
-as `linkedFrom_of_check`'s. Unlike `linkedFrom_of_check`, it says nothing
-at a load bias (issue #1179). -/
+as `linkedFrom_of_check`'s. Unlike `linkedFrom_of_check`, it gives no
+`LinkedFrom` witness at a load bias: the image facts it keeps
+(`ImageFacts.commonAlign` among them) are of the link addresses, and the
+rebased witness is issue #1179's. -/
 theorem linkedFrom_of_checkCommons {b : ByteArray} {listing : String}
     {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {objs : List Object}
     (hobjs : units.mapM (fun u => Compile.compileObj u.1 u.2) = .ok objs)

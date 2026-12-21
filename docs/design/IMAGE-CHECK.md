@@ -189,8 +189,8 @@ full lift, of which `toImage` needs only the snapshot part.
   the common bases `commons` and the foreign components `foreign`, and
   the statements read the source those components resolve, `srcAt T
   units foreign` (VerifiedCCSpec/Correctness.lean; docs/design/COMMONS.md,
-  section 3; with no common of ours it is `srcOf`). The delivered
-  handoff is the opaque path: `Main.Handoff.linkedFrom_of_check` takes a
+  section 3; with no common of ours it is `srcOf`). Two handoffs are
+  delivered. The opaque path: `Main.Handoff.linkedFrom_of_check` takes a
   passing `checkFile` to a `Link.linkWith []` witness `L'` at the default
   `.exe` profile, for a checked shared object too (so it does not
   discharge a premise at the `.lib` profile; `docs/TRUST.md`, *Shared

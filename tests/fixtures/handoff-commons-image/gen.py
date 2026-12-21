@@ -36,7 +36,7 @@ def hex_rows(b: bytes) -> str:
     return "\\\n  ".join(h[i:i + 96] for i in range(0, len(h), 96))
 
 
-def sym_offset(b: bytes, name: str) -> int:
+def sym_offset(b: bytes, name: str) -> tuple:
     shoff, = struct.unpack_from("<Q", b, 0x28)
     shentsize, shnum = struct.unpack_from("<HH", b, 0x3A)
     secs = [struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * shentsize) for i in range(shnum)]
@@ -48,7 +48,7 @@ def sym_offset(b: bytes, name: str) -> int:
                 o = strtab[4] + st_name
                 if b[o:b.index(b"\0", o)].decode() == name:
                     sec = secs[shndx]
-                    return value - sec[3] + sec[4]
+                    return value - sec[3] + sec[4], value
     raise SystemExit(f"gen.py: no symbol {name}")
 
 
@@ -61,8 +61,10 @@ asm = rd("u.s").decode()
 w, objs = [x.strip().replace("\n", "\n  ") for x in open(inputs).read().split("\n%%\n")]
 toolv = open(tools).read().strip()
 sha = hashlib.sha256(b).hexdigest()
-foff = sym_offset(b, "f")
-with open(out, "w") as f:
+foff, faddr = sym_offset(b, "f")
+# Both outputs are written beside their destinations first and then moved
+# into place, so that a failed write leaves the tracked files as they were.
+with open(out + ".tmp", "w") as f:
     f.write(f"""/-
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
@@ -83,7 +85,9 @@ the map and the two input objects; the unit's assembly as the driver
 writes it, with its lean-cc unit note (`UnitRecord.noteAsm`,
 `scripts/HandoffCommonsImageEmit.lean`); and the driver's evidence of the
 link (`CheckImage.commonInputs`: the input witness and the replayed
-object), as `lean-cc` collects it for a link with commons of ours. The
+object), with the unit replayed from its record and object
+(`ReplaySrc.record`), as `lean-cc`'s checked link collects it for a link
+with commons of ours. The
 unit has no common: the fixture shows that the common check's hypotheses
 can be met, not a common (issue #1167; a real common's fixture is
 #1077's). Nothing runs the image. `HandoffCommonsTests` checks it, by
@@ -112,6 +116,9 @@ def imageSha256 : String := "{sha}"
 
 /-- The file offset of the compiled `f`'s first byte in `imageBytes`. -/
 def fOffset : Nat := {foff}
+
+/-- The address of the compiled `f`'s first byte (its symbol's value). -/
+def fAddr : Nat := {faddr}
 
 /-- `objdump -d -z -w --insn-width=16` of the image (`Disasm.listingArgs`),
 in the C locale. -/
@@ -142,5 +149,7 @@ def unitObjs : List ImageCommons.UnitObj :=
 
 end VerifiedCC.HandoffCommonsImage
 """)
-with open(vers, "w") as f:
+with open(vers + ".tmp", "w") as f:
     f.write(toolv + "\n" + f"sha256 of the image: {sha}\nsize of the image: {len(b)} bytes\n")
+os.replace(out + ".tmp", out)
+os.replace(vers + ".tmp", vers)

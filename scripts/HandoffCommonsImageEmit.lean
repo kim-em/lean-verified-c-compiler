@@ -22,7 +22,10 @@ and it evaluates nothing when elaborated: `regen.sh` runs `main`.
   Written to `$HANDOFF_COMMONS_OUT`.
 * `inputs`: the driver's evidence of the link (`CheckImage.commonInputs`,
   what `lean-cc` collects for a link with commons of ours) of that unit,
-  replayed from that assembly (`$HANDOFF_COMMONS_ASM`), the image
+  replayed from its record and object as the driver's checked link
+  replays a unit (`ReplaySrc.record`: `CheckImage.replayAsm`, which must
+  give the assembly the link's input was assembled from,
+  `$HANDOFF_COMMONS_ASM`), the image
   `$HANDOFF_COMMONS_IMAGE`, its map `$HANDOFF_COMMONS_MAP` and the link
   directory `$HANDOFF_COMMONS_DIR`: the witness and the replayed objects,
   as Lean terms (`repr`), apart by a line `%%`, written to
@@ -66,8 +69,12 @@ def main : IO Unit := do
     let b ← IO.FS.readBinFile (← env "HANDOFF_COMMONS_IMAGE")
     let map ← IO.FS.readFile (← env "HANDOFF_COMMONS_MAP")
     let dir ← env "HANDOFF_COMMONS_DIR"
+    let rd := (record o.asm.print).encode
+    match Driver.CheckImage.replayAsm rd o with
+    | .ok r => unless r == asm do throw (IO.userError "the replay is not the unit's assembly")
+    | .error e => throw (IO.userError s!"the replay fails: {e}")
     let us := Main.Handoff.unitsOf ["u"] [o.toObject]
-    match ← Driver.CheckImage.commonInputs (us.map fun u => (u, .asm asm)) b (some map) (some dir) Driver.mkTempDir with
+    match ← Driver.CheckImage.commonInputs (us.map fun u => (u, .record rd o)) b (some map) (some dir) Driver.mkTempDir with
     | .error ps => throw (IO.userError s!"commonInputs refused: {ps.map toString}")
     | .ok (w, objs) => IO.FS.writeFile out (reprStr w ++ "\n%%\n" ++ reprStr objs ++ "\n")
   | s => throw (IO.userError s!"unknown stage {s}")

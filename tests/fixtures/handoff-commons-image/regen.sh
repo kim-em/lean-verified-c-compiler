@@ -24,7 +24,7 @@ case "$#:${1:-}" in
 esac
 export LC_ALL=C LANG=C
 unset GNUTARGET LDEMULATION
-root=$(cd "$(dirname "$0")/../../.." && pwd)
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 here="$root/tests/fixtures/handoff-commons-image"
 start="$root/tests/fixtures/handoff-image/start.s"
 work=$(mktemp -d -p /var/tmp handoff-commons-image.XXXXXX)
@@ -34,8 +34,9 @@ cd "$root"
 # The script's `main`, run by `lake lean` on a copy of it in the scratch
 # directory that ends by evaluating `main` (`lake lean` reads its imports
 # from the build, also when they are only in Lake's artifact cache, which
-# `lake env lean --run` does not; no file of the repository evaluates
-# anything when elaborated, as scripts/mutation_check.py requires).
+# `lake env lean --run` does not). The evaluating command stays out of the
+# repository's Lean sources, whose EVAL_WORDS tokens
+# scripts/mutation_check.py limits to its EVAL_EXEMPT list.
 { cat scripts/HandoffCommonsImageEmit.lean; printf '\n#%s main\n' eval; } > "$work/Emit.lean"
 emit() {
   HANDOFF_COMMONS_STAGE="$1" HANDOFF_COMMONS_OUT="$2" HANDOFF_COMMONS_ASM="$work/link/u.s" \
@@ -51,9 +52,12 @@ emit asm "$work/link/u.s"
 (cd "$work/link" && objdump -d -z -w --insn-width=16 -- image) > "$work/listing.txt"
 emit inputs "$work/inputs.txt"
 # The versions, each probe's failure failing the script; the assembler is
-# the one gcc runs (`gcc -print-prog-name=as`).
-gccv=$(gcc --version); asv=$("$(gcc -print-prog-name=as)" --version)
-ldv=$(ld --version); objdumpv=$(objdump --version)
+# the one gcc runs (`gcc -print-prog-name=as`), probed in the link
+# directory, where gcc assembled the inputs (a relative tool search path
+# is read from the current directory). The replay in stage `inputs`
+# assembles in a scratch directory of its own.
+gccv=$(cd "$work/link" && gcc --version); asv=$(cd "$work/link" && "$(gcc -print-prog-name=as)" --version)
+ldv=$(cd "$work/link" && ld --version); objdumpv=$(cd "$work/link" && objdump --version)
 {
   echo "gcc: ${gccv%%$'\n'*}"
   echo "as: ${asv%%$'\n'*}"
