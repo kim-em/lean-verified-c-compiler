@@ -64,7 +64,8 @@ abbrev rAct (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u rDecl rBody) 
 
 /-- The memory at `rand_seeded`'s entry from the caller's `m`, for the
 arguments `r` and `s`: two cells, at `m.next` and `m.next + 1`. -/
-abbrev rEntry (m : Mem) (r s : Int) : Mem := pushArgs m rBody.params.toList [.int r, .int s]
+abbrev rEntry (L : Linked) (u : Nat) (m : Mem) (r s : Int) : Mem :=
+  pushArgs (L.declTy u) m rBody.params.toList [.int r, .int s]
 
 /-! ### The body -/
 

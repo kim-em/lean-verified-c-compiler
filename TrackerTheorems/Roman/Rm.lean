@@ -145,7 +145,7 @@ def RmSpec (L : Linked) (E : EnvSpec) (u bl : Nat) : Prop :=
     (∀ (k : Cont) m₂ (a' : Act), a'.fn = rmDecl → RmRet bd n m (m₂.freeAll k.scopes) →
       MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int ((numeral n).length : Int)) k a' stk m₂)) →
     Exec L E log Q (.stmt rmBody.body (.endBlock (List.range' m.next 2) .stop) (rmAct u m.next) stk
-      (rmEntry m (n : Int) bd))
+      (rmEntry L u m (n : Int) bd))
 
 /-- **`roman`'s specification holds** at every link with `RmLink`, in
 every environment. -/
@@ -155,7 +155,7 @@ theorem rmSpecOK {L : Linked} {E : EnvSpec} {u bl : Nat} (hL : RmLink L u bl) : 
   have hn0 : -2 ^ 31 ≤ (n : Int) := by omega
   have hn1 : (n : Int) < 2 ^ 31 := by omega
   obtain ⟨hE, hEn, hEv, hEo⟩ := rmEntry_facts hT hn0 hn1 m bd
-  have hokE : MemOK (rmEntry m n bd) := MemOK.pushArgs (rmArgs_fit hT hn0 hn1 bd) hok
+  have hokE : MemOK (rmEntry L u m n bd) := MemOK.pushArgs (rmArgs_fit hT hn0 hn1 bd) hok
   have hfr : ∀ {c' blk}, m.blocks c' = some blk → c' < m.next := fun h =>
     Nat.lt_of_not_le fun h' => by rw [hok.fresh _ h'] at h; cases h
   have hbdl : bd < m.next := by obtain ⟨blk, hb, -⟩ := hbuf; exact hfr hb
@@ -183,7 +183,7 @@ theorem rmSpecOK {L : Linked} {E : EnvSpec} {u bl : Nat} (hL : RmLink L u bl) : 
   have hcu : CellAt M₁ (m.next + 4) 4 4 := by
     have := hc₁ 2 (by decide) rfl ((rmLV_int (x := "unit") hT (by simp)).obj.local _)
     simpa [Nat.add_assoc] using this
-  have hpriv : ∀ {X : Mem}, Pushed (rmEntry m n bd) X 3 → ∀ c', m.next + 2 ≤ c' → c' < m.next + 5 →
+  have hpriv : ∀ {X : Mem}, Pushed (rmEntry L u m n bd) X 3 → ∀ c', m.next + 2 ≤ c' → c' < m.next + 5 →
       ∀ blk, X.blocks c' = some blk → blk.shared = false := by
     intro X hX c' h1 h2 blk hb
     obtain ⟨blk', hb', hs, -⟩ := hX.new c' (by rw [hEn]; exact h1) (by rw [hEn]; bomega)
@@ -204,9 +204,9 @@ theorem rmSpecOK {L : Linked} {E : EnvSpec} {u bl : Nat} (hL : RmLink L u bl) : 
     rw [← hF]
     refine ((hok₁.storeMem (hpriv hp₁ (m.next + 2) (by bomega) (by bomega)) 4 0).storeMem
       (hpriv hp₂ (m.next + 3) (by bomega) (by bomega)) 4 6).storeMem (hpriv hp₃ (m.next + 4) (by bomega) (by bomega)) 4 1000
-  have hold : ∀ c, c < m.next + 2 → F.blocks c = (rmEntry m n bd).blocks c := fun c hc => hp₄.old c (by rw [hEn]; exact hc)
+  have hold : ∀ c, c < m.next + 2 → F.blocks c = (rmEntry L u m n bd).blocks c := fun c hc => hp₄.old c (by rw [hEn]; exact hc)
   have hold' : ∀ c, c < m.next → F.blocks c = m.blocks c := fun c hc => by rw [hold c (by bomega), hE.old c hc]
-  have hfr₀ : RFr m bd 0 m (rmEntry m n bd) F F F :=
+  have hfr₀ : RFr m bd 0 m (rmEntry L u m n bd) F F F :=
     ⟨.refl, hE, hp₄, Keeps.refl hokF.fresh, Pushed.refl F, hok.fresh, hokE.fresh, hokF, hokF, hok, hbdl, hbuf.priv⟩
   have hv₀ : RV m.next bd bl F n 6 1000 [] := {
     n := by rw [cellVal_eqB (hold _ (by bomega))]; exact hEv

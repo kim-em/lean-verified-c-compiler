@@ -79,7 +79,7 @@ def RandSpec (L : Linked) (E : EnvSpec) (u bn : Nat) : Prop :=
     (∀ (k : Cont) m₂ (a' : Act), a'.fn = rDecl →
       Keeps (storeMem m bn 8 (step (seedOf r s x))) (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
       Exec L E log Q (.ret (.int (value (step (seedOf r s x)))) k a' stk m₂)) →
-    Exec L E log Q (.stmt rBody.body (.endBlock (List.range' m.next 2) .stop) (rAct u m.next) stk (rEntry m r s))
+    Exec L E log Q (.stmt rBody.body (.endBlock (List.range' m.next 2) .stop) (rAct u m.next) stk (rEntry L u m r s))
 
 /-- **`rand_seeded`'s specification at every link**: it holds of every
 link with `RandLink`, in every environment. `randSpecOK` (`Rand.lean`)

@@ -48,7 +48,7 @@ next blocks. -/
 theorem bindParams_rm (hT : L.target = Target.x86_64_linux) {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31)
     {bd : BlockId} {pl : BlockId → Nat} {X : Nat} (hsl : CallSlot m pl X) :
     BindParams L (Act.start u rmDecl rmBody) m rmBody.params.toList [.int n, .ptr (.blk bd 0)] (rmAct u m.next)
-      (rmEntry m n bd) (List.range' m.next 2) := by
+      (rmEntry L u m n bd) (List.range' m.next 2) := by
   have := bindParams_args (rmArgs_fit hT h0 h1 bd) (a := Act.start u rmDecl rmBody) hsl
   rwa [rmBody_names] at this
 
@@ -56,7 +56,7 @@ theorem bindParams_rm (hT : L.target = Target.x86_64_linux) {n : Int} (h0 : -2 ^
 theorem bindParams_rm_inv (hT : L.target = Target.x86_64_linux) {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31)
     {bd : BlockId} {a' : Act} {m' : Mem} {bs' : List BlockId}
     (h : BindParams L (Act.start u rmDecl rmBody) m rmBody.params.toList [.int n, .ptr (.blk bd 0)] a' m' bs') :
-    bs' = List.range' m.next 2 ∧ a' = rmAct u m.next ∧ m' = rmEntry m n bd := by
+    bs' = List.range' m.next 2 ∧ a' = rmAct u m.next ∧ m' = rmEntry L u m n bd := by
   have := bindParams_args_inv (rmArgs_fit hT h0 h1 bd) h
   rwa [rmBody_names] at this
 

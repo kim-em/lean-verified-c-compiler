@@ -137,21 +137,21 @@ theorem randSpec (hL : RandLink L u br bn) : RandSpec L E u bn := by
   obtain ⟨hcx, blkn, hbn, hshn⟩ := hnc
   have hbn' : bn < m.next := Nat.lt_of_not_le fun h => by rw [hok.fresh bn h] at hbn; cases hbn
   have hf := rArgs_fit hT hr₀ hr₁ hs
-  have hp₀ := pushArgs_pushed hf m
+  have hp₀ := pushArgs_pushed (dt := L.declTy u) hf m
   obtain ⟨p₁, p₂, he, h₁, h₂⟩ := rBody_params
   have hf' : ArgsFit L.target [p₁, p₂] [.int r, .int (s : Int)] := he ▸ hf
-  have hcr : cellVal (rEntry m r s) m.next 4 true 4 = some r := by
-    have := pushArgs_cell hf' m 0 (by simp) (x := r) rfl (n := 4) (sg := true) (hT ▸ h₁)
+  have hcr : cellVal (rEntry L u m r s) m.next 4 true 4 = some r := by
+    have := pushArgs_cell (dt := L.declTy u) hf' m 0 (by simp) (x := r) rfl (n := 4) (sg := true) (hT ▸ h₁)
     simp only [rEntry, he]; simpa using this
-  have hcs : cellVal (rEntry m r s) (m.next + 1) 4 false 4 = some (s : Int) := by
-    have := pushArgs_cell hf' m 1 (by simp) (x := (s : Int)) rfl (n := 4) (sg := false) (hT ▸ h₂)
+  have hcs : cellVal (rEntry L u m r s) (m.next + 1) 4 false 4 = some (s : Int) := by
+    have := pushArgs_cell (dt := L.declTy u) hf' m 1 (by simp) (x := (s : Int)) rfl (n := 4) (sg := false) (hT ▸ h₂)
     simp only [rEntry, he]; simpa using this
-  have hcn : cellVal (rEntry m r s) bn 8 false 8 = some (x : Int) := by
+  have hcn : cellVal (rEntry L u m r s) bn 8 false 8 = some (x : Int) := by
     rw [pushArgs_cellVal_lt hf hbn']; exact hcx
-  have hbnE : (rEntry m r s).blocks bn = some blkn := by rw [pushArgs_blocks_lt hf hbn']; exact hbn
+  have hbnE : (rEntry L u m r s).blocks bn = some blkn := by rw [pushArgs_blocks_lt hf hbn']; exact hbn
   obtain ⟨pl, X, hsl, -⟩ := CallSlot.of_memOK hok
   obtain ⟨pl₀, hsl₀, -⟩ := hsl.pushArgs hf
-  have hcell : CellAt (rEntry m r s) bn 8 8 := cellAt_of_cellVal hcn
+  have hcell : CellAt (rEntry L u m r s) bn 8 8 := cellAt_of_cellVal hcn
   have hasg : ∀ {M : Mem} {rhs : Ast.Expr} {v : Int} (l : SrcPos), CellAt M bn 8 8 →
       pureVal (rCtx L u m.next) M rhs = some v → Asg (rCtx L u m.next) M (lvNext l) rhs bn 8 false 8 v :=
     fun l hc hv => ⟨⟨.global "next.0" none, tULong, l, rfl, refBlock_next hL.resolveNext, rfl, declVol_next hL.unit,
@@ -160,7 +160,7 @@ theorem randSpec (hL : RandLink L u br bn) : RandSpec L E u bn := by
   rw [hbody]
   refine exec_block_nil (exec_nullSeq ?_)
   -- After the test: `next` holds `x' = seedOf r s x`.
-  have rest : ∀ M, (M = rEntry m r s ∨ M = storeMem (rEntry m r s) bn 8 (s : Int)) →
+  have rest : ∀ M, (M = rEntry L u m r s ∨ M = storeMem (rEntry L u m r s) bn 8 (s : Int)) →
       cellVal M bn 8 false 8 = some ((seedOf r s x : Nat) : Int) →
       Exec L E log Q (.stmt .null (.seq [stepS l₂ ls, .ret (some (valE l₃))]
         (.endBlock [] (.endBlock (List.range' m.next 2) .stop))) (rAct u m.next) stk M) := by
@@ -177,18 +177,19 @@ theorem randSpec (hL : RandLink L u br bn) : RandSpec L E u bn := by
       rw [BitVec.toNat_ofInt]; omega
     refine exec_ret (pv_valE hT hL.resolveNext hL.unit hc' l₃) ?_
     have hM' : storeMem M bn 8 ((step (seedOf r s x) : Nat) : Int) =
-        storeMem (rEntry m r s) bn 8 ((step (seedOf r s x) : Nat) : Int) := by
+        storeMem (rEntry L u m r s) bn 8 ((step (seedOf r s x) : Nat) : Int) := by
       rcases hM with rfl | rfl
       · rfl
       · exact storeMem_storeMem _ _ _ _ _
     rw [hM']
     -- The parameters' blocks die.
-    generalize ((step (seedOf r s x) : Nat) : Int) = v at hk ⊢
+    obtain ⟨v, hv⟩ : ∃ v : Int, ((step (seedOf r s x) : Nat) : Int) = v := ⟨_, rfl⟩
+    rw [hv] at hk ⊢
     have hsc : ∀ M' : Mem, M'.freeAll (Cont.seq [] (.endBlock [] (.endBlock (List.range' m.next 2) .stop))).scopes =
         M'.freeAll (List.range' (storeMem m bn 8 v).next 2) := fun M' => by
       simp [Cont.scopes, storeMem_next]
-    have hp' : Pushed (storeMem m bn 8 v) (storeMem (rEntry m r s) bn 8 v) 2 := hp₀.storeMem hbn' 8 v
-    have hfr : VerifiedCC.Logic.Mem.Fresh (storeMem (rEntry m r s) bn 8 v) := fresh_storeMem hsl₀.fresh _ _ _
+    have hp' : Pushed (storeMem m bn 8 v) (storeMem (rEntry L u m r s) bn 8 v) 2 := hp₀.storeMem hbn' 8 v
+    have hfr : VerifiedCC.Logic.Mem.Fresh (storeMem (rEntry L u m r s) bn 8 v) := fresh_storeMem hsl₀.fresh _ _ _
     have hK := Keeps.callN (fresh_storeMem hok.fresh _ _ _) hp' (Keeps.refl hfr)
     have hC := Keeps.callN_consistent hp' (Keeps.refl hfr) (consistent_storeMem hsl₀.cons bn 8 v)
     refine hk _ _ _ rfl ?_ ?_

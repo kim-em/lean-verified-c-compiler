@@ -47,7 +47,7 @@ next blocks. -/
 theorem bindParams_rand (hT : L.target = Target.x86_64_linux) {r : Int} {s : Nat} (hr₀ : -2 ^ 31 ≤ r)
     (hr₁ : r < 2 ^ 31) (hs : s < 2 ^ 32) {pl : BlockId → Nat} {X : Nat} (hsl : CallSlot m pl X) :
     BindParams L (Act.start u rDecl rBody) m rBody.params.toList [.int r, .int (s : Int)] (rAct u m.next)
-      (rEntry m r s) (List.range' m.next 2) := by
+      (rEntry L u m r s) (List.range' m.next 2) := by
   have := bindParams_args (rArgs_fit hT hr₀ hr₁ hs) (a := Act.start u rDecl rBody) hsl
   rwa [rBody_names] at this
 
@@ -55,7 +55,7 @@ theorem bindParams_rand (hT : L.target = Target.x86_64_linux) {r : Int} {s : Nat
 theorem bindParams_rand_inv (hT : L.target = Target.x86_64_linux) {r : Int} {s : Nat} (hr₀ : -2 ^ 31 ≤ r)
     (hr₁ : r < 2 ^ 31) (hs : s < 2 ^ 32) {a' : Act} {m' : Mem} {bs' : List BlockId}
     (h : BindParams L (Act.start u rDecl rBody) m rBody.params.toList [.int r, .int (s : Int)] a' m' bs') :
-    bs' = List.range' m.next 2 ∧ a' = rAct u m.next ∧ m' = rEntry m r s := by
+    bs' = List.range' m.next 2 ∧ a' = rAct u m.next ∧ m' = rEntry L u m r s := by
   have := bindParams_args_inv (rArgs_fit hT hr₀ hr₁ hs) h
   rwa [rBody_names] at this
 

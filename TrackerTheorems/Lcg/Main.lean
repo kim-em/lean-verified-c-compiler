@@ -34,19 +34,21 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-- The block of `main`'s local `x`, of `n` bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (n : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc n (localAlign L.target (L.comps u) (mLV x)) (volRanges L.target (L.comps u) n (mLV x).type)
-    (localKind (mLV x).type) (regLike := regLikeIn mainBody (mLV x))
+  M.alloc n (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
+    (volRanges L.target (L.comps u) n (mLV x).type) (localKind (mLV x).type) .unit (regLikeIn mainBody (mLV x))
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_sum (M : Mem) :
-    lAlloc L u "sum" 8 M = M.alloc 8 8 [] (.object true) .unit (regLikeIn mainBody (mLV "sum")) := by
+    lAlloc L u "sum" 8 M = M.alloc 8 8 (L.declTy u (mLV "sum").type) [] (.object true) .unit
+      (regLikeIn mainBody (mLV "sum")) := by
   simp only [lAlloc, mLV_sum]; rw [hT]; rfl
 
 theorem lAlloc_i (M : Mem) :
-    lAlloc L u "i" 4 M = M.alloc 4 4 [] (.object true) .unit (regLikeIn mainBody (mLV "i")) := by
+    lAlloc L u "i" 4 M = M.alloc 4 4 (L.declTy u (mLV "i").type) [] (.object true) .unit
+      (regLikeIn mainBody (mLV "i")) := by
   simp only [lAlloc, mLV_i]; rw [hT]; rfl
 
 /-- `main`'s locals allocated, `sum` at `M.next` and `i` after it. -/
