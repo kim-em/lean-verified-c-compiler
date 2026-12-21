@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Words.Body
-import TrackerTheorems.Words.Output
+import TrackerTheorems.Words.Model
 import TrackerTheorems.Logic.CallVal
 import TrackerTheorems.Logic.Bits
 import VerifiedCCLogic.Arrays

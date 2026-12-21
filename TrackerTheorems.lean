@@ -170,7 +170,8 @@ import TrackerTheorems.Cells.Theorem
 import TrackerTheorems.Cells.Machine
 import TrackerTheorems.Words.Program
 import TrackerTheorems.Words.Spec
-import TrackerTheorems.Words.Output
+import TrackerTheorems.Words.Model
+import TrackerTheorems.Words.Math
 import TrackerTheorems.Words.Start
 import TrackerTheorems.Words.Body
 import TrackerTheorems.Words.CkFacts
