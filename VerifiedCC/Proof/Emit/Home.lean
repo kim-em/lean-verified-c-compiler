@@ -138,14 +138,6 @@ theorem SeqWpA.head {Q : MachineData → Prop} {pc : Int64} {d : Directive} {cs 
           (fun pc' d' => .done ⟨d', pc'⟩))) :
     SeqWpA I F Av Q pc (sized (d :: cs)) s := h
 
-theorem SeqWpA.headR {Q : MachineData → Prop} {pc : Int64} {d : Directive} {rest : List (Kraken.Sized Directive)}
-    {s : MachineData}
-    (h : letI := I.exe.labels; letI := I.exe.resolver
-      WpA I s.dmem Av F (fun st => st.pc = pc + .ofNat (dirSize d) ∧ SeqWpA I F Av Q (pc + .ofNat (dirSize d)) rest st.data)
-        (d.interp s ⟨pc, pc + .ofNat (dirSize d)⟩ (fun d' => .done ⟨d', pc + .ofNat (dirSize d)⟩)
-          (fun pc' d' => .done ⟨d', pc'⟩))) :
-    SeqWpA I F Av Q pc (⟨d, dirSize d⟩ :: rest) s := h
-
 theorem noAcc_ldImm (R : Reg64) (v : BitVec 64) : NoAccCode (ldImm R v) := by
   unfold ldImm; split <;> noacc_code
 
