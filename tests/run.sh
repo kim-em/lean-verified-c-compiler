@@ -4457,6 +4457,16 @@ nr_ignored() {  # NAME SOURCE (with backslash escapes, printf %b)
     else fail "intake: $1: does not build: $(head -3 "$out/s1.err")"; fi
   else pass "intake: $1 is admitted, the promise ignored as GCC does"; fi
 }
+# An explicit declaration of a builtin's reserved name is refused for that
+# first, whatever its noreturn (the driver's check of the syntax tree,
+# Driver.BuiltinNames, before the intake).
+nr_builtin() {  # NAME SOURCE (with backslash escapes, printf %b)
+  printf '%b' "$2" > "$out/nr-attr.c"
+  if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then
+    fail "intake: $1 must be refused (slice.builtin)"
+  elif has -E -- "a GNU builtin's reserved name .*\\[slice\\.builtin\\]$" < "$out/s1.err"; then pass "intake: $1 is refused (slice.builtin)"
+  else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
+}
 nr_admitted() {  # NAME SOURCE (with backslash escapes, printf %b)
   printf '%b' "$2" > "$out/nr-attr.c"
   if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then pass "intake: $1 is admitted"
@@ -4472,14 +4482,14 @@ nr_refused "noreturn in a type position" "int (__attribute__((noreturn)) *f(void
 nr_ignored "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
 nr_ignored "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
 nr_refused "_Noreturn on the built-in strlen (pure)" "_Noreturn unsigned long strlen(const char *);\n"
-nr_ignored "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
+nr_builtin "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
 nr_ignored "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_ignored "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_ignored "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
 nr_ignored "pure before a union body in the declaration" "__attribute__((pure)) union U { int x; } *f(void);\nunion U *f(void) __attribute__((noreturn));\n"
 nr_ignored "pure before a compound literal in an initialiser" "int g(void) {\n  __attribute__((pure)) int n = (int){0}, f(void);\n  return f() + n;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_refused "noreturn on the built-in realloc (alloc_size, warn_unused_result)" "__attribute__((noreturn)) void *realloc(void *, unsigned long);\n"
-nr_refused "_Noreturn on the explicit built-in __builtin_realloc" "_Noreturn void *__builtin_realloc(void *, unsigned long);\n"
+nr_builtin "_Noreturn on the explicit built-in __builtin_realloc" "_Noreturn void *__builtin_realloc(void *, unsigned long);\n"
 nr_refused "noreturn through a typedef name with warn_unused_result" "typedef int Fn(void) __attribute__((warn_unused_result));\nFn f __attribute__((noreturn));\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
 nr_refused "a typedef-declared function marked _Noreturn later" "typedef int Fn(void) __attribute__((warn_unused_result));\nFn f;\n_Noreturn int f(void);\nint f(void) { return 7; }\n"
 nr_refused "noreturn through __typeof__ of a pure function" "int orig(void) __attribute__((pure));\n__typeof__(orig) f __attribute__((noreturn));\nint f(void) { return 7; }\n"
@@ -4677,6 +4687,44 @@ if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
   pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# Each reserved-builtin-name fixture's own diagnostic, at its line, which
+# another diagnostic could otherwise satisfy (fn-ptr F3a's twenty-first
+# to twenty-fifth reviews, #752): FILE|LINE|pattern.
+while IFS='|' read -r fx ln pat; do
+  e="$out/reject-$fx.err"
+  if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/$fx:$ln:" "$e" | grep -E -- "$pat" >/dev/null; then
+    pass "intake: $fx is refused at line $ln with its own reason"
+  else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
+done <<'BPINS'
+fnptr-builtin-local.c|6|: error: a declaration of '__builtin_memcpy', a GNU builtin's reserved name .*\[slice\.builtin\]$
+fnptr-builtin-static.c|4|: error: a declaration of '__builtin_putchar', a GNU builtin's reserved name .*\[slice\.builtin\]$
+fnptr-builtin-table.c|4|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+fnptr-builtin-shared.c|9|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-shared-objptr.c|6|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-object.c|6|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-object-label.c|5|: error: the __asm__ label '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-shared-object.c|6|: error: a declaration of '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-enum.c|5|: error: a declaration of the enumeration constant '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-block.c|11|: error: a declaration of '__builtin_trap', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-param.c|6|: error: a declaration of '__builtin_x', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-param.c|7|: error: a declaration of '__builtin_constant_p', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-typedef.c|7|: error: a declaration of '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-typedef.c|8|: error: a declaration of '__builtin_t', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-unevaluated.c|11|: error: a declaration of '__builtin_xyz', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-unevaluated-label.c|7|: error: the __asm__ label '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-attr.c|6|: error: the attribute argument '__builtin_x', a GNU builtin's reserved name .*\[slice\.builtin\]$
+BPINS
+# The two fixtures refused in their system header, at the header's line
+# (fn-ptr F3a's twenty-fifth review): FILE|HEADER:LINE|pattern.
+while IFS='|' read -r fx at pat; do
+  e="$out/reject-$fx.err"
+  if [ -f "$e" ] && grep -F -- "$at:" "$e" | grep -E -- "^$at:[0-9]+$pat" >/dev/null; then
+    pass "intake: $fx is refused at $at with its own reason"
+  else fail "intake: $fx: no diagnostic matching '$pat' at $at: $(head -3 "$e" 2>/dev/null)"; fi
+done <<'HPINS'
+builtin-name-sysheader.c|vendor.h:2|: error: a declaration of '__builtin_bswap32', a GNU builtin's reserved name .*\[slice\.builtin\]$
+builtin-name-shared-sysheader.c|vendor.h:3|: error: a declaration of '__builtin_abs', a GNU builtin's reserved name .*\[slice\.builtin\]$
+HPINS
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver
 # alone, before the slice check (one reason, no slice.init).

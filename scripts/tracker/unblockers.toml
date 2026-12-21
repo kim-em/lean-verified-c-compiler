@@ -911,6 +911,17 @@ unblocker = "frontend"
 code = "slice.align"
 unblocker = "attributes"
 
+# A declaration of a GNU builtin's reserved name (the driver's check of
+# the syntax tree and the intake's of the AST, fn-ptr F3a's rounds 20-25,
+# #752): GNU usage the slice refuses until the frontend calls a declared
+# name as declared (lean-c-frontend#477), not a missing builtin operation,
+# so before the operation rules, which match the quoted name.
+[[rule]]
+code = "slice.builtin"
+match = "an explicit declaration of '__builtin_|a GNU builtin's reserved name"
+unblocker = "gnu-ext"
+alone = true
+
 # The builtin nodes of lean-c-frontend f8a2f9da (#230, #195) that the
 # semantics has no rule for (#536).
 [[rule]]

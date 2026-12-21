@@ -1729,9 +1729,17 @@ theorem static_defined_accepted :
   decide +kernel
 
 /-- The intake compiles what it checks: the unit it returns is the one
-`check` ran on. -/
-theorem intake_checks_its_unit (sys : String → Bool) (p : Program) :
-    (intake sys p).2 = check (intake sys p).1 := rfl
+`check` ran on, unless the unit before pruning declares a reserved
+builtin name, when it is refused for that. -/
+theorem intake_checks_its_unit (sys : String → Bool) (p : Program)
+    (h : (checkBuiltinNames p).rejections.isEmpty) :
+    (intake sys p).2 = check (intake sys p).1 := by
+  simp [intake, h]
+
+theorem intake_refuses_builtin_names (sys : String → Bool) (p : Program)
+    (h : (checkBuiltinNames p).rejections.isEmpty = false) :
+    (intake sys p).2 = (checkBuiltinNames p).rejections := by
+  simp [intake, h]
 
 /-! The first slice's symbol names (`Names`) and object sizes
 (`Bounds`), the implementation limits under which every unit of the
@@ -3545,3 +3553,57 @@ theorem unproto_param_passed :
       (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
       (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel
+
+/-! The reserved builtin names (`Slice.checkBuiltinNames`, fn-ptr F3a's
+twenty-fourth review, #752): the `alias` targets, own and shared, which no C
+source the frontend accepts reaches alone (it refuses an alias of an
+undefined name, and a definition of a builtin's name is refused by its
+name), and a symbol given by a label. -/
+private def aliasFn (t : String) (own : Bool) : FunctionDecl :=
+  if own then { mkFn "f" "t.c" .external [] #[] ret0 with ownAttrs := some { aliasOf := some t } }
+  else { mkFn "f" "t.c" .external [] #[] ret0 with attrs := { aliasOf := some t } }
+#guard idsOf (checkBuiltinNames (unit #[aliasFn "__builtin_abs" false])).rejections == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames (unit #[aliasFn "__builtin_abs" true])).rejections == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames (unit #[aliasFn "g" false])).rejections == []
+#guard idsOf (checkBuiltinNames { unit #[] with sharedFunctions := #[aliasFn "__builtin_abs" false] }).rejections
+  == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames
+    (unitG #[{ mkGlob "g" intQ with attrs := { aliasOf := some "__builtin_x" } }] #[])).rejections == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames
+    (unitG #[{ mkGlob "g" intQ with ownAttrs := some { aliasOf := some "__builtin_x" } }] #[])).rejections
+  == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames { unit #[] with sharedGlobals := #[{ mkGlob "g" intQ with symbol := "__builtin_x" }] }).rejections
+  == ["slice.builtin"]
+#guard idsOf (checkBuiltinNames { unit #[fnSym "__builtin_abs"] with typedefs := #[("__builtin_t", intQ)] }).rejections
+  == ["slice.builtin", "slice.builtin"]
+-- A file-scope typedef name (no position in the AST) and, in a block,
+-- none: the elaborated program keeps no block-scope typedef. The
+-- driver's check of the syntax tree refuses both, at the declarator
+-- (`Driver.BuiltinNames`; tests/intake/reject/builtin-name-typedef*.c).
+#guard ids? "typedef int __builtin_xyz; int main(void) { __builtin_xyz v = 0; return v; }" == some ["slice.builtin"]
+#guard ids? "int main(void) { typedef int __builtin_xyz; __builtin_xyz v = 0; return v; }" == some []
+-- One alias target in both attribute records: one refusal.
+#guard idsOf (checkBuiltinNames (unit #[{ aliasFn "__builtin_abs" false with
+    ownAttrs := some { aliasOf := some "__builtin_abs" } }])).rejections == ["slice.builtin"]
+-- A frozen unit has no syntax tree, so the intake checks what the AST
+-- keeps (fn-ptr F3a's twenty-fifth review): the names as written of
+-- parameters and automatic objects (`LocalVar.source`), a block-scope
+-- enumeration constant, with an ordinary local pointer as the control.
+#guard (ids? "static void noop(void) {} int main(void) { void (*__builtin_trap)(void) = noop; __builtin_trap(); return 0; }").map
+  (·.contains "slice.builtin") == some true
+#guard (ids? "static void noop(void) {} int main(void) { void (*t)(void) = noop; t(); return 0; }").map
+  (·.contains "slice.builtin") == some false
+#guard ids? "static int g(int __builtin_x) { return __builtin_x; } int main(void) { return g(0); }" == some ["slice.builtin"]
+#guard ids? "int main(void) { int __builtin_constant_p = 0; return __builtin_constant_p; }" == some ["slice.builtin"]
+#guard ids? "int main(void) { enum { __builtin_popcount = 0 }; return __builtin_popcount; }" == some ["slice.builtin"]
+-- And it checks them before pruning, which removes an unused
+-- system-header definition (tests/intake/reject/builtin-name-sysheader.c)
+-- and a shared name with its owner (-shared-sysheader.c): `intake`
+-- refuses both, though `check` of the pruned unit would not.
+private def sysheaderSrc : String :=
+  "# 1 \"vendor.h\" 1 3\nstatic unsigned keep(unsigned x) { return x; }\nstatic unsigned (*__builtin_bswap32)(unsigned) = keep;\n# 3 \"t.c\" 2\nint main(void) { return __builtin_bswap32(1u) != 1u; }\n"
+private def sharedSysheaderSrc : String :=
+  "# 1 \"vendor.h\" 1 3\nstatic int owner(int) __asm__(\"other\");\nstatic int owner(int x) { return x; }\nint __builtin_abs(int) __asm__(\"other\");\n# 4 \"t.c\" 2\nint abs(int);\ntypedef int (*F)(int);\nstatic int yes(int x) { return 1; }\nstatic int no(int x) { return 0; }\nstatic F p = (__builtin_abs == abs) ? yes : no;\nint main(void) { return p(0) != 1; }\n"
+#guard (elab? sysheaderSrc).map (fun p => (intake (· == "vendor.h") p).2.toList.map (·.id)) == some ["slice.builtin"]
+#guard (elab? sysheaderSrc).map (fun p => (check (prune (· == "vendor.h") p)).toList.map (·.id)) == some []
+#guard (elab? sharedSysheaderSrc).map (fun p => (intake (· == "vendor.h") p).2.toList.map (·.id)) == some ["slice.builtin"]
