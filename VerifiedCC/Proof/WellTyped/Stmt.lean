@@ -114,8 +114,8 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
           rw [Slice.checkStmts] at hc
           rw [Slice.compStmts] at hm
           rw [Typed.stmts, hse, Bool.true_and]
-          exact stmtList_of hO ss (Γ := Γ.enterStmtExpr #[] ⟨ss⟩) (hS.mod rfl rfl rfl) hR (VerifiedCC.Proof.Lower.view_wt he hv)
-            hc hm fun x h => hr x (by simpa [C.stmtRefs, C.stmtArrRefs, VerifiedCC.Proof.Lower.view_refs hv] using h)
+          exact stmtList_of hO ss (Γ := Γ.enterStmtExpr #[] ⟨ss⟩) (hS.mod rfl rfl rfl) hR (VerifiedCC.Proof.view_wt he hv)
+            hc hm fun x h => hr x (by simpa [C.stmtRefs, C.stmtArrRefs, VerifiedCC.Proof.view_refs hv] using h)
         · next hn => rw [hv] at hn; cases hn
       · next hn => rw [hv] at hn; cases hn
     · next hv =>

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
+import VerifiedCC.Proof.StmtExprView
 
 /-!
 # The progress invariant
@@ -182,6 +183,18 @@ inductive SEPre : Ast.Expr → RExpr → Prop
         (.op (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty [.op (.conv .toVoid Z cst fe) lty [.val (.int v) []]])
   | comma3 {Lc S ty cat loc} : SEPre (.mk (.comma Lc S) ty cat loc) (.op (.comma Lc S) ty [.val .void []])
   | comma4 {Lc S ty cat loc} : SEPre (.mk (.comma Lc S) ty cat loc) (.seqd (.comma Lc S) ty [] (.src S))
+
+/-- The runtime expressions before the statements are of the forms
+(`SEOk`). -/
+theorem SEPre.ok {E : Ast.Expr} {e : RExpr} (h : SEPre E e) : SEOk e := by
+  cases h with
+  | src => exact .src
+  | conv => exact .conv .src
+  | comma0 => exact .comma .src
+  | comma1 => exact .comma (.conv .src)
+  | comma2 => exact .comma (.conv .val)
+  | comma3 => exact .comma .val
+  | comma4 => exact .seqd .src
 
 /-- The enclosing expression of the statement expression of a statement
 expression at statement position, with the hole its `.void` value

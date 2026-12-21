@@ -2070,6 +2070,14 @@ theorem stmt_expr_stmt_refused : True := by
     -- (whose message names it) and for itself.
     let src := "void f(void) { ({ __asm__(\"\"); }); }"
     unless ids? src == some ["slice.stmt-expr", "slice.asm"] do throwError m!"{src}: got {repr (ids? src)}"
+    -- A block with an object and no initialiser (`seStmtOk`'s `xs.isEmpty`),
+    -- a variably modified typedef (`vmDecl`), and a pragma: refused for the
+    -- statement expression, and the last two also for themselves.
+    let r2 := [("int f(int x) { ({ { int t; t = x; x = t; } }); return x; }", ["slice.stmt-expr"]),
+      ("int f(int x) { ({ x++; { typedef int T[x]; } }); return x; }", ["slice.stmt-expr", "slice.vla"]),
+      ("int f(int x) { ({\n#pragma GCC diagnostic push\n  { x++; } }); return x; }", ["slice.stmt-expr", "slice.pragma"])]
+    for (src, ids) in r2 do
+      unless ids? src == some ids do throwError m!"{src}: got {repr (ids? src)}"
     let ms := (elab? src).map fun p => (check p).toList.map (·.message)
     unless ms.map (fun ms => ms.any fun m => (m.splitOn "an asm statement").length > 1) == some true do
       throwError m!"{src}: got {repr ms}"

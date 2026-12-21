@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Goto
+import VerifiedCC.Proof.StmtExprView
 
 /-!
 # Statement expressions at statement position
@@ -26,118 +27,9 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC
 
 variable {L : Linked} {E : EnvSpec} {fl : Bool}
 
-/-! ### The forms -/
-
-/-- A statement expression with no objects, no value and the type `void`. -/
-theorem voidStmtExprBody?_eq {S : Ast.Expr} {body : Array Stmt} (h : Expr.voidStmtExprBody? S = some body) :
-    ∃ ty cat loc, S = .mk (.stmtExpr #[] body none) ty cat loc ∧ isVoidQ ty = true := by
-  unfold Expr.voidStmtExprBody? at h
-  split at h
-  · rename_i xs body' ty cat loc
-    split at h
-    · rename_i hc
-      cases h
-      simp only [Bool.and_eq_true, Array.isEmpty_iff] at hc
-      obtain ⟨rfl, hc⟩ := hc
-      exact ⟨ty, cat, loc, rfl, hc⟩
-    · cases h
-  · cases h
-
-/-- The three forms of `Stmt.voidStmtExpr?`. -/
-theorem voidStmtExpr?_eq {E : Ast.Expr} {body : Array Stmt} (h : Stmt.voidStmtExpr? (.expr E) = some body) :
-    (∃ ty cat loc, E = .mk (.stmtExpr #[] body none) ty cat loc) ∨
-    (∃ S cst fe ty cat loc, E = .mk (.conv .toVoid S cst fe) ty cat loc ∧ Expr.voidStmtExprBody? S = some body) ∨
-    (∃ t v zty zcat zloc cst fe lty lcat lloc S ty cat loc,
-      E = .mk (.comma (.mk (.conv .toVoid (.mk (.sizeofType t v false) zty zcat zloc) cst fe) lty lcat lloc) S) ty cat loc ∧
-        Expr.voidStmtExprBody? S = some body) := by
-  unfold Stmt.voidStmtExpr? at h
-  split at h
-  · rename_i heq
-    simp only [Stmt.expr.injEq] at heq; subst heq
-    obtain ⟨ty, cat, loc, h', -⟩ := voidStmtExprBody?_eq h
-    exact .inl ⟨ty, cat, loc, h'⟩
-  · rename_i heq
-    simp only [Stmt.expr.injEq] at heq; subst heq
-    split at h
-    · exact .inr (.inl ⟨_, _, _, _, _, _, rfl, h⟩)
-    · cases h
-  · rename_i heq
-    simp only [Stmt.expr.injEq] at heq; subst heq
-    split at h
-    · exact .inr (.inr ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, h⟩)
-    · cases h
-  · cases h
-
 /-! ### Redexes -/
 
-/-- The runtime expressions of the forms and their parts: no redex among
-them is a call, a builtin, an atomic operation or a volatile access. -/
-inductive SEOk : RExpr → Prop
-  | src {X} : SEOk (.src X)
-  | val {v fp} : SEOk (.val v fp)
-  | hole {fp} : SEOk (.hole fp)
-  | conv {Z cst fe ty x} : SEOk x → SEOk (.op (.conv .toVoid Z cst fe) ty [x])
-  | comma {a b ty x} : SEOk x → SEOk (.op (.comma a b) ty [x])
-  | seqd {a b ty fp x} : SEOk x → SEOk (.seqd (.comma a b) ty fp x)
-
-theorem SEOk.single {x : RExpr} {i : Nat} {k : RExpr} (h : [x][i]? = some k) (hx : SEOk x) : SEOk k := by
-  cases i with
-  | zero => simp at h; subst h; exact hx
-  | succ i => simp at h
-
-theorem SEOk.plug {e r r' e' : RExpr} (h : Plug e r r' e') (he : SEOk e) : SEOk r := by
-  induction h with
-  | here => exact he
-  | kid hk _ ih =>
-    cases he with
-    | conv hx => exact ih (SEOk.single hk hx)
-    | comma hx => exact ih (SEOk.single hk hx)
-  | seqd _ ih => cases he with | seqd hx => exact ih hx
-  | pend _ ih => cases he
-
-theorem SEOk.plugRet {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : SEOk e) : SEOk r :=
-  let ⟨_, hp, _⟩ := h.plug; he.plug hp
-
-theorem SEPre.ok {E : Ast.Expr} {e : RExpr} (h : SEPre E e) : SEOk e := by
-  cases h with
-  | src => exact .src
-  | conv => exact .conv .src
-  | comma0 => exact .comma .src
-  | comma1 => exact .comma (.conv .src)
-  | comma2 => exact .comma (.conv .val)
-  | comma3 => exact .comma .val
-  | comma4 => exact .seqd .src
-
-/-! ### Positions -/
-
-theorem plug_src_inv {X : Ast.Expr} {r r' e' : RExpr} (h : Plug (.src X) r r' e') : r = .src X ∧ e' = r' := by
-  cases h; exact ⟨rfl, rfl⟩
-
-theorem plug_val_inv {v : Val} {fp : Footprint} {r r' e' : RExpr} (h : Plug (.val v fp) r r' e') :
-    r = .val v fp ∧ e' = r' := by
-  cases h; exact ⟨rfl, rfl⟩
-
-theorem plug_op1_inv {n : ExprNode} {ty : QualType} {x r r' e' : RExpr} (h : Plug (.op n ty [x]) r r' e') :
-    (r = .op n ty [x] ∧ e' = r') ∨ ∃ x', Plug x r r' x' ∧ e' = .op n ty [x'] := by
-  cases h with
-  | here => exact .inl ⟨rfl, rfl⟩
-  | kid hk hp =>
-    rename_i i _ _
-    cases i with
-    | zero => simp at hk; subst hk; exact .inr ⟨_, hp, rfl⟩
-    | succ i => simp at hk
-
-theorem plug_seqd_inv {n : ExprNode} {ty : QualType} {fp : Footprint} {x r r' e' : RExpr}
-    (h : Plug (.seqd n ty fp x) r r' e') :
-    (r = .seqd n ty fp x ∧ e' = r') ∨ ∃ x', Plug x r r' x' ∧ e' = .seqd n ty fp x' := by
-  cases h with
-  | here => exact .inl ⟨rfl, rfl⟩
-  | seqd hp => exact .inr ⟨_, hp, rfl⟩
-
-theorem SEOk.not_builtin {r : RExpr} (h : SEOk r) : r.isBuiltin = false := by
-  cases h <;> rfl
-
-theorem SEOk.plugRed {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : SEOk e) : Plug e r r' e' := by
+theorem _root_.VerifiedCC.Proof.SEOk.plugRed {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : SEOk e) : Plug e r r' e' := by
   unfold PlugRed at h
   split at h
   · rename_i hb
@@ -249,15 +141,14 @@ theorem sePre_step {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Cont} 
     have hp := hok.plugRed hp
     right; left
     refine ⟨rfl, ?_⟩
-    rcases voidStmtExpr?_eq hv with ⟨sty, scat, sloc, rfl⟩ | ⟨S, cst, fe, ty, cat, loc, rfl, hS⟩ |
-      ⟨t, v, zty, zcat, zloc, cst, fe, lty, lcat, lloc, S, ty, cat, loc, rfl, hS⟩
+    rcases view_shape hv with ⟨sty, scat, sloc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
+      ⟨t, v, zty, zcat, zloc, cst, fe, lty, lcat, lloc, sty, scat, sloc, ty, cat, loc, rfl⟩
     · -- `({ ... });`
       cases hs with
       | src =>
         obtain ⟨rfl, rfl⟩ := plug_src_inv hp
         exact (red_src_stmtExpr hred).elim
     · -- `(void)({ ... });`
-      obtain ⟨sty, scat, sloc, rfl, -⟩ := voidStmtExprBody?_eq hS
       cases hs with
       | src =>
         obtain ⟨rfl, rfl⟩ := plug_src_inv hp
@@ -269,7 +160,6 @@ theorem sePre_step {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Cont} 
         · obtain ⟨rfl, rfl⟩ := plug_src_inv hp₁
           exact (red_src_stmtExpr hred).elim
     · -- glibc's `assert`
-      obtain ⟨sty, scat, sloc, rfl, -⟩ := voidStmtExprBody?_eq hS
       cases hs with
       | src =>
         obtain ⟨rfl, rfl⟩ := plug_src_inv hp
@@ -312,8 +202,8 @@ theorem sePre_step {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Cont} 
     rename_i _ hp _ hal
     right; right
     refine ⟨rfl, ?_⟩
-    rcases voidStmtExpr?_eq hv with ⟨sty, scat, sloc, rfl⟩ | ⟨S, cst, fe, ty, cat, loc, rfl, hS⟩ |
-      ⟨t, v, zty, zcat, zloc, cst, fe, lty, lcat, lloc, S, ty, cat, loc, rfl, hS⟩
+    rcases view_shape hv with ⟨sty, scat, sloc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
+      ⟨t, v, zty, zcat, zloc, cst, fe, lty, lcat, lloc, sty, scat, sloc, ty, cat, loc, rfl⟩
     · cases hs with
       | src =>
         obtain ⟨h₁, rfl⟩ := plug_src_inv hp
@@ -321,8 +211,7 @@ theorem sePre_step {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Cont} 
         obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩ := h₁
         cases hal
         exact ⟨_, rfl, .bare⟩
-    · obtain ⟨sty, scat, sloc, rfl, -⟩ := voidStmtExprBody?_eq hS
-      cases hs with
+    · cases hs with
       | src => obtain ⟨h₁, -⟩ := plug_src_inv hp; simp at h₁
       | conv =>
         rcases plug_op1_inv hp with ⟨h₁, -⟩ | ⟨x', hp₁, rfl⟩
@@ -332,8 +221,7 @@ theorem sePre_step {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Cont} 
           obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩ := h₁
           cases hal
           exact ⟨_, rfl, .conv⟩
-    · obtain ⟨sty, scat, sloc, rfl, -⟩ := voidStmtExprBody?_eq hS
-      cases hs with
+    · cases hs with
       | src => obtain ⟨h₁, -⟩ := plug_src_inv hp; simp at h₁
       | comma0 =>
         rcases plug_op1_inv hp with ⟨h₁, -⟩ | ⟨x', hp₁, rfl⟩
@@ -438,18 +326,6 @@ theorem seStmtListOk_seek {J : JumpTo} : ∀ {ss : List Stmt}, seStmtListOk ss =
     simp [seekList, seStmtOk_seek h.1, seStmtListOk_seek h.2]
 end
 
-/-- The statements of the form refer only to the globals the form does. -/
-theorem view_refs {E₀ : Ast.Expr} {body : Array Stmt} (hv : Stmt.voidStmtExpr? (.expr E₀) = some body) :
-    ∀ r ∈ stmtArrRefs body, r ∈ exprRefs E₀ := by
-  intro r hr
-  rcases voidStmtExpr?_eq hv with ⟨sty, scat, sloc, rfl⟩ | ⟨S, cst, fe, ty, cat, loc, rfl, hS⟩ |
-      ⟨t, v, zty, zcat, zloc, cst, fe, lty, lcat, lloc, S, ty, cat, loc, rfl, hS⟩
-  · simp [exprRefs, nodeRefs, hr]
-  · obtain ⟨sty, scat, sloc, rfl, -⟩ := voidStmtExprBody?_eq hS
-    simp [exprRefs, nodeRefs, hr]
-  · obtain ⟨sty, scat, sloc, rfl, -⟩ := voidStmtExprBody?_eq hS
-    simp [exprRefs, nodeRefs, hr]
-
 variable {P : Program} {a : Act} {B : List String}
 
 /-- The statements of a good statement expression at statement position
@@ -470,7 +346,7 @@ theorem GoodSAt.view {E₀ : Ast.Expr} {body : Array Stmt} (hg : GoodSAt fl P a 
     · simp [Typed.blockVars, Typed.blockVarsArr, seStmtListOk_blockVars hok]
     · simp [Typed.blockVars, Typed.blockVarsArr, seStmtListOk_blockVars hok]
     · intro r hr
-      exact h₅ r (by simpa [stmtRefs] using view_refs hv r (by simpa [stmtRefs] using hr))
+      exact h₅ r (by simpa [stmtRefs] using (by rw [view_refs hv]; simpa [stmtRefs] using hr))
     · simp [Typed.gotoNames, Typed.gotoNamesArr, seStmtListOk_gotoNames hok]
   obtain ⟨-, -, hb⟩ := hb.block
   exact ⟨fun s hs => by simpa using hb s hs, hok⟩
@@ -508,7 +384,7 @@ theorem plugRed_of {e r r' e' : RExpr} (h : Plug e r r' e') (hb : r.isBuiltin = 
   unfold PlugRed; simp only [hb, Bool.false_eq_true, ite_false]; exact h
 
 /-- No two operands of a node of the forms conflict: each has one. -/
-theorem SEOk.noConflict {e : RExpr} (h : SEOk e) : ¬ ExprConflict e := by
+theorem _root_.VerifiedCC.Proof.SEOk.noConflict {e : RExpr} (h : SEOk e) : ¬ ExprConflict e := by
   rintro ⟨n, ty, kids, r', e', hp, hc⟩
   have hk := KidsConflict.of_unseq hc
   obtain ⟨i, j, ki, kj, hij, hi, hj, -⟩ := hk
@@ -518,16 +394,14 @@ theorem sePre_progress {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Co
     {m : Mem} {log : List Event} (hs : SEPre E₀ e) (hv : Stmt.voidStmtExpr? (.expr E₀) = some body) :
     ∃ l s', Step L E log (.expr e .discard k a stk m) l s' := by
   have hnc := hs.ok.noConflict
-  rcases voidStmtExpr?_eq hv with ⟨sty, scat, sloc, rfl⟩ | ⟨S, cst, fe, ty, cat, loc, rfl, hS⟩ |
-      ⟨t, v, zty, zcat, zloc, cst, fe, lty, lcat, lloc, S, ty, cat, loc, rfl, hS⟩
+  rcases view_shape hv with ⟨sty, scat, sloc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
+      ⟨t, v, zty, zcat, zloc, cst, fe, lty, lcat, lloc, sty, scat, sloc, ty, cat, loc, rfl⟩
   · cases hs with
     | src => exact ⟨_, _, .stmtExprS hnc .here .nil rfl⟩
-  · obtain ⟨sty, scat, sloc, rfl, -⟩ := voidStmtExprBody?_eq hS
-    cases hs with
+  · cases hs with
     | src => exact ⟨_, _, .exprStep hnc (plugRed_of .here rfl) (.unfold rfl)⟩
     | conv => exact ⟨_, _, .stmtExprS hnc (.kid (i := 0) rfl .here) .nil rfl⟩
-  · obtain ⟨sty, scat, sloc, rfl, -⟩ := voidStmtExprBody?_eq hS
-    cases hs with
+  · cases hs with
     | src => exact ⟨_, _, .exprStep hnc (plugRed_of .here rfl) (.unfold rfl)⟩
     | comma0 => exact ⟨_, _, .exprStep hnc (plugRed_of (.kid (i := 0) rfl .here) rfl) (.unfold rfl)⟩
     | comma1 =>

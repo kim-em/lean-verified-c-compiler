@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Code
-import VerifiedCC.Proof.Lower.SEView
+import VerifiedCC.Proof.StmtExprView
 
 /-!
 # No lowered expression is a statement expression at statement position

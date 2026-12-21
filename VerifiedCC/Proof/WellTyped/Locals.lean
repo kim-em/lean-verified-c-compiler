@@ -178,7 +178,7 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
         obtain ⟨ss⟩ := body
         rw [Slice.checkStmts] at hc
         rw [Typed.stmtArrScoped]
-        exact scopedList_of ss (Γ := Γ.enterStmtExpr #[] ⟨ss⟩) (VerifiedCC.Proof.Lower.view_wt he hv) ⟨hvm.vm, hvm.inl⟩
+        exact scopedList_of ss (Γ := Γ.enterStmtExpr #[] ⟨ss⟩) (VerifiedCC.Proof.view_wt he hv) ⟨hvm.vm, hvm.inl⟩
           (fun x hx => hsc x (by simpa [Env.enterStmtExpr] using hx)) hc.2
       · next hn => rw [hv] at hn; cases hn
     · exact exprScoped_of hvm hsc he
