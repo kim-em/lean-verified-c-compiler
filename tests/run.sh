@@ -976,21 +976,25 @@ shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shar
 # The address of a function with external linkage (CODE-MODELS section 10,
 # Driver.FnAddr): refused in a PIC compile, each implicit form of it
 # separately (an initialiser '= f', an assignment, a static initialiser
-# naming it, and a function only declared in the unit, defined in
-# another); a direct call, a static function's address, and an
+# naming it, a function only declared in the unit, defined in another,
+# and since fn-ptr F3b-i '&f', 'return f;' and an argument 'apply(f)');
+# a direct call, a static function's address (also '&f'), and an
 # unevaluated one (sizeof &inc), are not.
-# '&f' and 'return f;' the slice refuses whatever the code model until
-# fn-ptr F3b (tests/intake/reject/fnptr-addr.c, funaddr.c).
 printf 'int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-init.c"
 printf 'int inc(int x) { return x + 1; }\nint (*g)(int);\nint main(void) { g = inc; return g(0) - 1; }\n' > "$shd/fa-assign.c"
 printf 'int inc(int x) { return x + 1; }\nint (*const tab[1])(int) = {inc};\nint main(void) { return tab[0](0) - 1; }\n' > "$shd/fa-static.c"
 printf 'int inc(int x);\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-cross.c"
 printf 'int inc(int x) { return x + 1; }\nint main(void) { return inc(0) - 1; }\n' > "$shd/fa-call.c"
 printf 'static int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-local.c"
+printf 'int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = &inc; return f(0) - 1; }\n' > "$shd/fa-amp.c"
+printf 'int inc(int x) { return x + 1; }\nint (*get(void))(int) { return inc; }\nint main(void) { return get()(0) - 1; }\n' > "$shd/fa-ret.c"
+printf 'int inc(int x) { return x + 1; }\nstatic int apply(int (*f)(int), int x) { return f(x); }\nint main(void) { return apply(inc, 0) - 1; }\n' > "$shd/fa-arg.c"
+printf 'static int inc(int x) { return x + 1; }\nstatic int apply(int (*f)(int), int x) { return f(x); }\nint main(void) { return apply(&inc, 0) - 1; }\n' > "$shd/fa-local-amp.c"
+printf 'int inc(int x) { return x + 1; }\nstatic int apply(int (*f)(int), int x) { return f(x); }\nint main(void) { return apply(&inc, 0) - 1; }\n' > "$shd/fa-apply.c"
 # The operand of sizeof is not evaluated (C17 6.5.3.4p2): no address is
 # taken, so a PIC compile admits it (its size checked at translation).
 printf 'int inc(int x) { return x + 1; }\n_Static_assert(sizeof &inc == 8, "a pointer");\nint main(void) { return (int)sizeof &inc - 8; }\n' > "$shd/fa-sizeof.c"
-for t in init:2 assign:3 static:2 cross:2; do
+for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.o"
   if rej1 scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ ! -e "$shd/fa.o" ] \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "the address of 'inc', a function with external linkage, taken in a PIC compile" < "$shd/err" \
@@ -1001,7 +1005,7 @@ for t in init:2 assign:3 static:2 cross:2; do
 done
 # The standalone assembly path (CUnit.compileC) and -fsyntax-only apply
 # the same refusal, to each form.
-for t in init:2 assign:3 static:2 cross:2; do
+for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.s"
   if rej1 "$cc" --emit-c-unit="$shd/fa-$n.c" -fPIC -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
@@ -1010,19 +1014,31 @@ for t in init:2 assign:3 static:2 cross:2; do
     pass "shared: --emit-c-unit -fPIC and -fsyntax-only -fPIC refuse the address of an external function: fa-$n.c"
   else fail "shared: --emit-c-unit or -fsyntax-only -fPIC of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
-for t in init:2 assign:3 static:2 cross:2; do
+for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/r.so"
   if rej1 scc -fpic -shared "$shd/fa-$n.c" -o "$shd/r.so" 2>"$shd/err" && [ ! -e "$shd/r.so" ] && [ ! -L "$shd/r.so" ] \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
     pass "shared: refused: the address of an external function in a -shared compile: fa-$n.c"
   else fail "shared: -fpic -shared of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
-for n in call local sizeof; do
+for n in call local local-amp sizeof; do
   rm -f "$shd/fa.o"
   if scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ]; then
-    pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address; sizeof &inc)"
+    pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address, by decay and by '&'; sizeof &inc)"
   else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
+# An external function's address only in a static initialiser's folded
+# condition (#862): since fn-ptr F3b-i the slice admits the retained
+# '&ext', and the driver's scan sees only 'impl' in the flattened data,
+# so -fPIC -c accepts it, and the object has no relocation naming 'ext'
+# (its symbol table may list 'ext' undefined, which no relocation uses).
+printf 'typedef int (*F)(int);\nint ext(int);\nstatic int impl(int x) { return x + 1; }\nstatic F p = &ext ? impl : 0;\nint get(int x) { return p(x); }\n' > "$shd/fa-condext.c"
+rm -f "$shd/fa.o"
+if scc -fPIC -c "$shd/fa-condext.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ] \
+   && LC_ALL=C readelf -sW "$shd/fa.o" > "$shd/fa.sym" && has -w impl < "$shd/fa.sym" \
+   && LC_ALL=C readelf -rW "$shd/fa.o" > "$shd/fa.rel" && ! has -w ext < "$shd/fa.rel"; then
+  pass "shared: -fPIC -c accepts '&ext ? impl : 0' in a static initialiser, with no relocation naming ext in the object (#862)"
+else fail "shared: -fPIC -c of fa-condext.c: $(head -3 "$shd/err" "$shd/fa.rel" 2>/dev/null)"; fi
 # A PIE build takes an external function's address (#187): explicitly
 # (-fPIE -pie), and by default under a host gcc defaulting to PIE (the
 # fake gcc of the code-model tests above); each link is a checked PIE.
@@ -1109,6 +1125,12 @@ for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
     else fail "shared: $fl $n.c: $(head -3 "$shd/err")"; fi
   done
 done
+# And passes it with '&f' as an argument (fn-ptr F3b-i, CODE-MODELS section 10).
+rm -f "$shd/fa-apply-pie"
+if fp -pie scc -fvcc-require-image-check "$shd/fa-apply.c" -o "$shd/fa-apply-pie" 2>"$shd/err" \
+   && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | has "Type: *DYN" && "$shd/fa-apply-pie"; then
+  pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, checked, linked and run"
+else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
 # --check-image refuses it too, of a -fPIE unit gcc linked -no-pie (its
 # records replayed, or the unit given), and -fsyntax-only -fno-pie.
 rm -f "$shd/fa-grab.o" "$shd/fa-grab"
@@ -3660,6 +3682,24 @@ int __wrap_snprintf(char *d, size_t n, const char *f, ...) {
   va_list ap; va_start(ap, f); trace("snprintf %zu %s\n", n, d ? "buf" : "null"); int r = vsnprintf(d, n, f, ap); va_end(ap); return r; }
 int __real_puts(const char *s);
 int __wrap_puts(const char *s) { trace("puts %zu\n", strlen(s)); return __real_puts(s); }
+/* qsort calls the unit's comparison back through a counting one: the
+   record has the element count and size and, after it returns, the
+   number of comparisons (C17 7.22.5.2 fixes no count, but the same
+   libc, in both runs, sorting this fixture's small input makes the same
+   comparisons). A comparison may call qsort again: 7.22.5p3 forbids
+   altering only the array being sorted, and the tested glibc's qsort is
+   reentrant, though C17 does not guarantee it (7.1.4p4). Each call keeps
+   its own comparison and count, restoring the caller's, and the records
+   nest. */
+void __real_qsort(void *b, size_t n, size_t sz, int (*c)(const void *, const void *));
+static int (*qsort_cmp)(const void *, const void *);
+static unsigned long qsort_ncmp;
+static int qsort_count(const void *a, const void *b) { qsort_ncmp++; return qsort_cmp(a, b); }
+void __wrap_qsort(void *b, size_t n, size_t sz, int (*c)(const void *, const void *)) {
+  int (*oc)(const void *, const void *) = qsort_cmp; unsigned long on = qsort_ncmp;
+  trace("qsort %zu %zu\n", n, sz); qsort_cmp = c; qsort_ncmp = 0;
+  __real_qsort(b, n, sz, qsort_count); trace("qsort-compared %lu\n", qsort_ncmp);
+  qsort_cmp = oc; qsort_ncmp = on; }
 WRAP
 # check_run_err NAME EXE DIR: one run of EXE, its stdout, stderr and exit
 # status compared with gcc's (exp_out, DIR/exp.stderr, exp_rc).
@@ -3694,9 +3734,10 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
   # wrappers (ld --wrap) that count the calls of malloc, free, memset,
-  # memcpy, printf, fprintf, snprintf and puts, one line per call in order with
+  # memcpy, printf, fprintf, snprintf, puts and qsort, one line per call in order with
   # its byte count (and free's null arguments, printf's format length,
-  # fprintf's stream, snprintf's size and puts's string length; each line is the name, a space
+  # fprintf's stream, snprintf's size, puts's string length and qsort's
+  # element count and size, then its comparisons; each line is the name, a space
   # and its details, written to the file $VCC_LIBC_TRACE names, apart
   # from the program's stderr, which must also be gcc's), and forward them to the C library (the variadic ones
   # through vprintf, vfprintf and vsnprintf), must both exit 0
@@ -3705,7 +3746,7 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   # the line names called at least as often as it names it (a skipped,
   # inlined, added or misdirected call changes the record). The relocation
   # count above is a separate, static check.
-  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf -Wl,--wrap=puts"
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf -Wl,--wrap=puts -Wl,--wrap=qsort"
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
@@ -3723,10 +3764,28 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
       got=$(grep -c "^$c " "$o/gcc-trace.txt")
       [ "$got" -ge "$want" ] || why="$why; gcc's trace has $got of the $want $c calls the calls: line names"
     done
+    # Each qsort call records its comparisons, in both traces: exactly
+    # one record closing each qsort record, nested records allowed (a
+    # comparison sorting another array); a count of 0 only for fewer than
+    # two elements, and exactly 0 for none (7.22.5p1 asks no comparison
+    # of an empty array), else positive; qsort.c nests one call and sorts
+    # an empty array once.
+    for w in gcc lean; do
+      awk '/^qsort-compared /{ if (d == 0 || $2 !~ /^[0-9]+$/ || (st[d] >= 2 && $2 == 0) || (st[d] == 0 && $2 != 0)) bad=1; if (d > 0) d--; next }
+           /^qsort /{ st[++d] = $2 }
+           END { exit (bad || d) }' "$o/$w-trace.txt" \
+        || why="$why; $w's trace lacks one qsort-compared record closing each qsort call, positive for two or more elements"
+      # qsort.c's nested call and empty sort reach the trace.
+      if [ "$n" = qsort ]; then
+        awk '/^qsort /{ if (++d > m) m = d; next } /^qsort-compared /{ d--; next } END { exit (m < 2) }' "$o/$w-trace.txt" \
+          && grep -q '^qsort 0 ' "$o/$w-trace.txt" \
+          || why="$why; $w's qsort trace lacks the nested call or the empty sort"
+      fi
+    done
     cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt" \
       || why="$why; library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"
     if [ -z "$why" ]; then
-      pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(wc -l < "$o/gcc-trace.txt") calls, in order, with their sizes)"
+      pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(grep -vc '^qsort-compared ' "$o/gcc-trace.txt") calls, in order, with their sizes)"
     else fail "accept-libc $n: traced runs${why#;}"; fi
   else fail "accept-libc $n: the traced links"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
@@ -5007,29 +5066,41 @@ for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# The F3b member refusals carry the marker the tracker routes to fn-ptr
-# ("until fn-ptr F3b", scripts/tracker/unblockers.toml) in the text they
-# emit, so a lost marker fails here and not only in tracker_test's samples
-# (#752 round 32). From the loop's run.
-for t in "fnptr-member-init-auto:slice.init" "fnptr-member-init-nested:slice.init" "fnptr-member-arr:slice.init" \
-         "fnptr-member:slice.member"; do
-  n=${t%%:*}; id=${t#*:}; e="$out/reject-$n.c.err"
-  if [ -f "$e" ] && grep -F -- "[$id]" "$e" | has -F -- "until fn-ptr F3b"; then
-    pass "intake: $n.c's $id refusal names fn-ptr F3b"
-  else fail "intake: $n.c: expected a $id refusal naming 'until fn-ptr F3b'; got: $(head -3 "$e" 2>/dev/null)"; fi
+# Fixtures with two refusals of one ID, each its own witness (#908's
+# '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
+# variadic function type, Slice.checkFunType and the parameter object's
+# check): each is asserted at its own line, or, for fnptr-sig-variadic's
+# two at line 9, by its own message fragment (the signature check's and
+# the parameter object's), so that dropping either one fails. From the
+# loop's run.
+dc="'&*' of an operand that may be a function call's result"
+for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.expr:$dc" \
+         "addr-deref-call-callee:12:slice.expr:$dc" "addr-deref-call-callee:13:slice.expr:$dc" \
+         "addr-deref-call-fnptrptr:13:slice.expr:$dc" "addr-deref-call-fnptrptr:14:slice.expr:$dc" \
+         "addr-deref-call-param:13:slice.expr:$dc" "addr-deref-call-param:14:slice.expr:$dc" \
+         "fnptr-sig-variadic:9:slice.type:a parameter of 'take' has type 'pointer to a function type'" \
+         "fnptr-sig-variadic:9:slice.type:'p' in 'take' has type 'pointer to a function type'"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at line $ln: $msg ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# Their wording (#752 round 33): a store into an element of an array
-# member is one into a subobject of a member; a block-scope static is
-# named by its name, not as a global; a value of type `F (*)[1]` holds a
-# function pointer through pointer and array layers.
-printf 'typedef int (*F)(int);\nstatic int f(int x) { return x; }\nstruct S { F a[1]; };\nint main(void) { struct S s = {{f}}; (void)s; return 0; }\n' > "$out/fm-sub.c"
-printf 'typedef int (*F)(int);\nstatic F table[1];\nstruct T { F (*pt)[1]; };\nint main(void) { static struct T t = { &table }; (void)t; return 0; }\n' > "$out/fm-deep.c"
-for t in "fm-sub:4:or into a subobject of one, other than as the direct conversion of a null pointer constant" \
-         "fm-deep:4:the initialiser of 't' stores a value of a type holding a pointer to a function, through any number of pointer and array layers, into a member of a structure or union, or into a subobject of one"; do
-  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}
-  if ! "$cc" -fsyntax-only "$out/$n.c" 2>"$out/$n.err" && grep -F -- "$out/$n.c:$ln:" "$out/$n.err" | grep -F -- "[slice.init]" | has -F -- "$msg"; then
-    pass "intake: $n.c's slice.init refusal reads: $msg"
-  else fail "intake: $n.c: expected at line $ln: $msg [slice.init]; got: $(head -3 "$out/$n.err")"; fi
+# A use of a member of a function pointer type outside the slice (a
+# pointer to a variadic function type) is refused by type at the node
+# using it (F3b-i settled item 21), with the reason the tracker routes to
+# fn-ptr (scripts/tracker/unblockers.toml): each fixture's node and
+# line. From the loop's run.
+vr="a pointer to a function type: it points to a variadic function type"
+for t in "fnptr-member:11:the lvalue conversion has type" "fnptr-member-addr:9:'&' has type" \
+         "fnptr-member-assign:7:an assignment has type" "fnptr-member-call:8:the called pointer has type" \
+         "fnptr-member-init-auto:9:the lvalue conversion has type" "fnptr-member-init-nested:9:the function-to-pointer decay has type" \
+         "fnptr-member-arr:11:the function-to-pointer decay has type"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}; e="$out/reject-$n.c.err"
+  f="$root/tests/intake/reject/$n.c"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "points to a variadic function type"; then
+    pass "intake: $n.c is refused by type at line $ln: $msg ... (slice.type)"
+  else fail "intake: $n.c: expected at line $ln: $msg ... points to a variadic function type [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is
 # refused at the va_copy itself, line 11, not only at the va_end that
@@ -5333,7 +5404,7 @@ while IFS='|' read -r fx ln pat; do
     pass "intake: $fx is refused at line $ln with its own reason"
   else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
 done <<'PINS'
-fncast-blockstruct.c|13|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
+fncast-blockstruct.c|14|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
 fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
 fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
 fnptr-memcpy.c|12|: error: a __builtin_memcpy operand converted from a pointer to a function to 'pointer to void' .*pass its address \('&fp'\).*\[slice\.conv\]$
