@@ -114,6 +114,9 @@ theorem plug_PE_sub {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : Plug r r₀ 
     | pconv _ hk₀ =>
       match i, hk with
       | 0, hk => simp at hk; subst hk; obtain ⟨e₀, h1, h2⟩ := ih hk₀; exact ⟨e₀, .kid h1 .conv, h2⟩
+    | pcast _ hk₀ =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; obtain ⟨e₀, h1, h2⟩ := ih hk₀; exact ⟨e₀, .kid h1 .conv, h2⟩
   | seqd => intro e he; cases he
   | pend => intro e he; cases he
 
@@ -168,6 +171,7 @@ theorem PE.agree {X : Ctx} {m' m : Mem} {e : Ast.Expr} {r : RExpr} (hp : PE X m 
   | mpload hp _ ih => exact .mpload (by rw [(h _ .refl).2.1]; exact hp) (ih fun e₀ hs => h e₀ (.kid hs .conv))
   | addrOf hp _ ih => exact .addrOf (by rw [(h _ .refl).2.1]; exact hp) (ih fun e₀ hs => h e₀ (.kid hs .addrOf))
   | pconv hp _ ih => exact .pconv (by rw [(h _ .refl).2.1]; exact hp) (ih fun e₀ hs => h e₀ (.kid hs .conv))
+  | pcast hp _ ih => exact .pcast (by rw [(h _ .refl).2.1]; exact hp) (ih fun e₀ hs => h e₀ (.kid hs .conv))
 
 /-! ### Accesses -/
 

@@ -3,7 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCLogic
-import TrackerTheorems.Logic.CompoundCall
+import TrackerTheorems.Logic.CompoundCallN
+import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallValR
 import LeanCFrontend.Frontend
 
@@ -1318,16 +1319,19 @@ example {Q : State → Prop} {tq : QualType}
   c_exec
   exact h
 
-/-- A relational pointer comparison is no condition `condVal` takes:
-`c_exec` leaves the `while` as it is (the side condition is decided
-false). -/
+/-- A relational pointer comparison is a condition `condVal` takes (of
+two pointers into one live object, `ptrRelVal`): `c_exec` runs the
+`while`'s test, leaving its two branches: the body's, then the exit's. -/
 example {Q : State → Prop} {body : Stmt}
-    (h : Exec L E log Q (.stmt (.while (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1))
-      body) k a stk m)) :
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1))).isSome)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body
+      (.loopWhile (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1)) body k) a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk m')) :
     Exec L E log Q (.stmt (.while (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1))
       body) k a stk m) := by
   c_exec
-  exact h
+  · exact ht _ ‹_›
+  · exact hf _ ‹_›
 
 /-- A pointer comparison with an operand outside `ptrVal` (a null pointer
 constant, `nullToPointer`) is no condition `condVal` takes: `c_exec`
@@ -1886,6 +1890,30 @@ def tV : QualType := .mk .void {} none
 def gFty : FunType := .mk tInt [tInt] false true
 def fFty : FunType := .mk tV [tUL] false true
 def gArgs : Array Expr := #[lit 1 10]
+/-- `unsigned long g(int)`, the callee of the bare-call fixtures: its call
+is of type `unsigned long` (C17 6.5.2.2p5), with no conversion around it
+in `s += g(1)` or `10UL / g(1)` (C17 6.3.1.8p1, both operands already of
+the common type). -/
+def gUFty : FunType := .mk tUL [tInt] false true
+/-- `g`'s designator type and the type of its decay. -/
+def gUT : QualType := .mk (.function gUFty) {} none
+def gUP : QualType := .mk (.pointer gUT) {} none
+/-- The argument list `(1)`, the `1` at column `c` of `u.c`. -/
+def gUArgs (c : Nat) : Array Expr := #[.mk (.intConst 1) tInt .rvalue (posU c)]
+/-- `s += g(1)`, as the frontend gives it (the `#guard` below). -/
+def cpdCallE : Expr :=
+  .mk (.compoundAssign .add (.unsigned 64) (.mk (.var (.local "s")) tUL .lvalue (posU 49))
+    (callNE (.global "g" none) gUT (posU 54) gUP (posU 54) (gUArgs 56) gUFty false tUL .rvalue (posU 55))
+    tUL .usualArith .assign false) tUL .rvalue (posU 51)
+/-- `(10UL / g(1)) * 3UL`, as the frontend gives it (the `#guard` below). -/
+def opCallE : Expr :=
+  opCQE .div (.unsigned 64) (.mk (.intConst 10) tUL .rvalue (posU 55)) false tUL .rvalue (posU 60) (.global "g" none)
+    gUT (posU 62) gUP (posU 62) (gUArgs 64) gUFty false tUL .rvalue (posU 63) .mul (.unsigned 64)
+    (.mk (.intConst 3) tUL .rvalue (posU 70)) false tUL .rvalue (posU 68)
+
+#guard bodyU? "unsigned long g(int); void f(unsigned long s) { s += g(1); }" == some (.block #[] #[.expr cpdCallE])
+#guard bodyU? "unsigned long g(int); unsigned long f(void) { return (10UL / g(1)) * 3UL; }" ==
+  some (.block #[] #[.ret (some opCallE)])
 /-- `(unsigned long)g(1)`, of designator type `gT` and pointer type `gP`. -/
 def castG (gT gP : QualType) : Expr :=
   castCE (.global "g" none) gT (pos 1) gP (pos 2) gArgs gFty false tInt .rvalue (pos 3) false tUL .rvalue (pos 4)
@@ -1932,6 +1960,41 @@ example [E.PreTrue] (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.
     (pTg := gP) (lfg := pos 2) (geng := false) (tyg := tInt) (catg := .rvalue) (lg := pos 3) (fe' := false) (tyc := tUL)
     (catc := .rvalue) (lc := pos 4) notAsm_discard hs hI hok hcpd hRb hbg rfl rfl rfl
   rwa [h7] at this
+
+/-- `s += g(1)`, the call itself the right operand (`exec_cpdCallR`), `g`
+an `unsigned long g(int)`, `s` an `unsigned long` local of block `b`
+holding 5 and `g` returning 2: `s`
+ends holding 7, the expression's value. -/
+example [E.PreTrue] (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "s" = some b)
+    (hd : declVol ⟨L, a⟩ (.local "s") = false) (hc : cellVal m₀ b 8 false 8 = some 5)
+    (hs : CalleeSpecR L E log a I R bg (gUArgs 56) gUFty [.int 1] (.int 2)) (hI : I m₀) (hok : MemOK m₀)
+    (hRb : ∀ M, R m₀ M → M.blocks b = m₀.blocks b) (hbg : refBlock ⟨L, a⟩ (.global "g" none) = some bg) :
+    Exec L E log (fun st => ∃ M fp, R m₀ M ∧ MemOK M ∧
+        st = .expr (.val (.int 7) fp) .discard K a stk (storeMem M b 8 7))
+      (.expr (.src cpdCallE) .discard K a stk m₀) := by
+  have hacc : accessOf L.target tUL = some (.int 8 false, 8) := by rw [hT]; rfl
+  have h5 : convInt L.target .ulong 5 = 5 := by rw [hT]; decide
+  have h7 : convInt L.target .ulong 7 = 7 := by rw [hT]; decide
+  have hcpd : CpdV ⟨L, a⟩ m₀ (.mk (.var (.local "s")) tUL .lvalue (posU 49)) .add (.unsigned 64) tUL .usualArith
+      .assign b 8 false 8 5 2 7 .ulong :=
+    ⟨⟨.local "s", tUL, posU 49, rfl, hb, rfl, hd, hacc, rfl⟩, hc, ⟨rfl, rfl⟩,
+      ⟨.ulong, false, 64, rfl, rfl, by rw [h5]; decide⟩⟩
+  have := exec_cpdCallR (c := .discard) (kk := K) (stk := stk) (ty := tUL) (cat := .rvalue) (loc := posU 51)
+    (fe := false) (rg := .global "g" none) (tg := gUT) (lvg := posU 54) (pTg := gUP) (lfg := posU 54)
+    (geng := false) (tyg := tUL) (catg := .rvalue) (lg := posU 55) notAsm_discard hs hI hok hcpd hRb hbg rfl
+  rwa [h7] at this
+
+/-- `(10UL / g(1)) * 3UL` as a whole expression (`exec_opCallQ`, the form
+of `lcm`'s `a / gcd(a, b) * b`), `g` an `unsigned long g(int)` returning 2,
+in `unsigned long` arithmetic: it reaches 15, in a sound memory keeping the
+caller's. -/
+example [E.PreTrue] (hs : CalleeSpec L E log a I bg (gUArgs 64) gUFty [.int 1] (.int 2))
+    (hI : ∀ M, Keeps m₀ M → MemOK M → I M) (hok : MemOK m₀)
+    (hbg : refBlock ⟨L, a⟩ (.global "g" none) = some bg) :
+    Exec L E log (fun s => ∃ M fp, Keeps m₀ M ∧ MemOK M ∧ s = .expr (.val (.int 15) fp) .discard K a stk M)
+      (.expr (.src opCallE) .discard K a stk m₀) :=
+  exec_opCallQ (x := 10) (y := 3) (z := 5) notAsm_discard hs hI hok hbg rfl rfl (by simp [pureVal])
+    (by decide) rfl (by simp [pureVal]) (by decide)
 
 end CallEff
 
@@ -2022,5 +2085,182 @@ example {X : Ctx} {l r e : Expr} {ty : QualType} {p : Ptr} {fp : Footprint} {r' 
   simpa [RExpr.done] using red_assign_rdone (fun _ _ h => by cases h) (fun _ _ h => by cases h) hred
 
 end RomanRules
+
+/-! ### Relational pointer comparison, identity pointer casts and `break`
+
+The constructs of revcast.c's `reverse` and `main`:
+`while (lo < hi)` for two `char *` into one object (`Red.ptrRel`, C17
+6.5.8p5: `condVal_ptrRel`, the comparison of the offsets; pointers into
+two blocks are outside `condVal`), `(char *)s` for `char *s`, an identity
+cast the frontend elaborates as `.conv .cast` (`ptrVal_cast`, C17
+6.5.4p5; a `.cast` to an incompatible pointer type is outside `ptrVal`),
+and `break` out of `for (;;)` (`exec_break`). -/
+
+namespace RevcastRules
+
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {Q : State → Prop} {k : Cont}
+  {stk : List Frame}
+
+def tCh : QualType := .mk (.int .char) {} none
+def tPCh : QualType := .mk (.pointer tCh) {} none
+/-- `lo < hi`, two `char *` locals. -/
+def ltE : Expr := .mk (.cmp .lt .pointer (rdU "lo" tPCh 1) (rdU "hi" tPCh 2) false) tInt .rvalue (posU 1)
+/-- `(char *)s`, `s` a `char *` local. -/
+def castE : Expr := .mk (.conv .cast (rdU "s" tPCh 2) true false) tPCh .rvalue (posU 1)
+/-- `(char *)p` tagged `.cast`, `p` an `int *` local: no identity cast. -/
+def castBadE : Expr := .mk (.conv .cast (rdU "p" tPInt 2) true false) tPCh .rvalue (posU 1)
+
+/-- A `char *` local read whole. -/
+theorem chRd_val (hT : L.target = Target.x86_64_linux) {x : String} {c : Nat} {bp : BlockId} {q : Ptr}
+    (hbp : a.locals x = some bp) (hd : declVol ⟨L, a⟩ (.local x) = false) (hp : ptrCellAt m bp 0 8 = some q) :
+    ptrVal ⟨L, a⟩ m (rdU x tPCh c) = some q := by
+  have ha : accessOf L.target tPCh = some (.ptr, 8) := by rw [hT]; rfl
+  have ht : ptrTy tPCh = true := rfl
+  simp [rdU, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
+
+/-- `lo < hi` for two pointers into one live object: their offsets compared. -/
+theorem ltE_val (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
+    (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hlo : m.isLiveObject b) :
+    condVal ⟨L, a⟩ m ltE = some (if o₁ < o₂ then 1 else 0) := by
+  rw [ltE, condVal_ptrRel (.inl rfl) (chRd_val hT hbl hdl hl) (chRd_val hT hbh hdh hh) hlo]
+  by_cases h : o₁ < o₂ <;> simp [cmpNum, h]
+
+/-- Two pointers into different blocks are outside `condVal` (C17
+6.5.8p5 leaves their relational comparison undefined). -/
+theorem ltE_none (hT : L.target = Target.x86_64_linux) {bl bh b b' o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
+    (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b' o₂)) (hb : b ≠ b') :
+    condVal ⟨L, a⟩ m ltE = none := by
+  simp [ltE, condVal, ptrRelVal, chRd_val hT hbl hdl hl, chRd_val hT hbh hdh hh, hb]
+
+/-- `x o y`, `o` a relational operator, two `char *` locals. -/
+def relE (o : CmpOp) (x y : String) : Expr :=
+  .mk (.cmp o .pointer (rdU x tPCh 1) (rdU y tPCh 2) false) tInt .rvalue (posU 1)
+
+/-- `x o y` for two pointers into one live object: their offsets compared
+with `o`. -/
+theorem relE_val (hT : L.target = Target.x86_64_linux) {o : CmpOp} {x y : String} {bx byk b ox oy : Nat}
+    (ho : o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge) (hbx : a.locals x = some bx) (hby : a.locals y = some byk)
+    (hdx : declVol ⟨L, a⟩ (.local x) = false) (hdy : declVol ⟨L, a⟩ (.local y) = false)
+    (hx : ptrCellAt m bx 0 8 = some (.blk b ox)) (hy : ptrCellAt m byk 0 8 = some (.blk b oy))
+    (hlo : m.isLiveObject b) :
+    condVal ⟨L, a⟩ m (relE o x y) = some (if cmpNum o (ox : Int) (oy : Int) then 1 else 0) :=
+  condVal_ptrRel ho (chRd_val hT hbx hdx hx) (chRd_val hT hby hdy hy) hlo
+
+section RelOps
+variable (hT : L.target = Target.x86_64_linux) {bl bh b : Nat} (hbl : a.locals "lo" = some bl)
+  (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+  (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hlo : m.isLiveObject b)
+include hT hbl hbh hdl hdh hlo
+
+/-- `hi > lo`, the operands reversed, `lo` the start of a 4-byte array and
+`hi` its end (one past its last element, C17 6.5.8p5): true. -/
+example (hl : ptrCellAt m bl 0 8 = some (.blk b 0)) (hh : ptrCellAt m bh 0 8 = some (.blk b 4)) :
+    condVal ⟨L, a⟩ m (relE .gt "hi" "lo") = some 1 := by
+  rw [relE_val hT (.inr (.inl rfl)) hbh hbl hdh hdl hh hl hlo]; decide
+
+/-- `lo <= hi` and `lo >= hi` for two equal one-past pointers of a 4-byte
+array are true, `lo < hi` and `lo > hi` false: the non-strict operators
+are not the strict ones (C17 6.5.8p5, p6). -/
+example (hl : ptrCellAt m bl 0 8 = some (.blk b 4)) (hh : ptrCellAt m bh 0 8 = some (.blk b 4)) :
+    condVal ⟨L, a⟩ m (relE .le "lo" "hi") = some 1 ∧ condVal ⟨L, a⟩ m (relE .ge "lo" "hi") = some 1 ∧
+      condVal ⟨L, a⟩ m (relE .lt "lo" "hi") = some 0 ∧ condVal ⟨L, a⟩ m (relE .gt "lo" "hi") = some 0 := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [relE_val hT (.inr (.inr (.inl rfl))) hbl hbh hdl hdh hl hh hlo]; decide
+  · rw [relE_val hT (.inr (.inr (.inr rfl))) hbl hbh hdl hdh hl hh hlo]; decide
+  · rw [relE_val hT (.inl rfl) hbl hbh hdl hdh hl hh hlo]; decide
+  · rw [relE_val hT (.inr (.inl rfl)) hbl hbh hdl hdh hl hh hlo]; decide
+
+end RelOps
+
+/-- Two pointers into one dead block are outside `condVal` (C17 6.2.4p2:
+the object's lifetime has ended). -/
+theorem ltE_none_dead (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} {blk : Block}
+    (hbl : a.locals "lo" = some bl) (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hb : m.blocks b = some blk) (hd : blk.alive = false) :
+    condVal ⟨L, a⟩ m ltE = none := by
+  simp [ltE, condVal, ptrRelVal, chRd_val hT hbl hdl hl, chRd_val hT hbh hdh hh, liveObjB, hb, hd]
+
+/-- Two pointers into one live block that is no object (a function's) are
+outside `condVal` (C17 6.5.8p2: relational operands point to objects). -/
+theorem ltE_none_fn (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} {blk : Block}
+    (hbl : a.locals "lo" = some bl) (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hb : m.blocks b = some blk) (hn : blk.isObject = false) :
+    condVal ⟨L, a⟩ m ltE = none := by
+  simp [ltE, condVal, ptrRelVal, chRd_val hT hbl hdl hl, chRd_val hT hbh hdh hh, liveObjB, hb, hn]
+
+/-- A stored null pointer is no pointer into an object: outside `condVal`. -/
+theorem ltE_none_null (hT : L.target = Target.x86_64_linux) {bl bh : Nat} {q : Ptr}
+    (hbl : a.locals "lo" = some bl) (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.addr 0))
+    (hh : ptrCellAt m bh 0 8 = some q) :
+    condVal ⟨L, a⟩ m ltE = none := by
+  simp [ltE, condVal, ptrRelVal, chRd_val hT hbl hdl hl, chRd_val hT hbh hdh hh]
+
+/-- `ptrRelVal` has no value for an operator other than the four relational
+ones: `==` of two equal pointers into a live object is `condVal`'s
+`Red.ptrEq` branch, not this one. -/
+example {b : BlockId} : ptrRelVal m .eq (some (.blk b 0)) (some (.blk b 0)) = none := by
+  simp [ptrRelVal]
+
+/-- **The step of `lo < hi` records nothing**: from its two operands'
+values, the comparison leaves the memory as it is. -/
+example (hT : L.target = Target.x86_64_linux) {bl bh b o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
+    (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hlo : m.isLiveObject b) {kl kh r' : RExpr} {m' : Mem}
+    (hkl : PE ⟨L, a⟩ m (rdU "lo" tPCh 1) kl) (hkh : PE ⟨L, a⟩ m (rdU "hi" tPCh 2) kh)
+    (hr : Red ⟨L, a⟩ (.op (.cmp .lt .pointer (rdU "lo" tPCh 1) (rdU "hi" tPCh 2) false) tInt [kl, kh]) m r' m') :
+    m' = m :=
+  red_ptrRelC_mem (by decide) (Option.isSome_iff_exists.mpr ⟨_, ltE_val hT hbl hbh hdl hdh hl hh hlo⟩) hkl hkh hr
+
+/-- **`while (lo < hi)` tests the offsets**: the body runs while `lo` is
+below `hi`, in the same memory (a relational comparison records nothing). -/
+example (hT : L.target = Target.x86_64_linux) {body : Stmt} {bl bh b o₁ o₂ : Nat} (hbl : a.locals "lo" = some bl)
+    (hbh : a.locals "hi" = some bh) (hdl : declVol ⟨L, a⟩ (.local "lo") = false)
+    (hdh : declVol ⟨L, a⟩ (.local "hi") = false) (hl : ptrCellAt m bl 0 8 = some (.blk b o₁))
+    (hh : ptrCellAt m bh 0 8 = some (.blk b o₂)) (hlo : m.isLiveObject b) (h12 : o₁ < o₂)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body (.loopWhile ltE body k) a stk m')) :
+    Exec L E log Q (.stmt (.while ltE body) k a stk m) :=
+  exec_whileC (ltE_val hT hbl hbh hdl hdh hl hh hlo) (fun m' ho _ => ht m' ho)
+    (fun _ _ h0 => by simp [h12] at h0)
+
+/-- `(char *)s` keeps `s`'s pointer. -/
+theorem castE_val (hT : L.target = Target.x86_64_linux) {bs : BlockId} {q : Ptr} (hbs : a.locals "s" = some bs)
+    (hd : declVol ⟨L, a⟩ (.local "s") = false) (hp : ptrCellAt m bs 0 8 = some q) :
+    ptrVal ⟨L, a⟩ m castE = some q :=
+  ptrVal_cast (chRd_val hT hbs hd hp) (by decide)
+
+/-- A `.cast` between incompatible pointer types is no identity cast. -/
+theorem castBadE_none : ptrVal ⟨L, a⟩ m castBadE = none := by
+  cases h : ptrVal ⟨L, a⟩ m castBadE with
+  | none => rfl
+  | some p => obtain ⟨-, hc⟩ := ptrVal_cast_inv h; exact absurd hc (by decide)
+
+/-- **`break` in `for (;;) { … break; … }`**: execution continues after
+the loop, in the block of the loop's body freed. -/
+example {body : Stmt} {rest : List Stmt} {bs : List BlockId}
+    (h : Exec L E log Q (.stmt .null k a stk (m.freeAll (bs ++ [])))) :
+    Exec L E log Q (.stmt .break (.seq rest (.endBlock bs (.loopFor none none body .none k))) a stk m) :=
+  exec_break rfl h
+
+/-- **`break` in a `switch` inside a loop** (C17 6.8.6.3p2: the smallest
+enclosing `switch` or loop): execution continues after the `switch`, still
+in the loop's body, the block `bi` between the `break` and the `switch`
+freed and the block `bo` of the loop's body around the `switch` kept
+(C17 6.2.4p6). -/
+example {body : Stmt} {rest rest' : List Stmt} {bi bo : List BlockId}
+    (h : Exec L E log Q (.stmt .null (.seq rest' (.endBlock bo (.loopFor none none body .none k))) a stk
+      (m.freeAll bi))) :
+    Exec L E log Q (.stmt .break (.seq rest (.endBlock bi (.endSwitch (.seq rest' (.endBlock bo
+      (.loopFor none none body .none k)))))) a stk m) :=
+  exec_break (bs := bi) (by simp [Cont.breakOut]) h
+
+end RevcastRules
 
 end VerifiedCC.LogicTests
