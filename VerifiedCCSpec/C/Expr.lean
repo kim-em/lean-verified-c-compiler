@@ -3286,52 +3286,60 @@ def VolTouch (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) (mask :
     | none => blk.VolBits off n mask
   | none => blk.VolBits off n mask
 
-/-- An aggregate access of type `t` (as unit `u` writes it), of `n`
-bytes at offset `off` of `blk`, whose designation is lost, refers to an
-object defined `volatile`. Its candidate referents are the block's
-declared subobjects (`Sub`, with their inherited qualifiers) at `off`
-whose type is compatible with `t` (`Linked.CompatTy`); only if there is
-none, the declared subobjects and object containing the access. It is
-undefined only when some candidate exists and every one is volatile.
-C17 6.7.3p6 is about the object the lvalue refers to: where a
-subobject of the accessed type sits at the access, it is the referent,
-so `*(struct I *)&s.m` for `struct S { volatile struct I m; } s` refers
-to `m`, volatile. Asking every candidate to be volatile makes a
-non-volatile reading (a union sibling) win, so no access C17 defines is
-undefined here; a pun of a type found nowhere in the object, over
-volatile members of a non-volatile one, is defined, more defined than
-C17 (docs/C-SEMANTICS.md, *Volatile accesses*). Never for a block
-without a declared type. -/
-def Block.VolAggAt (L : Linked) (u : Nat) (blk : Block) (off n : Nat) (t : QualType) : Prop :=
+/-- An aggregate access of `n` bytes at offset `off` of `blk`, whose
+designation is lost, refers to an object defined `volatile`. Its
+candidate referents are the block's declared subobjects (`Sub`, with
+their inherited qualifiers) at `off` that are structures or unions of
+`n` bytes; only if there is none, the declared subobjects and object
+containing the access. It is undefined only when some candidate exists
+and every one is volatile. Where every structure or union of the
+access's size at `off` is volatile, the access's bytes are exactly
+those of a volatile object `V`, through a non-volatile lvalue of a
+structure or union type `T` of `n` bytes, never a character type (the
+one caller, `RedUB.volAgg`, asks `t.quals.volatile = false`, `t.ty =
+.composite c` and `objSize … t.ty = some n`): if `T` is
+compatible with `V`'s unqualified type, or is an aggregate or union
+that includes it (C17 6.5p7 allows the access), a volatile object is
+referred to through a non-volatile lvalue (6.7.3p6); otherwise the
+access violates 6.5p7. Either way C17 leaves it undefined, whatever
+`V`'s type, so `*(struct I *)&s.m` for `struct S { volatile struct I m;
+} s` is undefined. In the fallback, the containing objects are the
+referent's candidates, and asking every one to be volatile makes a
+non-volatile reading win. So no access C17 defines is undefined here; a
+non-volatile structure or union of the same size at `off`, of any type,
+makes the access defined, and so does a pun into a non-volatile object
+with volatile members, more defined than C17 (docs/C-SEMANTICS.md,
+*Volatile accesses*). Never for a block without a declared type. -/
+def Block.VolAggAt (blk : Block) (off n : Nat) : Prop :=
   match blk.ty with
   | .declared O =>
-    ((∃ p q t', Sub O blk.size p off t' q ∧ L.CompatTy O.unit u t'.ty t.ty) ∧
-      ∀ p q t', Sub O blk.size p off t' q → L.CompatTy O.unit u t'.ty t.ty → q.volatile = true) ∨
-    ((¬ ∃ p q t', Sub O blk.size p off t' q ∧ L.CompatTy O.unit u t'.ty t.ty) ∧
+    ((∃ p q t' c, Sub O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      ∀ p q t' c, Sub O blk.size p off t' q → t'.ty = .composite c → O.size t'.ty = some n →
+        q.volatile = true) ∨
+    ((¬ ∃ p q t' c, Sub O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
       (∃ p o q t' s, Sub O blk.size p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
       ∀ p o q t' s, Sub O blk.size p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s →
         q.volatile = true)
   | .untyped | .unknown => False
 
-/-- A whole read or assignment of a structure or union of type `t`, of
-`n` bytes at offset `off` of `blk`, through the lvalue `e` of a type
-without a volatile part (`VolIn`), touches an object defined
-`volatile`: by designation when `e` names its object (`namedObj`) and
-the access lies in its bytes, when the named object, or one it is a
-member of, is declared `volatile` (a flexible array member's bytes,
-which the copy ignores, C17 6.7.2.1p18, do not count, so `v = u` for
-`union { struct { char a, b; volatile unsigned char t[]; } s; unsigned
-i; } u` touches nothing); otherwise by its candidate referents
-(`Block.VolAggAt`). -/
-def VolTouchAgg (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) (t : QualType) : Prop :=
+/-- A whole read or assignment of a structure or union, of `n` bytes at
+offset `off` of `blk`, through the lvalue `e` of a type without a
+volatile part (`VolIn`), touches an object defined `volatile`: by
+designation when `e` names its object (`namedObj`) and the access lies
+in its bytes, when the named object, or one it is a member of, is
+declared `volatile` (a flexible array member's bytes, which the copy
+ignores, C17 6.7.2.1p18, do not count, so `v = u` for `union { struct {
+char a, b; volatile unsigned char t[]; } s; unsigned i; } u` touches
+nothing); otherwise by its candidate referents (`Block.VolAggAt`). -/
+def VolTouchAgg (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Prop :=
   match e.bind (namedObj X) with
-  | some (t', v, _, loc) =>
+  | some (t, v, _, loc) =>
     match loc off with
     | some (lo, hi) =>
-      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t' = true then v = true
-      else blk.VolAggAt X.L X.act.unit off n t
-    | none => blk.VolAggAt X.L X.act.unit off n t
-  | none => blk.VolAggAt X.L X.act.unit off n t
+      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then v = true
+      else blk.VolAggAt off n
+    | none => blk.VolAggAt off n
+  | none => blk.VolAggAt off n
 
 /-- A bit-field access, of the field `bf` of member `i` of entry `c`, at
 offset `o` of `blk` (its bits `bfMask` of the bytes that hold them),
@@ -3687,7 +3695,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       ¬ VolIn (X.L.comps X.act.unit) t → t.ty = .composite c → objSize X.L.target (X.L.comps X.act.unit) t.ty = some n →
       objAlign X.L.target (X.L.comps X.act.unit) t.ty = some al → m.Resolve (m.norm p) n al b off →
       (∀ l q ty kids, r = .op (.assign l q) ty kids → LaidOut X.L.target (X.L.comps X.act.unit) t.ty) →
-      m.blocks b = some blk → VolTouchAgg X e blk off n t → RedUB X r m
+      m.blocks b = some blk → VolTouchAgg X e blk off n → RedUB X r m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/
