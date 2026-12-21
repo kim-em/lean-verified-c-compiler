@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsFnPtr
 import VerifiedCC.C.SemTestsR5
+import VerifiedCC.C.SemTestsHostedTopAt
 import VerifiedCC.C.SemTestsEnvMem
 import VerifiedCC.C.SemTestsStackOwn
 import VerifiedCC.C.SemTestsStackOwnCall
