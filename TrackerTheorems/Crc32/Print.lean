@@ -201,8 +201,8 @@ theorem ph_spec (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × L
   refine only_exprS.reach hPa ?_
   refine Exec.reach (exec_call1 notAsm_discard
     (show refBlock ⟨L, phA u m.next⟩ (.global "putchar" none) = some I.pc from hL.rPc) (v := 10) rfl _ .src) hPa ?_
-  rintro _ ⟨fpa', hfa', rfl⟩
-  refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa' hi.pc rfl
+  rintro _ ⟨fpa', -, rfl⟩
+  refine reach_putchar hW hL.contract hL.noret notAsm_discard hi.pc rfl
     (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi.ext.callOK hd₀ rfl _) hi.ok.envClosed hPa ?_ ?_
   · intro sp
     rw [List.append_assoc, ← charArg_nl]
@@ -313,7 +313,7 @@ theorem reach_phReady (hL : CLink L E u I) {P : List Event → Prop} {W Q : Stat
       (.expr (phReady t lv pT lf e I.ph (v : Int) fpa) .discard K a stk m, log) := by
   haveI := hL.pre
   have hP₀ : P log := by simpa using hP [] ⟨[], phText v, [], rfl, .nil, .inl rfl⟩
-  refine reach_ready1_internal notAsm_discard hfa (ph_callsInternal hL hph)
+  refine reach_ready1_internal notAsm_discard (ph_callsInternal hL hph)
     ⟨_, ph_callStep hL hu hok hph he hv hfa⟩ hP₀ fun s hs => ?_
   rw [ph_callStep_inv hL hph hv hs]
   refine ph_spec hL hW v hv m log _ hok hext hpc htb hP fun evs m₂ hw hk₂ hok₂ hext₂ => ?_
