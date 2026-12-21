@@ -2841,12 +2841,18 @@ printf 'int c1(void);\nint main(void) { return c1(); }\n' > "$sl/dup/m.c"
   || { grep -q "2 members of that name" "$out/stage.err" && [ ! -e "$sl/dup/app" ] \
     && pass "separate link: an archive with two members of one name and lean-cc's units is refused (the map cannot tell them apart)" \
     || fail "separate link: duplicate member names: $(head -3 "$out/stage.err")"; }
-#     A link outside the check's scope (-z lazy) replays nothing: a missing
-#     source does not fail it.
+#     A link outside the check's scope (-z lazy) replays its recorded
+#     units only to see whether one has a common (settled item 22 of
+#     #1068): a missing source fails the replay, and the link is refused
+#     (commonUnchecked), not noted; with the source back it gets the note.
 mkdir -p "$sl/pie"; cp "$fx/a.c" "$fx/b.c" "$sl/pie/"
-(cd "$sl/pie" && "$cc" -c a.c && "$cc" -c b.c && mv a.c a.c.gone \
-  && "$cc" a.o b.o -Wl,-z,lazy -o app 2>"$out/stage.err") && grep -q "check was not run" "$out/stage.err" \
-  && check_run "separate link: a -z lazy link replays nothing (a recorded source may be gone) and gets the note" "$sl/pie/app" \
+if (cd "$sl/pie" && "$cc" -c a.c && "$cc" -c b.c && mv a.c a.c.gone \
+    && ! "$cc" a.o b.o -Wl,-z,lazy -o app 2>"$out/stage.err") && grep -q "commonUnchecked" "$out/stage.err" \
+    && ! grep -q "check was not run" "$out/stage.err" && [ ! -e "$sl/pie/app" ]; then
+  pass "separate link: a -z lazy link whose recorded source is gone is refused (commonUnchecked), not noted"
+else fail "separate link: -z lazy, a source gone: $(head -3 "$out/stage.err")"; fi
+(cd "$sl/pie" && mv a.c.gone a.c && "$cc" a.o b.o -Wl,-z,lazy -o app 2>"$out/stage.err") && grep -q "check was not run" "$out/stage.err" \
+  && check_run "separate link: a -z lazy link whose units replay gets the note" "$sl/pie/app" \
   || fail "separate link: -z lazy: $(head -3 "$out/stage.err")"
 #     Units of declarations alone leave the check nothing to compare: not
 #     checked (refused under the flag), and --check-image refuses them.

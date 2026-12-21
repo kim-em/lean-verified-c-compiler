@@ -414,8 +414,8 @@ done
 printf 'int main(void) { return 4; }\n' > drv/u.c
 for shape in "-Wl,-z,lazy" "-static -Ldrv/fakelibc"; do
   "$LCC" $shape drv/u.o -o drv/bad > drv/bad.out 2>&1; r=$?
-  if [ $r = 1 ] && grep -qF 'commonUnchecked' drv/bad.out && ! grep -qF 'was not run' drv/bad.out; then
-    pass "unchecked scope ($shape): a recorded unit whose replay fails: refused (commonUnchecked)"
+  if [ $r = 1 ] && grep -qF 'commonUnchecked' drv/bad.out && ! grep -qF 'was not run' drv/bad.out && [ ! -e drv/bad ]; then
+    pass "unchecked scope ($shape): a recorded unit whose replay fails: refused (commonUnchecked), no output left"
   else fail "unchecked scope ($shape) replay failure: exit $r $(head -c 300 drv/bad.out)"; fi
 done
 
