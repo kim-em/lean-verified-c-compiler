@@ -65,12 +65,12 @@ def checkD72Arr (p : Program) (used : String → Bool) : Result :=
   p.globals.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
       match g.init with
-      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ d72Expr p.composites e) acc
+      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ d72Expr p.composites (confinedParam p) e) acc
       | none => acc
     else acc) ok ++
   p.functions.foldl (fun acc f =>
     match f.body with
-    | some b => acc ++ d72Stmt p.composites (Stmt.addrLocals b.body) b.body
+    | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok
 
 /-- `Slice.checkComps` over the arrays. -/

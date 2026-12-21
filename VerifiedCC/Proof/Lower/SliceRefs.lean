@@ -524,7 +524,6 @@ theorem slice_noCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Globa
   unfold defsOf at hdf
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
   have hgs := hdf.1.1
-  rw [← Array.foldl_toList] at hgs
   have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g fl).rejections)
     (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
   have hd' : (g.status == .declaration) = false := by
