@@ -1912,7 +1912,14 @@ Each is about a day's review or less. None is opened by this document.
      and `ipc_shm.c:58` a `size_t` with `%d`, `dlopen.c:47` `int *`
      with `%p`, and the IPC tests also `gid_t` with `%d`, the literal
      `0666` with `%o`, `ipc_sem.c:64` `sem_nsems` and `ipc_msg.c:61`
-     `msg_qnum` with `%d` (7.21.6.1p7–p9; matching conversions, `void *` casts).
+     `msg_qnum` with `%d` (7.21.6.1p7–p9; matching conversions, `void *` casts);
+   * `functional/clocale_mbfuncs.c:47` calls `wcschr(map+1, i)` on the
+     `wchar_t map[257]` (`:15`) before `:57` stores the terminator in
+     `map[256]`. `map[1]` to `map[255]` hold `btowc` results (`:29`),
+     which are never zero, so no null wide character bounds the search,
+     and it reads `map[256]`, which is unset, and then past the array
+     (C17 7.29.4.5.1p2, 6.5.6p8). The patch moves `map[256] = 0` before
+     the loop at `:46`.
 
 MUSL-5 and later wait for the `attributes` unblocker (with Q6) and for
 the frontend's freestanding support. MUSL-4 also waits for RC-8 and Q4,
