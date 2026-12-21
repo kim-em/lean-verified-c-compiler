@@ -120,6 +120,16 @@ example : ¬ Eqn vh y (.ftoi (.temp fx)) 0 1 := fun h => absurd (h.ops ⟨.flt .
 /-- A floating constant operand is allowed. -/
 example : Eqn vh x (.ftoi fz) 0 2 := ⟨⟨_, rfl, rfl⟩, rfl, fun _ h => by simp [fz, exprVars] at h, rfl⟩
 
+/-- `floatArm` (`Compile/SsaTests.lean`): its floating temporary's one
+definition does not dominate its use after a join, so its output fails
+`Ssa.check` on dominance; its non-floating temporaries are in SSA form. -/
+theorem floatArm_ssaInt (hok : Cfg.Ok (unitOf floatArm)) : Cfg.SsaInt (Compile.ssa (unitOf floatArm)) :=
+  construct_ssaInt hok fun f hf lb hlb => by
+    simp only [unitOf, List.mem_singleton] at hf
+    subst hf
+    simp only [floatArm, fn, List.mem_cons, List.not_mem_nil, or_false] at hlb
+    rcases hlb with rfl | rfl | rfl | rfl <;> exact List.nodup_nil
+
 /-! ### Terminal states
 
 A terminal state has no activations, so an execution reaching one has

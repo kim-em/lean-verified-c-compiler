@@ -321,6 +321,9 @@ example (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
   let g := mid "int f(void) { return 2 * 3; }"
   let o (l : OptLevel) : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l }
   sets (runOn [foldSsa] (o .O1) g) == sets (fold.unit g) && sets (runOn [foldSsa] (o .O1) g) != sets g &&
-    sets (runOn [foldSsa] (o .O0) g) == sets g
+    reprStr (runOn [foldSsa] (o .O0) g) == reprStr g
+
+/-- `foldSsa` needs SSA, so a unit it changes is in `Cfg.SsaInt`. -/
+example : foldSsa.needsSsa = true := rfl
 
 end VerifiedCC.Proof.Opt.FoldTests

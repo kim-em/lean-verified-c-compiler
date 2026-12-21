@@ -1110,12 +1110,14 @@ at point `(l, i)`. Then:
   length;
 * the remaining instructions and terminator are that block's, from
   position `i`;
-* every equation `Eqn a.fn x e l' j` holds there:
-  `e.eval (a.ctx gs) a.temps = some (a.temps ⟨t, x⟩)`. The equation's
+* every equation in scope holds there:
+  `e.eval (a.ctx gs) a.temps = some (a.temps ⟨t, x⟩)`. The first premise,
+  `Eqn a.fn x e l' j`: the equation's
   instruction at position `j` of block `l'` is `set x e`, with `x`
   non-floating, every temporary `e` reads non-floating, and no `.slot`
   in `e` (`noSlot`). Its definition strictly precedes the point
-  (`Scope`): `l' = l ∧ j < i`, or `l' ≠ l` and `l'` dominates `l`.
+  (`Scope`, the second premise): `l' = l ∧ j < i`, or `l' ≠ l` and `l'`
+  dominates `l`.
 
 A pass's proof that tracks the point it analyses in its own simulation
 takes it from `at_step`, and must show that its own cursor agrees with
@@ -1124,8 +1126,9 @@ different points). `ssa_value` is the corollary for a reachable
 state at some point.
 
 A slot address is excluded because a slot's instance changes within an
-activation: `Step.alloc` on reentering a scope (C17 6.2.4p6), and
-`Step.dynAlloc` (6.2.4p7). Floating temporaries are excluded because
+activation: `Step.alloc` rebinds a fixed-size automatic slot on reentry
+into its block (C17 6.2.4p6), and `Step.dynAlloc` a variable-length one
+on executing its declaration (6.2.4p7). Floating temporaries are excluded because
 construction does not rename them. The proof is the invariant `At` of
 a state with its points, which also covers each suspended caller.
 

@@ -28,7 +28,9 @@ an edge keeps the equations in scope at its target (`holds_edge`): the
 target's parameters are likewise neither their destinations nor their
 operands; an entry has no equation in scope (`holds_entry`). A slot
 address is excluded because a slot's instance changes during an
-activation (`Step.alloc` on reentering a scope, `Step.dynAlloc`), the
+activation (`Step.alloc` rebinds a fixed-size automatic slot on
+reentry into its block, `Step.dynAlloc` a variable-length one on
+executing its declaration), the
 floating temporaries because construction does not rename them
 (docs/design/SSA.md, section 3.4).
 -/
@@ -394,7 +396,8 @@ theorem track_of_star {gs : List Cfg.Unit} {E : C.EnvSpec} {m₀ : C.Mem} {c c' 
 
 /-- An activation of `a.fn` running `body` then `term` at point `p`:
 in SSA form of its non-floating temporaries, at position `p.2` (at most
-the body's length) of block `p.1`, where the equations in scope hold. -/
+the length of block `p.1`'s whole body) of block `p.1`, where the
+equations in scope hold. -/
 def ActAt (gs : List Cfg.Unit) (a : Act) (body : List Inst) (term : Term) (p : Pt) : Prop :=
   SsaIntF a.fn ∧ ∃ b, a.fn.block p.1 = some b ∧ p.2 ≤ b.body.length ∧ body = b.body.drop p.2 ∧ term = b.term ∧
     Holds a.fn (a.ctx gs) a.temps p.1 p.2

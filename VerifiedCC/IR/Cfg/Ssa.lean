@@ -84,8 +84,9 @@ structure Ssa (f : Func) : Prop where
 def Unit.Ssa (g : Unit) : Prop := ∀ f ∈ g.funcs, Cfg.Ssa f
 
 /-- **SSA form of the non-floating temporaries** (docs/design/OPT.md,
-section 2.3; M2): `Ssa`'s conditions, with one definition site and
-dominance asked of the temporaries of non-floating type only. SSA
+section 2.3; M2): `Ssa`'s conditions, with at most one definition site,
+which dominates every reachable use if it exists, asked of the
+temporaries of non-floating type only. SSA
 construction renames only those (docs/design/SSA.md, section 3.4), so
 its output has this form, for an input with `Cfg.Ok` and distinct block
 parameters, whatever its floating temporaries do

@@ -300,8 +300,10 @@ theorem refusing_correct : refusing.Correct := correct_of_keeps (fun _ _ => rfl)
 theorem idle_correct : idle.Correct := correct_of_keeps (fun _ _ => rfl)
 theorem seesSsa_correct : seesSsa.Correct := correct_of_keeps (fun _ _ => rfl)
 
-/-- `seesSsa` transforms a unit in `Pass.Some` given `Cfg.SsaInt` of
-it; `refusing`, which does not need it, without. -/
+example : seesSsa.needsSsa = true := rfl
+
+/-- `Some.apply` for `seesSsa` (an identity pass) given `Cfg.SsaInt` of
+its input; for `refusing`, which does not need it, without. -/
 example {g : Cfg.Unit} {gs gs' : List Cfg.Unit} (h : seesSsa.Some gs gs') (hs : Cfg.SsaInt g) :
     seesSsa.Some (g :: gs) (seesSsa.unit g :: gs') :=
   .apply h fun _ => hs
