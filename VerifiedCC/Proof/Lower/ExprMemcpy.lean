@@ -40,7 +40,7 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
     {g₁ g₂ g₃ : C.Footprint} {n n₁ : Nat} (hd : pd.eval G ρ = some (.ptr qd)) (hs : ps.eval G ρ = some (.ptr qs))
     (hrd : ReadsBelow n₁ pd) (hn : n ≤ n₁) (h0 : 0 ≤ v) (h1 : v ≤ 4096) (hnvm : NoVolMem m) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂, .val (.int v) g₃])
-      n (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)) [] (some ⟨.ptr, pd⟩) n₁ := by
+      n (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])) [] (some ⟨.ptr, pd⟩) n₁ := by
   have hN := copyLen_eq h0 h1
   generalize (BitVec.ofInt 64 v).toNat = N at hN ⊢
   have hin : C.RedInSlice L.target
@@ -50,8 +50,9 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
   have hvr : ValR G ρ (.ptr qd) (some ⟨.ptr, pd⟩) := valR_ptr hd
   refine HeadOKAt.instr rfl (fun ρ' m' h => ?_) (fun _ hp => by cases hp; exact hrd) hn fun h => ?_
   · cases h with
-    | @copy _ _ _ _ _ bd od bs os _ _ _ hpos hd' hs' hRd hRs hbd hwr hbs hdisj =>
+    | @copy _ _ _ _ _ bd od bs os _ _ _ _ hpos _ hd' hs' hRd hRs hbd hwr hbs hdisj =>
       subst hN
+      rw [zeroPad_nil]
       rw [hd] at hd'; cases hd'
       rw [hs] at hs'; cases hs'
       -- The `copy` also runs on the same range (a structure assignment
@@ -94,7 +95,7 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
     cases hr with
     | memcpy _ hpos hRd hRs hbd hwr hbs hdisj =>
       subst hN
-      exact h ⟨_, _, .copy hpos hd hs hRd hRs hbd hwr hbs (hdisj.imp_right (fun h => h.imp_right .inl))
+      exact h ⟨_, _, .copy hpos (by simp) hd hs hRd hRs hbd hwr hbs (hdisj.imp_right (fun h => h.imp_right .inl))
         (hnvm.hit _ _ _) (hnvm.hit _ _ _)⟩
     | memcpyZero _ hz hZd hZs =>
       rw [hN, hz] at h
@@ -109,7 +110,7 @@ theorem copy_start {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty 
     (ht : TRAt Y fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) (hv : Frontend.Slice.memcpyLen? k = some v)
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
-      (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)) [] (some ⟨.ptr, pd⟩) n₁ := by
+      (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])) [] (some ⟨.ptr, pd⟩) n₁ := by
   have hA := henv.atom
   obtain ⟨-, h0, h1⟩ := memcpyLen_spec hv
   obtain ⟨hn₁, -, hrv⟩ := MArgsAt.bounds hargs

@@ -178,7 +178,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _
-  | @copy _ _ _ pd ps _ _ _ _ _ _ _ _ _ _ _ _ hbd =>
+  | @copy _ _ _ pd ps _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbd =>
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [commit_blocks, commit_blocks]; exact hbd) (by rfl)
   | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
@@ -336,7 +336,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
       rename_i hta _ hec
       show Good _ (stkLive (_ :: _))
       rw [stkLive_cons]
-      exact h.mono ((OwnK.toAbiList hta).trans (OwnK.ofGrow (exposeClosure_grow hec)))
+      exact h.mono (((OwnK.toAbiList hta).trans (OwnK.ofGrow (exposeClosure_grow hec))).trans (OwnK.ofGrow (Grow.pushView _)))
   | callUB => exact good_nil _
   | alloc hal =>
     obtain ⟨hk, hg⟩ := allocSlots hal
@@ -392,7 +392,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | retUB => exact good_nil _
   | trap => exact good_nil _
   | extRet hops hor =>
-    refine Good.sub ?_ (h.mono ((OwnK.envOps hops).trans (OwnK.ofAbiRet hor)))
+    refine Good.sub ?_ (h.mono (((OwnK.envOps hops).trans (OwnK.ofAbiRet hor)).trans (OwnK.ofGrow (Grow.popView _))))
     intro x hx
     simp only [liveOf, setDst_live] at hx
     show x ∈ stkLive (_ :: _)

@@ -306,7 +306,7 @@ def arr : Block :=
     born := 0, died := none, kind := .object true, owner := .unit,
     ty := ({} : ObjTables).declTy 0 (.mk (.array intQ (.fixed 4)) {} none) }
 
-def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A block declared of a type with no volatile qualifier and no
 structure or union, as `arr`'s `int[4]`, has no volatile bit. -/
@@ -341,7 +341,7 @@ of block 1). -/
 
 def memAmb : Mem :=
   { blocks := fun b => if b = 0 then some arr else if b = 1 then some arrInt else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
 
@@ -366,7 +366,7 @@ theorem lc_ptrAdd_member_small :
 /-- Two adjacent blocks of 16 bytes, and temporary 1 ambiguous between
 them. -/
 def memAmb2 : Mem :=
-  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A member `ptrAdd` with a negative offset has no step, even where the
 whole object fits after the pointer and the offset fits before it: the
@@ -417,7 +417,7 @@ history leaves). -/
 def irM (ch : Nat → Option Bool) : Mem :=
   { blocks := fun b => if b = 0 then some (blkAt 0x100) else if b = 1 then some (blkAt 0x110)
       else if b = 2 then some (blkAt 0x120) else none,
-    next := 3, clock := 3, retMasks := [], ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
+    next := 3, clock := 3, retMasks := [], handoffViews := [], ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
     ambRep := fun k => if k = 3 then 2 else k, vaLive := fun _ _ => false }
 
 /-- Temporaries 1, 2, 4 and 5 holding `.amb 0 1 0`, `.amb 0 1 1`,
@@ -564,8 +564,8 @@ the destination (`Mem.ZeroPick.hi`), and the rule's premises normalise
 the source after it (`InstrStep.copyZero`); the theorem shows that the
 copy steps and that every step records exactly the upper choice. -/
 theorem lc_copyZero_pick :
-    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρI (irZ.commit (.amb 0 1 0) true) ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρ' m' →
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZ ρI (irZ.commit (.amb 0 1 0) true) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZ ρ' m' →
         m' = irZ.commit (.amb 0 1 0) true := by
   have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
@@ -599,8 +599,8 @@ destination (`Mem.ZeroPick.lo`), and the source, normalised after it, is
 just past block 0, a valid source under the model's one-past reading
 (`memcpy_zero_same_amb_lo`). -/
 theorem lc_copyZero_pick_lo :
-    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZlo ρI (irZlo.commit (.amb 0 1 0) false) ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZlo ρ' m' →
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZlo ρI (irZlo.commit (.amb 0 1 0) false) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZlo ρ' m' →
         m' = irZlo.commit (.amb 0 1 0) false := by
   have hn : irZlo.norm (.amb 0 1 0) = .amb 0 1 0 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
@@ -628,8 +628,8 @@ between the writable blocks 1 and 2 and the source `p` the ambiguity
 both are valid under both candidates, so neither is picked and the
 memory is unchanged (`Red.memcpyZero`, `memcpy_zero_src_keeps_amb`). -/
 theorem lc_copyZero_src_keeps :
-    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ ρI irZ ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ ρ' m' → m' = irZ := by
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ ρI irZ ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ ρ' m' → m' = irZ := by
   have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
   have h4 : irZ.norm (.amb 1 2 2) = .amb 1 2 2 := by
@@ -667,8 +667,8 @@ read-only blocks 0 and 1, valid under both and left unpicked
 (`memcpy_zero_src_keeps_amb` for a C step, `memcpy_zero_src_two_ro` for
 every step). -/
 theorem lc_copyZero_src_readonly :
-    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρI (irZ2.commit (.amb 1 2 2) true) ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρ' m' →
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ2 ρI (irZ2.commit (.amb 1 2 2) true) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ2 ρ' m' →
         m' = irZ2.commit (.amb 1 2 2) true := by
   have h4 : irZ2.norm (.amb 1 2 2) = .amb 1 2 2 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
@@ -816,14 +816,14 @@ theorem lc_store_load :
 def arrRO : Block :=
   { arr with kind := .object false, ty := ({} : ObjTables).declTy 0 (.mk (.array cintQ (.fixed 4)) {} none) }
 
-def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A `const int[4]`, block 0, of kind `object true`, as `AllocSlots`
 allocates a `const` slot (`lc_slot_const_typed`): writable storage whose
 bytes are `const` by its declared type (`C.Block.ConstAt`). -/
 def arrC : Block := { arr with ty := ({} : ObjTables).declTy 0 (.mk (.array cintQ (.fixed 4)) {} none) }
 
-def memC : Mem := { blocks := fun b => if b = 0 then some arrC else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memC : Mem := { blocks := fun b => if b = 0 then some arrC else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **The initialisation of a `const` object writes its bytes**
 (`InstrStep.init`, `Mem.Initialise`, as the C semantics' `Step.initV`),
@@ -981,7 +981,7 @@ theorem lc_idle_needs_contract (m : Mem) (a : Act) :
 /-! ### The environment's operations during a call, and the trace -/
 
 /-- An environment whose contracts allow no response. -/
-def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ _ => False } }
+def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ _ _ => False } }
 
 /-- During an external call, the environment makes operations and keeps
 control, the call still pending, whatever the call's contract allows:
@@ -996,16 +996,16 @@ theorem lc_envStep_unchecked (m : Mem) (a : Act) :
 
 /-- An environment whose contracts allow a response only as the first
 event of the execution. -/
-def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun _ log _ _ _ _ => log = [] } }
+def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun _ log _ _ _ _ _ => log = [] } }
 
 /-- `Lc` accepts the same return of an external call on either trace
 (it checks no library clause): after an earlier event, which
 `firstOnly` forbids, as before it. -/
 theorem lc_extRet_unchecked (m : Mem) (a : Act) :
     Step [] firstOnly [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.extRet none []))
-      (.stmt .skip .stop a [] m) ∧
+      (.stmt .skip .stop a [] m.popView) ∧
     Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
-      (some (.extRet none [])) (.stmt .skip .stop a [] m) :=
+      (some (.extRet none [])) (.stmt .skip .stop a [] m.popView) :=
   ⟨.extRet .nil .void (C.RetBreach.nil _),
     .extRet .nil .void (by simp [C.RetBreach, C.activeCalls, C.ActiveCall.next])⟩
 
@@ -1016,7 +1016,7 @@ def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
     born := 0, died := none, kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
 
-def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Temporary 1 holds a pointer to block 0. -/
 abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
@@ -1089,7 +1089,7 @@ def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
     born := 0, died := none, shared := true, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
-def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment calls a function by its address (`C.CallInTarget`):
 a call-in at 100 runs `f`, one at 200 runs nothing. -/
@@ -1489,11 +1489,11 @@ abbrev ρcp : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))).set
 /-- **A copy from the volatile word to the ordinary one has no step**,
 stopped by its source's `NoVolHit`: the destination's holds. -/
 theorem lc_copy_from_volatile_stuck :
-    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨1⟩) (.temp ⟨3⟩) 4) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
+    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨1⟩) (.temp ⟨3⟩) 4 []) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
   refine ⟨?_, fun blk h => ?_⟩
   · rintro ⟨_, _, h⟩
     cases h with
-    | copy _ hd hs _ hrs _ _ _ _ _ hnvs =>
+    | copy _ _ hd hs _ hrs _ _ _ _ _ hnvs =>
       have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4)) := by decide
       rw [hq] at hs; cases hs
       cases hrs
@@ -1504,11 +1504,11 @@ theorem lc_copy_from_volatile_stuck :
 /-- **And one from the ordinary word to the volatile one**, stopped by
 its destination's `NoVolHit`: the source's holds. -/
 theorem lc_copy_to_volatile_stuck :
-    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨3⟩) (.temp ⟨1⟩) 4) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
+    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨3⟩) (.temp ⟨1⟩) 4 []) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
   refine ⟨?_, lc_copy_from_volatile_stuck.2⟩
   rintro ⟨_, _, h⟩
   cases h with
-  | copy _ hd hs hrd _ _ _ _ _ hnvd _ =>
+  | copy _ _ hd hs hrd _ _ _ _ _ hnvd _ =>
     have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4)) := by decide
     rw [hq] at hd; cases hd
     cases hrd

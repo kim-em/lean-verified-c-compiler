@@ -142,7 +142,7 @@ def base : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blkOf vaListTy 24 8 16) else if b = 1 then some (blkOf .untyped 176 16 128) else
       if b = 2 then some (blkOf .untyped 32 16 512) else if b = 3 then some (blkOf vaListTy 24 8 48) else none,
-    next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 4, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def sPtr : Ptr := .blk 3 0
 
@@ -1887,7 +1887,7 @@ def fBlk : Block :=
   { size := 1, align := 1, contents := undefs, alive := true, addr := none, exposed := false, born := 0,
     died := none, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
-def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The blocks below `N` are small, aligned to a divisor of 256 and
 unplaced. -/

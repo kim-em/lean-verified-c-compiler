@@ -367,7 +367,7 @@ def unitGc : Program where
 def LGc : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitGc] }
 def actGc : Act := Act.start 0 (fd "main" .external .external (some gcMain)) gcMain
 def gcFn : Block := blk0 .untyped 1 1 (.function (some 0) "g") .unit none false
-def mGc : Mem := { blocks := fun b => if b = 2 then some gcFn else none, next := 5, clock := 1, retMasks := [],
+def mGc : Mem := { blocks := fun b => if b = 2 then some gcFn else none, next := 5, clock := 1, retMasks := [], handoffViews := [],
                    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mGc_small : SemTestsR1.Small mGc := by

@@ -59,7 +59,7 @@ theorem step_putcharWait {L : Linked} {E : EnvSpec} {log : List Event} {cv : Bit
       (∃ ev, l = some ev ∧ s = .envWrong) ∨
       ∃ r ops m₂ v fp e', l = some (.extRet (some (.mk 32 r)) ops) ∧ PutcharRet cv r ops ∧
         OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic (some (.mk 32 r)) m₂ v ∧
-        PlugRet e (.hole fp) (.val v fp.settleCall) e' ∧ s = .expr e' c k a stk m₂ := by
+        PlugRet e (.hole fp) (.val v fp.settleCall) e' ∧ s = .expr e' c k a stk m₂.popView := by
   cases hs with
   | envIdle => exact .inl ⟨rfl, rfl⟩
   | envBad => exact .inr (.inl ⟨_, rfl, rfl⟩)
@@ -137,7 +137,7 @@ theorem callStep_external {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
       Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' ∧
       valsOf kids = some (.ptr p :: vs, fps) ∧
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m abis ∧
-      l = some (.extCall sym abis sp) ∧ s = .wait (.pending sym abis [] fty.ret e' c k a :: stk) (m.bindExt sym h t knr) := by
+      l = some (.extCall sym abis sp) ∧ s = .wait (.pending sym abis [] fty.ret e' c k a :: stk) (m.bindExt sym h t knr).pushView := by
   cases hs with
   | internal hp hv _ hn hb _ hk =>
     obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb

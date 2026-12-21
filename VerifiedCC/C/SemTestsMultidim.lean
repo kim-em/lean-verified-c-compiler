@@ -382,7 +382,7 @@ def twoObj : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 fxLong 8 8 (.object true) .unit none false)
       else if b = 1 then some (blk0 (fixTy mat) 24 16 (.object true) .unit none false) else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false,
-    ambNext := 6 }
+    ambNext := 6, handoffViews := [] }
 
 /-- **The decay of a row through an unresolved ambiguous pointer steps,
 and keeps the ambiguity (c17-108)**: the row `*p` is the upper candidate's

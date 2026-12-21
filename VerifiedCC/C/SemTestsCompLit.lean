@@ -119,6 +119,7 @@ open VerifiedCC.C.SemTestsJump (actF kOuter sx cn fBody inner)
 
 /-! ### Compound literals -/
 
+
 /-- The hold of a literal's one store (`Red.litHold`): its value fills
 its slot. -/
 theorem hold1 {X : Ctx} {x : String} {ty : QualType} {path : Array SubobjectStep} {e : Ast.Expr} {v : Val}
@@ -596,7 +597,7 @@ def twTy : QualType := .mk (.composite 0) {} none
 def XT : Ctx := { L := LT, act := actOf twTy }
 def twBlk : Block := litBlk twTy 12 (fun j => if j = 0 then .int 120 else .undef) true LT
 def twMem : Mem :=
-  { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `(struct tw){.tag = 'x', .w = L"a"}`, the string step of `w`: a wide
