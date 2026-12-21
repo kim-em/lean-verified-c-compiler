@@ -775,4 +775,62 @@ def storedFakeRoot : Ast.Expr :=
 theorem stored_fake_root_lvRepr : lvRepr storedFakeRoot = true := by decide +kernel
 theorem stored_fake_root_repr : MemberRepr unionObj 0 0 storedFakeRoot = false := by decide +kernel
 
+/-! ### #1034's `((struct T *)&s)->d`, admitted since #599's C2
+
+For `struct S { char c; int i; } s` and `struct T { char d; int j; }`
+(the same layout), the intake admits `((struct T *)&s)->d` since C2
+(`Slice.memberPun`: `C.ptrRoot (&s)`). The member step is defined
+(`Red.member`: whether the member may be accessed is decided by the
+access; no `struct T` is there, which C17 6.5.2.3p4 leaves undefined and
+`c17-35` defines), and the byte read is a character-type access, which
+6.5p7 permits to `s.c`. `C.MemberRepr` keeps the flag, the path's root
+composite being `struct T`, not the declared `struct S`: a completeness
+limit, which matters only beside an overlapping write of another size
+(refused, `slice.pun-unseq`). -/
+
+def s1034Comp : Composite :=
+  { tag := some "S", isUnion := false,
+    members := #[{ name := some "c", type := charTy, offset := 0, align := 1 },
+      { name := some "i", type := intTy, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def t1034Comp : Composite :=
+  { tag := some "T", isUnion := false,
+    members := #[{ name := some "d", type := charTy, offset := 0, align := 1 },
+      { name := some "j", type := intTy, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def s1034Ty : QualType := .mk (.composite 0) {} none
+def t1034Ty : QualType := .mk (.composite 1) {} none
+def s1034Decl : DeclTy := .declared { target := T, unit := 0, comps := #[s1034Comp, t1034Comp], enums := #[], type := s1034Ty }
+def s1034Blk : Block := Mem.setBytes (blk0 s1034Decl 8 4 (.object true) .unit none false .undef) 0
+  ((bytesOfInt 8 7).map .int)
+/-- A declared `struct S s` with `s.c = 7` (and `s.i = 0`). -/
+def s1034Mem : Mem := (mem1 (blk0 s1034Decl 8 4 (.object true) .unit none false .undef)).update 0 s1034Blk
+
+/-- `((struct T *)&s)->d`. -/
+def pun1034 : Ast.Expr :=
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf (ex (.var (.global "s")) s1034Ty)) (pTy s1034Ty)) true false []) (pTy t1034Ty)
+  ex (.member (ex (.deref cast false) t1034Ty) 1 0) charTy
+
+theorem pun1034_lvRepr : lvRepr pun1034 = true := by decide +kernel
+/-- The flag is kept: `struct T` is not the declared type. -/
+theorem pun1034_repr : MemberRepr s1034Mem 0 0 pun1034 = true := by decide +kernel
+
+theorem pun1034_load_byte :
+    Mem.Load s1034Mem (.int 1 true) 1 (.blk 0 0) 0 0 s1034Mem (.int 7) := by
+  refine .mk (blk := s1034Blk) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
+  have hb : Mem.getBytes s1034Blk 0 (Chunk.int 1 true).size = [.int 7] := by decide
+  have hv : (Val.int 7) = .int (intOfBytes true [7]) := by decide
+  rw [hb, hv]
+  exact .int (.other (fun _ _ h => nomatch h) .nil) rfl
+
+/-- The read steps (no `.wrong`), giving `s.c`'s value, its touch
+flagged (`pun1034_repr`). -/
+theorem pun1034_load_steps :
+    Red X (.op (.conv .lvalue pun1034 false false []) charTy [.loc (.blk 0 0) []])
+      s1034Mem (.val (.int 7) [⟨false, 0, 0, 1, false, false, true, .plain⟩]) s1034Mem := by
+  have h := Red.load (X := X) (e := pun1034) (cst := false) (fe := false) (rp := []) (ty := charTy)
+    (fp := []) rfl rfl (.ofLoad pun1034_load_byte (by simp)) ?_
+  · rw [pun1034_repr] at h; exact h
+  · rw [pun1034_repr]; unfold WriteClash; simp
+
 end VerifiedCC.C.SemTestsMemberRepr

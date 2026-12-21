@@ -4994,6 +4994,70 @@ effective-type rules (6.5p6). A raw dereference
 (`*(unsigned char *)&g.i`) keeps `lvRepr`'s flag. `MemberRepr` is never
 `true` where `lvRepr` is `false` (`Frontend.MemberReprFacts`), so this only
 removes conflicts (tests: `C/SemTestsMemberRepr.lean`). <a id="c17-171"></a>*More defined than C17 (6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6): forbids* treating as undefined an unsequenced pair of a byte-sized (`Touch.Same`'s one-byte clause) access through a member path reached through a converted pointer and an overlapping access to a wider object, one of the two a write, in four cases. (a) Where the path's block has no declared type or none available (C17's effective type, 6.5p6, may make the bytes another object's, a member array may be indexed past its bound, as `c17-98` already allows for a declared object, or the aggregate may not be there, as `c17-35` does). (b) For a declared object, where the composite is matched by its index in the block's unit's table (`ObjType.comps`), a composite of another unit with that index whose path the layout holds (an aggregate designation `c17-35` covers). (c) For a declared object, where the path starts from a pointer read from an object, or at the address or the decay of a member reached through such a pointer, however that pointer's value was formed: by arithmetic that left a member array within the object (the formation `c17-98` already defines), or through a member designation of an aggregate that is not there (6.5.2.3p4; the designation `c17-35` covers). With `union u { int i; unsigned char c; } g`, `struct F { unsigned char b; }` and `struct A { unsigned char b[1]; }`: `((union u *)&p->b)->c` for `struct F *p = (struct F *)&g.i`, `((union u *)p->b)->c` for `struct A *p = (struct A *)&g.i`, and `((union u *)p)->c` for `unsigned char *p = &((struct F *)&g.i)->b`, each unsequenced with `g.i = 1` (`SemTestsMemberRepr.loaded_addr_root_repr`, `loaded_decay_root_repr`, `stored_fake_root_repr`). A pointer read from an object carries no record of how its value was formed, so only subobject provenance can tell these apart; the same designation written inline, `((union u *)&((struct F *)&g.i)->b)->c`, keeps the flag (`fake_root_repr`). (d) For a declared object declared `register`, which the semantics does not tell apart from another (it records no storage class), where the path starts from the decay of a member array, which C17 leaves undefined (6.3.2.1p3, 6.7.1p6 and its footnote) and `c17-19` defines: `((union U *)g.a)->c` and `((union U *)&g.a->b)->c` for `register union U { int i; unsigned char c; struct S a[1]; } g`, each unsequenced with `g.i = 1` (the intake refuses these spellings, as GCC does).
+
+*`slice.pun` and member chains* (since #599's C2, ledger 182 (a)). The
+intake admits an access through a type-changing conversion whose member
+path the semantics recognises, by the semantics' own functions
+(`Slice.memberPun`): `*q` with `C.addrPath q` (expat's
+`((const struct normal_encoding *)enc)->type[i]`) and a member of `*q`
+with `C.ptrRoot q` (the operand `*q`, of a structure or union type,
+with `C.ptrRoot q` too; its own touches are flagged whatever its
+classification, `C.aggTouches`). Where the block's declared layout holds
+the path, `C.MemberRepr` clears the flag. Where it does not, the access
+is undefined in C17 (6.5.2.3p4: no such aggregate there) or falls under
+one of `C.MemberRepr`'s completeness limits, and then designates a
+declared byte scalar Y. The flag changes an outcome only through
+`Touch.Same`'s one-byte clause, a conflict with an overlapping touch of
+another size, one of the two a write. The intake keeps out every such
+pair C17 defines, by this argument:
+
+1. **No wider scalar overlaps Y outside a union.** In storage reached
+   with no union member and no dereference, a scalar wider than a byte
+   is a distinct object of another block or of other bytes; only Y
+   itself or an aggregate containing it shares Y's bytes, and an
+   unsequenced write to either with the access is undefined in C17 too
+   (6.5p2; a structure assignment modifies each member).
+2. **The writes that may share Y's bytes are refused beside the
+   access.** A write, other than at the root, through a union member or
+   a dereference (`Expr.mayOverlap`: `FullFacts.riskyWrite`) in the same
+   full expression as an access admitted only by `memberPun`
+   (`FullFacts.pun2`: a byte, or an aggregate such as the `struct T`
+   operand `((struct S *)&g)->t` of `((struct S *)&g)->t.c`, whose own
+   member is not checked again) is refused, `slice.pun-unseq`
+   (`Slice.fullChecks`): `(*q = 1) + ((struct ne *)p)->type[0]` and
+   `(*q = 1) + ((struct ne *)&g)->type[0]` with `union U { int i; struct
+   ne s; } g`, `q` designating `g.i` (tests/intake/reject/pun-unseq-loaded.c,
+   pun-unseq-inline.c, and pun-unseq-nested.c for `->t.c`). No member
+   of a union is selected there, so `slice.union-unseq` does not apply.
+   The access is itself a write through a dereference when it is not at
+   the root, so it is refused even with no other write
+   (`x = (((struct ne *)p)->type[0] = 1)`, conservatively).
+3. **The root's own store is sequenced.** The store of an assignment at
+   the root of the full expression is sequenced after the value
+   computations of its operands (6.5.16p3), and `Red.assign`'s check
+   (`WriteClash`) reads only their unsettled writes, which are nested
+   writes and so under step 2. The same holds for a compound assignment
+   at the root (6.5.16.2p3: its read of the left operand is checked
+   against the right operand's accesses by `CompoundNoConflict`, whose
+   writes are nested) and for `++` and `--` at the root, which have no
+   other operand (6.5.2.4p2, 6.5.3.1p2).
+
+This relies on `Expr.mayOverlap` flagging every write that may share
+bytes with a distinct object, and on `C.addrPath` and `C.ptrRoot`
+recognising only what `C.MemberRepr` reads: relaxing either, or the
+`slice.pun-unseq` refusal, requires re-checking the other. It does not
+rely on `slice.union-unseq`. It covers the accesses of one full
+expression only: an address formed through `memberPun` that escapes it
+(under `&`, through an array's decay, or stored in a pointer object)
+and is dereferenced later is outside this argument, and belongs to the
+class *a member reached through a converted pointer*, whose
+member-aware accesses are #455. A tracked instance is
+`unsigned char *p = &((struct S *)&g)->c;` followed by
+`(*q = 1u) + *p`, with `union U { unsigned i; struct S s; } g` and `q`
+designating `g.i`: `*p` keeps its representation flag, a spurious
+conflict with the store (tests/intake/accept/pun-member-escape.c; the
+typed-temporary spelling `struct S *s = (struct S *)&g;
+unsigned char *p = &s->c;` was admitted before #599's C2).
 This syntactic classification is a
 model rule, to be replaced by subobject provenance (ledger decision 52,
 after the C17-profile redesign). It is also conservative for a
@@ -15684,8 +15748,9 @@ refusal.
   reached through a converted pointer whose path the block's declared
   layout does not hold (since #599's C1,
   `C.MemberRepr` no longer flags `((union u *)&g.i)->c`, which
-  6.7.2.1p16 makes designate `g.c`; the intake still refuses that byte
-  member access, `slice.pun`, until C2, ledger 182 (a); the conversion
+  6.7.2.1p16 makes designate `g.c`; since C2 the intake admits that
+  byte member access past `slice.pun` (*`slice.pun` and member chains*),
+  and `slice.union-addr` refuses the address `&g.i` it starts from; the conversion
   alone is in since #361's P2, which removed `Slice.checkBackCast`): any pointer
   spelling other than the listed ones (conditional arms, pointer
   arithmetic, and the rest) is classified conservatively, pending
