@@ -577,6 +577,7 @@ theorem arity_address_premise : True := by
       expectEq (decide (ForeignFor units (commonThenFn none) [] "__vcc_env_ret")) false
       expectEq (decide (ForeignFor units (commonThenFn (some 7)) [] "__vcc_env_ret")) false
       expectEq (decide (ForeignFor units (commonThenFn (some 0)) [] "__vcc_env_ret")) true
+      -- Owed (settled item 32): whichever of #752 and #1119 lands second replaces this with the emitted `Component.mentions` check (`f` absent for `(void)&f`, present for a stored `&f`).
       match compileObj opts p with
       | .error (.rejected rs) => expectEq ((rs.toList.map (·.id)).eraseDups) ["slice.type"]
       | .error e => throw (.error .missing s!"compileObj fails otherwise: {reprStr e}")
