@@ -1041,10 +1041,10 @@ place applied to the row's units, its world and a fact, the same for both
 with the same arguments, `TrackerTheorems/Statements.lean`: those,
 `Common`, the contracts, the world and the fact are what a reader
 trusts), with each `program` its `ast` module's and `W` the row's `world`
-module's `world` (or `{}`), whose start is hosted, whose `libc` is the
-row's and which fits the units (by `decide`); FACT is `Common.Says W
-(Common.Piece SEP K S)` with literal arguments and a non-empty S, or that
-and `Common.Exits W N`; a proved row names its `math` module, whose import
+module's `world` (or `{}`), whose start is `.main` and whose `libc` is
+the row's (that it fits the units, `Common.WorldFits`, is a conjunct the
+proof proves); FACT is `Common.Says W (Common.Piece SEP K S)` with literal
+arguments and a non-empty S; a proved row names its `math` module, whose import
 closure has none of the semantics, and its `fact`, a theorem declared
 there that both proofs use, as written (`RUN.mono (Common.says_of_outcome
 _ fact)`); and each proof a theorem whose declared type is that

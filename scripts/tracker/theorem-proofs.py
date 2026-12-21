@@ -17,23 +17,21 @@ whose program modules are generated: theoremunits.py), that:
   programs, in order, each `program` declared in its module;
 - W is the row's `world` module's `world` (declared there), or `{}`
   without one;
-- the world's start is a hosted one (`.main`, `.argv`), the only kind the
-  environment takes so far, and the row's programs.toml row is run
-  (`run = true`, since its measured run starts at `main`);
-- the world's `libc` is the row's resolved `libc`;
-- the world fits the units (`WORLD_FITS`, evaluated by the kernel with
-  `decide`);
+- the world's start is `.main`, the only start so far, and the row's
+  programs.toml row is run (`run = true`, since its measured run starts at
+  `main`);
+- the world's `libc` is the row's resolved `libc` (whether the world fits
+  the units, `Common.WorldFits`, is a conjunct of `CSpecOf`, which the
+  row's proof proves);
 - FACT is `Common.Says W (Common.Piece SEP K S)`, with literal arguments
-  and a non-empty S, or `fun b => Common.Says W (Common.Piece SEP K S) b ∧
-  Common.Exits W N b` with a literal N;
+  and a non-empty S;
 - for a row with `math` and `fact` (required with `proofs`): the math
   module's import closure holds no module of the semantics
   (`VerifiedCCSpec`, `VerifiedCC`, `Main`, `VerifiedCCLogic`,
   `TrackerTheorems.Logic`, `LeanCFrontend.Interp`); `NAMESPACE.FACT` is a
   theorem declared in the math module; and each proof is, as written,
-  `RUN.mono (Common.says_of_outcome … NAMESPACE.FACT)` (for the `Exits`
-  form, `Common.says_exits_of_outcome`), so the fact the page shows is the
-  math module's;
+  `RUN.mono (Common.says_of_outcome … NAMESPACE.FACT)`, so the fact the
+  page shows is the math module's;
 - each proof is a theorem whose own declared type is exactly its
   statement (the constant itself, not a term that elaborates against it),
   depending on the standard axioms only (`propext`, `Classical.choice`,
@@ -75,16 +73,12 @@ WORLD = f"{C}.World"
 WORLD_START = f"{C}.World.start"
 WORLD_LIBC = f"{C}.World.libc"
 LIBFN = f"{C}.LibFn"
-# The hosted starts; `.call` (a library row's) is not taken yet.
-HOSTED_STARTS = [f"{C}.Start.main", f"{C}.Start.argv"]
-# The decidable check that the world fits the units: `WORLD_FITS UNITS W`.
-WORLD_FITS = f"{C}.WorldFitsUnits"
+# The starts the checker takes: `Common.Start` has `.main` only so far.
+STARTS = [f"{C}.Start.main"]
 SAYS = f"{C}.Says"
-EXITS = f"{C}.Exits"
-# `Common.Piece` lives in TrackerTheorems/Text.lean, re-exported by Common.
-PIECES = ["TrackerTheorems.Text.Piece", f"{C}.Piece"]
+# `Common.Piece` is an `export` alias of TrackerTheorems/Text.lean's.
+PIECES = ["TrackerTheorems.Text.Piece"]
 SAYS_OF = f"{C}.says_of_outcome"
-SAYS_EXITS_OF = f"{C}.says_exits_of_outcome"
 # The import closure of a math module holds none of these (section 10.1):
 # a module with one of the roots, or under one of the prefixes.
 IMPURE_ROOTS = ["VerifiedCCSpec", "VerifiedCC", "Main", "VerifiedCCLogic"]
@@ -128,11 +122,6 @@ def natLit? (e : Expr) : Option Nat :=
            (match e.appFn!.appArg!.consumeMData with | .lit (.natVal n) => some n | _ => none)
          else none
 
-/-- A numeral, or the negation of one. -/
-def intLit? (e : Expr) : Bool :=
-  let e := e.consumeMData
-  (natLit? e).isSome || (e.isAppOfArity ``Neg.neg 3 && (natLit? e.appArg!).isSome)
-
 def pieceOK (pieces : List Name) (e : Expr) : Bool :=
   let e := e.consumeMData
   pieces.any (e.isAppOfArity · 3) &&
@@ -141,25 +130,10 @@ def pieceOK (pieces : List Name) (e : Expr) : Bool :=
     (natLit? e.appFn!.appArg!).isSome &&
     (match e.appArg!.consumeMData with | .lit (.strVal s) => s ≠ "" | _ => false)
 
-/-- Which hosted form `fact` is, about the world `W`: `some false` for
-`Says W piece`, `some true` for `fun b => Says W piece b ∧ Exits W n b`,
-`none` for neither. -/
-def factForm (says exits : Name) (pieces : List Name) (W fact : Expr) : Option Bool :=
+/-- Whether `fact` is `Says W piece`, the piece with literal arguments. -/
+def factOK (says : Name) (pieces : List Name) (W fact : Expr) : Bool :=
   let fact := fact.consumeMData
-  if fact.isAppOfArity says 2 && fact.appFn!.appArg!.consumeMData == W && pieceOK pieces fact.appArg! then
-    some false
-  else match fact with
-    | .lam _ _ body _ =>
-      let body := body.consumeMData
-      if body.isAppOfArity ``And 2 then
-        let l := body.appFn!.appArg!.consumeMData
-        let r := body.appArg!.consumeMData
-        if l.isAppOfArity says 3 && l.appArg!.consumeMData == .bvar 0 && l.appFn!.appFn!.appArg!.consumeMData == W
-            && pieceOK pieces l.appFn!.appArg! && r.isAppOfArity exits 3 && r.appArg!.consumeMData == .bvar 0
-            && r.appFn!.appFn!.appArg!.consumeMData == W && intLit? r.appFn!.appArg! then some true
-        else none
-      else none
-    | _ => none
+  fact.isAppOfArity says 2 && fact.appFn!.appArg!.consumeMData == W && pieceOK pieces fact.appArg!
 
 def impure (roots prefixes : List Name) (m : Name) : Bool :=
   roots.contains m.getRoot || prefixes.any (·.isPrefixOf m)
@@ -174,7 +148,7 @@ def probe_text(row, k, ast_modules, imports, first, world_module, libc, fact, ch
     one, printing PROBE-OK, or PROBE-FAIL and the reason. `first`, for the
     machine-code statement, is the row's C statement, whose units, world
     and fact it must state too. `check_world`: whether to check the world
-    (its start, libc and fit), once per row."""
+    (its start and libc), once per row."""
     ns = row["namespace"]
     stmt, template = row["statements"][k], TEMPLATES[k]
     proof = row["proofs"][k] if row["proofs"] else None
@@ -192,20 +166,13 @@ def probe_text(row, k, ast_modules, imports, first, world_module, libc, fact, ch
     libc_list = ", ".join(f"{LIBFN}.{x}" for x in libc)
     check_part = ""
     if check_world:
-        check_part = f"""  -- The world: a hosted start, the row's libc, and fitting the units.
+        check_part = f"""  -- The world: its start `.main`, and the row's libc.
   let st ← liftTermElabM <| withTransparency .all <| whnf (mkApp (mkConst `{WORLD_START}) W)
-  unless {lean_names(HOSTED_STARTS)}.any (st.getAppFn.isConstOf ·) do
-    throwError "PROBE-FAIL the world's start is not a hosted one (.main or .argv): a library-call world is not taken yet"
+  unless {lean_names(STARTS)}.any (st.getAppFn.isConstOf ·) do
+    throwError "PROBE-FAIL the world's start is not .main, the only start taken so far"
   let want ← liftTermElabM do instantiateMVars (← Term.elabTermAndSynthesize (← `(([{libc_list}] : List {LIBFN}))) none)
   unless (← liftTermElabM (withTransparency .all (isDefEq (mkApp (mkConst `{WORLD_LIBC}) W) want))) do
     throwError "PROBE-FAIL the world's libc is not the row's ({', '.join(libc)})"
-  unless env.contains `{WORLD_FITS} do throwError "PROBE-FAIL there is no {WORLD_FITS} to decide"
-  let fitsTy := mkApp2 (mkConst `{WORLD_FITS}) units W
-  let inst ← liftTermElabM <| synthInstance (mkApp (mkConst ``Decidable) fitsTy)
-  let pf := mkApp3 (mkConst ``of_decide_eq_true) fitsTy inst
-    (mkApp2 (mkConst ``Eq.refl [Level.one]) (mkConst ``Bool) (mkConst ``Bool.true))
-  try liftCoreM <| addDecl (.thmDecl {{ name := `TheoremProbe.fits, levelParams := [], type := fitsTy, value := pf }})
-  catch _ => throwError "PROBE-FAIL the world does not fit the units ({WORLD_FITS}, by decide)"
 """
     units_part = "".join(
         f"""  unless us[{i}]!.isConst && us[{i}]!.constName!.getString! == "program"
@@ -228,7 +195,7 @@ def probe_text(row, k, ast_modules, imports, first, world_module, libc, fact, ch
             f_name = f"{ns}.{fact}"
             proof_part += f"""  let pv := t.value.consumeMData
   let pas := pv.getAppArgs
-  let lemma := if exitsForm then `{SAYS_EXITS_OF} else `{SAYS_OF}
+  let lemma := `{SAYS_OF}
   unless pv.getAppFn.isConstOf `{MONOS[k]} && pas.size ≥ 2 &&
       (let h := pas[pas.size - 2]!.consumeMData
        h.getAppFn.isConstOf lemma && h.getAppNumArgs ≥ 1 && h.appArg!.consumeMData.isConstOf `{f_name}) do
@@ -244,8 +211,6 @@ def probe_text(row, k, ast_modules, imports, first, world_module, libc, fact, ch
     axioms = f"#print axioms {p}\n" if p else ""
     imps = "".join(f"import {m}\n" for m in ["Lean"] + imports)
     return f"""{imps}{HELPERS}
--- The kernel's check of the world's fit is made here, not deferred.
-set_option Elab.async false
 open Lean Elab Command Meta in
 run_cmd do
   let env ← getEnv
@@ -262,8 +227,8 @@ run_cmd do
   let W := v.getAppArgs[1]!.consumeMData
   let some us := TheoremProbe.listElems units | throwError "PROBE-FAIL the statement's units are not a list as written"
   unless us.length == {len(ast_modules)} do throwError "PROBE-FAIL the statement has {{us.length}} units, and the row {len(ast_modules)}"
-{units_part}{world_part}  let some exitsForm := TheoremProbe.factForm `{SAYS} `{EXITS} {lean_names(PIECES)} W v.getAppArgs[2]! |
-    throwError "PROBE-FAIL the statement's fact is not {SAYS} W ({PIECES[0]} SEP K S), with literal arguments and a non-empty S, or that and {EXITS} W N"
+{units_part}{world_part}  unless TheoremProbe.factOK `{SAYS} {lean_names(PIECES)} W v.getAppArgs[2]! do
+    throwError "PROBE-FAIL the statement's fact is not {SAYS} W ({PIECES[0]} SEP K S), with literal arguments and a non-empty S"
 {check_part}{first_part}{fact_part}{proof_part}  logInfo "PROBE-OK"
 {axioms}"""
 
