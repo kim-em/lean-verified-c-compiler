@@ -12,16 +12,23 @@ The facts the simulation of `C.CallStep.internalVa` by `Lc`'s
 `CallStep.internal` with a variadic entry (`IR.VaEntry.va`) needs
 (varargs-defs 1a-i-L):
 
-* `snapLens_sliceQ`, `snapLens_fltQ`, `argList_snap`: the types of a
-  typed call's arguments have no variable length, so C's snapshot of
-  them (`C.snapLens`) is the identity: the trailing types C lays out are
-  the ones the call's signature records (`Sig.vaTys`);
-* `argsOK_take`: the named arguments of a variadic call agree with the
-  parameters as a call that is not variadic does (`C.ArgsOK`);
-* `compatTy_fun_variadic`: a function type compatible with a prototyped
-  variadic one is prototyped and variadic, with as many parameters (C17
-  6.7.6.3p15);
-* `pw_take`: a pointwise relation holds of the prefixes.
+* `snapLens_cslice`, `snapLens_elem`, `snapLens_sliceQ`,
+  `snapLens_fltQ`, `argList_snap`: the types of a typed call's arguments
+  have no variable length, so C's snapshot of them (`C.snapLens`) is the
+  identity: the trailing types C lays out are the ones the call's
+  signature records (`Sig.vaTys`);
+* `argsOK_take`, `pw_take`: the named arguments of a variadic call agree
+  with the parameters as a call that is not variadic does (`C.ArgsOK`);
+* `paramsCompatIn_length`, `compatTy_fun_variadic`: a function type
+  compatible with a prototyped variadic one is prototyped and variadic,
+  with as many parameters (`C.funCompatIn`);
+* `mapM_append_some`, `sigOf?_prefix`, `call_sigFits_va`,
+  `typed_params_length`, `callDefOK_va`, `vaTys_eq`, `func_va_some`,
+  `sigFits_vaTys`: the call's signature fits the definition's lowering
+  (`IR.SigFits`), its trailing types are the ones C lays out, and the
+  lowering records C's offsets past the named parameters;
+* `setAt_ext`, `vaInstall_ext`, `memEq_vaEntry`: C's entry memory is
+  `Lc`'s up to the environment's definitions (`C.Mem.MemEq`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -103,7 +110,9 @@ theorem snapLens_fltQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualTyp
   rw [ht]; rfl
 
 /-- **The arguments of a typed call have no variable length**, at
-either flag: C's snapshot of their types is the identity. -/
+either flag: C's snapshot of their types is the identity. This is the
+current slice, which has no variably modified type (`slice?` refuses
+them); a slice with them would need the snapshot in `Sig.vaTys`. -/
 theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
     Typed.argList X es qs fl = true → ∀ x ∈ es, C.snapLens a m x.ty.ty = x.ty.ty
   | _, [], [], _, x, hx => by cases hx
@@ -146,12 +155,6 @@ theorem pw_take {α β : Type} {R : α → β → Prop} : ∀ {l : List α} {r :
   | _, _, _ + 1, .nil => .nil
   | _, _, n + 1, .cons h hs => .cons h (pw_take n hs)
 
-theorem pw_drop {α β : Type} {R : α → β → Prop} : ∀ {l : List α} {r : List β} (n : Nat), Pw R l r →
-    Pw R (l.drop n) (r.drop n)
-  | _, _, 0, h => h
-  | _, _, _ + 1, .nil => .nil
-  | _, _, n + 1, .cons _ hs => pw_drop n hs
-
 /-! ### Compatible variadic types -/
 
 theorem paramsCompatIn_length {R : Nat → Nat → Bool} {E : C.EnumCmp} :
@@ -164,7 +167,8 @@ theorem paramsCompatIn_length {R : Nat → Nat → Bool} {E : C.EnumCmp} :
   | _ :: _, [], h => by simp [C.paramsCompatIn] at h
 
 /-- **A function type compatible with a prototyped variadic one** is
-prototyped and variadic, with as many parameters (C17 6.7.6.3p15). -/
+prototyped and variadic, with as many parameters (`C.funCompatIn`; C17
+6.7.6.3p15 for a declarator that is not a definition). -/
 theorem compatTy_fun_variadic {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
     (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.variadic = true) (hp : f.prototyped = true) :
     g.prototyped = true ∧ g.variadic = true ∧ g.params.length = f.params.length := by
@@ -216,9 +220,10 @@ theorem sigOf?_prefix {T : Target} {fl : Bool} {r : QualType} {ps qs : List Qual
     simp [ht]
 
 /-- **A call into a variadic definition fits it** (`IR.SigFits`): the
-call passes its arguments at the type `Slice.callType`, the
-definition's named parameters then the trailing arguments' types, whose
-signature starts with the definition's. -/
+call passes its arguments at the type `Slice.callType`, the call type's
+named parameters then the trailing arguments' types, whose signature
+starts with the call type's prototype's, the definition's
+(`sigOf?_compatIn`). -/
 theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {x : Nat × Nat × Nat}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
@@ -258,34 +263,10 @@ theorem typed_params_length {fl : Bool} {P : Program} {d : FunctionDecl} {body :
     simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at ht
     simpa using congrArg List.length ht.1.1.1.1.1.1.1.2
 
-/-! ### The entry's memory, up to the environment's definitions -/
-
-theorem setAt_ext {d} (m : C.Mem) (b off : Nat) (bs : List C.AByte) :
-    (m.setAt b off bs).withExt d = (m.withExt d).setAt b off bs := by
-  unfold C.Mem.setAt
-  cases h : m.blocks b with
-  | none => simp only [show (m.withExt d).blocks b = none from h]
-  | some blk => simp only [show (m.withExt d).blocks b = some blk from h]; rfl
-
-theorem vaInstall_ext {d} (R O : Nat) (lay : List C.VaSlot) :
-    ∀ m : C.Mem, (m.vaInstall R O lay).withExt d = (m.withExt d).vaInstall R O lay := by
-  induction lay with
-  | nil => intro m; rfl
-  | cons x r ih =>
-    intro m
-    obtain ⟨pl, bs, arg, gp, fp, ovf⟩ := x
-    cases pl with
-    | reg off =>
-      simp only [C.Mem.vaInstall]
-      rw [ih, ← setAt_ext]; rfl
-    | ovf off =>
-      simp only [C.Mem.vaInstall]
-      rw [ih, ← setAt_ext]; rfl
-
-/-- **A direct call of a variadic definition** has the definition's
-type, a prototype (the type a call without one passes its arguments at,
-`Slice.callType`, is not variadic, so not compatible with the
-definition's, C17 6.7.6.3p15). -/
+/-- **A direct call of a variadic definition** is into one with a
+prototype: `Slice.callType` is never variadic (`callType_variadic`), so
+the alternative of `Slice.CallDefOK` that enters the definition at it
+does not apply to a variadic one. -/
 theorem callDefOK_va {d : FunctionDecl} {fty : FunType} {cargs : Array Expr} (h : Frontend.Slice.CallDefOK d fty cargs)
     (hv : d.type.variadic = true) : d.type.prototyped = true := by
   rcases h with ⟨hp, -⟩ | ⟨b, -, hc⟩
@@ -320,6 +301,35 @@ theorem func_va_some {fl : Bool} {P : Program} {d : FunctionDecl} {body : Functi
   simp only [vaOf, hdv, ↓reduceIte, hx] at h
   injection h with h; exact h.symm
 
+/-- A variadic entry's fit ignores the call's trailing types. -/
+theorem sigFits_vaTys {va : Option (Nat × Nat × Nat)} {f s : Sig} (hv : va.isSome = true)
+    (h : SigFits va f { s with vaTys := [] }) : SigFits va f s := by
+  unfold SigFits at h ⊢; simp only [hv, ↓reduceIte] at h ⊢; exact h
+
+/-! ### The entry's memory, up to the environment's definitions -/
+
+theorem setAt_ext {d} (m : C.Mem) (b off : Nat) (bs : List C.AByte) :
+    (m.setAt b off bs).withExt d = (m.withExt d).setAt b off bs := by
+  unfold C.Mem.setAt
+  cases h : m.blocks b with
+  | none => simp only [show (m.withExt d).blocks b = none from h]
+  | some blk => simp only [show (m.withExt d).blocks b = some blk from h]; rfl
+
+theorem vaInstall_ext {d} (R O : Nat) (lay : List C.VaSlot) :
+    ∀ m : C.Mem, (m.vaInstall R O lay).withExt d = (m.withExt d).vaInstall R O lay := by
+  induction lay with
+  | nil => intro m; rfl
+  | cons x r ih =>
+    intro m
+    obtain ⟨pl, bs, arg, gp, fp, ovf⟩ := x
+    cases pl with
+    | reg off =>
+      simp only [C.Mem.vaInstall]
+      rw [ih, ← setAt_ext]; rfl
+    | ovf off =>
+      simp only [C.Mem.vaInstall]
+      rw [ih, ← setAt_ext]; rfl
+
 /-- **The memory of a variadic entry, up to the environment's
 definitions**: C's areas and layout after its binding (on `Lc`'s memory
 with C's `extDefs`) are `Lc`'s (`IR.vaAlloc`). -/
@@ -336,10 +346,5 @@ theorem memEq_vaEntry (m : C.Mem) (e : String → Option (Nat × Ast.FunType × 
       ((IR.vaAlloc m osz).1.vaInstall (IR.vaAlloc m osz).2.1 (IR.vaAlloc m osz).2.2 lay).withExt e := by
     rw [vaInstall_ext]; rfl
   rw [h]; rfl
-
-/-- A variadic entry's fit ignores the call's trailing types. -/
-theorem sigFits_vaTys {va : Option (Nat × Nat × Nat)} {f s : Sig} (hv : va.isSome = true)
-    (h : SigFits va f { s with vaTys := [] }) : SigFits va f s := by
-  unfold SigFits at h ⊢; simp only [hv, ↓reduceIte] at h ⊢; exact h
 
 end VerifiedCC.Proof.Lower
