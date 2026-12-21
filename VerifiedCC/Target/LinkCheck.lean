@@ -82,9 +82,10 @@ that the reader keeps, or a dynamic definition or PLT entry the reader
 adds (`Elf.File.rawSymbols`; a local one has `weak` false). `func` is an ELF type of a
 function (`STT_FUNC`, or a PLT entry), `obj` of an object (`STT_OBJECT`, or
 `STT_COMMON`: the ELF gABI's *Symbol Table* has an allocated common
-symbol keep its object type), and `notype` the ELF type of no type
-(`STT_NOTYPE`, an assembly label); a symbol of another type (such as
-`STT_TLS`) has none of the three. -/
+symbol keep the type `STT_COMMON`, and the reader classifies it as an
+object), and `notype` the ELF type of no type (`STT_NOTYPE`, an assembly
+label); a row of any other type the reader keeps (such as a
+processor-specific one) has none of the three. -/
 structure RawSym where
   name : String
   value : Nat

@@ -2035,10 +2035,13 @@ assumes of the other code in the process:
   (The image check's object-kind rule does add a refusal: a declared
   foreign function whose selected ELF symbol is not an `STT_FUNC` is
   made a function by its contract only if it is an `STT_NOTYPE`
-  (`RawSym.notype`); an `STT_OBJECT` or an allocated `STT_COMMON`, which
-  keeps its object type (ELF gABI, *Symbol Table*; #1068), global, weak
+  (`RawSym.notype`); an `STT_OBJECT` or an allocated `STT_COMMON` (the
+  ELF gABI's *Symbol Table* has it keep the type `STT_COMMON`, which the
+  reader classifies as an object; #1068), global, weak
   or a shared object's localised definition, `RawSym.obj`, is not, even
-  in an executable section, nor is a symbol of any other type.)
+  in an executable section, nor is a symbol of any other type. An
+  `STT_GNU_IFUNC` symbol never reaches this rule: the reader refuses a
+  global, weak or dynamic one and keeps no local one.)
   That makes its
   address a foreign function symbol's, which `ForeignRet` excludes as a
   return address: a call in's return address can equal the start of a

@@ -1030,30 +1030,38 @@ def kindFile (t : Nat) : Elf.File :=
   let f := alignFile 0x403010
   { f with symbols := f.symbols ++ [{ symAt "f" 0x401080 with size := 4, type := t }] }
 
-/-- `kindFile t`'s loader view, as the reader gives it. -/
+/-- `kindFile t`'s symbols as the reader gives them (`Elf.File.rawSymbols`),
+in `alignRaw`'s synthetic section view. -/
 def kindRaw (t : Nat) : RawImage :=
   { alignRaw with symbols := ((kindFile t).rawSymbols).toOption.getD [] }
 
-/-- With a contract for `int f(void)` (arity 0): whether `model`
-refuses `f` as no foreign function (`Problem.foreignMissing`), and the
-kind (`SymDef.func`) of the model's `f` when it builds one. -/
-def kindModel (t : Nat) : Bool × Option Bool :=
+/-- With a contract for `int f(void)` (arity 0), or with none when
+`contract` is false: whether `model` refuses `f` as no foreign function
+(`Problem.foreignMissing`), and the kind (`SymDef.func`) of the model's
+`f` when it builds one. -/
+def kindModel (t : Nat) (contract : Bool := true) : Bool × Option Bool :=
   let missing (ps : List Problem) := ps.any (· == .foreignMissing "f")
-  match model (kindFile t) (kindRaw t) [auxAligned] [{ name := "f", arity := 0 }] envRetL with
+  let foreign : List ForeignFn := if contract then [{ name := "f", arity := 0 }] else []
+  match model (kindFile t) (kindRaw t) [auxAligned] foreign envRetL with
   | .ok (ps, L) => (missing ps, (L.symbols.find? (·.name == "f")).map (·.func))
   | .error ps => (missing ps, none)
 
 /-- **Only a label of no type is made a function by its contract**
 (#1068): with the placement (executable `.text`) and the contract
 fixed, an `STT_NOTYPE` `f` is modelled as a function, as before, while an
-`STT_OBJECT` or an allocated `STT_COMMON` `f` (which keeps its object
-type, ELF gABI *Symbol Table*; GNU as `--elf-stt-common=yes`) stays an
-object and its contract is refused; an `STT_FUNC` `f` is a function. -/
+`STT_OBJECT` `f`, an `STT_COMMON` one (a synthetic final-image row: the
+ELF gABI's *Symbol Table* has an allocated common keep the type
+`STT_COMMON`, which the reader classifies as an object) and one of
+another type the reader keeps (13, processor-specific) are not, and
+their contract is refused; an `STT_FUNC` `f` is a function. Without the
+contract, an `STT_NOTYPE` `f` is no function. -/
 theorem contract_kind_by_type : True := by
   run_tac expectEq (kindModel Elf.STT_NOTYPE) (false, some true)
   run_tac expectEq (kindModel Elf.STT_FUNC) (false, some true)
   run_tac expectEq (kindModel Elf.STT_OBJECT) (true, some false)
   run_tac expectEq (kindModel Elf.STT_COMMON) (true, some false)
+  run_tac expectEq (kindModel 13) (true, some false)
+  run_tac expectEq (kindModel Elf.STT_NOTYPE (contract := false)) (false, some false)
   trivial
 
 /-! ### RELRO in the model (docs/design/CODE-MODELS.md, D5) -/

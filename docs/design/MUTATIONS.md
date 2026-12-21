@@ -1559,7 +1559,6 @@ and `bssOk_spec`) rejects their mutants.
 | `img-anchor-weak` | ImageCheck | place: a weak symbol of the unit may be an anchor | ImageTests `place_weak_anchor` | none |
 | `img-anchor-binding` | ImageCheck | place: a local anchor may match a global symbol of its name | ImageTests `place_local` | none |
 | `img-symtype-object` | ImageCheck | symTypeProblems: an object of ours may have any ELF type (STT_NOTYPE) | ImageTests `symtype_object` | none |
-| `img-contract-any-kind` | ImageCheck | modelWith: a contract makes a foreign symbol of any ELF type but a function's a function (#1068) | ImageTests `contract_kind_by_type` | not measured |
 | `dis-objdump-section` | Disasm | disasmErrors: objdump's rows of every section at the address are read, not the image's section's | ImageTests `disasm_other_section` | none |
 | `dis-objdump-bytes` | Disasm | disasmErrors: objdump's bytes are not compared with the image's | ImageTests `disasm_wrong_bytes` | none |
 
@@ -4826,10 +4825,6 @@ tell it from a walk per export; it is not tested.
 | `so-align-exec` | Target/Elf | sharedLayoutErrors: an executable's p_align must be a positive multiple of the page too | Target/ElfTests `shared_layout` | |
 | `so-locals-size` | Target/Elf | localCandidate: a shared object's local symbols of size 0 are in its loader view | Target/ElfTests `shared_locals` | |
 | `so-locals-type` | Target/Elf | localCandidate: a shared object's local labels of no type are in its loader view | Target/ElfTests `shared_locals` | |
-| `common-not-object` | Target/Elf | objType: an allocated STT_COMMON is not an object (#1068) | Target/ElfTests `common_is_object` | not measured |
-| `common-local-dropped` | Target/Elf | localCandidate: a local STT_COMMON is not in a shared object's loader view (#1068) | Target/ElfTests `common_is_object` | not measured |
-| `notype-static-lost` | Target/Elf | rawSymbols: a symbol-table row of no type is not marked notype (#1068) | Target/ElfTests `common_is_object` | not measured |
-| `notype-dyn-lost` | Target/Elf | dynDefSymbols: a dynamic row of no type is not marked notype (#1068) | Target/ElfTests `common_is_object` | not measured |
 | `so-locals-section` | Target/Elf | localCandidate: a local may run past the end of the section its index names | Target/ElfTests `shared_locals` | |
 | `so-locals-lower` | Target/Elf | localCandidate: a local may start before the section its index names | Target/ElfTests `shared_locals` | |
 | `so-locals-alloc` | Target/Elf | localCandidate: a local may lie in a section that is not allocated | Target/ElfTests `shared_local_sections` | |
@@ -8232,3 +8227,24 @@ Registered and run once on the PR.
 | `c2a-revealdead-unrecorded` | C/Mem | Mem.RevealDead.fresh: the revealed address is not recorded, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `own_unplaced_reads` | not measured |
 | `c2a-expose-noreveal` | C/Mem | ExposeFrags.fragDead: a dead block with no address is not revealed, so intByte stays none (a character read gives undef) | C/SemTestsLostFrag `ownU_expose` | not measured |
 | `c2a-allplaced-live` | C/Asm | Mem.AllPlaced: only the live blocks need an address, so an asm entry can leave a dead block unplaced | C/SemTestsAsm `asm_entry_places_dead` | not measured |
+
+## An allocated `STT_COMMON` is an object; only an `STT_NOTYPE` label is made a function (#1068)
+
+The reader classifies an `STT_OBJECT` or allocated `STT_COMMON` row as an
+object (`Elf.objType`, `RawSym.obj`) on its static, dynamic and
+localised paths, and marks an `STT_NOTYPE` row `RawSym.notype` on its
+static and dynamic paths; `ImageCheck.modelWith` makes a contract's
+symbol a function only for an `STT_FUNC` or `STT_NOTYPE` row. Each
+mutation in the table undoes one of these, as its Change column says.
+Registered on the PR, not yet run.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-contract-any-kind` | ImageCheck | modelWith: a contract makes a foreign symbol of any ELF type a function | ImageTests `contract_kind_by_type` | not measured |
+| `img-contract-not-obj` | ImageCheck | modelWith: a contract makes any symbol that is not an object a function (the rule before #1068) | ImageTests `contract_kind_by_type` | not measured |
+| `img-contract-uncontracted` | ImageCheck | modelWith: an `STT_NOTYPE` label is a function without a contract | ImageTests `contract_kind_by_type` | not measured |
+| `common-not-object` | Target/Elf | objType: an allocated STT_COMMON is not an object | Target/ElfTests `common_is_object` | not measured |
+| `common-local-dropped` | Target/Elf | localCandidate: a local STT_COMMON is not in a shared object's loader view | Target/ElfTests `common_is_object` | not measured |
+| `notype-static-lost` | Target/Elf | rawSymbols: a symbol-table row of no type is not marked notype | ImageTests `contract_kind_by_type` | not measured |
+| `notype-dyn-lost` | Target/Elf | dynDefSymbols: a dynamic row of no type is not marked notype | Target/ElfTests `common_is_object` | not measured |
+| `notype-dyn-broad` | Target/Elf | dynDefSymbols: a dynamic row of any type but a function's or an object's is marked notype | Target/ElfTests `common_is_object` | not measured |

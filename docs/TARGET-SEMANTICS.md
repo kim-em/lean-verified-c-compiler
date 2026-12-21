@@ -1287,14 +1287,19 @@ always has one). The image check models a foreign function with a
 contract as a function only when the ELF type of the symbol the reader
 selected is a function's (`STT_FUNC`) or none (`STT_NOTYPE`, `RawSym.notype`:
 an assembly label may have no type). An object stays an object: an
-`STT_OBJECT`, or an allocated `STT_COMMON`, which keeps its object type
-(the ELF gABI's *Symbol Table*; GNU as writes one under
-`--elf-stt-common=yes`), even in an executable section (#1068), whether
-global, weak, or a shared object's localised definition the reader keeps
-(`RawSym.obj`); so does a symbol of any other type, which is not made a
-function either. Its contract is refused ("declared foreign function
-get is not a function defined outside our units", tests/link-image.sh
-`get-obj.s`, statically and in a shared object). That object-kind rule
+`STT_OBJECT`, or an allocated `STT_COMMON` (the ELF gABI's *Symbol
+Table* has a link editor that allocates a common symbol keep the type
+`STT_COMMON`, which the reader classifies as an object, `RawSym.obj`),
+even in an executable section (#1068), whether global, weak, or a shared
+object's localised definition the reader keeps. A symbol of any other
+type the reader keeps is not made a function either. Such a symbol's
+contract is refused ("declared foreign function
+get is not a function defined outside our units": tests/link-image.sh
+`get-obj.s` for an `STT_OBJECT`, statically and in a shared object;
+ImageTests `contract_kind_by_type` and ElfTests `common_is_object` for a
+synthetic final-image `STT_COMMON` row and another type, since GNU ld
+writes an allocated common's output row as `STT_OBJECT`, whatever
+`as --elf-stt-common=yes` writes in the input). That object-kind rule
 is a refusal the driver did not make before C2c (C17 6.2.7p2). The ELF
 reader refuses `STT_GNU_IFUNC` symbols.
 (d) every entry of `F.objAligns` (a declaration of a linked object

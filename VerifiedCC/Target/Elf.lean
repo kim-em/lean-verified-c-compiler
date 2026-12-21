@@ -1255,7 +1255,7 @@ looks up (`ALLOWED_STT`: no type, object, function, common, TLS,
 indirect function; #169's ninth review). -/
 def lookupCandidate (d : Symbol) : Bool :=
   (d.value != 0 || d.shndx == SHN_ABS || d.type == STT_TLS) &&
-    [STT_NOTYPE, STT_OBJECT, STT_FUNC, 5, STT_TLS, STT_GNU_IFUNC].contains d.type
+    [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_COMMON, STT_TLS, STT_GNU_IFUNC].contains d.type
 
 /-- The `n`-byte word at offset `k` of the contents of section `s`
 (callers check `k + n ≤ s.size`; `parseSectionRaw` that the contents

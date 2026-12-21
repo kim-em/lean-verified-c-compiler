@@ -1215,9 +1215,9 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- A declared foreign function is a function with its contract's arity
   -- when the ELF type of the symbol the reader selected is a function's
   -- or none (an assembly label may be `STT_NOTYPE`, `RawSym.notype`); an
-  -- object (`STT_OBJECT`, or an allocated `STT_COMMON`, which keeps its
-  -- object type: ELF gABI, *Symbol Table*) stays one, whatever section
-  -- it is in, a shared object's localised definition included (C17
+  -- object (`STT_OBJECT`, or an allocated `STT_COMMON`, which keeps the
+  -- type `STT_COMMON`: ELF gABI, *Symbol Table*; the reader classifies
+  -- it as an object, `RawSym.obj`) stays one, whatever section it is in, a shared object's localised definition included (C17
   -- 6.2.7p2: a function's declaration does not fit an object's
   -- definition); a symbol of any other type is not made a function
   -- either.
