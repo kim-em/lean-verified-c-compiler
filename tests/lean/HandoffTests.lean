@@ -110,9 +110,23 @@ theorem check_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} 
   have hobjs : [(opts, p)].mapM (fun u => Compile.compileObj u.1 u.2) = .ok [o] := by
     simp [List.mapM_cons, List.mapM_nil, h, bind, Except.bind, pure, Except.pure]
   obtain ⟨_, _, _, _, fc, L', -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hcp, hct, -, hF, hL, -⟩ :=
-    Main.Handoff.linkedFrom_of_check hobjs rfl hc
+    Main.Handoff.linkedFrom_of_check hobjs (Nat.le_refl _) hc
   obtain ⟨hof, hdf⟩ := hF.ifaceFits F rfl
   exact ⟨L', _, fc, hL, hof, hdf, hF.wf, hcp, hct, Main.srcAt_of_linkedFrom hL _⟩
+
+/-- A surplus name is dropped (`unitsOf_take`), and the handoff takes it:
+`linkedFrom_of_check` needs only `objs.length ≤ names.length`. -/
+theorem check_surplus_name {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
+    {b : ByteArray} {listing : String} {foreign : List ImageCheck.ForeignFn} {envRet : Label} {start : Option Label}
+    {iface : Option Open.Iface} {protos : List ImageCheck.ForeignFn}
+    (hc : ImageCheck.checkFile b listing (Main.Handoff.unitsOf ["u", "v"] [o]) foreign envRet start iface protos = []) :
+    Main.Handoff.unitsOf ["u", "v"] [o] = Main.Handoff.unitsOf ["u"] [o] ∧
+      ∃ L' bases fc, Main.LinkedFrom compileObj [(opts, p)] bases [] [fc] envRet L' := by
+  have hobjs : [(opts, p)].mapM (fun u => Compile.compileObj u.1 u.2) = .ok [o] := by
+    simp [List.mapM_cons, List.mapM_nil, h, bind, Except.bind, pure, Except.pure]
+  obtain ⟨_, _, _, _, fc, L', -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hL, -⟩ :=
+    Main.Handoff.linkedFrom_of_check hobjs (by simp) hc
+  exact ⟨(Main.Handoff.unitsOf_take ["u", "v"] [o]).symm, L', _, fc, hL⟩
 
 /-! ### A passing check, by evaluation (settled item 33 of issue #1076)
 
@@ -169,7 +183,8 @@ open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 `compileObj opts p` gives an object `o`; and `imageProblems p o`, the
 check `image_consumed` names, of those same `p` and `o`, is `[]`. Control:
 with one byte of the compiled `f` changed (`HandoffImage.fOffset`) the
-same check, `imageProblemsOf`, is not `[]`. -/
+same check, `imageProblemsOf`, refuses with the image's code disagreeing
+with the model's (`ImageError.code`), not with just any refusal. -/
 theorem image_check : True := by
   run_tac do
     expectEq (Driver.Sha256.hashBytes HandoffImage.imageBytes) HandoffImage.imageSha256
@@ -183,8 +198,13 @@ theorem image_check : True := by
     unless ps.isEmpty do throw (.error .missing s!"the image check fails: {ps.map toString}")
     let b := HandoffImage.imageBytes
     let bad := b.set! HandoffImage.fOffset (b.get! HandoffImage.fOffset ^^^ 0xff)
-    if (imageProblemsOf bad p o).isEmpty then
-      throw (.error .missing "the image check passes with a byte of f changed")
+    -- The refusal must be the image's code disagreeing with the model's
+    -- (`ImageError.code`), not any refusal (an ELF parse error, say).
+    let codeBad : ImageCheck.Problem → Bool
+      | .image (.code _) => true
+      | _ => false
+    unless (imageProblemsOf bad p o).any codeBad do
+      throw (.error .missing s!"a byte of f changed gives no code-disagreement refusal: {(imageProblemsOf bad p o).map toString}")
   trivial
 
 /-! ### The generic rebase with a common base -/
