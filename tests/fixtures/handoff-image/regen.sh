@@ -9,7 +9,12 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 here="$root/tests/fixtures/handoff-image"
-work=$(mktemp -d -p /var/tmp handoff-image.XXXXXX)
+# Scratch under $TMPDIR, as tests/run.sh's scratch lint asks, but never on
+# the RAM-backed /tmp (settled item 33): /var/tmp when TMPDIR is unset or
+# names /tmp.
+base=${TMPDIR:-/var/tmp}
+case $base in /tmp|/tmp/*) base=/var/tmp ;; esac
+work=$(mktemp -d "$base/handoff-image.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cd "$root"
 # `lake lean` builds (or restores from the artifact cache) the imports
