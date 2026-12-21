@@ -65,9 +65,9 @@ printf 'import VerifiedCC.IR.Types\n' > "$scratch/src/SpecProbe/Direct.lean"
 printf 'import SpecProbe.Direct\n' > "$scratch/src/SpecProbe/Trans.lean"
 printf 'import VerifiedCCSpec.C.Mem\n' > "$scratch/src/SpecProbe/Ok.lean"
 printf 'def newRootThing : Nat := 0\n' > "$scratch/src/NewRoot/Thing.lean"
-printf 'import TrackerTheorems.Common\n' > "$scratch/src/SpecProbe/Thm.lean"
+printf 'import TrackerTheorems.Text\n' > "$scratch/src/SpecProbe/Thm.lean"
 printf 'import NewRoot.Thing\nimport VerifiedCCSpec.C.Mem\n' > "$scratch/src/SpecProbe/Unknown.lean"
-LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.IR.Types VerifiedCCSpec.C.Mem TrackerTheorems.Common >/dev/null 2>&1 || { echo "FAIL spec-imports selftest: the probes' imports do not build"; exit 1; }
+LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.IR.Types VerifiedCCSpec.C.Mem TrackerTheorems.Text >/dev/null 2>&1 || { echo "FAIL spec-imports selftest: the probes' imports do not build"; exit 1; }
 probe_build() { # MODULE: compile scratch/src/MODULE.lean into scratch/lib
   local f=${1//.//}
   mkdir -p "$(dirname "$scratch/lib/$f")"
@@ -99,7 +99,7 @@ selftest "the ownership check refuses a module whose owner is undeclared" reject
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" \
     scripts/SpecImports.lean "${dep_args[@]}" "$own_arg" SpecProbe.Ok
 selftest "the compiler's ownership check refuses an import of the sample theorems" reject \
-  "the compiler's import closure contains TrackerTheorems.Common, which is not the compiler's" \
+  "the compiler's import closure contains TrackerTheorems.Text, which is not the compiler's" \
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" \
     scripts/SpecImports.lean "${dep_args[@]}" "$compiler_own" "--what=the compiler" "--own=$scratch/lib:SpecProbe" SpecProbe.Thm
 selftest "the root check refuses a module the root does not import" reject 'VerifiedCCSpec does not import SpecProbe.Ok' \
