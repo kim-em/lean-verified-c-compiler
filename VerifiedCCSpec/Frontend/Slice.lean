@@ -3506,7 +3506,7 @@ def checkAggAssign (cs : Array Composite) (loc : SrcPos) (l : Expr) : Result :=
   | .composite c =>
     if copyOk cs c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as

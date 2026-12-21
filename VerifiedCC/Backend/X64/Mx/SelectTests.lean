@@ -969,6 +969,25 @@ def copyF : Cfg.Func :=
 #guard (scratchDefs (selFunc [] copyF)).length = 8
 #guard (scratchDefs (selFunc [] copyF)).Nodup
 
+/-- A structure assignment's copy with padding offsets 1 and 12: after
+the pieces, byte stores of 0 at those offsets from the register that
+holds the destination (the last piece's base), and no further scratch;
+the destination temporary stays live past it. -/
+def copyPadF : Cfg.Func :=
+  { copyF with
+    blocks := [
+      (0, { params := [],
+            body := [.op (.load pt (.slot 0) 8 .plain), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8 .plain),
+              .op (.copy (.temp pt) (.temp ⟨8⟩) 13 [1, 12]), .op (.load (ti 1) (.temp pt) 4 .plain)],
+            term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
+
+#guard (scratchDefs (selFunc [] copyPadF)).Nodup
+#guard (scratchDefs (selFunc [] copyPadF)).length = (scratchDefs (selFunc [] copyF)).length - 2
+#guard match (selInstr [] (.copy (.temp pt) (.temp ⟨8⟩) 13 [1, 12]) 0).1.reverse with
+  | .store .b8 a2 (.imm 0) :: .store .b8 a1 (.imm 0) :: .store .b8 a0 (.reg _) :: _ =>
+    a2.disp == 12 && a1.disp == 1 && a2.base == a0.base && a1.base == a0.base
+  | _ => false
+
 /- The compiled code runs the tail-recursive `selBody` and `selBlocks`
 (their `@[csimp]` lemmas), so long bodies and many blocks do not grow the
 native stack: the compiled `selBlock` calls `selBodyImpl` and not

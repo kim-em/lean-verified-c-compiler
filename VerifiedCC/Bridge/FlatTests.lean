@@ -2388,4 +2388,19 @@ theorem vload1_running_floor :
       ∃ s, (flatLTS [unitW] FLW).step (vstWS vloadIt 0x1feef) (some (.vol false 0x1feef (.mk 8 0))) s :=
   ⟨.volWrong rfl rfl, _, .vol rfl rfl⟩
 
+/-- A structure assignment's copy with padding offsets (`Cfg.zeroBytes`
+after `Cfg.copyBytes`): from 16 bytes of 0x5a at 0 to 16 bytes of 0xa5 at
+16, with padding at 1 to 3 and 12 to 15, the destination's padding reads
+0 whatever the source's (C17 6.2.6.1p6, the store `PadStore` allows),
+its member bytes the source's; and `s = s` (the same range) keeps the
+member bytes and zeroes the padding. -/
+def padMem : FMem := fun a => if a < 16 then some 0x5a else if a < 32 then some 0xa5 else none
+def padRun (d s : BitVec 64) : Option FMem :=
+  Cfg.copyBytes (fun _ => false) (fun _ => false) d s 16 padMem >>=
+    Cfg.zeroBytes (fun _ => false) (fun _ => false) d [1, 2, 3, 12, 13, 14, 15]
+#guard (padRun 16 0).map (fun m => (List.range 16).map (fun i => m (16 + i))) =
+  some ([0x5a, 0, 0, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0, 0, 0, 0].map some)
+#guard (padRun 0 0).map (fun m => (List.range 16).map (fun i => m i)) =
+  some ([0x5a, 0, 0, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0, 0, 0, 0].map some)
+
 end VerifiedCC.Bridge.FlatTests

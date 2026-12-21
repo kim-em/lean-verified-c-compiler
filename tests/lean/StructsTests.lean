@@ -1763,7 +1763,8 @@ theorem agg_copy_ty : True := by
 zeroes (its padding bytes, `C.PadAt`; `Frontend.padB_iff` proves it for
 every type of `copyTyOk`): 1 to 3 of `sPad`, 5 to 7 of `sTail`, none of
 `sAB`; a member structure's, and each element's of a member array;
-from source, those beside a `double` and at the end. -/
+from source, those beside a `double` and at the end, those of a member
+structure at offset 4, and those of a 4096-byte structure. -/
 theorem agg_pad : True := by
   run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad] 0 8) [1, 2, 3]
   run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sTail] 0 8) [5, 6, 7]
@@ -1774,6 +1775,16 @@ theorem agg_pad : True := by
     match (p.globals.find? (·.name == "x")).map (·.type.ty) with
     | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites c 24
     | _ => [])) (some [1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23])
+  -- a member structure at offset 4: its padding at 5 to 7
+  run_tac expectEq ((elab? "struct s { char c; int a; }; struct t { short h; struct s in; long l; char z; } x;").map (fun p =>
+    match (p.globals.find? (·.name == "x")).map (·.type.ty) with
+    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites c 32
+    | _ => [])) (some [2, 3, 5, 6, 7, 12, 13, 14, 15, 25, 26, 27, 28, 29, 30, 31])
+  -- 4096 bytes, the bound, its padding at 4089 to 4095
+  run_tac expectEq ((elab? "struct s { double d; unsigned char a[4081]; } x;").map (fun p =>
+    match (p.globals.find? (·.name == "x")).map (·.type.ty) with
+    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites c 4096
+    | _ => [])) (some [4089, 4090, 4091, 4092, 4093, 4094, 4095])
   trivial
 
 /-- `Slice.copyOk` and `Slice.checkAggAssign`: a structure of the slice

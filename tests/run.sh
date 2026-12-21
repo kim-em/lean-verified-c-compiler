@@ -3358,7 +3358,7 @@ for f in "$root"/tests/intake/accept/*.c; do
   # among them, have eligible accesses too; the -O1 harness over every
   # fixture is PR 1b's), and float-arrays.c and float-quals.c, whose
   # floating element accesses (#869, #870) the same rules see.
-  case $n in const-left|ptr-scaled|float-arrays|float-quals)
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;

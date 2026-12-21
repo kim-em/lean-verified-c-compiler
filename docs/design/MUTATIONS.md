@@ -6278,8 +6278,6 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-noeffect-volatile` | Frontend/Slice | noEffect: a volatile read has none | tests/lean/StructsTests `agg_assign_placed` | not measured |
 | `agg-b-noeffect-other` | Frontend/Slice | noEffect: no node has one | tests/lean/StructsTests `agg_assign_placed` | not measured |
 | `agg-b-copy-max` | Frontend/Slice | copyOk and copyTyOk: no bound of `maxCopySize` (either alone refuses; `agg-b-copy-size-inner` drops the inner one alone) | tests/lean/StructsTests `agg_assign_source` | not measured |
-| `agg-pad-drop-elem` | Compile/PadMask (lowering, not trusted) | padB: an array element's padding read at the array's offset, a pad offset dropped | tests/lean/StructsTests `agg_pad` | not measured |
-| `agg-pad-member-byte` | Compile/PadMask (lowering, not trusted) | padB: a byte a member covers is padding, a member byte zeroed | tests/lean/StructsTests `agg_pad` | not measured |
 | `agg-b-check-assign` | Frontend/Slice | checkAggAssign: every structure assigned | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-comp-hooked` | Frontend/Slice | compNode: `checkAggAssign` not called | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-typed-node` | Frontend/Typed | node': `aggAssignOk` dropped | tests/lean/StructsTests `agg_assign_source` | not measured |

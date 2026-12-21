@@ -1,15 +1,16 @@
 /* In the slice "structures and unions": assignment of structures with
    padding bytes (C17 6.2.6.1p6: on the store they take unspecified
    values; the compiled copy writes zero there). Each destination is
-   first filled with 0xa5 through a character view, and the sources have
-   static storage, so their padding bytes are zero (6.7.9p10) and a
-   copy that keeps them, as GCC's does, agrees with one that zeroes them;
-   a character read of the destination's padding after the assignment
-   then shows the byte was written. Padding between members, at the end,
-   inside a member structure, in an array of structures, and beside a
-   float and a double; a structure assigned to itself, by name and
-   through two pointers to it, keeps its members (original work,
-   Apache-2.0). */
+   first filled with 0xa5 through a character view; the sources are
+   static objects whose padding GCC emits as zero (C17 6.2.6.1p6 leaves
+   it unspecified), so GCC's copy, which keeps the source's bytes, and
+   lean-cc's, which zeroes the padding, agree, and a character read of
+   the destination's padding after the assignment shows the byte was
+   written (VerifiedCC/Bridge/FlatTests.lean `padRun` checks the zeroing
+   from a nonzero source). Padding between members, at the end, inside a
+   member structure, in an array of structures, and beside a double and
+   after a float; a structure assigned to itself, by name and through
+   two pointers to it, keeps its members (original work, Apache-2.0). */
 int putchar(int c);
 
 struct s { char c; int a; };
@@ -66,7 +67,7 @@ int main(void) {
   struct f df;
   fill((unsigned char *)&df, sizeof df);
   df = gf;
-  bytes((const unsigned char *)&df, 8);
+  bytes((const unsigned char *)&df, sizeof df);
   hex((unsigned long)(df.d == 2.5 && df.x == 0.75f));
 
   dt = dt;

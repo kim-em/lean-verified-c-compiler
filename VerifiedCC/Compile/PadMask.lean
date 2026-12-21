@@ -7,7 +7,9 @@ import VerifiedCCSpec.C.Layout
 /-!
 # The padding bytes of a type, computed
 
-`padB` decides `C.PadAt` (its rules, case by case), with `fuel` bounding
+`padB` decides `C.PadAt` on the types a structure assignment of the
+slice copies (`Slice.copyTyOk`; it gives `false` for complex types and
+flexible array members, which `PadAt` also has), with `fuel` bounding
 the depth of structures and unions within one another; `padOffsets` is
 the list of the padding offsets of an object of `n` bytes. The lowering
 of a structure assignment writes zero at these offsets (`IR.Instr.copy`'s
