@@ -93,6 +93,7 @@ import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
 import VerifiedCC.Target.ImageOpaque
 import VerifiedCC.Target.ImageCommons
+import VerifiedCC.Target.ImageCommonsFacts
 import VerifiedCC.Target.PieTransfer
 import VerifiedCC.Target.LibLink
 import VerifiedCC.Target.ImageUnits

@@ -195,9 +195,14 @@ full lift, of which `toImage` needs only the snapshot part.
   `.exe` profile, for a checked shared object too (so it does not
   discharge a premise at the `.lib` profile; `docs/TRUST.md`, *Shared
   objects*), with no common bases (`ImageOpaque.checkFile_nil_linkWith`, PR 2, #1068). The
-  bridge from a commons-aware verdict (`checkFileCommons`, its replay)
-  to `LinkedFrom` with common bases is follow-up work (COMMONS.md,
-  section 8);
+  commons path (#1167): `Main.Handoff.linkedFrom_of_checkCommons` takes a
+  passing `checkFileCommons` to the model's link `L`, the trusted
+  `Link.linkWith` of its common bases and `ours ++ foreign` at the
+  default `.exe` profile, as a `LinkedFrom` witness with those common
+  bases and foreign components (from `checkFileCommons_nil` and
+  `ImageCommonsFacts`' two facts of the model: its foreign components are
+  foreign, its placements aligned). It is at the link addresses only:
+  the half at a load bias is #1179;
 - footprint coverage, exactly as `SafeStatement` states it:
   `∀ x, Open.footprint L st F x → E.imageArea x`, with `F` the
   interface `Open.ifaceOf (srcAt T units foreign) tags` (see

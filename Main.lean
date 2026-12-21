@@ -12,4 +12,5 @@ import Main.Total
 import Main.Theorems
 import Main.Hardening
 import Main.Handoff
+import Main.HandoffCommons
 import Main.PinConsistent
