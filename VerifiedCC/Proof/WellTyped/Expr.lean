@@ -1168,9 +1168,6 @@ theorem npc_parts {T : Target} {P : Program} {x : Expr} (h : isNullPtrConst T P 
       · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
         simp only [Expr.ty] at hv
         rw [hv] at h; cases h.1.1
-      · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-        simp only [Expr.ty] at hv
-        rw [hv] at h; cases h.1.1
       · cases h
 
 theorem intToInt_parts {a b : QualType} (h : Slice.intToIntConv a b = true) :
@@ -1506,14 +1503,14 @@ theorem ptr_sig {a : QualType} (h : (Slice.CType.slice? (.pointer a)).isSome = t
 the same C qualifiers are the same. -/
 theorem quals_eq_of_cvr {a b : Quals} (ha : Slice.sliceQuals a = true) (hb : Slice.sliceQuals b = true)
     (h : a.cvr = b.cvr) : a = b := by
-  obtain ⟨c, v, r, al⟩ := a
-  obtain ⟨c', v', r', al'⟩ := b
-  simp only [Slice.sliceQuals, Bool.and_eq_true, beq_iff_eq] at ha hb
+  obtain ⟨c, v, r, al, m⟩ := a
+  obtain ⟨c', v', r', al', m'⟩ := b
+  simp only [Slice.sliceQuals, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at ha hb
   simp only [Quals.cvr, Quals.mk.injEq] at h
   obtain ⟨rfl, rfl, rfl, -⟩ := h
-  rw [ha.2, hb.2]
+  rw [ha.1.2, hb.1.2, ha.2, hb.2]
 
-theorem compat_erase_np {T : Target} {P : Program} {a b : CType} (hnp : ∀ q, a ≠ .pointer q)
+theorem compat_erase_np {T : Target} {P : Program} (hP : NoLinked P) {a b : CType} (hnp : ∀ q, a ≠ .pointer q)
     (hna : ∀ e n, a ≠ .array e n) (ga : SigTy a)
     (gb : SigTy b) (h : Compatible T P a b) : a.erase = b.erase := by
   cases h with
@@ -1521,9 +1518,10 @@ theorem compat_erase_np {T : Target} {P : Program} {a b : CType} (hnp : ∀ q, a
   | pointer _ _ => exact absurd rfl (hnp _)
   | array _ _ _ => exact absurd rfl (hna _ _)
   | intEnum _ => simp [SigTy, Slice.CType.slice?, Slice.QualType.elem?] at gb
+  | linkedTag h' => exact absurd h' (by simp [hP _ _])
   | _ => simp [SigTy, Slice.CType.slice?, Slice.QualType.elem?] at ga
 
-theorem compat_erase {T : Target} {P : Program} : ∀ (a : CType) {b : CType}, SigTy a → SigTy b →
+theorem compat_erase {T : Target} {P : Program} (hP : NoLinked P) : ∀ (a : CType) {b : CType}, SigTy a → SigTy b →
     Compatible T P a b → a.erase = b.erase
   | .pointer ⟨ta, qa, wa⟩, b, ga, gb, h => by
     cases h with
@@ -1538,7 +1536,7 @@ theorem compat_erase {T : Target} {P : Program} : ∀ (a : CType) {b : CType}, S
           simpa [Slice.QualType.elem?] using h
       obtain ⟨qa', sa⟩ := ptr_sig ga'
       obtain ⟨qb', sb⟩ := ptr_sig gb'
-      have e := compat_erase ta sa sb hc
+      have e := compat_erase hP ta sa sb hc
       obtain ⟨tb, qb, wb⟩ := b'
       simp only [QualType.ty, QualType.quals] at e qa' qb' hq
       have hqq := quals_eq_of_cvr qa' qb' hq
@@ -1554,7 +1552,7 @@ theorem compat_erase {T : Target} {P : Program} : ∀ (a : CType) {b : CType}, S
         rcases gb with h | h | ⟨_, h⟩ | h | ⟨_, h⟩ <;> first | exact h | cases h | simp [Slice.CType.slice?] at h
       obtain ⟨⟨k, rfl⟩, qa', sa⟩ := sigTy_elem_of_array ga'
       obtain ⟨⟨k', rfl⟩, qb', sb⟩ := sigTy_elem_of_array gb'
-      have e := compat_erase ta sa sb hc
+      have e := compat_erase hP ta sa sb hc
       obtain ⟨tb, qb, wb⟩ := b'
       simp only [QualType.ty, QualType.quals] at e qa' qb' hq
       have hqq := quals_eq_of_cvr qa' qb' hq
@@ -1565,7 +1563,7 @@ theorem compat_erase {T : Target} {P : Program} : ∀ (a : CType) {b : CType}, S
   | .void, _, ga, gb, h | .int _, _, ga, gb, h | .enum _, _, ga, gb, h | .float _, _, ga, gb, h
   | .complex _, _, ga, gb, h | .function _, _, ga, gb, h
   | .composite _, _, ga, gb, h | .nullptr, _, ga, gb, h | .atomic _ _ _, _, ga, gb, h =>
-    compat_erase_np (fun _ => by simp) (fun _ _ => by simp) ga gb h
+    compat_erase_np hP (fun _ => by simp) (fun _ _ => by simp) ga gb h
 
 /-- A function type up to typedef names and the qualifiers of its
 parameters, which compatibility does not compare (C17 6.7.6.3p15: each
@@ -1591,21 +1589,21 @@ theorem sigErase_of_erase {f g : FunType} (h : f.erase = g.erase) : sigErase f =
   obtain ⟨hr, hp, rfl, rfl⟩ := h
   simp only [sigErase, hr, eraseList_tys hp]
 
-theorem params_erase {T : Target} {P : Program} : ∀ {ps qs : List QualType},
+theorem params_erase {T : Target} {P : Program} (hP : NoLinked P) : ∀ {ps qs : List QualType},
     (∀ q ∈ ps, ParTy q) → (∀ q ∈ qs, ParTy q) →
     ParamsCompatible T P ps qs → ps.map (·.ty.erase) = qs.map (·.ty.erase)
   | [], [], _, _, .nil => rfl
   | a :: as, b :: bs, ha, hb, .cons hc hr => by
     have sa := ha a (by simp)
     have sb := hb b (by simp)
-    have e := compat_erase a.ty (sigTy_of_par sa).2 (sigTy_of_par sb).2 hc
-    have er := params_erase (fun q h => ha q (by simp [h])) (fun q h => hb q (by simp [h])) hr
+    have e := compat_erase hP a.ty (sigTy_of_par sa).2 (sigTy_of_par sb).2 hc
+    have er := params_erase hP (fun q h => ha q (by simp [h])) (fun q h => hb q (by simp [h])) hr
     simp only [List.map_cons, e, er]
 
 /-- **Two compatible function types of the slice's signatures**, both
 prototyped, are the same up to typedef names and their parameters'
 qualifiers (`sigErase`). -/
-theorem fun_erase {T : Target} {P : Program} {f g : FunType} (hf : Typed.sliceSig f true = true)
+theorem fun_erase {T : Target} {P : Program} (hP : NoLinked P) {f g : FunType} (hf : Typed.sliceSig f true = true)
     (hg : Typed.sliceSig g true = true) (hfp : f.prototyped = true) (hgp : g.prototyped = true)
     (h : Compatible T P (.function f) (.function g)) : sigErase f = sigErase g := by
   obtain ⟨r, ps, v, p⟩ := f
@@ -1616,8 +1614,8 @@ theorem fun_erase {T : Target} {P : Program} {f g : FunType} (hf : Typed.sliceSi
   | funProto hq hc hp =>
     obtain ⟨qr, sr⟩ := sigTy_of_ret (q := r) hf.2
     obtain ⟨qr', sr'⟩ := sigTy_of_ret (q := r') hg.2
-    have e := compat_erase r.ty sr sr' hc
-    have ep : ps.map (·.ty.erase) = qs.map (·.ty.erase) := params_erase hf.1 hg.1 hp
+    have e := compat_erase hP r.ty sr sr' hc
+    have ep : ps.map (·.ty.erase) = qs.map (·.ty.erase) := params_erase hP hf.1 hg.1 hp
     have hqq := quals_eq_of_cvr qr qr' hq
     obtain ⟨tr, q1, w1⟩ := r
     obtain ⟨tr', q2, w2⟩ := r'
@@ -2097,7 +2095,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
             by_cases hb : d.type.prototyped = true ∧ fty.prototyped = true
             · have hpro' : ft'.prototyped = true := by
                 rw [← prototyped_erase, hfe, prototyped_erase]; exact hb.2
-              have he := fun_erase hsig' hfc hpro' hb.1 hcomp
+              have he := fun_erase (hS.prog ▸ hS.noLinked) hsig' hfc hpro' hb.1 hcomp
               exact funCompat_of_erase hfc hb.1 (he.symm.trans (sigErase_of_erase hfe))
             · exact (Slice.unprotoCall_compat huc hfind hb).2
           have hcomp' := hcomp'' _ hfind

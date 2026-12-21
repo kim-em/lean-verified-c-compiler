@@ -110,7 +110,7 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkCompsArr p used floats).rejections ++ (strs ++ (checkD72Arr p used).rejections) ++
-    (checkIncomplete p).rejections
+    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections
 
 /-- `Slice.prune` over the arrays. -/
 def pruneArr (sys : String → Bool) (p : Program) : Program :=

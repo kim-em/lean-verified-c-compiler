@@ -444,7 +444,7 @@ theorem check_parts {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (defsOf fl p).rejections.isEmpty = true ∧ (declsOf fl p).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact ⟨h.1.1.1.1.2, h.1.1.1.2⟩
+  exact ⟨h.1.1.1.1.1.2, h.1.1.1.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf fl p).refs := by

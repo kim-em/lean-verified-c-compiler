@@ -382,14 +382,16 @@ def Quals.show (q : Quals) : String :=
     (if q.restrict then "restrict " else "") ++
     (if q.align == 0 then "" else s!"aligned({q.align}) ")
 
-/-- No qualifier, and no alignment of an aligned typedef (`Quals.align`,
+/-- No qualifier, no alignment of an aligned typedef (`Quals.align`,
 GNU `__attribute__((aligned(N)))` on a typedef or at a pointer
-declarator): `void` is unqualified (`isVoidTy`). -/
-def plainQuals (q : Quals) : Bool := q.isNone && q.align == 0
+declarator) and no GNU `may_alias` (`Quals.mayAlias`, `checkMayAlias`):
+`void` is unqualified (`isVoidTy`). -/
+def plainQuals (q : Quals) : Bool := q.isNone && q.align == 0 && !q.mayAlias
 
 /-- The qualifiers of the slice's types (milestone 4, *Qualifiers*,
-docs/design/SLICES.md): `const` and `restrict`, but not `volatile`, and
-no alignment of an aligned typedef. A slice type (`Ty`) does not record
+docs/design/SLICES.md): `const` and `restrict`, but not `volatile`, no
+alignment of an aligned typedef, and no GNU `may_alias` (`Quals.mayAlias`,
+refused with its own class by `checkMayAlias`). A slice type (`Ty`) does not record
 them: `const` changes no value, size, alignment or access of an object
 (C17 6.2.5p26: the qualified and unqualified versions of a type have the
 same representation and alignment), only whether it may be modified,
@@ -397,7 +399,7 @@ which the semantics reads from the declared type (`C.objKind`,
 `C.localKind`: a modification is undefined, 6.7.3p6); `restrict` the
 semantics ignores (docs/C-SEMANTICS.md: its violations are undefined,
 6.7.3.1p4). -/
-def sliceQuals (q : Quals) : Bool := !q.volatile && q.align == 0
+def sliceQuals (q : Quals) : Bool := !q.volatile && q.align == 0 && !q.mayAlias
 
 mutual
 /-- A type, spelt for diagnostics (in the order the parts are read, so
@@ -2886,26 +2888,49 @@ and no earlier literal of the unit (`C.Linked.strBlock` takes the first),
 it has a code unit (a block of the slice has a positive size; the
 frontend appends the terminating null), its element type is 1, 2 or 4
 bytes wide, and each code unit fits that width. The frontend gives every
-literal a fresh `.str.N`, which no C identifier spells, with its code
-units in range, so this refuses no unit it elaborates. When a
-declaration's assembler name is `.str.N` (GNU `__asm__`, as in
-`int x __asm__(".str.0");`), the frontend renames the literal
-(`.str.0.1`), which `litName` refuses; this check refuses an AST that
-keeps the clash. -/
+literal a fresh `.str.owner.N`, which no C identifier spells, with its
+code units in range, so this refuses no unit it elaborates whose
+literals have such names (`litName`). When a declaration's assembler
+name is a literal's (GNU `__asm__`, as in `int x
+__asm__(".str.main.0");`), the frontend renames the literal
+(`.str.main.0.0`), which `litName` refuses; this check refuses an AST
+that keeps the clash. -/
 def strOk (p : Program) (i : Nat) (d : StringData) : Bool :=
   let w := (Target.x86_64_linux.intLayout d.elem).size
   (C.declLinkage p d.symbol).isNone && !((p.strings.toList.take i).any (·.symbol == d.symbol)) &&
     d.units.size != 0 && (w == 1 || w == 2 || w == 4) && d.units.all (· < 2 ^ (8 * w))
 
-/-- The frontend's name of a string literal's object, `.str.N` with `N`
-decimal (`freshName ".str"`). It is no C identifier, and its label in
-the emitted assembly, `tag..str.N`, is no other symbol's: the part after
-its last `.` starts with a digit, as no identifier does, and the part
-before it ends in `..str`, as a block-scope static's `tag'.n` does only
-for `n = str`, which `Names.blockStatic` excludes. -/
+/-- The tail `owner.N` of a generated symbol the slice takes
+(lean-c-frontend#405, `Elab.freshOwned`): an owner that is an ASCII
+identifier (a function definition's or a file-scope declarator's name,
+not one of its later definitions or declarations, `f.def1`, `f.decl0`),
+`.` and a nonempty decimal number (not the `sN` of code checked but not
+evaluated, nor a further `.K` the frontend adds when an `asm` label has
+the symbol). -/
+def ownedTail (rest : List Char) : Bool :=
+  let o := rest.takeWhile (· != '.')
+  match rest.dropWhile (· != '.') with
+  | '.' :: ds =>
+    (match o with
+     | c :: cs => (('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z') || c == '_') &&
+       cs.all (fun c => ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z') || c == '_' || ('0' ≤ c && c ≤ '9'))
+     | [] => false) &&
+    !ds.isEmpty && ds.all Char.isDigit
+  | _ => false
+
+/-- The frontend's name of a string literal's object, `.str.owner.N`
+(`Elab.freshOwned ".str"`, lean-c-frontend#405: numbered within its
+owner, the function definition or file-scope declarator it is in;
+`ownedTail`). It is no C identifier, and its label in the emitted
+assembly, `tag..str.owner.N`, is no other symbol's: the part after its
+last `.` starts with a digit, as no identifier does; the part before that
+`.` is `tag..str.owner`, whose last part, the owner, has no `.`; and the
+part before the owner ends in `..str`, as a block-scope static's
+`tag'.n` (of `tag'.n.owner.N`) does only for `n = str`, which
+`Names.blockStatic` excludes. -/
 def litName (s : String) : Bool :=
   match s.toList with
-  | '.' :: 's' :: 't' :: 'r' :: '.' :: ds => !ds.isEmpty && ds.all Char.isDigit
+  | '.' :: 's' :: 't' :: 'r' :: '.' :: rest => ownedTail rest
   | _ => false
 
 /-- A literal has the frontend's name (`litName`) and fewer than `2 ^ 32`
@@ -2934,7 +2959,7 @@ theorem litOk_of_stringsOk {p : Program} (h : stringsOk p = true) {d : StringDat
 def checkStrings (p : Program) : Array Rejection :=
   if stringsOk p then #[] else
     #[{ id := "slice.string", message :=
-      "a string literal object clashes with a name or another literal of the unit, is empty, has code units the compiler does not emit, is not named `.str.N`, or has `2 ^ 32` code units or more" }]
+      "a string literal object clashes with a name or another literal of the unit, is empty, has code units the compiler does not emit, is not named `.str.owner.N`, or has `2 ^ 32` code units or more" }]
 
 /-- The data items of the slice's static initialisers. -/
 def DataItem.inSlice : DataItem → (floats : Bool := false) → Bool
@@ -5083,10 +5108,86 @@ those the malformed members contribute. The first such entry is
 reported, with no source position (a malformed entry has no reliable
 one). -/
 def checkIncomplete (p : Program) : Result :=
-  match p.composites.toList.find? fun d => !d.complete && !d.members.isEmpty with
+  (match p.composites.toList.find? fun d => !d.complete && !d.members.isEmpty with
   | some d =>
     { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an incomplete entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that lists members, which no C program elaborates to (a malformed table entry)" }] }
-  | none => ok
+  | none => ok) ++
+  -- **No linked forward entry** (`Composite.linkedForward`,
+  -- lean-c-frontend#495): set by the frontend's linking only, for an
+  -- incomplete entry that is compatible with several completions of its
+  -- tag in other units (C17 6.2.7p1: compatibility across translation
+  -- units is not transitive; `Program.linkedTagCompat`,
+  -- `Compatible.linkedTag`). The intake takes one translation unit, whose
+  -- table lists none, so an entry that lists completions is refused, every
+  -- entry of the table whether or not the unit uses it: the slice's
+  -- typing (`Typed`, the totality proofs) assumes that two composite
+  -- types are compatible only when they are the same entry.
+  (match p.composites.toList.find? fun d => !d.linkedForward.isEmpty with
+  | some d =>
+    { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that a link made compatible with completions of its tag in other units (linkedForward), which no translation unit has" }] }
+  | none => ok)
+
+mutual
+/-- The type has GNU `may_alias` (`Quals.mayAlias`, lean-c-frontend#480)
+at any depth, through pointers, arrays, function types and atomic
+types. -/
+def CType.mayAliasHeld : CType → Bool
+  | .pointer q | .array q _ => QualType.mayAliasHeld q
+  | .function (.mk r ps _ _) => QualType.mayAliasHeld r || QualType.mayAliasList ps
+  | .atomic t _ _ => CType.mayAliasHeld t
+  | _ => false
+
+def QualType.mayAliasHeld : QualType → Bool
+  | .mk t q _ => q.mayAlias || CType.mayAliasHeld t
+
+def QualType.mayAliasList : List QualType → Bool
+  | [] => false
+  | q :: qs => QualType.mayAliasHeld q || QualType.mayAliasList qs
+end
+
+/-- **No GNU `may_alias`** (lean-c-frontend#480; `Quals.mayAlias`,
+`Composite.mayAlias`): an access through an lvalue of a may-alias type,
+or of a member of a may-alias structure or union, may access an object
+of any type, as one through a character type may. The slice refuses such
+types (`slice.may-alias`), a restriction, so that no part of the intake
+or the semantics reads a type-based aliasing rule that the attribute
+lifts: the semantics enforces no effective types (docs/C-SEMANTICS.md,
+*Effective types*), but `mayMeet`, for `slice.call-order`, pairs two
+accesses of different sizes, neither a byte access, as never meeting,
+since 6.5p7 makes such an access undefined (`sizeMayAlias`), and the
+semantics compares types with their qualifiers (`Quals`'s equality,
+which includes `mayAlias`). Refused here: a structure or union of the
+table defined with it, every entry whether or not the unit uses it; and
+a type that has it at any depth (`QualType.mayAliasHeld`) of an object
+or function the unit declares, a parameter or local of a function it
+defines, or a member of an entry of the table. Every other type with it
+(the target of a pointer cast, `*(D *)p`) is outside the slice's
+qualifiers (`sliceQuals`, `plainQuals`), so refused by the check of the
+expression that has it. -/
+def checkMayAlias (p : Program) : Result :=
+  let tagOf (d : Composite) : String := (d.tag.map (s!" '" ++ · ++ "'")).getD ""
+  let held (t : QualType) : Bool := QualType.mayAliasHeld t
+  let fnHeld (f : FunctionDecl) : Bool :=
+    CType.mayAliasHeld (.function f.type) ||
+      (match f.body with
+       | some b => b.params.any (fun x => held x.var.type || held x.incoming) || b.locals.any (held ·.type)
+       | none => false)
+  let table (msg : String) : Result := { rejections := #[{ id := "slice.may-alias", message := msg }] }
+  let comps : Result := p.composites.toList.foldl (fun acc d =>
+    if d.mayAlias then
+      acc ++ table s!"the structure or union{tagOf d} is defined with may_alias, outside the slice"
+    else if d.members.any (held ·.type) then
+      acc ++ table s!"a member of the structure or union{tagOf d} has a may_alias type, outside the slice"
+    else acc) ok
+  let globals : Result := (p.globals.toList ++ p.sharedGlobals.toList).foldl (fun acc g =>
+    if held g.type then acc ++ reject "slice.may-alias" g.loc
+      s!"'{g.name}' has a may_alias type, outside the slice"
+    else acc) ok
+  let funcs : Result := (p.functions.toList ++ p.sharedFunctions.toList).foldl (fun acc f =>
+    if fnHeld f then acc ++ reject "slice.may-alias" f.loc
+      s!"function '{f.name}' has a may_alias type in its type, parameters or locals, outside the slice"
+    else acc) ok
+  comps ++ globals ++ funcs
 
 /-- **The structure and union checks** of a unit (`checkComps` in
 `check`): the objects the unit defines, or declares and uses (as
@@ -5226,7 +5327,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections) ++
-    (checkIncomplete p).rejections
+    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` with the floats slice. This is the one place the slice's

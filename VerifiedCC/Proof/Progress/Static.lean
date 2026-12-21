@@ -32,7 +32,7 @@ theorem slice_ty {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = s
   split at h
   · rename_i hq
     simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hq
-    exact ⟨t, qs, w, rfl, hq.1, h⟩
+    exact ⟨t, qs, w, rfl, hq.1.1, h⟩
   · cases h
 
 theorem ctype_slice {t : CType} {τ : Slice.Ty} (h : Slice.CType.slice? t = some τ) :

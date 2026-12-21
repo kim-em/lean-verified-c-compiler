@@ -32,9 +32,9 @@ at each symbol's address, its object's startup bytes
     the label `refLabel` gives `x`, plus `off`. That label is the one of the symbol
     the C semantics resolves `x` to (`refLabel_addr`: `refInternal`
     decides linkage as `C.declLinkage` does, `refInternal_eq`; a string
-    literal's symbol `.str.N`, which `C.Linked.resolve` takes to the
+    literal's symbol `.str.owner.N`, which `C.Linked.resolve` takes to the
     literal's object, is the unit's internal object of the literal,
-    `refInternal_lit`, labelled `tag..str.N`). The
+    `refInternal_lit`, labelled `tag..str.owner.N`). The
     offset is within the block, one past the end included, because the
     initialisers are defined (`C.InitAddrsOK`). The label has an
     address because the loaded word is the directive's bytes

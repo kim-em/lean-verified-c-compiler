@@ -488,7 +488,9 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "int f(int *p, const int *q) { return p < q; }") []
   run_tac expectEq (retPtp "int f(int *const *p, int *restrict *q) { return p != q; }") (some ([], [(false, true, true)]))
   run_tac expectEq (rejections "int f(int *const *p, int *restrict *q) { return p != q; }") []
-  run_tac expectEq (retPtp "int f(int *p, void *q) { return p == q; }") (some ([], [(false, false, false)]))
+  -- An object pointer compared with a `void *` converts to the `void *`
+  -- (C17 6.5.9p5; lean-c-frontend#494, before which the `void *` converted).
+  run_tac expectEq (retPtp "int f(int *p, void *q) { return p == q; }") (some ([(false, false, false)], []))
   -- A conditional's result has both arms' qualifiers (C17 6.5.15p6), so
   -- its arms' conversions add them, and returning it as `int *` is a
   -- discard.
