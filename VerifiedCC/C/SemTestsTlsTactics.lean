@@ -30,7 +30,7 @@ for a program of the symbols `t` (a thread-local declaration, a symbol
 since the typed initialiser refers to it) and `b`, with `hs`, `ho`,
 `hod`, `hf`, `hfd` of `b` and `hot`, `hodt`, `hft`, `hfdt` of `t`. -/
 macro "agg_wf_tac" : tactic => `(tactic| (
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LAgg, LArr, LStr, LUni, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'

@@ -148,14 +148,45 @@ units; to conclude that an executable `lean-cc` produced behaves as its
 C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used.
-  A known wrong value in it, which the intake does not yet refuse:
-  GNU `__alignof__` applied to an expression that designates an object
-  declared with an alignment other than its type's (`aligned`, raised or
-  lowered) folds to a constant that, for some spellings, is not GCC's
-  (`extern long a __attribute__((aligned(4)));`: `__alignof__(*&a)` is
-  8, GCC gives 4; with `aligned(16)`, 8 for GCC's 16), at the pins
-  before and after #887 (lean-c-frontend#356; the driver's refusal is
-  #899);
+  Known wrong values in it (GCC's, compared with GCC 11 and 14), all in
+  GNU extensions and present at `9d5795b4` and `a467f1b8` alike, refused
+  by the driver on the source path, #980 (`Driver/GnuFold.lean`, a scan of
+  the preprocessed tokens, since the folded constant names nothing in the
+  elaborated program; `--compile-frozen` has no tokens to scan, and a
+  frozen unit's theorem is about the AST as given): GNU `__alignof__` of a function declared
+  `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
+  the pointee of a pointer assignment's result, to the outer type's
+  alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
+  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`);
+  and a statement expression whose body ends in a declaration that
+  defines no object (a typedef, `extern int x;`, a prototype, a tag) has
+  type `void`, so that its `sizeof` is 1 (`sizeof (({ 1L; typedef int
+  T; }))`, GCC gives 8, skipping the declaration; a result-type
+  difference, which also changes `__alignof__` and a `_Generic`
+  selection on it; `driver.stmt-expr-decl`). These scans are guards
+  outside the verified specification, not a check the theorems rely on:
+  for a unit they admit, this bullet's trust in the frontend's
+  elaboration stands as before (and the driver's trusted data flow,
+  below, is unchanged); the module's docstring gives the shapes they
+  refuse. Reported to lean-c-frontend (PR #978's review,
+  round 1); each refusal is lifted, with its bullet here, when the
+  frontend's fix is pinned. A fourth, new at `a467f1b8`,
+  GNU `__alignof__` of a comma expression folded from its right operand
+  only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
+  refused on the source path (`driver.alignof-comma`). A fifth, at both
+  pins, issue #997: a statement expression that ends in a GNU attribute
+  statement after an expression statement has the expression's type,
+  where GCC gives `void` (`sizeof (({ 1L; __attribute__((fallthrough));
+  }))` is 8, GCC gives 1), refused on the source path
+  (`driver.stmt-expr-attr`, `Driver/GnuFold.lean`). And on
+  `--compile-frozen` only, from a producer that runs the pinned frontend
+  without its VLA refusal: a statement expression the frontend folds
+  away drops a marked (`erasedVM`) `sizeof` or alignof in it, so the
+  document has no marked node for the intake to refuse
+  (`(void)({ (sizeof(int (*)[++n]), x); });` keeps no `sizeofType`),
+  though it declares the capability `sizeof-erased-vm`; a frozen unit's
+  theorem is about the AST as given (PR #978's review, round 3; reported
+  to lean-c-frontend);
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
   under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
   frontend's probe fails, `cpp.probe`). At lean-c-frontend `92db4912`,
@@ -499,8 +530,8 @@ is gone: *Totality's link conjunct*, below):
   and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
   decision 53):
   - the program names each section once (the assembler would
-    concatenate two of one name) and has no common symbols (whose
-    storage the assembler allocates outside its sections);
+    concatenate two of one name) and has no common symbols (`.comm`,
+    which the model's sections do not hold);
   - each model section is the program section of the same index and
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
@@ -911,13 +942,13 @@ AST (a `const double` object or named parameter is `slice.type`), with their
 arithmetic, comparisons, conversions, truth values, compound assignments
 and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
-`Slice.checkVaArgs`). Outside it even so: `long double` values and
+`Slice.checkVaArgs`), a variadic call's trailing `double` arguments
+among them since #868 (`Slice.checkVaArgTy`). Outside it even so: `long double` values and
 standalone objects (a member that only occupies storage, used through
 `sizeof`, stays in), qualified floating types (a `const double`
 object, element or pointee), the run-time floating
 builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
-and `sqrt` from `<math.h>` are ordinary external calls), floating
-trailing arguments of a variadic call, and, of a unit the frontend
+and `sqrt` from `<math.h>` are ordinary external calls), and, of a unit the frontend
 elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
 any pragma in a function body (`slice.pragma`). Inside it: since #869,
 arrays of unqualified `float` and `double`, to any depth, and pointers
@@ -1561,10 +1592,52 @@ assumes of the other code in the process:
   argument shapes, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`); where the arguments are is `AbiMatch`'s
   (`ArgsInAt`).
+- **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).**
+  Sketch; the definitions are normative: `C.retInMem` in
+  `VerifiedCCSpec/C/AbiDomain.lean`; `C.InArgs`, `C.InArgsDecode`,
+  `C.inShapes`, `C.Step.retOutMem`, `C.Step.retOutMemMissing` and
+  `C.Step.retOutMemGone` in `VerifiedCCSpec/C/Step.lean`. A call in to a
+  covered definition whose result `C.retInMem` puts in memory passes the
+  address of the space for the result as its first, INTEGER, argument,
+  and a return with a value stores the result there and returns the
+  address as an INTEGER result. The relation is unchanged
+  (`Abi.AbiMatch`, `RetAt`). The environment must provide the object
+  `C.InArgs.mem` describes, for the whole call. A call in of the right
+  shapes (`C.CallInShape`) whose operations take place and that provides
+  none is its violation (`EnvViolation`; for operations that fail at
+  placement, see `C.EnvRespOK`). So is a return with a value after the
+  object is gone (`C.Step.retOutMemGone`; the space is the caller's, for
+  the result alone); a return with no value does not check the object
+  (`C.Step.retOutMemMissing`). The premise also has what the semantics does not
+  check:
+  - None of the result's bytes may be volatile where the semantics
+    records no volatility (an announced object, or foreign storage no
+    unit declares). This is a restriction of the model on the foreign
+    caller: GCC may pass `&r` itself for `volatile struct S r = f();`,
+    where a complying caller passes a temporary and copies it.
+  - The space must not overlap any data the callee can reach by another
+    name (psABI §3.2.3), so a caller lowering `g = f()` must not pass
+    `&g` when `f` can read `g`; the semantics stores the result where it
+    is given.
+  - On an executable's executions, foreign space on the modelled stack
+    cannot be used: the executable's footprint reserves the whole stack
+    (`Open.footprint`, below), so a caller that passes a buffer of its
+    own frame (`%rsp`, as GCC does for `struct S r = f();`) is the
+    environment's violation. A live, aligned, writable object of the
+    units there (a local whose address they gave the environment) can
+    still be the destination when it meets `C.InArgs.mem`.
+
+  A return with a value can have no step when the store has no padding
+  layout (#972); PR C1b closes that before the slice admits structure
+  results. The slice admits no such definition yet, so the premise
+  constrains no execution of the current units. On AArch64, AAPCS64
+  passes the address of an indirect result in `x8`, no argument
+  register: a later branch (docs/design/AARCH64.md).
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
-  an aggregate size) differ from the definition's parameters, and a
-  return from the environment (`extRet`) whose shape differs from the
+  an aggregate size) differ from the definition's incoming list (its
+  parameters, after a result returned in memory's address, `C.inShapes`),
+  and a return from the environment (`extRet`) whose shape differs from the
   pending call's result type,
   cannot happen (`CallInShape`, `RetShape`, `tyShape`): the register
   file always holds some value of the right shape, so such an event is
@@ -1734,7 +1807,8 @@ assumes of the other code in the process:
     from startup that has a memory, its `retMasks` has as many entries
     as the trace has `retOut`s (`retAligned_reachable` for the open
     semantics, `cRetAligned_reachable` for the closed one; every rule
-    but `Step.retOut` keeps the masks, `retAligned_step`). A terminated
+    but `Step.retOut`, `Step.retOutMem` and `Step.retOutMemMissing` keeps
+    the masks, `retAligned_step`). A terminated
     state has no memory and no masks, which is why `CallInTotal`'s
     `halt` and `trap` project the trace with the masks of the state
     before the last step. `C.CallInTotal` and `C.CImplementsFrom`
