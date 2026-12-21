@@ -553,8 +553,9 @@ profile class `alloca` (`profile.alloca`) nor the intake
 runs it. A declaration of `__builtin_alloca` with external linkage is
 not (GCC calls the builtin or the declared function, depending on the
 declaration and the optimisation level): its use is refused,
-`unsupported.builtin-redeclaration`, with or without the profile
-(`tests/intake/reject/alloca-redeclaration.c`). -/
+`unsupported.builtin-redeclaration`, with or without the profile, and
+not as `profile.alloca` (`tests/intake/reject/alloca-redeclaration.c`);
+the declaration alone, never called, is accepted. -/
 theorem frontend_alloca_static_shadow : True := by
   run_tac do
     let src := "static void *__builtin_alloca(unsigned long n) { (void)n; return 0; }\n" ++
@@ -567,14 +568,26 @@ theorem frontend_alloca_static_shadow : True := by
           | .error s!"callee: {repr callee}"
         check (nm == "__builtin_alloca" && args.size == 1) s!"callee {nm}, {args.size} operands"
         let .ok p := parseWith opts src | .error "rejected"
-        check (p.functions.any fun g => g.name == "__builtin_alloca" && g.body.isSome && g.linkage == .internal)
-          "no static definition of __builtin_alloca"
+        check (p.functions.any fun g => g.name == "__builtin_alloca" && g.symbol == nm && g.body.isSome &&
+            g.linkage == .internal)
+          s!"no static definition of __builtin_alloca whose symbol is the callee's, {nm}"
         let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
         check ids.isEmpty s!"intake: {ids}"
     let decl := "void *__builtin_alloca(unsigned long);\n" ++
       "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
-    expectRejected {} decl "unsupported.builtin-redeclaration"
-    expectRejected { profile := .ofList [.alloca] } decl "unsupported.builtin-redeclaration"
+    for opts in [({} : LeanCFrontend.Options), { profile := .ofList [.alloca] }] do
+      match parseWith opts decl with
+      | .error ids =>
+        unless ids.contains "unsupported.builtin-redeclaration" && !ids.contains "profile.alloca" do
+          throwError m!"rejected with {ids}, want unsupported.builtin-redeclaration and no profile.alloca"
+      | .ok _ => throwError m!"accepted, want unsupported.builtin-redeclaration"
+    -- The declaration alone, never called, is accepted: the refusal is
+    -- of the use.
+    let declOnly := "void *__builtin_alloca(unsigned long);\nint f(int n) { return n; }"
+    for opts in [({} : LeanCFrontend.Options), { profile := .ofList [.alloca] }] do
+      match parseWith opts declOnly with
+      | .ok _ => pure ()
+      | .error ids => throwError m!"the declaration alone rejected with {ids}"
   trivial
 
 /-- A caller and a callee with `int a[n][n]` as a parameter. -/
