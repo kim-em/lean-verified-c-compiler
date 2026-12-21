@@ -15,10 +15,9 @@ import VerifiedCC.Backend.X64.Mx.Sem
 The sequences of `SCtx.term` (Backend/X64/Seq.lean).
 
 * **Jumps.** `JumpWp`: a directive that transfers control, through its
-  effect tree. `reach_of_seqJump`: placed straight-line code followed by
-  a jump runs to the jump's end states. `jumpTo l` (`lea r11, [rip+l];
+  effect tree (`JumpWpA` with its granted accesses). `jumpTo l` (`lea r11, [rip+l];
   jmp r11`) lands on `l`'s address with only `r11` changed
-  (`seq_jumpTo`, `reach_jumpTo`).
+  (`seq_jumpToA`).
 * **Edges.** `edgeMoves`, in two phases through the frame's edge buffer:
   `seq_edgeMoves` — afterwards each target parameter's home holds the
   value its argument's home held before (all reads before any write),
@@ -73,86 +72,6 @@ theorem seq_leaLabel {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {
   letI := I.exe.labels; letI := I.exe.resolver
   refine SeqWp.head (wp_lea hp rfl (eaddr_rip _ _ _) ⟨rfl, ?_⟩)
   exact hQ
-
-/-- A placed instruction of runnable code meets `InstrAt`. -/
-theorem Runnable.instrAt (hG : ExeGood I) {j m : Nat} {code : List (Kraken.Sized Directive)}
-    {c : Kraken.Sized Directive} {i : _root_.Instr} (hP : PlacedAt I j code) (hR : Runnable I j code)
-    (hm : m < code.length) (hc : code[m]? = some c) (hi : c.directive = .instr i) : InstrAt I (j + m) i := by
-  rcases hR m c hm hc with ⟨i', hi', hk⟩ | hz
-  · rw [hi] at hi'; cases hi'; exact hk
-  · have hmem : c ∈ I.exe.program := List.mem_of_getElem? (by rw [hP m hm]; exact hc)
-    have := hG.instrSized c hmem i hi; omega
-
-theorem Runnable.append {j : Nat} {a b : List (Kraken.Sized Directive)} (h : Runnable I j (a ++ b)) :
-    Runnable I j a ∧ Runnable I (j + a.length) b :=
-  ⟨fun m c hm hc => by
-    have := h m c (by simp; omega) (by rw [List.getElem?_append_left hm]; exact hc); exact this,
-   fun m c hm hc => by
-    have := h (a.length + m) c (by simp; omega) (by rw [List.getElem?_append_right (by omega)]; simpa using hc)
-    rwa [show j + (a.length + m) = j + a.length + m by omega] at this⟩
-
-/-- **Straight-line code, then a jump.** Placed `pre ++ [c]` from
-`addrOf j`, the jump `c` an instruction: the run reaches the jump's end
-states. -/
-theorem reach_of_seqJump {ctl : List Ctl} {stk : Prop} {J : MachineState → Prop}
-    (hG : ExeGood I) (hF : stk ∨ ∀ f, ¬ F f)
-    (pre : List (Kraken.Sized Directive)) (c : Kraken.Sized Directive) {i : _root_.Instr} (hi : c.directive = .instr i)
-    (j : Nat) (s : MachineState) (hP : PlacedAt I j (pre ++ [c])) (hR : Runnable I j (pre ++ [c]))
-    (hpc : s.pc = I.exe.addrOf j)
-    (h : SeqWp I F (JumpWp I F (I.exe.addrOf (j + pre.length)) c J) (I.exe.addrOf j) pre s.data) :
-    Reach I ctl stk J (pre.length + 1) s := by
-  obtain ⟨hP1, hP2⟩ := hP.append
-  obtain ⟨hR1, -⟩ := hR.append
-  have hk : InstrAt I (j + pre.length) i := by
-    have := Runnable.instrAt hG hP hR (m := pre.length) (c := c) (by simp)
-      (by rw [List.getElem?_append_right (by omega)]; simp) hi
-    exact this
-  have hc : I.exe.program[j + pre.length]? = some c := by
-    have := hP2 0 (by simp); simpa using this
-  refine (reach_of_seqWp (ctl := ctl) hG hF pre j s hP1 hR1 hpc h).trans fun t ⟨htpc, hJ⟩ => ?_
-  have hF' : (∀ f, F f → GuardFault I t.data.dmem f ∧ StackInstr i) ∨ stk := by
-    rcases hF with hF | hF
-    · exact .inr hF
-    · exact .inl fun f hf => absurd hf (hF f)
-  refine Reach.instr (n := 0) hG hk htpc hF' ?_
-  rw [← hi, htpc, ← addrOf_succ_eq hc]
-  exact WpF.mono (fun _ h => .done h) hJ
-
-/-- `jumpTo l` as straight-line code then a jump: `r11` becomes `l`'s
-address, then control goes there. -/
-theorem seq_jumpTo {J : MachineState → Prop} {pc : Int64} {s : MachineData} {l : Kraken.Label}
-    (hS : Spans I pc (sized (jumpTo l)))
-    (hJ : J ⟨{ s with regs := s.regs.set64 .r11 (@Kraken.label! I.exe.labels l).toBitVec },
-      @Kraken.label! I.exe.labels l⟩) :
-    SeqWp I F (JumpWp I F (pc + .ofNat (dirSize (leaLabel .r11 l))) ⟨jmpR .r11, dirSize (jmpR .r11)⟩ J) pc
-      (sized [leaLabel .r11 l]) s := by
-  rw [jumpTo_eq] at hS
-  refine seq_leaLabel hS.head ?_
-  refine jumpWp_jmpR hS.tail.head ?_
-  simpa [get64_set64_same] using hJ
-
-/-- **`jumpTo l` runs to `l`.** Placed at `j`, with `l` resolving to
-`A`: two steps reach `A`, `r11 = A` and nothing else changed. -/
-theorem reach_jumpTo {ctl : List Ctl} {stk : Prop} {J : MachineState → Prop} (hG : ExeGood I)
-    (hF : stk ∨ ∀ f, ¬ F f) {l : Kraken.Label} {A : Int64} {j : Nat} {s : MachineState}
-    (hP : PlacedAt I j (sized (jumpTo l))) (hR : Runnable I j (sized (jumpTo l)))
-    (hS : Spans I (I.exe.addrOf j) (sized (jumpTo l)))
-    (hpc : s.pc = I.exe.addrOf j) (hl : I.exe.labels.label? l = some A)
-    (hJ : J ⟨{ s.data with regs := s.data.regs.set64 .r11 A.toBitVec }, A⟩) :
-    Reach I ctl stk J 2 s := by
-  have hlA : @Kraken.label! I.exe.labels l = A := Kraken.Labels.label!_of_label? hl
-  have hsz : sized (jumpTo l) = sized [leaLabel .r11 l] ++ [⟨jmpR .r11, dirSize (jmpR .r11)⟩] := rfl
-  rw [hsz] at hP hR
-  have hP1 := (hP.append).1
-  refine (reach_of_seqJump (ctl := ctl) (F := F) (J := J) hG hF (sized [leaLabel .r11 l]) _ rfl j s hP hR hpc ?_).mono
-    (fun _ h => h) (by simp [sized])
-  have hadd : I.exe.addrOf (j + (sized [leaLabel .r11 l]).length) =
-      I.exe.addrOf j + .ofNat (dirSize (leaLabel .r11 l)) := by
-    have hc : I.exe.program[j]? = some ⟨leaLabel .r11 l, dirSize (leaLabel .r11 l)⟩ := by
-      have := hP1 0 (by simp [sized]); simpa [sized] using this
-    rw [show (sized [leaLabel .r11 l]).length = 1 from rfl, ← addrOf_succ_eq hc]
-  rw [hadd]
-  exact seq_jumpTo hS (by rw [hlA]; exact hJ)
 
 /-! ### Conditional branches -/
 
@@ -592,6 +511,19 @@ theorem seq_leaLabelA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} 
       { s with regs := s.regs.set64 R (@Kraken.label! I.exe.labels l).toBitVec }) :
     SeqWpA I F Av Q pc (sized (leaLabel R l :: cs)) s :=
   Step1.toA (noAcc_leaLabel R l) (seq_leaLabel (cs := []) (Q := SeqWpA I F Av Q _ (sized cs)) hp hQ)
+
+/-- `jumpTo l` up to its jump, with the jump's `JumpWpA` (it makes no
+access). -/
+theorem seq_jumpToA {J : MachineState → Prop} {pc : Int64} {s : MachineData} {l : Kraken.Label}
+    (hS : Spans I pc (sized (jumpTo l)))
+    (hJ : J ⟨{ s with regs := s.regs.set64 .r11 (@Kraken.label! I.exe.labels l).toBitVec },
+      @Kraken.label! I.exe.labels l⟩) :
+    SeqWpA I F Av (JumpWpA I F Av (pc + .ofNat (dirSize (leaLabel .r11 l))) ⟨jmpR .r11, dirSize (jmpR .r11)⟩ J) pc
+      (sized [leaLabel .r11 l]) s := by
+  rw [jumpTo_eq] at hS
+  refine seq_leaLabelA (cs := []) hS.head ?_
+  refine jumpWpA_jmpR hS.tail.head ?_
+  simpa [get64_set64_same] using hJ
 
 /-- Every access of bytes between `rsp` and the end of the frame `fr`
 satisfies `Av`. -/

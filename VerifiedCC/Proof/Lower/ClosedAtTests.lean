@@ -63,11 +63,11 @@ def rv (n : ExprNode) (ty : QualType) : Expr := .mk n ty .rvalue pos0
 /-- The local `x`, an lvalue of type `ty`. -/
 def lv (x : String) (ty : QualType) : Expr := .mk (.var (.local x)) ty .lvalue pos0
 /-- The value of the local `x` of type `ty` (an lvalue conversion). -/
-def rd (x : String) (ty : QualType) : Expr := rv (.conv .lvalue (lv x ty) false false) ty
+def rd (x : String) (ty : QualType) : Expr := rv (.conv .lvalue (lv x ty) false false []) ty
 /-- A `double` constant, by its bits. -/
 def dc (b : BitVec 64) : Expr := rv (.floatConst (.binary64 b)) dblTy
 /-- A cast of `e` to `ty`. -/
-def cast (e : Expr) (ty : QualType) : Expr := rv (.conv .cast e true false) ty
+def cast (e : Expr) (ty : QualType) : Expr := rv (.conv .cast e true false []) ty
 
 /-- `double (double, float)`. -/
 def gTy : FunType := .mk dblTy [dblTy, fltTy] false true
@@ -99,7 +99,7 @@ def cBody : FunctionBody :=
           .break,
           .default .break]),
       -- `return g(s, (float)n);`
-      .ret (some (rv (.call (rv (.conv .functionDecay (.mk (.var (.global "g" none)) gFnTy .lvalue pos0) false false)
+      .ret (some (rv (.call (rv (.conv .functionDecay (.mk (.var (.global "g" none)) gFnTy .lvalue pos0) false false [])
           (.mk (.pointer gFnTy) {} none))
         #[rd "s" dblTy, cast (rd "n" intTy) fltTy] gTy false) dblTy))] }
 

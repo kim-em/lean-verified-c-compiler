@@ -28,7 +28,7 @@ namespace VerifiedCC.Proof.WellTyped
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compExpr compNode)
-open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
+open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne')
 
 /-- The judgement's environment `Γ` is that of a function of the unit
 `X.P`, with the objects `X.vars`, for x86-64 Linux. -/
@@ -122,7 +122,7 @@ theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSo
   all_goals simp [Slice.QualType.compObject?] at h
 
 theorem ObjTy.quals {q : QualType} (h : ObjTy q) : Slice.sliceQuals q.quals = true :=
-  h.elim object_quals fun h => h.elim compObject_quals fun h => by rw [flt_quals h]; rfl
+  h.elim object_quals fun h => h.elim compObject_quals flt_quals
 
 theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
     (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q := by
@@ -240,7 +240,7 @@ theorem SOk.not_memcpy {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : Value
       unfold checkExpr at h
       split at h
       · rename_i heq; cases heq
-      split at h <;> simp [reject_ne] at h
+      split at h <;> simp [reject_ne, reject_append_ne'] at h
     all_goals rfl
   all_goals rfl
 
@@ -255,7 +255,7 @@ theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcP
   split at h
   · exact absurd rfl (hn _)
   cases hf : Slice.ExprNode.forbidden? n with
-  | some r => rw [hf] at h; simp [reject_ne] at h
+  | some r => rw [hf] at h; simp [reject_append_ne'] at h
   | none => rfl
 
 /-- **What `checkExpr` says of one node** other than a floating constant:

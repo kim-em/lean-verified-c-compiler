@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsCallSpecBase
 import VerifiedCC.C.SemTestsCallSpecCbTactics
 
@@ -127,7 +128,7 @@ theorem k_entry_unsafe : ¬ CallInTotal LK EnvSpec.any anySpec [] kMem [] 64 [.m
 the call's stack `[0x7000, 0x8000)`: #645 PR C2a. -/
 def kBuf : Block :=
   { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
-    born := 0, died := none, shared := true, owner := .envHeap, volatile := [], kind := .object true, ty := .unknown }
+    born := 0, died := none, shared := true, owner := .envHeap, kind := .object true, ty := .unknown }
 
 def kBufMem : Mem :=
   { kMem with blocks := fun b => if b = 2 then some kBuf else kMem.blocks b, next := 3 }
@@ -297,15 +298,19 @@ theorem expose_ints_done {m} {roots : List Val} (hr : ∀ v ∈ roots, ∃ n, v 
     Mem.ExposeClosure roots m m :=
   .done fun b blk h hb => hi b blk (reach_ints hr h) hb
 
-/-- Once every live block has a recorded address (`AllPlaced`),
-revealing more changes nothing. -/
+/-- Once every block, live or dead, has a recorded address
+(`AllPlaced`), revealing more changes nothing. -/
 theorem revealMore_placed {m m₀} (hp : m.AllPlaced) (h : Mem.RevealMore m m₀) : m₀ = m := by
   induction h with
   | refl => rfl
   | step hr _ ih =>
     cases hr with
     | known => exact ih hp
-    | fresh hb ha hn => have := hp _ _ hb ha; simp [hn] at this
+    | fresh hb _ hn => have := hp _ _ hb; simp [hn] at this
+  | dead hr _ ih =>
+    cases hr with
+    | fresh hb _ hn _ => have := hp _ _ hb; simp [hn] at this
+    | _ => exact ih hp
 
 /-! ### A nested callback
 
@@ -362,7 +367,7 @@ theorem pqMem_block {b : BlockId} {blk : Block} (h : pqMem.blocks b = some blk) 
 theorem pqMem_closed : Mem.EnvClosed pqMem := fun _ _ _ hb => by
   rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
-theorem pqMem_placed : pqMem.AllPlaced := fun _ _ hb _ => by
+theorem pqMem_placed : pqMem.AllPlaced := fun _ _ hb => by
   rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 /-- A snapshot of `pqMem`: its only shared object is `dBlk`, at 96. -/
@@ -1125,7 +1130,7 @@ theorem pq_keeps : KeepsInv LPQ cbE DZero [] pqMem pqLog 64 [] pqOps 0 0 := ⟨p
 def dSet : Mem := pqMem.recordRet.recordRet.update 2 (Mem.setBytes dBlk 0 [.int 1])
 
 theorem d_write {A : Nat → Prop} : pqMem.recordRet.recordRet.EnvOps A [.write 96 1] dSet :=
-  .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl .nil
+  .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (by writable_bytes) .nil
 
 theorem dSet_block {b : BlockId} {blk : Block} (h : dSet.blocks b = some blk) :
     (b = 2 ∧ blk = Mem.setBytes dBlk 0 [.int 1]) ∨ (b ≠ 2 ∧ pqMem.blocks b = some blk) := by
@@ -1138,10 +1143,10 @@ theorem dSet_closed : Mem.EnvClosed dSet := fun b blk _ hb => by
   · rfl
   · rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
-theorem dSet_placed : dSet.AllPlaced := fun b blk hb _ => by
+theorem dSet_placed : dSet.AllPlaced := fun b blk hb => by
   rcases dSet_block hb with ⟨rfl, rfl⟩ | ⟨-, hb⟩
   · rfl
-  · exact pqMem_placed b blk hb (by rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl)
+  · exact pqMem_placed b blk hb
 
 /-- After `p`'s call has returned (`pq_to_ret`), a second call of `p`,
 whose entry operations (the environment's) write 1 at 96, reaches its
@@ -1230,13 +1235,13 @@ def gPend : Frame := .pending "g" [] [] intTy (.hole []) .ret K0 pAct
 fragment of a pointer to block 2. -/
 def epFrag : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0, alive := true,
-    addr := some (Mem.addrBound - 8), exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit,
+    addr := some (Mem.addrBound - 8), exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit,
     ty := fixTy (fxPtr (.mk .void {} none)) }
 
 /-- A live `char` object with no address, not shared. -/
 def epObj : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := fxChar }
+    exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := fxChar }
 
 /-- Shared objects filling `[1, 64)` and `[65, 2 ^ 47 - 8)`. -/
 def epLo : Block := { epObj with size := 63, ty := fxBytes 63, addr := some 1, exposed := true, shared := true }
@@ -1510,7 +1515,7 @@ def wLoop : InfExec (openLTS LW wE) (wS 0, [hCall]) where
       rintro ⟨n, ty, kids, r', e', hp, -⟩
       cases hp
     · exact Step.whileV (b := true) rfl
-    · refine Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial
+    · refine Step.asmS0 rfl .refl (fun b blk hb => ?_) ?_ trivial
       · obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
       · exact asmMemory_nop ▸ .memory (expose_ints_done (by simp) (fnMem_closed _))
     · exact Step.asmRet rfl .nil .nil .nil
@@ -1682,7 +1687,7 @@ theorem pgMem_block {b : BlockId} {blk : Block} (h : pgMem.blocks b = some blk) 
 theorem pgMem_closed : Mem.EnvClosed pgMem := fun _ _ _ hb => by
   rcases pgMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
-theorem pgMem_placed : pgMem.AllPlaced := fun _ _ hb _ => by
+theorem pgMem_placed : pgMem.AllPlaced := fun _ _ hb => by
   rcases pgMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 def gAct : Act := Act.start 0 gF gBody

@@ -76,7 +76,7 @@ theorem retMapped (E : ECtx) : RetMapped E := by
   have hok : FrameOK E a := by
     rcases hpos with hp | hp | hp
     · exact hp.2.2.2.frameOK
-    · exact hp.2.2.2.2.2.2.2.frameOK
+    · exact hp.2.2.2.2.2.2.2.2.frameOK
     · obtain ⟨_, _, _, _, _, _, _, _, _, _, hr⟩ := hp; exact hr.frameOK
   have hin := hok.frameIn
   have hlo : E.I.base.stackLo ≤ x := by have := hin.1; omega

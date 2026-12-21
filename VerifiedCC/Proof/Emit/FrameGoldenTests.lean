@@ -1137,7 +1137,7 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
 -- `2 ^ 31 - 16` bytes it is `2 ^ 31 - 16`, which fits, and with one of
 -- `2 ^ 31` bytes it is `2 ^ 31`, which does not.
 def hugeFn (n : Nat) : Mx.Func :=
-  { leafFn with name := { name := "huge" }, slots := [{ id := 0, size := n, align := 16, volatile := [], type := slotTy n }] }
+  { leafFn with name := { name := "huge" }, slots := [{ id := 0, size := n, align := 16, type := slotTy n }] }
 #guard (fun fr => fr.canary.map fr.rspOff) (Frame.ofFunc (hugeFn (2 ^ 31 - 16)) (spillAll (hugeFn (2 ^ 31 - 16))) true)
   = some (2 ^ 31 - 16)
 #guard (fun fr => fr.canary.map fr.rspOff) (Frame.ofFunc (hugeFn (2 ^ 31)) (spillAll (hugeFn (2 ^ 31))) true)

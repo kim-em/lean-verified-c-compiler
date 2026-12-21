@@ -230,7 +230,7 @@ theorem linked_wf : (linked o).WF where
   objTypes := by
     intro s hs d hd _
     obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
-    exact .inl (by rw [objSize_hex o]; rfl)
+    exact (by unfold VerifiedCC.C.DeclTypeOK; rw [objSize_hex o]; rfl)
   defTypes := by
     intro s hs d hd
     obtain ⟨rfl, rfl⟩ := objDefs_cases o hs hd
@@ -330,7 +330,7 @@ def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=
 
 /-- **`hex`'s block at `main`'s entry**: as at startup (`init_hex`),
 since the environment's operations before the call in, which read
-nothing, keep a block that is neither writable nor shared. -/
+nothing, keep a block that is not shared. -/
 theorem hexBlock_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : HexBlock 0 m₁ := by

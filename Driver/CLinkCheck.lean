@@ -36,21 +36,10 @@ open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
 /-- `C.DeclTypeOK`, decided. -/
 def declTypeOKB (T : Target) (cs : Array Composite) (t : CType) : Bool :=
-  (objSize T cs t).isSome ||
-    match t with
-    | .array e .incomplete => (scalarSize T e.ty).isSome
-    | _ => false
+  (objSize T cs t).isSome
 
 theorem declTypeOKB_sound {T : Target} {cs : Array Composite} {t : CType}
-    (h : declTypeOKB T cs t = true) : DeclTypeOK T cs t := by
-  unfold declTypeOKB at h
-  unfold DeclTypeOK
-  cases hs : (objSize T cs t).isSome
-  · simp only [hs, Bool.false_or] at h
-    right
-    match t, h with
-    | .array e .incomplete, h => exact ⟨e, rfl, h⟩
-  · exact .inl rfl
+    (h : declTypeOKB T cs t = true) : DeclTypeOK T cs t := h
 
 /-- `C.Linked.DeclUsed`, decided. -/
 def declUsedB (L : Linked) (d : Nat × GlobalVar) : Bool :=
@@ -1308,6 +1297,11 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
       -- the smaller one is first: say so in either order.
       else if !commonsBaseB L s then
         s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
+      -- A used declaration whose type the semantics gives no size, such
+      -- as an array of unknown size (`C.DeclTypeOK`, #1107): not a
+      -- disagreement between declarations.
+      else if (L.objDecls s).any (fun d => declUsedB L d && !declTypeOKB L.target (L.comps d.1) d.2.type.ty) then
+        s!"a used declaration of '{s.name}' has a type the C semantics gives no size, such as an array of unknown size (a model restriction, #1107: C.DeclTypeOK, C.Linked.WF.objTypes)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none =>
       match L.syms.find? (!visDefB L U ·) with

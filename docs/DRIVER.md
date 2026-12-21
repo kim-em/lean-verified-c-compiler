@@ -82,10 +82,9 @@ gate (`CUnit.dynAllocGate`; trusted driver code, not a refusal of
 `compileObj`'s, so the totality statements and `Correctness.lean` are
 unchanged): one with a variable length array's allocation
 (`Stmt.vlaAlloc`) or a `__builtin_alloca` call in the form the semantics
-recognises (`IsAlloca`: the embedder builtin node of a unit elaborated
-with `allocaDecl`), anywhere in it (`VerifiedCC.C.hasDynAlloc`,
-`VerifiedCCSpec/C/Vla.lean`; milestone 9's 7c retargets the `alloca`
-case to lean-c-frontend#365's own node). The effective setting (the last
+recognises (`IsAlloca`: lean-c-frontend#365's own node,
+`Builtin.alloca none none`), anywhere in it (`VerifiedCC.C.hasDynAlloc`,
+`VerifiedCCSpec/C/Vla.lean`). The effective setting (the last
 of `-f[no-]stack-clash-protection`) is recorded in both unit notes, the
 source unit's (`UnitRecord.Record.stackClash`, field `stack-clash` of
 `vcc-unit-8`) and the frozen one's (`FrozenNote.stackClash`, of
@@ -117,9 +116,8 @@ another identifier defines), which neither the frozen intake nor the
 replay of a supplied AST record of either producer checks (the source
 record's replay does not reapply the elaborator's profile), frozen
 compilation being the route that writes one today (a
-supplied frozen AST could carry an embedder `__builtin_alloca` node there
-too, with `allocaDecl` among its `builtins`; the pinned frontend's
-manifest registers no embedder builtin, so no elaborated one does); neither the semantics
+supplied frozen AST could carry a `Builtin.alloca none none` node there
+too, which the profile refuses in an elaborated unit, `profile.alloca`); neither the semantics
 nor the lowering reads that body, so nothing dynamic is compiled, and
 the gate refuses such a unit under the flag all the same. Milestone 9's
 admission PR (7b) lifts those refusals, keeps the gate and adds the

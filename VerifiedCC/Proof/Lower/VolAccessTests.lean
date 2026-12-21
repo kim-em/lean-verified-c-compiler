@@ -83,7 +83,7 @@ def G : Cfg.Ctx := { sym := fun _ => none, slot := fun _ => none }
 
 /-- Block 1 of `mem2`: block 0's bytes, not volatile, a plain `int[2]`
 revealed at 32. -/
-def plainB : Block := { blk 8 seven vI2 with volatile := [], ty := SemTests.fxInts 2, addr := some 32 }
+def plainB : Block := { blk 8 seven vI2 with ty := SemTests.fxInts 2, addr := some 32 }
 
 /-- Block 0 volatile (`volatile int v[2]`, at 16), block 1 plain (at 32). -/
 def mem2 : Mem :=
@@ -103,15 +103,16 @@ theorem noConflict_nil3 : NoConflict [([] : Footprint), [], []] := by
 
 /-- `mem2` has a volatile byte, in block 0: the invariant that no block
 has one (`InvAt.novol`) fails of it. -/
-theorem mem2_volatile : ¬ ∀ b blk, mem2.blocks b = some blk → blk.volatile = [] :=
-  fun h => by have := h 0 _ rfl; simp [SemTestsVolatile.blk] at this
+theorem mem2_volatile : ¬ ∀ b blk, mem2.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k :=
+  fun h => h 0 _ rfl 4 0 (Block.volatileAt_of_volAtB (by decide +kernel))
 
 /-- Block 1 has none. -/
 theorem mem2_local : LocalNoVol mem2 1 := fun blk h => by
-  simp only [mem2, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at h; subst h; rfl
+  simp only [mem2, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at h; subst h
+  exact Block.not_volatileAt_of_volFree (by decide +kernel)
 
 theorem mem2_hit0 : ¬ IR.NoVolHit mem2 0 4 4 :=
-  fun h => h _ rfl ⟨by decide, (0, 8), List.mem_singleton_self _, by decide, by decide, by decide⟩
+  fun h => h _ rfl (Block.volBits_255 4 (by decide) (by decide) (by decide +kernel))
 
 /-- Temporary 1 holds `p`, temporary 2 `q`. -/
 abbrev ρpq (p q : Ptr) : Cfg.Temps := (Cfg.Temps.init.set ⟨.ptr, ⟨1⟩⟩ (.ptr p)).set ⟨.ptr, ⟨2⟩⟩ (.ptr q)
@@ -179,7 +180,7 @@ theorem nload_ord (a : Act) : OrdAccess ⟨L, a⟩ nload (mem 8 seven vI2) 0 4 4
 
 /-- It hits a volatile byte. -/
 theorem nload_hits : ¬ IR.NoVolHit (mem 8 seven vI2) 0 4 4 :=
-  fun h => h _ rfl ⟨by decide, (0, 8), List.mem_singleton_self _, by decide, by decide, by decide⟩
+  fun h => h _ rfl (Block.volBits_255 4 (by decide) (by decide) (by decide +kernel))
 
 /-- Its lowered load, of temporary 1's `&v[1]`, is stuck ... -/
 theorem lc_nload_stuck :
@@ -201,7 +202,9 @@ theorem lc_nload_memN_steps :
   .load (q := .blk 0 4) (by decide)
     (.mk (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl
       (.int (exposeInts _ [7, 0, 0, 0]) rfl))
-    (LocalNoVol.hit (b := 0) (fun blk h => by simp only [memN, ↓reduceIte, Option.some.injEq] at h; subst h; rfl) 4 4)
+    (LocalNoVol.hit (b := 0) (fun blk h => by
+      simp only [memN, ↓reduceIte, Option.some.injEq] at h; subst h
+      exact Block.not_volatileAt_of_volFree (by decide +kernel)) 4 4)
 
 /-- **The access-level fact makes the hit undefined**: as `vol_obj_nonvol_read_ub`
 says it is. -/
@@ -222,8 +225,8 @@ def derefK : RExpr := .op (.deref (rv (.mk (.pointer intTy) {} none)) false) int
 /-- **The stuck load goes wrong, after the operand's catch-up**: the
 fact is carried along C's step to the location (`Wrongs.op1Ls`,
 `VolAccAt.star`). -/
-example (a : Act) (hva : VolAccAt L a (.op (.conv .lvalue (lv intTy) false false) intTy [derefK]) (mem 8 seven vI2)) :
-    Wrongs L a (.op (.conv .lvalue (lv intTy) false false) intTy [derefK]) (mem 8 seven vI2) :=
+example (a : Act) (hva : VolAccAt L a (.op (.conv .lvalue (lv intTy) false false []) intTy [derefK]) (mem 8 seven vI2)) :
+    Wrongs L a (.op (.conv .lvalue (lv intTy) false false []) intTy [derefK]) (mem 8 seven vI2) :=
   step_load_stuck (e := lv intTy) (G := G) (ρ := ρpq (.blk 0 4) (.blk 0 4)) (pa := .temp ⟨1⟩) rfl rfl (.inl rfl)
     (.inl ⟨_, _, .single (.red .deref), by decide⟩)
     lc_nload_stuck hva
@@ -251,12 +254,12 @@ assignment at the location) ... -/
 theorem red_nstore (a : Act) : ∃ r m', Red ⟨L, a⟩ SemTestsVolatile.nstore (mem 8 seven vI2) r m' :=
   ⟨_, _, .assign rfl rfl (fun i j f g _ hf _ ⟨x, hx, _⟩ => by
       rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx)
-    (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (by simp [WriteClash])⟩
+    (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (by simp [WriteClash])⟩
 
 /-- ... and is undefined (`RedUB.volObj`), as `VolAccAt` makes it. -/
 theorem nstore_ub (a : Act) : RedUB ⟨L, a⟩ SemTestsVolatile.nstore (mem 8 seven vI2) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
-    ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩ (by vslice)
+    (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel)) (by vslice)
 
 /-- ... **and the stuck store goes wrong**, after the designator's
 catch-up (`step_assign_stuck`, through `RedUB`: `Wrongs.op2Ls` carries
@@ -287,12 +290,12 @@ theorem ovfR_ord (a : Act) : OrdAccess ⟨L, a⟩ ovfR (mem 8 seven vI2) 0 4 4 :
   .scalar (c := .int 4 true) (al := 4) (e := none) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
 
 theorem red_ovfR (a : Act) : ∃ r m', Red ⟨L, a⟩ ovfR (mem 8 seven vI2) r m' :=
-  ⟨_, _, .overflow rfl rfl rfl noConflict_nil3 (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl)⟩
+  ⟨_, _, .overflow rfl rfl rfl noConflict_nil3 (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl)⟩
 
 /-- The store's redex is undefined (`RedUB.volObj`). -/
 theorem ovfR_ub (a : Act) : RedUB ⟨L, a⟩ ovfR (mem 8 seven vI2) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
-    ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩ (by vslice)
+    (Block.volBits_255 _ (Nat.le_refl _) (by vdecide) (by decide +kernel)) (by vslice)
 
 /-- **The access-level fact makes the store's hit undefined.** -/
 example (a : Act) (hva : VolAccAt L a ovfR (mem 8 seven vI2)) : RedUB ⟨L, a⟩ ovfR (mem 8 seven vI2) :=
@@ -324,7 +327,7 @@ abbrev aa : Act := SemTestsStructAbi.X.act
 /-- A `volatile struct a`, all 8 bytes volatile. -/
 def vaBlk : Block :=
   { SemTestsStructAbi.objWith 8 (.object true) (.int 7) with
-    volatile := [(0, 8)], ty := La.declTy 0 (.mk (.composite 7) { volatile := true } none) }
+    ty := La.declTy 0 (.mk (.composite 7) { volatile := true } none) }
 
 /-- A plain `struct a`. -/
 def paBlk : Block := { SemTestsStructAbi.objWith 8 (.object true) (.int 7) with ty := La.declTy 0 aTy }
@@ -333,7 +336,8 @@ def paBlk : Block := { SemTestsStructAbi.objWith 8 (.object true) (.int 7) with 
 def aMem : Mem :=
   { SemTests.mem1 vaBlk with blocks := fun b => if b = 0 then some vaBlk else if b = 1 then some paBlk else none, next := 2 }
 
-theorem aMem_hit0 : ¬ IR.NoVolHit aMem 0 0 8 := fun h => h _ rfl (by decide)
+theorem aMem_hit0 : ¬ IR.NoVolHit aMem 0 0 8 :=
+  fun h => h _ rfl (Block.volBits_255 0 (by decide) (by decide) (by decide +kernel))
 
 /-- `struct a` has no padding byte. -/
 theorem a_nopad (o : Nat) : ¬ PadAt La.target (La.comps aa.unit) (.composite 7) o := by
@@ -360,8 +364,8 @@ def aLv : Ast.Expr := SemTestsStructAbi.lv aTy
 
 /-- `aLv = aLv`, its two operands at their locations. -/
 def aCopy (d s : Ptr) : RExpr :=
-  .op (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy
-    [.loc d [], .op (.conv .lvalue aLv false false) aTy [.loc s []]]
+  .op (.assign aLv (.mk (.conv .lvalue aLv false false []) aTy .rvalue default)) aTy
+    [.loc d [], .op (.conv .lvalue aLv false false []) aTy [.loc s []]]
 
 /-- The lowered copy of 8 bytes from temporary 2's `q` into temporary
 1's `p`, one of them block 0's, is stuck. -/
@@ -377,17 +381,17 @@ theorem lc_aCopy_stuck {p q : Ptr} (hpq : p = .blk 1 0 ∧ q = .blk 0 0 ∨ p = 
       rw [hq] at hd; cases hd; cases hRd; exact aMem_hit0 hnd
 
 theorem aggOK_assign :
-    Progress.AggOK La.target (La.comps aa.unit) (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy :=
+    Progress.AggOK La.target (La.comps aa.unit) (.assign aLv (.mk (.conv .lvalue aLv false false []) aTy .rvalue default)) aTy :=
   ⟨⟨7, rfl⟩, rfl, rfl, novol_flat rfl rfl rfl rfl, laidOut_flat rfl rfl⟩
 
-theorem aggOK_read : Progress.AggOK La.target (La.comps aa.unit) (.conv .lvalue aLv false false) aTy :=
+theorem aggOK_read : Progress.AggOK La.target (La.comps aa.unit) (.conv .lvalue aLv false false []) aTy :=
   ⟨rfl, novol_flat rfl rfl rfl rfl, ⟨7, rfl⟩, rfl⟩
 
 theorem aMem_resolve0 : aMem.Resolve (aMem.norm (.blk 0 0)) 8 4 0 0 :=
   .blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of aMem 0 _ 0 4 rfl (by decide) (Nat.dvd_zero 4))
 
 /-- **C's read of the volatile structure steps** (`Red.loadAgg`) ... -/
-theorem red_aLoad : ∃ r m', Red ⟨La, aa⟩ (.op (.conv .lvalue aLv false false) aTy [.loc (.blk 0 0) []]) aMem r m' :=
+theorem red_aLoad : ∃ r m', Red ⟨La, aa⟩ (.op (.conv .lvalue aLv false false []) aTy [.loc (.blk 0 0) []]) aMem r m' :=
   ⟨_, _, .loadAgg rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl (.mk aMem_resolve0 rfl) (fun _ _ h => by
     simp [WriteClash] at h)⟩
 
@@ -401,7 +405,7 @@ def plainRead : RExpr :=
 
 /-- **C's read of the plain structure steps to `plainRead`** ... -/
 theorem red_aLoadPlain :
-    Red ⟨La, aa⟩ (.op (.conv .lvalue aLv false false) aTy [.loc (.blk 1 0) []]) aMem plainRead
+    Red ⟨La, aa⟩ (.op (.conv .lvalue aLv false false []) aTy [.loc (.blk 1 0) []]) aMem plainRead
       (aMem.commit (.blk 1 0) true) :=
   .loadAgg rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl (.mk aMem_resolve1 rfl) (fun _ _ h => by
     simp [WriteClash] at h)
@@ -415,13 +419,13 @@ theorem plainRead_reads : ∀ x ∈ ([] ++ aggBits 1 0 8 ++ aggTouches false 1 0
 (`Red.assignAgg`), in the memory after the read, with that footprint:
 the store `copy_aggLocs` takes C to. -/
 theorem red_aStore :
-    ∃ r m', Red ⟨La, aa⟩ (.op (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy
+    ∃ r m', Red ⟨La, aa⟩ (.op (.assign aLv (.mk (.conv .lvalue aLv false false []) aTy .rvalue default)) aTy
       [.loc (.blk 0 0) [], plainRead]) (aMem.commit (.blk 1 0) true) r m' :=
   ⟨_, _, .assignAgg rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl (by
       intro i j f g hij hf hg ⟨x, hx, y, hy, _, hw⟩
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hf hg <;> subst hf <;> subst hg <;>
         simp_all)
-    (SemTestsStructAbi.padStore_noPad (laidOut_flat rfl rfl) a_nopad) (.mk aMem_resolve0 rfl rfl rfl)
+    (SemTestsStructAbi.padStore_noPad (laidOut_flat rfl rfl) a_nopad) (.mk aMem_resolve0 rfl (by writable_bytes) rfl)
     (fun _ _ ⟨x, hx, hw, _⟩ => by rw [plainRead_reads x (by simpa using hx)] at hw; cases hw)
     (fun h => by
       change AggSrcOverlap ([] ++ aggBits 1 0 8 ++ aggTouches false 1 0 8) 0 0 8 at h
@@ -432,15 +436,15 @@ theorem red_aStore :
 undefined (`RedUB.volAgg`, as `SemTestsVolCases.agg_vol_ub`), as
 `VolAccAt` makes them. -/
 theorem aAcc_ub :
-    RedUB ⟨La, aa⟩ (.op (.conv .lvalue aLv false false) aTy [.loc (.blk 0 0) []]) aMem ∧
-      RedUB ⟨La, aa⟩ (.op (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy
+    RedUB ⟨La, aa⟩ (.op (.conv .lvalue aLv false false []) aTy [.loc (.blk 0 0) []]) aMem ∧
+      RedUB ⟨La, aa⟩ (.op (.assign aLv (.mk (.conv .lvalue aLv false false []) aTy .rvalue default)) aTy
         [.loc (.blk 0 0) [], plainRead]) (aMem.commit (.blk 1 0) true) := by
-  have hv : VolHit [(0, 8)] 0 8 := by decide
-  have hm : (0, 8) ∈ aggCopyRanges La.target (La.comps aa.unit) 7 := by decide
+  have hv : vaBlk.VolAggAt 0 8 :=
+    Or.inl (VolFacts.aggExact VolFacts.volDepth (by decide +kernel) (by decide +kernel))
   exact ⟨.volAgg (c := 7) rfl rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl aMem_resolve0 (fun _ _ _ _ h => by cases h)
-      rfl hm hv,
+      rfl hv,
     .volAgg (c := 7) rfl rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl aMem_resolve0
-      (fun _ _ _ _ _ => laidOut_flat rfl rfl) rfl hm hv⟩
+      (fun _ _ _ _ _ => laidOut_flat rfl rfl) rfl hv⟩
 
 /-- **A copy from the volatile structure goes wrong**, through the
 source's `RedUB` branch. -/
@@ -501,9 +505,9 @@ theorem red_memcpy_both (a : Act) :
     (∃ r m', Red ⟨L, a⟩ (cpR (.blk 0 4) (.blk 1 4) 4) mem2 r m') ∧
       ∃ r m', Red ⟨L, a⟩ (cpR (.blk 1 4) (.blk 0 4) 4) mem2 r m' :=
   ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide)))
-      (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl rfl rfl (.inl (by decide))⟩,
+      (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide))) rfl (by writable_bytes) rfl (.inl (by decide))⟩,
     ⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_at (b := 1) rfl rfl (by decide)))
-      (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl rfl rfl (.inl (by decide))⟩⟩
+      (.blk rfl rfl rfl (by decide) (aligned_at (b := 0) rfl rfl (by decide))) rfl (by writable_bytes) rfl (.inl (by decide))⟩⟩
 
 /-! ### A zero-length copy needs no witness -/
 
@@ -519,14 +523,14 @@ zero-length argument (`ZeroArg`) and the destination's writability
 (`ZeroDst`), no `NoVolHit`. -/
 theorem lc_copy_zero_volatile :
     InstrStep G (ρpq (.blk 0 4) (.blk 0 4)) (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 0) mem2 (ρpq (.blk 0 4) (.blk 0 4)) mem2 :=
-  .copyZero (pd := .blk 0 4) (ps := .blk 0 4) (by decide) (by decide) (.blk ⟨.blk rfl rfl rfl (by decide), _, rfl, rfl⟩) (.blk (.blk rfl rfl rfl (by decide)))
+  .copyZero (pd := .blk 0 4) (ps := .blk 0 4) (by decide) (by decide) (.blk ⟨.blk rfl rfl rfl (by decide), _, rfl, by zero_dst⟩) (.blk (.blk rfl rfl rfl (by decide)))
 
 
 /-- **C's zero-length copy steps too** (`Red.memcpyZero`), at the same
 volatile pointers, leaving the memory as it is. -/
 theorem red_memcpyZero_volatile (a : Act) :
     Red ⟨L, a⟩ (cpR (.blk 0 4) (.blk 0 4) 0) mem2 (.val (.ptr (.blk 0 4)) ([] ++ [] ++ [] : Footprint).settleCall) mem2 :=
-  .memcpyZero noConflict_nil3 (by decide) (.blk ⟨.blk rfl rfl rfl (by decide), _, rfl, rfl⟩) (.blk (.blk rfl rfl rfl (by decide)))
+  .memcpyZero noConflict_nil3 (by decide) (.blk ⟨.blk rfl rfl rfl (by decide), _, rfl, by zero_dst⟩) (.blk (.blk rfl rfl rfl (by decide)))
 
 theorem copyLen0 : (BitVec.ofInt 64 0).toNat = 0 := by decide
 
@@ -559,7 +563,8 @@ def memU : Mem :=
   { mem2 with blocks := fun b => if b = 0 then some (blk 8 seven vI2) else if b = 1 then some plainU else none }
 
 theorem memU_local : LocalNoVol memU 1 := fun blk h => by
-  simp only [memU, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at h; subst h; rfl
+  simp only [memU, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at h; subst h
+  exact Block.not_volatileAt_of_volFree (by decide +kernel)
 
 /-- A character read of that byte picks `x` and writes it back
 (`LoadChar.pick`): the memory after the read is not the one before. -/
@@ -583,7 +588,8 @@ theorem store_after_pick (x : BitVec 8) :
   have hb : (memU.update 1 (Mem.setBytes plainU 0 [.int x])).blocks 1 = some (Mem.setBytes plainU 0 [.int x]) := by
     simp [Mem.update]
   exact ⟨_, .store (q := .blk 1 0) (by decide) rfl
-    (.mk (.blk hb rfl rfl (by simp [Mem.setBytes, plainU, plainB, SemTestsVolatile.blk, Cfg.chunkOf]; decide) (aligned_at (b := 1) hb rfl (by decide))) hb rfl rfl)
+    (.mk (.blk hb rfl rfl (by simp [Mem.setBytes, plainU, plainB, SemTestsVolatile.blk, Cfg.chunkOf]; decide) (aligned_at (b := 1) hb rfl (by decide))) hb
+      (show plainU.WritableBytes 0 1 by writable_bytes) rfl)
     ((memU_local.hit 0 1).keep (VolKeep.loadV (pick_load x)))⟩
 
 end VerifiedCC.Proof.Lower.VolAccessTests

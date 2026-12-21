@@ -58,7 +58,7 @@ as null (`Mem.Decode.ptrInts`), are not covered. (Sketch; the definition is norm
 theorem ptrVal_rdLocal {X : Ctx} {m : Mem} {x : String} {t : QualType} {l₁ l₂ : SrcPos} {b : BlockId} {q : Ptr}
     (ht : ptrTy t = true) (hd : declVol X (.local x) = false) (hb : refBlock X (.local x) = some b)
     (ha : accessOf X.L.target t = some (.ptr, 8)) (hq : ptrCellAt m b 0 8 = some q) :
-    ptrVal X m (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false) t .rvalue l₂) = some q := by
+    ptrVal X m (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false []) t .rvalue l₂) = some q := by
   simp [ptrVal, readPtr, ht, hd, hb, ha, hq]
 
 /-- **`(T *)x`**, elaborated as `.conv .pointerToPointer` (an identity
@@ -78,7 +78,7 @@ theorem ptrVal_castLocal {X : Ctx} {m : Mem} {x : String} {t ty : QualType} {q�
     (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ o)
     (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :
     ptrVal X m (.mk (.conv .pointerToPointer
-      (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false) t .rvalue l₂) f₁ f₂) ty .rvalue l₃) =
+      (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false []) t .rvalue l₂) f₁ f₂ []) ty .rvalue l₃) =
       some (.blk b o) := by
   rw [ptrVal_pconv (ptrVal_rdLocal ht hd hbx ha hq)]
   simp only [Ast.Expr.ty, htt, hty]
@@ -90,7 +90,7 @@ elaborates as `.conv .cast`) and `p` read at its unqualified pointer
 type `tP`. -/
 abbrev castRetS (pn : String) (tP tR : QualType) (l₁ l₂ l₃ : SrcPos) (f₁ f₂ : Bool) : Stmt :=
   .ret (some (.mk (.conv .pointerToPointer
-    (.mk (.conv .lvalue (.mk (.var (.local pn)) tP .lvalue l₁) false false) tP .rvalue l₂) f₁ f₂) tR .rvalue l₃))
+    (.mk (.conv .lvalue (.mk (.var (.local pn)) tP .lvalue l₁) false false []) tP .rvalue l₂) f₁ f₂ []) tR .rvalue l₃))
 
 /-- **A cast function**: unit `u` defines `sym` as `d` with `body`, of
 type `tR (tP)` with a prototype, not `noreturn`, its one parameter

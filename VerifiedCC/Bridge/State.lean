@@ -49,6 +49,13 @@ open C IR Flat IR.Cfg
 
 /-! ### Symbols, activations, call stacks -/
 
+/-- A declared static slot's flat address is its frame offset's. -/
+theorem FAct.slotAddr_decl {fa : FAct} {s : SlotId} {d : SlotDecl} (h : fa.fn.slotDecl s = some d) :
+    fa.slotAddr s = slotAddrAt fa.fl fa.base s := by
+  unfold Func.slotDecl at h
+  have h2 : d.id = s := by simpa using List.find?_some h
+  exact FAct.slotAddr_of_slots (List.any_eq_true.2 ⟨d, List.mem_of_find?_eq_some h, by simp [h2]⟩)
+
 /-- Every symbol's block is at the symbol's address. -/
 def SymRel (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) : Prop :=
   ∀ u, AddrRel ta m (Cfg.resolve gs u) fun g => FL.symAddr (Cfg.symOfRef u g)
@@ -120,7 +127,7 @@ def OwnedStk (gs : List Cfg.Unit) (FL : FlatLayout) (x : Nat) : Prop := Owned gs
 current state. -/
 structure FrameInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (R : Nat → Bool) : Prop where
   reserved : Avoids ta m R fun _ => true
-  readOnly : Avoids ta m (readOnlyB gs FL) kindWritable
+  readOnly : Avoids ta m (readOnlyB gs FL) wSel
   covered : Covered ta m (OwnedStk gs FL)
   /-- The layout's volatile bytes inside a live object are that object's
   volatile bytes (`VolAt`; volatile part (c), c-1c-ii-b). -/
@@ -206,10 +213,10 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     {body : List Inst} {term : Term} {fstk : List FFrame} {f : FMem} {a : Cfg.Act} {stk : List Cfg.Frame}
     {m : Mem} {l : Option Event} {fs' : FState} {log : List Event}
     (hr : StateRel gs FL ta (.run fa (.op i :: body) term fstk f) (.run (.op i :: body) term a stk m))
-    (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) kindWritable)
+    (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) wSel)
     (hWs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
-    (hi : isCall i = false) (hv : isVol i = false) (hd : i.isDyn = false) (hat : i.isAtomic = false)
+    (hi : isCall i = false) (hv : isVol i = false) (hat : i.isAtomic = false)
     (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
       (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧
@@ -228,7 +235,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hd hat hs₁
+      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hat hs₁
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
@@ -238,13 +245,15 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hd hat hs₁
+      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hat hs₁
       rw [hf] at heq; cases heq
     · exact .inl (bad hex)
   | call => simp [isCall] at hi
   | callWrong => simp [isCall] at hi
   | vol hv' => rw [hv] at hv'; cases hv'
   | volWrong hv' => rw [hv] at hv'; cases hv'
+  | dynFault h => simp [FAct.dynSize] at h
+  | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
 
 /-! ### The initial states -/
 
@@ -258,7 +267,7 @@ theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {
     obtain ⟨a, ha, -⟩ := h.mem.placed b blk hblk
     exact ⟨blk, a, hblk, ha, by show FL.symAddr _ = _; rw [← hta, ha]⟩
   · intro b blk a i hb hal ho hw hta hi
-    exact h.readOnly b blk a i hb hal ho (by rw [isWritable_eq]; exact hw) hta hi
+    exact h.readOnly b blk a i hb hal ho hw hta hi
 
 /-! ### The statement -/
 

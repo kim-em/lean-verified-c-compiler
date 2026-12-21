@@ -44,8 +44,12 @@ integer one only in its floating part:
 * `dyn_shape_refused`, `dyn_forms_refused`, `dyn_forms_not_progOk`: a
   function with a dynamic slot, its allocation or both, or any one
   dynamic form alone (`dynAlloc`, `alloca`, `ptrAddDyn`, `ptrDiffDyn`, a
-  return with a nonempty `first`), is refused by selection's premise and
-  is not `Bridge.ProgOk` (milestone 9, until they are lowered);
+  return with a nonempty `first`), is refused by selection's premise
+  (milestone 9, until PR 5), and all but the pointer operations are not
+  `Bridge.ProgOk` (until PR 4b);
+* `ptrDiff_select_floor`: the inexact negative distance, the selected
+  static `ptrDiff` code run on `Mx` and the flat `ptrDiffDyn` both
+  rounding down (`-1`), against x86's truncating signed division (`0`);
 * `mx_flt_instr_accepted`: `long f(long)` with an integer `mov` in a
   second block passes `unitChecks` and `emit`, and so does every form of
   every floating instruction there instead (each format, operator,
@@ -88,7 +92,7 @@ def dblQT : LeanCFrontend.Ast.QualType := .mk (.float .double) {} none
 /-- A one-block function returning `int`, with one 8-byte slot of
 declared type `ty`. -/
 def fn1 (body : List Cfg.Inst) (term : Cfg.Term) (ty : LeanCFrontend.Ast.QualType := slotTy 8) : Cfg.Func :=
-  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [], type := ty }], params := [],
+  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, type := ty }], params := [],
     entry := 0, blocks := [(0, { params := [], body := body, term := term })] }
 
 /-- `g()`, its result kept in temporary 0 of type `t`. -/
@@ -141,7 +145,7 @@ type `t` the entry block's terminator `term` passes `x` (loaded into
 temporary 0) to. -/
 def edgeFnWith (t : Sty) (size : Nat) (term : Cfg.Term) (ty : LeanCFrontend.Ast.QualType) (al : Nat) : Cfg.Func :=
   { name := ⟨"f", false⟩, sig := { params := [t], ret := some t },
-    slots := [{ id := 0, size := size, align := al, volatile := [], type := ty }], params := [(0, t)], entry := 0,
+    slots := [{ id := 0, size := size, align := al, type := ty }], params := [(0, t)], entry := 0,
     blocks := [(0, { params := [], body := [.op (.load (t := t) ⟨0⟩ (.slot 0) (Mx.width t).bytes .plain)],
                      term := term }),
                (1, { params := [⟨t, ⟨1⟩⟩], body := [], term := .ret (some ⟨t, .temp ⟨1⟩⟩) })] }
@@ -200,12 +204,12 @@ def ret7 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 7⟩)
 
 def dynBody : List Cfg.Inst := [.dynAlloc 1 (.const 16), .free [1]]
 
-def dynFn16 : Cfg.Func := { fn1 dynBody ret7 with dyns := [⟨1, true⟩] }
+def dynFn16 : Cfg.Func := { fn1 dynBody ret7 with dyns := [⟨1⟩] }
 
 theorem dyn_shape_refused :
     ShapeExtra.check (unitOf dynFn16) = false ∧
       FuncExtra.check { dynFn16 with dyns := [] } = false ∧
-      FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [⟨1, true⟩] } = false ∧
+      FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [⟨1⟩] } = false ∧
       ShapeExtra.check (unitOf (fn1 [.alloc [0], .free [0]] ret7)) = true := by decide
 
 /-- Each dynamic form alone, in an otherwise static function with no
@@ -230,15 +234,64 @@ theorem dyn_forms_refused :
 theorem not_progOk {f : Cfg.Func} (h : ¬ Bridge.StaticFn f) : ¬ Bridge.ProgOk [unitOf f] :=
   fun hok => h (hok.static 0 f (by simp [Bridge.funcsOf, unitOf]))
 
-/-- The bridge's premise excludes each form on its own, and the
-declaration alone (`dynFn16` without its `dynAlloc`). -/
+/-- The bridge's premise excludes each allocation form on its own, the
+nonempty-`first` return, and the declaration alone (`dynFn16` without
+its `dynAlloc`), until milestone 9's PR 4b; it admits the dynamic
+pointer operations (PR 4a), which selection still refuses. -/
 theorem dyn_forms_not_progOk :
     ¬ Bridge.ProgOk [unitOf dynAllocOnly] ∧ ¬ Bridge.ProgOk [unitOf allocaOnly] ∧
-      ¬ Bridge.ProgOk [unitOf ptrAddDynOnly] ∧ ¬ Bridge.ProgOk [unitOf ptrDiffDynOnly] ∧
-      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1, true⟩] }] := by
-  refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, dynAllocOnly, allocaOnly,
-      ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1]
+      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1⟩] }] ∧
+      Bridge.StaticFn ptrAddDynOnly ∧ Bridge.StaticFn ptrDiffDynOnly := by
+  refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_, ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, dynAllocOnly, allocaOnly,
+      ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1, ret7]
+
+/-! ### The selection boundary's inexact negative distance
+
+docs/design/VLA.md section 10, PR 4a: `p = 0x1000`, `q = 0x1001`, stride
+4. The flat `ptrDiffDyn` rounds down (`-1`); `Select.correct_units`
+quantifies over flat executions with no block-side exactness, so the
+selected code must compute the same. Until PR 5 selection has no
+`ptrDiffDyn` tile, so the fixture runs the static `ptrDiff` tile at
+scale 4 (`Rules.ptrDiffCode`), which PR 5's dynamic tile extends; the
+stride `2^64 - 1` (where signed division sees `-1 / -1 = 1`) waits for
+that tile. -/
+
+def selFn : Mx.Func :=
+  { name := ⟨"f", false⟩, sig := intSig, slots := [], params := [], entry := 0, blocks := [] }
+
+def selFL : Bridge.FlatLayout :=
+  { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0x10000, top := 0x20000, vols := [] }
+
+/-- Registers with temporaries 1 and 2 holding `p` and `q`. -/
+def selRegs (p q : BitVec 64) : Mx.Regs := fun r =>
+  if r = tempReg (⟨1⟩ : Temp .ptr) then p else if r = tempReg (⟨2⟩ : Temp .ptr) then q else 0
+
+def selAct (p q : BitVec 64) : Mx.Act :=
+  { unit := 0, fn := selFn, base := 0x20000, frame := { size := 16, outArea := 0, slotOff := fun _ => none }, outSP := 0x20000,
+    regs := selRegs p q, heap := [] }
+
+/-- The selected code of `t3 := (t1 - t2) / 4` (`selInstr`), run on the
+`Mx` machine; its result read from `t3`'s register. -/
+def selDiff (p q : BitVec 64) : Option (BitVec 64) :=
+  match Mx.execs [] selFL (fun _ => false) (selAct p q) (fun _ => some 0)
+      (selInstr [] (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) 10).1 with
+  | .ok (ρ, _) => some (ρ (tempReg (⟨3⟩ : Temp .offset)))
+  | _ => none
+
+/-- The flat `t3 := (t1 - t2) / t4` (`ptrDiffDyn`), with `t4 = 4`. -/
+def flatDiff (p q : BitVec 64) : Option (BitVec 64) :=
+  let fa : Cfg.FAct := ⟨0, fn1 [] ret7, { size := 16, outArea := 0, slotOff := fun _ => none }, 0x20000, 0x20000,
+    ((FTemps.zero.set (⟨1⟩ : Temp .ptr) p).set (⟨2⟩ : Temp .ptr) q).set (⟨4⟩ : Temp .size) 4, [], 0x20000 - 16, []⟩
+  (fa.instr selFL (fun _ => false) (fun _ => false) (fun _ => some 0)
+    (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.temp ⟨4⟩))).map fun r => r.1.get (⟨3⟩ : Temp .offset)
+
+/-- The selected code and the flat rule agree at `-1`, where x86's
+truncating signed division would give 0. -/
+theorem ptrDiff_select_floor :
+    selDiff 0x1000 0x1001 = some (-1) ∧ flatDiff 0x1000 0x1001 = some (-1) ∧
+      (0x1000 - 0x1001 : BitVec 64).sdiv 4 = 0 := by
+  refine ⟨by decide +kernel, by decide, by decide⟩
 
 /-! ### Atomic operations (interim, docs/design/ATOMICS.md)
 
@@ -502,5 +555,35 @@ def infixOf (a b : List Directive) : Bool :=
   | .fcvt f f' .. => if f == f' then !(emittedDirs (instrUnit i)).any isSseDir
       else (emittedDirs (instrUnit i)).any isSseDir
   | _ => (emittedDirs (instrUnit i)).any isSseDir
+
+/-! ### The outgoing area's call facts -/
+
+/-- A call of `g` with `n` arguments of type `t` (each `e`), no result. -/
+def callN (g : SymRef) (n : Nat) (t : Sty) (e : Expr t) : Cfg.Inst :=
+  .op (.call none (.direct g) { params := List.replicate n t, ret := none } (List.replicate n ⟨t, e⟩))
+
+def one32 : Expr .cint := .const (s := true) (w := .b32) 1
+
+/-- The function's call facts (`Cfg.Func.callsOut`) and the selected
+function's outgoing area (`outAreaOf`, `frameOf`'s `outArea`) for a sole
+call: to an internal-linkage helper or to the function itself, with six
+`int` arguments (no area) and seven (the area: the seventh goes on the
+stack), or seven `double`s (counted too); to an external-linkage
+function of the same unit, with none; and through a pointer, with
+none. -/
+def outCases : List (Cfg.Func × Bool) :=
+  [(fn1 [callN ⟨"h", true⟩ 6 .cint one32] ret7, false), (fn1 [callN ⟨"h", true⟩ 7 .cint one32] ret7, true),
+   (fn1 [callN ⟨"f", false⟩ 6 .cint one32] ret7, false), (fn1 [callN ⟨"f", false⟩ 7 .cint one32] ret7, true),
+   (fn1 [callN ⟨"h", true⟩ 7 (.flt .f64) (.fconst (f := .f64) 0)] ret7, true),
+   (fn1 [callN ⟨"g", false⟩ 0 .cint one32] ret7, true),
+   (fn1 [.op (.call none (.indirect (.temp ⟨5⟩)) { params := [], ret := none } [])] ret7, true)]
+
+theorem out_call_facts : outCases.all (fun (f, c) => f.callsOut == c) = true := by decide
+
+-- The selected functions' areas (`selFunc` does not reduce in the kernel).
+#guard outCases.all fun (f, c) => outAreaOf (selFunc [] f) == Bridge.outAreaFor c
+
+theorem out_call_facts_nontrivial : outCases.map (fun p => Bridge.outAreaFor p.2) = [0, 128, 0, 128, 128, 128, 128] := by
+  decide
 
 end VerifiedCC.Proof.Select.OkTests

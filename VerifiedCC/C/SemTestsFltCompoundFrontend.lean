@@ -52,8 +52,8 @@ partial def sh (e : Ast.Expr) : String :=
   | .intConst v => s!"{v}"
   | .floatConst (.binary32 b) => s!"f{b.toNat}"
   | .floatConst (.binary64 b) => s!"f{b.toNat}"
-  | .conv .lvalue x _ _ => s!"lv({sh x})"
-  | .conv k x _ _ => s!"{short (reprStr k)}({sh x}):{tyN e.ty.ty}"
+  | .conv .lvalue x _ _ _ => s!"lv({sh x})"
+  | .conv k x _ _ _ => s!"{short (reprStr k)}({sh x}):{tyN e.ty.ty}"
   | .compoundAssign op k l r ct tc fc _ =>
     s!"{short (reprStr op)}.{short (reprStr k)}({sh l}:{tyN l.ty.ty}, {sh r}; {tyN ct.ty}, {short (reprStr tc)}, {short (reprStr fc)})"
   | .incDec pre inc l k ct _ => s!"incDec.{pre}.{inc}.{short (reprStr k)}({sh l}:{tyN l.ty.ty}; {tyN ct.ty})"

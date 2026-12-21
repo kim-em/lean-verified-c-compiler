@@ -346,7 +346,7 @@ theorem lit_bf_void_ub :
 
 /-- A `double` converted to `int a:3`'s declared type (`bfFromFloat`). -/
 def fltI : Ast.Expr := SemTestsBitfields.ex (.conv .assign
-  (SemTestsBitfields.ex (.var (.local "x")) (.mk (.float .double) {} none)) false false) intTy
+  (SemTestsBitfields.ex (.var (.local "x")) (.mk (.float .double) {} none)) false false []) intTy
 
 /-- **A floating initialiser that does not fit the field is undefined**
 (6.3.1.4p1, as `Step.initBFUB`): `(struct bfs){.a = 8.0}`, 8 not fitting

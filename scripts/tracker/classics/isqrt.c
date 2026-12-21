@@ -2,10 +2,11 @@
  * Copyright (c) 2026 Lean FRO, LLC.
  *
  * scripts/tracker/classics/isqrt.c: integer square roots by Newton's
- * method, built with -fno-omit-frame-pointer as profiling builds are, so
- * that perf can walk the stack (software tracker, docs/TRACKER.md).
+ * method (software tracker, docs/TRACKER.md). Two rows build it: isqrt,
+ * as it is, and isqrt-fp, with -fno-omit-frame-pointer as profiling
+ * builds are, so that perf can walk the stack.
  *
- * The codegen-settings demo: its only obstacle is the
+ * The codegen-settings demo: built as isqrt-fp, its only obstacle is the
  * -fno-omit-frame-pointer option, which the verified backend does not
  * implement yet, so it needs no other unblocker. It prints with putchar.
  * Its inputs stay below ULONG_MAX, where the first estimate (n + 1) / 2

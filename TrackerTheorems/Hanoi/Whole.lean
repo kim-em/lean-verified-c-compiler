@@ -246,7 +246,7 @@ theorem linked_wf : (linked o).WF where
   objTypes := by
     intro s hs d hd _
     obtain ⟨name, hn, rfl, rfl, -⟩ := objDecls_cases o hs hd
-    rcases hn with rfl | rfl <;> exact .inl rfl
+    rcases hn with rfl | rfl <;> exact rfl
   defTypes := by
     intro s hs d hd
     obtain ⟨name, hn, rfl, rfl, -⟩ := objDefs_cases o hs hd

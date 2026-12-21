@@ -155,7 +155,7 @@ theorem frontend_lit_loop_header_block : True := by
 conversions, the right of an assignment and the operands of a comma). -/
 partial def litSteps : Ast.Expr → List (Array InitStep)
   | .mk (.compoundLit _ steps) _ _ _ => [steps]
-  | .mk (.addrOf e) _ _ _ | .mk (.conv _ e _ _) _ _ _ | .mk (.assign _ e) _ _ _ => litSteps e
+  | .mk (.addrOf e) _ _ _ | .mk (.conv _ e _ _ _) _ _ _ | .mk (.assign _ e) _ _ _ => litSteps e
   | .mk (.comma a b) _ _ _ => litSteps a ++ litSteps b
   | _ => []
 
@@ -291,14 +291,14 @@ theorem frontend_vm_ptr_incdec : True := by
     -- the stride, the saved bound `__vla_bound.0` times 4
     let ok : Ast.Expr → Ast.Expr → Bool := fun l sz =>
       (match l.node, l.cat with
-        | .deref ⟨.conv .lvalue ⟨.var (.local "q"), _, _, _⟩ _ _, _, _, _⟩ false, .lvalue => true
+        | .deref ⟨.conv .lvalue ⟨.var (.local "q"), _, _, _⟩ _ _ _, _, _, _⟩ false, .lvalue => true
         | _, _ => false) &&
       (match sz.node with
-        | .arith .mul (.unsigned 64) ⟨.conv .lvalue ⟨.var (.local "__vla_bound.0"), _, _, _⟩ _ _, _, _, _⟩
+        | .arith .mul (.unsigned 64) ⟨.conv .lvalue ⟨.var (.local "__vla_bound.0"), _, _, _⟩ _ _ _, _, _, _⟩
             ⟨.intConst 4, _, _, _⟩ _ => true
         | _ => false)
     let shape : Stmt → Option (Bool × Bool × Bool)
-      | .expr ⟨.conv _ ⟨.vmPtrIncDec pre inc l sz, _, _, _⟩ _ _, _, _, _⟩ => some (pre, inc, ok l sz)
+      | .expr ⟨.conv _ ⟨.vmPtrIncDec pre inc l sz, _, _, _⟩ _ _ _, _, _, _⟩ => some (pre, inc, ok l sz)
       | .expr ⟨.vmPtrIncDec pre inc l sz, _, _, _⟩ => some (pre, inc, ok l sz)
       | _ => none
     expectOk ((bodyOf "int f(int n, int (**q)[n]) { ++*q; return 0; }").map fun
@@ -310,7 +310,7 @@ theorem frontend_vm_ptr_incdec : True := by
 conversions. -/
 def vlaBoundOf : Ast.Expr → Option String
   | ⟨.vlaBoundExpr b _ _, _, _, _⟩ => some b
-  | ⟨.conv _ e _ _, _, _, _⟩ => vlaBoundOf e
+  | ⟨.conv _ e _ _ _, _, _, _⟩ => vlaBoundOf e
   | _ => none
 
 /-- A VLA type name in an expression, `sizeof(int[n])`, becomes the
@@ -359,7 +359,7 @@ while the object is alive (`Step.stmtExprVal`). -/
 theorem frontend_stmt_expr_own_literal : True := by
   run_tac do
     let shape : Stmt → Option (Bool × Bool)
-      | .ret (some ⟨.stmtExpr xs _ (some ⟨.conv .lvalue ⟨.compoundLit x _, _, _, _⟩ _ _, _, vcat, _⟩), _, cat, _⟩) =>
+      | .ret (some ⟨.stmtExpr xs _ (some ⟨.conv .lvalue ⟨.compoundLit x _, _, _, _⟩ _ _ _, _, vcat, _⟩), _, cat, _⟩) =>
           some (xs.contains x, vcat == .rvalue && cat == .rvalue)
       | _ => none
     expectOk ((bodyOf "int f(void) { return ({ (int){42}; }); }").map fun
@@ -387,7 +387,7 @@ theorem frontend_stmt_expr_label_inside : True := by
   run_tac do
     let src := "int f(int x) { ({ L: x++; if (x < 3) goto L; x; }); return x; }"
     let inner : Stmt → Option Bool
-      | .expr ⟨.stmtExpr _ body _, _, _, _⟩ | .expr ⟨.conv _ ⟨.stmtExpr _ body _, _, _, _⟩ _ _, _, _, _⟩ =>
+      | .expr ⟨.stmtExpr _ body _, _, _, _⟩ | .expr ⟨.conv _ ⟨.stmtExpr _ body _, _, _, _⟩ _ _ _, _, _, _⟩ =>
           some (seekList (.label "L") body.toList).isSome
       | _ => none
     expectOk ((bodyOf src).map fun b => ((seek (.label "L") b).isSome, match b with
@@ -484,7 +484,7 @@ an integer constant, or a folded `sizeof`. -/
 partial def constOf : Ast.Expr → Option Int
   | .mk (.intConst v) _ _ _ => some v
   | .mk (.sizeofType _ v _) _ _ _ => some v
-  | .mk (.conv _ e _ _) _ _ _ => constOf e
+  | .mk (.conv _ e _ _ _) _ _ _ => constOf e
   | _ => none
 
 /-- A labelled final expression is the statement expression's value

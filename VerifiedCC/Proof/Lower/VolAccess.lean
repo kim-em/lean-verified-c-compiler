@@ -119,16 +119,17 @@ end VolAccAt
 state (`InvAt.scopeNoVol`) and of the object an initialisation
 initialises (`InvAt.initRestNoVol`, `InvAt.initNoVol`), for the
 initialisations of an automatic object, which are steps of C's
-statements rather than redexes. The one definition here that reads how a
-block records its volatile bytes. -/
-def LocalNoVol (m : C.Mem) (b : C.BlockId) : Prop := ∀ blk, m.blocks b = some blk → blk.volatile = []
+statements rather than redexes. The one definition here that reads
+which bits of a block are volatile (`Block.VolatileAt`, of its declared
+type). -/
+def LocalNoVol (m : C.Mem) (b : C.BlockId) : Prop := ∀ blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
 theorem LocalNoVol.of_blocks {m m' : C.Mem} {b : C.BlockId} (h : LocalNoVol m b) (hb : m'.blocks = m.blocks) :
     LocalNoVol m' b :=
   fun blk h' => h blk (hb ▸ h')
 
 theorem LocalNoVol.hit {m : C.Mem} {b : C.BlockId} (h : LocalNoVol m b) (off n : Nat) : IR.NoVolHit m b off n :=
-  IR.NoVolHit.of_nil h
+  IR.NoVolHit.of_none h
 
 /-! ### Steps that keep each block's volatile bytes -/
 
@@ -145,15 +146,16 @@ theorem trans {m₁ m₂ m₃ : C.Mem} (h₁ : VolKeep m₁ m₂) (h₂ : VolKee
 theorem of_blocks {m m' : C.Mem} (h : m'.blocks = m.blocks) : VolKeep m m' :=
   fun _ _ _ hv blk hb => hv blk (h ▸ hb)
 
-/-- Replacing a block by one with its volatile bytes. -/
+/-- Replacing a block by one with its volatile bits. -/
 theorem update {m : C.Mem} {b : C.BlockId} {blk blk' : C.Block} (hb : m.blocks b = some blk)
-    (hv : blk'.volatile = blk.volatile) : VolKeep m (m.update b blk') := by
+    (hv : blk'.VolatileAt = blk.VolatileAt) : VolKeep m (m.update b blk') := by
   intro b' off n hn blk'' hb''
   rw [update_blocks] at hb''
   split at hb''
   · next he =>
     cases hb''; subst he
     have := hn blk hb
+    unfold C.Block.VolBits at this ⊢
     rwa [hv]
   · exact hn _ hb''
 
@@ -178,11 +180,18 @@ theorem revealPtr {m m' : C.Mem} {q : C.Ptr} (h : RevealPtr m q m') : VolKeep m 
   | addr => exact refl _
   | amb hr => exact reveal hr
 
+theorem revealDead {m m' : C.Mem} {q : C.Ptr} (h : RevealDead m q m') : VolKeep m m' := by
+  cases h with
+  | known => exact refl _
+  | @fresh _ _ blk _ hb => exact update hb rfl
+  | none => exact refl _
+  | other => exact refl _
+
 theorem revealFrags {m m' : C.Mem} {bs : List C.AByte} (h : RevealFrags m bs m') : VolKeep m m' := by
   induction h with
   | nil => exact refl _
   | fragLive _ hq _ ih => exact (revealPtr hq).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (revealDead hd).trans ih
   | other _ _ ih => exact ih
 
 theorem expose {m m' : C.Mem} {b a} (h : Expose m b m' a) : VolKeep m m' := by
@@ -199,7 +208,7 @@ theorem exposeFrags {m m' : C.Mem} {bs} (h : ExposeFrags m bs m') : VolKeep m m'
   induction h with
   | nil => exact refl _
   | fragLive _ h _ ih => exact (ptrToInt h).trans ih
-  | fragDead _ _ ih => exact ih
+  | fragDead _ hd _ ih => exact (revealDead hd).trans ih
   | other _ _ ih => exact ih
 
 theorem decode {m m' : C.Mem} {c bs v} (h : Decode m c bs m' v) : VolKeep m m' := by

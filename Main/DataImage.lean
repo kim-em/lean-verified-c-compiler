@@ -600,7 +600,7 @@ theorem used_of_addr {P : Ast.Program} {g : GlobalVar} (hg : g ∈ P.globals.toL
   unfold C.usedSyms
   refine List.mem_append_right _ (List.mem_flatMap.2 ⟨g, hg, ?_⟩)
   simp only [hst, ite_false, hini]
-  exact List.mem_filterMap.2 ⟨_, hm, rfl⟩
+  exact List.mem_append_left _ (List.mem_filterMap.2 ⟨_, hm, rfl⟩)
 
 end
 
@@ -751,7 +751,7 @@ theorem dataImagePiece : DataImagePiece := by
   cases hib with
   | fnUnit _ hk _ _ _ => simp [C.Block.isObject, hk] at hobj
   | fnEnv _ _ hk _ _ _ => simp [C.Block.isObject, hk] at hobj
-  | objEnv _ _ _ _ _ _ _ howner _ =>
+  | objEnv _ _ _ _ _ _ howner _ =>
     obtain ⟨a', w, ha', hw, hc⟩ := hsh.envBytes b s blk hs' hb howner hobj i hi
     rw [ha] at ha'; cases ha'
     exact ⟨w, hw, by rw [hc]; rfl⟩

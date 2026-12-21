@@ -136,7 +136,7 @@ def nodeRefs : ExprNode → List String
   -- A label's address (GNU `&&label`) names a function's label, not a
   -- symbol the program links; outside the slice (`Slice`, `slice.label-address`).
   | .labelAddr .. => []
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprRefs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -214,16 +214,21 @@ def staticListRefs : List StaticInit → List String
 end
 
 /-- The global symbols the definitions of `P` refer to: in the bodies of
-its function definitions, and as addresses in the initialisers of its
-object definitions. -/
+its function definitions, and in the initialisers of its object
+definitions, as addresses of the flattened form and as the names of the
+typed form (`staticInitRefs`). A name only the typed form keeps, as `a`
+in `int *p = (int *)((char *)a + 1) ? &b : 0;`, whose flattened form is
+the address of `b`, is used (C17 6.9p5: used in an expression), so it
+has a block and `InitExprsOK` evaluates the initialiser's operations on
+it (issue #922). -/
 def usedSyms (P : Program) : List String :=
   P.functions.toList.flatMap (fun f => match f.body with
     | some b => stmtRefs b.body
     | none => []) ++
   P.globals.toList.flatMap (fun g => if g.status = .declaration then [] else match g.init with
-    | some i => i.flat.toList.filterMap fun
+    | some i => i.flat.toList.filterMap (fun
       | .addr s _ => some s
-      | _ => none
+      | _ => none) ++ staticInitRefs i.typed
     | none => [])
 
 /-- The symbols unit `u` defines, or declares and uses (`usedSyms`). -/
@@ -420,13 +425,16 @@ theorem Linked.compatTy_none {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType}
     (h : tyCompatIn (fun _ _ => false) (L.enumRel u₁ u₂) t₁ t₂ = true) : L.CompatTy u₁ u₂ t₁ t₂ :=
   Linked.compatBy_none h
 
-/-- A type an object may be declared with: one of the slice (with a
-size, `objSize`, structures and unions of its unit's table `cs`
-included), or an array of unknown length of scalars (C11 6.7.6.2p4, an
-incomplete type, completed by another declaration or by the
-environment's definition). -/
+/-- A type an object may be declared with: one of the slice, with a
+size (`objSize`, structures and unions of its unit's table `cs`
+included). The semantics has no object of incomplete array type (C11
+6.7.6.2p4): a used declaration `int a[];`, declared and not defined,
+is outside it.
+Admitting one needs its environment block's size tied to the image
+(`Main.ImageMem`, with the loader assumption's matching fit), since
+nothing else bounds the block of an object no declaration sizes (#1107). -/
 def DeclTypeOK (T : Target) (cs : Array Composite) (t : CType) : Prop :=
-  (objSize T cs t).isSome ∨ ∃ e, t = .array e .incomplete ∧ (scalarSize T e.ty).isSome
+  (objSize T cs t).isSome
 
 /-- The declaration `d` of a global object, with its unit, is a
 definition, or its unit uses the symbol (`usedSyms`, as `unitSyms` asks
@@ -561,8 +569,7 @@ structure Linked.WF (L : Linked) : Prop where
   /-- Objects are declared with a type of the slice: a scalar, a
   structure or union, or an array of fixed length of any of these, arrays
   of arrays included (`objSize`; the compiler's intake still refuses
-  arrays of arrays), or (for a declaration) an array of scalars of
-  unknown length;
+  arrays of arrays), so not an array of unknown length (`DeclTypeOK`);
   a definition's type is complete. A declaration its unit does not use
   (`Linked.DeclUsed`) need not have such a type: a unit that declares
   `g` of the incomplete type `struct s`, with no definition, and never
@@ -681,27 +688,6 @@ structure Linked.WF (L : Linked) : Prop where
 
 /-! ### The startup state -/
 
-/-- An object of type `t` is `const`: its type is `const`-qualified, or,
-for an array, its element type is, to any depth (C17 6.7.3p9: qualifiers
-in the specification of an array type qualify the element type, not the
-array type, so those of `const int a[2][3]` are on `int`, and the
-frontend keeps them there; an array object of such a type is still not
-modifiable, 6.3.2.1p1). -/
-def constObj : QualType → Bool
-  | .mk (.array q' _) q _ => q.const || constObj q'
-  | .mk _ q _ => q.const
-
-/-- The kind of the block of an object of type `t`, of any storage
-duration: an object, writable unless it is `const` (C11 6.7.3p6:
-modifying an object defined with a `const`-qualified type is undefined,
-through any lvalue, so `*(int *)&x = 2` for `const int x` is,
-`Mem.Store`). The frontend's `GlobalVar.readOnly` is where the object is
-placed (a read-only section, only for an initialised definition), not
-whether C lets it be modified: a tentative `const int x;` and a
-declaration (no definition) of `const int y` are read-only too. Its initial value is
-written by initialisation, which is no modification. -/
-def objKind (t : QualType) : BlockKind := .object (!constObj t)
-
 /-- `blk` is the startup block of symbol `s`, apart from its address,
 exposure and sharing (which `InitMem` constrains):
 * a function: size 1, alignment 1, defined by the unit that defines it,
@@ -709,47 +695,47 @@ exposure and sharing (which `InitMem` constrains):
 * an object defined by a unit: of its type's size and its alignment,
   holding its initial bytes;
 * an object no unit defines: owned by the environment, of the size of
-  every declaration of it that has one (if each declares an incomplete
-  array, a size the environment chose: a positive multiple of the element
-  size, as any definition of the array has, C11 6.7.6.2p1, p4, 6.2.5p20),
-  with an alignment that every declaration's divides (C11 6.7.5p7: if
+  every declaration of it that has one (a used declaration has one,
+  `Linked.WF.objTypes`), with an alignment that every declaration's divides (C11 6.7.5p7: if
   one declaration has an alignment specifier, the definition has an
   equivalent one, so a declaration of `_Alignas(32) int x` in one unit
   and of `int x` in another give a block aligned to 32), holding bytes
   the environment chose (`EnvBytes`, constrained by `InitMem`), of
   positive size (C17 6.2.6.1p2, 6.7.6.2p1: an object has nonzero size).
 
-Writability comes from the declared type (`objKind`), and so do the
-bytes of its volatile-qualified subobjects (`Block.volatile`,
-`volRanges`): of the definition's type, or for an object no unit
-defines, of every declaration's (compatible declarations have the same
-qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. The block's
+An object a unit defines has kind `object true` and its writability
+comes from the declared type (`Block.ConstAt` of `Block.ty`: C17
+6.7.3p6). An object no unit defines is read-only storage (`object
+false`) when every declaration of it is `const` (`constObj`; the
+definition is too, 6.2.7p2, 6.7.3p10, and the environment may place it
+read-only, as `Correctness.writableNames` lets it), so that its bytes
+are read-only also where its declared type has no layout or the block
+is larger than that type; otherwise `object true`, writable as its
+declared type says, and so are its volatile bits
+(`Block.VolatileAt`; compatible declarations have the same qualifiers,
+C17 6.2.7p2, 6.7.3p10). The block's
 declared type (`Block.ty`) is the definition's type, with its unit's
 tables; for an object no unit defines, the type of one of its
-declarations, a complete one if a unit has one (one `typedSize` sizes,
-so an array of a complete enumerated type is complete, 6.7.2.2p4;
-6.2.7p2: they are compatible; with none, an incomplete array's elements
-are those that fit in the block, `Sub.famElem`); a function's block has none (`untyped`). -/
+declarations of complete type (one `typedSize` sizes, so an array of a
+complete enumerated type is complete, 6.7.2.2p4; a used declaration is
+one, `Linked.WF.objTypes`; 6.2.7p2: they are compatible); a function's
+block has none (`untyped`). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
-      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.volatile = [] → blk.ty = .untyped → InitBlock L s blk
+      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.ty = .untyped → InitBlock L s blk
   | fnEnv {blk} : L.funDecls s ≠ [] → L.funDefs s = [] → blk.kind = .function none s.name →
-      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.volatile = [] → blk.ty = .untyped → InitBlock L s blk
+      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.ty = .untyped → InitBlock L s blk
   | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) g.type.ty = some n →
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
-      blk.kind = objKind g.type → blk.owner = .unit →
-      (∀ i, blk.contents i = bs.getD i .undef) → blk.volatile = volRanges L.target (L.comps u) n g.type →
+      blk.kind = .object true → blk.owner = .unit →
+      (∀ i, blk.contents i = bs.getD i .undef) →
       blk.ty = L.declTy u g.type → InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
       (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
-      (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
-        0 < blk.size ∧ blk.size % n = 0) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
-      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size →
-      blk.volatile = (L.objDecls s).flatMap (fun d => volRanges L.target (L.comps d.1) blk.size d.2.type) →
+      blk.kind = .object ((L.objDecls s).any fun d => !constObj d.2.type) → blk.owner = .env → 0 < blk.size →
       (∃ d ∈ L.objDecls s, blk.ty = L.declTy d.1 d.2.type ∧
-        ((typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome ∨
-          ∀ d' ∈ L.objDecls s, typedSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = none)) →
+        (typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome) →
       InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the
@@ -780,7 +766,7 @@ the link, is not told apart (docs/C-SEMANTICS.md, *Volatile
 accesses*). Its declared type is not available (`DeclTy.unknown`). -/
 def EnvStatic (blk : Block) : Prop :=
   blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size ∧
-    blk.volatile = [] ∧ blk.ty = .unknown
+    blk.ty = .unknown
 
 /-- The startup bytes of an object of the environment (an external
 object, or its own static storage, `EnvStatic`): each an integer it
@@ -857,7 +843,8 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   `register`-like either), and C17 6.3.2.1p2's `register` case covers
   only objects of automatic storage duration, so a character read of a
   byte of one stored as `.undef` picks a byte (`Mem.LoadChar.pick`; a
-  dead pointer's fragment is not `.undef`, and reads as `undef`). -/
+  pointer's fragment is not `.undef`, and reads as its address byte,
+  `Mem.intByte`). -/
   notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false
   /-- No byte holds a stored effective-type tag (`Block.eff`:
   representation only, set by no rule; a declared object's effective type

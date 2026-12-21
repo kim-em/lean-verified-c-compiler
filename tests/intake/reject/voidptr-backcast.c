@@ -4,8 +4,10 @@
    g.c, but the semantics classifies it by syntax as a possible
    representation access and would report a spurious unsequenced conflict
    with the store to g.i: refused until subobject provenance (ledger
-   decision 52).
-   expect: slice.conv */
+   decision 52). Since #599 C2 the member access itself is past slice.pun
+   (Slice.memberPun), and the address of the union's member is refused
+   (slice.union-addr; lifted by #1067).
+   expect: slice.union-addr */
 union u { unsigned i; unsigned char c; };
 union u g;
 int f(void) { return ((g.i = 2) != 0) + ((union u *)(void *)&g.i)->c; }

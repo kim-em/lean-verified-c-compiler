@@ -14,7 +14,7 @@ through `compileUnit`, with the lanes' passes; a unit with a
 slot of size 0, or with a slot aligned to more than 16, fails
 `checkLinearised`. The check reads the back end's premise
 (`Backend.ready`) of the middle end's output, before `progExtra`: for
-every accepted program this test parses (those without `#include`), a
+every accepted program this test parses (those without a preprocessing directive), a
 back end like x86-64's whose premise refuses every unit (`refuseAll`)
 fails `checkLinearised` and `compileWith` with the premise's error
 (`readyError`), even where `progExtra` fails too; and one whose premise
@@ -58,9 +58,9 @@ def checkPipeline : IO PUnit := do
   let mut negatives := 0
   for f in cs do
     let src ← IO.FS.readFile f.path
-    -- Read without a preprocessor: a program that includes a header is
-    -- the driver's test (`tests/run.sh`).
-    if (src.splitOn "#include").length > 1 then continue
+    -- Read without a preprocessor: a program with a preprocessing
+    -- directive is the driver's test (`tests/run.sh`).
+    if Lc.LowerTests.hasDirective src then continue
     match Lc.LowerTests.parse src with
     | .error e => throw (IO.userError s!"{f.path}: {e}")
     | .ok p₀ =>
@@ -184,7 +184,7 @@ def freesIn (order : List SlotId) (slots : List SlotDecl := []) : Cfg.Unit :=
 #guard (checkLinearised acceptAll (freesIn [2])).isOk
 -- The earlier checks win over the dynamic one.
 #guard readyError (checkLinearised refuseAll (freesIn [1]))
-#guard let g := freesIn [1] [{ id := 0, size := 8, align := 32, volatile := [] }]
+#guard let g := freesIn [1] [{ id := 0, size := 8, align := 32 }]
   !progExtra g && !IR.Cfg.DynOk.checkUnit g &&
     match checkLinearised acceptAll g with
     | .error (.internal "pipeline" m) => (m.splitOn "progExtra").length > 1

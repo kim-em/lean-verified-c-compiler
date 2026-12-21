@@ -53,7 +53,7 @@ def xVarAt : LocalVar := { name := "x", source := "x", type := u64, align := 8, 
 def xParamAt : Param := { var := xVarAt f b, incoming := u64, fenvAccess := false }
 
 def rdXAt : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "x")) u64 .lvalue (pos f b 40)) false false) u64 .rvalue (pos f b 40)
+  .mk (.conv .lvalue (.mk (.var (.local "x")) u64 .lvalue (pos f b 40)) false false []) u64 .rvalue (pos f b 40)
 def kConstAt : Expr := .mk (.intConst 6148914691236517205) ulong .rvalue (pos f b 44)
 def xorEAt : Expr := .mk (.arith .bitXor (.unsigned 64) (rdXAt f b) (kConstAt f b) false) ulong .rvalue (pos f b 42)
 
@@ -157,14 +157,14 @@ theorem xor_body (f : String) (b : Nat) (us : List Program) (pr : Nat → Verifi
     cases hsz
     cases hacc
     cases hrest
-    have hc : CellAt (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) [] (.object true) .unit false).1 m₁.next 8 8 :=
-      cellAt_alloc (by decide) (by decide) (by decide) (by decide)
-    have hs' : (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) [] (.object true) .unit false).1.Initialise (.int 8 false) 8 (.blk m₁.next 0)
+    have hc : CellAt (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) (.object true) .unit false).1 m₁.next 8 8 :=
+      cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
+    have hs' : (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) (.object true) .unit false).1.Initialise (.int 8 false) 8 (.blk m₁.next 0)
         (.int (convInt Target.x86_64_linux .ulong (w.toNat : Int))) m₁.next 0 m₃ := hs
     have hm := initialise_cell_inv hc hs'
     subst hm
     -- The memory and the activation after binding.
-    generalize hM : storeMem (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) [] (.object true) .unit false).1 m₁.next 8
+    generalize hM : storeMem (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) (.object true) .unit false).1 m₁.next 8
       (convInt Target.x86_64_linux .ulong (w.toNat : Int)) = M
     have hcv : cellVal M m₁.next 8 false 8 = some (w.toNat : Int) := by
       have e1 : Target.x86_64_linux.isSigned .ulong = false := rfl
@@ -285,7 +285,7 @@ theorem decode_unique {m₂ vs} (h : OfAbiList LX.target (LX.comps 0) (LX.enums 
 
 /-- `x`'s cell (block 1, 8 bytes) can be placed at 128. -/
 theorem consistent :
-    Mem.Consistent (m0.alloc 8 8 (LX.declTy 0 u64) [] (.object true) .unit false).1 (fun b => if b = 0 then 64 else 128) := by
+    Mem.Consistent (m0.alloc 8 8 (LX.declTy 0 u64) (.object true) .unit false).1 (fun b => if b = 0 then 64 else 128) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [Mem.alloc, Mem.update, fnMem, mem1]⟩
   · by_cases h0 : b = 0
     · subst h0; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [blk0, Block.Fits, Mem.addrBound]

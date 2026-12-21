@@ -66,7 +66,7 @@ false`) or a cast (`cst = true`), of an operand of type `src` evaluated
 to the pointer `p` (by default the misaligned address 1) with footprint
 `fp`. -/
 def ptp (cst : Bool) (src dst : CType) (fp : List Touch := []) (p : Ptr := .addr 1) : RExpr :=
-  .op (.conv .pointerToPointer (rv src) cst false) (qt dst) [.val (.ptr p) fp]
+  .op (.conv .pointerToPointer (rv src) cst false []) (qt dst) [.val (.ptr p) fp]
 
 /-! ### The four cases of #406 -/
 

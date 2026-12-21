@@ -211,7 +211,7 @@ instance ctrlInst {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State
 
 /-- Destructures `InvAt`, reaching the field without its name. -/
 theorem ctrlCases {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} (h : InvAt fl ps s) :
-    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → blk.volatile = [] := by
+    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k := by
   obtain ⟨-, -, -, -, -, -, hn⟩ := h
   exact hn
 
@@ -228,19 +228,19 @@ theorem ctrlUnrelated : True := Unrelated.novol
 /-- A wrapper whose type names nothing forbidden (`NoVolMem` unfolded)
 and whose proof projects `InvAt.novol` ... -/
 theorem ctrlWrap1 {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} (h : InvAt fl ps s) :
-    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → blk.volatile = [] := h.novol
+    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k := h.novol
 
 /-- ... a second whose proof uses only the first ... -/
 theorem ctrlWrap2 {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} (h : InvAt fl ps s) :
-    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → blk.volatile = [] := ctrlWrap1 h
+    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k := ctrlWrap1 h
 
 /-- ... and a user of the second. -/
 theorem ctrlWrapUser {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} (h : InvAt fl ps s) (m : C.Mem)
-    (hm : memOf s = some m) : ∀ b blk, m.blocks b = some blk → blk.volatile = [] := ctrlWrap2 h m hm
+    (hm : memOf s = some m) : ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k := ctrlWrap2 h m hm
 
 /-- A `Prop`-valued class of the unfolded fact ... -/
 class NoVolOf (fl : Bool) (ps : List Ast.Program) [Profiles ps] (s : C.State) : Prop where
-  out : ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → blk.volatile = []
+  out : ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
 /-- ... an instance of it (a theorem) whose proof projects `InvAt.novol` ... -/
 instance ctrlPropInst {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} [h : HasInv fl ps s] :
@@ -248,7 +248,7 @@ instance ctrlPropInst {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.S
 
 /-- ... and a user that synthesis gives it. -/
 theorem ctrlInstUser {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} [HasInv fl ps s] :
-    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → blk.volatile = [] :=
+    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k :=
   NoVolOf.out (fl := fl) (ps := ps)
 
 /-- The controls' wrappers, judged as an allowlisted module's. -/

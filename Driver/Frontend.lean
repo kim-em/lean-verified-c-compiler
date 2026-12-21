@@ -225,8 +225,9 @@ preprocessing pass predefines the same (`profileCppArgs`).
 
 Also refused by the profile, for now:
 * `alloca` (lean-c-frontend#365): `__builtin_alloca`, its variants and
-  GCC's `alloca` spelling of it, which the semantics has no rule for
-  until milestone 9. With the class selected, the frontend's preprocessor
+  GCC's `alloca` spelling of it, which the compiler does not admit
+  until milestone 9 (the semantics has rules for the plain node since
+  its 7c-1, none for the aligned variants). With the class selected, the frontend's preprocessor
   gives `__has_builtin` 0 for the three builtins, so a program's
   `#if __has_builtin(__builtin_alloca)` fallback is taken; the slice
   refuses the node too (`slice.builtin`);
@@ -812,6 +813,19 @@ def explicitHidden (P : Ast.Program) : Std.HashSet String :=
   let h := P.globals.foldl (fun h g => if g.attrs.visibility == some .hidden then h.insert g.symbol else h) {}
   P.functions.foldl (fun h f => if f.attrs.visibility == some .hidden then h.insert f.symbol else h) h
 
+/-- The symbols a removed object definition's code refers to in what GCC
+emits: the relocations of its flattened initialiser. Not the names of
+its typed initialiser, which `Slice.globalRefs` counts so that the
+pruning keeps what a kept typed initialiser names (#922): GCC folds a
+typed-only name away (`static int *p = a ? 0 : (int *)0;` is eight zero
+bytes, with no reference to `a`). -/
+def emittedObjRefs (g : Ast.GlobalVar) : List String :=
+  if g.status = .declaration then [] else match g.init with
+    | some i => i.flat.toList.filterMap fun
+      | .addr s _ => some s
+      | _ => none
+    | none => []
+
 /-- **A hidden reference the pruning removes** (issue #245, rounds 9 and
 10 of PR #469): a symbol the elaborated unit `p` declares hidden and does
 not define, that a definition the pruning removes (`Slice.prune`, `q` the
@@ -839,7 +853,7 @@ def prunedHiddenRef (p q : Ast.Program) : Option String :=
       (p.sharedFunctions.toList.filter fun f => !keptFuns.contains f.symbol).flatMap
         VerifiedCC.Frontend.Slice.funRefs ++
       (p.globals.toList.filter fun g => g.status != .declaration && !keptGlobals.contains g.symbol).flatMap
-        VerifiedCC.Frontend.Slice.globalRefs
+        emittedObjRefs
   removed.find? fun n => hid.contains n && !defined.contains n
 
 /-- **An external reference of a pruned definition GCC emits** (issue
@@ -886,7 +900,7 @@ def prunedEmittedRef (p q : Ast.Program) : Option (String ⊕ String) :=
   let owned : List (String × String) := removedGlobals.filterMap fun g => (ownerOf g).map (·, g.symbol)
   let nodes : List (String × List String) :=
     removedFuns.map (fun f => (f.symbol, refsOf f ++ (owned.filter (·.1 == f.symbol)).map (·.2))) ++
-      removedGlobals.map (fun g => (g.symbol, VerifiedCC.Frontend.Slice.globalRefs g))
+      removedGlobals.map (fun g => (g.symbol, emittedObjRefs g))
   -- Whether GCC saw the function as inline when it read the body: the
   -- frontend's `isInline` merges every declaration's, so a declaration
   -- that is not before the definition (in its file) makes it ambiguous,
@@ -1107,7 +1121,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- A pointer converted to `_Bool` in a static initialiser is folded
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its index or that the names it uses are defined (6.9p5), so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators; another integer object's, outside the operand of sizeof or an alignof, no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type other than _Bool or an enumerated type, neither declared by the unit as an object, function, parameter or automatic object of a function definition or other typedef name nor named, from the typedef keyword on, in a block-scope typedef declaration or one that may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract pointer declarator but as a generic association's type, string literal but a whole element or a comma operand, compound literal, statement expression, nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, union or enum keyword or a statement expression inside a _Generic or __builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an identifier, or an enumeration whose constants have its type, no identifier and no offsetof at all, the operands of sizeof and alignof included, as the frontend can bind such a unit's names out of source order and give a defined expression another value; a structure or union's none of those keywords and no typedef name of _Bool)")
+    return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its index or that the names it uses are defined (6.9p5), so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators; another integer object's, outside the operand of sizeof or an alignof as far as a lexical skip finds it, no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type other than _Bool or an enumerated type, neither declared by the unit as an object, function, parameter or automatic object of a function definition or other typedef name nor named, from the typedef keyword on, in a block-scope typedef declaration or one that may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract pointer declarator but as a generic association's type, string literal but a whole element or a comma operand, compound literal, statement expression, nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, union or enum keyword or a statement expression inside a _Generic or __builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an identifier, or an enumeration whose constants have its type, no identifier and no offsetof at all, the operands of sizeof and alignof included, as the frontend can bind such a unit's names out of source order and give a defined expression another value; a structure or union's, in summary (the exact rule is in Driver/BoolInit.lean's docstrings): no _Bool or typeof keyword (any spelling above), no identifier spelled as one the typedef scan collects from a typedef declaration with one of them or with a name it collected (member designators and tags too), no compound literal as the whole initialiser or a whole list element, and each array designator's index in its own lists and each surviving initialiser of a member of an integer type other than _Bool as another integer object's)")
   -- GNU `__alignof__` of an expression with a comma (`Driver.AlignofComma`):
   -- the pinned frontend folds a comma's alignment from its right operand
   -- only (`__alignof__(*(char *)(tick(), p))` is 8, GCC's 1; PR #978,
