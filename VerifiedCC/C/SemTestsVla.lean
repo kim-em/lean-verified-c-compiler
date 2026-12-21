@@ -3012,13 +3012,21 @@ theorem placeable_mU : ∃ pl, Mem.Consistent (mU.alloc (vlaBytes 1) allocaAlign
   placeable mU 1 16 _ _ rfl (spread_update _ _ _ spread_uM (by decide) (by simp [uBlkI, Mem.setBytes, blk0])
     (by simp [uBlkI, Mem.setBytes, blk0]) rfl) (by decide) (by decide) (by decide)
 
-/-- The steps of `cE f` before an arm is chosen: `u.i` designates block
-0 (`Red.member`) and the compound reads it early, 0, holding its bytes
-(`Red.compoundRead`: the untaken `alloca` does not forbid it,
-`RExpr.earlyOk`); `u.s = 1` stores (`Red.assign`), the comma's sequence
-point settles it (`Red.commaL`), and the condition `flag` is evaluated
-(`Red.condL`, C17 6.5.15p4). -/
-local macro "arm_prefix" : tactic => `(tactic| (
+
+/-- **flag 0: the held zero survives the comma's store**, and the
+result is `INT_MAX` (`2147483647`): the compound steps on the bytes it
+read before `u.s = 1` (`Red.compoundHeld`): `0 + 2147483647`, stored
+into `u.i`, not `.wrong` (C17 6.7.2.1p16, 6.5p2, 6.5.16p3, 6.5.16.2p3:
+the read of `u.i` is unsequenced with the right operand's store). -/
+theorem arm_flag0 (E : EnvSpec) (log : List Event) (stk : List Frame) :
+    ∃ fp m, Silent LS E log (.expr (.src (cE 0)) .discard (.endBlock [0] .stop) aU stk uM)
+      (.expr (.val (.int 2147483647) fp) .discard (.endBlock [0] .stop) aU stk m) ∧
+      ∃ blk, m.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 2147483647).map .int := by
+  refine ⟨?fp, ?m, ?run, ?mem⟩
+  case run =>
+    -- Before an arm is chosen: `u.i` designates block 0 and the compound reads it early,
+    -- 0 (`Red.compoundRead`; the untaken `alloca` allows it); `u.s = 1` stores, the comma
+    -- settles it, and the condition `flag` is evaluated (`Red.condL`).
     refine Silent.red (by decide) .here rfl (.unfold rfl) ?_
     refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
     refine Silent.red (by decide) (.kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (u_loc _) ?_
@@ -3053,20 +3061,7 @@ local macro "arm_prefix" : tactic => `(tactic| (
     refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.commaL rfl) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl (.unfold rfl) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .kid (i := 0) rfl .here) rfl .intConst ?_
-    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl (.condL rfl) ?_))
-
-/-- **flag 0: the held zero survives the comma's store**, and the
-result is `INT_MAX` (`2147483647`): the compound steps on the bytes it
-read before `u.s = 1` (`Red.compoundHeld`): `0 + 2147483647`, stored
-into `u.i`, not `.wrong` (C17 6.7.2.1p16, 6.5p2, 6.5.16p3, 6.5.16.2p3:
-the read of `u.i` is unsequenced with the right operand's store). -/
-theorem arm_flag0 (E : EnvSpec) (log : List Event) (stk : List Frame) :
-    ∃ fp m, Silent LS E log (.expr (.src (cE 0)) .discard (.endBlock [0] .stop) aU stk uM)
-      (.expr (.val (.int 2147483647) fp) .discard (.endBlock [0] .stop) aU stk m) ∧
-      ∃ blk, m.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 2147483647).map .int := by
-  refine ⟨?fp, ?m, ?run, ?mem⟩
-  case run =>
-    arm_prefix
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl (.condL rfl) ?_
     -- `2147483647`, the arm taken
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd .here) rfl .intConst ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl
@@ -3099,7 +3094,44 @@ theorem arm_flag1 (E : EnvSpec) (log : List Event) (stk : List Frame) :
       ∃ blk, m.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 2).map .int := by
   refine ⟨?fp, ?m, ?run, ?mem⟩
   case run =>
-    arm_prefix
+    -- Before an arm is chosen: `u.i` designates block 0 and the compound reads it early,
+    -- 0 (`Red.compoundRead`; the untaken `alloca` allows it); `u.s = 1` stores, the comma
+    -- settles it, and the condition `flag` is evaluated (`Red.condL`).
+    refine Silent.red (by decide) .here rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (u_loc _) ?_
+    refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl
+      (.member (mb := { name := some "i", type := intTy, offset := 0, align := 4 }) (sz := 4) rfl rfl
+        (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+        (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))) ?_
+    refine Silent.red (by decide) .here rfl
+      (.compoundRead rfl rfl rfl rfl rfl
+        (by rintro (⟨_, _, _, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, _, _, _, hp, _⟩) <;> cases hp)
+        (.ofLoad (.mk (blk := uBlkI 0) (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl
+          (SemTestsEvalOrder.decode_ints [0, 0, 0, 0] (by decide))) (by simp)) rfl rfl rfl) ?_
+    -- `u.s = 1`
+    refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here)
+      rfl (u_loc _) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl
+      (.member (mb := { name := some "s", type := shortTy, offset := 0, align := 2 }) (sz := 4) rfl rfl
+        (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+        (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 1) rfl <| .kid (i := 0) rfl .here)
+      rfl .intConst ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 1) rfl .here) rfl
+      (to_short _ rfl _ _) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl
+      (.assign (c := .int 2 true) (al := 2) rfl rfl (SemTestsCompoundCall.noConflict_nil_left _)
+        (.mk (blk := uBlkI 0) (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl rfl rfl) (by simp [WriteClash])) ?_
+    -- the comma, the condition
+    refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.commaL rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .kid (i := 0) rfl .here) rfl .intConst ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl (.condL rfl) ?_
     -- `__builtin_alloca(1) != 0`, the arm taken
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd .here) rfl (.unfold rfl) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd <| .kid (i := 0) rfl .here) rfl
