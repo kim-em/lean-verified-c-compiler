@@ -1877,6 +1877,28 @@ read-modify-written; at `vla := true` the variably modified views
 -- A cast's result is unqualified (C17 6.5.4p5): `(volatile _Bool)x` is
 -- `toBool` to `_Bool`, at every flag.
 #guard typedFlags "int f(int x) { return (volatile _Bool)x; }" = some [true, true, true, true, true, true, true, true]
+/-- The type of the `toBool` conversion a `return (T)x;` elaborates to,
+under its conversion to the result type. -/
+def castBoolTy (src : String) : Option Ast.QualType :=
+  match parse src with
+  | .ok p => match (p.functions[0]!.body.map (·.body) : Option Ast.Stmt) with
+    | some (.block _ #[.ret (some (.mk (.conv .assign (.mk (.conv .toBool _ _ _ _) bty _ _) _ _ _) _ _ _))]) => some bty
+    | _ => none
+  | .error _ => none
+#guard castBoolTy "int f(int x) { return (volatile _Bool)x; }" = some (.mk (.int .bool) {} none)
+-- A volatile pointer object, compound-assigned and incremented; a direct
+-- volatile object, incremented (C17 6.5.2.4p2, 6.5.3.1p2); and the same
+-- refused at `vla := true`, where `vol` has no effect (`func`, `checkAt`),
+-- in a VLA bound too.
+#guard typedFlags "void f(int *a) { int *volatile p = a; p += 1; p++; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(void) { static volatile int x = 1; ++x; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "volatile int v = 2; void f(void) { int a[v++]; (void)sizeof a; }" = some [false, false, false, false, false, false, false, false]
+-- `__builtin_memcpy`'s pointer operands are strict (`memcpyPtrOk`): a
+-- pointer to a volatile object converted to `void *` or `const void *`
+-- is refused at every flag; the control is typed.
+#guard typedFlags "void f(volatile int *p, int *q) { __builtin_memcpy((void *)p, q, 0); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile int *p, int *q) { __builtin_memcpy(q, (const void *)p, 0); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(int *p, int *q) { __builtin_memcpy(p, q, 4); }" = some [true, true, true, true, true, true, true, true]
 
 /-- A `volatile` integer type of the kind `k`, a pointer `p` to it, and
 the function whose only object is `p`. -/
@@ -1904,12 +1926,28 @@ theorem typed_vol_bool_rmw :
       Frontend.Typed.expr (ctxVol .bool) (volInc .bool) false false true = false) ∧
     (Frontend.Typed.expr (ctxVol .int) (volAdd .int) false false true = true ∧
       Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) false false true = false) ∧
-    (Frontend.Typed.expr (ctxVol .int) (volInc .int) = false ∧ Frontend.Typed.expr (ctxVol .int) (volAdd .int) = false) := by
+    (Frontend.Typed.expr (ctxVol .int) (volInc .int) = false ∧ Frontend.Typed.expr (ctxVol .int) (volAdd .int) = false) ∧
+    (Frontend.Typed.expr (ctxVol .bool) (volInc .bool) = false ∧ Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) = false) := by
   decide
 
 /-- The intake's refusal of `_Bool` reads a `volatile _Bool` as `_Bool`
 (`Slice.notBoolTy`), and not a `volatile int`. -/
 theorem slice_notBool_vol : Frontend.Slice.notBoolTy (volTy .bool) = false ∧ Frontend.Slice.notBoolTy (volTy .int) = true := by decide
+
+-- The selectors at `vol := true` (`sliceV?`, `elemV?`): a fixed array of
+-- volatile elements, nested; no zero-length row; a volatile `double`
+-- element refused (`QualType.flt?`'s qualifiers); a GNU type alignment
+-- (`Quals.align`) refused; at `vol := false`, the strict views.
+#guard Frontend.Slice.QualType.sliceAt? true (.mk (.pointer (.mk (.array (.mk (.array (volTy .int) (.fixed 3)) {} none) (.fixed 2)) {} none)) {} none) =
+  some (.ptr (.arr (.arr (.int .int) 3) 2))
+#guard Frontend.Slice.QualType.sliceAt? false (.mk (.pointer (.mk (.array (.mk (.array (volTy .int) (.fixed 3)) {} none) (.fixed 2)) {} none)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) (.fixed 0)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) .incomplete) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.float .double) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.elemAt? true (.mk (.float .double) {} none) = some (.flt .double)
+#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int .int) { volatile := true, align := 8 } none) = none
+#guard Frontend.Slice.QualType.sliceAt? true (volTy .int) = some (.int .int)
+#guard Frontend.Slice.QualType.sliceAt? false (volTy .int) = none
 
 /-- **`Progress.convOk`'s body is the one it had before the flag `vol`**
 (c-2a-iii-0): its `Typed.isPtr e` now takes `vol := false` by default,

@@ -320,13 +320,6 @@ the pointer operands and the result of `__builtin_memcpy` (lean-c-frontend
 `docs/AST.md`, *Builtins*). -/
 def qIsVoidPtr (q : QualType) : Bool := q.quals.isNone && VerifiedCC.C.fromVoidPtr q.ty
 
-/-- A pointer operand of `__builtin_memcpy`: a conversion to `void *` or
-`const void *`, as the frontend gives every one (its operand is a
-pointer of the slice, `node'`). -/
-def memcpyPtrOk : Expr → Bool
-  | .mk (.conv .pointerToPointer ..) ty _ _ => qIsVoidPtr ty
-  | _ => false
-
 /-! ### The variably modified views (`vla := true`)
 
 The typing facts of the VLA statements and nodes and of pointers to
@@ -348,6 +341,14 @@ def vtyOf (e : Expr) : Option Ty := Slice.QualType.vmSlice? e.ty
 def isVPtr (e : Expr) : Bool :=
   match vtyOf e with
   | some (.ptr _) => true
+  | _ => false
+
+/-- A pointer operand of `__builtin_memcpy`: a conversion to `void *` or
+`const void *`, as the frontend gives every one, of a pointer of the
+slice at the strict views (`isPtr` at `vol := false`, or `isVPtr`: not a
+pointer to a volatile object, whatever the flag `vol`). -/
+def memcpyPtrOk : Expr → Bool
+  | .mk (.conv .pointerToPointer e ..) ty _ _ => qIsVoidPtr ty && (isPtr e || isVPtr e)
   | _ => false
 
 /-- `q` is a pointer type of the slice, with the variably modified views. -/
@@ -1100,11 +1101,13 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
   -- 6.7.6.2p4; the allocation, `vlaAlloc`, gives it), only an alignment
   -- the frame keeps, and is declared by its allocation, in no block's
   -- list (lean-c-frontend docs/AST.md, *Variably modified types*).
-  | fl, true, vo =>
+  -- `vol` is not combined with `vla`: at `vla := true` the function is
+  -- checked at `vol := false` (the variably modified views are strict).
+  | fl, true, _ =>
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let X : Ctx := { T, P, vars }
     let bv := blockVars b.body
-    b.params.toList.all (fun p => !qIsBool p.var.type vo) &&
+    b.params.toList.all (fun p => !qIsBool p.var.type) &&
     (vars.map (·.name)).Nodup &&
     vars.all (fun v => 0 < v.align && decide (16 % v.align = 0) &&
       if (Slice.QualType.vlaObject? v.type).isSome then !bv.contains v.name
@@ -1116,7 +1119,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
     funTypeOkV (Slice.defType f b) fl &&
     (b.params.toList.map (·.var.name) ++ bv).Nodup &&
-    stmt X f.type.ret b.body fl true vo &&
+    stmt X f.type.ret b.body fl true &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body true &&
     jumps false false b.body && labelsOk b.body
 
@@ -1166,8 +1169,9 @@ typing facts are `Slice.QualType.sliceV?`'s, which admit `volatile`
 typed, read, stored and read-modify-written, and a refusal of `_Bool`
 (`qIsBool`) refuses a `volatile _Bool` too. The floating types, the
 variably modified views, `memcpy`'s pointers, the overflow builtins'
-targets and structure and union assignment stay strict. `check` pins
-`vol := false`. -/
+targets and structure and union assignment stay strict. `vol` is not
+combined with `vla`: at `vla := true` the functions and the used
+declarations are checked at `vol := false`. `check` pins `vol := false`. -/
 def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := false) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
@@ -1176,7 +1180,7 @@ def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := f
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b floats vla vol
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&
-  usedDeclsOk p floats vol
+  usedDeclsOk p floats (vol && !vla)
 
 /-- **The typing facts of the language the compiler accepts**: `checkAt`
 with the floats slice. With `Slice.check`, the one place the floats
