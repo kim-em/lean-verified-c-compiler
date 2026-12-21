@@ -18,14 +18,17 @@ nothing here is trusted.
 * `linkInputs_nodup`: input definitions are distinct
   (`InputDefId`), so the resolver's row is unique.
 * `linkWith_nil_of_link` (**the `linkWith []` transfer**): from a
-  successful `link`, on inputs with no common-form definition and at most
-  one label of each name per foreign component, `linkWith []` succeeds
-  with the same placed pieces (so the same addresses, layout and
-  `wfErrors`' verdict), boundary, symbols and volatile table, no common
-  pieces, each piece owned by its component, and the resolution
-  `regular` at `link`'s winner (`winner`). It may keep a RELRO range
-  that `link` drops (`Linked.relroCandidatesWith`), so the whole
-  `Linked` is not claimed equal.
+  successful `link`, on inputs with no common-form definition, whose
+  foreign components keep each name they define and label more than once
+  (`DupLabelsKept`, implied by at most one label of each name per
+  foreign component, `dupLabelsKept_of_nodup`), with no RELRO range in a
+  nonforeign component and at most one foreign component, `linkWith []`
+  succeeds with the same placed pieces (so the same addresses, layout
+  and `wfErrors`' verdict), boundary, symbols, volatile table and kept
+  RELRO ranges (`relroCandidatesWith_nil`), no common pieces, each piece
+  owned by its component, and the resolution `regular` at `link`'s
+  winner (`winner`). The whole `Linked` is not claimed equal: `linkWith`
+  also records its inputs and owners.
 -/
 
 namespace VerifiedCC.Target.LinkWithFacts
@@ -670,24 +673,111 @@ theorem envErrsL_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (prof : Profi
     envErrsL L prof envRet = envErrsL L' prof envRet := by
   unfold envErrsL; rw [hp]
 
+/-- The labels premise of the `linkWith []` transfer: a repeated label
+(`dupLabels`) of a foreign component that the component defines by a
+regular row is one the component keeps (`keepsLabel`), so `linkWith`'s
+`twoLabels` check passes. (When the component keeps the name, `link`'s
+success already excludes the repeat through `Linked.wfErrors`'
+`duplicateLabel` scan.) -/
+abbrev DupLabelsKept (cs : List Component) : Prop :=
+  ∀ i c, cs[i]? = some c → c.foreign = true → ∀ l ∈ dupLabels c.labels,
+    c.defs.any (fun e => e.name == l && e.form == .regular) = true → keepsLabel cs i l = true
+
+/-- At most one label of each name per foreign component suffices for
+`DupLabelsKept`. -/
+theorem dupLabelsKept_of_nodup (hlab : ∀ c ∈ cs, c.foreign = true → c.labels.Nodup) : DupLabelsKept cs := by
+  intro i c hc hf l hl
+  rw [dupLabels_nil (hlab c (List.mem_of_getElem? hc) hf)] at hl
+  cases hl
+
+/-- Two elements a filter keeps are at one index when it keeps at most
+one. -/
+theorem index_eq_of_filter_length {α : Type} {P : α → Bool} : ∀ {l : List α},
+    (l.filter P).length ≤ 1 → ∀ {i j : Nat} {a b : α}, l[i]? = some a → l[j]? = some b → P a = true → P b = true → i = j
+  | [], _, _, _, _, _, ha, _, _, _ => by simp at ha
+  | x :: l, hl, i, j, a, b, ha, hb, hPa, hPb => by
+    have hrest : ∀ {k : Nat} {c : α}, l[k]? = some c → P c = true → P x = true → False := by
+      intro k c hk hPc hPx
+      have hm : c ∈ l.filter P := List.mem_filter.mpr ⟨List.mem_of_getElem? hk, hPc⟩
+      simp only [List.filter_cons, hPx, ↓reduceIte, List.length_cons] at hl
+      have : l.filter P = [] := List.eq_nil_of_length_eq_zero (by omega)
+      rw [this] at hm; cases hm
+    cases i with
+    | zero =>
+      cases j with
+      | zero => rfl
+      | succ j =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at ha; subst ha
+        exact (hrest (by simpa using hb) hPb hPa).elim
+    | succ i =>
+      cases j with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hb; subst hb
+        exact (hrest (by simpa using ha) hPa hPb).elim
+      | succ j =>
+        have hl' : (l.filter P).length ≤ 1 := by
+          have : (l.filter P).length ≤ ((x :: l).filter P).length := by
+            rw [List.filter_cons]; split <;> simp
+          omega
+        exact congrArg (· + 1) (index_eq_of_filter_length hl' (by simpa using ha) (by simpa using hb) hPa hPb)
+
+/-- **The RELRO candidates agree** when no common piece is placed, every
+nonforeign component has no RELRO range and at most one component is
+foreign: a range is the foreign component's, every other component is
+nonforeign, so `linkWith`'s "other nonforeign component" test is
+`link`'s "other component" one. -/
+theorem relroCandidatesWith_nil (hro : ∀ c ∈ cs, c.foreign = false → c.relro = [])
+    (hone : (cs.filter (·.foreign)).length ≤ 1) :
+    Linked.relroCandidatesWith cs [] = Linked.relroCandidates cs := by
+  unfold Linked.relroCandidatesWith Linked.relroCandidates
+  apply flatMap_congr'
+  rintro ⟨c, i⟩ hx
+  have hci : cs[i]? = some c := List.mem_zipIdx_iff_getElem?.mp hx
+  cases hf : c.foreign
+  · simp only [hro c (List.mem_of_getElem? hci) hf, List.filter_nil]
+  · apply List.filter_congr
+    rintro ⟨lo, hi⟩ _
+    simp only [List.any_nil, Bool.not_false, Bool.and_true]
+    congr 2
+    apply any_congr'
+    rintro ⟨c', j⟩ hy
+    have hcj : cs[j]? = some c' := List.mem_zipIdx_iff_getElem?.mp hy
+    by_cases hj : j = i
+    · subst hj; simp
+    · have hf' : c'.foreign = false := by
+        cases hc' : c'.foreign
+        · rfl
+        · exact absurd (index_eq_of_filter_length hone hcj hci hc' hf) hj
+      simp [hf']
+
+theorem relroKept_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (rs : List (Nat × Nat))
+    (cs : List Component) : Linked.relroKept rs cs L = Linked.relroKept rs cs L' := by
+  rw [Linked.relroKept_eq, Linked.relroKept_eq, Linked.writableExtents_eq, Linked.writableExtents_eq,
+    addr_congr hp]
+
 /-- **The `linkWith []` transfer** (docs/design/COMMONS.md, section 4,
 *Compatibility*). From a successful `link`, on inputs with no
-common-form definition (`AllRegular`) and at most one label of each name
-in each foreign component, `linkWith []` succeeds and preserves what
-the statements read: the placed pieces (so the addresses, the layout and
-`wfErrors`' verdict), each with its component (`Linked.owners`), the
-boundary, the symbols, the volatile table, the profile and the
-environment's return label; there are no common pieces or tails; and
-each defined name resolves `regular` to the winning row, whose component
-and definition are `link`'s winner's, and a name no input defines has
-no resolution. It may keep a RELRO
-range `link` drops, so `Linked.relro` is not claimed equal. -/
+common-form definition (`AllRegular`) and whose foreign components keep
+each name they define by a regular row and label more than once
+(`DupLabelsKept`; at most one label of each name per foreign component
+suffices, `dupLabelsKept_of_nodup`), `linkWith []` succeeds and
+preserves what the statements read: the placed pieces (so the
+addresses, the layout and `wfErrors`' verdict), each with its component
+(`Linked.owners`), the boundary, the symbols, the volatile table, the
+profile and the environment's return label; there are no common pieces
+or tails; and each defined name resolves `regular` to the winning row,
+whose component and definition are `link`'s winner's, and a name no
+input defines has no resolution. When moreover every nonforeign
+component has no RELRO range and at most one component is foreign, the
+kept RELRO ranges (`Linked.relro`) are equal too
+(`relroCandidatesWith_nil`). -/
 theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
     (h : link cs envRet prof = .ok L) (hreg : AllRegular cs)
-    (hlab : ∀ c ∈ cs, c.foreign = true → c.labels.Nodup) :
+    (hlab : DupLabelsKept cs) (hro : ∀ c ∈ cs, c.foreign = false → c.relro = [])
+    (hone : (cs.filter (·.foreign)).length ≤ 1) :
     ∃ L', linkWith [] cs envRet prof = .ok L' ∧
       L'.pieces = L.pieces ∧ L'.externs = L.externs ∧ L'.exported = L.exported ∧
-      L'.symbols = L.symbols ∧ L'.vols = L.vols ∧ L'.profile = L.profile ∧ L'.envRet = L.envRet ∧
+      L'.symbols = L.symbols ∧ L'.vols = L.vols ∧ L'.relro = L.relro ∧ L'.profile = L.profile ∧ L'.envRet = L.envRet ∧
       L'.wfErrors = L.wfErrors ∧ L'.addr = L.addr ∧
       L'.commonPieces = [] ∧ L'.commonTails = [] ∧ L'.inputs = linkInputs cs ∧
       L'.owners.length = L'.pieces.length ∧
@@ -704,7 +794,7 @@ theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
   subst hL
   have hE' : linkErrsP cs envRet prof = [] := List.isEmpty_iff.mp hE
   simp only [linkErrsP, List.append_eq_nil_iff] at hE'
-  obtain ⟨⟨⟨⟨⟨⟨hmulti, hundef⟩, hnotLabel⟩, hnoArity⟩, hwf⟩, henv⟩, hro⟩ := hE'
+  obtain ⟨⟨⟨⟨⟨⟨hmulti, hundef⟩, hnotLabel⟩, hnoArity⟩, hwf⟩, henv⟩, hroE⟩ := hE'
   -- Every name has at most one strong definition.
   have h1 : ∀ n, ((defsOf cs n).filter (!·.2.weak)).length ≤ 1 := by
     intro n
@@ -831,10 +921,13 @@ theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
     unfold twoLabelErrs
     rw [List.flatMap_eq_nil_iff]
     rintro ⟨c, i⟩ hx
-    have hc : c ∈ cs := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hx)
+    have hci : cs[i]? = some c := List.mem_zipIdx_iff_getElem?.mp hx
     show (if c.foreign then _ else []) = []
     by_cases hf : c.foreign = true
-    · simp only [hf, ↓reduceIte, dupLabels_nil (hlab c hc hf), List.filter_nil, List.map_nil]
+    · simp only [hf, ↓reduceIte, List.map_eq_nil_iff, List.filter_eq_nil_iff]
+      intro l hl
+      simp only [Bool.and_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_false]
+      exact hlab i c hci hf l hl
     · simp only [hf, Bool.false_eq_true, ↓reduceIte]
   have hnoArityW : noArityErrsW cs = [] := by
     rw [← hnoArity]
@@ -850,10 +943,14 @@ theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
     refine ⟨⟨⟨⟨⟨⟨⟨⟨hmultiW, hundefW⟩, hnotW⟩, htwo⟩, hbase⟩, hnoArityW⟩, ?_⟩, ?_⟩, ?_⟩
     · rw [wfErrors_congr hpieces hext]; exact hwf
     · rw [envErrsL_congr hpieces]; exact henv
-    · rw [roObjErrsL_congr hpieces]; exact hro
+    · rw [roObjErrsL_congr hpieces]; exact hroE
   have hok : linkWith [] cs envRet prof = .ok (linkWithL [] cs envRet prof) := by
     rw [linkWith_eq, badCommons_nil hreg, hErrs]; rfl
-  refine ⟨_, hok, hpieces, hext, hexp, hsym, rfl, rfl, ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩
+  refine ⟨_, hok, hpieces, hext, hexp, hsym, rfl, ?_, rfl, ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩
+  · show Linked.relroKept (Linked.relroCandidatesWith cs (cpsW [] cs)) cs (linkWithL0 [] cs envRet prof) =
+      Linked.relroKept (Linked.relroCandidates cs) cs (linkL0P cs envRet prof)
+    have hcps : cpsW [] cs = [] := by unfold cpsW; rw [hallocs]; rfl
+    rw [hcps, relroCandidatesWith_nil hro hone, relroKept_congr hpieces]
   · show (if prof == .lib then freshLabel (linkWithL0 [] cs envRet prof).exe.program else envRet) =
       (if prof == .lib then freshLabel (linkL0P cs envRet prof).exe.program else envRet)
     rw [exe_congr hpieces]
