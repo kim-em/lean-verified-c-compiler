@@ -131,6 +131,8 @@ file = "TrackerTheorems/Lcg/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "The C standard's rand() first returns 16838"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Lcg/Math.lean"
+fact = "output_piece0"
 
 [[theorem]]
 program = "roman"
@@ -140,6 +142,8 @@ file = "TrackerTheorems/Roman/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "3999 is MMMCMXCIX"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Roman/Math.lean"
+fact = "output_piece57"
 
 [[theorem]]
 program = "revcast"
@@ -149,6 +153,8 @@ file = "TrackerTheorems/Revcast/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "Reversing stressed gives desserts"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Revcast/Math.lean"
+fact = "output_piece0"
 
 [[theorem]]
 program = "gcdkr"

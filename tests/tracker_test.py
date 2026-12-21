@@ -2356,15 +2356,16 @@ try:
     good_rows_ = [trows_(with_(**kv_))[0] for kv_ in (
         dict(ast=[a0_]), dict(ast=[a0_, "TrackerTheorems/Gen/Other.lean"]),
         dict(world="TrackerTheorems/Fib/World.lean", libc=["putchar", "memset"]),
-        dict(libc=["putchar"]), dict(math="TrackerTheorems/Fib/Math.lean", fact="fact"))]
+        dict(libc=["putchar"]), dict(math="TrackerTheorems/Probe/Math.lean", fact="fact"))]
     bad_rows_ = [(trows_(with_(**kv_))[0], want_) for kv_, want_ in (
         (dict(ast=[]), "bad ast"), (dict(ast=[a0_, a0_]), "bad ast"), (dict(ast=[3]), "bad ast"),
         (dict(libc=["putchar", "memset"]), "putchar only"),
         (dict(world="TrackerTheorems/Fib/World.lean", libc=["putchar", "putchar"]), "libc must be"),
         (dict(world="TrackerTheorems/Fib/World.lean", libc=["printk"]), "libc must be"),
         (dict(world="TrackerTheorems/Fib/World.lean", libc=[]), "libc must be"),
-        (dict(math="TrackerTheorems/Fib/Math.lean"), "math and fact"), (dict(fact="fact"), "math and fact"),
-        (dict(math="TrackerTheorems/Fib/Math.lean", fact="1x"), "bad fact"),
+        (dict(math="TrackerTheorems/Probe/Math.lean", fact=None), "math and fact"),
+        (dict(fact="fact", math=None), "math and fact"),
+        (dict(math="TrackerTheorems/Probe/Math.lean", fact="1x"), "bad fact"),
         (dict(world=trows0_[0]["file"]), "is also"), (dict(math=trows0_[1]["ast"], fact="fact"), "is also"),
         (dict(ast=[a0_, trows0_[1]["ast"]]), "is also"), (dict(extra=1), "a row has the keys"))]
     check("theorems.toml: ast may be a list of distinct units; world, libc (LIBFNS, distinct; putchar only without a"
