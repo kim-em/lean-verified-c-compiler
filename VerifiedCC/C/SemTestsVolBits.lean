@@ -21,7 +21,10 @@ referents (`Block.VolAggAt`):
 * `bf_beside_vol_ptr_defined`: `p->f` for `struct { unsigned f : 3;
   volatile unsigned g : 3; }`, the two fields in one byte, touches no
   volatile bit (`BFTouch`, by the field's bits `bfMask`);
-  `bf_vol_field_ptr_ub`: `p->g` touches one;
+  `bf_vol_field_ptr_ub`: `p->g` touches one; `bf_union_shared_ptr_defined`:
+  `p->v` for `union { volatile unsigned v : 3; unsigned w : 3; }`, whose
+  bits `w` also holds, touches none; `bf_union_volatile_ptr_ub`: in a
+  `volatile` such union it touches one;
 * `agg_vol_member_ptr_ub`: `*(struct I *)&s.m` for `struct S { volatile
   struct I m; int k; } s`, by a pointer, refers to `m` (the one
   structure or union of its size at the access), volatile;
@@ -68,7 +71,8 @@ def bfG : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 3, width
 4. `struct P { int a; volatile int b; }`;
 5. `struct K { float f; }`;
 6. `union W { volatile struct I a; struct I b; char pad[8]; }`;
-7. `union W2 { volatile struct I a; struct K b; char pad[8]; }`. -/
+7. `union W2 { volatile struct I a; struct K b; char pad[8]; }`;
+8. `union UB { volatile unsigned v : 3; unsigned w : 3; }`. -/
 def comps : Array Composite :=
   #[{ tag := some "U1", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false,
       packed := false,
@@ -99,7 +103,11 @@ def comps : Array Composite :=
       packed := false,
       members := #[{ name := some "a", type := compT 2 true, offset := 0, align := 4 },
         { name := some "b", type := compT 5, offset := 0, align := 4 },
-        { name := some "pad", type := .mk (.array charT (.fixed 8)) {} none, offset := 0, align := 1 }] }]
+        { name := some "pad", type := .mk (.array charT (.fixed 8)) {} none, offset := 0, align := 1 }] },
+    { tag := some "UB", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "v", type := vuintT, offset := 0, bitField := some bfF, align := 4 },
+        { name := some "w", type := uintT, offset := 0, bitField := some bfF, align := 4 }] }]
 
 def prog : Program where
   target := "x86_64-linux"
@@ -149,6 +157,28 @@ theorem bf_beside_vol_ptr_defined : ¬ BFTouch X (starP (compT 1)) 1 0 (vb 4 (co
 /-- **`p->g` touches one**: bit 3 of byte 0, `g`'s. -/
 theorem bf_vol_field_ptr_ub : BFTouch X (starP (compT 1)) 1 1 (vb 4 (compT 1)) bfG 0 :=
   Block.volBits_of_volAtB 0 3 (by decide) (by decide) (by decide) (by decide +kernel)
+
+/-- **`p->v` for the volatile bit-field `v` of `union UB { volatile
+unsigned v : 3; unsigned w : 3; }` touches no volatile bit**: bits 0 to
+2 are `w`'s too, so none is volatile at every leaf (more defined than
+C17, which has the access refer to `v`; docs/C-SEMANTICS.md,
+`c17-1048-2`). -/
+theorem bf_union_shared_ptr_defined : ¬ BFTouch X (starP (compT 8)) 8 0 (vb 4 (compT 8)) bfF 0 := by
+  show ¬ VolFacts.Bits (vb 4 (compT 8)) (0 + bfCoverOff bfF) (bfCoverLen bfF) (bfMask bfF 0)
+  rintro ⟨j, k, h1, h2, hm, hv⟩
+  have hj : j = 0 := by simp [bfCoverOff, bfCoverLen, bfF] at h1 h2; omega
+  subst hj
+  have hk : k < 3 := by
+    have hd : ∀ k, k < 8 → (bfMask bfF 0 0).getLsbD k = true → k < 3 := by decide
+    exact hd k (BitVec.lt_of_getLsbD hm) hm
+  obtain ⟨-, hv⟩ := hv
+  exact VolFacts.not_volatileAt_of_leaf
+    (Leaf.bitField (i := 1) (mb := { name := some "w", type := uintT, offset := 0, bitField := some bfF, align := 4 })
+      Sub.self rfl rfl rfl (by omega) (Nat.le_refl _) ⟨rfl, by simp [bfF], by simp [bfF]; omega⟩) rfl hv
+
+/-- **In a `volatile` union of them it touches one.** -/
+theorem bf_union_volatile_ptr_ub : BFTouch X (starP (compT 8)) 8 0 (vb 4 (compT 8 true)) bfF 0 :=
+  Block.volBits_of_volAtB 0 0 (by decide) (by decide) (by decide) (by decide +kernel)
 
 /-! ### Aggregates by their candidate referents -/
 

@@ -7284,7 +7284,8 @@ designates, it is defined here, more defined than C17, in four cases:
   member holds.** C17 has `p->v` for `union { volatile unsigned v : 3;
   unsigned w : 3; } *p` refer to the volatile bit-field `v`: undefined.
   Here bits 0 to 2 are `w`'s too, so they are not volatile at every leaf,
-  and the access is defined. (`p->f` beside a volatile bit-field of the
+  and the access is defined (`bf_union_shared_ptr_defined`; in a
+  `volatile` such union it is undefined, `bf_union_volatile_ptr_ub`). (`p->f` beside a volatile bit-field of the
   same byte in a structure touches only `f`'s bits and is defined, as in
   C17, `bf_beside_vol_ptr_defined`.) *More defined than C17 (6.7.3p6):
   forbids* treating such an access as unreachable.
