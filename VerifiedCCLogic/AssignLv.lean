@@ -114,7 +114,7 @@ theorem store_slot_inv {c : Chunk} {w : Val} {bs : List AByte} (h : SlotAt m b o
     exact ⟨rfl, rfl, by simp [setMem, hb, Mem.commit]⟩
 
 theorem SlotAt.nonvol {n : Nat} {blk : Block} (h : SlotAt m b off n al) (hb : m.blocks b = some blk) :
-    blk.volatile = [] := by
+    blockVolFree blk = true := by
   obtain ⟨blk', hb', hok, -⟩ := h
   rw [hb] at hb'; cases hb'; exact hok.2.2.2.2.2.2.2
 
@@ -127,7 +127,7 @@ theorem cellValAt_setMem_self {n : Nat} {s : Bool} (h : ReadAt m b off n al) (v 
   obtain ⟨blk, hb, hok⟩ := h
   have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
   have hok' : ReadOK (Mem.setBytes blk off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) off n al := by
-    simpa [ReadOK, Block.isObject, Mem.setBytes] using hok
+    simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
   have hg := getBytes_setBytes_at blk off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
   rw [hl] at hg
   simp [cellValAt, setMem_blocks_self hb, hok', hg, intsOf_map, intOfBytes_bytesOfInt]
@@ -152,7 +152,7 @@ theorem cellValAt_setMem_disjoint {bs : List AByte} {off' n : Nat} {s : Bool} {a
   | none => simp [cellValAt, setMem_none hb, hb]
   | some blk =>
     have hok : ReadOK (Mem.setBytes blk off bs) off' n al' ↔ ReadOK blk off' n al' := by
-      simp [ReadOK, Block.isObject, Mem.setBytes]
+      simp [ReadOK, Block.isObject, Mem.setBytes, blockVolFree]
     simp [cellValAt, setMem_blocks_self hb, hb, getBytes_setBytes_disjoint blk hd, hok]
 
 /-- As `cellValAt_setMem_disjoint`, for a pointer object. -/
@@ -163,7 +163,7 @@ theorem ptrCellAt_setMem_disjoint {bs : List AByte} {off' al' : Nat}
   | none => simp [ptrCellAt, setMem_none hb, hb]
   | some blk =>
     have hok : ReadOK (Mem.setBytes blk off bs) off' 8 al' ↔ ReadOK blk off' 8 al' := by
-      simp [ReadOK, Block.isObject, Mem.setBytes]
+      simp [ReadOK, Block.isObject, Mem.setBytes, blockVolFree]
     simp [ptrCellAt, setMem_blocks_self hb, hb, getBytes_setBytes_disjoint blk hd, hok]
 end
 

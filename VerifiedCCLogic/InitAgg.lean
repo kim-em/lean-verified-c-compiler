@@ -281,7 +281,7 @@ theorem exec_initZeroAgg {x : String} {steps : Array InitStep} {path : Array Sub
     show _ = setMem m b 0 (zeroBytes n)
     simp only [setMem, hblk]
   have hra : ReadAt (zeroMem m b n) b off kk al :=
-    ⟨_, zeroMem_blocks_self hblk, by simpa [ReadOK, Block.isObject, Mem.setBytes] using hok⟩
+    ⟨_, zeroMem_blocks_self hblk, by simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok⟩
   have hstore : setMem (zeroMem m b n) b off ((bytesOfInt kk 0).map VerifiedCC.Spike.AByte.int) = zeroMem m b n := by
     rw [bytesOfInt_zero]; exact setMem_zeroMem hkn
   -- The store's value, then its initialisation, then `rest`.

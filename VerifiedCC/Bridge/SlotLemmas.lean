@@ -644,9 +644,9 @@ open C IR Flat IR.Cfg Sem
 
 /-! ### `alloc`: placing new slot instances -/
 
-theorem Clear.alloc {ta : TA} {m : Mem} {lo hi x n al : Nat} {ty : DeclTy} {vol : List (Nat × Nat)} {kind : BlockKind} {owner : Owner}
+theorem Clear.alloc {ta : TA} {m : Mem} {lo hi x n al : Nat} {ty : DeclTy} {kind : BlockKind} {owner : Owner}
     {rl : Bool} (h : Clear ta m lo hi) (hx : x + n ≤ lo ∨ hi ≤ x) :
-    Clear (extTa ta m.next x) (m.alloc n al ty vol kind owner rl).1 lo hi := by
+    Clear (extTa ta m.next x) (m.alloc n al ty kind owner rl).1 lo hi := by
   intro b blk y hb hal hy
   rw [alloc_blocks] at hb
   by_cases e : b = m.next

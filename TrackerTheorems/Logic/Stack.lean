@@ -108,7 +108,7 @@ theorem consistent_allocAt {m : Mem} {pl : BlockId → Nat} {X N : Nat} {size al
     {k : BlockKind} {o : Owner} {rl : Bool} (hc : Consistent m pl) (hf : Mem.Fresh m) (hcl : Clocked m)
     (hbl : Below m pl X) (hcons : ConsBelow m N) (hN : N ≤ m.next) (hX : X % align = 0) (hX0 : 0 < X)
     (hfit : align + size ≤ addrBound) :
-    Consistent (m.alloc size align ty vr k o rl).1 (plAt m pl X) ∧ Below (m.alloc size align ty vr k o rl).1 (plAt m pl X) (X + size) := by
+    Consistent (m.alloc size align ty k o rl).1 (plAt m pl X) ∧ Below (m.alloc size align ty k o rl).1 (plAt m pl X) (X + size) := by
   refine ⟨TrackerTheorems.Place.alloc_consistent_at hc hf hX hX0 hfit (fun b blk hb ho => ?_) (fun c hcm x => ?_), ?_⟩
   · rcases ho with hd | ⟨d, hd, hlt⟩
     · exact .inr (hbl b blk hb hd)
@@ -123,8 +123,8 @@ theorem consistent_allocAt {m : Mem} {pl : BlockId → Nat} {X N : Nat} {size al
 
 /-! ### What steps keep -/
 
-theorem clocked_alloc {m : Mem} (h : Clocked m) {size align ty vr k o rl} :
-    Clocked (m.alloc size align ty vr k o rl).1 := by
+theorem clocked_alloc {m : Mem} (h : Clocked m) {size align ty k o rl} :
+    Clocked (m.alloc size align ty k o rl).1 := by
   intro b blk d hb hd
   simp only [Mem.alloc, Mem.update] at hb ⊢
   split at hb
@@ -153,7 +153,7 @@ theorem clocked_free {m : Mem} (h : Clocked m) {b : BlockId} {blk : Block} : Clo
   · cases hb; cases hd; omega
   · have := h b' blk' d hb hd; omega
 
-theorem fresh_alloc {m : Mem} (h : Mem.Fresh m) {size align ty vr k o rl} : Mem.Fresh (m.alloc size align ty vr k o rl).1 := by
+theorem fresh_alloc {m : Mem} (h : Mem.Fresh m) {size align ty k o rl} : Mem.Fresh (m.alloc size align ty k o rl).1 := by
   intro b hb
   simp only [Mem.alloc, Mem.update] at hb ⊢
   rw [ite_eq_right_iff.mpr (fun e => absurd e (by bomega))]; exact h b (by bomega)
@@ -170,8 +170,8 @@ theorem fresh_setMem {m : Mem} (h : Mem.Fresh m) (b : BlockId) (off : Nat) (bs :
 theorem fresh_storeMem {m : Mem} (h : Mem.Fresh m) (b : BlockId) (n : Nat) (v : Int) : Mem.Fresh (storeMem m b n v) :=
   fresh_setMem h _ _ _
 
-theorem consBelow_alloc {m : Mem} {N : Nat} (h : ConsBelow m N) {size align ty vr k o rl} :
-    ConsBelow (m.alloc size align ty vr k o rl).1 N := fun c hc => h c (by simpa [Mem.alloc, Mem.update] using hc)
+theorem consBelow_alloc {m : Mem} {N : Nat} (h : ConsBelow m N) {size align ty k o rl} :
+    ConsBelow (m.alloc size align ty k o rl).1 N := fun c hc => h c (by simpa [Mem.alloc, Mem.update] using hc)
 
 theorem consBelow_setMem {m : Mem} {N : Nat} (h : ConsBelow m N) (b : BlockId) (off : Nat) (bs : List AByte) :
     ConsBelow (setMem m b off bs) N := fun c hc => h c (by simpa using hc)
@@ -220,12 +220,12 @@ theorem Keeps.below {m m₂ : Mem} {pl pl₂ : BlockId → Nat} {X : Nat} (hk : 
 
 /-- The callee's parameter block dies at the return, keeping a consistent
 placement. -/
-theorem Keeps.call_consistent {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat}
-    {x : Int} {pl : BlockId → Nat} (h : Keeps (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x) m₂)
+theorem Keeps.call_consistent {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {kd : BlockKind} {n : Nat}
+    {x : Int} {pl : BlockId → Nat} (h : Keeps (storeMem (m.alloc size align ty kd .unit false).1 m.next n x) m₂)
     (hc : Consistent m₂ pl) : Consistent (m₂.freeAll [m.next]) pl := by
-  have hn₁ : (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x).next = m.next + 1 := by
+  have hn₁ : (storeMem (m.alloc size align ty kd .unit false).1 m.next n x).next = m.next + 1 := by
     simp [storeMem, Mem.alloc, Mem.update]
-  obtain ⟨blk, hblk, hdn⟩ : ∃ blk, (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x).blocks m.next = some blk ∧
+  obtain ⟨blk, hblk, hdn⟩ : ∃ blk, (storeMem (m.alloc size align ty kd .unit false).1 m.next n x).blocks m.next = some blk ∧
       blk.died = none := by
     simp [storeMem, Mem.alloc, Mem.update, Mem.setBytes]
   have hb₂ : m₂.blocks m.next = some blk := by rw [h.old _ (by rw [hn₁]; bomega)]; exact hblk

@@ -91,8 +91,8 @@ theorem funBack_commit (m : Mem) (p : Ptr) (s : Bool) : FunBack m (m.commit p s)
 theorem funBack_commitAdd (m : Mem) (p : Ptr) (k : Int) : FunBack m (m.commitAdd p k) :=
   .of_blocks (commitAdd_blocks m p k)
 
-theorem funBack_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (v : List (Nat × Nat)) (w : Bool) (o : Owner) (rl : Bool) :
-    FunBack m (m.alloc n al ty v (.object w) o rl).1 := by
+theorem funBack_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (w : Bool) (o : Owner) (rl : Bool) :
+    FunBack m (m.alloc n al ty (.object w) o rl).1 := by
   intro b blk hb hf
   rw [alloc_blocks] at hb
   split at hb

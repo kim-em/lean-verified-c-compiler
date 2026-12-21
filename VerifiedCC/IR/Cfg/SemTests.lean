@@ -662,8 +662,8 @@ def Spread (m : Mem) : Prop :=
 theorem spread_empty : Spread Mem.empty := ⟨rfl, fun _ _ h => by simp [Mem.empty] at h⟩
 
 theorem Spread.alloc {m : Mem} (h : Spread m) {n al : Nat} (hn : n ≤ 16) (ha : 0 < al) (hal : 16 % al = 0)
-    (ty : C.DeclTy) (vol : List (Nat × Nat)) (k : C.BlockKind) (o : C.Owner) (rl : Bool) :
-    Spread (m.alloc n al ty vol k o rl).1 := by
+    (ty : C.DeclTy) (k : C.BlockKind) (o : C.Owner) (rl : Bool) :
+    Spread (m.alloc n al ty k o rl).1 := by
   refine ⟨h.1, fun b blk hb => ?_⟩
   simp only [Mem.alloc, Mem.update] at hb
   split at hb

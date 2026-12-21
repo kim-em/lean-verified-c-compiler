@@ -7,19 +7,20 @@ import VerifiedCC.IR.Instr.Sem
 import VerifiedCC.Proof.Lower.MemExt
 
 /-!
-# No block has a volatile byte, along the C operations
+# No block has a volatile bit, along the C operations
 
-`IR.NoVolMem m`: every block of `m` has an empty volatile range list
-(`Block.volatile = []`).
-`Lc`'s ordinary accesses are undefined on a volatile byte (`IR.NoVolHit`,
+`IR.NoVolMem m`: no bit of any block of `m` is volatile
+(`Block.VolatileAt`, of the block's declared type).
+`Lc`'s ordinary accesses are undefined on a volatile bit (`IR.NoVolHit`,
 volatile part (c), c-1c-ii), so the lowering's proof keeps `NoVolMem` of
 C's memories (`InvAt.novol`) and gives `NoVolHit` at each access it
 builds (`NoVolMem.hit`). The intake refuses volatile qualifiers on the
 objects and accesses it checks (the used declarations, the definitions'
 parameters and locals and their structures and unions), so the
-objects the units allocate have empty range lists (`ObjsNoVol`,
-`VolFree.lean`); every other operation keeps each block's volatile range
-list, or allocates a block with an empty one (the environment's). The
+objects the units allocate have declared types with no volatile bit
+(`ObjsNoVol`, `VolFree.lean`); every other operation keeps each block's
+declared type and size, or allocates a block with no declared type (the
+environment's). The
 register-save and overflow areas a variadic call allocates
 (`CallStep.internalVa`) are excluded by `noVolMem_step`'s non-variadic
 premise.
@@ -42,12 +43,12 @@ theorem _root_.VerifiedCC.IR.NoVolMem.memEq {mC mL : Mem} (hm : MemEq mC mL) (h 
 theorem _root_.VerifiedCC.IR.NoVolMem.memEq' {mC mL : Mem} (hm : MemEq mC mL) (h : NoVolMem mL) : NoVolMem mC :=
   .of_blocks hm.blocks h
 
-/-- An access to a block whose volatile range list is empty hits no volatile byte. -/
+/-- An access to a block with no volatile bit hits none. -/
 theorem _root_.VerifiedCC.IR.NoVolHit.of_block {m : Mem} {b : BlockId} {blk : Block} {off n : Nat}
-    (hb : m.blocks b = some blk) (h : blk.volatile = []) : NoVolHit m b off n :=
-  .of_nil fun blk' h' => by rw [hb] at h'; cases h'; exact h
+    (hb : m.blocks b = some blk) (h : ∀ j k, ¬ blk.VolatileAt j k) : NoVolHit m b off n :=
+  .of_none fun blk' h' => by rw [hb] at h'; cases h'; exact h
 
-theorem noVolMem_update {m : Mem} (hp : NoVolMem m) {b : BlockId} {blk : Block} (h : blk.volatile = []) :
+theorem noVolMem_update {m : Mem} (hp : NoVolMem m) {b : BlockId} {blk : Block} (h : ∀ j k, ¬ blk.VolatileAt j k) :
     NoVolMem (m.update b blk) := by
   intro b' blk' hb'
   rw [update_blocks] at hb'
@@ -61,21 +62,22 @@ theorem noVolMem_commit {m : Mem} (hp : NoVolMem m) (p : Ptr) (s : Bool) : NoVol
 theorem noVolMem_commitAdd {m : Mem} (hp : NoVolMem m) (p : Ptr) (k : Int) : NoVolMem (m.commitAdd p k) :=
   NoVolMem.of_blocks (commitAdd_blocks m p k) hp
 
-/-- Writing bytes into a block keeps its volatile range list (`setBytes`
-leaves `Block.volatile` unchanged). -/
+/-- Writing bytes into a block keeps its volatile bits (`setBytes`
+leaves its declared type and size unchanged). -/
 theorem noVolMem_setBytes {m : Mem} (hp : NoVolMem m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk)
     (off : Nat) (bs : List AByte) : NoVolMem (m.update b (setBytes blk off bs)) :=
   noVolMem_update hp (hp b blk hb)
 
-theorem noVolMem_alloc {m : Mem} (hp : NoVolMem m) {n al t v k o} {rl : Bool} (hv : v = []) :
-    NoVolMem (m.alloc n al t v k o rl).1 := by
+theorem noVolMem_alloc {m : Mem} (hp : NoVolMem m) {n al t k o} {rl : Bool} (hv : NoVolTy t) :
+    NoVolMem (m.alloc n al t k o rl).1 := by
   intro b blk hb
   rw [alloc_blocks] at hb
   split at hb
-  · cases hb; exact hv
+  · cases hb; exact hv.block
   · exact hp _ _ hb
 
-theorem noVolMem_free {m : Mem} (hp : NoVolMem m) {b blk} (hb : blk.volatile = []) : NoVolMem (m.free b blk) := by
+theorem noVolMem_free {m : Mem} (hp : NoVolMem m) {b blk} (hb : ∀ j k, ¬ blk.VolatileAt j k) :
+    NoVolMem (m.free b blk) := by
   intro b' blk' hb'
   rw [free_blocks] at hb'
   split at hb'
@@ -147,16 +149,17 @@ theorem noVolMem_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : NoVolMem 
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
   exact noVolMem_exposeClosure h4 (noVolMem_exposeFrags h2 hp)
 
-/-- **The environment's operations** add no volatile byte: the block an
-allocation creates has none (`EnvOps.alloc`). -/
+/-- **The environment's operations** add no volatile bit: the block an
+allocation creates has no declared type (`EnvOps.alloc`). -/
 theorem noVolMem_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : NoVolMem m) : NoVolMem m' := by
   induction h with
   | nil => exact hp
   | read h _ ih => exact ih (noVolMem_readOK h hp)
   | @write m _ _ _ _ b blk _ h1 _ _ ih => exact ih (noVolMem_update hp (hp _ blk h1.1))
   | @alloc m _ _ n _ blk hn _ hb _ _ _ ih =>
-    refine ih (noVolMem_update (noVolMem_alloc hp rfl) ?_)
-    rw [alloc_blocks] at hb; simp only [↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
+    refine ih (noVolMem_update (noVolMem_alloc hp trivial) ?_)
+    rw [alloc_blocks] at hb; simp only [↓reduceIte, Option.some.injEq] at hb; subst hb
+    exact fun _ _ => id
   | @free m _ _ _ b blk hb _ _ _ _ ih => exact ih (noVolMem_free hp (hp _ blk hb))
   | output _ ih => exact ih hp
   | input _ ih => exact ih hp
@@ -214,23 +217,23 @@ theorem noVolMem_initAgg {m m' : Mem} {n al p bs b off} (h : m.InitAgg n al p bs
 /-- Binding parameters with no volatile part. -/
 theorem noVolMem_bindParams {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
     (h : BindParams L a m ps vs a' m' bs)
-    (hv : ∀ p ∈ ps, ∀ n, volRanges L.target (L.comps a.unit) n p.var.type = []) (hp : NoVolMem m) : NoVolMem m' := by
+    (hv : ∀ p ∈ ps, NoVolTy (L.declTy a.unit p.var.type)) (hp : NoVolMem m) : NoVolMem m' := by
   induction h with
   | nil => exact hp
   | cons _ _ _ hin _ ih =>
-    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initialise hin (noVolMem_alloc hp (hv _ (by simp) _)))
+    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initialise hin (noVolMem_alloc hp (hv _ (by simp))))
   | consFlt _ _ _ _ _ _ _ _ _ hin _ ih =>
-    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initialise hin (noVolMem_alloc hp (hv _ (by simp) _)))
+    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initialise hin (noVolMem_alloc hp (hv _ (by simp))))
   | consAgg _ _ _ _ _ _ hin _ ih =>
-    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initAgg hin (noVolMem_alloc hp (hv _ (by simp) _)))
+    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initAgg hin (noVolMem_alloc hp (hv _ (by simp))))
 
 /-- Allocating objects with no volatile part. -/
 theorem noVolMem_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs)
-    (hv : ∀ x lv, a.localVar x = some lv → ∀ n, volRanges L.target (L.comps a.unit) n lv.type = [])
+    (hv : ∀ x lv, a.localVar x = some lv → NoVolTy (L.declTy a.unit lv.type))
     (hp : NoVolMem m) : NoVolMem m' := by
   induction h with
   | nil => exact hp
-  | cons hlv _ _ _ ih => exact ih hv (noVolMem_alloc hp (hv _ _ hlv _))
+  | cons hlv _ _ _ ih => exact ih hv (noVolMem_alloc hp (hv _ _ hlv))
 
 theorem noVolMem_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) (hp : NoVolMem m) : NoVolMem m' := by
   cases h with
@@ -309,7 +312,7 @@ theorem noVolMem_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {
   | mk _ _ h₁ h₂ h₃ =>
     exact noVolMem_vaPtrField h₃ (noVolMem_vaPtrField h₂ (noVolMem_decode h₁ (noVolMem_commit hp _ _)))
 
-/-- **The redex steps** add no volatile byte. -/
+/-- **The redex steps** add no volatile bit. -/
 theorem noVolMem_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : NoVolMem m) :
     NoVolMem m' := by
   induction h with

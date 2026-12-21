@@ -312,20 +312,20 @@ theorem objPos_step (hO : ObjsPos ps)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 theorem ObjsNoVol.locals {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
-    ∀ x lv, a.localVar x = some lv → ∀ n, C.volRanges Target.x86_64_linux ((srcL ps).comps a.unit) n lv.type = [] := by
+    ∀ x lv, a.localVar x = some lv → IR.NoVolTy ((srcL ps).declTy a.unit lv.type) := by
   intro x lv hlv
   obtain ⟨sym, hd⟩ := ha
   exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
 
 theorem ObjsNoVol.params {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {u sym d body}
     (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∀ p ∈ body.params.toList, ∀ n, C.volRanges Target.x86_64_linux ((srcL ps).comps u) n p.var.type = [] :=
-  fun p hp n => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) n
+    ∀ p ∈ body.params.toList, IR.NoVolTy ((srcL ps).declTy u p.var.type) :=
+  fun p hp => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
 
-/-- **Every step of the C semantics keeps every block's volatile range
-list empty** (`NoVolMem`), given empty ones for the objects of the units'
-definitions (`ObjsNoVol`): the other operations keep each block's
-volatile range list, or allocate blocks with an empty one. Its scope:
+/-- **Every step of the C semantics keeps every block free of volatile
+bits** (`NoVolMem`), given declared types with none for the objects of
+the units' definitions (`ObjsNoVol`): the other operations keep each
+block's declared type and size, or allocate blocks with none. Its scope:
 a state of the full invariant (`InvAt`: `acts` identifies each
 activation's function and body with a linked definition, whose
 declaration allocation uses; `novol` gives the incoming memory; `sinv`

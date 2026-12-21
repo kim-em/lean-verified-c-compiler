@@ -668,14 +668,11 @@ structure Kept (m m' : Mem) : Prop where
     (blk'.addr = none → blk.addr = none)
   /-- Every block keeps its declared type. -/
   ty : ∀ b blk blk', m.blocks b = some blk → m'.blocks b = some blk' → blk'.ty = blk.ty
-  /-- Each block keeps its volatile ranges. -/
-  vol : ∀ b blk blk', m.blocks b = some blk → m'.blocks b = some blk' → blk'.volatile = blk.volatile
 
 namespace Kept
 
 theorem refl (m : Mem) : Kept m m :=
-  ⟨fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id⟩, fun _ _ _ h h' => by rw [h] at h'; cases h'; rfl,
-    fun _ _ _ h h' => by rw [h] at h'; cases h'; rfl⟩
+  ⟨fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id⟩, fun _ _ _ h h' => by rw [h] at h'; cases h'; rfl⟩
 
 theorem trans {m m₁ m₂ : Mem} (h₁ : Kept m m₁) (h₂ : Kept m₁ m₂) : Kept m m₂ :=
   ⟨fun b blk h => by
@@ -684,20 +681,17 @@ theorem trans {m m₁ m₂ : Mem} (h₁ : Kept m m₁) (h₂ : Kept m₁ m₂) :
     exact ⟨b₂, h₂', f1.trans e1, f2.trans e2, f3.trans e3, f4.trans e4, f5.trans e5, fun h => e6 (f6 h)⟩,
   fun b blk blk₂ hb hb₂ => by
     obtain ⟨blk₁, hb₁, -⟩ := h₁.kept b blk hb
-    exact (h₂.ty b blk₁ blk₂ hb₁ hb₂).trans (h₁.ty b blk blk₁ hb hb₁),
-   fun b blk blk₂ h h₂' => by
-    obtain ⟨blk₁, h₁', -⟩ := h₁.kept b blk h
-    exact (h₂.vol b blk₁ blk₂ h₁' h₂').trans (h₁.vol b blk blk₁ h h₁')⟩
+    exact (h₂.ty b blk₁ blk₂ hb₁ hb₂).trans (h₁.ty b blk blk₁ hb hb₁)⟩
 
 theorem ofKeeps {m m' : Mem} (h : Keeps m m') : Kept m m' :=
   ⟨fun b blk hb => by
     obtain ⟨blk', h', e1, e2, e3, e4, e5, e6⟩ := h.kept b blk hb
-    exact ⟨blk', h', e1, e2, e3, e4, e5, e6⟩, h.ty, h.vol⟩
+    exact ⟨blk', h', e1, e2, e3, e4, e5, e6⟩, h.ty⟩
 
 theorem ofBlocks {m m' : Mem} (h : m'.blocks = m.blocks) : Kept m m' := ofKeeps (Keeps.ofBlocks h)
 
-theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind)
-    (owner : Owner) {rl : Bool} : Kept m (m.alloc n al ty vol kind owner rl).1 :=
+theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (ty : DeclTy) (kind : BlockKind)
+    (owner : Owner) {rl : Bool} : Kept m (m.alloc n al ty kind owner rl).1 :=
   ⟨fun b blk hb => ⟨blk, by simp [alloc_blocks, hI.ne_next hb, hb], rfl, rfl, rfl, rfl, rfl, id⟩,
     fun b blk blk' hb hb' => by simp [alloc_blocks, hI.ne_next hb, hb] at hb'; cases hb'; rfl,
    fun b blk blk' hb h' => by simp [alloc_blocks, hI.ne_next hb, hb] at h'; subst h'; rfl⟩
@@ -705,7 +699,7 @@ theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (
 theorem persist {m m' : Mem} (h : Kept m m') : Persist m m' :=
   ⟨fun b blk hb => by
     obtain ⟨blk', h', e1, e2, e3, e4, e5, -⟩ := h.kept b blk hb
-    exact ⟨blk', h', e1, e2, e4, e5, fun h => e3 ▸ h, fun _ => e3⟩, h.ty, h.vol⟩
+    exact ⟨blk', h', e1, e2, e4, e5, fun h => e3 ▸ h, fun _ => e3⟩, h.ty⟩
 
 theorem actRel {ta ta' : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct} (hk : Kept m m') (h : ActRel FL ta m a fa)
     (he : MemExt ta ta' m m') : ActRel FL ta' m' a fa where

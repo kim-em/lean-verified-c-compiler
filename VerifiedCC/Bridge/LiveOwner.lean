@@ -61,8 +61,8 @@ theorem update {m : Mem} {b : BlockId} {blk blk' : C.Block} (hb : m.blocks b = s
     · subst e; rw [hb] at h; cases h; exact ⟨blk', by simp [Mem.update], ho⟩
     · exact ⟨blk'', by simp [Mem.update, e, h], rfl⟩⟩
 
-theorem alloc (m : Mem) (n al : Nat) (ty : DeclTy) (v : List (Nat × Nat)) (k : BlockKind) (o : Owner) {rl : Bool} :
-    OwnK m (m.alloc n al ty v k o rl).1 :=
+theorem alloc (m : Mem) (n al : Nat) (ty : DeclTy) (k : BlockKind) (o : Owner) {rl : Bool} :
+    OwnK m (m.alloc n al ty k o rl).1 :=
   ⟨by simp [Mem.alloc, Mem.update], fun b blk hlt h =>
     ⟨blk, by simp [Mem.alloc, Mem.update, Nat.ne_of_lt hlt, h], rfl⟩⟩
 
@@ -264,8 +264,8 @@ theorem Good.append {m : Mem} {L₁ L₂ : List BlockId} (h₁ : Good m L₁) (h
 theorem Good.sub {m : Mem} {L L' : List BlockId} (hs : ∀ x ∈ L', x ∈ L) (h : Good m L) : Good m L' :=
   fun b hb => h b (hs b hb)
 
-theorem good_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (v : List (Nat × Nat)) (k : BlockKind) {rl : Bool} :
-    Good (m.alloc n al ty v k .unit rl).1 [(m.alloc n al ty v k .unit rl).2] := by
+theorem good_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (k : BlockKind) {rl : Bool} :
+    Good (m.alloc n al ty k .unit rl).1 [(m.alloc n al ty k .unit rl).2] := by
   intro b hb
   simp only [List.mem_singleton] at hb
   subst hb

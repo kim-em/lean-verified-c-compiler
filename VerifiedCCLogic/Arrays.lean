@@ -98,10 +98,10 @@ theorem volFree_globalElem {P : Program} {g : GlobalVar} {s : String} {el : Qual
   simp [volFree, namedObj, ptrObj, pendAcc, subscriptObj, hu, hg, hgt, QualType.quals, hq, hel]
 
 /-- **A one-byte read** at offset `k` of a live object with no volatile
-bytes, the byte there an integer byte `x`. -/
+bit, the byte there an integer byte `x`. -/
 theorem cellValAt_oneByte {b : BlockId} {blk : Block} {k : Nat} {s : Bool} {x : BitVec 8}
     (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true) (hk : k + 1 ≤ blk.size)
-    (hvol : blk.volatile = []) (hx : blk.contents k = .int x) :
+    (hvol : blockVolFree blk = true) (hx : blk.contents k = .int x) :
     cellValAt m b k 1 s 1 = some (intOfBytes s [x]) := by
   simp [cellValAt, hblk, ReadOK, hal, hobj, hk, hvol, Mem.getBytes, hx, intsOf]
 end

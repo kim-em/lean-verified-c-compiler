@@ -633,8 +633,8 @@ kind, owner and register-likeness any. The next slot is `slotSize n`
 bytes on. The placement is a `Mem.Consistent` one (`CallSlot` asks no
 `Bounded`). (Sketch; the definition is normative.) -/
 theorem CallSlot.allocAligned (h : CallSlot m pl X) {n al : Nat} (hal : 0 < al) (h8 : al ∣ 8 ∨ 8 ∣ al)
-    (hfit : al + n ≤ addrBound) (ty : DeclTy) (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
-    CallSlot (m.alloc n al ty vr kd o rl).1 (plAt m pl (alignUp X al)) (alignUp X al + slotSize n) := by
+    (hfit : al + n ≤ addrBound) (ty : DeclTy) (kd : BlockKind) (o : Owner) (rl : Bool) :
+    CallSlot (m.alloc n al ty kd o rl).1 (plAt m pl (alignUp X al)) (alignUp X al + slotSize n) := by
   have hle := le_alignUp X hal
   obtain ⟨hc, hb⟩ := consistent_allocAt (size := n) (align := al) (ty := ty) (k := kd) (vr := vr) (o := o) (rl := rl)
     h.cons h.fresh h.clocked (below_mono h.below hle) h.consBelow (Nat.le_refl _) (alignUp_mod X al)
@@ -792,7 +792,7 @@ namespace Pushed
 /-- One more block allocated, of any kind, owner and register-likeness
 (a local's). -/
 theorem alloc {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (ty : DeclTy) (vr : List (Nat × Nat))
-    (kd : BlockKind) (o : Owner) (rl : Bool) : Pushed m (m'.alloc size align ty vr kd o rl).1 (k + 1) where
+    (kd : BlockKind) (o : Owner) (rl : Bool) : Pushed m (m'.alloc size align ty kd o rl).1 (k + 1) where
   next := by rw [alloc_next, h.next]; bomega
   clock := by simp only [Mem.alloc, Mem.update, h.clock]; bomega
   old b hb := by

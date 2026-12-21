@@ -124,7 +124,7 @@ theorem cellAt_setMem {b' : BlockId} {n al : Nat} (h : CellAt m b' n al) : CellA
   obtain ⟨blk, hb, hok⟩ := h
   by_cases e : b' = b
   · subst e
-    exact ⟨_, setMem_blocks_self hb, by simpa [CellOK, Mem.setBytes, blockConstFree] using hok⟩
+    exact ⟨_, setMem_blocks_self hb, by simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
   · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hok⟩
 
 /-- The block, its bytes `bs` written back over what a write left
@@ -196,7 +196,7 @@ theorem slotAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : Lis
   obtain ⟨blk, hb, hok, hw⟩ := h
   by_cases e : b' = b
   · subst e
-    exact ⟨_, setMem_blocks_self hb, by simpa [ReadOK, Block.isObject, Mem.setBytes] using hok,
+    exact ⟨_, setMem_blocks_self hb, by simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok,
       (writableBytes_congr (blk := blk) rfl rfl rfl).2 hw⟩
   · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hok, hw⟩
 
@@ -204,10 +204,10 @@ theorem slotAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {
     (hs : SlotAt m b off n al) : SlotAt m' b off n al := by
   obtain ⟨blk, hb, hok, hw⟩ := hs
   have := shapeOf_revealMore h b
-  rcases shapeOf_eq this with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, e5, -, e7⟩
+  rcases shapeOf_eq this with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, -, e7⟩
   · rw [hb] at h₂; cases h₂
   · rw [hb] at h₂; cases h₂
-    exact ⟨blk₁, h₁, by simpa [ReadOK, Block.isObject, e1, e2, e3, e4, e5] using hok,
+    exact ⟨blk₁, h₁, by simpa [ReadOK, Block.isObject, blockVolFree, e1, e2, e3, e4, e7] using hok,
       (writableBytes_congr e4 e7 e1).2 hw⟩
 
 /-- A slot is resolved where it is. -/
@@ -254,7 +254,7 @@ theorem ptrCellAt_storePtrMem (h : ReadAt m b off 8 al) (p : Ptr) :
     ptrCellAt (storePtrMem m b off p) b off al = some p := by
   obtain ⟨blk, hb, hok⟩ := h
   have hok' : ReadOK (Mem.setBytes blk off (ptrFrags p)) off 8 al := by
-    simpa [ReadOK, Block.isObject, Mem.setBytes] using hok
+    simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
   have hg := getBytes_setBytes_at blk off (ptrFrags p)
   rw [ptrFrags_length] at hg
   simp [ptrCellAt, setMem_blocks_self hb, hok', hg, wholePtr_ptrFrags]
@@ -310,7 +310,7 @@ theorem cellValAt_storeMem {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) (v : Int
   obtain ⟨blk, hb, hok⟩ := h
   have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
   have hok' : ReadOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) 0 n al := by
-    simpa [ReadOK, Block.isObject, Mem.setBytes] using hok
+    simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
   have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
   rw [hl] at hg
   rw [← intOfBytes_bytesOfInt]

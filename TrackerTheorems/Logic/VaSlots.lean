@@ -18,7 +18,7 @@ namespace VerifiedCC.Logic.VaSlots
 open VerifiedCC.C VerifiedCC.C.Mem
 
 @[simp] theorem update_va (m : Mem) (b blk) : (m.update b blk).vaSlots = m.vaSlots := rfl
-@[simp] theorem alloc_va (m : Mem) (n al t v k o r) : (m.alloc n al t v k o r).1.vaSlots = m.vaSlots := rfl
+@[simp] theorem alloc_va (m : Mem) (n al t k o r) : (m.alloc n al t k o r).1.vaSlots = m.vaSlots := rfl
 @[simp] theorem free_va (m : Mem) (b blk) : (m.free b blk).vaSlots = m.vaSlots := rfl
 @[simp] theorem link_va (m : Mem) (i j) : (m.link i j).vaSlots = m.vaSlots := rfl
 @[simp] theorem bumpAmb_va (m : Mem) : m.bumpAmb.vaSlots = m.vaSlots := rfl
