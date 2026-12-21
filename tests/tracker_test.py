@@ -7327,6 +7327,16 @@ fp_bad_ = {
     "a results file of another schema": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", schema="x")}),
     "a results file of another compiler, by its version": dict(fp_good_, **{"gcc-O1.json": fp_top_(
         "gcc-O1", cc_version="clang version 20.1.8")}),
+    "a baseline of another release of the pinned GCC's major": dict(fp_good_, **{"gcc-O1.json": fp_top_(
+        "gcc-O1", cc_version="gcc14-gcc (GCC) 14.3.0")}),
+    "a baseline of another release of the pinned Clang's major": dict(fp_good_, **{"clang-O1.json": fp_top_(
+        "clang-O1", cc_version="clang version 20.0.0")}),
+    "a results file with a UTF-8 byte-order mark": dict(fp_good_, **{"gcc-O1.json": "\ufeff" + fp_res_("gcc-O1", "g")}),
+    "a results file in UTF-16": dict(fp_good_, **{"gcc-O1.json": fp_res_("gcc-O1", "g").encode("utf-16")}),
+    "a results file in UTF-16 without a byte-order mark": dict(fp_good_, **{
+        "gcc-O1.json": fp_res_("gcc-O1", "g").encode("utf-16-le")}),
+    "a results file in UTF-32": dict(fp_good_, **{"gcc-O1.json": fp_res_("gcc-O1", "g").encode("utf-32")}),
+    "pinned.json with a UTF-8 byte-order mark": dict(fp_good_, **{"pinned.json": "\ufeff" + fp_good_["pinned.json"]}),
     "a results file measured against another manifest": dict(fp_good_, **{"gcc-O1.json": fp_mod_(
         "gcc-O1", manifest="tests/other-MANIFEST")}),
     "a results file of another configuration": dict(fp_good_, **{"gcc-O1.json": fp_res_("gcc-O1", "g", like_="gcc-O2")}),
@@ -7414,6 +7424,18 @@ fp_bad_ = {
 }
 fp_badres_ = {w_: raises(lambda f_=f_: fp.check_artifact(fp.unpack(fp_zip_(f_))), (ValueError, KeyError, TypeError))
               for w_, f_ in fp_bad_.items()}
+# The newest artefact is one the generator could not read (a byte-order
+# mark, UTF-16): the older valid one is used.
+fp_enc_paths_ = {}
+for t_, d_ in (("bom", "\ufeff" + fp_res_("gcc-O1", "n")), ("utf16", fp_res_("gcc-O1", "n").encode("utf-16"))):
+    fp_enc_ = dict(fp_files_("index", "n"), **{"gcc-O1.json": d_})
+    fp_enc_paths_[t_] = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch-enc-" + t_), get=fp_api_(
+        [fp_run_(12, "2026-12-16"), fp_run_(11, "2026-12-15")], {11: fp_ok_, 12: fp_ok_},
+        {11: fp_art_(11, 110), 12: fp_art_(12, 120)},
+        {110: fp_zip_(fp_files_("index", "o")), 120: fp_zip_(fp_enc_)}), log=fp_log_.append)
+check("fetch_pinned: a newest artefact with a results file the generator cannot read (a byte-order mark, UTF-16) "
+      "gives way to the older valid one",
+      all({os.path.basename(os.path.dirname(x_)) for x_ in v_} == {"11"} for v_ in fp_enc_paths_.values()))
 fp_allref_ = json.loads(fp_res_("lean-cc-O1", "g"))
 fp_allref_["failures"] = dict(fp_allref_["failures"], **{k_: "compile failed (1)" for k_ in fp_allref_["workloads"]})
 fp_allref_["workloads"] = {}

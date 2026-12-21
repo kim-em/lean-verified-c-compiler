@@ -321,6 +321,7 @@ GCC_V = "gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)"
 CLANG_V = "clang version 20.1.8 (AWS 20.1.8-4.amzn2023.0.1)"
 GOOD = json.dumps({"schema": run.SCHEMA, "cc_version": GCC_V, "workloads": {n: {"check": "ok"} for n in ALL_W},
                    "compile_time": {}})
+GOOD_CLANG = GOOD.replace(json.dumps(GCC_V), json.dumps(CLANG_V))
 FAILED = json.dumps({"schema": run.SCHEMA, "cc_version": "lean-cc 0.1.0 (lean-verified-c-compiler)",
                      "workloads": {n: {"check": "ok"} for n in ALL_W[1:]},
                      "failures": {ALL_W[0]: "compile failed (1)", "compile-time": "compile failed (1)"}})
@@ -342,7 +343,7 @@ stub3 = os.path.join(SCRATCH, "stub-bad.sh")
 with open(stub3, "w") as f:
     f.write('out=; while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done\n'
             "case $out in *gcc-O1.json) printf '{\"schema\": \"lvcc-bench-res' > \"$out\";;\n"
-            f"  *clang-O1.json) echo '{GOOD}' > \"$out\"; exit 1;;\n"
+            f"  *clang-O1.json) echo '{GOOD_CLANG}' > \"$out\"; exit 1;;\n"
             f"  *lean-cc-O1.json) echo '{FAILED}' > \"$out\"; exit 3;;\n"
             f"  *) echo '{GOOD}' > \"$out\";; esac\n")
 bad_missing = pinned.measure(pinned.INDEX, "/x/lean-cc", os.path.join(SCRATCH, "pin-bad"), [], run_sh=stub3,
@@ -376,13 +377,24 @@ check("pinned complete_results: a whole file is complete; one without every outc
       and not cr("lean-cc-O1", dict(failed_b, failures=["x"]), 1)
       and not cr("lean-cc-O1", dict(failed_b, failures=dict(failed_b["failures"], **{ALL_W[0]: 1})), 1)
       and not cr("lean-cc-O1", dict(good_b, failures={}, cc_version=failed_b["cc_version"]), 1)
-      and not cr("gcc-O1", failed_b, 1) and not cr("clang-O1", failed_b, 0) and not cr("gcc-O1", failed_b, 0))
-check("pinned complete_results: a baseline is the pinned toolchain's by its version banner (not another major, "
-      "not 'unknown')",
+      and not cr("gcc-O1", failed_b, 1) and not cr("clang-O1", failed_b, 0) and not cr("gcc-O1", failed_b, 0)
+      # One cause each: the pinned banner and every outcome, but an exit
+      # status, or a workload or the compile-time experiment failed.
+      and cr("clang-O1", json.loads(GOOD_CLANG)) and not cr("clang-O1", json.loads(GOOD_CLANG), 1)
+      and not cr("gcc-O1", dict(good_b, workloads={n: {"check": "ok"} for n in ALL_W[1:]},
+                                failures={ALL_W[0]: "compile failed (1)"}))
+      and not cr("gcc-O1", {**{k: v for k, v in good_b.items() if k != "compile_time"},
+                            "failures": {"compile-time": "compile failed (1)"}}))
+check("pinned complete_results: a baseline is the pinned toolchain's by its whole version banner (not another "
+      "release of its major, not another major, not 'unknown')",
       cr("clang-O1", dict(good_b, cc_version=CLANG_V)) and not cr("clang-O1", good_b)
       and not cr("gcc-O1", dict(good_b, cc_version="gcc14-gcc (GCC) 13.3.1"))
       and not cr("gcc-O1", dict(good_b, cc_version="unknown"))
       and not cr("clang-O1", dict(good_b, cc_version="clang version 19.1.7"))
+      and not cr("gcc-O1", dict(good_b, cc_version="gcc14-gcc (GCC) 14.3.0"))
+      and not cr("gcc-Os-size", dict(size_b, cc_version="gcc14-gcc (GCC) 14.3.0"))
+      and not cr("clang-O1", dict(good_b, cc_version="clang version 20.0.0"))
+      and not cr("clang-O1", dict(good_b, cc_version=CLANG_V + " "))
       and not cr("gcc-O1", {k: v for k, v in good_b.items() if k != "cc_version"}))
 check("pinned complete_results: a lean-cc file whose compiler did not answer its version probe (a binary the "
       "loader refused: every workload failed) is not a measurement",

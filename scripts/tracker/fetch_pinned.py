@@ -122,6 +122,22 @@ def expected_key(name):
     return comp, f"-O{lvl}", bool(size)
 
 
+def load_json(data, n):
+    """The JSON of member N's bytes DATA as generate.py reads a file (UTF-8,
+    no byte-order mark: UTF-16, UTF-32 or a BOM, which json.loads accepts
+    in bytes, would stop the page), checked by utf8; else ValueError."""
+    if isinstance(data, bytes):
+        try:
+            data = data.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise ValueError(f"{n}: not UTF-8 ({e.reason})")
+    if data.startswith("\ufeff"):
+        raise ValueError(f"{n}: begins with a byte-order mark")
+    v = json.loads(data)
+    utf8(v, n)
+    return v
+
+
 def utf8(v, n):
     """ValueError unless decoded JSON V (file N) is text the page can be
     written in: no lone surrogate (an escape such as "\\ud800")."""
@@ -195,8 +211,7 @@ def check_artifact(files, run_url=None):
     """pinned.json of FILES (unpack's) if FILES is a complete measurement
     of its set (see the module's docstring) by workflow run RUN_URL (when
     given); else ValueError."""
-    prov = json.loads(files["pinned.json"])
-    utf8(prov, "pinned.json")
+    prov = load_json(files["pinned.json"], "pinned.json")
     if not isinstance(prov, dict) or prov.get("schema") != PINNED_SCHEMA:
         raise ValueError(f"pinned.json is not {PINNED_SCHEMA}")
     st = prov.get("set")
@@ -225,8 +240,7 @@ def check_artifact(files, run_url=None):
     if names != sorted(c + ".json" for c in SETS[st]):
         raise ValueError(f"results files {names} are not the set's")
     for n in names:
-        b = json.loads(files[n])
-        utf8(b, n)
+        b = load_json(files[n], n)
         if not isinstance(b, dict) or b.get("schema") != generate.BENCH_SCHEMA:
             raise ValueError(f"{n} is not a {generate.BENCH_SCHEMA} file")
         if not (isinstance(b.get("protocol"), dict) and isinstance(b.get("host"), dict)
@@ -241,8 +255,7 @@ def check_artifact(files, run_url=None):
         flags = [f for f in PINNED.config(n[:-len(".json")], "lean-cc")[1] if f != "--size-only"]
         cc = {"gcc": [PINNED.GCC], "clang": [PINNED.CLANG]}.get(comp)
         argv = b.get("cc_argv")
-        if comp in PINNED.BASELINE_BANNER and not (isinstance(b.get("cc_version"), str)
-                                                   and PINNED.BASELINE_BANNER[comp].match(b["cc_version"])):
+        if comp in PINNED.BASELINE_BANNER and b.get("cc_version") != PINNED.BASELINE_BANNER[comp]:
             raise ValueError(f"{n}: not the pinned {comp} ({b.get('cc_version')!r})")
         if comp == "lean-cc" and not (isinstance(b.get("cc_version"), str)
                                       and b["cc_version"].startswith(PINNED.LEAN_CC_BANNER)):

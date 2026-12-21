@@ -53,6 +53,7 @@ import urllib.request
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "bench"))
 import run as bench_run  # noqa: E402
+import compare as bench_compare  # noqa: E402
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -74,9 +75,9 @@ FULL = ([f"gcc-O{n}" for n in "0123"] + [f"clang-O{n}" for n in "0123"] + ["gcc-
 # (measure passes no option but the configuration's).
 NIGHTLY_PROTOCOL = dict(mode="target", workloads="all", reps=5, warmup=1, compile_reps=3, compile_input=None,
                         metric="wall-clock seconds of the whole process", statistic="median")
-# The baselines' version banners (bench/run.py cc_version) as the pinned
-# toolchain prints them: GCC and Clang of GCC's and CLANG's majors.
-BASELINE_BANNER = {"gcc": re.compile(r"\S+ \(GCC\) 14\.\d"), "clang": re.compile(r"clang version 20\.\d")}
+# The baselines' version banners (bench/run.py cc_version): exactly the
+# pinned releases' (bench/compare.py PINNED_GCC, PINNED_CLANG).
+BASELINE_BANNER = {"gcc": bench_compare.PINNED_GCC, "clang": bench_compare.PINNED_CLANG}
 CPU = 8  # run.sh's default --cpu, which the nightly measures on (host.pinned_cpu)
 # The full set runs on Sundays (UTC) and when a dispatch asks for it.
 FULL_WEEKDAY = 6  # datetime.weekday(): Monday 0 ... Sunday 6
@@ -323,7 +324,7 @@ def complete_results(path, rc, name, extra=()):
         # (or a compiler that printed none, "unknown") is not the baseline.
         comp = name.split("-")[0]
         return (rc == 0 and not fails and isinstance(b.get("cc_version"), str)
-                and BASELINE_BANNER[comp].match(b["cc_version"]) is not None)
+                and b["cc_version"] == BASELINE_BANNER[comp])
     # lean-cc answered run.py's version probe (bench/run.py cc_version):
     # a binary that never ran (a loader refusing it) fails every workload,
     # which is not a measurement of it.
