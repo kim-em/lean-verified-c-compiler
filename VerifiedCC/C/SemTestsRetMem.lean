@@ -98,7 +98,7 @@ def bufBlk : Block :=
 
 def mem (bs : BlockId → Option Block) : Mem :=
   { blocks := bs, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id,
-    vaLive := fun _ _ => false }
+    vaLive := fun _ _ => false, handoffViews := [] }
 /-- `s` and the object. -/
 def mGood : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some bufBlk else none
 /-- `s` alone: nothing at 4096. -/

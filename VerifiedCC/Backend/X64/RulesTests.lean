@@ -127,7 +127,7 @@ def pd : Temp .ptr := ⟨0⟩
 def ps : Temp .ptr := ⟨1⟩
 
 /-- The tile of `*pd := *ps` for `n` bytes. -/
-def copyOf (n : Nat) : List Mx.Instr := (selInstr [] (.copy (.temp pd) (.temp ps) n) 0).1
+def copyOf (n : Nat) : List Mx.Instr := (selInstr [] (.copy (.temp pd) (.temp ps) n []) 0).1
 
 /-- One piece of width `w` at offset `o`, through scratch register `j`. -/
 def piece (w : Bits) (o j : Nat) : List Mx.Instr :=
