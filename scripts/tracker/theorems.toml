@@ -12,7 +12,13 @@
 #               repo_source)
 #   namespace   the Lean namespace of the program and its theorems
 #   ast         the generated module holding the program
-#               (scripts/tracker/theorem-ast.py writes it)
+#               (scripts/tracker/theorem-ast.py writes it), or a list of
+#               them, the program's units in link order; the units of a
+#               program with a fetched record's source, or of several
+#               units, are generated into the git-ignored
+#               TrackerTheorems/Generated/, and TrackerTheorems/Generated.toml
+#               records them (scripts/tracker/theoremunits.py); a program
+#               of one unit of this repository has its module committed
 #   file        the Lean file with the theorem statements
 #   statements  the statements the page links to, in that file, each a
 #               definition in `namespace`: the C theorem's, then the machine-code
