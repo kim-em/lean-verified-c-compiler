@@ -182,6 +182,8 @@ file = "TrackerTheorems/Isqrt/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "isqrt(10^7) = 3162"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Isqrt/Math.lean"
+fact = "output_piece7"
 
 [[theorem]]
 program = "crc32"

@@ -319,7 +319,8 @@ import TrackerTheorems.Gcdkr.Theorem
 import TrackerTheorems.Gcdkr.Machine
 import TrackerTheorems.Isqrt.Program
 import TrackerTheorems.Isqrt.Spec
-import TrackerTheorems.Isqrt.Output
+import TrackerTheorems.Isqrt.Model
+import TrackerTheorems.Isqrt.Math
 import TrackerTheorems.Isqrt.PrintBody
 import TrackerTheorems.Isqrt.PrintFacts
 import TrackerTheorems.Isqrt.Print
