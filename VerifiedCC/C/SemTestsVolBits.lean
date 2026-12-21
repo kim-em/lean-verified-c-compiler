@@ -34,6 +34,7 @@ referents (`Block.VolAggAt`):
 * `agg_vol_member_ptr_ub`: `*(struct I *)&s.m` for `struct S { volatile
   struct I m; int k; } s`, by a pointer, refers to `m` (the one
   structure or union of its size at the access), volatile;
+  `agg_vol_member_off_ptr_ub`: so at offset 4, after an `int`;
   `agg_vol_whole_ptr_ub`: `*(struct S *)&vs` for `volatile struct S vs`;
   `agg_pun_nowhere_defined`: a pun of a size no aggregate at the offset
   has, into a non-volatile object with a volatile member, refers to the
@@ -95,7 +96,8 @@ def bfG6 : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 10, wid
 12. `union UA { volatile struct S2 a; struct S2 b; }`;
 13. `struct C3 { volatile unsigned h : 6; unsigned f : 4; volatile unsigned g : 6; }`,
   `f` in bits 6 and 7 of byte 0 and 0 and 1 of byte 1, beside `h` and `g`;
-14. `struct O { volatile int pad; struct C3 c; }`, `c` at offset 4. -/
+14. `struct O { volatile int pad; struct C3 c; }`, `c` at offset 4;
+15. `struct SK { int k; volatile struct I m; }`, `m` at offset 4. -/
 def comps : Array Composite :=
   #[{ tag := some "U1", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false,
       packed := false,
@@ -155,7 +157,11 @@ def comps : Array Composite :=
     { tag := some "O", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
       packed := false,
       members := #[{ name := some "pad", type := vintT, offset := 0, align := 4 },
-        { name := some "c", type := compT 13, offset := 4, align := 4 }] }]
+        { name := some "c", type := compT 13, offset := 4, align := 4 }] },
+    { tag := some "SK", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "k", type := intT, offset := 0, align := 4 },
+        { name := some "m", type := compT 2 true, offset := 4, align := 4 }] }]
 
 def prog : Program where
   target := "x86_64-linux"
@@ -231,6 +237,13 @@ theorem bf_union_volatile_ptr_ub : BFTouch X (starP (compT 8)) 8 0 (vb 4 (compT 
 /-- **`bfMask` gives no bits before the field's first byte**: for `g` of
 a structure at offset 4, byte 3 (`4 + bfCoverOff bfG - 1`). -/
 theorem bfMask_before_cover : bfMask bfG 4 (4 + bfCoverOff bfG - 1) = 0 := by decide
+
+/-- **So for a field whose bits start in its unit's second byte**: `g` of
+`struct C3` (bits 10 to 15, `bfCoverOff` 1) at offset 4 has no bits in
+byte 4, the structure's first (`j = o`), nor in byte 3, and bits 2 to 7
+of byte 5. -/
+theorem bfMask_before_cover_off :
+    bfCoverOff bfG6 = 1 ∧ bfMask bfG6 4 4 = 0 ∧ bfMask bfG6 4 3 = 0 ∧ bfMask bfG6 4 5 = 0xFC := by decide
 
 /-! ### Bits a non-volatile leaf also holds -/
 
@@ -324,6 +337,12 @@ theorem bf_cross_byte_neighbour_ub : BFTouch X (starP (compT 13)) 13 2 (vb 8 (co
 m; int k; } s`, refers to `m`**, the one structure or union of 4 bytes at
 offset 0 (`s` has 8), volatile: undefined. -/
 theorem agg_vol_member_ptr_ub : VolTouchAgg X none (vb 8 (compT 3)) 0 4 :=
+  Or.inl (VolFacts.aggExact VolFacts.volDepth (by decide +kernel) (by decide +kernel))
+
+/-- **At a nonzero offset too**: `*(struct I *)&s.m` by a pointer, for
+`struct SK { int k; volatile struct I m; } s`, refers to `m`, the one
+structure or union of 4 bytes at offset 4, volatile: undefined. -/
+theorem agg_vol_member_off_ptr_ub : VolTouchAgg X none (vb 8 (compT 15)) 4 4 :=
   Or.inl (VolFacts.aggExact VolFacts.volDepth (by decide +kernel) (by decide +kernel))
 
 /-- **`*(struct S *)&vs` for `volatile struct S vs`** refers to `vs`,

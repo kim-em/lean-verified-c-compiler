@@ -421,4 +421,53 @@ theorem copy_ptr_plain (dst : Ast.Expr) (h : addrObj dst = none) :
   simp only [memPb, memPa, memP, Mem.update, Mem.commit] at hb; cases hb
   exact Block.not_volBits_of_volFree (by decide +kernel) _ _ _
 
+/-- The control's copy steps in every memory with more addresses
+revealed. -/
+theorem copy_ptr_plain_steps_revealed (dst : Ast.Expr) {m₁ : Mem} (hm : Mem.RevealMore memPb m₁) :
+    ∃ r' m', Red ctxF (copyP dst 2) m₁ r' m' := by
+  obtain ⟨b0, h0, e0⟩ := revealMore_same hm (b := 0) rfl
+  obtain ⟨b2, h2, e2⟩ := revealMore_same hm (b := 2) rfl
+  have a0 : b0.alive = true := congrArg Block.alive e0
+  have k0 : b0.kind = .object true := congrArg Block.kind e0
+  have s0 : b0.size = 4 := congrArg Block.size e0
+  have a2 : b2.alive = true := congrArg Block.alive e2
+  have k2 : b2.kind = .object true := congrArg Block.kind e2
+  have s2 : b2.size = 4 := congrArg Block.size e2
+  have t2 := congrArg Block.ty e2
+  dsimp only at t2
+  exact ⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
+    (.blk h2 a2 (by simp [Block.isObject, k2]) (by rw [s2]; decide) (SemTestsMemcpy.aligned_one _ _))
+    (.blk h0 a0 (by simp [Block.isObject, k0]) (by rw [s0]; decide) (SemTestsMemcpy.aligned_one _ _)) h2
+    (Block.writableBytes_of_constFree (by simp [Block.isWritable, k2])
+      (by unfold Block.constFree; rw [t2]; decide +kernel) _ _) h0 (.inl (by decide))⟩
+
+/-- **And the control is not undefined**: its destination operand
+designates nothing, so it is judged by `d`'s block's bits, none
+volatile, and its source `&s` designates a non-volatile object, so
+`RedUB.volCopy` does not apply; it has a step whatever more addresses
+are revealed, so `RedUB.placed` does not either. -/
+theorem copy_ptr_plain_not_ub (dst : Ast.Expr) (h : addrObj dst = none) : ¬ RedUB ctxF (copyP dst 2) memPb := by
+  intro hu
+  cases hu with
+  | placed hm _ hn => exact hn (copy_ptr_plain_steps_revealed dst hm)
+  | picked _ hc => obtain ⟨_, _, _, _, ht, -⟩ := hc; cases ht
+  | nullptrAccess hn => exact hn.elim
+  | bitField _ hb _ => cases hb
+  | volBitField ha => cases ha
+  | volVa ha => cases ha
+  | volAgg ha _ _ hc => cases ha <;> cases hc
+  | volObj ha => simp [accessed, copyP] at ha
+  | volCopy _ hq hr hb hv =>
+    rcases hq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hr
+    · change VolTouch ctxF (addrObj dst) _ _ _ _ at hv
+      rw [h] at hv
+      simp only [memPb, memPa, memP, Mem.update, Mem.commit] at hb; cases hb
+      exact Block.not_volBits_of_volFree (by decide +kernel) _ _ _ hv
+    · rcases hv with h | h
+      · cases h
+      · obtain ⟨r, hr, -⟩ := h
+        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) k intT = [] := fun _ => rfl
+        simp only [h0] at hr
+        cases hr
+
 end VerifiedCC.C.SemTestsVolCopyFrontend

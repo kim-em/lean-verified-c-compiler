@@ -393,6 +393,31 @@ theorem _root_.VerifiedCC.C.Block.not_volatileAt_of_noVolAtB {blk : Block} {j k 
   · rename_i hO; rw [hO]; exact id
   · rename_i hO; rw [hO]; exact id
 
+/-- A leaf is of one of a byte's 8 bits. -/
+theorem leaf_k_lt {O : ObjType} {n j k : Nat} {p : List SubobjectStep} {o : Nat} {t : QualType} {q : Quals}
+    (h : Leaf O n j k p o t q) : k < 8 := by
+  cases h <;> assumption
+
+/-- No bit past a byte's 8 is volatile. -/
+theorem _root_.VerifiedCC.C.Block.not_volatileAt_of_ge {blk : Block} {j k : Nat} (hk : 8 ≤ k) :
+    ¬ blk.VolatileAt j k := by
+  unfold Block.VolatileAt
+  split
+  · rintro ⟨-, ⟨p, o, t, q, hl⟩, -⟩; exact absurd (leaf_k_lt hl) (by omega)
+  · exact id
+  · exact id
+
+/-- Bit `k` of byte `j` of a block is not volatile, by the check for the
+byte's 8 bits. -/
+theorem _root_.VerifiedCC.C.Block.not_volatileAt_byte {blk : Block} {j : Nat}
+    (h : ∀ k, k < 8 → blk.noVolAtB j k = true) (k : Nat) : ¬ blk.VolatileAt j k :=
+  if hk : k < 8 then Block.not_volatileAt_of_noVolAtB (h k hk) else Block.not_volatileAt_of_ge (by omega)
+
+/-- Every bit of the block's first `n` bytes is volatile, by the check. -/
+theorem _root_.VerifiedCC.C.Block.volatileAt_all {blk : Block} {n : Nat}
+    (h : ∀ j, j < n → ∀ k, k < 8 → blk.volAtB j k = true) : ∀ j k, j < n → k < 8 → blk.VolatileAt j k :=
+  fun j k hj hk => Block.volatileAt_of_volAtB (h j hj k hk)
+
 /-- A block's volatile bits are its declared type's and size's. -/
 theorem _root_.VerifiedCC.C.Block.volatileAt_of_ty {blk blk' : Block} {j k : Nat} (hty : blk.ty = blk'.ty)
     (hs : blk.size = blk'.size) (h : blk'.VolatileAt j k) : blk.VolatileAt j k := by

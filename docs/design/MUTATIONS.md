@@ -8170,3 +8170,5 @@ ones.
 | `vb-volaggat-size` | C/Expr | Block.VolAggAt: every structure or union at the offset is a candidate, of any size, so the enclosing non-volatile one wins | C/SemTestsVolBits `agg_vol_member_ptr_ub` | not measured |
 | `vb-bftouch-mask` | C/Expr | BFTouch: a bit-field whose designation is lost is judged by all the bits of its bytes | C/SemTestsVolBits `bf_beside_vol_ptr_defined` | not measured |
 | `vb-asmret-voltouch` | C/Step | Step.asmRetVolUB: every register output's store after the block is undefined, volatile bits or not | C/SemTestsVolBitsAsm `asm_ret_union_defined` | not measured |
+| `vb-volcopy-zero` | C/Expr | RedUB.volCopy: a copy of 0 bytes naming a volatile object is undefined too | C/SemTestsMemcpy `memcpy_zero_named_volatile_not_volCopy` | not measured |
+| `vb-volbitfield-touch` | C/Expr | RedUB.volBitField: every bit-field access through a non-volatile lvalue is undefined, whatever it touches | C/SemTestsVolCases `bf_union_alt_read_not_ub` | not measured |
