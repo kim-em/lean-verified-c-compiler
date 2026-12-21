@@ -65,6 +65,7 @@ import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.Transfer
 import TrackerTheorems.Top.Program
 import TrackerTheorems.Top.StartMem
+import TrackerTheorems.Top.StartMemTest
 import TrackerTheorems.Top.Realize
 import TrackerTheorems.Top.Full
 import TrackerTheorems.Fib.Program

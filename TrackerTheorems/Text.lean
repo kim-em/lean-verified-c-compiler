@@ -9,9 +9,10 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 The properties of a program's written text that sample theorems state:
 the value of one piece of it (`Piece`) or of one word of a piece
 (`Word`), and that its characters are bytes (`Bytes`). They are about
-lists of characters only, so a row's math module (docs/design/TRACKER-THEOREMS.md, section 10.1) states its
-fact with them without importing the C semantics; `Common` re-exports
-them for the statements.
+lists of characters only, so a row's math module
+(docs/design/TRACKER-THEOREMS.md, section 10.1) states its fact with
+them without importing the C semantics; `Common` re-exports them for
+the statements.
 -/
 
 namespace TrackerTheorems.Text
