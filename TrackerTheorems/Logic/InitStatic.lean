@@ -285,6 +285,49 @@ theorem initMem_died (hm : InitMem L m) {b : Nat} {blk : Block} (hb : m.blocks b
   rw [hb] at hb₀; cases hb₀
   exact hst.2.2.2.2.1
 
+/-- **A function the environment can call at startup has external
+linkage**: a shared function block of a startup memory, when no unit
+object's initialiser holds an address, is that of a symbol with no unit
+(a function with internal linkage is private, `init_private`). -/
+theorem init_shared_fn (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {blk : Block} {u : Nat}
+    {f : String} (hb : m.blocks b = some blk) (hsh : blk.shared = true) (hk : blk.kind = .function (some u) f) :
+    ⟨none, f⟩ ∈ L.syms := by
+  by_cases h1 : b < L.syms.length
+  · have hs := List.getElem?_eq_getElem h1
+    obtain ⟨blk₀, hb₀, hi, -⟩ := hm.blocks b _ hs
+    rw [hb] at hb₀; cases hb₀
+    cases hi with
+    | fnUnit _ hk' ho =>
+      rw [hk] at hk'; cases hk'
+      cases hu : L.syms[b].unit with
+      | some u' =>
+        have := (init_private hm hna hs (by rw [hu]; rfl) hb ho).1
+        rw [hsh] at this; cases this
+      | none =>
+        have e : L.syms[b] = ⟨none, L.syms[b].name⟩ := by cases h : L.syms[b]; simp_all
+        rw [← e]; exact List.getElem_mem h1
+    | fnEnv _ _ hk' => rw [hk] at hk'; cases hk'
+    | objUnit _ _ _ _ _ hk' => rw [hk] at hk'; cases hk'
+    | objEnv _ _ _ _ _ hk' => rw [hk] at hk'; cases hk'
+  by_cases h2 : b < L.syms.length + L.strs.length
+  · obtain ⟨blk₀, hb₀, hst, -⟩ := hm.strs (b - L.syms.length) _ (List.getElem?_eq_getElem (by omega))
+    rw [show L.syms.length + (b - L.syms.length) = b by omega, hb] at hb₀; cases hb₀
+    have := hst.kind; rw [hk] at this; cases this
+  have hlt : b < m.next := Nat.lt_of_not_le fun h => by rw [hm.noOther b h] at hb; cases hb
+  obtain ⟨blk₀, hb₀, hst⟩ := hm.envStatic b (by omega) hlt
+  rw [hb] at hb₀; cases hb₀
+  have := hst.1; simp [Block.isObject, hk] at this
+
+/-- **A function the environment can call in has external linkage**,
+after its operations that read nothing on a startup memory
+(`init_shared_fn`, `envOps_fn`). -/
+theorem callIn_shared_fn {A : Nat → Prop} (hm : InitMem L m) (hna : noInitAddrs L = true) {cs : List PlaceCon}
+    {ops : List EnvOp} {m₁ : Mem} (he : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops)
+    {b : Nat} {blk : Block} {u : Nat} {f : String} (hb : m₁.blocks b = some blk) (hsh : blk.shared = true)
+    (hk : blk.kind = .function (some u) f) : ⟨none, f⟩ ∈ L.syms := by
+  obtain ⟨blk₀, hb₀, hk₀, hs₀⟩ := envOps_fn he hr b blk _ _ hb hk
+  exact init_shared_fn hm hna hb₀ (hs₀.trans hsh) (hk₀.trans hk)
+
 /-- **A startup memory is one the proofs start from** (`MemOK`), when no
 unit object's initialiser holds an address, with recorded comparisons
 `cs` that name only the startup blocks of the symbols and string

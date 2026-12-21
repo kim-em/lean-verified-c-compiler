@@ -84,6 +84,49 @@ theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.E
   | output _ ih => exact ih (fun op hop => hr op (by simp [hop])) hw
   | input _ ih => exact ih (fun op hop => hr op (by simp [hop])) hw
 
+/-- **The environment's operations that read nothing make no function's
+block**: a function's block after them was there before, of the same
+kind and sharing (they write and free objects, and allocate objects). -/
+theorem envOps_fn {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.EnvOps A ops m')
+    (hr : Libc.NoReads ops) : ∀ b blk' k f, m'.blocks b = some blk' → blk'.kind = .function k f →
+      ∃ blk, m.blocks b = some blk ∧ blk.kind = blk'.kind ∧ blk.shared = blk'.shared := by
+  induction he with
+  | nil => exact fun b blk' _ _ hb _ => ⟨blk', hb, rfl, rfl⟩
+  | read => exact absurd rfl (hr _ List.mem_cons_self _ _)
+  | @write m₀ _ a v ops b blk base hs hwr hrest ih =>
+    intro b' blk' k f hb' hk
+    obtain ⟨blk₁, hb₁, hk₁, hs₁⟩ := ih (fun op hop => hr op (by simp [hop])) b' blk' k f hb' hk
+    by_cases e : b' = b
+    · subst e
+      simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb₁
+      subst hb₁
+      exact ⟨blk, hs.1, hk₁, hs₁⟩
+    · simp only [Mem.update, e, ↓reduceIte] at hb₁
+      exact ⟨blk₁, hb₁, hk₁, hs₁⟩
+  | @alloc m₀ _ a n ops blk hn ha hb hv hkb hrest ih =>
+    intro b' blk' k f hb' hk
+    obtain ⟨blk₁, hb₁, hk₁, hs₁⟩ := ih (fun op hop => hr op (by simp [hop])) b' blk' k f hb' hk
+    by_cases e : b' = m₀.next
+    · subst e
+      simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb₁
+      subst hb₁
+      simp [Mem.alloc, Mem.update] at hb
+      rw [← hb] at hk₁; rw [hk] at hk₁; cases hk₁
+    · simp only [Mem.update, e, ↓reduceIte, Mem.alloc] at hb₁
+      exact ⟨blk₁, by simpa [e] using hb₁, hk₁, hs₁⟩
+  | @free m₀ _ a ops b blk hb hal hown ha hrest ih =>
+    intro b' blk' k f hb' hk
+    obtain ⟨blk₁, hb₁, hk₁, hs₁⟩ := ih (fun op hop => hr op (by simp [hop])) b' blk' k f hb' hk
+    by_cases e : b' = b
+    · subst e
+      simp only [Mem.free, Mem.update, ↓reduceIte, Option.some.injEq] at hb₁
+      subst hb₁
+      exact ⟨blk, hb, hk₁, hs₁⟩
+    · simp only [Mem.free, Mem.update, e, ↓reduceIte] at hb₁
+      exact ⟨blk₁, hb₁, hk₁, hs₁⟩
+  | output _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+  | input _ ih => exact ih (fun op hop => hr op (by simp [hop]))
+
 section
 variable {L : Linked} {E : EnvSpec}
 
