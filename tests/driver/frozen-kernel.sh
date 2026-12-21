@@ -17,6 +17,9 @@ case $fx in */*) ;; *) fx=$(command -v "$fx") || { echo "frozen-kernel.sh: no co
 case $fx in /*) ;; *) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
+# The completion trailer tests/run.sh checks (#773): the last line printed
+# is "frozen-kernel: N results", N the number of result lines (none comes
+# from a subshell).
 pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
 dir=$root/tests/lean/frozen-kernel
@@ -161,4 +164,5 @@ fi
   || fail "frozen-kernel: control: an added regular file still matches the list, or the copy failed"
 
 echo "frozen-kernel: $passes passed, $fails failed"
+echo "frozen-kernel: $((passes + fails)) results"
 [ "$fails" -eq 0 ]

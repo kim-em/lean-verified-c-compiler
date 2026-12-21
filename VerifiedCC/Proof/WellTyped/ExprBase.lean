@@ -122,7 +122,7 @@ theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSo
   all_goals simp [Slice.QualType.compObject?] at h
 
 theorem ObjTy.quals {q : QualType} (h : ObjTy q) : Slice.sliceQuals q.quals = true :=
-  h.elim object_quals fun h => h.elim compObject_quals fun h => by rw [flt_quals h]; rfl
+  h.elim object_quals fun h => h.elim compObject_quals flt_quals
 
 theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
     (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q := by
@@ -185,6 +185,14 @@ theorem ite_ok {b : Bool} {id : String} {loc : SrcPos} {msg : String}
     (h : (if b = true then Slice.ok else Slice.reject id loc msg).rejections.isEmpty = true) : b = true := by
   cases b
   · simp [reject_ne] at h
+  · rfl
+
+/-- `ite_ok` with an else branch that rejects either way. -/
+theorem ite_ok_ite {b c : Bool} {id id' : String} {loc loc' : SrcPos} {msg msg' : String}
+    (h : (if b = true then Slice.ok else if c = true then Slice.reject id loc msg
+      else Slice.reject id' loc' msg').rejections.isEmpty = true) : b = true := by
+  cases b
+  · cases c <;> simp [reject_ne] at h
   · rfl
 
 /-- A designator: the forms that `checkExpr` checks against the object

@@ -33,7 +33,7 @@ abbrev tPCC : QualType := .mk (.pointer tCC) {} none
 
 /-- The rvalue of `print_rgb`'s `i`. -/
 abbrev rdI (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "i")) tI .lvalue l₁) false false) tI .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local "i")) tI .lvalue l₁) false false []) tI .rvalue l₂
 
 /-- `i >= 0`. -/
 abbrev condR (l : List SrcPos) : Expr :=
@@ -50,14 +50,14 @@ abbrev idxR (l : List SrcPos) : Expr :=
 
 /-- `hex`, decayed to a pointer to its first element. -/
 abbrev hexDecay (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .arrayDecay (.mk (.var (.global "hex" none)) tHex .lvalue l₁) false false) tPCC .rvalue l₂
+  .mk (.conv .arrayDecay (.mk (.var (.global "hex" none)) tHex .lvalue l₁) false false []) tPCC .rvalue l₂
 
 /-- `hex[(v >> i) & 15u]`, converted to `int`: the argument of the
 loop's call of `putchar`. -/
 abbrev digitR (l : List SrcPos) : Expr :=
   .mk (.conv .assign
     (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (hexDecay l[0]! l[1]!) (idxR (l.drop 6)) 1 false) tPCC .rvalue l[2]!)
-      true) tCC .lvalue l[3]!) false false) tC .rvalue l[4]!) false false) tI .rvalue l[5]!
+      true) tCC .lvalue l[3]!) false false []) tC .rvalue l[4]!) false false []) tI .rvalue l[5]!
 
 /-- The loop. -/
 abbrev loopR (gnT gT : QualType) (lc ls ld : List SrcPos) (d e f : SrcPos) : Stmt :=

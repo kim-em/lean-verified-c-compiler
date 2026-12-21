@@ -256,7 +256,7 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
     intro u P hP g hg i hi
     rcases u with _ | u <;> simp [LU] at hP
     subst hP; simp [unitU] at hg; subst hg; simp [gv] at hi
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩⟩
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -805,7 +805,7 @@ theorem init_early_needs_rule (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (
 
 /-- A value with the frontend's implicit conversion as if by assignment
 (6.7.9p11, 6.5.16.1p2) to `int`, of `x`. -/
-def cv (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false) intTy .rvalue default
+def cv (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false []) intTy .rvalue default
 
 /-- The store of `cv x` to `a[1]`. -/
 def stc (x : Ast.Expr) : InitStep := .store #[.element 1] (cv x)
@@ -902,7 +902,7 @@ def intPtrTy : QualType := .mk (.pointer intTy) {} none
 def ptrTableTy : QualType := .mk (.array intPtrTy (.fixed 2)) {} none
 
 /-- An explicit conversion, `(int *)n`, written as a cast. -/
-def castE (x : Ast.Expr) : Ast.Expr := .mk (.conv .intToPointer x true false) intPtrTy .rvalue default
+def castE (x : Ast.Expr) : Ast.Expr := .mk (.conv .intToPointer x true false []) intPtrTy .rvalue default
 
 /-- **An explicit cast is the value's own** (6.5.4, not the
 initialisation's conversion): in `int *a[2] = {0, (int *)n}` (the first value's
@@ -928,7 +928,7 @@ theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2
     CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] sp))
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] sp])) ∧
     ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) log) :=
-  ⟨.mainRet (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+  ⟨.mainRet (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb) (by first | exact hpre | trivial),
     fun h => h⟩

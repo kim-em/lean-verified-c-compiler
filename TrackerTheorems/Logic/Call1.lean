@@ -20,7 +20,7 @@ open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
 /-- The decayed designator `f` of the variable `r`. -/
 abbrev decayE (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos) : Ast.Expr :=
-  .mk (.conv .functionDecay (.mk (.var r) t .lvalue lv) false false) pT .rvalue lf
+  .mk (.conv .functionDecay (.mk (.var r) t .lvalue lv) false false []) pT .rvalue lf
 
 /-- The call `f(e)`. -/
 abbrev call1E (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos) (e : Ast.Expr) (fty : FunType)

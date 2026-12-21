@@ -63,7 +63,7 @@ mutations. The frontend's side (which C gives which node) is in
   nodes), `call_atomic_param` (a call of a function with an `_Atomic int`
   parameter is defined), `call_atomic_ldbl64_param` (an `_Atomic long
   double` one between the units, on the binary64 target),
-  `call_va_atomic_param`, `call_va_atomic_double_out`,
+  `call_va_atomic_param`, `call_va_atomic_long_double_out`,
   `call_va_atomic_not_out` (a variadic definition with an atomic named
   parameter), `atomic_enum_ret_read` (an atomic enumerated result read as its base),
   `ext_atomic_struct_ret` (an atomic structure result read as its base),
@@ -1913,6 +1913,14 @@ theorem reveal_alive {m m₁ : Mem} (h : Mem.RevealMore m m₁) {b : BlockId} {b
       · subst hbb; rw [hb] at hb₀; cases hb₀
         exact ih (blk := { blk with addr := some a' }) (by simp [Mem.update]) ha
       · exact ih (by simp [Mem.update, hbb, hb]) ha
+  | dead hr _ ih =>
+    cases hr with
+    | @fresh b' _ _ a' hb₀ =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb₀; cases hb₀
+        exact ih (blk := { blk with addr := some a' }) (by simp [Mem.update]) ha
+      · exact ih (by simp [Mem.update, hbb, hb]) ha
+    | _ => exact ih hb ha
 
 /-- From `x++ + op(..)` with `x++`'s store pending (to a live object) and
 `op`'s operands evaluated, when `op` itself is no undefined redex of the
@@ -2384,7 +2392,7 @@ theorem callIn_atomic_param (log : List Event) :
     · cases hb; cases hk; cases hd; exact ⟨rfl, rfl⟩
     · cases hb
   refine ⟨⟨_, _, _, .callIn trivial ht (by decide) .nil
-    (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
+    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩, ?_, ?_, ?_⟩
   · rintro (⟨-, hbad⟩ | ⟨m₁, hops, -, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩ | hm⟩)
     · cases hbad
@@ -2394,12 +2402,13 @@ theorem callIn_atomic_param (log : List Event) :
       simp only [mGs] at hb
       split at hb
       · cases hb; cases hk; cases hd
-        exact hnr ⟨_, _, .cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil⟩
+        exact hnr ⟨_, _, _, .scalar rfl (.cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil)⟩
       · cases hb
     · exact Mem.not_envMeets_zero _ _ hm
   · refine .inr ⟨_, .nil, .inr ⟨0, _, _, ht, by decide, rfl⟩, .inr (.inr (.inl ⟨0, _, _, ht, ?_⟩))⟩
-    rintro ⟨_, _, h⟩
-    cases h with
+    rintro ⟨_, _, _, ⟨-, hl⟩ | ⟨hm⟩⟩
+    rotate_left; · exact absurd hm (by decide)
+    cases hl with
     | cons h _ => cases h
   · intro hv
     have hsh : CallInShape LG mGs 64 [.mk 64 1] := by
@@ -2409,7 +2418,8 @@ theorem callIn_atomic_param (log : List Event) :
     rcases hsh with hn | ⟨u', d', body', h', -, hsh⟩
     · exact hn ⟨_, _, _, ht⟩
     · obtain ⟨rfl, rfl⟩ := hg u' d' body' h'
-      cases hsh
+      simp only [inShapes] at hsh
+      split at hsh <;> cases hsh
 
 /-- `int g(volatile _Atomic int x)`, as `gBody`. -/
 def gvTy : FunType := .mk intTy [vaIntTy] false true
@@ -2447,7 +2457,7 @@ theorem callInVol_atomic_param (log : List Event) :
       ((mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) [(0, 4)] (.object true) .unit false).1.update 5 (Mem.setBytes { parBlk 1 (LGv.declTy 0 vaIntTy) with volatile := [(0, 4)] } 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   exact ⟨_, _, _, .callInVol trivial ht (by decide) .nil
-    (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
+    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩
 
 /-- `mGs` with a live announced buffer at `0x7f00` (block 4). -/
@@ -2510,7 +2520,7 @@ def actK : Act :=
 
 theorem retOut_atomic (log : List Event) :
     Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)) (fun _ => none))) (.wait [] Mem.empty.recordRet) :=
-  .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+  .retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.freeAll, Mem.empty] at hb
 
@@ -2693,18 +2703,18 @@ theorem bind_aN : ∃ a' bs, BindParams LAV (Act.start 0 fdVA bodyVA) SemTestsVa
       (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
 
 /-- **A variadic call to a definition with an atomic named parameter
-and a `double` argument is outside the domain** (`VaCallOut`), as for
-an `int n` (`SemTestsVarargs.call_va_double_out`): the named parameters
-are matched as their unqualified types (`CType.nonAtomic`). -/
-theorem call_va_atomic_double_out :
+and a `long double` argument is outside the domain** (`VaCallOut`), as
+for an `int n` (`SemTestsVarargs.call_va_long_double_out`): the named
+parameters are matched as their unqualified types (`CType.nonAtomic`). -/
+theorem call_va_atomic_long_double_out :
     VaCallOut LAV 0 SemTestsVarargs.mF
-      #[SemTestsVarargs.exI (.intConst 1), .mk (.intConst 0) SemTestsVarargs.dblTy .rvalue default] fVA
+      #[SemTestsVarargs.exI (.intConst 1), .mk (.intConst 0) SemTestsVarargs.ldblTy .rvalue default] fVA
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] :=
   ⟨_, _, _, _, _, 0, "f", fdVA, bodyVA, rfl, SemTestsVarargs.noConflict_nil3, rfl, rfl, rfl,
     by simp [Passable, Val.Indet], rfl, rfl, rfl, Linked.compatTy_none (by decide),
     .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_aN; ⟨a', mAN, bs, h⟩,
-    .inl ⟨.mk (.intConst 0) SemTestsVarargs.dblTy .rvalue default, by simp, rfl⟩⟩
+    .inr (.inl fun _ _ _ _ => rfl)⟩
 
 /-- **A variadic call to a definition with an atomic named parameter
 and laid-out arguments is not outside the domain** (`VaCallOut`):
@@ -2724,11 +2734,9 @@ theorem call_va_atomic_not_out :
   have hf : LAV.funDefIn 0 "f" = some (fdVA, bodyVA) := rfl
   rw [hf] at hd
   cases hd
-  rcases hor with ⟨x, hx, hf⟩ | ⟨q, hq, hf⟩ | ⟨c, hc⟩ | hl | hv
-  · simp [SemTestsVarargs.exI] at hx; rcases hx with rfl | rfl <;> cases hf
-  · simp [bodyVA] at hq; subst hq; cases hf
+  rcases hor with ⟨c, hc⟩ | hl | hv
   · cases hc
-  · exact absurd (hl 8 0 rfl) (by decide)
+  · exact absurd (hl 8 48 0 rfl) (by decide)
   · exact hv rfl
 
 /-- `_Atomic(struct S) f(int n, ...)`, as `SemTestsVarargs.fS` with an
@@ -2769,7 +2777,7 @@ theorem call_va_atomic_struct_ret_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []] :=
   ⟨_, _, _, _, _, 0, "f", fdSA, SemTestsVarargs.bodyV, rfl, SemTestsVarargs.noConflict_nil3, rfl, rfl, rfl,
     by simp [Passable, Val.Indet], rfl, rfl, rfl, compat_fSA, .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    bind_nSA, .inr (.inr (.inl ⟨0, rfl⟩))⟩
+    bind_nSA, .inl ⟨0, rfl⟩⟩
 
 /-- The unit that only declares `struct fwd`, with no declaration of `f`,
 so that completeness alone decides the result half. -/

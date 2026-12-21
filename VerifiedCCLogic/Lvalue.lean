@@ -38,7 +38,8 @@ as `.conv .pointerToPointer` leaves the value unchanged (`PE.pconv`;
 keeping the same `Ptr` is the model's choice of a converted value that
 meets 6.3.2.3p2 and p7's guarantees) in the cases `castPtr`
 supports. An identity cast (`(unsigned *)p` for `unsigned *p`, kept by
-6.5.4p5 and 6.3p2) is elaborated as `.conv .cast` and is not covered.
+6.5.4p5 and 6.3p2) is elaborated as `.conv .cast` and keeps the value
+too (`ptrVal_cast`, `Pure.lean`: `PE.pcast`, `castSameB`).
 
 This module gives the equations the program proofs rewrite with:
 
@@ -105,12 +106,12 @@ whose access is the chunk `.int n s` at alignment `al`: `cellValAt`,
 defined only when those `n` bytes are integer bytes (not, for example,
 after a pointer was stored into an overlapping union member, C17
 6.5.2.3p3, footnote 97). (Sketch; the definition is normative.) -/
-theorem pureVal_memberInt {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool}
+theorem pureVal_memberInt {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool} {rp}
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat}
     (ht : intTy t = true) (hv : volFree X (.mk (.member e c i) t .lvalue l) = true)
     (hl : locVal X m (.mk (.member e c i) t .lvalue l) = some (.blk b off))
     (hacc : accessOf X.L.target t = some (.int n s, al)) :
-    pureVal X m (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) f₁ f₂) ty cat l') =
+    pureVal X m (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) f₁ f₂ rp) ty cat l') =
       cellValAt m b off n s al := by
   rw [pureVal.eq_4]
   simp [ht, hv, hl, hacc]
@@ -122,12 +123,12 @@ pointer. Zero integer bytes (the omitted member `p` of
 `struct S { int n; int *p; } s = {0};`, null under C17 6.7.9p10, p21)
 are not covered: `C.Step` reads them by
 `Mem.Decode.ptrInts`, which also changes the memory (`ambNext`). (Sketch; the definition is normative.) -/
-theorem ptrVal_memberPtr {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool}
+theorem ptrVal_memberPtr {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool} {rp}
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off al : Nat}
     (ht : ptrTy t = true) (hv : volFree X (.mk (.member e c i) t .lvalue l) = true)
     (hl : locVal X m (.mk (.member e c i) t .lvalue l) = some (.blk b off))
     (hacc : accessOf X.L.target t = some (.ptr, al)) :
-    ptrVal X m (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) f₁ f₂) ty cat l') = ptrCellAt m b off al := by
+    ptrVal X m (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) f₁ f₂ rp) ty cat l') = ptrCellAt m b off al := by
   rw [ptrVal.eq_2]
   simp [ht, hv, hl, hacc]
 
@@ -168,10 +169,10 @@ theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Blo
 included, C17 6.3.2.3p1) that the frontend elaborates as
 `.conv .pointerToPointer`: the pointer `castPtr` keeps. An
 identity cast, such as `(unsigned *)p` for `unsigned *p`, is elaborated
-as `.conv .cast` instead, for which `ptrVal` is `none`. -/
-theorem ptrVal_pconv {e : Ast.Expr} {f₁ f₂ : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {p : Ptr}
+as `.conv .cast` instead (`ptrVal_cast`). -/
+theorem ptrVal_pconv {e : Ast.Expr} {f₁ f₂ : Bool} {rp} {ty : QualType} {cat : ValueCat} {l : SrcPos} {p : Ptr}
     (hp : ptrVal X m e = some p) :
-    ptrVal X m (.mk (.conv .pointerToPointer e f₁ f₂) ty cat l) = castPtr X m e.ty.ty ty.ty p := by
+    ptrVal X m (.mk (.conv .pointerToPointer e f₁ f₂ rp) ty cat l) = castPtr X m e.ty.ty ty.ty p := by
   simp [ptrVal, hp]
 
 /-- **`volFree` carries to a member**: if `volFree X e` holds and member `i`

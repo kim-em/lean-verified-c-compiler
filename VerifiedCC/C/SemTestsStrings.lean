@@ -82,7 +82,7 @@ def bodyOf (p : Ast.Program) : List Stmt :=
 to another pointer type. -/
 def decayedLit : StaticInit → Bool
   | StaticInit.scalar (Expr.mk (ExprNode.conv ConvKind.pointerToPointer
-      (Expr.mk (ExprNode.conv ConvKind.arrayDecay (Expr.mk (ExprNode.stringLit s) _ _ _) _ _) _ _ _) _ _) _ _ _) =>
+      (Expr.mk (ExprNode.conv ConvKind.arrayDecay (Expr.mk (ExprNode.stringLit s) _ _ _) _ _ _) _ _ _) _ _ _) _ _ _) =>
     s == ".str.0"
   | _ => false
 
@@ -182,8 +182,8 @@ def litE : Ast.Expr := .mk (.stringLit ".str.0") (arrTy 3) .lvalue default
 /-- The typed initialiser the frontend gives `p`: the literal, decayed,
 converted to `const char *`. -/
 def pTyped : StaticInit :=
-  .scalar (.mk (.conv .pointerToPointer (.mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none)
-    .rvalue default) false false) cpTy .rvalue default)
+  .scalar (.mk (.conv .pointerToPointer (.mk (.conv .arrayDecay litE false false []) (.mk (.pointer cTy) {} none)
+    .rvalue default) false false []) cpTy .rvalue default)
 
 /-- `const char *p = "hi";`, with linkage `l`. -/
 def gP (l : Linkage) : GlobalVar :=
@@ -228,7 +228,7 @@ theorem str_links : LX.WF := by
     intro u P hP g _ _ _ _ _ g' hg' _
     rcases u with _ | u <;> simp [LX] at hP
     subst hP; simp [unitS] at hg'; subst hg'; rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LX, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -525,7 +525,7 @@ theorem distinct_blocks : LD.strBlock 0 ".str.0" = some 0 ∧ LD.strBlock 0 ".st
 /-! ### Address constants of a literal at startup -/
 
 /-- The literal decayed, as a `char *` rvalue. -/
-def decayHi : Ast.Expr := .mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none) .rvalue default
+def decayHi : Ast.Expr := .mk (.conv .arrayDecay litE false false []) (.mk (.pointer cTy) {} none) .rvalue default
 
 /-- `static const char *p = ("hi" + 4) - 4;`: the frontend folds the
 relocation to `.str.0 + 0`, within the literal, but `"hi" + 4` is beyond
@@ -603,7 +603,7 @@ theorem str_lit_designates (m : Mem) : Red (staticCtx LS 0) (.src litE) m (.loc 
   .stringLit (by decide)
 
 /-- `"hi"[1]`: the read of `char` at offset 1 of the literal is `i`. -/
-theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (.local "e")) cTy .lvalue default) false false)
+theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (.local "e")) cTy .lvalue default) false false [])
     cTy [.loc (.blk 1 1) []]) mS (.val (.int 105) [⟨false, 1, 1, 1, false, false, false, .plain⟩]) m' :=
   ⟨_, .load (c := .int 1 true) (al := 1) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
@@ -612,9 +612,9 @@ theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (
 /-- `"hi"[1]` as the frontend gives it: `*("hi" + 1)`, the literal decayed,
 read through an lvalue of type `char`. -/
 def hiE : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none)
+  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay litE false false []) (.mk (.pointer cTy) {} none)
     .rvalue default) (.mk (.intConst 1) (.mk (.int .long) {} none) .rvalue default) 1 false) (.mk (.pointer cTy) {} none)
-    .rvalue default) false) cTy .lvalue default) false false) cTy .rvalue default
+    .rvalue default) false) cTy .lvalue default) false false []) cTy .rvalue default
 
 /-- **`"hi"[1]` is `'i'`**, from the source expression: the literal
 designates its block (`Red.stringLit`), decays to a pointer to its first

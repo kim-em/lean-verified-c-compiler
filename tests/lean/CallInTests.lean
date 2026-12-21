@@ -22,7 +22,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR2 VerifiedCC.C.SemTestsCallSpec
 /-- **`int h() { return 7; }` implements `retSpec seven`**
 (`SemTestsCallSpec.h_seven`), through the bridge. -/
 theorem h_seven' : CImplements LH EnvSpec.any hSym (retSpec seven) := by
-  refine cImplements_of_exec_ret (n := 4) rfl (by decide) rfl ⟨h_not_noreturn, _, rfl, rfl⟩ ?_
+  refine cImplements_of_exec_ret (n := 4) rfl (by decide) rfl ⟨rfl, h_not_noreturn, _, rfl, rfl⟩ ?_
   intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ _ _ _ _ _ hb
   cases hb
   exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, .of_forall fun _ => rfl⟩)
@@ -53,7 +53,7 @@ def xVarAt : LocalVar := { name := "x", source := "x", type := u64, align := 8, 
 def xParamAt : Param := { var := xVarAt f b, incoming := u64, fenvAccess := false }
 
 def rdXAt : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "x")) u64 .lvalue (pos f b 40)) false false) u64 .rvalue (pos f b 40)
+  .mk (.conv .lvalue (.mk (.var (.local "x")) u64 .lvalue (pos f b 40)) false false []) u64 .rvalue (pos f b 40)
 def kConstAt : Expr := .mk (.intConst 6148914691236517205) ulong .rvalue (pos f b 44)
 def xorEAt : Expr := .mk (.arith .bitXor (.unsigned 64) (rdXAt f b) (kConstAt f b) false) ulong .rvalue (pos f b 42)
 
@@ -221,7 +221,7 @@ theorem xor_impl_at (f : String) (b : Nat) (us : List Program) (pr : Nat → Ver
     (hdefs : Linked.funDefs ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d, xBodyAt f b)]) :
     CImplements ⟨Target.x86_64_linux, us, pr⟩ E xSym spec := by
   refine cImplements_of_exec_ret (u := 0) (body := xBodyAt f b) (n := 8) hdefs (by rw [hty]; rfl) rfl
-    ⟨xor_not_noreturn us pr d hsym hnoret hdecls, .ulong, by simp only [Act.start, hty]; rfl, rfl⟩ ?_
+    ⟨rfl, xor_not_noreturn us pr d hsym hnoret hdecls, .ulong, by simp only [Act.start, hty]; rfl, rfl⟩ ?_
   intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ _ _ hpre _ hd hb
   obtain ⟨w, rfl, hE⟩ := xor_body f b us pr E d stk log fa args ops lo top m₁ m₂ vs a' m₃ bs hd hb
   refine hE.mono ?_
@@ -318,10 +318,11 @@ theorem bind : ∃ a' m₃ bs, BindParams LX (Act.start 0 xF xBody) m0 xBody.par
     (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
 
 theorem admits : CallAdmits LX EnvSpec.any m0 64 [.mk 64 0] [] := by
-  intro u d body m₁ m₂ vs ht _ hops ha
+  intro u d body m₁ m₂ vs dest ht _ hops ha
   cases hops
   obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht
-  obtain ⟨rfl, rfl⟩ := decode_unique ha
+  obtain ⟨hof, rfl⟩ := ha.scalar_of_retInMem rfl
+  obtain ⟨rfl, rfl⟩ := decode_unique hof
   exact bind
 
 /-- A finite run of an `Exec` proof: every execution reaches `Q`, so one
@@ -344,17 +345,17 @@ theorem runs : ∃ sn c, Star (openLTS LX EnvSpec.any) (.wait [] m0, [])
   have h1 : (openLTS LX EnvSpec.any).step (.wait [] m0, []) (some (.callIn 64 [.mk 64 0] [] 0 0))
       (.stmt xBody.body (.endBlock bs .stop) a' (recordEv [] (.callIn 64 [.mk 64 0] [] 0 0)) m₃,
         [.callIn 64 [.mk 64 0] [] 0 0]) :=
-    ⟨Step.callIn trivial ⟨0, _, "lffi_xor", rfl, rfl, rfl, rfl, rfl, hdef, rfl⟩ (by decide) .nil decode rfl hb (Mem.not_envMeets_zero _ _), rfl⟩
+    ⟨Step.callIn trivial ⟨0, _, "lffi_xor", rfl, rfl, rfl, rfl, rfl, hdef, rfl⟩ (by decide) .nil (.scalar rfl decode) rfl hb (Mem.not_envMeets_zero _ _), rfl⟩
   obtain ⟨w, hw, hE⟩ := xor_body "lffi.c" 31 _ _ EnvSpec.any xF [] [] 64 [.mk 64 0] [] 0 0 m0 m0 [.int 0] a' m₃ bs
     decode hb
   simp only [List.cons.injEq, VerifiedCC.C.AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at hw
   subst hw
   obtain ⟨s₂, ⟨x, k, rfl, hk, hx⟩, h2⟩ := exec_star hE
   have hf : RetFacts LX a' 8 := by
-    obtain ⟨hfn, -⟩ := bindParams_act hb
+    obtain ⟨hfn, -, hrd⟩ := bindParams_act hb
     unfold RetFacts
-    rw [hfn]
-    exact ⟨xor_not_noreturn _ _ xF rfl rfl rfl, .ulong, rfl, rfl⟩
+    rw [hfn, hrd]
+    exact ⟨rfl, xor_not_noreturn _ _ xF rfl rfl rfl, .ulong, rfl, rfl⟩
   obtain ⟨hw₃, hc₃⟩ := bindParams_freeAll hb (fnMem_minv _) (fnMem_closed _)
   rw [← hk] at hw₃ hc₃
   have hs : CallerStack (recordEv [] (.callIn 64 [.mk 64 0] [] 0 0)) := CallIn.callerStack_recordEv (stk := []) trivial _

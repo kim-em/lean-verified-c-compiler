@@ -54,7 +54,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_main_refused`, `inline_fresh_string_refused`, `inline_mixed_resolves` (two choices, two
   resolutions, two results),
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
-* the other attributes: `common_refused`, `section_names`,
+* the other attributes: `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
   `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `address_use_inline_live`, `inline_chain_dead`, `owner_static_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
@@ -231,7 +231,7 @@ def mainBodyOf (L : Linked) : Option Stmt :=
 
 /-- The statement is `&*(int *)0;`. -/
 def isNullAddr : Option Stmt → Bool
-  | some (.expr (.mk (.addrOf (.mk (.deref (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _) _ _ _) _)
+  | some (.expr (.mk (.addrOf (.mk (.deref (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _ _) _ _ _) _)
       _ _ _)) _ _ _)) => true
   | _ => false
 
@@ -264,9 +264,9 @@ def nullCtx : Ctx := ⟨LNull, actA⟩
 give a null pointer (`Red.conv`, `Red.deref`, `Red.addrOf`), which is
 false (C17 6.5.3.2p3, 6.3.2.3p3). -/
 theorem weak_null_addr_false (m : Mem) :
-    Red nullCtx (.op (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy [.val (.int 0) []]) m
+    Red nullCtx (.op (.conv .nullToPointer (ex (.intConst 0)) false false []) ptrTy [.val (.int 0) []]) m
         (.val (.ptr (.addr 0)) []) m ∧
-      Red nullCtx (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy .rvalue default) false)
+      Red nullCtx (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false []) ptrTy .rvalue default) false)
         intTy [.val (.ptr (.addr 0)) []]) m (.loc (.addr 0) []) m ∧
       Red nullCtx (.op (.addrOf (nullDesig intTy .lvalue default)) ptrTy [.loc (.addr 0) []]) m
         (.val (.ptr (.addr 0)) []) m ∧
@@ -316,7 +316,7 @@ def fnPtrTyW : QualType := .mk (.pointer fnTyW) {} none
 
 /-- `w()` for `int w(void) __attribute__((weak));` -/
 def callW : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false) fnPtrTyW .rvalue
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false []) fnPtrTyW .rvalue
     default) #[] voidFty false)
 
 def wFun : FunctionDecl := { fd "w" .external .none none with type := voidFty, attrs := weakA }
@@ -325,14 +325,14 @@ def LCallW : Linked := LOf [unitOf #[] #[wFun, mainFd { mainRet0 with body := .e
 
 /-- The callee after resolution: `*(int (*)(void))0`, decayed. -/
 def calleeNull : Ast.Expr :=
-  .mk (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false) fnPtrTyW .rvalue default
+  .mk (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false []) fnPtrTyW .rvalue default
 
 /-- `callW`, a synthetic node with `ExprNode.call`'s `generated` flag set
 (lean-c-frontend#228), to check that the link rewrite keeps it. The
 frontend itself would not flag a call of `w` (its `GeneratedCallOK` asks a
 libatomic helper). -/
 def callWGen : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false) fnPtrTyW .rvalue
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false []) fnPtrTyW .rvalue
     default) #[] voidFty true)
 
 /-- Link resolution (`Linked.resolveWith`) rewrites the callee of a
@@ -350,9 +350,9 @@ to a null pointer (`Red.conv`, `Red.deref`, `Red.funDecay`), and the
 call with a null callee is `Step.callUB`. -/
 theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     mainBodyOf (LCallW.resolveWith (undefEnv "w") noInl) = some (.expr (ex (.call calleeNull #[] voidFty false))) ∧
-      Red ⟨LCallW, actA⟩ (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false) fnPtrTyW .rvalue
+      Red ⟨LCallW, actA⟩ (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false []) fnPtrTyW .rvalue
         default) false) fnTyW [.val (.ptr (.addr 0)) []]) m (.loc (.addr 0) []) m ∧
-      Red ⟨LCallW, actA⟩ (.op (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false) fnPtrTyW
+      Red ⟨LCallW, actA⟩ (.op (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false []) fnPtrTyW
         [.loc (.addr 0) []]) m (.val (.ptr (.addr 0)) []) m ∧
       Step (LCallW.resolveWith (undefEnv "w") noInl) E []
         (.expr (.op (.call calleeNull #[] voidFty false) intTy [.val (.ptr (.addr 0)) []]) c k a stk m) none .wrong := by
@@ -389,31 +389,31 @@ def arrTy : QualType := .mk (.array intTy .incomplete) {} none
 
 def xsDecl : GlobalVar := { gv "xs" .external .declaration with type := arrTy, attrs := weakA }
 
-def decayXs : Ast.Expr := .mk (.conv .arrayDecay (.mk (.var (.global "xs")) arrTy .lvalue default) false false) ptrTy
+def decayXs : Ast.Expr := .mk (.conv .arrayDecay (.mk (.var (.global "xs")) arrTy .lvalue default) false false []) ptrTy
   .rvalue default
 
 def LArr : Linked := LOf [unitOf #[xsDecl] #[mainFd { mainRet0 with body := .expr decayXs }]]
 
 def isNullConst : Option Stmt → Bool
-  | some (.expr (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _) _ _ _)) => true
+  | some (.expr (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _ _) _ _ _)) => true
   | _ => false
 
 theorem weak_array_null (m : Mem) :
     isNullConst (mainBodyOf (LArr.resolveWith (undefEnv "xs") noInl)) = true ∧
-      Red ⟨LArr, actA⟩ (.op (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy [.val (.int 0) []]) m
+      Red ⟨LArr, actA⟩ (.op (.conv .nullToPointer (ex (.intConst 0)) false false []) ptrTy [.val (.int 0) []]) m
         (.val (.ptr (.addr 0)) []) m ∧ truth m (.ptr (.addr 0)) = some false :=
   ⟨by decide, .conv .nullInt, by simp [truth, Mem.norm, Mem.ptrTruth]⟩
 
 /-- `*&xs` designates the same array, and decays to a null pointer too. -/
 def derefAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default))
-    (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy .rvalue default
+    (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy .rvalue default
 
 /-- `*(volatile int (*)[])&xs`: a pointer conversion keeps the address. -/
 def castAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .pointerToPointer
     (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default)) (.mk (.pointer arrTy) {} none) .rvalue default)
-    false false) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy
+    false false []) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy
     .rvalue default
 
 /-- `*(int (*)[])&xs`, a cast to the same pointer type, which the
@@ -421,7 +421,7 @@ frontend gives as `.cast`. -/
 def sameCastAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .cast
     (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default)) (.mk (.pointer arrTy) {} none) .rvalue default)
-    false false) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy
+    false false []) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy
     .rvalue default
 
 theorem weak_array_same_cast_null :
@@ -433,8 +433,8 @@ theorem weak_array_same_cast_null :
 array, so its decay is not made null (the indirection of the null
 address stays, and goes wrong). -/
 def castScalarW : Ast.Expr :=
-  .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .pointerToPointer addrW false false)
-    (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy .rvalue default
+  .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .pointerToPointer addrW false false [])
+    (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy .rvalue default
 
 theorem weak_scalar_cast_not_null :
     isNullConst (mainBodyOf ((LOf [unitOf #[wDecl] #[mainFd { mainRet0 with body := .expr castScalarW }]]).resolveWith
@@ -612,7 +612,7 @@ theorem weak_static_refused :
   exact absurd ((h.weakExt 0 _ rfl).1 _ List.mem_cons_self (by decide) rfl) (by decide)
 
 /-- `(int *)&w`, with the frontend's same-type `.cast`. -/
-def castAddrW : Ast.Expr := .mk (.conv .cast addrW false false) ptrTy .rvalue default
+def castAddrW : Ast.Expr := .mk (.conv .cast addrW false false []) ptrTy .rvalue default
 
 /-- `int *p = ((int *)&w) + 0;`: refused (arithmetic on the null pointer;
 only `&w`, a weak array's decay, or a pointer conversion of one of them
@@ -902,7 +902,7 @@ is allowed in a typed initialiser (`nullInitOK`), as `&f` is. -/
 theorem weak_fun_decay_typed_ok :
     nullInitOK ((LOf [unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]]).refMap
       (undefEnv "f") noInl 0 (unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]))
-      (.mk (.conv .functionDecay (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false)
+      (.mk (.conv .functionDecay (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false [])
         (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) = true := by
   decide
 
@@ -916,19 +916,19 @@ allowed (`nullInitOK`), as `&w` is. -/
 theorem weak_conv_typed_ok :
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW])) castAddrW = true ∧
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
-      (.mk (.conv .pointerToPointer addrW false false) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default)
+      (.mk (.conv .pointerToPointer addrW false false []) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default)
       = true ∧
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
       (.mk (.addrOf (.mk (.deref addrW false) intTy .lvalue default)) ptrTy .rvalue default) = true ∧
     nullInitOK ((LOf [unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]]).refMap
       (undefEnv "f") noInl 0 (unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]))
       (.mk (.conv .functionDecay (.mk (.deref (.mk (.conv .functionDecay
-          (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false)
+          (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false [])
           (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) false)
-        (.mk (.function mainTy) {} none) .lvalue default) false false)
+        (.mk (.function mainTy) {} none) .lvalue default) false false [])
         (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) = true ∧
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
-      (.mk (.conv .pointerToInt addrW false false) (.mk (.int .long) {} none) .rvalue default) = true := by
+      (.mk (.conv .pointerToInt addrW false false []) (.mk (.int .long) {} none) .rvalue default) = true := by
   decide
 
 /-- An undefined weak thread-local reference is refused (GCC does not
@@ -1093,7 +1093,7 @@ def fnPtrTy : QualType := .mk (.pointer fnTy) {} none
 
 /-- `sq()`, a direct call. -/
 def callSq : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false) fnPtrTy .rvalue
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false []) fnPtrTy .rvalue
     default) #[] mainTy false)
 
 /-- `inline int sq(void) { return 3; }` -/
@@ -1295,7 +1295,7 @@ theorem inline_statics_distinct :
 /-- `sq(1, 2)`, a direct call of `int sq(int, ...)`. -/
 def callSqVar : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) (.mk (.function varTy) {} none) .lvalue default)
-    false false) (.mk (.pointer (.mk (.function varTy) {} none)) {} none) .rvalue default)
+    false false []) (.mk (.pointer (.mk (.function varTy) {} none)) {} none) .rvalue default)
     #[ex (.intConst 1), ex (.intConst 2)] varTy false)
 
 /-- `int sq(int n, ...) { return 4; }` -/
@@ -1352,7 +1352,7 @@ theorem mix_fun {P : Program} {f : FunctionDecl} (hP : P = U0 ∨ P = U1) (h : f
 copies. -/
 theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.ResolveOK LinkEnv.plain ch := by
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
-  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
+  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg _ => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩
@@ -1464,7 +1464,7 @@ theorem var_fun {P : Program} {f : FunctionDecl}
 /-- `LVar` meets the requirements for both choices. -/
 theorem var_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LVar.ResolveOK LinkEnv.plain ch := by
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
-  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (var_glob (var_unit hP) hg).elim,
+  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg _ => (var_glob (var_unit hP) hg).elim,
     fun P hP g hg => (var_glob (var_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (var_glob (var_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩
@@ -1617,8 +1617,8 @@ theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.r
       rcases hch with rfl | rfl <;> decide
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, (LMix.resolveWith LinkEnv.plain ch).objDefs s = [] := by
-    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
+    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1650,8 +1650,8 @@ theorem var_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LVar.r
       rcases hch with rfl | rfl <;> decide
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms, (LVar.resolveWith LinkEnv.plain ch).objDefs s = [] := by
-    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
+    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1702,7 +1702,7 @@ def boolQT : QualType := .mk (.int .bool) {} none
 /-- `(_Bool)sq`: the decay of `sq` converted to `_Bool`. -/
 def sqToBool : Ast.Expr :=
   .mk (.conv .toBool (.mk (.conv .functionDecay (.mk (.var (.global "sq")) (.mk (.function mainTy) {} none) .lvalue default)
-    false false) (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) false false) boolQT .rvalue default
+    false false []) (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) false false []) boolQT .rvalue default
 
 def bSq : GlobalVar :=
   { gv "b" .external .definition with
@@ -1819,13 +1819,6 @@ theorem inline_attrs_refused :
   exact absurd (h.inlineAttrs _ List.mem_cons_self { sqInl with attrs := weakA } List.mem_cons_self rfl) (by decide)
 
 /-! ### Other attributes -/
-
-/-- A common symbol (GCC's `common` attribute) is refused: the semantics
-is that of `-fno-common`. -/
-theorem common_refused :
-    ¬ ∃ ch, (LOf [unitOf #[{ gv "c" .external .tentative with common := true }] #[]]).ResolveOK LinkEnv.plain ch := by
-  rintro ⟨ch, h⟩
-  exact absurd (h.noCommon _ List.mem_cons_self _ List.mem_cons_self) (by decide)
 
 /-- The section names modelled: code sections for functions, data
 sections for objects (read-only ones only for `const` objects), and user
@@ -1950,7 +1943,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
     fun u P hP g h _ hdr => by obtain rfl := hg (hu hP) h; simp [Linked.dropped, xHidden, gv] at hdr,
     deadInit_of (by decide), by decide, by decide, by decide⟩
-  · intro P hP g h; obtain rfl := hg hP h; rfl
+  · intro P hP g h hc; obtain rfl := hg hP h; exact absurd hc (by decide)
   · intro P hP g h _ _ n hn; obtain rfl := hg hP h; cases hn
   · intro P hP; obtain rfl := hidden_unit hP; decide
   · intro P hP; obtain rfl := hidden_unit hP; decide
@@ -2065,7 +2058,7 @@ theorem noop_attrs_dropped :
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩,
     by decide, by decide⟩
-  · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
+  · intro P hP g hg hc; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; exact absurd hc (by decide)
   · intro P hP g hg _ _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
     cases hn; decide
   · intro P hP f hf _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hn
@@ -2404,8 +2397,8 @@ theorem noreturn_alias_links : ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolve
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).syms,
       ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).objDefs s = [] := by
-    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · decide
   · decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -2676,7 +2669,7 @@ with `EXT int end(void) __attribute__((weak));`, a call `end()`, and
 no unit defining `end`, GNU ld's `end` is the end of the image (a `NOTYPE` symbol), not a
 function the environment defines. -/
 def callEnd : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "end")) fnTyW .lvalue default) false false) fnPtrTyW
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "end")) fnTyW .lvalue default) false false []) fnPtrTyW
     .rvalue default) #[] voidFty false)
 
 def LLdRef : Linked :=
@@ -2752,10 +2745,10 @@ theorem dropped_init_refused :
     (¬ ∃ ch, LDroppedInit.ResolveOK LinkEnv.plain ch) ∧
       litInit (ex (.intConst 1)) = true ∧ litInit (ex (.addrOf (ex (.var (.global "a"))))) = true ∧
       litInit aPlus3 = false ∧
-      litInit (ex (.conv .pointerToPointer (ex (.addrOf (ex (.var (.global "base"))))) false false)) = false ∧
-      litInit (.mk (.conv .cast (.mk (.conv .cast (ex (.intConst 1)) false false) (.mk (.pointer SemTestsMainArgv.charTy) {} none) .rvalue
-        default) false false) ptrTy .rvalue default) = false ∧
-      litInit (.mk (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy .rvalue default) = true := by
+      litInit (ex (.conv .pointerToPointer (ex (.addrOf (ex (.var (.global "base"))))) false false [])) = false ∧
+      litInit (.mk (.conv .cast (.mk (.conv .cast (ex (.intConst 1)) false false []) (.mk (.pointer SemTestsMainArgv.charTy) {} none) .rvalue
+        default) false false []) ptrTy .rvalue default) = false ∧
+      litInit (.mk (.conv .nullToPointer (ex (.intConst 0)) false false []) ptrTy .rvalue default) = true := by
   refine ⟨?_, by decide, by decide, by decide, by decide, by decide, by decide⟩
   rintro ⟨ch, h⟩
   exact absurd (h.droppedInit 0 _ rfl _ (List.mem_cons_of_mem _ List.mem_cons_self) (by decide) (by decide) _ rfl
@@ -3454,7 +3447,7 @@ theorem lp'_wf : LP'.WF := by
   have hs : LP'.syms = [⟨none, "p"⟩] := by decide
   have hfd : (LP'.funDecls ⟨none, "p"⟩).isEmpty = true := by decide
   have hfD : (LP'.funDefs ⟨none, "p"⟩).isEmpty = true := by decide
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · decide
   all_goals first
     | (apply tlsNoRef_of; decide)
@@ -3547,7 +3540,7 @@ theorem weak_p_starts_null :
 /-- `main` naming the inline-only `sq` without calling it (`(void) sq;`, the
 designator decayed). -/
 def sqDecay : Ast.Expr :=
-  .mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false) fnPtrTy .rvalue default
+  .mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false []) fnPtrTy .rvalue default
 
 def mainNamesSq : FunctionDecl := mainFd { mainRet0 with body := .expr sqDecay }
 
@@ -3574,7 +3567,7 @@ def UVar (pack : Bool) : Program := unitOf #[] #[sqInl, vInl pack]
 /-- `UVar` with a `main` calling `v`. -/
 def UVarCalled (pack : Bool) : Program :=
   unitOf #[] #[sqInl, vInl pack, mainFd { mainRet0 with body := .expr (ex (.call (.mk (.conv .functionDecay
-    (.mk (.var (.global "v")) fnTy .lvalue default) false false) fnPtrTy .rvalue default) #[] mainTy false)) }]
+    (.mk (.var (.global "v")) fnTy .lvalue default) false false []) fnPtrTy .rvalue default) #[] mainTy false)) }]
 
 /-- **The body of an inline-only definition GCC emits nothing for calls
 nothing** (`directlyCalled`, `bodyDead`), so `inlineExt` does not refuse
@@ -3595,7 +3588,7 @@ theorem variadic_inline_not_caller :
 def helperInl : FunctionDecl := { sqInl (.ret (some callSq)) with symbol := "helper", name := "helper", loc := posAt 60 }
 
 def callHelper : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false)
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false [])
     fnPtrTy .rvalue default) #[] mainTy false)
 
 /-- An inline-only `sq` that only calls itself. -/
@@ -3625,7 +3618,7 @@ theorem inline_chain_dead :
 `sq` (`p.0`, at offset 35), and `static const int k2` in the inline-only
 `helper` (at offset 70; `helper` at 60). -/
 def pHelperInit : GlobalInit :=
-  { typed := .scalar (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false)
+  { typed := .scalar (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false [])
       fnPtrTy .rvalue default),
     flat := #[.addr "helper" 0] }
 
@@ -3646,13 +3639,13 @@ theorem owner_static_dead :
 
 /-- `int (*p)(void) = sq;` -/
 def pSqInit : GlobalInit :=
-  { typed := .scalar (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false)
+  { typed := .scalar (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false [])
       fnPtrTy .rvalue default),
     flat := #[.addr "sq" 0] }
 
 /-- `sq` decayed to a pointer, in a body: `p = sq` without a call. -/
 def addrSq : Ast.Expr :=
-  .mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false) fnPtrTy .rvalue default
+  .mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false []) fnPtrTy .rvalue default
 
 def pSq : GlobalVar := { gv "p" .external .definition with type := fnPtrTy, align := 8, init := some pSqInit }
 
@@ -3689,7 +3682,7 @@ theorem alias_static_init_renamed :
 def gInl : FunctionDecl := { sqInl (.ret (some (ex (.intConst 2)))) with name := "g", symbol := "g" }
 
 def callG : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "g")) fnTy .lvalue default) false false) fnPtrTy .rvalue
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "g")) fnTy .lvalue default) false false []) fnPtrTy .rvalue
     default) #[] mainTy false)
 
 /-- **The references in a copy are resolved too** (`inlineCopy`): with
@@ -3705,7 +3698,7 @@ def fWeakInlDecl : FunctionDecl :=
   { fd "f" .external .none none with type := mainTy, isInline := true, attrs := weakA }
 
 def callF : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "f")) fnTy .lvalue default) false false) fnPtrTy .rvalue
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "f")) fnTy .lvalue default) false false []) fnPtrTy .rvalue
     default) #[] mainTy false)
 
 /-- **A referenced weak inline declaration is refused too**: GCC ignores
@@ -3834,5 +3827,12 @@ theorem mix_boots (E : EnvSpec) (ch : LinkChoice) (hch : ch = allInl ∨ ch = no
   rcases hch with rfl | rfl
   all_goals
     exact ⟨(_, .run _ []), rfl, (CStep.boot (E := E) hm hs ⟨_, _, rfl, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩ .nil :)⟩
+
+/-- Rewriting a unit's references keeps the `erasedVM` marker of
+`sizeofType` and `alignofType` (lean-c-frontend#386), which the intake
+refuses (`slice.vla`), so that no linked unit loses it. -/
+theorem mapNode_keeps_erasedVM (r : RefMap) (loc : SrcPos) (t : QualType) (v : Nat) :
+    mapNode r loc (.sizeofType t v true) = .sizeofType t v true ∧
+      mapNode r loc (.alignofType t v true) = .alignofType t v true := ⟨rfl, rfl⟩
 
 end VerifiedCC.C.SemTestsLinkAttrs

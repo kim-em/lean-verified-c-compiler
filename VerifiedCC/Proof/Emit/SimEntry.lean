@@ -33,61 +33,32 @@ open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 Verifi
 
 section Grow
 
-variable {I : Image} {F : Fault → Prop}
+variable {I : Image} {F : Fault → Prop} {Av : DataAccess → Prop}
 
 theorem readBytes_one_of {m : DataMem} {x : Nat} (h : (byte m x).isSome) :
     ∃ bs, readBytes (byte m) x 1 = some bs := by
   obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp h
   exact ⟨[b], by simp [readBytes, hb]⟩
 
-section W
-variable [Kraken.Labels] [SymbolResolver] {I : Image} {F : Fault → Prop} {Q : MachineState → Prop} {s : MachineData}
-  {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects}
-
-/-- `sub rsp, n` (any resolver). -/
-theorem wp_subRsp' {n : Nat} (hp : I.canExec p)
-    (hn : ∀ d, RegRes s (s.regs.set64 .rsp (s.regs.get64 .rsp - BitVec.ofNat 64 n)) d → d.zmms = s.zmms →
-      WpF I s.dmem F Q (next d)) :
-    WpF I s.dmem F Q (Directive.interp (i64 (.sub (.reg Reg.rsp) (.imm (.int64 (Int64.ofNat n))))) s p next jmp) := by
-  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.set, Reg.interp, ConstExpr.interp!]
-  refine ⟨hp, hn _ ?_ rfl⟩
-  simp [RegRes, MachineData.setReg, Reg64s.set, Reg64s.get, Reg.base, Reg.offset, BitVec.drop, BitVec.take]
-
-/-- The stack probe (any resolver). -/
-theorem wp_probe' (hp : I.canExec p) {bs : List (BitVec 8)}
-    (hr : readBytes (byte s.dmem) (s.regs.get64 .rsp).toNat 1 = some bs)
-    (hn : ∀ st, WpF I s.dmem F Q (next { s with status := st })) :
-    WpF I s.dmem F Q (Directive.interp (i64 (w := .W8) (.cmp (.mem (Ad .rsp 0)) (.imm (.int64 0)))) s p next jmp) := by
-  simp only [i64, Directive.interp, Instr.interp, WpF, Operation.interp, Operand.interp, RegOrMem.interp,
-    MachineData.load, MachineData.set, MachineData.linear, AddrExpr.interp, Ad, ConstExpr.interp!]
-  refine ⟨hp, ?_⟩
-  rw [addr_eq _ _, addr_ofNat]
-  refine (wp_read _ _ ?_ _).mpr ?_
-  · exact (readBytes_ofNat hr (by decide)).symm ▸ rfl
-  simp only [Width.bytes, Nat.add_zero, loadInt_some hr]
-  exact hn _
-
-end W
-
 /-- `growStep k`: `rsp` decreases by `k`, the probe reads a mapped byte. -/
 theorem seq_growStep {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {k : Nat}
     (hS : Spans I pc (sized (growStep k)))
     (hm : (byte s.dmem (s.regs.get64 .rsp - BitVec.ofNat 64 k).toNat).isSome)
+    (hav : NatAv Av (s.regs.get64 .rsp - BitVec.ofNat 64 k).toNat 1)
     (hQ : ∀ d, RegEffect s d [.rsp] → d.regs.get64 .rsp = s.regs.get64 .rsp - BitVec.ofNat 64 k → Q d) :
-    SeqWp I F Q pc (sized (growStep k)) s := by
+    SeqWpA I F Av Q pc (sized (growStep k)) s := by
   letI := I.exe.labels; letI := I.exe.resolver
   have hr : (r64 .rsp : Reg .W64) = Reg.rsp := rfl
   rw [growStep, hr] at hS ⊢
-  refine SeqWp.head ?_
+  refine SeqWpA.head ?_
   refine wp_subRsp' (n := k) hS.head fun d hd hz => ?_
-  refine ⟨rfl, ?_⟩
+  refine ⟨⟨rfl, ?_⟩, trivial⟩
   obtain ⟨hdr, hdm, hdf⟩ := hd
   have hrsp : d.regs.get64 .rsp = s.regs.get64 .rsp - BitVec.ofNat 64 k := by rw [hdr, get64_set64_same]
   obtain ⟨bs, hbs⟩ := readBytes_one_of (m := d.dmem) (x := (d.regs.get64 .rsp).toNat) (by rw [hdm, hrsp]; exact hm)
   have hS2 := hS.tail
   rw [show atReg .rsp 0 = Ad .rsp 0 from atReg_eq .rsp 0] at hS2 ⊢
-  refine SeqWp.one (wp_probe' hS2.head hbs fun st => ⟨rfl, hQ _ ?_ ?_⟩)
+  refine SeqWpA.one (wp_probe' hS2.head hbs (by rw [hrsp]; exact hav) fun st => ⟨⟨rfl, hQ _ ?_ ?_⟩, trivial⟩)
   · exact ⟨fun r hr => by
       show ({ d with status := st }).regs.get64 r = _
       simp only; rw [hdr, get64_set64_other _ (by simpa using hr)], hdm, hdf,
@@ -103,9 +74,10 @@ byte of `[rsp - n, rsp)`. -/
 theorem seq_grow : ∀ (n : Nat) {Q : MachineData → Prop} {pc : Int64} {s : MachineData},
     Spans I pc (sized (grow n)) → n ≤ (s.regs.get64 .rsp).toNat →
     (∀ x, (s.regs.get64 .rsp).toNat - n ≤ x → x < (s.regs.get64 .rsp).toNat → (byte s.dmem x).isSome) →
+    (∀ x, (s.regs.get64 .rsp).toNat - n ≤ x → x < (s.regs.get64 .rsp).toNat → NatAv Av x 1) →
     (∀ d, RegEffect s d [.rsp] → d.regs.get64 .rsp = s.regs.get64 .rsp - BitVec.ofNat 64 n → Q d) →
-    SeqWp I F Q pc (sized (grow n)) s
-  | n, Q, pc, s, hS, hn, hm, hQ => by
+    SeqWpA I F Av Q pc (sized (grow n)) s
+  | n, Q, pc, s, hS, hn, hm, hav, hQ => by
     rw [grow] at hS ⊢
     split
     · rename_i hle
@@ -113,23 +85,25 @@ theorem seq_grow : ∀ (n : Nat) {Q : MachineData → Prop} {pc : Int64} {s : Ma
       split
       · rename_i h0
         subst h0
-        exact SeqWp.nil (hQ s RegEffect.rfl' (by simp))
+        exact SeqWpA.nil (hQ s RegEffect.rfl' (by simp))
       · rename_i h0
         simp only [h0, ite_false] at hS
-        refine seq_growStep hS (hm _ (by rw [bv_sub_toNat hn]; exact Nat.le_refl _) (by rw [bv_sub_toNat hn]; omega)) hQ
+        refine seq_growStep hS (hm _ (by rw [bv_sub_toNat hn]; exact Nat.le_refl _) (by rw [bv_sub_toNat hn]; omega))
+          (hav _ (by rw [bv_sub_toNat hn]; exact Nat.le_refl _) (by rw [bv_sub_toNat hn]; omega)) hQ
     · rename_i hle
       simp only [hle, dite_false] at hS
       have hg : guardSize ≤ (s.regs.get64 .rsp).toNat := by omega
-      refine SeqWp.append' (seq_growStep (Spans.split hS).1
-        (hm _ (by rw [bv_sub_toNat hg]; omega) (by rw [bv_sub_toNat hg]; unfold guardSize; omega)) fun d hd hdr => ?_)
+      refine SeqWpA.append' (seq_growStep (Spans.split hS).1
+        (hm _ (by rw [bv_sub_toNat hg]; omega) (by rw [bv_sub_toNat hg]; unfold guardSize; omega))
+        (hav _ (by rw [bv_sub_toNat hg]; omega) (by rw [bv_sub_toNat hg]; unfold guardSize; omega)) fun d hd hdr => ?_)
       refine seq_grow (n - guardSize) (Spans.split hS).2 (by rw [hdr, bv_sub_toNat hg]; omega)
         (fun x h1 h2 => by rw [hd.dmem]; rw [hdr, bv_sub_toNat hg] at h1 h2; exact hm x (by omega) (by omega))
+        (fun x h1 h2 => by rw [hdr, bv_sub_toNat hg] at h1 h2; exact hav x (by omega) (by omega))
         fun e he her => hQ e ?_ ?_
       · exact RegEffect.comp hd he (by simp) (by simp)
       · rw [her, hdr, BitVec.sub_sub, ← BitVec.ofNat_add, Nat.add_sub_cancel' (Nat.le_of_lt (Nat.lt_of_not_le hle))]
 termination_by n => n
 decreasing_by unfold guardSize at *; omega
-
 
 /-! ## The parameters into their homes -/
 
@@ -150,24 +124,30 @@ theorem seq_srcMove {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {q
   | gpr r => exact SeqWp.head (wp_mov64 hS.head ⟨rfl, h hS.tail⟩)
   | xmm r => exact seq_fromX hS h
 
+theorem noAcc_srcMove (q : ArgSrc) : NoAccDir (srcMove q) := by
+  cases q <;> simp only [srcMove] <;> noacc
+
 /-- **One parameter's move**: `rax` gets the argument register, then
 its zero-extension; the store into the home follows (`StoredHome`),
 writing no vector register. -/
 theorem seq_paramMove {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx}
     {q : (Bits × Mx.VReg) × ArgSrc} (hS : Spans I pc (sized (paramMove c q))) (hW : HomeWritable c I s q.1.2)
+    (hav : HomeAv c Av s q.1.2)
     (hQ : ∀ e, (∃ m, RegEffect s m [.rax] ∧ StoredHome c m e q.1.2 (Val.zext q.1.1 (srcVal s q.2)) ∧
       e.zmms = m.zmms) → Q e) :
-    SeqWp I F Q pc (sized (paramMove c q)) s := by
+    SeqWpA I F Av Q pc (sized (paramMove c q)) s := by
   unfold paramMove at hS ⊢
-  refine seq_srcMove hS fun hS' => ?_
-  generalize hs1 : { s with regs := s.regs.set64 .rax (srcVal s q.2) } = s1
-  have h1rax : s1.regs.get64 .rax = srcVal s q.2 := by rw [← hs1]; simp
+  refine seq_thenA (a := [srcMove q.2]) (P := fun d => d = { s with regs := s.regs.set64 .rax (srcVal s q.2) }) hS
+    (fun hS0 hK0 => SeqWp.toA_noAcc (NoAccCode.cons (noAcc_srcMove q.2) trivial)
+      (seq_srcMove (cs := []) hS0 fun _ => SeqWp.nil (hK0 _ rfl))) fun s1 hs1 hS' => ?_
+  have h1rax : s1.regs.get64 .rax = srcVal s q.2 := by rw [hs1]; simp
   have h1 : RegEffect s s1 [.rax] := by
-    rw [← hs1]; exact ⟨fun r hr' => get64_set64_other _ (by simpa using hr') _, rfl, rfl, fun _ _ => rfl⟩
-  refine seq_then (P := fun d => RegEffect s1 d [.rax] ∧ d.regs.get64 .rax = Val.zext q.1.1 (srcVal s q.2)) hS'
-    (fun hS1 hK => seq_zext hS1 fun d hd hdv => hK d ⟨hd, by rw [hdv, h1rax]⟩) fun d ⟨hd, hdv⟩ hS2 => ?_
+    rw [hs1]; exact ⟨fun r hr' => get64_set64_other _ (by simpa using hr') _, rfl, rfl, fun _ _ => rfl⟩
+  refine seq_thenA (P := fun d => RegEffect s1 d [.rax] ∧ d.regs.get64 .rax = Val.zext q.1.1 (srcVal s q.2)) hS'
+    (fun hS1 hK => seq_zextA hS1 fun d hd hdv => hK d ⟨hd, by rw [hdv, h1rax]⟩) fun d ⟨hd, hdv⟩ hS2 => ?_
   have hdm : RegEffect s d [.rax] := RegEffect.comp h1 hd (fun _ h => h) (fun _ h => h)
-  refine seq_stVZ hS2 (by decide) (hW.keep hdm (by simp)) fun e he hz => hQ e ⟨d, hdm, ?_, hz⟩
+  refine seq_stVZA hS2 (by decide) (hW.keep hdm (by simp)) (hav.keep hdm (by simp)) fun e he hz =>
+    hQ e ⟨d, hdm, ?_, hz⟩
   rw [← hdv]; exact he
 
 /-- What a parameter's register must be for the moves: an INTEGER one
@@ -188,7 +168,7 @@ argument registers (`ZKeep`), and the other homes are kept. -/
 theorem seq_params {c : FCtx} {vs : List Mx.VReg} :
     ∀ (ps : List ((Bits × Mx.VReg) × ArgSrc)) {Q : MachineData → Prop} {pc : Int64} {s : MachineData},
     Spans I pc (sized (ps.flatMap (paramMove c))) →
-    HomesFit c (s.regs.get64 .rsp) vs → FrameOk I s c.fr →
+    HomesFit c (s.regs.get64 .rsp) vs → FrameOk I s c.fr → FrameAv Av s c.fr →
     (∀ q ∈ ps, q.1.2 ∈ vs ∧ SrcOk c vs q.2) →
     (ps.map (·.1.2)).Nodup →
     (∀ d, FrameOk I d c.fr → d.df = s.df → d.regs.get64 .rsp = s.regs.get64 .rsp →
@@ -198,18 +178,20 @@ theorem seq_params {c : FCtx} {vs : List Mx.VReg} :
         x < (s.regs.get64 .rsp).toNat + c.fr.spillOff k + 8)) → byte d.dmem x = byte s.dmem x) →
       (∀ v ∈ vs, v ∉ ps.map (·.1.2) → ∀ y, HomeVal c s v y → HomeVal c d v y) →
       (∀ q ∈ ps, HomeVal c d q.1.2 (Val.zext q.1.1 (srcVal s q.2))) → ZKeep s d → Q d) →
-    SeqWp I F Q pc (sized (ps.flatMap (paramMove c))) s
-  | [], Q, pc, s, _, _, hfr, _, _, hQ =>
-    SeqWp.nil (hQ s hfr rfl rfl (fun _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ _ h => h) (by simp) (ZKeep.refl _))
-  | q :: ps, Q, pc, s, hS, hf, hfr, hq, hnd, hQ => by
+    SeqWpA I F Av Q pc (sized (ps.flatMap (paramMove c))) s
+  | [], Q, pc, s, _, _, hfr, _, _, _, hQ =>
+    SeqWpA.nil (hQ s hfr rfl rfl (fun _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ _ h => h) (by simp) (ZKeep.refl _))
+  | q :: ps, Q, pc, s, hS, hf, hfr, hFA, hq, hnd, hQ => by
     rw [List.flatMap_cons] at hS ⊢
     obtain ⟨hqv, -⟩ := hq q (by simp)
     have hnd' := List.nodup_cons.mp hnd
     have hW : HomeWritable c I s q.1.2 := fun k hk => hfr.slot (by
       have := (hf.spill _ hqv k hk).1; unfold Frame.spillOff Frame.rspOff; omega)
-    refine seq_then (P := fun e => ∃ m, RegEffect s m [.rax] ∧
+    have hav : HomeAv c Av s q.1.2 := hFA.home fun k hk => by
+      have := (hf.spill _ hqv k hk).1; unfold Frame.spillOff Frame.rspOff; omega
+    refine seq_thenA (P := fun e => ∃ m, RegEffect s m [.rax] ∧
       StoredHome c m e q.1.2 (Val.zext q.1.1 (srcVal s q.2)) ∧ e.zmms = m.zmms) hS
-      (fun hS1 hK => seq_paramMove hS1 hW hK) fun e ⟨m, hm, he, hez0⟩ hS2 => ?_
+      (fun hS1 hK => seq_paramMove hS1 hW hav hK) fun e ⟨m, hm, he, hez0⟩ hS2 => ?_
     have hez : ZKeep s e := hm.zmms.trans (ZKeep.of_eq hez0)
     have hmsp : m.regs.get64 .rsp = s.regs.get64 .rsp := hm.regs .rsp (by simp)
     have hesp : e.regs.get64 .rsp = s.regs.get64 .rsp := by rw [he.rsp (hf.safe.not_rsp hqv), hmsp]
@@ -250,7 +232,7 @@ theorem seq_params {c : FCtx} {vs : List Mx.VReg} :
         have h2 := (hf.spill v hv k' hk').1
         unfold Frame.spillOff Frame.rspOff
         omega
-    refine seq_params ps hS2 hf' hfr' (fun q' hq' => hq q' (by simp [hq'])) hnd'.2
+    refine seq_params ps hS2 hf' hfr' (hFA.keep hesp) (fun q' hq' => hq q' (by simp [hq'])) hnd'.2
       fun d h0 h1 h2 h3 h4 h5 h6 h7 => hQ d h0 (h1.trans (he.1.trans hm.df)) (h2.trans hesp) ?_ ?_ ?_ ?_
         (hez.trans h7)
     · intro r hra hr11 hr
@@ -289,23 +271,26 @@ theorem bits_bytes_pos (w : Bits) : 0 < w.bytes := by cases w <;> decide
 into the home (`StoredHome`). -/
 theorem seq_stackParamMove {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx}
     {w : Bits} {v : Mx.VReg} {n : Nat} {x : BitVec 64}
-    (hS : Spans I pc (sized (stackParamMove c w v n))) (hW : HomeWritable c I s v)
+    (hS : Spans I pc (sized (stackParamMove c w v n))) (hW : HomeWritable c I s v) (hav : HomeAv c Av s v)
     (hx : StackParam s.dmem ((s.regs.get64 .rsp).toNat + n) w x)
+    (hxa : NatAv Av ((s.regs.get64 .rsp).toNat + n) w.bytes)
     (hQ : ∀ e, (∃ m, RegEffect s m [.rcx, .rax] ∧ StoredHome c m e v x) → Q e) :
-    SeqWp I F Q pc (sized (stackParamMove c w v n)) s := by
+    SeqWpA I F Av Q pc (sized (stackParamMove c w v n)) s := by
   letI := I.exe.labels; letI := I.exe.resolver
   obtain ⟨hA, bs, hbs, rfl⟩ := hx
   have hpos := bits_bytes_pos w
   unfold stackParamMove at hS ⊢
-  refine seq_then (P := fun d => RegEffect s d [.rcx, .rax] ∧ d.regs.get64 .rax = Mx.ofBytes bs) hS
-    (fun hS1 hK => seq_then (P := fun d => RegEffect s d [.rcx] ∧
+  refine seq_thenA (P := fun d => RegEffect s d [.rcx, .rax] ∧ d.regs.get64 .rax = Mx.ofBytes bs) hS
+    (fun hS1 hK => seq_thenA (P := fun d => RegEffect s d [.rcx] ∧
         (d.regs.get64 .rcx).toNat = (s.regs.get64 .rsp).toNat + n) hS1
-      (fun hS2 hK2 => seq_leaRsp hS2 (by decide) fun st => hK2 _ ⟨RegEffect.setRegSt (by simp), by
+      (fun hS2 hK2 => seq_leaRspA hS2 (by decide) fun st => hK2 _ ⟨RegEffect.setRegSt (by simp), by
         rw [get64_set64_same]; exact rsp_add_toNat (by omega)⟩)
-      fun d ⟨hd, hdc⟩ hS3 => seq_loadAt hS3 (by rw [hdc, hd.dmem, kw_bytes]; exact hbs) fun e he hev =>
+      fun d ⟨hd, hdc⟩ hS3 => seq_loadAtA hS3 (by rw [hdc, hd.dmem, kw_bytes]; exact hbs)
+        (by rw [hdc, kw_bytes]; exact hxa) fun e he hev =>
         hK e ⟨RegEffect.comp hd he (by simp) (by simp), by
           rw [hev, ldVal_eq w bs (by rw [← kw_bytes]; exact (mapM_range_some _ _ (by rw [kw_bytes]; exact hbs)).1)]⟩)
-    fun d ⟨hd, hdv⟩ hS4 => seq_stV hS4 (by decide) (hW.keep hd (by simp)) fun e he => hQ e ⟨d, hd, by rw [← hdv]; exact he⟩
+    fun d ⟨hd, hdv⟩ hS4 => seq_stVA hS4 (by decide) (hW.keep hd (by simp)) (hav.keep hd (by simp)) fun e he =>
+      hQ e ⟨d, hd, by rw [← hdv]; exact he⟩
 
 /-- **The stack parameters' moves** (the prologue's last part): each
 parameter's home gets the value of its stack slot, `rsp + size + 8 j`
@@ -316,9 +301,10 @@ parameters' register homes, and the other homes are kept. -/
 theorem seq_stackParams {c : FCtx} {vs : List Mx.VReg} (xv : (Bits × Mx.VReg) × Nat → BitVec 64) :
     ∀ (ps : List ((Bits × Mx.VReg) × Nat)) {Q : MachineData → Prop} {pc : Int64} {s : MachineData},
     Spans I pc (sized (ps.flatMap fun q => stackParamMove c q.1.1 q.1.2 (c.fr.size + 8 * q.2))) →
-    HomesFit c (s.regs.get64 .rsp) vs → FrameOk I s c.fr →
+    HomesFit c (s.regs.get64 .rsp) vs → FrameOk I s c.fr → FrameAv Av s c.fr →
     (∀ q ∈ ps, q.1.2 ∈ vs ∧
       StackParam s.dmem ((s.regs.get64 .rsp).toNat + (c.fr.size + 8 * q.2)) q.1.1 (xv q)) →
+    (∀ q ∈ ps, NatAv Av ((s.regs.get64 .rsp).toNat + (c.fr.size + 8 * q.2)) q.1.1.bytes) →
     (ps.map (·.1.2)).Nodup →
     (∀ d, d.df = s.df → d.regs.get64 .rsp = s.regs.get64 .rsp →
       (∀ r, r ≠ .rax → r ≠ .rcx → r ≠ .r11 → (∀ q ∈ ps, ∀ S, c.a.loc q.1.2 = .reg S → r ≠ S) →
@@ -327,17 +313,19 @@ theorem seq_stackParams {c : FCtx} {vs : List Mx.VReg} (xv : (Bits × Mx.VReg) �
         x < (s.regs.get64 .rsp).toNat + c.fr.spillOff k + 8)) → byte d.dmem x = byte s.dmem x) →
       (∀ v ∈ vs, v ∉ ps.map (·.1.2) → ∀ y, HomeVal c s v y → HomeVal c d v y) →
       (∀ q ∈ ps, HomeVal c d q.1.2 (xv q)) → Q d) →
-    SeqWp I F Q pc (sized (ps.flatMap fun q => stackParamMove c q.1.1 q.1.2 (c.fr.size + 8 * q.2))) s
-  | [], Q, pc, s, _, _, _, _, _, hQ =>
-    SeqWp.nil (hQ s rfl rfl (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ _ h => h) (by simp))
-  | q :: ps, Q, pc, s, hS, hf, hfr, hq, hnd, hQ => by
+    SeqWpA I F Av Q pc (sized (ps.flatMap fun q => stackParamMove c q.1.1 q.1.2 (c.fr.size + 8 * q.2))) s
+  | [], Q, pc, s, _, _, _, _, _, _, _, hQ =>
+    SeqWpA.nil (hQ s rfl rfl (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ _ h => h) (by simp))
+  | q :: ps, Q, pc, s, hS, hf, hfr, hFA, hq, hqa, hnd, hQ => by
     rw [List.flatMap_cons] at hS ⊢
     obtain ⟨hqv, hqx⟩ := hq q (by simp)
     have hnd' := List.nodup_cons.mp hnd
     have hW : HomeWritable c I s q.1.2 := fun k hk => hfr.slot (by
       have := (hf.spill _ hqv k hk).1; unfold Frame.spillOff Frame.rspOff; omega)
-    refine seq_then (P := fun e => ∃ m, RegEffect s m [.rcx, .rax] ∧ StoredHome c m e q.1.2 (xv q)) hS
-      (fun hS1 hK => seq_stackParamMove hS1 hW hqx hK) fun e ⟨m, hm, he⟩ hS2 => ?_
+    have hav : HomeAv c Av s q.1.2 := hFA.home fun k hk => by
+      have := (hf.spill _ hqv k hk).1; unfold Frame.spillOff Frame.rspOff; omega
+    refine seq_thenA (P := fun e => ∃ m, RegEffect s m [.rcx, .rax] ∧ StoredHome c m e q.1.2 (xv q)) hS
+      (fun hS1 hK => seq_stackParamMove hS1 hW hav hqx (hqa q (by simp)) hK) fun e ⟨m, hm, he⟩ hS2 => ?_
     have hmsp : m.regs.get64 .rsp = s.regs.get64 .rsp := hm.regs .rsp (by simp)
     have hesp : e.regs.get64 .rsp = s.regs.get64 .rsp := by rw [he.rsp (hf.safe.not_rsp hqv), hmsp]
     have hf' : HomesFit c (e.regs.get64 .rsp) vs := by rw [hesp]; exact hf
@@ -390,7 +378,8 @@ theorem seq_stackParams {c : FCtx} {vs : List Mx.VReg} (xv : (Bits × Mx.VReg) �
       refine ⟨hv', by rw [hesp]; exact hA', bs, ?_, hx⟩
       rw [hesp, readBytes_congr (m' := byte s.dmem) fun i _ => hbase _ (by omega)]
       exact hbs
-    refine seq_stackParams xv ps hS2 hf' hfr' hq' hnd'.2
+    refine seq_stackParams xv ps hS2 hf' hfr' (hFA.keep hesp) hq'
+      (fun q' hq'' => by rw [hesp]; exact hqa q' (by simp [hq''])) hnd'.2
       fun d h1 h2 h3 h4 h5 h6 => hQ d (h1.trans (he.1.trans hm.df)) (h2.trans hesp) ?_ ?_ ?_ ?_
     · intro r hra hrc hr11 hr
       rw [h3 r hra hrc hr11 (fun q' hq' => hr q' (by simp [hq'])), hkeep r hra hrc hr11 (hr q (by simp))]
@@ -410,26 +399,26 @@ the save slots and the registers but `r11` are kept. -/
 theorem seq_saves (fr : Frame) :
     ∀ (sv : List (Reg64 × Nat)) {Q : MachineData → Prop} {pc : Int64} {s : MachineData},
     Spans I pc (sized (sv.flatMap fun (r, o) => stRsp (fr.rspOff o) r)) →
-    (∀ q ∈ sv, q.1 ≠ .r11) → FrameOk I s fr → (∀ q ∈ sv, fr.rspOff q.2 + 8 ≤ fr.size) →
+    (∀ q ∈ sv, q.1 ≠ .r11) → FrameOk I s fr → FrameAv Av s fr → (∀ q ∈ sv, fr.rspOff q.2 + 8 ≤ fr.size) →
     sv.Pairwise (fun q q' => fr.rspOff q.2 + 8 ≤ fr.rspOff q'.2 ∨ fr.rspOff q'.2 + 8 ≤ fr.rspOff q.2) →
     (∀ d, FrameOk I d fr → d.df = s.df → RegsKeep s d [.r11] →
       (∀ x, (∀ q ∈ sv, ¬ ((s.regs.get64 .rsp).toNat + fr.rspOff q.2 ≤ x ∧
         x < (s.regs.get64 .rsp).toNat + fr.rspOff q.2 + 8)) → byte d.dmem x = byte s.dmem x) →
       (∀ q ∈ sv, load64 d.dmem ((s.regs.get64 .rsp).toNat + fr.rspOff q.2) = some (s.regs.get64 q.1)) →
       d.zmms = s.zmms → Q d) →
-    SeqWp I F Q pc (sized (sv.flatMap fun (r, o) => stRsp (fr.rspOff o) r)) s
-  | [], Q, pc, s, _, _, hfr, _, _, hQ => SeqWp.nil (hQ s hfr rfl (RegsKeep.refl _ _) (fun _ _ => rfl) (by simp) rfl)
-  | (r, o) :: sv, Q, pc, s, hS, hr, hfr, hoff, hpw, hQ => by
+    SeqWpA I F Av Q pc (sized (sv.flatMap fun (r, o) => stRsp (fr.rspOff o) r)) s
+  | [], Q, pc, s, _, _, hfr, _, _, _, hQ => SeqWpA.nil (hQ s hfr rfl (RegsKeep.refl _ _) (fun _ _ => rfl) (by simp) rfl)
+  | (r, o) :: sv, Q, pc, s, hS, hr, hfr, hFA, hoff, hpw, hQ => by
     simp only [List.flatMap_cons] at hS ⊢
     have hr0 : r ≠ .r11 := hr (r, o) (by simp)
     have ho0 : fr.rspOff o + 8 ≤ fr.size := hoff (r, o) (by simp)
     have hA : (s.regs.get64 .rsp).toNat + fr.rspOff o + 8 ≤ 2 ^ 64 := by have := hfr.1; omega
     obtain ⟨hm, hW⟩ := hfr.slot ho0
     obtain ⟨old, hold⟩ := Option.isSome_iff_exists.mp hm
-    refine seq_then (P := fun e => RegsKeep s e [.r11] ∧ e.df = s.df ∧
+    refine seq_thenA (P := fun e => RegsKeep s e [.r11] ∧ e.df = s.df ∧
       e.dmem = Mem.storeInt s.dmem (BitVec.ofNat 64 ((s.regs.get64 .rsp).toNat + fr.rspOff o)) 8
         (s.regs.get64 r).toInt ∧ e.zmms = s.zmms) hS
-      (fun hS1 hK => seq_stRsp hS1 hr0 hold hW fun rg hrg => hK _ ⟨by
+      (fun hS1 hK => seq_stRspA hS1 hr0 hold hW (hFA.at ho0) fun rg hrg => hK _ ⟨by
         rcases hrg with rfl | rfl
         · exact RegsKeep.refl _ _
         · intro r' hr'; exact get64_set64_other _ (by simpa using hr') _, rfl, rfl, rfl⟩)
@@ -437,7 +426,8 @@ theorem seq_saves (fr : Frame) :
     have hersp : e.regs.get64 .rsp = s.regs.get64 .rsp := hek .rsp (by simp)
     have hfr' : FrameOk I e fr := hfr.keep hersp fun a ha => by rw [hem]; exact byte_storeInt8_isSome _ _ hA ha
     have hpw' := List.pairwise_cons.mp hpw
-    refine seq_saves fr sv hS2 (fun q hq => hr q (by simp [hq])) hfr' (fun q hq => hoff q (by simp [hq])) hpw'.2
+    refine seq_saves fr sv hS2 (fun q hq => hr q (by simp [hq])) hfr' (hFA.keep hersp)
+      (fun q hq => hoff q (by simp [hq])) hpw'.2
       fun d hdfr hddf hdk hdb hdl hdz => hQ d hdfr (by rw [hddf, hedf]) (hek.trans hdk) (fun x hx => ?_) ?_
         (hdz.trans hez)
     · rw [hersp] at hdb
@@ -620,9 +610,9 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
     (hRa : ∀ x, R x = false → a.reserved x = false)
     (hMA : MemAgree E h R s.data.dmem m) (hsh : MemShape E.I s.data.dmem)
     (hb : a.fn.block a.fn.entry = some b) (hent : EntryAt E s a l k stk ctl) :
-    ∃ n, OReach E.I ctl h (fun t => BodyAt E t a a.fn.entry 0 stk ctl ∧ t.data.df = s.data.df ∧
+    ∃ n, OReachIn E.I E.X.volRanges ctl h (fun t => BodyAt E t a a.fn.entry 0 stk ctl ∧ t.data.df = s.data.df ∧
       MemAgree E h R t.data.dmem m) n s := by
-  obtain ⟨rfl, rfl, hpc0, hrsp8, hpar, hstk, hhom, hrest⟩ := hent
+  obtain ⟨rfl, rfl, hpc0, hrsp8, hpar, hstk, hstkT, hhom, hrest⟩ := hent
   have hok' := hrest.frameOK
   have hV := hP.valid.of hok'
   have hok := hrest.frameOK
@@ -706,20 +696,23 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
   have hrspS : S - 8 ≤ (s.data.regs.get64 .rsp).toNat := by omega
   have hrsp1 : ((s.data.regs.get64 .rsp) - BitVec.ofNat 64 (S - 8)).toNat = a.sp := by
     rw [bv_sub_toNat hrspS]; omega
-  have hw : SeqWp E.I.base (fun _ => False)
-      (JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf (j + (sized (P ++ [leaLabel .r11 L])).length))
+  have hw : SeqWpA E.I.base (fun _ => False) (SpanAvoid E.X.volRanges)
+      (JumpWpA E.I.base (fun _ => False) (SpanAvoid E.X.volRanges)
+        (E.I.base.exe.addrOf (j + (sized (P ++ [leaLabel .r11 L])).length))
         ⟨jmpR .r11, dirSize (jmpR .r11)⟩ J) (E.I.base.exe.addrOf j) (sized (P ++ [leaLabel .r11 L])) s.data := by
     have hend : E.I.base.exe.addrOf (j + (sized (P ++ [leaLabel .r11 L])).length) =
         E.I.base.exe.addrOf j + .ofNat (codeSize (sized P)) + .ofNat (dirSize (leaLabel .r11 L)) := by
       rw [← addrOf_placed hpl2.append.1, sized_append, Int64.add_assoc, ← int64_ofNat_add]
       simp [codeSize, sized]
     rw [hend]
-    refine SeqWp.append' ?_
+    refine SeqWpA.append' ?_
     subst hPe
-    refine seq_then (P := fun d => RegEffect s.data d [.rsp] ∧
+    refine seq_thenA (P := fun d => RegEffect s.data d [.rsp] ∧
       d.regs.get64 .rsp = s.data.regs.get64 .rsp - BitVec.ofNat 64 (S - 8)) hSP
       (fun hS1 hK => seq_grow (S - 8) hS1 hrspS (fun x h1 h2 => hsh.2.1 x (by have := hin.1; omega)
-        (by have := hin.2.2.1; omega)) fun d h1 h2 => hK d ⟨h1, h2⟩) fun d1 ⟨hd1, hd1r⟩ hS2 => ?_
+        (by have := hin.2.2.1; omega))
+        (fun x h1 h2 => natAv_stack hP (by have := hin.1; omega) (by have := hin.2.2.1; omega))
+        fun d h1 h2 => hK d ⟨h1, h2⟩) fun d1 ⟨hd1, hd1r⟩ hS2 => ?_
     have hd1sp : (d1.regs.get64 .rsp).toNat = a.sp := by rw [hd1r, hrsp1]
     have hFO : FrameOk E.I.base d1 (fctx E a).fr := by
       refine ⟨by rw [hfS, hd1sp]; omega, fun x h1 h2 => ?_⟩
@@ -728,12 +721,13 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
       rw [hd1.dmem]
       exact ⟨hsh.2.1 x (by have := hin.1; omega) (by have := hin.2.2.1; omega),
         hP.stackRW x (by have := hin.1; omega) (by have := hin.2.2.1; omega)⟩
-    refine seq_then (P := fun d2 => FrameOk E.I.base d2 (fctx E a).fr ∧ d2.df = d1.df ∧ RegsKeep d1 d2 [.r11] ∧
+    refine seq_thenA (P := fun d2 => FrameOk E.I.base d2 (fctx E a).fr ∧ d2.df = d1.df ∧ RegsKeep d1 d2 [.r11] ∧
       (∀ x, (∀ q ∈ (fctx E a).fr.saves, ¬ ((d1.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff q.2 ≤ x ∧
         x < (d1.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff q.2 + 8)) → byte d2.dmem x = byte d1.dmem x) ∧
       (∀ q ∈ (fctx E a).fr.saves, load64 d2.dmem ((d1.regs.get64 .rsp).toNat + (fctx E a).fr.rspOff q.2) =
         some (d1.regs.get64 q.1)) ∧ d2.zmms = d1.zmms) hS2
       (fun hS3 hK => seq_saves (fctx E a).fr _ hS3 (fun q hq => (argRegs_allocatable (hsv q hq).2.2).2.1) hFO
+        (frameAv_at hP hok' hd1sp)
         (fun q hq => by have := hsv q hq; unfold Frame.rspOff; omega) hspw
         fun d h0 h1 h2 h3 h4 h5 => hK d ⟨h0, h1, h2, h3, h4, h5⟩) fun d2 ⟨hFO2, h2df, h2k, h2b, h2l, h2z⟩ hS4 => ?_
     have hd2r : d2.regs.get64 .rsp = d1.regs.get64 .rsp := h2k .rsp (by simp)
@@ -752,7 +746,7 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
       intro q hq
       have := hsv q hq
       unfold Frame.rspOff; rw [hd1sp, hfS]; omega
-    refine seq_then (P := fun d3 => FrameOk E.I.base d3 (fctx E a).fr ∧ d3.df = d2.df ∧
+    refine seq_thenA (P := fun d3 => FrameOk E.I.base d3 (fctx E a).fr ∧ d3.df = d2.df ∧
         d3.regs.get64 .rsp = d2.regs.get64 .rsp ∧
         (∀ r, r ≠ .rax → r ≠ .r11 → (∀ q ∈ paramSrcs a.fn.params a.fn.pflt, ∀ S,
           (fctx E a).a.loc q.1.2 = .reg S → r ≠ S) → d3.regs.get64 r = d2.regs.get64 r) ∧
@@ -763,7 +757,7 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
           HomeVal (fctx E a) d2 v y → HomeVal (fctx E a) d3 v y) ∧
         (∀ q ∈ paramSrcs a.fn.params a.fn.pflt,
           HomeVal (fctx E a) d3 q.1.2 (Val.zext q.1.1 (srcVal d2 q.2)))) hS4
-      (fun hS5 hK => seq_params (vs := a.fn.vregs) _ hS5 hhf hFO2 (fun q hq => ?_) hzip
+      (fun hS5 hK => seq_params (vs := a.fn.vregs) _ hS5 hhf hFO2 (frameAv_at hP hok' hd2sp) (fun q hq => ?_) hzip
         fun d h0 h1 h2 h3 h4 h5 h6 _ => hK d ⟨h0, h1, h2, h3, h4, h5, h6⟩)
       fun d3 ⟨hFO3, h1, h2, h3, h4, h5, h6⟩ hS6 => ?_
     · obtain ⟨j, -, hj⟩ := mem_paramSrcs.mp hq
@@ -790,8 +784,8 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
       rw [show (fun q : (Bits × Mx.VReg) × Nat => q.1.2) = (fun p : Bits × Mx.VReg => p.2) ∘ Prod.fst from rfl,
         ← List.map_map, List.zipIdx_map_fst]
       exact hnd.sublist ((stackParams_sublist _ _).map _)
-    refine seq_stackParams (vs := a.fn.vregs) (fun q => a.regs q.1.2) _ hS6 hhf3 hFO3 (fun q hq => ?_) hstknd
-      fun d k1 k2 k3 k4 k5 k6 => ?_
+    refine seq_stackParams (vs := a.fn.vregs) (fun q => a.regs q.1.2) _ hS6 hhf3 hFO3 (frameAv_at hP hok' hd3sp)
+      (fun q hq => ?_) (fun q hq => ?_) hstknd fun d k1 k2 k3 k4 k5 k6 => ?_
     · have hget := zipIdx_get hq
       obtain ⟨hA, bs, hbs, hx⟩ := hstk q.2 q.1 hget
       refine ⟨param_vreg (stackParams_mem (List.mem_of_getElem? hget)), ?_, bs, ?_, hx⟩
@@ -799,6 +793,9 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
       · rw [hd3sp, hfS, show a.sp + (S + 8 * q.2) = a.base + 8 * q.2 by omega,
           readBytes_congr (m' := byte s.data.dmem) fun i _ => habove _ (by omega)]
         exact hbs
+    · have hT := hstkT q.2 q.1 (zipIdx_get hq)
+      rw [hd3sp, hfS]
+      exact natAv_stack hP (by have := hin.1; omega) (by omega)
     -- the two kinds of parameters are apart (distinct registers)
     have hidx : ∀ q ∈ paramSrcs a.fn.params a.fn.pflt, ∀ q' ∈ (stackParams a.fn.params a.fn.pflt).zipIdx,
         q.1.2 ≠ q'.1.2 := fun q hq q' hq' =>
@@ -821,7 +818,7 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
       have := hsv q hq
       unfold Frame.rspOff at hx; rw [hd1sp, hfS] at hx
       exact hxs ⟨q.1, q.2, hq, by omega, by omega⟩
-    refine seq_jumpTo hSJ ⟨d, ⟨?_, ?_, hsr3, hbytes, ?_, ?_, ?_⟩, rfl⟩
+    refine seq_jumpToA hSJ ⟨d, ⟨?_, ?_, hsr3, hbytes, ?_, ?_, ?_⟩, rfl⟩
     · rw [k1, h1, h2df, hd1.df]
     · rw [k2, hd3sp]
     · intro r o hro
@@ -857,7 +854,7 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
       have := k6 _ hq
       rw [homeVal_iff, k2, hd3sp] at this
       exact this
-  refine ⟨_, (oreach_of_seqJump (J := J) hP.good _ _ rfl j s hpl2 hrun2 hpc hw).mono ?_ (Nat.le_refl _)⟩
+  refine ⟨_, (oreach_of_seqJumpA (J := J) hP.good _ _ rfl j s hpl2 hrun2 hpc hw).mono ?_ (Nat.le_refl _)⟩
   rintro t ⟨d, ⟨hdf, hdsp, hdk, hdb, hdl, hdp, hds⟩, rfl⟩
   have htr : ∀ r, r ≠ .r11 → (d.regs.set64 .r11 (@Kraken.label! E.I.base.exe.labels L).toBitVec).get64 r =
       d.regs.get64 r := fun r hr => get64_set64_other _ hr _
@@ -945,7 +942,7 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
     (hRa : ∀ x, R x = false → a.reserved x = false)
     (hMA : MemAgree E h R s.data.dmem m) (hsh : MemShape E.I s.data.dmem)
     (hcont : ContAt E s a l k stk ctl) :
-    ∃ n, OReach E.I ctl h (fun t => BodyAt E t a l k stk ctl ∧ t.data.df = s.data.df ∧
+    ∃ n, OReachIn E.I E.X.volRanges ctl h (fun t => BodyAt E t a l k stk ctl ∧ t.data.df = s.data.df ∧
       MemAgree E h R t.data.dmem m) n s := by
   obtain ⟨k', ret, is, t, rfl, hsite, hpc0, hsp, hretv, hhom, hrest⟩ := hcont
   obtain ⟨bb, hbb, his, htt, hcall⟩ : ∃ bb, a.fn.block l = some bb ∧ is = bb.body.drop (k' + 1) ∧ t = bb.term ∧
@@ -1039,20 +1036,25 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
       rw [hsp]
       refine ⟨readBytes_isSome fun i hi => hsh.2.1 _ (by have := hin.1; omega) (by have := hin.2.2.1; omega),
         fun x h1 h2 => hP.stackRW x (by have := hin.1; omega) (by have := hin.2.2.1; omega)⟩
-    have hw : SeqWp E.I.base (fun _ => False)
+    have hw : SeqWpA E.I.base (fun _ => False) (SpanAvoid E.X.volRanges)
         (fun e => InstrPost (fctx E a) s.data e r (Val.zext w (retVal fl s.data)))
         (E.I.base.exe.addrOf jc) (sized (callRet (fctx E a) fl (some (w, r)))) s.data := by
-      refine seq_then_stV hS (fun {Q'} hS1 hK => ?_) hhw fun e he => he
+      refine seq_then_stVA hS (fun {Q'} hS1 hK => ?_) hhw (homeAv_at hP hrest.frameOK hin hsp hr) fun e he => he
       cases fl
       · simp only [Bool.false_eq_true, ite_false, List.nil_append] at hS1 ⊢
-        exact seq_zext hS1 fun d hd hdv => hK d (hd.widen (by simp [scratchRegs])) hdv
+        exact seq_zextA hS1 fun d hd hdv => hK d (hd.widen (by simp [scratchRegs])) hdv
       · simp only [ite_true, List.singleton_append] at hS1 ⊢
-        refine seq_fromX hS1 fun hS2 => seq_zext hS2 fun d hd hdv => hK d ?_ ?_
+        refine seq_thenA (a := [fromX .rax (.xmm .mm0)])
+          (P := fun d => d = { s.data with regs := s.data.regs.set64 .rax (xlo s.data .mm0) }) hS1
+          (fun hS0 hK0 => SeqWp.toA_noAcc (NoAccCode.cons (by noacc) trivial)
+            (seq_fromX (rest := []) hS0 fun _ => SeqWp.nil (hK0 _ rfl))) fun d0 hd0 hS2 => ?_
+        subst hd0
+        refine seq_zextA hS2 fun d hd hdv => hK d ?_ ?_
         · have h1 : RegEffect s.data { s.data with regs := s.data.regs.set64 .rax (xlo s.data .mm0) } [.rax] :=
             ⟨fun r hr' => get64_set64_other _ (by simpa using hr') _, rfl, rfl, fun _ _ => rfl⟩
           exact (h1.comp hd (fun _ h => h) (fun _ h => h)).widen (by simp [scratchRegs])
         · rw [hdv]; simp [retVal]
-    refine ⟨_, (oreach_of_seqWp (ctl := ctl) (h := h) hP.good _ jc s hplX hrunX hpc hw).mono ?_ (Nat.le_refl _)⟩
+    refine ⟨_, (oreach_of_seqWpA (ctl := ctl) (h := h) hP.good _ jc s hplX hrunX hpc hw).mono ?_ (Nat.le_refl _)⟩
     rintro t ⟨htpc, hpost⟩
     have hX : a.regs r = Val.zext w (retVal fl s.data) := hretv w r rfl
     have hrsp : t.data.regs.get64 .rsp = s.data.regs.get64 .rsp := hpost.rsp hfit.safe hr
@@ -1097,10 +1099,10 @@ variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap} {σ : Type}
 
 /-- **A run to states that are `EvI` of the same source state is `EvI`**,
 with an invariant `Inv` of the open process's states kept by its steps. -/
-theorem evI_of_oreach (hq : ∀ {l}, Quiet l → LblBy EM l []) {Inv : Open.OState → Prop}
+theorem evI_of_oreach {R : List (Nat × Nat)} (hq : ∀ {l}, QuietIn R l → LblBy EM l []) {Inv : Open.OState → Prop}
     (hInv : ∀ t l t', Inv t → Open.Step I t l t' → Inv t')
     {Q : MachineState → Prop} (hQ : ∀ t, Q t → Inv (.run t ctl h) → EvI EM (Open.lts I) S M s₀ (.run t ctl h)) :
-    ∀ {n : Nat} {t : MachineState}, OReach I ctl h Q n t → Inv (.run t ctl h) →
+    ∀ {n : Nat} {t : MachineState}, OReachIn I R ctl h Q n t → Inv (.run t ctl h) →
       EvI EM (Open.lts I) S M s₀ (.run t ctl h)
   | _, _, .done hq', hi => hQ _ hq' hi
   | _, t, .step h₁ h₂ h₃, hi => by
@@ -1157,8 +1159,8 @@ theorem entryCont_of_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : Par
   · obtain ⟨hk0, hl, -⟩ := id hent
     subst hk0; subst hl
     obtain ⟨n, hr⟩ := entry_reach hP hI hPF hRa hMA hsh hb hent
-    exact evI_of_oreach (fun h => ECtx.quiet hP.quietVol h) (fun t l t' => hSh t l t') key hr hi
+    exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key hr hi
   · obtain ⟨n, hr⟩ := cont_reach hP hRa hMA hsh hcont
-    exact evI_of_oreach (fun h => ECtx.quiet hP.quietVol h) (fun t l t' => hSh t l t') key hr hi
+    exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key hr hi
 
 end VerifiedCC.Proof.Emit

@@ -10,7 +10,8 @@ sections 2.1 and 2.5; `Opt.TEq`, section 2.3; the witness plan, section
 2.1; and the compile-time cap calculator, `scripts/compile_caps.py`,
 section 5), PR 1b-ii-c (totality over any schedule, section 2.4) and
 PR 1c (#863: constant folding, M1, the first pass of the schedule; section
-3.3, *M1*); the rest has not (section 8). It fixes
+3.3, *M1*) and M2 (#1024: SSA of the non-floating temporaries and the
+SSA value lemma, no code change; section 2.3); the rest has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -69,12 +70,15 @@ PR named in section 8. Lean names are provisional until that PR.
 ```
  Lc.Unit
    │  linearise, then ssa                         (milestone 7: Compile.middle)
+   │  (Cfg.prune between them, milestone 9: identity on static units)
    ▼
  Cfg.Unit, block memory (SSA construction's output; section 2.3)
    │  ── Cfg passes (section 2), by level ──       new: Compile/Opt/*.lean, Proof/Opt/*
    │     each Cfg → Cfg, proved on Cfg.lts:
    │     constant folding, slot promotion, SCCP, DCE, GVN, LICM, inlining, …
-   │  checkLinearised (ShapeExtra, progExtra)       unchanged, after the last pass
+   │  Cfg.prune                                     milestone 9, after the last pass
+   │  checkLinearised (B.ready, for x86-64          after the second prune
+   │    ShapeExtra; then progExtra; then DynOk.checkUnit)
    │  (memory bridge: a proof step between the two semantics, no code)
    ▼
  Cfg.Unit, flat memory
@@ -139,11 +143,17 @@ violation, holds when no model-only failure is reachable.
   construction's lemmas are stated over it, and it is the schedule's
   input; since PR 1b-ii-a the bridge is stated over the units after the
   passes, `middles`, section 2.1).
-  `checkLinearised` stays where it is, after the last pass, so its two
-  rows in `docs/COMPLETENESS.md` (8 and 9) stay, and totality owes their
-  checks through every pass (section 2.4). PR 1 updates those rows'
-  stage (`Opt.run o (ssa (linearise lc))`) and proof references (the
-  passes' preservation lemmas).
+  `checkLinearised` stays where it is, after the last pass and
+  milestone 9's second prune (`Cfg.prune`, docs/design/VLA.md section
+  4.3; a first prune runs between linearisation and SSA), so its rows in
+  `docs/COMPLETENESS.md` stay and totality owes their checks through
+  every pass (section 2.4): `B.ready` (row 8; x86-64's `ShapeExtra`),
+  `progExtra` (row 9), and, since milestone 9's PR 1c, the dynamic
+  slots' discipline `DynOk.checkUnit` (row 9a), discharged on x86-64
+  from `ShapeExtra`, which admits no dynamic form
+  (`checkUnit_of_shapeExtra`). PR 1 updated rows 8 and 9's stage
+  (`Opt.run o (ssa (linearise lc))`) and proof references (the passes'
+  preservation lemmas).
 * **F2. The optimisation level is part of `Opts`.** PLAN.md asks that
   `-O0` run no optional optimisation, and that the driver accept `-O`,
   `-O1` and `-O2` (docs/DRIVER.md, *Code generation, recorded in `Codegen`*). Before PR 1a the
@@ -388,17 +398,24 @@ exact forms:
   `(r, addr)` of symbols `r` that `g` does not define (no function and
   no object definition with that reference, linkage included; an object
   declaration is not a definition) with a direct call (`call` key) or a
-  named address (`sym` key) in `Refs g`: on the supported PLT path, a
+  named address (`sym` key) in `Refs g`, or with the pair among the
+  unit's import witnesses (`(r, call)` or `(r, addr)` in `g.imports`,
+  which `Cfg.prune` records for the references only removed blocks made,
+  milestone 9's PR 1c; docs/design/VLA.md section 4.3): on the supported PLT path, a
   direct call's relocation is what gives a shared-library function its
   PLT entry, which an address use need not (a direct call beside a
   foreign GOT use of the same function, which gives `.plt.got`, is the
   linker restriction of LINKING.md, not this path).
-  `foreignCallB` decides the `call` kind (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
+  `foreignCallB` decides the `call` kind, both sources included
+  (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
   key it witnesses and its site;
-* `noSsa : P.needsSsa = false`: `Cfg.SsaInt` is M2's, and until M2 adds
-  it to `Some`, no pass may set `needsSsa`;
+* `keepsSsa : ∀ g, Pre g → Cfg.SsaInt g → Cfg.SsaInt (P.unit g)`, since
+  M2 (it replaced `noSsa : P.needsSsa = false`): every pass keeps SSA of
+  the non-floating temporaries, including one that does not set
+  `needsSsa`;
 * `correct`, for every link's units `gs` with `Pre` of each, `Start gs m₀`
-  and `Some gs gs'` (an inductive with `keep` and `apply` for each unit),
+  and `Some gs gs'` (an inductive with `keep` and `apply` for each unit;
+  `apply` takes `P.needsSsa = true → Cfg.SsaInt g` of the unit, since M2),
   with the conclusion
   `Opt.Refines (ModelOnly gs) (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])`
   (`ModelOnly gs`, the classification below, since PR 1b-ii-b).
@@ -428,8 +445,8 @@ step into one from a state reachable from `s` is taken from a state `MO`
 marks. `Opt.Refines.refines` gives `Sem.Refines`, `Opt.Refines.refl`
 holds, and `Opt.Refines.trans` composes two links under the premise on
 the last source only. `Opt.run_refines` (and `runOn_refines`, for any
-list of passes meeting the contract) takes `Pre` of every input unit and
-`Start` of the input units, and concludes, for units each at its own
+list of passes meeting the contract) takes `Pre` and, since M2,
+`Cfg.SsaInt` of every input unit and `Start` of the input units, and concludes, for units each at its own
 level, `Pre` of every output unit, `Sem.Refines` unconditionally,
 and `Opt.Refines (ModelOnly gs)` under `NoModelOnly` of the input, for
 `gs` the input units. The main
@@ -466,8 +483,11 @@ falsify the premise), deliberately: signed
 a conservative choice of the list), every failure an indeterminate
 operand causes (an independent listed failure beside one, `x + (1 / 0)`,
 stays genuine)
-(`c17-147`, the C99-only `c17-127`, the lost fragments of `c17-143` and
-`c17-144`, and `c17-146`'s indeterminate member read), restriction 2's passing or returning of an
+(`c17-147`, the C99-only `c17-127`, and `c17-146`'s indeterminate member
+read; since C2a of #267's indeterminate-read fix, `c17-143` and
+`c17-144` no longer make the resolved character value of a dead
+pointer's fragment indeterminate, though an invalid `_Bool` byte can
+fail at the load, 6.2.6.1p5), restriction 2's passing or returning of an
 indeterminate value or a dangling pointer, every memory, pointer and
 call failure for another reason, and placement failures (`allocUB`,
 `callInUB`). `genuine_step` checks the list is sound against
@@ -518,7 +538,8 @@ emission), the layout and the data image (from the emitted, placed and
 loaded objects of the post-pass units, whose frames and placement a body
 edit can change). Header equality does not transport those. `Pre` of each pass input is `pre_middle`
 (from `Lc.Ok`, with positive slot sizes read from `progExtra` after the
-passes through the headers), `Opt.Start` is `Main.start_of_initRel`
+passes through the headers), `Cfg.SsaInt` of each is `ssaInt_passInputs`
+(`ssaInt_middle`, from `Lc.Ok`, since M2), `Opt.Start` is `Main.start_of_initRel`
 (from the bridge's `InitRel` and `C.InitMem.noOther`), and the bridge's
 `FreshAllocs'` is `freshAllocs_of_slotDisc` of `Pre.slots`. The
 composition's files (`Main/Compose.lean`, `Main/Start*.lean`,
@@ -636,7 +657,13 @@ function, and the unit-wide
 obligations on symbols and calls stay as stated.
 
 **Imports are kept.** The reverse inclusion matters too, for foreign
-symbols. The linked-image check requires each foreign function that
+symbols. The contract's guarantee (`Pass.Correct.imports`) is over the
+union `Opt.Foreign g`: each pair the input's blocks refer to or the
+unit's import witnesses record survives in one of the two (an output
+that keeps a recorded witness meets it for that pair even if it drops
+the pair's block references). Keeping a block reference is the witness
+plan's stronger check, below: it requires each designated reference
+whether or not the field also records the pair. The linked-image check requires each foreign function that
 `CUnit.foreignOf` selects, and GNU `ld` makes no PLT entry for a
 symbol no object of the link uses, so a pass that deleted the link's last
 call to a shared-library function (SCCP removing `if (0) putchar(65)`) could
@@ -646,11 +673,19 @@ keeps at least one reference to every foreign symbol its input refers to
 instructions and terminators reference that the unit does not define and
 the kind of that reference, such as a direct call, which a PLT link
 needs; decided per unit), one witness per pair. (A reference linearisation already discarded, after a
-`return`, is outside it.) It is checked on the whole candidate output, not removal by
+`return`, is outside it.) Since milestone 9's prune (docs/design/VLA.md
+section 4.3), `Opt.Foreign g` also counts the unit's import witnesses
+(`Cfg.Unit.imports`), which a prune records for the pairs only removed
+blocks referred to. The field keeps them: every pass carries it
+unchanged (`Pass.unit_imports`). The plan's domain is the blocks'
+references alone (`Opt.ForeignRef g`, a predicate that does not read the
+field): a recorded pair with no remaining reference has no site and is
+not in the plan, and a recorded pair that some block still refers to is
+in `ForeignRef g` and gets its first site in the plan as usual. It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
 must compose: `prep g` computes once from the input unit `g` a witness
-plan, one designated reference for each pair of `Opt.Foreign g`, which
+plan, one designated reference for each pair of `Opt.ForeignRef g`, which
 every function's `run` receives, and a candidate for `f`
 is accepted only if it keeps every designated reference in `f`. The
 accepted functions then compose into a unit that keeps every foreign
@@ -659,14 +694,16 @@ whose emitted references were all removed, this obligation is relaxed
 with it. *As implemented (PR 1b-ii-b, 2026-12-19;
 `Compile/Opt/Plan.lean`, `Proof/Opt/Plan.lean`):* `Opt.planOf g` keeps the
 first site, in the order of the functions, blocks and positions, of each
-pair of `Opt.Foreign g`; a site is a block's label and a position in its
+pair of `Opt.ForeignRef g`; a site is a block's label and a position in its
 body (its length for the terminator), and a witness holds in a function
 when the function has a reference of the witness's key at its site
 (`Witness.holds`, membership in `funcWitnesses`). `UnitCtx.ofUnit g` is
 the context with the plan as a hash set, `keepsPlan plan f f'` the check
 (`keepsPlan_holds` its soundness), `plan_complete` the plan's
-completeness, and `imports_of_keeps` the `imports` field of a pass that
-keeps the headers and commits only bodies that keep the plan. Both are
+completeness (over `ForeignRef`), and `imports_of_keeps` the `imports`
+field of a pass that keeps the headers and commits only bodies that keep
+the plan: `importsRef_of_keeps` for the references' pairs, and
+`Pass.unit_imports` for the import witnesses. Both are
 linear in the unit's or the two functions' size, up to the hash sets'
 expected constant time: `planOf` enumerates the unit's sites once, and
 `keepsPlan` those of `f` once and, only when `f` holds a designated
@@ -994,8 +1031,10 @@ reachability audit checks that compiler code is reached only through it
 or an allowed check). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs, following the compiler's pass schedule for
-the selected options: lowering, `checkLowered`, linearisation, SSA
-construction, each middle-end pass, `checkLinearised`, selection, each `Mx` pass, allocation with destruction (`prepare`), placement
+the selected options: lowering, `checkLowered`, linearisation, the
+prune after it (`prune:linearised`), SSA construction, each middle-end
+pass, the prune after the passes (`prune:middle`), `checkLinearised`,
+selection, each `Mx` pass, allocation with destruction (`prepare`), placement
 and emission, each timed, each pass with its checks. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
 which keeps `--time-report`'s aggregate stages (docs/BENCHMARKS.md).
@@ -1061,9 +1100,10 @@ SSA of the non-floating temporaries (`Cfg.SsaInt`), which M2 proves of
 the construction's output (`Ssa.construct_ssa` needs `FloatSsa`, which
 the pipeline does not establish), together with the facts SSA gives.
 The framework's part is the `needsSsa` premise (section 2.1), which
-`Some` takes only of the units the pass transforms: `Opt.run`
-discharges it for each pass that sets it, on each unit whose level runs
-that pass, from preservation facts of the passes that unit ran before it.
+`Some` takes only of the units the pass transforms: the schedule's
+proof (`runOn_refines`, `Opt.run_refines`) discharges it for each pass
+that sets it, on each unit whose level runs that pass, from the
+preservation facts of the passes that unit ran before it (`runOn_ssaInt`).
 From M2 on, every pass also keeps `SsaInt` of its output; the floats
 slice establishes `FloatSsa` and from then every pass keeps full SSA,
 as PLAN.md's SSA middle end asks (neither selection's nor allocation's
@@ -1072,6 +1112,59 @@ correctness); an `Mx` pass before allocation keeps single
 definitions and dominance at each reachable use (within a block,
 definition before use) likewise, where its input has them; M2's PR states those facts and their exact
 hypotheses.
+
+*As implemented (M2, #1024).* `Cfg.SsaInt g` (`IR/Cfg/Ssa.lean`) is, for
+each function, `Cfg.Ssa`'s conditions with the one-definition and
+dominance clauses restricted to the temporaries with `x.1.isFlt =
+false`. SSA construction gives it from `Cfg.Ok` and distinct block
+parameters, with no `FloatSsa` premise (`Proof.Ssa.construct_ssaInt`),
+so the middle end's output has it (`Proof.Opt.ssaInt_middle`, from
+`Lc.Ok`). `runOn_refines` and `Opt.run_refines` take it of every input
+unit, and `runOn_ssaInt` carries it through the passes a unit runs
+(each pass's `keepsSsa`, given `Pre`), which discharges `Some`'s premise
+at each pass; `Main/Compose.lean` supplies it (`ssaInt_passInputs`).
+Constant folding keeps it: a rewrite of a function's expressions
+(`mapFunc k`) keeps its labels, block parameters, destinations and edge
+targets, so its definition sites, paths and dominance, and a rewriter
+that reads no temporary its input did not (`VarsSub`, `exprVars_foldE`)
+adds no use (`Proof/Opt/MapSsa.lean`, `ssaIntF_map`).
+
+The SSA value lemma (`Proof.Ssa.ssa_value_at`, `Proof/Ssa/Value.lean`)
+is stated at an execution's points. `Track gs E m₀ c pts` holds when an
+execution from `(.wait [] m₀, [])` reaches `c`. `pts` lists the points
+of its activations, as `adv` computes them step by step: the running
+activation's first, then each suspended caller's, at its call; the list
+is empty in a terminal state (undefined behaviour, a breach, termination,
+a trap). A point is a block label and a position.
+
+For units all in `Cfg.SsaInt`, suppose the state runs an activation `a`
+at point `(l, i)`. Then:
+
+* `l` is a reachable block of `a.fn`, and `i` is at most the block's
+  length;
+* the remaining instructions and terminator are that block's, from
+  position `i`;
+* every equation in scope holds there:
+  `e.eval (a.ctx gs) a.temps = some (a.temps ⟨t, x⟩)`. The first premise,
+  `Eqn a.fn x e l' j`: the equation's
+  instruction at position `j` of block `l'` is `set x e`, with `x`
+  non-floating, every temporary `e` reads non-floating, and no `.slot`
+  in `e` (`noSlot`). Its definition strictly precedes the point
+  (`Scope`, the second premise): `l' = l ∧ j < i`, or `l' ≠ l` and `l'`
+  dominates `l`.
+
+A pass's proof that tracks the point it analyses in its own simulation
+takes it from `at_step`, and must show that its own cursor agrees with
+the points `adv` computes (two executions can reach one state at
+different points). `ssa_value` is the corollary for a reachable
+state at some point.
+
+A slot address is excluded because a slot's instance changes within an
+activation: `Step.alloc` rebinds a fixed-size automatic slot on reentry
+into its block (C17 6.2.4p6), and `Step.dynAlloc` a variable-length one
+on executing its declaration (6.2.4p7). Floating temporaries are excluded because
+construction does not rename them. The proof is the invariant `At` of
+a state with its points, which also covers each suspended caller.
 
 ### 2.4 Totality
 
@@ -1301,8 +1394,9 @@ items below were found while reviewing this design. Each named PR
 states and proves it, or answers it; none changes the framework except
 the first pass with a residual certificate shape check (F6's
 internal-error result), a pass adding a startup fact to `Opt.Start`
-(derived from `C.InitMem`, section 2.1), and
-M9's header and slot-reference generalisation (F7, section 2.1).
+(derived from `C.InitMem`, section 2.1),
+M9's header and slot-reference generalisation (F7, section 2.1), and
+M2's SSA premise and `keepsSsa` obligation (section 2.3).
 
 * **PR 1, its measurement script** (ruling of the coordinator): the
   measurement mechanics (aggregation, ties and inconclusive timings,
@@ -1489,10 +1583,12 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **B3**: one target step against two source steps; no substitution
   into edge arguments; before B2 it is emitted with the present `cmov`
   sequence.
-* **M2**: the SSA value lemma's exact hypotheses (non-floating
-  destination and operands, no `.slot`, strictly after the definition),
-  and `SsaInt` preserved by every pass once M2 lands, including passes
-  that never consume it.
+* **M2** (done, #1024; section 2.3, *As implemented*): the SSA value
+  lemma's exact hypotheses (`Cfg.SsaInt` of every linked unit; a
+  non-floating destination, every temporary read non-floating, no
+  `.slot`, the definition strictly before a reachable point of the
+  execution), and `SsaInt` preserved by every pass on inputs with `Pre`
+  (`keepsSsa`), including passes that never consume it.
 * **M3**: writable slots only; parameter slots loaded once in a
   predecessor-free prologue; effect-free promoted loads; write-backs at
   calls and frees reproducing the source's bytes; the temporary related

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Prune.Pipeline
 import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Proof.Linearise.Corresp
 import VerifiedCC.Proof.Lower.SymsUnique
@@ -86,7 +87,8 @@ SSA construction's (`Ssa.correct`) are `Cfg.Ok` of each linearised unit
 and its blocks' distinct parameters (`Linearise.noParams`). The passes'
 (`Opt.run_refines`) are `Opt.Pre` of each of the middle end's units
 (`pre_passInputs`: `Proof.Opt.pre_middle` from `Lc.Ok` and `progExtra`'s
-slot sizes through the headers) and the startup facts `Opt.Start`
+slot sizes through the headers), `Cfg.SsaInt` of each of them
+(`ssaInt_passInputs`: `Proof.Opt.ssaInt_middle`, from `Lc.Ok`) and the startup facts `Opt.Start`
 (`start_of_initRel`, from `InitRel` and `C.InitMem`). The
 bridge's premises (`Bridge.Correct`, lane C), on the units after the
 passes, are `Bridge.ProgOk`
@@ -294,6 +296,13 @@ theorem pre_passInputs {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit}
   intro p hp'
   obtain ⟨u, U, hU, rfl⟩ := mem_passInputs hp'
   exact pre_middle_of hp hU
+
+/-- `Cfg.SsaInt` of the passes' inputs of a pipeline (`passInputs`). -/
+theorem ssaInt_passInputs {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) : ∀ p ∈ passInputs (units.map (·.1)) lcs, Cfg.SsaInt p.2 := by
+  intro p hp'
+  obtain ⟨u, U, hU, rfl⟩ := mem_passInputs hp'
+  exact Proof.Opt.ssaInt_middle (hp.2.2.2.2.1 U (List.mem_of_getElem? hU))
 
 /-- `Pre` of the units after the passes (`Proof.Opt.pre_middleAt`). -/
 theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
@@ -571,9 +580,10 @@ theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipelin
 
 /-! ### The volatile ranges of the lowered units
 
-The emission proof, the layout's well-formedness and the startup memory
-are general in the link's volatile ranges (`Open.volRangesOf`, which
-`X64.Emit.layout` takes as its `vols`), except for the facts below. Each
+The emission proof is general in the link's volatile ranges
+(`Open.volRangesOf`, which `X64.Emit.layout` takes as its `vols`); the
+layout's well-formedness and the startup memory are too, except for the
+facts below. Each
 is stated generally, and proved today from the lowering's refusal of
 every volatile object of static storage duration (`Proof.Iface.vols_of`,
 `global_noVol`), which makes the ranges empty. Volatile part (c), c-2,
@@ -584,17 +594,6 @@ theorem ifaceOf_vols {units : List (Opts × Ast.Program)} {lcs objs} (hp : Pipel
     (ifaceOf .x86_64_linux units).vols = [] := by
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   exact Proof.Iface.vols_of hl _
-
-/-- **The emission proof's one emptiness premise** (`Proof.Emit.Placed.quietVol`):
-the link of the lowered units has no volatile range. It stands for the
-label-avoidance threading c-2 owes (issue #998): every access an
-ordinary instruction makes touches no volatile range, threaded through
-`WpF` and `OReach` at every machine-memory site of the emission proof
-(about 300 uses across 25 files of Proof/Emit). -/
-theorem volRanges_lower {units : List (Opts × Ast.Program)} {lcs objs} (hp : Pipeline units lcs objs)
-    (L : Link.Linked) (st : Link.Linked.Stack) :
-    Open.volRangesOf L st (ifaceOf .x86_64_linux units) = [] := by
-  simp [Open.volRangesOf, ifaceOf_vols hp]
 
 set_option linter.unusedVariables false in
 /-- **The layout's volatile bytes lie in the units' objects**
@@ -616,7 +615,8 @@ theorem vols_in {prof : Link.Profile} {units : List (Opts × Ast.Program)} {lcs 
     ∀ x, (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).volB x = true →
       ∃ s n a, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) ∧
         (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a ∧ a ≤ x ∧ x < a + n :=
-  fun x h => absurd h (by rw [Bridge.FlatLayout.volB_nil (volRanges_lower hp L st)]; decide)
+  fun x h => absurd h (by rw [Bridge.FlatLayout.volB_nil
+    (show Open.volRangesOf L st (ifaceOf .x86_64_linux units) = [] by simp [Open.volRangesOf, ifaceOf_vols hp])]; decide)
 
 set_option linter.unusedVariables false in
 /-- **The layout's volatile bytes are the startup blocks' volatile bytes**
@@ -641,7 +641,8 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
       m₀.blocks b = some blk → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a →
       i < blk.size → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).volB (a + i) = true →
       C.VolHit blk.volatile i 1 :=
-  fun _ _ _ _ _ _ _ _ _ h => absurd h (by rw [Bridge.FlatLayout.volB_nil (volRanges_lower hp L st)]; decide)
+  fun _ _ _ _ _ _ _ _ _ h => absurd h (by rw [Bridge.FlatLayout.volB_nil
+    (show Open.volRangesOf L st (ifaceOf .x86_64_linux units) = [] by simp [Open.volRangesOf, ifaceOf_vols hp])]; decide)
 
 /-- **`Lower.correct`, proved** (lane A, `Proof.Lower.correct`, with no
 hypothesis), for `Lc.lts` started in `(.wait [] m₀, [])`: a theorem,
@@ -693,7 +694,8 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
       obtain ⟨m', hm', rfl⟩ := List.mem_map.mp hm
       exact Proof.Destruct.prepare_ok (hms m' hm')
     have hE := Proof.Emit.emitCorrect prof _ _ _ objs bases foreign envRet L st (ifaceOf .x86_64_linux units) s₀ (emit_of_pipeline hp).1 hmx
-      (fun _ _ f _ => X64.place_valid f) (emit_of_pipeline hp).2 hb hbs hf hl hld hI (volRanges_lower hp L st)
+      (fun _ _ f _ => X64.place_valid f) (emit_of_pipeline hp).2 hb hbs hf hl hld hI
+      (fun x h1 h2 => hWF.volB_stack (Nat.le_trans (Nat.sub_le _ _) h1) h2)
     have hlok : ∀ g ∈ lcs.map linearise, Cfg.Ok g := fun g hg => by
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq)
     have hlnd : ∀ g ∈ lcs.map linearise, ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := fun g hg => by
@@ -707,7 +709,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     have hst : Proof.Opt.Start ((passInputs (units.map (·.1)) lcs).map (·.2)) (pin .x86_64_linux units L m₀) := by
       rw [passInputs_snd]; exact start_of_initRel hrel (fun b hb => hm₀.noOther b hb)
     have hrun := (Proof.Opt.run_refines (passInputs (units.map (·.1)) lcs) E (pin .x86_64_linux units L m₀)
-      (pre_passInputs hp) hst).2.1
+      (pre_passInputs hp) (ssaInt_passInputs hp) hst).2.1
     rw [passInputs_run, passInputs_snd] at hrun
     have hssa := Proof.Ssa.correct (lcs.map linearise) E hlok hlnd (pin .x86_64_linux units L m₀)
     rw [← map_middle] at hssa

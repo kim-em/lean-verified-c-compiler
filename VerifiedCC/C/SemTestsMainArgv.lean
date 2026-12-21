@@ -286,7 +286,7 @@ theorem LAV_wf : (LAV).WF := by
   have hod : (LAV).objDefs ⟨none, "main"⟩ = [] := rfl
   have hf : (LAV).funDecls ⟨none, "main"⟩ = [(0, avMain)] := rfl
   have hfd : (LAV).funDefs ⟨none, "main"⟩ = [(0, avMain, avBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   case refine_13 =>
     intro u P hP g hg
     rcases u with _ | u <;> simp [LAV] at hP
@@ -499,7 +499,7 @@ def charLv : Ast.Expr := .mk (.deref (ex (.intConst 0)) false) charTy .lvalue de
 
 /-- The lvalue conversion of `argv[0][2]`, past the object of the string
 `"a"` (its two bytes: `'a'` and the null character). -/
-def oobRead : RExpr := .op (.conv .lvalue charLv false false) charTy [.loc (.blk 1 2) []]
+def oobRead : RExpr := .op (.conv .lvalue charLv false false []) charTy [.loc (.blk 1 2) []]
 
 /-- Reading `argv[0][2]` is undefined (C17 6.5.6p8, 6.5.3.2p4): the load
 has no step, and the redex is in the slice (`Step.exprUB`). -/

@@ -88,7 +88,8 @@ Statement expressions:
   `stmt_expr_local` (an object gets a new block, bound for the body and
   ended with the value),
   `stmt_expr_value` (the value fills it after the objects end, without
-  its footprint), `stmt_expr_no_leak` (`i++ + ({ +i; })` is defined),
+  its footprint), `stmt_expr_no_leak` (`i++ + ({ +i; })`, hand-built, is defined; the
+  frontend folds `({ +i; })` to `i`),
   `stmt_expr_lvalue`, `stmt_expr_lvalue_resolved` (the object as
   `Mem.norm` resolves it), `stmt_expr_own_lvalue_stuck` (an lvalue of its own
   object: refused), `stmt_expr_volatile_lvalue_stuck` (a volatile
@@ -365,7 +366,7 @@ theorem lit_both_picks (a b : Ast.Expr) (hb : convAtWrite b = false) :
 
 /-- A value with the frontend's implicit conversion as if by assignment
 to `int`, of `x`. -/
-def cvI (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false) intTy .rvalue default
+def cvI (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false []) intTy .rvalue default
 
 /-- **A converted value is picked only first** (`convAtWrite`): in
 `(int[2]){a, x}`, with `x` a `double`, the implicit conversion of `x`
@@ -462,7 +463,7 @@ range's two elements a store of the same expression term, at the same
 source position (here both are `iR`), and `++i` its own. The pinned
 frontend instead holds `i` in a `__range.N` temporary, since its
 decision 56 (`frontend_lit_range_shared`). -/
-def iR : Ast.Expr := ex (.conv .lvalue (.mk (.var (.local "i")) intTy .lvalue default) false false)
+def iR : Ast.Expr := ex (.conv .lvalue (.mk (.var (.local "i")) intTy .lvalue default) false false [])
 def incI : Ast.Expr := ex (.incDec true true (.mk (.var (.local "i")) intTy .lvalue default) (.signed 32) intTy false)
 def int3Ty : QualType := .mk (.array intTy (.fixed 3)) {} none
 def rngSteps : Array InitStep := #[.store #[.element 0] iR, .store #[.element 1] iR, .store #[.element 2] incI]
@@ -594,7 +595,7 @@ def yOf (e : Ast.Expr) : Ast.Expr := .mk (.member e 0 2) SemTestsStructs.longTy 
 theorem lit_zero_conflicts_alias (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
     (m : Mem) (le : Ast.Expr) :
     Step LS E log (.expr (.op plusNode intTy
-        [.op (.conv .lvalue (yOf le) false false) SemTestsStructs.longTy
+        [.op (.conv .lvalue (yOf le) false false []) SemTestsStructs.longTy
           [.op (.member le 0 2) SemTestsStructs.longTy [.op (litN #[.store #[.member 0 2] seven]) ptTy
             [.val .void (byteWrites 0 4 4), op1 ptTy]]],
         .val (.int 0) [⟨false, 0, 4, 4, false, false, false, .plain⟩]]) c k (actOf ptTy) stk m) none .wrong :=
@@ -858,7 +859,7 @@ def rangeT : Ast.Expr := .mk (.var (.local "__range.1")) intTy .lvalue default
 
 theorem lit_range_temp_stuck (v : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red (XL int2Ty) (litSrc int2Ty #[.store #[.element 0] (ex (.assign rangeT v)),
-      .store #[.element 1] (ex (.conv .lvalue rangeT false false))]) m r' m' := by
+      .store #[.element 1] (ex (.conv .lvalue rangeT false false []))]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | unfold hk => cases hk

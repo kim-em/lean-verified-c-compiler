@@ -830,9 +830,10 @@ where the classifier does (docs/design/ABI-MATCH.md):
   parameters would be refused by the foreign arity gate either way); and
   a call out through a foreign variadic prototype that satisfies that
   gate, `int v(double, ...)`, with the `double` named first and 22
-  trailing INTEGER arguments (23 in all; a trailing `double` would be
-  refused as a trailing floating argument, and the fixed parameter's
-  conversion is not the trailing promotion, C17 6.5.2.2p7), which tests
+  trailing INTEGER arguments (23 in all; the fixed parameter's
+  conversion is not the trailing promotion, C17 6.5.2.2p7; when this
+  case was written a trailing `double` was refused, and since #868 it
+  fits both counts too), which tests
   the outgoing-call check alone, since the prototype's fixed signature
   passes a total count too. All are compiled through the intake before
   their ABI is checked. A mutation that reverts either check to the
@@ -981,14 +982,22 @@ The design:
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
   Since S2b2b the emitter sets `%al` before every call to the number of
   its SSE arguments (`Frame.alSet`: `xor eax, eax` for none), an exact
-  and so valid bound (psABI 3.5.7, `AlOk`). The shipped slice's calls of
-  variadic functions pass integer and pointer arguments only (floating
-  types are refused, `Slice.checkFunType`, and trailing floating
-  arguments whatever the flag, `Slice.checkVaArgs`). Under the internal
-  floats flag the intake admits a variadic call with a floating named
-  argument (`int g(double, ...)` called as `g(0.25, 1)`), whose `%al`
-  counts that named SSE argument.
-  Variadic definitions stay rejected (`Slice.checkFunction`).
+  and so valid bound (psABI 3.5.7, `AlOk`). With the floats flag, which
+  the shipped intake pins on since S3b, a variadic call may pass a
+  floating named argument (`int g(double, ...)` called as `g(0.25, 1)`)
+  and, since #868, `double` trailing arguments (`printf("%f", x)`; a
+  `float` one reaches the call promoted to `double`,
+  `Slice.checkVaArgTy`), at most eight SSE ones in all, and its `%al`
+  counts both.
+  Variadic definitions stay rejected (`Slice.checkFunction`). The C
+  semantics lays out variadic SSE arguments in a variadic definition's
+  register save area, and past the eight vector registers in its
+  overflow area (named SSE parameters only set the initial cursors:
+  register-passed ones advance `fp_offset` by 16 each, stack-passed ones
+  `overflow_arg_area` by 8 each, `vaFixed`),
+  since Quake Q4-1 (`vaClass`, `fp_offset`, `Red.vaArgSse`,
+  `Red.vaArgSseOvf`;
+  docs/C-SEMANTICS.md, *Variadic functions*), ahead of the compiler.
 
 ## 9. The compiler
 
@@ -2718,8 +2727,10 @@ it to be closed.
    refused for every element type, `Slice.rowsOnPath`, `slice.init`),
    pointers to floating types, qualified floating types, the run-time
    floating builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; `<math.h>`'s
-   `fabs` and `sqrt` are ordinary external calls), floating trailing
-   arguments of a variadic call (`Slice.checkVaArgs`), and, in a unit
+   `fabs` and `sqrt` are ordinary external calls), at S3b floating
+   trailing arguments of a variadic call (`Slice.checkVaArgs`; since
+   #868 a `double` one, a promoted `float` included, is admitted, section
+   8), and, in a unit
    the frontend elaborates, a file-scope `#pragma STDC FENV_ACCESS` (C17
    7.6.1; `slice.fenv`) and any `#pragma` in a function body
    (`slice.pragma`, as `<math.h>`'s `FENV_ROUND FE_DYNAMIC`). A
@@ -2980,3 +2991,59 @@ test.
   those conversions.
   *Ruling: widen the text*, with no refusal. `c17-143`'s sentence on
   pointers to floating types is updated too.
+
+## 18. Qualified floating types (#870): as built
+
+Status: **as built**, 2026-12-21, against `main` at `cd3ad8e84`.
+
+**The trusted change (`VerifiedCCSpec/Frontend/Slice.lean` only).** A
+floating scalar (`QualType.flt?`), element or pointee (`QualType.elem?`)
+and an array's floating element (`QualType.object?`) take the slice's
+qualifiers, `sliceQuals` (`const` and `restrict`, not `volatile`, no
+alignment of an aligned typedef), in place of `plainQuals`. This is how
+the integer types already take them: `const double` has `double`'s kind,
+as `const int` has `int`'s slice type. C17 6.2.5p26 gives the qualified
+and unqualified versions the same representation and alignment. The
+diagnostics of `checkTy` and `checkObjTy` lose their "unqualified" clause,
+and the doc comments change with them. No other trusted text changes:
+`Typed.lean` reads floating types only through `flt?`, the C semantics
+reads `const` from the declared type (`C.objKind`, `C.localKind`: a
+modification is undefined, 6.7.3p6), and `Correctness.lean` is
+unchanged. The statement-deps goldens of the statements whose closures
+hold `flt?` move.
+
+**Still refused:**
+- `volatile` floating types (#1004, with the volatile series);
+- a `const` member of any type, a floating one included (`Slice.memberOk`,
+  docs/design/SLICES.md, *Writability*);
+- `long double`.
+
+**Decision-72 audit.** No admitted case is less defined than C17:
+- a store to a `const` object is undefined in both. The frontend refuses
+  a store through a `const` lvalue (6.5.16p2), and a store through a cast
+  pointer to an object defined `const` has no step in the semantics
+  (`objKind`);
+- a read of an automatic `const double` without an initialiser is
+  `c17-147`'s class, as for an unqualified one;
+- the qualification conversions of pointers to floating types, which add
+  `const` implicitly or remove it by a cast, are the integer pointees'
+  (`ptrToPtrConv`, docs/design/SLICES.md).
+
+**Untrusted.** `Proof/WellTyped/Types.lean`'s `flt_parts` and `flt_quals`
+conclude `sliceQuals` of the qualifiers in place of `q.quals = {}`, and
+`good_float`, `good_of_flt`, `flt_notVolatile` and their callers follow.
+Nothing in the lowering, selection or emission changed. The backend
+already lowered a `const double` (`styOf?` is by `CType`).
+
+**Tests.**
+- `IntakeTests`: the #870 guards flip, with positive neighbours (a
+  `const double *restrict` read, `const` locals, parameters and static
+  tables) and negative ones (`volatile`, `const volatile`, an aligned
+  floating typedef, a `const double` member). `flt_quals_slice` pins the
+  four functions, and the mutation blocks `fl870-*` are killed by it.
+- `tests/intake/accept/float-quals.c`, with its gcc-built component in
+  `accept-env` and a fixed `float-quals.stdout`, is run at the default
+  level and at `-O1`.
+- The tracker's `floats` demo is now `dprint.c`, refused for a `double`
+  passed as a trailing argument of `printf` (#868, PR #946). `dnorm.c`
+  compiles, and is in `LEAN_OK`.
