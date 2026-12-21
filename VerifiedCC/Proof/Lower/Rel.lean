@@ -12,6 +12,7 @@ import VerifiedCC.Proof.Lower.ScopeObjs
 import VerifiedCC.Proof.Lower.FunBlocks
 import VerifiedCC.Proof.Lower.NoVol
 import VerifiedCC.Proof.Lower.VolAccess
+import VerifiedCC.Proof.Lower.DesigMem
 
 /-!
 # The overall relation of `Lower.correct`
@@ -183,6 +184,16 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   supplies the `NoVolHit` premise of `Lc`'s ordinary accesses
   (`NoVolMem.hit`); their other premises are discharged as before. -/
   novol : ∀ m, memOf s = some m → NoVolMem m
+  /-- D1: every declared block has no volatile bit or a declared type
+  with a volatile part (`VolDeclOK`, `Desig.lean`). -/
+  vdecl : ∀ m, memOf s = some m → VolDeclOK m
+  /-- Each symbol's block keeps the declared type the initial memory
+  gave it (`GlobalTys`). -/
+  globalTys : ∀ m, memOf s = some m → GlobalTys (srcL ps) m
+  /-- The blocks of the scopes, of the objects being initialised and of
+  the activations' locals have no volatile bit (`StateLocals`,
+  `DesigMem.lean`). -/
+  locals : StateLocals s
 
 /-- `InvAt` without the floats slice. -/
 abbrev Inv := InvAt false

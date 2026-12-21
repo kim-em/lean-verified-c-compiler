@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.Rel
+import VerifiedCC.Proof.Lower.DesigStep
 import VerifiedCC.Proof.Lower.FrameAt
 import VerifiedCC.Proof.CStep.Placed
 import VerifiedCC.Proof.CStep.RetMem
@@ -507,12 +507,15 @@ theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log
 /-- The invariants after a C step, given the positive sizes of its
 memory's live objects and that no block has a volatile bit
 (`NoVolMem`). -/
-theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
+theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {s s' : C.State} {l}
+    (hst : C.Step (srcL ps) E log s l s')
     (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) (hnv : ∀ m, memOf s' = some m → NoVolMem m) :
     InvAt fl ps s' :=
   ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
     stateObjs_step hst hinv.objs, funBlocks_step (fun hd => Progress.def_noVariadic hU hd) hst hinv,
-    hnv⟩
+    hnv, volDeclOK_step hV (fun hd => Progress.def_noVariadic hU hd) hst hinv hinv.vdecl,
+    globalTys_step hV (fun hd => Progress.def_noVariadic hU hd) hst hinv hinv.globalTys,
+    stateLocals_step hV (fun hd => Progress.def_noVariadic hU hd) hst hinv hinv.locals⟩
 
 theorem wait_memOK {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl ps (.wait stk m)) :
     Progress.MemOKAt fl (srcL ps) m [] stk := hinv.1
@@ -652,7 +655,7 @@ theorem envIdle_step {i stk m stk' m' f args hist rt dst K a'}
 
 /-- The environment makes operations during a call: as its contract
 allows, at the calling unit's edition, or C's environment breaks it. -/
-theorem envStep_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' f args hist rt dst K a' ops m₁}
+theorem envStep_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i stk m stk' m' f args hist rt dst K a' ops m₁}
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m))
     (hinv : InvAt fl ps (.wait stk m)) (hops : m'.EnvOps (E.area log) ops m₁) :
     MatchedAt EM ps us fl E log (.wait stk m) (some (.envStep ops))
@@ -667,14 +670,14 @@ theorem envStep_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' f arg
     have hst := C.Step.envStep (L := srcL ps) (E := E) (log := log) (rt := rt₀) (e := e) (c := c) (k := k) (a := a)
       (stk := stk₀) ha (hm.envOps hops)
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (.cons (.pending hf hr) hs₀) (fun r => hdc r) (memEq_withExt _ _), ?_⟩)⟩
-    exact InvAt.step hU hst hinv (fun m₂ h₂ => by
+    exact InvAt.step hU hV hst hinv (fun m₂ h₂ => by
       cases h₂; exact objPos_envOps (hm.envOps hops) (wait_objPos hinv)) fun m₂ h₂ => by
       cases h₂; exact noVolMem_envOps (hm.envOps hops) (hinv.novol _ rfl)
 
 /-- The environment terminates the process, or, where its contract at
 the pending call's edition forbids that (`C.ContractOK`, which `Lc` does
 not check), C's environment breaks its contract (`C.Step.envBad`). -/
-theorem exit_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' st ops m₁}
+theorem exit_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i stk m stk' m' st ops m₁}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
     (hops : m'.EnvOps (E.area log) ops m₁) :
     MatchedAt EM ps us fl E log (.wait stk m) (some (.exit st ops)) .halted := by
@@ -684,11 +687,11 @@ theorem exit_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' st ops m
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hm.envOps hops, hc⟩), .inr (.inl rfl)⟩
     have hst := C.Step.exit (L := srcL ps) hc (hm.envOps hops)
-    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
+    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hV hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
 
 /-- The environment aborts the process, or breaks its contract in C, as
 `exit_step`. -/
-theorem abort_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' ops m₁}
+theorem abort_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i stk m stk' m' ops m₁}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
     (hops : m'.EnvOps (E.area log) ops m₁) :
     MatchedAt EM ps us fl E log (.wait stk m) (some (.abort ops)) .halted := by
@@ -698,7 +701,7 @@ theorem abort_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' ops m�
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hm.envOps hops, hc⟩), .inr (.inl rfl)⟩
     have hst := C.Step.abort (L := srcL ps) hc (hm.envOps hops)
-    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
+    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hV hst hinv (fun _ h => by cases h) fun _ h => by cases h⟩)⟩
 
 /-- A suspended frame of the progress invariant has its call hole. -/
 theorem pending_hole {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
@@ -713,7 +716,7 @@ suspended expression's hole; the expression match resumes
 (`ResumesExt`). Where the call's contract, at the calling unit's edition,
 does not allow the response (`C.ContractOK`, which `Lc` does not check),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
-theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesExt EM)
+theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesExt EM)
     {i stk m stk' m' f args hist rt' dst K a' r ops m₁ m₂ v}
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
     (hinv : InvAt fl ps (.wait stk m))
@@ -721,7 +724,7 @@ theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesExt EM)
     MatchedAt EM ps us fl E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂) := by
   cases hms with
   | wait hs hdc hm =>
-    obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, hA, hX, hV, hsusp⟩, rt₀, rfl, hr, hs₀⟩ := hs.pending
+    obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, hA, hX, hXv, hsusp⟩, rt₀, rfl, hr, hs₀⟩ := hs.pending
     obtain ⟨fp, hplug⟩ := pending_hole (wait_memOK hinv)
     obtain ⟨e₀, hpl₀⟩ := hplug (.val v fp.settleCall)
     obtain ⟨e', hpl⟩ := hpl₀.plugRet
@@ -737,11 +740,11 @@ theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesExt EM)
         fun ⟨m₃, v₃, h₃⟩ => hno _ _ _ (by rw [← retTyR_nonAtomic hr]; exact h₃)⟩))⟩⟩, .inr (.inl rfl)⟩
     have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops' (by rw [retTyR_nonAtomic hr]; exact hv') hpl
       (fun h => hbr ((retBreach_withExt _ _ _).1 h))
-    refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX hV
+    refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX hXv
       (hres X e c k a dst _ _ a' rt₀ fp e' v _ _ hsusp hpl (map_abiOf_ty rt₀ rt.ty ▸ retVal_ofAbiRet hv)
         (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (memEq_withExt _ _))
       (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
-    exact InvAt.step hU hst hinv (fun m₃ h₃ => by
+    exact InvAt.step hU hV hst hinv (fun m₃ h₃ => by
         cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))) fun m₃ h₃ => by
         cases h₃; exact noVolMem_ofAbiRet hv' (noVolMem_envOps hops' (hinv.novol _ rfl))
 
@@ -764,7 +767,7 @@ activations, and the function bodies with their continuations, match.
 Where the contract of the pending call (or the top-level caller's)
 forbids the call (`C.ContractOK`, which `Lc` checks only at top level),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
-theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
+theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops lo top u fn m₁ m₂ vs σ' m₃ bs}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
@@ -800,7 +803,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt 
     refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
       (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
       (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
-    exact InvAt.step hU hst hinv (fun m₄ h₄ => by
+    exact InvAt.step hU hV hst hinv (fun m₄ h₄ => by
       cases h₄
       exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv)))) fun m₄ h₄ => by
       cases h₄
@@ -845,18 +848,18 @@ theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
 
 /-- **The environment's steps.** Every step of a matching `Lc` state in
 which the environment has control is matched. -/
-theorem wait_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
+theorem wait_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     (hres : ResumesExt EM) {i stk m stk' m' l t'}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt EM ps us fl E log (.wait stk m) l t' := by
   cases h with
-  | extRet hops hv hbr => exact extRet_step hU hres hms hinv hops hv hbr
-  | callIn _ ht hops hv hb hbr => exact callIn_step hU hl hD hms hinv ht hops hv hb hbr
+  | extRet hops hv hbr => exact extRet_step hU hV hres hms hinv hops hv hbr
+  | callIn _ ht hops hv hb hbr => exact callIn_step hU hV hl hD hms hinv ht hops hv hb hbr
   | callInUB _ ht hops hv hno hbr => exact callInUB_step hl hD hms ht hops hv hno hbr
-  | exit_ _ hops => exact exit_step hU hms hinv hops
-  | abort _ hops => exact abort_step hU hms hinv hops
+  | exit_ _ hops => exact exit_step hU hV hms hinv hops
+  | abort _ hops => exact abort_step hU hV hms hinv hops
   | envIdle => exact envIdle_step hms hinv
-  | envStep hops => exact envStep_step hU hms hinv hops
+  | envStep hops => exact envStep_step hU hV hms hinv hops
   | envBad hv => exact envBad_step hl hD hms hv
 
 end VerifiedCC.Proof.Lower
