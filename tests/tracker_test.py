@@ -282,6 +282,23 @@ check("compile_cmd: every compiler gets -std=gnu17",
                                            root="scripts/tracker/classics", srcs=["fib.c"]),
                                       None, "/c").compile_cmd("cc", "-O1", "a.c", "a.o"))
 
+
+def level_refused(spec_, br_):
+    try:
+        collect.Program(spec_, br_, "/c")
+        return None
+    except SystemExit as e:
+        return str(e)
+
+
+ol_br_ = types.SimpleNamespace(WORKLOADS=[dict(name="w", record="repo", srcs=["a.c"], defs=["-DN=1", "-O3"])],
+                               build_id=lambda w: "b", resolve=lambda s: "/r/" + s)
+ol_ = [level_refused(dict(name="t", title="t", kind="classic", record="repo", root="scripts/tracker/classics",
+                          srcs=["fib.c"], defs=["-O2"]), None),
+       level_refused(dict(name="t", title="t", kind="classic", bench=["w"]), ol_br_)]
+check("collect: a level in defs, a row's or its bench workload's, is refused",
+      all(x_ is not None and "the optimisation level '-O" in x_ for x_ in ol_))
+
 # --- generate.py: classification ----------------------------------------------
 ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
 check("classify: slice.stmt-expr and a refused statement expression are gnu-ext",

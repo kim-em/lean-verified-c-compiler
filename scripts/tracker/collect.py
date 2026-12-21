@@ -884,12 +884,6 @@ class Program:
             if bad:
                 raise SystemExit(f"collect: {self.name}: give '{bad[0]}' joined to its operand, in the spelling "
                                  "lean-cc quotes (-DN, --sysroot=V, -Wp,X; REWRITTEN_OPTIONS)")
-            # A level in defs comes after the column's and overrides it: the
-            # results would be shown under a level they were not built at.
-            lv = [d for d in self.defs if re.fullmatch(r"-O.*", d)]
-            if lv:
-                raise SystemExit(f"collect: {self.name}: defs give the optimisation level '{lv[0]}', which would"
-                                 " override the level each result is shown under")
             self.flags_str = False
             self.libs = list(spec.get("libs", []))
             self.link = bool(spec.get("link", False))
@@ -902,6 +896,13 @@ class Program:
             # The files the generation step reads (relative to root),
             # linked on the program page.
             self.gen_inputs = [os.path.join(root, s) for s in spec.get("gen_inputs", [])]
+        # A level in defs (a row's or its workload's) comes after the
+        # column's and overrides it: the results would be shown under a level
+        # they were not built at.
+        lv = [d for d in self.defs if re.fullmatch(r"-O.*", d)]
+        if lv:
+            raise SystemExit(f"collect: {self.name}: defs give the optimisation level '{lv[0]}', which would"
+                             " override the level each result is shown under")
         # What is measured (docs/TRACKER.md, What the runtimes measure): the
         # repository's files a run reads or a driver embeds as data
         # (`inputs`), and, for a row run through a driver of ours

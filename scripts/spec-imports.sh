@@ -43,8 +43,11 @@ done <<<"$pkgs"
 [ "${#dep_args[@]}" -gt 0 ] || { echo "spec-imports: lake-manifest.json lists no package" >&2; exit 2; }
 own_arg="--own=.lake/build/lib/lean:VerifiedCCSpec"
 status=0
-mapfile -t files < <(spec_files)
-[ "${#files[@]}" -gt 0 ] || { echo "spec-imports: no file under VerifiedCCSpec/" >&2; exit 2; }
+# find's status checked (a process substitution's is lost): a directory
+# it cannot read is a refusal, not a shorter list.
+list=$(spec_files) || { echo "spec-imports: cannot list VerifiedCCSpec/" >&2; exit 2; }
+[ -n "$list" ] || { echo "spec-imports: no file under VerifiedCCSpec/" >&2; exit 2; }
+mapfile -t files <<< "$list"
 mods=(VerifiedCCSpec)
 for f in "${files[@]}"; do mods+=("$(mod_of "$f")"); done
 LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" >/dev/null 2>&1 || { echo "spec-imports: the specification does not build" >&2; exit 2; }
