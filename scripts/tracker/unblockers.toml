@@ -738,9 +738,21 @@ code = "slice.expr"
 match = "only direct calls"
 unblocker = "fn-ptr"
 
+# A structure assignment out of place (Slice.checkAggPlaced) is
+# aggregates. Its message names "a volatile read" among the operands it
+# refuses, so it comes before the slice.expr volatile rule below.
 [[rule]]
 code = "slice.expr"
-match = "__builtin|builtin"
+match = "^a structure assignment inside a larger expression"
+unblocker = "aggregates"
+
+# The slice.expr builtin refusals this rule takes name the builtin
+# (__builtin_memcpy) or are the floating builtins' (the varargs builtins'
+# go to varargs-defs, above); the bare word "builtin" in another message
+# (the structure assignment's, above) is not one.
+[[rule]]
+code = "slice.expr"
+match = "__builtin_|^the floating builtins\\b"
 unblocker = "builtins"
 
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
