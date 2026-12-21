@@ -19,8 +19,9 @@ mapfile -t files < <(git ls-files '*.lean') || { echo "audit: cannot list files"
 status=0
 python3 -I scripts/audit_source.py "${files[@]}" || status=1
 # Module names of every tracked library module (not the audit scripts,
-# nor the scripts tests/driver/*.sh run with `lean --run`, which are not
-# modules of any library; the textual check above covers both).
+# nor the scripts tests/driver/*.sh run with `lean --run`, nor bench/'s
+# hand-built harnesses (bench/linkwith), which are not
+# modules of any library; the textual check above covers them all).
 # The roots of the other executables (lakefile.toml's lean_exe entries
 # besides lean-cc's Driver.Main) each define their own top-level `main`,
 # which one environment cannot hold twice, so each is audited in an
@@ -30,7 +31,7 @@ mapfile -t exes < <(awk '/^\[\[/ { e = ($0 == "[[lean_exe]]") } e && $1 == "root
 mods=(); solo=()
 for f in "${files[@]}"; do
   case "$f" in
-    scripts/* | tests/driver/*) continue ;;
+    scripts/* | tests/driver/* | bench/*) continue ;;
     tests/lean/*) m=${f#tests/lean/}; m=${m%.lean}; m=${m//\//.} ;;
     *) m=${f%.lean}; m=${m//\//.} ;;
   esac
