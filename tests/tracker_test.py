@@ -423,7 +423,10 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.type", ty_.format("array of array of long double")) == ["unsupported", "aggregates"]
       and ca_("slice.type", ty_.format("pointer to const array of int")) == ["aggregates"]
       and ca_("slice.type", ty_.format("array of int")) == ["aggregates"]
-      and ca_("slice.type", ty_.format("aligned(16) float")) == ["attributes", "floats"]
+      and ca_("slice.type", ty_.format("aligned(16) float")) == ["attributes"]
+      # Codex #1016 round 3: a qualifier the slice refuses, not the floating type
+      and ca_("slice.type", ty_.format("const volatile double")) == ["volatile"]
+      and ca_("slice.type", ty_.format("const aligned(16) double")) == ["attributes"]
       and ca_("slice.type", ty_.format("aligned(16) pointer to a function type")) == ["attributes", "fn-ptr"]
       and ca_("slice.type", ty_.format("pointer to long double")) == ["unsupported"]
       # Codex #653 round 1: a row of a two-dimensional array passed to

@@ -424,9 +424,12 @@ type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 also = true
 
+# Since #870 a floating type refused at the intake is refused for its
+# volatile qualifier or its GNU alignment, not for being floating: such a
+# type adds 'volatile' or 'attributes' (below), not 'floats'.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+type = "^(?!.*\\b(volatile|aligned)\\b).*(?<!long )\\b(float|double)\\b(?! _Complex)"
 unblocker = "floats"
 also = true
 
