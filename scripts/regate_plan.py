@@ -1673,7 +1673,7 @@ def selftest_repo(scratch, check):
            plan(h_tx, m_x)["areas"] == "driver" and plan(h_solo, m_x)["areas"] == "none" and not at(m_x)[0])
     m_xu = auto("m-xu", *tool("lake build Xtra\n"))
     check("plan: closure_auto: the same line unlisted widens the area to every module",
-          plan(h_solo, m_xu)["areas"] == "driver" and at(m_xu)[0] and at(m_xu)[3] == ["lake build Xtra"])
+          plan(h_solo, m_xu)["areas"] == wide("driver", "intake,driver") and at(m_xu)[0] and at(m_xu)[3] == ["lake build Xtra"])
     m_xr = auto("m-xr", *tool("lake build Xtra\n", "target:Xtra"), run=False)
     check("plan: closure_auto: run.sh's line naming a script that holds a trigger word, unlisted, widens",
           at(m_xr)[0] and at(m_xr)[3] == [RUN_LINE])
@@ -1728,7 +1728,7 @@ def selftest_repo(scratch, check):
                                      ("a script the revision lacks", "script:tests/nope.sh"))):
         check(f"plan: closure_auto: an edge {label} widens", at(auto(f"m-edge{k}", *tool("lake build Xtra\n", ed)))[0])
     m_nol = branch("m-nol", {"tests/tool.sh": "lake build Xtra\n", LINES: None})
-    check(f"plan: closure_auto: no {LINES} at the revision widens", at(m_nol)[0] and plan(h_solo, m_nol)["areas"] == "driver")
+    check(f"plan: closure_auto: no {LINES} at the revision widens", at(m_nol)[0] and plan(h_solo, m_nol)["areas"] == wide("driver", "intake,driver"))
     # tests/run.sh's blocks: another area's block is blank for this one.
     m_ib = auto("m-ib", {RUNSH: PLANT_RUNSH.replace("echo intake 1", "lake build Xtra")}, {})
     pcheck("plan: closure_auto: an unlisted line in another area's block does not widen this one",
