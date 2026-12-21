@@ -220,8 +220,8 @@ def qtrip : Ast.Expr := conv (conv (conv addrUi vdPtrTy) cvdPtrTy) cptrIntTy
 def ucVoid : Ast.Expr := conv (conv addrUi vdPtrTy) ucPtrTy
 
 theorem qual_void_trip_designation :
-    ¬ VolTouch XU (some (.mk (.deref qtrip true) cintTy .lvalue default)) (cB XU 16 SemTestsVolatile.uTy) 0 4 (fun _ => 255) ∧
-      ¬ VolTouch XU (some (.mk (.deref ucVoid true) ucharTy .lvalue default)) (cB XU 16 SemTestsVolatile.uTy) 0 1 (fun _ => 255) ∧
+    ¬ VolTouch XU (some (.mk (.deref qtrip true) cintTy .lvalue default)) (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (.mk (.deref ucVoid true) ucharTy .lvalue default)) (SemTestsVolatile.vB 16) 0 1 (fun _ => 255) ∧
       addrObj qtrip = some ui ∧ addrObj ucVoid = some ui := by
   refine ⟨fun h => ?_, fun h => ?_, rfl, rfl⟩ <;>
   · rcases h with h | h
@@ -243,10 +243,10 @@ def ctripAddr : Ast.Expr :=
 `*(int *)(unsigned char *)&u.i` is `u.i`, and so is a copy from it; so
 are they with a `+ 0` or a `&*` at the character pointer. -/
 theorem char_trip_designation :
-    ¬ VolTouch XU (some (.mk (.deref ctrip true) intTy .lvalue default)) (cB XU 16 SemTestsVolatile.uTy) 0 4 (fun _ => 255) ∧ addrObj ctrip = some ui ∧
-      ¬ VolTouch XU (some (.mk (.deref ctripAdd0 true) intTy .lvalue default)) (cB XU 16 SemTestsVolatile.uTy) 0 4 (fun _ => 255) ∧
+    ¬ VolTouch XU (some (.mk (.deref ctrip true) intTy .lvalue default)) (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧ addrObj ctrip = some ui ∧
+      ¬ VolTouch XU (some (.mk (.deref ctripAdd0 true) intTy .lvalue default)) (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧
       addrObj ctripAdd0 = some ui ∧
-      ¬ VolTouch XU (some (.mk (.deref ctripAddr true) intTy .lvalue default)) (cB XU 16 SemTestsVolatile.uTy) 0 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (.mk (.deref ctripAddr true) intTy .lvalue default)) (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧
       addrObj ctripAddr = some ui := by
   refine ⟨fun h => ?_, rfl, fun h => ?_, rfl, fun h => ?_, rfl⟩ <;>
   · rcases h with h | h
@@ -261,8 +261,8 @@ value is its right operand's): `*(0, &u.i)` is `u.i`, as `*&u.i` is, and
 so is a copy from it: neither touches the bytes `u.v` shares with
 `u.i`. -/
 theorem comma_designation :
-    ¬ VolTouch XU (some (.mk (.deref commaUi true) intTy .lvalue default)) (cB XU 16 SemTestsVolatile.uTy) 0 4 (fun _ => 255) ∧
-      ¬ VolTouch XU (some (.mk (.deref addrUi true) intTy .lvalue default)) (cB XU 16 SemTestsVolatile.uTy) 0 4 (fun _ => 255) ∧
+    ¬ VolTouch XU (some (.mk (.deref commaUi true) intTy .lvalue default)) (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (.mk (.deref addrUi true) intTy .lvalue default)) (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧
       addrObj commaUi = some ui ∧ addrObj commaUi = addrObj addrUi := by
   refine ⟨fun h => ?_, fun h => ?_, rfl, rfl⟩ <;>
   · rcases h with h | h
@@ -322,8 +322,8 @@ def intOfUS : Ast.Expr := conv (.mk (.addrOf uS) (.mk (.pointer fsTy) {} none) .
 `u.s.x`, which is not volatile, though `u.v` shares its bytes; a copy
 from `(int *)&u.s` copies from `u.s`. -/
 theorem first_member_designation :
-    ¬ VolTouch Xfs (some (.mk (.deref intOfUS true) intTy .lvalue default)) (cB Xfs 4 fsuTy) 0 4 (fun _ => 255) ∧
-      ¬ VolTouch Xfs (some uSx) (cB Xfs 4 fsuTy) 0 4 (fun _ => 255) ∧ addrObj intOfUS = some uS := by
+    ¬ VolTouch Xfs (some (.mk (.deref intOfUS true) intTy .lvalue default)) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) ∧
+      ¬ VolTouch Xfs (some uSx) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) ∧ addrObj intOfUS = some uS := by
   refine ⟨fun h => ?_, fun h => ?_, rfl⟩ <;>
   · rcases h with h | h
     · cases h
@@ -366,11 +366,11 @@ is judged by the block's bits, and so is one from `(union fsu *)&u.s`,
 which may point to an enclosing or an inner object (the intake refuses
 the union). -/
 theorem first_member_deref_back :
-    ¬ VolTouch Xfs (some (.mk (.deref intOfDerefUS true) intTy .lvalue default)) (cB Xfs 4 fsuTy) 0 4 (fun _ => 255) ∧
-      ¬ VolTouch Xfs (some backUSx) (cB Xfs 4 fsuTy) 0 4 (fun _ => 255) ∧
-      ¬ VolTouch Xfs (some back2USx) (cB Xfs 4 fsuTy) 0 4 (fun _ => 255) ∧
-      ¬ VolTouch Xfs (some back3USx) (cB Xfs 4 fsuTy) 0 4 (fun _ => 255) ∧
-      ¬ VolTouch Xfs (some fsOfCU) (cB Xfs 4 fsuTy) 0 4 (fun _ => 255) ∧ addrObj intOfDerefUS = some uS ∧
+    ¬ VolTouch Xfs (some (.mk (.deref intOfDerefUS true) intTy .lvalue default)) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) ∧
+      ¬ VolTouch Xfs (some backUSx) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) ∧
+      ¬ VolTouch Xfs (some back2USx) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) ∧
+      ¬ VolTouch Xfs (some back3USx) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) ∧
+      ¬ VolTouch Xfs (some fsOfCU) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) ∧ addrObj intOfDerefUS = some uS ∧
       addrObj (conv (.mk (.addrOf uSx) ptrTy .rvalue default) (.mk (.pointer fsTy) {} none)) = none ∧
       addrObj (conv (.mk (.addrOf uS) (.mk (.pointer fsTy) {} none) .rvalue default) (.mk (.pointer fsuTy) {} none)) = none ∧
       addrObj (conv (conv (.mk (.addrOf uS) (.mk (.pointer fsTy) {} none) .rvalue default)
@@ -388,7 +388,7 @@ def back0USx : Ast.Expr :=
 
 /-- **So through `+ 0`** (6.5.6p8: `&u.s + 0` is `&u.s`):
 `((union fsu *)(&u.s + 0))->s.x` is `u.s.x`, and touches nothing. -/
-theorem first_member_add0_back : ¬ VolTouch Xfs (some back0USx) (cB Xfs 4 fsuTy) 0 4 (fun _ => 255) := by
+theorem first_member_add0_back : ¬ VolTouch Xfs (some back0USx) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -445,9 +445,9 @@ bit-field is no member that a pointer points to, 6.7.2.1p12):
 `(union fsu *)u.a` names no object (`addrObjP`: another structure or
 union may enclose `u.a[0]` or be inside it). -/
 theorem first_member_decay_zero_width :
-    ¬ VolTouch (Xfa faTy) (some intOfUa) (cB (Xfa faTy) 8 faTy) 0 4 (fun _ => 255) ∧
-      ¬ VolTouch (Xfa faTy) (some intOfUa1) (cB (Xfa faTy) 8 faTy) 4 4 (fun _ => 255) ∧
-      ¬ VolTouch (Xfa zbuTy) (some intOfZbS) (cB (Xfa zbuTy) 4 zbuTy) 0 4 (fun _ => 255) ∧
+    ¬ VolTouch (Xfa faTy) (some intOfUa) (SemTestsVolatile.vB 8) 0 4 (fun _ => 255) ∧
+      ¬ VolTouch (Xfa faTy) (some intOfUa1) (SemTestsVolatile.vB 8) 4 4 (fun _ => 255) ∧
+      ¬ VolTouch (Xfa zbuTy) (some intOfZbS) (SemTestsVolatile.vB 4) 0 4 (fun _ => 255) ∧
       addrObj (conv (.mk (.conv .arrayDecay (.mk (.member (.mk (.var (.local "u")) faTy .lvalue default) 3 0)
         (.mk (.array fsTy (.fixed 2)) {} none) .lvalue default) false false) (.mk (.pointer fsTy) {} none) .rvalue default)
         (.mk (.pointer fsuTy) {} none)) = none := by
@@ -470,9 +470,9 @@ the designation** (C17 6.5p7: an object may be accessed through it;
 so through `void *` (`*(unsigned int *)(void *)&u.i`). -/
 theorem sign_cast_designation :
     ¬ VolTouch XU (some (.mk (.deref uintOfUi true) (.mk (.int .uint) {} none) .lvalue default))
-      (cB XU 16 SemTestsVolatile.uTy) 0 4 (fun _ => 255) ∧ addrObj uintOfUi = some ui ∧
+      (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧ addrObj uintOfUi = some ui ∧
     ¬ VolTouch XU (some (.mk (.deref uintOfVUi true) (.mk (.int .uint) {} none) .lvalue default))
-      (cB XU 16 SemTestsVolatile.uTy) 0 4 (fun _ => 255) ∧ addrObj uintOfVUi = some ui := by
+      (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧ addrObj uintOfVUi = some ui := by
   refine ⟨fun h => ?_, rfl, fun h => ?_, rfl⟩ <;>
   · rcases h with h | h
     · cases h
@@ -640,9 +640,9 @@ def ucOfA210 : Ast.Expr :=
   conv (.mk (.addrOf el) (.mk (.pointer eTy) {} none) .rvalue default) ucPtrTy
 
 theorem enum_member_designation :
-    ¬ VolTouch XE (some (.mk (.deref ucOfE true) ucharTy .lvalue default)) (cB XE 8 uevTy) 0 1 (fun _ => 255) ∧
-      ¬ VolTouch XE (some (.mk (.deref ucOfEa1 true) ucharTy .lvalue default)) (cB XE 8 uevTy) 4 1 (fun _ => 255) ∧
-      ¬ VolTouch XE (some (.mk (.deref ucOfA210 true) ucharTy .lvalue default)) (cB XE 16 uevTy) 8 1 (fun _ => 255) ∧
+    ¬ VolTouch XE (some (.mk (.deref ucOfE true) ucharTy .lvalue default)) (SemTestsVolatile.vB 8) 0 1 (fun _ => 255) ∧
+      ¬ VolTouch XE (some (.mk (.deref ucOfEa1 true) ucharTy .lvalue default)) (SemTestsVolatile.vB 8) 4 1 (fun _ => 255) ∧
+      ¬ VolTouch XE (some (.mk (.deref ucOfA210 true) ucharTy .lvalue default)) (SemTestsVolatile.vB 16) 8 1 (fun _ => 255) ∧
       ¬ VolTouch XE (some (.mk (.deref (.mk (.ptrAdd ucOfE (idxC 5) 1 false) ucPtrTy .rvalue default) true) ucharTy
         .lvalue default)) (cB XE 8 uevTy) 5 1 (fun _ => 255) := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, Block.not_volBits_of_noVolBitsB (by decide +kernel)⟩ <;>
@@ -1511,11 +1511,15 @@ bytes 0 to 4, `i`'s, which `s.tail`'s bytes 2 to 4 overlap, yet it is not
 undefined, as `u` is not defined `volatile` (C17 6.5.2.3p3 makes the
 copy of whichever member is stored). A scalar access of those bytes
 through `u` touches no volatile bit either (`VolTouch`): each bit of
-`s.tail`'s is also `i`'s, which is not volatile. -/
+`s.tail`'s is also `i`'s, which is not volatile. The copy touches
+nothing even in a block each of whose bits is volatile
+(`SemTestsVolatile.vB`), where `s.tail`'s bytes, judged as a scalar
+access's are, would be. -/
 theorem agg_vol_union_member_not_ub :
     ¬ VolTouch Xuf (some varUf) ufBlk 0 4 (fun _ => 255) ∧
-    ¬ VolTouchAgg Xuf (some varUf) ufBlk 0 4 := by
-  refine ⟨fun h => ?_, fun h => by cases h⟩
+    ¬ VolTouchAgg Xuf (some varUf) ufBlk 0 4 ∧
+    ¬ VolTouchAgg Xuf (some varUf) (SemTestsVolatile.vB 4) 0 4 := by
+  refine ⟨fun h => ?_, fun h => (by cases h), fun h => by cases h⟩
   rcases h with h | h
   · cases h
   · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))

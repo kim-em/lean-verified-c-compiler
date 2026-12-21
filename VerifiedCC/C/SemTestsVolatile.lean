@@ -1865,6 +1865,14 @@ def uBT (size : Nat) (ty : DeclTy) : Block := blk size zeros ty
 /-- `uBT` for a declaration `t` of `LU`'s unit. -/
 def uB (size : Nat) (t : QualType) : Block := uBT size (LU.declTy 0 t)
 
+/-- A block of `size` bytes each of whose bits is volatile (`volatile
+unsigned char`s, as another unit's definition of the object may make
+it, `union uv { volatile int v; volatile int i; }` say): an access to
+it through a designation that names a non-volatile object touches
+nothing, and the same access with its designation lost touches a
+volatile bit, so a test on it tells the two apart. -/
+def vB (size : Nat) : Block := uBT size (vBytes size)
+
 def varU (x : String) (t : QualType) : Ast.Expr := .mk (.var (.local x)) t .lvalue default
 def mem' (e : Ast.Expr) (c i : Nat) (t : QualType) : Ast.Expr := .mk (.member e c i) t .lvalue default
 
@@ -1972,7 +1980,7 @@ def uaElem : Ast.Expr :=
       (.mk (.pointer uTy) {} none) .rvalue default) idxV 4 false) (.mk (.pointer uTy) {} none) .rvalue default) true)
     uTy .lvalue default
 
-theorem subscript_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (uB 16 uaQT) 0 4 (fun _ => 255) := by
+theorem subscript_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (vB 16) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -1983,7 +1991,7 @@ theorem subscript_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) 
 /-- **`ua[1].i` is element 1's `i`**: an access at byte 4, in `ua[1]`,
 through `ua[k].i` touches nothing, through `ua[k].v` it does; an access
 at byte 8, past `ua`'s two elements, is judged by the block's bits (of a block of `volatile unsigned char`s here). -/
-theorem subscript_later_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) := by
+theorem subscript_later_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (vB 16) 4 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -2001,7 +2009,7 @@ def uaDeref : Ast.Expr :=
   .mk (.deref (.mk (.conv .arrayDecay (varU "ua" (.mk (.array uTy (.fixed 2)) {} none)) false false)
     (.mk (.pointer uTy) {} none) .rvalue default) false) uTy .lvalue default
 
-theorem deref_array_member_not_touch : ¬ VolTouch XU (some (mem' uaDeref 0 1 intTy)) (uB 16 uaQT) 0 4 (fun _ => 255) := by
+theorem deref_array_member_not_touch : ¬ VolTouch XU (some (mem' uaDeref 0 1 intTy)) (vB 16) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -2023,7 +2031,7 @@ def addrSub (e : Ast.Expr) (k : Ast.Expr) : Ast.Expr :=
     (.mk (.pointer uTy) {} none) .rvalue default) true) uTy .lvalue default
 
 theorem addr_subscript_not_touch :
-    ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 0)) 0 1 intTy)) (uB 16 uTy) 0 4 (fun _ => 255) := by
+    ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 0)) 0 1 intTy)) (vB 16) 0 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -2055,7 +2063,7 @@ def ssA (i j : Ast.Expr) : Ast.Expr :=
     uTy .lvalue default
 
 theorem nested_subscript_const_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA (idxC 1) (idxC 0)) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
+    ¬ VolTouch XU (some (mem' (ssA (idxC 1) (idxC 0)) 0 1 intTy)) (vB 16) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -2077,7 +2085,7 @@ constant expression (C17 6.6p6), the frontend's subtraction node. -/
 def oneMinusOne : Ast.Expr := .mk (.arith .sub (.signed 32) (idxC 1) (idxC 1) false) intTy .rvalue default
 
 theorem nested_subscript_const_expr_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV oneMinusOne) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
+    ¬ VolTouch XU (some (mem' (ssA idxV oneMinusOne) 0 1 intTy)) (vB 16) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -2088,7 +2096,7 @@ is `0`. -/
 def oneHalf : Ast.Expr := .mk (.arith .div (.signed 32) (idxC 1) (idxC 2) false) intTy .rvalue default
 
 theorem nested_subscript_const_div_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV oneHalf) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
+    ¬ VolTouch XU (some (mem' (ssA idxV oneHalf) 0 1 intTy)) (vB 16) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -2104,7 +2112,7 @@ def uWrap : Ast.Expr :=
     (.mk (.intConst 1) uintTy .rvalue default) false) uintTy .rvalue default
 
 theorem nested_subscript_const_wrap_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV uWrap) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
+    ¬ VolTouch XU (some (mem' (ssA idxV uWrap) 0 1 intTy)) (vB 16) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -2150,7 +2158,7 @@ theorem constVal_logic :
 /-- **`ss[k].a[1 == 0].i` is `ss[k].a[0].i`**: `1 == 0` is an integer
 constant expression of value 0. -/
 theorem nested_subscript_const_cmp_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV oneEqZero) 0 1 intTy)) (uB 16 ssQT) 8 4 (fun _ => 255) := by
+    ¬ VolTouch XU (some (mem' (ssA idxV oneEqZero) 0 1 intTy)) (vB 16) 8 4 (fun _ => 255) := by
   intro h
   rcases h with h | h
   · cases h
@@ -2165,10 +2173,10 @@ def uaAt (k : Ast.Expr) : Ast.Expr :=
     uTy .lvalue default
 
 theorem elem_addr_subscript_not_touch :
-    ¬ VolTouch XU (some (mem' (uaAt (idxC 1)) 0 1 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) ∧
-      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 0)) (idxC 1)) 0 1 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) ∧
-      ¬ VolTouch XU (some (mem' (addrSub (addrSub (uaAt (idxC 0)) (idxC 0)) (idxC 1)) 0 1 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) ∧
-      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 1)) (idxC 0)) 0 1 intTy)) (uB 16 uaQT) 4 4 (fun _ => 255) := by
+    ¬ VolTouch XU (some (mem' (uaAt (idxC 1)) 0 1 intTy)) (vB 16) 4 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 0)) (idxC 1)) 0 1 intTy)) (vB 16) 4 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (mem' (addrSub (addrSub (uaAt (idxC 0)) (idxC 0)) (idxC 1)) 0 1 intTy)) (vB 16) 4 4 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 1)) (idxC 0)) 0 1 intTy)) (vB 16) 4 4 (fun _ => 255) := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩ <;>
   · rcases h with h | h
     · cases h
@@ -2199,7 +2207,7 @@ def mcUR : RExpr :=
     [.val (.ptr (.blk 1 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 4) []]
 
 def mcUMem : Mem :=
-  { blocks := fun b => if b = 0 then some { blk 4 with ty := LU.declTy 0 uTy }
+  { blocks := fun b => if b = 0 then some { blk 4 with ty := vBytes 4 }
       else if b = 1 then some { blk 4 with ty := SemTests.fxBytes 4 } else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -2323,11 +2331,11 @@ def ucTripUi : Ast.Expr :=
     ucPtrTy .rvalue default
 
 theorem char_and_void_trip_designation :
-    ¬ VolTouch XU (some (.mk (.deref ucOfUi true) ucharTy .lvalue default)) (uB 16 uTy) 0 1 (fun _ => 255) ∧
-      ¬ VolTouch XU (some (.mk (.deref tripUi true) intTy .lvalue default)) (uB 16 uTy) 0 4 (fun _ => 255) ∧
+    ¬ VolTouch XU (some (.mk (.deref ucOfUi true) ucharTy .lvalue default)) (vB 16) 0 1 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (.mk (.deref tripUi true) intTy .lvalue default)) (vB 16) 0 4 (fun _ => 255) ∧
       ¬ VolTouch XU (some (.mk (.deref (.mk (.ptrAdd ucOfUi (idxC 1) 1 false) ucPtrTy .rvalue default) true) ucharTy
-        .lvalue default)) (uB 16 uTy) 1 1 (fun _ => 255) ∧
-      ¬ VolTouch XU (some (.mk (.deref ucTripUi true) ucharTy .lvalue default)) (uB 16 uTy) 0 1 (fun _ => 255) ∧
+        .lvalue default)) (vB 16) 1 1 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (.mk (.deref ucTripUi true) ucharTy .lvalue default)) (vB 16) 0 1 (fun _ => 255) ∧
       addrObj ucOfUi = some ui ∧ addrObj tripUi = some ui ∧ addrObj ucTripUi = some ui := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, rfl, rfl, rfl⟩ <;>
   · rcases h with h | h
@@ -2795,8 +2803,8 @@ def uwA0 : Ast.Expr :=
     ptrTy .rvalue default) true) intTy .lvalue default
 
 theorem memcpy_first_element_array :
-    ¬ VolTouch XU ((some (decayArg uwA)).bind addrObj) (uB 16 uwQT) 0 8 (fun _ => 255) ∧
-      ¬ VolTouch XU ((some (addrArg uwA0)).bind addrObj) (uB 16 uwQT) 0 8 (fun _ => 255) := by
+    ¬ VolTouch XU ((some (decayArg uwA)).bind addrObj) (vB 16) 0 8 (fun _ => 255) ∧
+      ¬ VolTouch XU ((some (addrArg uwA0)).bind addrObj) (vB 16) 0 8 (fun _ => 255) := by
   refine ⟨fun h => ?_, fun h => ?_⟩ <;>
   · rcases h with h | h
     · cases h
