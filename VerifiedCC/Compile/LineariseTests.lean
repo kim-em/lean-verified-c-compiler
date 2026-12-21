@@ -4,6 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.IR.Cfg.Check
+import VerifiedCC.IR.Cfg.SemTests
+import VerifiedCC.IR.Instr.Sem
 
 /-!
 # Tests of linearisation, independent of any proof
@@ -25,6 +27,14 @@ rejects its mutation (docs/design/MUTATIONS.md, *Milestone 3, lane B*):
   function after a defined one where the source has it there);
 * a `#guard` (`Cfg.check` accepts both, and rejects a jump to a
   missing block).
+
+The dynamic statements (milestone 9): `Lc.Func.DynScoped`'s cases, and
+linearised dynamic code run with the `Cfg` semantics: the death order of
+`int a[n]; { int x = 1; return x; }` (`lin_death_order`), a loop's
+`break` with one merged `free` (`lin_loop_merged_free`), two zero-byte
+arrays live at once (`lin_zero_twice`), a `const` array's block
+(`lin_const_vla`), and a return under two arrays, a static local and
+`alloca` blocks (`lin_ret_death_order`).
 -/
 
 namespace VerifiedCC.Compile.LineariseTests
@@ -262,5 +272,221 @@ theorem lc_dyn_checked :
       ({ fnOf (.seq (.dynAlloc 3 n4) (.dynExit [3] (.ret none))) with dyns := [⟨3, true⟩] } : Lc.Func).check = false ∧
       (dynFn (.seq (.dynAlloc 9 n4) (.dynExit [9] .skip))).check = false := by
   decide
+
+/-! ### Running linearised dynamic code (milestone 9)
+
+The linearised code of small dynamic functions, run with the `Cfg`
+semantics and the instruction rules `instrSem`, from the empty memory
+(or one with a static object), returning into a caller (`stkL`). Each
+function is well formed and `DynScoped`, so `Linearise.correct` covers
+it. -/
+
+section run
+open VerifiedCC.C (Mem EnvSpec)
+open VerifiedCC.IR.Cfg.SemTests (Spread spread_empty consistent_spread spread_mem1 mem1 caller)
+
+def intSigL : Sig := { params := [], ret := some .cint }
+def sz (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
+def rx0 : Option AExpr := some ⟨_, .temp x0⟩
+
+/-- The activation a call of the linearisation of `f` starts with. -/
+def startAct (f : Lc.Func) : Cfg.Act :=
+  { unit := 0, fn := lineariseFunc f, slots := fun _ => none, live := [], temps := Cfg.Temps.init }
+
+/-- The caller the tests return into. -/
+def stkL : List Cfg.Frame := [.internal none [] (.ret none) caller]
+
+/-- `int a[n]; { int x = 1; return x; }` with `n = 1`: slot 9 is `a`,
+slot 0 is `x`, whose value is `x0`. -/
+def deathFn : Lc.Func :=
+  { dynFn (.seq (.dynAlloc 9 n4) (.seq (.scope [0] (.seq (.instr set1) (.dynExit [9] (.ret rx0)))) (.dynFree [9])))
+    with sig := intSigL }
+
+/-- The death order of `deathFn`: one block allocates `a` (block 0), then
+`x` (block 1), and returns with `first = [9]`, so `a` dies (at clock 2)
+before `x` (at clock 3), although `x` is the newer. -/
+theorem lin_death_order (E : EnvSpec) :
+    deathFn.check = true ∧ deathFn.DynScoped ∧
+    (lineariseFunc deathFn).blocks = [(0, blk [.dynAlloc 9 n4, .alloc [0], .op set1] (.ret rx0 [9]))] ∧
+    ∃ a₁ a₂ a₃ m₁ m₂ m₃, Cfg.Step instrSem [] E []
+        (.run [.dynAlloc 9 n4, .alloc [0], .op set1] (.ret rx0 [9]) (startAct deathFn) stkL Mem.empty) none
+        (.run [.alloc [0], .op set1] (.ret rx0 [9]) a₁ stkL m₁) ∧
+      Cfg.Step instrSem [] E [] (.run [.alloc [0], .op set1] (.ret rx0 [9]) a₁ stkL m₁) none
+        (.run [.op set1] (.ret rx0 [9]) a₂ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run [.op set1] (.ret rx0 [9]) a₂ stkL m₂) none (.run [] (.ret rx0 [9]) a₃ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.ret rx0 [9]) a₃ stkL m₂) none (.run [] (.ret none) caller [] m₃) ∧
+      a₃.live = [1, 0] ∧ a₃.slots 9 = some 0 ∧ a₃.slots 0 = some 1 ∧
+      (m₃.blocks 0).bind (·.died) = some 2 ∧ (m₃.blocks 1).bind (·.died) = some 3 :=
+  ⟨by decide, by decide, rfl, _, _, _, _, _, _,
+    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .alloc (.cons rfl ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).alloc (by decide) (by decide)
+      (by decide) _ _ _ _ _)⟩ .nil),
+    .op rfl rfl (.set (v := .int 1) (by decide)),
+    .retInternal (v := .int 1) (by decide) (by simp [C.Val.Indet]), rfl, rfl, rfl, by decide, by decide⟩
+
+/-- `while (1) { int x = 1; int a[n]; use(a, x); break; }` with `n = 1`
+(`use(a, x)` stands in as `x1 := 2`): the `break` is a `dynExit [9]`
+of the `exit` out of the loop. -/
+def loopFn : Lc.Func :=
+  dynFn (.seq (.block (.loop (.scope [0] (.seq (.instr set1) (.seq (.dynAlloc 9 n4)
+    (.seq (.instr set2) (.seq (.dynExit [9] (.exit 1)) (.dynFree [9])))))))) (.ret none))
+
+/-- The `break` frees `a` and `x` with one merged `free [9, 0]`, and
+that one step ends both, `a` (block 1) first. -/
+theorem lin_loop_merged_free (E : EnvSpec) :
+    loopFn.check = true ∧ loopFn.DynScoped ∧
+    (lineariseFunc loopFn).blocks =
+      [(0, blk [] (.ret none [])),
+       (1, blk [.alloc [0], .op set1, .dynAlloc 9 n4, .op set2, .free [9, 0]] (.jump ⟨0, []⟩)),
+       (2, blk [] (.jump ⟨1, []⟩))] ∧
+    ∃ a₁ a₂ a₃ a₄ a₅ m₁ m₃ m₅, Cfg.Step instrSem [] E []
+        (.run [.alloc [0], .op set1, .dynAlloc 9 n4, .op set2, .free [9, 0]] (.jump ⟨0, []⟩) (startAct loopFn) stkL
+          Mem.empty) none
+        (.run [.op set1, .dynAlloc 9 n4, .op set2, .free [9, 0]] (.jump ⟨0, []⟩) a₁ stkL m₁) ∧
+      Cfg.Step instrSem [] E [] (.run [.op set1, .dynAlloc 9 n4, .op set2, .free [9, 0]] (.jump ⟨0, []⟩) a₁ stkL m₁)
+        none (.run [.dynAlloc 9 n4, .op set2, .free [9, 0]] (.jump ⟨0, []⟩) a₂ stkL m₁) ∧
+      Cfg.Step instrSem [] E [] (.run [.dynAlloc 9 n4, .op set2, .free [9, 0]] (.jump ⟨0, []⟩) a₂ stkL m₁) none
+        (.run [.op set2, .free [9, 0]] (.jump ⟨0, []⟩) a₃ stkL m₃) ∧
+      Cfg.Step instrSem [] E [] (.run [.op set2, .free [9, 0]] (.jump ⟨0, []⟩) a₃ stkL m₃) none
+        (.run [.free [9, 0]] (.jump ⟨0, []⟩) a₄ stkL m₃) ∧
+      Cfg.Step instrSem [] E [] (.run [.free [9, 0]] (.jump ⟨0, []⟩) a₄ stkL m₃) none
+        (.run [] (.jump ⟨0, []⟩) a₅ stkL m₅) ∧
+      a₄.live = [1, 0] ∧ a₄.instances [9, 0] = [1, 0] ∧ a₅.live = [] ∧
+      (m₅.blocks 1).bind (·.died) = some 2 ∧ (m₅.blocks 0).bind (·.died) = some 3 :=
+  ⟨by decide, by decide, rfl, _, _, _, _, _, _, _, _,
+    .alloc (.cons rfl ⟨_, consistent_spread (spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _)⟩ .nil),
+    .op rfl rfl (.set (v := .int 1) (by decide)),
+    .dynAlloc (sz := 4) (d := ⟨9, true⟩) (by decide) rfl
+      ⟨_, consistent_spread ((spread_empty.alloc (by decide) (by decide) (by decide) _ _ _ _ _).allocDyn (by decide) _)⟩,
+    .op rfl rfl (.set (v := .int 2) (by decide)), .free, rfl, by decide, by decide, by decide, by decide⟩
+
+/-- Two `int a[0]` arrays (slots 8 and 9). -/
+def zeroFn : Lc.Func :=
+  dynFn (.seq (.dynAlloc 8 (sz 0)) (.seq (.dynAlloc 9 (sz 0)) (.seq (.dynExit [9, 8] (.ret none)) (.dynFree [9, 8]))))
+
+/-- Two zero-byte allocations live at once: each is a live block of one
+byte (`C.vlaBytes`), and no placement puts them at the same base. -/
+theorem lin_zero_twice (E : EnvSpec) :
+    zeroFn.check = true ∧ zeroFn.DynScoped ∧
+    (lineariseFunc zeroFn).blocks = [(0, blk [.dynAlloc 8 (sz 0), .dynAlloc 9 (sz 0)] (.ret none [9, 8]))] ∧
+    ∃ a₁ a₂ m₁ m₂, Cfg.Step instrSem [] E []
+        (.run [.dynAlloc 8 (sz 0), .dynAlloc 9 (sz 0)] (.ret none [9, 8]) (startAct zeroFn) stkL Mem.empty) none
+        (.run [.dynAlloc 9 (sz 0)] (.ret none [9, 8]) a₁ stkL m₁) ∧
+      Cfg.Step instrSem [] E [] (.run [.dynAlloc 9 (sz 0)] (.ret none [9, 8]) a₁ stkL m₁) none
+        (.run [] (.ret none [9, 8]) a₂ stkL m₂) ∧
+      a₂.slots 8 = some 0 ∧ a₂.slots 9 = some 1 ∧ a₂.live = [1, 0] ∧
+      (m₂.blocks 0).map (fun b => (b.size, b.alive)) = some (1, true) ∧
+      (m₂.blocks 1).map (fun b => (b.size, b.alive)) = some (1, true) ∧
+      ∀ pl, Mem.Consistent m₂ pl → pl 0 ≠ pl 1 :=
+  ⟨by decide, by decide, rfl, _, _, _, _,
+    .dynAlloc (sz := 0) (d := ⟨8, true⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 0) (d := ⟨9, true⟩) (by decide) rfl
+      ⟨_, consistent_spread ((spread_empty.allocDyn (by decide) _).allocDyn (by decide) _)⟩,
+    rfl, rfl, rfl, by decide, by decide, fun pl hc => by
+      rcases hc.2.1 0 1 _ _ (by decide) rfl rfl trivial trivial with h | h <;>
+        simp [C.vlaBytes] at h <;> omega⟩
+
+/-- `const int a[2]`: slot 6, read-only. -/
+def constFn : Lc.Func :=
+  { fnOf (.seq (.dynAlloc 6 (sz 8)) (.seq (.dynExit [6] (.ret none)) (.dynFree [6]))) with dyns := [⟨6, false⟩] }
+
+/-- The `const` array's block: exactly its 8 bytes, at the dynamic
+alignment 16, read-only, so that a store into `a[0]` has no step
+(C17 6.7.3p6). -/
+theorem lin_const_vla (E : EnvSpec) :
+    constFn.check = true ∧ constFn.DynScoped ∧
+    (lineariseFunc constFn).blocks = [(0, blk [.dynAlloc 6 (sz 8)] (.ret none [6]))] ∧
+    ∃ a₁ m₁, Cfg.Step instrSem [] E [] (.run [.dynAlloc 6 (sz 8)] (.ret none [6]) (startAct constFn) stkL Mem.empty)
+        none (.run [] (.ret none [6]) a₁ stkL m₁) ∧
+      a₁.slots 6 = some 0 ∧ (m₁.blocks 0).map (fun b => (b.size, b.align, b.kind)) = some (8, 16, .object false) ∧
+      ¬ ∃ ρ' m', InstrStep (a₁.ctx []) a₁.temps (.store (.slot 6) (.const (s := true) (w := .b32) 7) 4) m₁ ρ' m' :=
+  ⟨by decide, by decide, rfl, _, _,
+    .dynAlloc (sz := 8) (d := ⟨6, false⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    rfl, by decide, by
+      rintro ⟨ρ', m', h⟩
+      cases h with
+      | store hp _ hs =>
+        simp only [Expr.eval, Cfg.Act.ctx, Cfg.setSlot] at hp
+        cases hp
+        cases hs with
+        | mk hr hb hw _ =>
+          cases hr with
+          | blk hb' =>
+            rw [hb] at hb'; cases hb'
+            simp [allocDyn, Mem.alloc, Mem.update, Mem.empty] at hb
+            subst hb
+            simp [C.Block.isWritable] at hw⟩
+
+def xp : Temp .ptr := ⟨5⟩
+def xq : Temp .ptr := ⟨6⟩
+
+/-- The code of `retFn`. -/
+def retCode : List Cfg.Inst :=
+  [.alloca xp (sz 4), .alloca xq (sz 4), .dynAlloc 8 (sz 8), .dynAlloc 9 (sz 8),
+   .op (.store (.slot 9) (.const (s := true) (w := .b32) 5) 4), .op (.load x0 (.slot 9) 4 .plain)]
+
+/-- `p = alloca(4); q = alloca(4); int a[2]; int b[2]; b[0] = 5;
+return b[0];`, in the scope of a static local (block 0 of the starting
+memory, `mem1`): slots 8 and 9 are `a` and `b`. -/
+def retFn : Lc.Func :=
+  { dynFn (.seq (.alloca xp (sz 4)) (.seq (.alloca xq (sz 4)) (.seq (.dynAlloc 8 (sz 8)) (.seq (.dynAlloc 9 (sz 8))
+      (.seq (.instr (.store (.slot 9) (.const (s := true) (w := .b32) 5) 4))
+        (.seq (.instr (.load x0 (.slot 9) 4 .plain)) (.seq (.dynExit [9, 8] (.ret rx0)) (.dynFree [9, 8]))))))))
+    with sig := intSigL }
+
+/-- `retFn` reads the live element `b[0]` (5) and returns it; the
+return frees `b` (block 4, at clock 5), then `a` (block 3, at 6), then
+the `alloca` blocks in allocation order (1 and 2, at 7 and 8), and
+leaves the static local (block 0) alive. -/
+theorem lin_ret_death_order (E : EnvSpec) :
+    retFn.check = true ∧ retFn.DynScoped ∧
+    (lineariseFunc retFn).blocks = [(0, blk retCode (.ret rx0 [9, 8]))] ∧
+    ∃ a₁ a₂ a₃ a₄ a₆ m₁ m₂ m₃ m₄ m₅ m₇, Cfg.Step instrSem [] E []
+        (.run retCode (.ret rx0 [9, 8]) (startAct retFn) stkL mem1) none (.run (retCode.drop 1) (.ret rx0 [9, 8]) a₁ stkL m₁) ∧
+      Cfg.Step instrSem [] E [] (.run (retCode.drop 1) (.ret rx0 [9, 8]) a₁ stkL m₁) none
+        (.run (retCode.drop 2) (.ret rx0 [9, 8]) a₂ stkL m₂) ∧
+      Cfg.Step instrSem [] E [] (.run (retCode.drop 2) (.ret rx0 [9, 8]) a₂ stkL m₂) none
+        (.run (retCode.drop 3) (.ret rx0 [9, 8]) a₃ stkL m₃) ∧
+      Cfg.Step instrSem [] E [] (.run (retCode.drop 3) (.ret rx0 [9, 8]) a₃ stkL m₃) none
+        (.run (retCode.drop 4) (.ret rx0 [9, 8]) a₄ stkL m₄) ∧
+      Cfg.Step instrSem [] E [] (.run (retCode.drop 4) (.ret rx0 [9, 8]) a₄ stkL m₄) none
+        (.run (retCode.drop 5) (.ret rx0 [9, 8]) a₄ stkL m₅) ∧
+      Cfg.Step instrSem [] E [] (.run (retCode.drop 5) (.ret rx0 [9, 8]) a₄ stkL m₅) none
+        (.run [] (.ret rx0 [9, 8]) a₆ stkL m₅) ∧
+      Cfg.Step instrSem [] E [] (.run [] (.ret rx0 [9, 8]) a₆ stkL m₅) none (.run [] (.ret none) caller [] m₇) ∧
+      a₆.temps ⟨_, x0⟩ = .int 5 ∧ a₆.live = [4, 3, 1, 2] ∧ a₆.retFrees [9, 8] = [4, 3, 1, 2] ∧
+      (m₇.blocks 4).bind (·.died) = some 5 ∧ (m₇.blocks 3).bind (·.died) = some 6 ∧
+      (m₇.blocks 1).bind (·.died) = some 7 ∧ (m₇.blocks 2).bind (·.died) = some 8 ∧ m₇.aliveB 0 = true := by
+  have s₁ := spread_mem1.allocDyn (n := 4) (by decide) (.object true)
+  have s₂ := s₁.allocDyn (n := 4) (by decide) (.object true)
+  have s₃ := s₂.allocDyn (n := 8) (by decide) (.object true)
+  have s₄ := s₃.allocDyn (n := 8) (by decide) (.object true)
+  refine ⟨by decide, by decide, rfl, _, _, _, _, _, _, _, _, _, _, _,
+    .alloca (sz := 4) (by decide) ⟨_, consistent_spread s₁⟩,
+    .alloca (sz := 4) (by decide) ⟨_, consistent_spread s₂⟩,
+    .dynAlloc (sz := 8) (d := ⟨8, true⟩) (by decide) rfl ⟨_, consistent_spread s₃⟩,
+    .dynAlloc (sz := 8) (d := ⟨9, true⟩) (by decide) rfl ⟨_, consistent_spread s₄⟩,
+    .op rfl rfl (.store (q := .blk 4 0) (v := .int 5) (by decide) (by decide)
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl rfl rfl) (.of_nil fun blk h => by cases h; rfl)),
+    .op rfl rfl (.load (q := .blk 4 0) (by decide) (Mem.Load.mk (.blk rfl rfl rfl (by decide) ?_) rfl
+      (.int (ints := [5, 0, 0, 0]) ?_ ?_)) (.of_nil fun blk h => by cases h; rfl)),
+    .retInternal (v := .int 5) (by decide) (by simp [C.Val.Indet]), ?_, rfl, by decide, by decide, by decide,
+    by decide, by decide, by decide⟩
+  · intro pl ⟨hc, _⟩
+    have := (hc.1 4 _ rfl).1
+    simp only [DynDecl.align] at this
+    simp only [Mem.locOf]
+    omega
+  · intro pl ⟨hc, _⟩
+    have := (hc.1 4 _ rfl).1
+    simp only [Mem.setBytes, DynDecl.align] at this
+    simp only [Mem.locOf]
+    omega
+  · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+      (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
+  · rfl
+  · rfl
+
+end run
 
 end VerifiedCC.Compile.LineariseTests

@@ -1163,8 +1163,9 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
     exact Proof.Iface.global_noVol hgy
   rw [hu] at hq'; cases hq'; exact hok
 
-/-- The lowering makes no dynamic statement (milestone 9's interim
-premise of `Linearise.correct`, `Linearise.StaticU`). -/
+/-- The lowering makes no dynamic statement (`Linearise.StaticU`,
+milestone 9's interim premise of the slot discipline of linearised code
+and of `Linearise.noParams`). -/
 theorem lower_static {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) :
     ∀ fn ∈ q.funcs, fn.body.isStatic = true := by
   intro fn hfn

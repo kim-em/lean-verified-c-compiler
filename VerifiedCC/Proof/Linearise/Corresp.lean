@@ -53,13 +53,14 @@ theorem funcIn_linearise (us : List Lc.Unit) (u : Nat) (sym : String) :
   | some U => simp [linearise, List.find?_map, Function.comp_def, lineariseFunc]
 
 /-- Milestone 9's interim: every function body of the unit is static
-(`Lc.Stmt.isStatic`). `Linearise.correct` covers such units only, until
-its simulation covers the dynamic statements. -/
+(`Lc.Stmt.isStatic`). The slot discipline of the linearised code
+(`linearise_slotDisc`) and `Linearise.noParams` cover such units only,
+until they cover the dynamic statements. -/
 def StaticU (U : Lc.Unit) : Prop := ∀ f ∈ U.funcs, f.body.isStatic = true
 
 /-- The premise of `Linearise.correct`'s lemmas: the unit is well formed
-and (milestone 9's interim) static. -/
-def OkS (U : Lc.Unit) : Prop := Lc.Ok U ∧ StaticU U
+and keeps the dynamic stack discipline (`Lc.Unit.DynScoped`). -/
+def OkD (U : Lc.Unit) : Prop := Lc.Ok U ∧ U.DynScoped
 
 theorem mem_of_funcIn {u : Nat} {sym : String} {f : Lc.Func} (h : Lc.funcIn us u sym = some f) :
     ∃ U ∈ us, f ∈ U.funcs := by
@@ -71,18 +72,26 @@ theorem mem_of_funcIn {u : Nat} {sym : String} {f : Lc.Func} (h : Lc.funcIn us u
     exact ⟨U, List.mem_of_getElem? hu, List.mem_of_find?_eq_some h⟩
 
 /-- The functions the units define are well formed. -/
-theorem check_of_funcIn (hok : ∀ U ∈ us, OkS U) {u : Nat} {sym : String} {f : Lc.Func}
+theorem check_of_funcIn (hok : ∀ U ∈ us, OkD U) {u : Nat} {sym : String} {f : Lc.Func}
     (h : Lc.funcIn us u sym = some f) : f.check = true := by
   obtain ⟨U, hU, hf⟩ := mem_of_funcIn h
   have hU := (hok U hU).1
   simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hU
   exact hU.2 f hf
 
-/-- And static (milestone 9's interim). -/
-theorem static_of_funcIn (hok : ∀ U ∈ us, OkS U) {u : Nat} {sym : String} {f : Lc.Func}
-    (h : Lc.funcIn us u sym = some f) : f.body.isStatic = true := by
+/-- And dynamically scoped. -/
+theorem dynScoped_of_funcIn (hok : ∀ U ∈ us, OkD U) {u : Nat} {sym : String} {f : Lc.Func}
+    (h : Lc.funcIn us u sym = some f) : f.DynScoped := by
   obtain ⟨U, hU, hf⟩ := mem_of_funcIn h
   exact (hok U hU).2 f hf
+
+/-- A well-formed static unit is dynamically scoped. -/
+theorem dynScoped_of_static {U : Lc.Unit} (hok : Lc.Ok U) (hst : StaticU U) : U.DynScoped := by
+  intro f hf
+  have hck : f.check = true := by
+    simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 f hf
+  simp only [Lc.Func.check, Bool.and_eq_true] at hck
+  exact Lc.Func.dynScoped_static hck.1.1.1.1.2 (hst f hf)
 
 /-! ### The code of a function -/
 
@@ -107,12 +116,17 @@ theorem body_binders {f : Lc.Func} (h : f.check = true) :
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hnd⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   exact ⟨(List.nodup_append.mp hnd).2.1, fun x hx hp => (List.nodup_append.mp hnd).2.2 x hp x hx rfl⟩
 
-theorem stmtOK_body {f : Lc.Func} (h : f.check = true) (hs : f.body.isStatic = true) :
-    StmtOK f.body (lineariseFunc f) [] f.body := by
+theorem stmtOK_body {f : Lc.Func} (h : f.check = true) : StmtOK f.body (lineariseFunc f) [] f.body := by
   have hb := body_binders h
+  have hy := Lc.Func.scope_not_dyn h
   simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, hc⟩, -⟩, -⟩, -⟩, hg⟩ := h
-  exact ⟨hc, hb.1, by simp [scopeSlots], hb.2, hg, hs⟩
+  exact ⟨hc, hb.1, by simp [scopeSlots], hb.2, fun x hx => hy x (List.mem_append_right _ hx), hg⟩
+
+/-- The parameters are not dynamic slots. -/
+theorem params_not_dyn {f : Lc.Func} (h : f.check = true) :
+    ∀ x ∈ (lineariseFunc f).params.map (·.1), x ∉ (lineariseFunc f).dyns.map (·.id) :=
+  fun x hx => Lc.Func.scope_not_dyn h x (List.mem_append_left _ hx)
 
 /-! ### Slots -/
 
@@ -200,11 +214,11 @@ theorem eraseEach_append : ∀ (bs r : List BlockId), Cfg.eraseEach (bs ++ r) bs
   | [], r => rfl
   | b :: bs, r => by simp only [Cfg.eraseEach, List.cons_append, List.erase_cons_head]; exact eraseEach_append bs r
 
-/-- The live instances of the slots of the scopes being left. -/
-theorem instances_eq {a : Cfg.Act} {ss : List SlotId} {bs r : List BlockId} (hm : ss.map a.slots = bs.map some)
-    (hl : a.live = bs ++ r) : a.instances ss = bs := by
-  simp only [Cfg.Act.instances, filterMap_of_map hm, hl]
-  exact List.filter_eq_self.2 fun b hb => by simp [hb]
+/-- The live instances of slots whose instances are live. -/
+theorem instances_eq {a : Cfg.Act} {ss : List SlotId} {bs : List BlockId} (hm : ss.map a.slots = bs.map some)
+    (hl : ∀ b ∈ bs, b ∈ a.live) : a.instances ss = bs := by
+  simp only [Cfg.Act.instances, filterMap_of_map hm]
+  exact List.filter_eq_self.2 fun b hb => by simp [hl b hb]
 
 /-! ### Evaluation contexts -/
 

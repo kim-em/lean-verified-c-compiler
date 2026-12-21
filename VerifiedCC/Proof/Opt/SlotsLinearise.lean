@@ -291,9 +291,48 @@ theorem chain_disc {S : List SlotId} {D : List SlotId} (P : List SlotId) :
 
 /-! ## Compiling a statement -/
 
-/-- Milestone 9's interim: a statement the simulation covers names no
-dynamic slot (`StmtOK.static`). -/
-theorem dyn0 {B : Lc.Stmt} {F : Cfg.Func} {env : List Ctl} {s : Lc.Stmt} (h : StmtOK B F env s) :
+/-- Milestone 9's interim: the slot discipline covers static statements
+(`linearise_slotDisc`'s premise `StaticU`). -/
+structure StmtOKS (B : Lc.Stmt) (F : Cfg.Func) (env : List Ctl) (s : Lc.Stmt) : Prop extends StmtOK B F env s where
+  static : s.isStatic = true
+
+namespace StmtOKS
+variable {B : Lc.Stmt} {F : Cfg.Func} {env : List Ctl}
+
+theorem seq {a b} (h : StmtOKS B F env (.seq a b)) : StmtOKS B F env a ∧ StmtOKS B F env b := by
+  have hs := h.static; simp only [Lc.Stmt.isStatic, Bool.and_eq_true] at hs
+  exact ⟨⟨h.toStmtOK.seq.1, hs.1⟩, ⟨h.toStmtOK.seq.2, hs.2⟩⟩
+
+theorem ite {w sg} {c : Expr (.int w sg)} {a b} (h : StmtOKS B F env (.ite c a b)) :
+    StmtOKS B F env a ∧ StmtOKS B F env b := by
+  have hs := h.static; simp only [Lc.Stmt.isStatic, Bool.and_eq_true] at hs
+  exact ⟨⟨h.toStmtOK.ite.1, hs.1⟩, ⟨h.toStmtOK.ite.2, hs.2⟩⟩
+
+theorem block {b} (l : Label) (h : StmtOKS B F env (.block b)) : StmtOKS B F (.target l :: env) b :=
+  ⟨h.toStmtOK.block l, h.static⟩
+
+theorem loop {b} (l : Label) (h : StmtOKS B F env (.loop b)) : StmtOKS B F (.target l :: env) b :=
+  ⟨h.toStmtOK.loop l, h.static⟩
+
+theorem switch {w sg} {e : Expr (.int w sg)} {b} (l : Label) (h : StmtOKS B F env (.switch e b)) :
+    StmtOKS B F (.target l :: env) b :=
+  ⟨h.toStmtOK.switch l, h.static⟩
+
+theorem label {l b} (h : StmtOKS B F env (.label l b)) : StmtOKS B F env b := ⟨h.toStmtOK.label, h.static⟩
+
+theorem case {l lo hi b} (h : StmtOKS B F env (.case l lo hi b)) : StmtOKS B F env b := ⟨h.toStmtOK.case, h.static⟩
+
+theorem dflt {l b} (h : StmtOKS B F env (.dflt l b)) : StmtOKS B F env b := ⟨h.toStmtOK.dflt, h.static⟩
+
+theorem scope {ss b} (h : StmtOKS B F env (.scope ss b)) :
+    ss.Nodup ∧ (∀ x ∈ ss, x ∉ scopeSlots env) ∧ StmtOKS B F (.scope ss :: env) b :=
+  have ⟨h1, h2, h3⟩ := h.toStmtOK.scope
+  ⟨h1, h2, h3, h.static⟩
+
+end StmtOKS
+
+/-- A static statement names no dynamic slot. -/
+theorem dyn0 {B : Lc.Stmt} {F : Cfg.Func} {env : List Ctl} {s : Lc.Stmt} (h : StmtOKS B F env s) :
     ∀ x ∈ s.dynSlots, x ∈ ([] : List SlotId) := by
   rw [Lc.Stmt.dynSlots_of_static h.static]; intro x hx; cases hx
 
@@ -406,7 +445,7 @@ slots and the parameters. -/
 theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params.map (·.1)) :
     ∀ (s : Lc.Stmt) {Q : List Label} {env : List Ctl} {k : Tail} {st : St} {A : Label → List SlotId},
       Inv S [] (s.labels ++ Q) st → TailOK S [] st.next k → EnvOK S st.next env → ScopesIn S s →
-      GotosIn S N s → N ≤ st.next → StmtOK B F env s → BodyOk B P N A →
+      GotosIn S N s → N ≤ st.next → StmtOKS B F env s → BodyOk B P N A →
       LabOk P A (labSets s (scopeSlots env)) → EnvDisc P A env → BlocksOk A st.blocks →
       tailOk A (scopeSlots env ++ P) k.1 k.2 = true →
       ∃ A', Agree st.next A A' ∧ BlocksOk A' (go s env k st).2.blocks ∧
@@ -561,7 +600,7 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     · exact hb₁ lb hlb
     · exact tailOk_anti _ hd₁ fun x hx => (hAl x).1 hx
   | .goto l path, _, env, _, st, A, _, _, _, _, _, _, hso, hB, _, _, hb, _ =>
-    ⟨A, Agree.refl _ _, hb, goto_disc hB hso⟩
+    ⟨A, Agree.refl _ _, hb, goto_disc hB hso.toStmtOK⟩
   | .switch e body, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd => by
     have hlab' : ∀ p ∈ labSets (.switch e body) (scopeSlots env), p.1 < st.next := fun p hp =>
       (hi.pending p.1 (List.mem_append_left _ (by rw [← labSets_labels _ (scopeSlots env)]; exact List.mem_map_of_mem hp))).1
@@ -595,7 +634,7 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
         obtain ⟨l', h1, -⟩ := Lc.mem_cands_label ht
         simp only at h1
         rw [h1]
-        exact enter_disc hso hP hlab₂ ht h1
+        exact enter_disc hso.toStmtOK hP hlab₂ ht h1
       · exact tailOk_goto fun x hx => by rw [ha₂ _ hl₁]; exact hd₁ x hx
     have hcs : ∀ c ∈ switchTests e body (switchFallback body (mat k st).1),
         TailOK S [] (go body (.target (mat k st).1 :: env) ([], goto (mat k st).1) (mat k st).2).2.next c.2 ∧
@@ -610,7 +649,7 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
         obtain ⟨l', h1, h2⟩ := Lc.mem_cands_label ht
         simp only [caseEntry, h1, Option.getD_some]
         exact ⟨tail_enter (cands_scopes (s := body) hs ht) (Nat.lt_of_lt_of_le (hlab_ _ h2) hn),
-          enter_disc hso hP hlab₂ ht h1⟩
+          enter_disc hso.toStmtOK hP hlab₂ ht h1⟩
     obtain ⟨A₃, ha₃, hb₃, hd₃⟩ := chain_disc P _ _ hi₂ (fun c hc => (hcs c hc).1) hfb hb₂
       (fun c hc => (hcs c hc).2) hfbd
     exact ⟨A₃, ha₁₂.trans ha₃ hn, hb₃, hd₃⟩
@@ -624,7 +663,7 @@ end
 theorem lineariseFunc_disc {f : Lc.Func} (h : f.check = true) (hst : f.body.isStatic = true) :
     FuncDisc (lineariseFunc f) := by
   have hp := Proof.Lower.funcPre_of_check h
-  have hso := stmtOK_body h hst
+  have hso : StmtOKS f.body (lineariseFunc f) [] f.body := ⟨stmtOK_body h, hst⟩
   let P := (lineariseFunc f).params.map (·.1)
   let N := firstLabel f.body
   let A₀ : Label → List SlotId := fun l => annOf (labSets f.body []) l ++ P

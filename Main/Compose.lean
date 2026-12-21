@@ -719,7 +719,8 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
       (Bridge.correct _ _ _ hWF hrel
         (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hl hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
         hfresh).trans <| hrun.trans <| hssa.trans <|
-      (Linearise.correct lcs E (fun U hU => (hp.2.2.2.2.1 U hU).1) (fun U hU => (hp.2.2.2.2.1 U hU).2) _).trans
+      (Linearise.correct lcs E (fun U hU => (hp.2.2.2.2.1 U hU).1)
+        (fun U hU => Linearise.dynScoped_of_static (hp.2.2.2.2.1 U hU).1 (hp.2.2.2.2.1 U hU).2) _).trans
         (lower_correct_proved units lcs E _ hp.1 hp.2.2.2.1 hwf hup)
   · exact ⟨_, hinit, .inl rfl, refinesBy_of_ub (S := C.openLTS (srcOf .x86_64_linux units) E) trivial⟩
 
