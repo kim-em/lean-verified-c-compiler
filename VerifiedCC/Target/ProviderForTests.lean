@@ -29,7 +29,9 @@ source units (ASTs) and foreign components:
 * **the common realiser pins the label to the base**: a common piece
   with its label of `n` four bytes in realises nothing at its base
   (`common_label_off_base`); and its pieces must be the link's: one
-  only in `commonPieces` realises nothing (`common_not_in_link`).
+  only in `commonPieces` realises nothing (`common_not_in_link`), nor
+  does an allocation whose suffix is only there (`common_suffix_not_in_link`,
+  with the accepting control `common_both_in_link`).
 -/
 
 namespace VerifiedCC.Main.ProviderForTests
@@ -177,5 +179,57 @@ theorem common_not_in_link :
       (.commonStorage 8 4) 0x1000 := by
   rintro ⟨-, p, ps, -, hk, -⟩
   exact absurd (hk p (List.mem_cons_self ..)).1 (by simp)
+
+/-- An unlabelled eight-byte `.bss` suffix at `0x1008`. -/
+def tailPiece : Link.Piece := { foreign := true, kind := .bss, base := 0x1008, dirs := [Link.blank 8] }
+
+/-- Every common piece must be the link's, not only the first: with the
+labelled prefix in `L.pieces` and the suffix only in `commonPieces`, a
+16-byte allocation is realised by no infix. -/
+theorem common_suffix_not_in_link :
+    ¬ RealizesStorageOrCode { offL with pieces := [basePiece], commonPieces := [basePiece, tailPiece] } "n"
+      (.storage 8 4 true) (.commonStorage 16 4) 0x1000 := by
+  rintro ⟨-, p, ps, ⟨s, t, h⟩, hk, -, -, -, -, -, hsum, -⟩
+  have hb : ∀ q ∈ p :: ps, q = basePiece := fun q hq => by simpa using (hk q hq).1
+  have htp : tailPiece ≠ basePiece := by simp [tailPiece, basePiece]
+  match s, ps, h with
+  | [], [], h =>
+    have := hb p (by simp)
+    subst this
+    simp [Link.Piece.size, basePiece, Link.blank] at hsum
+  | [], q :: _, h =>
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    exact htp (h.2.1 ▸ hb q (by simp))
+  | [_], ps, h =>
+    simp only [List.singleton_append, List.cons_append, List.nil_append, List.cons.injEq] at h
+    exact htp (h.2.1 ▸ hb p (by simp))
+  | _ :: _ :: s, ps, h => simp at h
+
+/-- The control: both pieces in the link realise the 16-byte allocation. -/
+theorem common_both_in_link :
+    RealizesStorageOrCode { offL with pieces := [basePiece, tailPiece], commonPieces := [basePiece, tailPiece] } "n"
+      (.storage 8 4 true) (.commonStorage 16 4) 0x1000 := by
+  refine ⟨by decide, basePiece, [tailPiece], List.infix_refl _, ?_, rfl, rfl,
+    ⟨0, by simp [Link.Piece.withAddrs, basePiece]⟩, ?_, ?_, ?_, ?_, 8, 4, true, rfl, ?_, by decide⟩
+  · intro q hq
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with rfl | rfl <;> exact ⟨by simp, rfl⟩
+  · intro q hq
+    simp only [List.mem_singleton] at hq
+    subst hq; rfl
+  · intro i q q' h h'
+    match i, h, h' with
+    | 0, h, h' =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, List.getElem?_cons_succ] at h h'
+      subst h; subst h'
+      simp [Link.Piece.hi, Link.Piece.size, basePiece, tailPiece, Link.blank]
+    | i + 1, _, h' => simp at h'
+  · simp [Link.Piece.size, basePiece, tailPiece, Link.blank]
+  · intro q hq hn
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with rfl | rfl
+    · rfl
+    · simp [tailPiece, Link.Piece.labels, Link.blank] at hn
+  · simp [Link.Piece.size, basePiece, Link.blank]
 
 end VerifiedCC.Main.ProviderForTests
