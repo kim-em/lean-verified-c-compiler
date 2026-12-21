@@ -71,10 +71,10 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
         · obtain ⟨m₁, r, m₃, hto, hcl⟩ := hcl
           obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
           obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
-          exact ⟨_, _, .retOut hne hto hcl (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl) hm₂.1).1)⟩
-        · exact ⟨_, _, .retOutShareUB hne hs.2.1 hr hcl⟩
-      · exact ⟨_, _, .retOutUB hne (.inl hs.2.1) (fun t ht c hc => by
-          simp at ht; subst ht; exact absurd hc (hs.2.2 c)) hr⟩
+          exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl) hm₂.1).1)⟩
+        · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hcl⟩
+      · exact ⟨_, _, .retOutUB hne hs.2.2.2 (.inl hs.2.1) (fun t ht c hc => by
+          simp at ht; subst ht; exact absurd hc (hs.2.2.1 c)) hr⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs

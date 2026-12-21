@@ -62,7 +62,7 @@ def facts : Top.Facts program output where
   start _ _ _ _ _ _ hm hok hops hr := mainPre_start hm hok hops hr
   main o A _ log₀ _ _ _ hpre hok hW hP hk :=
     main_spec (link_fib o) (link_pu o A) hW log₀ _ hok hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2 hP
-      fun evs m k hw hsc hi => hk evs m k _ hw rfl (by
+      fun evs m k hw hsc hi => hk evs m k _ hw rfl rfl (by
         obtain ⟨blk, hb, hal, -⟩ := hi.iblk
         rw [hsc]; exact hi.ok.freeAll_one hb hal)
 
