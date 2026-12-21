@@ -703,8 +703,11 @@ try:
             under = os.path.dirname(d) == mc.SCRATCH_DEFAULT
             mc.remove_scratch(d)
             os.environ["TMPDIR"] = work
-            saved_td, tempfile.tempdir = tempfile.tempdir, None  # tempfile caches its choice
-            given = mc.scratch_root() is None and os.path.dirname(mc.scratch_dir("vcc-mutation-root-test-")) == work
+            tempfile.tempdir = None  # tempfile caches its choice
+            root = mc.scratch_root()
+            d2 = mc.scratch_dir("vcc-mutation-root-test-")
+            given = root is None and os.path.dirname(d2) == work
+            mc.remove_scratch(d2)
         finally:
             os.environ.pop("TMPDIR", None)
             os.environ.update(saved_env)
