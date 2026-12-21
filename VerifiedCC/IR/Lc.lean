@@ -716,8 +716,65 @@ def Stmt.dyn (Λ : Nat → List SlotId) : List (List SlotId) → List SlotId →
     if ss <+: Δ ∧ j.jumpStack Λ T = some (Δ.drop ss.length) then some Δ else none
   | _, Δ, .alloca .. => if Δ = [] then some Δ else none
 
-/-- The stack at label `l` of the function body (`Stmt.labelStacks`). -/
-def Func.dynLabels (f : Func) (l : Nat) : List SlotId := ((f.body.labelStacks []).lookup l).getD []
+/-- The stacks of `ps` in an array indexed by label, the first entry of
+each label winning (`List.lookup`'s choice). -/
+def labelTable (ps : List (Nat × List SlotId)) : Array (List SlotId) :=
+  ps.foldr (fun p a => a.setIfInBounds p.1 p.2) (Array.replicate ((ps.map (·.1)).foldr max 0 + 1) [])
+
+theorem size_labelTable_fold (n : Nat) : ∀ ps : List (Nat × List SlotId),
+    (ps.foldr (fun p a => a.setIfInBounds p.1 p.2) (Array.replicate n [])).size = n
+  | [] => by simp
+  | p :: ps => by simp [size_labelTable_fold n ps]
+
+theorem labelTable_fold (n : Nat) : ∀ ps : List (Nat × List SlotId), (∀ p ∈ ps, p.1 < n) → ∀ l < n,
+    ((ps.foldr (fun p a => a.setIfInBounds p.1 p.2) (Array.replicate n []))[l]?).getD [] = (ps.lookup l).getD []
+  | [], _, l, hl => by simp [hl]
+  | p :: ps, h, l, hl => by
+    have ih := labelTable_fold n ps (fun q hq => h q (List.mem_cons_of_mem _ hq)) l hl
+    simp only [List.foldr_cons]
+    rw [Array.getElem?_setIfInBounds]
+    by_cases he : p.1 = l
+    · subst he; simp [size_labelTable_fold, hl, List.lookup]
+    · have : (l == p.1) = false := by simpa [beq_iff_eq] using Ne.symm he
+      simp [he, this, ih, List.lookup]
+
+theorem labelTable_max_ge : ∀ (xs : List Nat) (x : Nat), x ∈ xs → x ≤ xs.foldr max 0
+  | [], _, h => by cases h
+  | y :: ys, x, h => by
+    simp only [List.mem_cons] at h; simp only [List.foldr_cons]
+    rcases h with rfl | h
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (labelTable_max_ge ys x h) (Nat.le_max_right _ _)
+
+theorem labelTable_getD (ps : List (Nat × List SlotId)) (l : Nat) :
+    ((labelTable ps)[l]?).getD [] = (ps.lookup l).getD [] := by
+  unfold labelTable
+  by_cases hl : l < (ps.map (·.1)).foldr max 0 + 1
+  · exact labelTable_fold _ ps (fun p hp => Nat.lt_succ_of_le (labelTable_max_ge _ _ (List.mem_map_of_mem hp))) l hl
+  · rw [Array.getElem?_eq_none (by rw [size_labelTable_fold]; omega)]
+    cases h : ps.lookup l with
+    | none => rfl
+    | some v =>
+      exfalso; apply hl
+      obtain ⟨p, hp, rfl⟩ : ∃ p ∈ ps, p.1 = l := by
+        clear hl; induction ps with
+        | nil => simp at h
+        | cons q qs ih =>
+          unfold List.lookup at h
+          split at h
+          · rename_i hq; exact ⟨q, List.mem_cons_self .., (beq_iff_eq.mp hq).symm⟩
+          · obtain ⟨p, hp, he⟩ := ih h; exact ⟨p, List.mem_cons_of_mem _ hp, he⟩
+      exact Nat.lt_succ_of_le (labelTable_max_ge _ _ (List.mem_map_of_mem hp))
+
+/-- The stack at label `l` of the function body (`Stmt.labelStacks`), read
+from a table built once (`labelTable`), so that each lookup is constant
+time; `Func.dynLabels_eq` gives it as the list lookup. -/
+def Func.dynLabels (f : Func) : Nat → List SlotId :=
+  let t := labelTable (f.body.labelStacks [])
+  fun l => (t[l]?).getD []
+
+theorem Func.dynLabels_eq (f : Func) (l : Nat) : f.dynLabels l = ((f.body.labelStacks []).lookup l).getD [] :=
+  labelTable_getD _ l
 
 /-- The slots of the `dynAlloc`s of `s`, one entry per allocation site:
 `List.count x s.dynSites` is the number of sites of slot `x`. -/
@@ -852,7 +909,7 @@ theorem Func.dynScoped_static {f : Func} (hc : f.body.check f.sig.ret 0 = true) 
     f.DynScoped := by
   have hΛ : ∀ l, f.dynLabels l = [] := by
     intro l
-    unfold Func.dynLabels
+    rw [Func.dynLabels_eq]
     cases hl : (f.body.labelStacks []).lookup l with
     | none => rfl
     | some Δ =>

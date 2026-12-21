@@ -61,7 +61,9 @@ def Runs (F : Cfg.Func) (l : Label) (t : Tail) : Prop :=
 
 /-- The stack of dynamic slots at each label of the function body `B`
 (`Lc.Func.dynLabels`). -/
-def labs (B : Lc.Stmt) (l : Nat) : List SlotId := ((B.labelStacks []).lookup l).getD []
+def labs (B : Lc.Stmt) : Nat → List SlotId :=
+  let t := Lc.labelTable (B.labelStacks [])
+  fun l => (t[l]?).getD []
 
 theorem dynLabels_eq (f : Lc.Func) : f.dynLabels = labs f.body := rfl
 
