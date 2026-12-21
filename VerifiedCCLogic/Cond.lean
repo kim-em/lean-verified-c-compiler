@@ -142,10 +142,13 @@ end Observed
 
 /-- The value of a relational comparison `<`, `>`, `<=` or `>=` of two
 pointers into one live object (`Red.ptrRel`, `Mem.SameObj.blk`, C17
-6.5.8p5): the comparison of their offsets. -/
+6.5.8p5): the comparison of their offsets. Any other operator (`==` and
+`!=`, which `Red.ptrEq` takes, C17 6.5.9p6) has no value here. -/
 def ptrRelVal (m : Mem) (o : CmpOp) : Option Ptr → Option Ptr → Option Int
   | some (.blk b₁ o₁), some (.blk b₂ o₂) =>
-    if b₁ = b₂ ∧ liveObjB m b₁ = true then some (if cmpNum o (o₁ : Int) (o₂ : Int) then 1 else 0) else none
+    if (o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge) ∧ b₁ = b₂ ∧ liveObjB m b₁ = true then
+      some (if cmpNum o (o₁ : Int) (o₂ : Int) then 1 else 0)
+    else none
   | _, _ => none
 
 theorem ptrRelVal_cellsEq {m₁ m : Mem} (h : CellsEq m₁ m) (o : CmpOp) (p q : Option Ptr) :
@@ -275,7 +278,7 @@ theorem condVal_ptrCmp_inv {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe 
     · rename_i b₁ o₁ b₂ o₂ ha hb
       split at h
       · rename_i hc
-        obtain ⟨rfl, hl⟩ := hc
+        obtain ⟨-, rfl, hl⟩ := hc
         cases h
         have hlo := liveObjB_iff.mp hl
         obtain ⟨blk, hb', hal, -⟩ := hlo
@@ -301,7 +304,7 @@ theorem condVal_ptrRel {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Bo
     (ha : ptrVal X m a = some (.blk bk o₁)) (hb : ptrVal X m b = some (.blk bk o₂)) (hl : m.isLiveObject bk) :
     condVal X m (.mk (.cmp o .pointer a b fe) ty cat loc) = some (if cmpNum o (o₁ : Int) (o₂ : Int) then 1 else 0) := by
   have hne : ¬ (o = .eq ∨ o = .ne) := by rcases ho with rfl | rfl | rfl | rfl <;> simp
-  simp [condVal, hne, ha, hb, ptrRelVal, liveObjB_iff.mpr hl]
+  simp [condVal, hne, ha, hb, ptrRelVal, liveObjB_iff.mpr hl, ho]
 
 theorem condVal_logNot_inv {X : Ctx} {m : Mem} {a : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     {v : Int} (h : condVal X m (.mk (.logNot a) ty cat loc) = some v) :
@@ -698,6 +701,35 @@ theorem red_ptrEqC {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Bool} 
     | ptr hp' => rw [hpa] at hp'; cases hp'; simp_all [NullVal]
   case pendLift => exact (getElem_pair_pend ha hb ‹_›).elim
   all_goals simp_all [cmpIsInt, cmpFltOf, cmpCplxOf, storeLhs, compoundLhs, vmStride, Ast.Expr.ty]
+
+/-- **A relational pointer comparison records nothing**: the step of `<`,
+`>`, `<=` or `>=` of two pointers into one live object (`Red.ptrRel`,
+`Mem.SameObj.blk`, C17 6.5.8p5) leaves the memory as it is, where
+`red_ptrEqC`'s `==` and `!=` may record an observation. -/
+theorem red_ptrRelC_mem {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Bool} {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} {ka kb : RExpr} (ho : ¬ (o = .eq ∨ o = .ne))
+    (hs : (condVal X m (.mk (.cmp o .pointer a b fe) ty cat loc)).isSome)
+    (ha : PE X m a ka) (hb : PE X m b kb) {r' : RExpr} {m' : Mem}
+    (hr : Red X (.op (.cmp o .pointer a b fe) ty [ka, kb]) m r' m') : m' = m := by
+  obtain ⟨v, hv⟩ := isSome_iff.mp hs
+  obtain ⟨bk, o₁, o₂, hpa, hpb, -, ⟨ho', -⟩ | ⟨-, -, rfl⟩⟩ := condVal_ptrCmp_inv hv
+  · exact absurd ho' ho
+  cases hr
+  case ptrRel hso =>
+    obtain ⟨hpa', -⟩ := ha.ptr_inv
+    obtain ⟨hpb', -⟩ := hb.ptr_inv
+    rw [hpa] at hpa'; cases hpa'
+    rw [hpb] at hpb'; cases hpb'
+    simp only [Mem.norm] at hso
+    cases hso
+    rfl
+  case ptrEq => simp_all
+  case cmpNullptr =>
+    cases ha with
+    | val hv' => exact (pureVal_ptrVal hv' hpa).elim
+    | ptr hp' => rw [hpa] at hp'
+  case pendLift => exact (getElem_pair_pend ha hb ‹_›).elim
+  all_goals simp_all [cmpIsInt, cmpFltOf, storeLhs, compoundLhs, vmStride, Ast.Expr.ty]
 
 theorem red_logNotC {X : Ctx} {m : Mem} {a : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {ka : RExpr}
     (hs : (condVal X m (.mk (.logNot a) ty cat loc)).isSome) (hk : CE X m a ka) {r' : RExpr} {m' : Mem}
