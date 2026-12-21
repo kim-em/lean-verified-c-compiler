@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "0e34986c427f79afdaf419f19571ad8a1c95418286dbbc78c39f7300803b3272",
+  "digest": "820d50ba998ae9232f5ab48600e38f73b84fb2b378f2af9c394e5da9c738e434",
   "none": [
    "import contextlib",
    "import io",
@@ -298,7 +298,17 @@
    "put(pkg, {\".lake/build/A.olean\": \"x\"})",
    "rc, status, err = git(d, \"-c\", \"core.fileMode=true\", \"status\", \"--porcelain\", \"--untracked-files=all\",\n*([\"--ignored\"] if strict else []), \"--\", \".\", \":(exclude).lake/build\")",
    "status = \"\\n\".join(x for x in status.splitlines() if x not in (\"!! .lake/\", \"!! .lake/build/\"))",
-   "subprocess.run([\"rm\", \"-rf\", os.path.join(pkg, \".lake\")], check=True)"
+   "subprocess.run([\"rm\", \"-rf\", os.path.join(pkg, \".lake\")], check=True)",
+   "\"\"\"The first entry under the checkout D (not .git or .lake) that is\nneither a regular file, a directory nor a symbolic link (a FIFO,\nsocket or device, which status does not report and a reader can\nblock on), or None.\"\"\"",
+   "# the pinned objects, such as scripts/mutation_check.py, need them).",
+   "blob = g(\"rev-parse\", \"HEAD:A.lean\")",
+   "dirs[:] = [x for x in dirs if x not in (\".git\", \".lake\")]",
+   "expect_s(\"a FIFO in a checkout (which git status does not list, ignored or not) fails with --strict\",\n\"Dep: 'scratch.lean' is not a regular file, directory or link\")",
+   "fh.write(\"scratch.lean\\n\")",
+   "import stat",
+   "os.mkfifo(os.path.join(pkg, \"scratch.lean\"))",
+   "os.remove(os.path.join(pkg, \"scratch.lean\"))",
+   "put(pkg, {\"A.lean\": \"def a := 2\\n\"})  # the bytes back (reset --hard may keep a file its index calls current)"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -2113,7 +2123,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "8eec3a14706c86f7e7817248ea74d48a4271504bca2c80e789937419e6d9594c",
+  "digest": "52d5e816bfb2f0a110a8c3e9d5cf07725a74d3f6a9ff68fc3158118c2234ca8e",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2463,7 +2473,6 @@
    "# ones, clean (scripts/dep_pins.py, as the run's preflight below: an",
    "# blobs; .lake/ is otherwise outside the state.",
    "# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR and PYTHONDONTWRITEBYTECODE, and",
-   "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE) gate_rec+=\"$kv\"$'\\n' ;;",
    "for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE; do",
    "# scripts/dep_pins.py run it): each commit and tree the original one;",
    "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py\"",
@@ -2475,7 +2484,10 @@
    "# scripts/intake-lean-h.py regenerates now (with vcc-frozen-fixture, which",
    "*) fail \"intake: scripts/intake-lean-h.py --check (exit $r): ${ilh[0]}\" ;;",
    "fail \"intake: scripts/intake-lean-h.py --check (exit $r) printed ${#ilh[@]} lines, not one terminated line: $(tail -3 \"$out/intake-lean-h.log\")\"",
-   "fail \"intake: scripts/intake-lean-h.py --check (exit $r): its log $out/intake-lean-h.log cannot be read\""
+   "fail \"intake: scripts/intake-lean-h.py --check (exit $r): its log $out/intake-lean-h.log cannot be read\"",
+   "# (outside .git and .lake), which a reader would block on or an",
+   "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE) gate_rec+=(\"$kv\") ;;",
+   "gate_prune=( \\( -path \"$root/.git\" -o -path \"$root/.lake\" \\) -prune -o )"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

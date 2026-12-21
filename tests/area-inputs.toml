@@ -81,7 +81,9 @@
 # (the dependency checkouts, seeded without their .lake; build outputs
 # come from the artifact cache), and scripts/dep_pins.py clean (after the
 # build, which moves the checkouts to their pins); anything else is a
-# full run (the planner's docstring, "The fresh worktree").
+# full run (the planner's docstring, "The fresh worktree"; run.sh's own
+# conditions, such as no FIFO in the checkout or a dependency checkout
+# and every directory writable, are listed there).
 # Three rules hold whatever an entry says: any change to tests/run.sh
 # counts for every area (its blocks share setup, files and state); a
 # .gitattributes change counts for every entry (it decides a checkout's

@@ -57,6 +57,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -173,10 +174,12 @@ def hidden_state(d):
     rc, tree, err = git(d, "ls-tree", "-r", "-z", "--full-tree", "HEAD")
     if rc != 0:
         return out + [f"git ls-tree failed in the checkout ({err})"]
-    blobs, paths = [], []
+    blobs, paths, every = [], [], []
     for e in tree.split("\0"):
         meta, _, path = e.partition("\t")
         f = meta.split(" ")
+        if len(f) == 3 and f[1] == "blob":
+            every.append(f[2])
         if len(f) == 3 and f[0] in ("100644", "100755") and f[1] == "blob":
             if "\n" in path:
                 return out + [f"a tracked path holds a newline ({path!r}): its bytes cannot be compared"]
@@ -187,7 +190,7 @@ def hidden_state(d):
         env["GIT_NO_REPLACE_OBJECTS"] = "1"
         try:
             r = subprocess.run(["git", "-C", d, "hash-object", "--no-filters", "--stdin-paths"], capture_output=True, env=env,
-                               input=os.fsencode("\n".join(paths) + "\n"))
+                               input=os.fsencode("\n".join("./" + p for p in paths) + "\n"))
         except (OSError, ValueError) as e:
             return out + [f"git hash-object could not run ({e})"]
         got = os.fsdecode(r.stdout).split()
@@ -197,7 +200,39 @@ def hidden_state(d):
             diff = [pth for pth, a, b in zip(paths, got, blobs) if a != b]
             if diff:
                 out.append(f"a tracked file's bytes are not its blob at HEAD (first: {diff[0]!r}), though git status may call it clean")
+    # Each of HEAD's blobs in the object store, without fetching (readers of
+    # the pinned objects, such as scripts/mutation_check.py, need them).
+    if every:
+        env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
+        env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
+        try:
+            r = subprocess.run(["git", "-C", d, "cat-file", "--batch-check"], capture_output=True, env=env,
+                               input=("\n".join(every) + "\n").encode())
+        except (OSError, ValueError) as e:
+            return out + [f"git cat-file could not run ({e})"]
+        lines = os.fsdecode(r.stdout).splitlines()
+        missing = [x.split()[0] for x in lines if x.endswith(" missing")]
+        if r.returncode != 0 or len(lines) != len(every):
+            out.append(f"git cat-file failed in the checkout ({os.fsdecode(r.stderr).strip()})")
+        elif missing:
+            out.append(f"a blob of HEAD is not in the checkout's object store (first: {missing[0]}): git's readers of the pinned objects cannot read it")
     return out
+
+
+def special_entries(d):
+    """The first entry under the checkout D (not .git or .lake) that is
+    neither a regular file, a directory nor a symbolic link (a FIFO,
+    socket or device, which status does not report and a reader can
+    block on), or None."""
+    for top, dirs, files in os.walk(d):
+        if top == d:
+            dirs[:] = [x for x in dirs if x not in (".git", ".lake")]
+        for n in files + dirs:
+            p = os.path.join(top, n)
+            m = os.lstat(p).st_mode
+            if not (stat.S_ISREG(m) or stat.S_ISDIR(m) or stat.S_ISLNK(m)):
+                return os.path.relpath(p, d)
+    return None
 
 
 def replace_refs(d):
@@ -271,6 +306,9 @@ def check(root, strict=False):
                               *(["--ignored"] if strict else []), "--", ".", ":(exclude).lake/build")
         if rc == 0 and strict:  # its own .lake (Lake's outputs) only
             status = "\n".join(x for x in status.splitlines() if x not in ("!! .lake/", "!! .lake/build/"))
+            sp = special_entries(d)
+            if sp is not None:
+                problems.append(f"{name}: {sp!r} is not a regular file, directory or link (--strict)")
         if rc != 0:
             problems.append(f"{name}: git status failed in the checkout ({err})")
         elif status:
@@ -494,6 +532,8 @@ def selftest_cases():
         st = g("status", "--porcelain")
         expect("bytes git's conversion calls clean fail (status: %r)" % st, root, "a tracked file's bytes are not its blob at HEAD (first: 'A.lean')")
         g("config", "--unset", "core.autocrlf")
+        put(pkg, {"A.lean": "def a := 2\n"})  # the bytes back (reset --hard may keep a file its index calls current)
+        g("add", "A.lean")
         g("reset", "-q", "--hard", new)
         expect("the restored checkout passes", root)
         put(root, {".lake/package-overrides.json": '{"version": "1.1.0", "packages": []}\n'})
@@ -525,6 +565,21 @@ def selftest_cases():
         expect_s = lambda desc, *want: report(desc, (lambda got: len(got) == len(want) and all(w in x for w, x in zip(want, got)))(check(root, True)[0]), check(root, True)[0])
         expect_s("an ignored file fails with --strict", "(first: '!! x.tmp')")
         os.remove(os.path.join(pkg, "x.tmp"))
+        os.mkfifo(os.path.join(pkg, "scratch.lean"))
+        g("config", "core.excludesFile", os.devnull)
+        os.makedirs(os.path.join(pkg, ".git", "info"), exist_ok=True)
+        with open(os.path.join(pkg, ".git", "info", "exclude"), "a") as fh:
+            fh.write("scratch.lean\n")
+        expect_s("a FIFO in a checkout (which git status does not list, ignored or not) fails with --strict",
+                 "Dep: 'scratch.lean' is not a regular file, directory or link")
+        os.remove(os.path.join(pkg, "scratch.lean"))
+        # A blob of HEAD gone from the object store, the file still there.
+        blob = g("rev-parse", "HEAD:A.lean")
+        obj = os.path.join(pkg, ".git", "objects", blob[:2], blob[2:])
+        os.rename(obj, obj + ".away")
+        expect("a blob of HEAD missing from the object store fails", root, "a blob of HEAD is not in the checkout's object store (first: " + blob)
+        os.rename(obj + ".away", obj)
+        expect("the blob back, passes again", root)
         put(pkg, {".lake/build/A.olean": "x"})
         expect_s("with --strict, the checkout's own .lake passes")
         real = os.path.join(tmp, "real-dep")

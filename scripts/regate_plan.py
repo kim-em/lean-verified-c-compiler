@@ -145,8 +145,12 @@ the artifact cache, and no package overrides file); failing any, genv=1
 conditions: PYTHONDONTWRITEBYTECODE=1 exactly; a checkout path of
 letters, digits and . _ / + - only (the harnesses split tool paths on
 blanks); no replacement refs (git runs without replacement objects, as
-here); and scripts/dep_pins.py --strict (no ignored file in a dependency
-checkout but its .lake/, real directories, executable bits compared). So
+here); no FIFO, socket or device in the checkout outside .git and
+.lake, and every directory there readable, writable and searchable; and
+scripts/dep_pins.py --strict (no ignored file in a dependency checkout
+but its .lake/, real directories, no FIFO, socket or device, executable
+bits compared, every blob the checkouts' commits name present locally).
+The environment it reads NUL-delimited, a record per variable. So
 no __pycache__ exists before the run, and an
 interpreter has no earlier bytecode to read; the areas run with
 PYTHONDONTWRITEBYTECODE=1 and no bytecode prefix. The build, the
