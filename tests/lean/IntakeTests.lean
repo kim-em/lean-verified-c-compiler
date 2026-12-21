@@ -2582,12 +2582,16 @@ theorem may_alias_composite_rejected :
     idsOf (check { unitG #[] #[] with composites := #[maComp] }) = ["slice.may-alias"] := by
   decide +kernel
 
+/-- `maComp` without the attribute, its member's type `may_alias int`. -/
+private def maMemberComp : Composite :=
+  { maComp with
+    mayAlias := false
+    members := #[{ name := some "a", type := .mk (.int .int) { mayAlias := true } none, offset := 0, align := 4 }] }
+
 /-- A member of a table entry whose type has `may_alias` is refused, used
 or not, and so is a function whose parameter's type has it. -/
 theorem may_alias_member_fn_rejected :
-    (idsOf (check { unitG #[] #[] with composites := #[{ maComp with mayAlias := false,
-        members := #[{ name := some "a", type := .mk (.int .int) { mayAlias := true } none, offset := 0,
-          align := 4 }] }] }),
+    (idsOf (check { unitG #[] #[] with composites := #[maMemberComp] }),
       (idsOf (check (unit #[mkFn "f" "t.c" .external [.mk (.int .int) { mayAlias := true } none] #[] ret0]))).contains
         "slice.may-alias") =
       (["slice.may-alias"], true) := by
