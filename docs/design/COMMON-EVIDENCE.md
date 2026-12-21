@@ -6,7 +6,8 @@ of docs/design/COMMONS.md (PR #1063, sections 4, 5, 6, 8 and 9, and
 section 11's PR 2 entry) on top of PR 1 (#1104: `Link.linkWith`,
 `Resolution`, `expectedResolution`, `Linked.commonPieces`,
 `Linked.commonTails`, `Linked.providerDef`). PR 2 changes no
-`VerifiedCCSpec/Correctness.lean` text and no theorem statement. PR 3
+`VerifiedCCSpec/Correctness.lean` text and keeps every existing theorem
+statement; it adds the evidence theorems of sections 5.1 and 5.7. PR 3
 (#1076) connects this evidence to `LinkedFrom` and adds the
 source-relative part (`CommonEvidenceSrc.needFits`, `wfCheck` on
 `srcAt`, the strengthened `declsFit`).
@@ -61,8 +62,10 @@ fact. A refusal at map or input intake names the map line or the input
 
 Each refusal of a program that GNU ld links is an admission limit under
 decision 72 (PLAN.md), listed as a completeness limit in TRUST.md. The
-program may well be defined under GNU's J.5.11 resolution
-(docs/C-SEMANTICS.md); it is just not one the check accepts.
+program may well be defined under the supported GNU toolchain's
+precedence rules for multiple external definitions (the common extension
+C17 J.5.11 records, against 6.9p5; docs/C-SEMANTICS.md); it is just not
+one the check accepts.
 
 ## 2. What the check reads
 
@@ -76,10 +79,19 @@ units. When `ourCommonNames units` is nonempty it also reads:
    each object file, and each archive member. The existing archive
    machinery is reused (`UnitRecord.members`, `memberData`, `pickSplit`,
    thin archives included).
-3. **The replayed objects** of our units: the bytes the replay
-   assembles (`CUnit.compileRecorded`, `CUnit.unitOfObj`; for a frozen
-   unit, its AST replay's object), whose symbol tables are compared with
-   the inputs (section 4).
+3. **The replayed objects** of our units, whose symbol tables are
+   compared with the inputs (section 4). Today's replay gives a
+   `Backend.X64.Obj` (`CUnit.compileRecorded`, the frozen replay) and
+   projects it to a `CompiledUnit` (`CUnit.unitOfObj`); neither is ELF.
+   When `ourCommonNames units` is nonempty the driver also prints the
+   replayed program (`CompiledUnit.asm`, the text the compile assembled)
+   and assembles it with the same `as` invocation the compile used,
+   into a private scratch object, on all three paths (record, explicit
+   `--c-unit`, frozen). The assembled bytes are carried with the unit
+   to the collector. On the explicit path the image is read once, and
+   that one byte snapshot is given to `place`, `objdump` and the verdict
+   (`checkPath`'s snapshot argument, which the explicit path then always
+   supplies).
 
 **The driver's path.** The driver ran the link, so the map is the
 link's, and it reads the inputs right after the link. That read rests
@@ -139,7 +151,7 @@ inductive InputPlace where
   | undef
   | common (size align : Nat) (large : Bool)  -- SHN_COMMON, SHN_X86_64_LCOMMON
   | section (index : Nat) (value : Nat)
-  | other (shndx : Nat)                       -- SHN_ABS, any other reserved index
+  | other (shndx : Nat) (value : Nat)         -- SHN_ABS, any other reserved index
 
 /-- One `.symtab` row (all but `STT_SECTION` and `STT_FILE` rows). -/
 structure InputSym where
@@ -172,6 +184,7 @@ structure InputWitness where
   symRows : List SymRow     -- symbol rows under each kept row: (row index, address, name)
   assigns : List Assign     -- active script assignments: (address, target)
   allocs : List (String × Nat × String)  -- "Allocating common symbols": name, size, file
+  assoc : List (Nat × Nat)  -- (component index, occurrence), section 4; checked, not derived
   dynamic : List String     -- the LOAD rows naming shared objects (for diagnostics only)
 ```
 
@@ -205,8 +218,10 @@ the check refuses any such name in the image's `.dynsym` (section 6).
 Without a `.dynsym` entry the name is neither imported from a library
 nor exported to one, so no library can bind it at run time. A
 library's other routes to our storage (a pointer it is handed) are the
-closed-start premise of TRUST.md. `--as-needed` therefore changes
-nothing the evidence reads.
+closed-start premise of TRUST.md. Under `--as-needed` the same
+procedure applies to the link GNU ld resolved: the evidence reads the
+map's selected static inputs and the output's own dynamic tables, both
+after that resolution.
 
 The check also refuses (`commonInputUnknown`):
 
@@ -227,21 +242,30 @@ two occurrences share a spelling and either one has a row of a name in
 ownership lookup is then by a unique spelling, so it identifies one
 occurrence.
 
-**Order.** The map does not determine GNU ld's internal input order in
-general. Members are added where they are extracted, possibly at a
-later `LOAD` of the same archive or in a group rescan, and the map
-lists each output statement's inputs separately. The witness's
-`inputs` are therefore in a **canonical** order: the order of each
-input's first row in the memory map, then, for an input with no row
-there, its `LOAD` row's or archive-table row's position.
+**Order.** `LOAD` rows and the archive table do not give GNU ld's
+input order: a member is added where it is extracted, possibly at a
+later `LOAD` of the same archive or in a group rescan. Within one
+input-section statement without `SORT`, though, GNU ld lists the
+matching input sections in its input order (P19: in `s2.o la.a b.o
+la.a`, a member extracted at the second listing follows `b.o` in `*(.text
+…)`). The *relevant* occurrences are our units' and the evidence
+components' (section 4). Their physical order is read from the first
+statement of the memory map that has no `SORT` and has a row (kept, or
+zero-size) for every relevant occurrence. GNU as and GCC objects always
+carry a `.text`, which the default script's `*(.text .stub .text.* …)`
+lists even when empty (P1, P19). Without such a statement, or with an
+occurrence listed twice in it, the order cannot be identified and the
+image is refused (`commonOrderUnknown`), as COMMONS.md section 8
+requires. The witness's `inputs` are the relevant occurrences in that
+order, then the others in map order (they reach no evidence field).
 
-No verdict about our names depends on this order. For a name with a
-common request, the resolution is the unique strong definition, else
-the common storage, and a weak definition never wins over a common in
-either order (P1, P2, P3). `expectedResolution` agrees: it is
-order-independent for any name with a common request. The order fixes
-only the association's component numbering (section 4), which both
-sides of `contributions` read.
+The verdict about our names does not depend on the order. For a name
+with a common request the resolution is the unique strong definition,
+else the common storage, and a weak definition never wins over a common
+in either order (P1, P2, P3); `expectedResolution` is order-independent
+for such a name. The order fixes the association's component
+numbering (section 4), which both sides of `contributions` read, and
+`w.assoc`'s relative physical order.
 
 ### 3.2 Contributions
 
@@ -256,15 +280,16 @@ are admitted:
 | `STB_GLOBAL` | a section | `STT_FUNC` | `strong` | true |
 | `STB_WEAK` | a section | `STT_OBJECT`, `STT_NOTYPE` | `weak` | false |
 | `STB_WEAK` | a section | `STT_FUNC` | `weak` | true |
-| `STB_GLOBAL`, `STB_WEAK` | `SHN_UNDEF` | any | none (a reference) | |
+| `STB_GLOBAL`, `STB_WEAK` | `SHN_UNDEF` | `STT_NOTYPE`, `STT_OBJECT`, `STT_FUNC`, `STT_COMMON` | none (a reference) | |
 
-Any other row of such a name refuses the image (`commonInputForm`).
-That includes:
+`STB_LOCAL` rows are filtered out first, before classification, the
+association and the occurrence rules: a foreign `static int x;` is
+another object, outside the external `x`'s resolution (C17 6.2.2p2-3).
+Any other non-local row of such a name refuses the image
+(`commonInputForm`). That includes:
 
-* a local row standing for the name (`STB_LOCAL` rows are other objects
-  and never read);
 * `STB_GNU_UNIQUE`;
-* `STT_TLS` and `STT_GNU_IFUNC`;
+* `STT_TLS` and `STT_GNU_IFUNC`, defined or undefined;
 * a common of type `STT_FUNC`;
 * an absolute row, or any other reserved index;
 * a weak common.
@@ -274,8 +299,11 @@ reader or a synthetic fixture) would reach the model and be refused by
 `linkWith`'s `badCommon` anyway; the form table refuses it first.
 
 A regular row's section must be one of the input's sections with
-`SHF_ALLOC`, and the row must fit in it: `value + size ≤ secs[index].size`
-(else `commonInputForm`).
+`SHF_ALLOC`, without `SHF_MERGE`, `SHF_STRINGS`, `SHF_COMPRESSED` or
+`SHF_GROUP`, and the row must fit in it: `value + size ≤
+secs[index].size` (else `commonInputForm`). The excluded flags are the
+ones under which GNU ld may move bytes inside the section, so offsets
+are refused by flag, not by a size comparison.
 
 `SHN_X86_64_LCOMMON` is read as a common request. GNU ld 2.41 merges
 large and ordinary requests into one `COMMON` allocation when one of
@@ -308,6 +336,12 @@ an error (`commonMapUnreadable`, naming the line).
 * **Input-section rows** (`MapRow`): name, owner, output section (none
   in the discarded list), address and size, as `mapRows` reads them
   today. A long name is alone on the line before.
+* **Records passed over**, as `mapRows` passes them today, without
+  ending the current input-section row: `(size before relaxing)`
+  continuation lines, wildcard selector lines (` *(…)`, ` KEEP (…)`),
+  output-section header lines, `LOAD`, `START GROUP` and `END GROUP`
+  rows, `OUTPUT(…)`, and blank lines. Parsing stops at a *Cross
+  Reference Table* heading (`--cref`).
 * **Symbol rows** (`SymRow`): within a kept output section, a line with
   an address at column 16 and a bare name at column 50 (no space, `=`
   or `(` in it). It belongs to the nearest input-section row above it in
@@ -321,7 +355,10 @@ an error (`commonMapUnreadable`, naming the line).
   * `HIDDEN (n = EXPR)`
   * `PROVIDE_HIDDEN (n = EXPR)`
 
-  A line whose address column reads `[!provide]` is an inactive
+  A line whose address column reads `[0x…]` (GNU ld prints the
+  target's previous value so, for an assignment that reads it, such as
+  `x = x + 0`) is active too. A line whose address column reads
+  `[!provide]` is an inactive
   `PROVIDE` (GNU ld prints it so when the name is already defined, a
   common included, P11) and is not an assignment. Location-counter
   assignments (`. = …`) have no target name.
@@ -444,19 +481,32 @@ evidence ++ [opaque]`:
   `symTypeProblems` (on the new link's winners: `winningDef` through
   `L.providerDef`, and the common output rows);
 * `alignErrors` of `placements`;
-* `relroDropped`.
+* `relroDropped`;
+* `arityProblems protos foreign` and `sseProblems foreign`, which
+  `checkFile` runs after the model today, run on the common path too,
+  with the same `protos` and `foreign` (the explicit path's
+  `--foreign` contracts and the units' prototypes), and their inputs
+  are parameters of `ImageFacts` (section 5.7).
 
 The **RELRO candidates** stay on the opaque component, which carries
-them today. `inOurs`, which decides which image symbols are foreign, is
-widened to "in our pieces or in a reserved range". Each image symbol is
-then the definition and the label of exactly one component:
+them today.
 
-* **in our pieces**: as today;
-* **in an evidence piece**: the evidence component holds both its
-  label and, when it is a foreign definition, its `SymDef`, with the
-  metadata `fdefs` gives it today;
-* **in a common allocation**: dropped, as a symbol inside our pieces is
-  today. Only the allocation's own label `n` is placed there, by
+**Each final symbol is classified once.** `fsyms` and `fdefs` are
+computed as today (the foreign symbols outside our pieces, with their
+contracts and the `STT_NOTYPE` rule), except that symbols inside a
+common allocation are left out, as symbols inside our pieces are today.
+Then every symbol of `fsyms` whose name is in `ourCommonNames` is
+removed from every reconstructed definition list: an evidenced name's
+definitions are only its witnessed input rows (so a foreign strong `x`
+that wins is defined once, by its row, not again by its final symbol).
+Each remaining symbol, with its `fdefs` entry (contract included), goes
+to the component whose piece holds its address:
+
+* **in our pieces**: none, as today;
+* **in an evidence piece**: that evidence component (an unrelated
+  callable `helper` in the same input section keeps its contract);
+* **in a common allocation**: none; it was left out above, as a symbol
+  inside our pieces is today. Only the allocation's own label `n` is placed there, by
   `commonPiecesFor`. GNU ld's `_edata` and `__bss_start` at `x`'s base
   (P1, P2) are such symbols. A reference of ours to one of them then
   gets `undefinedRef`, as a reference into our own pieces would today;
@@ -470,8 +520,8 @@ evidence piece too.
 * **definitions**: its rows of each name in `ourCommonNames`, in
   `.symtab` order. A common row becomes `form := .common align`, `func
   := false`, `size := st_size`. A regular row keeps its binding, its
-  `func` and its input `st_size`. These come first, then the image
-  symbols inside its pieces;
+  `func` and its input `st_size`. These come first, then the
+  remaining final symbols assigned to its pieces, above;
 * **pieces**: one per `(i, section index)` holding a regular row of
   such a name. The piece is the input section as placed (section 5.3),
   opaque, of the image section's kind. It carries one label per
@@ -507,8 +557,18 @@ prof`. The rest of the check runs on its `L` as today:
 ### 5.3 The evidence checks
 
 The dynamic refusals of section 6 run first, on the parsed ELF, before
-any model is built. The checks below then run for each `n ∈
-ourCommonNames units`, keyed by `L.resolution n`. The image symbol of
+any model is built. Then, on the witness alone and still before the
+model, the **provider-kind guard**: for each `n`, the expected
+resolution of the witness's contributions is computed from the index
+(section 7). If it is a regular row that is `STT_FUNC`, or
+`STT_NOTYPE` with a function contract (`--foreign`, or a prototype our
+units give), the image is refused (`commonProviderKind`): our units
+contribute an object common to `n`, an object and a function of one
+name are incompatible (C17 6.2.7p2), and the model has no such link. So
+`linkWith`'s `noArity` cannot preempt the diagnostic. An `STT_NOTYPE`
+winner with no contract is read with `func = false` (section 3.2), and
+its raw type is kept for the final-row check. The checks below then run
+for each `n ∈ ourCommonNames units`, keyed by `L.resolution n`. The image symbol of
 `n` is the one row of the image's `.symtab` that `visProblems` reads
 for `n`: the global definition, or the localised one it admits for a
 hidden name of ours.
@@ -518,7 +578,9 @@ hidden name of ours.
 then `nth`:
 
 * the model side: `(linkInputs cs).filter (·.2.name = n)`, by the
-  component index of `InputDefId`;
+  component index of `InputDefId`, each row projected through
+  `SymDef.contribution`, so a common carries its size as well as its
+  alignment (the raw `SymDef.form` holds only the alignment);
 * the witness side: `effectiveContributions w`, each occurrence mapped
   to its component through the inverse of `w.assoc` (total by
   section 4).
@@ -533,10 +595,14 @@ refused (`commonAllocation`):
 
 * **the image symbol**: defined in an ordinary section index (not
   `SHN_ABS` or any other reserved index), at `b`, with `st_size = s`.
-  Its type is `STT_OBJECT` or `STT_COMMON`: PR 2 reads both as an
-  object here, on its own, whether or not #1102 has merged. GNU ld 2.41
-  wrote `STT_OBJECT` for every allocated common probed (P5). Its
-  binding and visibility are what `visProblems` admits;
+  Its type is `STT_OBJECT`. GNU ld 2.41 wrote `STT_OBJECT` for every
+  allocated common probed (P5). Until #1102 is integrated, a final
+  `STT_COMMON` row of an evidenced name is refused (`commonRow`): the
+  current reader drops a localised `STT_COMMON` row
+  (`Elf.File.localCandidate`) before `visProblems` and `check` see it, so
+  admitting the type here alone would not reach them. Once #1102 is in
+  the base, the row is read as an object through its reader, on every
+  path. Its binding and visibility are what `visProblems` admits;
 * **the map row**: exactly one kept `COMMON` row `R` has a symbol row
   `n`, and exactly one such symbol row exists. It is at `b`, with
   `R.addr ≤ b` and `b + s ≤ R.addr + R.size`. `b + s` is also at most
@@ -546,8 +612,8 @@ refused (`commonAllocation`):
 * **the section**: the image section the symbol's `st_shndx` names has
   the name `R.out`, contains `[b, b + s)`, and is `SHT_NOBITS`,
   `SHF_ALLOC | SHF_WRITE` and not `SHF_TLS`;
-* **the common table**: it lists `n` with size `s` and `R`'s owner
-  spelling;
+* **the common table**: it has exactly one row for `n`, and that row
+  has size `s` and `R`'s owner spelling;
 * **the alignment**: `b % a = 0`, which `linkWith`'s `commonBase`
   checks.
 
@@ -558,19 +624,27 @@ section index `k`. All must hold, or the image is refused
 (`commonInputSection`, `commonProvider`):
 
 * **the map row**: the input section `k` has exactly one row in the
-  map. It is kept, and no other section of that occurrence has the same
-  name. Its map size equals the input section's `sh_size`, so the
-  section was not merged or rewritten (`SHF_MERGE` sections and others
-  GNU ld resizes are refused). It is at address `A`;
+  map. It is kept, no other section of that occurrence has the same
+  name, and its map size equals the input section's `sh_size`. The
+  section's flags already exclude the ones under which GNU ld moves
+  bytes (section 3.2). It is at address `A`;
 * **the extent**: `[A + value, A + value + st_size)` lies within `[A, A
   + sh_size)`, which section 3.2 already checks on the input;
 * **the image symbol**: defined at `A + value`, in the image section
   named by the row's output section, containing `[A, A + sh_size)`;
 * **the piece**: the evidence piece is `[A, A + sh_size)`.
 
-**`storage` for our own `regular ⟨i, n, nth⟩`.** This is as today: the
-image symbol is our label's, which `place` and `check` compare. Its
-extent is in our placed piece, and `check` compares our piece bytes.
+**`storage` for our own `regular ⟨i, n, nth⟩`.** The same witness checks
+run as for a foreign winner, through `InputDefId` and `w.assoc`: unit
+`i`'s occurrence, its `nth` row of `n` (raw index, section `k`, value,
+`st_size`), the unique kept map row of section `k` at `A` with its
+output section, the extent `[A + value, A + value + st_size)` inside
+`[A, A + sh_size)`, and the image symbol at `A + value`. In addition the
+placed label `n` of our unit (`place`, at the anchor's address plus the
+label's layout offset) must be at `A + value`. So the witness, the
+placed unit and the image agree on the one address, and a witness whose
+kept row is shifted while the ELF, the input table and the placement are
+unchanged is refused (`commonInputSection`).
 
 **`provider`.** For a foreign winner, `L.providerDef n` must be the row
 selected by `InputDefId` above, with its size, binding and `func`.
@@ -600,6 +674,24 @@ and binding for a name in `L.externs`:
   refused (`commonProviderKind`). An object declared in one unit and a
   function defined in another are incompatible (C17 6.2.7p2), and the
   model has no such link.
+
+**Which guard reports.** Each case has one owner, checked in this
+order, and each focused test holds the earlier guards satisfied:
+1. the dynamic refusals (section 6);
+2. intake: `commonMapUnreadable`, `commonInputUnknown`,
+   `commonInputAmbiguous`, `commonOrderUnknown`, `commonInputForm`,
+   `commonUnitInput`;
+3. `commonAssigned`, then the provider-kind guard;
+4. the model (`linkWith`'s errors);
+5. `commonContribution`;
+6. per resolution: a section the evidence reads with no map row at all
+   is `commonMapIncomplete`; a row that exists but is discarded, or not
+   unique, or resized, is `commonInputSection` (regular) or
+   `commonDiscarded` / `commonAllocation` (common); `commonProvider`;
+   `commonProviderUnsized`;
+7. the final row: `commonRow` owns the size and kind of the image row;
+   `commonAllocation` owns the map row, section, table and alignment
+   facts and does not repeat the size or kind test.
 
 **Assignments.** Any active assignment whose target is `n` refuses the
 image (`commonAssigned`), whatever the resolution. A script's `x =
@@ -656,11 +748,22 @@ PR 3's rebasing.
   units discarded whole. A unit discarded whole that has a common
   definition is refused (`commonDiscardedUnit`). Its request took part
   in GNU ld's resolution, before GC, and may have set the allocation's
-  size (P13: our `.comm x,4,4` in a unit whose code is collected,
-  beside a foreign referenced `.comm x,16,16`). The model of the kept
-  units does not have it. So such an image never reaches the opaque
-  verdict. The anchor rule cannot tell this case from a kept one,
-  because a common has no anchor.
+  size (P13: our `.comm x,32,32` in a unit whose code is collected,
+  beside a referenced foreign `.comm x,16,16`, gives a 32-byte `x`). The
+  model of the kept units does not have it. So such an image never
+  reaches the opaque verdict.
+* **A common-aware discard classification.** `unitDiscarded` looks up
+  every name of `u.defs` among the image's global definitions, so a
+  unit whose code is collected but whose merged common survives gets
+  `discardDefined` today, and a common-only unit (no anchor) is kept.
+  The classification is split: anchored retention is decided, as today,
+  on the unit's pieces and its regular definitions only (common
+  definitions are left out of the `discardDefined` lookup); common
+  retention is decided separately, per common definition, by the
+  allocation check of section 5.3. A unit whose anchors are all gone
+  and that has a common definition is `commonDiscardedUnit`, before the
+  existing diagnostic and filter run; a unit with no pieces and only
+  commons is a kept common-only unit, checked by the evidence.
 * **A retained unit whose common allocation was discarded** is refused
   (`commonDiscarded`). The map lists its positive-size `COMMON` row as
   discarded, and the image has no `n` (P13: `--gc-sections` kept the
@@ -678,6 +781,19 @@ PR 3's rebasing.
 
 ### 5.7 What the theorem states
 
+`ImageFacts` is parameterised by every input of the facts it states:
+`ImageFacts f R L listing start iface protos foreign units`, the
+read-back's `listing`, the start contract, the interface, the
+prototypes and contracts (for `arityProblems` and `sseProblems`) and
+the units (for `pieProblems` and `sharedExportProblems`). It holds the
+facts about the linked program and the image only. Each builder's own
+success is stated separately: `model … = .ok ([], L)` with today's
+`link` equation for the opaque path, and the `linkWith` equation and
+the model-stage problem lists for the common path. `checkFile_nil_linkWith`
+(section 5.1) transports `ImageFacts` to the opaque path's `L'` by the
+agreement the check establishes; it does not transport `model`'s own
+equation, which is about `L`.
+
 `checkFileCommons_nil` (PR 2) assumes the common check of the bytes `b`,
 the units, the witness `w` and the replayed objects returns no problem.
 It concludes that there are `f`, `R`, `ours`, `foreign`, `commons` and
@@ -686,8 +802,8 @@ It concludes that there are `f`, `R`, `ours`, `foreign`, `commons` and
 * `Elf.parse b = .ok f` and `f.toRawImage = .ok R`;
 * `units.mapM (place f.sections f.definedSymbols) = .ok ours`;
 * `Link.linkWith commons (ours ++ foreign) envRet prof = .ok L`;
-* `ImageFacts f R L`: the conclusions of `checkFile_nil` after its
-  model equation, the model-stage problem lists included;
+* `ImageFacts f R L listing start iface protos foreign units`, and the
+  common path's model-stage problem lists empty;
 * `CommonEvidence units f w foreign commons L`, with `img := f` and the
   same `ours`;
 * the dynamic refusals of section 6 for this `f` and `L`;
@@ -697,6 +813,17 @@ It concludes that there are `f`, `R`, `ours`, `foreign`, `commons` and
   * the occurrences are unique where they are read;
   * the map rows are parsed records;
   * each input's `UnitIdentity` or form table holds.
+
+**The driver keeps the accepted pair.** A freestanding checked link
+runs `checkStartCall` after `postLink`. Today it rereads the file and
+runs `model`, that is, `Link.link`, which reports `defNotLabel` for any
+common request (a common names no label), so a link the common check
+accepted would fail delivery. The check returns its accepted `f` and
+`L`, and the driver calls `startCallProblemOf` on that pair, for both
+paths (the opaque path's `L` is today's). The start-call check itself is
+unchanged. A `DriverTests` case runs the freestanding plumbing on a
+structural fixture (a real link of a hand-written common unit with the
+driver's startup object), independently of PR 4's emission.
 
 The relation of `w` to the real link (the correspondence premise), of
 the driver's collection to `w`, and of `ours` to the compiler's
@@ -750,7 +877,8 @@ built once per call, holds:
 * `inputs`: `linkInputs cs`, numbered by a per-name counter
   (`Std.HashMap Label Nat`) instead of `seen.count`;
 * `rows`: for each name, its rows in link order (`Std.HashMap Label
-  (List (InputDefId × SymDef))`, appended in order);
+  (List (InputDefId × SymDef))`, built by prepending and reversed once
+  per name at the end, so one name with many rows is linear too);
 * `res`: for each name, `expectedResolution` of its rows. Where that is
   `none`, it also records whether there is a conflict (two strong rows)
   or no definition, and the first strong row, which erasure keeps on a
@@ -781,12 +909,16 @@ call beside `Link.link`'s, on the same components:
 * the largest program of the tracker corpus, linked hosted with its
   libc inputs, through the opaque path (its opaque component's
   definition count is reported);
-* a synthetic component of 20,000 distinct definitions, plus 2,000
-  names with a common and a weak row each, at PR 1's head and at
-  PR 2's.
+* synthetic components, at PR 1's head and at PR 2's: 20,000 distinct
+  definitions, plus 2,000 names with a common and a weak row each; and
+  one component with 5,000 rows of a single name (a weak row and
+  commons), the case a per-name append would make quadratic.
 
 The bound to meet is `linkWith` no slower than twice `Link.link` on the
-corpus link.
+corpus link. The parts of `Link.link` that `linkWith` shares (`sortBy`,
+`wfErrors`, the duplicate-label scan) keep their current cost; the
+measurement covers them, and obligation (b) is met by the measurement
+for them and by the index for the resolution.
 
 ## 8. The refusals
 
@@ -800,15 +932,16 @@ Each is a `Problem` with its own constructor and diagnostic:
 | `commonMapIncomplete` | a section the evidence reads has no map row |
 | `commonInputUnknown` | an owner outside the selected inputs; an unreadable, LTO, non-`ET_REL` or `--just-symbols` input; an unresolvable or doubly resolvable spelling |
 | `commonInputAmbiguous` | two occurrences of one spelling, where ownership is read |
+| `commonOrderUnknown` | no `SORT`-free statement lists every relevant occurrence once (section 3.1) |
 | `commonInputForm` | a row of our name outside section 3.2's table, or past its section |
 | `commonUnitInput` | a unit's note in no occurrence, in several, beside another note, or in an occurrence whose table is not the replay's |
 | `commonInputSection` | a regular row's section has no unique kept row, or was resized; same-name rows of one occurrence in two places |
-| `commonAllocation` | no unique kept `COMMON` row and symbol row at the image symbol, or its bounds, owner, output section, section flags or table row disagree; a `LARGE_COMMON` allocation |
+| `commonAllocation` | no unique kept `COMMON` row and symbol row at the image symbol, or its bounds, owner, output section or section flags disagree, or the common table has no single matching row; a `LARGE_COMMON` allocation (the size and kind of the image row are `commonRow`'s) |
 | `commonAssigned` | an active assignment to our name |
 | `commonProvider` | `L.providerDef` or `Linked.owners` disagrees with the selected row |
 | `commonProviderUnsized` | a foreign regular winner with input `st_size = 0` |
 | `commonProviderKind` | a function winning our object common |
-| `commonRow` | the image row's size or kind differs from the model's |
+| `commonRow` | the image row's size or kind differs from the model's; a final `STT_COMMON` row before #1102 |
 | `commonContribution` | the canonical contribution lists differ |
 | `commonDiscarded`, `commonDiscardedUnit` | section 5.6 |
 | `commonShared`, `commonDynamic`, `commonCopy` | section 6 |
@@ -845,11 +978,29 @@ fixture is assembled from its own `.s`, not through
 `CompiledUnit.toProgram`, which would print a common as a label. It is
 not `lean-cc --unit`, which refuses our commons (`commonRegistered`).
 
-**The CLI test.** A registered fixture with a common, `commonUnit`, is
-added to `ImageUnits.registry` with its own assembly. `lean-cc
---check-image --unit=commonUnit` on its real link must refuse with
-`commonRegistered`. Source-backed CLI success fixtures come with
-emission (PR 4, #1077).
+**The CLI and driver-boundary tests** (structural fixtures, no PR 4
+emission needed):
+* A registered fixture with a common, `commonUnit`, is added to
+  `ImageUnits.registry` with its own assembly. `lean-cc --check-image
+  --unit=commonUnit --link-map=MAP` with the link's genuine map must
+  refuse with `commonRegistered` (`commonRegistered` precedes
+  `commonNoMap`); the same without `--link-map` refuses with
+  `commonRegistered` too, and a separate case reaches `commonNoMap`
+  through the tool's no-map entry.
+* `--link-dir`: the tool run from another directory resolves the map's
+  relative paths against `--link-dir` and accepts; without it, refuses
+  (`commonInputUnknown`).
+* A genuine map of another link of the same inputs, which differs in a
+  checkable fact (the allocation's address): refused
+  (`commonAllocation`). A genuine map from `--no-print-map-discarded`
+  with a discard of a regular row's section: refused
+  (`commonMapIncomplete`).
+* Checkability: `hasCheckedBytes` of a common-only unit, on the driver's
+  checked-link decision and on both `--check-image` paths, and the
+  `-fvcc-require-image-check` decision for such a link (`DriverTests`).
+* The freestanding start-call plumbing (section 5.7).
+
+Source-backed CLI success fixtures come with emission (PR 4, #1077).
 
 Each real-link case is linked as a final `ET_EXEC` (and, where marked,
 a PIE), with a normal entry and startup, so only the named fact
@@ -862,9 +1013,13 @@ differs:
 2. **A sized regular winner** (`.size 8`) with a `.comm x,32,32` before
    it, and again after it, with ours: accepted, the row being its input
    size. The same with a weak `x` before the winner, and again after
-   it: accepted. A paired control with our `x` and a foreign weak and
-   strong `x` of different sizes at one address (rows reordered) checks
-   that the selected row, not the name, is read.
+   it: accepted. Row identity is pinned on a hand-built input table
+   (`ImageTests`), since GNU as gives one row per name per object: one
+   occurrence with two rows of `x` at one section and offset, of sizes 4
+   and 8, a weak then a strong; reordered, the selected raw index and
+   size follow the strong row. A shifted kept map row for our own strong
+   `x` (ELF, input table and placement unchanged) is refused
+   (`commonInputSection`).
 3. **The all-common row**, in both orders, with a GCC `-fcommon` foreign
    `int x[8];`: accepted.
 4. **An unsized winner** crossed by a two-request permutation, in both
@@ -892,7 +1047,7 @@ differs:
    for another name that carries a common, a `--whole-archive` member,
    and a thin archive's member: each in the witness, accepted. The same
    archive listed twice with an extraction at the second listing:
-   accepted (the order is canonical).
+   accepted, its order read from the `.text` statement (P19).
 10. **Partial links**, each followed by a final link: `ld -r` of our
     unit alone, accepted; `ld -r -d`, and `ld -r` of our unit with a
     foreign strong `x`, both refused (`commonUnitInput`).
@@ -902,7 +1057,9 @@ differs:
     (`commonDynamic`). A regular winner of ours exported in `.dynsym`:
     refused. A `-shared` link: refused (`commonShared`). An `ImageTests`
     case with a COPY of another name into a split tail is refused; its
-    control, a COPY ending at the tail's start, is accepted.
+    control, a COPY of another name ending at the start of the whole
+    allocation (so it meets neither our prefix nor the tail), is
+    accepted.
 12. **Assignments.** A script assignment to `x` in an otherwise
     admissible link: refused (`commonAssigned`). The same at a regular
     winner's address: refused. An inactive `[!provide]` of `x`:
@@ -911,18 +1068,40 @@ differs:
     own `COMMON` row: accepted. An `ImageTests` mutation that moves the
     next symbol row inside `x`'s extent is refused.
 14. **The PIE bias.** A foreign `.comm x,8192,8192` beside ours, in a
-    PIE, is linked twice, and the fixture asserts `x`'s address and the
-    image's `loadAlign` each time:
-    * with the image's `loadAlign` 8192: accepted;
-    * with `-z max-page-size=4096` and `loadAlign` 4096: refused
-      (`biasAlign`).
-
-    The second refusal comes only from the foreign request, so removing
-    obligation (a) flips it.
+    PIE. GNU ld raises the containing `PT_LOAD`'s `p_align` to 0x2000,
+    with or without `-z max-page-size=4096` (P20), so the real link has
+    `loadAlign` 8192 and `x` at an 8192-aligned address: accepted, both
+    asserted. Its controlled twin is the same file with that `PT_LOAD`'s
+    `p_align` byte-patched to 0x1000 (`x`'s address unchanged, every other
+    check unaffected): `loadAlign` 4096, refused (`biasAlign`) only
+    because of the foreign request, so removing obligation (a) flips
+    it.
 15. **Duplicate spelling.** `a.o a.o`, with commons: refused
     (`commonInputAmbiguous`).
 16. **`--just-symbols`.** A `--just-symbols` input with our name:
     refused (`commonInputUnknown`).
+
+17. **Map grammar.** The complete maps of a hosted non-PIE and PIE link
+    (`(size before relaxing)` rows under CRT `.eh_frame`, groups, `LOAD`
+    rows) and of a `--cref` link parse; an active `[0x…]` assignment
+    (`x = x + 0`) is `commonAssigned`, separately from `[!provide]`.
+18. **Forms.** A foreign `static int x;` beside our common is filtered
+    out and accepted; a typed undefined reference (`STT_OBJECT`) is
+    admitted; an undefined `STT_TLS` reference is refused
+    (`commonInputForm`). A regular row in an `SHF_MERGE` section is
+    refused (`commonInputForm`). A model with our request of 4 in place of
+    the replay's 8, beside a foreign 16 that fixes the final row, is
+    refused (`commonContribution`). A witness with a second, conflicting
+    common-table row for `x` is refused (`commonAllocation`), separately
+    from a single wrong row. A final `STT_COMMON` row (type byte
+    patched) of our name is refused (`commonRow`) before #1102.
+19. **Discards.** A unit whose code is collected while its merged
+    common survives is `commonDiscardedUnit`, not `discardDefined`; a
+    common-only unit is kept and checked.
+20. **ABI checks on the common path.** A `--foreign=get:1` contract for
+    a prototype `int get(void)` in a link with our common is refused
+    (`arity`), and a contract with nine SSE arguments
+    (`sseProblems`).
 
 **Unit tests.**
 * Each `Problem` of section 8, by a minimal mutation of an accepted
@@ -990,9 +1169,10 @@ units in `/var/tmp/1068-probe`, with `-Map`. Ours is `.comm x,4,4`.
   * two commons of one object, one of them referenced: both are kept in
     one `COMMON` row;
   * our `.comm x,4,4` in a unit whose code is collected, with a
-    referenced foreign `.comm x,16,16`, in both orders: `x` is 16 bytes
-    in the foreign `COMMON` row, and our zero-size `COMMON` row is
-    discarded;
+    referenced foreign `.comm x,16,16`: `x` is 16 bytes in the foreign
+    `COMMON` row. With ours first, our zero-size `COMMON` row is listed
+    as discarded; with the foreign object first, ours has no `COMMON`
+    row at all;
   * our `.comm x,32,32` in the same position: `x` is 32 bytes in our
     `COMMON` row, kept.
 * **P14.** A shared object defining `x`, with ours read by `movl
@@ -1008,6 +1188,12 @@ units in `/var/tmp/1068-probe`, with `-Map`. Ours is `.comm x,4,4`.
 * **P18.** `--just-symbols=fx.o`: a `LOAD fx.o` row, no section rows of
   `fx.o`, an absolute `x` of size 16, and a common-table row naming
   `fx.o`.
+* **P19.** `s2.o la.a b.o la.a`, where `b.o` pulls the member `m.o`:
+  the `*(.text .stub .text.* …)` statement lists `s2.o`, `b.o`,
+  `la.a(m.o)` in that order.
+* **P20.** A PIE with a foreign `.comm x,8192,8192`: the containing
+  `PT_LOAD` has `p_align` 0x2000 and `x` is at 0x4000, with or without
+  `-z max-page-size=4096` and `-z separate-code`.
 
 ## 11. Elsewhere
 
@@ -1015,12 +1201,12 @@ units in `/var/tmp/1068-probe`, with `-Map`. Ours is `.comm x,4,4`.
   an allocated `STT_COMMON` final row is an object on every reader
   path, and function-kind inference applies only to `STT_NOTYPE`. It
   also owns its regression (#1063 round 19's routed items). Until it
-  merges, PR 2 relies on its own rule in section 5.3, which reads the
-  evidenced names' final rows as objects for `STT_OBJECT` and
-  `STT_COMMON`. It does not rely on the opaque path's reading of other
-  names. After #1102 merges, the output-row comparison and the
-  wrong-kind refusal read the kind through #1102's reader, so both
-  paths use one rule.
+  merges, PR 2 relies only on `STT_OBJECT` final rows for the evidenced
+  names, which is what GNU ld 2.41 writes (P5), and refuses a final
+  `STT_COMMON` row of such a name (`commonRow`, section 5.3). It does
+  not rely on the opaque path's reading of other names. Once #1102 is in
+  the base, the output-row comparison and the wrong-kind refusal read
+  the kind through #1102's reader, so both paths use one rule.
 * `needFits`, `wfCheck` on `srcAt`, the strengthened `declsFit` and the
   handoff are PR 3's (#1076).
 * CLI success fixtures from C sources are PR 4's (#1077), with
