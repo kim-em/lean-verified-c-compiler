@@ -162,6 +162,42 @@ def checkHiddenLibrary (path : String) (ob : Backend.X64.Obj) : Except String Ba
   | some n => .error (hiddenLibraryRefusal path n)
   | none => .ok ob
 
+/-- **A definition of a name GNU ld assigns or makes** (issue #984): a
+symbol the object `ob` defines, not local, named as `C.ldAssigned` lists
+(`__bss_start`, `_edata`, `_end`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`,
+`__GNU_EH_FRAME_HDR`). GNU ld's default scripts assign the first three
+over any definition (`int x __asm__("_edata") = 5;` then names ld's
+address, and a load of `x` reads the bytes there, not 5), and ld makes
+the others itself in some links; what a definition gives depends on the
+link, which a compile cannot see. The source semantics refuses such a
+definition only in a link that is not plain (`ResolveOK.ldAssign`); a
+plain link's mismatch is found by the linked-image check alone, which a
+hosted link with a static glibc or lazy binding does not get
+(`Driver.uncheckedReason`). So the driver refuses it on every path that
+compiles fresh C or a frozen AST to code (`compileToAsm`,
+`Frozen.compile`, `compileC` for `--emit-c-unit`, `compileCSrc`), before
+the hidden-library check, whose advice it would otherwise undercut (a
+restriction). A local definition (`static`) is not refused: the unit's
+references bind to it, and ld's symbol is another. A reference is not
+refused here. -/
+def ldAssignedSymbol (ob : Backend.X64.Obj) : Option String :=
+  ob.asm.symbols.findSome? fun s =>
+    if s.binding != .local && s.definedHere && VerifiedCC.C.ldAssigned.contains s.name then some s.name else none
+
+/-- The refusal of `ldAssignedSymbol`, for the unit `path`
+(`Driver.ldAssignedRefusal`, the intake's). -/
+def ldAssignedRefusal (path n : String) : String := Driver.ldAssignedRefusal path n
+
+/-- `ldAssignedSymbol` as a check. -/
+def ldAssignedGate (path : String) (ob : Backend.X64.Obj) : Except String Unit :=
+  match ldAssignedSymbol ob with
+  | some n => .error (ldAssignedRefusal path n)
+  | none => .ok ()
+
+/-- `ob`, unless `ldAssignedSymbol` or then `hiddenLibrarySymbol` refuses it. -/
+def checkSymbols (path : String) (ob : Backend.X64.Obj) : Except String Backend.X64.Obj :=
+  (ldAssignedGate path ob).bind fun _ => checkHiddenLibrary path ob
+
 /-- **The dynamic-allocation gate** (docs/design/HARDENING.md section 5,
 S2a; docs/DRIVER.md, *The rule*): the refusal of the
 unit `p` of the C file `path` compiled under `-fstack-clash-protection`
@@ -232,7 +268,7 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
       (compileProgram path tag o.cProfile
       (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel o.codegen.debugLines
         o.codegen.debugPrefixMap p).bind
-        (checkHiddenLibrary path)).map (p, ·)
+        (checkSymbols path)).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`frontendOptions`,
@@ -262,7 +298,7 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
     return (dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
       (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel
         o.codegen.debugLines o.codegen.debugPrefixMap p).bind
-      fun (ob, t) => (checkHiddenLibrary path ob).map (·, t)
+      fun (ob, t) => (checkSymbols path ob).map (·, t)
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 
@@ -660,7 +696,9 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
     (onCompiled : Backend.X64.Obj → IO Unit := fun _ => pure ()) :
     IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
-    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
+    -- A replay, not a fresh compile: the #984 intake check is not run
+    -- (`frontendSliceFull`'s `fresh`); the object gate is the compile's.
+    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) with
     | .error e => return .error e
     | .ok p =>
       -- The dynamic-allocation gate, under the recorded setting.

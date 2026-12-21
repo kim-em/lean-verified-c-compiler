@@ -216,12 +216,12 @@ call through it, its argument evaluated, goes `wrong` (`witness_call`). -/
 /-- `f`'s block: live, at `0x1000`, not exposed. -/
 def wBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x1000,
-    exposed := false, born := 0, died := none, kind := .function (some 0) "f", owner := .unit, volatile := [],
+    exposed := false, born := 0, died := none, kind := .function (some 0) "f", owner := .unit,
     ty := .untyped }
 
 /-- The memory of the witness: `f`'s block alone. -/
 def wMem : Mem :=
-  { blocks := fun b => if b = 0 then some wBlk else none, next := 1, clock := 1, retMasks := [], ambRep := id,
+  { blocks := fun b => if b = 0 then some wBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], ambRep := id,
     vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `p`'s bytes after the write: seven fragments of `f`'s pointer and the
@@ -396,7 +396,7 @@ def eBlk : Block := { wBlk with exposed := true }
 
 /-- The memory once `f` is exposed. -/
 def eMem : Mem :=
-  { blocks := fun b => if b = 0 then some eBlk else none, next := 1, clock := 1, retMasks := [], ambRep := id,
+  { blocks := fun b => if b = 0 then some eBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], ambRep := id,
     vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **`f` is exposed at `0x1000`**: an integer converted to a function

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsMemcpy
 import VerifiedCC.IR.Instr.LoadV
 
@@ -87,7 +88,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsMemcpy
 holding `bytes`. -/
 def objN (ty : DeclTy) (n al : Nat) (bytes : Nat → AByte) : Block :=
   { size := n, align := al, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, volatile := [], owner := .unit, ty }
+    died := none, kind := .object true, owner := .unit, ty }
 
 /-- `p`: an `int *` holding the eight fragments of `&local`. -/
 def pBlk : Block := objN (fixTy (fxPtr (fxQ .int))) 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .undef
@@ -111,7 +112,7 @@ def qBlk : Block := objN (fixTy (fxPtr (fxQ .uchar))) 8 8 fun j => if j < 8 then
 def lfMem0 : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else if b = 1 then some savedBlk
       else if b = 2 then some localBlk0 else if b = 3 then some qBlk else none,
-    next := 4, clock := 4, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 4, clock := 4, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The memory after the `q[0]` read of `before = q[0]` (`local` exposed). -/
 def lfMem : Mem := lfMem0.update 2 localBlk
@@ -265,7 +266,7 @@ theorem lost_frag_copy :
         r = .val (.ptr (.blk 1 0)) qSettled ∧
         (m'.blocks 1).map (·.contents 0) = some (.frag (.blk 2 0) 0) := by
   refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide)), ?_⟩
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)), ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -554,6 +555,94 @@ theorem snap_unplaced_any (v : BitVec 8) : bndDeadU.SnapOK (fun a => if a = 0x10
   have : bndDeadU.intByte (savedShared.contents (0x1010 - 0x1010)) = none := by decide +kernel
   rw [this] at hw; cases hw
 
+/-! ### A byte of a live pointer in shared memory (`c17-1137-2`, the live case of `c17-143`)
+
+`int x = 0; int *p = &x; __builtin_memcpy(&saved, &p, 1); host(&saved);`
+with `x` still live: C17 gives `saved` the determinate first byte of
+`&x`'s representation (6.2.6.1p4, 7.24.1p3). A lone byte is no whole
+pointer, so nothing makes `x` reachable (`Mem.Reachable`'s `WordReach`
+needs eight bytes in order), and a block no read placed has no address.
+`saved` is shared and placed; `x` (block 2) is live with no address. The
+shared view masks the byte, so an external precondition that asks for
+it is false (a call goes `wrong` by `Step.callPreUB`), and a return's
+snapshot may give it any byte. -/
+
+/-- `saved`, shared and placed at `0x1010`, holding the first fragment of
+`&x`, and `x` (block 2) live, never placed nor exposed. -/
+def liveU : Mem :=
+  { blocks := fun b => if b = 1 then some savedShared else if b = 2 then some (objN fxInt 4 4 fun _ => .int 0)
+      else none,
+    next := 3, clock := 3, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `x` is live, unplaced, unshared and unexposed, `saved` is a live
+shared object at `0x1010`, and `x` is
+unreachable by the environment from the call's root `&saved`: the lone
+byte in the shared `saved` does not reach it. -/
+theorem live_unreachable : liveU.isAlive 2 ∧
+    (liveU.blocks 2).map (fun b => (b.addr, b.shared, b.exposed)) = some (none, false, false) ∧
+    liveU.SharedAt 0x1010 1 savedShared 0x1010 ∧ ¬ liveU.Reachable [.ptr (.blk 1 0)] 2 := by
+  refine ⟨⟨_, rfl, rfl⟩, rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
+  rintro ⟨-, ⟨blk, hb, he⟩ | ⟨v, hv, hr⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩
+  · simp [liveU, objN] at hb; subst hb; simp at he
+  · simp only [List.mem_singleton] at hv; subst hv
+    rcases hr with ⟨o, h⟩ | ⟨b₁, b₂, i, h, -⟩ <;> simp [Mem.norm] at h
+  · rcases b' with _ | _ | _ | b' <;> simp [liveU, savedShared, objN] at hb' <;> subst hb' <;> simp at hi
+
+/-- **The shared view masks the byte**: no value at `saved`'s address. -/
+theorem live_view_masked : ¬ ∃ v, (Mem.sharedView liveU).byte 0x1010 v := by
+  rintro ⟨v, b, blk, base, ⟨hb, -, -, -, hadr, h1, h2⟩, hv⟩
+  rcases b with _ | _ | _ | b <;> simp [liveU, objN] at hb <;> subst hb
+  · simp [savedShared] at hadr; subst hadr
+    have ha : (0x1010 : Nat) = 0x1010 := rfl
+    have hc : savedShared.contents (0x1010 - 0x1010) = .frag (.blk 2 0) 0 := rfl
+    rw [hc] at hv
+    have : liveU.intByte (.frag (.blk 2 0) 0) = none := by decide +kernel
+    rw [this] at hv; cases hv
+  · simp at hadr
+
+/-- **The snapshot may give the byte any value**. -/
+theorem live_snap_any (v : BitVec 8) : liveU.SnapOK (fun a => if a = 0x1010 then some v else none) := by
+  rintro a b blk base ⟨hb, -, -, -, hadr, h1, h2⟩
+  rcases b with _ | _ | _ | b <;> simp [liveU, objN] at hb <;> subst hb
+  · simp only [savedShared, Option.some.injEq] at hadr; subst hadr
+    have ha : a = 0x1010 := by simp [savedShared, objN] at h2; omega
+    subst ha
+    refine ⟨v, by simp, fun w hw => ?_⟩
+    have : liveU.intByte (savedShared.contents (0x1010 - 0x1010)) = none := by decide +kernel
+    rw [this] at hw; cases hw
+  · simp at hadr
+
+/-- `saved` as an eight-byte shared object (`static unsigned char
+saved[8]`, the memcpy of one byte into it), so that a candidate word
+exists: its first byte is `&x`'s first fragment, the other seven its
+zero initialisation (C17 6.7.9p10). -/
+def saved8 : Block :=
+  { objN (fixTy (fxArr (fxQ .uchar) 8)) 8 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with
+    addr := some 0x1010, exposed := true, shared := true }
+
+/-- `liveU` with the eight-byte `saved`. -/
+def liveU8 : Mem := { liveU with blocks := fun b => if b = 1 then some saved8 else liveU.blocks b }
+
+/-- **A word beginning with the lone fragment is no pointer**: the one
+eight-byte window of `saved` is a candidate (`i + 8 ≤ size`), and
+`WordReach` refuses it, so `x` stays unreachable. -/
+theorem live_word_unreachable : ¬ liveU8.WordReach (Mem.getBytes saved8 0 8) 2 ∧
+    ¬ liveU8.Reachable [.ptr (.blk 1 0)] 2 := by
+  have hw : ∀ i, i + 8 ≤ 8 → ¬ liveU8.WordReach (Mem.getBytes saved8 i 8) 2 := by
+    rintro i hi ⟨p, hp, -⟩
+    have : i = 0 := by omega
+    subst this
+    have hn : Mem.wholePtr (Mem.getBytes saved8 0 8) = none := by decide +kernel
+    rw [hn] at hp; cases hp
+  refine ⟨hw 0 (by omega), ?_⟩
+  rintro ⟨-, ⟨blk, hb, he⟩ | ⟨v, hv, hr⟩ | ⟨b', blk', i, hb', -, -, hi, hr⟩⟩
+  · simp [liveU8, liveU, objN] at hb; subst hb; simp at he
+  · simp only [List.mem_singleton] at hv; subst hv
+    rcases hr with ⟨o, h⟩ | ⟨b₁, b₂, i, h, -⟩ <;> simp [Mem.norm] at h
+  · rcases b' with _ | _ | _ | b' <;> simp [liveU8, liveU, objN] at hb' <;> subst hb'
+    · exact hw i (by simpa [saved8, objN] using hi) hr
+    · simp at hi
+
 /-! ### The pointer object's own bytes (`c17-144`)
 
 `static int *p; unsigned char *q = (unsigned char *)&p; { int x; p = &x; }
@@ -782,7 +871,7 @@ theorem own_copy_dead :
   have hl : Mem.Load ownCopied (.int 1 false) 1 (.blk 1 0) 1 0 ownCopied (.int 0x34) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (decode_dead_mk ownCopied dblk hdb hal ha)
   refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide)), ?_, ?_,
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)), ?_, ?_,
       ⟨_, .load (c := .int 1 false) (al := 1) rfl rfl (.ofLoad hl (by simp)) (noClash _ _ (by simp))⟩, ?_⟩
   · intro r m' h
     cases h with
@@ -855,20 +944,20 @@ theorem deadMem_dst (d : Block) (o : Nat) :
 theorem copy_wide : Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) (dstMem (zBlk uintTy 4 4))
     (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk uintTy 4 4) 0) :=
   .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
 
 /-- The copy of `p`'s byte `o` into a 1-byte `_Bool`. -/
 theorem copy_bool (o : Nat) (ho : o < 8) :
     Red ctxA (mcR (.blk 1 0) (.blk 0 o) 1 [] [qTouch]) (dstMem (zBlk boolTy 1 1))
       (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk boolTy 1 1) o) :=
   .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by simp [pBlk, objN]; omega) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+    (.blk rfl rfl rfl (by simp [pBlk, objN]; omega) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
 
 /-- The copy into an 8-byte `double`. -/
 theorem copy_dbl : Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) (dstMem (zBlk dblTy 8 8))
     (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk dblTy 8 8) 0) :=
   .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
 
 /-- `unsigned int`. -/
 def uintQT : QualType := .mk (.int .uint) {} none

@@ -49,10 +49,10 @@ structure RvLink (L : Linked) (u : Nat) : Prop where
 /-! ### The text and the model -/
 
 /-- **`text`'s block** (block 0): live, writable, private, of 31 bytes,
-with no volatile bytes. -/
+with no volatile bytes, of a declared type with no `const` bit. -/
 def TxBlk (m : Mem) : Prop :=
   ∃ blk, m.blocks 0 = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ blk.size = 31 ∧
-    blk.volatile = [] ∧ blk.shared = false
+    blockVolFree blk = true ∧ blk.shared = false ∧ blockConstFree blk = true
 
 /-- **`text`'s bytes**: byte `x < 31`, read as a `char`, is `f x`. -/
 def TxHas (m : Mem) (f : Nat → Int) : Prop := ∀ x, x < 31 → cellValAt m 0 x 1 true 1 = some (f x)
@@ -327,19 +327,20 @@ theorem TxHas.of_blocks {m m' : Mem} {f : Nat → Int} (h : TxHas m f) (e : m'.b
   fun x hx => by rw [cellValAt_eqB e]; exact h x hx
 
 theorem TxBlk.setMem {m : Mem} (h : TxBlk m) (off : Nat) (bs : List AByte) : TxBlk (setMem m 0 off bs) := by
-  obtain ⟨blk, hb, ha, hk, hs, hv, hsh⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, hv, hsh, hcf⟩ := h
   exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes] using ha, by simpa [Mem.setBytes] using hk,
-    by simpa [Mem.setBytes] using hs, by simpa [Mem.setBytes] using hv, by simpa [Mem.setBytes] using hsh⟩
+    by simpa [Mem.setBytes] using hs, by simpa [Mem.setBytes, blockVolFree] using hv, by simpa [Mem.setBytes] using hsh,
+    by simpa [Mem.setBytes, blockConstFree] using hcf⟩
 
 theorem TxBlk.priv {m : Mem} (h : TxBlk m) : ∀ blk, m.blocks 0 = some blk → blk.shared = false := by
-  obtain ⟨blk, hb, -, -, -, -, hs⟩ := h
+  obtain ⟨blk, hb, -, -, -, -, hs, -⟩ := h
   intro blk' hb'; rw [hb] at hb'; cases hb'; exact hs
 
 /-- A byte of `text` is a writable one-byte slot. -/
 theorem TxBlk.slot {m : Mem} (h : TxBlk m) {i : Nat} (hi : i < 31) : SlotAt m 0 i 1 1 := by
-  obtain ⟨blk, hb, ha, hk, hs, hv, -⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, hv, -, hcf⟩ := h
   exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _, Nat.one_dvd _, by decide, hv⟩,
-    by simp [Block.isWritable, hk]⟩
+    writableBytes_of_blockConstFree (by simp [Block.isWritable, hk]) hcf _ _⟩
 
 theorem TxBlk.alive {m : Mem} (h : TxBlk m) : m.isAlive 0 := by
   obtain ⟨blk, hb, ha, -⟩ := h; exact ⟨blk, hb, ha⟩

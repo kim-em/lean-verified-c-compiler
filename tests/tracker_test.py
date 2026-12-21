@@ -62,8 +62,8 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("bytetype", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
-        ("qsort", "fn-ptr"), ("powkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("membyte", "provenance"), ("trace", "varargs-defs"), ("tagsort", "aggregates"),
+        ("qsort", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
         ("cursor", "d72-sequencing"), ("popcount", "pic"),
@@ -79,17 +79,21 @@ DEMOS = {
 # pointer back to a structure pointer, #755 PR 3; rpn: function pointers,
 # fn-ptr F3a; mandel: double scalars,
 # #692's S3b; gcdkr: static K&R definitions, the functions unblocker's PR B;
+# powkr: external K&R definitions, the functions unblocker's definitions
+# without a prototype at any linkage;
 # dsum: arrays of double and pointers to them, #869; dnorm: qualified
-# floating types, #870; heapsort: structure assignment, #771; revcast:
+# floating types, #870; heapsort: structure assignment, #771; inssort:
+# assignment of a structure with padding, #1162; revcast:
 # identity pointer casts, #808, which retired void-ptr; digits: an element
 # of a named array and another variable around a call, d72-sequencing S1;
 # endian: a union member's address passed to a parameter the callee only
 # dereferences, d72-unions U2; dprint: a trailing double of a variadic
 # call, #868; bytes: a byte view of an integer variable, #361 P1; isqrt
 # and crc32: their sources without the options of their demos, isqrt-fp
-# and crc32-g3, which took those roles over).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "mandel", "gcdkr", "dsum", "dnorm", "heapsort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32"]
+# and crc32-g3, which took those roles over; bytetype: a byte member read
+# through a cast, #599 C2).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
+           "isqrt", "crc32", "bytetype"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -281,6 +285,9 @@ check("compile_cmd: every compiler gets -std=gnu17",
 
 # --- generate.py: classification ----------------------------------------------
 ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+check("classify: slice.stmt-expr and a refused statement expression are gnu-ext",
+      gen.classify("slice.stmt-expr", "a statement expression at statement position is in the slice only if ...", rules) == "gnu-ext"
+      and gen.classify("slice.expr", "a statement expression is outside the slice, except one at statement position with no objects and no value", rules) == "gnu-ext")
 check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
@@ -301,9 +308,13 @@ check("classify: a call without a prototype outside the slice is functions",
                    "match in number and type is outside the slice", rules) == "functions"
       and gen.classify("slice.call", "a call without a prototype of 'f', whose merged type has one (a later prototype "
                        "or prototype-form definition), is outside the slice: the slice keeps calls without a prototype "
-                       "to static definitions without one; to bring the call in, declare a prototype compatible with the definition "
-                       "before the call, under which each argument must convert to its parameter's type as by assignment",
+                       "to definitions of the unit without one; to bring the call in, declare a prototype compatible with the "
+                       "definition before the call, under which each argument converts to its parameter's type as by "
+                       "assignment",
                        rules) == "functions")
+check("classify: a call without a prototype through a function pointer is fn-ptr, not functions",
+      gen.classify("slice.call", "a call without a prototype through a pointer to a function type (not a direct call "
+                   "of a named function) is outside the slice", rules) == "fn-ptr")
 # A located bounds.size diagnostic is an implementation-limit failure for
 # the collector (collect.BUG_CODE), so it is no refusal reason, whatever its
 # rule (unclassified) says; bounds.params, a refusal, is not one.
@@ -335,6 +346,8 @@ check("classify: a qualified type is refused for what is not const",
 # a GNU extension.
 check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size refusal (unclassified)",
       gen.classify("slice.pun", "a type-changing pointer conversion used inline for an access", rules)
+      == "provenance"
+      and gen.classify("slice.pun-unseq", "an expression with a designation through a type-changing pointer conversion", rules)
       == "provenance"
       and gen.classify("slice.expr", "a pointer conversion of a conditional whose arms the semantics classifies "
                        "differently (one a member access, the other a possible representation access) is "
@@ -673,10 +686,15 @@ check("unblockers.toml: strings is retired",
       "strings" not in ubs and all(r_["unblocker"] != "strings" for r_ in rules))
 check("classify: a literal's object clashing with an assembler name (slice.string) is names",
       gen.classify("slice.string", "a string literal object clashes with a name or another literal of the unit, "
-                   "is empty, has code units the compiler does not emit, is not named `.str.N`, or has "
+                   "is empty, has code units the compiler does not emit, is not named `.str.owner.N`, or has "
                    "`2 ^ 32` code units or more", rules) == "names")
 check("classify: an object named as a literal ('.str.0', names.symbol) is names",
       gen.classify("names.symbol", "the symbol '.str.0' is not an identifier the slice takes", rules) == "names")
+check("classify: a may_alias type (slice.may-alias, and slice.type of a may_alias cast target) is attributes",
+      gen.classify("slice.may-alias", "'g' has a may_alias type, outside the slice", rules) == "attributes"
+      and gen.classify("slice.may-alias", "the structure or union 'S' is defined with may_alias, outside the slice",
+                       rules) == "attributes"
+      and gen.classify("slice.type", "the type 'may_alias int' is outside the slice", rules) == "attributes")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
 check("classify: fn-ptr F3a's refusals (F3b, F5) are fn-ptr",
@@ -1552,8 +1570,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1562,7 +1580,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum, dnorm, revcast, digits, endian and dprint classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, powkr, dsum, dnorm, revcast, digits, endian, dprint and bytes classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1697,7 +1715,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "gcdkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -5807,6 +5825,16 @@ else:
                   + ("" if kd_ else f": {kr_.stderr[-300:]!r}"),
                   kr_.returncode == 1 and bool(kd_)
                   and all(gen.classify(d_["code"], d_["message"], rules_d_) == "functions" for d_ in kd_))
+            # And the refusal of a call without a prototype through a
+            # function pointer (knr-indirect.c, Slice.unprotoIndirectMsg)
+            # is classified fn-ptr, as its slice.expr refusal is.
+            ki_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "tests", "intake", "reject", "knr-indirect.c")],
+                                 capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=ltmp_))
+            kid_ = [d_ for d_ in collect.parse_diagnostics(ki_.stderr, lean=True)[0] if d_["code"] == "slice.call"]
+            check("demos through lean-cc: knr-indirect.c's slice.call refusal, as lean-cc prints it, is classified fn-ptr"
+                  + ("" if kid_ else f": {ki_.stderr[-300:]!r}"),
+                  ki_.returncode == 1 and bool(kid_)
+                  and all(gen.classify(d_["code"], d_["message"], rules_d_) == "fn-ptr" for d_ in kid_))
             nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])
             check("demos through lean-cc: every unblocker but those with no_demo is some program's only blocker"
                   + ("" if not nowit_ else f" (none for: {nowit_})"), not nowit_)

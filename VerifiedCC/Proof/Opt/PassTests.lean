@@ -205,7 +205,7 @@ def tI : Temp .cint := ⟨1⟩
 #guard instrRefs fR (.ptrDiff ⟨3⟩ sB sA 4) == [.slot fR 9, .sym { name := "a" }]
 #guard instrRefs fR (.ptrToInt tI sA) == [.sym { name := "a" }]
 #guard instrRefs fR (.ptrTruth tI sB) == [.slot fR 9]
-#guard instrRefs fR (.copy sA sB 4) == [.sym { name := "a" }, .slot fR 9]
+#guard instrRefs fR (.copy sA sB 4 []) == [.sym { name := "a" }, .slot fR 9]
 #guard instrRefs fR (.set tP sB) == [.slot fR 9]
 #guard instrRefs fR (.call (some ⟨.ptr, tP⟩) (.direct { name := "d" }) { params := [.ptr], ret := some .ptr } [⟨.ptr, sB⟩]) ==
   [.call (some { name := "d" }) { params := [.ptr], ret := some .ptr }, .slot fR 9]

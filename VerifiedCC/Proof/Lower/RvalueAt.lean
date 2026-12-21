@@ -203,7 +203,7 @@ theorem nodeF_convLvalue {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {
   rw [rvalueNode]
   refine Succ.bind (ih hl) fun _ _ => Succ.bind (succ_styOfF hc.T hk') fun _ _ => ?_
   refine Succ.bind (succ_alignOfF hc.T hk) fun _ _ => ?_
-  exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure trivial
+  exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (flt_nonvol hf)) fun _ _ => Succ.pure trivial
 
 theorem nodeF_toBool {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IHT X Y e)
     (h : Typed.nodeF Y ty (.conv .toBool e cf fe rp) = true) :
@@ -391,7 +391,7 @@ theorem nodeF_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l tr
   refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfF hc.T hk) fun t ht => ?_
   subst ht
   refine Succ.bindF (ihr hr) ((fltOf_eq hrl).trans hk) fun _ => Succ.bind (succ_asTy rfl) fun _ _ => ?_
-  exact Succ.bind (succ_alignOfF hc.T hk) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure trivial
+  exact Succ.bind (succ_alignOfF hc.T hk) fun _ _ => Succ.bind (succ_storeI _ _ _ _ (flt_nonvol hf)) fun _ _ => Succ.pure trivial
 
 theorem nodeF_compoundAssign (hc : Compat X Y) {fe : Bool} {ty : QualType} {op k l r ct a b}
     (ihl : IHL X Y l true) (ihr : IHT X Y r)
@@ -407,6 +407,10 @@ theorem nodeF_compoundAssign (hc : Compat X Y) {fe : Bool} {ty : QualType} {op k
   rw [rvalueNode]
   refine Succ.bind (ihl hl) fun _ _ => Succ.bindF (ihr hr) (fltKind_beq.mp hrc) fun er => ?_
   -- The lvalue's type: an integer type other than `_Bool`, or floating.
+  have hlv : l.ty.quals.volatile = false := by
+    rcases hli with ⟨hi, -⟩ | hf
+    · exact intTy_nonvol hi
+    · exact flt_nonvol hf
   have key : ∃ tl, Succ (styOf X.T l.ty true) (· = tl) ∧ (C.alignOf Target.x86_64_linux l.ty.ty).isSome ∧
       (IsIntSty tl ∨ ∃ f, tl = .flt f) ∧ l.ty.ty ≠ .int .bool := by
     rcases hli with ⟨hi, hnb⟩ | hf
@@ -426,8 +430,9 @@ theorem nodeF_compoundAssign (hc : Compat X Y) {fe : Bool} {ty : QualType} {op k
     rw [hc.T]; unfold alignOfQ
     obtain ⟨al, hal⟩ := Option.isSome_iff_exists.mp hal
     rw [hal]; exact Succ.pure trivial
-  refine Succ.bind hal' fun _ _ => Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
+  refine Succ.bind hal' fun _ _ => Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ hlv) fun _ _ => ?_
   dsimp only
+  rw [if_neg (by simp [hlv])]
   split
   · exact absurd ‹_› hnb
   · refine Succ.bind (succ_fltConvFresh ?_) fun y hy => ?_
@@ -438,7 +443,7 @@ theorem nodeF_compoundAssign (hc : Compat X Y) {fe : Bool} {ty : QualType} {op k
     refine Succ.bind (succ_checkFltKind hc.T hkc hk) fun _ _ => ?_
     rw [ho]
     refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
-    refine Succ.bind (succ_fltConvFresh ?_) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure trivial
+    refine Succ.bind (succ_fltConvFresh ?_) fun _ _ => Succ.bind (succ_storeI _ _ _ _ hlv) fun _ _ => Succ.pure trivial
     rcases htl' with h | ⟨f, rfl⟩
     · exact .inr ⟨⟨_, rfl⟩, .inl h⟩
     · exact .inr ⟨⟨_, rfl⟩, .inr ⟨_, rfl⟩⟩
@@ -455,12 +460,12 @@ theorem nodeF_incDec (hc : Compat X Y) {fe : Bool} {ty : QualType} {pre inc l k 
   refine Succ.bind (succ_styOfF hc.T (fltKind_beq.mp hct)) fun _ h2 => ?_
   subst h1 h2
   refine Succ.bind (succ_alignOfF hc.T hkl) fun _ _ => Succ.bind (succ_fresh _) fun _ _ => ?_
-  refine Succ.bind (succ_emitI _) fun _ _ => ?_
+  refine Succ.bind (succ_loadI _ _ _ _ (flt_nonvol hf)) fun _ _ => ?_
   dsimp only
   simp only [↓reduceIte]
   refine Succ.bind (succ_checkFltKind hc.T hkl hk) fun _ _ => Succ.bind (succ_asTy rfl) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
-  exact Succ.bind (succ_emitI _) fun _ _ => Succ.pure trivial
+  exact Succ.bind (succ_storeI _ _ _ _ (flt_nonvol hf)) fun _ _ => Succ.pure trivial
 
 /-! ### Calls -/
 

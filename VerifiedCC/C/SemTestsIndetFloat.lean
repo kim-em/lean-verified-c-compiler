@@ -61,13 +61,13 @@ def dQT : QualType := .mk (.float .double) {} none
 /-- `a`, a `double [2]` whose byte 0 was never written. -/
 def aBlk : Block :=
   { size := 16, align := 16, contents := fun j => if j = 0 then .undef else .int (BitVec.ofNat 8 j),
-    alive := true, addr := none, exposed := false, born := 0, died := none, kind := .object true, volatile := [],
+    alive := true, addr := none, exposed := false, born := 0, died := none, kind := .object true,
     owner := .unit, ty := fixTy (fxArr dQT 2) }
 
 /-- The memory before the read. -/
 def aMem : Mem :=
   { blocks := fun b => if b = 0 then some aBlk else none,
-    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The bytes of `a[0]`. -/
 def a0Bytes : List AByte := [.undef, .int 1, .int 2, .int 3, .int 4, .int 5, .int 6, .int 7]

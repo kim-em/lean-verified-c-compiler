@@ -38,14 +38,14 @@ abbrev rCtx (L : Linked) (u : Nat) (b : BlockId) : Ctx := ⟨L, rAct u b⟩
 theorem refBlock_reseed : refBlock (rCtx L u b) (.local "reseed") = some b := by simp [refBlock, bindFrom, Act.bind]
 theorem refBlock_seed : refBlock (rCtx L u b) (.local "seed") = some (b + 1) := by
   simp [refBlock, bindFrom, Act.bind]
-theorem refBlock_next (h : L.resolve u "next.0" = some bn) : refBlock (rCtx L u b) (.global "next.0" none) = some bn := h
+theorem refBlock_next (h : L.resolve u "next.rand_seeded.0" = some bn) : refBlock (rCtx L u b) (.global "next.rand_seeded.0" none) = some bn := h
 
 theorem declVol_reseed : declVol (rCtx L u b) (.local "reseed") = false := by rfl
 theorem declVol_seed : declVol (rCtx L u b) (.local "seed") = false := by rfl
-theorem declVol_next (h : L.units[u]? = some program) : declVol (rCtx L u b) (.global "next.0" none) = false := by
+theorem declVol_next (h : L.units[u]? = some program) : declVol (rCtx L u b) (.global "next.rand_seeded.0" none) = false := by
   simp only [declVol]
   show (match L.units[u]? with
-    | some P => (P.globals.toList.find? (·.symbol == "next.0")).any (·.type.quals.volatile)
+    | some P => (P.globals.toList.find? (·.symbol == "next.rand_seeded.0")).any (·.type.quals.volatile)
     | none => true) = false
   rw [h]; rfl
 
@@ -76,13 +76,13 @@ theorem pv_seed {s : Nat} (hs : s < 2 ^ 32) (hc : cellVal m (b + 1) 4 false 4 = 
     rw [convInt_ulong hT (by omega) (by omega)]
   all_goals (intros; simp_all)
 
-theorem pv_rdNext (hrn : L.resolve u "next.0" = some bn) (hu : L.units[u]? = some program) {x : Nat}
+theorem pv_rdNext (hrn : L.resolve u "next.rand_seeded.0" = some bn) (hu : L.units[u]? = some program) {x : Nat}
     (hc : cellVal m bn 8 false 8 = some (x : Int)) (l₁ l₂ : SrcPos) :
     pureVal (rCtx L u b) m (rdNext l₁ l₂) = some (x : Int) := by
   simp only [pureVal]
   rw [readVal_eq rfl (declVol_next hu) (refBlock_next hrn) (access_ulong hT), hc]
 
-theorem pv_stepE (hrn : L.resolve u "next.0" = some bn) (hu : L.units[u]? = some program) {x : Nat}
+theorem pv_stepE (hrn : L.resolve u "next.rand_seeded.0" = some bn) (hu : L.units[u]? = some program) {x : Nat}
     (hc : cellVal m bn 8 false 8 = some (x : Int)) (l : List SrcPos) :
     pureVal (rCtx L u b) m (stepE l) = some ((step x : Nat) : Int) := by
   have hmul : pureVal (rCtx L u b) m (.mk (.arith .mul (.unsigned 64) (rdNext l[0]! l[1]!) (cUL 1103515245 l[2]!) false)
@@ -94,7 +94,7 @@ theorem pv_stepE (hrn : L.resolve u "next.0" = some bn) (hu : L.units[u]? = some
   simp only [intTy_tULong, arithIntOf, Ast.Expr.ty, Bool.and_self, ↓reduceIte, pureVal]
   rw [intArith_add_unsigned, step_int x]
 
-theorem pv_valE (hrn : L.resolve u "next.0" = some bn) (hu : L.units[u]? = some program) {y : Nat}
+theorem pv_valE (hrn : L.resolve u "next.rand_seeded.0" = some bn) (hu : L.units[u]? = some program) {y : Nat}
     (hc : cellVal m bn 8 false 8 = some (y : Int)) (l : List SrcPos) :
     pureVal (rCtx L u b) m (valE l) = some ((value y : Nat) : Int) := by
   have hrem : pureVal (rCtx L u b) m (.mk (.arith .rem (.unsigned 64)
@@ -154,7 +154,7 @@ theorem randSpec (hL : RandLink L u br bn) : RandSpec L E u bn := by
   have hcell : CellAt (rEntry L u m r s) bn 8 8 := cellAt_of_cellVal hcn
   have hasg : ∀ {M : Mem} {rhs : Ast.Expr} {v : Int} (l : SrcPos), CellAt M bn 8 8 →
       pureVal (rCtx L u m.next) M rhs = some v → Asg (rCtx L u m.next) M (lvNext l) rhs bn 8 false 8 v :=
-    fun l hc hv => ⟨⟨.global "next.0" none, tULong, l, rfl, refBlock_next hL.resolveNext, rfl, declVol_next hL.unit,
+    fun l hc hv => ⟨⟨.global "next.rand_seeded.0" none, tULong, l, rfl, refBlock_next hL.resolveNext, rfl, declVol_next hL.unit,
       access_ulong hT⟩, hc, hv⟩
   obtain ⟨l₁, l₂, ls, l₃, hbody⟩ := rBody_body
   rw [hbody]

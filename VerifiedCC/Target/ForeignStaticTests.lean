@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.C.WritableTactics
 
 /-!
 # Foreign static storage exposed through a call (PR 21's third review)
@@ -71,7 +72,7 @@ second allocation over it would be no valid address, `Mem.ValidAddr`). -/
 def getSpec : EnvSpec :=
   { contract := fun f => if f = "get" then
       { type := none,
-        allowed := fun _ log _ _ _ ev =>
+        allowed := fun _ log _ _ _ _ ev =>
           ev = .extRet getRet (if (log.filter isGetCall).length ≤ 1 then announceOps else []) }
     else Contract.any }
 
@@ -81,9 +82,9 @@ def getFrame : Frame := .pending "get" [] [] ptrTy (.hole []) .discard .stop Sem
 /-- The block `x` becomes. -/
 def xBlk : Block :=
   { size := 4, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
+    died := none, kind := .object true, owner := .envHeap, ty := .unknown }
 
-theorem alloc_x : (Mem.empty.alloc 4 1 .unknown [] (.object true) .envHeap false).1 = mem1 xBlk := rfl
+theorem alloc_x : (Mem.empty.alloc 4 1 .unknown (.object true) .envHeap false).1 = mem1 xBlk := rfl
 
 /-- The memory after the announcement's allocation, before its writes. -/
 def mA : Mem := (mem1 xBlk).update 0 { xBlk with addr := some 4096, exposed := true, shared := true }
@@ -156,13 +157,13 @@ theorem announce_source :
   · rw [alloc_x]
     change Mem.EnvOps _ mA _ _
     rw [h0]
-    refine .write (shared_x [] 4096 (by decide)) rfl ?_
+    refine .write (shared_x [] 4096 (by decide)) (by writable_bytes) ?_
     rw [write_x [] 4096 7 rfl]
-    refine .write (shared_x _ 4097 (by decide)) rfl ?_
+    refine .write (shared_x _ 4097 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4097 0 rfl]
-    refine .write (shared_x _ 4098 (by decide)) rfl ?_
+    refine .write (shared_x _ 4098 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4098 0 rfl]
-    refine .write (shared_x _ 4099 (by decide)) rfl ?_
+    refine .write (shared_x _ 4099 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4099 0 rfl]
     exact .nil
 
@@ -178,7 +179,7 @@ theorem unannounced_no_provenance (p : Ptr) (h : Mem.IntToPtr Mem.empty 4096 p) 
 /-- The first return of `get` with the announcement is what `getSpec`
 allows. -/
 theorem announce_allowed :
-    (getSpec.contract "get").allowed .c17 [.extCall "get" [] 0] [] [] Mem.empty.sharedView (.extRet getRet announceOps) := by
+    (getSpec.contract "get").allowed .c17 [.extCall "get" [] 0] [] [] Mem.empty.lastView Mem.empty.sharedView (.extRet getRet announceOps) := by
   simp [getSpec]
 
 /-- The history counts only calls of `get` with no arguments: not a
@@ -193,7 +194,7 @@ theorem isGetCall_only (sn : Snapshot) :
 among them, is announced ... -/
 theorem announce_after_callback (sn : Snapshot) :
     (getSpec.contract "get").allowed .c17
-      [.extCall "put" [] 0, .callIn 0x10 [] [] 0 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.sharedView
+      [.extCall "put" [] 0, .callIn 0x10 [] [] 0 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.lastView Mem.empty.sharedView
       (.extRet getRet announceOps) := by
   simp only [getSpec, ite_true]
   split
@@ -203,7 +204,7 @@ theorem announce_after_callback (sn : Snapshot) :
 /-- ... and the second is not. -/
 theorem second_get_unannounced (sn : Snapshot) :
     (getSpec.contract "get").allowed .c17 [.extCall "get" [] 0, .extRet getRet announceOps, .retOut none sn, .extCall "get" [] 0]
-      [] [] Mem.empty.sharedView (.extRet getRet []) := by
+      [] [] Mem.empty.lastView Mem.empty.sharedView (.extRet getRet []) := by
   simp only [getSpec, ite_true]
   split
   · rename_i h; exact Bool.noConfusion (Nat.ble_eq_true_of_le h : false = true)

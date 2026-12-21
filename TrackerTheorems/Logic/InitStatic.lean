@@ -13,8 +13,9 @@ The facts a proof needs of a static object of a unit in a startup memory
 
 * `init_obj`: the block of a symbol whose one definition is the unit
   object `g` (and no function) is that object's startup block
-  (`InitObj`): of its size and alignment, of its kind (`objKind`:
-  read-only for a `const` object, writable otherwise), the unit's,
+  (`InitObj`): of its size and alignment, of its kind (`object true`:
+  writable storage, a `const` object's bits read-only by its declared
+  type, `Block.ConstAt`), the unit's,
   alive, never dead, with no volatile bytes when its type has none, and
   holding its initial bytes (`initBytes`: zeros for a tentative
   definition or a `DataItem.zeros`, the little-endian bytes of a
@@ -56,10 +57,10 @@ bytes `bs` (module documentation). -/
 structure InitObj (g : GlobalVar) (n : Nat) (bs : List AByte) (blk : Block) : Prop where
   size : blk.size = n
   align : blk.align = g.align
-  kind : blk.kind = objKind g.type
+  kind : blk.kind = .object true
   owner : blk.owner = .unit
   contents : ∀ i, blk.contents i = bs.getD i .undef
-  vol : blk.volatile = []
+  vol : VerifiedCC.Logic.blockVolFree blk = true
   alive : blk.alive = true
   died : blk.died = none
 
@@ -140,18 +141,32 @@ function of it. -/
 theorem init_obj (hm : InitMem L m) {b : Nat} {s : Sym} {u : Nat} {g : GlobalVar} {n : Nat} {bs : List AByte}
     (hs : L.syms[b]? = some s) (hd : L.objDefs s = [(u, g)]) (hf : L.funDecls s = [])
     (hn : objSize L.target (L.comps u) g.type.ty = some n) (hbs : initBytes L u g n = some bs)
-    (hv : volRanges L.target (L.comps u) n g.type = []) :
+    (hv : VerifiedCC.Logic.volFreeIn (L.comps u) g.type = true) :
     ∃ blk, m.blocks b = some blk ∧ InitObj g n bs blk := by
   obtain ⟨blk, hblk, hi, hal, -, hdied⟩ := hm.blocks b s hs
   refine ⟨blk, hblk, ?_⟩
   cases hi with
   | fnUnit hf' => simp [Linked.funDefs, hf] at hf'
   | fnEnv hf' => exact absurd hf hf'
-  | objUnit hd' hsz hbs' hsz' hal' hk ho hc hvol =>
+  | objUnit hd' hsz hbs' hsz' hal' hk ho hc hty =>
     rw [hd] at hd'; cases hd'
     rw [hn] at hsz; cases hsz
     rw [hbs] at hbs'; cases hbs'
-    exact ⟨hsz', hal', hk, ho, hc, by rw [hvol, hv], hal, hdied⟩
+    exact ⟨hsz', hal', hk, ho, hc, by unfold VerifiedCC.Logic.blockVolFree; rw [hty]; exact VerifiedCC.Logic.tyVolFree_of_volFreeIn hv,
+      hal, hdied⟩
+  | objEnv _ hd' => rw [hd] at hd'; cases hd'
+
+/-- **The declared type of a unit's object's startup block** (as
+`init_obj`): `g`'s, of its unit. -/
+theorem init_obj_ty (hm : InitMem L m) {b : Nat} {s : Sym} {u : Nat} {g : GlobalVar} {blk : Block}
+    (hs : L.syms[b]? = some s) (hd : L.objDefs s = [(u, g)]) (hf : L.funDecls s = []) (hb : m.blocks b = some blk) :
+    blk.ty = L.declTy u g.type := by
+  obtain ⟨blk', hblk, hi, -⟩ := hm.blocks b s hs
+  rw [hb] at hblk; cases hblk
+  cases hi with
+  | fnUnit hf' => simp [Linked.funDefs, hf] at hf'
+  | fnEnv hf' => exact absurd hf hf'
+  | objUnit hd' _ _ _ _ _ _ _ hty => rw [hd] at hd'; cases hd'; exact hty
   | objEnv _ hd' => rw [hd] at hd'; cases hd'
 
 /-- The first byte of a pointer stored whole. -/
@@ -215,7 +230,7 @@ theorem initMem_word (hm : InitMem L m) (hna : noInitAddrs L = true) {b' : Nat} 
       have hf := (List.all_eq_true.mp ((List.all_eq_true.mp hna) s' hsm)) (u, g) hdm
       exact (intCase bs (initBytes_int hf hbs) (hc i)).elim
     | objEnv _ _ _ _ _ hk hown =>
-      exact envCase hown (by simp [Block.isObject, hk, objKind])
+      exact envCase hown (by simp [Block.isObject, hk])
   by_cases h2 : b' < L.syms.length + L.strs.length
   · obtain ⟨x, hx⟩ : ∃ x, L.strs[b' - L.syms.length]? = some x :=
       ⟨_, List.getElem?_eq_getElem (by omega)⟩
