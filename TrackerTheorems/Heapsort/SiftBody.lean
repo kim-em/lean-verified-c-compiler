@@ -60,22 +60,22 @@ abbrev cI (k : Int) (l : SrcPos) : Expr := .mk (.intConst k) tInt .rvalue l
 /-- The `int` variable `x`, an lvalue. -/
 abbrev lvI (x : String) (l : SrcPos) : Expr := .mk (.var (.local x)) tInt .lvalue l
 /-- The rvalue of the `int` variable `x`. -/
-abbrev rdI (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvI x l₁) false false) tInt .rvalue l₂
+abbrev rdI (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvI x l₁) false false []) tInt .rvalue l₂
 /-- `e + 1`, `int`. -/
 abbrev plus1 (e : Expr) (l₁ l₂ : SrcPos) : Expr := .mk (.arith .add (.signed 32) e (cI 1 l₁) false) tInt .rvalue l₂
 
 /-- `heap[k]`, an lvalue of type `struct rec`: the frontend's
 `*(heap + k)`. -/
 abbrev heapE (k : Expr) (l : List SrcPos) : Expr :=
-  .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "heap" none)) tHeap .lvalue l[0]!) false false)
+  .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "heap" none)) tHeap .lvalue l[0]!) false false [])
     tPRec .rvalue l[1]!) k 8 false) tPRec .rvalue l[2]!) true) tRec .lvalue l[3]!
 
 /-- `heap[k].key`, read (member 0). -/
 abbrev keyE (k : Expr) (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.member (heapE k l) 10 0) tUInt .lvalue l[4]!) false false) tUInt .rvalue l[5]!
+  .mk (.conv .lvalue (.mk (.member (heapE k l) 10 0) tUInt .lvalue l[4]!) false false []) tUInt .rvalue l[5]!
 
 /-- The rvalue of the structure `r`, by lvalue conversion. -/
-abbrev rdRec (r : Expr) (l : SrcPos) : Expr := .mk (.conv .lvalue r false false) tRec .rvalue l
+abbrev rdRec (r : Expr) (l : SrcPos) : Expr := .mk (.conv .lvalue r false false []) tRec .rvalue l
 
 /-- The structure assignment `l = r`. -/
 abbrev asgRec (lhs r : Expr) (l₁ l₂ : SrcPos) : Expr := .mk (.assign lhs (rdRec r l₁)) tRec .rvalue l₂
@@ -85,8 +85,8 @@ abbrev lvT (l : SrcPos) : Expr := .mk (.var (.local "t")) tRec .lvalue l
 
 /-- `struct rec t = { 0, 0 };`. -/
 abbrev initT (l : List SrcPos) : Stmt :=
-  .init "t" #[.store #[.member 10 0] (.mk (.conv .assign (cI 0 l[0]!) false false) tUInt .rvalue l[1]!),
-    .store #[.member 10 1] (.mk (.conv .assign (cI 0 l[2]!) false false) tUInt .rvalue l[3]!)]
+  .init "t" #[.store #[.member 10 0] (.mk (.conv .assign (cI 0 l[0]!) false false []) tUInt .rvalue l[1]!),
+    .store #[.member 10 1] (.mk (.conv .assign (cI 0 l[2]!) false false []) tUInt .rvalue l[3]!)]
 
 /-! ### `sift`'s statements -/
 

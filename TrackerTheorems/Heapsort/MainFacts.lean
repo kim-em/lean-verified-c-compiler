@@ -274,7 +274,7 @@ theorem mpv_keyRhs {x : Nat} (hx : x < 2 ^ 31) (hc : cellVal M b 8 false 8 = som
       QualType.quals, ↓reduceIte]
     exact intArith_shr_u64 x (r := 16) (by decide)
   have hcv : pureVal (⟨L, A⟩) M (.mk (.conv .cast (.mk (.arith .shr (.unsigned 64) (rdUL "seed" l[3]! l[4]!)
-      (cI 16 l[5]!) false) tULong .rvalue l[6]!) true false) tUInt .rvalue l[7]!) = some ((x / 2 ^ 16 : Nat) : Int) := by
+      (cI 16 l[5]!) false) tULong .rvalue l[6]!) true false []) tUInt .rvalue l[7]!) = some ((x / 2 ^ 16 : Nat) : Int) := by
     rw [pureVal]
     all_goals try (simp; done)
     rw [hs]
@@ -410,7 +410,7 @@ theorem mpv_serUL {j : Nat} (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (
 `unsigned long`, for `i` holding `j < 10`: the key of record `500 j`. -/
 theorem mpv_printArg {j : Nat} (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (hj : j < 10)
     (lx lh : List SrcPos) (lv : SrcPos) :
-    pureVal (⟨L, A⟩) M (.mk (.conv .assign (keyE (idxP lx) lh) false false) tULong .rvalue lv) =
+    pureVal (⟨L, A⟩) M (.mk (.conv .assign (keyE (idxP lx) lh) false false []) tULong .rvalue lv) =
       some ((a (j * 500)).1 : Int) := by
   have hT := hL.target
   have hX : HeapCtx (⟨L, A⟩) bh := hA.heapCtx hL

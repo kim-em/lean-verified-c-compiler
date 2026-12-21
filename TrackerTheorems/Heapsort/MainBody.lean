@@ -68,11 +68,11 @@ abbrev cU (k : Int) (l : SrcPos) : Expr := .mk (.intConst k) tUInt .rvalue l
 /-- The `unsigned long` constant `k`. -/
 abbrev cUL (k : Int) (l : SrcPos) : Expr := .mk (.intConst k) tULong .rvalue l
 /-- `0`, converted to `unsigned long`. -/
-abbrev cUL0 (l₁ l₂ : SrcPos) : Expr := .mk (.conv .assign (cI 0 l₁) false false) tULong .rvalue l₂
+abbrev cUL0 (l₁ l₂ : SrcPos) : Expr := .mk (.conv .assign (cI 0 l₁) false false []) tULong .rvalue l₂
 /-- The `unsigned long` variable `x`, an lvalue. -/
 abbrev lvUL (x : String) (l : SrcPos) : Expr := .mk (.var (.local x)) tULong .lvalue l
 /-- The rvalue of the `unsigned long` variable `x`. -/
-abbrev rdUL (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvUL x l₁) false false) tULong .rvalue l₂
+abbrev rdUL (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvUL x l₁) false false []) tULong .rvalue l₂
 
 /-- `x = e`, for the `int` variable `x`. -/
 abbrev asgI (x : String) (e : Expr) (l₁ l₂ : SrcPos) : Expr := .mk (.assign (lvI x l₁) e) tInt .rvalue l₂
@@ -91,10 +91,10 @@ abbrev memH (k : Expr) (i : Nat) (lh : List SrcPos) (l : SrcPos) : Expr :=
   .mk (.member (heapE k lh) 10 i) tUInt .lvalue l
 /-- `heap[k].serial`, read (member 1). -/
 abbrev serE (k : Expr) (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (memH k 1 l l[4]!) false false) tUInt .rvalue l[5]!
+  .mk (.conv .lvalue (memH k 1 l l[4]!) false false []) tUInt .rvalue l[5]!
 /-- `e` converted to `unsigned long` by the usual arithmetic
 conversions. -/
-abbrev toUL (e : Expr) (l : SrcPos) : Expr := .mk (.conv .usualArith e false false) tULong .rvalue l
+abbrev toUL (e : Expr) (l : SrcPos) : Expr := .mk (.conv .usualArith e false false []) tULong .rvalue l
 
 /-- The call `sift(e₁, e₂)`. -/
 abbrev siftCall (sT : QualType) (sP : QualType) (e₁ e₂ : Expr) (l : List SrcPos) : Expr :=
@@ -123,7 +123,7 @@ abbrev seedStep (l : List SrcPos) : Expr := .mk (.assign (lvUL "seed" l[0]!) (se
 abbrev keyRhs (l : List SrcPos) : Expr :=
   .mk (.arith .rem (.unsigned 32)
     (.mk (.conv .cast (.mk (.arith .shr (.unsigned 64) (rdUL "seed" l[3]! l[4]!) (cI 16 l[5]!) false) tULong .rvalue
-      l[6]!) true false) tUInt .rvalue l[7]!)
+      l[6]!) true false []) tUInt .rvalue l[7]!)
     (cU 1000 l[8]!) false) tUInt .rvalue l[9]!
 
 /-- `heap[i].key = (unsigned)(seed >> 16) % 1000u`. -/
@@ -131,7 +131,7 @@ abbrev keyAsg (lh l : List SrcPos) : Expr :=
   .mk (.assign (memH (rdI "i" l[0]! l[1]!) 0 lh l[2]!) (keyRhs l)) tUInt .rvalue l[10]!
 
 /-- `(unsigned)i`. -/
-abbrev serRhs (l : List SrcPos) : Expr := .mk (.conv .cast (rdI "i" l[3]! l[4]!) true false) tUInt .rvalue l[5]!
+abbrev serRhs (l : List SrcPos) : Expr := .mk (.conv .cast (rdI "i" l[3]! l[4]!) true false []) tUInt .rvalue l[5]!
 
 /-- `heap[i].serial = (unsigned)i`. -/
 abbrev serAsg (lh l : List SrcPos) : Expr :=
@@ -224,7 +224,7 @@ abbrev sepE (l : List SrcPos) : Expr :=
 abbrev printFor (puT puP pcT pcP : QualType) (lc : List SrcPos) (l₁ l₂ : SrcPos) (lx lh : List SrcPos) (lv : SrcPos)
     (lp ls lq : List SrcPos) : Stmt :=
   .for (some (cmpI .lt "i" 10 lc)) (some (incI "i" true l₁ l₂))
-    (.block #[] #[.expr (puCall puT puP (.mk (.conv .assign (keyE (idxP lx) lh) false false) tULong .rvalue lv) lp),
+    (.block #[] #[.expr (puCall puT puP (.mk (.conv .assign (keyE (idxP lx) lh) false false []) tULong .rvalue lv) lp),
       .expr (pcCall pcT pcP (sepE ls) lq)]) .expr
 
 /-! ### The body -/

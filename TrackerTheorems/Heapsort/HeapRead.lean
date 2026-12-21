@@ -71,7 +71,7 @@ include hH
 
 /-- **`heap`**, decayed: the start of its block. -/
 theorem ptrVal_heapD (l₀ l₁ : SrcPos) :
-    ptrVal X M (.mk (.conv .arrayDecay (.mk (.var (.global "heap" none)) tHeap .lvalue l₀) false false)
+    ptrVal X M (.mk (.conv .arrayDecay (.mk (.var (.global "heap" none)) tHeap .lvalue l₀) false false [])
       tPRec .rvalue l₁) = some (.blk bh 0) := by
   obtain ⟨blk, hb, hok, -⟩ := hH
   refine ptrVal_decay rfl hX.resolve hb ?_
@@ -85,7 +85,7 @@ include hk
 /-- **`heap + k`**, for `k`'s value `j ≤ 5000`: `8 j` bytes into the
 heap's block. -/
 theorem ptrVal_heapAdd (hj : j ≤ 5000) (l : List SrcPos) :
-    ptrVal X M (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "heap" none)) tHeap .lvalue l[0]!) false false)
+    ptrVal X M (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "heap" none)) tHeap .lvalue l[0]!) false false [])
       tPRec .rvalue l[1]!) k 8 false) tPRec .rvalue l[2]!) = some (.blk bh (8 * j)) := by
   have hH' := hH
   obtain ⟨blk, hb, hok, -⟩ := hH'

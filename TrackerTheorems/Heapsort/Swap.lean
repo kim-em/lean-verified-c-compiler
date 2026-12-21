@@ -59,9 +59,9 @@ theorem SameBut.setMem {bt bh : BlockId} {M M' : Mem} (h : SameBut bt bh M M') {
 the same blocks but for two others than the local's. -/
 theorem pureVal_rdLocal_sameBut {X : Ctx} {bt bh : BlockId} {M M' : Mem} (h : SameBut bt bh M M') {x : String}
     {bx : BlockId} (hb : X.act.locals x = some bx) (h₁ : bx ≠ bt) (h₂ : bx ≠ bh) (t : QualType) (l₁ : SrcPos)
-    (cv : Bool) (fe : Bool) (ty : QualType) (cat : ValueCat) (l₂ : SrcPos) :
-    pureVal X M' (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) cv fe) ty cat l₂) =
-      pureVal X M (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) cv fe) ty cat l₂) := by
+    (cv : Bool) (fe : Bool) (rp : List ConvKind) (ty : QualType) (cat : ValueCat) (l₂ : SrcPos) :
+    pureVal X M' (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) cv fe rp) ty cat l₂) =
+      pureVal X M (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) cv fe rp) ty cat l₂) := by
   have hcv : ∀ n s al, cellVal M' bx n s al = cellVal M bx n s al := fun n s al => by
     simp only [cellVal, h bx h₁ h₂]
   simp only [pureVal, readVal, refBlock, hb]
@@ -270,15 +270,15 @@ theorem exec_swapRecs (hX : HeapCtx ⟨L, A⟩ bh) (hH : HeapHolds bh M a) (htb 
     (hk₁' : ∀ M', SameBut bt bh M M' → pureVal ⟨L, A⟩ M' k₁' = some (i : Int))
     (hk₂ : ∀ M', SameBut bt bh M M' → pureVal ⟨L, A⟩ M' k₂ = some (c : Int))
     (hk₂' : ∀ M', SameBut bt bh M M' → pureVal ⟨L, A⟩ M' k₂' = some (c : Int))
-    {l₀ l₀' : SrcPos} {lh₁ lh₂ lh₃ lh₄ : List SrcPos} {cst₁ fe₁ cst₂ fe₂ cst₃ fe₃ : Bool}
+    {l₀ l₀' : SrcPos} {lh₁ lh₂ lh₃ lh₄ : List SrcPos} {cst₁ fe₁ cst₂ fe₂ cst₃ fe₃ : Bool} {rp₁ rp₂ rp₃ : List ConvKind}
     {ty₁ ty₂ ty₃ ty₁' ty₂' ty₃' : QualType} {rc₁ rc₂ rc₃ cat₁ cat₂ cat₃ : ValueCat} {rl₁ rl₂ rl₃ lc₁ lc₂ lc₃ : SrcPos}
     {ss : List Stmt} {K : Cont} {stk : List Frame}
     (hk : Exec L E log Q (.stmt .null (.seq ss K) A stk (swapMem M bt bh a i c))) :
     Exec L E log Q
-      (.stmt (.expr (.mk (.assign (lvT l₀) (.mk (.conv .lvalue (heapE k₁ lh₁) cst₁ fe₁) ty₁ rc₁ rl₁)) ty₁' cat₁ lc₁))
-        (.seq (.expr (.mk (.assign (heapE k₁' lh₂) (.mk (.conv .lvalue (heapE k₂ lh₃) cst₂ fe₂) ty₂ rc₂ rl₂)) ty₂' cat₂
+      (.stmt (.expr (.mk (.assign (lvT l₀) (.mk (.conv .lvalue (heapE k₁ lh₁) cst₁ fe₁ rp₁) ty₁ rc₁ rl₁)) ty₁' cat₁ lc₁))
+        (.seq (.expr (.mk (.assign (heapE k₁' lh₂) (.mk (.conv .lvalue (heapE k₂ lh₃) cst₂ fe₂ rp₂) ty₂ rc₂ rl₂)) ty₂' cat₂
             lc₂) ::
-          .expr (.mk (.assign (heapE k₂' lh₄) (.mk (.conv .lvalue (lvT l₀') cst₃ fe₃) ty₃ rc₃ rl₃)) ty₃' cat₃ lc₃) :: ss)
+          .expr (.mk (.assign (heapE k₂' lh₄) (.mk (.conv .lvalue (lvT l₀') cst₃ fe₃ rp₃) ty₃ rc₃ rl₃)) ty₃' cat₃ lc₃) :: ss)
           K) A stk M) := by
   -- `t = heap[k₁]`
   refine exec_assignAggStmt (asgAgg_tHeap hX hH htb htv hbt hts (hk₁ M (.refl _ _ _)) hi l₀ lh₁) ?_
@@ -327,7 +327,7 @@ theorem exec_initT (hX : HeapCtx ⟨L, A⟩ bh) (htb : A.locals "t" = some bt) {
   have hrd : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blk off 4 4 := fun off h4 hle =>
     ⟨by decide, hal, by simp [Block.isObject, hkd], by omega, hdv, h4, by decide, hvol⟩
   have hpv : ∀ (l₁ l₂ : SrcPos), pureVal ⟨L, A⟩ (zeroMem M bt 8)
-      (.mk (.conv .assign (cI 0 l₁) false false) tUInt .rvalue l₂) = some 0 := fun l₁ l₂ => by
+      (.mk (.conv .assign (cI 0 l₁) false false []) tUInt .rvalue l₂) = some 0 := fun l₁ l₂ => by
     simp [pureVal, intConvKind, intTy, Expr.ty, QualType.ty, convInt, hT, QualType.quals]
     rfl
   refine exec_initZeros (lv := lv) htb hlv (by rw [hty]; rfl) (by simp) rfl

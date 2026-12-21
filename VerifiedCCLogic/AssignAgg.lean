@@ -327,11 +327,11 @@ end
 
 section
 variable {X : Ctx} {m : Mem} {lhs src : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
-  {cst fe : Bool} {ty : QualType}
+  {cst fe : Bool} {rp : List ConvKind} {ty : QualType}
 
 /-- **The steps of the source's read**: its bytes, the memory unchanged. -/
 theorem AsgAgg.red_conv (h : AsgAgg X m lhs src b off b' off' n al bs) {ks : RExpr} (hk : PE X m src ks)
-    {r' : RExpr} {m' : Mem} (hred : Red X (.op (.conv .lvalue src cst fe) ty [ks]) m r' m') :
+    {r' : RExpr} {m' : Mem} (hred : Red X (.op (.conv .lvalue src cst fe rp) ty [ks]) m r' m') :
     ∃ fp, Reads fp ∧ r' = .val (.agg bs) (aggReadFp fp b' off' n) ∧ m' = m := by
   obtain ⟨c, hc⟩ := h.srcComp
   cases hred with
@@ -360,18 +360,18 @@ theorem AsgAgg.red_conv (h : AsgAgg X m lhs src b off b' off' n al bs) {ks : REx
 readable. -/
 theorem AsgAgg.red_conv_exists (h : AsgAgg X m lhs src b off b' off' n al bs) {fp : Footprint} (hf : Reads fp)
     {m₁ : Mem} (hr : ReadAt m₁ b' off' n al) :
-    ∃ r' m', Red X (.op (.conv .lvalue src cst fe) ty [.loc (.blk b' off') fp]) m₁ r' m' := by
+    ∃ r' m', Red X (.op (.conv .lvalue src cst fe rp) ty [.loc (.blk b' off') fp]) m₁ r' m' := by
   obtain ⟨c, hc⟩ := h.srcComp
   obtain ⟨blk, hb, hok⟩ := hr
   exact ⟨_, _, .loadAgg h.srcNonvol h.srcNoVolIn hc (by rw [h.sameTy]; exact h.size)
     (by rw [h.sameTy]; exact h.align) (.mk (resolve_at hb hok) hb) (fun t _ => not_writeClash_reads hf t)⟩
 
 theorem not_slice_conv_comp {T : Target} {src : Ast.Expr} {c : CompositeId} (hc : src.ty.ty = .composite c)
-    {kids : List RExpr} : ¬ RedInSlice T (.op (.conv .lvalue src cst fe) ty kids) := by
+    {kids : List RExpr} : ¬ RedInSlice T (.op (.conv .lvalue src cst fe rp) ty kids) := by
   simp [RedInSlice, NodeInSlice, accessOf_composite hc]
 
 theorem not_nullptr_conv_comp {src : Ast.Expr} {c : CompositeId} (hc : src.ty.ty = .composite c)
-    {kids : List RExpr} : ¬ NullptrRedex (.op (.conv .lvalue src cst fe) ty kids) := by
+    {kids : List RExpr} : ¬ NullptrRedex (.op (.conv .lvalue src cst fe rp) ty kids) := by
   match kids with
   | [] | [.src _] | [.val _ _] | [.op _ _ _] | [.seqd _ _ _ _] | [.pend _ _] | [.hole _] | _ :: _ :: _ =>
     simp [NullptrRedex]
@@ -379,7 +379,7 @@ theorem not_nullptr_conv_comp {src : Ast.Expr} {c : CompositeId} (hc : src.ty.ty
 
 /-- **The source's read is not undefined.** -/
 theorem AsgAgg.not_redUB_conv (h : AsgAgg X m lhs src b off b' off' n al bs) {ks : RExpr} (hk : PE X m src ks) :
-    ¬ RedUB X (.op (.conv .lvalue src cst fe) ty [ks]) m := by
+    ¬ RedUB X (.op (.conv .lvalue src cst fe rp) ty [ks]) m := by
   obtain ⟨c, hc⟩ := h.srcComp
   intro hu
   cases hu with
@@ -413,10 +413,10 @@ end
 
 section
 variable {L : Linked} {a : Act} {m : Mem} {lhs src : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
-  {cst fe : Bool} {ty : QualType}
+  {cst fe : Bool} {rp : List ConvKind} {ty : QualType}
 
 theorem AsgAgg.inertA_conv (h : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs) {ks : RExpr}
-    (hk : PE ⟨L, a⟩ m src ks) : InertA L a m (.op (.conv .lvalue src cst fe) ty [ks]) := by
+    (hk : PE ⟨L, a⟩ m src ks) : InertA L a m (.op (.conv .lvalue src cst fe rp) ty [ks]) := by
   obtain ⟨c, hc⟩ := h.srcComp
   exact {
     notBuiltin := rfl
@@ -447,48 +447,48 @@ end
 
 /-- The forms of the right operand, the lvalue conversion of `src`: the
 source, the read with `src` partly designated (`PE`), and the bytes read. -/
-inductive AggR (X : Ctx) (m : Mem) (src : Ast.Expr) (cst fe : Bool) (ty : QualType) (rc : ValueCat) (rl : SrcPos)
+inductive AggR (X : Ctx) (m : Mem) (src : Ast.Expr) (cst fe : Bool) (rp : List ConvKind) (ty : QualType) (rc : ValueCat) (rl : SrcPos)
     (b' off' n : Nat) (bs : List AByte) : RExpr → Prop
-  | src : AggR X m src cst fe ty rc rl b' off' n bs (.src (.mk (.conv .lvalue src cst fe) ty rc rl))
-  | node {ks} : PE X m src ks → AggR X m src cst fe ty rc rl b' off' n bs (.op (.conv .lvalue src cst fe) ty [ks])
-  | val {fp} : Reads fp → AggR X m src cst fe ty rc rl b' off' n bs (.val (.agg bs) (aggReadFp fp b' off' n))
+  | src : AggR X m src cst fe rp ty rc rl b' off' n bs (.src (.mk (.conv .lvalue src cst fe rp) ty rc rl))
+  | node {ks} : PE X m src ks → AggR X m src cst fe rp ty rc rl b' off' n bs (.op (.conv .lvalue src cst fe rp) ty [ks])
+  | val {fp} : Reads fp → AggR X m src cst fe rp ty rc rl b' off' n bs (.val (.agg bs) (aggReadFp fp b' off' n))
 
 section
 variable {X : Ctx} {m : Mem} {lhs src rhs : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
-  {cst fe : Bool} {ty ty' : QualType} {rc : ValueCat} {rl : SrcPos}
+  {cst fe : Bool} {rp : List ConvKind} {ty ty' : QualType} {rc : ValueCat} {rl : SrcPos}
 
-theorem AggR.reads {kr : RExpr} (h : AggR X m src cst fe ty rc rl b' off' n bs kr) : Reads kr.touched := by
+theorem AggR.reads {kr : RExpr} (h : AggR X m src cst fe rp ty rc rl b' off' n bs kr) : Reads kr.touched := by
   cases h with
   | src => exact reads_nil
   | node hk => simpa [RExpr.touched, touchedList] using hk.reads
   | val hf => exact reads_aggReadFp hf _ _ _
 
-theorem AggR.not_exprConflict {kr : RExpr} (h : AggR X m src cst fe ty rc rl b' off' n bs kr) :
+theorem AggR.not_exprConflict {kr : RExpr} (h : AggR X m src cst fe rp ty rc rl b' off' n bs kr) :
     ¬ ExprConflict kr := by
   cases h with
   | src => exact not_exprConflict_src
   | node hk => exact not_exprConflict_one hk.not_exprConflict
   | val => exact not_exprConflict_val
 
-theorem AggR.not_pend {kr : RExpr} (h : AggR X m src cst fe ty rc rl b' off' n bs kr) {st : PendStore} {r : RExpr}
+theorem AggR.not_pend {kr : RExpr} (h : AggR X m src cst fe rp ty rc rl b' off' n bs kr) {st : PendStore} {r : RExpr}
     (he : kr = .pend st r) : False := by
   cases h <;> cases he
 
-theorem AggR.done {kr : RExpr} (h : AggR X m src cst fe ty rc rl b' off' n bs kr) (hd : kr.done.isSome) :
+theorem AggR.done {kr : RExpr} (h : AggR X m src cst fe rp ty rc rl b' off' n bs kr) (hd : kr.done.isSome) :
     ∃ fp, Reads fp ∧ kr = .val (.agg bs) (aggReadFp fp b' off' n) := by
   cases h with
   | val hf => exact ⟨_, hf, rfl⟩
   | _ => simp [RExpr.done] at hd
 
 theorem getElem_pair_pendA {kl kr r : RExpr} {i : Nat} {st : PendStore} (hl : PE X m lhs kl)
-    (hr : AggR X m src cst fe ty rc rl b' off' n bs kr) (h : [kl, kr][i]? = some (.pend st r)) : False := by
+    (hr : AggR X m src cst fe rp ty rc rl b' off' n bs kr) (h : [kl, kr][i]? = some (.pend st r)) : False := by
   match i, h with
   | 0, h => simp at h; subst h; exact hl.not_pend
   | 1, h => simp at h; exact hr.not_pend h
 
 /-- **The steps of the assignment's node**: the store, made at once. -/
 theorem AsgAgg.red_node (h : AsgAgg X m lhs src b off b' off' n al bs) {kl kr : RExpr} (hl : PE X m lhs kl)
-    (hr : AggR X m src cst fe ty rc rl b' off' n bs kr) {r' : RExpr} {m' : Mem}
+    (hr : AggR X m src cst fe rp ty rc rl b' off' n bs kr) {r' : RExpr} {m' : Mem}
     (hred : Red X (.op (.assign lhs rhs) ty' [kl, kr]) m r' m') :
     ∃ fp, r' = .val (.agg bs) fp ∧ m' = setMem m b off bs := by
   obtain ⟨c, hc⟩ := h.comp
@@ -540,7 +540,7 @@ theorem not_nullptr_assign_comp {lhs rhs : Ast.Expr} {c : CompositeId} (hc : lhs
 
 /-- **The assignment's node is not undefined.** -/
 theorem AsgAgg.not_redUB_node (h : AsgAgg X m lhs src b off b' off' n al bs) {kl kr : RExpr}
-    (hl : PE X m lhs kl) (hr : AggR X m src cst fe ty rc rl b' off' n bs kr) :
+    (hl : PE X m lhs kl) (hr : AggR X m src cst fe rp ty rc rl b' off' n bs kr) :
     ¬ RedUB X (.op (.assign lhs rhs) ty' [kl, kr]) m := by
   obtain ⟨c, hc⟩ := h.comp
   intro hu
@@ -574,10 +574,10 @@ end
 
 section
 variable {L : Linked} {a : Act} {m : Mem} {lhs src rhs : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
-  {cst fe : Bool} {ty ty' : QualType} {rc : ValueCat} {rl : SrcPos}
+  {cst fe : Bool} {rp : List ConvKind} {ty ty' : QualType} {rc : ValueCat} {rl : SrcPos}
 
 theorem AsgAgg.inertA_node (h : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs) {kl kr : RExpr}
-    (hl : PE ⟨L, a⟩ m lhs kl) (hr : AggR ⟨L, a⟩ m src cst fe ty rc rl b' off' n bs kr) :
+    (hl : PE ⟨L, a⟩ m lhs kl) (hr : AggR ⟨L, a⟩ m src cst fe rp ty rc rl b' off' n bs kr) :
     InertA L a m (.op (.assign lhs rhs) ty' [kl, kr]) := by
   obtain ⟨c, hc⟩ := h.comp
   exact {
@@ -612,15 +612,15 @@ end
 lvalue conversion of `src`): the source, the node with its operands
 partly evaluated in any interleaving (`PE`, `AggR`), and its value, the
 bytes copied, with the memory holding them at the destination. -/
-inductive AGS (X : Ctx) (m : Mem) (lhs src : Ast.Expr) (cst fe : Bool) (ty : QualType) (rc : ValueCat)
+inductive AGS (X : Ctx) (m : Mem) (lhs src : Ast.Expr) (cst fe : Bool) (rp : List ConvKind) (ty : QualType) (rc : ValueCat)
     (rl : SrcPos) (ty' : QualType) (cat : ValueCat) (loc : SrcPos) (b off b' off' n : Nat) (bs : List AByte) :
     RExpr → Mem → Prop
-  | src : AGS X m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs
-      (.src (.mk (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' cat loc)) m
-  | node {kl kr} : PE X m lhs kl → AggR X m src cst fe ty rc rl b' off' n bs kr →
-      AGS X m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs
-        (.op (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' [kl, kr]) m
-  | done {fp} : AGS X m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs (.val (.agg bs) fp) (setMem m b off bs)
+  | src : AGS X m lhs src cst fe rp ty rc rl ty' cat loc b off b' off' n bs
+      (.src (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) m
+  | node {kl kr} : PE X m lhs kl → AggR X m src cst fe rp ty rc rl b' off' n bs kr →
+      AGS X m lhs src cst fe rp ty rc rl ty' cat loc b off b' off' n bs
+        (.op (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' [kl, kr]) m
+  | done {fp} : AGS X m lhs src cst fe rp ty rc rl ty' cat loc b off b' off' n bs (.val (.agg bs) fp) (setMem m b off bs)
 
 /-- The work left in the evaluation. -/
 def agsW (lhs src : Ast.Expr) : RExpr → Nat
@@ -629,16 +629,16 @@ def agsW (lhs src : Ast.Expr) : RExpr → Nat
 
 section
 variable {L : Linked} {a : Act} {m : Mem} {lhs src : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
-  {cst fe : Bool} {ty ty' : QualType} {rc cat : ValueCat} {rl loc : SrcPos}
+  {cst fe : Bool} {rp : List ConvKind} {ty ty' : QualType} {rc cat : ValueCat} {rl loc : SrcPos}
 
 theorem not_exprConflict_AGSnode {kl kr : RExpr} (hl : PE ⟨L, a⟩ m lhs kl)
-    (hr : AggR ⟨L, a⟩ m src cst fe ty rc rl b' off' n bs kr) {rhs : Ast.Expr} :
+    (hr : AggR ⟨L, a⟩ m src cst fe rp ty rc rl b' off' n bs kr) {rhs : Ast.Expr} :
     ¬ ExprConflict (.op (.assign lhs rhs) ty' [kl, kr]) :=
   not_exprConflict_two hl.not_exprConflict hr.not_exprConflict
     (not_kidsConflict_pair (conflict_reads hl.reads hr.reads) (conflict_reads hr.reads hl.reads))
 
 theorem AggR.inertA_plug (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs) {kr : RExpr}
-    (hr : AggR ⟨L, a⟩ m src cst fe ty rc rl b' off' n bs kr) {r₀ x r' : RExpr} (hp : Plug kr r₀ x r') :
+    (hr : AggR ⟨L, a⟩ m src cst fe rp ty rc rl b' off' n bs kr) {r₀ x r' : RExpr} (hp : Plug kr r₀ x r') :
     InertA L a m r₀ := by
   cases hr with
   | src => obtain ⟨rfl, -⟩ := plug_src hp; exact (inert_src (by intros; simp)).toA
@@ -649,7 +649,7 @@ theorem AggR.inertA_plug (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs
   | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val.toA
 
 theorem AggR.inertA_plugRet (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs) {kr : RExpr}
-    (hr : AggR ⟨L, a⟩ m src cst fe ty rc rl b' off' n bs kr) {r₀ x r' : RExpr} (hp : PlugRet kr r₀ x r') :
+    (hr : AggR ⟨L, a⟩ m src cst fe rp ty rc rl b' off' n bs kr) {r₀ x r' : RExpr} (hp : PlugRet kr r₀ x r') :
     InertA L a m r₀ := by
   cases hr with
   | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact (inert_src (by intros; simp)).toA
@@ -661,14 +661,14 @@ theorem AggR.inertA_plugRet (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al
 
 /-- **The steps of the evaluation.** -/
 theorem step_AGS {E : EnvSpec} {log : List Event} (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs)
-    {r : RExpr} {m' : Mem} (h : AGS ⟨L, a⟩ m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs r m')
+    {r : RExpr} {m' : Mem} (h : AGS ⟨L, a⟩ m lhs src cst fe rp ty rc rl ty' cat loc b off b' off' n bs r m')
     (hd : r.done = none) {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) {l : Option Event}
     {st : State} (hs : Step L E log (.expr r ec k a stk m') l st) :
     l = none ∧ ∃ r' m'', st = .expr r' ec k a stk m'' ∧
-      AGS ⟨L, a⟩ m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs r' m'' ∧ agsW lhs src r' < agsW lhs src r := by
+      AGS ⟨L, a⟩ m lhs src cst fe rp ty rc rl ty' cat loc b off b' off' n bs r' m'' ∧ agsW lhs src r' < agsW lhs src r := by
   cases h with
   | src =>
-    have hin : InertA L a m (.src (.mk (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' cat loc)) :=
+    have hin : InertA L a m (.src (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) :=
       (inert_src (by intros; simp)).toA
     obtain ⟨rfl, r₀, x, r', m'', hp, hred, rfl⟩ := step_inertA
       (fun r₀ x r' hp => by obtain ⟨rfl, -⟩ := plug_src hp; exact hin)
@@ -682,14 +682,14 @@ theorem step_AGS {E : EnvSpec} {log : List Event} (ha : AsgAgg ⟨L, a⟩ m lhs 
       exact ⟨.node (.src (good_of_locVal ha.loc)) .src, by simp [agsW, W, Wl, ew]; omega⟩
     | vmUnfold hk => simp [vmKids] at hk
   | @node kl kr hl hr =>
-    have hpos : ∀ r₀ x r', Plug (.op (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' [kl, kr]) r₀ x r' →
+    have hpos : ∀ r₀ x r', Plug (.op (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' [kl, kr]) r₀ x r' →
         InertA L a m r₀ := by
       intro r₀ x r' hp
       rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
       · exact ha.inertA_node hl hr
       · obtain ⟨_, he₀, -⟩ := plug_PE hp' hl; exact he₀.inert.toA
       · exact hr.inertA_plug ha hp'
-    have hposr : ∀ r₀ x r', PlugRet (.op (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' [kl, kr]) r₀ x r' →
+    have hposr : ∀ r₀ x r', PlugRet (.op (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' [kl, kr]) r₀ x r' →
         InertA L a m r₀ := by
       intro r₀ x r' hp
       rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
@@ -725,13 +725,13 @@ theorem step_AGS {E : EnvSpec} {log : List Event} (ha : AsgAgg ⟨L, a⟩ m lhs 
   | done => simp [RExpr.done] at hd
 
 theorem step_AGS_exists {E : EnvSpec} {log : List Event} (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs)
-    {r : RExpr} {m' : Mem} (h : AGS ⟨L, a⟩ m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs r m')
+    {r : RExpr} {m' : Mem} (h : AGS ⟨L, a⟩ m lhs src cst fe rp ty rc rl ty' cat loc b off b' off' n bs r m')
     (hd : r.done = none) {ec : ExprCont} {k : Cont} {stk : List Frame} :
     ∃ st, Step L E log (.expr r ec k a stk m') none st := by
   cases h with
   | src => exact step_of_red not_exprConflict_src rfl .here (.unfold rfl)
   | @node kl kr hl hr =>
-    have hnc := not_exprConflict_AGSnode (ty' := ty') (rhs := .mk (.conv .lvalue src cst fe) ty rc rl) hl hr
+    have hnc := not_exprConflict_AGSnode (ty' := ty') (rhs := .mk (.conv .lvalue src cst fe rp) ty rc rl) hl hr
     cases hdl : kl.done with
     | none =>
       obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hl hdl
@@ -747,10 +747,10 @@ theorem step_AGS_exists {E : EnvSpec} {log : List Event} (ha : AsgAgg ⟨L, a⟩
           exact step_of_red hnc he₀.not_builtin (.kid (i := 1) rfl (.kid (i := 0) rfl hp)) hred
         | some _ =>
           obtain ⟨fp, hf, rfl⟩ := ha.src_done hk (by simp [hdk])
-          obtain ⟨r', m'', hred⟩ := ha.red_conv_exists (cst := cst) (fe := fe) (ty := ty) hf ha.read
+          obtain ⟨r', m'', hred⟩ := ha.red_conv_exists (cst := cst) (fe := fe) (rp := rp) (ty := ty) hf ha.read
           exact step_of_red hnc rfl (.kid (i := 1) rfl .here) hred
       | val hf =>
-        obtain ⟨r', m'', hred⟩ := ha.red_node_exists (rhs := .mk (.conv .lvalue src cst fe) ty rc rl) (ty' := ty')
+        obtain ⟨r', m'', hred⟩ := ha.red_node_exists (rhs := .mk (.conv .lvalue src cst fe rp) ty rc rl) (ty' := ty')
           hf₁ hf ha.slot
         exact step_of_red hnc rfl .here hred
   | done => simp [RExpr.done] at hd
@@ -761,8 +761,8 @@ theorem step_AGS_exists {E : EnvSpec} {log : List Event} (ha : AsgAgg ⟨L, a⟩
 theorem exec_assignAgg {E : EnvSpec} {log : List Event} (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs)
     {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) :
     Exec L E log (fun st => ∃ fp, st = .expr (.val (.agg bs) fp) ec k a stk (setMem m b off bs))
-      (.expr (.src (.mk (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' cat loc)) ec k a stk m) := by
-  suffices key : ∀ r m', AGS ⟨L, a⟩ m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs r m' →
+      (.expr (.src (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) ec k a stk m) := by
+  suffices key : ∀ r m', AGS ⟨L, a⟩ m lhs src cst fe rp ty rc rl ty' cat loc b off b' off' n bs r m' →
       Exec L E log (fun st => ∃ fp, st = .expr (.val (.agg bs) fp) ec k a stk (setMem m b off bs))
         (.expr r ec k a stk m') from key _ _ .src
   intro r
@@ -786,7 +786,7 @@ variable {E : EnvSpec} {log : List Event} {Q : State → Prop}
 `heap[c] = t;`). -/
 theorem exec_assignAggStmt {k : Cont} {stk : List Frame} (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs)
     (h : Exec L E log Q (.stmt .null k a stk (setMem m b off bs))) :
-    Exec L E log Q (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' cat loc)) k a stk m) :=
+    Exec L E log Q (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe rp) ty rc rl)) ty' cat loc)) k a stk m) :=
   only_exprS.exec <| (exec_assignAgg ha notAsm_discard).bind fun _ ⟨_, he⟩ => he ▸ only_discardV.exec h
 
 end

@@ -2290,7 +2290,7 @@ def izInt : QualType := .mk (.int .int) {} none
 def izUInt : QualType := .mk (.int .uint) {} none
 def izRec : QualType := .mk (.composite 1) {} none
 def izZero (c : Nat) : Expr :=
-  .mk (.conv .assign (.mk (.intConst 0) izInt .rvalue (izPos c)) false false) izUInt .rvalue (izPos c)
+  .mk (.conv .assign (.mk (.intConst 0) izInt .rvalue (izPos c)) false false []) izUInt .rvalue (izPos c)
 def izSteps : Array InitStep := #[.store #[.member 1 0] (izZero 80), .store #[.member 1 1] (izZero 83)]
 def izLv : LocalVar := { name := "t", source := "t", type := izRec, align := 4, loc := izPos 74 }
 def izFBody : FunctionBody := { params := #[], locals := #[izLv], body := .block #["t"] #[.init "t" izSteps] }
@@ -2426,7 +2426,7 @@ def sL : Expr := .mk (.var (.local "s")) tRec .lvalue (pos 7)
 def tL : Expr := .mk (.var (.local "t")) tRec .lvalue (pos 3)
 /-- `t = s;`, as the frontend elaborates it: the right operand `s`'s
 lvalue conversion. -/
-def asgTS : Stmt := .expr (.mk (.assign tL (.mk (.conv .lvalue sL false false) tRec .rvalue (pos 7))) tRec .rvalue (pos 5))
+def asgTS : Stmt := .expr (.mk (.assign tL (.mk (.conv .lvalue sL false false []) tRec .rvalue (pos 7))) tRec .rvalue (pos 5))
 
 /-- `{3, 5}`'s bytes. -/
 def sBytes : List AByte := ((bytesOfInt 4 3) ++ (bytesOfInt 4 5)).map VerifiedCC.Spike.AByte.int
