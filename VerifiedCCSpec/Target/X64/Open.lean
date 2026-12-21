@@ -165,18 +165,6 @@ open VerifiedCC.C (EnvOp)
 
 /-! ## The interface with the environment -/
 
-/-- The extent of an object with a volatile part (`Iface.vols`): `size n`,
-the `n` bytes its type gives it (`C.objSize`), or `elems k`, for an
-object of no C size, the symbol table's size, which the loader
-assumption asks to be a positive multiple of `k` (`volsFit`, as
-`C.InitBlock.objEnv` asks of the environment's block). Which objects
-these are, and their `k` (`1` when no element size applies), is
-`volsOf`'s. -/
-inductive VolExtent where
-  | size (n : Nat)
-  | elems (k : Nat)
-  deriving DecidableEq, Repr
-
 /-- What the open process needs of the source: the names of the foreign
 functions our units call, the foreign objects they declare, and their
 objects with a volatile part. It carries no function signatures: how a
@@ -190,41 +178,26 @@ structure Iface where
   /-- The objects our units declare, no unit defines and some unit uses
   (the environment's objects, `C.InitBlock.objEnv`), by label, with the size
   and the alignment their declarations give them (`LinkLoaded.objsFit`,
-  `LinkLoaded.declsFit`). An object no declaration gives a size
-  (`C.objSize`, in each declaring unit) is not here but in `objAligns`
-  (and, if volatile, `vols`), whose extent neither check establishes. -/
+  `LinkLoaded.declsFit`). Every such object has a declaration that
+  gives it a size (`C.objSize`): a used declaration has one
+  (`C.Linked.WF.objTypes`). -/
   objs : List (Label × Nat × Nat)
   /-- The declarations of those objects whose type has no size in the
-  declaring unit (`objAlignsOf`, which also takes a declaration its own
-  unit does not use), by label, with their alignment and the size
-  multiple `k` it records (`1` when no scalar element size applies). The environment's block is aligned to every
-  declaration's alignment (`C.InitBlock.objEnv`), the incomplete ones
-  included (`LinkLoaded.declsFit`), and `objEnv` constrains its size;
-  `LinkLoaded.volsFit` checks a row's `k` against the symbol's size only
-  where it compares that extent with a volatile object's (`volsFit`).
-  For an object that
-  only these declarations declare (none gives it a size, so `objs` does
-  not list it), `declsFit` checks only the address's alignment, (d), and,
-  when the link has a split common tail, that the address is at or past
-  every tail's end, (f), and
-  `objsFit` nothing: its block's size is the environment's choice, not
-  tied to the symbol's extent (whenever volatile ranges are selected,
-  `volsFit` checks the symbol's extent, whether or not the object is
-  volatile, and for one with a volatile part `volRangesOf` takes that
-  extent as its volatile range; it checks the block's size in neither
-  case). -/
-  objAligns : List (Label × Nat × Nat)
+  declaring unit (`objAlignsOf`: a declaration its own unit does not
+  use, such as one of an incomplete structure type), by label, with
+  their alignment. The environment's block is aligned to every
+  declaration's alignment (`C.InitBlock.objEnv`), these included
+  (`LinkLoaded.declsFit`, (d)). -/
+  objAligns : List (Label × Nat)
   /-- The globals whose type has a volatile part (`C.hasVolatile`) that
   our units define, or declare and use, or retain (`C.Linked.retained`),
   by label (`volsOf`; it does not
   look at storage duration, and these are objects of static storage
-  duration because the slice refuses `_Thread_local`), with their
-  extent (`VolExtent`: the size their type gives them,
-  or, for an object of no C size, the symbol table's size, a positive
-  multiple of the recorded `k`, `volsFit`). Their bytes are the volatile ranges of the
+  duration because the slice refuses `_Thread_local`), with the size
+  their type gives them (`C.objSize`). Their bytes are the volatile ranges of the
   boundary relation's context (`volRangesOf`, `Abi.Ctx.volRanges`), not
   an input of the steps. -/
-  vols : List (Label × VolExtent)
+  vols : List (Label × Nat)
 
 /-- **The open process**: the linked program's `X64.Image` (its executable,
 code range, read-only data and stack; its `extArity`, `exported` and
@@ -271,18 +244,12 @@ def objRanges (L : Link.Linked) (keep : Label → Bool) : List (Nat × Nat) :=
   L.symbols.filterMap fun d => if d.func || !keep d.name then none else
     (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
 
-/-- The size the symbol table records for `l` (`0` if none). -/
-def symSize (L : Link.Linked) (l : Label) : Nat := ((L.symbols.find? (·.name == l)).map (·.size)).getD 0
-
 /-- The volatile ranges of a linked program with interface `F`: the
 extent of each object of `F.vols` at its label's address (an object
-whose label has no address is not in the program). An object of no C
-size (an array of unknown length that no declaration completes) takes
-its symbol's size, which the loader assumption asks to be a positive
-number of elements in a foreign data piece (`volsFit`). -/
+whose label has no address is not in the program). -/
 def volRangesOf (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : List (Nat × Nat) :=
-  F.vols.filterMap fun (l, x) => ((L.toImage st).addr l).map fun a =>
-    (a.toBitVec.toNat, a.toBitVec.toNat + match x with | .size n => n | .elems _ => symSize L l)
+  F.vols.filterMap fun (l, n) => ((L.toImage st).addr l).map fun a =>
+    (a.toBitVec.toNat, a.toBitVec.toNat + n)
 
 
 /-- The address of the label `l` in the linked program, as a natural
@@ -765,9 +732,9 @@ its size is the symbol table's. The check asks:
   of a structure or union type incomplete in that unit, C17 6.2.5p22, or
   a complete type the model gives no size, such as an enumerated type,
   which `scalarSize` does not cover), for a symbol no unit
-  defines and some unit uses; that unit's declaration need not be used,
-  and another unit's sized declaration may put the symbol in `F.objs`
-  too.
+  defines and some unit uses; that unit's declaration is not used (a
+  used declaration has a size, `C.Linked.WF.objTypes`), and another
+  unit's used declaration puts the symbol in `F.objs` too.
 * (e) every label our pieces mention has an address (`ourMentionsOf`),
   as a link resolving every reference of the sections it keeps gives.
 * (f) no interface extent meets a split tail (`Link.Linked.commonTails`,
@@ -819,86 +786,37 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
         decide (a < p.hi)) &&
       L.symbols.any fun d => d.name == g && d.func
     | none => false) &&
-  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
+  (F.objAligns.all fun (l, al) => decide (0 < al) &&
     match addrNat L l with
     | some a => decide (a % al = 0)
     | none => false) &&
   (ourMentionsOf L).all (fun l => (addrNat L l).isSome) &&
   (L.commonTails.isEmpty ||
-    F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l) ||
+    F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
       match addrNat L l with
       | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
       | none => false) &&
     ((F.objs.filterMap fun (l, n, _) => (addrNat L l).map fun a => (a, a + n)) ++ objRanges L F.declares).all
       fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
-/-- **Every volatile object of no C size has the extent of a foreign
-object** (`volsFit`): an object of no C size (`VolExtent.elems k`, as
-`volsOf` records it) takes its extent from the symbol table
-(`volRangesOf`), and the C semantics gives it a
-size the environment chooses, positive and a multiple of `k`
-(`C.InitBlock.objEnv`; C17 6.2.6.1p2, 6.2.5p20, 6.7.6.2p1). Rather than
-trust the symbol table, the loader assumption asks of each such object
-`l`, with `n` its symbol's size (`symSize`):
-
-* `0 < k`, `0 < n` and `n % k = 0`: a positive multiple of `k` (a
-  symbol of size zero would give an empty range and leave the object's
-  bytes to untagged accesses);
-* its symbol is an object (`SymDef.func = false`);
-* if it has an address `a`, then `[a, a + n)` lies inside one foreign
-  piece that is not `.text` (so it is neither our units' storage nor the
-  stack, `Link.LinkLoaded.pieces`), and is disjoint from the extent of
-  every other object our units declare and no unit defines: of `F.objs`
-  at its declared size, and of `F.objAligns` that `F.objs` does not list
-  (an array of unknown length that no declaration completes, volatile
-  or not; Codex's fifth review) at its symbol's size, and of every other
-  such object, where both are placed. Compared with an object of
-  `F.objAligns` that `F.objs` does not list, it also asks that object's
-  symbol's size to be a positive multiple of its row's `k` (`volsFit`'s
-  `apart`): the symbol table does not give its extent otherwise
-  (Codex's sixth and seventh reviews). `apart` asks nothing of an
-  object of `F.objAligns` that no placed volatile object of another
-  label is compared with; a volatile one is still checked by its own
-  `VolExtent.elems` entry, the first item.
-
-An object of the interface with a C size (`VolExtent.size n`, ours or
-foreign), at an address `a`, has `[a, a + n)` disjoint in the same way
-from every other such object (Codex's sixth review: a complete volatile
-object and an overlapping foreign definition of an array of unknown
-length that no declaration completes would otherwise pass `declsFit`,
+/-- **The volatile objects lie apart from the environment's objects**
+(`volsFit`, Codex's sixth review of PR #142): an object of the
+interface with a volatile part (`F.vols`, ours or foreign, of its C
+size `n`), at an address `a`, has `[a, a + n)` disjoint from the
+declared extent of every other object our units declare and no unit
+defines (`F.objs`), where both are placed. A complete volatile object
+and an overlapping foreign definition would otherwise pass `declsFit`,
 which compares the extents of `F.objs` only, and an ordinary access to
-the array would be stuck in the volatile range).
-
-An object only one of our units defines lies in our pieces and has a C
-size, so `elems` is the environment's (an object of no C size our units
-define is rejected, which is sound). Codex's second, third and fourth
-reviews of PR #142. Decidable, so a link check can establish it; it
-holds when the units have no volatile object. -/
+the foreign object would be stuck in the volatile range. Decidable, so a
+link check can establish it; it holds when the units have no volatile
+object. -/
 def volsFit (L : Link.Linked) (F : Iface) : Bool :=
-  let sizeless : List (Label × Nat × Nat) := F.objAligns.filterMap fun (l, _, k) =>
-    if F.objs.any (·.1 == l) then none else some (l, k, symSize L l)
-  let elemExts : List (Label × Nat) := F.vols.filterMap fun (l, x) => match x with
-    | .elems _ => some (l, symSize L l)
-    | .size _ => none
-  let apart (l : Label) (a n : Nat) : Bool :=
-    ((F.objs.map fun o => (o.1, o.2.1)) ++ elemExts).all (fun ((l', n') : Label × Nat) => l == l' ||
-      match addrNat L l' with
-      | some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
-      | none => true) &&
-    sizeless.all fun ((l', k', n') : Label × Nat × Nat) => l == l' ||
-      match addrNat L l' with
-      | some a' => decide (0 < n') && decide (n' % k' = 0) && (decide (a + n ≤ a') || decide (a' + n' ≤ a))
-      | none => true
-  F.vols.all fun (l, x) => match x with
-    | .size n => match addrNat L l with
-        | some a => apart l a n
+  F.vols.all fun (l, n) => match addrNat L l with
+    | some a => F.objs.all fun (l', n', _) => l == l' ||
+        match addrNat L l' with
+        | some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
         | none => true
-    | .elems k => decide (0 < k) && decide (0 < symSize L l) && decide (symSize L l % k = 0) &&
-        L.symbols.any (fun d => d.name == l && !d.func) &&
-        match addrNat L l with
-        | some a => L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) &&
-              decide (a + symSize L l ≤ p.hi)) && apart l a (symSize L l)
-        | none => true
+    | none => true
 
 /-- **The loader assumption of a linked program run as an open process**
 with interface `F`, of profile `prof` (`Link.Profile`: an executable by
@@ -1027,29 +945,21 @@ def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
       (C.objSize S.target P.composites g.type.ty).map fun n => (g.symbol, n, g.align)
     else none
 
-/-- The alignments and size multiples (`Iface.objAligns`) of the
-declarations without a size of the environment's objects: of every
-declaration whose type has no size in its own unit (`C.objSize`), under
-the filter of `objsOf`, used in its own unit or not. An unused
-non-defining `_Alignas(32)` declaration of `int a[]` beside another
-unit's used non-defining declaration of `int a[4]` (neither a tentative
-definition, C17 6.9.2p2) still asks the environment's `a` to be
-32-aligned (`C.InitBlock.objEnv`). -/
-def objAlignsOf (S : C.Linked) : List (Label × Nat × Nat) :=
+/-- The alignments (`Iface.objAligns`) of the declarations without a
+size of the environment's objects: of every declaration whose type has
+no size in its own unit (`C.objSize`), under the filter of `objsOf`,
+used in its own unit or not (an unused one, since a used declaration has
+a size, `C.Linked.WF.objTypes`). An unused non-defining `_Alignas(32)`
+declaration of `struct s x` (`struct s` incomplete in its unit) beside
+another unit's used non-defining declaration of `struct s x` (`struct s`
+complete there; neither a tentative definition, C17 6.9.2p2) still asks
+the environment's `x` to be 32-aligned (`C.InitBlock.objEnv`). -/
+def objAlignsOf (S : C.Linked) : List (Label × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&
         (C.objSize S.target P.composites g.type.ty).isNone then
-      some (g.symbol, g.align, match g.type.ty with
-        | .array e .incomplete => (C.scalarSize S.target e.ty).getD 1
-        | _ => 1)
+      some (g.symbol, g.align)
     else none
-
-/-- The size of the object of external linkage `sym` that a declaration
-of some unit gives it (C17 6.2.7p2: the declarations of one object have
-compatible types, so a complete one gives the object's size), if any. -/
-def completeSize (S : C.Linked) (sym : String) : Option Nat :=
-  (S.units.flatMap fun Q => Q.globals.toList.filterMap fun g' =>
-    if g'.symbol == sym && g'.linkage == .external then C.objSize S.target Q.composites g'.type.ty else none).head?
 
 /-- The objects of linked C units with a volatile part (`C.hasVolatile`:
 volatile-qualified, or an array of volatile elements; a structure's or
@@ -1063,26 +973,18 @@ keeps its symbol, `C.unitSyms`),
 whatever their storage duration (the slice refuses `_Thread_local`), at
 their labels (the symbol for external linkage, `localLabel` of the
 unit's tag otherwise),
-with their sizes (`C.objSize`; for an array of unknown length, the size
-a complete declaration of the same object in any unit gives it,
-`completeSize`: `VolExtent.size`; if there is none, the element size of
-the array, as `C.InitBlock.objEnv` reads it, `C.scalarSize` (`1` for an
-element of no scalar size): `VolExtent.elems`; Codex's second and fourth
+with their sizes (`C.objSize`: a definition and a used declaration have
+one, `C.Linked.WF.defTypes`, `objTypes`; Codex's second and fourth
 reviews of PR #142). `tags` are the units' tags, in order. -/
-def volsOf (S : C.Linked) (tags : List String) : List (Label × VolExtent) :=
+def volsOf (S : C.Linked) (tags : List String) : List (Label × Nat) :=
   (S.units.zip tags).zipIdx.flatMap fun ((P, tag), u) =>
     -- The unit's retained list is computed once, at its first unused volatile declaration, if any.
     let keep : Thunk (List String) := Thunk.mk fun _ => S.retained u
     P.globals.toList.filterMap fun g =>
     if C.hasVolatile g.type &&
         (g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.get.contains g.symbol) then
-      some (if g.linkage == .external then g.symbol else localLabel tag g.symbol,
-        match (C.objSize S.target P.composites g.type.ty).or
-            (if g.linkage == .external then completeSize S g.symbol else none) with
-        | some n => .size n
-        | none => .elems (match g.type.ty with
-            | .array e .incomplete => (C.scalarSize S.target e.ty).getD 1
-            | _ => 1))
+      (C.objSize S.target P.composites g.type.ty).map fun n =>
+        (if g.linkage == .external then g.symbol else localLabel tag g.symbol, n)
     else none
 
 /-- The interface of linked C units with unit tags `tags`. -/

@@ -21,7 +21,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   and a floating value crosses the ABI as SSE bits of its width
   (`flt_abi_bits`), also through a call in, its parameter slot and its
   return (`flt_param_roundtrip`), and through an outbound call with mixed
-  INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`);
+  INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`),
+  which resumes the caller with its own frame (`flt_ext_call_resume`);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -31,8 +32,17 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 * the return address of a frame is reserved: a store to it is undefined
   (`store_retaddr_wrong`), and so is a load from unmapped memory
   (`load_unmapped_wrong`);
+* a well-formed frame (`FrameLayout.WF`) keeps a dynamic function's
+  saved `%rbp` free of slots (`slot_below_header_ok`,
+  `slot_on_saved_rbp_bad`, `slot_on_saved_rbp_static_ok`), and its
+  outgoing area has 0 or 128 bytes, 128 if the function calls out, below
+  the header (`out_area_ok`, `out_area_over_header_bad`,
+  `out_area_missing_bad`, `out_area_odd_bad`), above which every static
+  slot lies (`slot_above_area`), the header read from every block
+  (`header_later_block`);
 * a call in with too little stack faults (`callIn_low_faults`), one with
-  enough does not (`callIn_low_ok_not_fault`);
+  exactly enough does not, and runs with the stack pointer at the stack's
+  bottom (`callIn_low_ok_not_fault`);
 * the environment may not read a reserved byte (`env_read_reserved_bad`),
   nor allocate over the 16 bytes below the stack (`env_alloc_stack_bad`);
   it may allocate over mapped memory the units do not own
@@ -46,7 +56,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   operations make it no step (`callIn_unknown_impossible`);
 * during a pending external call the environment may make operations
   and keep control (`envStep_output`, `envStep_alloc_heap`), an
-  impermissible one breaks its contract (`envStep_read_reserved_bad`),
+  impermissible one breaks its contract (`envStep_read_reserved_bad`;
+  the argument window's end, `envStep_window_end`),
   and there is no `envStep` without a pending call
   (`envStep_needs_pending`);
 * the environment may change its private bytes without listing it
@@ -54,8 +65,17 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   (`env_scribble_alloc_kept`), which its operations record and end
   (`heap_records`);
 * an internal call puts the callee's frame at `frameBase` of the caller's
-  stack pointer (`internal_call_base`), and an external call is an event
+  stack pointer (`internal_call_base`), its return resumes the caller
+  with the caller's stack pointer (`internal_return_sp`), and an external call is an event
   carrying the arguments' bits (`ext_call_event`);
+* the rules use an activation's stored stack pointer: the argument
+  window's bound (`ext_call_window_uncapped`), each resumption
+  (`extRet_keeps_sp`, `retInternal_keeps_sp`), an internal callee's
+  aligned base and fault threshold (`internal_call_unaligned`,
+  `internal_call_aligned_fault`), the frame each return may change
+  (`ret_frame_at_sp`, `ret_frame_below_sp`), the pending window's ends
+  (`envStep_window_bounds`) and the running reservation's floor
+  (`vload1_running_floor`);
 * a program store writes only bytes known to be writable (`writableB`):
   `store_global_ok`, `store_declared_ok`, `store_stack_ok`,
   `store_heap_ok`; not `store_padding_wrong`, `store_foreign_wrong`,
@@ -93,10 +113,33 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   (`env_write_misread_no_step`);
 * pointer subtraction is the distance from the second operand to the
   first (`ptrDiff_dist`);
-* milestone 9's dynamic allocations and a return with a nonempty `first`
-  have no flat step (`dyn_alloc_stuck`, `ret_first_stuck`), and its
-  dynamic pointer operations step to `.wrong` (`dyn_ptr_wrong`), until
-  milestone 9's PR 4a;
+* milestone 9's dynamic allocations (docs/design/VLA.md section 4.4):
+  `int a[n]; a[0] = 7; return a[0];` reads 7 (`vla_reads_7`), an
+  `alloca` result is its block's base (`alloca_step`) and is stored and
+  loaded through (`alloca_reads_9`), a second instance after its release
+  has a fresh binding (`vla_second_instance`), a dynamic slot never
+  resolves through `slotOff` (`vla_read_after_free_wrong`) and a static
+  one always does (`static_first_collision`), two allocations in a leaf
+  are 16-aligned (`two_allocs_leaf`); each verdict is the only one
+  (`dyn_det`, `free_det`): the size domain (`size_domain`), a failing
+  size (`size_eval_fails_wrong`), an undeclared slot
+  (`undeclared_slot_no_step`), the rounding and outgoing-area boundaries
+  (`room_boundaries`), zero sizes (`zero_size`); live extents end at the
+  block's last byte (`live_extents`); a release pops the newest segment
+  and restores its bottom mark, and nothing else (`release_segments`,
+  `release_no_step`), with its `FrameMem` effect (`free_frameMem`); a
+  return with a nonempty `first` (`ret_first`); its dynamic pointer operations promote the index
+  at its signedness (`ptrAddDyn_signed_index`, `ptrAddDyn_unsigned_index`),
+  go both ways (`ptrAddDyn_sub`), keep `p` at a zero stride
+  (`ptrAddDyn_zero_stride`) and take a high-bit stride as unsigned
+  (`ptrAddDyn_high_stride`, `ptrDiffDyn_high_stride`); the difference is
+  exact where the stride divides (`ptrDiffDyn_exact`), rounds down
+  otherwise (`ptrDiffDyn_floor`: `0x1000 - 0x1001` over 4 is `-1`), and
+  is undefined at a zero stride (`ptrDiffDyn_zero_stride`,
+  `dyn_ptr_zero_stride`); the stride is an evaluated operand
+  (`dyn_stride_temp`, `dyn_stride_wrapped`), a failing operand is
+  undefined whatever the stride (`dyn_operand_fails`), and the signed
+  minimum index is read before it is negated (`ptrAddDyn_sub_int_min`);
 * the snapshot at a return to the environment (`SnapAt`) agrees with
   the memory outside the free stack `[stackLo, sp)` and the reserved
   bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
@@ -232,14 +275,14 @@ def unit1 : Cfg.Unit where
   decls := [⟨⟨"e", false⟩, eSig, false⟩]
   funcs := [fFun, gFun, hFun]
 
-def frame16 : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 12 else none }
+def frame16 : FrameLayout := { size := 16, outArea := 0, slotOff := fun s => if s = 0 then some 12 else none }
 
-def frame32 : FrameLayout := { size := 32, slotOff := fun s => if s = 0 then some 12 else none }
+def frame32 : FrameLayout := { size := 32, outArea := 0, slotOff := fun s => if s = 0 then some 12 else none }
 
 def FL1 : FlatLayout where
   symAddr s := if s = fSym then some 0x1000 else if s = gSym then some 0x1010 else
     if s = hSym then some 0x1020 else if s = ⟨none, "e"⟩ then some 0x1030 else none
-  frame s := if s = fSym then some frame32 else if s = gSym then some frame16 else if s = hSym then some { size := 16, slotOff := fun _ => none }
+  frame s := if s = fSym then some frame32 else if s = gSym then some frame16 else if s = hSym then some { size := 16, outArea := 0, slotOff := fun _ => none }
     else none
   stackLo := 0x10000
   top := 0x20000
@@ -268,7 +311,7 @@ theorem slot_roundtrip : ∃ m, Star (flatLTS [unit1] FL1) (flatInit FL1 m1)
   refine Star.silent .alloc ?_
   refine Star.silent (.instr rfl) ?_
   refine Star.silent (.instr rfl) ?_
-  refine Star.silent .free ?_
+  refine Star.silent (.free rfl) ?_
   exact Star.event (.retOut (r := some ⟨.cint, 42⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl)) (.refl _)
 
 /-- A signalling `float` NaN with a payload: not the canonical NaN. -/
@@ -340,7 +383,7 @@ def unitC : Cfg.Unit where
 
 def FLC : FlatLayout where
   symAddr s := if s = ⟨none, "c"⟩ then some 0x1000 else if s = ⟨none, "e2"⟩ then some 0x1030 else none
-  frame s := if s = ⟨none, "c"⟩ then some { size := 16, slotOff := fun _ => none } else none
+  frame s := if s = ⟨none, "c"⟩ then some { size := 16, outArea := 0, slotOff := fun _ => none } else none
   stackLo := 0x10000
   top := 0x20000
   vols := []
@@ -367,14 +410,32 @@ theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC
   exact Star.event (.retOut (r := some ⟨.flt .f64, 0x7FF8000000000042⟩) notInternal_nil rfl rfl
     (frameMem_refl _ _ _) (fun _ _ _ => rfl)) (.refl _)
 
+/-- The external call's return resumes `c` with its own frame: base
+`0x20000` and stack pointer `0x1FFF0`. -/
+theorem flt_ext_call_resume : ∃ a m, Star (flatLTS [unitC] FLC) (flatInit FLC m1)
+    [.callIn 0x1000 [] [] 0x10000 0x20000, .extCall "e2" [.mk 64 5, .sse 64 0x7FF4000000000001] 0x20000,
+      .extRet (some (.sse 64 0x7FF8000000000042)) []]
+    (.run a [] cBlock.term [] m) ∧ a.base = 0x20000 ∧ a.sp = 0x1FFF0 := by
+  apply Exists.intro; apply Exists.intro
+  refine ⟨?_, ?_, ?_⟩
+  · refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
+      ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
+      rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+    refine Star.event (.call (.external (s := ⟨none, "e2"⟩)
+      (vs := [⟨.int .b64 true, 5⟩, ⟨.flt .f64, 0x7FF4000000000001⟩]) rfl rfl rfl
+      (by intro ds hds d hd _; simp [unitC] at hds; subst hds; simp at hd; subst hd; rfl) rfl)) ?_
+    exact Star.event (.extRet ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩ rfl rfl) (.refl _)
+  all_goals rfl
+
 /-- The activation of `g` at frame base `0x20000`. -/
-def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, []⟩
+def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16, []⟩
 
 /-- `g`'s activation with a 128-byte outgoing area below its slot and
 return address, as a frame of a function that calls out: the pending
 call's argument window `[0x1FF60, 0x1FFE8)` leaves the return address
 `0x1FFF8` reserved. -/
-def gActP : FAct := { gAct with fl := { size := 0x98, slotOff := fun s => if s = 0 then some 12 else none } }
+def gActP : FAct :=
+  { gAct with fl := { size := 0x98, outArea := 128, slotOff := fun s => if s = 0 then some 12 else none }, sp := 0x20000 - 0x98 }
 
 /-- A conversion between the formats keeps a quiet NaN's payload as far
 as it fits, as `cvtss2sd` and `cvtsd2ss` do: `float` payload `0x123`
@@ -429,6 +490,24 @@ cannot hold `f`'s 32-byte frame: the probe faults. -/
 theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0x10000 0x10010)) .fault :=
   .callInFault (sp' := 0x10010) notInternal_nil rfl (envResp_nil _ _ _ _) rfl
     ⟨by decide, by decide, by decide⟩ rfl (by decide)
+
+/-- A call in that leaves exactly `f`'s 32-byte frame above the stack's
+bottom does not fault: `f` runs at frame base `0x10020` with stack
+pointer `0x10000`, saving the environment's bound `0x20000`. -/
+theorem callIn_low_ok_not_fault : (∃ m', (flatLTS [unit1] FL1).step (flatInit FL1 m1)
+    (some (.callIn 0x1000 [] [] 0x10000 0x10020))
+    (.run ⟨0, fFun, frame32, 0x10020, 0x20000, FTemps.zero, [], 0x10000, []⟩ fBody fTerm [] m')) ∧
+    ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0x10000 0x10020)) .fault := by
+  refine ⟨⟨_, .callIn (sp' := 0x10020) (sp := 0x20000) (h := []) (u := 0) (fn := fFun) (fl := frame32)
+    notInternal_nil rfl (envResp_nil _ _ _ _)
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl⟩, fun h => ?_⟩
+  cases h with
+  | callInFault _ hf _ _ _ hfr hlt =>
+    rw [show findByAddr [unit1] FL1 0x1000 = some (0, fFun) from rfl] at hf
+    cases hf
+    rw [show FL1.frame (symOfRef 0 fFun.name) = some frame32 from rfl] at hfr
+    cases hfr
+    exact absurd hlt (by decide)
 
 /-- At a wait state during a call from `g`, the environment reads `g`'s
 return address: a contract violation. -/
@@ -555,6 +634,15 @@ theorem envStep_read_reserved_bad :
     (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read (0x20000 - 8) 0])) .envWrong :=
   .envWrong ⟨_, _, _, _, _, _, _, rfl, ⟨m1, scribble_refl _ _ _, .readBad (by decide)⟩⟩
 
+/-- The pending call's argument window ends at `0x1FFE8`: the environment
+may read its last byte `0x1FFE7`, and not the frame byte `0x1FFE8`. -/
+theorem envStep_window_end :
+    (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FFE7 0]))
+        (.wait gPend m1 gActP.sp []) ∧
+      (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FFE8 0])) .envWrong :=
+  ⟨.envStep ⟨m1, m1, scribble_refl _ _ _, .read (by decide) rfl .nil, scribble_refl _ _ _⟩,
+    .envWrong ⟨_, _, _, _, _, _, _, rfl, ⟨m1, scribble_refl _ _ _, .readBad (by decide)⟩⟩⟩
+
 /-- ... and without a pending external call there is no `envStep`. -/
 theorem envStep_needs_pending (s : FState) : ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.envStep [])) s := by
   intro h
@@ -568,14 +656,29 @@ theorem callIn_decl_addr_bad :
   .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
 
 /-- `h`'s activation at frame base `0x20000`. -/
-def hAct : FAct := ⟨0, hFun, { size := 16, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, []⟩
+def hAct : FAct := ⟨0, hFun, { size := 16, outArea := 0, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16, []⟩
 
 /-- `h` calls `f`: `f`'s frame base is `frameBase` of `h`'s stack pointer. -/
 theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody hTerm [] m1)
-    none (.run ⟨0, fFun, frame32, 0x20000 - 16, 0x20000 - 16, FTemps.zero, []⟩ fBody fTerm
+    none (.run ⟨0, fFun, frame32, 0x20000 - 16, 0x20000 - 16, FTemps.zero, [], 0x20000 - 16 - 32, []⟩ fBody fTerm
       [.internal hAct (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
   ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl rfl rfl rfl
     (by decide) rfl rfl)⟩
+
+/-- `f` returns into `h`, which resumes with its own stack pointer
+`0x1FFF0`, not `f`'s. -/
+theorem internal_return_sp : ∃ a m, Star (flatLTS [unit1] FL1) (.run hAct hBody hTerm [] m1) []
+    (.run a [hCallE] hTerm [] m) ∧ a.sp = 0x1FFF0 ∧ a.base = 0x20000 := by
+  apply Exists.intro; apply Exists.intro
+  refine ⟨?_, ?_, ?_⟩
+  · refine Star.silent (.call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl
+      rfl rfl rfl (by decide) rfl rfl)) ?_
+    refine Star.silent .alloc ?_
+    refine Star.silent (.instr rfl) ?_
+    refine Star.silent (.instr rfl) ?_
+    refine Star.silent (.free rfl) ?_
+    exact Star.silent (.retInternal (r := some ⟨.cint, 42⟩) rfl rfl (frameMem_refl _ _ _) rfl) (.refl _)
+  all_goals rfl
 
 /-- `h`'s call of the external `e` with argument 7 is the event
 `extCall "e" [7 as 32 bits]`, and the environment then has control at
@@ -726,11 +829,13 @@ theorem vstore_not_wrong : ¬ (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9013) 
   cases h with
   | instrWrong _ hv _ => cases hv
   | volWrong _ hf => exact absurd hf (Option.ne_none_iff_isSome.2 rfl)
+  | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> cases h
 theorem vload_not_wrong : ¬ (flatLTS [unitW] FLW).step (vstW vloadIt 0x9013 mV5) none .wrong := by
   intro h
   cases h with
   | instrWrong _ hv _ => cases hv
   | volWrong _ hf => exact absurd hf (Option.ne_none_iff_isSome.2 rfl)
+  | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> cases h
 
 /-- Where `store` and `load` are undefined, so are they: a volatile store
 to the read-only `k`, a volatile load of unmapped bytes, a 4-byte store
@@ -773,10 +878,16 @@ theorem vload4_slot_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vload4It 0x1fff
 an activation below it (frame base `0x1ff00`), the same span reaches
 `g`'s reserved `0x1fff8`. -/
 def vstWS (i : Inst) (x : BitVec 64) : FState :=
-  .run { wAct x [] with base := 0x1ff00 } [i] (.ret none) [.internal gAct none [] (.ret none)] m3
+  .run { wAct x [] with base := 0x1ff00, sp := 0x1ff00 - frame16.size, callerSp := gAct.sp } [i] (.ret none)
+    [.internal gAct none [] (.ret none)] m3
 theorem vload4_caller_reserved_wrong : (flatLTS [unitW] FLW).step (vstWS vload4It 0x1fff6) none .wrong :=
   .volWrong rfl rfl
 theorem vstore4_caller_reserved_wrong : (flatLTS [unitW] FLW).step (vstWS vstore4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+
+/-- The running activation's own frame floor `0x1fef0` stays reserved
+below the suspended caller. -/
+theorem vload4_running_floor_wrong : (flatLTS [unitW] FLW).step (vstWS vload4It 0x1fef0) none .wrong :=
   .volWrong rfl rfl
 
 /-- A wide load reads its bytes little-endian into its destination. -/
@@ -914,7 +1025,7 @@ def OnlyStep (FL : FlatLayout) (s : FState) (l : Option C.Event) (Q : FState →
 
 /-- Each case of a step of an instruction, given the step it must be. -/
 macro "flat_inv" : tactic =>
-  `(tactic| first | exact ⟨rfl, rfl⟩ | (rename_i _ h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; done) | (rename_i h _; cases h; done))
+  `(tactic| first | exact absurd ‹FAct.dynSize _ _ _ = some (some _)› (fun h => by cases h) | (rcases ‹FAct.dynSize _ _ _ = some none ∨ _› with h | ⟨_, h, _⟩ <;> cases h) | exact ⟨rfl, rfl⟩ | (rename_i _ h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; done) | (rename_i h _; cases h; done))
 
 /-- The 4-byte load of `v`'s lower half, outside the volatile range, has
 its one step, reading `0x30, ..., 0x33` ... -/
@@ -1245,7 +1356,22 @@ theorem ret_missing_any :
 
 /-- `h` called in at `0x18000` under the environment's free-stack bound
 `0x20000`. -/
-def hAct18 : FAct := { hAct with base := 0x18000 }
+def hAct18 : FAct := { hAct with base := 0x18000, sp := 0x18000 - hAct.fl.size }
+
+/-- `m1` with the frame byte `0x17FFF` of `hAct18` changed. -/
+def m17 : FMem := fun x => if x = 0x17FFF then some 5 else m1 x
+
+/-- The frame `[0x17FF0, 0x18000)` of `h` called in at `0x18000` may hold
+any bytes after its return, its mapping unchanged: the return may change
+its mapped byte `0x17FFF`. -/
+theorem ret_frame_changes :
+    (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7)) m17))
+      (.wait [] m17 0x20000 []) := by
+  refine FStep.retOutMissing (a := hAct18) (t := .cint) (x := 7) notInternal_nil rfl ?_ (fun _ _ _ => rfl)
+  intro x
+  by_cases hx : x = 0x17FFF
+  · subst hx; exact ⟨fun _ => rfl, fun h => absurd ⟨by decide, by decide⟩ h⟩
+  · exact ⟨fun _ => by simp [m17, hx], fun _ => by simp [m17, hx]⟩
 
 /-- `m1` with another byte at `0x19000`: free stack under the bound,
 though above the call in's frame. -/
@@ -1339,27 +1465,649 @@ theorem snapAt_reserved_any (FL : FlatLayout) (stk : List FFrame) (sp x₀ : Nat
   · subst h; simp [hx, hw] at hr
   · simp [h]
 
-/-! ### Milestone 9's dynamic forms (interim)
+/-! ### Milestone 9's dynamic allocations
 
-Until milestone 9's PR 4a, the flat machine has no step at a dynamic
-allocation (`dynAlloc`, `alloca`) or at a return with a nonempty
-`first`: those states are stuck. A dynamic pointer operation has a step,
-to `.wrong` (`FAct.instr` gives it none). -/
+The flat dynamic state of docs/design/VLA.md section 4.4: a dynamic
+allocation of `n` bytes reserves `N = dynRound (vlaBytes n)` below the
+stack pointer and the frame's outgoing area `O` below that, and `free`
+of the newest segment restores the bottom entry's mark. -/
 
-theorem dyn_alloc_stuck (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (s : SlotId) (n : Expr .size)
-    (x : Temp .ptr) (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) (l : Option C.Event) (t' : FState) :
-    ¬ FStep gs FL (.run a (.dynAlloc s n :: b) t stk m) l t' ∧ ¬ FStep gs FL (.run a (.alloca x n :: b) t stk m) l t' :=
-  ⟨fun h => (by cases h), fun h => (by cases h)⟩
+/-- `f` with dynamic slots 1 and 2. -/
+def dFun : Func := { fFun with dyns := [⟨1, true⟩, ⟨2, true⟩] }
 
-theorem ret_first_stuck (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (v : Option AExpr) (s : SlotId)
-    (first : List SlotId) (stk : List FFrame) (m : FMem) (l : Option C.Event) (t' : FState) :
-    ¬ FStep gs FL (.run a [] (.ret v (s :: first)) stk m) l t' := fun h => by cases h
+/-- A 32-byte frame with static slot 0 at offset 16 and an extra entry
+for the dynamic slot 1 at the same offset, which only static slots use
+(`FrameLayout.WF` constrains no other entry). -/
+def frameD (O : Nat) : FrameLayout :=
+  { size := 32, outArea := O, slotOff := fun s => if s = 0 ∨ s = 1 then some 16 else none }
 
-theorem dyn_ptr_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p q : Expr .ptr) (k : Expr .cint)
-    (st : Expr .size) (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
-    FStep gs FL (.run a (.op (.ptrAddDyn ⟨0⟩ p k false st) :: b) t stk m) none .wrong ∧
-      FStep gs FL (.run a (.op (.ptrDiffDyn ⟨0⟩ p q st) :: b) t stk m) none .wrong :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+/-- The size temporary. -/
+def szT : Temp .size := ⟨3⟩
+
+/-- `dFun`'s activation at frame base `base`, stack pointer `base - 32`,
+the size temporary holding `n`. -/
+def dActAt (base O : Nat) (n : BitVec 64) : FAct :=
+  ⟨0, dFun, frameD O, base, base, FTemps.zero.set szT n, [], base - 32, []⟩
+
+/-- At the stack's top, with no outgoing area. -/
+def dAct (n : BitVec 64) : FAct := dActAt 0x20000 0 n
+
+/-- `int a[n]; a[0] = 7; return a[0];`, `a` the dynamic slot 1, with
+`n * sizeof (int)` in the size temporary. -/
+def vlaBody : List Inst := [.dynAlloc 1 (.temp szT), .op (.store (Expr.slot 1) (Expr.const (w := .b32) (s := true) 7) 4),
+    .op (.load (ti 0) (.slot 1) 4 .plain), .free [1]]
+
+/-- The block of a 4-byte VLA at stack pointer `0x1FFE0`. -/
+def vlaE : FDyn := ⟨some 1, 0x1FFD0, 4, 0x1FFE0⟩
+
+theorem vla_reads_7 : ∃ m, Star (flatLTS [unit1] FL1) (.run (dAct 4) vlaBody fTerm [] m1)
+    [.retOut (some (.mk 32 7)) m] (.wait [] m 0x20000 []) := by
+  apply Exists.intro
+  refine Star.silent (.dynAlloc rfl rfl (by decide) (by decide)) ?_
+  refine Star.silent (.instr rfl) ?_
+  refine Star.silent (.instr rfl) ?_
+  refine Star.silent (.freeDyn (seg := [vlaE]) (rest := []) rfl rfl rfl (frameMem_refl _ _ _)) ?_
+  exact Star.event (.retOut (r := some ⟨.cint, 7⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl))
+    (.refl _)
+
+/-- `p = __builtin_alloca(4); *p = 9; return *p;`. -/
+def allocaBody : List Inst := [.alloca ⟨1⟩ (.temp szT),
+    .op (.store (Expr.temp (⟨1⟩ : Temp .ptr)) (Expr.const (w := .b32) (s := true) 9) 4),
+    .op (.load (ti 0) (.temp (⟨1⟩ : Temp .ptr)) 4 .plain)]
+
+theorem alloca_reads_9 : ∃ m, Star (flatLTS [unit1] FL1) (.run (dAct 4) allocaBody fTerm [] m1)
+    [.retOut (some (.mk 32 9)) m] (.wait [] m 0x20000 []) := by
+  apply Exists.intro
+  refine Star.silent (.alloca rfl (by decide) (by decide)) ?_
+  refine Star.silent (.instr rfl) ?_
+  refine Star.silent (.instr rfl) ?_
+  exact Star.event (.retOut (r := some ⟨.cint, 9⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl))
+    (.refl _)
+
+/-- The `alloca` step itself: the result temporary holds the block's
+base `0x1FFD0`, the stack pointer drops by 16, and the anonymous entry
+records the exact size and the old stack pointer. -/
+theorem alloca_step : (flatLTS [unit1] FL1).step (.run (dAct 4) allocaBody fTerm [] m1) none
+    (.run { dAct 4 with
+        temps := (dAct 4).temps.set (⟨1⟩ : Temp .ptr) 0x1FFD0, sp := 0x1FFD0,
+        dyn := [⟨none, 0x1FFD0, 4, 0x1FFE0⟩] } allocaBody.tail fTerm [] m1) :=
+  .alloca (v := 4) rfl (by decide) (by decide)
+
+/-- `dAct 20` with a second size temporary `t4 = 4`. -/
+def dAct2 : FAct := { dAct 20 with temps := (dAct 20).temps.set (⟨4⟩ : Temp .size) 4 }
+
+/-- `vlaBody` sized by `t4`. -/
+def secBody : List Inst := .dynAlloc 1 (.temp (⟨4⟩ : Temp .size)) :: vlaBody.tail
+
+/-- The 20-byte first instance and the 4-byte second one. -/
+def secA : FAct := { dAct2 with sp := 0x1FFC0, dyn := [⟨some 1, 0x1FFC0, 20, 0x1FFE0⟩] }
+def secC : FAct := { dAct2 with sp := 0x1FFD0, dyn := [⟨some 1, 0x1FFD0, 4, 0x1FFE0⟩] }
+
+/-- A second instance of a VLA site after its release gets a fresh
+binding: the 20-byte first instance is at `0x1FFC0`, the release unbinds
+the slot, and the 4-byte second instance is at `0x1FFD0`, where it reads
+its own store. -/
+theorem vla_second_instance :
+    (flatLTS [unit1] FL1).step (.run dAct2 (.dynAlloc 1 (.temp szT) :: .free [1] :: secBody) fTerm [] m1) none
+      (.run secA (.free [1] :: secBody) fTerm [] m1) ∧ secA.slotAddr 1 = some 0x1FFC0 ∧
+    (flatLTS [unit1] FL1).step (.run secA (.free [1] :: secBody) fTerm [] m1) none (.run dAct2 secBody fTerm [] m1) ∧
+    dAct2.slotAddr 1 = none ∧
+    (flatLTS [unit1] FL1).step (.run dAct2 secBody fTerm [] m1) none (.run secC secBody.tail fTerm [] m1) ∧
+    secC.slotAddr 1 = some 0x1FFD0 ∧
+    ∃ m, Star (flatLTS [unit1] FL1) (.run secC secBody.tail fTerm [] m1) [.retOut (some (.mk 32 7)) m]
+      (.wait [] m 0x20000 []) := by
+  refine ⟨.dynAlloc (v := 20) rfl rfl (by decide) (by decide), rfl,
+    .freeDyn (seg := [⟨some 1, 0x1FFC0, 20, 0x1FFE0⟩]) (rest := []) rfl rfl rfl (frameMem_refl _ _ _), rfl,
+    .dynAlloc (v := 4) rfl rfl (by decide) (by decide), rfl, ?_⟩
+  apply Exists.intro
+  refine Star.silent (.instr rfl) ?_
+  refine Star.silent (.instr rfl) ?_
+  refine Star.silent (.freeDyn (seg := [vlaE]) (rest := []) rfl rfl rfl (frameMem_refl _ _ _)) ?_
+  exact Star.event (.retOut (r := some ⟨.cint, 7⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl))
+    (.refl _)
+
+/-- `f` with slot 0 declared both static and dynamic, and a live
+dynamic entry for it at `0x1FF00`. -/
+def cdFun : Func := { dFun with dyns := [⟨0, true⟩, ⟨1, true⟩] }
+def cAct : FAct := { dAct 4 with fn := cdFun, dyn := [⟨some 0, 0x1FF00, 4, 0x1FFE0⟩] }
+
+/-- The lookup is static-first: a slot declared static resolves by its
+frame offset even with a competing live dynamic entry. -/
+theorem static_first_collision :
+    cAct.slotAddr 0 = some (0x20000 - 16) ∧ (cAct.dyn.find? (·.slot == some 0)).map (·.addr) = some 0x1FF00 :=
+  ⟨rfl, rfl⟩
+
+/-- A dynamic slot resolves only through its live instance, never
+through `slotOff`: with slot 1's extra entry at offset 16, the address
+`base - 16` of the static slot 0, which a load through slot 0 reads, a
+load through slot 1 after `free [1]` is undefined. -/
+theorem vla_read_after_free_wrong :
+    (frameD 0).slotOff 1 = some 16 ∧ (dAct 4).slotAddr 1 = none ∧ (dAct 4).slotAddr 0 = some (0x20000 - 16) ∧
+    Star (flatLTS [unit1] FL1)
+      (.run (dAct 4) [.dynAlloc 1 (.temp szT), .free [1], .op (.load (ti 0) (.slot 1) 4 .plain)] fTerm [] m1) [] .wrong ∧
+    (∃ s, (flatLTS [unit1] FL1).step (.run (dAct 4) [.op (.load (ti 0) (.slot 0) 4 .plain)] fTerm [] m1) none s ∧
+      s ≠ .wrong) := by
+  refine ⟨rfl, rfl, rfl, ?_, ⟨_, .instr rfl, nofun⟩⟩
+  refine Star.silent (.dynAlloc rfl rfl (by decide) (by decide)) ?_
+  refine Star.silent (.freeDyn (seg := [vlaE]) (rest := []) rfl rfl rfl (frameMem_refl _ _ _)) ?_
+  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
+
+/-- The two blocks of `two_allocs_leaf`, newest first. -/
+def twoE : List FDyn := [⟨some 2, 0x1FFB0, 20, 0x1FFD0⟩, ⟨some 1, 0x1FFD0, 5, 0x1FFE0⟩]
+
+/-- Two allocations in a leaf (`O = 0`), of 5 and 20 bytes: both bases
+are 16-aligned (`0x1FFD0` and `0x1FFB0`), the stack pointer moves by the
+rounded sizes, and each slot resolves to its own block. -/
+theorem two_allocs_leaf : ∃ a, (flatLTS [unit1] FL1).step (.run (dAct 5) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+      (.run a [] fTerm [] m1) ∧
+    (flatLTS [unit1] FL1).step (.run { a with temps := a.temps.set szT 20 } [.dynAlloc 2 (.temp szT)] fTerm [] m1) none
+      (.run { a with temps := a.temps.set szT 20, sp := 0x1FFB0, dyn := twoE } [] fTerm [] m1) ∧
+    a.sp = 0x1FFD0 ∧ 0x1FFD0 % 16 = 0 ∧ 0x1FFB0 % 16 = 0 ∧
+    FAct.slotAddr { a with sp := 0x1FFB0, dyn := twoE } 1 = some 0x1FFD0 ∧
+    FAct.slotAddr { a with sp := 0x1FFB0, dyn := twoE } 2 = some 0x1FFB0 :=
+  ⟨_, .dynAlloc (v := 5) rfl rfl (by decide) (by decide), .dynAlloc (v := 20) rfl rfl (by decide) (by decide), rfl, rfl,
+    rfl, rfl, rfl⟩
+
+/-! #### Determinism of the dynamic steps
+
+What a dynamic allocation steps to, as a function (`dynNext`), and what
+a `free` can step to (`free_det`): every negative case below follows. -/
+
+/-- The one successor of a dynamic allocation, if any. -/
+def dynNext (FL : FlatLayout) (a : FAct) (i : Inst) (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
+    Option FState :=
+  match a.dynSize FL i with
+  | none => none
+  | some none => some .wrong
+  | some (some v) =>
+    if C.Mem.addrBound < 16 + C.vlaBytes v.toNat then some .wrong
+    else if a.sp < FL.stackLo + dynRound (C.vlaBytes v.toNat) + a.fl.outArea then some .fault
+    else match i with
+      | .dynAlloc s _ => some (.run { a with
+          sp := a.sp - dynRound (C.vlaBytes v.toNat) - a.fl.outArea,
+          dyn := ⟨some s, a.sp - dynRound (C.vlaBytes v.toNat), C.vlaBytes v.toNat, a.sp⟩ :: a.dyn } b t stk m)
+      | .alloca x _ => some (.run { a with
+          temps := a.temps.set x (BitVec.ofNat 64 (a.sp - dynRound (C.vlaBytes v.toNat))),
+          sp := a.sp - dynRound (C.vlaBytes v.toNat) - a.fl.outArea,
+          dyn := ⟨none, a.sp - dynRound (C.vlaBytes v.toNat), C.vlaBytes v.toNat, a.sp⟩ :: a.dyn } b t stk m)
+      | _ => none
+
+theorem dyn_det {gs : List Cfg.Unit} {FL : FlatLayout} {a : FAct} {i : Inst} {b : List Inst} {t : Term}
+    {stk : List FFrame} {m : FMem} {l : Option C.Event} {t' : FState} (hi : i.isDyn = true)
+    (h : FStep gs FL (.run a (i :: b) t stk m) l t') : l = none ∧ dynNext FL a i b t stk m = some t' := by
+  cases h with
+  | dynAlloc hs he hd hr =>
+    refine ⟨rfl, ?_⟩
+    simp only [dynNext, FAct.dynSize, hs, he, ↓reduceIte]
+    split
+    · rename_i h; exact absurd h (Nat.not_lt.2 hd)
+    split
+    · rename_i h; exact absurd h (Nat.not_lt.2 hr)
+    rfl
+  | alloca he hd hr =>
+    refine ⟨rfl, ?_⟩
+    simp only [dynNext, FAct.dynSize, he]
+    split
+    · rename_i h; exact absurd h (Nat.not_lt.2 hd)
+    split
+    · rename_i h; exact absurd h (Nat.not_lt.2 hr)
+    rfl
+  | dynFault h1 h2 h3 =>
+    refine ⟨rfl, ?_⟩
+    simp only [dynNext, h1]
+    split
+    · rename_i h; exact absurd h (Nat.not_lt.2 h2)
+    try split
+    all_goals first | rfl | (rename_i h; exact absurd h3 h)
+  | dynWrong h =>
+    refine ⟨rfl, ?_⟩
+    rcases h with h | ⟨_, h, h'⟩
+    · simp only [dynNext, h]
+    · simp only [dynNext, h]
+      try split
+      all_goals first | rfl | (rename_i h; exact absurd h' h)
+  | _ => simp [Inst.isDyn] at hi
+
+/-- No step of a dynamic allocation other than `dynNext`'s. -/
+theorem no_dyn_step {gs : List Cfg.Unit} {FL : FlatLayout} {a : FAct} {i : Inst} {b : List Inst} {t : Term}
+    {stk : List FFrame} {m : FMem} {l : Option C.Event} {t' : FState} (hi : i.isDyn = true) {o : Option FState}
+    (ho : dynNext FL a i b t stk m = o) (hne : o ≠ some t') : ¬ FStep gs FL (.run a (i :: b) t stk m) l t' :=
+  fun h => hne (ho ▸ (dyn_det hi h).2)
+
+/-- A `free` either releases no dynamic slot, or pops exactly the newest
+entries, one per dynamic slot it names. -/
+theorem free_det {gs : List Cfg.Unit} {FL : FlatLayout} {a : FAct} {ss : List SlotId} {b : List Inst} {t : Term}
+    {stk : List FFrame} {m : FMem} {l : Option C.Event} {t' : FState}
+    (h : FStep gs FL (.run a (.free ss :: b) t stk m) l t') :
+    l = none ∧ ((a.dynOf ss = [] ∧ t' = .run a b t stk m) ∨
+      ∃ e m', (a.dyn.take (a.dynOf ss).length).map (·.slot) = (a.dynOf ss).map some ∧
+        (a.dyn.take (a.dynOf ss).length).getLast? = some e ∧ FrameMem a.sp e.mark m m' ∧
+        t' = .run { a with sp := e.mark, dyn := a.dyn.drop (a.dynOf ss).length } b t stk m') := by
+  cases h with
+  | free hd => exact ⟨rfl, .inl ⟨hd, rfl⟩⟩
+  | @freeDyn _ _ _ _ _ _ seg rest e m' hd hs hl hm =>
+    have hlen : (a.dynOf ss).length = seg.length := by simpa using (congrArg List.length hs).symm
+    refine ⟨rfl, .inr ⟨e, m', ?_, ?_, hm, ?_⟩⟩ <;> rw [hd, hlen] <;> simp [hs, hl]
+  | dynFault h => simp [FAct.dynSize] at h
+  | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
+
+theorem no_free_step {gs : List Cfg.Unit} {FL : FlatLayout} {a : FAct} {ss : List SlotId} {b : List Inst} {t : Term}
+    {stk : List FFrame} {m : FMem} {l : Option C.Event} {t' : FState} (h1 : a.dynOf ss ≠ [])
+    (h2 : (a.dyn.take (a.dynOf ss).length).map (·.slot) ≠ (a.dynOf ss).map some) :
+    ¬ FStep gs FL (.run a (.free ss :: b) t stk m) l t' := fun h => by
+  rcases (free_det h).2 with ⟨hd, -⟩ | ⟨_, _, hs, -⟩
+  · exact h1 hd
+  · exact h2 hs
+
+/-! #### The size domain -/
+
+/-- `s` steps silently to `.wrong` and cannot fault ... -/
+def WrongOnly (s : FState) : Prop :=
+  (flatLTS [unit1] FL1).step s none .wrong ∧ ¬ (flatLTS [unit1] FL1).step s none .fault
+/-- ... or faults and is not undefined. -/
+def FaultOnly (s : FState) : Prop :=
+  (flatLTS [unit1] FL1).step s none .fault ∧ ¬ (flatLTS [unit1] FL1).step s none .wrong
+
+/-- An activation with `n = addrBound - k`. -/
+def dBig (k : Nat) : FAct := dAct (BitVec.ofNat 64 (C.Mem.addrBound - k))
+
+/-- The size domain, on `FL1`'s 64 KiB stack, for both forms:
+`UINT64_MAX` and `addrBound - 15` are undefined (`16 + vlaBytes n >
+addrBound`) and do not fault; `addrBound - 16` is in the domain, where
+the stack cannot hold it: the fault, and not undefined. -/
+theorem size_domain :
+    WrongOnly (.run (dAct (BitVec.allOnes 64)) vlaBody fTerm [] m1) ∧
+    WrongOnly (.run (dAct (BitVec.allOnes 64)) allocaBody fTerm [] m1) ∧
+    WrongOnly (.run (dBig 15) vlaBody fTerm [] m1) ∧ WrongOnly (.run (dBig 15) allocaBody fTerm [] m1) ∧
+    FaultOnly (.run (dBig 16) vlaBody fTerm [] m1) ∧ FaultOnly (.run (dBig 16) allocaBody fTerm [] m1) :=
+  ⟨⟨.dynWrong (.inr ⟨_, rfl, by decide⟩), no_dyn_step rfl (o := some .wrong) rfl nofun⟩,
+   ⟨.dynWrong (.inr ⟨_, rfl, by decide⟩), no_dyn_step rfl (o := some .wrong) rfl nofun⟩,
+   ⟨.dynWrong (.inr ⟨_, rfl, by decide⟩), no_dyn_step rfl (o := some .wrong) rfl nofun⟩,
+   ⟨.dynWrong (.inr ⟨_, rfl, by decide⟩), no_dyn_step rfl (o := some .wrong) rfl nofun⟩,
+   ⟨.dynFault rfl (by decide) (by decide), no_dyn_step rfl (o := some .fault) rfl nofun⟩,
+   ⟨.dynFault rfl (by decide) (by decide), no_dyn_step rfl (o := some .fault) rfl nofun⟩⟩
+
+/-- Unsigned `1 / 0`. -/
+def divZero : Expr .size := Expr.bin .div (.const 1) (.const 0)
+
+/-- A size whose evaluation fails is undefined, for both forms. -/
+theorem size_eval_fails_wrong :
+    (flatLTS [unit1] FL1).step (.run (dAct 0) [.dynAlloc 1 divZero] fTerm [] m1) none .wrong ∧
+    (flatLTS [unit1] FL1).step (.run (dAct 0) [.alloca ⟨1⟩ divZero] fTerm [] m1) none .wrong :=
+  ⟨.dynWrong (.inl rfl), .dynWrong (.inl rfl)⟩
+
+/-- A `dynAlloc` of the undeclared slot 3 has no step, whether its size
+fits, is outside the domain, or fails to evaluate. -/
+theorem undeclared_slot_no_step : ∀ l s',
+    ¬ (flatLTS [unit1] FL1).step (.run (dAct 4) [.dynAlloc 3 (.temp szT)] fTerm [] m1) l s' ∧
+    ¬ (flatLTS [unit1] FL1).step (.run (dAct (BitVec.allOnes 64)) [.dynAlloc 3 (.temp szT)] fTerm [] m1) l s' ∧
+    ¬ (flatLTS [unit1] FL1).step (.run (dAct 0) [.dynAlloc 3 divZero] fTerm [] m1) l s' := fun _ _ =>
+  ⟨no_dyn_step rfl (o := none) rfl nofun, no_dyn_step rfl (o := none) rfl nofun, no_dyn_step rfl (o := none) rfl nofun⟩
+
+/-! #### Room on the stack -/
+
+/-- An activation `h` bytes above the stack's bottom (its stack pointer
+`stackLo + h`), with outgoing area `O`. -/
+def dRoom (O h : Nat) (n : BitVec 64) : FAct := dActAt (0x10000 + h + 32) O n
+
+/-- The rounding and outgoing-area boundaries, each verdict the only
+one. In a leaf (`O = 0`) with 48 bytes of room, 48 bytes fit exactly and
+49 (`N = 64`) fault; with `O = 128` and 160 bytes of room, 32 bytes fit
+exactly, the block above the outgoing area, and 33 (`N = 48`) fault. -/
+theorem room_boundaries :
+    (flatLTS [unit1] FL1).step (.run (dRoom 0 48 48) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+      (.run { dRoom 0 48 48 with sp := 0x10000, dyn := [⟨some 1, 0x10000, 48, 0x10030⟩] } [] fTerm [] m1) ∧
+    ¬ (flatLTS [unit1] FL1).step (.run (dRoom 0 48 48) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none .fault ∧
+    (flatLTS [unit1] FL1).step (.run (dRoom 0 48 49) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none .fault ∧
+    (∀ a, ¬ (flatLTS [unit1] FL1).step (.run (dRoom 0 48 49) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+      (.run a [] fTerm [] m1)) ∧
+    (flatLTS [unit1] FL1).step (.run (dRoom 128 160 32) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+      (.run { dRoom 128 160 32 with sp := 0x10000, dyn := [⟨some 1, 0x10080, 32, 0x100A0⟩] } [] fTerm [] m1) ∧
+    ¬ (flatLTS [unit1] FL1).step (.run (dRoom 128 160 32) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none .fault ∧
+    (flatLTS [unit1] FL1).step (.run (dRoom 128 160 33) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none .fault ∧
+    (∀ a, ¬ (flatLTS [unit1] FL1).step (.run (dRoom 128 160 33) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+      (.run a [] fTerm [] m1)) :=
+  ⟨.dynAlloc (v := 48) rfl rfl (by decide) (by decide), no_dyn_step rfl (o := some (.run _ _ _ _ _)) rfl nofun,
+   .dynFault rfl (by decide) (by decide), fun _ => no_dyn_step rfl (o := some .fault) rfl nofun,
+   .dynAlloc (v := 32) rfl rfl (by decide) (by decide), no_dyn_step rfl (o := some (.run _ _ _ _ _)) rfl nofun,
+   .dynFault rfl (by decide) (by decide), fun _ => no_dyn_step rfl (o := some .fault) rfl nofun⟩
+
+/-- Zero-size requests, with `O = 128`: each is a one-byte block, the
+stack pointer drops by `16 + O`, and two live ones have distinct bases
+(`0x1FFD0`, `0x1FF40`); an `alloca(0)` likewise. -/
+def zAct : FAct := dActAt 0x20000 128 0
+def z1 : FAct := { zAct with sp := 0x1FF50, dyn := [⟨some 1, 0x1FFD0, 1, 0x1FFE0⟩] }
+def z2 : FAct := { zAct with sp := 0x1FEC0, dyn := [⟨some 2, 0x1FF40, 1, 0x1FF50⟩, ⟨some 1, 0x1FFD0, 1, 0x1FFE0⟩] }
+
+theorem zero_size :
+    (flatLTS [unit1] FL1).step (.run zAct [.dynAlloc 1 (.temp szT)] fTerm [] m1) none (.run z1 [] fTerm [] m1) ∧
+    (flatLTS [unit1] FL1).step (.run z1 [.dynAlloc 2 (.temp szT)] fTerm [] m1) none (.run z2 [] fTerm [] m1) ∧
+    z2.slotAddr 1 = some 0x1FFD0 ∧ z2.slotAddr 2 = some 0x1FF40 ∧
+    (flatLTS [unit1] FL1).step (.run zAct [.alloca ⟨1⟩ (.temp szT)] fTerm [] m1) none
+      (.run { zAct with
+        temps := zAct.temps.set (⟨1⟩ : Temp .ptr) 0x1FFD0, sp := 0x1FF50,
+        dyn := [⟨none, 0x1FFD0, 1, 0x1FFE0⟩] } [] fTerm [] m1) :=
+  ⟨.dynAlloc (v := 0) rfl rfl (by decide) (by decide), .dynAlloc (v := 0) rfl rfl (by decide) (by decide), rfl, rfl,
+   .alloca (v := 0) rfl (by decide) (by decide)⟩
+
+/-! #### Live extents -/
+
+/-- A 5-byte block at `0x1FFD0` with `O = 128`, from `dynAlloc` and from
+`alloca`. -/
+def x5 : FAct := { dActAt 0x20000 128 5 with sp := 0x1FF50, dyn := [⟨some 1, 0x1FFD0, 5, 0x1FFE0⟩] }
+def xa : FAct := { dActAt 0x20000 128 5 with
+  temps := (dActAt 0x20000 128 5).temps.set (⟨1⟩ : Temp .ptr) 0x1FFD0,
+  sp := 0x1FF50, dyn := [⟨none, 0x1FFD0, 5, 0x1FFE0⟩] }
+
+/-- The live extent ends at the block's last byte `0x1FFD4`: its
+rounding padding (`0x1FFD5`, `0x1FFDF`) and the new outgoing area
+(`0x1FF50`, `0x1FFCF`) are reserved, as for a suspended activation
+(`stackReserved`); static slot 0 is not. -/
+theorem live_extents :
+    (flatLTS [unit1] FL1).step (.run (dActAt 0x20000 128 5) [.dynAlloc 1 (.temp szT)] fTerm [] m1) none
+      (.run x5 [] fTerm [] m1) ∧
+    (flatLTS [unit1] FL1).step (.run (dActAt 0x20000 128 5) [.alloca ⟨1⟩ (.temp szT)] fTerm [] m1) none
+      (.run xa [] fTerm [] m1) ∧
+    [0x1FFD0, 0x1FFD4, 0x1FFD5, 0x1FFDF, 0x1FF50, 0x1FFCF, 0x1FFF0].map x5.reserved =
+      [false, false, true, true, true, true, false] ∧
+    [0x1FFD0, 0x1FFD4, 0x1FFD5, 0x1FFDF, 0x1FF50, 0x1FFCF, 0x1FFF0].map xa.reserved =
+      [false, false, true, true, true, true, false] ∧
+    [0x1FFD0, 0x1FFD4, 0x1FFD5, 0x1FFDF, 0x1FF50, 0x1FFCF, 0x1FFF0].map
+      (stackReserved [.internal x5 none [] fTerm]) = [false, false, true, true, true, true, false] :=
+  ⟨.dynAlloc (v := 5) rfl rfl (by decide) (by decide), .alloca (v := 5) rfl (by decide) (by decide), rfl, rfl, rfl⟩
+
+/-! #### Releases -/
+
+/-- `f` with dynamic slots 1, 2 and 3, and three live one-byte
+instances, slot 3 newest. -/
+def dFun3 : Func := { dFun with dyns := [⟨1, true⟩, ⟨2, true⟩, ⟨3, true⟩] }
+def e1 : FDyn := ⟨some 1, 0x1FFD0, 1, 0x1FFE0⟩
+def e2 : FDyn := ⟨some 2, 0x1FFC0, 1, 0x1FFD0⟩
+def e3 : FDyn := ⟨some 3, 0x1FFB0, 1, 0x1FFC0⟩
+def r3 : FAct := { dActAt 0x20000 0 0 with fn := dFun3, sp := 0x1FFB0, dyn := [e3, e2, e1] }
+/-- After the release of slot 3. -/
+def r2 : FAct := { r3 with sp := 0x1FFC0, dyn := [e2, e1] }
+/-- With an `alloca` block newer than slot 2's. -/
+def rA : FAct := { r3 with dyn := [⟨none, 0x1FFB0, 1, 0x1FFC0⟩, e2, e1] }
+
+/-- `free [3, 2]` pops slots 3 and 2, restoring slot 2's mark and keeping
+slot 1; `free [0, 3]`, with the static slot 0, pops slot 3 only; `free
+[0]` keeps the live entries. -/
+theorem release_segments :
+    (flatLTS [unit1] FL1).step (.run r3 [.free [3, 2]] fTerm [] m1) none
+      (.run { r3 with sp := 0x1FFD0, dyn := [e1] } [] fTerm [] m1) ∧
+    (flatLTS [unit1] FL1).step (.run r3 [.free [0, 3]] fTerm [] m1) none (.run r2 [] fTerm [] m1) ∧
+    (flatLTS [unit1] FL1).step (.run r3 [.free [0]] fTerm [] m1) none (.run r3 [] fTerm [] m1) :=
+  ⟨.freeDyn (seg := [e3, e2]) (rest := [e1]) rfl rfl rfl (frameMem_refl _ _ _),
+   .freeDyn (seg := [e3]) (rest := [e2, e1]) rfl rfl rfl (frameMem_refl _ _ _), .free rfl⟩
+
+/-- No release in the wrong order (`free [2, 3]`), of a slot that is not
+newest (`free [2]`), of a slot with no live instance (`free [3]` after
+its release), or across a newer `alloca` block. -/
+theorem release_no_step : ∀ l s',
+    ¬ (flatLTS [unit1] FL1).step (.run r3 [.free [2, 3]] fTerm [] m1) l s' ∧
+    ¬ (flatLTS [unit1] FL1).step (.run r3 [.free [2]] fTerm [] m1) l s' ∧
+    ¬ (flatLTS [unit1] FL1).step (.run r2 [.free [3]] fTerm [] m1) l s' ∧
+    ¬ (flatLTS [unit1] FL1).step (.run rA [.free [2]] fTerm [] m1) l s' := fun _ _ =>
+  ⟨no_free_step (by decide) (by decide), no_free_step (by decide) (by decide), no_free_step (by decide) (by decide),
+   no_free_step (by decide) (by decide)⟩
+
+/-- `m1` with the byte at `x` changed. -/
+def mFree (x : Nat) : FMem := fun y => if y = x then some 99 else m1 y
+
+theorem frameMem_one {lo hi x : Nat} (h : lo ≤ x ∧ x < hi) (hm : (m1 x).isSome = true) :
+    FrameMem lo hi m1 (mFree x) := by
+  intro y
+  by_cases hy : y = x
+  · subst hy; exact ⟨fun _ => by simp [mFree, hm], fun h' => absurd h h'⟩
+  · exact ⟨fun _ => by simp [mFree, hy], fun _ => by simp [mFree, hy]⟩
+
+/-- Two 4-byte VLAs with `O = 128`: slot 1's at `0x1FFD0` (outgoing area
+`[0x1FF50, 0x1FFD0)`) and slot 2's at `0x1FF40` (outgoing area
+`[0x1FEC0, 0x1FF40)`). -/
+def f1 : FDyn := ⟨some 1, 0x1FFD0, 4, 0x1FFE0⟩
+def f2 : FDyn := ⟨some 2, 0x1FF40, 4, 0x1FF50⟩
+def fA : FAct := { dActAt 0x20000 128 4 with sp := 0x1FEC0, dyn := [f2, f1] }
+
+/-- The release's `FrameMem` effect on `[0x1FEC0, 0x1FF50)`: a byte of
+the reclaimed outgoing area may change, but not its mapping; the
+restored window (`0x1FF50`, now slot 1's outgoing area) and the
+surviving block (`0x1FFD0`) keep their bytes. -/
+theorem free_frameMem :
+    (flatLTS [unit1] FL1).step (.run fA [.free [2]] fTerm [] m1) none
+      (.run { fA with sp := 0x1FF50, dyn := [f1] } [] fTerm [] (mFree 0x1FEC0)) ∧
+    ∀ l a' m', (flatLTS [unit1] FL1).step (.run fA [.free [2]] fTerm [] m1) l (.run a' [] fTerm [] m') →
+      (m' 0x1FEC0).isSome = (m1 0x1FEC0).isSome ∧ m' 0x1FF50 = m1 0x1FF50 ∧ m' 0x1FFD0 = m1 0x1FFD0 ∧
+      a'.sp = 0x1FF50 ∧ a'.dyn = [f1] := by
+  refine ⟨.freeDyn (seg := [f2]) (rest := [f1]) rfl rfl rfl (frameMem_one (by decide) rfl), fun l a' m' h => ?_⟩
+  rcases (free_det h).2 with ⟨hd, -⟩ | ⟨e, m'', -, hl, hm, ht⟩
+  · exact absurd hd (by decide)
+  · have he : e = f2 := Option.some.inj (hl.symm.trans (rfl : _ = some f2))
+    subst he; cases ht
+    exact ⟨(hm _).1 (by decide), (hm _).2 (by decide), (hm _).2 (by decide), rfl, rfl⟩
+
+/-! #### Returns with a nonempty `first` -/
+
+/-- `return a[0];` with `first = [1]`. -/
+def retF : Term := .ret (some ⟨.cint, .temp (ti 0)⟩) [1]
+
+/-- The activation at that return, `O = 128`, `a[0] = 7` read. -/
+def rS : FAct := { dActAt 0x20000 128 4 with
+  temps := (dActAt 0x20000 128 4).temps.set (ti 0) 7, sp := 0x1FF50,
+  dyn := [⟨some 1, 0x1FFD0, 4, 0x1FFE0⟩] }
+
+/-- An internal caller with its own stack pointer and live entry. -/
+def rCaller : FAct := { dActAt 0x30000 0 0 with sp := 0x2FFC0, dyn := [⟨some 1, 0x2FFD0, 1, 0x2FFE0⟩] }
+
+/-- A return naming a live dynamic slot in `first`: `int a[n]; a[0] = 7;
+return a[0];` returns 7 to the environment, and the frame effect reaches
+the lowered stack pointer `0x1FF50`; an internal return resumes the
+caller with its own stack pointer and live entries; the missing-value
+return and an undefined value are as with an empty `first`. -/
+theorem ret_first :
+    (∃ m, Star (flatLTS [unit1] FL1) (.run (dActAt 0x20000 128 4) (vlaBody.take 3) retF [] m1)
+      [.retOut (some (.mk 32 7)) m] (.wait [] m 0x20000 [])) ∧
+    (flatLTS [unit1] FL1).step (.run rS [] retF [] m1) (some (.retOut (some (.mk 32 7)) (mFree 0x1FF50)))
+      (.wait [] (mFree 0x1FF50) 0x20000 []) ∧
+    (∃ a', (flatLTS [unit1] FL1).step (.run rS [] retF [.internal rCaller none [] fTerm] m1) none
+      (.run a' [] fTerm [] (mFree 0x1FF50)) ∧ a'.sp = 0x2FFC0 ∧ a'.dyn = rCaller.dyn) ∧
+    (flatLTS [unit1] FL1).step (.run rS [] (.ret none [1]) [] m1) (some (.retOut (some (.mk 32 5)) m1))
+      (.wait [] m1 0x20000 []) ∧
+    (flatLTS [unit1] FL1).step (.run rS [] (.ret (some ⟨.cint, Expr.bin .div (.const 1) (.const 0)⟩) [1]) [] m1) none
+      .wrong := by
+  refine ⟨?_, .retOut (r := some ⟨.cint, 7⟩) notInternal_nil rfl rfl (frameMem_one (by decide) rfl)
+      (fun _ _ _ => rfl),
+    ⟨_, .retInternal (r := some ⟨.cint, 7⟩) rfl rfl (frameMem_one (by decide) rfl) rfl, rfl, rfl⟩,
+    .retOutMissing (t := .cint) (x := 5) notInternal_nil rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl),
+    .retWrong (fun ⟨r, h, _⟩ => by cases r <;> cases h) (fun ⟨_, _, h, _⟩ => nomatch h)⟩
+  apply Exists.intro
+  refine Star.silent (.dynAlloc (v := 4) rfl rfl (by decide) (by decide)) ?_
+  refine Star.silent (.instr rfl) ?_
+  refine Star.silent (.instr rfl) ?_
+  exact Star.event (.retOut (r := some ⟨.cint, 7⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl))
+    (.refl _)
+
+/-- `g`'s activation with pointer temporaries `t1 = p` and `t2 = q`. -/
+def dynAct (p q : BitVec 64) : FAct :=
+  { gAct with temps := (gAct.temps.set (⟨1⟩ : Temp .ptr) p).set (⟨2⟩ : Temp .ptr) q }
+
+/-- `t3 := t1 ± k * stride` (`ptrAddDyn`) with `t1 = p`, the index `k`
+of type `.int w s`, read back from `t3`. -/
+def addDyn {w : Bits} (s : Bool) (p : BitVec 64) (k : BitVec w.n) (sub : Bool) (st : BitVec 64) : Option (BitVec 64) :=
+  ((dynAct p 0).instr FL1 (fun _ => false) (fun _ => false) m1
+    (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := s) k) sub (.const st))).map (fun r => r.1.get (⟨3⟩ : Temp .ptr))
+
+/-- `t3 := (t1 - t2) / stride` (`ptrDiffDyn`) with `t1 = p`, `t2 = q`,
+read back from `t3`. -/
+def diffDyn (p q st : BitVec 64) : Option (BitVec 64) :=
+  ((dynAct p q).instr FL1 (fun _ => false) (fun _ => false) m1
+    (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const st))).map (fun r => r.1.get (⟨3⟩ : Temp .offset))
+
+/-- The index is promoted at its own signedness (C17 6.5.6p8): the 32
+bits `0xFFFFFFFF` are `-1` signed and `2^32 - 1` unsigned. -/
+theorem ptrAddDyn_signed_index : addDyn (w := .b32) true 0x1000 0xFFFFFFFF false 4 = some 0xFFC := by decide
+theorem ptrAddDyn_unsigned_index :
+    addDyn (w := .b32) false 0x1000 0xFFFFFFFF false 4 = some 0x400000FFC := by decide
+
+/-- The narrow widths too: the 8 bits `0xFF` are `-1` signed and `255`
+unsigned, the 16 bits `0xFFFF` are `-1` signed and `65535` unsigned. -/
+theorem ptrAddDyn_narrow_index :
+    addDyn (w := .b8) true 0x1000 0xFF false 4 = some 0xFFC ∧
+      addDyn (w := .b8) false 0x1000 0xFF false 4 = some 0x13FC ∧
+      addDyn (w := .b16) true 0x1000 0xFFFF false 4 = some 0xFFC ∧
+      addDyn (w := .b16) false 0x1000 0xFFFF false 4 = some 0x40FFC := by decide
+
+/-- Both directions: `p - 1` and `p - (-1)` (`sub`), signed and
+unsigned. -/
+theorem ptrAddDyn_sub :
+    addDyn (w := .b32) true 0x1000 1 true 4 = some 0xFFC ∧ addDyn (w := .b32) false 0x1000 1 true 4 = some 0xFFC ∧
+      addDyn (w := .b32) true 0x1000 0xFFFFFFFF true 4 = some 0x1004 ∧
+      addDyn (w := .b64) false 0x1000 3 true 8 = some 0xFE8 := by decide
+
+/-- A zero stride (one that wrapped, such as `2^63 * 2`) is defined for
+addition and gives `p` back, in both directions, whatever the index. -/
+theorem ptrAddDyn_zero_stride :
+    addDyn (w := .b32) true 0x1000 5 false 0 = some 0x1000 ∧ addDyn (w := .b32) true 0x1000 1 true 0 = some 0x1000 ∧
+      addDyn (w := .b64) false 0x1000 0xFFFFFFFFFFFFFFFF false 0 = some 0x1000 := by decide
+
+/-- A high-bit stride is the unsigned `size_t` value, multiplied exactly
+and added modulo `2^64`. -/
+theorem ptrAddDyn_high_stride :
+    addDyn (w := .b32) true 0x1000 1 false 0x8000000000000000 = some 0x8000000000001000 ∧
+      addDyn (w := .b32) true 0x1000 2 false 0x8000000000000000 = some 0x1000 ∧
+      addDyn (w := .b32) true 0x1000 0xFFFFFFFF false 0x8000000000000000 = some 0x8000000000001000 ∧
+      addDyn (w := .b32) true 0x1000 1 false 0xFFFFFFFFFFFFFFFF = some 0xFFF := by decide
+
+/-- The difference is the exact byte distance divided by the stride:
+`(0x1008 - 0x1000) / 4 = 2`, and reversed `-2`. -/
+theorem ptrDiffDyn_exact :
+    diffDyn 0x1008 0x1000 4 = some 2 ∧ diffDyn 0x1000 0x1008 4 = some (-2) := by decide
+
+/-- Equal pointers at a nonzero stride are defined: the difference is 0,
+overwriting a nonzero destination (`t3` starts as `0x55`). -/
+theorem ptrDiffDyn_equal :
+    (({ dynAct 0x1000 0x1000 with temps := (dynAct 0x1000 0x1000).temps.set (⟨3⟩ : Temp .offset) 0x55 } : FAct).instr
+        FL1 (fun _ => false) (fun _ => false) m1 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 4))).map
+      (fun r => r.1.get (⟨3⟩ : Temp .offset)) = some 0 := by decide
+
+/-- The flat quotient is the bit-vector result, with no `ptrdiff_t`
+range guard: at stride 1, `UINT64_MAX - 0` gives the all-ones word, and
+`0 - UINT64_MAX` gives 1. -/
+theorem ptrDiffDyn_wrap :
+    diffDyn 0xFFFFFFFFFFFFFFFF 0 1 = some 0xFFFFFFFFFFFFFFFF ∧ diffDyn 0 0xFFFFFFFFFFFFFFFF 1 = some 1 := by decide
+
+/-- An inexact distance rounds toward negative infinity, as the flat
+`ptrDiff` does (and as selection's code computes, `ptrDiff_math`):
+`p = 0x1000`, `q = 0x1001`, stride 4 gives `-1` (x86's signed division
+would give 0); `-8 / 3` is `-3` and `8 / 3` is `2`. -/
+theorem ptrDiffDyn_floor :
+    diffDyn 0x1000 0x1001 4 = some (-1) ∧ diffDyn 0x1000 0x1008 3 = some (-3) ∧
+      diffDyn 0x1008 0x1000 3 = some 2 := by decide
+
+/-- A high-bit stride divides the exact distance as an unsigned value. -/
+theorem ptrDiffDyn_high_stride :
+    diffDyn 0x8000000000000000 0 0x8000000000000000 = some 1 ∧
+      diffDyn 0x1000 0x1001 0x8000000000000000 = some (-1) ∧
+      diffDyn 0x1005 0x1000 0xFFFFFFFFFFFFFFFF = some 0 ∧
+      diffDyn 0x1000 0x1001 0xFFFFFFFFFFFFFFFF = some (-1) := by decide
+
+/-- A zero stride is undefined for the difference (`FAct.instr`'s zero
+guard, the block rule's positive divisor), even on equal pointers. -/
+theorem ptrDiffDyn_zero_stride : diffDyn 0x1000 0x1000 0 = none ∧ diffDyn 0x1008 0x1000 0 = none := by decide
+
+/-- At the state level, a zero-stride difference steps to `.wrong`,
+while a zero-stride addition steps on. -/
+theorem dyn_ptr_zero_stride (gs : List Cfg.Unit) (b : List Inst) (t : Term) :
+    FStep gs FL1 (.run (dynAct 0x1000 0x1000) (.op (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 0)) :: b) t [] m1)
+      none .wrong ∧
+    FStep gs FL1 (.run (dynAct 0x1000 0) (.op (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) true
+        (.const 0)) :: b) t [] m1) none
+      (.run { dynAct 0x1000 0 with temps := (dynAct 0x1000 0).temps.set (⟨3⟩ : Temp .ptr) 0x1000 } b t [] m1) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instr rfl⟩
+
+/-- At the state level, nonzero-stride steps leave memory as it was
+(`m1` before and after): the addition `0x1000 + 1 * 4`, the exact
+difference `(0x1008 - 0x1000) / 4 = 2`, and the inexact negative one
+`(0x1000 - 0x1001) / 4 = -1`. -/
+theorem dyn_ptr_keeps_mem (gs : List Cfg.Unit) (b : List Inst) (t : Term) :
+    FStep gs FL1 (.run (dynAct 0x1000 0) (.op (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) false
+        (.const 4)) :: b) t [] m1) none
+      (.run { dynAct 0x1000 0 with temps := (dynAct 0x1000 0).temps.set (⟨3⟩ : Temp .ptr) 0x1004 } b t [] m1) ∧
+    FStep gs FL1 (.run (dynAct 0x1008 0x1000) (.op (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 4)) :: b) t [] m1)
+      none
+      (.run { dynAct 0x1008 0x1000 with temps := (dynAct 0x1008 0x1000).temps.set (⟨3⟩ : Temp .offset) 2 } b t [] m1) ∧
+    FStep gs FL1 (.run (dynAct 0x1000 0x1001) (.op (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.const 4)) :: b) t [] m1)
+      none
+      (.run { dynAct 0x1000 0x1001 with temps := (dynAct 0x1000 0x1001).temps.set (⟨3⟩ : Temp .offset) (-1) } b t []
+        m1) :=
+  ⟨.instr rfl, .instr rfl, .instr rfl⟩
+
+/-- `dynAct p q` with the stride temporary `t4 = st`. -/
+def dynActS (p q st : BitVec 64) : FAct :=
+  { dynAct p q with temps := (dynAct p q).temps.set (⟨4⟩ : Temp .size) st }
+
+/-- One instruction on `dynActS p q st`, read back from `t3`. -/
+def runDyn {t : Sty} (p q st : BitVec 64) (i : Instr) : Option (BitVec t.width) :=
+  ((dynActS p q st).instr FL1 (fun _ => false) (fun _ => false) m1 i).map (fun r => r.1.get (⟨3⟩ : Temp t))
+
+/-- The stride is an evaluated operand: one instruction reading the stride
+temporary `t4`, run with 4 and with 8. -/
+theorem dyn_stride_temp :
+    runDyn (t := .ptr) 0x1000 0 4 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) false (.temp ⟨4⟩)) =
+        some 0x1004 ∧
+      runDyn (t := .ptr) 0x1000 0 8 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) false (.temp ⟨4⟩)) =
+        some 0x1008 ∧
+      runDyn (t := .offset) 0x1008 0x1000 4 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.temp ⟨4⟩)) = some 2 ∧
+      runDyn (t := .offset) 0x1008 0x1000 8 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (.temp ⟨4⟩)) = some 1 := by
+  decide
+
+/-- A computed stride that wraps to zero (`2^63 * 2` at `size_t`): the
+addition keeps `p`, the difference is undefined. The stride temporary
+`t4` holds 7, which neither instruction reads. -/
+theorem dyn_stride_wrapped :
+    runDyn (t := .ptr) 0x1000 0 7 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 3) false
+        (.bin .mul (.const 0x8000000000000000) (.const 2))) = some 0x1000 ∧
+      runDyn (t := .offset) 0x1008 0x1000 7 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
+        (.bin .mul (.const 0x8000000000000000) (.const 2))) = none := by
+  decide
+
+/-- A computed stride that wraps to a nonzero value (`(2^63 + 3) * 2` is
+6 at `size_t`), with `t4 = 7` unread: `0x1000 + 1 * 6` and
+`(0x100C - 0x1000) / 6 = 2`. -/
+theorem dyn_stride_computed :
+    runDyn (t := .ptr) 0x1000 0 7 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) false
+        (.bin .mul (.const 0x8000000000000003) (.const 2))) = some 0x1006 ∧
+      runDyn (t := .offset) 0x100C 0x1000 7 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
+        (.bin .mul (.const 0x8000000000000003) (.const 2))) = some 2 := by
+  decide
+
+/-- An operand that fails to evaluate makes the instruction undefined,
+whatever the stride: a zero-stride addition with the index `1 / 0` or
+with a slot the frame does not have, a difference with either pointer
+operand such a slot, and an addition (at index 0, so that any evaluated
+stride would give `p`) or a difference whose stride is `1 / 0`. The null
+pointer is the evaluable control. -/
+theorem dyn_operand_fails :
+    runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩)
+        (.bin (w := .b32) (s := true) .div (.const 1) (.const 0)) false (.const 0)) = none ∧
+      runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.slot 9) (.const (s := true) (w := .b32) 1) false (.const 0)) =
+        none ∧
+      runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ .null (.const (s := true) (w := .b32) 1) false (.const 0)) =
+        some 0 ∧
+      runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.slot 9) (.temp ⟨2⟩) (.const 4)) = none ∧
+      runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.slot 9) (.const 4)) = none ∧
+      runDyn (t := .offset) 0x1000 0 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) .null (.const 4)) = some 0x400 ∧
+      runDyn (t := .ptr) 0x1000 0 0 (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 0) false
+        (.bin .div (.const 1) (.const 0))) = none ∧
+      runDyn (t := .offset) 0x1008 0x1000 0 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩)
+        (.bin .div (.const 1) (.const 0))) = none := by
+  decide
+
+/-- The signed 32-bit minimum index, subtracted: the index is read as
+`-2^31` before the negation, so `0x1000 - (-2^31) * 1` is `0x80001000`
+(not `0xFFFFFFFF80001000`, which a 32-bit negation would give). -/
+theorem ptrAddDyn_sub_int_min :
+    addDyn (w := .b32) true 0x1000 0x80000000 true 1 = some 0x80001000 := by decide
 
 /-! ### Atomic operations (interim, docs/design/ATOMICS.md)
 
@@ -1376,5 +2124,268 @@ theorem atomic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr
   ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl,
     .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
 
+
+/-! ### The frame's header and outgoing area (`FrameLayout.WF`) -/
+
+/-- `g` with an `alloca`: a function with a dynamic allocation, whose
+header holds the saved `%rbp` below the return word. -/
+def gDyn : Func := { gFun with blocks := [(0, { params := [], body := [.alloca ⟨2⟩ (.temp ⟨3⟩)], term := .ret none })] }
+
+/-- A 32-byte frame with slot 0 at offset `o` and outgoing area `O`. -/
+def flG (o O : Nat) : FrameLayout := { size := 32, outArea := O, slotOff := fun s => if s = 0 then some o else none }
+
+theorem header_sizes : gDyn.headerSize = 16 ∧ gFun.headerSize = 8 ∧ gDyn.callsOut = false ∧ gFun.callsOut = false ∧
+    hFun.callsOut = true := by
+  decide
+
+theorem flG_wf {f : Func} (hs : f.slots = [slot0]) (hc : f.callsOut = false) {o : Nat} (h1 : 4 + f.headerSize ≤ o)
+    (h2 : o + 0 ≤ 32) (h3 : o % 4 = 0) (hh : f.headerSize ≤ 32) : (flG o 0).WF f where
+  size16 := by show 32 % 16 = 0; decide
+  slot d hd := by
+    rw [hs, List.mem_singleton] at hd; subst hd
+    exact ⟨o, rfl, h1, by show o ≤ 32; omega, by decide, by decide, h3⟩
+  disjoint d hd d' hd' hne := by
+    rw [hs, List.mem_singleton] at hd hd'; subst hd hd'; exact absurd rfl hne
+  outSize := .inl rfl
+  outCalls h := absurd (hc ▸ h) Bool.false_ne_true
+  outHeader := by show 0 + f.headerSize ≤ 32; omega
+  outSlots d hd o' ho := by
+    rw [hs, List.mem_singleton] at hd; subst hd; cases ho; exact h2
+
+/-- **No slot of a dynamic function occupies its saved `%rbp`**: a slot
+`[B - 20, B - 16)`, immediately below the header, is accepted, and one at
+`[B - 16, B - 12)`, the saved `%rbp`, rejected, which a static function
+accepts. -/
+theorem slot_below_header_ok : (flG 20 0).WF gDyn :=
+  flG_wf rfl header_sizes.2.2.1 (by rw [header_sizes.1]; decide) (by decide) (by decide) (by rw [header_sizes.1]; decide)
+
+theorem slot_on_saved_rbp_bad : ¬ (flG 16 0).WF gDyn := by
+  intro h
+  obtain ⟨o, ho, h1, -⟩ := h.slot slot0 List.mem_cons_self
+  cases ho; rw [header_sizes.1] at h1; exact absurd h1 (by decide)
+
+theorem slot_on_saved_rbp_static_ok : (flG 16 0).WF gFun :=
+  flG_wf rfl header_sizes.2.2.2.1 (by rw [header_sizes.2.1]; decide) (by decide) (by decide) (by rw [header_sizes.2.1]; decide)
+
+/-- A frame of `h`, which calls out, with no slots. -/
+def flH (size O : Nat) : FrameLayout := { size, outArea := O, slotOff := fun _ => none }
+
+/-- **The outgoing area lies below the header, has 0 or 128 bytes, and
+has 128 in a function that calls out**: `h`'s 144-byte frame with a
+128-byte area is accepted; a 128-byte frame that is all area, the return
+word inside it, is rejected, as are an area of 0 bytes and one of 1. -/
+theorem out_area_ok : (flH 144 128).WF hFun where
+  size16 := rfl
+  slot d hd := by simp [hFun] at hd
+  disjoint d hd := by simp [hFun] at hd
+  outSize := .inr rfl
+  outCalls _ := rfl
+  outHeader := by show 128 + hFun.headerSize ≤ 144; rw [show hFun.headerSize = 8 by decide]; decide
+  outSlots d hd := by simp [hFun] at hd
+
+theorem out_area_over_header_bad : ¬ (flH 128 128).WF hFun := fun h => by
+  have := h.outHeader; rw [show hFun.headerSize = 8 by decide] at this; exact absurd this (by decide)
+
+theorem out_area_missing_bad : ¬ (flH 144 0).WF hFun := fun h =>
+  absurd (h.outCalls header_sizes.2.2.2.2) (by decide)
+
+theorem out_area_odd_bad : ¬ (flG 16 1).WF gFun := fun h => by
+  rcases h.outSize with e | e <;> exact absurd e (by decide)
+
+/-- A 144-byte frame with slot 0 at offset `o` and a 128-byte outgoing
+area. -/
+def flS (o : Nat) : FrameLayout := { size := 144, outArea := 128, slotOff := fun s => if s = 0 then some o else none }
+
+/-- `g` with a call out (`e`): a caller. -/
+def gCall : Func := { gFun with blocks := [(0, { params := [], body := [hCallE], term := .ret none })] }
+
+theorem gCall_calls : gCall.callsOut = true ∧ gCall.headerSize = 8 := by decide
+
+theorem flS_wf {f : Func} (hs : f.slots = [slot0]) (hh : f.headerSize = 8) {o : Nat} (h1 : 12 ≤ o) (h2 : o + 128 ≤ 144)
+    (h3 : o % 4 = 0) : (flS o).WF f where
+  size16 := by show 144 % 16 = 0; decide
+  slot d hd := by
+    rw [hs, List.mem_singleton] at hd; subst hd
+    exact ⟨o, rfl, by rw [hh]; exact h1, by show o ≤ 144; omega, by decide, by decide, h3⟩
+  disjoint d hd d' hd' hne := by
+    rw [hs, List.mem_singleton] at hd hd'; subst hd hd'; exact absurd rfl hne
+  outSize := .inr rfl
+  outCalls _ := rfl
+  outHeader := by show 128 + f.headerSize ≤ 144; rw [hh]; decide
+  outSlots d hd o' ho := by
+    rw [hs, List.mem_singleton] at hd; subst hd; cases ho; exact h2
+
+/-- **A static slot lies above the outgoing area**: with a 128-byte area
+in a 144-byte frame, a 4-byte slot at offset 16, just above the area, is
+accepted and one at offset 20, reaching into it, refused, in a caller and
+in a leaf (which may have the area too). -/
+theorem slot_above_area :
+    (flS 16).WF gCall ∧ (flS 16).WF gFun ∧ ¬ (flS 20).WF gCall ∧ ¬ (flS 20).WF gFun := by
+  have hb : ∀ f : Func, ¬ (flS 20).WF f ∨ f.slots ≠ [slot0] := fun f => by
+    by_cases hs : f.slots = [slot0]
+    · refine .inl fun h => ?_
+      have := h.outSlots slot0 (by rw [hs]; exact List.mem_cons_self) 20 rfl
+      exact absurd this (by decide)
+    · exact .inr hs
+  refine ⟨flS_wf rfl gCall_calls.2 (by decide) (by decide) (by decide),
+    flS_wf rfl header_sizes.2.1 (by decide) (by decide) (by decide), ?_, ?_⟩
+  · exact (hb gCall).resolve_right (by decide)
+  · exact (hb gFun).resolve_right (by decide)
+
+/-- `g` with a dynamic slot whose sole `dynAlloc` is in a successor
+block of the entry. -/
+def gDynB : Func :=
+  { gFun with dyns := [⟨1, true⟩],
+              blocks := [(0, { params := [], body := [], term := .jump ⟨1, []⟩ }),
+                (1, { params := [], body := [.dynAlloc 1 (.temp ⟨3⟩)], term := .ret none [1] })] }
+
+/-- The header is read from every block: `gDynB`'s is 16 bytes, and its
+slot on the saved `%rbp` is refused. -/
+theorem header_later_block : gDynB.headerSize = 16 ∧ ¬ (flG 16 0).WF gDynB := by
+  have hh : gDynB.headerSize = 16 := by decide
+  refine ⟨hh, fun h => ?_⟩
+  obtain ⟨o, ho, h1, -⟩ := h.slot slot0 List.mem_cons_self
+  cases ho; rw [hh] at h1; exact absurd h1 (by decide)
+
+/-! ### Stored stack pointers
+
+Raw activations whose stored `sp` differs from `base - fl.size`, and a
+frame large enough that the argument window is not capped by the top,
+so that the rules' use of the stored pointer is observable. -/
+
+/-- `h` with a `0x90`-byte frame at the static floor `0x1FF70`. -/
+def hAct90 : FAct := { hAct with fl := { size := 0x90, outArea := 128, slotOff := fun _ => none }, sp := 0x20000 - 0x90 }
+
+/-- A call out from it passes the window bound `0x1FFF0` (`sp + 128`,
+not capped at the top) and waits at `0x1FF70`; the return resumes `h`
+at `0x1FF70`. -/
+theorem ext_call_window_uncapped : (flatLTS [unit1] FL1).step (.run hAct90 [hCallE] hTerm [] m1)
+      (some (.extCall "e" [.mk 32 7] 0x1FFF0))
+      (.wait [.pending hAct90 (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 0x1FF70 []) ∧
+    ∃ a m, (flatLTS [unit1] FL1).step (.wait [.pending hAct90 (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 0x1FF70 [])
+      (some (.extRet (some (.mk 32 5)) [])) (.run a [] hTerm [] m) ∧ a.sp = 0x1FF70 :=
+  ⟨.call (.external (s := ⟨none, "e"⟩) (vs := [⟨.cint, 7⟩]) rfl rfl rfl
+    (by intro ds hds d hd _; simp [unit1] at hds; subst hds; simp at hd; subst hd; rfl) rfl),
+    _, _, .extRet ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩ rfl rfl, rfl⟩
+
+/-- `h` with a stored stack pointer `0x1FF48`, apart from its static
+floor `0x1FFF0`. -/
+def hActD : FAct := { hAct with sp := 0x1FF48 }
+
+/-- The external call's return resumes `h` with its stored pointer. -/
+theorem extRet_keeps_sp : ∃ a m, (flatLTS [unit1] FL1).step
+    (.wait [.pending hActD (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 0x1FF48 [])
+    (some (.extRet (some (.mk 32 5)) [])) (.run a [] hTerm [] m) ∧ a.sp = 0x1FF48 :=
+  ⟨_, _, .extRet ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩ rfl rfl, rfl⟩
+
+/-- A callee of `hActD`, with frame `[0x1FF20, 0x1FF40)`. -/
+def fActD : FAct := ⟨0, fFun, frame32, 0x1FF40, 0x1FF48, FTemps.zero, [], 0x1FF20, []⟩
+
+def ret3 : Term := .ret (some ⟨.cint, Expr.const (w := .b32) (s := true) 3⟩)
+
+def stkD : List FFrame := [.internal hActD (some ⟨.cint, ti 0⟩) [] hTerm]
+
+/-- Both internal returns resume `h` with its stored pointer. -/
+theorem retInternal_keeps_sp :
+    (∃ a m, (flatLTS [unit1] FL1).step (.run fActD [] ret3 stkD m1) none (.run a [] hTerm [] m) ∧ a.sp = 0x1FF48) ∧
+    ∃ a m, (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) stkD m1) none (.run a [] hTerm [] m) ∧ a.sp = 0x1FF48 :=
+  ⟨⟨_, _, .retInternal (r := some ⟨.cint, 3⟩) rfl rfl (frameMem_refl _ _ _) rfl, rfl⟩,
+    ⟨_, _, .retInternalMissing (t := .cint) (x := 3) rfl (frameMem_refl _ _ _) rfl, rfl⟩⟩
+
+/-- `h` with the unaligned stored pointer `0x10028` calls `f`: `f`'s frame
+base is `frameBase 0x10028 = 0x10020`, the lowest that holds its frame,
+with saved bound `0x10028` and stack pointer `0x10000` ... -/
+theorem internal_call_unaligned : ∃ m', (flatLTS [unit1] FL1).step (.run { hAct with sp := 0x10028 } hBody hTerm [] m1)
+    none (.run ⟨0, fFun, frame32, 0x10020, 0x10028, FTemps.zero, [], 0x10000, []⟩ fBody fTerm
+      [.internal { hAct with sp := 0x10028 } (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
+  ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := { hAct with sp := 0x10028 }) (s := fSym) (fl := frame32)
+    rfl rfl rfl rfl rfl (by decide) rfl rfl)⟩
+
+/-- ... and at `0x1001F`, whose aligned base `0x10010` cannot hold it, the
+call faults. -/
+theorem internal_call_aligned_fault :
+    (flatLTS [unit1] FL1).step (.run { hAct with sp := 0x1001F } hBody hTerm [] m1) none .fault :=
+  .call (.fault (gs := [unit1]) (FL := FL1) (a := { hAct with sp := 0x1001F }) (s := fSym) (fl := frame32)
+    rfl rfl rfl rfl rfl (by decide))
+
+/-- `m1` with byte 5 at `x`. -/
+def mSet (x : Nat) : FMem := fun y => if y = x then some 5 else m1 y
+
+theorem frameMem_at_sp : FrameMem 0x1FF20 0x1FF40 m1 (mSet 0x1FF20) := by
+  intro y
+  by_cases hy : y = 0x1FF20
+  · subst hy; exact ⟨fun _ => rfl, fun h => absurd ⟨by decide, by decide⟩ h⟩
+  · exact ⟨fun _ => by simp [mSet, hy], fun _ => by simp [mSet, hy]⟩
+
+theorem frameMem_below_sp : ¬ FrameMem 0x1FF20 0x1FF40 m1 (mSet 0x1FF1F) := fun h => by
+  have := (h 0x1FF1F).2 (by decide); simp [mSet, m1] at this
+
+/-- **A return may change the frame's byte at its stack pointer, and not
+the byte below**, by each of the four return rules. -/
+theorem ret_frame_at_sp :
+    (flatLTS [unit1] FL1).step (.run fActD [] ret3 [] m1) (some (.retOut (some (.mk 32 3)) (mSet 0x1FF20)))
+      (.wait [] (mSet 0x1FF20) 0x1FF48 []) ∧
+    (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) [] m1) (some (.retOut (some (.mk 32 3)) (mSet 0x1FF20)))
+      (.wait [] (mSet 0x1FF20) 0x1FF48 []) ∧
+    (∃ a, (flatLTS [unit1] FL1).step (.run fActD [] ret3 stkD m1) none (.run a [] hTerm [] (mSet 0x1FF20))) ∧
+    ∃ a, (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) stkD m1) none (.run a [] hTerm [] (mSet 0x1FF20)) :=
+  ⟨.retOut (r := some ⟨.cint, 3⟩) notInternal_nil rfl rfl frameMem_at_sp (fun _ _ _ => rfl),
+    .retOutMissing (t := .cint) (x := 3) notInternal_nil rfl frameMem_at_sp (fun _ _ _ => rfl),
+    ⟨_, .retInternal (r := some ⟨.cint, 3⟩) rfl rfl frameMem_at_sp rfl⟩,
+    ⟨_, .retInternalMissing (t := .cint) (x := 3) rfl frameMem_at_sp rfl⟩⟩
+
+theorem ret_frame_below_sp {r s sp h a l} :
+    ¬ (flatLTS [unit1] FL1).step (.run fActD [] ret3 [] m1) l (.wait [] (mSet 0x1FF1F) sp h) ∧
+    ¬ (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) [] m1) (some (.retOut r s)) (.wait [] (mSet 0x1FF1F) sp h) ∧
+    ¬ (flatLTS [unit1] FL1).step (.run fActD [] ret3 stkD m1) l (.run a [] hTerm [] (mSet 0x1FF1F)) ∧
+    ¬ (flatLTS [unit1] FL1).step (.run fActD [] (.ret none) stkD m1) l (.run a [] hTerm [] (mSet 0x1FF1F)) := by
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩ <;> cases h <;>
+    first | (exact frameMem_below_sp ‹_›) | skip
+
+
+/-- A read the pending window permits is no contract violation. -/
+theorem envStep_read_not_wrong {x : Nat} (hx : envReserved FL1 gPend x = false) (hm : 0x10000 ≤ x ∧ x < 0x20000) :
+    ¬ (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read x 0])) .envWrong := by
+  intro h
+  cases h with
+  | envWrong hw =>
+    obtain ⟨_, _, _, _, _, _, _, -, m₁, hs, hb⟩ := hw
+    have hsome : (m₁ x).isSome := by
+      by_cases hF : EnvFree FL1.stackLo FL1.top gActP.sp (pendSps gPend) [] x
+      · rw [(hs x).1 hF]; simp [m1]; omega
+      · rw [(hs x).2 hF (fun hp => hp.2.1 ⟨by simp [FL1]; omega, by simp [FL1]; omega⟩)]; simp [m1]; omega
+    cases hb with
+    | readBad h => rcases h with h | h
+                   · simp [hx] at h
+                   · simp [h] at hsome
+    | read _ _ hb' => cases hb'
+
+/-- **The pending window `[0x1FF60, 0x1FFE8)`**, its lower end the
+aligned `frameBase 0x1FF68`: the environment may read `0x1FF60` and
+`0x1FFE7` (and that is no violation), and a read of `0x1FFE8` is a
+violation with no other outcome. -/
+theorem envStep_window_bounds :
+    (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FF60 0]))
+        (.wait gPend m1 gActP.sp []) ∧
+      ¬ (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FF60 0])) .envWrong ∧
+      ¬ (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FFE7 0])) .envWrong ∧
+      ∀ m h, ¬ (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FFE8 0]))
+        (.wait gPend m gActP.sp h) :=
+  ⟨.envStep ⟨m1, m1, scribble_refl _ _ _, .read (by decide) rfl .nil, scribble_refl _ _ _⟩,
+    envStep_read_not_wrong (by decide) (by decide), envStep_read_not_wrong (by decide) (by decide),
+    fun _ _ h => by
+      cases h with
+      | envStep hr =>
+        obtain ⟨_, _, -, hops, -⟩ := hr
+        cases hops with
+        | read hR _ _ => exact hR (by decide)⟩
+
+/-- The running activation's reservation starts at its stack pointer
+`0x1fef0`: a byte load there is undefined, and one from the byte below
+is not. -/
+theorem vload1_running_floor :
+    (flatLTS [unitW] FLW).step (vstWS vloadIt 0x1fef0) none .wrong ∧
+      ∃ s, (flatLTS [unitW] FLW).step (vstWS vloadIt 0x1feef) (some (.vol false 0x1feef (.mk 8 0))) s :=
+  ⟨.volWrong rfl rfl, _, .vol rfl rfl⟩
 
 end VerifiedCC.Bridge.FlatTests

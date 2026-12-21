@@ -19,9 +19,11 @@ read of a pointer object is `ptrCellAt` (`VerifiedCCLogic/Cells.lean`).
   `ptrFrags`. It changes no other block (`setMem_blocks_ne`), nor a
   block's size, alignment, liveness, kind or volatile ranges (the
   `Block.volatile` field; the bytes written are written, volatile or
-  not: the slot hypotheses keep C's accesses off volatile bytes), so a read's
-  checks are as before (`cellAt_setMem`, `slotAt_setMem`); a read of
-  another block sees what it saw (`shapeOf_setMem_ne`).
+  not: the slot hypotheses keep C's accesses off volatile bytes:
+  `SameMeta`, `sameMeta_setMem`), so a read's checks are as before
+  (`cellAt_setMem`, `ReadAt.of_sameMeta`, `SlotAt.of_sameMeta`); a read of
+  another block sees what it saw (`shapeOf_setMem_ne`). Revealing
+  addresses keeps the same (`sameMeta_revealMore`).
 * `SlotAt m b off n al`: block `b` is a live, writable object holding
   `n` bytes at offset `off`, read and written at alignment `al`
   (`ReadOK`), whatever they hold; a variable's cell (`CellAt`) is its
@@ -190,24 +192,58 @@ theorem slotAt_of_cellAt {m : Mem} {b : BlockId} {n al : Nat} (h : CellAt m b n 
   obtain ⟨blk, hb, hok⟩ := h
   exact ⟨blk, hb, readOK_of_cellOK hok, by simp [Block.isWritable, hok.2.2.1]⟩
 
-theorem slotAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : List AByte}
-    (h : SlotAt m b' off' n al) : SlotAt (setMem m b off bs) b' off' n al := by
-  obtain ⟨blk, hb, hok, hw⟩ := h
-  by_cases e : b' = b
-  · subst e
-    exact ⟨_, setMem_blocks_self hb, by simpa [ReadOK, Block.isObject, Mem.setBytes] using hok,
-      by simpa [Block.isWritable, Mem.setBytes] using hw⟩
-  · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hok, hw⟩
+/-- **Block `b` keeps what `ReadOK` and writability check** from `m` to
+`m'`: its size, alignment, liveness, kind and volatile ranges, its
+contents free to change. -/
+def SameMeta (m m' : Mem) (b : BlockId) : Prop :=
+  ∀ blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧
+    blk'.align = blk.align ∧ blk'.alive = blk.alive ∧ blk'.kind = blk.kind ∧ blk'.volatile = blk.volatile
 
-theorem slotAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {off n al : Nat}
+theorem ReadAt.of_sameMeta {m m' : Mem} {b : BlockId} {off n al : Nat} (h : SameMeta m m' b)
+    (hr : ReadAt m b off n al) : ReadAt m' b off n al := by
+  obtain ⟨blk, hb, hok⟩ := hr
+  obtain ⟨blk', hb', e1, e2, e3, e4, e5⟩ := h blk hb
+  exact ⟨blk', hb', by simpa [ReadOK, Block.isObject, e1, e2, e3, e4, e5] using hok⟩
+
+/-- `ReadAt.of_sameMeta`, with the writability the kind gives. -/
+theorem SlotAt.of_sameMeta {m m' : Mem} {b : BlockId} {off n al : Nat} (h : SameMeta m m' b)
     (hs : SlotAt m b off n al) : SlotAt m' b off n al := by
   obtain ⟨blk, hb, hok, hw⟩ := hs
-  have := shapeOf_revealMore h b
-  rcases shapeOf_eq this with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, e5, -⟩
+  obtain ⟨blk', hb', -, -, -, e4, -⟩ := h blk hb
+  obtain ⟨blk'', hb'', hok'⟩ := ReadAt.of_sameMeta h ⟨blk, hb, hok⟩
+  rw [hb'] at hb''; cases hb''
+  exact ⟨blk', hb', hok', by simpa [Block.isWritable, e4] using hw⟩
+
+/-- A byte write changes contents only. -/
+theorem sameMeta_setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (b' : BlockId) :
+    SameMeta m (setMem m b off bs) b' := by
+  intro blk hb
+  by_cases e : b' = b
+  · subst e; exact ⟨_, setMem_blocks_self hb, by simp [Mem.setBytes]⟩
+  · exact ⟨blk, by rw [setMem_blocks_ne e, hb], rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Revealing addresses changes no block's shape (`shapeOf_revealMore`). -/
+theorem sameMeta_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) : SameMeta m m' b := by
+  intro blk hb
+  rcases shapeOf_eq (shapeOf_revealMore h b) with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, e5, -⟩
   · rw [hb] at h₂; cases h₂
-  · rw [hb] at h₂; cases h₂
-    exact ⟨blk₁, h₁, by simpa [ReadOK, Block.isObject, e1, e2, e3, e4, e5] using hok,
-      by simpa [Block.isWritable, e4] using hw⟩
+  · rw [hb] at h₂; cases h₂; exact ⟨blk₁, h₁, e1, e2, e3, e4, e5⟩
+
+theorem slotAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : List AByte}
+    (h : SlotAt m b' off' n al) : SlotAt (setMem m b off bs) b' off' n al :=
+  h.of_sameMeta (sameMeta_setMem m b off bs b')
+
+theorem slotAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {off n al : Nat}
+    (hs : SlotAt m b off n al) : SlotAt m' b off n al := hs.of_sameMeta (sameMeta_revealMore h b)
+
+theorem readAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {off n al : Nat}
+    (hs : ReadAt m b off n al) : ReadAt m' b off n al := hs.of_sameMeta (sameMeta_revealMore h b)
+
+/-- A readable object stays readable after a byte write (to any block):
+a write changes contents only. -/
+theorem readAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : List AByte}
+    (h : ReadAt m b' off' n al) : ReadAt (setMem m b off bs) b' off' n al :=
+  h.of_sameMeta (sameMeta_setMem m b off bs b')
 
 /-- A slot is resolved where it is. -/
 theorem resolve_slot {m : Mem} {b : BlockId} {blk : Block} {off n al : Nat} (hb : m.blocks b = some blk)

@@ -219,7 +219,7 @@ theorem iface_reads_target : True := by
     expectEq (p.target, p'.target) (LeanCFrontend.Target.x86_64_linux.name, LeanCFrontend.Target.x86_64_linux_ldbl64.name)
     let F := Main.ifaceOf .x86_64_linux [(opts, p)]
     let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p')]
-    expectEq (F.objs, F.objAligns) ([], [("ld", 16, 1)])
+    expectEq (F.objs, F.objAligns) ([], [("ld", 16)])
     expectEq (F'.objs, F'.objAligns) ([("ld", 8, 8)], [])
     -- The statements' `(srcOf T units).WF` (by the link check,
     -- `Driver.CLinkCheck.wfCheck_sound`): the unit elaborated for ldbl64

@@ -79,27 +79,18 @@ literals that the environment cannot reach at startup, `C.ExportReach`;
 a literal passed to `puts`, say, becomes reachable later).
 
 The lemma is stated for `compileObj` and not for an arbitrary
-`Compiler`, for two reasons:
-* The link premises do not establish that the extents of the units'
-  own source blocks are pairwise disjoint: of the object extents,
-  `declsFit` and `objsFit` check the foreign objects' only (`declsFit`
-  also checks the foreign functions, and that every label our pieces
-  mention resolves). A compiler that put two ordinary internal statics
-  at one address would link, and the pins would then be inconsistent.
-  For `compileObj`, a source block's size is its lowered symbol's
-  (`startSize_of` for a symbol's block, `lit_symsOf` for a string
-  literal's), emission gives the symbol its label and its place in its
-  section, the placed link gives the label its address, and the
-  layout gives the extents (`layout_wf`): distinct symbols at disjoint,
-  aligned, positive addresses below `2 ^ 47`.
-* The block of an environment object that the units declare only as an
-  array of unknown length, and do not define, has a size the environment
-  chooses (`C.InitBlock.objEnv`: positive, a whole number of elements).
-  `ImageMem` asks a loaded byte at each of its offsets, but does not tie
-  the size to the foreign symbol's recorded extent. Such a block could
-  cover one of the units' unrevealed statics in mapped memory.
-  `compileObj` refuses units that use such an object: the intake's
-  `Typed` asks every used global for a size (`startSize_of`). -/
+`Compiler` because the link premises do not establish that the extents
+of the units' own source blocks are pairwise disjoint: of the object
+extents, `declsFit` and `objsFit` check the foreign objects' only
+(`declsFit` also checks the foreign functions, and that every label our
+pieces mention resolves). A compiler that put two ordinary internal
+statics at one address would link, and the pins would then be
+inconsistent. For `compileObj`, a source block's size is its lowered
+symbol's (`startSize_of` for a symbol's block, `lit_symsOf` for a string
+literal's), emission gives the symbol its label and its place in its
+section, the placed link gives the label its address, and the layout
+gives the extents (`layout_wf`): distinct symbols at disjoint, aligned,
+positive addresses below `2 ^ 47`. -/
 theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
     {commons : List (_root_.Label × Nat)} {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     {st : Link.Linked.Stack}

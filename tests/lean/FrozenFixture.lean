@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.Frozen
 
 /-!
-# `vcc-frozen-fixture`: frozen-AST inputs for tests/driver/frozen-ast.sh
+# `vcc-frozen-fixture`: frozen-AST inputs for tests/driver/frozen-ast.sh and image-ast.sh, and system files for scripts/intake-lean-h.py
 
 `vcc-frozen-fixture MANIFEST FILE OUT` elaborates the primary file `FILE`
 (a path in the manifest's source root) in the pinned environment of
@@ -27,6 +27,12 @@ does not.
 `vcc-frozen-fixture --tag NAMESPACE ROOT PATH` prints `Driver.Frozen.tagOf`
 of the three, for tests that build a record the compile refuses to
 write (a C23 manifest's).
+
+`vcc-frozen-fixture --system-files MANIFEST RECORD` prints the system
+files of the pinned record `RECORD` under `MANIFEST` (refused unless the
+record names that manifest), one per line
+(`Driver.FrozenIntake.systemFiles`, the classification the frozen
+intake prunes by), for scripts/intake-lean-h.py.
 -/
 
 open LeanCFrontend
@@ -34,8 +40,19 @@ open LeanCFrontend
 def main (args : List String) : IO UInt32 := do
   if let ["--tag", ns, root, path] := args then
     IO.println (Driver.Frozen.tagOf ns root path); return 0
+  if let ["--system-files", manifest, record] := args then
+    let m ← match Pinned.Manifest.parse (← IO.FS.readFile manifest) with
+      | .ok m => pure m
+      | .error e => IO.eprintln s!"{manifest}: {e}"; return 1
+    let r ← match Pinned.Record.parse (← IO.FS.readFile record) with
+      | .ok r => pure r
+      | .error e => IO.eprintln s!"{record}: {e}"; return 1
+    unless r.manifest == m.digest do
+      IO.eprintln s!"{record}: the pinned record names the manifest {r.manifest}, not {manifest} ({m.digest})"; return 1
+    for f in Driver.FrozenIntake.systemFiles m r do IO.println f
+    return 0
   let [manifest, file, out] := args
-    | IO.eprintln "usage: vcc-frozen-fixture MANIFEST FILE OUT, or vcc-frozen-fixture --tag NAMESPACE ROOT PATH"; return 2
+    | IO.eprintln "usage: vcc-frozen-fixture MANIFEST FILE OUT, vcc-frozen-fixture --tag NAMESPACE ROOT PATH, or vcc-frozen-fixture --system-files MANIFEST RECORD"; return 2
   let l ← match ← Pinned.load manifest none with
     | .ok l => pure l
     | .error e => IO.eprintln e; return 1
