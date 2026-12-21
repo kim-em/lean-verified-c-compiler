@@ -15,9 +15,14 @@ facts, which use no typing:
 * `VolInstrStep.ext`, `VolInstrStep.memEq`: no volatile access reads the
   memory's `extDefs`, so the lowered memory's step is one from the C
   memory equal to it but for them (`MemEq`), with the same event;
-* `volVal_volAbi`: the event value of `VolVal` (Lc) is `C.VolAbi`'s, at
-  the types the lowering admits (`volOk`), and a value with no event
-  value in C has `VolVal`'s `indet` case only.
+* `volAbi_of_volVal`, `volVal_of_volAbi`: the event value of `VolVal`
+  (Lc) is `C.VolAbi`'s, at the types the lowering admits (`volOk`), and a
+  value with no event value in C has `VolVal`'s `indet` case only;
+* `vload_sim`, `vstore_sim`, `vload_bool_sim`: the lowered access is C's
+  with the same event, or C's is undefined (`VolUBAt`, the premises of
+  `C.Step.volUB`): its value has no event value, or C's side conditions
+  fail, once the choices the lowered access made are fixed in advance
+  (`loadV_placed`); a `_Bool` read of a byte above 1 is undefined too.
 
 Owner: lane A (`Lower.correct`).
 -/
