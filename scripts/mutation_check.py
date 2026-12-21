@@ -8154,7 +8154,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 738, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 751, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 340, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
@@ -22887,6 +22887,16 @@ MUTATIONS += [
          hunks=[("  String.ofList (path.toList.reverse.dropWhile (· != '/')).reverse",
                  "  String.ofList ((path.toList.reverse.dropWhile (· != '/')).drop 1).reverse")],
          test=(SYSFILES_TESTS, "dirOf_cases")),
+    dict(id="sf-presumed-none",
+         what="SystemFiles.systemFiles: each system lookup path is listed as recorded, so the entry a frontend header's lookup gives under its presumed name (<cfrontend-include>/h.h) is omitted",
+         file=SYSFILES,
+         hunks=[("  let named := paths.map fun p => (p, presumedName p)", "  let named := paths.map fun p => (p, p)")],
+         test=(SYSFILES_TESTS, "frontend_presumed_name")),
+    dict(id="sf-presumed-collide",
+         what="SystemFiles.systemFiles: a system name is kept though a user included path has it too (a root named <cfrontend-include> beside the frontend's headers)",
+         file=SYSFILES,
+         hunks=[("    named.all fun (q, t) => t != s || sys.contains q).map (·.2))", "    true).map (·.2))")],
+         test=(SYSFILES_TESTS, "presumed_collision_user")),
 ]
 
 # Arrays of arrays and pointers to arrays in the intake (aggregates PR C,
