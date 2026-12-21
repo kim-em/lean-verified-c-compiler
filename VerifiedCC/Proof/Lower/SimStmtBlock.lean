@@ -38,7 +38,7 @@ theorem block_run {EM : EMatch} (hS : SettingAt fl ps us) {log i S K a' stk' m' 
     (hxs : xs.toList.map X.E.slotOf = ss.map some) (hb : LowSLAt fl X body.toList n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (.scope ss (seqList sts) :: L, B)) (hm : MemEq m m')
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
-    (hinv : InvAt fl ps (.stmt (.block xs body) k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hinv : InvAt fl false ps (.stmt (.block xs body) k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.block xs body) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv

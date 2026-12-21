@@ -246,7 +246,7 @@ theorem noVolMem_vaInstall {m : C.Mem} (hp : NoVolMem m) (R O : C.BlockId) (lay 
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
 theorem objPos_step (hO : ObjsPos ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
   intro m' hm'
@@ -368,7 +368,7 @@ declaration allocation uses; `novol` gives the incoming memory; `sinv`
 excludes cases such as an atomic redex) (`noVolMem_red`,
 `noVolMem_envOps`, …); a variadic entry's two areas have none. -/
 theorem noVolMem_step (hV : ObjsNoVol ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
     ∀ m, memOf s' = some m → NoVolMem m := by
   have hp : ∀ m, memOf s = some m → NoVolMem m := hinv.novol
   intro m' hm'
@@ -466,13 +466,13 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
 
 /-- **The invariants along every C step.** -/
 theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl ps s) : InvAt fl ps s' :=
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl false ps s) : InvAt fl false ps s' :=
   InvAt.step hU h hinv (objPos_step hO h hinv) (noVolMem_step hV h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
 theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State × List C.Event} {tr}
-    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl ps s.1) : InvAt fl ps s'.1 := by
+    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl false ps s.1) : InvAt fl false ps s'.1 := by
   induction h with
   | refl => exact hinv
   | step hs _ ih => exact ih (InvAt.cstep hU hO hV hs.1 hinv)

@@ -40,7 +40,7 @@ returns, with `RetVal` (of the function's lowered result type; possibly
 an indeterminate representation, which the later return transition
 checks); or C goes wrong. -/
 theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : SettingAt fl ps us)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e .ret k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e .ret k a stk m))
     (hns : NoStutter S K) (hm : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X .ret k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

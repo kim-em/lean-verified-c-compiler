@@ -98,7 +98,7 @@ theorem OwnAt.callHead {h n₀ c₀ r₀ n₀'} (ho : OwnAt X G ρ m fl h n₀ c
 
 /-- **C catches up on a code-less callee**, to its lowered value. -/
 theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {kf n callee n₁}
-    (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GR L a kf) (ht : TRAt Y fl kf) :
+    (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GR L a kf) (ht : TRAt Y fl false kf) :
     (∃ v fp, RStar L a kf m (.val v fp) m ∧ Cfg.calleeVal instrSem G ρ callee = some v) ∨ Wrongs L a kf m := by
   cases h with
   | val hv _ _ => exact .inl ⟨_, _, .refl, hv⟩
@@ -131,7 +131,7 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {kf n 
 lowered values; they then match as values. -/
 theorem MArgsAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} :
     ∀ {fl ks n code vs n'}, MArgsAt X G ρ m₀ fl ks n code vs n' → code = [] → (∀ k ∈ ks, GR L a k) →
-      (∀ k ∈ ks, TRAt Y fl k) →
+      (∀ k ∈ ks, TRAt Y fl false k) →
       ∀ (nd : ExprNode) (ty : QualType) (pre : List C.RExpr),
       Wrongs L a (.op nd ty (pre ++ ks)) m ∨
         ∃ ks' ws fps, RStar L a (.op nd ty (pre ++ ks)) m (.op nd ty (pre ++ ks')) m ∧

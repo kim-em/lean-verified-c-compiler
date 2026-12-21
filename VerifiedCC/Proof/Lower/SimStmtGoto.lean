@@ -161,13 +161,13 @@ theorem goto_run (hS : SettingAt fl ps us) {EM : EMatch} {log i S K a' stk' m' l
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (hl : X.lab lb = some lN) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (.goto lN path :: L, B)) (hm : MemEq m m') (hstk : StkRAt EM ps us fl stk stk')
-    (hd : DstChain a'.fn.sig.ret stk') (hinv : InvAt fl ps (.stmt (.goto lb) k a stk m)) (hn : ¬ Stutter S K)
+    (hd : DstChain a'.fn.sig.ret stk') (hinv : InvAt fl false ps (.stmt (.goto lb) k a stk m)) (hn : ¬ Stutter S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.goto lb) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   have hk' : LowKAt fl X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
   obtain ⟨hmo, hact, P₀, B₀, hP, hg, hkg⟩ := hinv.sinv
-  have hkG : Progress.GoodKAt fl P₀ a B₀ k := by
+  have hkG : Progress.GoodKAt fl false P₀ a B₀ k := by
     rcases hkg with hkg | ⟨-, hs⟩
     · exact hkg
     · cases hs

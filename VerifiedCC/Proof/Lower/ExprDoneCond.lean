@@ -39,7 +39,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 
 /-- C catches up on an operand whose lowered code has run. -/
 theorem done_cuD (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X n r n'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e c k a stk m))
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n') : CU (srcL ps) a (a'.ctx us) a'.temps e m r := by
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
@@ -48,7 +48,7 @@ theorem done_cuD (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X n
 /-- **An expression statement**: after a successful catch-up it hands
 off to the continuation; or C goes wrong. -/
 theorem done_discard (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n r n' l t'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e .discard k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e .discard k a stk m))
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n') (hk : LowKAt fl X k (cfg S K).1 (cfg S K).2) :
     StepOutAt fl ps us E i e .discard k a stk m log S K a' stk' m' l t' := by
   rcases full_discard (E := E) (stk := stk) (log := log) (done_cuD hS hx hinv hmr) with h | h
@@ -111,7 +111,7 @@ end
 
 /-- **A condition whose operand's code has run.** -/
 theorem done_cond (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X n r n' l t'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e c k a stk m))
     (hns : NoStutter S K) (hcond : IsCond c) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some r) n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -121,7 +121,7 @@ theorem done_cond (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X 
     (done_cuD hS hx hinv hmr) with ⟨v, fp, hv, hs⟩ | hb
   rotate_left
   · exact .inl (.inl hb)
-  have hinv' : InvAt fl ps (.expr (.val v fp) c k a stk m) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hs hinv
+  have hinv' : InvAt fl false ps (.expr (.val v fp) c k a stk m) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hs hinv
   refine stepOut_preD hs ?_
   cases hc with
   | @int _ w s ev =>

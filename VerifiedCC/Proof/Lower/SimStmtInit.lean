@@ -61,7 +61,7 @@ theorem init_run {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHA
     (his : LowIsAt fl X s lv.type steps.toList n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (flatS (seqList sts) ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt (.init x steps) k a stk m) ≤ n) (hinv : InvAt fl ps (.stmt (.init x steps) k a stk m))
+    (hlt : CMeas (.stmt (.init x steps) k a stk m) ≤ n) (hinv : InvAt fl false ps (.stmt (.init x steps) k a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.init x steps) k a stk m, log) l t' := by
   obtain ⟨-, -, P₀, B₀, -, hg, hgk⟩ := hinv.sinv
@@ -84,7 +84,7 @@ theorem initNil_init {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : Stm
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hk : LowKAt fl X k L B) (hc : cfg S K = (L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt .null (.initRest b ty [] k) a stk m) ≤ n) (hinv : InvAt fl ps (.stmt .null (.initRest b ty [] k) a stk m))
+    (hlt : CMeas (.stmt .null (.initRest b ty [] k) a stk m) ≤ n) (hinv : InvAt fl false ps (.stmt .null (.initRest b ty [] k) a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt .null (.initRest b ty [] k) a stk m, log) l t' :=
   IH.via hS .initNil (by simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega)
@@ -118,7 +118,7 @@ theorem initStore_init (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : C
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (.init addr v al)]) :: sts).flatMap flatS ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m) ≤ n)
-    (hinv : InvAt fl ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
+    (hinv : InvAt fl false ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' := by
   have hat : Atoms (code ++ co ++ [.instr (.init addr v al)]) :=

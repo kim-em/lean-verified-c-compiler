@@ -42,7 +42,7 @@ scoped instance (ps : List Program) : Profiles ps := ⟨fun _ => C.Profile.base�
 example : condTy true oneD = true ∧ condTy false oneD = false := by decide
 
 /-- `while (1.0) ;` as a continuation: typed at `true`, not at `false`. -/
-example : TypedKAt ctxPv voidTy true (.loopWhile oneD .null .stop) :=
+example : TypedKAt ctxPv voidTy true false (.loopWhile oneD .null .stop) :=
   ⟨by decide +kernel, by decide +kernel, by decide +kernel, trivial⟩
 
 example : ¬ TypedK ctxPv voidTy (.loopWhile oneD .null .stop) := fun h => by
@@ -52,12 +52,12 @@ example : ¬ TypedK ctxPv voidTy (.loopWhile oneD .null .stop) := fun h => by
 /-- The condition and body of a typed `while (1.0) ;` are typed at the
 flag (`stmt_while`, which `TInvAt.cstep`'s `while` step uses), its
 condition floating. -/
-example : TypedCAt ctxPv voidTy true (.src oneD) (.whileCond oneD .null) :=
+example : TypedCAt ctxPv voidTy true false (.src oneD) (.whileCond oneD .null) :=
   stmt_while (fl := true) (by decide +kernel)
 
 /-- `return 1.0;` in a `double` function: what is done with the value is
 typed at `true`, and the `return` is refused at `false`. -/
-example : TypedCAt ctxPv dblTy true (.src oneD) .ret := by
+example : TypedCAt ctxPv dblTy true false (.src oneD) .ret := by
   intro e₀ h; cases h; decide +kernel
 
 example : Typed.stmt ctxPv dblTy (.ret (some oneD)) = false := by decide +kernel
@@ -72,7 +72,7 @@ theorem dblUnit_typedAt : ∀ P ∈ [dblUnit], TypedAt true P := by
 facts at `true` only, and its body is typed at `true`. -/
 example {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBody (.block #[] #[.ret (some oneD)])) :
     ActT [dblUnit] a fun Y ret => Typed.stmt Y ret (.block #[] #[.ret (some oneD)]) true = true ∧
-      TypedKAt Y ret true (.endBlock [] .stop) := by
+      TypedKAt Y ret true false (.endBlock [] .stop) := by
   have hd : (srcL [dblUnit]).funDefIn 0 dblFn.symbol = some (dblFn, jumpBody (.block #[] #[.ret (some oneD)])) := by
     simp [C.Linked.funDefIn, dblUnit, dblFn]
   exact tinv_entry dblUnit_typedAt hd hu hf hb []
@@ -95,7 +95,7 @@ def dblAct : C.Act :=
 
 /-- The full expression `-1.0`, unevaluated, of `dblAct`, discarded:
 typed at `true`, not at `false`. -/
-theorem negOne_tinv (m : C.Mem) : TInvAt [dblUnit] true (.expr (.src negOne) .discard .stop dblAct [] m) :=
+theorem negOne_tinv (m : C.Mem) : TInvAt [dblUnit] true false (.expr (.src negOne) .discard .stop dblAct [] m) :=
   ⟨.inl ⟨dblUnit, rfl, .src (.inl (by decide)), trivial, trivial⟩, fun _ h => nomatch h⟩
 
 example (m : C.Mem) : ¬ TInv [dblUnit] (.expr (.src negOne) .discard .stop dblAct [] m) := by
@@ -113,7 +113,7 @@ example (m : C.Mem) : ¬ TInv [dblUnit] (.expr (.src negOne) .discard .stop dblA
 (`TInvAt.rstep`): the floating operand `1.0`, still unevaluated, keeps
 its typing at the flag. -/
 example {L : C.Linked} (m : C.Mem) :
-    TInvAt [dblUnit] true (.expr (.op (.unary .neg .double oneD) dblTy [.src oneD]) .discard .stop dblAct [] m) := by
+    TInvAt [dblUnit] true false (.expr (.op (.unary .neg .double oneD) dblTy [.src oneD]) .discard .stop dblAct [] m) := by
   have hr : C.Red ⟨L, dblAct⟩ (.src negOne) m (.op (.unary .neg .double oneD) dblTy ([oneD].map .src)) m :=
     .unfold rfl
   refine TInvAt.rstep (negOne_tinv m) (L := L) ⟨_, _, ?_, hr⟩
@@ -125,8 +125,8 @@ example {L : C.Linked} (m : C.Mem) :
 environment among them (`Step.callIn`), keeps the invariant at `true`
 (`TInvAt.cstep`), for a source state with `SInvAt true`. -/
 example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hsi : Progress.SInvAt true (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
-    TInvAt [dblUnit] true s' :=
+    (hsi : Progress.SInvAt true false (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    TInvAt [dblUnit] true false s' :=
   TInvAt.cstep dblUnit_typedAt h hsi fun _ h => nomatch h
 
 /-- The state a call in to `f` enters, its body at the start, has the

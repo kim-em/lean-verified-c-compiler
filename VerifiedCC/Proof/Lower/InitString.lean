@@ -303,7 +303,7 @@ of calls; the initialisation premises come from `zeroH`. -/
 theorem stmtFacts_stmt_of_call (F : ExprFactsAt fl)
     (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E) :
     ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
-      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl ps (.stmt s k a stk m) →
+      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl false ps (.stmt s k a stk m) →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt F hcall fun hS => zeroH hS
 

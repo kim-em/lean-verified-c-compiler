@@ -43,7 +43,7 @@ statement expression at statement position, by `sePost_cu` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
 theorem InvAt.cu {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
-    (hinv : InvAt fl ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
+    (hinv : InvAt fl false ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
     (hm : MRAt X G ρ m fl e n [] r n') : CU (srcL ps) a G ρ e m r := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨ht, _⟩ := hinv.typed
@@ -62,9 +62,9 @@ statement expression at statement position: it has the invariants of
 an ordinary full expression. -/
 theorem InvAt.gr_exprT {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ n r n' dst f sig args rest}
-    (hinv : InvAt fl ps (.expr e c k a stk m))
+    (hinv : InvAt fl false ps (.expr e c k a stk m))
     (hm : MRAt X G ρ m₀ fl e n (.instr (.call dst f sig args) :: rest) r n') :
-    Progress.GR (srcL ps) a e ∧ ExprTAt ps fl e c k a := by
+    Progress.GR (srcL ps) a e ∧ ExprTAt ps fl false e c k a := by
   have hpost : ¬ SEPost e := by
     intro hp
     generalize hcd : (Lc.Stmt.instr (.call dst f sig args) :: rest) = code at hm
@@ -86,7 +86,7 @@ expression at statement position, by `sePost_decomp` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
 theorem InvAt.decomp {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
-    (hinv : InvAt fl ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
+    (hinv : InvAt fl false ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
     (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
     DecompAt (srcL ps) a X G (actY P a) ρ m fl e n code (MRPAt X G fl n r n') := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
@@ -174,7 +174,7 @@ theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c
 /-- **A ready condition**: `if` branches as C does; the test of `while`,
 `do` or `for` branches and C waits, decided (`DecRAt`). -/
 theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr (.val v fp) c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr (.val v fp) c k a stk m))
     (hns : NoStutter S K) (hr : Ready (a'.ctx us) a'.temps m v cv) (hc : CondRAt fl r n cc cv n₁) (hcond : IsCond c)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -278,7 +278,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
 (`while`, `for`) or the loop restarted (`do`, its body next); out of the loop by `exit 0`
 when false. C takes the loop's step on its value. -/
 theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr (.val v fp) c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr (.val v fp) c k a stk m))
     (hns : NoStutter S K) (ht : C.truth m v = some t) (hd : DecRAt fl X c k t (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by

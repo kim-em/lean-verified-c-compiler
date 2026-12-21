@@ -55,7 +55,7 @@ theorem Reach.prepend {fl : Bool} {i : Nat} {s s₁ : C.State × List C.Event} {
 /-- **From what a target step reaches to the simulation's step.** -/
 theorem RelAt.reach {fl : Bool} (hS : SettingAt fl ps us) {i : Nat} {t : Lc.State} {log : List C.Event}
     {s : C.State × List C.Event} {l : Option C.Event} {t' : Lc.State} (h : RelAt EM ps us fl E i (t, log) s)
-    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl ps s₁ → ReachAt fl EM ps us E i (s₁, log) l t') :
+    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl false ps s₁ → ReachAt fl EM ps us E i (s₁, log) l t') :
     SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl E i' (t', log ++ l.toList) s' ∧
       (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) := by
   obtain ⟨sC, slog⟩ := s

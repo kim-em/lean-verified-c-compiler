@@ -396,7 +396,7 @@ type, of a pointer slice type (an identity pointer cast, #808), or of a
 floating type. -/
 theorem conv_src_ty {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y true (.mk (.conv ck e cf fe rp) ty c l)) :
+    (h : SrcTAt Y true false (.mk (.conv ck e cf fe rp) ty c l)) :
     (∃ ik, Slice.QualType.slice? e.ty = some (.int ik)) ∨ (∃ τ, Slice.QualType.slice? e.ty = some (.ptr τ)) ∨
       ∃ fk, Slice.QualType.flt? e.ty = some fk := by
   cases hfl : Slice.QualType.flt? e.ty with
@@ -435,7 +435,7 @@ theorem conv_src_ty {Y : Typed.Ctx} {ck e cf fe rp ty c l}
 the lowered operand's signedness. -/
 theorem itof_src {Y : Typed.Ctx} {ck e cf fe rp ty c l w s} {x : Expr (.int w s)}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y true (.mk (.conv ck e cf fe rp) ty c l))
+    (h : SrcTAt Y true false (.mk (.conv ck e cf fe rp) ty c l))
     (hv : ValOk e.ty (some ⟨.int w s, x⟩) ∧ FltOk e.ty (some ⟨.int w s, x⟩)) :
     ∃ k₁, e.ty.ty = .int k₁ ∧ s = Target.x86_64_linux.isSigned k₁ ∧ Target.x86_64_linux.intWidth k₁ ≤ 64 := by
   rcases conv_src_ty hck h with ⟨ik, hik⟩ | ⟨τ, hpt⟩ | ⟨fk, hfk⟩
@@ -470,7 +470,7 @@ variable (hA : AtomR X G L a)
 include hA
 
 theorem head_fneg {ak e ty k n f x n₁} (hg : GR L a (.op (.unary .neg ak e) ty [k]))
-    (ht : TRAt Y true (.op (.unary .neg ak e) ty [k])) (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁)
+    (ht : TRAt Y true false (.op (.unary .neg ak e) ty [k])) (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁)
     (hk : C.arithFltOf X.T ak = some f) :
     HeadOKAt L a X G ρ m true (.op (.unary .neg ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
@@ -482,7 +482,7 @@ theorem head_fneg {ak e ty k n f x n₁} (hg : GR L a (.op (.unary .neg ak e) ty
     (step_fneg_stuck hn hka hcu)
 
 theorem head_farith {fe : Bool} {op ak x y ty ka kb n f ea n₁ eb n₂ o}
-    (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb])) (ht : TRAt Y true (.op (.arith op ak x y fe) ty [ka, kb]))
+    (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb])) (ht : TRAt Y true false (.op (.arith op ak x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m true ka n [] (some ⟨.flt f, ea⟩) n₁) (hb : MRAt X G ρ m true kb n₁ [] (some ⟨.flt f, eb⟩) n₂)
     (hk : C.arithFltOf X.T ak = some f) (ho : fbinOf op = some o) :
     HeadOKAt L a X G ρ m true (.op (.arith op ak x y fe) ty [ka, kb]) n (.instr (.farith ⟨n₂⟩ o ea eb)) []
@@ -497,7 +497,7 @@ theorem head_farith {fe : Bool} {op ak x y ty ka kb n f ea n₁ eb n₂ o}
     (rb_temp (by omega)) (by omega) (step_farith_stuck hn hka ho hca hcb)
 
 theorem head_fcmp {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n₂}
-    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y true (.op (.cmp op ck x y fe) ty [ka, kb]))
+    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y true false (.op (.cmp op ck x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m true ka n [] (some ⟨.flt f, ea⟩) n₁) (hb : MRAt X G ρ m true kb n₁ [] (some ⟨.flt f, eb⟩) n₂)
     (hk : C.cmpFltOf X.T ck = some f) :
     HeadOKAt L a X G ρ m true (.op (.cmp op ck x y fe) ty [ka, kb]) n
@@ -513,7 +513,7 @@ theorem head_fcmp {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n₂}
 
 theorem head_fltConv {cf fe : Bool} {rp} {ck e ty k n v n₁ t st}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true (.op (.conv ck e cf fe rp) ty [k]))
+    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true false (.op (.conv ck e cf fe rp) ty [k]))
     (h : MRAt X G ρ m true k n [] (some v) n₁) (hs : styOf? X.T ty.ty true = some t) (hnb : ty.ty ≠ .int .bool)
     (hst : FltConvR v t n₁ st) (hv : ValOk e.ty (some v) ∧ FltOk e.ty (some v)) :
     HeadOKAt L a X G ρ m true (.op (.conv ck e cf fe rp) ty [k]) n st [] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by

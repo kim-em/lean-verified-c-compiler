@@ -39,9 +39,9 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     {fl : Bool} {e : Ast.Expr} {k : C.Cont} {stk : List C.Frame} {m : C.Mem} {n : Nat} {code : List St}
     {r : Option AExpr} {n₁ : Nat} (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : TInvAt ps fl (.expr (.src e) .ret k a stk m)) (hl : LowRAt X.E fl e n code r n₁) :
+    (hinv : TInvAt ps fl false (.expr (.src e) .ret k a stk m)) (hl : LowRAt X.E fl e n code r n₁) :
     RetR r a'.fn.sig.ret ∧ r.isSome := by
-  have hinv' : ExprTAt ps fl (.src e) .ret k a := by
+  have hinv' : ExprTAt ps fl false (.src e) .ret k a := by
     rcases hinv.1 with h | ⟨h, -⟩
     · exact h
     · cases h

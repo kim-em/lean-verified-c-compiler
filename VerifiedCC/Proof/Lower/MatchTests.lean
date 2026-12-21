@@ -225,7 +225,7 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T xty.ty true = some (.flt f))
     (hal : C.alignOf X.T x.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
     (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]))
-    (ht : TRAt Y true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
+    (ht : TRAt Y true false (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
     DecompAt L a X G Y ρ m true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
       ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (readKind X.T x.ty))] ++
         [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
@@ -850,7 +850,7 @@ example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y 
     {ρ : Cfg.Temps} {m : C.Mem} {e ty k n p n₁ al cf fe}
     (henv : NodeEnv X G L a (.op (.conv .lvalue e cf fe []) ty [k]) m)
     (hg : GR L a (.op (.conv .lvalue e cf fe []) ty [k]))
-    (ht : TRAt Y true (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
+    (ht : TRAt Y true false (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
     (hs : styOf? X.T ty.ty true = some (.flt .f64)) (hal : C.alignOf X.T e.ty.ty = some al) :
     HeadOKAt L a X G ρ m true (.op (.conv .lvalue e cf fe []) ty [k]) n
       (.instr (.load (⟨n₁⟩ : Temp (.flt .f64)) p al (readKind X.T e.ty))) [] (some ⟨.flt .f64, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
@@ -861,7 +861,7 @@ through `own_headOK` (`head_fneg`). -/
 example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n₁}
     (henv : NodeEnv X G L a (.op (.unary .neg ak e) ty [k]) m)
-    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y true (.op (.unary .neg ak e) ty [k]))
+    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y true false (.op (.unary .neg ak e) ty [k]))
     (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁) (hk : C.arithFltOf X.T ak = some f) :
     HeadOKAt L a X G ρ m true (.op (.unary .neg ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
@@ -935,7 +935,7 @@ wrong. -/
 example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv ty kl kr n p n₁ v n₂ al}
     (henv : NodeEnv X G L a (.op (.assign lv rv) ty [kl, kr]) m)
-    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y true (.op (.assign lv rv) ty [kl, kr]))
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y true false (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T lv.ty.ty true = some (.flt .f64))
     (hr : MRAt X G ρ m true kr n₁ [] (some ⟨.flt .f64, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al)
     (hst : InstrStep G ρ (.store p v al) m ρ' m') :
@@ -949,7 +949,7 @@ match whose result is that temporary, holding C's chosen value (C17
 example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {cnd x y ty fp kb n n₂ n₅ eb n₃ n₄}
     (henv : NodeEnv X G L a (.seqd (.cond cnd x y) ty fp kb) m)
-    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y true (.seqd (.cond cnd x y) ty fp kb))
+    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y true false (.seqd (.cond cnd x y) ty fp kb))
     (hvd : ty.ty ≠ .void) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hb : MRAt X G ρ m true kb n₅ [] (some ⟨.flt .f64, eb⟩) n₃)
     (hst : InstrStep G ρ (.set (⟨n₂⟩ : Temp (.flt .f64)) eb) m ρ' m') :
