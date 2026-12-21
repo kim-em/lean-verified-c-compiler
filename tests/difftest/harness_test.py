@@ -1269,15 +1269,16 @@ def run(d):
     t("reducer: run --reduce skips slice-check-error", "slice-check-error" in difftest.NOT_REDUCIBLE)
 
     # --- A +voidptr case is reduced only under the real slice check: the
-    #     lexical check admits `*(int *)&x`, an identity cast the intake
-    #     refuses (#221).
+    #     lexical check admits `*(int *)(void *)(k ? &x : p)`, whose arms
+    #     the intake classifies differently and refuses (`slice.expr`).
     cfgv = difftest.Config(["gcc"], gen_slice.parse_features("+voidptr"), "small", 10, [], None, d)
     cdv = os.path.join(d, "case-voidptr")
     os.makedirs(cdv, exist_ok=True)
     with open(os.path.join(cdv, "meta.json"), "w") as f:
         json.dump({"config": cfgv.to_json(), "result": {"class": "cut-compile-fail"}}, f)
-    idc = wfile("idcast.c", "int x;\nint main(void) { return *(int *)&x; }\n")
-    t("lexical slice check: an identity pointer cast is admitted under +voidptr (why the next holds)",
+    idc = wfile("mixcast.c", "int x;\nint main(void) { int y = 0; int *p = &y; int k = x; "
+                "return *(int *)(void *)(k ? &x : p); }\n")
+    t("lexical slice check: a cast of a mixed-arm conditional is admitted under +voidptr (why the next holds)",
       difftest.membership(idc, cfgv)[0] == "in")
     t("reducer: a +voidptr case under the lexical check has no interestingness test",
       cfgv.lexical_unreducible() is not None
@@ -1314,11 +1315,11 @@ def run(d):
     t("reducer: a saved +voidptr case under the real slice check has an interestingness test",
       callable(difftest.make_checker(os.path.join(cdr, "meta.json"), d)))
     # Under a configured real check, membership asks that check, not the
-    # lexical one, also for +voidptr (a stub check refuses the identity
+    # lexical one, also for +voidptr (a stub check refuses the mixed-arm
     # cast the lexical check admits).
     saved_sc = harness.slice_check
     try:
-        harness.slice_check = lambda argv, src: ("out", "x") if "*(int *)&x" in open(src).read() else ("in", "")
+        harness.slice_check = lambda argv, src: ("out", "x") if "(k ? &x : p)" in open(src).read() else ("in", "")
         t("membership: a +voidptr candidate under the real check is judged by it",
           difftest.membership(idc, cfgvr)[0] == "out")
     finally:
@@ -1330,7 +1331,7 @@ def run(d):
     try:
         difftest.classify = lambda path, cfg, work, want=None: (
             seen.append(list(cfg.slice_argv or [])) or
-            {"class": "outside" if "*(int *)&x" in open(path).read() else want})
+            {"class": "outside" if "(k ? &x : p)" in open(path).read() else want})
         chk = difftest.make_checker(os.path.join(cdr, "meta.json"), d)
         rt = wfile("rt.c", "int x;\nint main(void) { return *(int *)(void *)&x; }\n")
         t("reducer: the saved +voidptr case's test passes the saved real check to classify",

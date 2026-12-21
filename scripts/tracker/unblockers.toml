@@ -64,15 +64,6 @@
 # --- Intake PRs in flight ---------------------------------------------------
 
 [[unblocker]]
-id = "void-ptr"
-title = "Conversions to and from void * (and other pointer conversions)"
-order = 12
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = []
-issues = []
-
-[[unblocker]]
 id = "provenance"
 title = "Subobject provenance (type-punned accesses written inline, back-casts to an enclosing object)"
 order = 32
@@ -399,7 +390,7 @@ plan = ""
 milestone = ""
 prs = []
 issues = []
-no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct; or an intake limit (bounds.*, slice.call, the pointer-subtraction bound) mapped here once no collected program reached it"
+no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct; or an intake limit (bounds.*, slice.call, the pointer-subtraction bound) mapped here once no collected program reached it; or, since void-ptr was retired (#808 admitted the identity pointer casts, its last refusals), a 'void' type or a pointer conversion that no other rule claims"
 
 # --- Rules ------------------------------------------------------------------
 
@@ -564,10 +555,12 @@ code = "slice.type"
 type = "\\b(float|double)\\b"
 unblocker = "floats"
 
+# A 'void' type no other rule claims: void-ptr's until it was retired
+# (#808), and no collected program has one.
 [[rule]]
 code = "slice.type"
 type = "\\bvoid\\b"
-unblocker = "void-ptr"
+unblocker = "unclassified"
 
 # The intake names an enumerated type 'an enumerated type'.
 [[rule]]
@@ -670,10 +663,13 @@ code = "slice.conv"
 type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
 unblocker = "floats"
 
+# A pointer conversion no typed rule above claims: void-ptr's until it
+# was retired (#808 admitted the identity pointer casts, its last
+# refusals), and no collected program has one.
 [[rule]]
 code = "slice.conv"
 match = "pointer"
-unblocker = "void-ptr"
+unblocker = "unclassified"
 
 [[rule]]
 code = "slice.conv"
