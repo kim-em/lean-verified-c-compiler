@@ -64,11 +64,18 @@ abbrev rdI (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvI x
 /-- `e + 1`, `int`. -/
 abbrev plus1 (e : Expr) (l₁ l₂ : SrcPos) : Expr := .mk (.arith .add (.signed 32) e (cI 1 l₁) false) tInt .rvalue l₂
 
+/-- The global `heap`, an lvalue of type `struct rec[5000]`. -/
+abbrev heapV (l : SrcPos) : Expr := .mk (.var (.global "heap" none)) tHeap .lvalue l
+
+/-- `heap`, decayed to a pointer to its first record (C17 6.3.2.1p3). -/
+abbrev heapD (l₀ l₁ : SrcPos) : Expr := .mk (.conv .arrayDecay (heapV l₀) false false []) tPRec .rvalue l₁
+
+/-- `heap + k`, the pointer `k` records in (scale 8, C17 6.5.6p8). -/
+abbrev heapAdd (k : Expr) (l : List SrcPos) : Expr := .mk (.ptrAdd (heapD l[0]! l[1]!) k 8 false) tPRec .rvalue l[2]!
+
 /-- `heap[k]`, an lvalue of type `struct rec`: the frontend's
 `*(heap + k)`. -/
-abbrev heapE (k : Expr) (l : List SrcPos) : Expr :=
-  .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "heap" none)) tHeap .lvalue l[0]!) false false [])
-    tPRec .rvalue l[1]!) k 8 false) tPRec .rvalue l[2]!) true) tRec .lvalue l[3]!
+abbrev heapE (k : Expr) (l : List SrcPos) : Expr := .mk (.deref (heapAdd k l) true) tRec .lvalue l[3]!
 
 /-- `heap[k].key`, read (member 0). -/
 abbrev keyE (k : Expr) (l : List SrcPos) : Expr :=
@@ -90,22 +97,31 @@ abbrev initT (l : List SrcPos) : Stmt :=
 
 /-! ### `sift`'s statements -/
 
+/-- `2 * i`. -/
+abbrev dblI (l : List SrcPos) : Expr :=
+  .mk (.arith .mul (.signed 32) (cI 2 l[0]!) (rdI "i" l[1]! l[2]!) false) tInt .rvalue l[3]!
+
+/-- `2 * i + 1`, `c`'s initializer. -/
+abbrev initCE (l : List SrcPos) : Expr := .mk (.arith .add (.signed 32) (dblI l) (cI 1 l[4]!) false) tInt .rvalue l[5]!
+
 /-- `int c = 2 * i + 1;`. -/
-abbrev initC (l : List SrcPos) : Stmt :=
-  .init "c" #[.store #[] (.mk (.arith .add (.signed 32)
-    (.mk (.arith .mul (.signed 32) (cI 2 l[0]!) (rdI "i" l[1]! l[2]!) false) tInt .rvalue l[3]!) (cI 1 l[4]!) false)
-    tInt .rvalue l[5]!)]
+abbrev initC (l : List SrcPos) : Stmt := .init "c" #[.store #[] (initCE l)]
 
 /-- `c >= n`. -/
 abbrev geCN (l : List SrcPos) : Expr :=
   .mk (.cmp .ge (.signed 32) (rdI "c" l[0]! l[1]!) (rdI "n" l[2]! l[3]!) false) tInt .rvalue l[4]!
 
+/-- `c + 1 < n`, `rightE`'s left operand. -/
+abbrev ltC1N (l : List SrcPos) : Expr :=
+  .mk (.cmp .lt (.signed 32) (plus1 (rdI "c" l[0]! l[1]!) l[2]! l[3]!) (rdI "n" l[4]! l[5]!) false) tInt .rvalue l[6]!
+
+/-- `heap[c + 1].key > heap[c].key`, `rightE`'s right operand. -/
+abbrev gtKeys (l lr lc : List SrcPos) : Expr :=
+  .mk (.cmp .gt (.unsigned 32) (keyE (plus1 (rdI "c" l[7]! l[8]!) l[9]! l[10]!) lr) (keyE (rdI "c" l[11]! l[12]!) lc)
+    false) tInt .rvalue l[13]!
+
 /-- `c + 1 < n && heap[c + 1].key > heap[c].key`. -/
-abbrev rightE (l lr lc : List SrcPos) : Expr :=
-  .mk (.logAnd
-    (.mk (.cmp .lt (.signed 32) (plus1 (rdI "c" l[0]! l[1]!) l[2]! l[3]!) (rdI "n" l[4]! l[5]!) false) tInt .rvalue l[6]!)
-    (.mk (.cmp .gt (.unsigned 32) (keyE (plus1 (rdI "c" l[7]! l[8]!) l[9]! l[10]!) lr) (keyE (rdI "c" l[11]! l[12]!) lc)
-      false) tInt .rvalue l[13]!)) tInt .rvalue l[14]!
+abbrev rightE (l lr lc : List SrcPos) : Expr := .mk (.logAnd (ltC1N l) (gtKeys l lr lc)) tInt .rvalue l[14]!
 
 /-- `c++`. -/
 abbrev incC (l₁ l₂ : SrcPos) : Expr := .mk (.incDec false true (lvI "c" l₁) (.signed 32) tInt false) tInt .rvalue l₂

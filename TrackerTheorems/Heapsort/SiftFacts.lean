@@ -131,12 +131,9 @@ theorem pureVal_plus1 {x : String} {bx : BlockId} (hx : x = "i" ∨ x = "n" ∨ 
 
 /-- `2 * i + 1`, for `0 ≤ i < 5000`. -/
 theorem pureVal_initCE {i : Nat} (hi : cellVal M b 4 true 4 = some (i : Int)) (h5 : i < 5000) (l : List SrcPos) :
-    pureVal ⟨L, A⟩ M (.mk (.arith .add (.signed 32)
-      (.mk (.arith .mul (.signed 32) (cI 2 l[0]!) (rdI "i" l[1]! l[2]!) false) tInt .rvalue l[3]!) (cI 1 l[4]!) false)
-      tInt .rvalue l[5]!) = some ((2 * i + 1 : Nat) : Int) := by
+    pureVal ⟨L, A⟩ M (initCE l) = some ((2 * i + 1 : Nat) : Int) := by
   have hr := pureVal_rdI hT hA (.inl rfl) hA.i hi l[1]! l[2]!
-  have hm : pureVal ⟨L, A⟩ M (.mk (.arith .mul (.signed 32) (cI 2 l[0]!) (rdI "i" l[1]! l[2]!) false) tInt .rvalue l[3]!) =
-      some (2 * (i : Int)) := by
+  have hm : pureVal ⟨L, A⟩ M (dblI l) = some (2 * (i : Int)) := by
     rw [pureVal, hr]
     simp (config := { decide := true }) only [pureVal, intTy, arithIntOf, Ast.Expr.ty, QualType.ty,
       QualType.quals, ↓reduceIte]
@@ -185,8 +182,7 @@ theorem condVal_rightE {bc : BlockId} (hbc : A.locals "c" = some bc) {c n : Nat}
   have hp1 : ∀ l₁ l₂ l₃ l₄, pureVal ⟨L, A⟩ M (plus1 (rdI "c" l₁ l₂) l₃ l₄) = some ((c + 1 : Nat) : Int) :=
     fun l₁ l₂ l₃ l₄ => by
       rw [pureVal_plus1 hT hA (.inr (.inr rfl)) hbc hc (by omega) (by omega)]; push_cast; rfl
-  have hlt : pureVal ⟨L, A⟩ M (.mk (.cmp .lt (.signed 32) (plus1 (rdI "c" l[0]! l[1]!) l[2]! l[3]!)
-      (rdI "n" l[4]! l[5]!) false) tInt .rvalue l[6]!) = some (if c + 1 < n then 1 else 0) := by
+  have hlt : pureVal ⟨L, A⟩ M (ltC1N l) = some (if c + 1 < n then 1 else 0) := by
     rw [pureVal, hp1, pureVal_rdI hT hA (.inr (.inl rfl)) hA.n hn]
     simp (config := { decide := true }) only [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,
       ↓reduceIte]
@@ -195,9 +191,7 @@ theorem condVal_rightE {bc : BlockId} (hbc : A.locals "c" = some bc) {c n : Nat}
   rw [hlt]
   by_cases h : c + 1 < n
   · simp only [h, ↓reduceIte, true_and]
-    have hgt : pureVal ⟨L, A⟩ M (.mk (.cmp .gt (.unsigned 32) (keyE (plus1 (rdI "c" l[7]! l[8]!) l[9]! l[10]!) lr)
-        (keyE (rdI "c" l[11]! l[12]!) lc) false) tInt .rvalue l[13]!) =
-        some (if (a c).1 < (a (c + 1)).1 then 1 else 0) := by
+    have hgt : pureVal ⟨L, A⟩ M (gtKeys l lr lc) = some (if (a c).1 < (a (c + 1)).1 then 1 else 0) := by
       rw [pureVal, pureVal_keyE hX hH (hp1 _ _ _ _) (by omega) (hF (c + 1) (by omega)).1,
         pureVal_keyE hX hH (hrc _ _) (by omega) (hF c (by omega)).1]
       simp (config := { decide := true }) only [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals,

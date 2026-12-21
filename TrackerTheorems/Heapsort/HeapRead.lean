@@ -63,7 +63,7 @@ include hX
 /-- The extent the decay of `heap` checks: its 40000 bytes, at the
 alignment 4 of `struct rec`. -/
 theorem decayExtent_heap (l : SrcPos) :
-    decayExtent X.L X.act M (.mk (.var (.global "heap" none)) tHeap .lvalue l) = (40000, 4) := by
+    decayExtent X.L X.act M (heapV l) = (40000, 4) := by
   rw [decayExtent_arrayVar rfl, hX.prog, hX.target]
   rfl
 
@@ -71,8 +71,7 @@ include hH
 
 /-- **`heap`**, decayed: the start of its block. -/
 theorem ptrVal_heapD (l₀ l₁ : SrcPos) :
-    ptrVal X M (.mk (.conv .arrayDecay (.mk (.var (.global "heap" none)) tHeap .lvalue l₀) false false [])
-      tPRec .rvalue l₁) = some (.blk bh 0) := by
+    ptrVal X M (heapD l₀ l₁) = some (.blk bh 0) := by
   obtain ⟨blk, hb, hok, -⟩ := hH
   refine ptrVal_decay rfl hX.resolve hb ?_
   show DecayOK blk (decayExtent X.L X.act M _).1 (decayExtent X.L X.act M _).2
@@ -85,8 +84,7 @@ include hk
 /-- **`heap + k`**, for `k`'s value `j ≤ 5000`: `8 j` bytes into the
 heap's block. -/
 theorem ptrVal_heapAdd (hj : j ≤ 5000) (l : List SrcPos) :
-    ptrVal X M (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "heap" none)) tHeap .lvalue l[0]!) false false [])
-      tPRec .rvalue l[1]!) k 8 false) tPRec .rvalue l[2]!) = some (.blk bh (8 * j)) := by
+    ptrVal X M (heapAdd k l) = some (.blk bh (8 * j)) := by
   have hH' := hH
   obtain ⟨blk, hb, hok, -⟩ := hH'
   rw [ptrVal_ptrAdd (ptrVal_heapD hX hH l[0]! l[1]!) hk hb hok.alive hok.isObject (by omega) (by omega)
