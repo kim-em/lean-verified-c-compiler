@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "820d50ba998ae9232f5ab48600e38f73b84fb2b378f2af9c394e5da9c738e434",
+  "digest": "5921b5cab8c6ad7a4e4b651387f8b67ae57c3cedc9b76094940e4b3141ee401b",
   "none": [
    "import contextlib",
    "import io",
@@ -299,8 +299,6 @@
    "rc, status, err = git(d, \"-c\", \"core.fileMode=true\", \"status\", \"--porcelain\", \"--untracked-files=all\",\n*([\"--ignored\"] if strict else []), \"--\", \".\", \":(exclude).lake/build\")",
    "status = \"\\n\".join(x for x in status.splitlines() if x not in (\"!! .lake/\", \"!! .lake/build/\"))",
    "subprocess.run([\"rm\", \"-rf\", os.path.join(pkg, \".lake\")], check=True)",
-   "\"\"\"The first entry under the checkout D (not .git or .lake) that is\nneither a regular file, a directory nor a symbolic link (a FIFO,\nsocket or device, which status does not report and a reader can\nblock on), or None.\"\"\"",
-   "# the pinned objects, such as scripts/mutation_check.py, need them).",
    "blob = g(\"rev-parse\", \"HEAD:A.lean\")",
    "dirs[:] = [x for x in dirs if x not in (\".git\", \".lake\")]",
    "expect_s(\"a FIFO in a checkout (which git status does not list, ignored or not) fails with --strict\",\n\"Dep: 'scratch.lean' is not a regular file, directory or link\")",
@@ -308,7 +306,17 @@
    "import stat",
    "os.mkfifo(os.path.join(pkg, \"scratch.lean\"))",
    "os.remove(os.path.join(pkg, \"scratch.lean\"))",
-   "put(pkg, {\"A.lean\": \"def a := 2\\n\"})  # the bytes back (reset --hard may keep a file its index calls current)"
+   "put(pkg, {\"A.lean\": \"def a := 2\\n\"})  # the bytes back (reset --hard may keep a file its index calls current)",
+   "\"\"\"The first entry under the checkout D (not .git or .lake) that is\nneither a regular file, a directory nor a symbolic link (a FIFO,\nsocket or device, which status does not report and a reader can\nblock on), or None. A directory that cannot be listed is reported too\n(as '<name> (unreadable)').\"\"\"",
+   "# as scripts/mutation_check.py, need them intact).",
+   "expect_s(\"a packages directory that is a link fails with --strict\", \".lake/packages: .lake/packages is a symbolic link\")",
+   "expect_s(\"a socket in a checkout fails with --strict\", \"Dep: 'scratch.lean' is not a regular file, directory or link\")",
+   "import hashlib",
+   "import socket",
+   "import zlib",
+   "pdir = os.path.join(root, \".lake\", \"packages\")",
+   "put(pkg, {\"sub/x.lean\": \"x\"})",
+   "sk.bind(os.path.join(pkg, \"scratch.lean\"))"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -2123,7 +2131,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "52d5e816bfb2f0a110a8c3e9d5cf07725a74d3f6a9ff68fc3158118c2234ca8e",
+  "digest": "995fbbf8fff9633f9eb2c1de238a1f88f6f2ece23820d927858c59b34cc44ef3",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2487,7 +2495,12 @@
    "fail \"intake: scripts/intake-lean-h.py --check (exit $r): its log $out/intake-lean-h.log cannot be read\"",
    "# (outside .git and .lake), which a reader would block on or an",
    "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE) gate_rec+=(\"$kv\") ;;",
-   "gate_prune=( \\( -path \"$root/.git\" -o -path \"$root/.lake\" \\) -prune -o )"
+   "gate_prune=( \\( -path \"$root/.git\" -o -path \"$root/.lake\" \\) -prune -o )",
+   "# HOME, TMPDIR and LAKE_CACHE_DIR, when set, absolute: a relative one",
+   "# No default ACL on a directory there (outside .git and .lake): it",
+   "HOME=*|TMPDIR=*|LAKE_CACHE_DIR=*) gate_extra+=\" ${kv%%=*}:not-absolute\" ;;",
+   "HOME=/*|TMPDIR=/*|LAKE_CACHE_DIR=/*) ;;",
+   "dirs[:] = [x for x in dirs if x not in (\".git\", \".lake\")]"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

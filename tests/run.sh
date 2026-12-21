@@ -203,6 +203,19 @@ if [ "$gate" = 1 ]; then
   gate_b=0
   for kv in "${gate_rec[@]}"; do [ "$kv" = PYTHONDONTWRITEBYTECODE=1 ] && gate_b=1; done
   [ "$gate_b" = 1 ] || gate_extra+=" PYTHONDONTWRITEBYTECODE:not-1"
+  # HOME, TMPDIR and LAKE_CACHE_DIR, when set, absolute: a relative one
+  # names a different directory from each working directory (the state
+  # records the spelling, not the place).
+  for kv in "${gate_rec[@]}"; do
+    case $kv in
+      HOME=/*|TMPDIR=/*|LAKE_CACHE_DIR=/*) ;;
+      HOME=*|TMPDIR=*|LAKE_CACHE_DIR=*) gate_extra+=" ${kv%%=*}:not-absolute" ;;
+    esac
+  done
+  # A umask that leaves the owner every permission: the run creates its
+  # outputs (tests/out/, probe files) and writes them again.
+  gate_um=$(umask)
+  case $gate_um in *[!0-7]*|'') gate_extra+=" umask:unread" ;; *) (( 8#$gate_um & 8#700 )) && gate_extra+=" umask:owner-bits" ;; esac
   for p in "$root" "$root_p"; do
     case $p in *[!A-Za-z0-9._/+-]*) gate_extra+=" checkout:path-characters"; break ;; esac
   done
@@ -249,6 +262,24 @@ if [ "$gate" = 1 ]; then
       [ -z "$gate_odd" ] || gate_extra+=" checkout:special-file"
       [ -z "$gate_perm" ] || gate_extra+=" checkout:directory-permissions"
     fi
+    # No default ACL on a directory there (outside .git and .lake): it
+    # would set the modes of what the run creates, whatever the umask.
+    gate_acl=$(python3 -I -c '
+import os, sys
+r = sys.argv[1]
+def stop(e):
+    raise e
+try:
+    for top, dirs, _ in os.walk(r, onerror=stop):
+        if top == r:
+            dirs[:] = [x for x in dirs if x not in (".git", ".lake")]
+        if any(n.startswith("system.posix_acl_default") for n in os.listxattr(top, follow_symlinks=False)):
+            print(os.path.relpath(top, r)); break
+except OSError as e:
+    if getattr(e, "errno", None) not in (95,):  # EOPNOTSUPP: no extended attributes, so no ACL
+        sys.exit(2)
+' "$root" 2> /dev/null) || gate_extra+=" checkout:status-unknown"
+    [ -z "$gate_acl" ] || gate_extra+=" checkout:default-acl"
     # HEAD's blobs (regular files: a link's target, compared by status,
     # has no conversion), one per line, a quoted name (a newline, tab,
     # quote or backslash in it) refused; then the files' own bytes. Not
@@ -6205,7 +6236,8 @@ done
 # fails is a failure, and no probe runs; the scratch is removed either way.
 gate_tmp=${TMPDIR:-/var/tmp}
 case $gate_tmp in /*) ;; *) gate_tmp=/var/tmp ;; esac
-case $gate_tmp in *[!A-Za-z0-9._/+-]*) gate_tmp=/var/tmp ;; esac  # the probes' checkout path must pass --check-env's rule
+gate_tmp=$(cd "$gate_tmp" 2> /dev/null && pwd -P) || gate_tmp=/var/tmp
+case $gate_tmp in *[!A-Za-z0-9._/+-]*) gate_tmp=/var/tmp ;; esac  # the probes' checkout path, physical, must pass --check-env's rule
 case "$(realpath -m -- "$gate_tmp")/" in "$(cd "$root" && pwd -P)"/*|"$root"/*) gate_tmp=/var/tmp ;; esac
 # gate_gitc DIR ARG...: git in DIR, isolated (scratch HOME, no system
 # configuration, no hooks or signing); gate_git ARG...: in the probes'
@@ -6369,6 +6401,14 @@ g_ro=skip; chmod a-w "$gate_repo/tests"
 if [ ! -w "$gate_repo/tests" ]; then g_ro=$(gate_ce "$gate_base"); fi  # the mode binds (not root)
 chmod u+w "$gate_repo/tests"
 g_benv=(); g_nl=$(gate_ce "$gate_base" LANG=$'C\nPYTHONDONTWRITEBYTECODE=1'); g_benv=(PYTHONDONTWRITEBYTECODE=1)
+# Round 24: a relative HOME, a umask that takes the owner's write bit,
+# and a default ACL on a directory (when setfacl is there and binds).
+g_home=$(gate_ce "$gate_base" HOME=..)
+g_um=$(umask 0277; gate_ce "$gate_base")
+g_acl=skip
+if command -v setfacl > /dev/null 2>&1 && setfacl -d -m u::r-x "$gate_repo/tests" 2> /dev/null; then
+  g_acl=$(gate_ce "$gate_base"); setfacl -k "$gate_repo/tests"
+fi
 # A sort that reads its input whole, then fails: no state line.
 g_sort=$(gate_ce "$gate_dir/badsort:$gate_base")
 echo '#' >> "$gate_repo/tests/run.sh"; g_c6=$(gate_ce "$gate_base")
@@ -6387,9 +6427,11 @@ if [[ $g_c0 =~ ^$g_hex$ ]] && [[ $g_lang =~ ^$g_hex$ ]] && [[ $g_c4 =~ ^$g_hex$ 
     && [ "$g_ign" = "$g_why checkout:ignored-local-file:'stray'):1" ] && [ "$g_au" = "$g_why checkout:index-flags):1" ] \
     && [ "$g_fifo" = "$g_why checkout:special-file):1" ] && [ "$g_dfifo" = "$g_ov" ] && [ "$g_nl" = "$g_nob" ] \
     && { [ "$g_ro" = skip ] || [ "$g_ro" = "$g_why checkout:directory-permissions):1" ]; } \
+    && [ "$g_home" = "$g_why HOME:not-absolute):1" ] && [ "$g_um" = "$g_why umask:owner-bits):1" ] \
+    && { [ "$g_acl" = skip ] || [ "$g_acl" = "$g_why checkout:default-acl):1" ]; } \
     && [ "$g_c6" = "$g_why checkout:not-its-commit):1" ]; then
-  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1 (also when a newline in another value spells it), a checkout path with a blank, a FIFO in the checkout or a dependency checkout, a directory the run cannot write), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote"
-else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] dep ignored [$g_dign] dep replace [$g_drepl] replace [$g_repl] no bytecode setting [$g_nob|$g_nob0|$g_nob1] blank path [$g_sp] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] fifo [$g_fifo|$g_dfifo] read-only [$g_ro] newline [$g_nl] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
+  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1 (also when a newline in another value spells it), a checkout path with a blank, a FIFO in the checkout or a dependency checkout, a directory the run cannot write, a relative HOME, a umask taking the owner's bits, a default ACL on a directory), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote"
+else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] dep ignored [$g_dign] dep replace [$g_drepl] replace [$g_repl] no bytecode setting [$g_nob|$g_nob0|$g_nob1] blank path [$g_sp] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] fifo [$g_fifo|$g_dfifo] read-only [$g_ro] newline [$g_nl] home [$g_home] umask [$g_um] acl [$g_acl] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
 fi
 # The blocks themselves, by the textual convention (lines that are exactly
 # `if area NAME; then` and `fi # NAME`, from column 0; not shell parsing):

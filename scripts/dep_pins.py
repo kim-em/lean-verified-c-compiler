@@ -53,14 +53,17 @@ when one fails, 2 for a usage error or a lake-manifest.json that cannot
 be read.
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import zlib
 
 try:
     import tomllib
@@ -200,22 +203,46 @@ def hidden_state(d):
             diff = [pth for pth, a, b in zip(paths, got, blobs) if a != b]
             if diff:
                 out.append(f"a tracked file's bytes are not its blob at HEAD (first: {diff[0]!r}), though git status may call it clean")
-    # Each of HEAD's blobs in the object store, without fetching (readers of
-    # the pinned objects, such as scripts/mutation_check.py, need them).
+    # No partial clone: in one, git may fetch a missing object from the
+    # promisor remote (GIT_NO_LAZY_FETCH is honoured only from git 2.45).
+    rc, pc, err = git(d, "config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.promisor)$")
+    if rc not in (0, 1):
+        return out + [f"git config failed in the checkout ({err})"]
+    if rc == 0 and pc:
+        return out + [f"the checkout is a partial clone ({pc.splitlines()[0]!r}): git may fetch the pinned objects rather than read them"]
+    # Each of HEAD's blobs read whole from the object store, without
+    # fetching, and its bytes hashed (readers of the pinned objects, such
+    # as scripts/mutation_check.py, need them intact).
     if every:
+        rc, fmt, err = git(d, "rev-parse", "--show-object-format")
+        if rc != 0 or fmt not in ("sha1", "sha256"):
+            return out + [f"git rev-parse --show-object-format failed in the checkout ({err or fmt})"]
         env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
         env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
         try:
-            r = subprocess.run(["git", "-C", d, "cat-file", "--batch-check"], capture_output=True, env=env,
+            r = subprocess.run(["git", "-C", d, "cat-file", "--batch"], capture_output=True, env=env,
                                input=("\n".join(every) + "\n").encode())
         except (OSError, ValueError) as e:
             return out + [f"git cat-file could not run ({e})"]
-        lines = os.fsdecode(r.stdout).splitlines()
-        missing = [x.split()[0] for x in lines if x.endswith(" missing")]
-        if r.returncode != 0 or len(lines) != len(every):
+        bad, pos, data = None, 0, r.stdout
+        for oid in every:
+            nl = data.find(b"\n", pos)
+            head = data[pos:nl].decode("ascii", "replace").split() if nl >= 0 else []
+            if len(head) != 3 or head[0] != oid or head[1] != "blob" or not head[2].isdigit():
+                bad = oid
+                break
+            n = int(head[2])
+            body = data[nl + 1:nl + 1 + n]
+            if len(body) != n or data[nl + 1 + n:nl + 2 + n] != b"\n" or \
+                    hashlib.new(fmt, b"blob %d\0" % n + body).hexdigest() != oid:
+                bad = oid
+                break
+            pos = nl + 2 + n
+        if bad is not None or pos != len(data):
+            out.append(f"a blob of HEAD cannot be read whole from the checkout's object store (first: {bad}; "
+                       f"{os.fsdecode(r.stderr).strip()}): git's readers of the pinned objects cannot read it")
+        elif r.returncode != 0:
             out.append(f"git cat-file failed in the checkout ({os.fsdecode(r.stderr).strip()})")
-        elif missing:
-            out.append(f"a blob of HEAD is not in the checkout's object store (first: {missing[0]}): git's readers of the pinned objects cannot read it")
     return out
 
 
@@ -223,15 +250,24 @@ def special_entries(d):
     """The first entry under the checkout D (not .git or .lake) that is
     neither a regular file, a directory nor a symbolic link (a FIFO,
     socket or device, which status does not report and a reader can
-    block on), or None."""
-    for top, dirs, files in os.walk(d):
-        if top == d:
-            dirs[:] = [x for x in dirs if x not in (".git", ".lake")]
-        for n in files + dirs:
-            p = os.path.join(top, n)
-            m = os.lstat(p).st_mode
-            if not (stat.S_ISREG(m) or stat.S_ISDIR(m) or stat.S_ISLNK(m)):
-                return os.path.relpath(p, d)
+    block on), or None. A directory that cannot be listed is reported too
+    (as '<name> (unreadable)')."""
+    def stop(e):
+        raise e
+    try:
+        for top, dirs, files in os.walk(d, onerror=stop):
+            if top == d:
+                dirs[:] = [x for x in dirs if x not in (".git", ".lake")]
+            for n in files + dirs:
+                p = os.path.join(top, n)
+                try:
+                    m = os.lstat(p).st_mode
+                except OSError:
+                    return f"{os.path.relpath(p, d)} (unreadable)"
+                if not (stat.S_ISREG(m) or stat.S_ISDIR(m) or stat.S_ISLNK(m)):
+                    return os.path.relpath(p, d)
+    except OSError as e:
+        return f"{os.path.relpath(e.filename or d, d)} (unreadable)"
     return None
 
 
@@ -304,6 +340,8 @@ def check(root, strict=False):
             problems.append(f"{name}: the checkout's origin is configured as {redact(urls[0])}, lake-manifest.json's url is {redact(p['url'])}")
         rc, status, err = git(d, "-c", "core.fileMode=true", "status", "--porcelain", "--untracked-files=all",
                               *(["--ignored"] if strict else []), "--", ".", ":(exclude).lake/build")
+        if rc == 0 and strict and err:  # a warning (a directory it could not open): the listing is partial
+            rc = 1
         if rc == 0 and strict:  # its own .lake (Lake's outputs) only
             status = "\n".join(x for x in status.splitlines() if x not in ("!! .lake/", "!! .lake/build/"))
             sp = special_entries(d)
@@ -573,13 +611,41 @@ def selftest_cases():
         expect_s("a FIFO in a checkout (which git status does not list, ignored or not) fails with --strict",
                  "Dep: 'scratch.lean' is not a regular file, directory or link")
         os.remove(os.path.join(pkg, "scratch.lean"))
+        sk = socket.socket(socket.AF_UNIX)
+        try:
+            sk.bind(os.path.join(pkg, "scratch.lean"))
+        finally:
+            sk.close()
+        expect_s("a socket in a checkout fails with --strict", "Dep: 'scratch.lean' is not a regular file, directory or link")
+        os.remove(os.path.join(pkg, "scratch.lean"))
+        if os.geteuid() != 0:  # the mode binds
+            os.makedirs(os.path.join(pkg, "sub"))
+            put(pkg, {"sub/x.lean": "x"})
+            os.chmod(os.path.join(pkg, "sub"), 0o311)
+            got = check(root, True)[0]
+            report("a directory that cannot be listed fails with --strict", len(got) >= 1 and any("sub" in x for x in got), got)
+            os.chmod(os.path.join(pkg, "sub"), 0o755)
+            subprocess.run(["rm", "-rf", os.path.join(pkg, "sub")], check=True)
+        else:
+            report("a directory that cannot be listed (skipped: root)", True, [])
         # A blob of HEAD gone from the object store, the file still there.
         blob = g("rev-parse", "HEAD:A.lean")
         obj = os.path.join(pkg, ".git", "objects", blob[:2], blob[2:])
         os.rename(obj, obj + ".away")
-        expect("a blob of HEAD missing from the object store fails", root, "a blob of HEAD is not in the checkout's object store (first: " + blob)
+        expect("a blob of HEAD missing from the object store fails", root, "a blob of HEAD cannot be read whole from the checkout's object store (first: " + blob)
+        # Its header intact, its body not the blob's (other bytes, the same size).
+        with open(obj + ".away", "rb") as fh:
+            raw = zlib.decompress(fh.read())
+        hdr, _, body = raw.partition(b"\0")
+        with open(obj, "wb") as fh:
+            fh.write(zlib.compress(hdr + b"\0" + bytes(len(body))))
+        expect("a blob of HEAD whose body is damaged fails", root, "a blob of HEAD cannot be read whole from the checkout's object store (first: " + blob)
+        os.remove(obj)
         os.rename(obj + ".away", obj)
         expect("the blob back, passes again", root)
+        g("config", "remote.origin.promisor", "true")
+        expect("a partial clone fails (git may fetch from its promisor)", root, "the checkout is a partial clone")
+        g("config", "--unset", "remote.origin.promisor")
         put(pkg, {".lake/build/A.olean": "x"})
         expect_s("with --strict, the checkout's own .lake passes")
         real = os.path.join(tmp, "real-dep")
@@ -590,6 +656,12 @@ def selftest_cases():
         expect_s("a checkout that is a link fails with --strict", "Dep: .lake/packages/Dep is a symbolic link")
         os.remove(pkg)
         os.rename(real, pkg)
+        pdir = os.path.join(root, ".lake", "packages")
+        os.rename(pdir, os.path.join(tmp, "real-packages"))
+        os.symlink(os.path.join(tmp, "real-packages"), pdir)
+        expect_s("a packages directory that is a link fails with --strict", ".lake/packages: .lake/packages is a symbolic link")
+        os.remove(pdir)
+        os.rename(os.path.join(tmp, "real-packages"), pdir)
         subprocess.run(["rm", "-rf", os.path.join(pkg, ".lake")], check=True)
         g("reset", "-q", "--hard", new)
         write()

@@ -84,8 +84,11 @@
 # plan a skip only with genv=0, and scripts/dep_pins.py clean (after the
 # build, which moves the checkouts to their pins); anything else is a
 # full run (the planner's docstring, "The fresh worktree"; run.sh's own
-# conditions, such as no FIFO in the checkout or a dependency checkout
-# and every directory writable, are listed there).
+# conditions, such as no FIFO in the checkout or a dependency checkout,
+# every directory writable, no default ACL, an owner-writable umask and
+# an absolute HOME, are listed there; so are the gate's own: no FIFO
+# before the build, one resolved worktree with no inherited GIT_*
+# variable, and HEAD the expected sha at each sample).
 # Three rules hold whatever an entry says: any change to tests/run.sh
 # counts for every area (its blocks share setup, files and state); a
 # .gitattributes change counts for every entry (it decides a checkout's

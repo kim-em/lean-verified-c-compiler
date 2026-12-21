@@ -143,7 +143,13 @@ alone, without their .lake: no build outputs, which the build takes from
 the artifact cache, and no package overrides file; it seeds each
 checkout's tracked files only, with replacement objects off, and the
 packages directory and each checkout must be real directories); failing
-any, genv=1 (`fresh=no: REASON`). One gate runs per worktree at a time
+any, genv=1 (`fresh=no: REASON`). The same pre-build check refuses a
+FIFO, socket or device in the checkout outside .git (the build reads
+fixture directories before the first sample). The gate resolves one
+worktree, its git directory and the expected sha once, with no GIT_*
+variable inherited, and every git command, the lock, the marker, the
+reported sha, the planner's inputs and both samples use that worktree;
+HEAD must still equal the expected sha at each sample. One gate runs per worktree at a time
 (a lock in the worktree's private git directory; a second gate exits
 2). An empty plan (no area to run) is a skip only with genv=0, and then
 reads `areas=skip (plan: none)`; otherwise every area runs. tests/run.sh --gate --check-env adds its own
@@ -151,10 +157,14 @@ conditions: PYTHONDONTWRITEBYTECODE=1 exactly; a checkout path of
 letters, digits and . _ / + - only (the harnesses split tool paths on
 blanks); no replacement refs (git runs without replacement objects, as
 here); no FIFO, socket or device in the checkout outside .git and
-.lake, and every directory there readable, writable and searchable; and
-scripts/dep_pins.py --strict (no ignored file in a dependency checkout
-but its .lake/, real directories, no FIFO, socket or device, executable
-bits compared, every blob the checkouts' commits name present locally).
+.lake, every directory there readable, writable and searchable, and no
+default ACL on one; a umask leaving the owner every bit; HOME, TMPDIR
+and LAKE_CACHE_DIR, when set, absolute; and scripts/dep_pins.py
+--strict (no ignored file in a dependency checkout but its .lake/, real
+directories, no FIFO, socket or device, no directory it cannot list,
+executable bits compared, no partial clone, and every blob the
+checkouts' commits name read whole from the local object store and
+hashed).
 The environment it reads NUL-delimited, a record per variable. So
 no __pycache__ exists before the run, and an
 interpreter has no earlier bytecode to read; the areas run with
