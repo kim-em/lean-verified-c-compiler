@@ -110,11 +110,40 @@ root = "LineRows"
 
 # Build-time unit tests (`#guard`). Built by `lake build Tests`.
 # DriverTests and FrozenKernelTests, which read fixtures, are in the
-# fixture libraries below.
+# fixture libraries below. The roots are one per line, each with a
+# trailing comma; a new root goes on a line of its own at the end, so
+# that a PR adding one does not rewrite the others' line.
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "UnionAdmitTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests", "LibcTests", "StdioTests", "ExposesTests"]
+roots = [
+  "FrozenTests",
+  "SystemFilesTests",
+  "IntakeLeanHUnit",
+  "IntakeLeanHTests",
+  "ImageCertTests",
+  "DriverPlanTests",
+  "IntakeTests",
+  "UnionAdmitTests",
+  "ImageStartTests",
+  "CompiledLoadedTests",
+  "IntsTests",
+  "BoolTests",
+  "StructsTests",
+  "LinkConjunctTests",
+  "VoidPtrTests",
+  "MultidimTests",
+  "HandoffTests",
+  "LogicTests",
+  "CallInTests",
+  "LvalueTests",
+  "TrackerCommonTests",
+  "HeapTests",
+  "VolsTests",
+  "LibcTests",
+  "StdioTests",
+  "ExposesTests",
+]
 
 # Fixture libraries (issue #1109). The test modules below read repository
 # files while they elaborate (`#eval`, `run_tac`, `include_c`). A module's
