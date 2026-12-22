@@ -11,19 +11,23 @@ The facts of the progress invariant (`Progress.SInvAt`) about an
 activation whose result is returned in memory (Quake Q5 C1b-ii-b 2b), on
 hand-made units: the slice refuses such units until PR 4 admits them.
 The fixture is a definition `f` returning `struct t { long a, b, c; }`
-(24 bytes, `retInMem`) by `return x;` of a local `x`.
+(24 bytes, `retInMem`) by `{ struct t x; return x; }`, scoped and typed
+(`unitT_scoped`, `unitT_typed`).
 
-* **`UnitsAt.memRes` holds of `f`** (`unitT_memRes`): its result is laid
-  out, with a size and an alignment, and no non-volatile view of it has a
-  volatile member. **A unit whose result has a volatile member is not
+* **`f`'s unit has `UnitsAt.memRes`'s predicate** (`MemResOK`,
+  `unitT_memRes`): its result is laid out, with a size and an alignment,
+  and no non-volatile view of it has a volatile member. **A unit whose result has a volatile member is not
   `UnitsAt`, through `memRes` alone** (`unitV_not_memRes`,
   `not_unitsAt_vol`), so the hypothesis does work.
 * **The typed `return x;` takes `RetMemE`'s first form**
   (`retE_good`, `retE_shape`, `GoodSAt.retMem`), which unfolds to the
-  second (`retE_unfold`) and designates `x`'s object in the third
-  (`retE_var`).
-* **From the result's bytes, the only step is the return** (`val_step`,
-  `retMem_step`), and its value has the facts of the return clause
+  second (`retE_unfold`), designates `x`'s object in the third
+  (`retE_var`), and loads that object's 24 bytes into the fourth
+  (`xLoad`, `xLoad_form`); 23 or 25 bytes are not of the fourth form
+  (`val_form_23`, `val_form_25`).
+* **From the result's bytes, a step is the return or undefined
+  behaviour** (`val_step`, `retMem_step`); the return is a step
+  (`val_retV`), and its value has the facts of the return clause
   (`val_retMemOK`).
 -/
 
@@ -50,7 +54,8 @@ def xVar : LocalVar := { name := "x", type := tTy, align := 8, loc := default }
 def xE : Ast.Expr := .mk (.var (.local "x")) tTy .lvalue default
 /-- `x`, converted: the operand of `return x;`. -/
 def retE : Ast.Expr := .mk (.conv .lvalue xE false false []) tTy .rvalue default
-def fBody : FunctionBody := { params := #[], locals := #[xVar], body := .ret (some retE) }
+/-- `{ struct t x; return x; }`: the block binds `x`. -/
+def fBody : FunctionBody := { params := #[], locals := #[xVar], body := .block #["x"] #[.ret (some retE)] }
 def fTy : FunType := .mk tTy [] false true
 def fF : FunctionDecl :=
   { name := "f", symbol := "f", type := fTy, linkage := .external, definition := .external, isInline := false,
@@ -74,6 +79,13 @@ def linkOf (P : Program) : Linked := { target := Target.x86_64_linux, profile :=
 theorem retInMem_t : retInMem Target.x86_64_linux #[tComp] (.composite 0) = true := by decide
 theorem retInMem_v : retInMem Target.x86_64_linux #[vComp] (.composite 0) = true := by decide
 
+/-- The fixture is scoped and typed, at either flag of the floats slice
+and of volatile accesses: `UnitsAt`'s other facts are those of a real
+unit. -/
+theorem unitT_scoped : Scoped.check unitT = true := by decide +kernel
+theorem unitT_typed {fl vo : Bool} : Typed.checkAt fl unitT false vo = true := by
+  cases fl <;> cases vo <;> decide +kernel
+
 /-! ### `UnitsAt.memRes` -/
 
 theorem longTy_notVolIn {cs : Array Composite} : ¬ VolIn cs longTy := by
@@ -85,12 +97,7 @@ theorem longTy_notVolIn {cs : Array Composite} : ¬ VolIn cs longTy := by
 
 /-- `memRes` of `unitT`: `struct t` is laid out, 24 bytes aligned to 8,
 and its members are not volatile. -/
-theorem unitT_memRes : ∀ d ∈ unitT.functions.toList, ∀ b, d.body = some b →
-    retInMem Target.x86_64_linux unitT.composites d.type.ret.ty = true →
-      LaidOut Target.x86_64_linux unitT.composites d.type.ret.ty ∧
-        (objSize Target.x86_64_linux unitT.composites d.type.ret.ty).isSome ∧
-        (objAlign Target.x86_64_linux unitT.composites d.type.ret.ty).isSome ∧
-        ∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn unitT.composites q := by
+theorem unitT_memRes : MemResOK Target.x86_64_linux unitT := by
   intro d hd b _ _
   simp only [unitT, unitOf, List.mem_singleton] at hd
   subst hd
@@ -115,14 +122,14 @@ theorem unitT_memRes : ∀ d ∈ unitT.functions.toList, ∀ b, d.body = some b 
 
 /-- `memRes` fails of `unitV`: the non-volatile `struct v` has volatile
 members. -/
-theorem unitV_not_memRes : ¬ ∀ q : QualType, q.ty = fF.type.ret.ty → q.quals.volatile = false →
-    ¬ VolIn unitV.composites q :=
-  fun h => h tTy rfl rfl (.member (i := 0) (mb := mem "a" vLongTy 0) rfl rfl (.here rfl) (.inl rfl))
+theorem unitV_not_memRes : ¬ MemResOK Target.x86_64_linux unitV := fun h =>
+  (h fF (List.mem_singleton_self _) fBody rfl retInMem_v).2.2.2 tTy rfl rfl
+    (.member (i := 0) (mb := mem "a" vLongTy 0) rfl rfl (.here rfl) (.inl rfl))
 
 /-- **A unit whose result has a volatile member is not `UnitsAt`**, by
 `memRes`: the rest of `UnitsAt` is not used. -/
 theorem not_unitsAt_vol {fl : Bool} : ¬ UnitsAt fl (linkOf unitV) := fun hU =>
-  unitV_not_memRes (hU.memRes unitV (List.mem_singleton_self _) fF (List.mem_singleton_self _) fBody rfl retInMem_v).2.2.2
+  unitV_not_memRes (hU.memRes unitV (List.mem_singleton_self _))
 
 /-! ### The forms of `return x;` -/
 
@@ -154,11 +161,44 @@ theorem retE_var {m : Mem} :
   retMemE_red (a := aT.bind "x" 2) (m := m) (m' := m) (.var rfl rfl) ⟨0, rfl⟩ (.kid (i := 0) rfl .here)
     (.localVar (by simp [Act.bind]))
 
+/-- `x`'s object, at block 2: 24 aligned bytes, byte `i` holding `i`. -/
+def xBlk : Block :=
+  { size := 24, align := 8, contents := fun i => .int (BitVec.ofNat 8 i), alive := true, addr := some 4096,
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .unit, ty := .unknown }
+def mX : Mem :=
+  { blocks := fun b => if b = 2 then some xBlk else none, next := 3, clock := 1, retMasks := [],
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, handoffViews := [] }
+def xBytes : List AByte := (List.range 24).map fun i => .int (BitVec.ofNat 8 i)
+
+theorem xBlk_bytes : Mem.getBytes xBlk 0 24 = xBytes := by decide
+
+/-- The third form loads `x`'s 24 bytes (`Red.loadAgg`), as they are in
+the object. -/
+theorem xLoad : Red ⟨linkOf unitT, aT.bind "x" 2⟩ (.op (.conv .lvalue xE false false []) tTy [.loc (.blk 2 0 .whole) []])
+    mX (.val (.agg xBytes) (aggBits 2 0 24 ++ aggTouches false 2 0 24)) (mX.commit (.blk 2 0 .whole) true) := by
+  rw [← xBlk_bytes]
+  refine .loadAgg (X := ⟨linkOf unitT, aT.bind "x" 2⟩) (e := xE) (fp := []) (c := 0) (n := 24) (al := 8) rfl
+    ((unitT_memRes fF (List.mem_singleton_self _) fBody rfl retInMem_t).2.2.2 tTy rfl rfl) rfl (by decide) (by decide)
+    (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl) fun _ _ => by simp [WriteClash]
+  simp only [Mem.locOf, Ptr.loc, (hc.1.1 2 xBlk rfl).2.2.2 4096 rfl]
+
+/-- The load takes the third form to the fourth, the value of `x`'s
+bytes (`retMemE_red`). -/
+theorem xLoad_form :
+    RetMemE (linkOf unitT) (aT.bind "x" 2) (.val (.agg xBytes) (aggBits 2 0 24 ++ aggTouches false 2 0 24)) :=
+  retMemE_red (retE_var (m := mX)) ⟨0, rfl⟩ .here xLoad
+
 /-! ### The return of the bytes -/
 
 def bs24 : List AByte := List.replicate 24 .undef
 
 theorem val_form : RetMemE (linkOf unitT) aT (.val (.agg bs24) []) := .val (n := 24) (by decide) rfl
+
+/-- 23 or 25 bytes are not the fourth form: the result is 24 bytes. -/
+theorem val_form_23 : ¬ RetMemE (linkOf unitT) aT (.val (.agg (List.replicate 23 .undef)) []) := by
+  intro h; cases h with | val hn hl => simp only [List.length_replicate] at hl; subst hl; cases hn
+theorem val_form_25 : ¬ RetMemE (linkOf unitT) aT (.val (.agg (List.replicate 25 .undef)) []) := by
+  intro h; cases h with | val hn hl => simp only [List.length_replicate] at hl; subst hl; cases hn
 
 /-- From the result's bytes, the only step is the return, of those bytes
 (`Step.retV`), or undefined behaviour. -/
@@ -170,6 +210,11 @@ theorem val_step {E : EnvSpec} {log : List Event} {k : Cont} {m : Mem} {l : Opti
   · obtain ⟨rfl, -⟩ := plug_val_inv (val_form.ok.plugRed hp)
     cases hred
   · cases he; exact .inr rfl
+
+/-- The return is a step (`Step.retV`). -/
+theorem val_retV {E : EnvSpec} {log : List Event} {k : Cont} {m : Mem} :
+    Step (linkOf unitT) E log (.expr (.val (.agg bs24) []) .ret k aT [] m) none (.ret (.agg bs24) k aT [] m) :=
+  .retV fun h => nomatch h
 
 /-- The returned bytes have the facts of the return clause (`RetMemOK`):
 24 of them, for a result laid out with size 24 and alignment 8. -/

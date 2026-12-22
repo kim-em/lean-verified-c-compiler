@@ -111,8 +111,8 @@ theorem body_good (hU : UnitsAt fl L) {m : Mem} (hact : ActOK L a m) (hP : L.uni
 /-! ### The outermost frame -/
 
 /-- The outermost frame of a `GoodK` continuation is the end of the
-function body, its blocks those of the parameters or the variadic
-areas (`vaBlocks`). -/
+function body, its blocks those of the parameters, the variadic areas
+(`vaBlocks`) or the result slot (`SlotBlock`). -/
 theorem GoodKAt.base : ∀ {B : List String} {k : Cont}, GoodKAt fl vo P a B k →
     ∃ bs, k.base = .endBlock bs .stop ∧ GoodKAt fl vo P a (pnames a.body) (.endBlock bs .stop) ∧
       ∀ b ∈ bs, (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b

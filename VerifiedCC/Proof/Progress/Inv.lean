@@ -32,7 +32,8 @@ first slice (`SInv`), from which `C.progress` follows:
   with the names in scope `B`, block names fresh for `B`, and the globals
   used by the unit, and every `goto` names a label of the function body;
   each `endBlock` of a continuation binds its names to its blocks, and
-  the outermost is the parameters' block (`GoodK` of `.stop` is false:
+  the outermost is the parameters' block, with the variadic areas and the
+  result slot (`SlotBlock`) (`GoodK` of `.stop` is false:
   a statement state reaches `.stop` only as the end of a `null` body,
   which `SInv` allows on its own), the base `keptPart` builds on;
 * **activations** (`ActOK`): every bound local's block exists, with the
@@ -359,10 +360,11 @@ def vaBlocks (a : Act) : List BlockId :=
   | some vf => [vf.reg, vf.ovf]
   | none => []
 
-/-- A block of the function's own scope that no name of the activation
-binds, in an activation with a result object: the result slot
-(`BindRes`, Quake Q5 C1b-ii-b), which `Step.callIn` allocates before the
-parameters. -/
+/-- A block that no name of the activation binds, in an activation with
+a result object (`Act.resDest`). The result slot (`BindRes`, Quake Q5
+C1b-ii-b), which `Step.callIn` allocates before the parameters, is one;
+that it is in the function's own scope is the caller's fact
+(`GoodKAt.base`). -/
 def SlotBlock (a : Act) (b : BlockId) : Prop := a.resDest.isSome ∧ ∀ x, a.locals x ≠ some b
 
 /-- A continuation of the activation `a`, with the names `B` in scope at
@@ -499,9 +501,10 @@ def RetMemOK (L : Linked) (a : Act) (v : Val) : Prop :=
 /-- The runtime expressions of `return x;` in an activation whose result
 is returned in memory (`Typed.retMem`), from its start to its value: the
 lvalue conversion of the local `x`, unfolded (`Red.unfold`), its operand
-designating the object (`Red.var`), and the object's bytes
-(`Red.loadAgg`), as many as the result type's size. The object's type is
-the result type, not volatile. -/
+designating the object (`Red.localVar`), and the object's bytes
+(`Red.loadAgg`), as many as the result type's size. The operand's
+annotated type is the result type, not volatile; the facts of the object
+itself are the load's (`Red.loadAgg`). -/
 inductive RetMemE (L : Linked) (a : Act) : RExpr → Prop
   | src {x xt xc xl cf fe rp t tc tl} : xt.ty = a.fn.type.ret.ty → xt.quals.volatile = false →
       RetMemE L a (.src (.mk (.conv .lvalue (.mk (.var (.local x)) xt xc xl) cf fe rp) t tc tl))
@@ -542,6 +545,18 @@ def IncomingOK (P : Program) : Prop :=
     Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
       Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type
 
+/-- The result facts of a unit's definitions that return their result in
+memory (`C.retInMem`) at the target `t`: a result type laid out
+(`LaidOut`), of a size and an alignment, with no volatile part in any
+non-volatile qualified version of it (`VolIn`). Their return
+(`Step.retOutMem`) and the lvalue conversion of `return x;`
+(`Red.loadAgg`) need these (`UnitsAt.memRes`). -/
+def MemResOK (t : Target) (P : Program) : Prop :=
+  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem t P.composites d.type.ret.ty = true →
+    LaidOut t P.composites d.type.ret.ty ∧ (objSize t P.composites d.type.ret.ty).isSome ∧
+      (objAlign t P.composites d.type.ret.ty).isSome ∧
+      ∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn P.composites q
+
 /-- The units: in the first slice, with the typing facts of `Typed` at
 the flag `fl` (`TypedAt`; the floats slice at `true`) and the scoping of
 `Scoped`, for the target of the slice. -/
@@ -559,18 +574,10 @@ structure UnitsAt (fl : Bool) (L : Linked) : Prop where
   /-- No definition returns its result in memory (`C.NoSret`; from the
   intake, until Quake Q5 PR C1b-ii-b's fourth PR). -/
   noSret : ∀ P ∈ L.units, C.NoSret P
-  /-- A definition whose result is returned in memory (`C.retInMem`) has
-  a result type laid out (`LaidOut`), of a size and an alignment, with no
-  volatile part in any qualified version of it that is not itself
-  volatile (`VolIn`): the facts its return (`Step.retOutMem`) and the
-  lvalue conversion of `return x;` (`Red.loadAgg`) need. From the intake
-  (vacuously, `C.NoSret`, until Quake Q5 PR C1b-ii-b's fourth PR, whose
-  admission checks them). -/
-  memRes : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b →
-    retInMem L.target P.composites d.type.ret.ty = true →
-      LaidOut L.target P.composites d.type.ret.ty ∧ (objSize L.target P.composites d.type.ret.ty).isSome ∧
-        (objAlign L.target P.composites d.type.ret.ty).isSome ∧
-        ∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn P.composites q
+  /-- The result facts of the definitions returning their result in
+  memory (`MemResOK`). From the intake (vacuously, `C.NoSret`, until
+  Quake Q5 PR C1b-ii-b's fourth PR, whose admission checks them). -/
+  memRes : ∀ P ∈ L.units, MemResOK L.target P
 
 /-- `UnitsAt` without the floats slice. -/
 abbrev Units := UnitsAt false

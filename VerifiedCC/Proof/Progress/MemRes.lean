@@ -64,12 +64,7 @@ theorem internal_retNotComp {e e' r' : RExpr} {fn : Ast.Expr} {args : Array Ast.
 
 /-- `UnitsAt.memRes` holds of units none of whose definitions returns its
 result in memory (`C.NoSret`). -/
-theorem memRes_of_noSret {P : Program} (h : C.NoSret P) :
-    ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem Target.x86_64_linux P.composites d.type.ret.ty = true →
-      LaidOut Target.x86_64_linux P.composites d.type.ret.ty ∧
-        (objSize Target.x86_64_linux P.composites d.type.ret.ty).isSome ∧
-        (objAlign Target.x86_64_linux P.composites d.type.ret.ty).isSome ∧
-        ∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn P.composites q := by
+theorem memRes_of_noSret {P : Program} (h : C.NoSret P) : MemResOK Target.x86_64_linux P := by
   intro d hd b hb hr
   rw [h d hd b hb] at hr
   cases hr
@@ -96,7 +91,8 @@ theorem getElem?_single_some {α : Type} {x y : α} {i : Nat} : [x][i]? = some y
   cases i <;> simp [eq_comm]
 
 /-- The runtime expressions `RetMemE` takes: a source operand, a value or
-a designator, under lvalue conversions of non-volatile objects. -/
+a designator, under lvalue conversions with non-volatile operand types.
+-/
 inductive RMOk : RExpr → Prop
   | src {X} : RMOk (.src X)
   | val {v fp} : RMOk (.val v fp)
@@ -144,7 +140,9 @@ theorem loadAgg_length {m m' : Mem} {n al : Nat} {p : Ptr} {b : BlockId} {off : 
 theorem accessOf_composite {T : Target} {q : QualType} {k : Nat} (h : q.ty = .composite k) : accessOf T q = none := by
   simp [accessOf, chunkOf, h]
 
-/-- Each step of a form of `RetMemE` is to the next form. -/
+/-- Each successful reduction (`Red`) of a form of `RetMemE` is to the
+next form. A full step can also go to undefined behaviour: `retMem_step`.
+-/
 theorem retMemE_red {e r r' e' : RExpr} {m m' : Mem} (hr : RetMemE L a e)
     (hc : ∃ c, a.fn.type.ret.ty = .composite c) (hp : Plug e r r' e') (hred : Red ⟨L, a⟩ r m r' m') :
     RetMemE L a e' := by

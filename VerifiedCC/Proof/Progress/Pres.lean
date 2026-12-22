@@ -100,8 +100,8 @@ theorem func_funType {T : Target} {p : Program} {d : FunctionDecl} {b : Function
       Bool.and_eq_true] at h <;>
     exact h.1.1.1.1.1.2.1
 
-/-- `func_funType`'s premise for a definition of the units, in the
-linked program's terms. -/
+/-- `func_funType`'s conclusion (`funTypeOk`) for a definition of the
+units, from its linked premise (`L.funDefIn`). -/
 theorem def_funType (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body))
     (hns : retInMem L.target (L.comps u) d.type.ret.ty = false ∨ d.type.variadic = true) :
@@ -307,7 +307,9 @@ theorem act_memRes (hU : UnitsAt fl L) {a : Act} {m : Mem} (h : ActOK L a m) (hs
   exact hU.memRes P (List.mem_of_getElem? hP) _ hd _ hbd hr.symm
 
 /-- The `.ret` clause of `SInvAt` for a return with value `v`, given
-that `v` fits the result object when there is one. -/
+that `v` is `.void` or has as many bytes as the result type's size when
+there is a result object. Whether that object is still valid is checked
+at the outgoing step (`Step.retOutMem`). -/
 theorem act_retClause (hU : UnitsAt fl L) {a : Act} {m : Mem} (h : ActOK L a m) {v : Val}
     (hv : ∀ n, objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n →
       v = .void ∨ ∃ bs, v = .agg bs ∧ bs.length = n) :
@@ -599,8 +601,10 @@ theorem GoodStepAt.initCtx (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List
     exact ⟨flt_access hk, (flt?_inv hk).2.2⟩
 
 /-- `SInvAt` with the full expression of an expression state good
-(`GR`): a state other than one of a statement expression at statement
-position before its statements (`SEAt`, `SInvAt.step`). -/
+(`GR`) and its context good (`GoodCAt`): a state other than one of a
+statement expression at statement position before its statements
+(`SEAt`, `SInvAt.step`) or of the return of a result in memory
+(`RetMemAt`), which can be `GR` without `GoodCAt`. -/
 def SInvGR (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
   | .expr e c k a stk m => MemOKAt fl vo L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧

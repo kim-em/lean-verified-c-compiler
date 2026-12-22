@@ -66,7 +66,8 @@ theorem ActOK.lt_next {a : Act} {m : Mem} (h : ActOK L a m) (hw : MInv m) :
   exact hw.lt_next hb
 
 /-- Binding fresh blocks to names (`AllocFacts`) keeps the result slot
-among the live scopes `bs` bound by no name (`SlotBlock`). -/
+bound by no name (`SlotBlock`), for each block of the live scopes
+`cur`. -/
 theorem slot_af {a a' : Act} {m m' : Mem} {names : List String} {bs cur : List BlockId}
     (af : CStep.AllocFacts L a m names a' m' bs) (hw : MInv m) (hsc : ScopesOK m cur) :
     ∀ b ∈ cur, SlotBlock a b → SlotBlock a' b := by

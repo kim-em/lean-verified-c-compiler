@@ -440,7 +440,9 @@ theorem GoodSlotAt.congr {a' : Act} {ty : QualType} {sl : InitSlot} (hb : a'.bod
   cases sl <;> exact GoodStepAt.congr hb h
 
 /-- `GoodK` depends on the activation only through its function, its
-variadic areas (`Act.va`) and the bindings of the names in scope. -/
+variadic areas (`Act.va`), the bindings of the names in scope, and the
+result slot: a block of the continuation's scopes that is `SlotBlock`
+stays so. -/
 theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (hv : a'.va = a.va) :
     ∀ {B : List String} {k : Cont}, (∀ x ∈ B, a'.locals x = a.locals x) →
       (∀ b ∈ k.scopes, SlotBlock a b → SlotBlock a' b) → GoodKAt fl vo P a B k → GoodKAt fl vo P a' B k
