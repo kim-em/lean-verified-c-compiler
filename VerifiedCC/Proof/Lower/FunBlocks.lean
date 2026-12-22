@@ -334,11 +334,11 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
     exact funBlocks_setBytes (funBlocks_commit (funBlocks_commit hp _ _) _ _)
       (by rw [commit_blocks, commit_blocks]; exact hb) _ _
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact funBlocks_store hs (funBlocks_conv hc₂ (funBlocks_conv hc₁ (funBlocks_loadV hl hp)))
-  | ptrCompound _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_load hl hp) _ _)
+  | ptrCompound _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_loadV hl hp) _ _)
   | incDec _ _ _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_loadV hl hp)
-  | ptrIncDec _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_load hl hp) _ _)
-  | vmPtrCompound _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_load hl hp) _ _)
-  | vmPtrIncDec _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_load hl hp) _ _)
+  | ptrIncDec _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_loadV hl hp) _ _)
+  | vmPtrCompound _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_loadV hl hp) _ _)
+  | vmPtrIncDec _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_loadV hl hp) _ _)
   | vlaBoundL _ _ _ _ _ _ hi => exact funBlocks_initialise hi hp
   | litStartAgg _ _ _ _ _ _ hb => exact funBlocks_setBytes hp hb _ _
   | litZero _ _ _ _ _ _ hb => exact funBlocks_setBytes hp hb _ _
