@@ -283,7 +283,8 @@ theorem weak_null_call_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk
     ¬ CallStep LNull E [] (.op callNullNode intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
   intro h
   cases h with
-  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn =>
+  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn
+    | placeRefused hp hv _ hn | externalMem hp hv _ hn | placeMemRefused hp hv _ hn =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -300,7 +301,8 @@ theorem null_callee_no_call (fn : Ast.Expr) (L : Linked) (E : EnvSpec) (c : Expr
     ¬ CallStep L E [] (.op (.call fn #[] voidFty false) intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
   intro h
   cases h with
-  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn =>
+  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn
+    | placeRefused hp hv _ hn | externalMem hp hv _ hn | placeMemRefused hp hv _ hn =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -2243,7 +2245,7 @@ takes a step (the end of a compound statement), keeping the resolution. -/
 theorem mix_closed_steps (E : EnvSpec) (ch : LinkChoice) (a : Act) (stk : List Frame) (m : Mem) :
     (closedLTSA E).step (LMix.resolveWith LinkEnv.plain ch, .run (.stmt .null (.seq [] .stop) a stk m) []) none
       (LMix.resolveWith LinkEnv.plain ch, .run (.stmt .null .stop a stk m) []) :=
-  ⟨rfl, .step .nullSeqEnd (by simp) (by simp) (by simp) (by simp)⟩
+  ⟨rfl, .step .nullSeqEnd (by simp) (by simp) (by simp) (by simp) (by simp)⟩
 
 /-- No step of either semantics changes the resolution: in particular
 none goes from the one calling the copy to the one calling the external

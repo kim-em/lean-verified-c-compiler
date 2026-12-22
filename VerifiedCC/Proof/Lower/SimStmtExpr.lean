@@ -31,23 +31,21 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
 /-- The step lemma of a call instruction ready in C (the calls of `stmtAt_reach`). -/
--- vol := false: generalised by c-2a-iii-2c
-def CallHAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def CallHAt (fl vo : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log i dst f sig args K a' stk' m' e c k a stk m l t'},
     MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
-    InvAt fl false ps (.expr e c k a stk m) → CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m →
+    InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m →
     Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t' →
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t'
 
 /-- `CallHAt` without the floats slice. -/
-abbrev CallH := CallHAt false
+abbrev CallH := CallHAt false false
 
 /-- **The target's step from a state matched to a C expression**: the
 expression match's, then the statements' after a hand-off. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem expr_dispatch (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
-    (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl false ps (.expr e c k a stk m))
+theorem expr_dispatch {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIHAt fl vo (F.EM ps us) ps us E n) {log i S K a' stk' m' e c k a stk m l t'}
+    (hms : MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hlt : CMeas (.expr e c k a stk m) < n) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.expr e c k a stk m, log) l t' := by
   rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩
@@ -69,14 +67,13 @@ theorem expr_dispatch (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : Ca
 /-- **C starts a full expression, the target stays**: C's silent step to
 the expression state, which matches the target's code; then the target's
 step from there. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem start_stay (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
-    (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' s₀ e c k a stk m l t' P X}
+theorem start_stay {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIHAt fl vo (F.EM ps us) ps us E n) {log i S K a' stk' m' s₀ e c k a stk m l t' P X}
     (hst : C.Step (srcL ps) E log s₀ none (.expr (.src e) c k a stk m)) (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (hs : StartAt fl (a'.ctx us) X e c k (cfg S K).1 (cfg S K).2)
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.expr (.src e) c k a stk m) < n) (hinv : InvAt fl false ps s₀)
+    (hlt : CMeas (.expr (.src e) c k a stk m) < n) (hinv : InvAt fl vo ps s₀)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : ReachAt fl (F.EM ps us) ps us E i (s₀, log) l t' := by
   have hinv' := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
   have hms : MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr (.src e) c k a stk m) :=
@@ -87,14 +84,13 @@ theorem cfg_eq_parts {S K} {L : List St} {B : Lc.Cont} (h : cfg S K = (L, B)) : 
   rw [h]; exact ⟨rfl, rfl⟩
 
 /-- **An expression statement.** -/
--- vol := false: generalised by c-2a-iii-2c
-theorem expr_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
-    (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' ex k a stk m l t' P X n₀ code r n₁ L B}
+theorem expr_run {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIHAt fl vo (F.EM ps us) ps us E n) {log i S K a' stk' m' ex k a stk m l t' P X n₀ code r n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
     (hl : LowRAt X.E fl ex n₀ code r n₁) (hk : LowKAt fl X k L B) (hc : cfg S K = (flatS (seqList code) ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt (.expr ex) k a stk m) ≤ n) (hinv : InvAt fl false ps (.stmt (.expr ex) k a stk m))
+    (hlt : CMeas (.stmt (.expr ex) k a stk m) ≤ n) (hinv : InvAt fl vo ps (.stmt (.expr ex) k a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt (.expr ex) k a stk m, log) l t' := by
   rw [(lowR_atoms hl).seqList] at hc
@@ -104,15 +100,14 @@ theorem expr_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt
   simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega
 
 /-- **The condition of `if`.** -/
--- vol := false: generalised by c-2a-iii-2c
-theorem ite_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
-    (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' cnd t e k a stk m l t' P X n₀ sc cv n₁ st n₂ se n₃ L B}
+theorem ite_run {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIHAt fl vo (F.EM ps us) ps us E n) {log i S K a' stk' m' cnd t e k a stk m l t' P X n₀ sc cv n₁ st n₂ se n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
     (hcs : CondSAt fl X cnd n₀ sc cv n₁) (ht : LowSAt fl X t n₁ st n₂) (he : LowSAt fl X e n₂ se n₃) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (flatS (.seq sc (.ite cv.2.2 st se)) ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt (.ite cnd t e) k a stk m) ≤ n) (hinv : InvAt fl false ps (.stmt (.ite cnd t e) k a stk m))
+    (hlt : CMeas (.stmt (.ite cnd t e) k a stk m) ≤ n) (hinv : InvAt fl vo ps (.stmt (.ite cnd t e) k a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt (.ite cnd t e) k a stk m, log) l t' := by
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
@@ -122,14 +117,13 @@ theorem ite_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt 
   simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega
 
 /-- **The value of `return`.** -/
--- vol := false: generalised by c-2a-iii-2c
-theorem retSome_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
-    (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' ex k a stk m l t' P X n₀ code r n₁ L B}
+theorem retSome_run {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIHAt fl vo (F.EM ps us) ps us E n) {log i S K a' stk' m' ex k a stk m l t' P X n₀ code r n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
     (hl : LowRAt X.E fl ex n₀ code r n₁) (hk : LowKAt fl X k L B) (hc : cfg S K = (flatS (.seq (seqList code) (.ret r)) ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt (.ret (some ex)) k a stk m) ≤ n) (hinv : InvAt fl false ps (.stmt (.ret (some ex)) k a stk m))
+    (hlt : CMeas (.stmt (.ret (some ex)) k a stk m) ≤ n) (hinv : InvAt fl vo ps (.stmt (.ret (some ex)) k a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt (.ret (some ex)) k a stk m, log) l t' := by
   rw [flatS, (lowR_atoms hl).seqList] at hc
@@ -140,15 +134,14 @@ theorem retSome_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : Call
 
 /-- **`switch`**: C starts the controlling expression, whose lowered
 code is followed by the lowered `switch`. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem switch_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
-    (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' ex body k a stk m l t' P X n₀ sc v n₁ b n₂ L B}
+theorem switch_run {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIHAt fl vo (F.EM ps us) ps us E n) {log i S K a' stk' m' ex body k a stk m l t' P X n₀ sc v n₁ b n₂ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
     (hv : SwVAt fl X ex n₀ sc v n₁) (hb : LowSAt fl X.switchBody body n₁ b n₂) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (flatS (.seq sc (.switch v.2.2 b)) ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt (.switch ex body) k a stk m) ≤ n) (hinv : InvAt fl false ps (.stmt (.switch ex body) k a stk m))
+    (hlt : CMeas (.stmt (.switch ex body) k a stk m) ≤ n) (hinv : InvAt fl vo ps (.stmt (.switch ex body) k a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt (.switch ex body) k a stk m, log) l t' := by
   cases hv with
@@ -193,14 +186,13 @@ theorem retNone_run {EM : EMatch} {log i S K a' stk' m' k a stk m l t' P X L B}
   exact reach_step .retNone (.ret (i := 0) hA hsc (retVal_void _) hstk hd hm)
 
 /-- **`while`**: the target enters its `loop`, C starts the condition. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem while_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) {log i S K a' stk' m' cnd body k a stk m l t' P X n₀ test n₁ b n₂ L B}
+theorem while_run {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) {log i S K a' stk' m' cnd body k a stk m l t' P X n₀ test n₁ b n₂ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
     (ht : TestSAt fl X cnd n₀ test n₁) (hb : LowSAt fl X.loopBody body n₁ b n₂) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (.loop (.seq test (.block b)) :: L, B))
     (hm : MemEq m m') (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hinv : InvAt fl false ps (.stmt (.while cnd body) k a stk m)) (hn : ¬ Stutter S K)
+    (hinv : InvAt fl vo ps (.stmt (.while cnd body) k a stk m)) (hn : ¬ Stutter S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt (.while cnd body) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
@@ -234,15 +226,14 @@ theorem doWhile_run {EM : EMatch} {log i S K a' stk' m' body cnd k a stk m l t' 
 
 /-- **`for` with a condition**: the target enters its `loop`, C starts
 the condition. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem forTest_run {fi : ForInit} (F : ExprFactsAt fl) (hS : SettingAt fl ps us)
+theorem forTest_run {vo : Bool} {fi : ForInit} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us)
     {log i S K a' stk' m' cnd step body k a stk m l t' P X n₀ test n₁ b n₂ st n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
     (ht : TestSAt fl X cnd n₀ test n₁) (hb : LowSAt fl X.loopBody body n₁ b n₂) (hst : LowStepAt fl X step n₂ st n₃)
     (hk : LowKAt fl X k L B) (hc : cfg S K = (.loop (.seq test (.seq (.block b) st)) :: L, B))
     (hm : MemEq m m') (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hinv : InvAt fl false ps (.stmt (.for (some cnd) step body fi) k a stk m)) (hn : ¬ Stutter S K)
+    (hinv : InvAt fl vo ps (.stmt (.for (some cnd) step body fi) k a stk m)) (hn : ¬ Stutter S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt (.for (some cnd) step body fi) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
@@ -330,14 +321,13 @@ around it** (`StRAt.ahead`): the next iteration of a `while` (the target's
 `skipLoop`, C's `nullWhile`) or of a `for` without a step (`nullFor`),
 or the condition of a `do` (`nullDo`) or the step of a `for`
 (`nullForStep`), which C starts while the target stays. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem null_ahead (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
-    (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' k a stk m l t' P X K₀}
+theorem null_ahead {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIHAt fl vo (F.EM ps us) ps us E n) {log i S K a' stk' m' k a stk m l t' P X K₀}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
     (hk : LowKAt fl X k [] (.block K₀)) (hlk : LoopK k) (hc : cfg S K = kflat K₀) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : InvAt fl false ps (.stmt .null k a stk m)) (hn : ¬ Stutter S K)
+    (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : InvAt fl vo ps (.stmt .null k a stk m)) (hn : ¬ Stutter S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt .null k a stk m, log) l t' := by
   generalize hL : ([] : List St) = L at hk

@@ -245,10 +245,28 @@ int f(const struct S *p) { return p != 0; }`, or `sizeof *p`). The
 semantics does not yet track `const` per member (docs/C-SEMANTICS.md,
 *Writability*): a store through a pointer to a `const` member would be
 defined there, though C17 6.7.3p6 makes it undefined. A semantics PR
-for per-member `const` lifts the refusal. Also `volatile` at any level
-(`tests/intake/reject/volatile.c`; `volatile void *` and `const volatile
-void *`: VoidPtrTests `voidptr_qualified`), `volatile` floating types
-among them (#1004). Since #870 `const` and `restrict` floating types are
+for per-member `const` lifts the refusal. Also `volatile` at any level,
+but for the volatile objects of static storage c-2c admits
+(docs/C-SEMANTICS.md, *Volatile accesses*, *What the intake admits*;
+tests/intake/accept/volatile-objects.c): pointers to volatile objects
+(`volatile void *` and `const volatile void *`: VoidPtrTests
+`voidptr_qualified`), and `volatile` floating types (#1004). The
+completeness limits of c-2c's first flip, each a refusal
+(`slice.volatile`, but `slice.align` for an alignment and `slice.type`
+for a pointer-to-volatile type; lifting tracked by #1370): automatic volatile
+objects and volatile parameters, and their initialisers
+(`Slice.checkLocal`, `Slice.compInitStep`); volatile objects of pointer
+type (`Slice.volObjTy`: one read after its pointee died, or assigned a
+dangling pointer, has no volatile access in the semantics, where C17
+completes it); volatile `_Bool` objects (`Slice.volObjTy`: C17 lets one
+be assigned an indeterminate `_Bool` read through an address, and the
+semantics has no volatile store for it); a member access rooted at a
+global with a volatile part (`Slice.checkVolMembers`); every use of a volatile
+array's decay other than indexing it, a whole expression statement, a
+`for`'s third expression or a statement's controlling expression,
+`(void)a`, `(a, 1)` and comparisons of it included
+(`Slice.ExprNode.volForbidden?`); and a read-modify-write (compound
+assignment, `++`, `--`) or `&` of an object with a volatile part. Since #870 `const` and `restrict` floating types are
 in, as the integer ones are (`Slice.QualType.flt?`, `elem?` and
 `object?` take `sliceQuals`); a `const` floating member is refused as
 every `const` member is.
@@ -438,7 +456,7 @@ expression, or on a path from its root through successive comma
 operands and casts to `void`, as in `(0, (void)(x = y));`, where
 a comma whose right operand is a structure assignment has the structure's type (6.5.17p2) and is refused by its type, `slice.type`, so `(0, x = y);` and `(void)(0, x = y);` are refused; with
 operands holding no store, call (whatever its body does), builtin (even
-a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.checkAggPlaced`,
+a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and one with a store in its hint is a statement expression, refused, #358): `Slice.checkAggPlaced`,
 so that no access is unsequenced with its whole store and no write with
 its whole read; other reads of its operands may be unsequenced with that
 read, as in C17 without conflict), of a
@@ -1479,32 +1497,94 @@ gcc), and `tests/intake/reject/variadic.c` and `va-end-bytes.c`,
 variadic definitions the intake admits, refused by `slice.expr` for
 their builtins.
 
-## Function pointers (fn-ptr F3a, F3b-i)
+## Function pointers (fn-ptr F3a, F3b-i, F3b-ii, F3c, F3d)
 
 The intake accepts pointers to function types (`Slice.Ty.fn`, with its
 parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
-prototyped, non-variadic function type with plain qualifiers whose
+prototyped function type (variadic too since F3d, below) with plain qualifiers whose
 result is `void` or a type of `Slice.Ty`'s integer-and-pointer family
 and whose parameters are unqualified types of that family: the integer
 types other than `__int128`, and pointers of the slice, through pointers
-and arrays, to an integer type, unqualified `float` or `double` (a
-pointer value: `double *`, `float (*)[4]`) or `void`, pointers to
+and arrays, to an integer type, `float` or `double` (a
+pointer value: `double *`, `float (*)[4]`; with the slice's pointee
+qualifiers, `sliceQuals`: `const double *`) or `void`, pointers to
 arrays among them (`int (*)[3]`; `Slice.plainQuals`; the frontend removes a parameter's
 qualifiers from its function type, C17 6.7.6.3p15), a pointer to such a
 function type included (since F3b-i), and pointers to structures and
 unions at any depth (since F3b-ii: `void (*)(struct point *)`), the
 function types naming an entry with a twin refused below.
-A `float` or `double` scalar is not of that family, even with the floats
-slice: a function-pointer type with a floating parameter or result, at
-any nesting level, is refused (`slice.type`; `double (*p)(double) = f;`),
-though a named function may have one. A function type's result is the
+Since F3c a parameter or result may also be `float` or `double` itself
+(`Slice.sigPart?`, recorded as `Ty.flt`: `float (*BigFloat)(float)`,
+`double (*)(double, int)`), unqualified as a parameter, at any nesting
+level; `long double` stays out. Such a pointer is a pointer value of the
+integer slice too. A call through it whose immediate pointee has a
+floating parameter or result passes a floating argument or returns a
+floating result (or both), so the call is checked at the floats slice's
+flag (`Slice.checkCallee`, `checkFunType`) and the integer slice refuses
+it; a floating type deeper down (`int (*g)(F)` with `F` a `float
+(*)(float)`) is a pointer argument, and the integer slice admits the
+call.
+A function type's result is the
 unqualified version of the declared one (C17 6.7.6.3p5), so `const int
 (*)(void)` and `int (*)(void)` are one type: assigning, passing or
 comparing one as the other needs no conversion, and a cast from one to
 the other is an identity cast.
-A call through one passes at most `Slice.maxCallArgs` (22) arguments,
-and `Bounds` caps every call's type at the same 22 INTEGER parameters
-(`Bounds.maxParams`, stack arguments since #776). Admitted:
+Since F3d the function type may be variadic (C17 6.7.6.3p9): its
+parameter list ends in `TyList.va` in place of `nil` (`TyList.vaEnd`),
+so `int (*)(int, ...)` and `int (*)(int)` are different types of the
+slice, as they are not compatible (6.7.6.3p15); `TyList` is the type of
+parameter lists only. A conversion between the two is C17's (6.3.2.3p8)
+and admitted, as between any two function pointer types of the slice; a
+call through the converted pointer is undefined (6.5.2.2p9). For a
+definition of the units the semantics has it so: `CallStep.internal`
+asks a non-variadic definition and a compatible call type, `internalVa`
+a variadic definition and a call type compatible with it
+(`SemTestsFnPtr.va_def_nonva_call_no_step`, `nonva_def_va_call_no_step`).
+For a function of the environment, once the callee resolves to its
+block (`CallStep.external`), the call type and every declaration of the
+function in the units are each checked against one definition type `t`
+(`ExtCallOK`; compatibility is not transitive, so not against each
+other): the type its contract gives, or else the environment's choice,
+fixed by the first call (`Mem.extDefs`). So a mismatched call to a
+foreign function with no contract type, no declaration and no earlier
+call is not caught, as for any call through a converted function
+pointer. A foreign function the units do not refer to has no block at
+all, a call through a pointer to it goes `wrong`, and a variadic one is
+no exception: that is c17-151's restriction (docs/C-SEMANTICS.md,
+[#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236)),
+whose disposition covers the variadic spelling F3d admits (a foreign
+`get` returning its private `static int target(int, ...)`, called as
+`get()(1, 2)`). A call through a pointer to
+a variadic function passes its trailing arguments as a direct variadic
+call does (`Slice.checkVaArgs`, for "a pointer to a variadic function":
+after the default argument promotions, 6.5.2.2p7, each of a scalar type
+of the slice or, with the floats flag, `double`, no structure or union,
+and at most 22 INTEGER and 8 SSE arguments counted apart over the call
+type, `Slice.callType`), besides the call's own bounds on its named
+parameters, below; the call's type and its signature are the direct
+call's (`Typed.callArity`, `Lower.sigOf?` of `Slice.callType`, `Sig.vaTys`,
+`%al` the exact number of vector registers used, where psABI §3.5.7
+asks an upper bound on it, of at most 8). The C
+semantics was already the direct call's: every call resolves its callee
+by its block, not its name (`CallStep.internalVa`). The environment
+calling a variadic definition of the units through a pointer the units
+passed out is the environment's violation, as calling it by name is
+(TRUST.md, *variadic-call-in*). Quake's `host_cmd.c` (`void
+(*print)(char *fmt, ...)`, chosen between `Con_Printf` and
+`SV_ClientPrintf` and called) needs it.
+A call through one passes at most `Slice.maxCallArgs` (22) arguments in
+all, whatever their classes, at most `Slice.maxSseArgs` (8) of them of
+class SSE (since F3c, all in `%xmm0`-`%xmm7`); through a variadic one
+(since F3d) these bound its named parameters, and the call as a whole
+has at most 22 INTEGER and 8 SSE arguments, counted apart; `Bounds` caps every
+call's type at 22 INTEGER parameters (`Bounds.maxParams`, stack
+arguments since #776) and 8 SSE ones, counted apart, so 22 `int`s and a
+`double`, all named, pass `Bounds` and are refused for a call through a
+pointer, while through a pointer to a variadic function whose 22
+parameters are named `int`s, a call passing 22 `int`s and one trailing
+`double` passes (`IntakeTests.fnptr_callee_va_classes`; a variadic
+prototype has a named parameter before its `...`, 6.7.6.3p9).
+Admitted:
 
 * a function designator decaying to its address, as a value (C17
   6.3.2.1p4): `int (*f)(int) = inc;`, `g = inc;`, `ops[i] = add;`, and a
@@ -1549,8 +1629,8 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   structure or union member holding one, read, assigned, called
   through, addressed and initialised (so a structure or union can hold a
   callback or an array of them, subject to the other member checks; a
-  member of a type outside the slice, such as a pointer to a variadic
-  function, leaves its structure or union in the slice, as F3a has it,
+  member of a type outside the slice, such as a pointer to a function
+  with a `long double` parameter (a variadic one until F3d), leaves its structure or union in the slice, as F3a has it,
   and is refused by type wherever it is used, at the node using it: the
   lvalue conversion of a read, the called pointer, the assignment, the
   `&`, an initialiser's value, `slice.type`; a
@@ -1672,10 +1752,9 @@ Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
 conversions between function pointers and integers (`slice.conv`). A
-pointer to a variadic function type is refused (`slice.type`, its
-message naming the variadic type, under fn-ptr: a call through it is a
-later fn-ptr stage), and one to an unprototyped function type too (its
-message naming that, under `functions`). A refused type does not hide
+pointer to an unprototyped function type is refused (`slice.type`, its
+message naming that, under `functions`); one to a variadic function type
+was until F3d. A refused type does not hide
 its operation's reason: arithmetic on, and a conversion from or to,
 such a pointer also report their own (`Slice.refusedOpWhy`). `&f` is
 in the slice since fn-ptr F3b-i: its own refusal is removed, and `&f`
@@ -1696,19 +1775,21 @@ condition the frontend folds: `static F p = ext ? impl : 0;` and `(&ext
 is `&ext ? impl : 0`: the slice admits `&ext` in the retained condition,
 and the scan sees only `impl`) (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
 docs/COMPLETENESS.md, CODE-MODELS.md §10; and, in `--check-image` of a
-shared object, whatever the units' code model). A non-PIE build refuses
+shared object, whatever the units' code model). A non-PIE link refuses
 a declared function's address (`[driver.fn-addr-nopie]`, CODE-MODELS.md
-§2, #859) in two separate places. A `-fno-pie` compile refuses the
-address of a function with external linkage the unit only declares,
-whether or not another unit defines it (`FnAddr.noPieRefusal`). A
-dynamically linked non-PIE executable's check (the delivery link's and
-`--check-image`'s) refuses, in its kept C units, the address of a
-function no kept lean-cc unit of the link defines with external linkage
-(`FnAddr.linkNoPieRefusal`; another compiler's object does not count), which catches `-fPIE` units linked
-`-no-pie` at a checked link. A link outside the check's scope (`-static`,
-`-z lazy`: `Build.uncheckedReason`) runs no check and so not this guard.
-It gets the driver's unchecked note, and `-fvcc-require-image-check`
-refuses it.
+§2, #859): a dynamically linked non-PIE executable's check (the
+delivery link's and `--check-image`'s), and the driver's own `-z lazy`
+link, which skips the linked-image comparison (over the units compiled
+there and the recorded units it replays, a definition counting only
+from a unit known to be in the image, where the image binds the name in
+the executable), refuse, in its C units, the
+address of a function no kept lean-cc unit of the link defines with
+external linkage (`FnAddr.linkNoPieRefusal`; another compiler's object
+does not count, nor does an inline definition alone), whatever the
+units' code model. Neither a `-fno-pie` nor a `-fPIE` compile refuses
+it (the PIC refusal above is another): for the same elaborated unit a
+`-fno-pie` compile emits the code a `-fPIE` one does, and cannot know what its link defines. An
+image with no dynamic segment (a static link) is not judged.
 
 `Typed`'s `isPtr` and `qIsPtr` are object and `void` pointers only (C17 6.3.2.3p1); `isFnPtrE` and
 `qIsFnPtr` are the function-pointer predicates. The semantics is
@@ -1731,7 +1812,92 @@ environment, also as a variadic argument), `tests/intake/accept-libc/qsort.c`, t
 `fnptr_slice_types`, `fnptr_conv`, `fnptr_sig`, `fnptr_addr_type` and
 `fnptr_member_ok`, LowerTests `typed_fnptr_conv_addr`, the driver's PIC
 refusal tests and the default-PIE `apply(&inc)` (tests/run.sh,
-*shared*), and the difftest's `+fnptr` (TESTING.md).
+*shared*), and the difftest's `+fnptr` (TESTING.md). F3c's: `fnptr-float.c`
+and `fnptr-float-env.c` (with its gcc component, both also at -O1),
+the IntakeTests theorems `fnptr_float_parts`, `fnptr_callee_sse` and `fnptr_callee_sse_mixed`
+(the SSE bound, the total bound across classes, and the integer slice's
+refusal of the call) and LowerTests `typed_fnptr_callee_sse`. F3d's:
+`fnptr-va.c` (variadic definitions of the unit through pointers, the
+callees reading their named parameters only, the varargs builtins being
+outside the slice) and `fnptr-va-env.c` (gcc's variadic functions,
+reading their trailing arguments with `va_arg`, through pointers the
+foreign side returns, chosen at run time and called with a format and
+its values, a `void` one too, Quake's `print`'s calling shape; the unit also calls
+each target directly, so that the linked model has its block,
+c17-151), both also at -O1; the IntakeTests
+theorems `fnptr_va_types`, `fnptr_va_vm` (the variably modified view),
+`fnptr_callee_va`, `fnptr_callee_va_more`, `fnptr_callee_va_classes`
+(the per-class bounds, named against trailing) and `fnptr_callee_va_msg`,
+LowerTests `typed_fnptr_callee_va` and the `callVaF` guards (`Sig.va` and
+`Sig.vaTys` of an indirect variadic call), and
+`SemTestsFnPtr.va_def_nonva_call_no_step` and `nonva_def_va_call_no_step`
+(no call step for the mismatch either way; that `Step.callUB` fires is
+#1386); the fixtures that used a variadic function type as the type
+outside the slice now use one with a `long double` parameter
+(`fnptr-member*.c`, `fnptr-sig-ldouble.c`, and the accept fixture
+`fnptr-member-out.c`).
+
+### Pointers to function types without a prototype (fn-ptr F3e)
+
+Since fn-ptr F3e the intake also takes a pointer to a function type
+without a prototype that lists no parameter types, `T (*)()` (C17
+6.7.6.3p14), whose result is the slice's. `Slice.Ty.fn` forgets the
+prototype: `T (*)()` has the slice type of `T (*)(void)`. A function type
+without a prototype whose `FunType.params` is not empty is refused as
+before: a synthetic form the checker refuses, which the frontend does not
+produce (it keeps an old-style definition's parameter declarations in
+its body, its type's list empty; C17 6.7.6.3p14-p15 distinguish an
+identifier list from a prototype's parameter type list). Such pointers convert to and from compatible prototyped ones
+(6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) is in the
+slice when it passes at most `Slice.maxCallArgs` arguments, each a
+pointer to an object type or to `void` (`Slice.unprotoIndirectOk`,
+`slice.call`), in addition to the ordinary checks of its expressions
+and their types (a `long double *` argument is still refused for its
+type, `slice.type`). C's check of the arguments against the callee's
+parameters then makes each parameter such a pointer too, so the IR's
+signature check holds (`Proof.Lower.call_sig_ptr`,
+`Proof.Common.extSigOK_of_extCallOK_ptr`). The call is also checked
+for twins (`slice.fnptr-twin`, decision 72) at the function type its
+arguments' types give it (`Slice.callTwin?`), by the intake and by the
+link check across units (`Driver.CLinkCheck.twinUnitsOK`), since the
+callee's type has no parameter types to inspect. Two completeness limits apply:
+
+* integer, floating and function pointer arguments are refused. C17
+  6.5.2.2p6 defines a call that passes an `int` for an old-style
+  definition's `unsigned int`, and the reverse, when the value is
+  representable in both types, and the IR's signatures record
+  signedness, so lifting this means relaxing that comparison (#1341);
+* a prototyped definition whose parameter's declared type has another
+  slice type than its function type's, from a nested function type's
+  prototype (`void g(void (*)(int)); void g(void (*cb)()) { }`,
+  compatible but of different slice types), is refused
+  (`Slice.checkProtoParams`, `slice.function`); `void g(void (*)(void));
+  void g(void (*cb)()) { }`, of one slice type, passes this check (and is
+  refused by the next one).
+
+A definition whose type may differ from its composite type is also
+refused, by decision 72 (`Slice.checkRedeclShape`, `slice.function`).
+The semantics checks a call (6.5.2.2p9) against the function's type
+merged over all its declarations, while C checks it against the type the
+function is defined with (the composite of the declarations visible
+there, 6.2.7p3-p4). Compatibility is not transitive across a type
+without a prototype: a call through `void (*)(void (**)(int))` to `static
+void f(void (**p)()) { }` is defined, and stays so in C after a later
+`static void f(void (**p)(void));`, but not against the merged type. The
+check refuses a prototyped definition whose parameter's declared type
+differs from the merged parameter in having a prototype at a nested
+function type, and a definition with another declaration whose result
+holds a pointer to a function (the defined result is not recorded).
+
+Quake's net_main.c keeps its poll procedures as `void (*procedure)()`.
+Its call `pp->procedure(pp->arg)` to a procedure defined `(void)` is
+undefined (6.5.2.2p6): C's argument check refuses it
+(`SemTestsFnPtr.extra_arg_not_ok`), so no call step makes it and it
+goes `wrong` (`Step.callUB`). Fixtures:
+`tests/intake/accept/fnptr-unproto.c` (with its foreign component) and
+`tests/intake/reject/fnptr-unproto-*.c`; IntakeTests
+`unproto_indirect_checked`, `unproto_ptr_slice`,
+`unproto_param_merge_checked` and `redecl_shape_checked`.
 
 ## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 
@@ -1744,7 +1910,9 @@ direct call of such a definition, the function's type (merged over its
 declarations) having no prototype (`Slice.checkFunction`,
 `Slice.unprotoCallOk`, `slice.call`), or a call with no argument
 through a declaration `T f();` of a function the unit does not define
-(below). A call of a definition in the caller's unit must pass as many
+(below), or, since fn-ptr F3e, a call through a pointer to a type
+without a prototype with pointer arguments (above). A direct call of a
+definition in the caller's unit must pass as many
 arguments as the definition has parameters, each of a type (after the
 default argument promotions, which the frontend applies) compatible with
 its parameter's declared type (`C.funCompat` of the call's type,
@@ -1805,10 +1973,18 @@ lowered at `T (void)`, the signature of its call type, and the
 declaration as a variadic one with no fixed parameter
 (`Lower.declVariadic`), which fixes only the result, so another unit's
 prototype `T (void)` and the image check's contract (`ImageCheck.protosOf`,
-arity 0) agree with it. An evaluated expression that keeps the
-function's address, a pointer to its type without a prototype, is
-refused by the pointer-type checks (`slice.type`, `unproto-addr.c` and,
-through unary `&`, `unproto-addr-amp.c`). A program in which one unit
+arity 0) agree with it. The function's address, taken anywhere but as
+a direct callee (decayed, through unary `&`, in a static initialiser),
+is refused (`Slice.unprotoDeclAddr`, `slice.function`, `unproto-addr.c`
+and `unproto-addr-amp.c`): since fn-ptr F3e (#1356) a pointer to a type
+without a prototype is a slice type, and a call through it may pass
+arguments. The declaration leaves the parameters open (C17
+6.7.6.3p14), while the image check's contract asserts arity 0, which
+only the unit's own direct calls bear out (with only `void ping();`,
+`void (*gp)() = ping; gp(&x)` is defined for a foreign `void ping(int
+*)`). The refusal covers the addresses the unit takes; a pointer to the
+same function that foreign code supplies is outside it, a gap of the
+image check's inference filed separately. A program in which one unit
 calls an external `f` through `int f();` and another through `int
 f(int)`, the environment defining `f` as `int f(int x)`, gets two
 contracts and the image check refuses it, a completeness limit: C17
@@ -2035,8 +2211,8 @@ refusals:
   `malloc`, `warn_unused_result`, `alloc_size`, `alloc_align`; and
   `copy`) in a piece with a `noreturn` attribute, a `_Noreturn` or the
   name of a function with the flag (which of the two GCC ignores depends
-  on their order and positions; a parameter or member of that name
-  counts too);
+  on their order and positions; a member, or a parameter of a
+  declaration that is not a definition, of that name counts too);
 * a GNU `noreturn` in a piece with `typedef` or a parenthesised pointer
   declarator, where it can be in a type position;
 * (over the elaborated unit's names) a function with the flag whose name
@@ -2066,6 +2242,21 @@ refusals:
   `__typeof__`, `__typeof__(f)`, a parenthesised declarator `(f)` and
   the name used as a value are all refused, conservatively, the scan
   not telling these forms apart;
+* in the conflict check and the bare-name check (not the built-in
+  table, which is over the elaborated unit's names), an identifier that
+  the elaborated unit resolves to a parameter or automatic object of a
+  function definition, shadowing the function (`void g(int *abort) { *abort = 1;
+  }`, as nauty's `naugroup.c` writes), is not the function's name
+  (`NoreturnAttr.blockObjectPositions`): its file and offset
+  (`SrcPos.offset`, which identify a token occurrence in the unit) are
+  those of the object's declarator or of an expression naming it, the
+  offset is not 0, and no other identifier of that spelling has them.
+  Every other identifier of the name still counts, whatever it denotes
+  (the scan classifies conservatively; it does not resolve names): a name in the specifiers before
+  the shadowing declarator (`__typeof__(abort) *abort`), one after the
+  object's scope ends, a member, a block-scope `static` or `extern`
+  declaration, a use the elaborated unit does not keep, and an
+  identifier at offset 0 (the first token of a file, `#line` included);
 * (over the built-in preprocessor's feature queries) a query whose
   answer can differ from GCC's and select a promise or a conflict GCC
   does not see the same way: every `__has_attribute`,

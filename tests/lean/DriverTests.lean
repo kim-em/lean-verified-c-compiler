@@ -1471,6 +1471,47 @@ int orig(void);
 __typeof__(orig) *p;" ["f"]) []
   trivial
 
+/-- The lines of the `noreturn` refusals of `src`, as `noreturnLines`,
+with `blockPos` the offsets (in `test.c`) of the identifiers the unit
+resolves to a parameter or automatic object. -/
+def noreturnLinesShadowed (src : String) (nr : List String) (blockPos : List Nat) : List Nat :=
+  (NoreturnAttr.noreturnAttrsIn .default "test.c" src nr (blockPos := Std.HashSet.ofList (blockPos.map ("test.c", ·)))).map
+    (·.1.line)
+
+/-- An identifier of a function with the flag listed as resolved to a
+parameter or automatic object (by its file and offset, unique among the
+name's identifiers, the offset not 0) is not counted by the bare-name
+check or the conflict check; every other identifier of the name is
+counted, whatever it denotes. -/
+theorem noreturn_shadowed : True := by
+  -- The parameter and its use (offsets 12 and 22) are not `abort`; the
+  -- address at offset 45 is.
+  run_tac expectEq (noreturnLinesShadowed "void g(int *abort) { *abort = 1; }
+int *q = &abort;" ["abort"] [12, 22]) [2]
+  run_tac expectEq (noreturnLinesShadowed "void g(int *abort) { *abort = 1; }
+int *q = &abort;" ["abort"] []) [1, 1, 2]
+  -- Only the occurrences listed: the use at 22 still counts.
+  run_tac expectEq (noreturnLinesShadowed "void g(int *abort) { *abort = 1; }" ["abort"] [12]) [1]
+  -- The conflict check: a parameter named so does not make the
+  -- declaration one of the function.
+  run_tac expectEq (noreturnLinesShadowed "__attribute__((pure)) int g(int abort) { return abort; }" ["abort"] [32, 48]) []
+  run_tac expectEq (noreturnLinesShadowed "__attribute__((pure)) int g(int abort) { return abort; }" ["abort"] []) [1, 1, 1]
+  -- Offset 0 is never taken as resolved.
+  run_tac expectEq (noreturnLinesShadowed "abort;" ["abort"] [0]) [1]
+  -- The key is the file and the offset: a listed offset of another file
+  -- does not exempt this one's token.
+  run_tac expectEq ((NoreturnAttr.noreturnAttrsIn .default "test.c" "void g(int *abort) { *abort = 1; }" ["abort"]
+    (blockPos := Std.HashSet.ofList [("other.c", 12), ("other.c", 22)])).map (·.1.line)) [1, 1]
+  -- Two identifiers of the name at one listed file and offset: neither is
+  -- exempt (synthetic tokens; the lexer gives each occurrence its own).
+  run_tac expectEq (let t : LeanCFrontend.Syntax.Token :=
+      { kind := .ident "abort", pos := { file := "t.c", line := 1, col := 1, offset := 5 } }
+    (NoreturnAttr.scan #[t, t] ["abort"] (Std.HashSet.ofList [("t.c", 5)])).length) 2
+  run_tac expectEq (let t : LeanCFrontend.Syntax.Token :=
+      { kind := .ident "abort", pos := { file := "t.c", line := 1, col := 1, offset := 5 } }
+    (NoreturnAttr.scan #[t] ["abort"] (Std.HashSet.ofList [("t.c", 5)])).length) 0
+  trivial
+
 /-- The queries of `noreturn_queries`. -/
 def noreturnQueries : List String :=
   ["__has_attribute(pure)", "__has_attribute(__pure__)", "__has_c_attribute(gnu::pure)",
@@ -1752,8 +1793,7 @@ def gnuFoldAt (pre e : String) : Option (Option (String × Nat × Nat)) :=
   some ((GnuFold.defectIn d "test.c" src p).map fun (c, q) =>
     ((match c with
       | .alignofFunction => "alignof-function"
-      | .alignofAssign => "alignof-assign"
-      | .stmtExprAttr => "stmt-expr-attr"), q.line, q.col))
+      | .alignofAssign => "alignof-assign"), q.line, q.col))
 
 /-- `gnuFoldAt`'s code for each operand of `es`. -/
 def gnuFolds (pre : String) (es : List String) : List (Option (Option String)) :=
@@ -1778,15 +1818,20 @@ def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *f
 
 /-- Issue #980, `driver.alignof-function`: GNU `__alignof__` of an
 expression that may designate a function declared `aligned` above 1
-(GCC: the function's alignment; the pinned frontend: 1) is refused,
+(which the frontend at `a467f1b8` folded to 1, where GCC gives the
+function's alignment; the pinned frontend still applies an `aligned`
+inside a parenthesised declarator, which GCC ignores, #1417,
+lean-c-frontend#543) is refused,
 through parentheses, `*&`, `*`, a zero offset, `__extension__`,
 `_Generic` and an integer-cast offset (`*((int)0 + g)`); the rvalues
 (`&g`, `g()`, `0, g`, `g + 0`), an indirection through a cast to a
 pointer to a type spelled with keywords (`*(char *)g`, GCC's 1), a type
 name, and a function with no `aligned` above 1 are not. Each value was
 compared with GCC 11's. `*(0, g)` is right (1) but refused. An operand
-with a cast to a function pointer type (`*(void (*)(void))g`, `*(F *)g`)
-is refused by the pinned frontend itself (`unsupported.alignof-expr`). -/
+with a cast of the aligned `g` to a function pointer type
+(`*(void (*)(void))g`, `*(F *)g`), whose readings give different
+values, is refused by the pinned frontend itself
+(`unsupported.alignof-expr`). -/
 theorem gnu_fold_alignof_function : True := by
   run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(g)", "__alignof__ g", "__alignof__((g))",
     "__alignof__(*&g)", "__alignof__(*g)", "__alignof__(**g)", "__alignof__(*&*&g)",
@@ -1817,18 +1862,24 @@ theorem gnu_fold_alignof_function : True := by
     "__alignof__(__typeof__(g))", "__alignof__(void (void))", "sizeof(g)",
     "__alignof__(__extension__ (void *)g)", "__alignof__(__extension__ (long)0, g)",
     "__alignof__(*(__extension__ (char *)g))", "__alignof__(*__extension__ (char *)g)"] none) true
+  -- An `aligned` inside a parenthesised declarator (GCC 14: 1 and 2).
+  run_tac expectEq (gnuFoldAll "void (__attribute__((aligned(32))) g)(void);" ["__alignof__(g)",
+    "__alignof__(*g) + __alignof__(*&g)"] (some "alignof-function")) true
   -- Located at the `__alignof__`.
   run_tac expectEq (gnuFoldAt gfPre1 "__alignof__(g)") (some (some ("alignof-function", 6, 25)))
   trivial
 
 /-- Issue #980, `driver.alignof-assign`: GNU `__alignof__` of an
-indirection through a cast of an assignment's result (GCC: the alignment
-of the assigned pointer's target, 8; the pinned frontend: that of the
-indirection's type) is refused, for `=`, `+=` and `-=`, through further
+indirection through a cast of an assignment's result (which the frontend
+at `a467f1b8` folded to the indirection type's alignment, where GCC gives
+the assigned pointer's target's, 8; the pinned frontend still folds a
+compound assignment whose offset has a side effect to 8, where GCC gives
+1: `*(char *)(p += (i = 0))`, #1417) is refused, for `=`, `+=` and `-=`, through further
 casts, `&*`, a zero offset, a subscript either way round, `__extension__`
 `_Generic` and `__real__`; with no cast (`*(p = q)`), under `__imag__`, with no assignment
 (`*(char *)p`), as an rvalue, through a call's argument or a builtin's,
-or for `p++`, it is not. Each value was compared with GCC 11's.
+or for `p++`, it is not. Each value was compared with GCC 11's (the
+side-effect offsets with GCC 14's).
 `*(long *)(p = q)` and `*(char *)(l = 8)` are right but refused: the scan
 does not see the types. -/
 theorem gnu_fold_alignof_assign : True := by
@@ -1847,7 +1898,8 @@ theorem gnu_fold_alignof_assign : True := by
     "__alignof__ (* __extension__ (char *) &*(p = q))",
     "({ typedef char *T; __alignof__(*(T) &*(p = q)); })",
     "({ typedef char *T; __alignof__ * (T) &*(p = q); })",
-    "({ typedef char *T; __alignof__ * (T) __extension__ (p = q); })"] (some "alignof-assign")) true
+    "({ typedef char *T; __alignof__ * (T) __extension__ (p = q); })",
+    "__alignof__(*(char *)(p += (l = 0)))", "__alignof__(*(char *)(p -= (l = 0)))"] (some "alignof-assign")) true
   run_tac expectEq (gnuFoldAll gfPre2 ["__alignof__(*(p = q))", "__alignof__(*(char *)p)",
     "__alignof__((char *)(p = q))", "__alignof__(*(char *)(p = q) + 0)", "__alignof__(p = q)",
     "__alignof__(*(char *)fn(p = q))", "__alignof__(*(p = (long *)x))", "__alignof__(*(char *)(p++))",
@@ -1859,24 +1911,18 @@ theorem gnu_fold_alignof_assign : True := by
   run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
   trivial
 
--- `GnuFold.Scan.linkageKw` takes the keyword token `extKw` lexes to,
--- and not the other storage classes.
-#guard (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c"
-    (extKw ++ " static typedef int")).1.toList.filterMap (fun t => match t.kind with
-      | .kw k => some (GnuFold.Scan.linkageKw k) | _ => none) == [true, false, false, false]
-
 /-- Issue #1135, `driver.stmt-expr-decl` retired: a statement expression
 whose last block item is a declaration GCC skips (a typedef, a tag
 declaration, a function's, also through a function typedef or `typeof`,
-one with the storage class of external linkage), after an expression
+an object declaration that defines no object), after an expression
 statement, in the operand of `sizeof`, an alignof, `typeof` or
 `_Generic`, which the frontend at `a467f1b8` typed `void`, is no
 longer refused: the pinned frontend gives it GCC's type (each value
 compared with GCC 11's and 14's, #1135's probe;
-tests/intake/driver-accept/stmt-expr-decl.c runs them). Nor is any of the
-shapes the scan admitted before, nor one ending in an attribute
-statement after such a declaration (`void` for both; not
-`driver.stmt-expr-attr`'s). -/
+tests/intake/driver-accept/stmt-expr-decl.c runs representative ones).
+Nor is any of the shapes the scan admitted before, nor one ending in a
+`fallthrough` attribute statement after such a declaration (`void` for
+both). -/
 theorem gnu_fold_stmt_expr_decl : True := by
   run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; typedef int T; }))",
     "sizeof ({ 1L; typedef int T; })", "sizeof (({ 1L; struct S; }))", "sizeof (({ 1L; int g(void); }))",
@@ -1910,23 +1956,23 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; F *g; }))", "sizeof (({ 1L; L y; }))", "sizeof (({ 1L; _Atomic L y; }))",
     "sizeof (({ 1L; _Atomic(L) y; }))"] none) true
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some none)
-  -- A declaration-only operand before an attribute witness: the scan
-  -- still reaches the second, under `driver.stmt-expr-attr`.
+  -- A declaration-only operand before a trailing attribute statement:
+  -- neither is refused since `driver.stmt-expr-attr`'s retirement.
   run_tac expectEq (gnuFoldAt "" ("sizeof (({ 1L; typedef int T; })) + " ++
-    "sizeof (({ 1L; __attribute__((fallthrough)); }))")) (some (some ("stmt-expr-attr", 2, 69)))
+    "sizeof (({ 1L; __attribute__((fallthrough)); }))")) (some none)
   trivial
 
-/-- Issue #997, `driver.stmt-expr-attr`: a statement expression that ends
-in a GNU attribute statement (past null statements, static assertions
-and further attribute statements), after an expression statement, in the
-operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC 14: `void`;
-the pinned frontend: the expression's type) is refused; with the
-attribute statement first, with no attribute statement, or with a
-declaration or a compound statement before the attribute statement (both
-`void`), it is not. Each value was compared with GCC 14's. An ignored attribute
-(`unused`, or an empty `__attribute__(())`), a `char` expression, a
-labelled attribute statement and one nested in an enclosing statement
-expression's discarded item are right but refused. -/
+/-- Issue #1135, `driver.stmt-expr-attr` (#997) retired: a statement
+expression that ends in a `fallthrough` or GNU `assume` attribute
+statement (past null statements, static assertions and further
+attribute statements), after an expression statement, in the operand of
+`sizeof`, an alignof, `typeof` or `_Generic`, which the frontend at
+`a467f1b8` typed as the expression, is no longer refused: the pinned
+frontend types it `void`, as GCC 14 does (#1135's probe;
+tests/intake/driver-accept/stmt-expr-attr.c checks representative
+values). An attribute GCC ignores there (`unused`, an empty list) is a
+null statement, and the expression keeps its type, in both. Nor is any
+of the shapes the scan admitted before refused. -/
 theorem gnu_fold_stmt_expr_attr : True := by
   run_tac expectEq (gnuFoldAll "" ["sizeof (({ 1L; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; __attribute__((__fallthrough__)); }))", "sizeof (({ 1L; __attribute__((assume(1))); }))",
@@ -1941,7 +1987,7 @@ theorem gnu_fold_stmt_expr_attr : True := by
     "sizeof (__extension__ ({ 1L; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; __attribute__(()); }))",
     "sizeof (({ 1L; __attribute__((fallthrough));\n#pragma GCC diagnostic push\n}))",
-    "sizeof (({ ({ 1L; __attribute__((fallthrough)); }); 2; }))"] (some "stmt-expr-attr")) true
+    "sizeof (({ ({ 1L; __attribute__((fallthrough)); }); 2; }))"] none) true
   -- The frontend rejects an attribute statement after `__extension__`.
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __extension__ __attribute__((fallthrough)); }))") none
   -- A compound literal in an unbraced control body does not end the
@@ -1953,11 +1999,12 @@ theorem gnu_fold_stmt_expr_attr : True := by
     "sizeof (({ 1L; switch (p) (struct S){1}.x; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; if (p) ((struct S){1}).x; __attribute__((fallthrough)); }))"] none) true
   run_tac expectEq (gnuFoldAll "int p;" ["sizeof (({ 1L; if (p) L: { } 1L; __attribute__((fallthrough)); }))",
-    "sizeof (({ 1L; if (p) { } 1L; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+    "sizeof (({ 1L; if (p) { } 1L; __attribute__((fallthrough)); }))"] none) true
   -- Through unary prefix operators; and a last item that may be a
-  -- declaration through a typedef name (right, but refused).
+  -- declaration through a typedef name (which the scan refused, though
+  -- its value was right).
   run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" [
-    "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+    "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] none) true
   -- A statement expression ending in an attribute statement has type
   -- `void` in the pinned frontend (lean-c-frontend#457), as in GCC, so its
   -- indirection is refused before the scan.
@@ -1970,7 +2017,7 @@ theorem gnu_fold_stmt_expr_attr : True := by
   -- `void` in the pinned frontend (lean-c-frontend#457), as in GCC, so the
   -- product is refused before the scan.
   run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "long x;\nint main(void) { return sizeof x * ({ 1L; __attribute__((fallthrough)); }); }\n") ["expr.type"]
-  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some (some ("stmt-expr-attr", 2, 33)))
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some none)
   trivial
 
 /-- Issue #62: in C23 a cast to `typeof(true)` (and `typeof_unqual`, and
@@ -2011,8 +2058,10 @@ def alignofCommaCols (src : String) : List Nat :=
   (AlignofComma.alignofCommasIn ({} : LeanCFrontend.Options).dialect "test.c" src).map (·.col)
 
 /-- GNU `__alignof__` of an expression with a comma is refused
-(`driver.alignof-comma`, PR #978 review round 3): the pinned frontend
-folds `__alignof__(*(char *)(tick(), p))` to 8, GCC's value is 1. The
+(`driver.alignof-comma`, PR #978 review round 3): the frontend at
+`a467f1b8` folded `__alignof__(*(char *)(tick(), p))` to 8, GCC's value
+is 1, and the pinned one still folds `((int){0}, p)` and `p += (i++, 0)`
+there to 8 (#1417). The
 guard is broader than the defect, and stops where the operand ends. -/
 theorem alignof_comma_scan : True := by
   run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)(tick(), p));") [9]
@@ -3038,6 +3087,12 @@ def flexLinked (n : Nat) : VerifiedCC.C.Linked :=
 #guard (let L := CLinkCheck.linkedOf [(flexProfile 3, (elabUnit? "int x;").get!), (flexProfile 2, (elabUnit? "int y;").get!)]
   ((L.profile 0).flexArrays, (L.profile 1).flexArrays, (L.profile 2).flexArrays)) == (3, 2, 0)
 
+/-- Whether the units are refused at the link with a problem naming `pat`. -/
+def linkMsg? (srcs : List String) (pat : String) : Option Bool :=
+  (srcs.mapM elabUnit?).map fun ps => match linkProblem ps with
+    | some m => (m.splitOn pat).length > 1
+    | none => false
+
 /-- A list of `struct node`, returned by `head`, and a unit following its
 `next` pointer, with `struct node` at another index of its table (after
 `struct other`), the member named `m`. -/
@@ -3118,6 +3173,21 @@ theorem link_twins : True := by
   run_tac do expectEq (links? [← linkUnit "twin-plain-a", ← linkUnit "twin-call"]) (some false)
   run_tac do expectEq (links? [← linkUnit "twin-get",
     "struct S { int a; }; int (*get_f(void))(void); int g(struct S *s) { return ((int (*)(struct S *))get_f())(s); }"]) (some true)
+  -- A call through a pointer to a function type without a prototype
+  -- (fn-ptr F3e), whose arguments' types (`Slice.callType`) name the
+  -- unit's twin while the callee's type names none: refused; the same
+  -- call with twin-get.c's own `struct S`, linked. With twin-plain-a.c,
+  -- whose `struct S` no function type names, the call is the only site:
+  -- refused there (`linkMsg?`), and linked without the argument.
+  run_tac do expectEq (links? [← linkUnit "twin-get",
+    "struct S { long b; }; int (*get_f(void))(void); int g(void) { struct S s = { 0 }; return ((int (*)())get_f())(&s); }"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "twin-get",
+    "struct S { int a; }; int (*get_f(void))(void); int g(void) { struct S s = { 0 }; return ((int (*)())get_f())(&s); }"]) (some true)
+  run_tac do expectEq (linkMsg? [← linkUnit "twin-plain-a",
+    "struct S { long b; }; int g(int (*p)()) { struct S s = { 0 }; return p(&s); }"]
+    "the function type that a call through a pointer to a function type without a prototype is checked at") (some true)
+  run_tac do expectEq (links? [← linkUnit "twin-plain-a",
+    "struct S { long b; }; int g(int (*p)()) { struct S s = { 0 }; return p() + (int)s.b; }"]) (some true)
   run_tac expectEq (links? ["typedef struct { int n; char d[]; } A; A *pa; int ga(void) { return pa != 0; }",
     "typedef struct { int n; char d[8]; } B; B b = { 1 }; int ga(void); int gb(void) { return b.n + ga(); }"]) (some true)
   -- Untagged twins of other member types (`ldiv_t`- and `lldiv_t`-shaped);
@@ -6719,12 +6789,13 @@ designator's line; in an automatic object's initialiser, at the
 designator's line; and in a defined global's initialiser, at the
 object's line. `firstDeclaredAddr` finds a function the unit only
 declares, `firstExternalAddr` any with external linkage, and neither a
-`static` one. A PIC compile refuses any such address, and a non-PIE
-compile one of a declared-only function; with neither, nothing is
-refused. A link into a non-PIE executable refuses a declared-only
-address unless a unit of the link defines the function with external
-linkage (a `static` definition of the name is another function, C17
-6.2.2p2-3); a shared object's units refuse any such address. -/
+`static` one. A PIC compile refuses any such address; any other
+compile, a non-PIE one included, refuses none. A link into a non-PIE
+executable refuses a declared-only address unless a unit of the link
+defines the function with external linkage (a `static` definition of the
+name is another function, C17 6.2.2p2-3, and an inline definition alone,
+6.7.4p7, emits no symbol, so it defines none); a shared object's units
+refuse any such address. -/
 theorem fn_addr_scans : True := by
   run_tac do
     let some call := fnAddrUnit "int g(void);\nint f(void) { return g(); }" | throwError "call"
@@ -6733,6 +6804,7 @@ theorem fn_addr_scans : True := by
     let some stat := fnAddrUnit "static int h(void) { return 0; }\nint (*q)(void) =\n  h;" | throwError "stat"
     let some defn := fnAddrUnit "int g(void) { return 0; }\nint f(void) {\n  int (*p)(void) =\n    g;\n  return p();\n}" | throwError "defn"
     let some statDef := fnAddrUnit "static int g(void) { return 0; }\nint h(void) { return g(); }" | throwError "statDef"
+    let some inl := fnAddrUnit "inline int g(void) { return 0; }\nint (*p)(void) =\n  g;" | throwError "inl"
     let some mixed := fnAddrUnit "int g(void) { return 0; }\nint k(void);\nint (*p)(void) =\n  g;\nint (*q)(void) =\n  k;" | throwError "mixed"
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr call), fnAddrAt (FnAddr.firstExternalAddr call)) (none, none)
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr arg), fnAddrAt (FnAddr.firstExternalAddr arg)) (some ("g", 4), some ("g", 4))
@@ -6742,15 +6814,24 @@ theorem fn_addr_scans : True := by
     expectEq ((FnAddr.linkNoPieRefusal [decl]).isSome, (FnAddr.linkNoPieRefusal [decl, defn]).isSome,
       (FnAddr.linkNoPieRefusal [decl, statDef]).isSome) (true, false, true)
     expectEq ((FnAddr.picRefusal false defn).isSome, (FnAddr.picRefusal true defn).isSome, (FnAddr.picRefusal true stat).isSome) (false, true, false)
-    expectEq ((FnAddr.noPieRefusal true defn).isSome, (FnAddr.noPieRefusal true decl).isSome, (FnAddr.noPieRefusal false decl).isSome) (false, true, false)
+    expectEq ((FnAddr.addrRefusal false decl).isSome, (FnAddr.addrRefusal false defn).isSome, (FnAddr.addrRefusal true decl).isSome) (false, false, true)
+    -- An inline definition alone defines no symbol: its unit's address of
+    -- the function, and another unit's, are refused unless a unit defines
+    -- it externally.
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr inl), (FnAddr.linkNoPieRefusal [inl]).isSome,
+      (FnAddr.linkNoPieRefusal [decl, inl]).isSome, (FnAddr.linkNoPieRefusal [inl, defn]).isSome) (some ("g", 2), true, true, false)
     expectEq ((FnAddr.sharedRefusal [defn]).isSome, (FnAddr.sharedRefusal [stat, statDef]).isSome) (true, false)
+    -- A definition the image does not bind in the executable (`bound`,
+    -- `CheckImage.dynBound`) does not count; only declared names are judged.
+    expectEq ((FnAddr.linkNoPieRefusal [decl] [defn] (· != "g")).isSome,
+      (FnAddr.linkNoPieRefusal [decl] [defn] (· != "h")).isSome,
+      (FnAddr.linkNoPieRefusal [defn] [defn] (fun _ => false)).isSome) (true, false, false)
     -- The first address of a declared-only function, after a defined one's.
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr mixed), fnAddrAt (FnAddr.firstExternalAddr mixed)) (some ("k", 5), some ("g", 3))
     -- A later unit's address is found too.
     expectEq ((FnAddr.linkNoPieRefusal [statDef, decl]).isSome, (FnAddr.sharedRefusal [stat, defn]).isSome) (true, true)
     -- Each refusal's code, function and line.
     expectEq (fnAddrRefusalIs (FnAddr.picRefusal true defn) "fn-addr-pic" "g" 4,
-      fnAddrRefusalIs (FnAddr.noPieRefusal true decl) "fn-addr-nopie" "g" 2,
       fnAddrRefusalIs (FnAddr.linkNoPieRefusal [statDef, decl]) "fn-addr-nopie" "g" 2,
-      fnAddrRefusalIs (FnAddr.sharedRefusal [stat, defn]) "fn-addr-pic" "g" 4) (true, true, true, true)
+      fnAddrRefusalIs (FnAddr.sharedRefusal [stat, defn]) "fn-addr-pic" "g" 4) (true, true, true)
   trivial

@@ -97,14 +97,16 @@ def directOf : Ast.Expr → Option String
   | _ => none
 
 /-- A call through a pointer to a function (fn-ptr F3a) is through a
-prototyped type (`Slice.unprotoCallOk` of a callee that is not a named
-function). -/
+prototyped type, or (fn-ptr F3e) through one without a prototype that
+`Slice.unprotoIndirectOk` takes (`Slice.unprotoCallOk` of a callee that
+is not a named function). -/
 theorem unprotoCallOk_indirect {fs fn fty args} (h : Frontend.Slice.unprotoCallOk fs fn fty args = true)
-    (hd : directOf fn = none) : fty.prototyped = true := by
+    (hd : directOf fn = none) :
+    fty.prototyped = true ∨ Frontend.Slice.unprotoIndirectOk fty args = true := by
   unfold Frontend.Slice.unprotoCallOk at h
   split at h
   · simp [directOf] at hd
-  · exact h
+  · simpa using h
 
 /-- A structure the lowering of an assignment copies (`rvalueNode`): one
 the slice assigns (`Slice.copyOk`), of size `sz`. -/
@@ -122,7 +124,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   | alignofType {fl t v e ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
       LowRAt X fl (.mk (.alignofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
   | load {fl e ty c l n code a n₁ t al cf fe rp} : LowLAt X fl e n code a n₁ → styOf? X.T ty.ty fl = some t →
-      C.alignOf X.T e.ty.ty = some al →
+      C.alignOf X.T e.ty.ty = some al → e.ty.quals.volatile = false →
       LowRAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | arrayDecay {fl e ty c l n code a n₁ cf fe rp} : LowLAt X fl e n code a n₁ →
@@ -249,7 +251,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   | addrOf {fl e ty c l n code a n₁} : LowLAt X fl e n code a n₁ →
       LowRAt X fl (.mk (.addrOf e) ty c l) n code (some ⟨.ptr, a⟩) n₁
   | assign {fl lv rv ty c l n cl a n₁ t cr v n₂ al} : LowLAt X fl lv n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
-      LowRAt X fl rv n₁ cr (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al →
+      LowRAt X fl rv n₁ cr (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al → lv.ty.quals.volatile = false →
       LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
   /-- A structure assignment `lv = e` (`e` under its lvalue conversion,
   `Red.loadAgg`, then `Red.assignAgg`): the two addresses, then the `copy`

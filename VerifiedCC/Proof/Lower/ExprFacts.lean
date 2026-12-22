@@ -61,16 +61,17 @@ def ObjsPos (ps : List Program) [Profiles ps] : Prop :=
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
       C.objSize Target.x86_64_linux ((srcL ps).comps u) v.type.ty = some n → 0 < n
 
-/-- The setting of `Lower.correct`, at the flag `fl` of the lowering:
-the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with
-its facts at the flag, and link: the progress invariant's facts of the
-units (`Progress.UnitsAt fl`, of `TypedAt fl`), the definitions'
+/-- The setting of `Lower.correct`, at the flag `fl` of the lowering
+and the flag `vo` of volatile lvalues: the units `ps` lower to `us`
+(`lowerAt fl · vo`), are of the first slice with its facts at the flags,
+and link: the progress invariant's facts of the units
+(`Progress.UnitsAt fl vo`, of `Typed.checkAt fl · false vo`), the definitions'
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
-structure SettingAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
-  lower : ps.mapM (lowerAt fl) = .ok us
-  units : Progress.UnitsAt fl (srcL ps)
+structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
+  lower : ps.mapM (lowerAt fl · vo) = .ok us
+  units : Progress.UnitsAt fl vo (srcL ps)
   defs : DefsOKAt fl ps
   rets : RetsOKAt fl ps
   objs : ObjsPos ps
@@ -79,7 +80,7 @@ structure SettingAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.
   novol : ObjsNoVol ps
 
 /-- `SettingAt` without the floats slice. -/
-abbrev Setting := SettingAt false
+abbrev Setting := SettingAt false false
 
 /-- **The ways a statement starts a full expression**, with the code
 the lowering runs for the expression, its use and the C continuation,
@@ -254,20 +255,19 @@ abbrev CallReady := CallReadyAt false
 def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
 
 /-- **What the assembly takes of the expression match**, of the lowering
-at the flag `fl` (`SettingAt fl`, `MSAt`, `InvAt fl`). -/
--- vol := false: generalised by c-2a-iii-2c
+at the flag `fl` (`SettingAt fl vo`, `MSAt`, `InvAt fl vo`, at the setting's `vo`). -/
 structure ExprFactsAt (fl : Bool) where
   /-- The expression match, for the C units `ps` and their lowerings `us`. -/
   EM : List Program → List Lc.Unit → EMatch
   resumesExt : ∀ ps us, ResumesExt (EM ps us)
   resumesInt : ∀ ps us, ResumesInt (EM ps us)
   /-- A full expression C starts matches its lowered code. -/
-  start : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {P X e c k code B a a' stk m mL}, ActRAt fl ps us P a a' →
-    X.E = (funcCtx Target.x86_64_linux P a.body).E → InvAt fl false ps (.expr (.src e) c k a stk m) →
+  start : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {P X e c k code B a a' stk m mL}, ActRAt fl ps us P a a' →
+    X.E = (funcCtx Target.x86_64_linux P a.body).E → InvAt fl vo ps (.expr (.src e) c k a stk m) →
     StartAt fl (a'.ctx us) X e c k code B → MemEq m mL → (EM ps us).cur X (.src e) c k a m mL code B a'
   /-- **The expression-step theorem.** -/
-  step : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
-    MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvAt fl false ps (.expr e c k a stk m) →
+  step : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
+    MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvAt fl vo ps (.expr e c k a stk m) →
     NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     ReachAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
@@ -275,13 +275,13 @@ structure ExprFactsAt (fl : Bool) where
   any, is `StOK` (`CodeOK`: an `exit` leaves an enclosing construct, a
   `scope`'s slots are declared), for the target's progress
   (`rel_progress`). -/
-  codeOK : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
+  codeOK : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C, or the call is the
   continuation's and C hands off to the statements. -/
-  call : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
+  call : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MSAt (EM ps us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
-    InvAt fl false ps (.expr e c k a stk m) → CallReadyAt fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+    InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')
 
 /-- `ExprFactsAt` without the floats slice. -/

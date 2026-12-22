@@ -134,14 +134,19 @@ it passes its arguments `args` as (`Slice.callType`: `fty`'s, or for a
 variadic `fty` or one without a prototype, extended by the trailing
 arguments, all of them without a prototype), its trailing arguments' C
 types aside (`Sig.vaTys`); or an indirect call (fn-ptr F3a) at the
-signature of a call type with at most `Slice.maxCallArgs` parameters
-(`Typed.calleeCompat`), its trailing arguments' C types aside too. A
-direct call's type is `Typed.funTypeOk` at the volatile flag `vol` of
-the typing its expression was lowered at. -/
+signature, with floating types (fn-ptr F3c), of a call type (for a
+variadic `fty`, since fn-ptr F3d, extended by the trailing arguments)
+with at most `Slice.maxCallArgs` parameters of class INTEGER and
+`Slice.maxSseArgs` of class SSE (`Typed.calleeCompat`, and
+`Typed.callArity` for a variadic one), its trailing arguments' C types
+and the variadic mark aside too (`Sig.vaTys`, `Sig.va`). A call's type is `Typed.funTypeOk` with floats at the volatile flag
+`vol` of the typing its expression was lowered at. -/
 def CallGood (P : Ast.Program) (S : List String) (i : IR.Instr) (vol : Bool := false) : Prop :=
   match i with
-  | .call _ (.indirect _) sig _ => ∃ fty args, sigOf? Target.x86_64_linux (Slice.callType fty args) = some { sig with vaTys := [], va := false } ∧
-      (Slice.callType fty args).params.length ≤ Slice.maxCallArgs
+  | .call _ (.indirect _) sig _ => ∃ fty args, sigOf? Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
+      Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
+      Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs ∧
+      Typed.funTypeOk (Slice.callType fty args) true vol = true
   | .call dst (.direct g) sig _ => ∃ s ln d fty args, g = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
       Slice.CallDefOK d fty args ∧ sigOf? Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
@@ -253,81 +258,49 @@ theorem calleeCompat_of {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : Str
   · exact ⟨_, ‹_›, h, Slice.callDefOK_of hu ‹_›⟩
   · cases h
 
-/-- A call through a pointer to a function (fn-ptr F3a) is through a
-non-variadic type with at most `Slice.maxCallArgs` parameters. -/
+/-- A call through a pointer to a function (fn-ptr F3a, F3c) is through a
+type with at most `Slice.maxCallArgs` named parameters, at most
+`Slice.maxSseArgs` of them of class SSE; since fn-ptr F3d the type may
+be variadic. -/
 theorem calleeCompat_indirect {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr}
     (h : Typed.calleeCompat Y fty fn = true) (hd : directOf fn = none) :
-    fty.variadic = false ∧ fty.params.length ≤ Slice.maxCallArgs ∧ (Typed.fnPtrTo fty).isSome = true := by
+    fty.params.length ≤ Slice.maxCallArgs ∧ Slice.sseCount fty.params ≤ Slice.maxSseArgs := by
   unfold Typed.calleeCompat at h
   split at h
   · simp [directOf] at hd
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    refine ⟨?_, h.2, h.1.1⟩
-    obtain ⟨r, ps, v, p⟩ := fty
-    have h1 := h.1.1
-    cases v
-    · rfl
-    · exfalso
-      simp [Typed.fnPtrTo, Slice.CType.slice?] at h1
+    exact ⟨h.1.2, h.2⟩
 
-/-- The parameters of a function type of the slice (`Slice.QualType.sliceParams?`)
-are not of floating type. -/
-theorem sliceParams_notFloat : ∀ {ps : List QualType} {ts : Slice.TyList},
-    Slice.QualType.sliceParams? ps = some ts → ∀ q ∈ ps, ∀ k, q.ty ≠ .float k
-  | [], _, _ => by simp
-  | q :: qs, ts, h => by
-    simp only [Slice.QualType.sliceParams?] at h
-    cases hq : Slice.QualType.slice? q with
-    | none => simp [hq] at h
-    | some t =>
-      cases hqs : Slice.QualType.sliceParams? qs with
-      | none => simp [hq, hqs] at h
-      | some ts' =>
-        intro q' hq'
-        rcases List.mem_cons.1 hq' with rfl | hq'
-        · exact slice_not_float hq
-        · exact sliceParams_notFloat hqs q' hq'
-
-/-- The result type of a function type of the slice (`Slice.fnRet?`) is
-not of floating type. -/
-theorem fnRet_notFloat {r : QualType} {t : Slice.Ty} (h : Slice.fnRet? r (Slice.QualType.slice? r) = some t) :
-    ∀ k, r.ty ≠ .float k := by
-  intro k hk
-  obtain ⟨c, q, w⟩ := r
-  simp only [QualType.ty] at hk; subst hk
-  simp [Slice.fnRet?, Slice.QualType.slice?, Slice.CType.slice?] at h
-
-/-- The type a call through a pointer to a function goes through
-(`Typed.fnPtrTo`) has no parameter or result of floating type. -/
-theorem fnPtrTo_notFloat {fty : FunType} (h : (Typed.fnPtrTo fty).isSome = true) :
-    (∀ q ∈ fty.params, ∀ k, q.ty ≠ .float k) ∧ ∀ k, fty.ret.ty ≠ .float k := by
-  obtain ⟨r, ps, v, p⟩ := fty
-  cases hr : Slice.fnRet? r (Slice.QualType.slice? r) with
-  | none => simp [Typed.fnPtrTo, Slice.CType.slice?, hr] at h
-  | some r' =>
-    cases hp : Slice.QualType.sliceParams? ps with
-    | none => simp [Typed.fnPtrTo, Slice.CType.slice?, hr, hp] at h
-    | some ps' => exact ⟨sliceParams_notFloat hp, fnRet_notFloat hr⟩
-
-/-- A signature of a function type with no parameter or result of
-floating type is the same at either flag. -/
-theorem sigOf?_unflagNF {T : Target} {f : FunType} (hp : ∀ q ∈ f.params, ∀ k, q.ty ≠ .float k)
-    (hr : ∀ k, f.ret.ty ≠ .float k) {fl : Bool} : sigOf? T f fl = sigOf? T f := by
-  cases fl
-  · rfl
-  have key : ∀ l : List QualType, (∀ q ∈ l, ∀ k, q.ty ≠ .float k) →
-      l.mapM (fun q => styOf? T q.ty true) = l.mapM (fun q => styOf? T q.ty) := by
-    intro l hl
-    induction l with
-    | nil => rfl
-    | cons q qs ih =>
-      simp only [List.mapM_cons, styOf?_true (hl q (by simp)), ih fun q' hq' => hl q' (by simp [hq'])]
-  unfold sigOf?
-  rw [key _ hp]
-  generalize f.ret.ty = t at hr ⊢
-  cases t with
-  | void => rfl
-  | _ => simp only [styOf?_true hr]
+/-- The bounds of a call through a pointer to a function at its call type
+(`Slice.callType`): for a non-variadic prototyped type, the type's own
+(`calleeCompat_indirect`); for a variadic one (fn-ptr F3d), the
+per-class counts `Typed.callArity` asks; for one without a prototype
+(fn-ptr F3e), the arguments' types, pointers (`Slice.unprotoIndirectOk`),
+at most `Slice.maxCallArgs` of them and none of class SSE. -/
+theorem indirect_callType_bounds {fty : FunType} {args : Array Ast.Expr}
+    (hn : fty.params.length ≤ Slice.maxCallArgs) (hs : Slice.sseCount fty.params ≤ Slice.maxSseArgs)
+    (hpro : fty.prototyped = true ∨ Slice.unprotoIndirectOk fty args = true) (ha : Typed.callArity fty args = true) :
+    Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
+      Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs := by
+  cases hp : fty.prototyped
+  · obtain ⟨-, hn₀, hsz, hpa⟩ := Slice.unprotoIndirectOk_facts (hpro.resolve_left (by simp [hp]))
+    rw [Slice.callType_params_unproto hp hn₀]
+    have hnone : ∀ a ∈ args.toList, Slice.sseTy a.ty = false := fun a h => by
+      obtain ⟨t, q, w, he, -⟩ := hpa a h
+      obtain ⟨n, ⟨c, qs, w'⟩, cat, l⟩ := a
+      simp only [Ast.Expr.ty, QualType.ty] at he
+      subst he
+      rfl
+    have h0 : Slice.sseCount (args.toList.map (·.ty)) = 0 := by
+      simp only [Slice.sseCount, List.length_eq_zero_iff, List.filter_eq_nil_iff, List.mem_map]
+      rintro _ ⟨a, ha', rfl⟩
+      simp [hnone a ha']
+    refine ⟨Nat.le_trans (List.length_filter_le _ _) (by simpa using hsz), by rw [h0]; exact Nat.zero_le _⟩
+  cases hv : fty.variadic
+  · rw [Slice.callType_of_not_variadic hv hp]
+    exact ⟨Nat.le_trans (List.length_filter_le _ _) hn, hs⟩
+  · simp only [Typed.callArity, hv, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at ha
+    exact ha.2
 
 /-! ### Small relations -/
 
@@ -464,7 +437,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     exact CodeGood.cons ⟨h1.2, trivial⟩ (CodeGood.cons ⟨⟨trivial, by simp⟩, trivial⟩
       (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩ CodeGood.nil))
   case load =>
-    intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal ih ht hr
+    intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ ih ht hr
     have := ih (by typed_op ht) hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2, trivial⟩), RGood.temp⟩
   case arrayDecay =>
@@ -512,7 +485,12 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case builtin =>
     intro fl b e ty c l n code w s v n₁ r _ _ hR hb ih ht hr
-    have := ih (by typed_op ht)
+    have hnv : b ≠ .vaStart ∧ b ≠ .vaEnd := by
+      constructor <;> rintro rfl <;> simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hb
+    have := ih (by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩
+      · rw [node'_bit hnv] at h'; simp only [Bool.and_eq_true] at h'; exact h'.1
+      · simp +decide [Typed.nodeF] at h')
       (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
     exact ⟨this.1.append (CodeGood.one ⟨esyms_bitExpr hb this.2.get, trivial⟩), RGood.temp⟩
   case overflow =>
@@ -639,7 +617,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     have := ih (by typed_op ht) hr
     exact ⟨this.1, RGood.of this.2⟩
   case assign =>
-    intro fl lv rv ty c l n cl a n₁ t cr v n₂ al hL hs hR hal ihl ihr ht hr
+    intro fl lv rv ty c l n cl a n₁ t cr v n₂ al hL hs hR hal _ ihl ihr ht hr
     obtain ⟨g₁, g₂⟩ := expr_assignScalar ht (styOf?_noComp hs)
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := ihl g₁ (fun s hs => hr s (.inl hs))
@@ -702,15 +680,13 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
             hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hret.symm, hn.1.1.2, funTypeOk_atTrue hn.1.1.1.1.2⟩
     | indirect p =>
       obtain ⟨hp, hd⟩ := hcl
-      obtain ⟨hv, hn', hnf⟩ := calleeCompat_indirect hcm.1 hd
+      obtain ⟨hn', hns⟩ := calleeCompat_indirect hcm.1 hd
       have hpro := unprotoCallOk_indirect hcm.2 hd
-      have hsig' : sigOf? X.T (Slice.callType fty args) = some sig := by
-        rw [Slice.callType_of_not_variadic hv hpro] at hsig ⊢
-        obtain ⟨hpf, hrf⟩ := fnPtrTo_notFloat hnf
-        rw [← sigOf?_unflagNF hpf hrf]; exact hsig
+      have hb := indirect_callType_bounds hn' hns hpro hn.1.1.2
       first
         | exact ⟨hp, h2.2⟩
-        | exact ⟨fty, args, hT ▸ sigOf?_call hsig' _ _, by rw [Slice.callType_of_not_variadic hv hpro]; exact hn'⟩
+        | exact ⟨fty, args, hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hb.1, hb.2,
+            funTypeOk_atTrue hn.1.1.1.1.2⟩
   case callVal =>
     intro fl fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
     have hn := (expr_node ht).resolve_right (by rintro ⟨-, h'⟩; simp [Typed.nodeF] at h')
@@ -730,15 +706,13 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
             hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hret.symm, hn.1.1.2, funTypeOk_atTrue hn.1.1.1.1.2⟩
     | indirect p =>
       obtain ⟨hp, hd⟩ := hcl
-      obtain ⟨hv, hn', hnf⟩ := calleeCompat_indirect hcm.1 hd
+      obtain ⟨hn', hns⟩ := calleeCompat_indirect hcm.1 hd
       have hpro := unprotoCallOk_indirect hcm.2 hd
-      have hsig' : sigOf? X.T (Slice.callType fty args) = some sig := by
-        rw [Slice.callType_of_not_variadic hv hpro] at hsig ⊢
-        obtain ⟨hpf, hrf⟩ := fnPtrTo_notFloat hnf
-        rw [← sigOf?_unflagNF hpf hrf]; exact hsig
+      have hb := indirect_callType_bounds hn' hns hpro hn.1.1.2
       first
         | exact ⟨hp, h2.2⟩
-        | exact ⟨fty, args, hT ▸ sigOf?_call hsig' _ _, by rw [Slice.callType_of_not_variadic hv hpro]; exact hn'⟩
+        | exact ⟨fty, args, hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hb.1, hb.2,
+            funTypeOk_atTrue hn.1.1.1.1.2⟩
   case fconst32 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fconst64 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fltConv =>
@@ -922,9 +896,9 @@ theorem condS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P)
     have h2 := condR_good (vo := vo) hC h1.2.get
     exact ⟨CodeGood.seq (h1.1.append h2.1), h2.2⟩
 
-theorem testS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} (hX : X.E = E)
-    {c n t n'} (h : TestSAt fl X c n t n') (ht : Typed.expr Y c fl = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
-    t.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
+theorem testS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} (hX : X.E = E)
+    {c n t n'} (h : TestSAt fl X c n t n') (ht : Typed.expr Y c fl false vo = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
+    t.Every (IGood E.P S vo) (CGood E.P S) (RGood E.P S) := by
   cases h with
   | mk hc =>
     have := condS_good hT hY hX hc ht hr
@@ -935,17 +909,17 @@ theorem stmtArrRefs_toList (a : Array Ast.Stmt) : C.stmtArrRefs a = C.stmtListRe
 
 /-- **The lowered code of a `Typed` statement** names only good symbols
 and makes only good calls, at either flag `fl`. -/
-theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} {st n st' n'}
+theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} {st n st' n'}
     (h : LowSAt fl X st n st' n') :
-    X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →
-      st'.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
+    X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl false vo = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →
+      st'.Every (IGood E.P S vo) (CGood E.P S) (RGood E.P S) := by
   apply LowSAt.rec
-    (motive_1 := fun X st _ st' _ _ => X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl = true →
-      (∀ x ∈ C.stmtRefs st, x ∈ S) → st'.Every (IGood E.P S) (CGood E.P S) (RGood E.P S))
-    (motive_2 := fun X step _ st _ _ => X.E = E → (∀ e, step = some e → Typed.expr Y e fl = true) →
-      (∀ x ∈ C.optRefs step, x ∈ S) → st.Every (IGood E.P S) (CGood E.P S) (RGood E.P S))
-    (motive_3 := fun X ss _ sts _ _ => X.E = E → X.vars = Y.vars → Typed.stmtList Y ret ss fl = true →
-      (∀ x ∈ C.stmtListRefs ss, x ∈ S) → CodeGood E.P S sts) (t := h)
+    (motive_1 := fun X st _ st' _ _ => X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl false vo = true →
+      (∀ x ∈ C.stmtRefs st, x ∈ S) → st'.Every (IGood E.P S vo) (CGood E.P S) (RGood E.P S))
+    (motive_2 := fun X step _ st _ _ => X.E = E → (∀ e, step = some e → Typed.expr Y e fl false vo = true) →
+      (∀ x ∈ C.optRefs step, x ∈ S) → st.Every (IGood E.P S vo) (CGood E.P S) (RGood E.P S))
+    (motive_3 := fun X ss _ sts _ _ => X.E = E → X.vars = Y.vars → Typed.stmtList Y ret ss fl false vo = true →
+      (∀ x ∈ C.stmtListRefs ss, x ∈ S) → CodeGood E.P S sts vo) (t := h)
   case expr =>
     intro X e n code r n₁ hR hE _ ht hr
     subst hE

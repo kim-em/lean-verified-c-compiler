@@ -187,11 +187,10 @@ theorem elem_ne_fn {q : QualType} {r : Slice.Ty} {ps : Slice.TyList} :
     · rcases ctype_slice h with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
     · cases h
 
-/-- A slice type is a pointer to a function exactly when its slice type
-is one (`Slice.Ty.isFnPtr`, fn-ptr F3a). -/
-theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    isFnPtr q.ty = τ.isFnPtr := by
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+/-- A slice `CType` is a pointer to a function exactly when its slice
+type is one (`Slice.Ty.isFnPtr`, fn-ptr F3a). -/
+theorem isFnPtr_ctypeSlice {t : CType} {τ : Slice.Ty} (ht : Slice.CType.slice? t = some τ) :
+    isFnPtr t = τ.isFnPtr := by
   rcases ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   · rfl
   · rcases ptr_slice ht with ⟨c, qs', w', rfl, h'⟩ | ⟨qs', w', rfl, h'⟩ | ⟨τ'', h1, h'⟩ | ⟨f, qs', w', r, ps, rfl, h'⟩
@@ -206,6 +205,13 @@ theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? 
       | _ =>
         cases t'' <;> first | rfl | exact absurd rfl (hnf _)
     · cases h'; rfl
+
+/-- A slice type is a pointer to a function exactly when its slice type
+is one (`Slice.Ty.isFnPtr`, fn-ptr F3a). -/
+theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
+    isFnPtr q.ty = τ.isFnPtr := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  exact isFnPtr_ctypeSlice ht
 
 /-- A type holding no pointer to a function (`Slice.CType.fnPtrHeld`)
 is no pointer to a function. -/
@@ -489,6 +495,15 @@ theorem slice_ptr {q : QualType} (h : Typed.qIsPtr q = true) : ∃ τ, Slice.Qua
 theorem slice_void {q : QualType} (h : Slice.isVoidTy q = true) : Slice.QualType.slice? q = none := by
   obtain ⟨t, qs, w⟩ := q
   cases t <;> simp_all [Slice.isVoidTy, Slice.QualType.slice?, Slice.CType.slice?]
+
+/-- `Typed`'s arm for a one-operand builtin other than `va_start` and
+`va_end` (varargs-defs PR 1b): a byte swap or bit count
+(`Typed.bitBuiltinOk`). -/
+theorem node'_bit {X : Typed.Ctx} {ty : QualType} {b : Builtin} {e : Ast.Expr} {nm : String} {fe fl vla vo : Bool}
+    (hb : b ≠ .vaStart ∧ b ≠ .vaEnd) :
+    Typed.node' X ty (.builtin b ⟨[e]⟩ nm fe) fl vla vo = (Typed.expr X e fl vla vo &&
+      Typed.bitBuiltinOk b (Typed.tyOf e vo) (match vo with | false => Slice.QualType.slice? ty | true => Slice.QualType.sliceV? ty)) := by
+  cases b <;> first | exact absurd rfl hb.1 | exact absurd rfl hb.2 | (simp only [Typed.node']; done) | rfl
 
 /-- The value of a lowered expression of type `ty`: if `ty` is a slice
 type, a value of its lowered type. -/

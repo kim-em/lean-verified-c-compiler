@@ -1378,9 +1378,8 @@ for t in explicit:-fPIE:-pie default:: ; do
     pass "shared: a $n PIE build takes the address of an external function, checked, linked and run"
   else fail "shared: $n PIE build of fa-init.c: $(head -3 "$shd/err")"; fi
 done
-# The default PIE compile, told from a non-PIE one: fa-cross.c only
-# declares inc, whose address a non-PIE compile refuses (fn-ptr F3a's
-# eighth review); fa-def.c defines it.
+# The default PIE compile: fa-cross.c only declares inc, whose address
+# the link resolves to fa-def.c's definition (fn-ptr F3a's eighth review).
 printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
 rm -f "$shd/fa-pie2"
 if fp -pie scc -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-pie2" 2>"$shd/err" \
@@ -1402,11 +1401,11 @@ else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/er
 # refused by the driver (Driver.FnAddr, fn-addr-nopie): our reference
 # would resolve to a PLT entry, which is the function's address only if
 # the link makes it canonical, so the library's own GOT can give it
-# another (fn-ptr F3a's sixth review, fa-grab below). A -fno-pie compile
-# refuses the address of a function the unit only declares; a -fPIE unit
-# linked -no-pie is refused at a checked link (not one outside the
-# check's scope, -static or -z lazy, which runs no check), for a function
-# no unit of the link defines.
+# another (fn-ptr F3a's sixth review, fa-grab below). The refusal is the
+# link's, whatever code model the unit was compiled with (for the same
+# elaborated unit a -fno-pie compile's code is a -fPIE one's): a checked link, and the driver's own
+# -z lazy link, refuse a unit linked -no-pie for the address of a
+# function no lean-cc unit of the link defines.
 printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
@@ -1444,7 +1443,7 @@ if gcc -fPIC -shared "$shd/grab.c" -o "$shd/libgrab.so" \
 else fail "shared: fa-grab's control (gcc -no-pie)"; fi
 for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
   n=${t%%:*}; l=${t#*:}
-  for m in "-fno-pie -no-pie:this unit only declares, taken in a non-PIE compile" "-fPIE -no-pie:no lean-cc C unit of the link defines with external linkage (another compiler's object does not count), taken by a unit linked into a non-PIE executable"; do
+  for m in "-fno-pie -no-pie:no lean-cc C unit of the link defines with external linkage in the image (another compiler's object does not count" "-fPIE -no-pie:no lean-cc C unit of the link defines with external linkage in the image (another compiler's object does not count"; do
     fl=${m%%:*}; want=${m#*:}; rm -f "$shd/fa-dso"
     if rej1 scc $fl -fvcc-require-image-check "$shd/$n.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
        && has -F -- "$shd/$n.c:$l:" < "$shd/err" && has -F -- "$want" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
@@ -1458,19 +1457,71 @@ if fp -pie scc -fvcc-require-image-check "$shd/fa-apply.c" -o "$shd/fa-apply-pie
    && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | has "Type: *DYN" && "$shd/fa-apply-pie"; then
   pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, checked, linked and run"
 else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
-# --check-image refuses it too, of a -fPIE unit gcc linked -no-pie (its
-# records replayed, or the unit given), and -fsyntax-only -fno-pie.
-rm -f "$shd/fa-grab.o" "$shd/fa-grab"
-if scc -fPIE -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
-   && gcc -no-pie -Wl,-z,now,--emit-relocs "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
-   && rej1 scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
-   && rej1 scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
-   && rej1 scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
-  pass "shared: --check-image of a -no-pie image and -fsyntax-only -fno-pie refuse a shared library's function's address"
-else fail "shared: --check-image or -fsyntax-only of fa-grab.c: $(head -3 "$shd/err")"; fi
+# --check-image refuses it too, of a -fPIE or -fno-pie unit gcc linked
+# -no-pie (its records replayed, or the unit given); -fsyntax-only
+# -fno-pie, which has no link, does not.
+for c in -fPIE -fno-pie; do
+  rm -f "$shd/fa-grab.o" "$shd/fa-grab"
+  if scc $c -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
+     && gcc -no-pie -Wl,-z,now,--emit-relocs "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
+     && rej1 scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+     && rej1 scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" $c 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+    pass "shared: --check-image of a -no-pie image of a $c unit refuses a shared library's function's address"
+  else fail "shared: --check-image of $c fa-grab.c: $(head -3 "$shd/err")"; fi
+done
+if scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err"; then
+  pass "shared: -fsyntax-only -fno-pie accepts a declared function's address (the link decides)"
+else fail "shared: -fsyntax-only -fno-pie fa-grab.c: $(head -3 "$shd/err")"; fi
+# The driver's own -z lazy link, outside the check's scope, still refuses
+# it, and leaves no output; an image with no dynamic segment (a static
+# link) is not judged.
+for c in -fno-pie -fPIE; do
+  rm -f "$shd/fa-dso"
+  if rej1 scc $c -no-pie -Wl,-z,lazy "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+     && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+    pass "shared: a -z lazy -no-pie link ($c) refuses a shared library's function's address"
+  else fail "shared: -z lazy $c -no-pie fa-grab.c: $(head -3 "$shd/err")"; fi
+done
+# ... with no section headers (-z nosectionheader): no image (GNU ld 2.41
+# cannot close one with the driver's --emit-relocs), and the guard reads
+# its kind from its program headers in any case
+# (CheckImage.mayBeDynamicNonPie); of a recorded object (its replay scanned);
+# and with an archive member defining inc that the link does not take
+# (libgrab.so already satisfied inc; -M, so no map says which members
+# it took), refused in any case (libgrab.so binds inc; the case where
+# only the member's definition could lift it is below).
+printf 'int inc(int x) { return x + 1; }\nint other(void) { return 0; }\n' > "$shd/fa-fallback.c"
+rm -f "$shd/fa-dso" "$shd/fa-grab-np.o" "$shd/fa-fallback.o" "$shd/libfallback.a"
+if scc -fno-pie -c "$shd/fa-grab.c" -o "$shd/fa-grab-np.o" 2>"$shd/err" \
+   && scc -fno-pie -c "$shd/fa-fallback.c" -o "$shd/fa-fallback.o" 2>"$shd/err" && ar rc "$shd/libfallback.a" "$shd/fa-fallback.o" \
+   && ! scc -fno-pie -no-pie -Wl,-z,lazy -Wl,-z,nosectionheader "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/fa-grab-np.o" -L"$shd" -lgrab "$shd/libfallback.a" -Wl,-rpath,"$shd" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: a -z lazy -no-pie link without section headers makes no image; one refuses it from a recorded object, and beside an archive member the link does not take"
+else fail "shared: -z lazy nosectionheader, recorded object or untaken member: $(head -3 "$shd/err")"; fi
+# ... and when a linker script drops the address-taking object's note (the
+# object, named on the command line, is in the image all the same), and
+# for a static address word (fa-dso-data.c); a dropped note of the object
+# that defines inc does not hide its definition (fa-cross.c, fa-def.o).
+printf 'SECTIONS { /DISCARD/ : { *fa-grab-np.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-grab.ld"
+printf 'SECTIONS { /DISCARD/ : { *fa-def.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-def.ld"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/fa-def.o"
+if rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-grab.ld" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-dso-data.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-dso-data.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fno-pie -c "$shd/fa-def.c" -o "$shd/fa-def.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross.c" "$shd/fa-def.o" -Wl,-T,"$shd/drop-def.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && "$shd/fa-np"; then
+  pass "shared: a -z lazy link refuses it with the taking object's note dropped, and for an address word; a dropped note does not hide a definition"
+else fail "shared: -z lazy dropped notes or address word: $(head -3 "$shd/err")"; fi
 # Not refused: a non-PIE build's address of a function its unit defines
 # (fa-init.c), and of one another unit of the link defines, the taking
-# unit compiled as a PIE (fa-cross.c with fa-def.c).
+# unit compiled as a PIE or not (fa-cross.c with fa-def.c), checked, and
+# in a -z lazy link, with the note that it is not checked.
 printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
 rm -f "$shd/fa-np"
 if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
@@ -1478,18 +1529,142 @@ if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-n
    && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
   pass "shared: a non-PIE build takes the address of a function a unit of the link defines, checked"
 else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$shd/err")"; fi
-# The non-PIE compile refusal at its two other entry points (CUnit.compileC
-# and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c, and the
-# reconstruction of --check-image --c-unit -fno-pie, of a PIE image the
-# image guard does not refuse, so that only the compile guard can give the
-# code (fn-ptr F3a's twenty-second review).
-rm -f "$shd/fa.s" "$shd/fa-xpie"
-if rej1 scc --emit-c-unit="$shd/fa-cross.c" -fno-pie -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
-   && has -F -- "$shd/fa-cross.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+# The address of a function the unit only declares without a prototype
+# (`void ping();`, #1349's declaration) is refused at the intake
+# (Slice.unprotoDeclAddr, slice.function), even linked -fPIE -no-pie with
+# a lean-cc unit that defines it; the direct zero-argument call of the
+# same declaration, linked so with `void ping(void)` and with `void
+# ping()`, runs as gcc's program (-std=gnu17: under C23, gcc's default
+# from GCC 15, `void ping();` would be a prototype).
+printf 'int putchar(int);\nvoid ping();\nvoid (*fp)(void);\nint main(void) { fp = (void (*)(void))ping; fp(); return putchar(10) != 10; }\n' > "$shd/fa-unproto.c"
+printf 'int putchar(int);\nvoid ping();\nint main(void) { ping(); ping(); return putchar(10) != 10; }\n' > "$shd/fa-unproto-call.c"
+printf 'int putchar(int);\nvoid ping(void) { putchar(112); }\n' > "$shd/fa-unproto-def.c"
+printf 'int putchar(int);\nvoid ping() { putchar(113); }\n' > "$shd/fa-unproto-knr.c"
+rm -f "$shd/fa-up"
+if rej1 scc -fPIE -no-pie "$shd/fa-unproto.c" "$shd/fa-unproto-def.c" -o "$shd/fa-up" 2>"$shd/err" && [ ! -e "$shd/fa-up" ] \
+   && has -F -- "$shd/fa-unproto.c:4:" < "$shd/err" && has -F -- "[slice.function]" < "$shd/err"; then
+  pass "shared: the address of a function declared without a prototype is refused at the intake (slice.function), -fPIE -no-pie"
+else fail "shared: -fPIE -no-pie fa-unproto.c: $(head -3 "$shd/err")"; fi
+for d in def knr; do
+  rm -f "$shd/fa-up-gcc" "$shd/fa-up"
+  if gcc -std=gnu17 -w "$shd/fa-unproto-call.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up-gcc" && "$shd/fa-up-gcc" > "$shd/fa-up-gcc.out" \
+     && scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-unproto-call.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up" 2>"$shd/err" \
+     && "$shd/fa-up" > "$shd/fa-up.out" && cmp -s "$shd/fa-up-gcc.out" "$shd/fa-up.out"; then
+    pass "shared: the direct zero-argument call of a function declared without a prototype, defined by fa-unproto-$d.c, runs as gcc's"
+  else fail "shared: fa-unproto-call.c with fa-unproto-$d.c: $(head -3 "$shd/err")"; fi
+done
+rm -f "$shd/fa-np" "$shd/fa-cross.o"
+if scc -fno-pie -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -fno-pie unit takes the address of a function another unit of the link defines, checked, and in a -z lazy link"
+else fail "shared: -fno-pie fa-cross.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# ... and from recorded objects alone (both replayed): the definition a
+# replayed unit gives counts.
+rm -f "$shd/fa-np" "$shd/fa-def.o"
+if scc -fno-pie -c "$shd/fa-def.c" -o "$shd/fa-def.o" 2>"$shd/err" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/fa-def.o" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -z lazy link of recorded -fno-pie objects takes the address of a function a replayed unit defines"
+else fail "shared: -z lazy fa-cross.o with fa-def.o: $(head -3 "$shd/err")"; fi
+# The notes the scripts above drop are absent from an image the same
+# script makes (controls, with a stub grab and fa-def.o defining inc),
+# so the refusals and the acceptance above are of dropped notes.
+hasnote() { objcopy -O binary -j .note.vcc.unit --set-section-flags .note.vcc.unit=alloc "$1" "$shd/notes.bin" 2>/dev/null && grep -qaF "$2" "$shd/notes.bin"; }
+printf 'void grab(void *p) { (void)p; }\n' > "$shd/gstub.c"
+rm -f "$shd/fa-np" "$shd/fa-np2" "$shd/gstub.o"
+if gcc -c "$shd/gstub.c" -o "$shd/gstub.o" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-def.o" "$shd/gstub.o" -Wl,-T,"$shd/drop-grab.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && hasnote "$shd/fa-np" fa_def_ && ! hasnote "$shd/fa-np" fa_grab_ \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/fa-def.o" -Wl,-T,"$shd/drop-def.ld" -o "$shd/fa-np2" 2>"$shd/err" \
+   && "$shd/fa-np2" && hasnote "$shd/fa-np2" fa_cross_ && ! hasnote "$shd/fa-np2" fa_def_; then
+  pass "shared: the -z lazy links' scripts drop the notes they name (controls)"
+else fail "shared: -z lazy note-dropping controls: $(head -3 "$shd/err")"; fi
+# A definition the image does not bind in the executable does not count
+# (CheckImage.dynBound): a partial link (ld -r --gc-sections) that drops
+# fa-def.o's code but keeps its note, and a --wrap=inc that sends the
+# reference to a shared library's __wrap_inc, are refused; so is an
+# address site in an archive member whose note a script drops, by the
+# link's map and without one (-M); a definition credited only by an
+# archive member's note counts.
+printf 'int root(void) { return 0; }\n' > "$shd/fa-root.c"
+printf 'typedef int (*F)(int);\nint __wrap_inc(int x) { return x + 1; }\nvoid grab(void *out) { F p = __wrap_inc; __builtin_memcpy(out, &p, sizeof p); }\n' > "$shd/wgrab.c"
+printf 'SECTIONS { /DISCARD/ : { *libgrabber.a:fa-grab-np.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-mem.ld"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/fa-root.o" "$shd/fa-part.o" "$shd/libwgrab.so" "$shd/libgrabber.a" "$shd/libinc.a"
+if scc -fno-pie -c "$shd/fa-root.c" -o "$shd/fa-root.o" 2>"$shd/err" \
+   && ld -r --gc-sections -u root "$shd/fa-root.o" "$shd/fa-def.o" -o "$shd/fa-part.o" && ! nm "$shd/fa-part.o" | has -w inc \
+   && hasnote "$shd/fa-part.o" fa_def_ \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-part.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && gcc -fPIC -shared "$shd/wgrab.c" -o "$shd/libwgrab.so" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-def.o" -L"$shd" -lwgrab -Wl,--wrap=inc -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && ar rc "$shd/libgrabber.a" "$shd/fa-grab-np.o" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/libgrabber.a" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/libgrabber.a" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -no-pie -Wl,-z,lazy "$shd/libgrabber.a" "$shd/fa-def.o" "$shd/gstub.o" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && ! hasnote "$shd/fa-np" fa_grab_ \
+   && rm -f "$shd/fa-np" && ar rc "$shd/libinc.a" "$shd/fa-def.o" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/libinc.a" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -z lazy link refuses a definition the image does not bind (code dropped by a partial link, --wrap), and an archive member's address site with its note dropped; an archive member's note credits its definition"
+else fail "shared: -z lazy partial link, --wrap, archive members: $(head -3 "$shd/err")"; fi
+# Definitions count only from units known to be in the image: with inc
+# defined by another compiler's object (so the image binds it), an
+# untaken archive member's definition does not lift the refusal, by the
+# map and with -M. A recorded unit whose replay fails (a stale fa-def.o)
+# is named in the refusal, its definitions uncounted. Not judged: a
+# -z lazy PIE (ET_DYN), here with a shared library's function's address
+# in its data.
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/gdef.c"
+printf 'typedef int (*F)(int);\nint putchar(int);\nstatic F p = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-pie-data.c"
+mkdir -p "$shd/stale"
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/stale/fa-def.c"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/gdef.o" "$shd/stale/fa-def.o"
+if gcc -fno-pie -c "$shd/gdef.c" -o "$shd/gdef.o" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/gdef.o" "$shd/gstub.o" "$shd/libfallback.a" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/fa-grab-np.o" "$shd/gdef.o" "$shd/gstub.o" "$shd/libfallback.a" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fPIE -c "$shd/stale/fa-def.c" -o "$shd/stale/fa-def.o" 2>"$shd/err" \
+   && printf 'int inc(int x) { return x + 2; }\n' > "$shd/stale/fa-def.c" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/stale/fa-def.o" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "rebuild what the driver could not replay ($shd/stale/fa-def.c:" < "$shd/err" \
+   && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fPIE -pie -Wl,-z,lazy "$shd/fa-pie-data.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && ! has -F -- "[driver.fn-addr-nopie]" < "$shd/err" && has -F -- "the linked-image check was not run" < "$shd/err" \
+   && "$shd/fa-np" > /dev/null; then
+  pass "shared: a -z lazy link counts only definitions known to be in the image, names a failed replay in its refusal, and does not judge a PIE"
+else fail "shared: -z lazy foreign definition with untaken member, stale object, or PIE: $(head -3 "$shd/err")"; fi
+# A refusal after a -z lazy link removes its output, so --force-exe-suffix,
+# whose second copy (OUT.exe) would outlive it, is refused before the link.
+rm -f "$shd/fa-fx" "$shd/fa-fx.exe"
+if rej1 scc -fno-pie -no-pie -Wl,-z,lazy -Wl,--force-exe-suffix "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-fx" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-fx" ] && [ ! -e "$shd/fa-fx.exe" ] && has -F -- "'--force-exe-suffix'" < "$shd/err"; then
+  pass "shared: a -z lazy link refuses --force-exe-suffix before it runs"
+else fail "shared: -z lazy --force-exe-suffix: $(head -3 "$shd/err")"; fi
+# A static address word naming another unit's function (fa-cross-data.c,
+# fa-def.c), checked and in a -z lazy link.
+printf 'typedef int (*F)(int);\nint inc(int);\nstatic F p = inc;\nint main(void) { return p(0) - 1; }\n' > "$shd/fa-cross-data.c"
+rm -f "$shd/fa-np"
+if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross-data.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross-data.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a static address word of a function another unit defines, checked, and in a -z lazy link"
+else fail "shared: fa-cross-data.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# No compile refuses it at the compile's other entry points (CUnit.compileC
+# and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c gives the
+# -fPIE compile's assembly, and the reconstruction of --check-image
+# --c-unit -fno-pie of a PIE image accepts it.
+rm -f "$shd/fa.s" "$shd/fa-pie.s" "$shd/fa-xpie"
+if scc --emit-c-unit="$shd/fa-cross.c" -fno-pie -o "$shd/fa.s" 2>"$shd/err" \
+   && scc --emit-c-unit="$shd/fa-cross.c" -fPIE -o "$shd/fa-pie.s" 2>"$shd/err" && cmp -s "$shd/fa.s" "$shd/fa-pie.s" \
    && scc -fPIE -pie "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-xpie" 2>"$shd/err" && "$shd/fa-xpie" \
-   && rej1 scc --check-image="$shd/fa-xpie" --c-unit="$shd/fa-cross.c" --c-unit="$shd/fa-def.c" -fno-pie 2>"$shd/err" \
-   && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
-  pass "shared: --emit-c-unit -fno-pie and --check-image --c-unit -fno-pie refuse a declared function's address"
+   && scc --check-image="$shd/fa-xpie" --c-unit="$shd/fa-cross.c" --c-unit="$shd/fa-def.c" -fno-pie 2>"$shd/err"; then
+  pass "shared: --emit-c-unit -fno-pie (the -fPIE assembly) and --check-image --c-unit -fno-pie accept a declared function's address"
 else fail "shared: --emit-c-unit or --check-image --c-unit -fno-pie of fa-cross.c: $(head -3 "$shd/err")"; fi
 # A static function of the same name in another unit is another function
 # (C17 6.2.2p2, p3): it does not lift the link's refusal (fn-ptr F3a's
@@ -3948,8 +4123,11 @@ for f in "$root"/tests/intake/accept/*.c; do
   # change, also at -O1, the level that selects them (others, memcpy.c
   # among them, have eligible accesses too; the -O1 harness over every
   # fixture is PR 1b's), and float-arrays.c and float-quals.c, whose
-  # floating element accesses (#869, #870) the same rules see.
-  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad)
+  # floating element accesses (#869, #870) the same rules see, and
+  # fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and
+  # return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,
+  # whose indirect calls are variadic (fn-ptr F3d).
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -5248,48 +5426,87 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
-# The keep-outs of c17-167 and of va_end's bytes (docs/C-SEMANTICS.md,
-# Variadic functions; varargs-defs PR 1a) are each pinned at their own
-# builtin's site, not only by the file's slice.expr: va-copy-env.c's
-# va_copy (line 13, beside its va_end on line 14), and va-end-bytes.c's
-# va_end (line 24, beside its va_start on line 23), with no other refusal
-# (its byte copy and member read are admitted: accept/va-list-bytes.c).
-vb_re=": error: the varargs builtins are outside the slice \\[slice\\.expr\\]$"
-for c in "va-copy-env.c|13 14" "va-end-bytes.c|23 24"; do
-  n=${c%%|*}; lines=${c#*|}; e="$out/reject-$n.err"
-  ok=1; for l in $lines; do has -E -- "$n:$l:[0-9]+$vb_re" 2>/dev/null < "$e" || ok=0; done
-  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
-     && [ "$(grep -c ': error: ' "$e")" = 2 ]; then
-    pass "intake: $n is refused at each of its varargs builtins (lines $lines), and for nothing else"
-  else fail "intake: $n: expected slice.expr at lines $lines and no other refusal; $(head -3 "$e" 2>/dev/null)"; fi
+# The keep-out of c17-167 (docs/C-SEMANTICS.md, Variadic functions;
+# varargs-defs PRs 1a and 1b) is pinned at its own site, not only by the
+# file's slice.expr: va-copy-env.c's va_copy (line 14), with no other
+# refusal (its va_end on line 15 is admitted).
+vc_re=": error: va_copy is outside the slice \\[slice\\.expr\\]$"
+for c in "va-copy-env.c|14:$vc_re|1"; do
+  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; cnt=${rest#*|}
+  e="$out/reject-$n.err"
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null < "$e" \
+     && [ "$(grep -c ': error: ' "$e")" = "$cnt" ]; then
+    pass "intake: $n is refused at its pinned site, and for nothing else"
+  else fail "intake: $n: expected its pinned slice.expr refusal and no other; $(head -3 "$e" 2>/dev/null)"; fi
+done
+# A va_list's cursor state is its 24 bytes (#1378; C/SemTestsVarargs.lean,
+# va_arg_memcpy_copy and va_arg_other_function): GCC's va_arg on a byte
+# copy of a started list, and through a va_list * in another function,
+# reads the first trailing argument, 5, as the model's does, at -O0 and
+# -O2. (lean-cc refuses va_arg, Slice.checkExpr, so only gcc runs these.)
+vs="$out/va-state"; mkdir -p "$vs"
+cat > "$vs/memcpy.c" <<'VAEOF'
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+static int f(int n, ...) {
+  va_list ap, aq;
+  va_start(ap, n);
+  memcpy(aq, ap, sizeof ap);
+  int x = va_arg(aq, int);
+  va_end(ap);
+  return x;
+}
+int main(void) { printf("%d\n", f(1, 5, 7L, -1)); return 0; }
+VAEOF
+cat > "$vs/ptr.c" <<'VAEOF'
+#include <stdarg.h>
+#include <stdio.h>
+static int get(va_list *p) { return va_arg(*p, int); }
+static int f(int n, ...) {
+  va_list ap;
+  va_start(ap, n);
+  int x = get(&ap);
+  va_end(ap);
+  return x;
+}
+int main(void) { printf("%d\n", f(1, 5, 7L, -1)); return 0; }
+VAEOF
+for t in memcpy ptr; do
+  for O in -O0 -O2; do
+    if gcc $O "$vs/$t.c" -o "$vs/$t$O" 2>"$vs/$t$O.err" && vo=$("$vs/$t$O") && [ "$vo" = 5 ]; then
+      pass "intake: va-state: gcc $O's va_arg ($t) reads 5, as the model's (C/SemTestsVarargs)"
+    else fail "intake: va-state: gcc $O's va_arg ($t) does not read 5: $(head -3 "$vs/$t$O.err")"; fi
+  done
 done
 # The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
-# c-2a-iii-0): volatile-bool-compound.c, -incdec.c and -param.c each carry
-# the _Bool refusal and, beside it, the refusal of the volatile lvalue
-# ('*') or parameter ('b') at its own type; their controls,
-# volatile-int-rmw.c and volatile-int-param.c, carry the same subject's
-# refusal at 'volatile int' and none of the three _Bool refusals.
+# c-2a-iii-0): volatile-bool-param.c carries the _Bool refusal and,
+# beside it, the refusal of the volatile parameter ('b'); its control,
+# volatile-int-param.c, carries the parameter's refusal at 'volatile int'
+# and none of the _Bool refusals. Since c-2c a volatile read-modify-write
+# is refused as a form (Slice.ExprNode.volForbidden?, slice.volatile, a
+# completeness limit), before its operands' checks: volatile-bool-compound.c,
+# -incdec.c and their control volatile-int-rmw.c carry that refusal at
+# each update and none of the _Bool refusals.
 vb_cmp="a compound assignment to a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_inc="'\\+\\+' or '--' of a _Bool is outside the slice \\[slice\\.expr\\]$"
 vb_par="a _Bool parameter of the function 'f' is outside the slice \\[slice\\.type\\]$"
-vt_tail=", outside the slice .*\\[slice\\.type\\]$"
-for c in "volatile-bool-compound.c|$vb_cmp|'\\*' has type 'volatile _Bool'" \
-         "volatile-bool-incdec.c|$vb_inc|'\\*' has type 'volatile _Bool'" \
-         "volatile-bool-param.c|$vb_par|'b' in 'f' has type 'volatile _Bool'"; do
-  n=${c%%|*}; rest=${c#*|}; re=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
-  if [ -f "$e" ] && has -E -- "$n:5:[0-9]+: error: $re" < "$e" && has -E -- "$n:5:[0-9]+: error: $vt" < "$e"; then
-    pass "intake: $n carries the _Bool refusal and the volatile type's"
-  else fail "intake: $n: expected the _Bool refusal and the volatile type's; $(head -3 "$e" 2>/dev/null)"; fi
-done
-# volatile-int-rmw.c's two lvalues, '*p += 256' and '(*p)++', at columns
-# 27 and 39, each carry the refusal.
-for c in "volatile-int-rmw.c|27 39|'\\*' has type 'volatile int'" "volatile-int-param.c|[0-9]+|'b' in 'f' has type 'volatile int'"; do
-  n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}$vt_tail; e="$out/reject-$n.err"
+vp_tail=", with a volatile part: .*\\[slice\\.volatile\\]$"
+vr_msg="a compound assignment, '\\+\\+' or '--' of a volatile object is outside the slice .*\\[slice\\.volatile\\]$"
+e="$out/reject-volatile-bool-param.c.err"
+if [ -f "$e" ] && has -E -- "volatile-bool-param.c:5:[0-9]+: error: $vb_par" < "$e" \
+   && has -E -- "volatile-bool-param.c:5:[0-9]+: error: 'b' in 'f' has type 'volatile _Bool'$vp_tail" < "$e"; then
+  pass "intake: volatile-bool-param.c carries the _Bool refusal and the volatile parameter's"
+else fail "intake: volatile-bool-param.c: expected the _Bool refusal and the volatile parameter's; $(head -3 "$e" 2>/dev/null)"; fi
+# The columns of each update ('+=' and '++'), and of volatile-int-param.c's 'b'.
+for c in "volatile-bool-compound.c|32|$vr_msg" "volatile-bool-incdec.c|33|$vr_msg" "volatile-int-rmw.c|30 42|$vr_msg" \
+         "volatile-int-param.c|20|'b' in 'f' has type 'volatile int'$vp_tail"; do
+  n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}; e="$out/reject-$n.err"
   ok=1; for col in $cols; do has -E -- "$n:5:$col: error: $vt" 2>/dev/null < "$e" || ok=0; done
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
      && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
-    pass "intake: $n is refused for the volatile type, with no _Bool refusal"
-  else fail "intake: $n: expected the volatile type's refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
+    pass "intake: $n is refused for its volatile update or parameter, with no _Bool refusal"
+  else fail "intake: $n: expected the volatile refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
 done
 # extern-incomplete-array.c's three refusals (#1107): the decay of `a`
 # (slice.conv) and its type (slice.type) at the use, and the declaration
@@ -5347,19 +5564,20 @@ if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" 
 else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line
-# names. Issue #980's (driver.alignof-function, driver.alignof-assign)
-# and issue #997's (driver.stmt-expr-attr) are
+# names. Issue #980's (driver.alignof-function, driver.alignof-assign) are
 # refused at their one line marked
 # `/* trigger */` and by nothing else (exit 1, one refusal line, then the
 # summary); as gcc's program it exits 0, its trigger asserting GCC's value
-# (a known wrong value of the pinned frontend), and its NEIGHBOUR branch,
+# (one a frontend pin got wrong: alignof-assign-effect.c's and
+# alignof-function-declarator.c's the current pin's, alignof-assign.c's
+# and alignof-function.c's a467f1b8's), and its NEIGHBOUR branch,
 # the closest program the frontend gets right, is accept/NAME-neighbour.c,
 # which includes it and is compared with gcc's program by the accept loop
 # above. Another names its control in its comment.
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
+  case $id in driver.alignof-function|driver.alignof-assign) strict=1 ;; *) strict=0 ;; esac
   if [ "$strict" = 0 ]; then
     loc=$f
     if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
@@ -5388,7 +5606,7 @@ done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names, recorded rather than computed:
 # GCC 14's where the host's gcc (11) refuses the program or differs
-# (stmt-expr-decl.c: assume(1), which GCC 11 ignores, gives it 32), and
+# (stmt-expr-decl.c: assume(1), which GCC 11 ignores, gives it 32; stmt-expr-attr.c: 3), and
 # GCC's otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
 # have several C names of one symbol, as glibc's <signal.h> under
 # -std=c17 does by its redirections, and use __builtin_constant_p are no
@@ -5420,13 +5638,13 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # Calls of variadic functions (issue #687): each refusal is the variadic
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
 # unit gives. variadic.c's definition is in the slice (varargs-defs PR
-# 1a): it is refused at its va_start, line 9, and not at the definition,
-# line 7. From the loop's run.
+# 1a), and so are its va_start and va_end (PR 1b): it is refused at its
+# va_arg, line 10, and not at the definition, line 7. From the loop's run.
 for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
-         "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice passes at most 8, all in registers" \
+         "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments counted as of class SSE (its float and double ones); the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
-         "variadic:9:slice.expr:the varargs builtins are outside the slice"; do
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most 22" \
+         "variadic:10:slice.expr:va_arg is outside the slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
@@ -5434,14 +5652,14 @@ for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has 
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 f="$root/tests/intake/reject/variadic.c"; e="$out/reject-variadic.c.err"
-if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e"; then
-  pass "intake: variadic.c's variadic definition (line 7) is not refused"
-else fail "intake: variadic.c: a refusal at the definition, line 7: $(grep -F -- "$f:7:" "$e" 2>/dev/null | head -3)"; fi
+if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e" && [ "$(grep -c ': error: ' "$e")" = 1 ]; then
+  pass "intake: variadic.c's only refusal is its va_arg's (line 10): its definition, va_start and va_end are not refused"
+else fail "intake: variadic.c: a refusal other than the va_arg's: $(grep -v -F -- "$f:10:" "$e" 2>/dev/null | head -3)"; fi
 # Fixtures with two refusals of one ID, each its own witness (#908's
 # '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
-# variadic function type, Slice.checkFunType and the parameter object's
-# check): each is asserted at its own line, or, for fnptr-sig-variadic's
-# two at line 9, by its own message fragment (the signature check's and
+# function type outside the slice, Slice.checkFunType and the parameter
+# object's check): each is asserted at its own line, or, for fnptr-sig-ldouble's
+# two at line 10, by its own message fragment (the signature check's and
 # the parameter object's), so that dropping either one fails. From the
 # loop's run.
 dc="'&*' of an operand that may be a function call's result"
@@ -5449,8 +5667,8 @@ for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.e
          "addr-deref-call-callee:12:slice.expr:$dc" "addr-deref-call-callee:13:slice.expr:$dc" \
          "addr-deref-call-fnptrptr:13:slice.expr:$dc" "addr-deref-call-fnptrptr:14:slice.expr:$dc" \
          "addr-deref-call-param:13:slice.expr:$dc" "addr-deref-call-param:14:slice.expr:$dc" \
-         "fnptr-sig-variadic:9:slice.type:a parameter of 'take' has type 'pointer to a function type'" \
-         "fnptr-sig-variadic:9:slice.type:'p' in 'take' has type 'pointer to a function type'"; do
+         "fnptr-sig-ldouble:10:slice.type:a parameter of 'take' has type 'pointer to a function type'" \
+         "fnptr-sig-ldouble:10:slice.type:'p' in 'take' has type 'pointer to a function type'"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
@@ -5510,20 +5728,20 @@ if "$cc" "$lu/twin-plain-a.c" "$lu/twin-plain-b.c" -o "$tx/plain" 2>"$tx/plain.e
   pass "link check: twins no function type names link (twin-plain-a.c, twin-plain-b.c print 3)"
 else fail "link check: twin-plain-a.c with twin-plain-b.c: $(head -3 "$tx/plain.err")"; fi
 # A use of a member of a function pointer type outside the slice (a
-# pointer to a variadic function type) is refused by type at the node
+# pointer to a function type with a `long double` parameter; a variadic
+# one until fn-ptr F3d) is refused by type at the node
 # using it (F3b-i settled item 21), with the reason the tracker routes to
 # fn-ptr (scripts/tracker/unblockers.toml): each fixture's node and
 # line. From the loop's run.
-vr="a pointer to a function type: it points to a variadic function type"
 for t in "fnptr-member:11:the lvalue conversion has type" "fnptr-member-addr:9:'&' has type" \
          "fnptr-member-assign:7:an assignment has type" "fnptr-member-call:8:the called pointer has type" \
          "fnptr-member-init-auto:9:the lvalue conversion has type" "fnptr-member-init-nested:9:the function-to-pointer decay has type" \
          "fnptr-member-arr:11:the function-to-pointer decay has type"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}; e="$out/reject-$n.c.err"
   f="$root/tests/intake/reject/$n.c"
-  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "points to a variadic function type"; then
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "its parameter 2 has type 'long double'"; then
     pass "intake: $n.c is refused by type at line $ln: $msg ... (slice.type)"
-  else fail "intake: $n.c: expected at line $ln: $msg ... points to a variadic function type [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
+  else fail "intake: $n.c: expected at line $ln: $msg ... its parameter 2 has type 'long double' [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # main declared _Noreturn (C17 6.7.4p4): refused by its own message, at
 # the definition, from the loop's run; and with GNU's noreturn attribute,
@@ -5650,6 +5868,51 @@ nr_admitted "a plain GNU noreturn" "__attribute__((noreturn)) void f(void);\nvoi
 nr_admitted "a GNU noreturn after the declarator" "void f(void) __attribute__((__noreturn__));\n"
 nr_admitted "_Noreturn" "_Noreturn void f(void);\n"
 nr_admitted "noreturn with cold" "void f(void) __attribute__((noreturn, cold));\n"
+# An identifier the elaborated unit resolves to a parameter or automatic
+# object that shadows a function with the flag is not the function
+# (NoreturnAttr.blockObjectPositions; the tracker's naugroup.c, directg.c,
+# multig.c and vcolg.c name a parameter and a local abort): a parameter,
+# a local, a use in a nested block, one after a multi-token macro
+# expansion on the line, and one in a declaration with a conflicting
+# attribute. Controls: the function's own name, not followed by '(',
+# stays refused, as a value, in the specifiers before a shadowing
+# declarator, after the shadowing block ends, as a parameter of a
+# declaration that is not a definition, in a block-scope redeclaration
+# of the function inside the shadowing parameter's scope, and in another
+# file at a shadowed use's offset.
+nr_admitted "a parameter named abort" "#include <stdlib.h>\nvoid g(int *abort) { *abort = 1; }\n"
+nr_admitted "a local named abort, its address taken" "#include <stdlib.h>\nvoid h(int *);\nint g(void) { int abort = 0; h(&abort); return abort; }\n"
+nr_admitted "a local named abort used in nested blocks" "#include <stdlib.h>\nint g(int x) { int abort = x; { int y = abort; { abort = y + 1; } } return abort; }\n"
+nr_admitted "a local named abort declared in a nested block" "#include <stdlib.h>\nint g(int x) { if (x) { int abort = x; return abort; } abort(); }\n"
+nr_admitted "a local named abort after a macro expansion on its line" "#include <stdlib.h>\n#define Z ((int *)0)\nvoid h(int *, int *);\nint g(void) { int abort = 0; h(Z, &abort); return abort; }\n"
+nr_admitted "a parameter named abort in a definition with pure" "#include <stdlib.h>\n__attribute__((pure)) int g(int abort) { return abort; }\n"
+# The controls name the refused occurrences, all of them: the
+# "file:line:col" of each [slice.noreturn-attribute] (nr-attr.c is the
+# fixture; #line gives other names).
+nr_refused_at() {  # NAME SOURCE LOCATIONS (space-separated FILE:LINE:COL, in order)
+  printf '%b' "$2" > "$out/nr-attr.c"
+  if (cd "$out" && "$cc" -fsyntax-only nr-attr.c 2>"$out/s1.err"); then
+    fail "intake: $1 must be refused (slice.noreturn-attribute)"; return
+  fi
+  local got; got=$(grep -F -- "[slice.noreturn-attribute]" "$out/s1.err" | sed -n 's/^\([^ ]*\): error: .*/\1/p' | tr '\n' ' ')
+  if [ "$got" = "$3 " ]; then pass "intake: $1 is refused (slice.noreturn-attribute) at $3 only"
+  else fail "intake: $1: expected the noreturn refusals at '$3', got '$got': $(head -3 "$out/s1.err")"; fi
+}
+nr_refused_at "abort's address" "#include <stdlib.h>\nvoid (*p)(void) = abort;\n" "nr-attr.c:2:19"
+nr_refused_at "abort's address beside a parameter named abort" "#include <stdlib.h>\nvoid g(int abort) { (void)abort; }\nvoid (*p)(void) = abort;\n" "nr-attr.c:3:19"
+nr_refused_at "abort under __typeof__ before a local named abort" "#include <stdlib.h>\nvoid g(void) { __typeof__(abort) *abort = 0; (void)abort; }\n" "nr-attr.c:2:27"
+nr_refused_at "abort after the block of a local named abort" "#include <stdlib.h>\nvoid g(void) { { int abort = 0; (void)abort; } void (*q)(void) = abort; q(); }\n" "nr-attr.c:2:66"
+nr_refused_at "a parameter named abort of a declaration only" "#include <stdlib.h>\nvoid g(int *abort);\n" "nr-attr.c:2:13"
+nr_refused_at "a block-scope redeclaration of abort through a typedef name, inside a parameter named abort" "#include <stdlib.h>\ntypedef void Fn(void);\nvoid g(int abort) { { Fn abort; abort(); } }\n" "nr-attr.c:3:26"
+# The key is the file and the offset: abort's address in shadow-b.c, at the
+# offset (26) of shadow-a.c's use of a parameter named abort, is refused.
+nr_refused_at "abort's address in another file at a shadowed use's offset" "#include <stdlib.h>\n#line 1 \"shadow-a.c\"\nvoid g(int abort) { (void)abort; }\n#line 1 \"shadow-b.c\"\nvoid (*ppppppppp)(void) = abort;\n" "shadow-b.c:1:27"
+# Conservative boundaries that stay refused: a member, a use in
+# sizeof's operand (not kept by the elaborated unit), and a K&R
+# definition's declaration list.
+nr_refused_at "a member named abort" "#include <stdlib.h>\nstruct S { int abort; };\nint g(struct S *s) { return s->abort; }\n" "nr-attr.c:2:16 nr-attr.c:3:32"
+nr_refused_at "a parameter named abort under sizeof" "#include <stdlib.h>\nint g(int abort) { return (int)sizeof abort; }\n" "nr-attr.c:2:39"
+nr_refused_at "a K&R parameter named abort, its declaration" "#include <stdlib.h>\nint g(abort) int abort; { return abort; }\n" "nr-attr.c:2:18"
 # Seven fixed parameters of a variadic prototype, the seventh on the
 # stack, are within both parameter bounds (Bounds.maxParams, 22), and the
 # call's eight arguments within the call's (Slice.checkVaArgs, 22).
@@ -5789,17 +6052,29 @@ for t in "long double:compare-long-double" "__int128:compare-int128" "double _Co
        END { exit !ok }' "$e"; then pass "intake: a refused comparison of $ty names its operand type"
   else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$e" | head -2)"; fi
 done
-# The string step's refusal is at the declaration (line 8), not at the
+# The initialiser's refusal is at the declaration (line 8), not at the
 # statement before it (line 7): from the loop's run, rejected (status 1,
-# the driver's summary last), each [slice.init] at line 8.
+# the driver's summary last), exactly two [slice.volatile], both at line 8
+# (since c-2c the automatic volatile object and its initialiser,
+# Slice.checkLocal and Slice.compInitStep, one each).
 e="$out/reject-string-init-volatile.c.err"
-if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
+if [ -f "$e" ] && grep -E -- '\[slice\.volatile\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
    && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
         { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
-        END { exit !(n > 0 && !bad) }' "$out/s2.err" \
+        END { exit !(n == 2 && !bad) }' "$out/s2.err" \
+   && grep -c -F -- 'automatic volatile objects and volatile parameters' "$out/s2.err" | has -Fx 1 \
+   && grep -c -F -- 'an initialiser of an automatic object of type' "$out/s2.err" | has -Fx 1 \
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
-  pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
-else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+  pass "intake: string-init-volatile.c's two slice.volatile, the object's and its initialiser's, are reported at the declaration's line"
+else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
+# at the call (line 12): the volatile array itself is in the slice.
+e="$out/reject-memcpy-volatile-dst.c.err"
+if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
+   && has -F -- "memcpy-volatile-dst.c:12:" < "$e" \
+   && has -F -- "a __builtin_memcpy operand that is, or is converted to, a pointer to a volatile object is outside the slice (pointers to volatile objects) [slice.volatile]" < "$e"; then
+  pass "intake: memcpy-volatile-dst.c is refused for its operand alone"
+else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 "$e" 2>/dev/null)"; fi
 # fnptr-qual-call.c's global declaration gives a slice.type of its own;
 # the call `p(1)` (line 9) must give one too, naming the qualified
 # function type (fn-ptr F3a's seventeenth review): since LeanCFrontend
@@ -5821,7 +6096,6 @@ while IFS='|' read -r fx ln pat; do
   else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
 done <<'PINS'
 fncast-blockstruct.c|12|: error: an expression has type .*whose function type names .*\[slice\.fnptr-twin\]$
-fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
 fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
 fnptr-memcpy.c|12|: error: a __builtin_memcpy operand converted from a pointer to a function to 'pointer to void' .*pass its address \('&fp'\).*\[slice\.conv\]$
 fnptr-builtin-local.c|11|: error: a use of '__builtin_memcpy', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$

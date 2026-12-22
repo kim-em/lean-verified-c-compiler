@@ -891,8 +891,8 @@ design note before its first PR*.
   semantics' witnesses), which the companion's fitting-reservation theorem does
   not give. The intake refuses the mixed case (`slice.vla-alloca`,
   docs/design/VLA.md section 3.2: no `alloca` the AST keeps runs while a
-  VLA of the same activation is live; one in `__builtin_expect`'s dropped
-  hint runs nowhere, #358's route). S2a's emission theorem covers hand-built
+  VLA of the same activation is live; one in `__builtin_expect`'s hint
+  is kept, in a statement expression the slice refuses, #358's route). S2a's emission theorem covers hand-built
   `Mx` too, so the rule that a VLA's release frees no `alloca` block
   comes from `Mx`'s own semantics, in which a release crossing a live
   `alloca` entry is undefined (VLA.md section 4.5); the compiler's
