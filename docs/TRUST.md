@@ -3302,7 +3302,7 @@ linked-image check fills it, as trusted tooling:
 
 What is trusted is that these readers list what the objects reference;
 the input witness itself is the standalone correspondence premise's, as
-for the rest of the common evidence.
+for the rest of the common evidence. The legacy merged component's `extSyms` is lossy (the cases above), so the joint theorem reads `extSyms` only of per-object foreign components, each tied to one input object as the evidence components are (for `libc.so`, by the MUSL-SH-5 check).
 
 ### The dynamic loader (lane D, dynamically linked executables)
 
