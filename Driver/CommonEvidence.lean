@@ -549,16 +549,15 @@ def memberCandidates (ars : List (String × Bool × List UnitRecord.Member)) (s 
   return out
 
 /-- The `LOAD` rows an as-needed table entry `s` with no `/` can name
-(GNU ld prints a library there by its `DT_SONAME`, `libc.so.6`, or with
-no `DT_SONAME` by the name it was given): among `dyn`, the `LOAD`
-spellings of the x86-64 `ET_DYN` files in map order, those whose last
-path component is `s`, one per path (a row whose path, read against
-`linkDir` and normalised by `normPath`, is an earlier row's is that
-row's repetition, as GNU ld repeats a library loaded twice). -/
-def asNeededFile (linkDir : Option String) (dyn : List String) (s : String) : List String :=
-  let key (p : String) := normPath (resolvePath linkDir p)
-  let hits := dyn.filter fun p => ((normPath p).splitOn "/").getLast? == some s
-  hits.foldl (fun acc p => if acc.any (key · == key p) then acc else acc ++ [p]) []
+(GNU ld prints a library there by its `DT_SONAME`, `libc.so.6` for
+glibc, or with no `DT_SONAME` by the name it was given): among `dyn`,
+the `LOAD` rows of the x86-64 `ET_DYN` files in map order, each its
+spelling and its file's real path (`IO.FS.realPath`), those whose
+spelling's last path component is `s`, one per real path (GNU ld repeats
+a library it loads twice, and can spell one file two ways). -/
+def asNeededFile (dyn : List (String × String)) (s : String) : List String :=
+  let hits := dyn.filter fun (p, _) => ((normPath p).splitOn "/").getLast? == some s
+  (hits.foldl (fun acc (p, k) => if acc.any (·.2 == k) then acc else acc ++ [(p, k)]) []).map (·.1)
 
 /-- One selected input read from its bytes `b`: its sections and rows
 (`readRelObj`) and its lean-cc unit records (`UnitRecord.notesOfElf`). -/
@@ -587,11 +586,12 @@ text of GNU ld's map, the directory the link ran in (`linkDir`, section
   the table has the archive table's shape, and an archive member printed
   under it could not be told from one (an error, not a guess). An entry
   whose path is a readable x86-64 `ET_DYN` file is accepted. Otherwise
-  an entry with no `/` (GNU ld prints a bare `DT_SONAME`, `libc.so.6`)
-  is accepted when exactly one path among the `LOAD` rows' shared
-  objects, each already read as `ET_DYN`, has it as its file name
-  (`asNeededFile`) and it reads as no member of a loaded archive
-  (`memberCandidates`); no such path or several is an error;
+  an entry with no `/` (GNU ld prints glibc's `DT_SONAME`, `libc.so.6`)
+  is accepted when exactly one file among the `LOAD` rows' shared
+  objects (each already read as `ET_DYN`, one per real path) is named
+  by a row whose last path component it is (`asNeededFile`), and it
+  reads as no member of a loaded archive (`memberCandidates`); no such
+  file or several is an error;
 * the map's rows, symbol rows, assignments and common table
   (`parseLinkMap`);
 * `needed`, the image's `DT_NEEDED` names (`imageNeeded`).
@@ -612,6 +612,7 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
     catch e => return .error s!"{p}: cannot be read ({e})"
   let mut direct : Array (String × ByteArray) := #[]
   let mut loads : Array String := #[]
+  let mut dyn : Array (String × String) := #[]
   let mut ars : Array (String × Bool × List UnitRecord.Member) := #[]
   for p in recs.loads do
     let b ← match ← read p with
@@ -621,7 +622,11 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
       unless UnitRecord.elfForTarget b do return .error (.input s!"{p}: not an x86-64 ELF file")
       match UnitRecord.elfType b with
       | some 1 => direct := direct.push (p, b)
-      | some 3 => loads := loads.push p
+      | some 3 =>
+        loads := loads.push p
+        let k ← try pure (← IO.FS.realPath (resolvePath linkDir p)).toString
+          catch err => return .error (.input s!"{p}: its real path cannot be found ({err})")
+        dyn := dyn.push (p, k)
       | _ => return .error (.input s!"{p}: an ELF file that is neither a relocatable object nor a shared object")
     else if UnitRecord.isArchive b then
       unless ars.any (·.1 == p) do
@@ -637,10 +642,10 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
     unless isDyn do
       if s.contains '/' then
         return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object ({why})")
-      match asNeededFile linkDir loads.toList s with
+      match asNeededFile dyn.toList s with
       | [_] => pure ()
       | [] => return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name ({why})")
-      | ps => return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and {ps.length} LOAD rows of different paths name shared objects of that file name ({", ".intercalate ps})")
+      | ps => return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and LOAD rows name {ps.length} different shared objects of that file name ({", ".intercalate ps})")
       unless (memberCandidates ars.toList s).isEmpty do
         return .error (.input s!"{s}: listed as an as-needed library, and reads both as the file name of a shared object a LOAD row names and as a member of an archive the map loads ({why})")
   let mut inputs : Array InputObj := #[]

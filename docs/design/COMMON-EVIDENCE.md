@@ -266,15 +266,17 @@ that table could not be told from one of its entries, and such a member,
 a selected static input, would be missing from the witness. So each of
 its entries must name an x86-64 `ET_DYN` file. An entry whose path
 (read against the link's directory) is a readable x86-64 `ET_DYN` file
-is accepted. GNU ld prints a library there by its `DT_SONAME`, a bare
-name (`libc.so.6`, under `--as-needed`, which Ubuntu's GCC passes by
+is accepted. GNU ld prints a library there by its `DT_SONAME` (glibc's
+is the bare name `libc.so.6`; Ubuntu's GCC passes `--as-needed` by
 default), or with no `DT_SONAME` by the name it was given. Otherwise an
-entry with no `/` is accepted when exactly one path among the `LOAD`
-rows' shared objects has it as its file name (rows of one path count
-once, as GNU ld repeats a library it loads twice) and the entry reads as
-no member of a loaded archive. No such path, several, or a reading as a
-member is refused (`commonInputUnknown`). A library whose `DT_SONAME`
-is not the file name of its `LOAD` row is refused too: `-lz` gives the
+entry with no `/` is accepted when exactly one file among the `LOAD`
+rows' shared objects is named by a row whose last path component the
+entry is (rows whose files have one real path count once: GNU ld
+repeats a library it loads twice, and can spell one file two ways), and
+the entry reads as no member of a loaded archive. No such file, several,
+or a reading as a member is refused (`commonInputUnknown`). So is a
+library whose `DT_SONAME` is not the file name of its `LOAD` row, with
+no shared object of that name in the link's directory: `-lz` gives the
 row `LOAD …/libz.so` and the entry `libz.so.1`.
 
 `LOAD` rows naming a shared object (`ET_DYN`) are recorded in `loads`,
