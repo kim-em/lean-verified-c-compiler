@@ -70,7 +70,7 @@ theorem ptrVal_ptrAdd {p i : Ast.Expr} {sz : Nat} {pt : QualType} {cat : ValueCa
     {off : Nat} {k : Int} {blk : Block} (hp : ptrVal X m p = some (.blk b off .whole)) (hi : pureVal X m i = some k)
     (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true) (hoff : off ≤ blk.size)
     (h0 : 0 ≤ k) (hle : (off : Int) + k * sz ≤ blk.size) :
-    ptrVal X m (.mk (.ptrAdd p i sz false) pt cat l) = some (.blk b ((off : Int) + k * sz) .whole.toNat) := by
+    ptrVal X m (.mk (.ptrAdd p i sz false) pt cat l) = some (.blk b ((off : Int) + k * sz).toNat .whole) := by
   have h0' : 0 ≤ (off : Int) + k * sz := by have := Int.mul_nonneg h0 (Int.natCast_nonneg sz); omega
   simp only [ptrVal, hp, hi]
   simp [addPtr, hblk, hal, hobj, hoff, h0', hle]

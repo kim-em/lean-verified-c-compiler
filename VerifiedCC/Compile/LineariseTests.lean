@@ -599,20 +599,20 @@ theorem lin_ret_death_order (E : EnvSpec) :
     .dynAlloc (sz := 8) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread s₄⟩,
     .alloc (.cons rfl ⟨_, consistent_spread (s₄.alloc (by decide) (by decide) (by decide) _ _ _ _)⟩ .nil),
     .op rfl rfl (.store (q := .blk 4 0 .whole) (v := .int 5) (by decide) (by decide)
-      (.mk (.blk rfl rfl .whole rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
-    .op rfl rfl (.load (q := .blk 4 0 .whole) (by decide) (Mem.Load.mk (.blk rfl rfl .whole rfl (by decide) ?_) rfl
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
+    .op rfl rfl (.load (q := .blk 4 0 .whole) (by decide) (Mem.Load.mk (.blk rfl rfl rfl (by decide) ?_) rfl
       (.int (ints := [5, 0, 0, 0]) ?_ ?_)) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
     .retInternal (v := .int 5) (by decide) (by simp [C.Val.Indet]), ?_, rfl, by decide, by decide, by decide,
     by decide, by decide, by decide, by decide, by decide⟩
   · intro pl ⟨hc, _⟩
     have := (hc.1 4 _ rfl).1
     simp only [DynDecl.align] at this
-    simp only [Mem.locOf]
+    simp only [C.Ptr.loc, Mem.locOf]
     omega
   · intro pl ⟨hc, _⟩
     have := (hc.1 4 _ rfl).1
     simp only [Mem.setBytes, DynDecl.align] at this
-    simp only [Mem.locOf]
+    simp only [C.Ptr.loc, Mem.locOf]
     omega
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
@@ -957,14 +957,14 @@ theorem lin_exit_live (E : EnvSpec) :
     .free,
     .jump (blk := blk exitLiveAfter (.ret none [])) ⟨rfl, [], rfl, rfl, rfl⟩,
     .op rfl rfl (.store (q := .blk 0 0 .whole) (v := .int 5) (by decide) (by decide)
-      (.mk (.blk rfl rfl .whole rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
     .free,
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, rfl, rfl, by decide, by decide, rfl,
     rfl, by decide⟩
   intro pl ⟨hc, _⟩
   have := (hc.1 0 _ rfl).1
   simp only [DynDecl.align] at this
-  simp only [Mem.locOf]
+  simp only [C.Ptr.loc, Mem.locOf]
   omega
 
 /-- The `case 0` test of `swScopeFn`. -/
@@ -1082,7 +1082,7 @@ theorem lin_ptr_dyn (E : EnvSpec) :
     .op rfl rfl (.set (v := .int 4) (by decide)),
     .dynAlloc (sz := 8) (d := ⟨9⟩) (by decide) rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
     .op rfl rfl (.ptrAddDyn (q := .blk 0 0 .whole) (n := 1) (sz := 4) (by decide) (by decide) (by decide)
-      (.blk rfl rfl .whole rfl (by decide) (by decide) (by decide))),
+      (.blk rfl rfl rfl (by decide) (by decide) (by decide))),
     .op rfl rfl (.ptrDiffDyn (pv := .blk 0 4 .whole) (qv := .blk 0 0 .whole) (o₁ := 4) (o₂ := 0) (sz := 4) (by decide) (by decide) (by decide)
       (.blk ⟨_, rfl, rfl, rfl⟩) (by decide) (by decide) (by decide)),
     .free,
@@ -1118,12 +1118,12 @@ theorem lin_alloca_scope (E : EnvSpec) :
       _ _ _ _).allocDyn (by decide) _)⟩,
     .free,
     .op rfl rfl (.store (q := .blk 1 0 .whole) (v := .int 7) (by decide) (by decide)
-      (.mk (.blk rfl rfl .whole rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
+      (.mk (.blk rfl rfl rfl (by decide) ?_) rfl (by writable_bytes) rfl) (.of_none fun blk h => by cases h; intro j k hv; simp [C.Block.VolatileAt, C.Mem.setBytes] at hv)),
     .retInternal (v := .void) rfl (by simp [C.Val.Indet]), rfl, rfl, by decide, by decide, by decide⟩
   intro pl ⟨hc, _⟩
   have := (hc.1 1 _ rfl).1
   simp only [DynDecl.align] at this
-  simp only [Mem.locOf]
+  simp only [C.Ptr.loc, Mem.locOf]
   omega
 
 /-- The run fixtures' functions pass the checker and the `DynScoped`

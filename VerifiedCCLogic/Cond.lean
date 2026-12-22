@@ -52,7 +52,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 live block of `m`, as `Red.ptrEq` does for them: it holds in every
 placement. -/
 def SameBlockCon (m : Mem) (c : PlaceCon) : Prop :=
-  ∃ b o₁ o₂, m.isAlive b ∧ c = ⟨.blk b o₁ .whole, .blk b o₂ .whole, o₁ == o₂⟩
+  ∃ b o₁ o₂, m.isAlive b ∧ c = ⟨.blk b o₁, .blk b o₂, o₁ == o₂⟩
 
 /-- `m'` is `m` with more constraints recorded by comparisons of
 pointers into one live block. -/
@@ -117,7 +117,7 @@ theorem isAlive_iff {m m' : Mem} (h : Observed m m') (b : BlockId) : m'.isAlive 
 /-- The comparison `Red.ptrEq` makes of two pointers into one live block. -/
 theorem observe {m : Mem} {b : BlockId} (hb : m.isAlive b) (o₁ o₂ : Nat) :
     Observed m (m.observe (.blk b o₁ .whole) (.blk b o₂ .whole) (o₁ == o₂)) :=
-  ⟨[⟨.blk b o₁ .whole, .blk b o₂ .whole, o₁ == o₂⟩], rfl, by simpa using ⟨b, o₁, o₂, hb, rfl⟩⟩
+  ⟨[⟨.blk b o₁, .blk b o₂, o₁ == o₂⟩], rfl, by simpa using ⟨b, o₁, o₂, hb, rfl⟩⟩
 
 /-- **An observation holds in every placement.** -/
 theorem sameBlockCon_holds {m : Mem} {c : PlaceCon} (h : SameBlockCon m c) (pl : BlockId → Nat) :
@@ -328,7 +328,7 @@ theorem condVal_ptrCmp_inv {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe 
   split at h
   · rename_i ho
     split at h
-    · rename_i b₁ o₁ b₂ o₂ ha hb
+    · rename_i b₁ o₁ s₁ b₂ o₂ s₂ ha hb; cases s₁; cases s₂
       split at h
       · rename_i hc
         obtain ⟨rfl, hl⟩ := hc
@@ -339,7 +339,7 @@ theorem condVal_ptrCmp_inv {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe 
   · rename_i ho
     unfold ptrRelVal at h
     split at h
-    · rename_i b₁ o₁ b₂ o₂ ha hb
+    · rename_i b₁ o₁ s₁ b₂ o₂ s₂ ha hb; cases s₁; cases s₂
       split at h
       · rename_i hc
         obtain ⟨-, rfl, hl⟩ := hc
@@ -779,9 +779,9 @@ theorem ptrEq_sameBlock_inv {m : Mem} {b : BlockId} {o₁ o₂ : Nat} {r : Bool}
     (h : m.PtrEq (.blk b o₁ .whole) (.blk b o₂ .whole) r) : r = (o₁ == o₂) := by
   cases h with
   | sameBlock => rfl
-  | known _ _ hn => exact absurd ⟨rfl, rfl⟩ (hn b o₁ o₂)
-  | unknownNe _ _ hn => exact absurd ⟨rfl, rfl⟩ (hn b o₁ o₂)
-  | unknownMay _ _ hn => exact absurd ⟨rfl, rfl⟩ (hn b o₁ o₂)
+  | known _ _ hn => exact absurd ⟨rfl, rfl⟩ (hn b o₁ o₂ _ _)
+  | unknownNe _ _ hn => exact absurd ⟨rfl, rfl⟩ (hn b o₁ o₂ _ _)
+  | unknownMay _ _ hn => exact absurd ⟨rfl, rfl⟩ (hn b o₁ o₂ _ _)
 
 /-- The step of a condition not yet started. -/
 theorem red_srcC {X : Ctx} {m : Mem} {e : Ast.Expr} (hs : (condVal X m e).isSome) {r' : RExpr} {m' : Mem}
