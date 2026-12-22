@@ -7377,16 +7377,17 @@ bytes).
 is undefined, too, when at some placement of the addresses its reads
 reveal (`Mem.RevealMore`, as `RedUB.placed`) the values read fail the
 checks of the rule they select: no next argument of `T` there
-(7.16.1.1p2), for a list whose pointer members are pieces of pointers
-(`VaFragPtrs`; a list whose members hold integer addresses, as an
-environment's may, is not so judged, and the compiler's slice reaches
-none: a call in to a variadic definition is the environment's violation
-and a `va_list` parameter is refused, `slice.abi`). The reads, and so
-the checks, are the same at every placement for every list `va_start`
-or `va_copy` writes and every byte copy of one, reading an area a call
-laid out (`vaArgBad_harmless`: integer offsets, whole pointers, and a
-slot holding no piece of a pointer to an object without an address;
-then `vaArgBad` holds only where the redex has no `Red` step). They
+(7.16.1.1p2). The reads, and so the checks, are the same at every
+placement for every list `va_start` or `va_copy` writes and every byte
+copy of one, and for every list an environment writes (integer bytes:
+`RevealFrags` steps over them, `intBytes` ignores addresses, and a
+`Mem.IntToPtr` candidate is an exposed block with an address, which
+`Mem.RevealMore`, setting addresses only, does not add while every
+exposed block has one, `ExpAddr`, which every step keeps), reading an
+area a call laid out (`vaArgBad_harmless`: integer offsets, pointer
+members whole or of integer bytes, a slot holding no piece of a pointer
+to an object without an address, and `ExpAddr`; then `vaArgBad` holds
+only where the redex has no `Red` step). They
 can differ only where the program wrote pieces of a pointer to an
 object that has no address yet into the list's offsets, into its
 pointer members other than as a whole pointer, or into an argument's
