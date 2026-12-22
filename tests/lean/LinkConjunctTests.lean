@@ -510,7 +510,7 @@ theorem pair_fit_lib : ForeignFor [] pair [] "nowhere" .lib := { pair_fit with e
 
 theorem pair_placed : Placed [] [] [] pair := by decide
 
-/-- No units and no components of ours meet `OursOk`. -/
+/-- The empty unit and component lists satisfy `OursOk`. -/
 theorem none_oursOk : LinkOk.OursOk [] [] :=
   ⟨by simp, by simp, by simp, by simp, by simp, by simp, by simp [none_defined], by simp, by simp, by simp,
     by simp, by simp, by simp, by simp, by simp, fun n => by simp [none_funs], rfl, fun i c h => by simp at h⟩
@@ -711,7 +711,7 @@ theorem two_units : True := by
       -- Without `w`'s definition (`defines`), or with it in `.rodata` (`writable`), they are not fit.
       expectEq (decide (ForeignFor units (env2.drop 1) [] "__vcc_env_ret")) false
       let roW : Link.Component :=
-        ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], [], []⟩
+        ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], [], [], []⟩
       expectEq (decide (ForeignFor units (roW :: env2.drop 1) [] "__vcc_env_ret")) false
       -- The writable condition alone (`writableOK`, the `ForeignFor.writable` field by
       -- `writableOK_iff`): refused for the `.rodata` `w`, met by the `.data` one.

@@ -48,7 +48,8 @@ The work is `Setting.oursOk`, `LinkOk.OursOk` of the compiled objects
   object is defined writable (`sameObjType`, `constObj_of_decls`) or
   one the foreign components must define so (`writableNames`);
 * `Setting.label_in`: every label the units emit is in the compiler's
-  namespace (`Reserved`) or a name they define.
+  namespace (`Reserved`) or a name they define; `At.label_in_reg`: or
+  names a regular definition of its own component.
 -/
 
 -- Totality is generic in the schedule: no proof here may unfold it.
@@ -1555,7 +1556,7 @@ theorem not_reserved_of_noDot {units : List (Opts × Ast.Program)} {l : String} 
 
 /-- **Every label a compiled unit emits is in the compiler's namespace
 (`Reserved`) or names a regular definition of its component.** -/
-theorem Setting.label_in_reg (hS : Setting units lcs objs bases) {i o P U obj b}
+theorem At.label_in_reg {i o P U obj b}
     (hA : At units lcs objs bases i o P U obj b) {l : String} (hl : l ∈ uLabels o (mOf o U) place) :
     Reserved units l ∨ ∃ d ∈ (obj.toObject.component b).defs, d.name = l ∧ d.form = .regular := by
   rcases uLabels_cases hA.names.toNamesOk hl with ⟨k, rfl⟩ | ⟨x, rfl⟩ | ⟨g, hgm, hgr, rfl⟩
@@ -1788,7 +1789,7 @@ theorem Setting.oursOk (hS : Setting units lcs objs bases) :
       exact hS.cross_absurd hA hA' (Nat.ne_of_lt hij) (Setting.comp_uLabels hA hx) (Setting.comp_uLabels hA' hx')
   labelsIn c hc l hl := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
-    exact hS.label_in_reg hA (Setting.comp_uLabels hA hl)
+    exact hA.label_in_reg (Setting.comp_uLabels hA hl)
   mentions c hc l hl := by
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
     rcases comp_mention hA.emit hA.ok hA.names.toNamesOk hl with hl | ⟨g, hg, rfl⟩ | ⟨y, hy, s, off, hs, rfl⟩

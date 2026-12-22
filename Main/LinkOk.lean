@@ -281,7 +281,8 @@ structure OursOk (units : List (Opts × LeanCFrontend.Ast.Program)) (ours : List
   positive power-of-two alignment, naming no label of its component). -/
   commonOk : ∀ c ∈ ours, ∀ d ∈ c.defs, ∀ a, d.form = .common a → d.commonValid c = true
   /-- The source needs storage of a common request's name, of no more
-  bytes than the request (the source's declarations have one size). -/
+  bytes than the request (the complete declarations agree on size under
+  `WF.sameSize`). -/
   commonNeed : ∀ c ∈ ours, ∀ d ∈ c.defs, ∀ a, d.form = .common a →
     ∃ sz al w, need units d.name = some (.storage sz al w) ∧ sz ≤ d.size
   defDefined : ∀ c ∈ ours, ∀ d ∈ c.defs, d.name ∈ definedNames units
@@ -651,8 +652,8 @@ theorem foreign_row (hO : OursOk units ours) {n : Label} (hn : ¬ OursReg ours n
   obtain ⟨j, fc, hfc, hx, hd, hxn⟩ := foreignInputs_mem hy
   exact ⟨j, fc, y.2, hfc, by rw [hx, hO.len], hd, hxn, rfl, hy⟩
 
-/-- A resolution's regular provider of a name the units do not define is
-foreign. -/
+/-- A resolution's regular provider of a name with no regular definition
+of ours (`OursReg`) is foreign. -/
 theorem res_foreign (hO : OursOk units ours) {n : Label} (hn : ¬ OursReg ours n) {x : Link.InputDefId}
     (h : Link.expectedResolution (Link.linkContributions (ours ++ foreign)) n = some (.regular x)) :
     ∃ j fc d, foreign[j]? = some fc ∧ x.comp = ours.length + j ∧ d ∈ fc.defs ∧ x.name = d.name ∧
@@ -912,14 +913,14 @@ theorem mem_commonPiecesFor {n : Label} {s o b : Nat} {q : Link.Piece} (h : q �
   rw [commonPiecesFor_eq] at h
   rcases List.mem_append.mp h with h | h
   · by_cases ho : 0 < o
-    · rw [if_pos ho, List.mem_singleton] at h; exact .inl ⟨ho, h⟩
-    · rw [if_neg ho] at h; cases h
+    · rw [ite_eq_left ho, List.mem_singleton] at h; exact .inl ⟨ho, h⟩
+    · rw [ite_eq_right ho] at h; cases h
   · by_cases hs : o < s
-    · rw [if_pos hs, List.mem_singleton] at h
+    · rw [ite_eq_left hs, List.mem_singleton] at h
       by_cases h0 : o = 0
-      · rw [if_pos h0] at h; exact .inr (.inl ⟨h0, by omega, h⟩)
-      · rw [if_neg h0] at h; exact .inr (.inr ⟨by omega, hs, h⟩)
-    · rw [if_neg hs] at h; cases h
+      · rw [ite_eq_left h0] at h; exact .inr (.inl ⟨h0, by omega, h⟩)
+      · rw [ite_eq_right h0] at h; exact .inr (.inr ⟨by omega, hs, h⟩)
+    · rw [ite_eq_right hs] at h; cases h
 
 theorem commonPiecesFor_dirs {n : Label} {s o b : Nat} {q : Link.Piece} (h : q ∈ Link.commonPiecesFor n s o b) :
     q.kind = .bss ∧ ∀ d ∈ q.dirs, (∃ l, d = ⟨.label l, 0⟩) ∨ d.directive = .byteArray ByteArray.empty := by
@@ -1352,8 +1353,9 @@ theorem interface_of_defined {n : Label} (h : n ∈ definedNames units) : n ∈ 
   exact List.mem_map.mpr ⟨s, List.mem_filter.mpr ⟨hs, by simp [hu]⟩, rfl⟩
 
 /-- **A name ours requests as a common and defines by no regular row**:
-a regular winner is foreign and an object (it fits the storage the source
-needs, `ForeignFor.providerFits`). -/
+its winner is an object (`y.2.func = false`), as the foreign provider
+fits the storage the source needs (`ForeignFor.providerFits`); that the
+winner is foreign is `winningDef_foreign`. -/
 theorem winner_obj (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) {l : Label}
     (hn : ¬ OursReg ours l) {c : Link.Component} (hc : c ∈ ours) {d : Link.SymDef} (hd : d ∈ c.defs)
     (hdn : d.name = l) {y : Link.InputDefId × Link.SymDef} (hw : Link.winningDef (ours ++ foreign) l = some y) :
@@ -1458,8 +1460,8 @@ theorem common_piece (hO : OursOk units ours) (hF : ForeignFor units foreign com
 
 /-- **The pieces of a common allocation** of positive size `s` at `b`,
 our extent `o ≤ s`: a first `.bss` piece at `b` labelled with the name
-alone, at `b` (our extent's, nonforeign, when `0 < o`, else the whole
-allocation's, foreign), of `s` bytes or our `o`, then unlabelled pieces
+alone (our extent's when `0 < o`, else the whole allocation's), of `s`
+bytes or our `o`, then unlabelled pieces
 contiguous with it, of `s` bytes in all. -/
 theorem commonPiecesFor_shape {n : Label} {s o b : Nat} (hs : 0 < s) (hos : o ≤ s) :
     ∃ p ps, Link.commonPiecesFor n s o b = p :: ps ∧ p.kind = .bss ∧ p.base = b ∧ p.labels = [n] ∧
@@ -1486,7 +1488,7 @@ theorem commonPiecesFor_shape {n : Label} {s o b : Nat} (hs : 0 < s) (hos : o �
       · simp at h'
     · have hoe : o = s := by omega
       subst hoe
-      refine ⟨opiece n o b, [], by simp [ho, h0], rfl, rfl,
+      refine ⟨opiece n o b, [], by simp [ho], rfl, rfl,
         by simp [opiece, Link.Piece.labels, Link.blank], rfl, by rw [withAddrs_eq]; simp [opiece, addrsFrom],
         by simp [opiece, Link.Piece.size, Link.blank, h0], by simp, ?_,
         by simp [opiece, Link.Piece.size, Link.blank]⟩
@@ -1839,7 +1841,7 @@ theorem link_ok (hO : OursOk units ours) (hF : ForeignFor units foreign commons 
           beq_self_eq_true, decide_eq_true_eq]
         exact mem_eraseWith_labels.mpr ⟨hl, hE⟩
     case ro =>
-      unfold LinkWithFacts.roObjErrsL
+      unfold Link.Linked.readOnlyObjects
       split
       · rfl
       · apply List.filterMap_eq_nil_iff.mpr
@@ -1853,7 +1855,14 @@ theorem link_ok (hO : OursOk units ours) (hF : ForeignFor units foreign commons 
         dsimp only
         split
         next a ha =>
-          rw [ite_eq_left (Or.inr (writable_after hO hF hP _ hpL hwf hco hxc (x := (l, n)) ha))]
+          rw [ite_eq_left_of_eq_true]
+          apply eq_true
+          apply List.all_eq_true.mpr
+          intro r hr
+          apply decide_eq_true
+          have h1 := (hulls_sub_hull hwf hr).2.2
+          have h2 := writable_after hO hF hP _ hpL hwf hco hxc (x := (l, n)) ha
+          exact Or.inr (Nat.le_trans h1 h2)
         next => rfl
   rw [LinkWithFacts.linkWith_eq]
   simp [hbad, herrs]
@@ -1971,9 +1980,10 @@ theorem owner_of {cs : List Link.Component} {i : Nat} {c : Link.Component} (hc :
   · show ((LinkWithFacts.placedW commons cs).map (·.2))[k]? = _
     rw [List.getElem?_map, hk]; rfl
 
-/-- **What totality asks of our components' definitions**: each fits its
-need at a label of one of its component's pieces, and two objects of
-one piece lie apart. -/
+/-- **What totality asks of our components' definitions**: each regular
+one fits its need at a label of one of its component's pieces (a common
+request has no label of its own; its storage is the link's, `realise`),
+and two objects of one piece lie apart. -/
 structure OursFit (units : List (Opts × LeanCFrontend.Ast.Program)) (ours : List Link.Component) : Prop where
   fit : ∀ c ∈ ours, ∀ d ∈ c.defs, d.form = .regular → ∃ p ∈ c.pieces, ∃ a k, LabelAt p d.name a ∧ need units d.name = some k ∧
     ProviderFits k d p a
@@ -2025,7 +2035,7 @@ theorem iface_cases {units : List (Opts × LeanCFrontend.Ast.Program)} {n : Labe
       · exact .inl h1⟩)
 
 /-- Our extent of a common allocation is empty when ours requests none. -/
-theorem ourCommonSize_eq_zero (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) {n : Label}
+theorem ourCommonSize_eq_zero (hF : ∀ c ∈ foreign, c.foreign = true) {n : Label}
     (h : ¬ ∃ c ∈ ours, ∃ d ∈ c.defs, d.name = n ∧ ∃ a, d.form = .common a) :
     Link.ourCommonSize (ours ++ foreign) n = 0 := by
   unfold Link.ourCommonSize
@@ -2036,7 +2046,7 @@ theorem ourCommonSize_eq_zero (hO : OursOk units ours) (hF : ForeignFor units fo
   · cases hf : d.form with
     | regular => exact absurd hf hr
     | common a => exact absurd ⟨c, hc, d, hd, hn, a, hf⟩ h
-  · simp [hF.isForeign c hc] at hnf
+  · simp [hF c hc] at hnf
 
 /-- **Every interface name is realised.** -/
 theorem realise (hO : OursOk units ours) (hfit : OursFit units ours)
@@ -2131,7 +2141,7 @@ theorem realise (hO : OursOk units ours) (hfit : OursFit units ours)
           rw [hnk, Option.some.injEq, Need.storage.injEq] at hk'
           obtain ⟨rfl, -, -⟩ := hk'
           exact Nat.le_trans hsz' (le_ourCommonSize (List.mem_append_left foreign hc) (hO.notForeign c hc) hd hda)
-        · exact absurd (ourCommonSize_eq_zero hO hF hex) h0
+        · exact absurd (ourCommonSize_eq_zero hF.isForeign hex) h0
     have hmemc : ∀ q ∈ p :: ps, q ∈ commonPiecesOf commons (ours ++ foreign) := fun q hq =>
       hcp.subset (by rw [he]; exact hq)
     have hq : p ∈ (linkL commons (ours ++ foreign) envRet prof).pieces :=

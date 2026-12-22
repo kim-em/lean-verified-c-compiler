@@ -125,7 +125,11 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
     revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    rw [Linked.loaderDataOf_nil rfl b]; revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    rfl, rfl⟩
   · rw [syms_U] at h
     match b, h with
     | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
@@ -137,7 +141,7 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
     rw [if_neg]; intro hb; subst hb; exact absurd h (by decide)
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases ‹bMain.isObject = true›
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb
-    exact ⟨fun _ => .sym (s := ⟨none, "main"⟩) (by rw [syms_U]; rfl) rfl, fun _ => rfl⟩
+    exact ⟨fun _ => .sym (s := ⟨none, "main"⟩) (by rw [syms_U]; rfl) rfl (Linked.loaderDataOf_nil rfl _), fun _ => rfl⟩
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; rfl
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; rfl
   · intro b blk hb
@@ -535,7 +539,11 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
     revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    rw [Linked.loaderDataOf_nil rfl b]; revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    rfl, rfl⟩
   · rw [syms_Y] at h
     match b, h with
     | 0, h =>
@@ -560,8 +568,8 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
       · exact ⟨0, by simp [bYr, bY, hi]⟩
     · cases ho
   · rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "y"⟩) (by rw [syms_Y]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "main"⟩) (by rw [syms_Y]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "y"⟩) (by rw [syms_Y]; rfl) rfl (Linked.loaderDataOf_nil rfl _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "main"⟩) (by rw [syms_Y]; rfl) rfl (Linked.loaderDataOf_nil rfl _), fun _ => rfl⟩
   · rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · intro b blk hb

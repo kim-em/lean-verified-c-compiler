@@ -488,11 +488,34 @@ theorem loadV_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : pt
     m.LoadV .ptr al (.blk b off .whole) b off m (.ptr p) :=
   Mem.LoadV.ofLoad (load_ptrCellAt h) (by simp)
 
+/-- A whole pointer's bytes hold no `.undef`. -/
+theorem wholePtr_getBytes_ne_undef {blk : Block} {off : Nat} {p : Ptr}
+    (h : Mem.wholePtr (Mem.getBytes blk off 8) = some p) {i : Nat} (hi : i < 8) :
+    blk.contents (off + i) ≠ .undef := by
+  have hbs : Mem.getBytes blk off 8 = (List.range 8).map (fun j => (.frag p j : AByte)) := by
+    unfold Mem.wholePtr at h
+    split at h
+    · split at h
+      · rename_i q _ _ heq; cases h; exact heq
+      · cases h
+    · cases h
+  have e := congrArg (fun l : List AByte => l[i]?) hbs
+  simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range hi, Option.map_some] at e
+  intro hu; rw [hu] at e; cases e
+
 theorem loadV_ptrCellAt_inv {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
     {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.LoadV .ptr al (.blk b off .whole) b' off' m' v') :
     b' = b ∧ off' = off ∧ m' = m ∧ v' = .ptr p := by
   cases hl with
-  | wide hw => cases hw
+  | wide _ hl₁ hx hp =>
+    obtain ⟨rfl, rfl, -⟩ := load_ptrCellAt_inv h hl₁
+    obtain ⟨blk, hb, -, hw⟩ := ptrCellAt_some h
+    cases hp with
+    | mk hb' _ _ hex =>
+      rw [hb] at hb'; cases hb'
+      obtain ⟨i, hi, hu⟩ := hex
+      rw [hx] at hi
+      exact absurd hu (wholePtr_getBytes_ne_undef hw hi)
   | other _ hl => exact load_ptrCellAt_inv h hl
 
 theorem ptrCellAt_nonvol {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} {blk : Block}

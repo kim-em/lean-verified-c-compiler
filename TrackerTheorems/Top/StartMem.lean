@@ -9,7 +9,8 @@ import TrackerTheorems.Common
 
 `Realizable` (`TrackerTheorems/Statements.lean`) asks for an initial
 state of the open semantics, so for a startup memory (`C.InitMem`). For a
-well-formed link of `Common.StartupClass`, `startMem L` is one
+well-formed link of `Common.StartupClass` that lists no loader data
+objects (`Linked.loaderObjs = []`), `startMem L` is one
 (`startMem_init`, `exists_initMem`): one block per symbol, then one per
 string literal, block `b` placed at `startStride * (b + 1)`
 (`gridAddr`); a symbol with external linkage has its block shared,
@@ -19,7 +20,8 @@ the environment's block, zero-filled (`envBlock`). In the class no
 exported initialiser holds a pointer and the environment's objects hold
 none, so the blocks the environment reaches at startup
 (`C.ExportReach`) are exactly those of the symbols with external
-linkage (`exportReach_iff`).
+linkage (`exportReach_iff`, given separately that the link lists no
+loader data object, `C.Linked.loaderObjs = []`).
 -/
 
 namespace TrackerTheorems.Top
@@ -365,7 +367,7 @@ theorem noFrag_ext {b : Nat} {s : Sym} (hs : L.syms[b]? = some s) (hsu : s.unit 
 symbols with external linkage. -/
 theorem exportReach_ext {b : Nat} (h : ExportReach L (startMem L) b) : ∃ s, L.syms[b]? = some s ∧ s.unit = none := by
   induction h with
-  | sym hs hu => exact ⟨_, hs, hu⟩
+  | sym hs hu _ => exact ⟨_, hs, hu⟩
   | env hb ho =>
     rcases startMem_cases hb with ⟨s, hs, rfl⟩ | ⟨x, -, -, rfl⟩
     · refine ⟨s, hs, ?_⟩
@@ -402,8 +404,12 @@ theorem exportReach_ext {b : Nat} (h : ExportReach L (startMem L) b) : ∃ s, L.
       · cases hp
     exact absurd h0 (noFrag_ext hwf hc hs' hsu' _ _ _)
 
-theorem exportReach_iff {b : Nat} : ExportReach L (startMem L) b ↔ ∃ s, L.syms[b]? = some s ∧ s.unit = none :=
-  ⟨exportReach_ext hwf hc, fun ⟨_, hs, hu⟩ => .sym hs hu⟩
+/-- The blocks the environment reaches at startup, in a link that lists
+no loader data object (`hlo`), are exactly those of the symbols with
+external linkage. -/
+theorem exportReach_iff {b : Nat} (hlo : L.loaderObjs = [] := by rfl) :
+    ExportReach L (startMem L) b ↔ ∃ s, L.syms[b]? = some s ∧ s.unit = none :=
+  ⟨exportReach_ext hwf hc, fun ⟨_, hs, hu⟩ => .sym hs hu (Linked.loaderDataOf_nil hlo _)⟩
 
 /-- **`startMem L`'s blocks are on the grid**: fewer than `2 ^ 26`, each
 of at most `startStride` bytes with an alignment dividing it, and a
@@ -421,11 +427,12 @@ theorem startMem_grid : ∀ b blk, (startMem L).blocks b = some blk → b < 2 ^ 
     have hmem := List.mem_of_getElem? hx
     exact ⟨show b < 67108864 by omega, (hc.2.2.2.1 x hmem).1, (hc.2.2.2.1 x hmem).2, fun a ha => by cases ha⟩
 
-/-- **`startMem L` is a startup memory of `L`.** -/
-theorem startMem_init : InitMem L (startMem L) := by
+/-- **`startMem L` is a startup memory of `L`**, when `L` lists no loader
+data objects (`hlo`; `InitMem.loaderData`, `InitMem.loaderOn`). -/
+theorem startMem_init (hlo : L.loaderObjs = [] := by rfl) : InitMem L (startMem L) := by
   have hlen := hc.2.2.2.2
   refine ⟨Nat.le_refl _, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
-    ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
+    ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, rfl, by rw [hlo]; rfl⟩
   · intro b s hs
     obtain ⟨h1, h2, h3, -, -⟩ := symBlock_alive L b s
     exact ⟨_, startMem_sym hs, symBlock_init hwf hc (List.mem_of_getElem? hs), h1, h2, h3⟩
@@ -443,7 +450,7 @@ theorem startMem_init : InitMem L (startMem L) := by
     · exact fun i _ => .inl ⟨0, symBlock_owner_env ho hob i⟩
     · cases ho
   · intro b blk hb
-    rw [exportReach_iff hwf hc]
+    rw [exportReach_iff hwf hc hlo]
     rcases startMem_cases hb with ⟨s, hs, rfl⟩ | ⟨x, hb', hx, rfl⟩
     · rw [symBlock_shared]
       constructor
@@ -471,9 +478,17 @@ theorem startMem_init : InitMem L (startMem L) := by
     rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
     · exact (symBlock_alive L b s).2.2.2.2
     · rfl
+  · intro b blk hb
+    rw [Linked.loaderDataOf_nil hlo b]
+    rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
+    · unfold symBlock; split
+      · rfl
+      · split <;> rfl
+    · rfl
 
-/-- **A link of the startup class has a startup memory.** -/
-theorem exists_initMem : ∃ m, InitMem L m := ⟨_, startMem_init hwf hc⟩
+/-- **A link of the startup class, with no loader data objects
+(`Linked.loaderObjs`), has a startup memory.** -/
+theorem exists_initMem (hlo : L.loaderObjs = []) : ∃ m, InitMem L m := ⟨_, startMem_init hwf hc hlo⟩
 
 end
 
