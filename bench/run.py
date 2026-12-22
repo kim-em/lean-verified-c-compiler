@@ -140,6 +140,52 @@ LUA = {
 # ("repo"), so nothing is fetched or verified for them; their sources are
 # fingerprinted in REPO_INPUTS instead.
 CLASSICS = "scripts/tracker/classics"
+# Classics timed as they are (no size parameter): those whose run at
+# gcc -O1 takes over 1 ms on the tracker's host, more than twice a
+# process's start-up (hello's 0.43 ms). The tracker's other compiling
+# classics run for about that start-up alone, so a ratio of theirs would
+# time the loader, not the code (docs/BENCHMARKS.md, *Classics*).
+CLASSIC_WORKLOADS = ["collatz", "isqrt", "gcdkr", "listsort", "bytes"]
+
+# The library workloads' drivers (bench/libs/, ours) and the libraries they
+# drive: (workload, record, the library's directory in the cache, its
+# sources there, extra defines, passes). The workload is named after the
+# tracker row it is the build of (scripts/tracker/programs.toml). The
+# passes are chosen so that each runs for about 0.4 s at gcc -O1 on the
+# pinned machine (measured on a host with the same CPU model).
+LIBS = "bench/libs"
+BCON = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+WJ = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+LIBRARIES = [
+    ("bcon-md5", "b-con-crypto", BCON, ["md5.c"], [], 3000),
+    ("bcon-sha1", "b-con-crypto", BCON, ["sha1.c"], [], 1700),
+    ("bcon-sha256", "b-con-crypto", BCON, ["sha256.c"], [], 1400),
+    ("bcon-md2", "b-con-crypto", BCON, ["md2.c"], [], 60),
+    ("bcon-arcfour", "b-con-crypto", BCON, ["arcfour.c"], [], 2000),
+    ("bcon-base64", "b-con-crypto", BCON, ["base64.c"], [], 650),
+    ("bcon-rot13", "b-con-crypto", BCON, ["rot-13.c"], [], 2000),
+    ("bcon-aes", "b-con-crypto", BCON, ["aes.c"], [], 320),
+    ("bcon-blowfish", "b-con-crypto", BCON, ["blowfish.c"], [], 850),
+    ("wjcrypt-aes", "wjcryptlib", WJ, ["WjCryptLib_Aes.c"], [], 1800),
+    ("wjcrypt-aes-modes", "wjcryptlib", WJ,
+     ["WjCryptLib_Aes.c", "WjCryptLib_AesCbc.c", "WjCryptLib_AesCtr.c", "WjCryptLib_AesOfb.c"], [], 600),
+    ("wjcrypt-md5", "wjcryptlib", WJ, ["WjCryptLib_Md5.c"], [], 4000),
+    ("wjcrypt-rc4", "wjcryptlib", WJ, ["WjCryptLib_Rc4.c"], [], 2000),
+    ("wjcrypt-sha256", "wjcryptlib", WJ, ["WjCryptLib_Sha256.c"], [], 1500),
+    ("wjcrypt-sha512", "wjcryptlib", WJ, ["WjCryptLib_Sha512.c"], [], 2500),
+    ("tiny-aes", "tiny-aes", "tiny-aes/unpacked/tiny-AES-c-23856752fbd139da0b8ca6e471a13d5bcc99a08d",
+     ["aes.c"], [], 150),
+    ("amosnier-sha256", "sha-2", "sha-2/unpacked/sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c",
+     ["sha-256.c"], [], 1500),
+    # Header-only: the driver is the one unit.
+    ("branchless-utf8", "branchless-utf8",
+     "branchless-utf8/unpacked/branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1", [], [], 3000),
+    ("zlib-adler32", "zlib", "zlib/unpacked/zlib-1.3.1", ["adler32.c"],
+     ["-DHAVE_UNISTD_H", "-D_LARGEFILE64_SOURCE=1"], 21000),
+]
+# A library driver's whole output: the known-answer verdict, then the
+# pass count, the final value and the buffer's hash.
+LIB_OUTPUT = r"\Akat: ok \([0-9]+ checks\)\npasses [0-9]+ result [0-9a-f]+ buffer [0-9a-f]{8}\n\Z"
 
 SQ_AMALG = "sqlite/unpacked/sqlite-amalgamation-3550000"
 SQ_DEFS = ["-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION"]
@@ -209,6 +255,23 @@ WORKLOADS = [
     dict(name="hanoi", suite="Classics", record="repo", targets=False,
          srcs=[("repo", f"{CLASSICS}/hanoi.c")], defs=["-DDISCS=27"], args=[],
          check=dict(require=[r"\A134217727 [0-9]+\n\Z"], value="sha256")),
+] + [
+    # The other classics lean-cc compiles whose run is more than process
+    # start-up (CLASSIC_WORKLOADS): each as the tracker builds and runs it,
+    # unchanged, its whole output checked (sha256).
+    dict(name=name, suite="Classics", record="repo", targets=False,
+         srcs=[("repo", f"{CLASSICS}/{name}.c")], args=[], check=dict(value="sha256"))
+    for name in CLASSIC_WORKLOADS
+] + [
+    # The library workloads (suite Libraries, docs/BENCHMARKS.md): one of
+    # the tracker's library rows each, run through its driver in
+    # bench/libs/ (ours), BENCH_PASSES passes over a 64 KiB buffer after
+    # the known-answer checks. Not in the targets' suite.
+    dict(name=name, suite="Libraries", record=record, targets=False,
+         srcs=[("cache", f"{root}/{s}") for s in srcs] + [("repo", f"{LIBS}/{name}.c")],
+         incs=[("cache", root)], defs=[f"-DBENCH_PASSES={passes}"] + defs, args=[],
+         check=dict(require=[LIB_OUTPUT], value="sha256"))
+    for name, record, root, srcs, defs, passes in LIBRARIES
 ]
 
 # The record name of a workload whose inputs are all this repository's own.
@@ -261,7 +324,8 @@ def canonical_target():
 # contents are fingerprinted into every results file.
 REPO_INPUTS = ["bench/embench/harness.c", "bench/embench/support.h",
                "bench/lua/objects.lua", "bench/lua/tables.lua",
-               f"{CLASSICS}/fib.c", f"{CLASSICS}/hanoi.c"]
+               f"{CLASSICS}/fib.c", f"{CLASSICS}/hanoi.c", f"{LIBS}/bench_lib.h"] + \
+    [f"{CLASSICS}/{c}.c" for c in CLASSIC_WORKLOADS] + [f"{LIBS}/{lib[0]}.c" for lib in LIBRARIES]
 
 
 def manifest_path():
@@ -446,16 +510,70 @@ def compile_input_records(arg, bdir):
     return list(dict.fromkeys(recs))
 
 
-def check_repo_include_dirs():
+def compared_inputs(w):
+    """The REPO_INPUTS that workload W's build and run read, as far as this
+    table says, on which the tracker compares two results files
+    (scripts/tracker/generate.py workload_repo_inputs): W's repository
+    sources and arguments, the REPO_INPUTS in a repository include
+    directory of W, the headers among them beside a repository source
+    (which it can include as "..."), and the REPO_INPUTS beside a
+    repository argument (a Lua script may load its siblings)."""
+    repo = lambda xs: [x[1] for x in xs if isinstance(x, (list, tuple)) and x[0] == "repo"]
+    used = repo(w["srcs"]) + repo(w.get("args", []))
+    incs = set(repo(w.get("incs", [])))
+    srcdirs = {os.path.dirname(x) for x in repo(w["srcs"])}
+    argdirs = {os.path.dirname(x) for x in repo(w.get("args", []))}
+    return sorted(set(used) | {x for x in REPO_INPUTS if os.path.dirname(x) in incs | argdirs
+                               or (x.endswith(".h") and os.path.dirname(x) in srcdirs)})
+
+
+QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', re.M)
+
+
+def check_quoted_includes(repo=None):
+    """Each `#include "..."` of a repository source, or of a repository
+    header the workload is compared on, that names a file beside it
+    (relative to the including file, where GCC and Clang look first)
+    names one of the inputs the tracker compares (compared_inputs).
+    Else Failure."""
+    repo = repo or REPO
+    for w in WORKLOADS:
+        ok = set(compared_inputs(target_mode(w)))
+        files = [src for root, src in w["srcs"] if root == "repo"] + sorted(x for x in ok if x.endswith(".h"))
+        for src in files:
+            with open(os.path.join(repo, src), encoding="utf-8", errors="replace") as f:
+                names = QUOTED_INCLUDE.findall(f.read())
+            for n in names:
+                rel = os.path.normpath(os.path.join(os.path.dirname(src), n))
+                if os.path.exists(os.path.join(repo, rel)) and rel not in ok:
+                    raise Failure(f"{src} includes \"{n}\" ({rel}), which workload {w['name']} is not "
+                                  f"compared on (bench/run.py compared_inputs)")
+
+
+def check_repo_include_dirs(repo=None):
+    """The repository directories a quoted #include can search hold only
+    fingerprinted files (REPO_INPUTS): an explicit -I directory exactly its
+    REPO_INPUTS, and the directory of a repository source (searched first
+    for "...", C17 6.10.2p3 as GCC and Clang implement it) no header (.h),
+    precompiled header (.gch, which GCC reads in place of its .h) or
+    subdirectory that is not one. Else Failure."""
+    repo = repo or REPO
     for w in WORKLOADS:
         for root, d in w.get("incs", []):
             if root != "repo":
                 continue
             want = {os.path.basename(p) for p in REPO_INPUTS if os.path.dirname(p) == d}
-            have = set(os.listdir(os.path.join(REPO, d)))
+            have = set(os.listdir(os.path.join(repo, d)))
             if have != want:
                 raise Failure(f"include directory {d} must contain exactly {sorted(want)}; "
                               f"unexpected: {sorted(have - want)}, missing: {sorted(want - have)}")
+    for d in sorted({os.path.dirname(p) for w in WORKLOADS for r, p in w["srcs"] if r == "repo"}):
+        bad = sorted(e for e in os.listdir(os.path.join(repo, d))
+                     if f"{d}/{e}" not in REPO_INPUTS
+                     and (e.endswith((".h", ".gch")) or os.path.isdir(os.path.join(repo, d, e))))
+        if bad:
+            raise Failure(f"source directory {d} holds headers or directories a quoted #include could read "
+                          f"that are not fingerprinted (bench/run.py REPO_INPUTS): {bad}")
 
 
 TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_-]*")
@@ -862,10 +980,45 @@ def host_info(cpu):
 # environment before any compiler runs, and recorded as removed
 # (protocol.unset_env), so a results file shows the check was applied.
 UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]
+# Inputs of a workload's run that the environment can name: the Lua
+# interpreter's startup code (LUA_INIT_5_4, else LUA_INIT, a chunk or an
+# @file it runs first). Removed and recorded the same way.
+RUN_UNSET_ENV = ["LUA_INIT", "LUA_INIT_5_4"]
+# GCC's variables that add to its search paths (headers, libraries, its own
+# programs) or make it write dependency files: inputs and effects a
+# results file does not record (C17 6.10.2's search is the
+# implementation's). Removed and recorded the same way.
+SEARCH_UNSET_ENV = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH",
+                    "GCC_EXEC_PREFIX", "COMPILER_PATH", "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
+
+
+def source_info():
+    """Where the run comes from: the checkout's commit (None if REPO is not
+    the top of a git checkout), whether its tracked files had local changes, and,
+    under GitHub Actions, the workflow run's URL (else None). The tracker
+    shows them beside the numbers (docs/TRACKER.md)."""
+    def git(*args):
+        try:
+            p = subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return p.stdout if p.returncode == 0 else None
+    # Only REPO's own checkout: not one that encloses it.
+    top = (git("rev-parse", "--show-toplevel") or "").strip()
+    own = bool(top) and os.path.realpath(top) == os.path.realpath(REPO)
+    head = (git("rev-parse", "--verify", "HEAD^{commit}") or "").strip() if own else ""
+    commit = head if re.fullmatch(r"[0-9a-f]{40}", head) else None
+    status = git("status", "--porcelain", "--untracked-files=no") if commit else None
+    run = None
+    env = os.environ
+    if env.get("GITHUB_ACTIONS") == "true" and all(env.get(k) for k in
+                                                   ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")):
+        run = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+    return dict(commit=commit, clean=None if status is None else status == "", run=run)
 
 
 def main():
-    for v in UNSET_ENV:
+    for v in UNSET_ENV + RUN_UNSET_ENV + SEARCH_UNSET_ENV:
         os.environ.pop(v, None)
     ap = argparse.ArgumentParser(
         prog="bench/run.sh", allow_abbrev=False,
@@ -879,6 +1032,9 @@ def main():
     ap.add_argument("--warmup", type=int, default=1, help="untimed runs first (default 1)")
     ap.add_argument("--cpu", type=int, default=8, help="CPU to pin to (default 8; -1: no pinning)")
     ap.add_argument("--workloads", help="comma-separated subset (default: all)")
+    ap.add_argument("--host-note", metavar="TEXT",
+                    help="what the host is, recorded as host.note (bench/run-all.sh: the shared "
+                         "development host, not the pinned machine); the tracker shows it")
     ap.add_argument("--mode", choices=["target", "smoke"], default="target",
                     help="target (default): the protocol, with CoreMark under its run rules "
                          "(at least 10 s per run); smoke: a short CoreMark run, for checking "
@@ -1001,7 +1157,8 @@ def main():
         date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         cc=a.cc, cc_argv=b.cc, cc_resolved=b.cc[0], cc_version=ver[0] if ver else "unknown",
         cflags=a.cflags, ldflags=b.ldflags,
-        host=host_info(a.cpu if a.cpu >= 0 else None),
+        host=dict(host_info(a.cpu if a.cpu >= 0 else None), **({"note": a.host_note} if a.host_note else {})),
+        source=source_info(),
         protocol=dict(version=PROTOCOL_VERSION, mode=a.mode,
                       metric="wall-clock seconds of the whole process", statistic="median",
                       reps=a.reps, warmup=a.warmup, size_only=a.size_only,
@@ -1012,11 +1169,12 @@ def main():
                       # (BENCH_MANIFEST overrides it only in the tests).
                       manifest=os.environ.get("BENCH_MANIFEST", "tests/MANIFEST"),
                       inputs=input_fingerprints(),
-                      unset_env=list(UNSET_ENV),
+                      unset_env=UNSET_ENV + RUN_UNSET_ENV + SEARCH_UNSET_ENV,
                       doc="docs/BENCHMARKS.md"),
         workloads={}, failures={})
     try:
         check_repo_include_dirs()
+        check_quoted_includes()
     except Failure as e:
         print(f"run.sh: {e}", file=sys.stderr)
         return 2
