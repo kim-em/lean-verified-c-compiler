@@ -1347,8 +1347,10 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   alignment is allocated, storage with no declared type (`.untyped`), so
   that the callee may write every byte of the result, a `const` or
   `volatile` member's too (psABI §3.2.3: the caller provides the
-  storage; no typed access is ever made to the temporary, whose result
-  `Step.extRet` reads as bytes, `ExtRetVal`); its address is converted (`ToAbi`, exposing it)
+  storage; this rule and `Step.extRet` make no typed access to the
+  temporary, whose result `ExtRetVal` reads as bytes, and a callback's
+  access to it is C17 6.5p6's for storage with no declared type); its
+  address is converted (`ToAbi`, exposing it)
   and passed first, and its block shared; the pending call's caller
   keeps it (`Act.outDest`) for `Step.extRet`. Where the temporary cannot
   be placed, `CallStep.placeMemRefused`. Sketch; the premises are

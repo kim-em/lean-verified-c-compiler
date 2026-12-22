@@ -6387,11 +6387,12 @@ withdrawn.
 The rules mutated here are `C.CallStep.external`,
 `C.CallStep.externalMem` and `C.CallStep.placeMemRefused`, `C.RetShape`, `C.ExtRetVal`, `C.Step.extRet`,
 `C.Step.extRetNoreturnUB`, `C.EnvViolation`, `C.EnvRespOK` and
-`C.SigCovered`, and the trackers' `ExtCallAt`; see their definitions. The
-sixteen mutations below are not yet run (the weekly hosted run takes
-them); each changes a rule one assertion of
-`VerifiedCC/C/SemTestsCallOutMem.lean`, `VerifiedCC/C/SemTestsHandoff.lean`
-or `tests/lean/StdioTests.lean` rejects.
+`C.SigCovered`; see their definitions. The fifteen mutations below are
+not yet run (the weekly hosted run takes them); each changes a rule one
+assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` or
+`VerifiedCC/C/SemTestsHandoff.lean` is meant to reject. The trackers'
+`ExtCallAt.mem` has none: `TrackerTheorems/` is outside the mutations'
+scope (*Scope*), and `ExtCallAt.of_step` does not build without it.
 
 The same PR re-anchored 23 mutations whose hunks quoted text it changed,
 with the same named targets:
@@ -6436,10 +6437,9 @@ with the same named targets:
 | `q5-respok-ofabiret` | C/Step | EnvRespOK: a return admitted only as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_respOK` | not measured |
 | `q5-placemem-refused` | C/Step | CallStep.placeMemRefused: an unplaceable temporary undefined, not refused | C/SemTestsCallOutMem `call_mem_refused` | not measured |
 | `q5-placemem-noplace` | C/Step | CallStep.placeMemRefused: refused where the temporary can be placed | C/SemTestsCallOutMem `call_mem_refused` | not measured |
-| `q5-extmem-untyped` | C/Step | CallStep.externalMem: the temporary has the result's declared type, so a `const` or `volatile` member's bytes cannot be written | C/SemTestsCallOutMem `call_out_mem_untyped` | not measured |
+| `q5-extmem-untyped` | C/Step | CallStep.externalMem: the temporary has the result's declared type, so the callee cannot write a `const` member's bytes, and a `volatile` member keeps the temporary from being a callback's result object | C/SemTestsCallOutMem `call_out_mem_untyped` | not measured |
 | `q5-extmem-push` | C/Step | CallStep.externalMem: the call out pushes no view | C/SemTestsHandoff `external_pushes` | not measured |
 | `q5-placemem-pre` | C/Step | CallStep.placeMemRefused: refused whether or not the precondition holds | C/SemTestsCallOutMem `refused_needs_pre` | not measured |
-| `q5-extcallat-mem` | TrackerTheorems/Statements | ExtCallAt.mem: a call whose result is returned in memory is no `ExtCallAt`, so `CallsOK` does not judge it | tests/lean/StdioTests `not_callsOK_unlisted` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 

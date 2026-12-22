@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsRetMem
+import VerifiedCC.Proof.Lower.DesigMem
 
 /-!
 # Tests: a call out whose result is returned in memory (Quake Q5 PR C1a-ii)
@@ -35,13 +36,17 @@ b, c; }`, 24 bytes, entry 0 of unit 0's table.
 * **A return from a `_Noreturn` such function is undefined**
   (`noreturn_mem_ret_ub`, `Step.extRetNoreturnUB` reads as `ExtRetVal`),
   and the structure's bytes are no such return (`noreturn_mem_agg_not_ub`).
-* **The temporary is storage with no declared type** (`call_out_mem_untyped`),
-  so every byte of it may be written and none is volatile
-  (`temp_writable`), whatever the result's members' qualifiers, as for
-  `struct c { const long a; volatile long b; long c; }` (`retInMem_c`):
-  the callee's write of its result is no violation (`env_writes_temp`),
-  and forwarding the temporary to a callback that returns its own
-  result there meets `InArgs.mem`'s premises (`temp_inArgs`).
+* **The temporary is storage with no declared type**: in the memory
+  the call waits in, the pending activation's temporary is a block of
+  type `.untyped` (`call_out_mem_untyped`), so every byte of it may be
+  written and none is volatile (`temp_writable`), whatever the result's
+  members' qualifiers, as for
+  `struct c { const long a; volatile long b; long c; }` (`retInMem_c`).
+  On the fixture's untyped temporary, a byte write by the environment
+  (where `struct c`'s `const` member is) is a permitted operation
+  (`env_writes_temp`), and the temporary meets `InArgs.mem`'s
+  writability and volatility premises, for a callback that returns its
+  own result there (`temp_inArgs`).
 * **The environment cannot free the temporary** (`temp_owner_unit`,
   `env_free_refused`): `Mem.EnvOps.free` frees only blocks the
   environment allocated (`Owner.envHeap`).
@@ -255,17 +260,33 @@ theorem noreturn_mem_agg_not_ub (bs : List (BitVec 8)) :
 
 /-! ### The temporary is writable -/
 
-/-- **The temporary is storage with no declared type**: the pending
-frame's activation keeps the block a fresh `.untyped` allocation gives. -/
+/-- The block a fresh `.untyped` allocation gives has no declared type. -/
+theorem alloc_untyped {M M' : Mem} {n al : Nat} {bt : BlockId}
+    (h : M.alloc n al .untyped (.object true) .unit false = (M', bt)) :
+    ∃ blk, M'.blocks bt = some blk ∧ blk.ty = .untyped := by
+  have h1 := congrArg Prod.fst h
+  have h2 := congrArg Prod.snd h
+  simp only at h1 h2
+  subst h1 h2
+  simp [Mem.alloc, Mem.update]
+
+/-- **The temporary is storage with no declared type**: in the memory the
+call waits in, the block the pending frame's activation keeps has none
+(`.untyped`); argument conversion and sharing keep declared types
+(`Proof.Lower.TyKeep`). -/
 theorem call_out_mem_untyped {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
     {stk : List Frame} {m : Mem} {l : Option Event} {sym : String} {abis : List AbiVal} {hist : List Event}
     {rt : QualType} {e' : RExpr} {c' : ExprCont} {k' : Cont} {a' : Act} {stk' : List Frame} {m' : Mem}
     (hrm : retInMem L.target (L.comps a.unit) rt.ty = true)
     (hs : CallStep L E log e c k a stk m l (.wait (.pending sym abis hist rt e' c' k' a' :: stk') m')) :
-    ∃ m₃ : Mem, ∃ n al, a'.outDest = some (.blk (m₃.alloc n al .untyped (.object true) .unit false).2 0 .whole) := by
+    ∃ bt blk, a'.outDest = some (.blk bt 0 .whole) ∧ m'.blocks bt = some blk ∧ blk.ty = .untyped := by
   cases hs with
   | external _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr => rw [hrm] at hr; cases hr
-  | externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal => exact ⟨_, _, _, by rw [hal]⟩
+  | externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal hto hcl =>
+    obtain ⟨blk, hb, hty⟩ := alloc_untyped hal
+    obtain ⟨blk', hb', hty', -⟩ :=
+      ((Proof.Lower.TyKeep.toAbi hto).trans (Proof.Lower.TyKeep.exposeClosure hcl)).fwd hb
+    exact ⟨_, blk', rfl, hb', hty'.trans hty⟩
 
 /-- **Every byte of a fresh untyped temporary may be written, and none is
 volatile**, whatever its size. -/
@@ -290,16 +311,18 @@ def cComp : Composite :=
 takes `CallStep.externalMem`, whose temporary is untyped. -/
 theorem retInMem_c : retInMem Target.x86_64_linux #[cComp] (.composite 0) = true := by decide
 
-/-- **The callee's write of its result is no violation**: the
-environment writes byte 0 of the temporary, the `const` member's in
-`struct c`. -/
+/-- **A byte write to the untyped temporary is permitted**: the
+environment's write of byte 0 of the fixture's temporary, where
+`struct c`'s `const` member is, is an `EnvOps` operation (whether a
+response carrying it is allowed is its contract's). -/
 theorem env_writes_temp (A : Nat → Prop) :
     ∃ m', mT.EnvOps A [.write 4096 1] m' :=
   ⟨_, .write (b := 1) (blk := tmpBlk) (base := 4096) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
     ⟨rfl, fun _ _ _ _ _ h => h⟩ .nil⟩
 
 /-- **The temporary forwarded to a callback meets `InArgs.mem`'s
-premises**: its bytes are writable and none is volatile. -/
+writability and volatility premises**: its bytes are writable and none
+is volatile. -/
 theorem temp_inArgs : tmpBlk.WritableBytes 0 24 ∧ ¬ tmpBlk.VolBits 0 24 (fun _ => 255) :=
   ⟨⟨rfl, fun _ _ _ _ _ h => h⟩, fun ⟨_, _, _, _, _, h⟩ => h⟩
 
@@ -327,19 +350,20 @@ theorem env_free_refused (A : Nat → Prop) (ops : List EnvOp) (m' : Mem) : ¬ m
 
 /-! ### A temporary that cannot be placed -/
 
-/-- `wall`: live, neither exposed nor shared, at address 1, filling the
-rest of the address space. -/
+/-- `wall`: live, neither exposed nor shared, at address 16, filling the
+rest of the address space; `[1, 16)` is left for the function blocks
+(the callee's among them). -/
 def wallBlk : Block :=
-  { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
+  { size := Mem.addrBound - 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 16,
     exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .unit,
     ty := .unknown }
 
-/-- **No address fits a temporary beside `wall`**: a fresh block of
-positive size at any positive address whose end is at or below
+/-- **No address fits a temporary beside `wall`**: a fresh block of at
+least 16 bytes at any positive address whose end is at or below
 `Mem.addrBound` overlaps it, and `Mem.ValidAddr` allows no other, so its
 address cannot be converted (`ToAbi.ptr`, `Mem.PtrToInt`). -/
 theorem temp_unplaceable {m : Mem} {w : BlockId} (hw : m.blocks w = some wallBlk) (hne : w ≠ m.next)
-    {n : Nat} (hn : 0 < n) (al : Nat) (t : DeclTy) (T : Target) (cs : Array Composite) (es : Array EnumInfo)
+    {n : Nat} (hn : 16 ≤ n) (al : Nat) (t : DeclTy) (T : Target) (cs : Array Composite) (es : Array EnumInfo)
     (q : QualType) :
     ¬ ∃ m₄ r₀ m₅, ToAbi T cs es (m.alloc n al t (.object true) .unit false).1 (.pointer q)
         (.ptr (.blk (m.alloc n al t (.object true) .unit false).2 0 .whole)) m₄ r₀ ∧
@@ -360,7 +384,7 @@ theorem temp_unplaceable {m : Mem} {w : BlockId} (hw : m.blocks w = some wallBlk
           have hw' : (m.alloc n al t (.object true) .unit false).1.blocks w = some wallBlk := by
             simp [Mem.alloc, Mem.update, hne, hw]
           have hab : Mem.addrBound = 140737488355328 := rfl
-          rcases hdis w wallBlk 1 hne hw' rfl trivial with h | h <;> simp [wallBlk, hab] at h hle <;> omega
+          rcases hdis w wallBlk 16 hne hw' rfl trivial with h | h <;> simp [wallBlk, hab] at h hle <;> omega
 
 /-- **A call out whose temporary cannot be placed is refused**
 (`CallStep.placeMemRefused`): a call from unit 0 with a `struct t`

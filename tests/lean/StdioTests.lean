@@ -435,9 +435,9 @@ section CallsOK
 
 open TrackerTheorems.Common
 
-/-- **An external call to an unlisted function breaks `CallsOK`**, its
-result in registers (`CallStep.external`) or returned in memory
-(`CallStep.externalMem`): every such step is an `ExtCallAt`
+/-- **With no library function listed, an external call breaks
+`CallsOK`**, its result in registers (`CallStep.external`) or returned
+in memory (`CallStep.externalMem`): every such step is an `ExtCallAt`
 (`ExtCallAt.of_step`), whose function `CallsOK` asks to be listed. -/
 theorem not_callsOK_unlisted {S : Linked} {W : World} {syms : String → Nat} {A : Nat → Prop} {e : RExpr}
     {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {log : List Event} {sym : String}
@@ -450,8 +450,9 @@ theorem not_callsOK_unlisted {S : Linked} {W : World} {syms : String → Nat} {A
   obtain ⟨fn, hfn, -⟩ := (h [] _ (.refl _)).1 cs hcs'
   rw [hW] at hfn; cases hfn
 
-/-- **In particular a call whose result is returned in memory**: the
-`CallStep.externalMem` step of an unlisted function breaks `CallsOK`. -/
+/-- **In particular a call whose result is returned in memory**: with no
+library function listed, a `CallStep.externalMem` step breaks
+`CallsOK`. -/
 theorem not_callsOK_unlisted_mem {S : Linked} {W : World} {syms : String → Nat} {A : Nat → Prop} {e : RExpr}
     {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {log : List Event}
     {fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt m₄ r₀ m₅}

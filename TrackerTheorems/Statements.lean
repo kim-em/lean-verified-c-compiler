@@ -64,11 +64,12 @@ call's function type `fty`, the argument expressions `exprs`, their
 types (converted to the parameter types, or promoted for a call without
 a prototype and for the arguments past a prototype's `...`, C17
 6.5.2.2p6, p7), the argument values with
-their provenance, the units' memory as the call hands it to the library
-(after the arguments' exposure, `Mem.ExposeClosure`, and the
-resolution of the shared bytes' fragments, `Mem.RevealShared`: the
-memory whose shared view the contract's precondition judges, and from
-which the call continues) and the trace before the call. -/
+their provenance, the units' memory in which the call's precondition is judged (after the
+arguments' exposure, `Mem.ExposeClosure`, and the resolution of the
+shared bytes' fragments, `Mem.RevealShared`: the memory whose shared
+view the contract's precondition judges; for a result returned in
+memory, before the temporary for it is allocated and shared, which the
+call then hands to the library) and the trace before the call. -/
 structure CallSite where
   u : Nat
   act : Act
@@ -296,7 +297,8 @@ def StepClause (W : World) (_S : C.Linked) (syms : String → Nat) (c : State ×
 /-- **The library calls of every execution from `c₀` are the world's**
 (section 4.10): at every state an execution reaches, every external call
 it makes (`ExtCallAt`, its result in registers or returned in memory) is
-to a function of `W.libc` (so `Contract.any` is never reached), meeting
+to a function of `W.libc` (so, in a world `LibOK` admits, `Contract.any`
+is never reached), meeting
 that function's `callClause`; and every step from it meets
 `StepClause`. -/
 def CallsOK (S : C.Linked) (W : World) (syms : String → Nat) (A : Nat → Prop) (c₀ : State × List Event) : Prop :=
