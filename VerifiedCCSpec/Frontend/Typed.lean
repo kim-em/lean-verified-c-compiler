@@ -231,15 +231,15 @@ parameters and result slice types (or `void`; floating ones too with
 `floats`). A call is typed at `Slice.callType` (for a variadic type, its
 parameters followed by the trailing arguments' types, not variadic), so
 this, with `argList`, checks a variadic call's trailing argument types
-at the flag (`node'`); and a definition is typed at the type it is
-entered at (`func`, `Slice.defType`: its own type, or, for one without
-a prototype, its result and declared parameter types), so a variadic
-definition fails it. `Slice` checks more:
+at the flag (`node'`); and a definition is typed at the named-parameter
+type (`Slice.namedType`) of the type it is entered at (`func`,
+`Slice.defType`: its own type, or, for one without a prototype, its
+result and declared parameter types), so a variadic definition is typed
+at its named parameters. `Slice` checks more:
 `Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
 admits a floating trailing argument only as a `double` with the flag
 (`Slice.checkVaArgTy`) and bounds the
-argument count (as `callArity` here), and `Slice.checkFunction` refuses
-variadic definitions with their own message. `Slice.callType` always
+argument count (as `callArity` here). `Slice.callType` always
 has a prototype, even for a call through a type without one (whose
 `callType` lists the arguments' promoted types), so the lowered call's
 signature is always a prototype's; a call through a source type without
@@ -250,9 +250,10 @@ an external call, with its source type prototyped, C's check of it against the e
 definition gives every lowered declaration the call's signature, or, for a
 variadic declaration, a signature whose parameters are a prefix of the
 call's and whose result is the call's
-(`Proof.Common.extSigOK_of_extCallOK`, `Lc.DeclSigOK`). Variadic
-definitions have a semantics (`CallStep.internalVa`) that the progress
-proofs do not cover yet. -/
+(`Proof.Common.extSigOK_of_extCallOK`, `Lc.DeclSigOK`). A variadic
+definition is entered by `C.CallStep.internalVa`, which binds its named
+parameters as `C.CallStep.internal` binds a definition's and lays out
+the rest. -/
 def funTypeOk (f : FunType) : (floats : Bool := false) → (vol : Bool := false) → Bool
   | false, vo => !f.variadic && f.prototyped && f.params.all (sigTyOk · vo) && (sigTyOk f.ret vo || isVoidTy f.ret)
   -- With `floats`, also floating parameters and results (`flt?`).
@@ -1132,7 +1133,10 @@ parameter's type at entry (`C.entryVal`), which for `_Bool` is a
 comparison with 0 that the lowered entry, which stores the argument as
 it is, would need the argument's value to be 0 or 1 for, a fact about
 C's values of type `_Bool` that the proof does not track
-(docs/C-SEMANTICS.md, *Known restrictions*). -/
+(docs/C-SEMANTICS.md, *Known restrictions*). A variadic definition has a
+prototype (an identifier list has no ellipsis, C17 6.7.6p1), which a
+frontend type need not say, so it is asked here (`Slice.checkFunction`
+refuses the rest). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
   | false, false, vo =>
@@ -1144,7 +1148,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
       (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
     b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
-    funTypeOk (Slice.defType f b) false vo &&
+    (funTypeOk (Slice.namedType (Slice.defType f b)) false vo && (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body false false vo &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
@@ -1161,7 +1165,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome || (QualType.flt? p.var.type).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
-    funTypeOk (Slice.defType f b) true vo &&
+    (funTypeOk (Slice.namedType (Slice.defType f b)) true vo && (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body true false vo &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
@@ -1188,7 +1192,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     b.params.toList.map (fun p => Slice.QualType.vmSlice? p.var.type) ==
       (Slice.defType f b).params.map Slice.QualType.vmSlice? &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
-    funTypeOkV (Slice.defType f b) fl &&
+    (funTypeOkV (Slice.namedType (Slice.defType f b)) fl && (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ bv).Nodup &&
     stmt X f.type.ret b.body fl true &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body true &&

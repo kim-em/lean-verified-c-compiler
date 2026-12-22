@@ -74,7 +74,7 @@ def Block.rename (b : Block) : Block :=
 def Func.rename (f : Func) : Func :=
   { name := f.name, sig := f.sig, slots := f.slots, params := f.params.map (fun p => (p.1, σ p.2)),
     entry := f.entry, blocks := f.blocks.map fun lb => (lb.1, lb.2.rename σ),
-    pos := f.pos, declPos := f.declPos }
+    pos := f.pos, declPos := f.declPos, va := f.va, callsVa := f.callsVa }
 
 /-! ### What renaming keeps -/
 
