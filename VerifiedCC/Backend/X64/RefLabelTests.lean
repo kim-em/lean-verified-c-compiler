@@ -50,10 +50,10 @@ def wordLabel (P : Ast.Program) : String :=
 
 /-- The C semantics resolves `x` by the first entry. -/
 theorem resolve_first :
-    (⟨Target.x86_64_linux, [splitProg], fun _ => C.Profile.base⟩ : C.Linked).resolve 0 "x" =
-      (⟨Target.x86_64_linux, [splitProg], fun _ => C.Profile.base⟩ : C.Linked).blockOf ⟨none, "x"⟩ ∧
-    (⟨Target.x86_64_linux, [splitProgRev], fun _ => C.Profile.base⟩ : C.Linked).resolve 0 "x" =
-      (⟨Target.x86_64_linux, [splitProgRev], fun _ => C.Profile.base⟩ : C.Linked).blockOf ⟨some 0, "x"⟩ := by
+    ({ target := Target.x86_64_linux, units := [splitProg], profile := fun _ => C.Profile.base } : C.Linked).resolve 0 "x" =
+      ({ target := Target.x86_64_linux, units := [splitProg], profile := fun _ => C.Profile.base } : C.Linked).blockOf ⟨none, "x"⟩ ∧
+    ({ target := Target.x86_64_linux, units := [splitProgRev], profile := fun _ => C.Profile.base } : C.Linked).resolve 0 "x" =
+      ({ target := Target.x86_64_linux, units := [splitProgRev], profile := fun _ => C.Profile.base } : C.Linked).blockOf ⟨some 0, "x"⟩ := by
   decide
 
 /-- The address word's label agrees: the external `x` in the first unit,

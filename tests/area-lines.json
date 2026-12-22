@@ -2250,7 +2250,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "910c3689164487cbe7ad85423201db699386afe39b044fc8f4fd28a6171bb059",
+  "digest": "fce5ab8b92aac3b9e111f2368f6f40cb73ab59a9edf24ef1a669cd1b938c1fe3",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",

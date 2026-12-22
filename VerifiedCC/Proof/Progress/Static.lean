@@ -1028,7 +1028,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hy⟩, -⟩, hct⟩, -⟩, -, -⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hy⟩, -⟩, hct⟩, -⟩, -, -⟩, -⟩ := h₁
     have := scalar_access (isIntTy_scalar hix)
     have hk' : (arithIntOf k).isSome = true := arithOk_isSome hk
     exact ge_two rfl (.inl (by
@@ -1039,14 +1039,14 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨⟨hx, hpx⟩, hy⟩, -⟩, -⟩, -⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨⟨hx, hpx⟩, hy⟩, -⟩, -⟩, -⟩, -⟩ := h₁
     have := scalar_access (isPtr_scalar hpx)
     exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target]; exact this)) rfl
       (ge_lvalue hc fl x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl y hy h₂.2 (refs_sub h₃).2)
   | fl, _, _, _, .incDec _ _ x k ct _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN] at h₂
-    obtain ⟨⟨⟨⟨hk, hx⟩, hix⟩, hct⟩, -, -⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hct⟩, -, -⟩, -⟩ := h₁
     have := scalar_access (isIntTy_scalar hix)
     have hk' : (arithIntOf k).isSome = true := arithOk_isSome hk
     exact ge_one rfl (.inl (by
@@ -1056,7 +1056,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
   | fl, _, _, _, .ptrIncDec _ _ x _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN] at h₂
-    obtain ⟨⟨hx, hpx⟩, -⟩ := h₁
+    obtain ⟨⟨⟨hx, hpx⟩, -⟩, -⟩ := h₁
     have := scalar_access (isPtr_scalar hpx)
     exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; exact this)) rfl
       (ge_lvalue hc fl x hx h₂ (by simpa [nodeRefs] using h₃))
