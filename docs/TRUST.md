@@ -161,7 +161,8 @@ The untrusted modules `VerifiedCC/C/SymsFast.lean` (imported by
 by `Driver/CUnit.lean`) supply proved `@[csimp]` replacements of
 `C.unitSyms`, `C.Linked.syms`, `C.Linked.blockOf`, `C.Linked.strBlock`,
 `C.Linked.resolve` and `Target.Open.ifaceOf`, which the driver's compiled
-code runs; their bodies call only spec functions and Std.
+code runs; their bodies call only one another, the modules' own helpers,
+spec functions and Std.
 
 **What applying the milestone-3 theorems to `lean-cc` trusts today**
 (PLAN.md, *The correctness theorems*, its list of the trusted base). The theorems are about `compileObj` on the elaborated
