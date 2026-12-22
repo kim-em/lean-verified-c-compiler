@@ -1815,7 +1815,9 @@ assumes of the other code in the process:
   body`; a first impermissible operation is the bad-operation arm
   instead), so the theorems promise nothing of the compiled code from such a
   call on (code compiled by GCC calling a variadic function of ours, a
-  callback through a pointer to one). Only the units' own calls enter a
+  callback through a pointer to one; since fn-ptr F3d the units can form
+  such a pointer, `int (*)(int, ...)`, and pass it out, and a call in
+  through it is this violation too). Only the units' own calls enter a
   variadic definition (`CallStep.internalVa`), whose layout the
   compiled callee follows. `AbiVal.unread` is a covered callback's stack argument whose
   slot is not readable (unmapped, or outside the window the callee may
