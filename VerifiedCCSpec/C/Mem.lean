@@ -257,9 +257,10 @@ A read at such a chunk of an indeterminate byte of an object that is not
 (6.2.6.1p5, 3.19.3). Since #839 the pointer chunks are wide too, a
 pointer to an object type (`.ptr`) and one to a function type
 (`.fnPtr`): on this target every 64-bit pattern is the representation of
-a pointer value, the model's policy (docs/C-SEMANTICS.md, `c17-155`: the
-x86-64 psABI's pointer is an eight-byte word, and GCC documents no trap
-representation of a pointer type); the value a completed pattern
+a pointer value, the model's policy (docs/C-SEMANTICS.md, *Pointer
+representations* under `c17-147`: the x86-64 psABI's pointer is an
+eight-byte word, and GCC documents no trap representation of a pointer
+type); the value a completed pattern
 represents is its decode's (`Decode.ptrInts`, `Decode.fnInts`: the
 integer-to-pointer conversion of the address it spells, nothing
 exposed). `_Bool` (a byte other than 0 or 1 is a non-value
