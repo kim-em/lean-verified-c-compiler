@@ -318,6 +318,26 @@ theorem atomic_not_progOk :
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, IR.Instr.isAtomic, IR.Instr.flatRefused, IR.Instr.isVa, aloadOnly,
       astoreOnly, armwOnly, afenceOnly, plainLoadOnly, fn1, ret7]
 
+/-! ### The varargs builtins (interim, varargs-defs PR 1b-i)
+
+Until PR 1b-ii selection refuses `vaStart` and `vaEnd` (`scaleOkB`), and
+the bridge's premise excludes them (`StaticInst`, `Instr.flatRefused`);
+a plain load through the same pointer is accepted by both
+(`plainLoadOnly`). -/
+
+def vaStartOnly : Cfg.Func := fn1 [.op (.vaStart (.slot 0))] ret7
+def vaEndOnly : Cfg.Func := fn1 [.op (.vaEnd (.slot 0))] ret7
+
+theorem va_refused :
+    ShapeExtra.check (unitOf vaStartOnly) = false ∧ ShapeExtra.check (unitOf vaEndOnly) = false ∧
+      ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
+
+theorem va_not_progOk :
+    ¬ Bridge.ProgOk [unitOf vaStartOnly] ∧ ¬ Bridge.ProgOk [unitOf vaEndOnly] ∧ Bridge.StaticFn plainLoadOnly := by
+  refine ⟨not_progOk ?_, not_progOk ?_, ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.flatRefused, IR.Instr.isVa,
+      vaStartOnly, vaEndOnly, plainLoadOnly, fn1, ret7]
+
 /-! ### Volatile accesses (volatile part (c))
 
 Selection lowers a volatile access by its fixed rule (`Rules.vloadRule`,

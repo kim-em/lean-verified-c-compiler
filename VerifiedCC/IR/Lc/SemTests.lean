@@ -71,6 +71,10 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_armw_ptr_add` (no step), `lc_aload_fnPtr`, `lc_armw_xchg_fnPtr`
   (`aChunk`: C's chunk of a pointer to a function), `lc_afence` (`InstrStep.afence`),
   `lc_atomic_isAtomic` (`Instr.isAtomic`);
+* the varargs builtins (varargs-defs PR 1b-i): `lc_vaStart_vaEnd`
+  (`InstrStep.vaStart` sets the structure from the frame, `InstrStep.vaEnd`
+  steps by the mark), `lc_vaStart_needs_frame`, `lc_vaEnd_unstarted` (no
+  step), `lc_va_isVa` (`Instr.isVa`, `Instr.flatRefused`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
@@ -2468,6 +2472,107 @@ theorem lc_atomic_isAtomic :
     (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false).isAtomic = true ∧
     (Instr.afence .relaxed).isAtomic = true ∧
     (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).isAtomic = false :=
+  ⟨rfl, rfl, rfl⟩
+
+/-! ### The varargs builtins (varargs-defs PR 1b-i)
+
+`va_start` and `va_end` as the C semantics' `Red.vaStart` and `Red.vaEnd`
+(`InstrStep.vaStart`, `InstrStep.vaEnd`): a `va_list` structure of 24
+bytes, aligned to 8, at temporary 1; the frame of a variadic activation
+in the context (`Cfg.Ctx.va`). -/
+
+/-- A 24-byte object, aligned to 8, of no declared type (as the areas). -/
+def vaObj : Block :=
+  { size := 24, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 0, died := none, kind := .object true, owner := .unit, ty := .untyped }
+
+def memVaObj : Mem := { memArr with blocks := fun b => if b = 0 then some vaObj else none }
+
+/-- A variadic activation's frame: areas `R = 1`, `O = 2`, one named
+INTEGER parameter (`gp_offset` 8, `fp_offset` 48), overflow offset 0. -/
+def vfT : VaFrame := ⟨1, 2, 8, 48, 0⟩
+
+def ctxVa : Cfg.Ctx := { ctxArr with va := some vfT }
+
+abbrev ρVa : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
+
+theorem memVaObj_aligned : Mem.Aligned memVaObj (.blk 0 0) 8 := by
+  intro pl ⟨hc, _⟩
+  have := (hc.1 0 vaObj (by simp [memVaObj])).1
+  simp only [vaObj] at this
+  simp only [Mem.locOf]
+  omega
+
+theorem vaObj_writable : vaObj.WritableBytes 0 vaListSize := by
+  refine ⟨rfl, fun j k _ _ _ h => ?_⟩
+  simp [Block.ConstAt, vaObj] at h
+
+theorem memVaObj_resolve : Mem.Resolve memVaObj (memVaObj.norm (.blk 0 0)) vaListSize 8 0 0 :=
+  .blk (blk := vaObj) (by simp [memVaObj]) rfl rfl (by decide) memVaObj_aligned
+
+/-- The memory after `va_start`: the structure holds `vaListBytes`
+(`gp_offset`, `fp_offset`, then pointers to `O` and `R`), marked started. -/
+def memVaStarted : Mem :=
+  ((memVaObj.commit (.blk 0 0) true).setAt 0 0 (vaListBytes vfT)).setLive 0 0 true
+
+/-- `va_start` in a variadic activation sets the structure and marks it
+(`InstrStep.vaStart`), and `va_end` on it then steps by the mark
+(`Mem.vaLive`), leaving its bytes indeterminate and the mark cleared. -/
+theorem lc_vaStart_vaEnd :
+    InstrStep ctxVa ρVa (.vaStart (.temp ⟨1⟩)) memVaObj ρVa memVaStarted ∧
+      memVaStarted.vaLive 0 0 = true ∧
+      InstrStep ctxVa ρVa (.vaEnd (.temp ⟨1⟩)) memVaStarted ρVa
+        (((memVaStarted.commit (.blk 0 0) true).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) := by
+  have hst : InstrStep ctxVa ρVa (.vaStart (.temp ⟨1⟩)) memVaObj ρVa memVaStarted :=
+    .vaStart rfl (by decide) memVaObj_resolve (by simp [memVaObj]) vaObj_writable
+  have hlive : memVaStarted.vaLive 0 0 = true := by simp [memVaStarted, Mem.setLive]
+  refine ⟨hst, hlive, ?_⟩
+  have hb : memVaStarted.blocks 0 = some (Mem.setBytes vaObj 0 (vaListBytes vfT)) := by
+    simp [memVaStarted, Mem.setLive, Mem.setAt, Mem.commit, memVaObj, Mem.update]
+  have hal : Mem.Aligned memVaStarted (.blk 0 0) 8 := by
+    intro pl ⟨hc, _⟩
+    have := (hc.1 0 _ hb).1
+    simp only [Mem.setBytes, vaObj] at this
+    simp only [Mem.locOf]
+    omega
+  refine .vaEnd (by decide) (.blk hb (by simp [Mem.setBytes, vaObj]) (by simp [Mem.setBytes, vaObj, Block.isObject])
+    (by simp [Mem.setBytes, vaObj, vaListSize]) hal) hb ?_ (.inl hlive)
+  refine ⟨rfl, fun j k _ _ _ h => ?_⟩
+  simp [Block.ConstAt, Mem.setBytes, vaObj] at h
+
+/-- Outside a variadic activation (`Cfg.Ctx.va = none`) `va_start` has
+no step, whatever the memory, as `Red.vaStart` has none (C17 7.16.1.4p4:
+undefined). -/
+theorem lc_vaStart_needs_frame (m : Mem) :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρVa (.vaStart (.temp ⟨1⟩)) m ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with | vaStart hva => cases hva
+
+/-- `va_end` on a structure neither marked started nor reading as a
+started `va_list` (its bytes indeterminate) has no step (C17 7.16.1.3p2:
+undefined). -/
+theorem lc_vaEnd_unstarted :
+    ¬ ∃ ρ' m', InstrStep ctxVa ρVa (.vaEnd (.temp ⟨1⟩)) memVaObj ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | vaEnd hp hr hb hw hl =>
+    rcases hl with h | ⟨m₁, gp, ovf, reg, hg, -⟩
+    · simp [memVaObj, memArr] at h
+    · cases hg with
+      | mk hR hb' hd =>
+        cases hp
+        simp [memVaObj] at hb'
+        obtain ⟨rfl, rfl⟩ := hb'
+        cases hR
+        cases hd <;> simp_all [Mem.getBytes, vaObj, Mem.intBytes, Mem.intByte, List.range_succ]
+
+/-- The varargs builtins are told apart (`Instr.isVa`), which the bridge's
+`StaticInst` reads, through `Instr.flatRefused`, to refuse them until
+varargs-defs PR 1b-ii (the flat refusal is `Bridge.FlatTests.va_wrong`;
+selection's is `Proof.Select.OkTests.va_refused`). -/
+theorem lc_va_isVa :
+    (Instr.vaStart (.temp ⟨1⟩)).isVa = true ∧ (Instr.vaEnd (.temp ⟨1⟩)).flatRefused = true ∧
+    (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).flatRefused = false :=
   ⟨rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.Lc.SemTests
