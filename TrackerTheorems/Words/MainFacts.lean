@@ -145,7 +145,7 @@ theorem decayExtent_data (a : Act) (l : SrcPos) :
 
 /-- **`data`, decayed**: the start of its block. -/
 theorem ptrVal_dataD (hD : CellAt M b 32 16) {f₁ f₂ : Bool} {rp} {pt : QualType} {cat : ValueCat} (l l' : SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "data" tData l) f₁ f₂ rp) pt cat l') = some (.blk b 0) := by
+    ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "data" tData l) f₁ f₂ rp) pt cat l') = some (.blk b 0 .whole) := by
   obtain ⟨blk, hb, h0, hal, hkd, -, hdv, -, -⟩ := hD
   refine ptrVal_decay rfl (mA_data u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
@@ -157,7 +157,7 @@ theorem locVal_elemD (hD : CellAt M b 32 16) {j : Nat} (hj : j < 8)
     (hi : cellVal M (b + 2) 4 true 4 = some (j : Int)) (l : List SrcPos) :
     locVal ⟨L, mA u b⟩ M (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false [])
       tPU .rvalue l[1]!) (rdV "i" tI l[2]! l[3]!) 4 false) tPU .rvalue l[4]!) true) tU .lvalue l[5]!) =
-      some (.blk b (4 * j)) := by
+      some (.blk b (4 * j) .whole) := by
   have hD' := hD
   obtain ⟨blk, hb, h0, hal, hkd, hsz, -, -, -⟩ := hD'
   rw [locVal_deref, ptrVal_ptrAdd (ptrVal_dataD hT hD _ _) (pureVal_rdI hT hi _ _) hb hal
@@ -186,7 +186,7 @@ theorem pureVal_fillR {j : Nat} (hj : j < 8) (hi : cellVal M (b + 2) 4 true 4 = 
 
 /-- **`(const unsigned *)data`**: the start of `data`'s block. -/
 theorem ptrVal_dataArg (hD : CellAt M b 32 16) (l : List SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (dataArg l) = some (.blk b 0) := by
+    ptrVal ⟨L, mA u b⟩ M (dataArg l) = some (.blk b 0 .whole) := by
   have hD' := hD
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, -⟩ := hD'
   rw [dataArg, ptrVal_pconv (ptrVal_dataD hT hD l[0]! l[1]!)]
@@ -198,7 +198,7 @@ theorem ptrVal_dataArg (hD : CellAt M b 32 16) (l : List SrcPos) :
 /-- **The arguments of `checksum(data, 8)`**: the start of `data`'s block
 and `8`. -/
 theorem argVals_ckArgs (hD : CellAt M b 32 16) (l : List SrcPos) :
-    argVals ⟨L, mA u b⟩ M [dataArg l, cI 8 l[5]!] = some [.ptr (.blk b 0), .int 8] := by
+    argVals ⟨L, mA u b⟩ M [dataArg l, cI 8 l[5]!] = some [.ptr (.blk b 0 .whole), .int 8] := by
   have hpv : pureVal ⟨L, mA u b⟩ M (dataArg l) = none := by simp [pureVal, intConvKind]
   have h8 : pureVal ⟨L, mA u b⟩ M (cI 8 l[5]!) = some 8 := by simp [pureVal]
   simp only [argVals, argVal, hpv, ptrVal_dataArg hT hD l, h8, Option.map_some]

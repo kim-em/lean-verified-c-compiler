@@ -59,7 +59,7 @@ inductive CS (X : Ctx) (m : Mem) (nd : ExprNode) (lhs rhs : Ast.Expr) (ty : Qual
   | src : CS X m nd lhs rhs ty cat loc b n w (.src (.mk nd ty cat loc)) m
   | node {kl kr} : PE X m lhs kl → PE X m rhs kr → CS X m nd lhs rhs ty cat loc b n w (.op nd ty [kl, kr]) m
   | held {kr blk} : PE X m rhs kr → m.blocks b = some blk →
-      CS X m nd lhs rhs ty cat loc b n w (.op nd ty [.loc (.blk b 0) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) m
+      CS X m nd lhs rhs ty cat loc b n w (.op nd ty [.loc (.blk b 0 .whole) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) m
   | pend {fp} : CS X m nd lhs rhs ty cat loc b n w (.pend (incPend b n w) (.val (.int w) fp)) m
   | done {fp} : CS X m nd lhs rhs ty cat loc b n w (.val (.int w) fp) (storeMem m b n w)
 
@@ -197,7 +197,7 @@ section
 variable {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {o : ArithOp} {k : ArithKind} {ct : QualType} {tc fc : ConvKind}
   {b n : Nat} {s : Bool} {al : Nat} {x y z : Int} {kl : IntKind}
 
-theorem Cpd.lhs_PE (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) : PE X m lhs (.loc (.blk b 0) []) := by
+theorem Cpd.lhs_PE (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) : PE X m lhs (.loc (.blk b 0 .whole) []) := by
   obtain ⟨rr, t, l, rfl, hb, -⟩ := h.var
   exact .loc hb
 
@@ -278,7 +278,7 @@ is one, when the bytes held are those of `x`. -/
 theorem Cpd.red_exists_held (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe : Bool} {ty : QualType}
     {kr : RExpr} (hr : PE X m rhs kr) (hdr : kr.done.isSome) {bs : List AByte} (hl : bs.length = n)
     (hbs : (intsOf bs).map (intOfBytes s) = some x) {m₁ : Mem} (hc : CellAt m₁ b n al) :
-    ∃ r' m', Red X (.op (.compoundAssign o k lhs rhs ct tc fc fe) ty [.loc (.blk b 0) [], kr, .val (.agg bs) []])
+    ∃ r' m', Red X (.op (.compoundAssign o k lhs rhs ct tc fc fe) ty [.loc (.blk b 0 .whole) [], kr, .val (.agg bs) []])
       m₁ r' m' := by
   obtain ⟨blk, hb, hok⟩ := hc
   obtain ⟨rr, t, l, rfl, -, hit, hdv, ha, htk⟩ := h.var
@@ -287,14 +287,14 @@ theorem Cpd.red_exists_held (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl)
   rw [hbs] at hc'
   obtain ⟨v, fp, m', hred⟩ := h.red_exists (fe := fe) (ty := ty) h.lhs_PE hr (by simp [RExpr.done]) (by simp [RExpr.done])
     hc'
-  exact ⟨_, m', Red.compoundHeld (l := Ast.Expr.mk (.var rr) t .lvalue l) (p := .blk b 0) (off := 0) rfl (by simpa [Ast.Expr.ty] using ha)
+  exact ⟨_, m', Red.compoundHeld (l := Ast.Expr.mk (.var rr) t .lvalue l) (p := .blk b 0 .whole) (off := 0) rfl (by simpa [Ast.Expr.ty] using ha)
     (by simpa [Mem.norm, Chunk.size] using resolve_cell hb hok) hb hred⟩
 
 /-- The step of the node with its read held that makes a value. -/
 theorem Cpd.red_val_held (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe : Bool} {ty : QualType}
     {kr : RExpr} (hr : PE X m rhs kr) {blk : Block} (hb : m.blocks b = some blk) {v' : Val} {fp' : Footprint}
     {m' : Mem} (hred : Red X (.op (.compoundAssign o k lhs rhs ct tc fc fe) ty
-      [.loc (.blk b 0) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) m (.val v' fp') m') :
+      [.loc (.blk b 0 .whole) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) m (.val v' fp') m') :
     v' = .int (convInt X.L.target kl z) ∧ m' = storeMem m b n (convInt X.L.target kl z) ∧
       fp'.getLast? = some (incTouch lhs b n s) := by
   obtain ⟨rr, t, l, rfl, -, hit, hdv, ha, htk⟩ := h.var
@@ -318,7 +318,7 @@ theorem Cpd.red_node (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe : 
       (∃ fp, r' = .pend (incPend b n (convInt X.L.target kl z)) (.val (.int (convInt X.L.target kl z)) fp) ∧
         m' = m) ∨
       (∃ blk, m.blocks b = some blk ∧
-        r' = .op (.compoundAssign o k lhs rhs ct tc fc fe) ty [.loc (.blk b 0) [], kr,
+        r' = .op (.compoundAssign o k lhs rhs ct tc fc fe) ty [.loc (.blk b 0 .whole) [], kr,
           .val (.agg (Mem.getBytes blk 0 n)) []] ∧ m' = m) := by
   have hcell := cellAt_of_cellVal h.cell
   match r', hred with
@@ -337,9 +337,9 @@ theorem Cpd.red_node (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe : 
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.Spike.AByte.int).length = n := by
+        have hlen : ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.C.AByte.int).length = n := by
           simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.Spike.AByte.int)
+        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [incPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := hcell
@@ -384,7 +384,7 @@ deferred. -/
 theorem Cpd.red_held (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe : Bool} {ty : QualType}
     {kr : RExpr} (hr : PE X m rhs kr) {blk : Block} (hb : m.blocks b = some blk) {r' : RExpr} {m' : Mem}
     (hred : Red X (.op (.compoundAssign o k lhs rhs ct tc fc fe) ty
-      [.loc (.blk b 0) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) m r' m') :
+      [.loc (.blk b 0 .whole) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) m r' m') :
     (∃ fp, r' = .val (.int (convInt X.L.target kl z)) fp ∧ m' = storeMem m b n (convInt X.L.target kl z)) ∨
       (∃ fp, r' = .pend (incPend b n (convInt X.L.target kl z)) (.val (.int (convInt X.L.target kl z)) fp) ∧
         m' = m) := by
@@ -405,9 +405,9 @@ theorem Cpd.red_held (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe : 
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.Spike.AByte.int).length = n := by
+        have hlen : ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.C.AByte.int).length = n := by
           simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.Spike.AByte.int)
+        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl z)).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [incPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := hcell
@@ -513,7 +513,7 @@ theorem Cpd.not_redUB (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe :
 theorem Cpd.not_redUB_held (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe : Bool} {ty : QualType}
     {kr : RExpr} (hr : PE X m rhs kr) {blk : Block} (hb : m.blocks b = some blk) :
     ¬ RedUB X (.op (.compoundAssign o k lhs rhs ct tc fc fe) ty
-      [.loc (.blk b 0) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) m := by
+      [.loc (.blk b 0 .whole) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) m := by
   have hcell := h.cell
   obtain ⟨blk₀, ints, hb₀, hok, hi, hx⟩ := cellVal_some hcell
   rw [hb] at hb₀; cases hb₀
@@ -579,7 +579,7 @@ theorem Cpd.inert_node (h : Cpd ⟨L, a⟩ m lhs rhs o k ct tc fc b n s al x y z
 theorem Cpd.inert_held (h : Cpd ⟨L, a⟩ m lhs rhs o k ct tc fc b n s al x y z kl) {fe : Bool} {ty : QualType}
     {kr : RExpr} (hr : PE ⟨L, a⟩ m rhs kr) {blk : Block} (hb : m.blocks b = some blk) :
     Inert L a m (.op (.compoundAssign o k lhs rhs ct tc fc fe) ty
-      [.loc (.blk b 0) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) := by
+      [.loc (.blk b 0 .whole) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) := by
   obtain ⟨blk₀, ints, hb₀, hok, hi, hx⟩ := cellVal_some h.cell
   rw [hb] at hb₀; cases hb₀
   exact {
@@ -705,7 +705,7 @@ theorem step_CS {E : EnvSpec} {log : List Event} (ha : Cpd ⟨L, a⟩ m lhs rhs 
   | @held kr blk hr hb =>
     have hlp := ha.lhs_PE
     have hpos : ∀ r₀ x r', Plug (.op (.compoundAssign o k lhs rhs ct tc fc fe) ty
-        [.loc (.blk b 0) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) r₀ x r' → Inert L a m r₀ := by
+        [.loc (.blk b 0 .whole) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) r₀ x r' → Inert L a m r₀ := by
       intro r₀ x r' hp
       rcases plug_triple hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
       · exact ha.inert_held hr hb
@@ -713,7 +713,7 @@ theorem step_CS {E : EnvSpec} {log : List Event} (ha : Cpd ⟨L, a⟩ m lhs rhs 
       · obtain ⟨_, he₀, -⟩ := plug_PE hp' hr; exact he₀.inert
       · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
     have hposr : ∀ r₀ x r', PlugRet (.op (.compoundAssign o k lhs rhs ct tc fc fe) ty
-        [.loc (.blk b 0) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) r₀ x r' → Inert L a m r₀ := by
+        [.loc (.blk b 0 .whole) [], kr, .val (.agg (Mem.getBytes blk 0 n)) []]) r₀ x r' → Inert L a m r₀ := by
       intro r₀ x r' hp
       rcases plugRet_triple hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩ | ⟨_, hp'⟩
       · exact ha.inert_held hr hb
@@ -775,7 +775,7 @@ theorem step_CS_exists {E : EnvSpec} {log : List Event} (ha : Cpd ⟨L, a⟩ m l
         obtain ⟨_, _, _, hred⟩ := ha.red_exists (fe := fe) (ty := ty) hl hr (by simp [hdl]) (by simp [hdr]) ha.cell
         exact step_of_red hnc rfl .here hred
   | @held kr blk hr hb =>
-    have hnc := not_exprConflict_held (nd := .compoundAssign o k lhs rhs ct tc fc fe) (ty := ty) (p := .blk b 0)
+    have hnc := not_exprConflict_held (nd := .compoundAssign o k lhs rhs ct tc fc fe) (ty := ty) (p := .blk b 0 .whole)
       (v := .agg (Mem.getBytes blk 0 n)) hr
     cases hdr : kr.done with
     | none =>

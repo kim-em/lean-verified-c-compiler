@@ -193,7 +193,7 @@ theorem lit_bf_store_runs :
     ∃ m₃, Red (XV bfsTy) (.op (litN ⟨[.zero #[.member 5 1]]⟩) bfsTy [.val .void wA, o]) m₂
       (.op (litN ⟨[]⟩) bfsTy [.val .void (wA ++ byteWrites 0 4 4)]) m₃ ∧
     Red (XV bfsTy) (.op (litN ⟨[]⟩) bfsTy [.val .void (wA ++ byteWrites 0 4 4)]) m₃
-      (.loc (.blk 0 0) (wA ++ byteWrites 0 4 4)) m₃ ∧
+      (.loc (.blk 0 0 .whole) (wA ++ byteWrites 0 4 4)) m₃ ∧
     Mem.BFRead m₃ bfA 0 0 m₃ (.int 1) := by
   refine ⟨_, .litStartAgg (n := 8) (blk := litBlk bfsTy 8 (fun _ => .undef) true LV 4) rfl rfl rfl noVol_bfs
       (.inr noConst_bfs) rfl rfl rfl (by decide) noMis_bfs

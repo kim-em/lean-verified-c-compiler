@@ -37,7 +37,7 @@ variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {I 
   {vs : List Val}
 
 theorem argKids_done {kas : List RExpr} (hav : ArgVals kas vs) :
-    ∀ kd ∈ RExpr.val (.ptr (.blk bg 0)) [] :: kas, kd.done.isSome := by
+    ∀ kd ∈ RExpr.val (.ptr (.blk bg 0 .whole)) [] :: kas, kd.done.isSome := by
   intro kd hkd; simp at hkd; rcases hkd with rfl | hkd
   · simp [RExpr.done]
   · exact hav.done kd hkd

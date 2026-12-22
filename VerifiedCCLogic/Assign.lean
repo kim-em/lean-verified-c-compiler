@@ -39,7 +39,7 @@ def asgTouch (lhs : Ast.Expr) (b n : Nat) (s : Bool) : Touch :=
 
 /-- The pending store of the assignment (`Red.defer`). -/
 def asgPend (b n : Nat) (v : Int) : PendStore :=
-  ⟨b, 0, (bytesOfInt n v).map VerifiedCC.Spike.AByte.int, false⟩
+  ⟨b, 0, (bytesOfInt n v).map VerifiedCC.C.AByte.int, false⟩
 
 /-- The forms of an assignment's evaluation. -/
 inductive AS (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (ty : QualType) (cat : ValueCat) (loc : SrcPos)
@@ -60,7 +60,7 @@ section
 variable {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat} {v : Int}
 
 theorem Asg.lhs_PE_done (h : Asg X m lhs rhs b n s al v) {kl : RExpr} (hk : PE X m lhs kl) (hd : kl.done.isSome) :
-    kl = .loc (.blk b 0) [] := by
+    kl = .loc (.blk b 0 .whole) [] := by
   obtain ⟨r, t, l, rfl, hb, -⟩ := h.var
   obtain ⟨b', hb', rfl⟩ := hk.var_done hd
   rw [hb] at hb'; cases hb'; rfl
@@ -116,8 +116,8 @@ theorem Asg.red_node (h : Asg X m lhs rhs b n s al v) {ty : QualType} {kl kr : R
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+        have hlen : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [asgPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := h.cell

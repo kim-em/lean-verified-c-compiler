@@ -241,8 +241,8 @@ def ptrFrags (p : Ptr) : List AByte := (List.range 8).map fun i => .frag p i
 registers, `overflow_arg_area` in the overflow area past the named
 parameters', `reg_save_area` at the start of the register save area. -/
 def vaListBytes (vf : VaFrame) : List AByte :=
-  (bytesOfInt 4 vf.gp).map .int ++ (bytesOfInt 4 vf.fp).map .int ++ ptrFrags (.blk vf.ovf vf.ovfOff) ++
-    ptrFrags (.blk vf.reg 0)
+  (bytesOfInt 4 vf.gp).map .int ++ (bytesOfInt 4 vf.fp).map .int ++ ptrFrags (.blk vf.ovf vf.ovfOff .whole) ++
+    ptrFrags (.blk vf.reg 0 .whole)
 
 /-- `VaCursor m p bo oo`: the `overflow_arg_area` pointer `p` read from a
 `va_list` is at offset `oo` of block `bo`. A pointer the environment
@@ -253,9 +253,9 @@ object after it). It is then either reading, `b₁` at its size or `b₂` at
 which, and `va_arg` from the overflow area reads only at `b₂`, as an
 access does (`Mem.Resolve`). -/
 inductive VaCursor (m : Mem) (p : Ptr) : BlockId → Nat → Prop
-  | blk {b o} : m.norm p = .blk b o → VaCursor m p b o
-  | ambLo {b₁ b₂ i} : m.norm p = .amb b₁ b₂ i → VaCursor m p b₁ (m.blockSize b₁)
-  | ambHi {b₁ b₂ i} : m.norm p = .amb b₁ b₂ i → VaCursor m p b₂ 0
+  | blk {b o s} : m.norm p = .blk b o s → VaCursor m p b o
+  | ambLo {b₁ b₂ i s} : m.norm p = .amb b₁ b₂ i s → VaCursor m p b₁ (m.blockSize b₁)
+  | ambHi {b₁ b₂ i s} : m.norm p = .amb b₁ b₂ i s → VaCursor m p b₂ 0
 
 /-- A `reg_save_area` that `va_start` or `va_copy` may have left: a
 pointer with provenance (not null, as in a `static va_list`). -/

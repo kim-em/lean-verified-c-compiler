@@ -60,7 +60,7 @@ def crcLV (x : String) : LocalVar := ((Act.start 0 crcDecl crcBody).localVar x).
 /-- The memory at `crc32`'s entry from the caller's `m`, for the call
 `crc32(p, n)` with `p` the start of block `bp`. -/
 abbrev crcEntry (L : Linked) (u : Nat) (m : Mem) (bp : BlockId) (n : Nat) : Mem :=
-  pushArgs (L.declTy u) m crcBody.params.toList [.ptr (.blk bp 0), .int (n : Int)]
+  pushArgs (L.declTy u) m crcBody.params.toList [.ptr (.blk bp 0 .whole), .int (n : Int)]
 
 section
 variable {L : Linked} {u : Nat} {b : BlockId}
@@ -90,20 +90,20 @@ variable (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem crcArgs_fit (bp : BlockId) {n : Nat} (hn : n < 2 ^ 64) :
-    ArgsFit L.target crcBody.params.toList [.ptr (.blk bp 0), .int (n : Int)] := by
+    ArgsFit L.target crcBody.params.toList [.ptr (.blk bp 0 .whole), .int (n : Int)] := by
   obtain ⟨p₁, p₂, he, h₁, h₂⟩ := crcBody_params
   rw [he, hT]; exact .ptr h₁ (.int h₂ (fits_unsigned (by simpa using hn)) .nil)
 
 /-- The facts of the entry memory the proof uses. -/
 theorem crcEntry_facts (m : Mem) (bp : BlockId) {n : Nat} (hn : n < 2 ^ 64) :
     Pushed m (crcEntry L u m bp n) 2 ∧ (crcEntry L u m bp n).next = m.next + 2 ∧
-      ptrCellAt (crcEntry L u m bp n) m.next 0 8 = some (.blk bp 0) ∧
+      ptrCellAt (crcEntry L u m bp n) m.next 0 8 = some (.blk bp 0 .whole) ∧
       cellVal (crcEntry L u m bp n) (m.next + 1) 8 false 8 = some (n : Int) := by
   have hf := crcArgs_fit hT bp hn
   refine ⟨pushArgs_pushed hf m, pushArgs_next hf m, ?_, ?_⟩
   · simpa using (pushArgs_ptr (dt := L.declTy u) hf m 0 (by simp) rfl).1
   · obtain ⟨p₁, p₂, he, h₁, h₂⟩ := crcBody_params
-    have hf' : ArgsFit L.target [p₁, p₂] [.ptr (.blk bp 0), .int (n : Int)] := he ▸ hf
+    have hf' : ArgsFit L.target [p₁, p₂] [.ptr (.blk bp 0 .whole), .int (n : Int)] := he ▸ hf
     have h₂' : IntParam L.target p₂ 8 false := hT ▸ h₂
     have := pushArgs_cell (dt := L.declTy u) hf' m 1 (by simp) (x := (n : Int)) rfl (n := 8) (sg := false) h₂'
     simp only [crcEntry, he]
@@ -143,12 +143,12 @@ theorem pv_crN {v : Nat} (hc : cellVal M (b + 1) 8 false 8 = some (v : Int)) (l�
 
 /-- **`p[i]`**, promoted and converted to `unsigned`: byte `j` of `p`'s
 block, for `p` holding its start and `i` holding `j`. -/
-theorem pv_byteE {bp : BlockId} {bs : List Nat} (hD : Bytes1 bp bs M) (hp : ptrCellAt M b 0 8 = some (.blk bp 0))
+theorem pv_byteE {bp : BlockId} {bs : List Nat} (hD : Bytes1 bp bs M) (hp : ptrCellAt M b 0 8 = some (.blk bp 0 .whole))
     {j : Nat} (hi : cellVal M (b + 3) 8 false 8 = some (j : Int)) (hj : j < bs.length) (lb : List SrcPos) :
     pureVal ⟨L, crcA u b⟩ M (byteE lb) = some (bs[j] : Int) := by
   obtain ⟨⟨blk, hb, hal, hobj, hsz⟩, hc⟩ := hD
   obtain ⟨h256, hcj⟩ := hc j hj
-  have hpp : ptrVal ⟨L, crcA u b⟩ M (rdV "p" tPcUC lb[0]! lb[1]!) = some (.blk bp 0) :=
+  have hpp : ptrVal ⟨L, crcA u b⟩ M (rdV "p" tPcUC lb[0]! lb[1]!) = some (.blk bp 0 .whole) :=
     ptrVal_rdLocal rfl (crcA_declVol (.inl rfl)) crcA_p (access_tPcUC hT) hp
   have hpa := ptrVal_ptrAdd (sz := 1) (pt := tPcUC) (cat := .rvalue) (l := lb[4]!) hpp (pv_crI hT hi lb[2]! lb[3]!) hb
     hal hobj (Nat.zero_le _) (by omega) (by omega)
@@ -168,7 +168,7 @@ theorem pv_byteE {bp : BlockId} {bs : List Nat} (hD : Bytes1 bp bs M) (hp : ptrC
 /-- **`table[(c ^ p[i]) & 0xffu] ^ (c >> 8)`** is `crcStep c bs[j]`. -/
 theorem pv_crcStep (hu : L.units[u]? = some program) {bt : BlockId} (hres : L.resolve u "table" = some bt)
     (hA : ArrBlk bt 1024 M) (htb : TblTo bt M 256) {bp : BlockId} {bs : List Nat} (hD : Bytes1 bp bs M)
-    (hp : ptrCellAt M b 0 8 = some (.blk bp 0)) {j c : Nat} (hi : cellVal M (b + 3) 8 false 8 = some (j : Int))
+    (hp : ptrCellAt M b 0 8 = some (.blk bp 0 .whole)) {j c : Nat} (hi : cellVal M (b + 3) 8 false 8 = some (j : Int))
     (hj : j < bs.length) (hc : cellVal M (b + 2) 4 false 4 = some (c : Int)) (hc32 : c < 2 ^ 32)
     (lt li lb ls : List SrcPos) :
     pureVal ⟨L, crcA u b⟩ M (crcStepE lt li lb ls) = some (crcStep c bs[j] : Int) := by
@@ -248,7 +248,7 @@ theorem cr_loop (hL : CLink L E u I) {m : Mem} (hok : MemOK m) (hA : ArrBlk I.tb
     have hjl : j < bs.length := by omega
     refine exec_for (hcond M j hF) (fun _ => ?_) (fun h0 => by simp at h0; omega)
     have hc32 := crcFold_lt (bs.take j) (c := 0xffffffff) (by decide)
-    have hp : ptrCellAt M m.next 0 8 = some (.blk bp 0) := by
+    have hp : ptrCellAt M m.next 0 8 = some (.blk bp 0 .whole) := by
       rw [ptrCellAt_eqB (hF.pushed.old _ (by rw [hEn]; bomega)), hEp]
     have hstep := pv_crcStep (u := u) hT hL.unit hL.rTbl (hA.of_blocks (hold hF.pushed _ hbt))
       (htb.of_blocks (hold hF.pushed _ hbt)) (hD.of_blocks (hold hF.pushed _ hbp)) hp hF.ci hjl hF.cc hc32 lt lx lb ls
@@ -379,14 +379,14 @@ variable {L : Linked} {E : EnvSpec} {u : Nat} {I : Ids} {log : List Event} {a : 
 cell, at the next two blocks. -/
 theorem bindParams_cr (hT : L.target = Target.x86_64_linux) {bp : BlockId} {n : Nat} (hn : n < 2 ^ 64)
     {pl : BlockId → Nat} {X : Nat} (hs : CallSlot m pl X) :
-    BindParams L (Act.start u crcDecl crcBody) m crcBody.params.toList [.ptr (.blk bp 0), .int (n : Int)]
+    BindParams L (Act.start u crcDecl crcBody) m crcBody.params.toList [.ptr (.blk bp 0 .whole), .int (n : Int)]
       (crcPA u m.next) (crcEntry L u m bp n) (List.range' m.next 2) := by
   have := bindParams_args (crcArgs_fit hT bp hn) (a := Act.start u crcDecl crcBody) hs
   rwa [crcBody_names] at this
 
 theorem bindParams_cr_inv (hT : L.target = Target.x86_64_linux) {bp : BlockId} {n : Nat} (hn : n < 2 ^ 64)
     {a' : Act} {m' : Mem} {bs' : List BlockId}
-    (h : BindParams L (Act.start u crcDecl crcBody) m crcBody.params.toList [.ptr (.blk bp 0), .int (n : Int)] a' m' bs') :
+    (h : BindParams L (Act.start u crcDecl crcBody) m crcBody.params.toList [.ptr (.blk bp 0 .whole), .int (n : Int)] a' m' bs') :
     bs' = List.range' m.next 2 ∧ a' = crcPA u m.next ∧ m' = crcEntry L u m bp n := by
   have := bindParams_args_inv (crcArgs_fit hT bp hn) h
   rwa [crcBody_names] at this
@@ -398,7 +398,7 @@ and `unsigned long` whose values are the start of the block `bp` and
 `bs.length`, from a memory with `CrInv`. -/
 theorem crCallee (hL : CLink L E u I) (log : List Event) (ha : a.unit = u) {bp : BlockId} {bs : List Nat}
     (hn : bs.length < 2 ^ 64) {es : Array Ast.Expr} (hty : es.toList.map (·.ty.ty) = [tPcUC.ty, .int .ulong]) :
-    CalleeSpec L E log a (CrInv u I bp bs) I.cr es crcFty [.ptr (.blk bp 0), .int (bs.length : Int)]
+    CalleeSpec L E log a (CrInv u I bp bs) I.cr es crcFty [.ptr (.blk bp 0 .whole), .int (bs.length : Int)]
       (.int (crcBytes bs : Int)) where
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
@@ -411,7 +411,7 @@ theorem crCallee (hL : CLink L E u I) (log : List Event) (ha : a.unit = u) {bp :
     obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hp (.hole ([] :: fps).flatten)
     have hc₁ : L.CompatTy a.unit u tPcUC.ty tPcUC.ty := by rw [ha]; exact hL.argP
     have hc₂ : L.CompatTy a.unit u (.int .ulong) (.int .ulong) := by rw [ha]; exact hL.argUL
-    refine ⟨_, .internal hp' (show valsOf _ = some (Val.ptr (.blk I.cr 0) :: [Val.ptr (.blk bp 0), .int (bs.length : Int)],
+    refine ⟨_, .internal hp' (show valsOf _ = some (Val.ptr (.blk I.cr 0 .whole) :: [Val.ptr (.blk bp 0 .whole), .int (bs.length : Int)],
       [] :: fps) by simp [valsOf, hv]) (noConflict_reads ?_) rfl hblk hal hkd hL.defnCr crcDecl_variadic
       (by rw [ha, crcDecl_type]; exact hL.compatCr) ?_ ?_ crcBody_hasVolParam (bindParams_cr hL.target hn hs)⟩
     · intro f hf

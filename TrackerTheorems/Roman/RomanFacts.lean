@@ -134,14 +134,14 @@ end
 /-- The memory at `roman`'s entry from the caller's `m`, for the call
 `roman(n, buf)` with `buf` the start of block `bd`. -/
 abbrev rmEntry (L : Linked) (u : Nat) (m : Mem) (n : Int) (bd : BlockId) : Mem :=
-  pushArgs (L.declTy u) m rmBody.params.toList [.int n, .ptr (.blk bd 0)]
+  pushArgs (L.declTy u) m rmBody.params.toList [.int n, .ptr (.blk bd 0 .whole)]
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem rmArgs_fit {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31) (bd : BlockId) :
-    ArgsFit L.target rmBody.params.toList [.int n, .ptr (.blk bd 0)] := by
+    ArgsFit L.target rmBody.params.toList [.int n, .ptr (.blk bd 0 .whole)] := by
   obtain ⟨p₁, p₂, he, h₁, h₂⟩ := rmBody_params
   rw [he, hT]; exact .int h₁ (by simp only [Fits, ↓reduceIte]; omega) (.ptr h₂ .nil)
 
@@ -149,11 +149,11 @@ theorem rmArgs_fit {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31) (bd : BlockI
 theorem rmEntry_facts {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31) (m : Mem) (bd : BlockId) :
     Pushed m (rmEntry L u m n bd) 2 ∧ (rmEntry L u m n bd).next = m.next + 2 ∧
       cellVal (rmEntry L u m n bd) m.next 4 true 4 = some n ∧
-      ptrCellAt (rmEntry L u m n bd) (m.next + 1) 0 8 = some (.blk bd 0) := by
+      ptrCellAt (rmEntry L u m n bd) (m.next + 1) 0 8 = some (.blk bd 0 .whole) := by
   have hf := rmArgs_fit hT h0 h1 bd
   refine ⟨pushArgs_pushed hf m, pushArgs_next hf m, ?_, ?_⟩
   · obtain ⟨p₁, p₂, he, h₁, h₂⟩ := rmBody_params
-    have hf' : ArgsFit L.target [p₁, p₂] [.int n, .ptr (.blk bd 0)] := he ▸ hf
+    have hf' : ArgsFit L.target [p₁, p₂] [.int n, .ptr (.blk bd 0 .whole)] := he ▸ hf
     have h₁' : IntParam L.target p₁ 4 true := hT ▸ h₁
     have := pushArgs_cell (dt := L.declTy u) hf' m 0 (by simp) (x := n) rfl (n := 4) (sg := true) h₁'
     simp only [rmEntry, he]
