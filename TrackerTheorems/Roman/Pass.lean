@@ -58,7 +58,7 @@ theorem Dge (h : PS m bd bl D P nv pl un t) : m.next + 5 ≤ D := by
 /-- **A letter written.** -/
 theorem put (h : PS m bd bl D P nv pl un t) (htl : t.length < 16) {c : Char} (hc : c.toNat < 128) :
     PS m bd bl D (setMem (storeMem P (m.next + 2) 4 ((t.length : Int) + 1)) bd t.length
-      ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.Spike.AByte.int)) nv pl un (t ++ [c]) := by
+      ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.C.AByte.int)) nv pl un (t ++ [c]) := by
   obtain ⟨mc, E, F, M, hf, hD, hv⟩ := h
   refine ⟨_, _, _, _, (hf.storeL (c := m.next + 2) (by bomega) (by bomega) 4 _).write _ _, ?_, hv.put htl hc⟩
   rw [setMem_next, storeMem_next, hD]
