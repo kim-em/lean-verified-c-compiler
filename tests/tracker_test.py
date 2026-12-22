@@ -1202,6 +1202,10 @@ try:
         plain_ = name_.split("-")[0]
         want_ = dict(name=name_, kind="classic", record="repo", root="scripts/tracker/classics",
                      srcs=[plain_ + ".c"], link=True, run=True)
+        if name_ in br.CLASSIC_WORKLOADS:
+            # A workload as it is (bench/run.py CLASSIC_WORKLOADS): the
+            # same source, no defines.
+            want_ = dict(name=name_, kind="classic", bench=[name_], run=True)
         if defs_ is not None:
             want_.update(defs=defs_, witness=DEMOS[name_][1])
         check(f"demos: {name_} builds {plain_}.c " + (f"with exactly {defs_}" if defs_ else "with no defs and no witness"),
@@ -1839,7 +1843,8 @@ try:
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
-            link_ = row_.get("link", False) is True
+            # (A row with bench is always linked.)
+            link_ = row_.get("link", False) is True or bool(row_.get("bench"))
             want_ = expected_(name_)
             wrong_ = [] if (want_ is not None) == link_ else ["a reference output, though not linked and run"
                                                              if link_ is False else "no reference output"]
