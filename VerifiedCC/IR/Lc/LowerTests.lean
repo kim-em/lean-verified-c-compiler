@@ -2374,7 +2374,7 @@ def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn
 /-- **The typing facts' pin** (`Typed.check` is `checkAt true`, #692): a
 floating result is refused off the floats slice, and accepted by the
 typing facts of the language the compiler accepts. -/
-theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit, Frontend.Typed.check dblUnit) = (false, true) := by
+theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit false true, Frontend.Typed.check dblUnit) = (false, true) := by
   decide +kernel
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating

@@ -217,7 +217,7 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
       Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt ∧
-      Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
+      Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
   | .callInd _ rs ret => rs.length ≤ Frontend.Slice.maxCallArgs ∧ rs.all (!·.flt) = true ∧ ret.all (!·.2.1) = true
   | _ => True
 
@@ -261,7 +261,7 @@ def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop 
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
     Frontend.Slice.CallDefOK d fty args ∧
       sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
-    Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
+    Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
 
 /-- What an indirect call's signature satisfies (fn-ptr F2, F3a): it is
 the signature of `Slice.callType fty args` for a function type `fty`,
@@ -278,14 +278,29 @@ def CallK (P : Ast.Program) (S : List String) : IR.Instr → Prop
   | .call _ (.indirect _) sig _ => IndKey sig
   | _ => True
 
-theorem callK_of_callGood {P : Ast.Program} {S : List String} {i : IR.Instr} (h : CallGood P S i) : CallK P S i := by
+/-- A signature type of the slice is one of the volatile slice: the
+`vol := true` check admits every type the `vol := false` one does. -/
+theorem sigTyOk_volTrue {q : QualType} {vol : Bool} (h : Frontend.Typed.sigTyOk q vol = true) :
+    Frontend.Typed.sigTyOk q true = true := by
+  cases vol
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
+    exact Option.isSome_iff_exists.mpr ⟨τ, Proof.Lower.sliceAt_of_slice (vo := true) hτ⟩
+  · exact h
+
+theorem funTypeOk_volTrue {f : FunType} {vol : Bool} (h : Frontend.Typed.funTypeOk f true vol = true) :
+    Frontend.Typed.funTypeOk f true true = true := by
+  simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h ⊢
+  exact ⟨⟨h.1.1, fun q hq => (h.1.2 q hq).imp_left sigTyOk_volTrue⟩,
+    h.2.imp_left (·.imp_left sigTyOk_volTrue)⟩
+
+theorem callK_of_callGood {P : Ast.Program} {S : List String} {i : IR.Instr} {vol : Bool} (h : CallGood P S i vol) : CallK P S i := by
   cases i with
   | call dst f sig args =>
     cases f with
     | indirect _ => exact h
     | direct _ =>
       obtain ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, -, h8, h9⟩ := h
-      exact ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h8, h9⟩
+      exact ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h8, funTypeOk_volTrue h9⟩
   | _ => trivial
 
 /-- What every instruction of a lowered body satisfies: its symbols are

@@ -6,6 +6,7 @@ import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Lower.SELow
+import VerifiedCC.Proof.Lower.SliceV
 
 /-!
 # The checks after linearisation pass on a lowered unit
@@ -1025,8 +1026,8 @@ theorem condS_ok {vo : Bool} {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x 
     have h2 := condR_ok (N := N) (vo := vo) hc (by simp_all)
     exact ⟨every_seqList' (by simp_all), h2.2⟩
 
-theorem testS_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n sc n'}
-    (h : TestSAt fl X c n sc n') (ht : Typed.expr Y c fl = true) : sc.Every (IOk N) (COk N) (ROk N) := by
+theorem testS_ok {vo : Bool} {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n sc n'}
+    (h : TestSAt fl X c n sc n') (ht : Typed.expr Y c fl false vo = true) : sc.Every (IOkAt vo N) (COk N) (ROk N) := by
   cases h with
   | mk hc =>
     have := condS_ok hN hc ht
@@ -1077,23 +1078,23 @@ theorem lowIs_ok {vo : Bool} {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x 
     have h4 := zeroL_ok (vo := vo) hz h3.2
     exact every_seqList' (by simp_all)
 
-theorem lowStep_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {step n st n'}
-    (h : LowStepAt fl X step n st n') (ht : ∀ e, step = some e → Typed.expr Y e fl = true) :
-    st.Every (IOk N) (COk N) (ROk N) := by
+theorem lowStep_ok {vo : Bool} {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {step n st n'}
+    (h : LowStepAt fl X step n st n') (ht : ∀ e, step = some e → Typed.expr Y e fl false vo = true) :
+    st.Every (IOkAt vo N) (COk N) (ROk N) := by
   cases h with
   | some hl => exact every_seqList' (lowR_ok hN hl (ht _ rfl)).1
   | none => trivial
 
-theorem stmts_toList {X : Typed.Ctx} {ret : QualType} {fl : Bool} (b : Array Ast.Stmt) :
-    Typed.stmts X ret b fl = Typed.stmtList X ret b.toList fl := by
+theorem stmts_toList {X : Typed.Ctx} {ret : QualType} {fl vo : Bool} (b : Array Ast.Stmt) :
+    Typed.stmts X ret b fl false vo = Typed.stmtList X ret b.toList fl false vo := by
   cases b; rw [Typed.stmts]
 
-theorem stmt_ret {fl : Bool} {ret e} (h : Typed.stmt Y ret (.ret (some e)) fl = true) : Typed.expr Y e fl = true := by
-  cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact h.1.1
+theorem stmt_ret {fl vo : Bool} {ret e} (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) : Typed.expr Y e fl false vo = true := by
+  cases fl <;> cases vo <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact h.1.1
 
 mutual
-theorem lowS_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowSAt fl X st n s n' →
-    (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmt Y ret st fl = true → s.Every (IOk N) (COk N) (ROk N)
+theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowSAt fl X st n s n' →
+    (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmt Y ret st fl false vo = true → s.Every (IOkAt vo N) (COk N) (ROk N)
   | _, _, _, _, _, .expr hl, hN, ht => by
     rw [Typed.stmt] at ht
     split at ht
@@ -1157,8 +1158,8 @@ theorem lowS_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowSA
     exact this
   | _, _, _, _, _, .goto _, _, _ => trivial
 
-theorem lowSL_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {ss n sts n'}, LowSLAt fl X ss n sts n' →
-    (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmtList Y ret ss fl = true → CodeOk N sts
+theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {ss n sts n'}, LowSLAt fl X ss n sts n' →
+    (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmtList Y ret ss fl false vo = true → CodeOkAt vo N sts
   | _, _, _, _, _, .nil, _, _ => by simp
   | _, _, _, _, _, .cons h hs, hN, ht => by
     simp only [Typed.stmtList, Bool.and_eq_true] at ht
@@ -1180,7 +1181,7 @@ variable {p : Ast.Program} {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
 /-- The predicate every lowered function body has, as `every_blocks` takes
 it: declared slots, `ptrDiff` scales in range, calls of their signature, returns of
 the result type. -/
-def BodyI (N : Nat) (i : IR.Instr) : Prop := IOk N i ∧ i.sigOk = true
+def BodyI (N : Nat) (i : IR.Instr) : Prop := IOkAt true N i ∧ i.sigOk = true
 def BodyC (N : Nat) {w : Bits} {s : Bool} (c : Expr (.int w s)) : Prop := COk N c ∧ True
 def BodyR (N : Nat) (ret : Option Sty) (v : Option AExpr) : Prop := ROk N v ∧ ∀ e, v = some e → some e.1 = ret
 
@@ -1188,7 +1189,7 @@ theorem slotOf_lt {vars : List LocalVar} {x : String} {s : SlotId} (h : vars.fin
     s < vars.length := (List.findIdx?_eq_some_iff_getElem.1 h).1
 
 theorem typed_func' (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
-    Typed.func Target.x86_64_linux p f b true = true := by
+    Typed.func Target.x86_64_linux p f b true false true = true := by
   have := ht.funcs f hf; rw [hb] at this; exact this
 
 /-- **The body of a lowered `Typed` function**, for `every_blocks`. -/
@@ -1245,6 +1246,17 @@ theorem var_facts (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = 
   refine ⟨fun n hn => ?_, ha, h16⟩
   rw [hn] at hpos; simpa using hpos
 
+/-- A slice type's size, at either flag `vo` (`sliceAt?`). -/
+theorem sliceAt_size {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    C.sizeOf Target.x86_64_linux q.ty = some τ.size := by
+  obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> rfl
+
+theorem width_styAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    (Backend.X64.Mx.width (sty τ)).bytes = τ.size := by
+  obtain ⟨t, qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h
+  · cases k <;> first | rfl | cases hk
+  · simp [sty, Backend.X64.Mx.width, Ty.size, Bits.bytes]; rfl
+
 theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some τ) :
     (Backend.X64.Mx.width (sty τ)).bytes = τ.size := by
   cases τ with
@@ -1274,10 +1286,11 @@ theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = s
   simp only [paramOkB, lineariseFunc, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
   rcases htf.1.1.1.1.1.1.1.1.2 prm (List.mem_of_getElem? hprm) with hs | hs
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
-    rw [styOf?_sliceFl hτ] at hst; cases hst
-    rw [CStep.objSize_of_sizeOf (slice_size hτ)] at hsz
+    have hτ' : Slice.QualType.sliceAt? true prm.var.type = some τ := hτ
+    rw [styOf?_sliceAtFl hτ'] at hst; cases hst
+    rw [CStep.objSize_of_sizeOf (sliceAt_size hτ')] at hsz
     have hsz' := Option.some.inj hsz
-    exact ⟨d, List.mem_of_getElem? hd, hid, by rw [width_sty hτ, hsz']; exact Nat.le_refl _⟩
+    exact ⟨d, List.mem_of_getElem? hd, hid, by rw [width_styAt hτ', hsz']; exact Nat.le_refl _⟩
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hs
     rw [(flt_sty hk).1] at hst; cases hst
     rw [flt?_ty hk] at hsz

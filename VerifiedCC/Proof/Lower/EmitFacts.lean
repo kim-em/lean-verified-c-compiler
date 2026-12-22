@@ -922,9 +922,9 @@ theorem condS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P)
     have h2 := condR_good (vo := vo) hC h1.2.get
     exact ⟨CodeGood.seq (h1.1.append h2.1), h2.2⟩
 
-theorem testS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} (hX : X.E = E)
-    {c n t n'} (h : TestSAt fl X c n t n') (ht : Typed.expr Y c fl = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
-    t.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
+theorem testS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} (hX : X.E = E)
+    {c n t n'} (h : TestSAt fl X c n t n') (ht : Typed.expr Y c fl false vo = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
+    t.Every (IGood E.P S vo) (CGood E.P S) (RGood E.P S) := by
   cases h with
   | mk hc =>
     have := condS_good hT hY hX hc ht hr
@@ -935,17 +935,17 @@ theorem stmtArrRefs_toList (a : Array Ast.Stmt) : C.stmtArrRefs a = C.stmtListRe
 
 /-- **The lowered code of a `Typed` statement** names only good symbols
 and makes only good calls, at either flag `fl`. -/
-theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} {st n st' n'}
+theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} {st n st' n'}
     (h : LowSAt fl X st n st' n') :
-    X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →
-      st'.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
+    X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl false vo = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →
+      st'.Every (IGood E.P S vo) (CGood E.P S) (RGood E.P S) := by
   apply LowSAt.rec
-    (motive_1 := fun X st _ st' _ _ => X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl = true →
-      (∀ x ∈ C.stmtRefs st, x ∈ S) → st'.Every (IGood E.P S) (CGood E.P S) (RGood E.P S))
-    (motive_2 := fun X step _ st _ _ => X.E = E → (∀ e, step = some e → Typed.expr Y e fl = true) →
-      (∀ x ∈ C.optRefs step, x ∈ S) → st.Every (IGood E.P S) (CGood E.P S) (RGood E.P S))
-    (motive_3 := fun X ss _ sts _ _ => X.E = E → X.vars = Y.vars → Typed.stmtList Y ret ss fl = true →
-      (∀ x ∈ C.stmtListRefs ss, x ∈ S) → CodeGood E.P S sts) (t := h)
+    (motive_1 := fun X st _ st' _ _ => X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl false vo = true →
+      (∀ x ∈ C.stmtRefs st, x ∈ S) → st'.Every (IGood E.P S vo) (CGood E.P S) (RGood E.P S))
+    (motive_2 := fun X step _ st _ _ => X.E = E → (∀ e, step = some e → Typed.expr Y e fl false vo = true) →
+      (∀ x ∈ C.optRefs step, x ∈ S) → st.Every (IGood E.P S vo) (CGood E.P S) (RGood E.P S))
+    (motive_3 := fun X ss _ sts _ _ => X.E = E → X.vars = Y.vars → Typed.stmtList Y ret ss fl false vo = true →
+      (∀ x ∈ C.stmtListRefs ss, x ∈ S) → CodeGood E.P S sts vo) (t := h)
   case expr =>
     intro X e n code r n₁ hR hE _ ht hr
     subst hE
