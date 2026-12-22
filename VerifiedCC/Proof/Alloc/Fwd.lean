@@ -94,18 +94,22 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
         rw [vexec_renU, accReserved_rel hrun.same hstk, ordReserved_rel hrun.same hstk]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
-    | callInt h1 h2 h3 h4 h5 h6 =>
+    | callInt h1 h2 h3 h4 h4' h4'' h5 h6 =>
       have habi := regs_args hrun
       obtain ⟨ρ', h6'⟩ := argsIn_fwd hS h6
       refine ⟨_, Step.callInt (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) h2
-        (by rw [argsFit_renF, habi]; exact h3) (by rw [hrun.same.sp]; exact h4) (entry_fwd h5) (by rw [habi]; exact h6')⟩
+        (by rw [argsFit_renF, renF_va, renF_plen, habi]; exact h3) (by rw [hrun.same.sp]; exact h4) (by rw [renF_va, renF_plen, habi]; exact h4')
+        (by rw [renF_va, renF_plen, habi]; rw [hrun.same.sp]; exact h4'') (entry_fwd h5) (by rw [renF_va, renF_plen, habi]; exact h6')⟩
     | callFault h1 h2 h3 h4 =>
       have habi := regs_args hrun
       exact ⟨_, Step.callFault (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) h2
-        (by rw [argsFit_renF, habi]; exact h3) (by rw [hrun.same.sp]; exact h4)⟩
+        (by rw [argsFit_renF, renF_va, renF_plen, habi]; exact h3) (by rw [renF_va, renF_plen, habi]; rw [hrun.same.sp]; exact h4)⟩
     | callBad h1 h3 =>
       have habi := regs_args hrun
-      exact ⟨_, Step.callBad (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) (by rw [argsFit_renF, habi]; exact h3)⟩
+      exact ⟨_, Step.callBad (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) (by rw [argsFit_renF, renF_va, renF_plen, habi]; exact h3)⟩
+    | callVaBad h1 h2 h3 =>
+      exact ⟨_, Step.callVaBad (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) (by rw [renF_va]; exact h2)
+        (by rw [hrun.fn]; exact h3)⟩
     | @callExt _ f args ret is _ _ _ h0 h1 =>
       have habi := regs_args hrun
       have := Step.callExt (P := P.map (renU S)) (FL := FL) (O := .windows FL) (a := a') (args := args.map (Arg.rename (S a.fn)))
@@ -113,22 +117,23 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
         (t := term.rename (S a.fn)) (stk := stk') (m := m) h0 (by rw [findDirect_renU, hrun.same.unit, h1]; rfl)
       rw [habi, hrun.same.sp] at this
       exact ⟨_, this⟩
-    | @callIndInt _ g args ret is _ _ _ sym u fn fr b ρ h0 h1 h2 h3 h4 h5 h6 =>
+    | @callIndInt _ g args ret is _ _ _ sym u fn fr b ρ m' h0 h1 h2 h3 h4 h4' h4'' h5 h6 =>
       have habi := regs_argsInd hrun
       have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
       obtain ⟨ρ', h6'⟩ := argsIn_fwd hS h6
       exact ⟨_, Step.callIndInt (by rw [symAt_renU, hg]; exact h0) (findDef_fwd P h1) h2
-        (by rw [argsFit_renF, habi]; exact h3) (by rw [hrun.same.sp]; exact h4) (entry_fwd h5) (by rw [habi]; exact h6')⟩
+        (by rw [argsFit_renF, renF_va, renF_plen, habi]; exact h3) (by rw [hrun.same.sp]; exact h4) (by rw [renF_va, renF_plen, habi]; exact h4')
+        (by rw [renF_va, renF_plen, habi]; rw [hrun.same.sp]; exact h4'') (entry_fwd h5) (by rw [renF_va, renF_plen, habi]; exact h6')⟩
     | @callIndFault _ g args ret is _ _ _ sym u fn fr h0 h1 h2 h3 h4 =>
       have habi := regs_argsInd hrun
       have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
       exact ⟨_, Step.callIndFault (by rw [symAt_renU, hg]; exact h0) (findDef_fwd P h1) h2
-        (by rw [argsFit_renF, habi]; exact h3) (by rw [hrun.same.sp]; exact h4)⟩
+        (by rw [argsFit_renF, renF_va, renF_plen, habi]; exact h3) (by rw [renF_va, renF_plen, habi]; rw [hrun.same.sp]; exact h4)⟩
     | @callIndBad _ g args ret is _ _ _ sym u fn h0 h1 h3 =>
       have habi := regs_argsInd hrun
       have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
       exact ⟨_, Step.callIndBad (by rw [symAt_renU, hg]; exact h0) (findDef_fwd P h1)
-        (by rw [argsFit_renF, habi]; exact h3)⟩
+        (by rw [argsFit_renF, renF_va, renF_plen, habi]; exact h3)⟩
     | @callIndExt _ g args ret is _ _ _ sym h0 h1 h2 h3 =>
       have habi := regs_argsInd hrun
       have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
@@ -194,12 +199,12 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
         | pending hs =>
           obtain ⟨ρ', h3'⟩ := resultIn_fwd hs h3
           exact ⟨_, Step.extRet (by rw [hs.eret, resultFits_rename]; exact h1) h2' h3'⟩
-    | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
+    | callIn h1 h2 hv h3 h4 h5 h6 h7 h8 =>
       obtain ⟨ρ', h8'⟩ := argsIn_fwd hS h8
-      exact ⟨_, Step.callIn (by rw [envResp_rel P FL hstk]; exact h1) (findByAddr_fwd P FL h2)
+      exact ⟨_, Step.callIn (by rw [envResp_rel P FL hstk]; exact h1) (findByAddr_fwd P FL h2) hv
         (by rw [argsFit_renF]; exact h3) h4 (by rw [EnvSP_rel hstk]; exact h5) h6 (entry_fwd h7) h8'⟩
-    | callInFault h1 h2 h3 h4 h5 h6 =>
-      exact ⟨_, Step.callInFault (by rw [envResp_rel P FL hstk]; exact h1) (findByAddr_fwd P FL h2)
+    | callInFault h1 h2 hv h3 h4 h5 h6 =>
+      exact ⟨_, Step.callInFault (by rw [envResp_rel P FL hstk]; exact h1) (findByAddr_fwd P FL h2) hv
         (by rw [argsFit_renF]; exact h3) h4 (by rw [EnvSP_rel hstk]; exact h5) h6⟩
     | exit h1 => exact ⟨_, Step.exit (by rw [envResp_rel P FL hstk]; exact h1)⟩
     | abort h1 => exact ⟨_, Step.abort (by rw [envResp_rel P FL hstk]; exact h1)⟩
