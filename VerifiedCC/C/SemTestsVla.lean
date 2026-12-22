@@ -206,7 +206,7 @@ theorem m1_ty : vTy LV actV m0 lvA = LV.declTy 0 (.mk (.array intTy (.fixed 3)) 
 
 /-- `Red.load` of a designator with an empty footprint, which no pending
 write clashes with. -/
-theorem loadE {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p : Spike.Ptr} {m : Mem} {c : Chunk}
+theorem loadE {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p : C.Ptr} {m : Mem} {c : Chunk}
     {al : Nat} {b : BlockId} {off : Nat} {m' : Mem} {v : Val} (h₁ : e.ty.quals.volatile = false)
     (h₂ : accessOf X.L.target e.ty = some (c, al)) (h₃ : m.LoadV c al p b off m' v) :
     Red X (.op (.conv .lvalue e cst fe []) ty [.loc p []]) m (.val v ([] ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩])) m' :=
@@ -1634,7 +1634,7 @@ theorem vm_ptr_diff_zero_stride_ub :
 
 /-- The three nodes, with their operands evaluated, are redexes of the
 slice: one with no step is undefined (`Step.exprUB`), not stuck. -/
-theorem vm_nodes_inSlice (fp : Footprint) (v : Val) (p q : Spike.Ptr) (n sz : Int) (sub : Bool) (ty : QualType) :
+theorem vm_nodes_inSlice (fp : Footprint) (v : Val) (p q : C.Ptr) (n sz : Int) (sub : Bool) (ty : QualType) :
     RedInSlice T (.op (.vlaSizeof vlaTy sizeE) ty [.val v fp]) ∧
       RedInSlice T (.op (.vmPtrAdd ptrE ptrE sizeE sub) ty [.val (.ptr p) fp, .val (.int n) fp, .val (.int sz) fp]) ∧
       RedInSlice T (.op (.vmPtrDiff ptrE ptrE sizeE) ty [.val (.ptr p) fp, .val (.ptr q) fp, .val (.int sz) fp]) :=
@@ -2082,24 +2082,24 @@ def szOf (rt : QualType) (sz : Ast.Expr) : Ast.Expr := .mk (.vlaSizeof rt sz) ul
 def commaN (rt el : QualType) (sz : Ast.Expr) : ExprNode := .comma (voidE rt el) (szOf rt sz)
 
 /-- The statement's expression at the load of `p`, at `p`'s location `l`. -/
-def atLoad (rt el : QualType) (sz : Ast.Expr) (l : Spike.Ptr) : RExpr :=
+def atLoad (rt el : QualType) (sz : Ast.Expr) (l : C.Ptr) : RExpr :=
   .op (commaN rt el sz) ulongTy [.op (voidN rt el) voidQT [.op (decN rt) (ptrTo el)
     [.op (.deref (pRd rt) false) rt [.op (.conv .lvalue (pVar rt) false false []) (ptrTo rt) [.loc l []]]]]]
 /-- At `Red.deref`: `p`'s value `q`, with the read's footprint `fp`. -/
-def atDeref (rt el : QualType) (sz : Ast.Expr) (q : Spike.Ptr) (fp : Footprint) : RExpr :=
+def atDeref (rt el : QualType) (sz : Ast.Expr) (q : C.Ptr) (fp : Footprint) : RExpr :=
   .op (commaN rt el sz) ulongTy [.op (voidN rt el) voidQT [.op (decN rt) (ptrTo el)
     [.op (.deref (pRd rt) false) rt [.val (.ptr q) fp]]]]
 /-- At `Red.arrayDecay`: the runtime location `q` that `Red.deref` gave. -/
-def atDecay (rt el : QualType) (sz : Ast.Expr) (q : Spike.Ptr) (fp : Footprint) : RExpr :=
+def atDecay (rt el : QualType) (sz : Ast.Expr) (q : C.Ptr) (fp : Footprint) : RExpr :=
   .op (commaN rt el sz) ulongTy [.op (voidN rt el) voidQT [.op (decN rt) (ptrTo el) [.loc q fp]]]
 /-- After a decay that resolved. -/
-def atDecayed (rt el : QualType) (sz : Ast.Expr) (q : Spike.Ptr) (fp : Footprint) : RExpr :=
+def atDecayed (rt el : QualType) (sz : Ast.Expr) (q : C.Ptr) (fp : Footprint) : RExpr :=
   .op (commaN rt el sz) ulongTy [.op (voidN rt el) voidQT [.val (.ptr q) fp]]
 
 /-- `Red.deref` turns any pointer value into a runtime location: the
 check is the decay's. -/
 theorem sizeof_deref_step (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (rt el : QualType)
-    (sz : Ast.Expr) (q : Spike.Ptr) (fp : Footprint) (hfp : fp.length ≤ 1) :
+    (sz : Ast.Expr) (q : C.Ptr) (fp : Footprint) (hfp : fp.length ≤ 1) :
     Step LV E log (.expr (atDeref rt el sz q fp) .discard k actA stk m) none
       (.expr (atDecay rt el sz q fp) .discard k actA stk m) :=
   .exprStep (SemTestsVolatile.noConflict_le1 _ (by simpa [atDeref, RExpr.touched, touchedList] using hfp))
@@ -2109,7 +2109,7 @@ theorem sizeof_deref_step (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) 
 pointer is discarded (`Conv.toVoid`), the comma's right operand gives the
 size (12), with the footprint of `p`'s read settled before it, and the
 statement completes (`Step.discardV`). -/
-def TailOk (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (q : Spike.Ptr) (fp : Footprint) : Prop :=
+def TailOk (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (q : C.Ptr) (fp : Footprint) : Prop :=
     Step LV E log (.expr (atDecayed vlaTy intTy sizeE q fp) .discard k actA stk m) none
       (.expr (.op (commaN vlaTy intTy sizeE) ulongTy [.val .void fp]) .discard k actA stk m) ∧
     Step LV E log (.expr (.op (commaN vlaTy intTy sizeE) ulongTy [.val .void fp]) .discard k actA stk m) none
@@ -2129,7 +2129,7 @@ def TailOk (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (q : Spike.Ptr)
     Step LV E log (.expr (.val (.int 12) (fp.settle ++ [] ++ [])) .discard k actA stk m) none
       (.stmt .null k actA stk m)
 
-theorem sizeof_deref_tail (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (q : Spike.Ptr)
+theorem sizeof_deref_tail (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (q : C.Ptr)
     (fp : Footprint) (hfp : fp.length ≤ 1) : TailOk log E k stk m q fp :=
   ⟨.exprStep (SemTestsVolatile.noConflict_le1 _ (by simpa [atDecayed, RExpr.touched, touchedList] using hfp))
       (.of_plug rfl (.kid (i := 0) rfl .here)) (.conv .toVoid),
@@ -2206,7 +2206,7 @@ theorem vla_sizeof_deref_from_load (E : EnvSpec) (k : Cont) (stk : List Frame) :
 `.wrong`: `Step.exprUB`, the decay being a redex of the slice
 (`NodeInSlice`). -/
 theorem sizeof_decay_ub (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (rt el : QualType) (sz : Ast.Expr)
-    (q : Spike.Ptr) (fp : Footprint) (h : ¬ ∃ r m', Red ctxV (.op (decN rt) (ptrTo el) [.loc q fp]) m r m') :
+    (q : C.Ptr) (fp : Footprint) (h : ¬ ∃ r m', Red ctxV (.op (decN rt) (ptrTo el) [.loc q fp]) m r m') :
     Step LV E log (.expr (atDecay rt el sz q fp) .discard k actA stk m) none .wrong :=
   .exprUB (r' := .hole []) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
     ⟨by simp [RExpr.done], trivial⟩ h

@@ -32,9 +32,11 @@ changed this file.
 **The specification library.** Every definition a main theorem's
 statement mentions lives in the library `VerifiedCCSpec`
 (`VerifiedCCSpec/`, PLAN.md, *Components*): the behaviours
-(`Sem/Behaviour.lean`), the C semantics (`C/`, with the spike's memory
-and language, `Spike/Mem.lean` and `Spike/Lang.lean`, which the C memory
-and the target's events still use), the x86-64 target model
+(`Sem/Behaviour.lean`), the C semantics (`C/`, with its pointer values,
+abstract bytes and placement constraints in `C/Ptr.lean`, data only,
+copied from the spike, and the spike's memory and language,
+`Spike/Mem.lean` and `Spike/Lang.lean`, which the target's events still
+use), the x86-64 target model
 (`Target/X64/`: `Kraken.lean`, `Machine.lean`, `Link.lean`, `Open.lean`,
 `StackFrontier.lean`, the first target instance, over the target-neutral
 lifting `Target/Lift.lean` and its Kraken import `Target/Kraken.lean`), the intake's acceptance
@@ -762,7 +764,7 @@ would fit:
   integer conversions), `Bounds` (`objSize` at `x86_64_linux`; the
   `2 ^ 47` rationale);
 - the spike's `Spike/Lang.lean` and `Spike/Mem.lean`, still in the
-  specification for `Event`, `Access` and the pointer representation.
+  specification for `Event` and `Access`.
 The register-level ABI (`argRegs`, six integer arguments, the
 callee-saved registers) is in the x86-64 instance, where it belongs.
 

@@ -69,7 +69,7 @@ theorem intsOf_length {bs : List AByte} {ints : List (BitVec 8)} (h : intsOf bs 
     obtain ⟨ints', h1, rfl⟩ := h
     simp [ih h1]
 
-theorem intsOf_map (ints : List (BitVec 8)) : intsOf (ints.map VerifiedCC.Spike.AByte.int) = some ints := by
+theorem intsOf_map (ints : List (BitVec 8)) : intsOf (ints.map VerifiedCC.C.AByte.int) = some ints := by
   induction ints with
   | nil => rfl
   | cons x xs ih => simp [intsOf, ih]
@@ -197,11 +197,11 @@ theorem cellAt_of_cellVal {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat
 /-- The memory after storing `v` into the cell `b` (`store_cell`). -/
 def storeMem (m : Mem) (b : BlockId) (n : Nat) (v : Int) : Mem :=
   match m.blocks b with
-  | some blk => m.update b (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int))
+  | some blk => m.update b (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int))
   | none => m
 
 theorem encode_int (n : Nat) (s : Bool) (v : Int) :
-    Mem.encode (.int n s) (.int v) = some ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int) := rfl
+    Mem.encode (.int n s) (.int v) = some ((bytesOfInt n v).map VerifiedCC.C.AByte.int) := rfl
 
 /-- **A store into a cell** of `v`, in the bytes `bytesOfInt n v`: the
 cell then reads back `wrapInt s n v` (`cellVal_storeMem'`), which is `v`
@@ -239,10 +239,10 @@ theorem cellVal_storeMem {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat}
     (h : CellAt m b n al) (v : Int) :
     cellVal (storeMem m b n v) b n s al = some (intOfBytes s (bytesOfInt n v)) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-  have hok' : CellOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) n al := by
+  have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+  have hok' : CellOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) n al := by
     simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok
-  have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+  have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
   rw [hl] at hg
   simp [cellVal, storeMem, hb, Mem.update, hok', hg, intsOf_map]
 
@@ -640,7 +640,7 @@ theorem cellVal_storeMem' {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat
 theorem cellAt_storeMem {m : Mem} {b : BlockId} {n al' : Nat} {v : Int} (h : CellAt m b n al') :
     CellAt (storeMem m b n v) b n al' := by
   obtain ⟨blk, hb, hok⟩ := h
-  exact ⟨Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int), by simp [storeMem, hb, Mem.update],
+  exact ⟨Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int), by simp [storeMem, hb, Mem.update],
     by simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
 
 theorem cellAt_storeMem_ne {m : Mem} {b b' : BlockId} {n n' al' : Nat} {v : Int} (hne : b' ≠ b)
@@ -680,10 +680,10 @@ theorem cellAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {
 /-- **A cell's bytes put back**: storing the old bytes again restores
 the memory. -/
 theorem storeMem_revert {m : Mem} {b : BlockId} {n : Nat} {v : Int} {blk : Block} (hb : m.blocks b = some blk) :
-    (storeMem m b n v).update b (Mem.setBytes (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) 0
+    (storeMem m b n v).update b (Mem.setBytes (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) 0
       (Mem.getBytes blk 0 n)) = m := by
-  have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-  have hblk : Mem.setBytes (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) 0
+  have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+  have hblk : Mem.setBytes (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) 0
       (Mem.getBytes blk 0 n) = blk := by
     cases blk
     simp only [Mem.setBytes, Block.mk.injEq, and_true, true_and]

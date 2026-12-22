@@ -85,7 +85,7 @@ theorem noVolMem_free {m : Mem} (hp : NoVolMem m) {b blk} (hb : ∀ j k, ¬ blk.
   · cases hb'; exact hb
   · exact hp _ _ hb'
 
-theorem noVolMem_freeAll : ∀ (bs : List Spike.BlockId) {m : C.Mem}, NoVolMem m → NoVolMem (m.freeAll bs)
+theorem noVolMem_freeAll : ∀ (bs : List C.BlockId) {m : C.Mem}, NoVolMem m → NoVolMem (m.freeAll bs)
   | [], _, hp => hp
   | b :: bs, m, hp => by
     simp only [C.Mem.freeAll]
