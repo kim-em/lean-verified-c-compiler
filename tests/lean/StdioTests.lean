@@ -359,9 +359,9 @@ example (S : C.Linked) (syms : String → Nat) : LibFn.printf.contract? {} S sym
   simp [LibFn.contract?]
 example : wOut.names = ["main", "stdout"] := by decide
 example : ({} : World).names = ["main"] := by decide
-example (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) :
+example (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) (h : Exposes S = false) :
     (envOf wOut S syms A).topLevel = Libc.hostedTopS (syms "main") (syms "stdout") := by
-  simp [envOf, wOut]
+  simp [envOf, wOut, h]
 
 -- A step that leaves `stdout`'s bytes as they were is accepted (reflexivity: the abstract bytes kept).
 example (so : Nat) (m : Mem) : StdoutKept so m m := by

@@ -29,17 +29,19 @@ the fact is not vacuous (`realizable`), no undefined behaviour, the
 library calls are the world's, and every behaviour is the run attempting
 every character of `output`, in order (each call answered as the
 contract allows, `EOF` included), or one of the environment's stops,
-breaches and idles after a prefix of it (`Common.Outcome`). -/
+breaches and idles after a prefix of it (`Common.Outcome`), from every
+startup the statement admits (for a program that may expose a block,
+one with `StartHeadroom`). -/
 theorem c_run : CSpecOf units {} (Outcome {} output) := by
   intro os ho
-  refine ⟨F.wf os ho, F.worldFits os ho, realizable F os ho, fun A c₀ syms hi hsy => ?_⟩
+  refine ⟨F.wf os ho, F.worldFits os ho, realizable F os ho, fun A c₀ syms hi hsy hhd => ?_⟩
   obtain ⟨_, hlog, m, hm, hst⟩ := hi
   rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
   · rcases c₀ with ⟨s, lg⟩
     simp only at hs hlog; subst hs; subst hlog
     obtain ⟨b, blk, hb, hblk, hadr⟩ := hsy m rfl "main" (by simp [World.names])
     have hR := reach_init F ho (A := A) (syms := syms) hm (cs := m.constraints)
-      (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed hb hblk hadr
+      (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed hb hblk hadr (fun h => hhd h m rfl)
     have ⟨hsafe, hb'⟩ := outcome_of_reach rfl hR
     exact ⟨hsafe, callsOK_of_reach hR, hb'⟩
   · exact absurd (F.startupOK os ho m) hno
@@ -109,6 +111,7 @@ theorem image_outcome {os : List Compile.Opts} (ho : UnitOpts os units) {bases :
         Outcome {} output b := by
   obtain ⟨-, -, -, -, -, -, hmain, -⟩ := mainFits F ho
   have hsy := symsAt_of_imageStart hmain hs
+  have hH := imageStart_headroom hL hld (F.worldFits os ho).2.2.1 hs
   obtain ⟨hwf, hlog, m, hm, hi, hst⟩ := hs
   rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
   · rcases c₀ with ⟨s, lg⟩
@@ -121,7 +124,7 @@ theorem image_outcome {os : List Compile.Opts} (ho : UnitOpts os units) {bases :
       rw [← F.blocks_eq os ho]
       exact pins_below L c hc
     have hR := reach_init F ho (A := A) (syms := fun s => (Open.addrNat L s).getD 0) hm hcs
-      (Main.pin_consistent hL hwf hld hm hi) hb hblk hadr
+      (Main.pin_consistent hL hwf hld hm hi) hb hblk hadr (fun _ => hH _ rfl)
     have ⟨hsafe, hb'⟩ := outcome_of_reach rfl hR
     exact ⟨hsafe, callsOK_of_reach hR, hb'⟩
   · exact absurd (F.startupOK os ho _) hno
