@@ -6,6 +6,7 @@ import VerifiedCCSpec.Correctness
 import VerifiedCC.Proof.Lower.CommonsIntake
 import VerifiedCC.Proof.Lower.CommonsLts
 import VerifiedCC.Proof.Lower.Statement
+import VerifiedCC.Proof.Lower.SymsUnique
 
 /-!
 # The lowering's correctness at the linked source the statements read (`srcAt`)
@@ -171,6 +172,21 @@ theorem typed_srcAt {lcs : List Lc.Unit} (hl : units.mapM (fun u => lower u.2) =
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hp
   obtain ⟨U, hU⟩ := VolFree.unit_lowers (lowersAt_srcAt (foreign := foreign) hl) (List.getElem?_eq_getElem hi)
   exact ⟨(lowerAt_ok hU).2.1, lowerAt_scoped hU⟩
+
+/-- The rewrites keep the units' function definitions (`defSyms`). -/
+theorem defSyms_rewriteProg (N : List String) : ∀ (ps : List Ast.Program) (n : Nat),
+    defSyms (ps.map (rewriteProg N)) n = defSyms ps n
+  | [], _ => rfl
+  | p :: ps, n => by
+    have ih := defSyms_rewriteProg N ps (n + 1)
+    unfold defSyms at ih ⊢
+    rw [List.map_cons, List.zipIdx_cons, List.flatMap_cons, ih, List.zipIdx_cons, List.flatMap_cons]
+    simp only [rewriteProg_functions]
+
+/-- `srcAt`'s units define the functions the units as elaborated do. -/
+theorem defSyms_srcAt (units : List (Opts × Ast.Program)) (foreign : List VerifiedCC.Target.Link.Component) :
+    defSyms (srcAt .x86_64_linux units foreign).units 0 = defSyms (units.map (·.2)) 0 := by
+  rw [srcAt_units, defSyms_rewriteProg, defSyms_rewriteProg]
 
 /-- An entry of a unit `P`, as given to the rewrite, whose symbol the
 rewrite retains is a common definition, when `P` has one entry per
