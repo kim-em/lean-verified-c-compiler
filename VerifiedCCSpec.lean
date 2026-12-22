@@ -41,6 +41,7 @@ import VerifiedCCSpec.Target.Lift
 import VerifiedCCSpec.Target.X64.Kraken
 import VerifiedCCSpec.Target.X64.Machine
 import VerifiedCCSpec.Target.X64.Link
+import VerifiedCCSpec.Target.X64.DynLink
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCCSpec.Target.X64.Event

@@ -6,6 +6,8 @@ import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedCCSpec.Target.X64.Abi
+import VerifiedCCSpec.Target.X64.DynLink
+import VerifiedCCSpec.C.LinkImages
 import VerifiedCCSpec.Sem.Match
 import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.Frontend.Typed
@@ -765,5 +767,117 @@ def SafeAt (T : Target) (compile : Compiler) : Prop :=
 /-- **The safe-program corollary, its statement for x86-64 Linux**:
 `SafeAt` at `Target.x86_64_linux`. -/
 def SafeStatement (compile : Compiler) : Prop := SafeAt Target.x86_64_linux compile
+
+/-! ## Theorem 2D: a program with musl's `libc.so`
+
+The joint statement for a dynamically linked program of two images, the
+executable and musl's `libc.so` (docs/design/MUSL-SHARED.md, section
+4.3; ledger 195, SQ2 (b)). Both images are compiled by `compile`. The
+process the loader starts is one link of both images' components, in
+lookup order, with each losing definition demoted (`Link.demoteLosers`).
+The source is the resolution of all the units across the two images
+(`C.Linked.ResolvesIn`). That covers interposition: an executable's
+`malloc` serves `libc.so`'s calls.
+
+The executable is linked PIE; a non-PIE dynamic link is refused, so there
+are no copy relocations.
+A name that both images define loses in `libc.so` and has no local
+reference there; any other program is refused (`C.Linked.ImagesOK`).
+Programs that call `dlopen` are not covered. -/
+
+/-- One image's inputs: its units with their options, the bases of their
+objects' sections (as `LinkedFrom`'s), and its foreign components. -/
+structure DynImage where
+  units : List (Opts × Ast.Program)
+  bases : List (List Nat)
+  foreign : List Link.Component
+
+/-- The units of both images, the executable's first. -/
+def dynUnits (exe lib : DynImage) : List (Opts × Ast.Program) := exe.units ++ lib.units
+
+/-- **The images, as binding across them sees them**: unit `u` is in the
+executable (image `0`) or in `libc.so` (image `1`); a foreign component
+of image `i` defines what its definitions name. Which names each image
+exports is the linked-image check's (MUSL-SH-5): the model binds every
+name the admission allows. -/
+def dynImages (exe lib : DynImage) : C.Images where
+  image u := if u < exe.units.length then 0 else 1
+  exports _ _ := true
+  foreign i s := ((if i = 0 then exe.foreign else if i = 1 then lib.foreign else []).any
+    fun c => c.defs.any (·.name == s))
+
+/-- **The link environment** of the units, from the foreign components of
+both images (`C.LinkEnv`): a name is undefined when neither the units
+nor a foreign component defines it; a foreign strong definition
+overrides; a foreign reference to a section bound `__start_n` or
+`__stop_n` asks for the bounds of `n`. -/
+def dynEnv (exe lib : DynImage) : C.LinkEnv where
+  undefined s := !(definedNames (dynUnits exe lib)).contains s &&
+    !(exe.foreign ++ lib.foreign).any fun c => c.defs.any (·.name == s)
+  overrides s := (exe.foreign ++ lib.foreign).any fun c => c.defs.any fun d => d.name == s && !d.weak
+  bounds n := (exe.foreign ++ lib.foreign).any fun c =>
+    c.refs.contains ("__start_" ++ n) || c.refs.contains ("__stop_" ++ n)
+
+/-- The image of each component of the joint link: the executable's
+objects and foreign components first, then `libc.so`'s. -/
+def dynCompImage (exe : DynImage) (j : Nat) : Nat :=
+  if j < exe.units.length + exe.foreign.length then 0 else 1
+
+/-- The objects `objs` placed at `bases` as `LinkedFrom` asks: one base
+list per object and one base per section, each a multiple of its
+section's alignment. -/
+def BasesFit (objs : List Backend.X64.Object) (bases : List (List Nat)) : Prop :=
+  bases.length = objs.length ∧
+    ∀ (i : Nat) (o : Backend.X64.Object) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
+      b.length = o.sections.length ∧
+      ∀ (k : Nat) (s : Backend.X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
+        base % s.align = 0
+
+/-- **The joint link of compiled images.** Every unit of both images
+compiles by `compile`; the objects are placed at their images' bases;
+and the executable's objects, its foreign components, `libc.so`'s
+objects and its foreign components, in that order, with each losing
+definition demoted (`Link.demoteLosers`), link as an executable
+(`Link.link`) into `P`, the process. -/
+def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P : Link.Linked) : Prop :=
+  ∃ objsE objsL, exe.units.mapM (fun u => compile u.1 u.2) = .ok objsE ∧
+    lib.units.mapM (fun u => compile u.1 u.2) = .ok objsL ∧
+    BasesFit objsE exe.bases ∧ BasesFit objsL lib.bases ∧
+    (∀ c ∈ exe.foreign ++ lib.foreign, c.foreign = true) ∧
+    Link.link (Link.demoteLosers (dynCompImage exe)
+      (placedComps objsE exe.bases ++ exe.foreign ++ placedComps objsL lib.bases ++ lib.foreign)) envRet .exe = .ok P
+
+/-- The resolved units `L'` with the options of `units`. -/
+def resUnits (units : List (Opts × Ast.Program)) (L' : C.Linked) : List (Opts × Ast.Program) :=
+  (units.map (·.1)).zip L'.units
+
+/-- **Theorem 2D (refinement of a program with `libc.so`), for a C-level
+target.** For the executable `exe` and `libc.so`'s inputs `lib`, compiled
+by `compile` and linked into the process `P` (`DynLinkedFrom`), the
+program admitted across the images (`C.Linked.ImagesOK`), with no
+executable definition of a name the loader reaches before the handoff
+(`Link.preHandoffData`), not calling `dlopen`, and every resolution of
+its units linking as C units: some resolution `L'` of the units across
+the images (the compiler's choices of inline definitions) is such that,
+for every loaded state of `P`, the process refines the open semantics of
+`L'`, as Theorem 2 states it of one link (`RefinesAt`). -/
+def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
+  ∀ (exe lib : DynImage) (envRet : Label) (P : Link.Linked),
+    DynLinkedFrom compile exe lib envRet P →
+    (srcOf T (dynUnits exe lib)).ImagesOK (dynImages exe lib) (dynEnv exe lib) →
+    (∀ s ∈ Link.preHandoffData, s ∉ definedNames exe.units ∧ ∀ c ∈ exe.foreign, ∀ d ∈ c.defs, d.name ≠ s) →
+    "dlopen" ∉ foreignSyms (dynUnits exe lib) →
+    (∀ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' → L'.WF) →
+    ∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧
+      ∀ (E : C.EnvSpec) (st : Link.Linked.Stack) (s₀ : MachineState),
+        let R := resUnits (dynUnits exe lib) L'
+        Open.LinkLoaded P st (ifaceOf T R) s₀ .exe →
+        (∀ x, Open.footprint P st (ifaceOf T R) x → E.imageArea x) →
+        ∃ c₀, ImageStart T R P s₀ c₀ ∧
+          RefinesBy (abiRel T R P st) (Open.lts (Open.image P st (ifaceOf T R))) (Open.init s₀)
+            (C.openLTS (srcOf T R) E) c₀
+
+/-- **Theorem 2D, its statement for x86-64 Linux.** -/
+def RefinesDynStatement (compile : Compiler) : Prop := RefinesDynAt Target.x86_64_linux compile
 
 end VerifiedCC.Main
