@@ -77,7 +77,9 @@ fn-ptr F3e, calls through a pointer to a function type without a
 prototype (Quake's net_main.c poll procedures): `unproto_compat`,
 `extra_arg_not_ok` (the undefined `pp->procedure(pp->arg)` of a
 procedure defined `(void)`), `voidPtr_arg_ok`, `voidPtr_charPtr_knr_ok`
-and `voidPtr_charPtr_proto_not_ok`.
+`voidPtr_charPtr_proto_not_ok`, and the mismatched pointer argument
+(`int f(int *)` called through `int (*)()` with a `char *` or a
+`void *`): `ptr_mismatch_proto_not_ok`, `ptr_mismatch_knr_not_ok`.
 -/
 
 namespace VerifiedCC.C.SemTestsFnPtr
@@ -604,5 +606,49 @@ theorem voidPtr_charPtr_proto_not_ok {T : Target} {L : Linked} {u₁ u₂ : Nat}
     rcases hc with ⟨R, -, -, hc⟩ | ⟨h, -⟩
     · simp [tyCompatIn, qtCompatIn] at hc
     · cases h
+
+/-! The mismatched pointer argument (6.5.2.2p6, p9): `int (*fp)() = f;`
+for `int f(int *)`, called as `fp(cp)` with a `char *` or a `void *`. The
+call has no prototype and `f`'s definition has one, so `CallStep.internal`
+checks the arguments with no exceptions (`exc = !fty.prototyped &&
+body.knr = false`), and `ExtTypeOK` does the same for an environment
+definition (`knr = false`). `char *` and `void *` are not compatible with
+`int *` (6.7.6.1p2: their pointees are not compatible), so `ArgsOK`
+fails, no call step makes the call, and it goes `wrong` (`Step.callUB`).
+An old-style `int f(p) int *p;` takes the exceptions, but `C.ArgExc`
+excepts only character and `void` pointers on both sides, so the call
+fails there too. -/
+
+/-- `int *`, `char *`, `void *`. -/
+def intPtr : CType := .pointer (.mk (.int .int) {} none)
+def charPtr : CType := .pointer (.mk (.int .char) {} none)
+def voidPtr : CType := .pointer (.mk .void {} none)
+
+/-- **A `char *` or `void *` argument for a prototyped definition's
+`int *` parameter is refused** (6.5.2.2p6: not compatible after the
+promotions). -/
+theorem ptr_mismatch_proto_not_ok {T : Target} {L : Linked} {u₁ u₂ : Nat} {v : Val} :
+    ¬ ArgsOK T (L.CompatTy u₁ u₂) false false [charPtr] [intPtr] [v] ∧
+      ¬ ArgsOK T (L.CompatTy u₁ u₂) false false [voidPtr] [intPtr] [v] := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;>
+  · cases h with
+    | cons hc _ =>
+      rcases hc with ⟨R, -, -, hc⟩ | ⟨h, -⟩
+      · simp [charPtr, voidPtr, intPtr, tyCompatIn, qtCompatIn] at hc <;> exact absurd hc (by decide)
+      · cases h
+
+/-- **And for an old-style definition's `int *` parameter**, with the
+exceptions: neither is one of `ArgExc`'s. -/
+theorem ptr_mismatch_knr_not_ok {T : Target} {L : Linked} {u₁ u₂ : Nat} {v : Val} :
+    ¬ ArgsOK T (L.CompatTy u₁ u₂) true false [charPtr] [intPtr] [v] ∧
+      ¬ ArgsOK T (L.CompatTy u₁ u₂) true false [voidPtr] [intPtr] [v] := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;>
+  · cases h with
+    | cons hc _ =>
+      rcases hc with ⟨R, -, -, hc⟩ | ⟨-, ⟨k, k', x, (⟨h1, -⟩ | ⟨h1, -⟩), -⟩ | ⟨-, hp⟩⟩
+      · simp [charPtr, voidPtr, intPtr, tyCompatIn, qtCompatIn] at hc <;> exact absurd hc (by decide)
+      · cases h1
+      · cases h1
+      · simp [intPtr, charOrVoidPtr] at hp
 
 end VerifiedCC.C.SemTestsFnPtr
