@@ -80,8 +80,8 @@ theorem loadAt_readKind {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat}
   unfold readKind at h
   rw [hacc] at h
   match c, h with
-  | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h => exact h
-  | .int 0 _, h | .bool, h | .ptr, h | .fnPtr, h => exact .ofNonPick h rfl
+  | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h | .ptr, h | .fnPtr, h => exact h
+  | .int 0 _, h | .bool, h => exact .ofNonPick h rfl
 
 /-- The C read of a lowered read is the `load`'s step (`loadAt_readKind`). -/
 theorem readKind_loadAt {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat} {m m' : C.Mem} {p : C.Ptr}
@@ -90,8 +90,8 @@ theorem readKind_loadAt {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat}
   unfold readKind
   rw [hacc]
   match c, h with
-  | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h => exact h
-  | .int 0 _, h | .bool, h | .ptr, h | .fnPtr, h => exact h.load_of_nonPick rfl
+  | .int 1 _, h | .int (_ + 2) _, h | .flt _, h | .cplx _, h | .ptr, h | .fnPtr, h => exact h
+  | .int 0 _, h | .bool, h => exact h.load_of_nonPick rfl
 
 /-- A value of lowered type `t`: an integer-typed one is not a pointer
 or a floating value, and an integer in range of the type
@@ -293,6 +293,12 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | builtin {fl b e ty k n code w s v n₁ r nm fe} : MRAt fl k n code (some ⟨.int w s, v⟩) n₁ → BitOps.bitExpr? b v = some r →
       MRAt fl (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
         (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- `__builtin_va_start(ap, ..)`: its operand, then the `vaStart`. -/
+  | vaStart {fl e ty k n code p n₁ nm fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
+      MRAt fl (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.vaStart p)]) none n₁
+  /-- `__builtin_va_end(ap)`: its operand, then the `vaEnd`. -/
+  | vaEnd {fl e ty k n code p n₁ nm fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
+      MRAt fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.vaEnd p)]) none n₁
   /-- `__builtin_trap()`, unfolded: its code is the `trap`. -/
   | trap {fl ty n nm fe} : MRAt fl (.op (.builtin .trap ⟨[]⟩ nm fe) ty []) n [.trap] none n
   | logNot {fl e ty k n code v n₁ cc cv n₂} : MRAt fl k n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →
@@ -438,7 +444,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MLAt fl kl n cl a n₁ → MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cl ki → C.alignOf X.T lv.ty.ty = some al →
       PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOkAt true i.ty (some vi) →
       MRAt fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
-        (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .plain)] ++ cx ++ [.instr (.store a x al)])
+        (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .char)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
   | incDec {fl pre inc lv ak ct ty kl n cl a n₁ wl sl wc sc al fe} :
       MLAt fl kl n cl a n₁ → styOf? X.T lv.ty.ty fl = some (.int wl sl) → styOf? X.T ct.ty fl = some (.int wc sc) →
@@ -454,7 +460,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | ptrIncDec {fl pre inc lv sz ty kl n cl a n₁ al} :
       MLAt fl kl n cl a n₁ → C.alignOf X.T lv.ty.ty = some al →
       MRAt fl (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
-        (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al .plain),
+        (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al .char),
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
@@ -627,6 +633,7 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .compound .., hc, _ | _, _, _, _, _, .ptrCompound .., hc, _ | _, _, _, _, _, .incDec .., hc, _
   | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _
   | _, _, _, _, _, .ovfTail .., hc, _ | _, _, _, _, _, .memcpy .., hc, _
+  | _, _, _, _, _, .vaStart .., hc, _ | _, _, _, _, _, .vaEnd .., hc, _
   | _, _, _, _, _, .assignAgg .., hc, _ | _, _, _, _, _, .assignAggOp .., hc, _
   | _, _, _, _, _, .vload .., hc, _ | _, _, _, _, _, .vassign .., hc, _
   | _, _, _, _, _, .fltConv .., hc, _ | _, _, _, _, _, .fneg .., hc, _ | _, _, _, _, _, .farith .., hc, _
@@ -826,6 +833,9 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
   | _, _, _, _, _, .memcpy _ ha => by
     obtain ⟨h₁, h₂, h₃⟩ := MArgsAt.bounds ha
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
+  | _, _, _, _, _, .vaStart h | _, _, _, _, _, .vaEnd h => by
+    obtain ⟨h₁, h₂, -⟩ := MRAt.bounds h
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .none⟩
   | _, _, _, _, _, .assignAgg _ hl he _ => by
     obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl
     obtain ⟨h₄, h₅, -⟩ := lowL_temps he

@@ -86,11 +86,15 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
     have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
     simp [instExtra] at hx
   | .op i :: b, hB => by
+    by_cases hx : ∃ p n, i = .exposeFrags p n
+    · -- The exposure: no code, and the flat step changes nothing.
+      obtain ⟨p, n, rfl⟩ := hx
+      exact itemOK_lift (by simp only [stut]) (Cfg.FStep.instr (temps := fa.temps) (m' := m) rfl) (itemOK hgs hwf (hB.tail rfl))
     by_cases hc : ∃ dst f sig args, i = .call dst f sig args
     · obtain ⟨dst, f, sig, args, rfl⟩ := hc
       exact item_call hgs hwf hB
     · cases hv : Cfg.isVol i
-      · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv
+      · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv (fun p n h => hx ⟨p, n, h⟩)
       · exact item_vol hB hv
 
 /-- The steps of `Mx` at `R.run`. -/

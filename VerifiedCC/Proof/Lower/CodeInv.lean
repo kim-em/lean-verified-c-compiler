@@ -360,9 +360,38 @@ theorem inv_unary {op k e ty c l} (ih : RInvAt X fl e) : RInvAt X fl (.mk (.unar
         refine ⟨_, hem.trans hem', ?_⟩
         rw [hn]; exact .unary hl hkr
 
-theorem inv_builtin {nm : String} {fe : Bool} {b e ty c l} (ih : RInvAt X fl e) : RInvAt X fl (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l) := by
+theorem inv_vaStart {nm : String} {fe : Bool} {e ty c l} (ih : RInvAt X fl e) :
+    RInvAt X fl (.mk (.builtin .vaStart ⟨[e]⟩ nm fe) ty c l) := by
+  intro st r st' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cp, p, s₁, hem, hl, k₁⟩ := bindRP ih h
+  obtain ⟨u, s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨hn₂, ho₂⟩ := run_emitI h₂
+  obtain ⟨rfl, rfl⟩ := run_pure k₂
+  refine ⟨_, hem.trans (Em.push ho₂), ?_⟩
+  rw [hn₂]
+  exact .vaStart hl
+
+theorem inv_vaEnd {nm : String} {fe : Bool} {e ty c l} (ih : RInvAt X fl e) :
+    RInvAt X fl (.mk (.builtin .vaEnd ⟨[e]⟩ nm fe) ty c l) := by
+  intro st r st' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cp, p, s₁, hem, hl, k₁⟩ := bindRP ih h
+  obtain ⟨u, s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨hn₂, ho₂⟩ := run_emitI h₂
+  obtain ⟨rfl, rfl⟩ := run_pure k₂
+  refine ⟨_, hem.trans (Em.push ho₂), ?_⟩
+  rw [hn₂]
+  exact .vaEnd hl
+
+/-- A builtin with one operand other than `va_start` and `va_end`
+(`inv_vaStart`, `inv_vaEnd` are those two): its lowering succeeds only
+for a byte swap or bit count. -/
+theorem inv_builtin {nm : String} {fe : Bool} {b e ty c l} (hb : b ≠ .vaStart ∧ b ≠ .vaEnd) (ih : RInvAt X fl e) :
+    RInvAt X fl (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l) := by
   intro s r s' h
   rw [rvalue, rvalueNode] at h
+  all_goals first | exact hb.1 | exact hb.2 | skip
   obtain ⟨code, ⟨tv, v⟩, s₁, hem, hl, k₁⟩ := bindRV ih h
   cases tv with
   | ptr => simp only [Lower.asInt] at k₁; exact (run_fail_bind k₁).elim
@@ -1306,7 +1335,11 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .stringLit _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .member _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .bitField _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .builtin _ ⟨[e]⟩ _ _ => inv_builtin (rvalue_inv e)
+  | _, _, _, .builtin b ⟨[e]⟩ _ _ => by
+    cases b with
+    | vaStart => exact inv_vaStart (rvalue_inv e)
+    | vaEnd => exact inv_vaEnd (rvalue_inv e)
+    | _ => exact inv_builtin (by simp) (rvalue_inv e)
   | _, _, _, .builtin b ⟨[]⟩ _ _ => by
     cases b with
     | unreachable => exact inv_unreachable

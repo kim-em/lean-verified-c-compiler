@@ -334,11 +334,11 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
     exact funBlocks_setBytes (funBlocks_commit (funBlocks_commit hp _ _) _ _)
       (by rw [commit_blocks, commit_blocks]; exact hb) _ _
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact funBlocks_store hs (funBlocks_conv hc₂ (funBlocks_conv hc₁ (funBlocks_loadV hl hp)))
-  | ptrCompound _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_load hl hp) _ _)
+  | ptrCompound _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_loadV hl hp) _ _)
   | incDec _ _ _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_loadV hl hp)
-  | ptrIncDec _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_load hl hp) _ _)
-  | vmPtrCompound _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_load hl hp) _ _)
-  | vmPtrIncDec _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_load hl hp) _ _)
+  | ptrIncDec _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_loadV hl hp) _ _)
+  | vmPtrCompound _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_loadV hl hp) _ _)
+  | vmPtrIncDec _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_commitAdd (funBlocks_loadV hl hp) _ _)
   | vlaBoundL _ _ _ _ _ _ hi => exact funBlocks_initialise hi hp
   | litStartAgg _ _ _ _ _ _ hb => exact funBlocks_setBytes hp hb _ _
   | litZero _ _ _ _ _ _ hb => exact funBlocks_setBytes hp hb _ _
@@ -409,6 +409,9 @@ theorem funBlocks_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : Fu
   | free hb _ _ _ _ ih => exact ih (funBlocks_free hp hb)
   | output _ ih => exact ih hp
   | input _ ih => exact ih hp
+  | @loaderWrite m _ _ _ _ _ b blk _ hb _ _ _ _ _ ih =>
+    exact ih (funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk)
+  | handoff _ _ _ ih => exact ih hp
 
 theorem funBlocks_bindParams {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
     (h : BindParams L a m ps vs a' m' bs) (hp : FunBlocks L m) : FunBlocks L m' := by

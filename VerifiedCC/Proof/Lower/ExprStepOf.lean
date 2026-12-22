@@ -117,6 +117,7 @@ theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n'
     | neg => first | exact rfl | exact trivial
   | ovf h => left; cases h <;> exact headOf_setsFrom _ _ _ rfl
   | copy h => left; cases h <;> first | exact rfl | exact trivial
+  | va h => left; cases h <;> first | exact rfl | exact trivial
   | logNot _ hc | toBool _ hc => left; cases hc <;> first | exact rfl | exact trivial
   | logRight _ _ _ hsb => left; cases hsb <;> first | exact rfl | exact trivial
   | trap => exact .inr (.inl ⟨_, _, _, rfl, rfl⟩)
@@ -353,7 +354,7 @@ theorem OwnAt.volCases {fl : Bool} {k n i r n'} (ho : OwnAt X G ρ m fl k n [.in
     | vload hl hs hal hv hk =>
       cases hc
       exact .inl ⟨_, _, _, _, _, _, _, _, _, _, rfl, hl, hs, hal, hv, hk, rfl, rfl, rfl⟩
-    | cond h | ptrConv h | ovf h | copy h =>
+    | cond h | ptrConv h | ovf h | copy h | va h =>
       exfalso; subst hc
       cases h <;> (try (rename_i hx; cases hx)) <;> simp_all
     | _ => exfalso; simp_all
@@ -362,7 +363,7 @@ theorem OwnAt.volCases {fl : Bool} {k n i r n'} (ho : OwnAt X G ρ m fl k n [.in
     | vstore hl hs hr hal hv hk =>
       cases hc
       exact .inr ⟨_, _, _, _, _, _, _, _, _, _, _, rfl, hl, hs, hr, hal, hv, hk, rfl, rfl, rfl⟩
-    | cond h | ptrConv h | ovf h | copy h =>
+    | cond h | ptrConv h | ovf h | copy h | va h =>
       exfalso; subst hc
       cases h <;> (try (rename_i hx; cases hx)) <;> simp_all
     | _ => exfalso; simp_all

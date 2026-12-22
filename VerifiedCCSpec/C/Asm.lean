@@ -193,6 +193,12 @@ inductive AsmBadOps (A : Nat → Prop) (mem : Bool) (rs : List AsmRegion) : Mem 
   /-- Nor is ending the main thread (`EnvOp.threadExit`,
   `EnvBadOps.threadExit`). -/
   | threadExit {m ops} : AsmBadOps A mem rs m (.threadExit :: ops)
+  /-- Nor is a loader write (`EnvOp.loaderWrite`): the loader writes
+  before the handoff, in the environment's own responses, never in a
+  block's. -/
+  | loaderWrite {m s off v ops} : AsmBadOps A mem rs m (.loaderWrite s off v :: ops)
+  /-- Nor is the handoff (`EnvOp.handoff`), the loader's alone. -/
+  | handoff {m ops} : AsmBadOps A mem rs m (.handoff :: ops)
 
 end Mem
 
