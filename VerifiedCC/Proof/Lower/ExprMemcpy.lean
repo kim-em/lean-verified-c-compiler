@@ -109,7 +109,7 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
 
 /-- **The start of `__builtin_memcpy`**: C catches up on the operands,
 then the `copy`. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem copy_start {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
     {v : Int} (henv : NodeEnv X G L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) m)
     (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))

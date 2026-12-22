@@ -3536,7 +3536,7 @@ theorem mP_init : InitMem LP' mP := by
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀, pBlk] at h <;> subst h <;> intro h <;> cases h
   · intro b blk h
     rcases b with _ | b <;> simp [mP, mP₀] at h
-    subst h; simp only [pBlk, true_iff]; exact .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl
+    subst h; simp only [pBlk, true_iff]; exact .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _)
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
@@ -3803,10 +3803,10 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
     simp only [startMem, startMem₀, Option.map_eq_some_iff] at h
     obtain ⟨s, hs, rfl⟩ := h
     constructor
-    · intro hsh; simp only [symBlk, Option.isNone_iff_eq_none] at hsh; exact .sym hs hsh
+    · intro hsh; simp only [symBlk, Option.isNone_iff_eq_none] at hsh; exact .sym hs hsh (Linked.loaderDataOf_nil hlo _)
     · intro hr
       cases hr with
-      | sym h' hu => rw [hs] at h'; cases h'; simp [symBlk, hu]
+      | sym h' hu _ => rw [hs] at h'; cases h'; simp [symBlk, hu]
       | env h' ho => simp [startMem, startMem₀, hs] at h'; subst h'; cases ho
       | word _ h' _ hw =>
         simp only [startMem, startMem₀, Option.map_eq_some_iff] at h'

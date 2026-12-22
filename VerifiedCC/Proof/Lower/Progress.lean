@@ -211,11 +211,10 @@ theorem wait_progress {stk' : List Lc.Frame} {m' : C.Mem} (hne : stk' ≠ []) :
   | .internal dst k a :: stk₀, _ => exact ⟨_, _, .exit_ (s := 0) trivial .nil⟩
 
 /-- **Progress of a matching state.** -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem ms_progress (hR : RetsOKAt fl ps)
+theorem ms_progress {vo : Bool} (hR : RetsOKAt fl ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
-    {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hinv : InvAt fl false ps s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
+    {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
     SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨
       (t = .trapped ∨ t = .refused) ∨ ∃ l t', Lc.Step us E log t l t' := by
   cases hms with

@@ -156,17 +156,26 @@ theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat
   cases h with
   | mk _ _ hd => exact (commit m p true).trans (decode hd)
 
-/-- A flagged load (`LoadAt`): a load, or a character read's pick, which
-rewrites one byte of the block. -/
-theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
-    (h : LoadAt ch m c al p b off m' v) : OwnK m m' := by
-  cases ch
-  case plain => exact load h
-  case fnPtr => exact load h
+/-- A read that may pick (`Mem.LoadV`): a load, or a pick, which
+rewrites bytes of the block, then a load. -/
+theorem loadV {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : Mem.LoadV m c al p b off m' v) : OwnK m m' := by
   rcases Mem.loadV_frame h with h | ⟨m₀, v₀, blk, bs, hl, hb₀, rfl, -⟩ | ⟨_, _, _, _, _, -, hbw, -, hlw⟩
   · exact load h
   · exact (load hl).trans (update hb₀ rfl)
   · exact (update (blk' := Mem.setBytes _ _ _) hbw rfl).trans (load hlw)
+
+/-- A flagged load (`LoadAt`): a load, or a read that may pick
+(`loadV`). -/
+theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : LoadAt ch m c al p b off m' v) : OwnK m m' := by
+  cases ch
+  case plain => exact load h
+  case fnPtr =>
+    rcases h.fnPtr_cases with h | h
+    · exact loadV h
+    · exact load h
+  exact loadV h
 
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     OwnK m m' := by

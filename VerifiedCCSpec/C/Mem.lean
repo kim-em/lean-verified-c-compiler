@@ -261,12 +261,22 @@ docs/design/FLOATS.md, F1; 6.2.5p13 for the complex types' two parts).
 A read at such a chunk of an indeterminate byte of an object that is not
 `register`-like picks the byte (`LoadV.wide`), as a character read does
 (`LoadChar.pick`): C17 gives the value read an unspecified value
-(6.2.6.1p5, 3.19.3). `_Bool` (a byte other than 0 or 1 is a non-value
-representation) and the pointer chunks are not wide. -/
+(6.2.6.1p5, 3.19.3). Since #839 the pointer chunks are wide too, a
+pointer to an object type (`.ptr`) and one to a function type
+(`.fnPtr`): on this target every 64-bit pattern is the representation of
+a pointer value, the model's policy (docs/C-SEMANTICS.md, *Pointer
+representations* under `c17-147`: the x86-64 psABI's pointer is an
+eight-byte word, and GCC documents no trap representation of a pointer
+type; that none traps, non-canonical words included, is the policy
+itself, not a guarantee of either); the value a completed pattern
+represents is its decode's (`Decode.ptrInts`, `Decode.fnInts`: the
+integer-to-pointer conversion of the address it spells, nothing
+exposed). `_Bool` (a byte other than 0 or 1 is a non-value
+representation) is not wide. -/
 def Chunk.wide : Chunk → Bool
   | .int n _ => decide (1 < n)
-  | .flt _ | .cplx _ => true
-  | .bool | .ptr | .fnPtr => false
+  | .flt _ | .cplx _ | .ptr | .fnPtr => true
+  | .bool => false
 
 /-- A chunk whose read picks its indeterminate bytes in an object that is
 not `register`-like (`LoadV`): a character's (`LoadChar.pick`) or a
@@ -1186,7 +1196,10 @@ otherwise.
 current contents are `.undef` (never written, or since made so, as
 `LoadChar` lists) is given an unspecified byte, chosen here and written
 back (`PickAt`), and the bytes are then read as `Load` reads them (a
-pointer's fragment exposed, `ExposeFrags`; the read before the pick, as
+pointer's fragment exposed, `ExposeFrags`, at a pointer chunk only
+revealed, `RevealFrags`, the completed pattern then the
+integer-to-pointer conversion of the address it spells,
+`Decode.ptrInts`, `Decode.fnInts`, since #839; the read before the pick, as
 `Load` makes it, checks the access as `LoadChar.pick`'s does): C17 6.2.6.1p5, 3.19.3, as
 `Chunk.wide` gives it (these types have no trap representation on this
 target, so the read of an object holding an indeterminate value is not

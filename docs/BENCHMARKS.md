@@ -58,6 +58,14 @@ Protocol changes:
   repository source, where a quoted `#include` searches first. It marks a runtime ratio that is not
   protocol-grade (a host that was not quiet, or a noisy runtime of any
   workload in the file).
+- **2026-12-22, no version change** (#1266; the measurement rules are
+  unchanged): 24 more classics as workloads, each a **bench-sized** build
+  of the tracker's source (`CLASSIC_SIZED` in `bench/run.py`; see
+  *Classics*). 23 of the sources gained a size or repeat parameter
+  whose default, or absence, leaves the program the tracker builds and
+  proves unchanged (`wc` is sized by its input instead); `bench/run.py` gives a workload's run a repository file,
+  repeated, as its standard input (`stdin`, recorded in the results), for
+  `wc`.
 
 The scripts are:
 
@@ -161,6 +169,7 @@ rules*). The library workloads (*Libraries*) run for about 0.4 s each at
 | `lua-objects` | same interpreter, `bench/lua/objects.lua` (ours) | Lua: MIT; script: Apache-2.0 (ours) | same | `bench/lua/objects.lua 2` | sha256 of stdout (the script also asserts its VM result against a direct computation) |
 | `fib` | `scripts/tracker/classics/fib.c` (ours; not in the targets) | Apache-2.0 (ours) | `-DFIB_MAX=38` | (none) | sha256 of stdout; and stdout begins `0 1 1 2 3 5` and ends `24157817 39088169` (fib(37), fib(38)), one number per line |
 | `hanoi` | `scripts/tracker/classics/hanoi.c` (ours; not in the targets) | Apache-2.0 (ours) | `-DDISCS=27` | (none) | sha256 of stdout; and stdout is one line, `134217727` (2^27 - 1 moves) and the moves' checksum |
+| the 24 bench-sized classics (`hello`, `sieve`, ... `trace-va`; *Classics*) | `scripts/tracker/classics/<name>.c` (ours; not in the targets) | Apache-2.0 (ours) | the defines of `CLASSIC_SIZED` (for example `-DSIEVE_N=12000000`) | `strrev`: `hello lean-cc`; `wc`: `wc.input` repeated 90000 times on standard input; the others none | sha256 of stdout |
 
 Notes on the selection:
 
@@ -200,8 +209,8 @@ Notes on the selection:
   1.3 to 20 ms), where a process's start-up alone takes about 0.43 ms
   (`hello`). The tracker's other compiling classics run for about that
   start-up, so a ratio of theirs would time the loader rather than their
-  code, and they are not workloads. Recursive integer arithmetic, with a little output (`putchar`):
-  they say nothing about the suite's mix, so they are **not in the
+  code, so they are timed as **bench-sized** builds instead (below).
+  Small programs of the tracker's: they say nothing about the suite's mix, so they are **not in the
   targets' suite** (`targets=False` in `bench/run.py`): `compare.py`
   reports their ratios but leaves them out of the geometric means, the
   worst ratio and the exclusions that the targets count. Their builds
@@ -211,6 +220,34 @@ Notes on the selection:
   `repo`), so nothing is fetched or verified for them; their sources are
   fingerprinted in
   `protocol.inputs`, like the other repository inputs.
+- **Bench-sized classics** (`CLASSIC_SIZED` in `bench/run.py`, #1266):
+  the tracker's other compiling classics (`hello`, `sieve`, `wc`,
+  `strrev`, `times`, `fizzbuzz`, `roman`, `cells`, `mandel`, `dsum`,
+  `dnorm`, `dprint`, `arena`, `heapsort`, `lcg`, `endian`, `digits`,
+  `ptrdiff`, `revcast`, `rgb`, `words`, `records`, `crc32`, `trace-va`),
+  each built from its source with defines that make one run take 25 to
+  45 ms at `gcc -O1` on the tracker's host. A source with a natural size
+  has a parameter whose default (`#ifndef`) is the old constant
+  (`SIEVE_N`, `FIZZBUZZ_LIMIT`, `CELLS_N`, `MANDEL_WIDTH` and
+  `MANDEL_HEIGHT`, `HEAPSORT_N`, `CRC32_BYTES`, `LCG_COUNT`, `ECNT` for
+  `endian`, `DIGITS_COUNT`); the others repeat the body of `main` under
+  `#ifdef NAME_REPEAT` (`HELLO_REPEAT`, ...), code only the bench-sized
+  build has. A repetition is not a fresh run of the program: what it
+  repeats is that body, inside one process, so state the body does not
+  reset carries over (counters and checksums in `arena`, `rgb` and
+  `trace-va`, the text `strrev` and `revcast` reverse in place), and
+  what follows the repeated part (`roman`'s checksum) runs once. Without the defines, every source preprocesses to the same
+  tokens as before, so the tracker's row (its build, output, `.expected`
+  file and theorem) is unchanged; only source positions moved, and the
+  twelve theorems' generated `TrackerTheorems/*/Program.lean` were
+  regenerated for them (`endian.c`'s change keeps every line and byte
+  offset, since its proofs spell its AST out with positions). `strrev`
+  runs with its row's arguments and `wc` reads its row's input,
+  `wc.input`, repeated (`CLASSIC_STDIN`). The tracker shows each one's
+  ratios with its row, labelled with the defines (`bench_sized` in
+  `scripts/tracker/programs.toml`, docs/TRACKER.md); the ratios are of
+  the bench-sized build, not of the row's own. `vsum` is not one:
+  `lean-cc` does not compile it yet (it is the `varargs-defs` demo).
 
 ### Libraries
 
@@ -284,7 +321,10 @@ included, so the values of two libraries of one algorithm need not
 agree. The values of the five classics timed as they are were recorded
 the same way on 2026-12-22, and reproduced at `-O1` and by `lean-cc -O1`;
 those of `isqrt`, `gcdkr` and `bytes` are also the sha256 of the
-tracker's expected outputs (`scripts/tracker/classics/*.expected`).
+tracker's expected outputs (`scripts/tracker/classics/*.expected`). The
+bench-sized classics' values were recorded the same way on 2026-12-22
+and reproduced at `gcc -O1`, `clang -O2` and by `lean-cc -O1`; they are of
+the bench-sized outputs, so not of the rows' expected outputs.
 
 ## Running
 
@@ -904,18 +944,18 @@ tree on a cache hit just as after a download.
 `bench/results/` holds one matched set of results files (our own
 measurements, not third-party material), written by `bench/run-all.sh`
 (*Re-running the results set*) on the shared development host, not the
-pinned machine. It was taken on 2026-12-22 between 12:11 and 13:14 AEDT,
-under protocol version 5, at commit `db0f5e252` (clean). The host is an
+pinned machine. It was taken on 2026-12-22 between 17:28 and 18:29 AEDT,
+under protocol version 5, at commit `29d2c3a78` (clean). The host is an
 AMD EPYC 9R14 with 192 CPUs, Amazon Linux 2023.12.20261219 and kernel
 `6.12.120-145.220`. Every run was pinned to CPU 8 under the memory cap.
 The host was shared with other work: the one-minute load average was
-between 61 and 109 at each configuration's start and end. Each file
+between 45 and 135 at each configuration's start and end. Each file
 records the host (`host.note`), so the tracker marks every ratio from
 the set † and says where it was measured, and `compare.py --targets`
-gives no verdict on it. The numbers are indicative only: in most files
-between 6 and 22 of the 39 workloads are noisy (spread over 5%). The
-set is one protocol version, with the same input fingerprints, commit
-and machine (`tests/bench-smoke.sh` checks it; a later edit of
+gives no verdict on it. The numbers are indicative only: in each timed
+file between 10 and 19 of the 63 workloads are noisy (spread over 5%).
+The set is one protocol version, with the same input fingerprints,
+commit and machine (`tests/bench-smoke.sh` checks it; a later edit of
 `tests/MANIFEST` leaves the set matched, but makes `compare.py --targets`
 report stale fingerprints).
 
@@ -925,28 +965,31 @@ report stale fingerprints).
 - `clang-O0.json` to `clang-O3.json`: `clang-20 --no-default-config` at
   each level, full runs.
 - `lean-cc-O1.json`: this commit's `lean-cc -O1`. It builds, runs and
-  checks 32 of the 39 workloads: `embench-md5sum` and `embench-tarfind`;
+  checks 56 of the 63 workloads: `embench-md5sum` and `embench-tarfind`;
   `bg-nbody`, `bg-mandelbrot`, `bg-fasta` and `bg-binarytrees`; the seven
-  classics; and the nineteen library workloads. It refuses the other seven
-  workloads (CoreMark, `embench-depthconv`, `bg-fannkuchredux`,
-  `bg-spectralnorm`, SQLite and the two Lua workloads) and the
-  compile-time experiment, and these are recorded as failures.
+  classics timed as they are and the 24 bench-sized ones; and the
+  nineteen library workloads. It refuses the other seven workloads
+  (CoreMark, `embench-depthconv`, `bg-fannkuchredux`, `bg-spectralnorm`,
+  SQLite and the two Lua workloads) and the compile-time experiment, and
+  these are recorded as failures.
 - `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt` and
   `lean-cc-O1-vs-gcc-O1.txt`: `compare.py` output. The last is run with
   `--targets`, which gives no verdict, as it must for this host.
 
 Against `gcc -O1`, `lean-cc -O1`'s runtime geometric mean over the six
-target workloads it compiles is 3.92x, the worst `bg-nbody` at 9.68x. On
-the classics it runs at 1.64x (`gcdkr`) to 7.72x (`collatz`), and on the
-libraries at 2.69x (`bcon-md2`) to 20.3x (`tiny-aes`). The sanity check,
-`gcc -O0` against `gcc -O1`: every output check passes under both, the
-runtime geometric mean over the targets' suite is 1.79x (13 workloads,
-worst 3.43x), and `-O0` compiles `sqlite3.c` in 0.36x the time. `gcc -Os`
-against `gcc -O1`: total loadable size 0.92x, object `.text` 0.72x.
+target workloads it compiles is 3.96x, the worst `bg-nbody` at 9.92x. On
+the classics timed as they are it runs at 1.71x (`gcdkr`) to 7.77x
+(`collatz`), on the bench-sized classics at 1.00x (`times`) to 9.54x
+(`digits`; geometric mean 3.19x), and on the libraries at 3.21x
+(`bcon-md2`) to 21.4x (`tiny-aes`). The sanity check, `gcc -O0` against
+`gcc -O1`: every output check passes under both, the runtime geometric
+mean over the targets' suite is 1.79x (13 workloads, worst 3.38x), and
+`-O0` compiles `sqlite3.c` in 0.38x the time. `gcc -Os` against `gcc
+-O1`: total loadable size 0.92x, object `.text` 0.72x.
 
-The pinned machine's protocol-5 sample of 2026-12-19 (commit
-`a961f855e`, before the library workloads) was replaced by this set. It
-remains in the repository's history.
+The previous set (commit `db0f5e252`, before the bench-sized classics)
+and the pinned machine's protocol-5 sample of 2026-12-19 remain in the
+repository's history.
 
 ## TODO
 

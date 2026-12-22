@@ -419,7 +419,7 @@ theorem funBlocks_vaInstall {L : C.Linked} {m : C.Mem} (hp : FunBlocks L m) (R O
 
 /-- **Every step of the C semantics keeps the function blocks**
 (`FunBlocks`), from a state satisfying the slice's invariant. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem funBlocks_step
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
     ∀ m, memOf s' = some m → FunBlocks (srcL ps) m := by
@@ -438,11 +438,7 @@ theorem funBlocks_step
   | breakS => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
   | continueS => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
   | exprStep _ _ hr => cases hm'; exact funBlocks_red hr (hp _ rfl)
-  | vol _ hpl hv =>
-    -- No volatile access in the slice (`GR.not_volStep`).
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
-    · have := (Progress.SEPre.ok hse).plug hpl; cases hv <;> cases this
+  | vol _ _ hv => cases hm'; exact funBlocks_volStep hv (hp _ rfl)
   | volRMW _ hpl hv =>
     -- Nor a volatile read-modify-write (`GR.not_volRMW`).
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
@@ -534,7 +530,7 @@ theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log
 
 /-- The invariants after a C step, given the positive sizes of its
 memory's live objects. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {s s' : C.State} {l}
     (hst : C.Step (srcL ps) E log s l s')
     (hinv : InvAt fl false ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) :
@@ -546,12 +542,10 @@ theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {s s
     stateLocals_step hV hst hinv hinv.locals,
     stateDesig_step hst hinv.desig hinv.sinv, statePT_step hst hV.paths hinv.sinv hinv.paths, hinv.wf⟩
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem wait_memOK {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl false ps (.wait stk m)) :
-    Progress.MemOKAt fl false (srcL ps) m [] stk := hinv.1
+theorem wait_memOK {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl vo ps (.wait stk m)) :
+    Progress.MemOKAt fl vo (srcL ps) m [] stk := hinv.1
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem wait_objPos {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl false ps (.wait stk m)) : ObjPos m := hinv.2 m rfl
+theorem wait_objPos {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl vo ps (.wait stk m)) : ObjPos m := hinv.2 m rfl
 
 omit [Profiles ps] in
 theorem stkR_pendHist {f args hist rt e c k a stk rt' dst K a' stk'}
@@ -678,7 +672,7 @@ theorem envBad_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps) {
 
 /-- The environment computes silently (whatever the call's contract
 says: `C.Step.envIdle`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem envIdle_step {i stk m stk' m' f args hist rt dst K a'}
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m)) (hinv : InvAt fl false ps (.wait stk m)) :
     MatchedAt EM ps us fl E log (.wait stk m) none (.wait (.pending f args hist rt dst K a' :: stk') m') := by
@@ -689,7 +683,7 @@ theorem envIdle_step {i stk m stk' m' f args hist rt dst K a'}
 
 /-- The environment makes operations during a call: as its contract
 allows, at the calling unit's edition, or C's environment breaks it. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem envStep_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i stk m stk' m' f args hist rt dst K a' ops m₁}
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m))
     (hinv : InvAt fl false ps (.wait stk m)) (hops : m'.EnvOps (E.area log) ops m₁) :
@@ -711,7 +705,7 @@ theorem envStep_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i
 /-- The environment terminates the process, or, where its contract at
 the pending call's edition forbids that (`C.ContractOK`, which `Lc` does
 not check), C's environment breaks its contract (`C.Step.envBad`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem exit_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i stk m stk' m' st ops m₁}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl false ps (.wait stk m))
     (hops : m'.EnvOps (E.area log) ops m₁) :
@@ -726,7 +720,7 @@ theorem exit_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i st
 
 /-- The environment aborts the process, or breaks its contract in C, as
 `exit_step`. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem abort_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i stk m stk' m' ops m₁}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl false ps (.wait stk m))
     (hops : m'.EnvOps (E.area log) ops m₁) :
@@ -740,9 +734,8 @@ theorem abort_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) {i s
     exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hV hst hinv (fun _ h => by cases h)⟩)⟩
 
 /-- A suspended frame of the progress invariant has its call hole. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem pending_hole {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
-    (h : Progress.MemOKAt fl false L m [] (.pending f args hist rt e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
+theorem pending_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
+    (h : Progress.MemOKAt fl vo L m [] (.pending f args hist rt e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
   exact hole_plug e (by omega)
@@ -753,7 +746,7 @@ suspended expression's hole; the expression match resumes
 (`ResumesExt`). Where the call's contract, at the calling unit's edition,
 does not allow the response (`C.ContractOK`, which `Lc` does not check),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesExt EM)
     {i stk m stk' m' f args hist rt' dst K a' r ops m₁ m₂ v}
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
@@ -804,7 +797,7 @@ activations, and the function bodies with their continuations, match.
 Where the contract of the pending call (or the top-level caller's)
 forbids the call (`C.ContractOK`, which `Lc` checks only at top level),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops lo top u fn m₁ m₂ vs σ' m₃ bs}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl false ps (.wait stk m))
@@ -883,7 +876,7 @@ theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
 
 /-- **The environment's steps.** Every step of a matching `Lc` state in
 which the environment has control is matched. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem wait_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     (hres : ResumesExt EM) {i stk m stk' m' l t'}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl false ps (.wait stk m))
