@@ -1532,15 +1532,11 @@ def funcMem (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) 
          va := none, body := b, pos, declPos := some d }
 
 /-- Lower a function definition: `funcMem` for a result returned in
-memory, `funcScalar` otherwise. Until the proofs cover `funcMem`
-(Quake Q5 PR C1b-ii-b, its second and third PRs), it is taken only with
-`sret` (the lowering's own tests, `LowerTestsRetMem`); without it, such
-a definition is lowered by `funcScalar`, which refuses it as before (at
-its result type, `sigOf?`, unless an earlier check of its parameters
-refuses it first), and the intake refuses it anyway. -/
-def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false)
-    (sret : Bool := false) : Except CompileError Lc.Func :=
-  if sret && C.retInMem T P.composites f.type.ret.ty then funcMem T P f body floats else funcScalar T P f body floats
+memory (`C.retInMem`), `funcScalar` otherwise. The intake refuses such
+definitions until Quake Q5 PR C1b-ii-b's fourth PR. -/
+def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+    Except CompileError Lc.Func :=
+  if C.retInMem T P.composites f.type.ret.ty then funcMem T P f body floats else funcScalar T P f body floats
 
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a

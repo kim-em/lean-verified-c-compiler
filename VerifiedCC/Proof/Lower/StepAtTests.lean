@@ -147,7 +147,7 @@ example {EM : EMatch} {us : List Lc.Unit} {fn : Lc.Func}
     {m : C.Mem} :
     MSAt EM [dblUnit] us true (meas fn.body .stop) (.stmt fn.body .stop { unit := 0, fn, slots := σ, temps := ρ } [] m)
       (.stmt dblAct.body.body .stop dblAct [] m) := by
-  obtain ⟨n, hb⟩ := (func_inv h).2.2.2.2
+  obtain ⟨n, hb⟩ := (func_inv h (by decide)).2.2.2.2
   exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run hb (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _) .nil trivial
 
 /-- An expression match whose suspended callers are any (`susp`), to
@@ -167,7 +167,7 @@ example {us : List Lc.Unit} {fn : Lc.Func}
       (.stmt fn.body .stop { unit := 0, fn, slots := σ, temps := ρ }
         [.internal dst K { unit := 0, fn, slots := σ', temps := ρ' }] m)
       (.stmt dblAct.body.body .stop dblAct [.internal e c k dblAct] m) := by
-  obtain ⟨n, hb⟩ := (func_inv h).2.2.2.2
+  obtain ⟨n, hb⟩ := (func_inv h (by decide)).2.2.2.2
   exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run hb (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _)
     (.cons (.internal ⟨dblUnit, X, dbl_actR h us ρ' σ', hX, hv, trivial⟩) .nil) ⟨hd, trivial⟩
 
@@ -191,9 +191,10 @@ only**: `int f(double x)` has its result type related (`RetTyRAt true`)
 through `RetsOKAt true`, which a pin of its lowering at `false` could
 not give (`f` does not lower without the flag). -/
 example {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (hf : Lower.func Target.x86_64_linux P d body true = .ok fn) :
+    (hf : Lower.func Target.x86_64_linux P d body true = .ok fn)
+    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false) :
     RetTyRAt true Target.x86_64_linux d.type.ret fn.sig.ret :=
-  retsOKAt true [P] 0 P d body fn rfl hf
+  retsOKAt true [P] 0 P d body fn rfl hm hf
 
 /-- **And to a floating result**: a function that lowers at the flag with
 a `double` result returns its lowered floating type, the result type
@@ -201,7 +202,7 @@ a `double` result returns its lowered floating type, the result type
 example {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     (hf : Lower.func Target.x86_64_linux P d body true = .ok fn) (hr : d.type.ret.ty = .float .double) :
     fn.sig.ret = (C.fltFmt Target.x86_64_linux .double).map Sty.flt := by
-  rcases retsOKAt true [P] 0 P d body fn rfl hf with ⟨h, -⟩ | ⟨t, ht, hs, -⟩
+  rcases retsOKAt true [P] 0 P d body fn rfl (by rw [hr]; rfl) hf with ⟨h, -⟩ | ⟨t, ht, hs, -⟩
   · rw [hr] at h; cases h
   · rw [ht, ← hs, hr]; rfl
 

@@ -202,7 +202,7 @@ example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true 
   have hD := cUnit_setting.defs 0 "f" cUnit cF cBody fn rfl hd hf
   have hv : Pw (EntryId Target.x86_64_linux) cBody.params.toList [.f64 negZero64, .int 3] :=
     .cons rfl (.cons (by unfold EntryId; decide) .nil)
-  exact ⟨actR_entry rfl hf hD.entry hv h, rfl, rfl, by decide, by rw [cF_params hf]; rfl⟩
+  exact ⟨actR_entry rfl hf hD.entry (C.retInMem_of_notComp hD.retNotComp) hv h, rfl, rfl, by decide, by rw [cF_params hf]; rfl⟩
 
 /-! ### The external call's signature -/
 

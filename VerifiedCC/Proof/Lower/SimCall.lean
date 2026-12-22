@@ -244,11 +244,12 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt 
     -- as a call's that is not variadic are, and the trailing arguments
     -- laid out alike (`IR.VaEntry.va`).
     obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hU hdef
+    have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false := C.retInMem_of_notComp hok.retNotComp
     have hdp := callTarget_va htf hvar
     have hT : (srcL ps).target = Target.x86_64_linux := hU.target
     rw [hT] at hfix hlay
     have hva := func_va_some hf hvar hfix
-    have hpl : fn.params.length = body.params.size := by rw [SF.params_length hf, Array.length_toList]
+    have hpl : fn.params.length = body.params.size := by rw [SF.params_length hf hrm, Array.length_toList]
     rw [hvar] at hargs
     obtain ⟨hargs', -, -⟩ := argsOK_take hargs
     have hnl : (body.params.toList.map (·.incoming.ty.nonAtomic)).length = body.params.size := by simp
@@ -267,10 +268,11 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt 
       (m := m''.withExt m'.extDefs) (bs := bs) hlay hcons
     rw [← hty, ← hpl, ← hua, ← hva] at hent
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
-      hfi (call_sigFits_va hdp hvar hf hsig hvt hvb hcomp hva)
+      hfi (call_sigFits_va hdp hvar hf hrm hsig hvt hvb hcomp hva)
       (fun x hx => passable_not_indet (hpass x hx))
       (by rw [hva]; simp only [namedArgs, Option.isSome_some, ↓reduceIte]; rw [hpl]; exact hbl') hent⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hU hdef
+    have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false := C.retInMem_of_notComp hok.retNotComp
     -- The call's signature is the definition's: through compatible
     -- prototypes, at the type the definition is entered at
     -- (`Slice.CallDefOK`), or, through a prototype, at an old-style
@@ -292,17 +294,17 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt 
         -- arguments as it.
         have hnv := Proof.Common.compatTy_fun_not_variadic hcomp hvar hfp
         rw [Frontend.Slice.callType_of_not_variadic hnv hfp] at hsig hft
-        exact call_sig hdp hf hft hsig hcomp
+        exact call_sig hdp hf hrm hft hsig hcomp
       · obtain ⟨P', hP'⟩ := Progress.funDefIn_unit hdef
         rw [(Progress.funDefIn_mem hP' hdef).2] at hb'; cases hb'
-        exact call_sig_def hf hc' hsig
+        exact call_sig_def hf hrm hc' hsig
       · obtain ⟨P', hP'⟩ := Progress.funDefIn_unit hdef
         rw [(Progress.funDefIn_mem hP' hdef).2] at hb'; cases hb'
       · have hnv := Proof.Common.compatTy_fun_not_variadic hcomp hvar hfp
         rw [Frontend.Slice.callType_of_not_variadic hnv hfp] at hsig hft hal
         have hargs' := hargs
         rw [hfp, hvar, hok.incoming_nonAtomic] at hargs'
-        exact call_sig_old hf hdp hfp (pw_imp (fun _ _ h => h.1) hok.abi)
+        exact call_sig_old hf hrm hdp hfp (pw_imp (fun _ _ h => h.1) hok.abi)
           (fun p hp => by
             rcases (def_slice hS hdef).params p hp with ⟨τ, h₁, h₂, -⟩ | ⟨-, k, h₁, h₂, -⟩
             · rw [isFnPtr_slice h₁, isFnPtr_slice h₂]
@@ -315,7 +317,7 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt 
         rw [hvar] at hargs'
         subst hca
         have hb0 := argsOK_nil_params (by simpa using hargs')
-        exact call_sig_noArg hf htf hfp hfn rfl hsig hcomp (List.map_eq_nil_iff.1 hb0)
+        exact call_sig_noArg hf hrm htf hfp hfn rfl hsig hcomp (List.map_eq_nil_iff.1 hb0)
     rw [hvar, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
     have hids := entryIds_call habi hfits hok.entry.params hargs (defSlice_params (def_slice hS hdef)) hpi (params_not_bool htf)
@@ -467,6 +469,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progr
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hU hdef
+      have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false := C.retInMem_of_notComp hok.retNotComp
       rw [hfi] at hfi₀; cases hfi₀
       have hpl := (func_va_none hf).2 hvar
       rw [hpl, sigFits_none] at hsg
@@ -476,12 +479,12 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progr
       rw [hvar, hok.incoming_nonAtomic] at hargs
       have hids := entryIds_call habi hfits hok.entry.params hargs (defSlice_params (def_slice hS hdef)) (incoming_slice hS hdef)
         (params_not_bool htf)
-      obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hids (hb.ext m₁.extDefs)
+      obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hrm hids (hb.ext m₁.extDefs)
       rw [← hm₁.eq_withExt] at hbC
       rw [← hvar, ← hok.incoming_nonAtomic] at hargs
       have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
         hvar hcomp hargs hpass (Progress.def_noVolParam hU hdef) hbC) hrmw
-      obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf
+      obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf hrm
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt (X := funcCtx Target.x86_64_linux P body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
@@ -490,12 +493,13 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progr
       obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hU hdef
+      have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false := C.retInMem_of_notComp hok.retNotComp
       rw [hfi] at hfi₀; cases hfi₀
       have hdp := callTarget_va htf hvar
       have hT : (srcL ps).target = Target.x86_64_linux := hU.target
       rw [hT] at hfix
       have hpl := func_va_some hf hvar hfix
-      have hpn := SF.params_length hf
+      have hpn := SF.params_length hf hrm
       rw [Array.length_toList] at hpn
       rw [hpl] at hb hva
       simp only [namedArgs, Option.isSome_some, ↓reduceIte, hpn] at hb
@@ -509,7 +513,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progr
       rw [hnl, hok.incoming_nonAtomic] at hargs'
       have hids := entryIds_call (pw_take body.params.size habi) (pw_take body.params.size hfits) hok.entry.params
         hargs' (defSlice_params (def_slice hS hdef)) (incoming_slice hS hdef) (params_not_bool htf)
-      obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hids (hb.ext m₁.extDefs)
+      obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hrm hids (hb.ext m₁.extDefs)
       rw [← hm₁.eq_withExt] at hbC
       have hty : sig.vaTys = (cargs.toList.map (C.snapLens a m₁ ·.ty.ty)).drop body.params.size := by
         rw [hvt]; exact vaTys_eq hdp hvar htf hcomp (argList_snap a m₁ hal)
@@ -518,14 +522,14 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progr
         (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef hvar (Progress.def_retNotCompNA hU hdef (.inr hvar)) hcomp hargs₀
         hpass hbC (by rw [hT]; exact hfix) (by rw [hT]; exact hlayL) hconsL (by rw [hT]; rfl)) hrmw
       rw [Progress.def_noVolParam hU hdef] at hstC
-      obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf
+      obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf hrm
       have hsg' := hsg.ret
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt
         (X := funcCtx Target.x86_64_linux P body) (a := { a'' with va := _ })
         ⟨hA'.prog, hA'.unit, hA'.fn, hA'.slots, hA'.ok,
           -- The frames are equal by construction: `IR.VaEntry.va`'s
           -- blocks are `C.CallStep.internalVa`'s (`IR.vaAlloc`).
-          rfl⟩ (by rw [hbody]) (by rw [hbody]; rfl)
+          rfl, hA'.scalar⟩ (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]; exact ⟨rfl, rfl⟩) (memEq_vaEntry _ _ _ _))
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg']; exact hdst, hdc⟩⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb

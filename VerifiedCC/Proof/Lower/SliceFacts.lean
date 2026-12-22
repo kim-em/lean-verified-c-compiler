@@ -113,21 +113,21 @@ theorem find_id : ∀ {l : List SlotDecl} {k : Nat}, (∀ j d, l[j]? = some d �
 
 variable {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
 
-theorem slots_length (h : func T P f body fl = .ok fn) : fn.slots.length = (funcVars body).length := by
-  obtain ⟨-, -, hs, -, -⟩ := func_inv h
+theorem slots_length (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) : fn.slots.length = (funcVars body).length := by
+  obtain ⟨-, -, hs, -, -⟩ := func_inv h hm
   simpa using (pw_length (forall₂_of_mapM hs)).symm
 
-theorem params_length (h : func T P f body fl = .ok fn) : fn.params.length = body.params.toList.length := by
-  obtain ⟨-, -, -, hp, -⟩ := func_inv h
+theorem params_length (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) : fn.params.length = body.params.toList.length := by
+  obtain ⟨-, -, -, hp, -⟩ := func_inv h hm
   simpa using (pw_length (forall₂_of_mapM hp)).symm
 
 /-- The slot declaration of object `i` of the function. -/
-theorem func_slot (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
+theorem func_slot (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, fn.slots[i]? = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧ d.id = i ∧
       d.align = C.localAlign T P.composites v ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
-  obtain ⟨-, -, hs, -, -⟩ := func_inv h
-  obtain ⟨d, hd⟩ := some_of_length (slots_length h).symm hv
+  obtain ⟨-, -, hs, -, -⟩ := func_inv h hm
+  obtain ⟨d, hd⟩ := some_of_length (slots_length h hm).symm hv
   have := pw_index (forall₂_of_mapM hs) (zipIdx_some hv) hd
   dsimp only at this
   obtain ⟨size, hsz, he⟩ := bind_ok this
@@ -135,10 +135,10 @@ theorem func_slot (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv
   exact ⟨_, hd, liftOpt_ok hsz, rfl, rfl, rfl, rfl⟩
 
 /-- The lowered parameter `i`. -/
-theorem func_param (h : func T P f body fl = .ok fn) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
+theorem func_param (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
     ∃ t, fn.params[i]? = some (i, t) ∧ styOf? T p.var.type.ty fl = some t := by
-  obtain ⟨-, -, -, hps, -⟩ := func_inv h
-  obtain ⟨st, hst⟩ := some_of_length (params_length h).symm hp
+  obtain ⟨-, -, -, hps, -⟩ := func_inv h hm
+  obtain ⟨st, hst⟩ := some_of_length (params_length h hm).symm hp
   have := pw_index (forall₂_of_mapM hps) (zipIdx_some hp) hst
   dsimp only at this
   obtain ⟨t, ht, he⟩ := bind_ok this
@@ -146,14 +146,14 @@ theorem func_param (h : func T P f body fl = .ok fn) {i : Nat} {p : Param} (hp :
   exact ⟨t, hst, liftOpt_ok ht⟩
 
 /-- The slot declaration of slot `i`. -/
-theorem func_slotDecl (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
+theorem func_slotDecl (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, slotDecl fn.slots i = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧
       d.align = C.localAlign T P.composites v ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
-  obtain ⟨d, hd, hsz, -, hal, hrl, hty⟩ := func_slot h hv
+  obtain ⟨d, hd, hsz, -, hal, hrl, hty⟩ := func_slot h hm hv
   have hids : ∀ j e, fn.slots[j]? = some e → e.id = 0 + j := fun j e he => by
-    obtain ⟨v', hv'⟩ := some_of_length (slots_length h) he
-    obtain ⟨e', he', -, hid, -, -, -⟩ := func_slot h hv'
+    obtain ⟨v', hv'⟩ := some_of_length (slots_length h hm) he
+    obtain ⟨e', he', -, hid, -, -, -⟩ := func_slot h hm hv'
     rw [he] at he'; cases he'; rw [hid, Nat.zero_add]
   refine ⟨d, ?_, hsz, hal, hrl, hty⟩
   unfold slotDecl
@@ -391,7 +391,8 @@ theorem defObjsPos {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.
 /-- The objects of an activation of a definition are described by its
 lowering's slot declarations, at either flag. -/
 theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
-    (hf : func Target.x86_64_linux P d body fl = .ok fn) :
+    (hf : func Target.x86_64_linux P d body fl = .ok fn)
+    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false) :
     ∀ a : C.Act, a.body = body → SlotsOK Target.x86_64_linux P.composites
       (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots a := by
   intro a ha
@@ -403,7 +404,7 @@ theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
   · have hlv' : (funcVars body).find? (·.name == x) = some lv := by
       unfold C.Act.localVar at hlv; rw [ha] at hlv; exact hlv
     have hv := find_findIdx hx hlv'
-    obtain ⟨dd, hdd, hsz, hdal, hrl, hty⟩ := func_slotDecl hf hv
+    obtain ⟨dd, hdd, hsz, hdal, hrl, hty⟩ := func_slotDecl hf hm hv
     exact ⟨dd, hdd, hsz, hdal, by rw [hrl, ha], hty⟩
 
 /-- A floating type of the floats slice: its lowered type at `true`, its
@@ -456,15 +457,16 @@ theorem abiOfs_unmarked : ∀ {cs : List CType} {ts : List Sty}, (∀ c ∈ cs, 
 theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSliceAt fl d body)
     (hcov : d.type.variadic = false → C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
     (hf : func Target.x86_64_linux P d body fl = .ok fn)
+    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false)
     (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
     DefOKAt fl P d body fn := by
-  have hlen := params_length hf
+  have hlen := params_length hf hm
   refine ⟨?_, ⟨?_, ?_⟩, ?_, hcov, ?_, Frontend.Slice.defType_ret d body ▸ Frontend.Slice.namedType_ret _ ▸ (Progress.funType_noAbiAt hs.fnTy).2, hnv⟩
   · refine pw_of_index (by simp [hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
     obtain ⟨st, hst, rfl⟩ := Option.map_eq_some_iff.1 ht
-    obtain ⟨t, ht', hsty⟩ := func_param hf hp
+    obtain ⟨t, ht', hsty⟩ := func_param hf hm hp
     rw [ht'] at hst; cases hst
     rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, -⟩ | ⟨rfl, k, hk, hinc, -⟩
     · rw [styOf?_sliceFl hτ] at hsty; cases hsty
@@ -474,9 +476,9 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
       have hsi : styOf? Target.x86_64_linux p.incoming.ty true = some t := by rw [hit, ← hvt]; exact hsty
       exact ⟨hsi, noAbiTy_of_styOfAt hsi⟩
   · refine pw_of_index hlen.symm fun i p st hp hst => ?_
-    obtain ⟨t, hst', hsty⟩ := func_param hf hp
+    obtain ⟨t, hst', hsty⟩ := func_param hf hm hp
     rw [hst'] at hst; cases hst
-    obtain ⟨dd, hdd, hsz, hdal, hrl, hty⟩ := func_slotDecl hf (funcVars_param hp)
+    obtain ⟨dd, hdd, hsz, hdal, hrl, hty⟩ := func_slotDecl hf hm (funcVars_param hp)
     have hname := findIdx_name hs.names (funcVars_param hp)
     rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, hal⟩ | ⟨rfl, k, hk, hinc, hal⟩
     · rw [styOf?_sliceFl hτ] at hsty; cases hsty
@@ -510,12 +512,12 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
       · rw [hacc, hdal, hal]; exact ⟨_, rfl, .inl rfl⟩
       · exact hty
       · rw [hit] at h₁; rw [hvt] at h₂; cases h₁; cases h₂; rfl
-  · exact func_slotsOK hf
+  · exact func_slotsOK hf hm
   · exact fun p hp => hs.objs p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
   · -- The marks: a parameter's is its function type's, which is the
     -- one of the type the caller passes (fn-ptr F3b-i).
     show abiTys _ fn.sig.fnParams = _
-    rw [sigOf?_fnParams (func_inv hf).2.1]
+    rw [sigOf?_fnParams (func_inv hf hm).2.1]
     have hm : fnMarks (Slice.defType d body).params = body.params.toList.map (fun p => isFnPtr p.incoming.ty) := by
       have hft := hs.fnTy
       have h1 : fnMarks (Slice.defType d body).params = ((Slice.defType d body).params.map Slice.QualType.slice?).map
@@ -547,6 +549,7 @@ theorem sliceFacts_setting {fl : Bool} {ps : List Program} [Profiles ps] {us : L
     have hV := objsNoVol_of_lower hl u sym d body hd
     rw [CStep.comps_of_unit hP] at hV
     exact defOK (defSlice hl hP hmem hb) (defCovered hl hP hmem hb) hf
+      (noSretAt hl (List.mem_of_getElem? hP) d hmem body hb)
       fun p hp => hV p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
   · obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
     obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd

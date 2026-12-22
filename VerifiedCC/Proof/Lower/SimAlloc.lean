@@ -213,7 +213,7 @@ function's objects. -/
 theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     (h : func T P f body = .ok fn) {a : C.Act} (ha : a.body = body) :
     SlotsOK T P.composites (funcCtx T P body).E.slotOf fn.slots a := by
-  obtain ⟨-, -, hs, -⟩ := func_inv h
+  obtain ⟨slots, extra, hs, hsl⟩ := func_slots h
   have hp := forall₂_of_mapM hs
   refine ⟨fun x y s hx hy => ?_, fun x s lv hx hlv => ?_⟩
   · obtain ⟨u, hu, hux⟩ := findIdx?_getElem hx
@@ -232,6 +232,7 @@ theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : Fu
         cases hd
         exact ⟨rfl, liftOpt_ok hsize, rfl, rfl, rfl⟩) hp hi
     rw [Nat.zero_add] at hd
-    exact ⟨d, hd, hsz, hal, by rw [hr, ha], hty⟩
+    refine ⟨d, ?_, hsz, hal, by rw [hr, ha], hty⟩
+    rw [hsl]; unfold slotDecl at hd ⊢; rw [List.find?_append, hd]; rfl
 
 end VerifiedCC.Proof.Lower

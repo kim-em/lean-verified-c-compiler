@@ -1007,7 +1007,9 @@ theorem funcsFit_of (hq : lower p = .ok q) :
   obtain ⟨-, hb, -, ht, hu⟩ := src_of_lower hq
   intro f hf
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
-  have hsig := (Proof.Lower.func_inv hfb).2.1
+  have hc := (Proof.Lower.SliceCheck.isEmpty_append.1
+    (Proof.Lower.SliceCheck.isEmpty_append.1 (Proof.Lower.lower_ok hq).1).1).1
+  have hsig := (Proof.Lower.func_inv hfb (Proof.Lower.SliceCheck.noSret_of_check hc fd hfd b hbd)).2.1
   rw [← funTy_some hbd] at hsig
   have hk : fd.body.isSome = true ∨ fd.symbol ∈ C.usedSyms p := .inl (by simp [hbd])
   simpa [Mx.Func.pflt, Select.selFunc] using bounds_fun hb hfd hk (params_ok ht hfd hk) hsig

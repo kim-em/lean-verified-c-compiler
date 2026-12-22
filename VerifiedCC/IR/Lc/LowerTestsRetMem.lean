@@ -19,9 +19,8 @@ into the result object, exposes the stored pointer fragments and returns
 the object's address.
 
 The intake still refuses these definitions (until PR C1b-ii-b's fourth
-PR), and the unit's lowering takes `funcMem` only once the proofs cover
-it (`Lower.func`'s `sret`), so the tests lower one definition with
-`sret`, without the source predicates.
+PR), so the tests lower one definition, without the source predicates
+(`Lower.func`, which takes `funcMem` for them).
 
 Owner: lane A.
 -/
@@ -40,10 +39,10 @@ def defOf (src : String) (f : String) : Option (Program × FunctionDecl × Funct
     | none => none
 
 /-- The lowering of the definition `f` of a source, without the source
-predicates, with `funcMem` for a result returned in memory (`sret`);
+predicates, with `funcMem` for a result returned in memory;
 `none` if the source has no such definition. -/
-def lowerOf (src : String) (f : String) (sret := true) : Option (Except CompileError Lc.Func) :=
-  (defOf src f).map fun (p, d, b) => Lower.func Target.x86_64_linux p d b (sret := sret)
+def lowerOf (src : String) (f : String) : Option (Except CompileError Lc.Func) :=
+  (defOf src f).map fun (p, d, b) => Lower.func Target.x86_64_linux p d b
 
 /-- The lowered definition, if the lowering succeeds. -/
 def funcOf (src : String) (f : String) : Option Lc.Func := (lowerOf src f).bind (·.toOption)
@@ -176,21 +175,26 @@ def srcEnd : String := "struct S { long a, b, c; }; struct S f(void) { }"
 #guard (funcOf srcEnd "f").map (fun fn => tags fn.body) = some ["load VerifiedCC.IR.Sty.ptr", "scope []", "end"]
 #guard (funcOf srcEnd "f").map (·.sig.ret) = some (some .ptr)
 
--- Without `sret` (the unit's lowering, until the proofs cover `funcMem`),
--- such a definition is refused, by the definition's own lowering.
-#guard failed (lowerOf src₁ "f" (sret := false))
+-- The unit's lowering takes `funcMem` too; the compiler's lowering,
+-- with the intake, refuses the unit (`Compile.lower`'s `sourceCheck`).
 #guard (match parse src₁ with
   | .ok p => match Lower.unit Target.x86_64_linux p with
+    | .error _ => false
+    | .ok _ => true
+  | .error _ => false)
+#guard (match parse src₁ with
+  | .ok p => match Compile.lower p with
     | .error _ => true
     | .ok _ => false
   | .error _ => false)
 
--- Other definitions are unchanged: the same lowering with and without
--- `sret`, no result slot, temporaries from 0.
+-- Other definitions are lowered by `funcScalar`: no result slot,
+-- temporaries from 0.
 def srcScalar : String := "long f(long x) { long y = x + 1; return y; }"
 #guard (funcOf srcScalar "f").map (·.params) = some [(0, .int .b64 true)]
 #guard ((lowerOf srcScalar "f").bind (·.toOption)).map (fun fn => toString (repr fn)) =
-  ((lowerOf srcScalar "f" (sret := false)).bind (·.toOption)).map (fun fn => toString (repr fn))
+  ((defOf srcScalar "f").map fun (p, d, b) => Lower.funcScalar Target.x86_64_linux p d b).bind
+    (fun r => r.toOption.map fun fn => toString (repr fn))
 #guard (funcOf srcScalar "f").map (fun fn => (sets fn.body).contains 0) = some true
 #guard (funcOf srcScalar "f").map (fun fn => fn.slots.length) = some 2
 

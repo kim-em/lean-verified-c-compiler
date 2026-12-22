@@ -354,6 +354,7 @@ the received type is the declared one's slice or floating type,
 `Proof.Lower.vaClass_incoming`; `Proof.Lower.vaClass_of_styOf?`). -/
 theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBody} {fl : Bool} {fn : Lc.Func}
     (hf : Lower.func Target.x86_64_linux P f b fl = .ok fn)
+    (hm : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty = false)
     (htf : Frontend.Typed.func Target.x86_64_linux P f b fl = true)
     (hinc : ∀ q ∈ b.params.toList, Frontend.Slice.QualType.slice? q.incoming = Frontend.Slice.QualType.slice? q.var.type ∧
       (fl = true → Frontend.Slice.QualType.flt? q.incoming = Frontend.Slice.QualType.flt? q.var.type)) :
@@ -367,12 +368,12 @@ theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBod
     · rename_i r hr
       cases h
       have hpsl := (Proof.Lower.SF.typedFunc_facts htf).2.2.2
-      have hlen := Proof.Lower.SF.params_length hf
+      have hlen := Proof.Lower.SF.params_length hf hm
       refine Proof.Lower.vaFixed_fvaFix (Proof.Lower.SF.pw_of_index (by simp [hlen]) fun i c t hc ht => ?_) hr
       simp only [List.getElem?_map, Option.map_eq_some_iff] at hc ht
       obtain ⟨q, hq, rfl⟩ := hc
       obtain ⟨⟨j, t'⟩, hj, rfl⟩ := ht
-      obtain ⟨t₀, ht₀, hst⟩ := Proof.Lower.SF.func_param hf hq
+      obtain ⟨t₀, ht₀, hst⟩ := Proof.Lower.SF.func_param hf hm hq
       rw [hj] at ht₀; cases ht₀
       have hmem := List.mem_of_getElem? hq
       rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl q hmem)]
@@ -391,7 +392,7 @@ theorem vaFix_of_lower {p : Ast.Program} {U : Lc.Unit} (h : lower p = .ok U) :
   obtain ⟨f, hf, b, hb, hfb⟩ := Proof.Iface.funcsOf_mem_right (Proof.Lower.unit_funcs hunit) fn hfn
   have htf : Frontend.Typed.func Target.x86_64_linux p f b true = true := by
     have := ht.funcs f hf; rw [hb] at this; exact this
-  exact func_vaFix hfb htf fun q hq =>
+  exact func_vaFix hfb (Proof.Lower.SliceCheck.noSret_of_check hc f hf b hb) htf fun q hq =>
     (Proof.Lower.SliceCheck.checkFunction_paramsAt hb (Proof.Lower.SliceCheck.check_functionAt hc hf (by simp [hb])) q hq).2
 
 /-- The units of a pipeline after the passes keep the lowering's

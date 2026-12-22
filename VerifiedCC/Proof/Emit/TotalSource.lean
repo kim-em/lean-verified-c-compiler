@@ -321,13 +321,13 @@ symbols, used by it, calls declared functions at their signature, and
 returns values of its result type. -/
 theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
     (hf : f ∈ p.functions.toList) (hb : f.body = some b)
-    (hfn : func Target.x86_64_linux p f b true = .ok fn) (hck : fn.check = true) :
+    (hfn : func Target.x86_64_linux p f b true = .ok fn) (hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty = false) (hck : fn.check = true) :
     fn.body.Every (BI p) (BC p) (BR p fn.sig.ret) := by
-  obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
+  obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
   have htf := typed_func' ht hf hb
   simp only [Frontend.Typed.func, Bool.and_eq_true] at htf
   have hRet : ∀ k, f.type.ret.ty ≠ .composite k := by
-    have := sigOf?_notComp (func_inv hfn).2.1; rwa [Frontend.Slice.defType_ret] at this
+    have := sigOf?_notComp (func_inv hfn hm).2.1; rwa [Frontend.Slice.defType_ret] at this
   have h1 := lowS_good (E := (funcCtx Target.x86_64_linux p b).E)
     (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
     rfl rfl hRet hl rfl rfl htf.1.1.1.2 (stmtRefs_used hf hb)
@@ -339,10 +339,10 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
 /-- The blocks of the linearisation of a lowered function. -/
 theorem lin_good (hq : lower p = .ok q) (hok : Lc.Ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :
     ∀ lb ∈ (Compile.lineariseFunc fn).blocks, Linearise.BlockEvery (BI p) (BC p) (BR p fn.sig.ret) lb.2 := by
-  obtain ⟨f, hf, b, hb, hfn⟩ := lowered_func hq h
+  obtain ⟨f, hf, b, hb, hfn, hm⟩ := lowered_func hq h
   have hck : fn.check = true := by
     simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn h
-  exact Linearise.every_blocks ⟨RGood.none, fun _ h => nomatch h⟩ (body_good (lower_ok hq).2.1 hf hb hfn hck)
+  exact Linearise.every_blocks ⟨RGood.none, fun _ h => nomatch h⟩ (body_good (lower_ok hq).2.1 hf hb hfn hm hck)
 
 /-- Edge arguments naming only the unit's symbols, by their linkage. -/
 def ArgsGood (p : Ast.Program) (args : List AExpr) : Prop := ∀ a ∈ args, ESyms (SymGood p (C.usedSyms p)) a.2

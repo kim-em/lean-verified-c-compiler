@@ -1198,13 +1198,13 @@ theorem typed_func' (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body 
 
 /-- **The body of a lowered `Typed` function**, for `every_blocks`. -/
 theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
-    (hfn : func Target.x86_64_linux p f b true = .ok fn) (hck : fn.check = true) :
+    (hfn : func Target.x86_64_linux p f b true = .ok fn) (hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty = false) (hck : fn.check = true) :
     fn.body.Every (BodyI (funcVars b).length) (BodyC (funcVars b).length) (BodyR (funcVars b).length fn.sig.ret) := by
-  obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
+  obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true] at htf
   have hRet : ∀ k, f.type.ret.ty ≠ .composite k := by
-    have := sigOf?_notComp (func_inv hfn).2.1; rwa [Frontend.Slice.defType_ret] at this
+    have := sigOf?_notComp (func_inv hfn hm).2.1; rwa [Frontend.Slice.defType_ret] at this
   have h1 := lowS_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
     hRet hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
   have h2 : fn.body.check fn.sig.ret 0 = true := by
@@ -1212,17 +1212,17 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
 
 /-- A slot number below the number of objects is declared. -/
-theorem slot_declared (hfn : func Target.x86_64_linux p f b true = .ok fn) {s : SlotId} (hs : s < (funcVars b).length) :
+theorem slot_declared (hfn : func Target.x86_64_linux p f b true = .ok fn) (hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty = false) {s : SlotId} (hs : s < (funcVars b).length) :
     s ∈ fn.slots.map (·.id) := by
-  obtain ⟨d, hd, -, hid, -⟩ := func_slot hfn (List.getElem?_eq_getElem hs)
+  obtain ⟨d, hd, -, hid, -⟩ := func_slot hfn hm (List.getElem?_eq_getElem hs)
   exact List.mem_map.2 ⟨d, List.mem_of_getElem? hd, hid⟩
 
 /-- A slot declaration of a lowered function is that of one of its objects. -/
-theorem slot_of_mem (hfn : func Target.x86_64_linux p f b true = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
+theorem slot_of_mem (hfn : func Target.x86_64_linux p f b true = .ok fn) (hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty = false) {d : SlotDecl} (hd : d ∈ fn.slots) :
     ∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧ d.align = C.localAlign Target.x86_64_linux p.composites v := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
-  obtain ⟨v, hv⟩ := some_of_length (slots_length hfn) hi
-  obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn hv
+  obtain ⟨v, hv⟩ := some_of_length (slots_length hfn hm) hi
+  obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn hm hv
   rw [hi] at hd'; cases hd'
   exact ⟨v, List.mem_of_getElem? hv, hsz, hal⟩
 
@@ -1269,13 +1269,13 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
 /-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/
 theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
-    (hfn : func Target.x86_64_linux p f b true = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
+    (hfn : func Target.x86_64_linux p f b true = .ok fn) (hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty = false) {q : SlotId × Sty} (hq : q ∈ fn.params) :
     paramOkB (lineariseFunc fn) q = true := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hq
-  obtain ⟨prm, hprm⟩ := some_of_length (params_length hfn) hi
-  obtain ⟨t, ht', hst⟩ := func_param hfn hprm
+  obtain ⟨prm, hprm⟩ := some_of_length (params_length hfn hm) hi
+  obtain ⟨t, ht', hst⟩ := func_param hfn hm hprm
   rw [hi] at ht'; cases ht'
-  obtain ⟨d, hd, hsz, hid, -⟩ := func_slot hfn (funcVars_param hprm)
+  obtain ⟨d, hd, hsz, hid, -⟩ := func_slot hfn hm (funcVars_param hprm)
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at htf
   simp only [paramOkB, lineariseFunc, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
@@ -1306,20 +1306,23 @@ open Linearise (BlockEvery InstEvery TermEvery every_blocks)
 
 /-- The functions of a lowered unit, with their sources. -/
 theorem lowered_func {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :
-    ∃ f ∈ p.functions.toList, ∃ b, f.body = some b ∧ func Target.x86_64_linux p f b true = .ok fn :=
-  Iface.funcsOf_mem_right (unit_funcs (lower_ok hq).2.2) fn h
+    ∃ f ∈ p.functions.toList, ∃ b, f.body = some b ∧ func Target.x86_64_linux p f b true = .ok fn ∧
+      C.retInMem Target.x86_64_linux p.composites f.type.ret.ty = false := by
+  obtain ⟨f, hf, b, hb, hfn⟩ := Iface.funcsOf_mem_right (unit_funcs (lower_ok hq).2.2) fn h
+  have hc := (SliceCheck.isEmpty_append.1 (SliceCheck.isEmpty_append.1 (lower_ok hq).1).1).1
+  exact ⟨f, hf, b, hb, hfn, SliceCheck.noSret_of_check hc f hf b hb⟩
 
 /-- The blocks of the linearisation of a lowered function. -/
 theorem lin_blocks {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) (hok : Lc.Ok q)
     {fn : Lc.Func} (h : fn ∈ q.funcs) :
     ∃ N, (∀ s < N, s ∈ fn.slots.map (·.id)) ∧
       ∀ lb ∈ (lineariseFunc fn).blocks, BlockEvery (BodyI N) (BodyC N) (BodyR N fn.sig.ret) lb.2 := by
-  obtain ⟨f, hf, b, hb, hfn⟩ := lowered_func hq h
+  obtain ⟨f, hf, b, hb, hfn, hm⟩ := lowered_func hq h
   have hck : fn.check = true := by
     simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn h
   have ht := (lower_ok hq).2.1
-  exact ⟨_, fun s hs' => slot_declared hfn hs',
-    every_blocks (by simp [BodyR]) (body_every ht hf hb hfn hck)⟩
+  exact ⟨_, fun s hs' => slot_declared hfn hm hs',
+    every_blocks (by simp [BodyR]) (body_every ht hf hb hfn hm hck)⟩
 
 theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEvery (BodyI N) (BodyC N) (BodyR N ret) b) :
     ∀ s ∈ blockSlots b, s < N := by
@@ -1365,11 +1368,11 @@ PR 3's lowering makes them, docs/design/VLA.md section 10). -/
 theorem lower_static {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) :
     ∀ fn ∈ q.funcs, fn.body.isStatic = true := by
   intro fn hfn
-  obtain ⟨f, hf, b, hb, hlow⟩ := lowered_func hq hfn
+  obtain ⟨f, hf, b, hb, hlow, hm⟩ := lowered_func hq hfn
   have hck : fn.check = true := by
     have hok := lower_lcOk hq
     simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn hfn
-  exact (body_every (lower_ok hq).2.1 hf hb hlow hck).isStatic
+  exact (body_every (lower_ok hq).2.1 hf hb hlow hm hck).isStatic
 
 /-- **A lowered unit is dynamically scoped** (`Lc.Unit.DynScoped`,
 `Linearise.correct`'s premise). Milestone 9's interim: it holds because
@@ -1407,8 +1410,8 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
   · intro g hg
     obtain ⟨fn, hfn, rfl⟩ := hmem g hg
     obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
-    obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
-    refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq',
+    obtain ⟨f, hf, b, hfb, hlow, hm⟩ := lowered_func hq hfn
+    refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hm hq',
       func_dyns hlow⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with
@@ -1428,9 +1431,9 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     intro g hg
     obtain ⟨fn, hfn, rfl⟩ := hmem g hg
     obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
-    obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
+    obtain ⟨f, hf, b, hfb, hlow, hm⟩ := lowered_func hq hfn
     refine ⟨fun d hd => ?_, fun lb hlb => ⟨fun i hi => ?_, ?_⟩⟩
-    · obtain ⟨v, hv, hsz, hal⟩ := slot_of_mem hlow hd
+    · obtain ⟨v, hv, hsz, hal⟩ := slot_of_mem hlow hm hd
       obtain ⟨hpos, ha1, ha2⟩ := var_facts ht hf hfb hv
       have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) ha1 ha2
       exact ⟨hpos _ hsz, by rw [hal]; exact hla.1, by rw [hal]; exact hla.2⟩

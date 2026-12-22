@@ -40,7 +40,7 @@ attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 namespace VerifiedCC.Proof.Iface
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
-open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs srcL Profiles func_inv)
+open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs srcL Profiles func_inv func_name)
 open VerifiedCC.Proof.Emit (IfaceMx optsOf mx_funcsOf_mem unitChecks_of unitChecks_callDeclared
   unitChecks_globals block_mem)
 
@@ -243,7 +243,7 @@ theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
   have hm := mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc (O u) (postFunc (optsAt os u) U lf)))
     (by rw [(unit_select_middleAt _ U).2.2]; exact List.mem_map_of_mem hlf)
   have := List.find?_eq_none.1 h _ hm
-  simp [selFunc_post, (func_inv hfn).1, cfg_symOfRef_refOf, hlk, C.symOf] at this
+  simp [selFunc_post, (func_name hfn), cfg_symOfRef_refOf, hlk, C.symOf] at this
 
 /-! ### Helpers -/
 
@@ -496,7 +496,7 @@ theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
       rw [(unit_select_middleAt _ U').2.2] at hfn
       obtain ⟨lf, hlf, rfl⟩ := List.mem_map.1 hfn
       obtain ⟨f, hf, b, -, hfb⟩ := funcsOf_mem_right (unit_funcs hunit') lf hlf
-      exact ⟨f, hf, by rw [(funcA_post _ _ lf).1]; exact (func_inv hfb).1⟩
+      exact ⟨f, hf, by rw [(funcA_post _ _ lf).1]; exact (func_name hfb)⟩
   obtain ⟨f, hf, rfl⟩ := this
   rcases global_of_mem (lower_ok hlow).2.2 (mem_globals_ms hy) with ⟨g, hg, hk, hgy⟩ | ⟨d, hd, rfl⟩
   rotate_left

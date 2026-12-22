@@ -372,8 +372,8 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
     have hbody : body = jumpBody (.block #[] #[.ret (some oneD)]) := by
       simp only [dblFn, Option.some.injEq] at hb; exact hb.symm
     subst hbody
-    have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
-    exact ⟨by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
+    have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf (by decide)]; rfl)
+    exact ⟨by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf (by decide)⟩,
       fun p hp => by simp [jumpBody] at hp, by decide,
       by rw [Lc.Func.abiParams, hp]; rfl, (fun _ h => nomatch h), fun p hp => by simp [jumpBody] at hp⟩
 
@@ -430,7 +430,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     subst hbody
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
-    refine ⟨?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ⟨?_, SF.func_slotsOK hf (by decide)⟩, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
       refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, ⟨_, rfl, .inl rfl⟩, rfl⟩, ?_⟩ .nil
@@ -445,7 +445,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
       -- relation's domain.
       decide
     · -- Its `double` parameter is read from the ABI unmarked.
-      rw [Lc.Func.abiParams, hp, sigOf?_fnParams (func_inv hf).2.1]; rfl
+      rw [Lc.Func.abiParams, hp, sigOf?_fnParams (func_inv hf (by decide)).2.1]; rfl
     · exact fun _ h => nomatch h
     · -- Its `double` parameter has no volatile bit.
       intro p hp

@@ -173,7 +173,7 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl ps us) {EM : EMatch} {log i S K 
     · cases hs
   -- C's target, and the lowered one.
   obtain ⟨⟨fs, t⟩, hseek⟩ := Option.isSome_iff_exists.1 (Progress.seek_label _ hg.goto_label)
-  obtain ⟨-, -, -, -, nn, hlow⟩ := func_inv hA.fn
+  obtain ⟨-, -, -, -, nn, hlow⟩ := func_inv hA.fn hA.scalar
   have hxl : (funcCtx Target.x86_64_linux P a.body).lab lb = some lN := by
     show (funcCtx Target.x86_64_linux P a.body).E.lab lb = some lN
     rw [← hX]; exact hl
