@@ -32,11 +32,12 @@ jobs:
   # `ready`, and last inside the deploy job, just before deploy-pages,
   # where (FINAL) it also requires main's head or a revision that follows
   # the page's, read from the github-pages deployment records. Main need
-  # not still be at the revision: hosted CI on main takes longer than the
-  # gap between merges, so a rule requiring main's head starved the page
-  # for a day. When the page's revision cannot be read, only main's
-  # current head publishes; an API error otherwise publishes nothing. The
-  # page usually lags main by about one CI run, and never goes back
+  # not still be at the revision: merges land faster than a CI run and a
+  # tracker build together take, so a rule requiring main's head starved
+  # the page for a day. When the page's revision cannot be read, only
+  # main's current head publishes; an API error otherwise publishes
+  # nothing. The page usually lags main by about one tracker build (builds
+  # run one at a time: job `build`), and never goes back
   # (given the premises in docs/TRACKER.md, Deployment: a complete,
   # newest-first deployment history, and each Pages deployment settled
   # before its job ends).
@@ -163,10 +164,10 @@ jobs:
     # hour, and CI on main (which triggers this workflow) finishes far
     # more often, so builds per revision would run side by side on the
     # shared runners. A running build is never cancelled; GitHub keeps
-    # one pending build, the newest, and cancels the older pending one,
-    # so the next build is of the latest revision CI passed. Which
-    # revision publishes is settled by the `newer` checks, not by
-    # cancellation.
+    # one pending build, the one that entered the group last (usually,
+    # not always, the latest revision CI passed), and cancels the one it
+    # replaces. Which revision publishes is settled by the `newer`
+    # checks, not by cancellation.
     concurrency:
       group: ${{ github.workflow }}-build
       cancel-in-progress: false

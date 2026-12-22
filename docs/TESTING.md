@@ -1224,7 +1224,9 @@ demand, never on PRs: PRs are merged on the local gate's evidence, which
 covers the areas a change touches. It checks only what is essential, and
 must stay fast and cheap (ledger 200; about 10 minutes with a warm cache):
 
-- `lake build`, and the Cerberus witness's Lean check module;
+- `lake build`, and the Cerberus witness's Lean check modules
+  (`VerifiedCC.Spike.WitnessProbes` and `VerifiedCC.Spike.WitnessCheck`,
+  named explicitly);
 - `scripts/dep_pins.py` (the dependency checkouts at their pins);
 - `scripts/audit.sh` (forbidden constructs, the import-ownership checks
   and the pins);
@@ -1235,17 +1237,23 @@ must stay fast and cheap (ledger 200; about 10 minutes with a warm cache):
 It caches elan and `.lake`, restoring both before the build and saving
 them straight after it, so that a failure in a later step does not lose
 the build (the cache action's own save runs only when the whole job
-succeeds; while `main` was red no run saved, and every run built cold).
-The `.lake` restore falls back to the newest cache of the same image and
-toolchain when `lake-manifest.json` has changed.
+succeeds: while `main` was red no run saved, and after a manifest change
+in December 2026 no cache matched, so every run built cold until one
+passed). The `.lake` restore takes the commit's cache, else the newest of
+the same image, toolchain and manifest, else the newest of the same image
+and toolchain (after a dependency bump), else none.
 
-Everything else runs nightly, in `nightly.yml`'s `long` job, a superset
-of CI's: every area of `tests/run.sh` (the differential and ABI quick
-modes, `bench-smoke.sh`, the sample theorems, the mutation-check and
-tracker tests, the pinned real build-system projects), with c-testsuite
-and actionlint fetched, and `scripts/audit-selftest.sh` beside the checks
-above. It restores CI's `.lake` cache read only. Locally, `tests/run.sh`
-with no option still runs every area, and the gate is unchanged.
+The rest runs nightly, in `nightly.yml`'s `long` job, in the same pinned
+container: every check above (the witness modules named explicitly too),
+every area of `tests/run.sh` (the differential and ABI quick modes,
+`bench-smoke.sh`, the sample theorems, the mutation-check and tracker
+tests, the pinned real build-system projects), with c-testsuite and
+actionlint fetched, and `scripts/audit-selftest.sh`. The audit, its
+self-test, the axioms and the statement dependencies run there whether or
+not the suite passed. `long` restores CI's `.lake` cache read only. The
+other nightly jobs (`kernel`, `difftest`, `cerberus`, `pinned`) and the
+weekly mutation checks are unchanged. Locally, `tests/run.sh` with no
+option still runs every area, and the gate is unchanged.
 
 ## Nightly
 

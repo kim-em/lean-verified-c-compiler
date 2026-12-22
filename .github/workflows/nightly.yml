@@ -3,8 +3,10 @@ name: Nightly
 # Long jobs: large random test ranges, sweeps and benchmarks (PLAN.md,
 # *CI*). Benchmarks with timing thresholds run on the pinned machine
 # (docs/BENCHMARKS.md, job `pinned`), not on shared runners; the hosted
-# jobs run the full suite and a benchmark smoke check (`long`, a superset
-# of ci.yml's job, which checks only the essentials on each push), the
+# jobs run the full suite and a benchmark smoke check (`long`: every
+# check of ci.yml's job, which runs only the essentials and a smoke subset
+# of tests/run.sh on each push, with every area of tests/run.sh and the
+# audit's self-test), the
 # Cerberus witness (`cerberus`), the independent-kernel check of the main
 # theorems (`kernel`), and the full differential and ABI harnesses
 # (`difftest`, docs/TESTING.md). The mutation checks run weekly
@@ -69,7 +71,7 @@ jobs:
       # image lacks; acl, for the delivery tests of default ACLs
       # (setfacl); and time, for run.sh's peak-RSS check (/usr/bin/time);
       # and gdb, for the debug area's breakpoints and backtraces by line
-      # (tests/debug/run.sh, which fails without it under CI). The versions are logged, so that drift is visible.
+      # (tests/debug/run.sh, which fails without it when CI is set; the area runs in nightly.yml's long). The versions are logged, so that drift is visible.
       - name: Install the toolchain and tools, and the user ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: |
@@ -113,9 +115,12 @@ jobs:
     # <<< The pinned container (end).
       - uses: actions/checkout@v4
       # CI's Lake cache, read only (ci.yml saves it): the same container,
-      # key and path list as ci.yml's, so on a commit CI has built the
-      # build below rebuilds nothing; otherwise it builds what the newest
-      # cache of the image and toolchain lacks, or everything.
+      # key, restore keys and path list as ci.yml's (tests/run.sh, area
+      # workflows, checks that they match). The restore takes CI's cache of
+      # this commit, else the newest of the same image, toolchain and
+      # manifest, else the newest of the same image and toolchain, else
+      # none (an evicted cache); Lake then rebuilds whatever is missing or
+      # out of date.
       - name: Restore CI's Lake cache
         uses: actions/cache/restore@v4
         with:
@@ -133,7 +138,15 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
           bash elan-init.sh -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - run: lake build
+      - name: Build
+        id: build
+        run: lake build
+      # As in ci.yml: the dependency checkouts at their pins, and the
+      # Cerberus witness's Lean check modules, named explicitly.
+      - name: Check the dependency checkouts
+        run: python3 -I scripts/dep_pins.py
+      - name: Build the witness check module
+        run: lake build VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.WitnessCheck
       # The pinned real projects of tests/build-systems/run.sh
       # (tests/MANIFEST, kind tool), which tests/run.sh builds with
       # CC=lean-cc when their cache is present; the build tools come from
@@ -154,21 +167,39 @@ jobs:
       # personality(ADDR_NO_RANDOMIZE), which the container's default
       # seccomp profile denies, so some runs fail at start-up ("CHECK
       # failed: msan_linux.cpp"), whatever the program. The `difftest`
-      # job, on the runner itself, still runs the harness with MSan, and
-      # the pinned host's suite runs all of it.
+      # job, on the runner itself, lets the harness use MSan when its
+      # probes pass, and a local run on the pinned host toolchain
+      # (docs/TOOLCHAIN.md) uses it too.
       - name: Test suite
         env:
           DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
         run: |
           export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
           REQUIRE_ACTIONLINT=1 BUILD_SYSTEMS_REQUIRE=toy,real tests/run.sh
-      - run: scripts/audit.sh && scripts/audit-selftest.sh && scripts/check-axioms.sh && scripts/statement-deps.sh
+      # The checks below run whether or not the suite passed (a failing
+      # area must not hide them), each in its own step, so that each one's
+      # result is reported; they need only the build.
+      - name: Audit for forbidden constructs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/audit.sh
+      - name: Audit self-test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/audit-selftest.sh
+      - name: Axioms of the main theorems
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/check-axioms.sh
+      - name: Statement dependencies of the main theorems
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/statement-deps.sh
       # Benchmark smoke run: fetch every pinned input (checksums verified)
       # and check every workload's output with gcc. Timings from shared
       # runners are not used against the targets (docs/BENCHMARKS.md):
       # --mode smoke keeps CoreMark short, and --cpu -1 disables pinning
       # (CPU 8 is the pinned machine's; hosted runners have fewer CPUs).
-      # The downloads are cached, keyed on the manifest and fetch script;
+      # These steps need no build and run whatever the steps above did. The
+      # downloads are cached, keyed on the manifest and fetch script, and
+      # saved straight after the fetch (the cache action's own save runs
+      # only when the whole job succeeds);
       # fetch.sh re-verifies every checksum and every unpacked tree on a
       # cache hit: a fetched file that does not match is downloaded again,
       # and an unpacked tree that does not match its (verified) archives is
@@ -179,7 +210,9 @@ jobs:
       # build, results, .tmp.* (fetch.sh's scratch: an interrupted download,
       # extraction or lock creation) and .lock.* (the records' locks).
       - name: Restore benchmark downloads
-        uses: actions/cache@v4
+        id: bench-cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@v4
         with:
           path: |
             .cache/bench/*
@@ -190,15 +223,30 @@ jobs:
           key: bench-inputs-${{ hashFiles('tests/MANIFEST', 'bench/fetch.sh') }}
       # The restore ran as root.
       - name: Hand the restored downloads to ci
+        if: ${{ !cancelled() }}
         shell: bash --noprofile --norc -eo pipefail {0}
         run: chown -R ci:ci "$GITHUB_WORKSPACE"
       # The token is the fetch's alone: the benchmark run (its compilers
       # and workloads) does not get it.
       - name: Benchmark inputs
+        id: bench-inputs
+        if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}  # bench/fetch.sh: raw.githubusercontent.com files through the API
         run: bench/fetch.sh
+      - name: Save benchmark downloads
+        if: ${{ !cancelled() && steps.bench-inputs.outcome == 'success' && steps.bench-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .cache/bench/*
+            !.cache/bench/build
+            !.cache/bench/results
+            !.cache/bench/.tmp.*
+            !.cache/bench/.lock.*
+          key: ${{ steps.bench-cache.outputs.cache-primary-key }}
       - name: Benchmark output checks
+        if: ${{ !cancelled() && steps.bench-inputs.outcome == 'success' }}
         run: |
           bench/run.sh --cc gcc -O1 --mode smoke --cpu -1 --out /tmp/bench-gcc-O1.json
 

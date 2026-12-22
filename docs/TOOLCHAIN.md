@@ -165,8 +165,9 @@ summary), and `ubuntu:22.04` fell short of the pin (binutils 2.38 has no
 `ld -w`; Meson 0.61; Clang 14's MemorySanitizer crashes under the runner
 kernel's mmap randomisation). Of the hosted nightly jobs (`nightly.yml`),
 `long`, which runs every area of `tests/run.sh` (with the pinned real
-projects required, without MSan, and with actionlint required) and is a
-superset of `ci.yml`'s job (which runs only a smoke subset of the areas:
+projects required, without MSan, and with actionlint required), and every
+check of `ci.yml`'s job (which runs only a smoke subset of the areas, and
+names the witness modules explicitly, as `long` does too:
 `docs/TESTING.md`, *CI*), runs in the same container, set up as `ci.yml`'s
 job is (on `ubuntu-latest` itself it failed on the same drift: `as -s`, and
 GCC 15.2 accepting a function declared in a `for` clause 1 under `-std=c17`

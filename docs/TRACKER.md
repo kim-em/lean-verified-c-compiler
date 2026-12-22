@@ -1148,12 +1148,14 @@ trigger. A failed or cancelled CI run triggers no build; a tracker run
 for an earlier, successful CI run may still publish its own revision
 afterwards. A run publishes only its own revision, and only if its final
 check passes: the `newer` check. Main need not still be at the revision.
-Hosted CI on `main` takes longer (30 to 75 minutes) than the usual gap
-between merges, so the earlier rule, which published only `main`'s
-current head, published nothing for a day (2026-12-17 to 18): every CI
-run finished after the next merge. The page usually lags `main` by about
-one CI run (more after a cold build, or when a pending deploy job is
-replaced; below).
+Hosted CI on `main` took longer (30 to 75 minutes in December 2026) than
+the usual gap between merges, so the earlier rule, which published only
+`main`'s current head, published nothing for a day (2026-12-17 to 18):
+every CI run finished after the next merge. Since ledger 200 CI takes
+about ten minutes, but a tracker build takes about an hour and builds run
+one at a time (below), so the page lags `main` by about one tracker build
+(more after a cold build, or when a pending build or deploy job is
+replaced).
 
 The `newer` check reads, through the API (`gh api`), validating in jq,
 before the shell sees them, the answers that decide its verdict (a
@@ -1212,8 +1214,13 @@ upload, outside the deploy group (below); and last inside the deploy job,
 immediately before `deploy-pages`. Builds run one at a time, in one
 concurrency group whatever the revision (`cancel-in-progress: false`): a
 running build is never cancelled, and GitHub keeps one pending build, the
-newest, cancelling the older pending one, so the builds of a run of green
-CI runs do not pile up side by side on the shared runners.
+one that entered the group last (usually, not always, the latest revision
+CI passed: a delayed run of an older revision can replace a newer one,
+which the `newer` checks then still order), cancelling the one it
+replaces. So the builds that follow a series of green CI runs do not
+pile up side by side on the shared runners. The group applies to runs of
+this version of the workflow; a build already running under the earlier
+per-revision groups finishes beside it.
 
 Why the page can only move forward. Deploy jobs are serialised: all of
 them are in one concurrency group (`pages`, `cancel-in-progress: false`),

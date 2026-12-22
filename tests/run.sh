@@ -36,7 +36,7 @@ area_list=(
   "debug: lean-cc -g (tests/debug/run.sh): levels and versions against gcc's, the modifiers' verdicts, the records' replay, backtrace() and gdb by line"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
-  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
+  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block and the Lake cache restore that ci.yml and nightly.yml share"
   "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243), its lazy link refused and its -z now link passed by --check-image (#244)"
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
@@ -8126,6 +8126,46 @@ for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
     else fail "workflows: the edit '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
   elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the same edit '$both' to both files the blocks still match"
   else fail "workflows: the edit '$both' to both: exit $wf_rc, '$wf_out'"; fi
+done
+# nightly.yml's long restores CI's Lake cache read only: the same path,
+# key and restore keys, in order, as ci.yml's restore (step `Restore
+# Lake`), through actions/cache/restore (never a cache action that saves).
+cat > "$out/same-lake.py" <<'PY'
+import re, sys
+def step(path, name):
+    text = open(path, encoding="utf-8").read()
+    m = re.search(r"(?m)^      - name: " + re.escape(name) + r"[ \t]*\n((?:        .*\n|[ \t]*\n)*)", text)
+    if not m:
+        print("%s: no step '%s'" % (path.rsplit("/", 1)[-1], name)); sys.exit(1)
+    body = m.group(1)
+    uses = re.search(r"(?m)^        uses: (\S+)", body)
+    p = re.search(r"(?m)^          path: (.*)$", body)
+    k = re.search(r"(?m)^          key: (.*)$", body)
+    r = re.search(r"(?m)^          restore-keys: \|\n((?:            \S.*\n)+)", body)
+    return (uses.group(1) if uses else None, p.group(1).strip() if p else None,
+            k.group(1).strip() if k else None,
+            [l.strip() for l in r.group(1).splitlines()] if r else None)
+ci = step(sys.argv[1], "Restore Lake")
+ni = step(sys.argv[2], "Restore CI's Lake cache")
+if not (ci[0] or "").startswith("actions/cache/restore@") or not (ni[0] or "").startswith("actions/cache/restore@"):
+    print("not actions/cache/restore: %s, %s" % (ci[0], ni[0])); sys.exit(1)
+if ci[1:] != ni[1:] or None in ci[1:] or not ci[3]:
+    print("the restores differ: %r vs %r" % (ci[1:], ni[1:])); sys.exit(1)
+PY
+wf_rc=0; wf_out=$(python3 -I "$out/same-lake.py" "$root/.github/workflows/ci.yml" "$root/.github/workflows/nightly.yml" 2>&1) || wf_rc=$?
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: nightly.yml's long restores CI's Lake cache (the same path, key and restore keys, restore only)"
+else fail "workflows: the nightly Lake restore (exit $wf_rc): $wf_out"; fi
+# It fails when nightly's key, a restore key, or the action differ.
+for m in "the restores differ|/name: Restore CI's Lake cache/,/restore-keys/s/b70dd3c4c010/000000000000/" \
+         "the restores differ|/name: Restore CI's Lake cache/,/Hand the workspace/{/hashFiles('lake-manifest.json') }}-\$/d;}" \
+         "not actions/cache/restore|/name: Restore CI's Lake cache/,/path:/s|actions/cache/restore@|actions/cache@|"; do
+  want=${m%%|*}; edit=${m#*|}
+  sed -e "$edit" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml"
+  wf_rc=0; wf_out=""
+  if cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml"; then wf_rc=2; wf_out="the edit changed nothing"
+  else wf_out=$(python3 -I "$out/same-lake.py" "$root/.github/workflows/ci.yml" "$out/nightly-edited.yml" 2>&1) || wf_rc=$?; fi
+  if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"$want"* ]]; then pass "workflows: the nightly Lake restore edit '$edit' is caught"
+  else fail "workflows: the nightly Lake restore edit '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
 done
 fi # workflows
 

@@ -5,11 +5,12 @@ name: CI
 # parallel agents saturated the shared kim-em runner pool.
 #
 # This job checks only what is essential on each push, and must stay fast
-# (ledger 200): the build, the dependency pins, the forbidden-construct
-# audit, the main theorems' axioms and statement dependencies, and a smoke
-# subset of tests/run.sh. Everything else, the full tests/run.sh included,
-# runs in nightly.yml (job `long`, a superset of this job); locally,
-# tests/run.sh with no option still runs every area (docs/TESTING.md, *CI*).
+# (ledger 200): the build, the dependency pins, the Cerberus witness's Lean
+# check modules, the forbidden-construct audit, the main theorems' axioms
+# and statement dependencies, and a smoke subset of tests/run.sh. The rest
+# of tests/run.sh and the audit's self-test run in nightly.yml's `long`,
+# which also runs every check of this job; locally, tests/run.sh with no
+# option still runs every area (docs/TESTING.md, *CI*).
 on:
   push:
     branches: [main]
@@ -68,7 +69,7 @@ jobs:
       # image lacks; acl, for the delivery tests of default ACLs
       # (setfacl); and time, for run.sh's peak-RSS check (/usr/bin/time);
       # and gdb, for the debug area's breakpoints and backtraces by line
-      # (tests/debug/run.sh, which fails without it under CI). The versions are logged, so that drift is visible.
+      # (tests/debug/run.sh, which fails without it when CI is set; the area runs in nightly.yml's long). The versions are logged, so that drift is visible.
       - name: Install the toolchain and tools, and the user ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: |
@@ -125,8 +126,9 @@ jobs:
       # Restore and save are separate steps, and both caches are saved
       # straight after the build (below), not at the job's end: the cache
       # action's own save runs only when the whole job succeeds, so while
-      # main was red no run saved its build, and after a manifest change
-      # every run built cold (33 to 42 minutes, December 2026).
+      # main was red no run saved its build. After a manifest change no
+      # cache matched, and every run built cold (33 to 42 minutes,
+      # December 2026) until one passed.
       - name: Restore elan
         id: elan-cache
         uses: actions/cache/restore@v4
@@ -137,11 +139,13 @@ jobs:
       # The image digest is in the key: the image's tools build .lake (its
       # gcc, binutils and C headers for the C parts). Lake links lean-cc
       # against the Lean release's bundled glibc, not the image's; the image
-      # supplies glibc at run time. The last restore key drops the
-      # manifest: after a dependency bump the build starts from the newest
-      # cache of the same image and toolchain, not from nothing (Lake
-      # moves the dependency checkouts to the manifest's revisions, and
-      # dep_pins.py checks them after the build).
+      # supplies glibc at run time. The restore takes this commit's cache,
+      # else the newest of the same image, toolchain and manifest, else
+      # the newest of the same image and toolchain (the last restore key
+      # drops the manifest, so that after a dependency bump the build need
+      # not start from nothing), else none. Lake rebuilds what is missing
+      # or out of date, and moves the dependency checkouts to the
+      # manifest's revisions; dep_pins.py checks them after the build.
       - name: Restore Lake
         id: lake-cache
         uses: actions/cache/restore@v4

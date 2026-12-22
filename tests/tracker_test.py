@@ -6902,8 +6902,9 @@ finally:
 check("tracker.yml: no workflow-level concurrency; builds one at a time in one group, whatever the "
       "revision, a running build never cancelled; deployments one at a time (group `pages`), never cancelled",
       not re.search(r"(?m)^concurrency:", wf)
-      and re.search(r"(?m)^    concurrency:\n      group: \$\{\{ github\.workflow \}\}-build\n"
-                    r"      cancel-in-progress: false\n    (?! )",
+      and re.search(r"(?m)^    concurrency:[ \t]*(?:#[^\n]*)?\n"
+                    r"      group: \$\{\{ github\.workflow \}\}-build[ \t]*(?:#[^\n]*)?\n"
+                    r"      cancel-in-progress: false[ \t]*(?:#[^\n]*)?\n    (?! )",
                     job_text["build"])
       and re.search(r"(?m)^    concurrency:\n      group: pages\n      cancel-in-progress: false\n    (?! )",
                     job_text.get("deploy", "")))
@@ -6914,12 +6915,17 @@ keys_ = re.findall(r"(?m)^\s*key: (.*)$", wf)
 with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
     ci_wf = f.read()
 ci_keys = re.findall(r"(?m)^\s*key: (.*)$", ci_wf)
-ci_restore = re.findall(r"(?m)^\s+(lean-\$\{\{ runner\.os.*-)$", ci_wf)
+# Every entry of every restore-keys block of ci.yml, whatever its prefix.
+ci_restore = [ln.strip() for m in re.finditer(r"(?m)^([ \t]+)restore-keys:[ \t]*\|[ \t]*\n((?:\1[ \t]+\S.*\n?)+)", ci_wf)
+              for ln in m.group(2).splitlines() if ln.strip()]
+# The tracker's save key as it resolves: `tracker-` and CI's key for the commit.
+tracker_saved = "tracker-" + (keys_[0] if keys_ else "")
 check("tracker.yml: restores under CI's key, and saves lean-cc's build under a key of its own, "
       "which CI's restore-keys never match",
       len(keys_) == 2 and keys_[0] in ci_keys
       and keys_[1] == "tracker-${{ steps.cache.outputs.cache-primary-key }}"
-      and ci_restore and not any(keys_[1].startswith(r_) for r_ in ci_restore)
+      and ci_restore and any(r_.startswith("lean-") for r_ in ci_restore)
+      and not any(tracker_saved.startswith(r_) or r_.startswith("tracker-") for r_ in ci_restore)
       and "steps.cache.outputs.cache-matched-key != format('tracker-{0}', steps.cache.outputs.cache-primary-key)" in wf
       and re.search(r"id: cache\n\s*uses: actions/cache/restore@", wf) is not None
       and re.search(r"if: >-\n\s*steps\.cache\.outputs\.cache-hit != 'true' &&\n\s*steps\.cache\.outputs\."
