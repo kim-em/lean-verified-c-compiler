@@ -2,7 +2,6 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.C.SemTestsMemcpy
 import VerifiedCC.C.SemTestsR1Base
 
 /-!
@@ -209,6 +208,11 @@ theorem cMem_placement (k : Nat) (h0 : 0 < k) (hk : k + 4 ≤ Mem.addrBound) : M
 
 theorem acc_c : accessOf ctxA.L.target uQT = some (.int 4 false, 4) := rfl
 
+/- The `c` and `x` blocks below are synthetic: an object of alignment 1
+read through an `unsigned int` or `int` lvalue, standing for a location
+that only a revealed address aligns (an actual `unsigned char [4]` read
+so would also raise C17 6.5p7). -/
+
 /-- **The read of `c` resolves only once its address is revealed** ... -/
 theorem c_resolves_after_reveal :
     (¬ ∃ al b off, accessOf ctxA.L.target uQT = some (.int 4 false, al) ∧ cMem.Resolve (.blk 0 0) 4 al b off) ∧
@@ -339,6 +343,23 @@ theorem addR_picked_after_reveal : RedUB ctxA addR xMem := by
     ⟨_, _, .int 4 true, 4, rfl, acc_x, rfl, rfl, hres⟩
     (.mk rfl rfl rfl ⟨0, by decide, rfl⟩) ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩
     addR_no_step_at_max
+
+/-- **The witness `addR_picked_after_reveal` uses**, stated: the reveal of
+`x`'s address, the read's location in the memory after it, the pick
+`INT_MAX` there, and no step after the pick. (`RedUB` itself also holds
+through `RedUB.placed`, a misaligned placement with no reveal.) -/
+theorem addR_pick_witness :
+    Mem.RevealMore xMem xMemA ∧ RedReadsPick ctxA.L.target xMemA addR 0 0 maxBytes.length ∧
+      Mem.PickAt xMemA 0 0 maxBytes (xMemP maxBytes) ∧ ¬ ∃ r' m', Red ctxA addR (xMemP maxBytes) r' m' := by
+  have hv : Mem.ValidAddr xMem 0 xBlk 4096 :=
+    ⟨by decide, by decide, by decide, fun b' _ _ hne hb' _ _ => by simp [xMem, mem1, hne] at hb',
+      _, mem1_placement xBlk rfl (by decide) rfl 4096 (by decide) (by decide), rfl⟩
+  have hres : xMemA.Resolve (.blk 0 0) 4 4 0 0 :=
+    .blk rfl rfl rfl (by decide) fun pl hp => by
+      have := (hp.1.1 0 _ rfl).2.2.2 4096 rfl
+      simp [Mem.locOf, this]
+  exact ⟨.step (.fresh rfl rfl rfl hv) .refl, ⟨_, _, .int 4 true, 4, rfl, acc_x, rfl, rfl, hres⟩,
+    .mk rfl rfl rfl ⟨0, by decide, rfl⟩, addR_no_step_at_max⟩
 
 /-- **... where, before the reveal, the read of `x` resolves nowhere**. -/
 theorem x_no_resolve_before_reveal (b off : Nat) : ¬ xMem.Resolve (.blk 0 0) 4 4 b off := by

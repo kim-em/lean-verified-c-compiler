@@ -21117,7 +21117,6 @@ MUTATIONS += [
 ]
 
 C_TESTS_IX = "VerifiedCC/C/SemTestsIndet.lean"
-C_TESTS_IXS = "VerifiedCC/C/SemTestsIndetScalar.lean"
 C_TESTS_IXF = "VerifiedCC/C/SemTestsIndetFloat.lean"
 C_TESTS_IXW = "VerifiedCC/C/SemTestsIndetWide.lean"
 C_ADDRTAKEN = "VerifiedCCSpec/C/AddrTaken.lean"
@@ -21277,20 +21276,20 @@ MUTATIONS += [
          test=(C_TESTS_RMW, "sadd_pick_ub")),
     # #574: the bytes picked are those the read resolves to after the reveal.
     dict(id="ix-revealpick-reveal",
-         what="RevealPick.pick: the read's location is resolved before the reveal, so a location only a placement resolves has no pick",
+         what="RevealPick.pick: the read's location is resolved before the reveal, so a read that only the reveal aligns has no pick (a reveal alone, RevealPick.reveal, still fixes a misaligned placement)",
          file=C_EXPR,
          hunks=[("Mem.RevealMore m m₀ → RedReadsPick T m₀ r b off xs.length →",
                  "Mem.RevealMore m m₀ → RedReadsPick T m r b off xs.length →")],
          test=(C_TESTS_IXW, "pick_after_reveal")),
     dict(id="ix-picked-reveal",
-         what="RedUB.picked: the read's location is resolved before the reveal, so x += 1 on an int of alignment 1 is defined",
+         what="RedUB.picked: the read's location is resolved before the reveal, so x += 1 on an int of alignment 1 has no picked witness (RedUB.placed still makes it undefined through a misaligned placement)",
          file=C_EXPR,
          hunks=[("Mem.RevealMore m m₀ → RedReadsPick X.L.target m₀ r b off xs.length →",
                  "Mem.RevealMore m m₀ → RedReadsPick X.L.target m r b off xs.length →")],
          test=(C_TESTS_IXW, "addR_picked_after_reveal")),
     # #574: wide picks (Mem.LoadV.wide, Mem.PickAt, Chunk.wide).
     dict(id="ix-wide-off",
-         what="LoadV.wide: a wide read never picks, so a never-written unsigned byte has no read",
+         what="LoadV.wide: a wide read never picks, so the read of a never-written unsigned int has no result",
          file=C_MEM,
          hunks=[("  | wide {c al p b off m₁ v₁ xs m₀ m' v} : c.wide = true → Load m c al p b off m₁ v₁ →",
                  "  | wide {c al p b off m₁ v₁ xs m₀ m' v} : False → Load m c al p b off m₁ v₁ →")],
@@ -21313,7 +21312,7 @@ MUTATIONS += [
                  "      (c.wide = true → ∀ bs, v = .mixed bs → ∃ blk, m.blocks b = some blk ∧")],
          test=(C_TESTS_IXW, "u_load_not_indet")),
     dict(id="ix-wide-int",
-         what="Chunk.wide: no integer chunk picks",
+         what="Chunk.wide: no multi-byte integer chunk is wide, so the read of a never-written unsigned int has no result (character reads still pick)",
          file=C_MEM,
          hunks=[("  | .int n _ => decide (1 < n)\n  | .flt _ | .cplx _ => true", "  | .int _ _ => false\n  | .flt _ | .cplx _ => true")],
          test=(C_TESTS_IXW, "w_read_picks")),

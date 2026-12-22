@@ -7339,7 +7339,11 @@ the rule is `RedReadsPick`, over a read at any chunk that picks
 follow the new text, and `ix-wide-off`, `ix-wide-mixed`, `ix-wide-indet`,
 `ix-wide-int`, `ix-wide-flt` and `ix-pickat-reglike` are new, as are
 `ix-revealpick-reveal` and `ix-picked-reveal`: `RedReadsPick` is judged
-in the memory after the reveal, as `RedReadsChar` was. These mutants
+in the memory after the reveal, as `RedReadsChar` was. Both are
+equivalent in verdict: a location that resolves only after a reveal has
+a misaligned placement, so the redex is undefined through the reveal
+alone (`RedUB.placed`, `RevealPick.reveal`); they are killed because the
+tests' proofs use the picked witness. These mutants
 of `Mem.LoadV`, `Mem.PickAt` and `Chunk.wide`, but `ix-wide-flt`, are judged by
 C/SemTestsIndetWide, which imports no proof of the compiler (a mutant
 that makes one false would otherwise fail outside the named test, in
@@ -7388,12 +7392,12 @@ they follow the move and were not rerun.
 | `ix-volload-load` | C/Step | VolStep.load: the read is a Load, so a volatile character read of a never-written byte has no ABI value | C/SemTestsVolatile `vol_char_pick` | not measured |
 | `ix-earlyvolobj-loadv` | C/Expr | RedUB.earlyVolObj: the early read is a LoadV leaving the memory unchanged, so a character read that would pick is not judged early | C/SemTestsEvalOrder `early_read_vol_pick_ub` | not measured |
 | `ix-revealpick-nopick` | C/Expr | RevealPick: no pick is fixed in advance, so a volatile RMW's failing pick is not undefined | C/SemTestsVolRMW `sadd_pick_ub` | not measured |
-| `ix-revealpick-reveal` | C/Expr | RevealPick.pick: the read's location is resolved before the reveal, so a location only a placement resolves has no pick | C/SemTestsIndetWide `pick_after_reveal` | not measured |
-| `ix-picked-reveal` | C/Expr | RedUB.picked: the read's location is resolved before the reveal, so x += 1 on an int of alignment 1 is defined | C/SemTestsIndetWide `addR_picked_after_reveal` | not measured |
-| `ix-wide-off` | C/Mem | LoadV.wide: a wide read never picks, so a never-written unsigned byte has no read | C/SemTestsIndetWide `w_read_picks` | not measured |
+| `ix-revealpick-reveal` | C/Expr | RevealPick.pick: the read's location is resolved before the reveal, so a read that only the reveal aligns has no pick (a reveal alone, RevealPick.reveal, still fixes a misaligned placement) | C/SemTestsIndetWide `pick_after_reveal` | not measured |
+| `ix-picked-reveal` | C/Expr | RedUB.picked: the read's location is resolved before the reveal, so x += 1 on an int of alignment 1 has no picked witness (RedUB.placed still makes it undefined through a misaligned placement) | C/SemTestsIndetWide `addR_picked_after_reveal` | not measured |
+| `ix-wide-off` | C/Mem | LoadV.wide: a wide read never picks, so the read of a never-written unsigned int has no result | C/SemTestsIndetWide `w_read_picks` | not measured |
 | `ix-wide-mixed` | C/Mem | LoadV.other: a wide read of a never-written byte may still give mixed | C/SemTestsIndetWide `u_load_not_indet` | not measured |
 | `ix-wide-indet` | C/Mem | LoadV.other: the premise excludes mixed only, not .undef | C/SemTestsIndetWide `u_load_not_indet` | not measured |
-| `ix-wide-int` | C/Mem | Chunk.wide: no integer chunk picks | C/SemTestsIndetWide `w_read_picks` | not measured |
+| `ix-wide-int` | C/Mem | Chunk.wide: no multi-byte integer chunk is wide, so the read of a never-written unsigned int has no result (character reads still pick) | C/SemTestsIndetWide `w_read_picks` | not measured |
 | `ix-wide-flt` | C/Mem | Chunk.wide: no floating chunk picks | C/SemTestsIndetFloat `a0_read_picks` | not measured |
 | `ix-pickat-reglike` | C/Mem | PickAt: a register-like object's never-written bytes are picked too | C/SemTestsIndetWide `r_load_indet` | not measured |
 | `ix-addrtaken-assign` | C/AddrTaken | ExprNode.addrTaken: an assignment's object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |

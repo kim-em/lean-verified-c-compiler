@@ -358,13 +358,16 @@ theorem caR_steps_at0 : ∃ fp m', Red ctxA caR uMem (.val (.int 255) fp) m' ∧
   · simp [Mem.update, Mem.commit, Mem.setBytes, pickMem, uMem, mem1, uBlk, blk0]; decide
 
 /-- **The byte `c += INT_MAX` reads is `c`'s own**, block 0 at offset 0:
-`RedUB.picked` cannot judge it over a pick of any other byte. -/
-theorem caR_reads_only {b off n : Nat} (h : RedReadsPick T uMem caR b off n) : b = 0 ∧ off = 0 := by
-  obtain ⟨t, p, c, al, ht, -, -, -, hr⟩ := h
+`RedUB.picked` cannot judge it over a pick of any other byte, or of
+more than its one byte. -/
+theorem caR_reads_only {b off n : Nat} (h : RedReadsPick T uMem caR b off n) : b = 0 ∧ off = 0 ∧ n = 1 := by
+  obtain ⟨t, p, c, al, ht, ha, -, hn, hr⟩ := h
   simp only [readTarget, caR] at ht
-  obtain ⟨-, rfl⟩ := ht
+  obtain ⟨rfl, rfl⟩ := ht
+  have : accessOf T (lc ucTy).ty = some (.int 1 false, 1) := rfl
+  rw [this] at ha; cases ha
   cases hr with
-  | blk => exact ⟨rfl, rfl⟩
+  | blk => exact ⟨rfl, rfl, hn.symm⟩
 
 /-- **The early read of a compound assignment does not hold a
 never-written byte** (`Red.compoundRead` reads by `Mem.LoadV`, and a
@@ -410,7 +413,7 @@ theorem sumR_reads_no_char (m : Mem) (b off n : Nat) : ¬ RedReadsPick T m sumR 
   cases ht
 
 theorem sumR_not_picked (m : Mem) :
-    ¬ ∃ m₀ b off xs m₁, Mem.RevealMore m m₀ ∧ RedReadsPick ctxA.L.target m sumR b off (List.length xs) ∧
+    ¬ ∃ m₀ b off xs m₁, Mem.RevealMore m m₀ ∧ RedReadsPick ctxA.L.target m₀ sumR b off (List.length xs) ∧
       Mem.PickAt m₀ b off xs m₁ :=
   fun ⟨_, _, _, _, _, _, hr, _⟩ => sumR_reads_no_char _ _ _ _ hr
 

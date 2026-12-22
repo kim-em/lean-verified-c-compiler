@@ -413,4 +413,3 @@ theorem add_saved_control (b : Ast.Expr) (m : Mem) :
     Red ctxA (.op (.arith .add (.unsigned 32) savedE b false) uQT [.val (.int 0) [], .val (.int 1) []]) m
       (.val (.int 1) []) m :=
   .arith rfl (by rintro (_ | _ | i) (_ | _ | j) <;> simp [Conflict]) (by decide)
-

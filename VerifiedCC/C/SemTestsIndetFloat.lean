@@ -150,9 +150,10 @@ theorem a0_read_picks (y : BitVec 8) :
     (.wide (xs := [y, 0, 0, 0, 0, 0, 0, 0]) rfl a0_load rfl (.mk rfl rfl rfl ⟨0, Nat.zero_lt_succ _, rfl⟩) hl) (by simp [WriteClash])
 
 /-- **... and only picks**: every step of the read gives the `dQT` of
-the bytes with byte 0 picked as some `y`. -/
+the bytes with byte 0 picked as some `y`, and leaves `a` holding the
+picked byte. -/
 theorem a0_read_only_picks (r : RExpr) (m' : Mem) (h : Red ctxA loadA0 aMem r m') :
-    ∃ y, r = .val (fltOfBytes .f64 (a0Picked y)) [a0Touch] := by
+    ∃ y, r = .val (fltOfBytes .f64 (a0Picked y)) [a0Touch] ∧ m' = a0MemP y := by
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hc hl _ =>
@@ -175,7 +176,7 @@ theorem a0_read_only_picks (r : RExpr) (m' : Mem) (h : Red ctxA loadA0 aMem r m'
         | flt he hi =>
           obtain rfl := exposeFrags_ints_det he
           rw [intBytes_ints] at hi; cases hi
-          exact ⟨x0, rfl⟩
+          exact ⟨x0, rfl, rfl⟩
         | indet _ _ he hi =>
           obtain rfl := exposeFrags_ints_det he
           rw [intBytes_ints] at hi; cases hi
@@ -307,7 +308,7 @@ theorem b0_read_picks (y : BitVec 8) :
 /-- **... and only picks**: every step of the read gives the `fQT` of
 the bytes with byte 0 picked as some `y`. -/
 theorem b0_read_only_picks (r : RExpr) (m' : Mem) (h : Red ctxA loadB0 aMem r m') :
-    ∃ y, r = .val (fltOfBytes .f32 (b0Picked y)) [b0Touch] := by
+    ∃ y, r = .val (fltOfBytes .f32 (b0Picked y)) [b0Touch] ∧ m' = b0MemP y := by
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hc hl _ =>
@@ -330,7 +331,7 @@ theorem b0_read_only_picks (r : RExpr) (m' : Mem) (h : Red ctxA loadB0 aMem r m'
         | flt he hi =>
           obtain rfl := exposeFrags_ints_det he
           rw [intBytes_ints] at hi; cases hi
-          exact ⟨x0, rfl⟩
+          exact ⟨x0, rfl, rfl⟩
         | indet _ _ he hi =>
           obtain rfl := exposeFrags_ints_det he
           rw [intBytes_ints] at hi; cases hi
