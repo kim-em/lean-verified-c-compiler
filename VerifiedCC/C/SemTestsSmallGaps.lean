@@ -791,15 +791,18 @@ theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
 
 /-! ### The kind of a read-modify-write's accesses
 
-The rules that access an object through a chunk (`accessOf`: the
-scalar loads, stores and read-modify-writes, not the bit-field rules,
-whose touches are `bfTouch`'s) take the kind of their touches from
-`touchKind`: among them `Red.intPtrAdd`, and the pointer
-read-modify-writes `Red.ptrCompound` and `Red.ptrIncDec` (with their
-variable-length forms and the `VolRMW` ones). In frontend output
-their lvalue is never a part of a complex object (a part has a floating
-type, and these rules read an integer or a pointer), so these are
-constructed ASTs: a part lvalue annotated with an integer type. -/
+The read-modify-write rules this section is about take the kind of
+their touches of the lvalue from `touchKind`: `Red.intPtrAdd`, and the
+pointer read-modify-writes `Red.ptrCompound` and `Red.ptrIncDec`, with
+their variable-length forms `Red.vmPtrCompound` and `Red.vmPtrIncDec`
+and the four `VolRMW` pointer rules. (So do the scalar loads and stores
+through a source lvalue, and the `nullptr_t` load and store, which
+choose their chunk themselves; the bit-field rules use `bfTouch`, and a
+compound literal's initializing store, `Red.litStore`, its own kind.)
+In frontend output these rules' lvalue is never a part of a complex
+object (a part has a floating type, and these rules access an integer
+or a pointer), so these are constructed ASTs: a part lvalue annotated
+with an integer type. -/
 
 /-- `__real__ z`, annotated `long`: a part lvalue (`isPartLv`). -/
 def partL : Ast.Expr :=
@@ -842,8 +845,10 @@ def wholeW : Touch := ⟨true, 0, 0, 16, false, false, false, .whole⟩
 /-- Every step of `partL += p` to a value leaves its read and write of
 `partL` as `part` touches at the designator. So an integer addition
 whose left operand's footprint holds an unsequenced write of the whole
-object (as in `((z = w) != 0) + (partL += p)`, 6.5.9p3 making the left
-operand an `int`) has no step (C17 6.5p2). -/
+object (as in `((z = w) != 0) + (partL += p)`: the `!=` result is an
+`int`, 6.5.9p3, and the usual arithmetic conversions make both addition
+operands `long`, 6.5.6p4 and 6.3.1.8p1, as the `.signed 64` redex has
+it) has no step (C17 6.5p2). -/
 theorem intPtrAdd_part_conflict_ub {q : Ptr} {m m' m₂ : Mem} {v : Val} {fp : Footprint}
     (h : Red ctxA (.op (.intPtrAddAssign partL pE 4 .pointerToInt) longQT
       [.loc (.blk 0 0) [], .val (.ptr q) []]) m (.val v fp) m') (a b : Ast.Expr) (w : Int) :
