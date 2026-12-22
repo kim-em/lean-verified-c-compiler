@@ -379,7 +379,7 @@ milestone 9's PR 5 selects it (interim); so are the atomic operations,
 until docs/design/ATOMICS.md's PR A4 selects them (interim). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
-  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .vaArg .. => false
+  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => false
   | _ => true
 
 theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = false := by
@@ -387,15 +387,6 @@ theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = fal
 
 theorem isAtomic_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isAtomic = false := by
   cases i <;> simp_all [scaleOkB, IR.Instr.isAtomic]
-
-/-- Selection refuses `va_arg` until varargs-defs PR 2-ii
-(`IR.Instr.isVaArg`). -/
-theorem isVaArg_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isVaArg = false := by
-  cases i <;> simp_all [scaleOkB, IR.Instr.isVaArg]
-
-/-- So the flat bridge's exclusion holds (`Bridge.StaticInst`). -/
-theorem flatRefused_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.flatRefused = false := by
-  simp [IR.Instr.flatRefused, isAtomic_of_scaleOkB h, isVaArg_of_scaleOkB h]
 
 
 /-- What selection's correctness needs of an instruction: `scaleOkB`

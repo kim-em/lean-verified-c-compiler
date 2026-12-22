@@ -187,12 +187,12 @@ def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ => true
   | _ => false
 
-/-- The instruction is a varargs builtin (`vaStart`, `vaEnd`): since
-varargs-defs PR 1b-ii selection lowers each by its own fixed rule
-(`Rules.vaStartRule`, `vaEndRule`), and this tells them apart from the
-instructions tiled as ordinary ones. -/
+/-- The instruction is a varargs builtin (`vaStart`, `vaEnd`, `vaArg`):
+selection lowers each by its own fixed rule (`Rules.vaStartRule`,
+`vaEndRule` since varargs-defs PR 1b-ii, `vaArgRule` since PR 2-ii), and
+this tells them apart from the instructions tiled as ordinary ones. -/
 def Instr.isVa : Instr → Bool
-  | .vaStart _ | .vaEnd _ => true
+  | .vaStart _ | .vaEnd _ | .vaArg .. => true
   | _ => false
 
 /-- The instruction is a `va_arg` (`vaArg`), which the flat semantics and
