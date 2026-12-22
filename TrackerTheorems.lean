@@ -57,6 +57,9 @@ import TrackerTheorems.Logic.Observed
 import TrackerTheorems.Logic.Open
 import TrackerTheorems.Logic.Params
 import TrackerTheorems.Logic.Putchar
+import TrackerTheorems.Logic.OutWait
+import TrackerTheorems.Logic.Fmt
+import TrackerTheorems.Logic.OutCall
 import TrackerTheorems.Logic.PushedE
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Shape
