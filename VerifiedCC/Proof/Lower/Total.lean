@@ -495,14 +495,14 @@ theorem total {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fronte
   unfold lowerAt lowerKAt
   rw [sourceCheckAt_of he h3 h4]
   refine unit_ok h3 (fun g hg hk => bounds_noVol h2 hg hk) herase fun g hg _ => ?_
-  -- The slice refuses every common symbol (`slice_noCommon`), so no
-  -- common definition reaches `constCommonCheck`.
-  have hnc : g.isCommonDef = false := by
-    unfold GlobalVar.isCommonDef
+  -- The slice refuses a `const` common definition (`slice_noConstCommon`),
+  -- so `constCommonCheck` passes.
+  have hnc : (g.isCommonDef && C.constObj g.type) = false := by
     by_cases hd : g.status = .declaration
-    · rw [hd, show (DefStatus.declaration == DefStatus.tentative) = false from rfl]
+    · unfold GlobalVar.isCommonDef
+      rw [hd, show (DefStatus.declaration == DefStatus.tentative) = false from rfl]
       simp only [Bool.and_false, Bool.false_and]
-    · rw [SliceRefs.slice_noCommon h1 hg hd]; simp
+    · exact SliceRefs.slice_noConstCommon h1 hg hd
   simp [Lower.constCommonCheck, hnc]
 
 /-- The success half of `Lower.total`. -/

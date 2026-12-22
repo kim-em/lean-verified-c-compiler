@@ -3681,16 +3681,16 @@ enumerated-type guard and the twin check (`twinUnitsOK`) and their
 diagnoses (`enumProblem`, `twinProblem`), not `symOK` over every symbol
 again. -/
 theorem problem_core_once (progs : List LeanCFrontend.Ast.Program)
-    (h : CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true) :
+    (h : CLinkCheck.wfCore (CLinkCheck.linkedOf progs) = true) :
     CLinkCheck.problem progs =
-      if CLinkCheck.enumUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then
-        (if CLinkCheck.twinUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then none
-         else some (CLinkCheck.twinProblem { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }))
-      else some (CLinkCheck.enumProblem { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }) := by
+      if CLinkCheck.enumUnitsOK (CLinkCheck.linkedOf progs) then
+        (if CLinkCheck.twinUnitsOK (CLinkCheck.linkedOf progs) then none
+         else some (CLinkCheck.twinProblem (CLinkCheck.linkedOf progs)))
+      else some (CLinkCheck.enumProblem (CLinkCheck.linkedOf progs)) := by
   simp only [CLinkCheck.wfCore] at h
   simp only [CLinkCheck.problem, CLinkCheck.wfCheckWith, h, Bool.true_and]
-  cases he : CLinkCheck.enumUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } <;>
-    cases ht : CLinkCheck.twinUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } <;> simp
+  cases he : CLinkCheck.enumUnitsOK (CLinkCheck.linkedOf progs) <;>
+    cases ht : CLinkCheck.twinUnitsOK (CLinkCheck.linkedOf progs) <;> simp
 
 /-- The intake's side of it (`Slice.checkLinkReach`): a function the unit
 only declares, never calls, is left to the link check; called, or

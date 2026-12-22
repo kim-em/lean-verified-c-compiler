@@ -392,21 +392,29 @@ as two common `volatile int c;`, may satisfy it. Tests:
 `tests/lean/StructsTests.lean`. #979 records the exact comparison that
 would lift the limit.
 
-**Refused by the lowering: a `const` common definition** (#1077,
-`lower.const-common`). `Lower.constCommonCheck` refuses a common
-definition (a tentative definition under `-fcommon` or the `common`
-attribute, `GlobalVar.isCommonDef`) whose type is `const`, as
-`const int x __attribute__((common));`. Its lowered read-only flag is a
-declaration's (the object may be a foreign read-only definition's), while
-the symbol's startup block, its own or another unit's definition's, may
-have bits C lets a store change (a type `constCovered` does not accept in
-the defining unit, which may differ from the common's unit). GCC's
-default is `-fno-common` (since GCC 10). Today the slice refuses every
-common (`slice.global`), so the refusal shows once the intake admits
-commons; that lift (#1077's stage 4c-3) moves it into
-`Slice.checkGlobal`, so that `-fsyntax-only` agrees and the totality
-statement keeps holding. Pending test:
-`tests/intake/reject-pending/const-common.c`.
+**Refused: a `const` common definition** (#1077,
+`slice.const-common`). `Slice.checkGlobal` refuses a common definition
+(a tentative definition under `-fcommon` or the `common` attribute,
+`GlobalVar.isCommonDef`) whose type is `const`, as
+`const int x __attribute__((common));`. Its lowered read-only flag
+would be a declaration's (the object may be a foreign read-only
+definition's), while the symbol's startup block, its own or another
+unit's definition's, may have bits C lets a store change. The lowering
+keeps the same refusal (`Lower.constCommonCheck`, `lower.const-common`)
+as a guard. GCC's default is `-fno-common` (since GCC 10). Test:
+`tests/intake/reject/const-common.c`.
+
+**Refused by the linked-image check: a foreign override of a common of
+ours** (#1077, `ImageCommons.overrideProblems`, reported as
+`commonProvider`). A link in which a foreign object (a library, or an
+object `lean-cc` did not compile) strongly defines a name one of our
+units leaves common is refused: the statements read the source as the
+link resolves it (`Main.srcAt`), in which such a common is a
+declaration, and the interface the driver passes is that of the units
+with no common overridden. Computing the overridden set from the
+checked link would lift the limit. WinQuake, built as the tracker
+builds it, has none: no global definition in glibc 2.34's libc, libm or
+startup objects of any of its 608 common names.
 
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU

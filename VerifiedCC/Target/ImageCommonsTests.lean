@@ -456,20 +456,25 @@ def strongFile (size : Nat := 4) (type : Nat := 1) : Elf.File :=
 def strongRaw (size : Nat := 4) : RawImage :=
   cRaw { name := "x", value := 0x403000, size, func := false, obj := true }
 
-/-- **A sized strong foreign winner is accepted** (case 2), its model
-definition the witnessed row (`L.providerDef`); an unsized one is
+/-- **A sized strong foreign winner passes the evidence** (case 2), its
+model definition the witnessed row (`L.providerDef`), and is then
+refused as an override of our common (`overrideProblems`, reported as
+`commonProvider`, 4c-3's completeness limit); an unsized one is
 refused with its own diagnostic (case 4); a function winning our object
 common is refused (`commonProviderKind`); the image symbol away from
 the placed row is refused (`commonProvider`). -/
 theorem regular_winner : True := by
-  run_tac (expectEq (tags (run (strongWit) (f := strongFile) (R := strongRaw))) [])
+  run_tac (expectEq (tags (run (strongWit) (f := strongFile) (R := strongRaw))) ["commonProvider"])
+  run_tac (expectEq ((run (strongWit) (f := strongFile) (R := strongRaw)).map toString)
+    ["common x: its regular provider: a foreign regular definition overrides a common of ours, which the check refuses (docs/COMPLETENESS.md)"])
   run_tac (expectEq (tags (run (strongWit 0) (f := strongFile 0) (R := strongRaw 0))) ["commonProviderUnsized"])
   run_tac (expectEq (tags (run (strongWit 4 2) (f := strongFile 4 2) (R := strongRaw))) ["commonProviderKind"])
   run_tac (expectEq (tags (run (strongWit) (f := cFile { xSym with value := 0x403004, shndx := 2 }) (R := strongRaw)))
       ["commonProvider"])
   trivial
 
-/-- **A final `STT_COMMON` row is accepted** (cases 18 and 21, P5):
+/-- **A final `STT_COMMON` row passes the evidence** (cases 18 and 21, P5;
+a regular foreign winner is then refused as an override, `overrideProblems`):
 `x`'s final row of type `STT_COMMON` is read as an object's, by #1102's
 kind rule (`sameKind`), for the common allocation and for a regular
 `STT_OBJECT` winner alike; the reader's row is the object `cRaw` gives,
@@ -477,18 +482,19 @@ as `Elf.objType` makes it. A final row of another kind, `STT_TLS` or
 `STT_FUNC`, is still refused (`commonRow`). -/
 theorem stt_common_row : True := by
   run_tac (expectEq (tags (run (f := cFile { xSym with type := 5 }))) [])
-  run_tac (expectEq (tags (run (strongWit) (f := strongFile 4 5) (R := strongRaw))) [])
+  run_tac (expectEq (tags (run (strongWit) (f := strongFile 4 5) (R := strongRaw))) ["commonProvider"])
   run_tac (expectEq (tags (run (f := cFile { xSym with type := 6 }))) ["commonRow"])
   run_tac (expectEq (tags (run (f := cFile { xSym with type := 2 }))) ["commonRow"])
   trivial
 
 /-- **An untyped sized winner** (P2-1, probe P23): `b.o`'s strong `x`
 without `.type` (`STT_NOTYPE`) in its `.data` preempts our common, and
-GNU ld writes the final row `STT_OBJECT`: accepted (`winnerOutType`). A
+GNU ld writes the final row `STT_OBJECT`: it passes the evidence
+(`winnerOutType`), and is then refused as an override (`overrideProblems`). A
 final `STT_NOTYPE` row there is not what GNU ld writes, and is refused
 (`commonRow`). -/
 theorem untyped_winner : True := by
-  run_tac (expectEq (tags (run (strongWit 4 Elf.STT_NOTYPE) (f := strongFile 4 Elf.STT_OBJECT) (R := strongRaw))) [])
+  run_tac (expectEq (tags (run (strongWit 4 Elf.STT_NOTYPE) (f := strongFile 4 Elf.STT_OBJECT) (R := strongRaw))) ["commonProvider"])
   run_tac (expectEq (tags (run (strongWit 4 Elf.STT_NOTYPE) (f := strongFile 4 Elf.STT_NOTYPE) (R := strongRaw)))
       ["commonRow"])
   trivial
@@ -543,15 +549,16 @@ def pairView (strongFirst : Bool) : Option (Nat × Nat × Option Nat × Nat × O
   | .error _ => none
 
 /-- **The winner is selected by its `InputDefId`, not its name**: in
-both orders of `b.o`'s weak and strong rows the image is accepted, and
+both orders of `b.o`'s weak and strong rows the image passes the
+evidence (and is then refused as an override, `overrideProblems`), and
 the selected row is the strong one, its `nth` and raw index following
 it, of 8 bytes, in component 1; the piece at `0x403008` is component
 1's and the lower piece at `0x403000` component 2's. With `d.o`'s
 section moved to overlap the winner's, the evidence extents overlap and
 the refusal names both sections. -/
 theorem provider_identity : True := by
-  run_tac (expectEq (tags (run (pairWit false) (f := pairFile) (R := pairRaw))) [])
-  run_tac (expectEq (tags (run (pairWit true) (f := pairFile) (R := pairRaw))) [])
+  run_tac (expectEq (tags (run (pairWit false) (f := pairFile) (R := pairRaw))) ["commonProvider"])
+  run_tac (expectEq (tags (run (pairWit true) (f := pairFile) (R := pairRaw))) ["commonProvider"])
   run_tac (expectEq (pairView false) (some (1, 1, some 2, 8, some (some 2), some (some 1))))
   run_tac (expectEq (pairView true) (some (1, 0, some 1, 8, some (some 2), some (some 1))))
   run_tac (expectEq (run (pairWit false 0x40300c) (f := pairFile) (R := pairRaw))

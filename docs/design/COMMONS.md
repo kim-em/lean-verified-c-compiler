@@ -1329,8 +1329,11 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    (`lower.const-common`, `Lower.constCommonCheck`, docs/COMPLETENESS.md):
    its lowered read-only flag is a declaration's, which a writable
    definition of the symbol elsewhere contradicts; the intake lift
-   (stage 4c-3) moves the refusal into `Slice.checkGlobal` when it lifts
-   `slice.global`. Not carried: the weak-`.bss` emission,
+   (stage 4c-3) moved the refusal into `Slice.checkGlobal`
+   (`slice.const-common`) when it lifted `slice.global`, the lowering's
+   check kept as a guard. Stage 4c-3 also refuses, in the linked-image
+   check, a foreign regular definition of one of our common names
+   (`ImageCommons.overrideProblems`, docs/COMPLETENESS.md). Not carried: the weak-`.bss` emission,
    `SymDef.common`, `commonForeign`, the #1054 `globalKind` rule, the
    option (a) commit 7b7a23d51. Test obligations: #1077.
 5. **Driver** (#1055, restacked onto PR 4). The flags as frontend

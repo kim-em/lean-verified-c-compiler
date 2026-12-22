@@ -615,10 +615,14 @@ theorem linkage_defined {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Func
       revert hl; cases f.linkage <;> decide
 
 open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty) in
-/-- **The slice has no common symbol**: an object a unit in the slice
-defines is not common (`Slice.checkGlobal` refuses one, `slice.global`). -/
-theorem slice_noCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
-    (hd : g.status ≠ .declaration) : g.common = false := by
+
+open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty) in
+/-- **The slice has no `const` common definition**: an object a unit in
+the slice defines is not a common definition of a `const` type
+(`Slice.checkGlobal` refuses one, `slice.const-common`). -/
+theorem slice_noConstCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar}
+    (hg : g ∈ p.globals.toList) (hd : g.status ≠ .declaration) :
+    (g.isCommonDef && VerifiedCC.C.constObj g.type) = false := by
   have hdf := (check_parts h).1
   unfold defsOf at hdf
   rw [rej_append, isEmpty_append] at hdf
@@ -633,7 +637,7 @@ theorem slice_noCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Globa
   simp only [hd', Bool.false_eq_true, ite_false] at this
   unfold checkGlobal at this
   simp only [rej_append, isEmpty_append] at this
-  cases hc : g.common
+  cases hc : (g.isCommonDef && VerifiedCC.C.constObj g.type)
   · rfl
   · simp [hc, reject] at this
 
