@@ -399,7 +399,7 @@ a continuation not in an `asm` (`NotAsm`), its designator resolving to
 `bf`, whose arguments have the pure values `vs` (`argVals`), every
 execution reaches the call ready to be made, its arguments' values
 `vs`, the memory unchanged. -/
-theorem exec_callN {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {m : Mem} {r : VarRef}
+theorem exec_callN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef}
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
     {ty : QualType} {cat : ValueCat} {l : SrcPos} {bf : BlockId} {c : ExprCont} {kk : Cont} {stk : List Frame}
     {vs : List Val}
@@ -421,8 +421,11 @@ theorem exec_callN {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a 
       intro fn args fty' gen' ty' kids x e' hp hd _
       obtain ⟨-, he⟩ := hk.call_pos hv hp hd
       exact absurd he hrd
+    have hpre : PreOK L E log k a m := by
+      intro _ _ _ _ _ kids _ _ _ _ _ _ _ _ _ _ hp hvs
+      exact absurd (hk.call_pos hv hp (valsOf_done hvs)).2 hrd
     have hcls := fun {l s} (hs : Step L E log (.expr k c kk a stk m) l s) =>
-      step_calls hx.plug hx.plugRet hnc hk.done hc hcs hs
+      step_callsP hpre hx.plug hx.plugRet hnc hk.done hc hcs hs
     rcases hk.progress hv with ⟨r₀, x, k', hp₀, hbi, hr₀⟩ | he
     · refine .step ⟨_, .exprStep hnc (by unfold PlugRed; simp only [hbi]; exact hp₀) hr₀⟩ (fun l s hs => ?_)
         fun s hs => ?_
