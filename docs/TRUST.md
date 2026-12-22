@@ -4694,14 +4694,17 @@ compiler or its checks establishes:
 - **The proofs and the environment's admission.** The specifications'
   proofs, that static initialisers are defined under the image's
   placement, and that the environment calls in only as the
-  specifications allow: at every call in its contract permits, the
-  precondition and scalar admission condition of each specified symbol
-  the call names hold, and every call in from the top level names a
-  symbol with a specification (`Admits`). A callback to a function with
+  specifications allow: at every call in its contract permits in some
+  outcome of its operations (whether or not its arguments then decode),
+  the precondition of each specified symbol the call names, which reads
+  the waiting configuration's views from before those operations, and
+  its scalar admission condition hold, and every permitted call in from
+  the top level names a symbol with a specification (`Admits`). A callback to a function with
   no specification is allowed. The invariant-relative form also asks
   that the invariant holds of the startup memory and that the
-  environment keeps it between the units' yields and their next entry
-  (`EnvKeeps`), and it requires every entry to be specified: every call
+  environment keeps it (`EnvKeeps`: on its labelled steps from a waiting
+  configuration to a waiting configuration, and in every outcome of the
+  operations of a call in permitted in at least one outcome), and it requires every entry to be specified: every call
   in the contract permits, a callback included, names a symbol with a
   specification (`EntriesSpecified`). A proof keeps the invariant at
   every yield inside its invocation, nested callbacks' yields included,
@@ -4714,8 +4717,10 @@ compiler or its checks establishes:
   judged in the memory before the operations, since there is no memory
   after them, has operations with no outcome in
   memory (no `C.Mem.EnvOps` outcome, but a placement failure,
-  `C.Mem.EnvPlaceFail`: for example, a read that would reveal a block at an
-  address no consistent placement allows), the C semantics makes that
+  `C.Mem.EnvPlaceFail`: the exposure a read asks for, or the sharing
+  closure after it, has no consistent placement; a read that only asks
+  for a byte disagreeing with memory is no placement failure), the C
+  semantics makes that
   step undefined behaviour (`C.Step.envPlaceUB`; restriction 1 (b),
   docs/C-SEMANTICS.md). A function specification excuses it, as
   the environment's fault, but the safe-program corollary does not. So
@@ -4723,18 +4728,19 @@ compiler or its checks establishes:
   that matches the image, reaches such a response. In plain words: the
   environment only does things that fit in memory alongside the
   program's own objects.
-- **Nothing is claimed about the environment's activity after its last
-  return** (restriction 10, docs/C-SEMANTICS.md; *What the traces
-  cover*, `Correctness.lean`). With no call pending, a trace event
+
+One limit of coverage, not a premise: **nothing is claimed about the
+environment's activity after its last return** (restriction 10,
+docs/C-SEMANTICS.md; *What the traces cover*, `Correctness.lean`). With no call pending, a trace event
   records the environment's successful memory operations only when it
-  next calls in, exits or aborts. What the environment successfully
-  reads or writes with no call pending, after the units last return to
-  it, with no later call in, `exit` or `abort`, appears in no trace (an
-  attempt the semantics classifies as a violation is recorded on the
-  violation's trace), and the
-  guarantee says nothing about it. In plain words: a consumer that relies
-  on what foreign code does with shared memory after the final return
-  must establish it separately, outside this guarantee.
+next calls in, exits or aborts. What the environment successfully
+reads or writes with no call pending, after the units last return to
+it, with no later call in, `exit` or `abort`, appears in no trace (an
+attempt the semantics classifies as a violation is recorded on the
+violation's trace), and the guarantee says nothing about it; it still
+covers the earlier returns and their snapshots. In plain words: a
+consumer that relies on what foreign code does with shared memory after
+the final return must establish it separately, outside this guarantee.
 
 The guarantee itself (`ImageGuarantee`, its module documentation) says
 nothing once the environment has broken its contract (case (A)),

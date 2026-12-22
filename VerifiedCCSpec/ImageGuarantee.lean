@@ -60,8 +60,9 @@ state `c₀` that matches the image (`ImageStart`):
     that call in: the machine's continuation from the call in is
     related to the source's from `c`.
 
-So a machine call in to `sym` that the environment makes without a
-violation first has a source witness for its entry, and the machine's
+So a machine call in whose related source entry names a symbol `sym`
+with a specification in `specs`, made without a violation first, has a
+source witness for its entry, and the machine's
 continuation is the witness's: a return of the machine that the match
 reaches (`PermitsBy` matches only up to a later violation, if the
 environment breaks its contract during the call) is related to a
@@ -103,9 +104,10 @@ well-formedness, `Open.LinkLoaded` and footprint coverage), the intake
 invariant-relative form, for proofs `C.CImplementsFrom` relative to an
 invariant `Inv`: in place of (a) it takes those proofs, that `Inv` holds
 of every pinned startup memory matching the image, that the environment
-keeps it (`EnvKeeps`: its steps from a waiting configuration, and the
-operations of a call in that its contract permits in some outcome, keep
-`Inv`), and that every entry is specified (`EntriesSpecified`: every
+keeps it (`EnvKeeps`: its labelled steps from a waiting configuration
+to a waiting configuration keep `Inv`, and every outcome of the
+operations of a call in that its contract permits in some outcome
+satisfies it), and that every entry is specified (`EntriesSpecified`: every
 permitted call in, a callback included, names a symbol with a
 specification). `C.KeepsInv`, which the proofs give, covers a proved
 invocation's yields and its own return; an unproved callback's return
@@ -198,7 +200,7 @@ def PermittedCallIn (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Li
 /-- **Premise (c), admission**: every permitted call in
 (`PermittedCallIn`) meets the precondition and the scalar admission
 condition (`C.CallAdmits`) of each specification whose symbol it names
-at its address (`C.SymAddr`); and one at the top level (no call
+at its address (`C.SymAddr`); and every one at the top level (no call
 pending) names a symbol with a specification. -/
 def Admits (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Link.Linked) (s₀ : MachineState)
     (specs : C.Sym → Option C.CallSpec) : Prop :=
@@ -266,7 +268,9 @@ def EntriesSpecified (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : L
 statement**: as `ToImageStatement`, for proofs `C.CImplementsFrom`
 relative to the invariant `Inv`, which every pinned startup memory
 matching the image satisfies and the environment keeps (`EnvKeeps`),
-where every entry into the image is specified (`EntriesSpecified`). -/
+where every contract-permitted source call in from a reachable waiting
+configuration, callbacks included, names a symbol with a specification
+(`EntriesSpecified`). -/
 def ToImageFromStatement (compile : Compiler) : Prop :=
   ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState)

@@ -196,6 +196,13 @@ theorem source_premises (A : Nat → Prop) (L : Link.Linked) (s₀ : MachineStat
 
 /-! ### Case (B) gives the specification at the machine -/
 
+/-- `prependBeh` on a reactive behaviour: the prefix's events come first,
+the stream's from index `p.length` (its last prefix index and the first
+of the stream). -/
+theorem prependBeh_react_at : ∃ f, prependBeh [7, 8] (Beh.react (fun i => i + 100 : Nat → Nat)) = .react f ∧
+    f 0 = 7 ∧ f 1 = 8 ∧ f 2 = 100 ∧ f 3 = 101 :=
+  ⟨_, rfl, rfl, rfl, rfl, rfl⟩
+
 theorem chop_append {α ε : Type} {R : α → List ε → Prop} {a a' : List α} {b b' : List ε}
     (h : Chop R a b) (h' : Chop R a' b') : Chop R (a ++ a') (b ++ b') := by
   induction h with
@@ -507,10 +514,11 @@ theorem args_of_shape {vs : List C.AbiVal} {d : MachineData} {top : Nat} (ha : A
   | [], hs => simp at hs
   | _ :: _ :: _, hs => simp at hs
 
-/-- From `lffi_xor`'s waiting configuration, no silent execution, and no
-execution through one call in `ev` at 64 with no operations whose
-arguments are where the psABI puts them, or one uncovered call in at 64,
-reaches the environment's violation. -/
+/-- From `lffi_xor`'s waiting configuration, no execution whose trace is
+the one event `ev` (silent steps around it included), a call in at 64
+with no operations whose arguments are where the psABI puts them or an
+uncovered call in at 64, reaches the environment's violation. A silent
+execution alone is `silent_wait`'s. -/
 theorem no_violation_one {ev : Event} {c : State × List Event}
     (hev : (∃ vs lo w, ev = .callIn 64 vs [] lo w ∧ ∃ d top, Abi.ArgsInAt vs d top) ∨ ev = .callInUncovered 64 [])
     (h : Star (C.openLTS LX EnvSpec.any) (.wait [] m0, []) [ev] c) : c.1 ≠ .envWrong := by
