@@ -331,7 +331,7 @@ theorem ovfCode_atoms (n : Nat) (es : List AExpr) (wk sk rk ep al) : Atoms (Over
 mutual
 theorem lowR_atoms {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r n' → Atoms code
   | .intConst _ | .sizeofType _ | .alignofType _ => .nil
-  | .load h _ _ => (lowL_atoms h).append (.instr _)
+  | .load h _ _ _ => (lowL_atoms h).append (.instr _)
   | .arrayDecay h | .funDecay h => lowL_atoms h
   | .toVoid h | .nullPtr h _ | .nullKeep h | .ptrPtr h => lowR_atoms h
   | .ptrToInt h _ => (lowR_atoms h).append (.instr _)
@@ -359,7 +359,7 @@ theorem lowR_atoms {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
   | .condVal _ ha hc _ _ _ => ((lowR_atoms ha).append (condR_atoms hc)).append (.ite _ _ _)
   | .comma ha hb => (lowR_atoms ha).append (lowR_atoms hb)
   | .addrOf h => lowL_atoms h
-  | .assign hl _ hr _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (.instr _)
+  | .assign hl _ hr _ _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (.instr _)
   | .assignAgg _ _ hl he _ => ((lowL_atoms hl).append (lowL_atoms he)).append (.instr _)
   | .compound hl hr _ _ _ _ _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (by rfl)
   | .ptrCompound hl hr _ hx =>
