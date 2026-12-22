@@ -157,21 +157,13 @@ theorem vload_volStep {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qual
       cases t with
       | flt f => simp [volOk] at hk
       | ptr =>
-        simp only [readKind, hacc, Cfg.chunkOf] at hl
-        exact .other (fun s h => by cases h) hl
+        simp only [readKind, hacc, Cfg.chunkOf, C.Chunk.picks, C.Chunk.wide] at hl
+        exact .other (fun s h => by cases h) hl (fun h => by simp [C.Chunk.wide, Cfg.chunkOf] at h)
       | int w s =>
         simp only [Cfg.chunkOf] at hl hacc ⊢
-        by_cases hw : w.bytes = 1
-        · simp only [readKind, hacc, hw] at hl ⊢; exact hl
-        · have hc : ∀ s', C.Chunk.int w.bytes s ≠ .int 1 s' := fun s' h => hw (by injection h)
-          have hpl : readKind L.target e.ty = .plain := by
-            simp only [readKind, hacc]
-            split
-            · rename_i sg _ h; simp only [Option.some.injEq, Prod.mk.injEq] at h; exact absurd h.1 (hc sg)
-            · rename_i h; simp at h
-            · rfl
-          rw [hpl] at hl
-          exact .other hc hl
+        have hch : readKind L.target e.ty = .char := by
+          cases w <;> simp [readKind, hacc, C.Chunk.picks, Bits.bytes, Bits.n]
+        rw [hch] at hl; exact hl
     refine ⟨b, off, m₁, v, base, m₂, bits, hlv, hr, hvv, rfl, rfl, fun hd hwc => ?_⟩
     exact .load hv hacc hlv hwc hr (volAbi_of_volVal hs hk hvv hd)
 
@@ -329,9 +321,9 @@ theorem vload_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType
   refine .inr ?_
   obtain ⟨m₃, hfix, hdet⟩ := CStep.loadV_placed hw hpos hlv
   refine volUB_load (m₃ := m₃) hv hacc (volOk_notCplx hs hk) ?_ fun b' off' m₁' v' m₄ base' m₅ av hl hwc hr' ha => ?_
-  · rcases hfix with hmore | ⟨s, y, hc, hres, hpick⟩
+  · rcases hfix with hmore | ⟨m₀, xs, hmore, hpc, hsz, hres, hpick⟩
     · exact .reveal hmore
-    · exact .pick .refl ⟨e.ty, q, s, al, rfl, hc ▸ hacc, hres⟩ hpick
+    · exact .pick hmore ⟨e.ty, q, _, al, rfl, hacc, hpc, hsz, hsz ▸ hres⟩ hpick
   · obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl
     rw [← Frontend.MemberReprFacts.MemberRepr_congr (CStep.fixed_ty hfix _)] at hwc
     exact hok ⟨(reveal_volDef hr _ _).2 ((reveal_volDef hr' _ _).1 (volVal_of_volAbi hs hk ha).1), hwc⟩
@@ -394,7 +386,7 @@ theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qua
         (.val v (fp ++ [⟨false, b, off, C.Chunk.bool.size, false, false, C.MemberRepr m b off e,
           C.touchKind .bool e⟩])) m') ∨
       VolUBAt L (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m := by
-  have hf : readKind L.target e.ty = .plain := by unfold readKind; rw [hacc]
+  have hf : readKind L.target e.ty = .plain := by unfold readKind; rw [hacc]; rfl
   have hk : volOk (.int .b8 false) (readKind L.target e.ty) = true := by rw [hf]; rfl
   rw [hf] at h
   cases h with
@@ -411,6 +403,7 @@ theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qua
       refine volUB_load (m₃ := CStep.fillAddr m m₁) hv hacc (volOk_notCplx hs hk) (.reveal hmore)
         fun b' off' m₁' v' m₄ base' m₅ av hl' hwc hr' ha => ?_
       cases hl' with
+      | wide hwd => simp [C.Chunk.wide] at hwd
       | other _ hl' =>
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ (load_bool_int hl')
         rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
@@ -420,7 +413,7 @@ theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qua
     · by_cases hok : VolDef m₂ (.int .b8 false) v ∧ ¬ C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false,
           false, C.MemberRepr m b off e, C.touchKind .bool e⟩
       · exact .inl ⟨v, b, off, rfl,
-          .load hv hacc (.other (by simp) hbool) hok.2 hr (volAbi_of_volVal hs hk hvv hok.1)⟩
+          .load hv hacc (.other (by simp) hbool (fun h => by simp [C.Chunk.wide] at h)) hok.2 hr (volAbi_of_volVal hs hk hvv hok.1)⟩
       · exact .inr (hub (fun _ hd hc => hok ⟨hd, hc⟩) fun _ _ _ => hbool)
     · have hno : ∀ {m₀ : C.Mem}, ¬ m₀.Load .bool al q b off m₁ (.int y.toNat) := fun hb' => by
         rcases load_bool_val hb' with h₀ | ⟨z, hz, hz'⟩
