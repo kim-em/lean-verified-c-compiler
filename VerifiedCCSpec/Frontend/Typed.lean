@@ -489,6 +489,7 @@ def fltNode (ty : QualType) : ExprNode → Bool
   | .assign l _ => isFlt l
   | .compoundAssign _ _ _ _ ct _ _ _ => (QualType.flt? ct).isSome
   | .incDec _ _ l _ _ _ => isFlt l
+  | .vaArg _ => (QualType.flt? ty).isSome
   | _ => false
 
 mutual
@@ -541,6 +542,9 @@ def nodeF (X : Ctx) (ty : QualType) : ExprNode → (vla : Bool := false) → (vo
       fltOf r == QualType.flt? ct && sameVal ty l.ty vo && c₁ == .usualArith && c₂ == .assign
   | .incDec _ _ l k ct _, vl, vo => lvalue X l true vl vo && isFlt l && QualType.flt? ct == fltOf l &&
       fltArithOk k (fltOf l) && QualType.flt? ty == fltOf l
+  -- `va_arg(ap, double)` (`C.Red.vaArgSse`, `C.Red.vaArgSseOvf`): its
+  -- operand a pointer of the slice (`Slice.checkVaUses` restricts it).
+  | .vaArg e, vl, vo => expr X e true vl vo && isPtr e vo && QualType.flt? ty == some .double
   | _, _, _ => false
 
 def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
@@ -677,6 +681,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- pointer of the slice (`Slice.checkVaUses` restricts its form).
   | .builtin .vaStart ⟨[e]⟩ _ _, fl, vl, vo | .builtin .vaEnd ⟨[e]⟩ _ _, fl, vl, vo =>
       expr X e fl vl vo && isPtr e vo && isVoidTy ty
+  -- `va_arg(ap, T)` (`C.Red.vaArgReg`, `C.Red.vaArgOvf`) of an integer
+  -- or pointer type of the slice that `Slice.vaArgTyOk` admits; its
+  -- operand a pointer of the slice (`Slice.checkVaUses` restricts it).
+  | .vaArg e, fl, vl, vo => expr X e fl vl vo && isPtr e vo &&
+      ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty)).isSome && Slice.vaArgTyOk ty.ty
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ _ _, fl, vl, vo => expr X e fl vl vo && bitBuiltinOk b (tyOf e vo) ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty))
