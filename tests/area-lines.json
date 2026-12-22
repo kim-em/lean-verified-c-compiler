@@ -826,7 +826,7 @@
   ]
  },
  "tests/build-systems/lib.sh": {
-  "digest": "9f1a2ebd335feb8275f29d667bd46db2b8af883cf56203d1bc87e9688610dc40",
+  "digest": "51d153ce01013a715eca79232caaaa63ca1294dc11bb54f0d6bd0c1890998fb9",
   "none": [
    "# Helpers of tests/build-systems/run.sh, sourced by it and by",
    "# tests/build-systems/selftest.sh (which tests them). The caller sets",
@@ -850,7 +850,8 @@
    "# tests/MANIFEST selects for REL (a pinned input the build must not",
    "want=$(awk -v p=\"$3\" '$1 == \"select:\" && $3 == p {print $2}' \"$root/tests/MANIFEST\" | head -1)",
    "# removed: run.sh and selftest.sh call it before their completion trailer",
-   "# finish_results NAME OUTDIR: the end of run.sh and selftest.sh: the logs"
+   "# finish_results NAME OUTDIR: the end of run.sh and selftest.sh: the logs",
+   "# failure, not a skip: nightly.yml's long job requires both (toy alone is a"
   ],
   "script:bench/fetch.sh": [
    "BENCH_CACHE=\"$2\" BENCH_MANIFEST=\"$root/tests/MANIFEST\" \"$root/bench/fetch.sh\" --verify-only --kind=tool \"$1\""
@@ -860,7 +861,7 @@
   ]
  },
  "tests/build-systems/run.sh": {
-  "digest": "9ecd5392da31a68a8ef9439ce51a6e844a23e7d0d9322acd257f8861739257ac",
+  "digest": "df872e8b85e8ca96c8502d41cd1a03e7b2da988062647877726dcb089ff3bb1c",
   "none": [
    "# Real builds with CC=lean-cc (PLAN.md, milestone 5; docs/TESTING.md,",
    "#        lean-cc's objects (docs/DRIVER.md, *Checking separate links*),",
@@ -939,7 +940,8 @@
    "objects_by_lean inih \"$d/lean\" $(( brc == 0 ? 1 : 0 )) \"$inv_cfg\" \"$LEANCC_INVOCATIONS\"",
    "tool_logs_ok inih \"$d/lean\" \"$d/lean-setup.log\" \"$d/lean-build.log\"",
    "# The completion trailer tests/run.sh checks (#773): each result line adds",
-   "# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the"
+   "# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the",
+   "#     tool or the cache missing) is a failure, not a skip (nightly.yml's"
   ],
   "script:tests/build-systems/lean-cc-wrap.sh target:lean-cc": [
    "(cd \"$ldir\" && timeout 1800 make check > rebuild.log 2>&1) || fail \"autoconf: make check after mini.h changed: $(tail -3 \"$ldir/rebuild.log\")\"",
@@ -969,7 +971,7 @@
   ]
  },
  "tests/build-systems/selftest.sh": {
-  "digest": "e1368d63a3b2ffe993a68786e39ab037ee836cbf3a3378950c1cc21f651104d0",
+  "digest": "c84d79b2918d401c22c09b46fd387ea57e187cd4ba0b2253b6a056463f47de28",
   "none": [
    "# Self-tests of the build-system harness (tests/build-systems/run.sh and",
    "# lib.sh, and lean-cc-wrap.sh), run by tests/run.sh: the regression",
@@ -1029,7 +1031,8 @@
    "[ \"$rc\" -ne 0 ] && [ \"$(grep -c '^FAIL .*required' \"$out/r2.log\")\" -eq 3 ] && [ \"$(grep -c '^SKIP ' \"$out/r2.log\")\" -eq 3 ] \\\n&& ok \"run.sh: BUILD_SYSTEMS_REQUIRE=toy fails the three toy projects when they do not run\" \\\n|| bad \"run.sh: REQUIRE=toy: exit $rc, $(grep -c '^FAIL' \"$out/r2.log\") failures\"",
    "[ \"$rc\" -ne 0 ] && [ \"$(grep -c '^FAIL .*required' \"$out/r3.log\")\" -eq 3 ] \\\n&& ok \"run.sh: BUILD_SYSTEMS_REQUIRE=real fails the pinned projects when they are not fetched\" \\\n|| bad \"run.sh: REQUIRE=real: exit $rc: $(grep '^FAIL\\|^SKIP' \"$out/r3.log\" | head -3 | tr '\\n' ' ')\"",
    "# The completion trailer tests/run.sh checks (#773): each result line adds",
-   "# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the"
+   "# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the",
+   "# The caller's requirements (nightly.yml's long job sets them) are for"
   ],
   "script:tests/build-systems/lean-cc-wrap.sh target:lean-cc": [
    "inv emptyout; \"$wrap\" -c \"$out/empty.c\" -o \"$out/empty.o\" 2>/dev/null && grep -q . \"$I\"/inv.*.out \\\n&& ok \"lean-cc-wrap.sh accepts lean-cc's empty object (a unit that defines nothing)\" || bad \"lean-cc-wrap.sh refused lean-cc's empty object\""
@@ -1343,7 +1346,7 @@
   ]
  },
  "tests/difftest/harness_test.py": {
-  "digest": "45f6f363b8c6cdda5520fdced8d4c2d7b7231902b419ae4a9949436d5eb20ba0",
+  "digest": "6f57f9661305e97c1763659146c9f8f9a8f1f1e362d9961a854b328aa306ad18",
   "lean:Driver/CUnit.lean": [
    "cunit_src = open(os.path.join(drv, \"CUnit.lean\")).read()"
   ],
@@ -1388,7 +1391,8 @@
    "nresults = 0  # the result lines printed, for the completion trailer tests/difftest/quick.sh checks (#773)",
    "cases = [\n([f\"lean-cc: {P}:2:12: {BOOL}\", SUM], \"out\",\n\"lean-cc's own refusal (a reason line, then its summary) is a rejection\"),\n([f\"lean-cc: {P}:2: {REM}\", SUM], \"out\", \"a refusal at a position with no column is a rejection\"),\n*[([f\"lean-cc: {P}:3:25: {m}\", SUM], \"out\", \"a refusal of a GNU fold (issue #980) is a rejection\")\nfor m in H.GNU_FOLD_MSGS],\n([f\"lean-cc: {P}: {OVER}\", SUM], \"out\", \"an overflow refusal located by the input's path is a rejection\"),\n([f\"lean-cc: {P}: {OVER_SYS}\", SUM], \"out\", \"an overflow refusal with its position is a rejection\"),\n([f\"lean-cc: {P}: {INCOMPLETE}\", SUM], \"out\", \"an incomplete overflow check is a rejection\"),\n([f\"lean-cc: {P}: {THR}\", SUM], \"out\", \"the refusal of <threads.h> in a C99 unit is a rejection\"),\n([f\"{P}:1:2: warning: thr-warn [cpp.warning]\", f\"lean-cc: {P}: {THR}\", SUM], \"out\",\n\"the <threads.h> refusal after the frontend's warnings is a rejection\"),\n([f\"lean-cc: {P}: {THR}; more\", SUM], \"error\", \"the <threads.h> refusal with text appended is no rejection\"),\n([f\"{P}:1:1: {WARN}\", f\"lean-cc: {P}:2:12: {REM}\", SUM], \"out\",\n\"a subset refusal after the frontend's warnings is a rejection\"),\n([f\"{P}:1:9: warning: cannot run until input is ready [pragma.message]\", f\"lean-cc: {P}:2:12: {REM}\", SUM],\n\"out\", \"a failure-like phrase in a warning does not stop a subset refusal\"),\n([f\"lean-cc: internal compiler error.c:60:13: {REM}\", SUM], \"out\",\n\"a subset refusal at a #line name holding a driver failure's words is a rejection\"),\n([f\"lean-cc: cannot run.c:42:15: {REM}\", SUM], \"out\",\n\"a subset refusal located by a #line name holding a failure-like phrase is a rejection\"),\n([f\"lean-cc: {P}.inc:3:9: {REM}\", SUM], \"out\",\n\"a subset refusal in an included file whose name starts with the input's is a rejection\"),\n([f\":17:1: {WARN}\", f\"lean-cc: {P}:2:12: {REM}\", SUM], \"out\",\n\"a warning at an empty #line name does not stop a subset refusal\"),\n([f\"lean-cc: a\\vb.h:3:9: {REM}\", SUM], \"out\",\n\"a subset refusal at a #line name holding a vertical tab is a rejection\"),\n([SUM], \"error\", \"the driver's summary without a reason line is a checker error\"),\n([f\"lean-cc: {P}: the frontend's checker rejects the elaborated program (x); this is a bug in lean-c-frontend\", SUM],\n\"error\", \"a refusal that names a bug is a checker error\"),\n([f\"lean-cc: {P}: {PROBE}\", SUM], \"error\", \"a failed preprocessor probe is a checker error\"),\n([f\"lean-cc: {P}: internal compiler error in p: x (a bug in lean-cc: ...)\", SUM], \"error\",\n\"an internal compiler error is a checker error\"),\n([f\"lean-cc: {P}: rejected by lean-c-frontend\", SUM], \"error\", \"another driver error is a checker error\"),\n([f\"lean-cc: {P}: x.c:1:2: error: internal compiler error [pp.error]\", SUM], \"out\",\n\"a diagnostic at a #line name 'lean-cc: PATH: x.c' quoting a failure's words is a rejection\"),\n([f\"lean-cc: {P}: the frontend's checker rejects the unit without its unused header definitions (x); \"\n\"this is a bug in lean-cc's intake\", SUM], \"error\", \"an intake bug is a checker error\"),\n([f\"lean-cc: {P}: the frontend's preprocessor probe failed: x.c:1:2: error: y [e]\", SUM], \"error\",\n\"a failed probe quoting an error diagnostic is a checker error, not a rejection\"),\n([f\"lean-cc: {P}:1:1: {REM}\", f\"lean-cc: {P}: {PROBE}\", \"lean-cc: 2 of 2 C inputs rejected\"], \"error\",\n\"a subset refusal next to a tool failure is a checker error\"),\n([f\"lean-cc: {P}:1:1: {REM}\", \"lean-cc: 1 of 2 C inputs rejected\"], \"error\",\n\"a refusal with a summary of two C inputs (another input in the checker's command) is a checker error\"),\n([f\"lean-cc: {P}:1:1: {REM}\", f\"lean-cc: {P}:2:1: {REM}\", SUM], \"error\",\n\"two refusals of one unit (the driver stops at the first) are a checker error\"),\n([f\"lean-cc: /x/outside the verified subset/a.c: {PROBE}\", SUM], \"error\",\n\"a tool failure whose path holds the subset phrase is a checker error\"),\n([f\"lean-cc: {P}: the frontend's preprocessor probe failed: x: {OVER}\", SUM], \"error\",\n\"a tool failure whose text holds a refusal is a checker error\"),\n([f\"lean-cc: {P}.inc:3:9: warning: x\", SUM], \"error\", \"warnings alone with the driver's summary are a checker error\"),\n([f\"lean-cc: {P}: {REM}.h:1:2: the frontend's checker rejects the elaborated program (x); this is a bug in lean-c-frontend\", SUM],\n\"error\", \"a located checker failure whose #line name reads like a refusal is a checker error\"),\n([f\"lean-cc: odd:1:2: name.h:42:15: {REM}\", SUM], \"error\",\n\"a refusal at a #line name holding ': ' fails closed\"),\n([f\"lean-cc: {P}:12:24: generated.c:3:9: {REM}\", SUM], \"error\",\n\"a refusal at a #line name PATH:L:C: x fails closed\"),\n([f\"lean-cc: generated.h:1:9: {WARN}\", f\"lean-cc: {P}:2:12: {REM}\", SUM], \"error\",\n\"a warning at a #line name starting lean-cc: fails closed\"),\n# Codex round 10: a driver failure whose input path looks like a\n# warning's location, before a refusal.\n([f\"lean-cc: /x/a.c:1:2: warning: y/b.c: {PROBE}\", f\"lean-cc: {P}:1:1: {REM}\", SUM], \"error\",\n\"a preprocessor-probe failure whose path holds a warning's form is a checker error\"),\n([f\"{P}:1:9: warning: internal compiler error example [pragma.message]\", f\"lean-cc: {P}:2:12: {REM}\", SUM],\n\"out\", \"a frontend warning quoting a driver failure's words does not stop a subset refusal\"),\n([f\"{P}:1:9: warning: this is a bug in x [pragma.message]\", f\"lean-cc: {P}: rejected by lean-c-frontend\", SUM],\n\"error\", \"a warning quoting a failure's words before a driver error is still a checker error\"),\n# A raw newline in a #line name that a checker error quotes: the\n# rest of the message reads as a warning, after a refusal.\n([f\"lean-cc: {P}: {OVER}\", \"w.c:1:2: warning: v:3:4: z\", SUM], \"error\",\n\"a warning after the driver's refusal (a #line name split by a newline) is a checker error\"),\n([f\"lean-cc: {P}: cannot read q:1:2: {REM}\", SUM], \"error\",\n\"a driver error quoting a #line name that ends in a refusal is a checker error\"),\n# Codex round 10: a #line name \"PATH: <an overflow stem>\" before a\n# folded-'%' refusal.\n([f\"lean-cc: {P}: a constant expression overflows (C11 6.6p4):1:2: {REM}\", SUM], \"error\",\n\"a #line name starting with the input's path and an overflow stem fails closed\"),\n([f\"lean-cc: {P}:2:12: {REM}\", SUM], \"error\", None),  # exit 2, below\n]",
    "t(\"slice check: the refusal texts are Driver/Frontend.lean's\",\n'lean-cc: {loc}: {before}outside the verified subset{after} [driver.{code.name}]' in refusal_src\nand all(renders(m) for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,\n*harness.GNU_FOLD_MSGS,\n\"; the frontend folded it, so it is outside the verified subset (checked in system \"\n\"headers too) [driver.overflow]\",\n\"); outside the verified subset [driver.overflow-check]\"))\nand \"the check for overflowing constant expressions (C11 6.6p4) could not be completed: \"\n\"the program depends on the leniency the frontend gives system headers, and elaborated \"\n\"without it, it is rejected (\" in fe)",
-   "# (Driver/FnAddr.lean), and the frontend's of a hidden library"
+   "# (Driver/FnAddr.lean), and the frontend's of a hidden library",
+   "# Without $DIFFTEST_SANITIZERS (nightly.yml's long job sets it), which would drop"
   ],
   "script:tests/abi/gen_abi.py": [
    "import gen_abi  # noqa: E402"
@@ -2183,7 +2187,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "145b67bdefc577c54d7d95d920ed664855cff533380fa59e91a7b5ab9726dca9",
+  "digest": "10bfe62d2d0cfec260392736bccf52b5ef8a69e17019a65a44ad26251d942a3f",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2194,7 +2198,6 @@
    "\"lines: the line rows (tests/lines/run.sh): vcc-line-rows' rows assembled and decoded, against gcc -g's, the placeholder and the file table\"",
    "\"debug: lean-cc -g (tests/debug/run.sh): levels and versions against gcc's, the modifiers' verdicts, the records' replay, backtrace() and gdb by line\"",
    "\"regalloc: tests/regalloc-corpus.sh\"",
-   "\"workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share\"",
    "\"lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243), its lazy link refused and its -z now link passed by --check-image (#244)\"",
    "\"difftest: tests/difftest/quick.sh\"",
    "\"abi: tests/abi/quick.sh\"",
@@ -2565,14 +2568,26 @@
    "# libgrab.so is also c17-151's referenced-import witness (fn-ptr F3a's",
    "# of an empty array), else positive; qsort.c nests one call and sorts",
    "# qsort.c's nested call and empty sort reach the trace.",
-   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py\"",
    "# fnptr-twin-tag.c's call is defined in C17: linked by GCC with its",
    "else fail \"intake: fnptr-twin-tag.c with its foreign unit: $(head -3 \"$tt/err\")\"; fi",
    "fncast-blockstruct.c|12|: error: an expression has type .*whose function type names .*\\[slice\\.fnptr-twin\\]$",
    "if gcc -std=c17 -w \"$root/tests/intake/reject/fnptr-twin-tag.c\" \"$root/tests/intake/reject-env/fnptr-twin-tag.c\" -o \"$tt/gcc-run\" 2>\"$tt/err\" \\\n&& got=$(\"$tt/gcc-run\") && [ \"$got\" = ok ]; then",
    "pass \"intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0\"",
    "\"theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused\"",
-   "# GCC's otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that"
+   "# GCC's otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that",
+   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py\"",
+   "\"workflows: tests/workflow_check.py on .github/workflows, and the pinned-container and Lake restore blocks that ci.yml and nightly.yml share\"",
+   "# job runs every area (docs/TESTING.md, *CI*).",
+   "# nightly.yml's long restores CI's Lake cache read only, with ci.yml's",
+   "# smoke subset (.github/workflows/ci.yml, ledger 200); nightly.yml's long",
+   "else wf_out=$(python3 -I \"$out/same-setup.py\" \"$root/.github/workflows/ci.yml\" \"$out/nightly-edited.yml\" \"$lb\" \"$le\" 2>&1) || wf_rc=$?; fi",
+   "for edit in \"/$lopen/,/$lclose/s/b70dd3c4c010/000000000000/\" \"/$lopen/,/$lclose/{/path: .lake/s/\\$/\\\\r/;}\"; do",
+   "if [ \"$wf_rc\" -eq 0 ]; then pass \"workflows: the Lake restore blocks of ci.yml and nightly.yml are the same bytes\"",
+   "if [ \"$wf_rc\" -eq 1 ] && [[ \"$wf_out\" == *\"the marked blocks differ\"* ]]; then pass \"workflows: the Lake restore edit '$edit' to nightly.yml is caught\"",
+   "if cmp -s \"$root/.github/workflows/nightly.yml\" \"$out/nightly-edited.yml\"; then wf_rc=2; wf_out=\"the edit changed nothing\"",
+   "lb=\"      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows).\"",
+   "sed -e \"$edit\" \"$root/.github/workflows/nightly.yml\" > \"$out/nightly-edited.yml\"",
+   "wf_rc=0; wf_out=$(python3 -I \"$out/same-setup.py\" \"$root/.github/workflows/ci.yml\" \"$root/.github/workflows/nightly.yml\" \"$lb\" \"$le\" 2>&1) || wf_rc=$?"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
