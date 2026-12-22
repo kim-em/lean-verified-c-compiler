@@ -274,9 +274,10 @@ structure EntryOK (T : Target) (P : Program) (d : FunctionDecl) (body : Function
 theorem slotR_start {slotOf : String → Option SlotId} {u d body} :
     SlotR slotOf (fun _ => none) (C.Act.start u d body).locals := fun _ _ _ => rfl
 
-/-- **Entering a definition.** The lowered binding of the parameters is
-the C binding, and the activations are related, at the flag `fl` of the
-definition's lowering. -/
+/-- **Entering a definition** whose result is not returned in memory
+(`retInMem … = false`; `funcScalar`). The lowered binding of the
+parameters is the C binding, and the activations are related, at the
+flag `fl` of the definition's lowering. -/
 theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)

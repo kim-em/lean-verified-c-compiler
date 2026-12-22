@@ -1315,10 +1315,13 @@ structure assignment), the pointer fragments among the stored bytes
 exposed (`Instr.exposeFrags`, as `retOutMem`'s `ExposeFrags`), and the
 object's address returned. The operand is the lvalue conversion of an
 automatic object's name (`return x;`, the only form the intake of
-C1b-ii-b's last PR will admit, #1359), of an object not declared
-volatile (`C.Red.loadAgg` reads through a non-volatile lvalue; the
-conversion's own type is the unqualified one, C17 6.3.2.1p2, which
-`Typed.retMem` does not constrain); any other operand is refused. -/
+C1b-ii-b's last PR will admit, #1359), whose lvalue `x` is not of a
+volatile-qualified type (its annotation, as `Typed.retMem` checks it;
+`C.Red.loadAgg` reads through such an lvalue only, and separately needs
+no volatile member, `¬ VolIn`, C17 6.7.3p7). The conversion's own
+annotation is not checked: its value has the unqualified type (C17
+6.3.2.1p2), and `Typed.retMem` constrains only its unqualified type.
+Any other operand is refused. -/
 def retMem (X : ECtx) (e : Ast.Expr) (k : Nat) (floats : Bool := false) : LM Lc.Stmt :=
   match e with
   | .mk (.conv .lvalue x@(.mk (.var (.local _)) _ _ _) _ _ _) _ _ _ => do

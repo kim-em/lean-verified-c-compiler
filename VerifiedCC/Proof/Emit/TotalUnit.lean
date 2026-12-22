@@ -968,8 +968,8 @@ theorem sig_params_length {f : FunType} {fl : Bool} {sig : Sig} (h : Lower.sigOf
   mapM_some_length (Proof.Lower.sigOf?_params h)
 
 /-- The parameters of a function the unit keeps are of the slice's
-signatures (`Typed.funTypeOk` of a definition, `Typed.sliceSig` of a used
-declaration, with the floats slice). -/
+signatures (`Typed.funTypeOk` or `Typed.defRetMemOk` of a definition,
+`Typed.sliceSig` of a used declaration, with the floats slice). -/
 theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) :
     ∀ q ∈ (funTy f).params, (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by

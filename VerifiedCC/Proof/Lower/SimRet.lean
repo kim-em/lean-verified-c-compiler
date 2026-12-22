@@ -63,7 +63,8 @@ theorem objPos_toAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t v r} (h : C.ToA
 
 /-! ### Hypotheses -/
 
-/-- The C result type of every function the units lower lowers to its
+/-- The C result type of every function the units lower whose result is
+not returned in memory (`retInMem … = false`) lowers to its
 lowering's, at the flag `fl` (`RetTyRAt fl`, through `AbiTyRAt`, a
 pointer to a function included since fn-ptr F3b-i, its result marked
 as one by `Sig.fnRet`; a fact of the slice). It holds at either

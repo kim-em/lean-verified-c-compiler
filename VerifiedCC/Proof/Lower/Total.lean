@@ -17,9 +17,9 @@ import VerifiedCC.Proof.Lower.SliceFactsCheck
 the lowering's flag `fl`: `lowerAt fl` succeeds, with a well-formed
 `Lc` unit (`Lc.Ok`), on every unit in the slice at `fl`
 (`Slice.InSliceAt fl`), within the bounds of `Bounds`, with the symbol
-names of `Names` and the facts of `TypedAt fl` and `Scoped`. At `false`
-these are `InSlice`, `Typed` and `lower`; at `true` they take in the
-floats slice.
+names of `Names` and the facts of `TypedAt fl` and `Scoped`. At `true`
+these are `InSlice`, `Typed` and `lower` (`lowerAt_true`), with the
+floats slice; at `false` they leave it out.
 
 Owner: lane A.
 -/
@@ -232,8 +232,9 @@ theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBo
     exact ⟨some x, by rw [hx]; rfl⟩
   · exact ⟨none, rfl⟩
 
-/-- **A definition whose result is not returned in memory lowers**
-(`Lower.funcScalar`). -/
+/-- **A `Typed` definition whose result is not returned in memory
+lowers** (`Lower.funcScalar`), given that its parameters' received types
+erase to their declared ones (`Slice.checkFunction`). -/
 theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
     (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
     (hns : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty = false)
@@ -406,8 +407,9 @@ theorem objSize_of_retInMem {T : Target} {cs : Array Composite} {t : CType} (h :
       intro h; simp [h.2.1.2]
   | _ => simp [C.retInMem] at h
 
-/-- **A definition whose result is returned in memory lowers**
-(`Lower.funcMem`, from `Typed.defRetMemOk`): as `func_ok`'s, with the
+/-- **A `Typed` definition whose result is returned in memory lowers**
+(`Lower.funcMem`; `Typed.func`, whose signature arm is then
+`Typed.defRetMemOk`, and `C.retInMem`): as `funcScalar_ok`'s, with the
 result slot after the objects, as the first parameter, the entry's load
 of it into `resTemp`, and the body lowered from temporary 1, its
 `return x;`s by `Lower.retMem` (`RetMemOk`). -/
@@ -633,7 +635,9 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
     exact congrArg _ (map_zipIdx_fst (fun p : Param => (styOf? Target.x86_64_linux p.var.type.ty fl).getD .cint) _)
 
 /-- **A `Typed` definition lowers** (`Lower.func`), by `funcScalar` or,
-for a result returned in memory, `funcMem`, with a well-formed result. -/
+for a result returned in memory, `funcMem`, with a well-formed result,
+given that its parameters' received types erase to their declared ones
+(`Slice.checkFunction` gives it at the shipped entry point). -/
 theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
     (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
     (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
@@ -726,7 +730,7 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
   have : (fs.map (·.name.name)).Nodup := hnames ▸ hnd
   exact nodup_of_map' (fun r : SymRef => r.name) (by rw [List.map_map]; exact this)
 
-/-- **`Lower.total`**, at either flag (`lowerAt`; at `false`, `lower`):
+/-- **`Lower.total`**, at either flag (`lowerAt`; at `true`, `lower`):
 on every unit in the first slice (with the flag, the floats slice),
 within `Bounds` and `Names`, with the typing facts of `Typed` at the flag
 and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/

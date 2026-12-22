@@ -441,8 +441,9 @@ theorem defObjsPos {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.
   rw [hn] at this
   simpa using this
 
-/-- The objects of an activation of a definition are described by its
-lowering's slot declarations, at either flag. -/
+/-- The objects of an activation of a definition whose result is not
+returned in memory are described by its lowering's slot declarations,
+at either flag (`slotsOK_of_func` for both lowerings). -/
 theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
     (hf : func Target.x86_64_linux P d body fl = .ok fn)
     (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false) :

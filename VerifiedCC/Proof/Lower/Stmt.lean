@@ -605,9 +605,11 @@ theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl
       rw [h2] at htf; revert htf; cases Slice.QualType.flt? ret <;> simp
     simp [he', hf'] at hs
 
-/-- A typed `return e;` of a function whose result is a structure or
-union returns the value of an automatic object (`Typed.retMem`): the
-other arm needs a result type of the slices. -/
+/-- A typed `return e;` of a function whose result type is a
+`.composite` returns the value of an automatic object (`Typed.retMem`):
+the other arm needs a result type of the slices. For a union, or a
+structure of at most 16 bytes, `Typed.retMem` needs `C.retInMem`, which
+fails, so such a return is not typed at all. -/
 theorem typed_retMem_of_comp {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
     (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) {k : Nat} (hk : ret.ty = .composite k) :
     Typed.retMem Y ret e = true := by

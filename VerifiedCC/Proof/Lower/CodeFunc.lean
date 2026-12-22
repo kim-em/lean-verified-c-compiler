@@ -67,7 +67,8 @@ theorem funcMem_inv {T : Target} {P : Program} {fl : Bool} {f : FunctionDecl} {b
   exact ⟨slots, params, sig, rs, bd, hs, hp, liftOpt_ok hsig, by simpa using hv, hrs, rfl, rfl, rfl, rfl, rfl,
     rfl, rfl, rfl, hbd⟩
 
-/-- **Functions**: what `func` produced. -/
+/-- **Functions**: what `func` produced for a definition whose result is
+not returned in memory (`funcScalar`; `funcMem_inv` for the others). -/
 theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) :
     fn.name = refOf f.symbol f.linkage ∧ sigOf? T (Frontend.Slice.defType f body) fl = some fn.sig ∧
