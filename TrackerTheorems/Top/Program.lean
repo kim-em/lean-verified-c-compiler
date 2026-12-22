@@ -533,10 +533,11 @@ theorem Seg.extCall_putchar {h : List Event} {outs : List (List Char)} {tr : Lis
     {f : String} {args : List AbiVal} {sp : Nat} (he : Event.extCall f args sp ∈ tr) : f = "putchar" := by
   induction hs with
   | nil => cases he
-  | @out h fn args' sp' v ops piece outs tr hfn _ _ _ ih =>
-    simp only [List.mem_cons] at he
-    rcases he with he | he | he
+  | @out h fn args' sp' steps v ops piece outs tr hfn _ _ _ ih =>
+    rw [List.mem_append, List.mem_cons, List.mem_cons] at he
+    rcases he with (he | he) | he | he
     · cases he; simp only [List.mem_singleton] at hfn; subst hfn; rfl
+    · obtain ⟨_, _, he⟩ := List.mem_map.1 he; cases he
     · cases he
     · exact ih he
 
