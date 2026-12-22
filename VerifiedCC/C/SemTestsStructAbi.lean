@@ -1618,7 +1618,7 @@ def esI : Array EnumInfo := #[{ esE[0]! with enumerators := #[], complete := fal
 
 /-- A structure with a member of an enumerated type without a size (an
 incomplete entry, `esI`, or no entry, `#[]`) is not laid out
-(`LaidOut`): where its padding is is unknown, so no rule stores it
+(`LaidOut`): its padding layout is unknown, so no rule stores it
 whole. -/
 theorem pad_store_enum_incomplete_out (es : Array EnumInfo) (hes : es = #[] ∨ es = esI) (bs bs' : List AByte) :
     ¬ PadStore T cs2 es (.composite 11) bs bs' := by

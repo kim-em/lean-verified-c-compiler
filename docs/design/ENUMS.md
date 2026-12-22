@@ -111,9 +111,9 @@ What is missing (#416's survey, still accurate):
    uses transport lemmas in `VerifiedCC/` (untrusted). Section 6.
 8. **No frontend request is needed.** Section 7.
 9. **No new C-SEMANTICS row is added.** `c17-168` is retired. The
-   existing less-defined row `c17-147` is not widened to enums: #574
-   makes a multi-byte indeterminate read give an unspecified value
-   (section 11, question 4, ledger 196). Section 8.
+   row `c17-147` is not widened to enums: #574 has lifted it, so a
+   multi-byte indeterminate read picks an unspecified value
+   (`Mem.LoadV.wide`; section 11, question 4, ledger 196). Section 8.
 
 ## 3. The spec types
 
@@ -186,8 +186,9 @@ type's layout is its table entry's (6.7.2.2p4).
 kind `k` of a complete entry. Arrays of enums follow from the existing
 array arm. On x86-64, `enum E { A }; extern enum E a[4];` (`E`
 compatible with `unsigned int`) is 16 bytes, its type aligned to 4
-(the frontend records the object's alignment as 16, the AMD64 rule for
-arrays of 16 bytes or more); with
+(the frontend records the variable's placement alignment as 16, the
+AMD64 rule for array variables of 16 bytes or more; a member of that
+type can still be at offset 4); with
 `enum __attribute__((packed)) E { A }` it is 4 bytes, aligned to 1. An incomplete enum, GCC's forward declaration
 `enum E;` never completed (ISO C rules it out, 6.7.2.3p3), has no size.
 
@@ -220,17 +221,16 @@ The rules in question are these:
   byte differ; and `LoadChar.regLike` gives `.undef`, whose later use is
   undefined, for the 6.3.2.1p2 case. E5 tests a repeated read and a
   foreign read before the load, as for `unsigned char`.
-- **Multi-byte enums.** A multi-byte enum reads an indeterminate byte as
-  `mixed`, as its compatible type does. That is `c17-147`, an existing
-  less-defined row, but **its scope today excludes enumerated types**
-  (C-SEMANTICS *Using an indeterminate value*: "other than a character
-  type, `_Bool` or an enumerated type"). So after E2a,
+- **Multi-byte enums.** Before #574 a multi-byte read of an
+  indeterminate byte gave `mixed` (`c17-147`, whose scope excluded
+  enumerated types), so this note first asked whether to widen that row
+  (question 4 of section 11). #574 has since lifted it: a multi-byte
+  read of a block that is not `register`-like picks a determinate byte
+  for each indeterminate one (`Mem.LoadV.wide`), as a character read
+  does. Once E2a gives an enum its compatible type's wide chunk,
   `enum E e; g(&e); return (unsigned)e;`, with a `g` that writes
-  nothing, can be undefined where C17 gives an unspecified value, as for
-  `unsigned int`. Question 4 of section 11 settles it (ledger 196): the
-  row is not widened; #574 makes such a read give an unspecified value
-  through the shared multi-byte read, and E3a admits multi-byte enum
-  reads of possibly-indeterminate storage only once #574 has landed.
+  nothing, reads an unspecified value through that rule, as for
+  `unsigned int`; E2a's witness tests the enum load reaching it.
 - **Access across types.** 6.5p7 permits an access through a type
   compatible with the effective type (so an `unsigned int` lvalue may
   access an `enum E` object whose compatible type it is), through the
@@ -322,8 +322,9 @@ Once `accessOf` and `sizeOf` have the enum arm, `BindParams.cons` can
 bind an enumerated parameter. Its entry conversion `entryVal` matches
 raw `.int` declared types, so it takes `intKindIn` too: for
 `int f(x) enum E x; { return x; }` with `E` compatible with `unsigned
-int`, an old-style call passing `-1` binds `4294967295` (6.5.2.2p6,
-6.9.1p10).
+short` (a packed two-byte enum), an old-style call passing `65536` (an
+`int`) binds `0`: both promoted types are `int` (6.5.2.2p6), and the
+entry conversion to `unsigned short` gives 0 (6.9.1p10, 6.3.1.3p2).
 
 `EnumParams` and `IntEnumCall` are then narrowed, not deleted outright:
 `EnumParams` looks through `_Atomic`, and an `_Atomic enum E` parameter
@@ -555,9 +556,11 @@ session through the coordinator.
   compatible type (6.7.2.2p4, implementation-defined, already recorded
   as the frontend's `EnumInfo.compatible`). The departures are existing
   ones: `c17-3` (6.5p7) covers enum lvalues as it does any lvalue;
-  `c17-147` is not widened (section 3.4, question 4: #574 instead); the enum compatibility restriction of *Type
+  the enum compatibility restriction of *Type
   compatibility* stays; and the extensions below (GNU wide enumerators,
   C23 `bool`-backed enums) are recorded where they are admitted.
+  `c17-147` is not among them: #574 has lifted it (section 3.4,
+  question 4), and enum loads inherit `Mem.LoadV.wide` in E2a.
   `c17-168` is retired in E1b, by the anchor convention (section 5).
 - Each PR updates the prose its change makes false, listed in its body:
   in C-SEMANTICS, *Restrictions*, *Small constructs*, *Bit-fields*, the
@@ -595,12 +598,12 @@ session through the coordinator.
 |---|---|---|---|
 | **E0** | no (DOC) | this note | none |
 | **E1a** | yes, mechanical | thread `es` through the table in 3.1, no `.enum` arm; all callers and proofs; behaviour unchanged | E0 ruling |
-| **E1b** | yes | the `.enum` arms of the size and alignment functions; `typedSize`/`nameSize` defer to them; `Linked.WF`, `InitBlock`, StartMem, Open.lean on the one query; #987's test; retire `c17-168` | E1a |
-| **E2a** | yes | `chunkOf`/`accessOf` arms; loads and stores of multi-byte enums (one-byte ones stay refused, ruling 5); volatile enum events or their exclusion; the #574 witness (question 4); `incDec` and the other `= .int k` sites; site table and SemTests | E1b |
+| **E1b** | yes | the `.enum` arms of the size and alignment functions; `typedSize` defers to them and `nameSize` is removed; `Linked.WF`, `InitBlock`, StartMem, Open.lean on the one query; #987's test; retire `c17-168` | E1a |
+| **E2a** | yes | `chunkOf`/`accessOf` arms; loads and stores of multi-byte enums (one-byte ones stay refused, ruling 5); volatile enum events or their exclusion; an enum load reaching the wide-pick rule `Mem.LoadV.wide` (question 4, #574 landed); `incDec` and the other `= .int k` sites; site table and SemTests | E1b |
 | **E2b** | yes | `Conv` and `ConvInSlice` through `intKindIn`, `toBool`'s domain, the `bool`-backed destination, pointer/enum casts; delete EnumFloat.lean and `convEnumFlt`/`RedUB.enumFlt`; SemTests | E1b (parallel with E2a) |
 | **E2c** | yes | `BindParams` and `entryVal` for enumerated parameters (K&R too); narrow `EnumParams`/`IntEnumCall` to atomic enums; `DefCovered` for callbacks; colliding-index test | E2a, E2b |
 | **E3a** | partly (Slice, Typed) | `CType.slice? es`; `styOf? T es`; the lowering; the transport lemmas and proof; intake admits scalar enums (not one-byte ones), arrays of them, parameters and results; frontend-boundary tests; `lights` in; tracker rules | E2a–c |
-| **E4** | partly | enumerated members: `layoutSize`/`LaidOut`/`PadStore` with `es`, `memberOk`, `checkLinkReach` and `CLinkCheck.enumOK` narrowed to their non-enum conditions (complex, atomic, `_Bool`-held, enum bit-fields stay refused); aggregate copies with enum members; Quake's member sites | E3a |
+| **E4** | partly | enumerated members (E1a threads the table and E1b gives a complete enum member its `layoutSize`, so `LaidOut`/`PadStore` already hold): `memberOk`, `checkLinkReach` and `CLinkCheck.enumOK` narrowed to their non-enum conditions (complex, atomic, `_Bool`-held, enum bit-fields stay refused); aggregate copies with enum members; Quake's member sites | E3a |
 | **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E4 |
 | **E5** | yes, each | one-byte enums' loads, stores and admission (3.4, with its predicate audit and pins); `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3a; the owning milestone |
 
@@ -617,6 +620,9 @@ exercises the path:
   an implicitly zeroed last element); a negative `initOKB` fixture (a
   shortened flattened initialiser); asm `m`/`=m`/`+m` operands of an
   aligned enum lvalue, an invalid lvalue and a register-output control.
+- E2a also: `enum_env_block_size` for a used symbol (a reference to `a`,
+  its membership in `Linked.syms`, a live 16-byte, 16-aligned block
+  built, and the image interface's size for the same symbol).
 - E4: `LaidOut` and `PadStore` constructed for a structure with an enum
   member, with distinct enum, byte-member and padding contents.
 
@@ -676,7 +682,8 @@ From review round 1:
    as `Mem.LoadChar.pick` does for a character read. E2a pins the
    witness as "today: mixed; after #574: defined", and E3a does not admit
    multi-byte enum reads of possibly-indeterminate storage until #574
-   lands.
+   lands. #574 has since landed (`Mem.LoadV.wide`), so E2a's witness
+   tests that an enum load reaches the current pick rule.
 
 Rulings on the stage plan (22 Dec 2026, the coordinator):
 

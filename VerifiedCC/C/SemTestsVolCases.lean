@@ -61,10 +61,10 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   `*(unsigned char *)&u.ea[1]` is a byte of element 1 of `enum E ea[2]`
   (`elemLoc` sizes the elements by `typeSize`), and
   `*(unsigned char *)&u.a2[1][0]` one of row 1 of `enum E a2[2][2]`
-  (`typeSize` of `enum E [2]`); `volRanges_union_enum`: with no table
-  entry for it (the empty table), a volatile enumerated member takes a
-  union's every byte (stricter than C17); with a complete entry
-  compatible with `unsigned int` it takes its own four;
+  (`typeSize` of `enum E [2]`); `volRanges_union_enum`: a volatile
+  enumerated member whose entry the table lacks (an unsized test
+  fixture) takes a union's every byte, conservatively; with a complete
+  entry compatible with `unsigned int` it takes its own four;
 * `bf_vol_read_ub`, `bf_member_not_touch`, `bf_shared_byte`: a bit-field
   access (`RedUB.volBitField`) through `(*p).f` to a volatile structure
   is undefined, by the field's bits; `s.f` beside a volatile member `s.v`
@@ -684,11 +684,11 @@ def uveEs : Array EnumInfo :=
   #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
 
 /-- **A volatile member of an enumerated type the table does not size
-takes a union's every byte** (stricter than C17; here the table is
-empty), so a character access by the bytes past it,
-`((unsigned char *)&u)[12]`, meets it; a complete entry compatible with
-`unsigned int` sizes it at its own four bytes (C17 6.7.2.2p4). The
-intake refuses the member (`union-volatile-enum-member.c`). -/
+takes a union's every byte** (a conservative range for an unsized test
+fixture; here the table is empty): the range contains byte 12. With a
+complete entry compatible with `unsigned int` the member is sized at
+its own four bytes (C17 6.7.2.2p4), and the range does not. The intake
+refuses the member (`union-volatile-enum-member.c`). -/
 theorem volRanges_union_enum : volRanges T #[uveComp] #[] 16 (.mk (.composite 0) {} none) = [(0, 16)] ∧
     volRanges T #[uveComp] uveEs 16 (.mk (.composite 0) {} none) = [(0, 4)] := by decide
 
