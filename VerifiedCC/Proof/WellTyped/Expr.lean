@@ -319,7 +319,7 @@ theorem res_sizeofType (hS : Setting Γ X) {A : QualType} {v : Nat} {e : Bool} {
     Res true X (.mk (.sizeofType A v e) ty c loc) := by
   have hv := ValTy.of_mk hs.check (by simp [Desig]) (not_scalV_of fun p hp => by
     cases hw with
-    | sizeofType hC hok => obtain ⟨-, hT, -⟩ := hok; rw [hp] at hT; simp [intKindOf] at hT)
+    | sizeofType hC hok => obtain ⟨-, hT, -⟩ := hok; rw [hp] at hT; simp at hT)
   have hcat : ExprWT Γ (.mk (.sizeofType A v e) ty c loc) → c = .rvalue := by
     intro hw; cases hw with
     | sizeofType hC hok => exact hok.1
@@ -331,7 +331,7 @@ theorem res_alignofType (hS : Setting Γ X) {A : QualType} {v : Nat} {e : Bool} 
   cases hw with
   | alignofType hC hok =>
     obtain ⟨hcat, hT, -, -, -, hr⟩ := hok
-    have hv := ValTy.of_mk hs.check (by simp [Desig]) (not_scalV_of fun p hp => by rw [hp] at hT; simp [intKindOf] at hT)
+    have hv := ValTy.of_mk hs.check (by simp [Desig]) (not_scalV_of fun p hp => by rw [hp] at hT; simp at hT)
     refine Res.rv hcat ?_ hv
     vo_simp [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node']
     rw [hS.target] at hT hr
@@ -388,14 +388,37 @@ theorem res_logic (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCa
           simpa [Typed.isScalar, Typed.tyOf, Typed.isFlt, Typed.fltOf] using isScalarFV_of hbv hbs
         vo_simp [Typed.expr, Typed.fltNode, hf, ↓reduceIte, Typed.nodeF, hae, hbe, h1, h2, hi, Bool.and_self]
 
-/-- The pointer a dereference designates through: of the slice, or a
-pointer to a volatile object (`VolPtrTy`). -/
+/-- The pointer a dereference designates through, at the view with the
+pointers to volatile (`sliceV?`): an object pointer, or a pointer to a
+function. -/
+theorem isPtrFnV_ofV {p : Expr} (h : ValTyV true p.ty) (hp : isPointerTy p.ty.ty = true) :
+    (Typed.isPtr p true || (Slice.QualType.sliceV? p.ty).any Slice.Ty.isFnPtr) = true := by
+  rcases h with h | ⟨-, h | h⟩
+  · rw [isPtr_vo h.sliceV, h.sliceV]
+    have := isPtrFn_of h hp
+    simpa [Typed.qIsPtr, Typed.qIsFnPtr, Typed.isPtr, Typed.tyOf] using this
+  · simp [h.isPtr]
+  · obtain ⟨hf, hs, -⟩ := h
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
+    have := (Lower.isFnPtr_sliceV hτ).symm.trans hf
+    simp [hτ, this]
+
+/-- `isPtrFnV_ofV` at `Typed`'s strict function-pointer view
+(`Typed.isFnPtrE`): no pointer to a function is of `sliceV?` alone. -/
+-- refusal of pointers to volatile: generalised by #1190 (a)-2
 theorem isPtrFnV_of {p : Expr} (h : ValTyV true p.ty) (hp : isPointerTy p.ty.ty = true) :
     (Typed.isPtr p true || Typed.isFnPtrE p) = true := by
-  rcases h with h | ⟨-, h | h⟩
-  · rw [isPtr_vo h.sliceV]; exact isPtrFn_of h hp
-  · simp [h.isPtr]
-  · exact absurd h (not_fnPtrV _)
+  have h' := isPtrFnV_ofV h hp
+  cases hq : Slice.QualType.sliceV? p.ty with
+  | none => rw [hq] at h'; simp at h'; simp [h']
+  | some τ =>
+    rw [hq] at h'
+    cases hf : τ.isFnPtr
+    · simp [hf] at h'; simp [h']
+    · cases τ <;> simp [Slice.Ty.isFnPtr] at hf
+      rename_i σ
+      cases σ <;> simp at hf
+      simp [Typed.isFnPtrE, Typed.tyOf, slice_of_sliceV_fn hq, Slice.Ty.isFnPtr]
 
 theorem res_deref (_hS : Setting Γ X) {x : Expr} {sb : Bool} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.deref x sb) ty c loc)) (hs : SOk X (.mk (.deref x sb) ty c loc))
@@ -416,11 +439,63 @@ theorem res_deref (_hS : Setting Γ X) {x : Expr} {sb : Bool} {ty : QualType} {c
     · rename_i q hq; simp [hq, isPointerTy]
     · cases hm
 
+/-- A pointer to a function type at `sliceV?` of a check of the slice
+(`&f`, a function designator's decay) is of `slice?`, its pointee's
+signature strict: no pointer to a function is of `sliceV?` alone. -/
+-- refusal of pointers to volatile: generalised by #1190 (a)-2
+theorem fnSig_strict {ty : QualType} {t : CType} {r : Ty} {ps : Slice.TyList}
+    (h1 : Slice.QualType.sliceV? ty = some (.ptr (.fn r ps))) (h2 : Slice.CType.sliceV? t = some (.ptr (.fn r ps))) :
+    Typed.qIsFnPtr ty = true ∧ Slice.QualType.slice? ty = Slice.CType.slice? t := by
+  have hs := slice_of_sliceV_fn h1
+  have h2' : Slice.QualType.sliceV? (.mk t {} none) = some (.ptr (.fn r ps)) := by
+    simp only [Slice.QualType.sliceV?]
+    rw [ite_eq_left (by cases Slice.volOkTy t <;> decide)]
+    exact h2
+  have ht := slice_of_sliceV_fn h2'
+  simp only [Slice.QualType.slice?, show Slice.sliceQuals {} = true from rfl, ite_true] at ht
+  exact ⟨by simp [Typed.qIsFnPtr, hs, Slice.Ty.isFnPtr], hs.trans ht.symm⟩
+
+/-- **The address of a function designator** the slice admits is a
+pointer to the function's type, at `sliceV?` (C17 6.5.3.2p3). -/
+-- interface of #1190 (a)-2: re-proved there, statement unchanged
+theorem addrOf_fn_sigV {loc : SrcPos} {ty : QualType} {x : Expr} {f : FunType} (hx : x.ty.ty = .function f)
+    (h : (checkNode loc ty (.addrOf x) true).rejections.isEmpty = true) :
+    ∃ r ps, Slice.QualType.sliceV? ty = some (.ptr (.fn r ps)) ∧
+      Slice.CType.sliceV? (.pointer x.ty) = some (.ptr (.fn r ps)) := by
+  simp only [checkNode, hx, rej_append, isEmpty_append] at h
+  obtain ⟨⟨-, hk⟩, -⟩ := h
+  split at hk
+  · rename_i r ps hr
+    split at hk
+    · rename_i he
+      simp only [beq_iff_eq] at he
+      exact ⟨r, ps, Lower.sliceV?_of_slice? hr, Lower.ctype_sliceV_of he⟩
+    · simp [reject_ne] at hk
+  · simp [reject_ne] at hk
+
+/-- **A function designator's decay** the slice admits is a pointer to
+the function's type, at `sliceV?` (C17 6.3.2.1p4). -/
+-- interface of #1190 (a)-2: re-proved there, statement unchanged
+theorem fnDecay_sigV {loc : SrcPos} {src dst : QualType} {fl n : Bool}
+    (h : (Slice.checkConv loc .functionDecay src dst fl (nullSrc := n)).rejections.isEmpty = true) :
+    ∃ r ps, Slice.QualType.sliceV? dst = some (.ptr (.fn r ps)) ∧
+      Slice.CType.sliceV? (.pointer src) = some (.ptr (.fn r ps)) := by
+  simp only [Slice.checkConv] at h
+  split at h
+  · rename_i r ps hr
+    split at h
+    · rename_i he
+      simp only [beq_iff_eq] at he
+      exact ⟨r, ps, Lower.sliceV?_of_slice? hr, Lower.ctype_sliceV_of he⟩
+    · simp [reject_ne] at h
+  · simp [reject_ne] at h
+
 theorem res_addrOf (hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.addrOf x) ty c loc)) (hs : SOk X (.mk (.addrOf x) ty c loc))
     (ih : ExprWT Γ x → SOk X x → Res true X x)
     (ihp : ∀ p sb, x.node = .deref p sb → ExprWT Γ p → SOk X p → Res true X p) : Res true X (.mk (.addrOf x) ty c loc) := by
   have hxnv := addrOf_nonvol (volForbidden_none (checkExpr_mk hs.check).1)
+  have hn0 := (checkExpr_mk hs.check).2.1
   have hv0 := ValTy.of_mkS hs.check (by simp [Desig]) (by simp [Slice.volDecay])
   have hv := hv0.valTyV (vo := true)
   have hn := (checkExpr_mk hs.check).2.1
@@ -436,19 +511,12 @@ theorem res_addrOf (hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat}
     vo_simp [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
     split at hn
     · -- Of a function designator (`&f`, `&*fp`; fn-ptr F3b-i), as its decay.
-      rename_i hfun
-      clear hfun
+      rename_i f hfun
       simp only [rej_append, isEmpty_append] at hn
-      obtain ⟨⟨-, hk⟩, hd⟩ := hn
+      obtain ⟨-, hd⟩ := hn
       have hT' : Typed.qIsFnPtr ty = true ∧ Slice.QualType.slice? ty = Slice.CType.slice? (.pointer x.ty) := by
-        split at hk
-        · rename_i r ps hr
-          split at hk
-          · rename_i he
-            simp only [beq_iff_eq] at he
-            exact ⟨by simp [Typed.qIsFnPtr, hr, Slice.Ty.isFnPtr], hr.trans he.symm⟩
-          · simp [reject_ne] at hk
-        · simp [reject_ne] at hk
+        obtain ⟨r, ps, h1, h2⟩ := addrOf_fn_sigV hfun hn0
+        exact fnSig_strict h1 h2
       have hl : Typed.lvalue X x true false true = true ∧ Typed.fnDesignator x = true := by
         obtain ⟨xn, xt, xc, xl⟩ := x
         cases xn
@@ -1233,7 +1301,7 @@ theorem volPtr_elemSize_pos {P : Program} {q : QualType} {sz : Nat} (h : VolPtrT
     case pointer => simp [sizeOfTy] at hs; subst hs; decide
     all_goals
       simp only [VolPtrTy, Lower.volPtrG, Bool.and_eq_true, Bool.or_eq_true] at h
-      exact volObjTy_sizeOf (q := .mk _ pqs pw) (h.2.resolve_right (by simp [Lower.volPtrG])).2 hs
+      exact volObjTy_sizeOf (q := .mk _ pqs pw) (h.2.resolve_right (by simp)).2 hs
   all_goals simp [VolPtrTy, Lower.volPtrG] at h
 
 /-- A pointer to a function of `FnPtrV` is one of `sliceV?`'s. -/
@@ -1654,6 +1722,41 @@ theorem npc_parts {T : Target} {P : Program} {x : Expr} (h : isNullPtrConst T P 
         rw [hv] at h; cases h.1.1
       · cases h
 
+/-- A null pointer constant is of no scalar of `ScalV`: an integer,
+`nullptr_t` or a plain `void *`. -/
+theorem npc_not_scalV {T : Target} {P : Program} {x : Expr} (h : isNullPtrConst T P x = true) : ¬ ScalV x.ty := by
+  intro hs
+  obtain ⟨n, xt, xc, xl⟩ := x
+  change ScalV xt at hs
+  obtain ⟨p, hp⟩ := hs.ptr
+  have hp' : (Expr.mk n xt xc xl).ty.ty = .pointer p := hp
+  unfold isNullPtrConst at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  rcases h.2 with (h | h) | h
+  · simp [hp'] at h
+  · simp [hp', isIntegerTy, intKindOf] at h
+  · split at h
+    · rename_i heq
+      injection heq with _ hT; subst hT
+      try simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      have he := h.1.1
+      obtain ⟨t, qs, w⟩ := xt
+      simp only [QualType.ty] at hp he; subst hp
+      obtain ⟨pt, pq, pw⟩ := p
+      simp only [CType.erase, QualType.erase, CType.pointer.injEq, QualType.mk.injEq] at he
+      obtain ⟨hpt, rfl, -⟩ := he
+      cases pt <;> simp [CType.erase] at hpt
+      rcases hs with hs | ⟨hf, -, -⟩
+      · simp [VolPtrTy, Lower.volPtrG] at hs
+      · simp [Slice.CType.isFnPtr, QualType.ty] at hf
+    · cases h
+
+-- refusal of pointers to volatile: generalised by #1190 (a)-2
+theorem ptrToPtr_slice {a b : QualType} (h : Slice.ptrToPtrConv a b = true) :
+    (Slice.QualType.slice? a).isSome = true ∧ (Slice.QualType.slice? b).isSome = true := by
+  unfold Slice.ptrToPtrConv at h
+  split at h <;> simp_all
+
 theorem intToInt_parts {a b : QualType} (h : Slice.intToIntConv a b = true) :
     (∃ k, Slice.QualType.slice? a = some (.int k)) ∧ ∃ k, Slice.QualType.slice? b = some (.int k) ∧ k ≠ .bool := by
   unfold Slice.intToIntConv at h
@@ -1718,15 +1821,8 @@ theorem res_fnDecay (hS : Setting Γ X) {x : Expr} {fc fe : Bool} {rp} {ty : Qua
   simp only [compNode] at hc
   obtain ⟨hk, hd⟩ := hn
   have hT : Typed.qIsFnPtr ty = true ∧ Slice.QualType.slice? ty = Slice.CType.slice? (.pointer x.ty) := by
-    simp only [Slice.checkConv] at hk
-    split at hk
-    · rename_i r ps hr
-      split at hk
-      · rename_i he
-        simp only [beq_iff_eq] at he
-        exact ⟨by simp [Typed.qIsFnPtr, hr, Slice.Ty.isFnPtr], hr.trans he.symm⟩
-      · simp [reject_ne] at hk
-    · simp [reject_ne] at hk
+    obtain ⟨r, ps, h1, h2⟩ := fnDecay_sigV hk
+    exact fnSig_strict h1 h2
   have hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs (.mk (.conv .functionDecay x fc fe rp) ty c loc) := by
     intro s h; simp [C.exprRefs, C.nodeRefs, h]
   obtain ⟨τ, hτ⟩ : ∃ τ, Slice.QualType.slice? ty = some τ := by
@@ -1844,20 +1940,6 @@ theorem volDecay_volPointee {n : ExprNode} {ty : QualType} (h : Slice.volDecay n
     | (simp only [Bool.and_eq_true] at h; simp [Slice.volPointee, h.1.2])
     | cases h
 
-/-- A type `Slice.checkTy` admits at `floats` is of the slice or floating. -/
-theorem checkTy_sliceF {loc : SrcPos} {w : String} {q : QualType}
-    (h : (Slice.checkTy loc w q true).rejections.isEmpty = true) :
-    (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
-  unfold Slice.checkTy at h
-  split at h
-  · rename_i t ht; exact .inl (by simp [ht])
-  · split at h
-    · simp [reject_ne] at h
-    · simp only at h
-      split at h
-      · exact .inr ‹_›
-      · simp [reject_ne] at h
-
 /-- An expression the slice admits of a scalar of `ScalV` is a volatile
 array's decay: of a pointer to a volatile object. -/
 -- refusal of pointers to volatile: generalised by #1190 (a)-2
@@ -1870,22 +1952,22 @@ theorem SOk.scalV_volPointee {X : Typed.Ctx} {e : Expr} (hs : SOk X e) (hp : Sca
   · obtain ⟨v, rfl⟩ := hn
     have h := hs.check
     simp only [checkExpr] at h
-    rcases checkTy_sliceF h with h | h
-    · rw [hp.slice] at h; cases h
-    · rw [hp.flt] at h; cases h
+    -- `checkTy` at `floats` admits a type of `slice?` or a floating one.
+    unfold Slice.checkTy at h
+    split at h
+    · rename_i t ht; rw [hp.slice] at ht; cases ht
+    · split at h
+      · simp [reject_ne] at h
+      · simp only at h
+        split at h
+        · rename_i hf; rw [hp.flt] at hf; cases hf
+        · simp [reject_ne] at h
   · have hn' : ∀ v, n ≠ .floatConst v := fun v h => hn ⟨v, h⟩
     rcases (checkExpr_mkS hs.check hn').2.2 with ⟨-, h | ⟨-, hv⟩⟩ | ⟨-, h | ⟨hd, -⟩⟩
     · exact absurd hp (ObjTy.not_scalV h)
     · obtain ⟨p, hp'⟩ := hp.ptr; exact absurd hp' (volObjTy_np hv p)
     · exact absurd hp (ValTy.not_scalV h)
     · exact volDecay_volPointee hd
-
-/-- An expression the slice admits that is free of volatile parts
-(`Slice.volFreeOperand`) is of no scalar of `ScalV`. -/
-theorem SOk.not_scalV_of_free {X : Typed.Ctx} {e : Expr} (hs : SOk X e) (hf : Slice.volFreeOperand e = true) :
-    ¬ ScalV e.ty := fun hp => by
-  have := hs.scalV_volPointee hp
-  simp [Slice.volFreeOperand, this] at hf
 
 theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {rp} {ty : QualType} {c : ValueCat}
     {loc : SrcPos} (hk0 : k ≠ .functionDecay)
@@ -1916,8 +1998,6 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
     obtain ⟨-, hm⟩ := hok
     have hrV : (k == .toVoid) = false → Res true X x := fun hk' =>
       ih hx (hs.child (hk' ▸ hxs) hc hsub)
-    have hr : (k == .toVoid) = false → k ≠ .lvalue → k ≠ .arrayDecay → ResS true X x := fun hk' h1 h2 =>
-      (hrV hk').strictOf (hfree h1 h2) (SOk.not_scalV_of_free (hs.child (hk' ▸ hxs) hc hsub) (hfree h1 h2))
     have hvS : k ≠ .arrayDecay → ValTy ty := fun h2 =>
       ValTy.of_mkS hs.check (by simp [Desig]) (by cases k <;> simp_all [Slice.volDecay])
     refine Res.rvV hcat ?_ hvV
@@ -2031,7 +2111,10 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
     case pointerToPointer =>
       obtain ⟨hxc, hxp, hTp⟩ := hm
       have hv := hvS (by decide)
-      obtain ⟨hxe, hxv⟩ := (hr rfl (by decide) (by decide)).1 hxc
+      obtain ⟨hxe, hxv⟩ := (hrV rfl).1 hxc
+      replace hxv := hxv.strict fun h => by
+        have := (ptrToPtr_slice (ptrToPtr_of (n := Slice.nullVoidConst x) hk)).1
+        rw [h.slice] at this; cases this
       have hf := conv_not_flt (x := x) (ty := ty) (fun k h => by rw [h] at hxp; cases hxp)
         (fun k h => by rw [h] at hTp; cases hTp)
       vo_simp [Typed.expr, Typed.fltNode, hf, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
@@ -2048,7 +2131,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
     case toBool =>
       have hv := hvS (by decide)
       obtain ⟨hxc, -⟩ := hm
-      obtain ⟨hxe, hxv⟩ := (hr rfl (by decide) (by decide)).1 hxc
+      obtain ⟨hxe, -⟩ := (hrV rfl).1 hxc
       simp only [Slice.checkConv] at hk
       have hqb : Slice.QualType.slice? ty = some (.int .bool) ∧ (Typed.isFlt x = false → Typed.isScalar x = true) := by
         split at hk
@@ -2066,13 +2149,18 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
       cases hxf : Typed.isFlt x
       · vo_simp [Typed.expr, Typed.fltNode, hxf, hft, Bool.or_false, Bool.false_eq_true, ↓reduceIte, Typed.node',
           Bool.and_eq_true]
-        exact ⟨⟨hxe, hqb.2 hxf⟩, hbool⟩
+        refine ⟨⟨hxe, ?_⟩, hbool⟩
+        have h := hqb.2 hxf
+        simp only [Typed.isScalar, Typed.tyOf] at h ⊢
+        obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+        simp [Lower.sliceV?_of_slice? hτ]
       · vo_simp [Typed.expr, Typed.fltNode, hxf, Bool.true_or, ↓reduceIte, Typed.nodeF, hxe, hbool, Bool.and_self]
     case nullToPointer =>
       have hv := hvS (by decide)
       obtain ⟨hnp, hTp⟩ := hm
       obtain ⟨hxc, hxnv, hxnf⟩ := npc_parts hnp
-      obtain ⟨hxe, hxv⟩ := (hr rfl (by decide) (by decide)).1 hxc
+      obtain ⟨hxe, hxv⟩ := (hrV rfl).1 hxc
+      replace hxv := hxv.strict (npc_not_scalV hnp)
       have hTp' : isPointerTy ty.ty = true := by
         rcases hTp with h | h
         · exact h
@@ -2197,7 +2285,7 @@ theorem sigTy_of_elem {t : CType} {q : Quals} {w : Option String}
         simp only [Bool.and_eq_true] at hc
         refine ⟨hc.1, .inr (.inr (.inr (.inr (.inl ?_))))⟩
         simp only [Slice.QualType.elemV?]
-        rw [if_pos (by simp only [Bool.and_eq_true]; exact ⟨rfl, hc.2⟩)]
+        rw [ite_eq_left (by simp only [Bool.and_eq_true]; exact ⟨rfl, hc.2⟩)]
         exact h
       · cases h
     | _ => simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
@@ -2623,6 +2711,20 @@ theorem variadicProto_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb
   simp only [hb, rej_append, isEmpty_append] at h
   cases hv : f.type.variadic <;> cases hp : f.type.prototyped <;> simp_all [reject_ne]
 
+/-- **A trailing argument's type `Slice.checkVaArgTy` admits** at
+`floats`: one of `Typed.sigTyOk` at `vol := true`, or a floating type. -/
+-- interface of #1190 (a)-2: re-proved there, statement unchanged
+theorem checkVaArgTy_sig {loc : SrcPos} {name : String} {q : QualType}
+    (h : (Slice.checkVaArgTy loc name q true).rejections.isEmpty = true) :
+    Typed.sigTyOk q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
+  cases hs : Slice.QualType.slice? q with
+  | some _ => exact .inl (by simp [Typed.sigTyOk, Lower.sliceV?_of_slice? hs])
+  | none =>
+    right
+    rcases hf : Slice.QualType.flt? q with _ | k
+    · simp [Slice.checkVaArgTy, hs, hf, reject_ne] at h
+    · rfl
+
 /-- **The trailing arguments of a checked variadic call** (`Slice.checkVaArgs`):
 at most `Slice.maxCallArgs` arguments of class INTEGER and
 `Slice.maxSseArgs` of class SSE, the trailing ones of slice types or
@@ -2650,13 +2752,7 @@ theorem checkVaArgs_parts {loc : SrcPos} {name callee : String} {fty : FunType} 
       (fun acc a => rfl) _ _ h2).2 a ha
     cases hp : Slice.CType.fnPtrHeld a.ty.ty
     · simp only [hp, Bool.false_eq_true, ↓reduceIte] at this
-      cases hs : Slice.QualType.slice? a.ty with
-      | some _ => exact .inl (by simp [Typed.sigTyOk, Lower.sliceV?_of_slice? hs])
-      | none =>
-        right
-        rcases hf : Slice.QualType.flt? a.ty with _ | k
-        · simp [Slice.checkVaArgTy, hs, hf, reject_ne] at this
-        · rfl
+      exact checkVaArgTy_sig this
     · simp only [hp, ↓reduceIte] at this
       exact .inl (checkTy_sig this)
 
@@ -3011,7 +3107,8 @@ theorem fnPtrTo_of {fn : Expr} {fty : FunType} {r : Ty} {ps : Slice.TyList}
 
 /-- The callee of a call the slice admits (`Slice.checkCallee`): a named
 function's decay, or, not one (`Slice.calleeDirect`), an expression of a
-pointer to a function type of the slice. -/
+pointer to a function type of the slice, at `sliceV?`. -/
+-- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType} {args : Array Expr}
     (h : (Slice.checkCallee loc fn fty args true).rejections.isEmpty = true) :
     (∃ f xt xc xl fc fe rp ft fcat floc,
@@ -3019,7 +3116,7 @@ theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType} {args : Array Ex
       (Slice.checkFunType loc f fty true).rejections.isEmpty = true ∧
       (Slice.checkVaArgs loc f fty args true).rejections.isEmpty = true ∧
       (Slice.checkUnprotoArgs loc f fty args).rejections.isEmpty = true) ∨
-    (Slice.calleeDirect fn = false ∧ (∃ r ps, Slice.QualType.slice? fn.ty = some (.ptr (.fn r ps))) ∧
+    (Slice.calleeDirect fn = false ∧ (∃ r ps, Slice.QualType.sliceV? fn.ty = some (.ptr (.fn r ps))) ∧
       (Slice.checkFunType loc "the called function" fty true).rejections.isEmpty = true ∧
       fty.params.length ≤ Slice.maxCallArgs ∧ Slice.sseCount fty.params ≤ Slice.maxSseArgs ∧
       (Slice.checkVaArgs loc "the called pointer" fty args true "a pointer to a variadic function").rejections.isEmpty
@@ -3043,7 +3140,7 @@ theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType} {args : Array Ex
         split at h3
         · assumption
         · simp [reject_ne] at h3
-      refine .inr ⟨?_, ⟨r, ps, hq⟩, h.1.1.1, hmx, hms, h.2⟩
+      refine .inr ⟨?_, ⟨r, ps, Lower.sliceV?_of_slice? hq⟩, h.1.1.1, hmx, hms, h.2⟩
       unfold Slice.calleeDirect
       split
       · rename_i f x _ _ _ _ _ _ _ _ _
@@ -3150,7 +3247,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
           exact argList_self _ (fun a ha => (hra a (List.mem_of_mem_drop ha)).1)
             (fun a ha => by simpa [ParTy, Bool.or_eq_true] using htr a ha)
     rcases callee_shape hcal with
-      ⟨f, xt, xc, xl, fc, fe, rp, ft, fcat, floc, rfl, hft, hva, hua⟩ | ⟨hd, ⟨r, ps, hq⟩, hft, hmax, hsse, hva⟩
+      ⟨f, xt, xc, xl, fc, fe, rp, ft, fcat, floc, rfl, hft, hva, hua⟩ | ⟨hd, ⟨r, ps, hqV⟩, hft, hmax, hsse, hva⟩
     · -- A direct call.
       have hfu : f ∈ C.usedSyms X.P := hs.refs f (by simp [C.exprRefs, C.nodeRefs])
       have hsig := funType_parts hft
@@ -3291,7 +3388,9 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
               · rw [hct0]
                 exact argList_self _ (fun a ha => (hra a ha).1) hpt
         · exact hxt.elim
-    · -- A call through a pointer to a function.
+    · -- A call through a pointer to a function: at `Typed`'s strict view
+      -- (`slice_of_sliceV_fn`).
+      have hq := slice_of_sliceV_fn hqV
       rw [hd] at hfe
       simp only [Bool.false_eq_true, ite_false] at hfe
       have hsf : SOk X fn := hs.child hfe hc.1.2 (fun s h => by simp [C.exprRefs, C.nodeRefs, h])
@@ -3385,6 +3484,16 @@ theorem checkNode_builtin {loc : SrcPos} {ty : QualType} {b : Builtin} {args : A
     checkNode loc ty (.builtin b args nm fe) true = Slice.checkBuiltinTy loc b args ty ++ Slice.checkArgs args true := by
   cases b <;> first | rfl | exact absurd rfl hb
 
+/-- The result pointer of an overflow builtin the slice admits points to
+no volatile object. -/
+-- interface of #1190 (a)-2: re-proved there, statement unchanged
+theorem ovf_res_volPointee {X : Typed.Ctx} {op : OverflowOp} {x y z : Expr} {nm : String} {fe : Bool}
+    {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hs : SOk X (.mk (.builtin (.overflow op) ⟨[x, y, z]⟩ nm fe) ty c loc)) : Slice.volPointee z.ty = false := by
+  have hfz := SOk.free hs (hn := fun _ h => by cases h) z (by simp [freeOps, Slice.ExprNode.volOperands, C.kidsOf])
+  simp only [Slice.volFreeOperand, Bool.and_eq_true, Bool.not_eq_true'] at hfz
+  exact hfz.2
+
 theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name : String} {fe : Bool}
     {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.builtin b args name fe) ty c loc)) (hs : SOk X (.mk (.builtin b args name fe) ty c loc))
@@ -3457,10 +3566,26 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
         obtain ⟨hze, hzv⟩ := hra z (by simp)
         replace hxv := hxv.strict (not_scalV_of fun p h => by rw [h] at hai; simp [isIntegerTy, intKindOf] at hai)
         replace hyv := hyv.strict (not_scalV_of fun p h => by rw [h] at hbi; simp [isIntegerTy, intKindOf] at hbi)
-        -- The result pointer: free of volatile parts (`Slice.ExprNode.volForbidden?`).
-        have hfz := SOk.free hs (hn := fun _ h => by cases h) z
-          (by simp [freeOps, Slice.ExprNode.volOperands, C.kidsOf])
-        replace hzv := hzv.strict (SOk.not_scalV_of_free (hsa z (by simp)) hfz)
+        -- The result pointer: to no volatile object (`ovf_res_volPointee`).
+        have hzp := ovf_res_volPointee hs
+        replace hzv := hzv.strict fun h => by
+          rcases h with h | ⟨hf, -, -⟩
+          · revert h hp hzp
+            generalize z.ty = q
+            intro hp hzp h
+            obtain ⟨t, qs, w⟩ := q
+            cases t
+            case pointer pq =>
+              obtain ⟨pt, pqs, pw⟩ := pq
+              cases pt
+              case int k =>
+                simp only [VolPtrTy, Lower.volPtrG, Bool.and_eq_true, Bool.or_eq_true] at h
+                have := (h.2.resolve_right (by simp)).1
+                simp [Slice.volPointee, this] at hzp
+              all_goals exact hp.2.elim
+            all_goals exact hp.elim
+          · obtain ⟨f, qs, w, hf⟩ := isFnPtr_shape hf
+            rw [hf] at hp; exact hp.2
         have hpp : isPointerTy z.ty.ty = true := by
           revert hp; cases z.ty.ty <;> simp [isPointerTy]
         vo_simp [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, Typed.qIsBool, beq_iff_eq]
@@ -3658,16 +3783,18 @@ theorem res_floatConst {v : FloatBits} {ty : QualType} {c : ValueCat} {loc : Src
     Res true X (.mk (.floatConst v) ty c loc) := by
   have h := hs.check
   simp only [checkExpr] at h
-  have hty := checkTy_sliceF h
+  have hty := checkTy_sigP h
   cases hw with
   | floatConst hC hok =>
     obtain ⟨hcat, hm⟩ := hok
     replace hty : (Slice.QualType.flt? ty).isSome = true := by
       rcases hty with hsl | hfl
       · exfalso
-        obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hsl
-        obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
-        rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩ <;> simp [QualType.ty] at hm
+        rcases sliceP_cases hsl with hsl | hsl
+        · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hsl
+          obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
+          rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩ <;> simp [QualType.ty] at hm
+        · obtain ⟨p, hp⟩ := hsl.ptr; rw [hp] at hm; simp at hm
       · exact hfl
     refine Res.rv hcat ?_ (.inr (.inr hty))
     vo_simp [Typed.expr, Typed.fltNode, ↓reduceIte, Typed.nodeF]

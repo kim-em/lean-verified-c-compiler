@@ -160,7 +160,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       · refine initStep_of hS hO.target (hO.good v hv) (by
           by_cases hsc : ScalV v.type
           · exact .inr hsc
-          · exact .inl ((hO.obj v hv).strict (hO.nonvol v hv) hsc)) (hO.nonvol v hv) (hst st h) (hcs st h) (hms st h) ?_
+          · exact .inl ((hO.obj v hv).strict (hO.nonvol v hv) hsc)) (hst st h) (hcs st h) (hms st h) ?_
         intro s hs
         have harr : C.stepArrRefs steps = C.stepListRefs steps.toList := by cases steps; rfl
         exact hr s (by simp only [C.stmtRefs, harr]; exact stepListRefs_mem h s hs)
@@ -293,7 +293,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
             simp [Lower.sliceV_of_slicePG hτ]
           · simp [h]
         rw [Typed.stmt.eq_def]
-        simp only [Typed.sameVal, hsm.1, hsm.2.1, beq_self_eq_true, Bool.and_self, Bool.and_true, hex, hrs]
+        simp only [Typed.sameVal, hsm.1, hsm.2.1, beq_self_eq_true, Bool.and_self, hex, hrs]
       · rw [(void_quals h).2] at hte
         exact absurd (erase_eq_void hte) hne
   | .ret none, Γ, _, _, _, hR, hw, _, _, _ => by

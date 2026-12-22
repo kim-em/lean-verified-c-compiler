@@ -1106,7 +1106,7 @@ theorem VolPtrTy.sliceV : ∀ {q : QualType}, VolPtrTy q →
     simp [Slice.QualType.sliceV?, Slice.CType.sliceV?, Slice.volOkTy, sliceQualsAt_of h.1, he]
   | .mk (.pointer (.mk (.int k) pq pw)) qs w, h | .mk (.pointer (.mk (.array e n) pq pw)) qs w, h => by
     simp only [VolPtrTy, Lower.volPtrG, Bool.and_eq_true, Bool.or_eq_true] at h
-    have ho : Slice.volObjTy _ = true := (h.2.resolve_right (by simp [Lower.volPtrG])).2
+    have ho : Slice.volObjTy _ = true := (h.2.resolve_right (by simp)).2
     obtain ⟨τ, hτ, hnf⟩ := volObjTy_elemV ho
     exact ⟨τ, by simp [Slice.QualType.sliceV?, Slice.CType.sliceV?, Slice.volOkTy, sliceQualsAt_of h.1, hτ], hnf⟩
   | .mk (.pointer (.mk (.enum _) _ _)) _ _, h | .mk (.pointer (.mk (.float _) _ _)) _ _, h
@@ -1415,7 +1415,7 @@ theorem ScalV.quals {q : QualType} (h : ScalV q) : Slice.sliceQuals q.quals = tr
     simp only [QualType.ty] at hf
     cases t <;> simp [Slice.CType.isFnPtr] at hf
     rename_i p; obtain ⟨pt, pq, pw⟩ := p
-    cases pt <;> simp [Slice.CType.isFnPtr] at hf
+    cases pt <;> simp at hf
     simp only [Slice.QualType.sliceV?, Slice.volOkTy] at h
     cases hq : Slice.sliceQualsAt false qs
     · simp [hq] at h

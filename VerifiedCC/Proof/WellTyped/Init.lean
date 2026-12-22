@@ -191,10 +191,11 @@ of an object of a `Good` type of the slice, or of a pointer to volatile
 or to a function of the invariant at `true` (`ScalV`). -/
 theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc loc' : SrcPos} {ty : QualType}
     (hg : Good X.P.composites ty)
-    (hobj : ObjTy ty ∨ ScalV ty) (hnv : C.hasVolatile ty = false)
+    (hobj : ObjTy ty ∨ ScalV ty)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep loc st true).rejections.isEmpty = true)
     (hm : (Slice.compInitStep X.P.composites X.P.functions loc' ty st true).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true false true = true := by
+  have hnv : C.hasVolatile ty = false := hg.1
   simp only [Slice.compInitStep, hnv, Bool.false_eq_true, ↓reduceIte] at hm
   cases st with
   | store path v =>
