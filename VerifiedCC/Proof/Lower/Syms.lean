@@ -132,6 +132,7 @@ one is accepted here, and by `lowerAt`. -/
 def sourceCheckAt (fl : Bool) (p : Program) : Except CompileError Unit :=
   let rs := sourceRejectionsAt fl p
   if rs.isEmpty then
+    -- vol := false: generalised by c-2a-iii-2f
     if Frontend.Typed.checkAt fl p && Proof.Progress.Scoped.check p then .ok ()
     else .error (.internal "lower" "the unit does not have the facts of Typed and Scoped")
   else .error (.rejected rs)

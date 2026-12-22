@@ -721,7 +721,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · rfl
     have := lowL_ok hl (by typed_op ht)
     simp_all [constOf]
-  | _, _, _, _, _, _, .load hl _ _, ht => by
+  | _, _, _, _, _, _, .load hl _ _ _, ht => by
     have := lowL_ok hl (by typed_op ht)
     simp_all
   | _, _, _, _, _, _, .arrayDecay hl, ht => by
@@ -847,7 +847,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .addrOf hl, ht => by
     have := lowL_ok hl (by typed_op ht)
     simp_all
-  | _, _, _, _, _, _, .assign hl hs hr _, ht => by
+  | _, _, _, _, _, _, .assign hl hs hr _ _, ht => by
     obtain ⟨h₁, h₂⟩ := expr_assignScalar ht (styOf?_noComp hs)
     have h1 := lowL_ok hl h₁
     have h2 := lowR_ok hr h₂
@@ -1349,7 +1349,7 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
     obtain ⟨y, -, hgy⟩ := Proof.Iface.mem_of_global hu hg hk
     exact Proof.Iface.global_noVol hgy)
     (fun d hd b hb r hr =>
-      (SliceCheck.checkFunction_paramsAt hb (SliceCheck.check_functionAt hc hd (by simp [hb])) r hr).2)
+      SliceCheck.checkFunction_paramsErase hb (SliceCheck.check_functionAt hc hd (by simp [hb])) r hr)
     fun g hg hk => by
       obtain ⟨y, -, hgy⟩ := Proof.Iface.mem_of_global hu hg hk
       exact Proof.Iface.global_constCommon hgy

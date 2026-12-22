@@ -114,7 +114,7 @@ root = "LineRows"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "UnionAdmitTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "HandoffImage", "HandoffCommonsTests", "HandoffCommonsImage", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests", "LibcTests", "StdioTests", "ExposesTests", "StdioWorldTests", "SrcAtTests"]
+roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "UnionAdmitTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "HandoffImage", "HandoffCommonsTests", "HandoffCommonsImage", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests", "LibcTests", "StdioTests", "ExposesTests", "StdioWorldTests", "SrcAtTests", "ImageGuaranteeTests"]
 
 # Fixture libraries (issue #1109). The test modules below read repository
 # files while they elaborate (`#eval`, `run_tac`, `include_c`). A module's

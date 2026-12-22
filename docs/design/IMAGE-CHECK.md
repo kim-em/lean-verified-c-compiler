@@ -301,6 +301,39 @@ has two parts:
 
 Machine-stack headroom is a separate condition (above).
 
+*Dated note, 22 Dec 2026 (#240, coordinator ruling on its design):*
+the call-local refinement theorem below and PR 3 are dropped. This
+changes the proof route, not the guarantee. `ImageGuarantee`
+(`VerifiedCCSpec/ImageGuarantee.lean`) is derived from the whole-image
+safe-program corollary (`compile_safe`), as the tracker theorems'
+machine corollaries are (`TrackerTheorems/Top/Full.lean`: `image_outcome`
+proves the source-side facts, and `machine_run` composes them with
+`compile_safe`). The reason: `compile_safe` relates each machine
+behaviour to a source behaviour from one matching start, and that
+source execution passes through a waiting configuration just before
+the call in related to the machine's (or shows the environment's
+violation no later than it). `C.CImplements` is stated of every
+configuration, not only reachable ones, so it applies at that
+witness's own entry, whatever its private state, once the entry's
+admission premises are shown there (`C.CallerStack`, `C.MInv`, the
+invariant in every outcome of the operations, `C.SymAddr`, the
+contract's permission, the precondition and `C.CallAdmits`), and gives
+the entry, result and return memory of one source witness, as this
+section asks. Entry coverage follows from the same case split. The
+whole call-local proof route in this section (the continuation
+invariant relating the two entry states and their shared bytes, and the
+premise lists above and below) is superseded: case (B) relates the
+machine's call in to the source's by the boundary relation's entry case
+(address, operations, arguments, layout witnesses; `Abi.AbiMatch`'s
+`callIn`), and a return by its `retOut` case (the result, and the
+snapshot's bytes), not entry memories byte by byte. The current
+premises are the definitions in `VerifiedCCSpec/ImageGuarantee.lean`
+(in the plain form an admitted callback may enter a function with no
+specification; the placement-fallback premise and
+the invariant-relative form's premises, `EnvKeeps` and
+`EntriesSpecified`, under which every entry is specified, are
+explicit), and docs/TRUST.md lists the consumer's obligations.
+
 **The call-local refinement theorem** is a new obligation (#240).
 `compile_safe` and `compile_refines` match whole-image behaviours from
 startup, not continuations from a particular call-entry pair, and two
@@ -920,9 +953,15 @@ for Kim's review.
    landed); statement only, after (or with) PR 1.
 3. **The call-local refinement theorem** (#240, part 1), with its
    continuation invariant, the entry-memory correspondence included,
-   established from `ImageStart`.
+   established from `ImageStart`. *Dropped, 22 Dec 2026* (the dated note
+   in section 4): `toImage` is derived from `compile_safe`.
 4. **`CImplements.toImage`** (#240), both forms; standard axioms and the
-   independent-kernel check.
+   independent-kernel check. Since 22 Dec 2026 in stages: the trusted
+   statements, which S1 delivers together with item 2's statement
+   (`VerifiedCCSpec/ImageGuarantee.lean`, with non-vacuity tests,
+   `tests/lean/ImageGuaranteeTests.lean`), then the proofs: the C-level safety and
+   entry lemmas with the composition with `compile_safe`, then the
+   invariant-relative form.
 5. **The frozen-AST compile API** (#242): the library entry and
    `lean-cc` mode, emitting the same `vcc-ast-record` format as #290's
    interim CLI (a second producer, `"frozen-ast"`, which replaces the CLI
@@ -938,14 +977,15 @@ for Kim's review.
 7. **The handoff and the loaded-call fixture** (section 7), split as
    section 10 describes: 7a, the checker-to-`LinkedFrom` handoff, needs
    only 6; 7b, the fixture where `toImage` is instantiated with the
-   checker's evidence, needs PRs 1–4.
+   checker's evidence, needs PRs 1, 2 and 4 (PR 3 was dropped, section 4's
+   dated note).
 8. **Origins** (a later migration, not part of the split's
    completion), after the later repin to the frontend commit that
    completes milestone 16: the `origins` intake kind and origin-aware
    frozen compile and replay, replacing the interim classification
    (verified_extern's milestone 8 needs it).
 
-PRs 1–4 and 5–6 are independent chains; 7a needs 5–6 and 7b needs both; 8 needs 5–6 and
+PRs 1, 2 and 4 and PRs 5–6 are independent chains; 7a needs 5–6 and 7b needs both; 8 needs 5–6 and
 the later repin.
 
 ## 10. Open for the implementing PRs (deferred to implementation)
@@ -960,7 +1000,7 @@ each line links the round and names its finding numbers.
 - Moved from PR 5 to PR 6 (answered by PR 6's second part, tests/driver/image-ast.sh, the driver's checked link): section 5's link test of two same-path frozen units (accepted with distinct manifest digests, refused with identical package names and manifests). A checked link of frozen objects needs the driver to replay frozen unit notes, which is PR 6's (a partial link, `-r`, replays none, and PR 5 already passes a frozen note through one); PR 5 tests the tags' distinctness and equality at the record level, and the replay paths (a checked link, and `--check-image` replaying the image's notes) refuse a frozen note by name without its AST record.
 - PR 6 (answered by PR 6's first part, docs/LVCC-COMPILE.md, *Checking an image of frozen units*): the certificate format the consumer's reader supplies, `vcc-image-certificate` version 1: the ordered programs in their canonical text and their profiles, with no C target (the program names its target; the handoff fixes the C one). The moved link test above is PR 6's second part, the driver's checked link of frozen objects (`-fvcc-frozen-record=`, docs/DRIVER.md, *Frozen units*).
 - PR 4: the proof that `srcOf` depends only on the ordered ASTs and profiles (so not on the tags, code models, visibilities or optimisation levels the checker adopts from the records), or the checked instantiation that replaces it.
-- PR 7: the fixture's environment and contract. PR 7 is split (ack 130): its first part is the checker-to-`LinkedFrom` handoff (`Main/Handoff.lean`); the fixture itself, which instantiates `toImage`, is its second part, after PRs 1–4 (#36, #239, #240), and states its startup premise per profile: a freestanding profile's machine startup from `checkStartCall`'s evidence (the C startup condition, `C.StartupOK`, established separately), a hosted one's as docs/TRUST.md's trusted premise.
+- PR 7: the fixture's environment and contract. PR 7 is split (ack 130): its first part is the checker-to-`LinkedFrom` handoff (`Main/Handoff.lean`); the fixture itself, which instantiates `toImage`, is its second part, after PRs 1, 2 and 4 (#36, #239, #240), and states its startup premise per profile: a freestanding profile's machine startup from `checkStartCall`'s evidence (the C startup condition, `C.StartupOK`, established separately), a hosted one's as docs/TRUST.md's trusted premise.
 
 **Interim classification and intake (PR 5, PR 8).**
 - [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P3 15–19; [round 9](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826417388) P3 8, 9; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P3 9; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P3 7; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 3–5; [round 16](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827789007) P3 4, 5; [round 17](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828010126) P3 5–7.
