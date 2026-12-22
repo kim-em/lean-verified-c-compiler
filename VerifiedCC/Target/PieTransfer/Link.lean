@@ -241,14 +241,7 @@ def envErrs (cs : List Component) (envRet : Label) : List LinkError :=
   else [LinkError.envRet envRet]
 
 def roObjErrs (cs : List Component) (envRet : Label) : List LinkError :=
-  let L := linkL0 cs envRet
-  if L.ofKind .rodata = [] then [] else
-    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
-      match L.addr l with
-      | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
-        else some (LinkError.readOnlyObject l)
-      | none => none
+  (linkL0 cs envRet).readOnlyObjects cs
 
 def linkErrs (cs : List Component) (envRet : Label) : List LinkError :=
   multiErrs cs ++ undefErrs cs ++ notLabelErrs cs ++ noArityErrs cs ++ (linkL0 cs envRet).wfErrors ++
@@ -294,17 +287,17 @@ theorem envErrs_rebase (cs : List Component) (envRet : Label) :
     piece_labels]
   rfl
 
-theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 cs envRet).wfErrors = [])
-    (hβ : Rebase.Fits β (linkL0 cs envRet)) (h : roObjErrs cs envRet = []) :
-    roObjErrs (cs.map (·.rebase β)) envRet = [] := by
-  unfold roObjErrs at h ⊢
-  simp only [linkL0_rebase]
-  by_cases hk : (linkL0 cs envRet).ofKind .rodata = []
+/-- **No object our units may modify moves into read-only data**: the
+`.rodata` ranges and the objects' addresses all move by `β`. -/
+theorem readOnlyObjects_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) {cs : List Component}
+    (h : L.readOnlyObjects cs = []) : (L.rebase β).readOnlyObjects (cs.map (·.rebase β)) = [] := by
+  unfold Linked.readOnlyObjects at h ⊢
+  by_cases hk : L.ofKind .rodata = []
   · rw [ofKind, hk]; rfl
-  · have hk' : ((linkL0 cs envRet).rebase β).ofKind .rodata ≠ [] := by rw [ofKind]; simpa using hk
+  · have hk' : (L.rebase β).ofKind .rodata ≠ [] := by rw [ofKind]; simpa using hk
     simp only [hk', ↓reduceIte]
     simp only [hk, ↓reduceIte] at h
-    rw [hull]; simp only [hk, ↓reduceIte]
+    rw [hulls]
     simp only [List.filter_map, List.flatMap_map, Function.comp_def, comp_foreign, comp_writable]
     rw [List.filterMap_eq_nil_iff] at h ⊢
     intro x hx
@@ -312,18 +305,30 @@ theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 c
     obtain ⟨l, n⟩ := x
     simp only at hx' ⊢
     rw [addr]
-    cases ha : (linkL0 cs envRet).addr l with
+    cases ha : L.addr l with
     | none => rfl
     | some a =>
       rw [ha] at hx'
       dsimp only at hx'
       simp only [Option.map_some, (addr_nat hwf hβ ha).2.1]
-      have hC : a.toBitVec.toNat + n ≤ ((linkL0 cs envRet).hull SecKind.rodata).fst ∨
-          ((linkL0 cs envRet).hull SecKind.rodata).snd ≤ a.toBitVec.toNat := by
+      have hC : ((L.hulls .rodata).all fun r => a.toBitVec.toNat + n ≤ r.1 ∨ r.2 ≤ a.toBitVec.toNat) = true := by
         apply Classical.byContradiction; intro hc; simp only [hc, ↓reduceIte] at hx'; cases hx'
-      have hC' : a.toBitVec.toNat + β + n ≤ ((linkL0 cs envRet).hull SecKind.rodata).fst + β ∨
-          ((linkL0 cs envRet).hull SecKind.rodata).snd + β ≤ a.toBitVec.toNat + β := by omega
+      have hC' : ((L.hulls .rodata).map (rebaseRange β)).all
+          (fun r => a.toBitVec.toNat + β + n ≤ r.1 ∨ r.2 ≤ a.toBitVec.toNat + β) = true := by
+        simp only [List.all_eq_true, decide_eq_true_eq] at hC
+        rw [List.all_eq_true]
+        intro r' hr'
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+        have := hC r hr
+        exact decide_eq_true (by simp only [rebaseRange]; omega)
       simp only [hC', ↓reduceIte]
+
+theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 cs envRet).wfErrors = [])
+    (hβ : Rebase.Fits β (linkL0 cs envRet)) (h : roObjErrs cs envRet = []) :
+    roObjErrs (cs.map (·.rebase β)) envRet = [] := by
+  unfold roObjErrs at h ⊢
+  rw [linkL0_rebase]
+  exact readOnlyObjects_rebase β hwf hβ h
 
 theorem writableExtents_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)
     (cs : List Component) :

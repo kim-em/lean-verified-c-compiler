@@ -659,21 +659,21 @@ theorem labelAddrs_get (L : Linked) (l : Label) : (labelAddrs L)[l]? = L.addr l 
   | cons p ps =>
     simp only [← Linked.pieceIndex_eq, Linked.labelIndex_get, Std.TreeMap.getElem?_emptyc, Option.none_or]
 
-/-- `roObjErrsL`, the addresses read off one label index (`labelAddrs`)
-and the `.rodata` hull computed once. -/
+/-- `Linked.readOnlyObjects`, the addresses read off one label index
+(`labelAddrs`) and the `.rodata` ranges computed once. -/
 def roObjFast (L : Linked) (cs : List Component) : List LinkError :=
   if L.ofKind .rodata = [] then [] else
     let idx := labelAddrs L
-    let h := L.hull .rodata
+    let ro := L.hulls .rodata
     ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       match idx[l]? with
       | some a =>
-        if a.toBitVec.toNat + n ≤ h.1 ∨ h.2 ≤ a.toBitVec.toNat then none
+        if ro.all fun r => a.toBitVec.toNat + n ≤ r.1 ∨ r.2 ≤ a.toBitVec.toNat then none
         else some (LinkError.readOnlyObject l)
       | none => none
 
-theorem roObjFast_eq (L : Linked) (cs : List Component) : roObjFast L cs = roObjErrsL L cs := by
-  simp only [roObjFast, roObjErrsL, labelAddrs_get]
+theorem roObjFast_eq (L : Linked) (cs : List Component) : roObjFast L cs = L.readOnlyObjects cs := by
+  simp only [roObjFast, Linked.readOnlyObjects, labelAddrs_get]
   rfl
 
 /-! ## The link -/
