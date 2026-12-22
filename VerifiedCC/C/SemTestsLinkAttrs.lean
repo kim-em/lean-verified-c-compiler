@@ -3518,7 +3518,11 @@ theorem mP_init : InitMem LP' mP := by
     intro b blk hb
     rcases b with _ | b <;> simp [mP, mP₀, pBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_,
+    fun b blk h => by
+      rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;>
+        exact (Linked.loaderDataOf_nil (by unfold LP' Linked.resolveWith; split <;> rfl) _).symm,
+    rfl, rfl⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
@@ -3530,7 +3534,7 @@ theorem mP_init : InitMem LP' mP := by
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀, pBlk] at h <;> subst h <;> intro h <;> cases h
   · intro b blk h
     rcases b with _ | b <;> simp [mP, mP₀] at h
-    subst h; simp only [pBlk, true_iff]; exact .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl
+    subst h; simp only [pBlk, true_iff]; exact .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _)
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
@@ -3780,10 +3784,13 @@ theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv
   split at ha <;> simp_all
 
 theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDefs s = [(u, f, body)])
-    (hstr : L.strs = []) (hl : L.syms.length < 999) : InitMem L (startMem L) := by
+    (hstr : L.strs = []) (hl : L.syms.length < 999) (hlo : L.loaderObjs = []) : InitMem L (startMem L) := by
   refine ⟨by simp [startMem, startMem₀, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
-    fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
+    fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, fun b blk h => by
+      simp only [startMem, startMem₀, Option.map_eq_some_iff] at h
+      obtain ⟨s, -, rfl⟩ := h
+      exact (Linked.loaderDataOf_nil hlo b).symm, rfl, by rw [hlo]; rfl⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)
     exact ⟨symBlk L b s, by simp [startMem, startMem₀, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl, rfl, rfl, rfl⟩
@@ -3794,10 +3801,10 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
     simp only [startMem, startMem₀, Option.map_eq_some_iff] at h
     obtain ⟨s, hs, rfl⟩ := h
     constructor
-    · intro hsh; simp only [symBlk, Option.isNone_iff_eq_none] at hsh; exact .sym hs hsh
+    · intro hsh; simp only [symBlk, Option.isNone_iff_eq_none] at hsh; exact .sym hs hsh (Linked.loaderDataOf_nil hlo _)
     · intro hr
       cases hr with
-      | sym h' hu => rw [hs] at h'; cases h'; simp [symBlk, hu]
+      | sym h' hu _ => rw [hs] at h'; cases h'; simp [symBlk, hu]
       | env h' ho => simp [startMem, startMem₀, hs] at h'; subst h'; cases ho
       | word _ h' _ hw =>
         simp only [startMem, startMem₀, Option.map_eq_some_iff] at h'
@@ -3851,7 +3858,7 @@ theorem mix_boots (E : EnvSpec) (ch : LinkChoice) (hch : ch = allInl ∨ ch = no
   have hs : StartupOK (LMix.resolveWith LinkEnv.plain ch) (argMem (LMix.resolveWith LinkEnv.plain ch)) :=
     ⟨fun s hs d hd => by simp [ho s hs] at hd, fun s hs d hd => by simp [ho s hs] at hd⟩
   refine ⟨⟨rfl, by decide, by decide, ⟨ch, mix_ok ch hch, rfl⟩, mix_links ch hch, _, [],
-    startMem_init (LMix.resolveWith LinkEnv.plain ch) hf hstr (by omega), by unfold ProgArgs.OK; decide,
+    startMem_init (LMix.resolveWith LinkEnv.plain ch) hf hstr (by omega) (by rcases hch with rfl | rfl <;> rfl), by unfold ProgArgs.OK; decide,
     ⟨_, _, hm⟩, rfl⟩, ?_⟩
   rcases hch with rfl | rfl
   all_goals

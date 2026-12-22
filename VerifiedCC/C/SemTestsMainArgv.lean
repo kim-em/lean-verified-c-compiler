@@ -317,7 +317,11 @@ theorem startup_mem : InitMem (LAV) m₀ := by
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
     revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
+    rfl, rfl⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
@@ -328,7 +332,7 @@ theorem startup_mem : InitMem (LAV) m₀ := by
   · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> simp
   · intro b blk h
     rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h
-    subst h; simp only [true_iff]; exact .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl
+    subst h; simp only [true_iff]; exact .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _)
   · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> rfl
 
