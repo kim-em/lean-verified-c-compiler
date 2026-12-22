@@ -911,11 +911,21 @@ exposure and sharing may choose (`ExposeFrags`, `ExposeClosure`), as
 `Step.callPreUB` makes the call undefined at each placement at which it
 fails. The shared bytes' fragments are resolved first
 (`Mem.RevealShared`) and the arguments, of the types `ts`, presented by
-`Mem.argViewsAt`, as `CallStep.external` presents them. -/
+`Mem.argViewsAt`, as `CallStep.external` presents them. Where the
+exposure and sharing hold with some addresses chosen (`Mem.withAddrs`)
+but no outcome resolves (no `Mem.RevealShared`), the precondition is
+judged at the completions of the view instead (#1132, as `ExtPreSome`):
+it must hold at some completion (`Mem.viewCompletion`) of some such
+outcome, and fails, undefined, only if it fails at every one. -/
 def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
-  ∀ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
+  (∀ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
     (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₃.histView log))
-      (m₃.argViewsAt L.target (L.comps u₀) ts vs) m₃.sharedView
+      (m₃.argViewsAt L.target (L.comps u₀) ts vs) m₃.sharedView) ∧
+  ((∃ f m₁ m₂, (m.withAddrs f).ExposeFrags (argFrags vs) m₁ ∧ m₁.ExposeClosure vs m₂) →
+    (¬ ∃ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ ∧ m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
+    ∃ f m₁ m₂ c, (m.withAddrs f).ExposeFrags (argFrags vs) m₁ ∧ m₁.ExposeClosure vs m₂ ∧
+      (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₂.histView log))
+        (m₂.argViewsAt L.target (L.comps u₀) ts vs) (m₂.viewCompletion c))
 
 /-- **The preparation of a call out** (`CallStep.external`) from unit
 `u₀` in `m`, with the arguments `vs` of the types `ts`: they become ABI
@@ -930,10 +940,26 @@ and the sharing at `m` with some addresses chosen (`Mem.withAddrs`),
 where every block they reveal already has one, so that only the
 operands can make them fail. A call whose shape fails is undefined
 (`Step.callUB`); one whose shape holds but whose preparation at `m`
-does not is refused (`CallStep.placeRefused`). -/
+does not is refused (`CallStep.placeRefused`), or undefined where its
+contract's precondition fails at every completion (`Step.callPreCompUB`). -/
 def ExtPrepShape (u₀ : Nat) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
   ∃ f m₁ abis m₂, ToAbiList L.target (L.comps u₀) (L.enums u₀) (m.withAddrs f) (ts.zip vs) m₁ abis ∧
     abis.length = vs.length ∧ m₁.ExposeClosure vs m₂
+
+/-- **The precondition of `sym`'s contract holds at some completion**
+(#1132): at some shape of the call's preparation (`ExtPrepShape`), with
+the arguments as `Mem.argViewsAt` presents them there and some
+completion of the shared view (`Mem.viewCompletion`: it agrees with the
+shared view of the memory after sharing, `m₂`, on every resolved byte,
+and gives each unresolved one some value). A call whose preparation
+fails for want of a placement is refused where this holds
+(`CallStep.placeRefused`) and undefined where it does not
+(`Step.callPreCompUB`). -/
+def ExtPreSome (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
+  ∃ f m₁ abis m₂ c, ToAbiList L.target (L.comps u₀) (L.enums u₀) (m.withAddrs f) (ts.zip vs) m₁ abis ∧
+    abis.length = vs.length ∧ m₁.ExposeClosure vs m₂ ∧
+    (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₂.histView log))
+      (m₂.argViewsAt L.target (L.comps u₀) ts vs) (m₂.viewCompletion c)
 
 /-- The calls outside the domain because they pass a floating value
 where no rule can, so they have no undefined behaviour rule
@@ -1247,16 +1273,19 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   want of a placement: its placement-free shape holds (`ExtPrepShape`,
   #1132; no address `Mem.ValidAddr` allows for a live block to reveal,
   or `Mem.DeadAddr` for a dead pointee). A resource limit, not undefined
-  behaviour of C17: a silent step to `State.refused`, a fault. Otherwise
-  as `CallStep.external`, without the precondition. A call step, so that
-  `Step.callUB` does not apply. -/
+  behaviour of C17: a silent step to `State.refused`, a fault, provided
+  the contract's precondition holds at some completion of the view
+  (`ExtPreSome`, which includes the shape); where it fails at every one,
+  the call is undefined (`Step.callPreCompUB`). Otherwise as
+  `CallStep.external`. A call step, so that `Step.callUB` does not
+  apply. -/
   | placeRefused {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr} :
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
-      ExtPrepShape L a.unit m (args.toList.map (·.ty.ty)) vs →
+      ExtPreSome L E log a.unit sym m (args.toList.map (·.ty.ty)) vs →
       ¬ ExtPrep L a.unit m (args.toList.map (·.ty.ty)) vs →
       CallStep log e c k a stk m none .refused
 
@@ -2091,6 +2120,24 @@ inductive Step : State → Option Event → State → Prop
         (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → e.rmwOpen = false →
+      Step (.expr e c k a stk m) none .wrong
+  /-- A call to the environment's function whose preparation fails for
+  want of a placement (`ExtPrepShape` holds, `ExtPrep` does not, as for
+  `CallStep.placeRefused`) and whose contract's precondition fails at
+  every completion of the view at every shape (`ExtPreSome` does not
+  hold; #1132): undefined, as at every placement the call could have
+  been made (C11 4p2, the library clause that makes it undefined being
+  the contract's), not refused. Otherwise as `Step.callPreUB`. -/
+  | callPreCompUB {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
+      (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) →
+      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
+      ExtPrepShape L a.unit m (args.toList.map (·.ty.ty)) vs →
+      ¬ ExtPrep L a.unit m (args.toList.map (·.ty.ty)) vs →
+      ¬ ExtPreSome L E log a.unit sym m (args.toList.map (·.ty.ty)) vs → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.
   | discardV {v fp k a stk m} : Step (.expr (.val v fp) .discard k a stk m) none (.stmt .null k a stk m)

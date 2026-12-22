@@ -7203,6 +7203,8 @@ links and lean-cc's own.
 | `c2b-refused-not-fault` | C/Step | openLTS: `State.refused` is not a fault | C/SemTestsRevealShared `huge_return_fault` | not measured |
 | `c2b-retout-refused-wrong` | C/Step | Step.retOutRefused: a return whose shared dead fragments cannot be resolved is undefined (`.wrong`, not `.refused`) | C/SemTestsRevealShared `huge_return_refused` | not measured |
 | `c2c-retout-refused-shape` | C/Step | Step.retOutRefused: a return is refused without its placement-free shape (no conversion and sharing at some choice of addresses) | C/SemTestsDeep `ret_undef_not_refused` | not measured |
+| `c2c-placerefused-presome` | C/Step | CallStep.placeRefused: a call is refused without its contract's precondition at some completion of the view (no `ExtPreSome` premise) | C/SemTestsCompletion `call_completion_not_refused` | not measured |
+| `c2c-presome-shape` | C/Step | ExtPreSome: the precondition is judged at a completion without the call's sharing (no placement-free shape) | C/SemTestsCompletion `call_noshape_not_refused` | not measured |
 | `c2b-argview-pad` | C/Env | Mem.argViewAt: a padding byte of an aggregate argument is resolved too (no `¬ PadAt` condition) | C/SemTestsRevealShared `argView_pad` | not measured |
 | `c2b-shared-resolved-alive` | C/Mem | Mem.SharedResolved: only live pointees need an address, so a shared fragment of a dead block with none counts as resolved | C/RevealSharedFacts `RevealShared.eq_of_resolved` | not measured |
 | `snap-open-label` | Target/X64/Open | Step.retOut: the return's snapshot is empty, not the data memory | OpenTests `retOut_at_ra` | not measured |

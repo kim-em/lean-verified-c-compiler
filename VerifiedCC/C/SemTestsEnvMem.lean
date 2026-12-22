@@ -544,6 +544,23 @@ theorem agg_frag_exposed {m₁ : Mem} (h : aggMem.ExposeFrags [.frag (.blk 0 0) 
 /-- **`pre` is judged after the structure's fragments are exposed**: at
 every outcome, `x` is shared, and `aggC` holds. -/
 theorem agg_pre_ok (L : Linked) (u₀ : Nat) (ts : List CType) : ExtPreOK L aggE log u₀ "f" aggMem ts aggArgs := by
+  refine ⟨?_, fun _ _ => ?_⟩
+  rotate_left
+  · -- With `x` given the address 0x1000, the fragment exposes it and the
+    -- closure shares it.
+    let xA : Block := { aggX with addr := some 0x1000 }
+    have hb : (aggMem.withAddrs fun _ => some 0x1000).blocks 0 = some xA := rfl
+    refine ⟨fun _ => some 0x1000, _, _, fun _ => 0,
+      .fragLive (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, Mem.withAddrs, mem1, aggX, blk0])
+        (.blk hb (by simp [xA, aggX, blk0]) (.mk (.known hb rfl rfl) hb)) .nil,
+      .step (.mk (b := 0) ⟨⟨_, by simp [Mem.update]; rfl, rfl⟩, .inl ⟨_, by simp [Mem.update]; rfl, rfl⟩⟩
+        (by simp [Mem.update]; rfl) rfl (.mk (.known (by simp [Mem.update]; rfl) rfl rfl) (by simp [Mem.update]; rfl)))
+        (.done fun b blk _ hb' => ?_), ?_⟩
+    · by_cases h0 : b = 0
+      · subst h0; simp [Mem.update] at hb'; subst hb'; rfl
+      · simp [Mem.update, Mem.withAddrs, mem1, h0] at hb'
+    · show ∃ B, ∃ b, _
+      exact ⟨_, 0, by simp [Mem.shBlock?, Mem.update, xA, aggX, blk0]; rfl⟩
   intro m₁ m₂ m₃ h1 h2 h3
   obtain ⟨blk, a, hb, hal, hex, ha⟩ := agg_frag_exposed (by simpa [argFrags, aggArgs] using h1)
   obtain ⟨blk', hb', hal', hex', ha', -⟩ := (SemTestsCallInVis.keeps_exposeClosure h2).2 0 blk a hb hal hex ha

@@ -1486,7 +1486,7 @@ theorem atexit_reads_main_tls :
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0] 0], rfl⟩)
         ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _))
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
-      (fun _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
+      (fun _ _ _ h' => by cases h') (fun _ _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
       fun h => absurd (h rfl) regH_not_failed⟩
   · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · unfold WriteClash Touch.Same; decide

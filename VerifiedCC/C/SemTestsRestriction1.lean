@@ -68,6 +68,7 @@ def table : List (Name × Class) := [
   (``Step.atomicUBSome, neither),  -- lifts `AtomicUBSome`, all `neither`
   (``Step.callUB, alloc),  -- a call out short of a placement is refused (`CallStep.placeRefused`, #1132)
   (``Step.callPreUB, neither),  -- a failed precondition of the contract, at a placement sharing chose
+  (``Step.callPreCompUB, neither),  -- a precondition failing at every completion of the view (#1132)
   (``Step.switchEnterUB, alloc),
   (``Step.switchUB, neither),  -- a controlling value that is not an integer
   (``Step.condUB, neither),  -- `truth` has no result
@@ -106,6 +107,7 @@ def table : List (Name × Class) := [
   (``CStep.bootParamsUB, alloc),
   (``CStep.bootUB, reveal),
   (``CStep.mainRetUB, neither),  -- `exit`'s precondition fails
+  (``CStep.mainRetCompUB, neither),  -- `exit`'s precondition fails at every completion (#1132)
   (``CStep.step, both),
   -- `RedUB`
   (``RedUB.ptrToIntRange, neither),  -- a `PtrToInt` result outside the destination range
@@ -143,7 +145,7 @@ theorem cstep_alloc_witness (E : EnvSpec) (log : List Event) (fp : Footprint) (c
     CStep SemTestsVla.LV E (.run (.expr (SemTestsVla.allocE (2 ^ 47) fp) c k SemTestsVla.actA stk m) log) none
       (.run .wrong (log ++ [])) :=
   .step (SemTestsVla.alloca_huge_ub log E fp c k stk m) (fun h => by cases h) (fun _ _ _ _ _ _ h => by cases h)
-    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
+    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h) (fun _ _ _ _ _ h => by cases h)
 
 /-- `CStep.step`'s reveal witness: `asm_place_ub`, lifted. -/
 theorem cstep_reveal_witness (L : Linked) (E : EnvSpec) (log : List Event) (info : LeanCFrontend.Ast.AsmInfo)
@@ -151,7 +153,7 @@ theorem cstep_reveal_witness (L : Linked) (E : EnvSpec) (log : List Event) (info
     CStep L E (.run (.expr (.val (.int 0) []) (.asmOp info #[] #[SemTestsDeep.asmIntIn] [none] 0) k a stk
       SemTestsDeep.mFullR) log) none (.run .wrong (log ++ [])) :=
   .step (SemTestsDeep.asm_place_ub L E log info k a stk) (fun h => by cases h) (fun _ _ _ _ _ _ h => by cases h)
-    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
+    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h) (fun _ _ _ _ _ h => by cases h)
 
 /-- For each `alloc` or `reveal` entry, a test in which the rule fires for
 that cause, with a lemma its proof uses that states the cause (an object

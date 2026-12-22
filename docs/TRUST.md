@@ -1875,11 +1875,13 @@ assumes of the other code in the process:
   call's or block's own history (the frame's `hist`) is given as
   `Event.eraseLog hist`: its returns were restricted when recorded. The
   checks are `Contract.pre` (`C.CallStep.external`, `C.Step.callPreUB`,
-  `C.ExtPreOK`) and `allowed` (`C.ContractOK`), the `asm` contracts'
+  `C.ExtPreOK`, and at the completions of the view, `C.ExtPreSome`, for
+  `C.CallStep.placeRefused` and `C.Step.callPreCompUB`) and `allowed` (`C.ContractOK`), the `asm` contracts'
   `pre`, `allowed` and `trap` (`C.Step.asmS`, `asmS0` and their `UB`
   rules, `C.ContractOK`, `AsmContract.trap`, `C.Step.asmTrap`),
   `EnvSpec.topLevel` (`C.ContractOK`'s empty stack), the `exit`
-  precondition of `C.CStep.mainRet` and `mainRetUB`, and the function
+  precondition of `C.CStep.mainRet`, `mainRetUB` and `mainRetCompUB`
+  (`C.ExitPreSome`), and the function
   specifications (`CallEntry.log`, `C.invView`). `Lc` and `Cfg` record
   and project the same way; the backend has no masks. What a reader
   must check:
@@ -1896,7 +1898,11 @@ assumes of the other code in the process:
     (its `handoffViews` updated as *The view at the last handoff* says),
     so the mask is dropped with the event and the closed trace keeps one mask per
     `retOut`. `mainRetUB`, where the precondition fails, steps silently
-    to `.wrong`.
+    to `.wrong`. Where the return is refused for want of a placement
+    (`Step.retOutRefused` and its `retOutMem` forms), `mainRetCompUB`
+    steps silently to `.wrong` if the precondition fails at every
+    completion of the view (`C.ExitPreSome` fails, #1132), and
+    `C.CStep.step` forwards the refusal only where it holds.
   - **One mask per `retOut`** (`RetAligned`,
     `VerifiedCC/Proof/CStep/RetAligned.lean`): in every state reachable
     from startup that has a memory, its `retMasks` has as many entries

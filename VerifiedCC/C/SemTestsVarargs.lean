@@ -2033,7 +2033,7 @@ theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a s
   | exprConflictUB hx => cases hs; obtain ⟨_, _, _, _, _, hp, hk⟩ := hx; exact hc _ _ _ _ _ hp hk.of_unseq
   | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
   | callUB hp _ hnv _ => cases hs; exact hnv (hout _ _ _ _ _ _ _ _ hp)
-  | callPreUB hp hk _ hn hb _ hkd =>
+  | callPreUB hp hk _ hn hb _ hkd | callPreCompUB hp hk _ hn hb _ hkd =>
     cases hs
     obtain ⟨_, _, _, _, _, _, _, _, _, hk', -, hn', hb', -, -, hkd', -⟩ := hout _ _ _ _ _ _ _ _ hp
     rw [hk] at hk'; cases hk'

@@ -580,6 +580,19 @@ def sharedView (m : Mem) : SharedView where
   vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true ∧
     off + 24 ≤ B.size ∧ ∀ uo x, B.kind ≠ .function uo x
 
+/-- **A completion of `m`'s shared view** (#1132): the shared view
+(`sharedView`) with the byte `c a` at every address `a` whose byte is
+a fragment not yet resolved (`Mem.UnresolvedAt`), and nothing else
+changed. A completion agrees with `m`'s shared view on every resolved
+byte, and on the blocks and `va_list` records; at the unresolved bytes
+it takes any value, as some resolution of them (`Mem.RevealShared`)
+might give. A contract's precondition that fails at every completion
+fails at every placement (`Step.callPreCompUB`); one that holds at some
+completion is refused where no resolution exists
+(`CallStep.placeRefused`). -/
+def viewCompletion (m : Mem) (c : Nat → BitVec 8) : SharedView :=
+  { m.sharedView with byte := fun a v => m.sharedView.byte a v ∨ (m.UnresolvedAt a ∧ v = c a) }
+
 /-- The shared view does not depend on `extDefs`. -/
 @[simp] theorem sharedView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
     sharedView { m with extDefs := d } = sharedView m := rfl

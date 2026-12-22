@@ -10024,8 +10024,11 @@ When each check sees memory:
   `CallReady`) ask for `pre` at every outcome of exposing the pointer
   fragments in the aggregate arguments' bytes (`argFrags`, as `ToAbi.agg`
   does, here padding included, which the conversion may discard) and then
-  sharing (`ExtPreOK`); where exposure has no outcome, that holds
-  vacuously. The `exit` call that returning from `main` is sees the
+  sharing (`ExtPreOK`); where no outcome resolves the shared bytes'
+  fragments but one exists with some addresses chosen (`Mem.withAddrs`),
+  it asks for `pre` at some completion of that outcome's view instead
+  (`Mem.viewCompletion`, #1132); where none exists at any choice of
+  addresses, it holds vacuously. The `exit` call that returning from `main` is sees the
   memory of the waiting state its `retOut` reaches;
 * `allowed`, for an `extRet` or `envStep`, and the contract that judges
   an `exit` or `abort` (`allowed` during a call, `topLevel` with nothing
@@ -13753,9 +13756,9 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Known imprecisions (TODO)](#c17-114) | 6.5p2 | treating such an unsequenced character access as undefined (or the execution as unreachable), and reordering the field's read-modify-write past the character access so that the result is none of the semantics' orders (a character store lost on the write-back) |
 | [Known imprecisions (TODO)](#c17-115) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
 | [Known imprecisions (TODO)](#c17-116) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined (retiring it lets uses differ, and makes the branch undefined only there) |
-| [Restrictions of the supported domain](#c17-1030-1) | 7.1.4p1, 7.22.4.4p2 | treating an external call to a library function as undefined for a precondition of its clause that fails whatever the addresses, where the shared bytes' fragments cannot be resolved (`CallStep.placeRefused` faults first; unreachable in a matched run, `Bridge.MemInv.revealShared_exists`) |
-| [Restrictions of the supported domain](#c17-1030-2) | 5.1.2.2.3p1, 7.22.4.4p2 | treating the return from the initial call of `main` as undefined for a failed precondition of the implied `exit` where the return's resolution fails (`Step.retOutRefused` faults first; unreachable in a matched run) |
-| [Restrictions of the supported domain](#c17-1030-3) | 7.1.4p1 | treating a library call that `FltCallOut` or `CallReady` exempts from `Step.callUB` as undefined for a failed precondition where no resolution exists (`ExtPreOK` holds vacuously; the call has no step; unreachable in a matched run) |
+| [Restrictions of the supported domain](#c17-1030-1) | 7.1.4p1, 7.22.4.4p2 | treating an external call to a library function as undefined for a precondition of its clause that fails whatever the addresses but holds at some completion of the view, where the shared bytes' fragments cannot be resolved (`CallStep.placeRefused` faults first; unreachable in a matched run, `Bridge.MemInv.revealShared_exists`) |
+| [Restrictions of the supported domain](#c17-1030-2) | 5.1.2.2.3p1, 7.22.4.4p2 | treating the return from the initial call of `main` as undefined for a precondition of the implied `exit` that fails whatever the addresses but holds at some completion of the view, where the return's resolution fails (`Step.retOutRefused` faults first; unreachable in a matched run) |
+| [Restrictions of the supported domain](#c17-1030-3) | 7.1.4p1 | treating a library call that `FltCallOut` or `CallReady` exempts from `Step.callUB` as undefined for a precondition that fails whatever the addresses but holds at some completion of the view, where no resolution exists (`ExtPreOK` holds; the call has no step; unreachable in a matched run) |
 
 **Less defined than C17**: the parts of the entries above that are
 undefined where C17 is defined, or allow an outcome C17 excludes, each
@@ -13883,8 +13886,21 @@ justified*):
    nothing that C17 defines is made undefined, and 1p2 does not specify a
    program whose data exceeds the system's capacity.
 
-   Where the refusal applies, a failed precondition it hides is not
-   judged, so three cases are more defined than C17. None is reached
+   Where the refusal applies, the precondition is judged at the
+   completions of the view instead (#1132): the shared view of the
+   memory after the placement-free shape's sharing, with any byte at
+   each byte that is a fragment of a pointer with no address
+   (`Mem.viewCompletion`, `Mem.UnresolvedAt`). Where it fails at every
+   completion of every shape, the handover is undefined, as at every
+   placement it could have had (`Step.callPreCompUB`; for `main`'s
+   return, `CStep.mainRetCompUB` and `ExitPreSome`; for the exempt
+   calls of the third case below, `ExtPreOK` fails and `Step.callUB`
+   applies). Where it holds at some completion, the handover is refused
+   (`ExtPreSome`, a premise of `CallStep.placeRefused`; tests in
+   `SemTestsCompletion`). A completion gives an unresolved byte any
+   value, also one that no address gives it (a byte of a misaligned
+   address, or of one past the bound), so three cases remain more
+   defined than C17. None is reached
    in a matched run: there the bounded placement gives every handover a
    resolution (`Bridge.MemInv.revealShared_exists`), so the refusal
    never applies and the precondition is judged as usual (coordinator
@@ -13893,33 +13909,42 @@ justified*):
    another of its requirements, the function's own clause, such as
    7.22.4.4p2 for a second `exit`): forbids* treating an external call
    to a library function as undefined for such a precondition that
-   fails whatever the addresses, such as one that depends only on the
-   trace, where the preparation fails for want of a placement:
-   the call takes `CallStep.placeRefused` to `State.refused` (a fault),
-   not `Step.callPreUB`, which needs a resolution (`Mem.RevealShared`).
+   fails whatever addresses the blocks are given but holds at some
+   completion of the view, where the preparation fails for want of a
+   placement: the call takes `CallStep.placeRefused` to `State.refused`
+   (a fault), not `Step.callPreCompUB`, which needs the precondition to
+   fail at every completion, nor `Step.callPreUB`, which needs a
+   resolution (`Mem.RevealShared`). A precondition that does not read
+   the unresolved bytes, such as one that depends only on the trace,
+   fails at every completion where it fails, so the call is undefined.
    The same holds of any other precondition of an external function's
    contract (`EnvSpec.contract`); one that no C17 clause states is a
    contract of the model, whose failure is no undefined behaviour of
    C17.
    <a id="c17-1030-2"></a>*More defined than C17 (5.1.2.2.3p1, 7.22.4.4p2):
    forbids* treating the return from the initial call of `main` as
-   undefined for a precondition of the implied `exit` that 7.22.4.4p2
-   states (a second call of `exit`) and that fails where the return's
-   placement fails: `Step.retOutRefused` gives the fault, and
-   `CStep.mainRetUB` needs the successful `Step.retOut`. The same holds
-   of a precondition of `exit`'s contract that is only the model's, such
-   as `SemTestsR4.noZeroExit`'s rejection of status 0, which 7.22.4.4p5
-   defines as successful termination; its failure is no undefined
-   behaviour of C17.
+   undefined for a precondition of the implied `exit` that fails
+   whatever addresses the blocks are given but holds at some completion
+   of the view, where the return's placement fails: `Step.retOutRefused`
+   gives the fault, `CStep.mainRetCompUB` needs the precondition to fail
+   at every completion (`ExitPreSome`), and `CStep.mainRetUB` needs the
+   successful `Step.retOut`. A precondition that 7.22.4.4p2 states (a
+   second call of `exit`) depends only on the trace, so it fails at
+   every completion where it fails and the return is undefined; the
+   case is one of a precondition of `exit`'s contract that is only the
+   model's, whose failure is no undefined behaviour of C17.
    <a id="c17-1030-3"></a>*More defined than C17 (7.1.4p1 for an
    invalid argument to a library function; for another of its
    requirements, the function's own clause): forbids* treating as
    undefined a library call that `FltCallOut` or `CallReady` exempts
    from `Step.callUB` (a `long double` argument or result, or a
    fixed-parameter call with an unknown aggregate layout) for such a
-   failed precondition, where no resolution exists: `ExtPreOK`
-   quantifies over the resolutions, so it holds vacuously, and the call
-   has no step. A compatible call whose contract has a false
+   precondition that fails whatever addresses the blocks are given but
+   holds at some completion of the view, where no resolution exists:
+   `ExtPreOK` asks for it at every resolution, and, where none exists,
+   at some completion, so it holds, and the call has no step. Where
+   exposure and sharing fail at every choice of addresses, `ExtPreOK`
+   holds vacuously too. A compatible call whose contract has a false
    precondition that no C17 clause states shows the same treatment,
    for a contract of the model, whose failure is no undefined behaviour
    of C17.

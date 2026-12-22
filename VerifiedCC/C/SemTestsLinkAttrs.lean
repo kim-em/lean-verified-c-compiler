@@ -2245,7 +2245,7 @@ takes a step (the end of a compound statement), keeping the resolution. -/
 theorem mix_closed_steps (E : EnvSpec) (ch : LinkChoice) (a : Act) (stk : List Frame) (m : Mem) :
     (closedLTSA E).step (LMix.resolveWith LinkEnv.plain ch, .run (.stmt .null (.seq [] .stop) a stk m) []) none
       (LMix.resolveWith LinkEnv.plain ch, .run (.stmt .null .stop a stk m) []) :=
-  ⟨rfl, .step .nullSeqEnd (by simp) (by simp) (by simp) (by simp)⟩
+  ⟨rfl, .step .nullSeqEnd (by simp) (by simp) (by simp) (by simp) (by simp)⟩
 
 /-- No step of either semantics changes the resolution: in particular
 none goes from the one calling the copy to the one calling the external

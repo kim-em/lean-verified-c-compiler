@@ -8322,7 +8322,7 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 97, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 340, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", 342, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
     ("VerifiedCC/Proof/Emit/QuietVolDepsTests.lean", 120, "run_cmd do"):
@@ -20496,6 +20496,7 @@ MUTATIONS += [
 # section 10): the handovers resolve the shared bytes' dead fragments
 # (Mem.RevealShared), or the units refuse to go on (State.refused, a fault).
 REVEAL_TESTS = "VerifiedCC/C/SemTestsRevealShared.lean"
+C_TESTS_COMPLETION = "VerifiedCC/C/SemTestsCompletion.lean"
 MUTATIONS += [
     dict(id="c2b-retout-no-reveal",
          what="Step.retOut: the resolution of the shared bytes' dead fragments is discarded: the snapshot, "
@@ -20530,6 +20531,26 @@ MUTATIONS += [
                  "      ((m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∨ True) →\n"
                  "      (¬ ∃ m₁ r m₃ m₄,")],
          test=(C_TESTS_DEEP, "ret_undef_not_refused")),
+    dict(id="c2c-placerefused-presome",
+         what="CallStep.placeRefused: a call is refused without its contract's precondition at some completion "
+              "of the view (no ExtPreSome premise)",
+         file=C_STEP,
+         hunks=[("      ExtPreSome L E log a.unit sym m (args.toList.map (·.ty.ty)) vs →\n"
+                 "      ¬ ExtPrep L a.unit m (args.toList.map (·.ty.ty)) vs →\n"
+                 "      CallStep log e c k a stk m none .refused",
+                 "      True →\n"
+                 "      ¬ ExtPrep L a.unit m (args.toList.map (·.ty.ty)) vs →\n"
+                 "      CallStep log e c k a stk m none .refused")],
+         test=(C_TESTS_COMPLETION, "call_completion_not_refused")),
+    dict(id="c2c-presome-shape",
+         what="ExtPreSome: the precondition is judged at a completion without the call's sharing (no "
+              "placement-free shape)",
+         file=C_STEP,
+         hunks=[("    abis.length = vs.length ∧ m₁.ExposeClosure vs m₂ ∧\n"
+                 "    (E.contract sym).pre",
+                 "    abis.length = vs.length ∧ (m₁.ExposeClosure vs m₂ ∨ True) ∧\n"
+                 "    (E.contract sym).pre")],
+         test=(C_TESTS_COMPLETION, "call_noshape_not_refused")),
     dict(id="c2b-argview-pad",
          what="Mem.argViewAt: a padding byte of an aggregate argument is resolved too (no ¬ PadAt condition)",
          file=C_ENV,

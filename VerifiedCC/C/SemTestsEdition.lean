@@ -178,6 +178,12 @@ theorem main_return_c17_no_ub (s' : CState) :
     | retNoreturnUB hn => exact (show ¬ Lswap.NoreturnFn actA.fn by unfold Linked.NoreturnFn; decide) hn
     | retOutMemShareUB _ hd | retOutMemGone _ hd | retOutMemRefused _ hd => cases hd
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
+  | mainRetCompUB hs _ =>
+    cases hs with
+    | retOutRefused _ _ _ _ hno =>
+      exact hno ⟨_, _, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb,
+        .done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)⟩
+    | retOutMemRefused _ hd => cases hd
 
 /-- The environment's operations during the call (`Step.envStep`), with
 the same operations: allowed from the C17 unit's call, where the history
@@ -267,5 +273,11 @@ theorem main_return_unit1_c17_no_ub (s' : CState) :
     | retNoreturnUB hn => exact (show ¬ Lrev17.NoreturnFn actMain1.fn by unfold Linked.NoreturnFn; decide) hn
     | retOutMemShareUB _ hd | retOutMemGone _ hd | retOutMemRefused _ hd => cases hd
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
+  | mainRetCompUB hs _ =>
+    cases hs with
+    | retOutRefused _ _ _ _ hno =>
+      exact hno ⟨_, _, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb,
+        .done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)⟩
+    | retOutMemRefused _ hd => cases hd
 
 end VerifiedCC.C.SemTestsEdition

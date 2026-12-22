@@ -1284,6 +1284,14 @@ are at fault (undefined). -/
 def withAddrs (m : Mem) (f : BlockId → Option Nat) : Mem :=
   { m with blocks := fun b => (m.blocks b).map fun blk => { blk with addr := blk.addr <|> f b } }
 
+/-- Address `a` is in a live object shared with the environment
+(`SharedAt`) whose byte there is a fragment of a pointer with no
+address yet (`intByte` has no value for it): a byte the shared view
+(`sharedView`) masks only for want of a placement (`SharedResolved`,
+`RevealShared`; #1132). -/
+def UnresolvedAt (m : Mem) (a : Nat) : Prop :=
+  ∃ b blk base p i, m.SharedAt a b blk base ∧ blk.contents (a - base) = .frag p i ∧ intByte m (.frag p i) = none
+
 /-- **The snapshot `s` agrees with the memory `m`** at a return to the
 environment (#36's snapshot part, decision 61:a): every byte of a live
 object shared with the environment (`SharedAt`) is mapped in `s`, to
