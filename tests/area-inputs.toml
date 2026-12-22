@@ -59,13 +59,14 @@
 #   lakefile_parsed
 #             true: the entry's result depends on lakefile.toml only
 #             through its parse, and not on the order of a library's
-#             `roots` (Lake's build takes them as a set). Then, in `plan`,
+#             `roots` (Lake's build tests membership by prefix over them
+#             and collects the modules sorted by name). Then, in `plan`,
 #             a side's change to the file that reads so as the base's is
 #             not an input of the entry, provided the merge's file reads
 #             so as the other tip's and is one tip's very bytes, the
 #             four revisions have it as a regular file with one mode,
-#             UTF-8 and readable by tomllib, and no .gitattributes
-#             changed (scripts/regate_plan.py, lake_canon and lake_null;
+#             UTF-8 and readable by tomllib, none has a lakefile.lean,
+#             and no .gitattributes changed (scripts/regate_plan.py, lake_canon and lake_null;
 #             a symbolic link anywhere still makes every path count).
 #             `changed` compares the bytes. Unlike the other keys, it is
 #             read from the merge's version of this file alone (or a
@@ -75,8 +76,10 @@
 #             that they stay sorted, say), or run `lake lint` or
 #             `lake shake` (which take that order), must not have it.
 #             Audit, 22 Dec 2026: the readers of the repository's
-#             lakefile.toml that the checks and areas run are Lake's
-#             build and tomllib (audit.sh, check-axioms.sh,
+#             lakefile.toml that the checks and areas run are Lake
+#             loading the configuration (lake build; lake env in
+#             check-axioms.sh and exe-imports.sh; lake query in
+#             intake-lean-h.py) and tomllib (audit.sh, check-axioms.sh,
 #             exe-imports.sh, intake-lean-h.py, mutation_check.py and its
 #             test: executables' roots, requirements, libraries' roots as
 #             prefixes), none order-sensitive. Its text is read by the
