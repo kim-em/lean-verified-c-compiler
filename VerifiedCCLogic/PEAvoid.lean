@@ -134,14 +134,16 @@ theorem PE.agree {X : Ctx} {m' m : Mem} {e : Ast.Expr} {r : RExpr} (hp : PE X m 
   | src hg =>
     obtain ⟨hv, hq, hl⟩ := h _ .refl
     refine .src ?_
-    rcases hg with hg | hg | hg | ⟨p, sb, t, l, rfl, hg⟩ | ⟨a, c, i, t, l, rfl, hg⟩
+    rcases hg with hg | hg | hg | ⟨p, sb, t, l, rfl, hg⟩ | ⟨a, c, i, t, l, rfl, hg⟩ | hg
     · exact .inl (by rw [hv]; exact hg)
     · exact .inr (.inl hg)
     · exact .inr (.inr (.inl (by rw [hq]; exact hg)))
     · exact .inr (.inr (.inr (.inl ⟨p, sb, t, l, rfl, by rw [(h p (.kid .refl .deref)).2.1]; exact hg⟩)))
-    · exact .inr (.inr (.inr (.inr ⟨a, c, i, t, l, rfl, by rw [hl]; exact hg⟩)))
+    · exact .inr (.inr (.inr (.inr (.inl ⟨a, c, i, t, l, rfl, by rw [hl]; exact hg⟩))))
+    · exact .inr (.inr (.inr (.inr (.inr hg))))
   | val hp hr => exact .val (by rw [(h _ .refl).1]; exact hp) hr
   | loc hb => exact .loc hb
+  | sloc hb => exact .sloc hb
   | load hp _ ih => exact .load (by rw [(h _ .refl).1]; exact hp) (ih fun e₀ hs => h e₀ (.kid hs .conv))
   | pload hp _ ih => exact .pload (by rw [(h _ .refl).2.1]; exact hp) (ih fun e₀ hs => h e₀ (.kid hs .conv))
   | arith hp _ _ iha ihb =>
@@ -292,7 +294,7 @@ theorem red_PE_touched {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X 
       | exact (PE.not_bitField ‹_›).elim
       | (rcases ht with ht | rfl
          · exact .inl ht
-         · exact .inr ⟨_, (PE.loc_inv ‹PE _ _ _ (.loc _ _)›).1, by first | exact loadV_in ‹_› | exact load_in ‹_›⟩)
+         · exact .inr ⟨_, (PE.loc_inv ‹PE _ _ _ (.loc _ _)› (by intros; simp)).1, by first | exact loadV_in ‹_› | exact load_in ‹_›⟩)
 
 /-- **A step keeps the accesses off `bx`**, when no lvalue the
 expression reads designates `bx`. -/

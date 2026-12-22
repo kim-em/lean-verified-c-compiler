@@ -253,7 +253,7 @@ startup class (`Top.startupCheck`, decided on the link of the unit with
 any profile, which it does not read), and `int main(void)` defined once,
 external, in the ABI relation's domain. -/
 theorem worldFits : Common.WorldFits (linked o) {} := by
-  have h : Top.startupCheck ⟨Target.x86_64_linux, [program], fun _ => C.Profile.base⟩ = true := by decide
+  have h : Top.startupCheck { target := Target.x86_64_linux, units := [program], profile := fun _ => C.Profile.base } = true := by decide
   refine ⟨Common.libOK_putchar _, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
     by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params, by rfl⟩
 
@@ -288,7 +288,7 @@ theorem gcells_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List 
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : GCells 0 1 2 m₁ := by
   have keep : ∀ b, b < 3 → m₁.blocks b = m.blocks b := fun b hb => by
     obtain ⟨blk, hblk, hsh, ho⟩ := init_owner hm hb
-    rw [Top.keep_after hok hops hr hblk (.inr hsh) (by rw [ho]; simp), hblk]
+    rw [Top.keep_after hok hops hr hblk (.inr ⟨hsh, Top.loaderData_none hm hblk⟩) (by rw [ho]; simp), hblk]
   exact (gcells_init hm).of_blocks (keep 0 (by decide)) (keep 1 (by decide)) (keep 2 (by decide))
 
 /-- **The memory at `main`'s entry**: the environment's operations on a
