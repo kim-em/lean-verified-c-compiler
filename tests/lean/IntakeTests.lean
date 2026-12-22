@@ -4138,6 +4138,16 @@ theorem fnptr_twin_expr :
       (Expr.twin? (fun c => c == 1) twinCall).isSome) = (true, 1, false) := by
   decide +kernel
 
+/-- The twin walk of the VLA statements, as `d72Stmt`'s (#1383): a
+bound's and an allocation's size, and the jump a `vlaExit` wraps (a
+returned value). The intake refuses these statements (`slice.vla`), so
+only the walk itself can show them. -/
+theorem fnptr_twin_vla :
+    ((twinStmt (fun c => c == 0) (.vlaBound "n" twinCall)).size,
+      (twinStmt (fun c => c == 0) (.vlaAlloc "a" twinCall 8)).size,
+      (twinStmt (fun c => c == 0) (.vlaExit #["a"] (.ret (some twinCall)))).size) = (1, 1, 1) := by
+  decide +kernel
+
 -- One tag and kind: twins whatever the members (a third unit's
 -- incomplete entry is compatible with both); a structure and a union of
 -- one tag are not.
@@ -4167,12 +4177,16 @@ theorem fnptr_twin_expr :
 -- A cast to a function type naming a block-scope twin (fncast-blockstruct.c),
 -- with other members too.
 #guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ((void (*)(struct S *))f)(&t); }" == some ["slice.fnptr-twin"]
--- The same call in a GNU statement expression at statement position
--- whose value is void, which `checkStmt` admits (`Stmt.voidStmtExpr?`),
--- nested too, and a control without the call: the twin
+-- The same call in a GNU statement expression at statement position, of
+-- type `void` with no result expression (`Stmt.voidStmtExpr?`
+-- recognizes it, bare, cast to `void` or in glibc's `assert` shape, and
+-- `checkStmt` checks its body), nested too, and a control without the
+-- call: the twin
 -- walk goes through its body's statements (`Slice.twinStmt`, #1383).
 #guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ({ if (1) ((void (*)(struct S *))f)(&t); }); }" == some ["slice.fnptr-twin"]
 #guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ({ if (1) ({ if (1) ((void (*)(struct S *))f)(&t); }); }); }" == some ["slice.fnptr-twin"]
+#guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; (void)({ if (1) ((void (*)(struct S *))f)(&t); }); }" == some ["slice.fnptr-twin"]
+#guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ((void)sizeof(int), ({ if (1) ((void (*)(struct S *))f)(&t); })); }" == some ["slice.fnptr-twin"]
 #guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ({ if (1) (void)t.b; }); }" == some []
 -- Untagged twins: the converted pointer's type, an object's type.
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int use(B *b) { return ((int (*)(B *))get)(b); }" == some ["slice.fnptr-twin"]

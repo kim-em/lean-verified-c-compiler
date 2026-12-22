@@ -7999,6 +7999,8 @@ mutations weekly on the hosted runner, never on the merge path).
 | `fnptr-twin-callee` | Frontend/Slice | ExprNode.twin?: an indirect call's callee is not walked | tests/lean/IntakeTests `fnptr_twin_expr` | not measured |
 | `fnptr-twin-stmt` | Frontend/Slice | twinStmt: an expression statement is not walked | tests/lean/IntakeTests `fnptr_twin_expr` | not measured |
 | `fnptr-twin-stmt-expr` | Frontend/Slice | twinStmt: a GNU statement expression at statement position is not walked (#1383; killed once on the PR, `-j 4`, without the artifact cache) | tests/lean/DriverTests `link_twins` | not measured |
+| `fnptr-twin-vla-size` | Frontend/Slice | twinStmt: a VLA bound's and allocation's size are not walked (#1383; killed once on the PR) | tests/lean/IntakeTests `fnptr_twin_vla` | not measured |
+| `fnptr-twin-vla-exit` | Frontend/Slice | twinStmt: the jump a `vlaExit` wraps is not walked (#1383; killed once on the PR) | tests/lean/IntakeTests `fnptr_twin_vla` | not measured |
 | `fnptr-param-plain` | Frontend/Slice | QualType.sliceParams?: a function type of the slice may have a qualified parameter | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
 | `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion between two function pointers is refused | tests/lean/IntakeTests `fnptr_conv` | not measured |
 | `fnptr-ptr-conv-mixed` | Frontend/Slice | ptrToPtrConv: a conversion between a function pointer and void * is admitted | tests/lean/IntakeTests `fnptr_conv` | not measured |

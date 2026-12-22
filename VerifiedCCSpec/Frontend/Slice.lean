@@ -6065,10 +6065,11 @@ def twinFull (bad : Nat → Bool) (e : Expr) : Array TwinHit :=
 
 mutual
 /-- The hits of the full expressions of a statement, as `d72Stmt`
-visits them: a GNU statement expression at statement position, which
-`checkStmt` admits (`Stmt.voidStmtExpr?`), through its body's statements
-(#1383); a VLA declarator's bound and allocation size, and the jump a
-`vlaExit` wraps. -/
+visits them: a GNU statement expression at statement position that
+`Stmt.voidStmtExpr?` recognizes (of type `void`, with no objects and no
+result expression; `checkStmt` checks its body apart, `seStmtsOk`),
+through its body's statements (#1383); a VLA declarator's bound and
+allocation size, and the jump a `vlaExit` wraps. -/
 def twinStmt (bad : Nat → Bool) : Stmt → Array TwinHit
   | .expr e =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
