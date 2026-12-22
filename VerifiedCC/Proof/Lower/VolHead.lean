@@ -19,7 +19,10 @@ by the left operand's type (`OwnAt.vstore`: `styOf?` of `lv.ty`, C17
 load they agree: one slice type is one integer kind, so
 one type, or two pointer types, which lower alike (`styOf?` of a pointer
 does not depend on its pointee). So the lvalue's type lowers to the same
-`Sty`, and its access is the lowered chunk (`volOK_access`), or C's
+`Sty`, and its access is the lowered chunk (`volOK_access`), given the
+lowering's `volOk` premise, which refuses a pointer to a function (whose
+C chunk `.fnPtr` is not the lowered `.ptr`'s, `void (*volatile fp)(void)`),
+or C's
 `_Bool` access chunk `.bool` for a `_Bool`, which the load
 (`vload_bool_sim`) and the store (`ChunkR.store_iff`) both use.
 
