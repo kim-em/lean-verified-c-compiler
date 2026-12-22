@@ -19,7 +19,8 @@ into `L`, the image is loaded), a placement of the emitted code
 * **A function's code in its object** (`section_of_func`): the `.text`
   section holds `sized (emitFunc …)` contiguously.
 * **In the linked program** (`linked_func`): our pieces are not erased
-  (every definition of an emitted unit is strong, so never preempted),
+  (every definition of an emitted unit is nonweak, and, with no common
+  global, which the intake gives, regular, so never preempted),
   so the linked `.text` piece holds the function's code; in the
   executable it sits after the pieces before it (`exe_split`).
 * **The placement** (`placementOf`): a function's entry is the index of

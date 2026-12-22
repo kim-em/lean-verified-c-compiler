@@ -33,8 +33,9 @@ The work is `Setting.oursOk`, `LinkOk.OursOk` of the compiled objects
   instructions in `.text` the checker accepted (`emitFunc_ok`, so with
   no relocation modifier, `symMods_nil`) or data elsewhere
   (`comp_dir`), its references its own labels, its symbols' labels or
-  its initialisers' names (`comp_mention`), its definitions strong and
-  its external symbols' (`comp_defs`);
+  its initialisers' names (`comp_mention`), its definitions nonweak (a
+  function's and a stored object's regular, a common global's a common
+  request) and its external symbols' (`comp_defs`);
 * labels across units (`uLabels_cross`): distinct tags give distinct
   section-start and local labels (`encTag_inj`, `LocalLbl.tag_eq`,
   `startLabel_tag`) and distinct `tag.name` labels (`sym_cross`), so a
@@ -508,7 +509,7 @@ theorem elabs_uData (k : Link.SecKind) :
   simp only [uData, elabs_flatMap, elabs_emitGlobal]
   exact flatMap_single _ _
 
-/-- A defined object's label is in a piece of its section. -/
+/-- A stored object's (`stored`) label is in a piece of its section. -/
 theorem comp_global_piece (h : emit o m al = .ok obj) (hb : b.length = obj.sections.length) {y : DTriple}
     (hy : y ∈ uDefined m) : ∃ p ∈ (obj.toObject.component b).pieces, p.kind = y.2.2 ∧
       symLabel o y.1.name ∈ p.labels := by
@@ -1859,7 +1860,7 @@ theorem comp_def_cases {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} {o
 theorem symLabel_ext {o : Opts} {g : SymRef} (hi : g.internal = false) : symLabel o g = g.name := by
   simp [symLabel, hi]
 
-/-- **A defined object's layout** in our piece of its kind. -/
+/-- **A stored object's (`stored`) layout** in our piece of its kind. -/
 theorem obj_layout {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} {obj : Obj} {b : List Nat}
     (h : emit o m al = .ok obj) (hb : b.length = obj.sections.length)
     (hal : ∀ (k : Nat) (s : ObjSection) (base : Nat), obj.sections[k]? = some s → b[k]? = some base → base % s.align = 0)

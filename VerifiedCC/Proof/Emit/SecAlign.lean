@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Emit.EmitChecks
 /-!
 # Our objects are aligned
 
-A defined object's label lies, in its section, at a multiple of
+A stored object's (`stored`) label lies, in its section, at a multiple of
 `2 ^ Nat.log2 g.align` (the padding of `emitGlobal`, `lower_emitGlobal`),
 which is `g.align` (`unitChecks`' `globalAlignOk`) and divides the
 section's alignment (`secAlign_dvd`). The statements place each section at
@@ -40,7 +40,7 @@ theorem foldl_max_pow (f : Lc.Global → Nat) :
       · omega
       · exact h3 g' hg'
 
-/-- **A stored object's (`stored`) padding divides its section's alignment.** -/
+/-- **A stored object's (`stored`) alignment boundary divides its section's alignment.** -/
 theorem secAlign_dvd {u : Mx.Unit} {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem}
     (hg : g ∈ u.globals) (hi : stored g = some items) :
     2 ^ Nat.log2 g.align ∣ secAlign u (globalKind g items) := by
@@ -50,7 +50,7 @@ theorem secAlign_dvd {u : Mx.Unit} {g : Lc.Global} {items : Array LeanCFrontend.
   rw [show (1 : Nat) = 2 ^ 0 from rfl, h1]
   exact Nat.pow_dvd_pow 2 (h3 g (List.mem_filter.mpr ⟨hg, by simp [hi]⟩))
 
-/-- **A defined object is aligned in the linked program**: with its
+/-- **A stored object (`stored`) is aligned in the linked program**: with its
 section placed at a multiple of the section's alignment (`hbase`) and its
 alignment a power of two (`hpow`, `unitChecks_globals`), its label, at
 `p.base + sizeOf pre` (`LabelPlacement`), is a multiple of `g.align`. -/

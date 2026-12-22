@@ -1423,7 +1423,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a
 `const` object that is not a definition (nor a tentative one) is read-only, whatever the
 frontend's placement flag (`GlobalVar.readOnly`, which the frontend sets
-for `const` definitions, tentative ones included): its definition may be in a foreign read-only section, and
+by its `isReadOnlyObject` for `const` objects with no volatile part,
+tentative definitions included): its definition may be in a foreign read-only section, and
 in C a store to it is undefined (its startup block is read-only storage,
 `object false`, when every declaration is `const`: `C.InitBlock.objEnv`).
 A definition is placed read-only only when the frontend places it so
@@ -1432,9 +1433,10 @@ and every bit of it is `const` (`constCovered`, sound by
 true`, and C lets the program modify every bit its type does not make
 `const` (`C.Block.WritableAt`), so placing a definition with such a bit
 in `.rodata` would make the machine fault where C is defined. A `const`
-definition whose type the check does not accept (one with an enumerated
-type, or nested deeper than `constCoverFuel`) is placed writable (its
-section is `globalKind`'s: `.data`, or `.bss` when it is all zeros).
+stored definition whose type the check does not accept (one with an
+enumerated type, or nested deeper than `constCoverFuel`) is placed
+writable (its section is `globalKind`'s: `.data`, or `.bss` when it is
+all zeros).
 A common definition (`GlobalVar.isCommonDef`) is marked `common`, and
 emission requests it as `.comm` (docs/design/COMMONS.md, section 2). It
 has no storage of its own, so its read-only flag is a declaration's

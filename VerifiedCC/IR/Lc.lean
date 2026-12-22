@@ -323,10 +323,12 @@ structure Global where
   readOnly : Bool
   /-- `none` for a declaration (defined elsewhere). -/
   init : Option (Array LeanCFrontend.Ast.DataItem)
-  /-- A common definition (`GlobalVar.isCommonDef`; docs/design/COMMONS.md,
-  section 2): a zero-initialised tentative definition the object requests
-  as `.comm name, size, align`, with no storage of its own, so that the
-  link allocates it or preempts it by a strong definition. Its `init`
+  /-- Marked common: `Lower.global` sets it for a common definition
+  (`GlobalVar.isCommonDef`; docs/design/COMMONS.md, section 2), a
+  zero-initialised tentative definition. Emission requests a global as
+  `.comm name, size, align`, with no storage of its own (so that the link
+  allocates it or preempts it by a strong definition), when it is marked,
+  of external linkage and has an `init` (`X64.isComm`). Its `init`
   is the tentative definition's zero initialisation (C17 6.9.2p2), the
   record of the unit's startup block; the code reads the object the link
   resolves the name to, whose bytes a strong provider may give. -/

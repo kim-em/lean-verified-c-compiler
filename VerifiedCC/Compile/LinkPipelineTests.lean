@@ -75,9 +75,12 @@ declaration of `rw_main_writable_link`. The intake refuses common
 definitions until the intake lift (issue #1077), so the unit is built
 from the lowered global, not compiled from source. -/
 
-/-- The link errors of the common `y` of type `ty`, against a foreign
-`.rodata` `y`, with the unit's writable objects. -/
-def commonYLink (ty : LeanCFrontend.Ast.QualType) : IO (List (String × Nat) × List LinkError) := do
+/-- The common `y` of type `ty` against a foreign `.rodata` `y`: the
+unit's writable objects and contributions, the link errors, and, when
+it links, the component whose definition provides `y`
+(`Linked.resolution`). -/
+def commonYLink (ty : LeanCFrontend.Ast.QualType) :
+    IO (List (String × Nat) × List Contribution × List LinkError × Option Nat) := do
   let g ← match Lower.global LeanCFrontend.Target.x86_64_linux #[] { IR.Lc.LowerTests.constDecl .tentative ty with common := true } with
     | .ok g => pure g
     | .error e => throw (IO.userError s!"y: Lower.global fails: {reprStr e}")
@@ -86,15 +89,25 @@ def commonYLink (ty : LeanCFrontend.Ast.QualType) : IO (List (String × Nat) × 
     | .ok o => pure o
     | .error e => throw (IO.userError s!"y: emit fails: {reprStr e}")
   let ours := o.toObject.component (o.sections.map fun _ => 0x401000)
-  return (o.writable, errors (linkWith [] [ours, foreignY .rodata 0x402000] envRetL))
+  let r := linkWith [] [ours, foreignY .rodata 0x402000] envRetL
+  let prov := match r with
+    | .ok L => match L.resolution "y" with
+      | some (.regular p) => some p.comp
+      | _ => none
+    | .error _ => none
+  return (o.writable, o.toObject.contributions, errors r, prov)
 
 theorem const_common_rodata_link : True := by
   run_tac do
-    let (ws, es) ← commonYLink IR.Lc.LowerTests.cintTy
+    let (ws, cs, es, prov) ← commonYLink IR.Lc.LowerTests.cintTy
     expectEq ws []
+    expectEq cs [{ name := "y", func := false, form := .common 4 4 }]
     expectEq es []
-    let (ws, es) ← commonYLink IR.Lc.LowerTests.intTy
+    -- The foreign definition (component 1) provides `y`.
+    expectEq prov (some 1)
+    let (ws, cs, es, _) ← commonYLink IR.Lc.LowerTests.intTy
     expectEq (ws.map (·.1)) ["y"]
+    expectEq cs [{ name := "y", func := false, form := .common 4 4 }]
     expectEq es [.readOnlyObject "y"]
   trivial
 

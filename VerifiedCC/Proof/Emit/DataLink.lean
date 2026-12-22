@@ -13,8 +13,8 @@ import VerifiedCC.Proof.Emit.LinkHulls
 # Emission: the data of a linked image (`Emit.data`)
 
 `Emit.data` (COMPILER-ARCH.md, section 3.5; lane C's `Bridge.init` uses
-it): in a loaded linked program, the initial bytes of each defined global
-of an emitted unit, at the global's address in the flat layout
+it): in a loaded linked program, the initial bytes of each stored global
+(`stored`) of an emitted unit, at the global's address in the flat layout
 (`Emit.layout`), are the encodings of its `DataItem`s, zero-padded to its
 size; a `.bss` global is zero.
 
@@ -515,7 +515,7 @@ theorem globalSds_noLabel (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Gl
     · simp only [List.mem_singleton] at hd; subst hd; simp [Link.blank]
     · cases hd
 
-/-- **A defined global in the linked program**: one of our units' pieces
+/-- **A stored global (`stored`) in the linked program**: one of our units' pieces
 holds, after the global's label at offset `sizeOf pre`, its directives
 `globalSds`. -/
 theorem linked_global {cs : List Link.Component} {L : Link.Linked}

@@ -49,7 +49,8 @@ happens under the premises of `Proof.Emit.Emit.total'` (see it),
 among them the checker's specification `CheckSpec` (proved by
 `Proof.Emit.checkSpec`).
 
-Data: a defined object goes to `.rodata` if read-only and holding no
+Data: a stored object (`stored`: one with storage in the object, not a
+common symbol) goes to `.rodata` if read-only and holding no
 address, else to `.bss` if every item is zero fill, else to `.data`, aligned to its alignment and
 padded with zeros to its size. Integers and floating-point bit patterns
 are bytes, little-endian; an address is an 8-byte word `sym + offset`.
@@ -390,7 +391,7 @@ linker relocates, and in a PIE the loader too (`R_X86_64_RELATIVE`). -/
 def hasAddr (items : Array LeanCFrontend.Ast.DataItem) : Bool :=
   items.any fun i => match i with | .addr _ _ => true | _ => false
 
-/-- Where a defined object goes: `.rodata` if read-only and holding no
+/-- Where a stored object (`stored`) goes: `.rodata` if read-only and holding no
 address; else `.bss` if all zero; else `.data`. A read-only object
 holding an address goes to `.data` (docs/design/CODE-MODELS.md, section
 1): in a PIE the loader relocates its address words, which in `.rodata`
@@ -402,9 +403,11 @@ def globalKind (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) : Link
   else .data
 
 /-- The global is emitted as a common symbol (`.comm name, size, align`;
-docs/design/COMMONS.md, section 2): a common definition
-(`Lc.Global.common`) of external linkage. The object has no storage for
-it: the link allocates it, or a strong definition preempts it. -/
+docs/design/COMMONS.md, section 2): one marked common
+(`Lc.Global.common`), of external linkage, with an initialiser record
+(`init`; a declaration marked common is no common symbol). The object
+has no storage for it: the link allocates it, or a strong definition
+preempts it. -/
 def isComm (g : Lc.Global) : Bool := g.common && !g.name.internal && g.init.isSome
 
 /-- The initialiser of the global's storage in the object: its `init`,
@@ -1234,8 +1237,9 @@ theorem emitUnit_names (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
   simp [Function.comp_def, secName]
 
 /-- A common symbol of the emitted program is a common global's
-(`isComm`), with the name `symLabel o g.name` (and no section label:
-`noCommonLabel_of_commLabelFree`). -/
+(`isComm`), with the name `symLabel o g.name` and global binding. That
+no section labels it is not this theorem's: it needs `commLabelFree`
+(`noCommonLabel_of_commLabelFree`). -/
 theorem emitUnit_common (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
     ∀ sym ∈ (emitUnit o u alloc).asm.symbols, sym.isCommon = true →
       ∃ g ∈ u.globals, isComm g = true ∧ sym.name = symLabel o g.name ∧ sym.binding = .global := by
