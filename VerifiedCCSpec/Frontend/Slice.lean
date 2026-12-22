@@ -59,7 +59,10 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   of them (`QualType.compObject?`), complete, of positive size, not
   packed and without a flexible array member (`compOk`), with their
   table entry's alignment (or 16, at most: `checkCompObj`), and pointers
-  may point to structures and unions (`Ty.comp`) and to `void`
+  may point to structures and unions (`Ty.comp`), since the
+  arrays-of-structures unblocker to arrays (of arrays) of them
+  (`Ty.arr (Ty.comp c) n`, `QualType.elem?`; not to a `va_list` object,
+  `slice.va-list-ptr`), and to `void`
   (`Ty.void`: `void *` and `const void *`, qualified as the others are).
   Function types are prototyped (but for a function the unit
   defines, of any linkage, whose parameters the default argument promotions leave
@@ -69,7 +72,7 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   declared, called and defined (`checkFunction`; the varargs builtins stay
   refused, `checkExpr`). Nothing else: not `__int128`
   or `unsigned __int128`, no
-  pointer to `volatile void`, no array of arrays of structures or unions as an object's own type and no pointer to an array of them
+  pointer to `volatile void`, no array of arrays of structures or unions as an object's own type
   (a structure or union member of such a type is carried by its enclosing
   aggregate, as any member is), no
   structure or union parameters or results, no enums, floating values
@@ -527,15 +530,18 @@ def fnRet? (r : QualType) (t? : Option Ty) : Option Ty :=
   | _, t? => t?
 
 /-- The entry of the frontend's built-in `va_list` structure, `struct
-__va_list_tag`, in a unit's composite table: entry 0, which the frontend
-creates before any declaration (`LeanCFrontend.Elab.initState`;
-`C.isVaListParam` reads its tag). A `va_list` object is an array of one
-such structure (psABI §3.5.7), so a pointer to it (`&ap`, `va_list *`)
-is a pointer to an array of entry 0, which the slice refuses
-(`QualType.elem?`, `slice.va-list-ptr`): the semantics of a `va_list`
-object reached through such a pointer is a later varargs item. By the
-entry alone, a unit whose entry 0 were another structure would only
-lose its pointers to arrays of it (a completeness limit). -/
+__va_list_tag`, in a unit's composite table: entry 0, where the frontend
+creates it before any declaration (`LeanCFrontend.Elab.initState`;
+`C.isVaListParam` asks both the index and the tag). A `va_list` object
+is an array of one such structure (psABI §3.5.7), so a pointer to it
+(`&ap`, `va_list *`) is a pointer to an array of entry 0, which the
+slice refuses (`QualType.elem?`, `slice.va-list-ptr`): the semantics of
+a `va_list` object reached through such a pointer is a later varargs
+item. A table that holds the built-in at another entry (a decoded AST
+whose table was renumbered) is refused whole (`checkVaTag`,
+`slice.va-list-entry`), so no built-in structure escapes the index
+test; a unit whose entry 0 is another structure only loses its pointers
+to arrays of it (a completeness limit). -/
 def vaEntry (c : Nat) : Bool := c == 0
 
 /-- The type is or holds, through pointers and arrays, a pointer to an
@@ -625,8 +631,8 @@ arrays of three `int`s, to any depth), or since #869 a `float` or
 `double` (`Ty.flt`; with the slice's qualifiers since #870), though that is no `QualType.slice?`. Since
 the arrays-of-structures unblocker, also an array of a positive, fixed
 number of structures or unions (`Ty.arr (Ty.comp c) n`, at any depth
-through the arrays around it: `struct S (*)[8]`, the type `struct S
-a[2][8]` decays to), with the slice's qualifiers on the array and on
+through the arrays around it: `struct S (*)[8]`, the type C17 gives the
+decay of `struct S a[2][8]`, an object the slice still refuses), with the slice's qualifiers on the array and on
 its element, of any entry but the frontend's built-in `va_list`
 structure (`vaEntry`: `&ap` and `va_list *` stay refused,
 `slice.va-list-ptr`). A structure or union itself is not an element
@@ -697,7 +703,9 @@ def QualType.sliceV? : QualType → Option Ty
   | .mk t q _ => if sliceQualsAt (volOkTy t) q then CType.sliceV? t else none
 
 /-- `QualType.elem?`, with `volatile` admitted (`sliceQualsAt true`),
-except on `float` and `double` (`QualType.flt?`'s qualifiers, #1004). -/
+except on `float` and `double` (`QualType.flt?`'s qualifiers, #1004)
+and on the structure or union element of an array of them (`sliceQuals`:
+a volatile structure is not a row of the slice at either flag). -/
 def QualType.elemV? : QualType → Option Ty
   -- An array of structures or unions, as in `QualType.elem?`, without
   -- `volatile` on the structure (a completeness limit of `vol`).
@@ -1101,7 +1109,9 @@ def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
   | _ => ok
 
 /-- The refusal of `q`'s type for `what` (`checkTy`, `checkObjTy`), one
-rejection: `slice.type`, its message listing the slice's types
+rejection: `slice.va-list-ptr` for a type holding a pointer to a
+`va_list` object (`CType.vaRowPtr`) that is not variably modified;
+otherwise `slice.type`, its message listing the slice's types
 (`scope`) and, for a type holding a pointer to a function of the slice,
 that its function type is not the reason (`fnOkNote`), or `slice.vla`
 for a variably modified type the VLA recognisers admit, the holdback
@@ -2819,7 +2829,7 @@ def checkVaArgTy (loc : SrcPos) (name : String) (q : QualType) (floats : Bool) :
   | _, some _, _ => ok
   | true, none, some .double => ok
   | true, none, _ => typeReject loc s!"a variadic argument of '{name}'" q
-      "(only the integer types other than __int128, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and double unqualified)"
+      "(only the integer types other than __int128, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types and of structures and unions, of fixed, positive lengths in every dimension, const or not, not volatile, and double unqualified)"
   | false, none, _ => checkTy loc s!"a variadic argument of '{name}'" q
 
 /-- The trailing arguments of a call through a variadic function type
@@ -7022,6 +7032,31 @@ def checkVolMembers (p : Program) : Result :=
     | some b => (stmtMems b.body).foldl (fun acc e => acc ++ volMemberRoot p e) acc
     | none => acc) ok
 
+/-- The structure is the frontend's built-in `va_list` structure by its
+tag and members: `struct __va_list_tag { unsigned int gp_offset,
+fp_offset; void *overflow_arg_area, *reg_save_area; }`
+(`LeanCFrontend.Elab.vaListComposite`, psABI §3.5.7), by its members'
+names. -/
+def vaShaped (d : Composite) : Bool :=
+  d.tag == some "__va_list_tag" &&
+    d.members.toList.map (·.name) == [some "gp_offset", some "fp_offset", some "overflow_arg_area", some "reg_save_area"]
+
+/-- The built-in `va_list` structure is at entry 0 of the unit's
+composite table only (`vaEntry`): no other entry is shaped as it
+(`vaShaped`). The frontend creates it at entry 0 before any declaration
+(`LeanCFrontend.Elab.initState`); a decoded AST whose table was
+renumbered could hold it elsewhere, which this refuses, so that the
+index test of `vaEntry` cannot miss it. A structure the program declares
+with that reserved tag (C17 7.1.3) and the built-in's members is refused
+with it (a completeness limit); one with other members is an ordinary
+structure (as `C.isVaListParam` has it). -/
+def checkVaTag (p : Program) : Result :=
+  p.composites.toList.zipIdx.foldl (fun acc (d, i) =>
+    if i != 0 && vaShaped d then
+      acc ++ { rejections := #[{ id := "slice.va-list-entry", message :=
+        s!"the unit's structure or union table has the built-in 'va_list' structure ('struct __va_list_tag', with its members) at entry {i}, not at entry 0, where the frontend creates it: outside the slice (the refusal of pointers to 'va_list' objects is by that entry)" }] }
+    else acc) ok
+
 /-- Every reason the translation unit is outside the slice: those of
 the unit's globals and functions in their order, after those of its
 file-scope `asm` statements and its `_Noreturn` functions
@@ -7076,7 +7111,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections) ++
-    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections ++ (checkVolMembers p).rejections
+    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections ++ (checkVolMembers p).rejections ++
+    (checkVaTag p).rejections
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` with the floats slice. This is the one place the slice's

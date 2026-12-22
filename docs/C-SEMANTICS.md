@@ -1295,9 +1295,11 @@ intake checks still applying (since #361's P2, which removed
 `Slice.checkBackCast`, the bare decay `(struct S *)buf` is in too, the
 same value as the variable spelling: an added spelling of this row, a
 settled note of that PR): the type checks
-(a pointer to a `va_list` object stays `slice.va-list-ptr`; other
-pointers to arrays of structures are in since the arrays-of-structures
-unblocker's PR 1), `slice.pun`
+(a pointer to a `va_list` object stays out, `slice.va-list-ptr` where
+`Slice.typeReject` refuses it; conversions to other pointers to arrays
+of structures are in since the arrays-of-structures unblocker's PR 1,
+this entry's case at their row structure's alignment, also in a static
+initialiser: `(struct S (*)[2])raw` for an `unsigned char raw[8]`), `slice.pun`
 and `slice.union-addr`; under the same ruling (ledger 159 A:a). It
 loses this entry's case and no other: a value some permitted placement
 misaligns has no step at the conversion (SemTestsR1
@@ -17425,8 +17427,9 @@ refusal.
   and judged by the semantics
   at the value (`c17-129`), and so, since the arrays-of-structures
   unblocker's PR 1, is a conversion to a pointer to an array of them
-  (`ptrAlign`, the structure's alignment at the innermost depth), a
-  pointer to a `va_list` object excepted (`slice.va-list-ptr`); the
+  (`ptrAlign`, the structure's alignment at the innermost depth; `c17-129`'s
+  case, as for a structure pointer), a pointer to a `va_list` object
+  excepted (`slice.va-list-ptr` where `Slice.typeReject` refuses it); the
   enumerated, atomic, complex and x87 pointees stay outside the slice. The other exemption stays a model choice: a
   conversion **from** `void *` (`struct S *s = v`, `int *p = v`) checks
   no alignment for any destination type (`fromVoidPtr`, *Alignment*, and

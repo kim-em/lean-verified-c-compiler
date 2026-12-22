@@ -1351,8 +1351,8 @@ its members and bytes (reading or assigning `ap[0].gp_offset`, copying
 its bytes through the decayed pointer, tests/intake/accept/va-list-bytes.c),
 within the limits above: a `va_list` parameter is refused (`slice.abi`),
 and so is `&ap`, a pointer to an array of structures, by its type
-(an array operand of `&` does not decay, C17 6.3.2.1p3; `slice.va-list-ptr`,
-also for `va_list *`, since the arrays-of-structures unblocker admitted
+(an array operand of `&` does not decay, C17 6.3.2.1p3; `slice.va-list-ptr`
+where the refusal reaches `Slice.typeReject`, also for `va_list *`, since the arrays-of-structures unblocker admitted
 the pointers to arrays of other structures: `Slice.vaEntry`), besides the cursor
 builtins. The design is ABI-MATCH.md 9: a
 variadic call is lowered as an ordinary call at its own signature,
@@ -2464,8 +2464,10 @@ arrays of structures and unions.
 
 WinQuake's `r_aclip.c` and `r_draw.c` declare two-dimensional arrays
 of structures (`static finalvert_t fv[2][8];`, an automatic `mvertex_t
-verts[2][100];`), and every `fv[i][j]` is pointer arithmetic on the
-`finalvert_t (*)[8]` that `fv` decays to (C17 6.3.2.1p3, 6.5.2.1p3).
+verts[2][100];`). In `fv[i][j]` (C17 6.5.2.1p2, p3, 6.3.2.1p3), `fv`
+decays to a `finalvert_t (*)[8]` and `fv + i` moves `i` rows of eight
+structures; the row `fv[i]` decays to a `finalvert_t *` and the second
+addition moves `j` structures.
 Aggregates PR C left both out. The unblocker admits them in two PRs.
 
 **PR 1: pointers to arrays of structures and unions.**
@@ -2474,21 +2476,37 @@ Aggregates PR C left both out. The unblocker admits them in two PRs.
   gives `Ty.arr (Ty.comp c) n` for an array of a positive, fixed number
   of structures or unions, with the slice's qualifiers on the array and
   on its element, at any depth through the arrays around it: `struct S
-  (*)[8]` and `struct S (*)[2][8]` are slice types (the decay of the
-  latter's `*p`, an array of arrays of structures, is PR 2's). A structure or union
-  itself is still no element type (`QualType.compObject?` has the
-  objects), so `QualType.vlaArr?` and the VLA views are unchanged.
+  (*)[8]` (the type C17 gives the decay of `struct S a[2][8]`, an object
+  PR 1 still refuses) and `struct S (*)[2][8]` are slice types (the decay
+  of the latter's `*p`, an array of arrays of structures, and `&*p`,
+  whose operand is that array's designator, are PR 2's). A structure or
+  union itself is still no element type (`QualType.compObject?` has the
+  objects), so `QualType.vlaArr?`, and with it the variable length arrays
+  of structures as objects, are unchanged; the variably modified view
+  `vmElem?` recognises a fixed row of structures under a variable
+  dimension (`struct S (*p)[n][3]`), which the VLA holdback refuses
+  (`slice.vla`) as any such type.
 * `Slice.checkPtrComp` checks the structure or union of a row pointer's
   rows (`QualType.heldComp?`) as it checks a structure pointer's
   pointee: `compOk`, so the row's size, the arithmetic's scale, is
   positive.
 * A pointer to a `va_list` object stays out: `&ap` and `va_list *` are
   `struct __va_list_tag (*)[1]`, a pointer to an array of the
-  frontend's built-in structure, entry 0 of every unit's table
-  (`Slice.vaEntry`; `LeanCFrontend.Elab.initState`). `elem?` gives no
-  row type for it, and `typeReject` gives it its own code,
-  `slice.va-list-ptr`. Access to a `va_list` through a pointer is a
-  later varargs item.
+  frontend's built-in structure, which the frontend creates at entry 0
+  of the unit's table (`Slice.vaEntry`; `LeanCFrontend.Elab.initState`).
+  `elem?` gives no row type for it; where the refusal reaches
+  `typeReject` it has its own code, `slice.va-list-ptr` (a signature
+  holding one, refused through the function type's messages, may say
+  `slice.type`). A unit whose table holds a structure shaped as the
+  built-in (its tag and members, `Slice.vaShaped`) at another entry (a
+  decoded AST whose table was renumbered, or a structure the program
+  declares with that reserved tag, C17 7.1.3, and those members) is
+  refused whole (`Slice.checkVaTag`, `slice.va-list-entry`), so the index
+  test cannot miss the built-in; a structure of that tag with other
+  members is ordinary, as for `C.isVaListParam`. Access to a `va_list` through a pointer is a
+  later varargs item; a `va_list` held by value in a row's structure is
+  ordinary bytes, as through a pointer to that structure (*Calls of
+  variadic functions*, above).
 * The semantics and the lowering are unchanged: the C semantics is over
   `CType` (`objSize`, `ptrAlign` with a structure at the innermost depth,
   `Red.ptrAdd` with the frontend's scale, the row decay), and the
@@ -2496,13 +2514,22 @@ Aggregates PR C left both out. The unblocker admits them in two PRs.
   case of the element types as two equations; `elem_size_pos` asks the
   row structure's size positive, which `checkPtrComp` gives).
 
-Decision 72: nothing here is less defined than C17. The rows are bounded
-by the whole object (c17-17) and decay without asking bytes (c17-160),
-as for arrays of scalars; the union entries apply to a union row's
-members as to any union's (`slice.union-addr`, `slice.union-unseq`).
+Decision 72: the rows are bounded by the whole object (c17-17) and
+decay without asking bytes (c17-160), as for arrays of scalars, both
+more defined than C17; the union entries apply to a union row's members
+as to any union's (`slice.union-addr`, `slice.union-unseq`). One entry
+is less defined: a checked conversion to a row pointer from a less
+aligned source (`(struct S (*)[2])raw` for an `unsigned char raw[8]`
+whose recorded alignment is 1) has no step where some permitted
+placement misaligns it, also in a static initialiser, where C17 defines
+the placements that align it: docs/C-SEMANTICS.md `c17-129` (blocking,
+#925), the class already admitted for every checked conversion
+(structure, union and array pointees; ledger 159 A:a).
 
-Tests: tests/intake/accept/struct-rows.c (its output compared with
-gcc's), tests/intake/reject/va-list-ptr.c, and MultidimTests
-`ptr_to_array_types`, `multidim_programs` and `multidim_outside`.
+Tests: tests/intake/accept/struct-rows.c with its gcc-built companion
+tests/intake/accept-env/struct-rows.c, which defines the two-dimensional
+array (its output compared with gcc's), tests/intake/reject/va-list-ptr.c,
+MultidimTests `ptr_to_array_types`, `multidim_programs` and
+`multidim_outside`, and VoidPtrTests (conversions to row pointers).
 
 **PR 2** admits arrays of arrays of structures and unions as objects.

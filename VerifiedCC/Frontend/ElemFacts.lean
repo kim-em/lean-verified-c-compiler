@@ -63,8 +63,9 @@ theorem vmElem_arr {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h :
   case composite c => exact absurd rfl (h c)
   all_goals simp only [QualType.vmElem?]
 
-/-- A bare structure or union is no element type (`QualType.elem?`
-gives `Ty.comp` only inside an array). -/
+/-- A bare structure or union is no element type: `QualType.elem?`
+never returns a bare `Ty.comp` (it occurs under `Ty.arr`, here, or under
+`Ty.ptr`, `CType.slice?`'s pointer to a structure). -/
 @[simp] theorem elem_comp {c : Nat} {q : Quals} {w : Option String} :
     QualType.elem? (.mk (.composite c) q w) = none := by
   simp [QualType.elem?, CType.slice?]
