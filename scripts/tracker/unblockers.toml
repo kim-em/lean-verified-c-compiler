@@ -85,7 +85,7 @@ issues = [692, 1036]
 
 [[unblocker]]
 id = "varargs-defs"
-title = "Variadic function definitions (va_start, va_arg)"
+title = "Variadic function definitions (va_arg, va_copy, va_list uses)"
 order = 20
 plan = "milestones"
 milestone = "4 (varargs)"
@@ -864,7 +864,7 @@ unblocker = "aggregates"
 
 [[rule]]
 code = "slice.expr"
-match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
+match = "\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
 # A definition outside the ABI relation's domain (Slice.checkCovered,

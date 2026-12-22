@@ -5426,13 +5426,13 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # Calls of variadic functions (issue #687): each refusal is the variadic
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
 # unit gives. variadic.c's definition is in the slice (varargs-defs PR
-# 1a): it is refused at its va_start, line 9, and not at the definition,
-# line 7. From the loop's run.
+# 1a), and so are its va_start and va_end (PR 1b): it is refused at its
+# va_arg, line 10, and not at the definition, line 7. From the loop's run.
 for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
          "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
          "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
-         "variadic:9:slice.expr:the varargs builtins are outside the slice"; do
+         "variadic:10:slice.expr:va_arg is outside the slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
