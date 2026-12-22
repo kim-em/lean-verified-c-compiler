@@ -25,7 +25,15 @@ they reject their mutations.
 * a startup memory of a link with no list (every existing link) permits no
   handoff, which is the environment's violation, so those links permit
   the executions they did (`handoff_bad_of_loaderObjs_nil`,
-  `no_handoff_of_loaderObjs_nil`, `handoff_without_list_bad`).
+  `no_handoff_of_loaderObjs_nil`, `handoff_without_list_bad`);
+* startup-derived (#1304): in a link that lists `__malloc_replaced`, a
+  unit's tentative definition of it with external linkage, the
+  environment does not reach the block at startup, so a startup memory has
+  it unshared, unexposed and marked (`listed_private_at_startup`); the
+  loader writes it before the handoff (`listed_loader_write`), and after
+  the handoff neither an ordinary write of the environment nor a loader
+  write is permitted, both the environment's violation
+  (`listed_after_handoff`).
 -/
 
 namespace VerifiedCC.C.SemTestsLoader
@@ -35,12 +43,10 @@ open VerifiedCC.C.SemTests
 
 /-- A private `int` of the units, the loader's data object `obj`.
 
-Built by hand: no startup memory (`InitMem`) has such a block today,
-a private one marked as loader data, because every external-linkage
-startup object, so every one `InitMem.loaderData` marks, is currently
-shared through `ExportReach.sym`. The block anticipates the precondition that the
-joint link derives startup sharing from cross-image reachability, so that
-hidden-visibility objects are private at startup (#1304). -/
+Built by hand; its startup-derived counterpart, a block a startup memory
+(`InitMem`) gives a listed object, private because `ExportReach.sym`
+excludes a loader data object (#1304), is `mrBlk`
+(`listed_private_at_startup`). -/
 def objBlk : Block := { blk0 fxInt 4 4 (.object true) .unit none false with loaderData := some "obj" }
 
 /-- The memory with only `objBlk`, before the handoff, of a link that lists
@@ -119,5 +125,122 @@ theorem handoff_without_list_bad :
   refine ⟨fun ⟨m', h⟩ => ?_, .handoffBad (.inl rfl)⟩
   cases h with
   | handoff hon _ _ => exact absurd hon (by decide)
+
+/-! ### Startup: a listed object is private (#1304) -/
+
+/-- `int __malloc_replaced;`: a tentative definition with external
+linkage, as the frontend gives it. -/
+def gMR : GlobalVar :=
+  { name := "__malloc_replaced", symbol := "__malloc_replaced", type := intTy, linkage := .external,
+    status := .tentative, threadLocal := false, align := 4, loc := default }
+
+def PMR : Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], globals := #[gMR], functions := #[] }
+
+/-- The unit, linked with `__malloc_replaced` listed as a loader data
+object (`Linked.loaderObjs`). -/
+def LMR : Linked :=
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [PMR], loaderObjs := ["__malloc_replaced"] }
+
+/-- `__malloc_replaced`'s startup block: four zero bytes (C17 6.9.2p2,
+6.7.9p10), not shared, exposed or revealed, and marked as the loader's
+data object. -/
+def mrBlk : Block :=
+  { size := 4, align := 4, contents := fun i => (List.replicate 4 (.int 0 : AByte)).getD i .undef, alive := true,
+    addr := none, exposed := false, born := 0, died := none, shared := false, kind := .object true,
+    owner := .unit, ty := LMR.declTy 0 intTy, loaderData := some "__malloc_replaced" }
+
+def mMR₀ : Mem :=
+  { blocks := fun b => if b = 0 then some mrBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [],
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, loaderOn := true }
+
+/-- `mMR₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`). -/
+def mMR : Mem := { mMR₀ with handoffViews := [mMR₀.sharedView] }
+
+theorem mMR_cases {b : BlockId} {blk : Block} (h : mMR.blocks b = some blk) : b = 0 ∧ blk = mrBlk := by
+  by_cases h0 : b = 0
+  · subst h0; exact ⟨rfl, (Option.some.inj h).symm⟩
+  · simp [mMR, mMR₀, h0] at h
+
+/-- **A listed object is private at startup** (#1304): `mMR` is a
+startup memory of `LMR` (`InitMem`), whose block of `__malloc_replaced`
+is not shared, exposed or revealed, and is marked as the loader's data
+object. The environment does not reach it: not by its symbol, which
+`ExportReach.sym` excludes for a loader data object; it is no block of
+the environment's; and no block holds a pointer to it. -/
+theorem listed_private_at_startup :
+    InitMem LMR mMR ∧ mMR.blocks 0 = some mrBlk ∧ mrBlk.shared = false ∧ mrBlk.exposed = false ∧
+      mrBlk.addr = none ∧ mrBlk.loaderData = some "__malloc_replaced" := by
+  have hs : LMR.syms = [⟨none, "__malloc_replaced"⟩] := by decide
+  have hst : LMR.strs = [] := by decide
+  have hun : ∀ b, ¬ ExportReach LMR mMR b := by
+    intro b h
+    induction h with
+    | sym hs' hu hl =>
+      rename_i b s
+      rw [hs] at hs'
+      match b, hs' with
+      | 0, hs' => cases hs'; exact absurd hl (by decide)
+    | env hb ho => obtain ⟨-, rfl⟩ := mMR_cases hb; cases ho
+    | word _ _ _ _ ih => exact ih
+  refine ⟨⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
+    ⟨_, consistent_one mrBlk 4096 (by decide) (by decide) (by decide) (fun x hx => by cases hx)⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, rfl, rfl⟩,
+    rfl, rfl, rfl, rfl, rfl⟩
+  · intro b s h
+    rw [hs] at h
+    match b, h with
+    | 0, h =>
+      cases h
+      exact ⟨mrBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
+  · intro b h1 h2; rw [hs, hst] at h1; simp only [List.length_singleton, List.length_nil] at h1
+    have h2' : b < 1 := h2
+    omega
+  · intro b h
+    have h' : 1 ≤ b := h
+    show (if b = 0 then _ else none) = none
+    have h0 : b ≠ 0 := fun e => by subst e; exact absurd h' (by decide)
+    simp [h0]
+  · intro b blk hb ho; obtain ⟨-, rfl⟩ := mMR_cases hb; cases ho
+  · intro b blk hb
+    obtain ⟨rfl, rfl⟩ := mMR_cases hb
+    exact ⟨fun h => absurd h (by decide), fun h => absurd h (hun 0)⟩
+  · intro b blk hb; obtain ⟨rfl, rfl⟩ := mMR_cases hb; rfl
+  · intro b blk hb; obtain ⟨rfl, rfl⟩ := mMR_cases hb; rfl
+  · intro b blk hb; obtain ⟨rfl, rfl⟩ := mMR_cases hb; rfl
+  · intro b blk hb; obtain ⟨rfl, rfl⟩ := mMR_cases hb; rfl
+  · intro b blk hb; obtain ⟨rfl, rfl⟩ := mMR_cases hb; decide
+
+/-- **Before the handoff** the loader writes the listed object of the
+startup memory, though it is private. -/
+theorem listed_loader_write :
+    Mem.EnvOps EnvSpec.any.imageArea mMR [.loaderWrite "__malloc_replaced" 0 1]
+      (mMR.update 0 (Mem.setBytes mrBlk 0 [.int 1])) :=
+  .loaderWrite rfl rfl rfl rfl (by decide) (by writable_bytes) .nil
+
+/-- **After the handoff** neither an ordinary write of the environment,
+at any address, nor a loader write of the listed object is permitted, and
+each is the environment's violation: the object is not shared, so no
+address is one the environment may write (`SharedAt`). -/
+theorem listed_after_handoff (a : Nat) :
+    (¬ ∃ m', Mem.EnvOps EnvSpec.any.imageArea mMR [.handoff, .write a 1] m') ∧
+      Mem.EnvBadOps EnvSpec.any.imageArea mMR [.handoff, .write a 1] ∧
+      (¬ ∃ m', Mem.EnvOps EnvSpec.any.imageArea mMR [.handoff, .loaderWrite "__malloc_replaced" 0 1] m') ∧
+      Mem.EnvBadOps EnvSpec.any.imageArea mMR [.handoff, .loaderWrite "__malloc_replaced" 0 1] := by
+  have hsa : ∀ b blk base, ¬ Mem.SharedAt { mMR with handedOff := true } a b blk base := by
+    rintro b blk base ⟨hb, -, -, hsh, -⟩
+    obtain ⟨-, rfl⟩ := mMR_cases hb
+    cases hsh
+  refine ⟨fun ⟨m', h⟩ => ?_, .handoff rfl rfl (.writeBad fun b blk base h => absurd h (hsa b blk base)),
+    fun ⟨m', h⟩ => ?_, .handoff rfl rfl (.loaderWriteBad (.inl rfl))⟩
+  · cases h with
+    | handoff _ _ h =>
+      cases h with
+      | write h => exact hsa _ _ _ h
+  · cases h with
+    | handoff _ _ h =>
+      cases h with
+      | loaderWrite h0 => exact absurd h0 (by decide)
 
 end VerifiedCC.C.SemTestsLoader

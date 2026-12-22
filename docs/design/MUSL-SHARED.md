@@ -1165,7 +1165,25 @@ several PRs).
    every run: `__environ` is (the store in `__dls3`), `__malloc_replaced`
    only when lookup finds a replacement `malloc`, and `__libc_version` is
    `const` and only read, so the environment's writes stay subject to the
-   const rule (C17 6.7.3p6). In the joint theorem's admitted runs (the startup
+   const rule (C17 6.7.3p6). Beside it the script emits
+   `pre_handoff.loader_data_refs`, every object of the link outside the
+   loader (the objects of the loader-defined names' rule,
+   `ldso/dynlink.lo` and `ldso/dlstart.lo`), and every startup object
+   under `obj/crt/`, whose symbol table names a listed candidate through a
+   non-local symbol, with its source (`c`, `assembly`, `unknown`, `crt`),
+   and `pre_handoff.loader_data_foreign_refs`, the entries whose object is
+   not a C unit; the script fails when that is not empty. On the pinned
+   build `loader_data_refs` has 47 objects, all of C source (`__libc` is
+   named in 29, `__environ` in 10, `__default_stacksize` in 5,
+   `__malloc_replaced` in 4, `__sysinfo` in 3, `__hwcap` and
+   `__aligned_alloc_replaced` in 2 each, `__libc_version` in 1), and
+   `loader_data_foreign_refs` is empty: none of the 30 assembly objects of
+   the link and none of `Scrt1.o`, `crt1.o`, `rcrt1.o`, `crti.o` and
+   `crtn.o` names one. That is the evidence for the joint theorem's
+   premise that no foreign component but the loader names a listed object
+   (#1304), with two limits: the script does not know which C units MUSL.md's
+   Q7 builds with gcc (they would be among the `c` entries), and it does
+   not see GCC's own startup objects (`crtbeginS.o`, `crtendS.o`). In the joint theorem's admitted runs (the startup
    scope only, no `dlopen`; run-time loading writes `__libc` after the
    handoff and is modelled separately, section 5.3) the environment may
    write the listed candidates before the handoff and not after (ruling of

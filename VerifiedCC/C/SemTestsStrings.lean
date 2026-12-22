@@ -272,7 +272,7 @@ theorem mS_cases (b : BlockId) (blk : Block) (h : mS.blocks b = some blk) :
 theorem mS_unreached (b : BlockId) : ¬ ExportReach LS mS b := by
   intro h
   induction h with
-  | sym hs hu =>
+  | sym hs hu hl =>
     rename_i b s
     have : LS.syms = [⟨some 0, "p"⟩] := by decide
     rw [this] at hs
@@ -357,7 +357,7 @@ theorem str_exported_shared (m : Mem) (hm : InitMem LX m) :
   obtain ⟨bp, hbp, hip, -⟩ := hm.blocks 0 ⟨none, "p"⟩ (by rw [hs]; rfl)
   obtain ⟨blk, hb, -⟩ := hm.strs 0 (0, sHi) rfl
   have hr : ExportReach LX m 1 := by
-    have h0 : ExportReach LX m 0 := .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl
+    have h0 : ExportReach LX m 0 := .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _)
     cases hip with
     | fnUnit h => cases h
     | fnEnv h => exact absurd rfl h
@@ -398,7 +398,7 @@ theorem mX_cases (b : BlockId) (blk : Block) (h : mX.blocks b = some blk) :
 /-- Both blocks of `LX` are reachable by the environment: `p` by its
 external symbol, the literal through `p`'s bytes. -/
 theorem mX_reached (b : BlockId) (hb : b < 2) : ExportReach LX mX b := by
-  have h0 : ExportReach LX mX 0 := .sym (s := ⟨none, "p"⟩) (by decide) rfl
+  have h0 : ExportReach LX mX 0 := .sym (s := ⟨none, "p"⟩) (by decide) rfl (Linked.loaderDataOf_nil rfl _)
   match b, hb with
   | 0, _ => exact h0
   | 1, _ =>

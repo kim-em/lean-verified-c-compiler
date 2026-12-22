@@ -26,6 +26,9 @@ Checked on the stock shape, which passes:
   through absolute paths with a space;
 - a map whose absolute inputs are under another tree's `obj/` is refused,
   and a map input deleted since the link is named;
+- the objects outside the loader that name the loader data object
+  `__environ` are the two C units that do, and no foreign object names one
+  (`loader_data_refs`, `loader_data_foreign_refs`);
 - the image report has the entry, program header fields with `p_paddr`,
   dynamic entry values and dynamic symbols, and only the dynamic tables'
   relocations (also for an image linked with `--emit-relocs`); an image
@@ -43,7 +46,10 @@ sections:
 - a hidden assembly label without `.type` that jumps to `malloc`;
 - a label whose name starts with a dot;
 - a weak definition that is not the first by file name;
-- a listed name defined both as an object and as a function.
+- a listed name defined both as an object and as a function;
+- an assembly object that names the loader data object `__environ`, a
+  startup object under `obj/crt/` (of C source) that does, and, with no
+  `config.mak`, the C units whose source is then unknown (foreign).
 
 A listed common symbol is data. Block and `#` comments in the dynamic list
 name nothing, and a `/*` inside a `#` comment opens nothing. `readelf` runs
@@ -125,8 +131,9 @@ def sh(args, what):
 
 def tree(name, files, dlist=DLIST, link=True, emit_relocs=False, flags=None, absolute=False, entry="_dlstart_c"):
     """A stand-in build tree: obj/*.lo compiled from FILES (C, or assembly for
-    a `.s` name), dynamic.list, and unless not LINK lib/libc.so linked from
-    them with its map libc.map."""
+    a `.s` name) under src-c/, config.mak naming src-c/ as musl's `srcdir`,
+    dynamic.list, and unless not LINK lib/libc.so linked from them with its
+    map libc.map."""
     root = os.path.join(work, name)
     los = []
     for rel, src in files.items():
@@ -141,6 +148,8 @@ def tree(name, files, dlist=DLIST, link=True, emit_relocs=False, flags=None, abs
         los.append(lo if absolute else os.path.relpath(lo, root))
     with open(os.path.join(root, "dynamic.list"), "w") as f:
         f.write(dlist)
+    with open(os.path.join(root, "config.mak"), "w") as f:
+        f.write("srcdir = src-c\n")
     if link:
         os.makedirs(os.path.join(root, "lib"), exist_ok=True)
         r = subprocess.run(["gcc", "-nostdlib", "-shared", f"-Wl,-e,{entry}", "-Wl,--dynamic-list=dynamic.list",
@@ -192,6 +201,12 @@ try:
           pre.get("data_symbols") == ["__environ"], pre.get("data_symbols"))
     check("the objects the loader references are its pre-handoff writes, without its own or functions",
           pre.get("loader_data_objects") == ["__environ"], pre.get("loader_data_objects"))
+    check("the objects outside the loader that name a loader data object are the C units that do",
+          pre.get("loader_data_refs") == [dict(object="src/env/__environ.lo", source="c", names=["__environ"]),
+                                          dict(object="src/env/helper.lo", source="c", names=["__environ"])],
+          pre.get("loader_data_refs"))
+    check("no foreign object names a loader data object in the stock shape",
+          pre.get("loader_data_foreign_refs") == [], pre.get("loader_data_foreign_refs"))
     fns = pre.get("functions", [])
     check("the closure follows a static function, a hidden callee and the loader's own functions",
           {"src/env/helper.lo:inner", "src/env/helper.lo:helper", "src/malloc/malloc.lo:__libc_malloc",
@@ -417,6 +432,31 @@ try:
     rc, rep, err = run(tree("dot-label", mut9, link=False), ["--no-libc"])
     check("a label whose name starts with a dot is a label, not a section",
           rc == 1 and fslots(rep) == [("malloc", "src/misc/dot.lo", ".text.dot")], (rc, fslots(rep)))
+
+    fenv = dict(STOCK)
+    fenv["src/env/aenv.s"] = ".text\n.globl aenv\naenv: movq __environ@GOTPCREL(%rip), %rax\n ret"
+    fasm = tree("foreign-asm", fenv)
+    rc, rep, err = run(fasm, ["--map", os.path.join(fasm, "libc.map")])
+    check("an assembly object that names a loader data object fails, named",
+          rc == 1 and R(rep).get("pre_handoff", {}).get("loader_data_foreign_refs")
+          == [dict(object="src/env/aenv.lo", source="assembly", names=["__environ"])]
+          and "src/env/aenv.lo (assembly) names the loader data object __environ" in err, (rc, err))
+    crt = tree("foreign-crt", STOCK)
+    os.makedirs(os.path.join(crt, "obj", "crt"))
+    with open(os.path.join(crt, "src-c", "crt.c"), "w") as f:
+        f.write("extern char **__environ; char ***crt_env(void) { return &__environ; }\n")
+    sh(["gcc", "-O1", "-fPIC", "-c", os.path.join(crt, "src-c", "crt.c"), "-o", os.path.join(crt, "obj", "crt", "Scrt1.o")],
+       "gcc on crt.c")
+    rc, rep, err = run(crt, ["--map", os.path.join(crt, "libc.map")])
+    check("a startup object under obj/crt/ that names a loader data object fails, though its source is C",
+          rc == 1 and R(rep).get("pre_handoff", {}).get("loader_data_foreign_refs")
+          == [dict(object="crt/Scrt1.o", source="crt", names=["__environ"])], (rc, err))
+    nosrc = tree("no-srcdir", STOCK)
+    os.remove(os.path.join(nosrc, "config.mak"))
+    rc, rep, err = run(nosrc, ["--map", os.path.join(nosrc, "libc.map")])
+    check("without musl's srcdir an object's source is unknown, so foreign: it fails",
+          rc == 1 and sorted(e["object"] for e in R(rep).get("pre_handoff", {}).get("loader_data_foreign_refs", [])
+                             if e["source"] == "unknown") == ["src/env/__environ.lo", "src/env/helper.lo"], (rc, err))
 
     mut5 = dict(STOCK)
     mut5["src/misc/ahelp.s"] = ".text\n.globl ahelp\n.hidden ahelp\nahelp: jmp malloc@PLT"

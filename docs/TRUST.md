@@ -3528,10 +3528,14 @@ executables*) passes the linked-image check when the reader
   changes no memory or heap, so corresponding source and target
   responses can carry the same marker. That they do for a nonempty list,
   at the time the premise gives the handoff, is the joint theorem's
-  obligation. The mechanism takes effect only once the hidden-visibility
-  objects of the joint link are private at startup, which B's statement
-  PR provides (#1304): today every external-linkage startup object,
-  every listed one included, is shared (`C.ExportReach.sym`). The
+  obligation. A listed object is private at startup: the environment
+  does not reach it by its symbol (`C.ExportReach.sym` excludes a loader
+  data object, #1304; `SemTestsLoader.listed_private_at_startup`), so it
+  reaches it only by the loader's writes before the handoff, or once
+  checked code exposes its address; no foreign component but the loader
+  may name one, which the musl inventory checks
+  (`pre_handoff.loader_data_foreign_refs`, empty on the pinned build,
+  docs/design/MUSL-SHARED.md). The
   theorems so far take images that list no object
   (`Open.Image.loaderObjs = []`, `Emit.EnvAgree.noLoader`), so their
   loader cases are empty; the bridge for a nonempty list is the joint

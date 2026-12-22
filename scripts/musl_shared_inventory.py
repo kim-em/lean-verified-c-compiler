@@ -62,8 +62,23 @@ environment may write these in its admitted runs, only before the handoff
 and subject to the memory model's checks (ledger 195, T a; the
 coordinator's ruling of 2026-12-22, (b)).
 
-Exit status: 0 when the closure has no function candidate, 1 when it has
-one, 2 on a usage or input error.
+`loader_data_refs` lists every object of the link outside the loader, and
+every object under `obj/crt/` (the executable's startup objects), whose
+symbol table names a `loader_data_objects` name through a non-local symbol
+(a reference or a definition), with the names and the object's source:
+`c`, `assembly` (a `.s` or `.S` source of the same path under musl's
+`srcdir`, from `config.mak`, else under the build directory), `unknown`
+(no source found), or `crt`. The loader is the objects of the
+loader-defined names' rule (`ldso/dynlink.lo`, `ldso/dlstart.lo`).
+`loader_data_foreign_refs` is the part whose object is not a C unit (an
+assembly, unknown-source or startup object): the joint theorem's premise
+that no foreign component but the loader names a listed object (#1304)
+needs it empty. The gcc-built C units of MUSL.md's Q7 are not known to the
+script; they are among the `c` entries of `loader_data_refs`.
+
+Exit status: 0 when the closure has no function candidate and no foreign
+object names a loader data object, 1 when either fails, 2 on a usage or
+input error.
 
 usage: musl_shared_inventory.py BUILD_DIR DYNAMIC_LIST [--map LINK_MAP] [--libc LIBC_SO | --no-libc]
 """
@@ -363,6 +378,49 @@ def closure(build, los, listed):
                 data_symbols=sorted({x[0] for x in dslots}), loader_data_objects=ldata)
 
 
+def source_dir(build):
+    """musl's `srcdir` (`config.mak`, relative to the build directory), else
+    the build directory (an in-tree build)."""
+    p = os.path.join(build, "config.mak")
+    if os.path.isfile(p):
+        for line in read_text(p).splitlines():
+            m = re.match(r"srcdir\s*=\s*(\S+)\s*$", line)
+            if m:
+                return os.path.normpath(os.path.join(build, m.group(1)))
+    return build
+
+
+def source_kind(src, rel):
+    """`assembly`, `c` or `unknown`: the source of the object `obj/REL`."""
+    base = os.path.join(src, os.path.splitext(rel)[0])
+    if any(os.path.isfile(base + e) for e in (".s", ".S")):
+        return "assembly"
+    return "c" if os.path.isfile(base + ".c") else "unknown"
+
+
+def crt_objects(build):
+    d = os.path.join(build, "obj", "crt")
+    found = []
+    for root, _, fs in os.walk(d):
+        found += [os.path.relpath(os.path.join(root, f), os.path.join(build, "obj")) for f in fs if f.endswith(".o")]
+    return sorted(found)
+
+
+def loader_data_refs(build, los, names):
+    """The objects outside the loader, and the startup objects, whose symbol
+    tables name a loader data object through a non-local symbol, and those
+    of them that are foreign (not a C unit)."""
+    src, crt, refs = source_dir(build), crt_objects(build), []
+    for rel in [lo for lo in los if lo not in LOADER] + crt:
+        path = os.path.join(build, "obj", rel)
+        check_object(path)
+        hit = sorted({s["name"] for s in symbols(path)
+                      if s["name"] in names and s["bind"] != "LOCAL" and s["type"] not in ("SECTION", "FILE")})
+        if hit:
+            refs.append(dict(object=rel, source="crt" if rel in crt else source_kind(src, rel), names=hit))
+    return refs, [e for e in refs if e["source"] != "c"]
+
+
 def parse_args(argv):
     args, opts = [], {}
     it = iter(argv)
@@ -423,6 +481,9 @@ def main(argv):
             img["exported_objects_unlisted"] = [n for n in img["dynsym"]["objects"] if n not in listed]
             rep["libc_so"] = img
         rep["pre_handoff"] = closure(build, los, listed)
+        refs, foreign = loader_data_refs(build, los, set(rep["pre_handoff"]["loader_data_objects"]))
+        rep["pre_handoff"]["loader_data_refs"] = refs
+        rep["pre_handoff"]["loader_data_foreign_refs"] = foreign
     except (InputError, OSError) as e:
         print(f"musl-shared-inventory: {e}", file=sys.stderr)
         return 2
@@ -433,7 +494,11 @@ def main(argv):
         print(f"musl-shared-inventory: the pre-handoff closure references the listed name {s['name']}, "
               f"which the link does not define as an object only ({s['object']}, {s['section']}+{s['offset']:#x}, "
               f"{s['reloc']})", file=sys.stderr)
-    return 1 if slots else 0
+    foreign = rep["pre_handoff"]["loader_data_foreign_refs"]
+    for e in foreign:
+        print(f"musl-shared-inventory: the foreign object {e['object']} ({e['source']}) names the loader data "
+              f"object{'s' if len(e['names']) > 1 else ''} {', '.join(e['names'])}", file=sys.stderr)
+    return 1 if slots or foreign else 0
 
 
 if __name__ == "__main__":

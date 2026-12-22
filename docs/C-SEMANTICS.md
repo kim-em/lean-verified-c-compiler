@@ -11208,10 +11208,12 @@ write's block mark. In any other link a handoff is the environment's
 violation too (`handoffBad`). So a link with no list permits the
 executions it did, and its target traces are unchanged; a step whose
 environment response carries a loader operation is there the
-environment's violation (`Step.envBad`). The mechanism takes effect only
-once hidden-visibility objects are private at startup (#1304): today
-every startup object with external linkage, every listed one included,
-is shared (`ExportReach.sym`). No C17 row: the loader interface belongs
+environment's violation (`Step.envBad`). A listed object is private at
+startup (#1304): the environment does not reach it by its symbol, which
+`ExportReach.sym` excludes for a loader data object
+(`SemTestsLoader.listed_private_at_startup`), so it reaches it only by
+the loader's writes before the handoff, or once a unit exposes its
+address. No C17 row: the loader interface belongs
 to the implementation, outside what C17 5.1.2p1 (static initialization)
 and 5.1.2.2.1p1 (hosted startup) describe. The library's code starts
 from its objects' initialized values (`InitMem`) and, in musl's
