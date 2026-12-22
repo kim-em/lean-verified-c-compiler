@@ -58,6 +58,9 @@ structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Progra
   lowered by `funcMem` (`func_eq_mem`); without one, by `funcScalar`
   (`func_eq_scalar`). -/
   res : C.retInMem Target.x86_64_linux P.composites a.fn.type.ret.ty = a.resDest.isSome
+  /-- After the entry load (`Lower.funcMem`), `resTemp` holds the address
+  of the result object, for the whole body. -/
+  resVal : ∀ p, a.resDest = some p → a'.temps ⟨.ptr, Lower.resTemp⟩ = .ptr p
 
 /-- An activation without a result object runs a function whose result
 is not returned in memory. -/
@@ -105,16 +108,24 @@ theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a :=
   ActRAt.atomR h hr
 
-/-- Setting temporaries keeps the relation. -/
-theorem ActRAt.temps {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (ρ : Cfg.Temps) :
+/-- Setting temporaries keeps the relation, if, in an activation with a
+result object, it keeps `resTemp`. -/
+theorem ActRAt.temps {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (ρ : Cfg.Temps)
+    (hρ : ∀ p, a.resDest = some p → ρ ⟨.ptr, Lower.resTemp⟩ = a'.temps ⟨.ptr, Lower.resTemp⟩) :
     ActRAt fl ps us P a { a' with temps := ρ } :=
-  ⟨hr.prog, hr.unit, hr.fn, hr.slots, hr.ok, hr.va, hr.res⟩
+  ⟨hr.prog, hr.unit, hr.fn, hr.slots, hr.ok, hr.va, hr.res, fun p h => (hρ p h).trans (hr.resVal p h)⟩
 
-theorem ActRAt.setDst {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (dst : Option ATemp) (v : C.Val) :
+/-- So does storing a call's result, in a destination other than
+`resTemp` in an activation with a result object. -/
+theorem ActRAt.setDst {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (dst : Option ATemp) (v : C.Val)
+    (hd : ∀ p, a.resDest = some p → ∀ d ∈ dst, d.2.idx ≠ Lower.resTemp.idx) :
     ActRAt fl ps us P a (a'.setDst dst v) := by
   cases dst with
   | none => exact hr
-  | some d => exact hr.temps _
+  | some d =>
+    refine hr.temps _ fun p hp => ?_
+    have hne : (⟨.ptr, Lower.resTemp⟩ : ATemp) ≠ d := fun e => hd p hp d rfl (by subst e; rfl)
+    simp [Cfg.Temps.set, hne]
 
 /-- `SlotsOK` reads only the activation's function body. -/
 theorem SlotsOK.congr {T cs slotOf decls} {a a₁ : C.Act} (h : SlotsOK T cs slotOf decls a)
@@ -165,6 +176,7 @@ theorem ActRAt.alloc {fl ps us P a a'} (hr : ActRAt fl ps us P a a') {a₁ : C.A
   ok := hb ▸ hr.ok.congr hb
   va := hva ▸ hr.va
   res := hfn ▸ hrd ▸ hr.res
+  resVal := fun p h => hr.resVal p (hrd ▸ h)
 
 /-! ### Entering a function -/
 
@@ -313,7 +325,8 @@ theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.U
   obtain ⟨a', hb, hr, hfn, hbd, hu, hva, hrd⟩ :=
     bindParams_lc (L := srcL ps) (a := C.Act.start u d body) (declTy_of_func hP hf) (by rw [hcs]; exact he.params) hv hinj slotR_start h
   refine ⟨a', hb, ⟨by rw [hu]; exact hP, by rw [hu]; rfl, by rw [hfn, hbd]; exact hf, by rw [hbd]; exact hr,
-    by rw [hbd]; exact he.slots a' hbd, by rw [hva]; rfl, by rw [hfn, hrd]; exact hm⟩, hbd⟩
+    by rw [hbd]; exact he.slots a' hbd, by rw [hva]; rfl, by rw [hfn, hrd]; exact hm,
+    fun p h => by rw [hrd] at h; cases h⟩, hbd⟩
 
 /-! ### Entering a definition whose result is returned in memory
 
@@ -461,8 +474,10 @@ structure EntryMemOK (fl : Bool) (P : Program) (d : FunctionDecl) (body : Functi
 binding of the result slot, from the result object's address `p`, is
 C's `BindRes`, and that of the parameters after it C's `BindParams`
 (`bindParams_lc`), from the activation with the result object
-(`Act.startIn … (some p)`); the activations are related, and the result
-slot's block holds `p`'s bytes after the binding (for `resLoad_step`). -/
+(`Act.startIn … (some p)`); the C activation is related to the lowered
+one after the entry load (`resTemp` holding `p`, `ActRAt.resVal`), and
+the result slot's block holds `p`'s bytes after the binding (for
+`resLoad_step`). -/
 theorem actR_entry_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (he : EntryMemOK fl P d body fn)
@@ -472,7 +487,8 @@ theorem actR_entry_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List 
     (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params (.ptr p :: vs) σ' m' bs) :
     ∃ m₂ b bs' a', bs = b :: bs' ∧ C.BindRes (srcL ps) (C.Act.startIn u d body (some p)) m (some p) m₂ [b] ∧
       C.BindParams (srcL ps) (C.Act.startIn u d body (some p)) m₂ body.params.toList vs a' m' bs' ∧
-      ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body ∧
+      ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ', temps := Cfg.Temps.init.set ⟨.ptr, Lower.resTemp⟩ (.ptr p) } ∧
+      a'.body = body ∧ a'.resDest = some p ∧
       ∃ rs blk, Lower.resSlot Target.x86_64_linux d (funcVars body).length = .ok rs ∧ σ' rs.id = some b ∧
         m'.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ 8 ≤ blk.size ∧ blk.align = 8 ∧
         C.Mem.getBytes blk 0 8 = ptrBytes p := by
@@ -510,7 +526,7 @@ theorem actR_entry_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List 
       exact this
     refine ⟨m₂, m.next, bs', a', rfl, hres, hb, ⟨by rw [hu]; exact hP, by rw [hu]; rfl, by rw [hfn, hbd]; exact hf,
       by rw [hbd]; exact hr, by rw [hbd]; exact he.slots a' hbd, by rw [hva]; rfl,
-      by rw [hfn, hrd]; exact hm⟩, hbd, _,
+      by rw [hfn, hrd]; exact hm, fun q h => by rw [hrd] at h; cases h; simp [Cfg.Temps.set]⟩, hbd, hrd, _,
       C.Mem.setBytes (CStep.newBlock m 8 8 ((srcL ps).declTy u (C.resSlotTy d)) (.object true) .unit false) 0 (ptrBytes p),
       hrs, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · show σ' (funcVars body).length = some m.next

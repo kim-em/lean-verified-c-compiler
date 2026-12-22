@@ -415,7 +415,6 @@ theorem StRAt.allOK {fn G ρ X i s k m S K m'} (h : StRAt fl G ρ X i s k m S K 
     cases hz with
     | done hc _ _ => left; rw [hc]; exact (lowIs_allOK hi).append (lowK_allOK hk hs)
     | step _ hex _ _ => right; exact hex
-  | pre _ _ hz _ => right; exact hz.hasStep
 
 /-- **The expression match's code is `CodeOK`** (the `codeOK` of
 `ExprFacts`): its first statement, if any, is `StOK`. -/

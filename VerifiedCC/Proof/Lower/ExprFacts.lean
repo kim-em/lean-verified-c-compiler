@@ -268,7 +268,7 @@ structure ExprFactsAt (fl : Bool) where
   /-- **The expression-step theorem.** -/
   step : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {vo : Bool} {E log i S K a' stk' m' e c k a stk m l t'},
     MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvAt fl vo ps (.expr e c k a stk m) →
-    NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
+    NotCall S → LcRes (.stmt S K a' stk' m') → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     ReachAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
   /-- The first statement of the code an expression match runs, if

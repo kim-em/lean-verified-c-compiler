@@ -215,6 +215,11 @@ theorem ms_progress {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hR : Re
   | @wait _ _ _ stk' => exact .inr (.inr (.inr (wait_progress fun h => hf (by subst h; trivial))))
   | halted => exact absurd trivial hf
   | trapped => exact .inr (.inr (.inl rfl))
+  | entry _ _ _ _ _ hb hS hex =>
+    obtain ⟨ρ', m'', hi⟩ := hex
+    rcases hS with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · rw [hb]; exact .inr (.inr (.inr ⟨_, _, .seq⟩))
+    · exact .inr (.inr (.inr ⟨_, _, .instr hi⟩))
 
 /-- **The target's progress** (`BSim.progress` of `bsimAt`). -/
 theorem rel_progress (hR : RetsOKAt fl ps)
@@ -225,7 +230,7 @@ theorem rel_progress (hR : RetsOKAt fl ps)
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t
-  obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
+  obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv, _⟩⟩ := h
   · exact .inl hb
   · dsimp only at hlog; subst hlog
     rcases ms_progress hU hR hcode hms hinv hf with hb | hst | rfl | ⟨l, t', ht⟩

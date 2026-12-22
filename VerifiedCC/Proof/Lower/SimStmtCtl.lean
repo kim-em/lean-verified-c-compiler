@@ -30,6 +30,7 @@ variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E 
 def StmtIHAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (n : Nat) : Prop :=
   ∀ {vo : Bool}, Progress.UnitsAt fl vo (srcL ps) → ∀ {log i S K a' stk' m' s k a stk m l t'}, CMeas (.stmt s k a stk m) < n →
     MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl vo ps (.stmt s k a stk m) →
+    LcRes (.stmt S K a' stk' m') →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl EM ps us E i (.stmt s k a stk m, log) l t'
 
 /-- `StmtIHAt` without the floats slice. -/
@@ -40,15 +41,17 @@ the same target state. -/
 theorem StmtIHAt.via {vo : Bool} {n : Nat} (IH : StmtIHAt fl EM ps us E n) (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) {log i S K a' stk' m' s₀ s k a stk m l t'}
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
     (hms : MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : InvAt fl vo ps s₀)
+    (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : ReachAt fl EM ps us E i (s₀, log) l t' :=
-  Reach.prepend (cstar1 hst) (IH hU hlt hms (InvAt.cstep hU hS.objs (SettingAt.novol hS) hst hinv) h)
+  Reach.prepend (cstar1 hst) (IH hU hlt hms (InvAt.cstep hU hS.objs (SettingAt.novol hS) hst hinv) hlr h)
 
 /-- `StmtIHAt.via` without the floats slice. -/
 theorem StmtIH.via {n : Nat} (IH : StmtIH EM ps us E n) (hS : Setting ps us) {log i S K a' stk' m' s₀ s k a stk m l t'}
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
     (hms : MS EM ps us i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : Inv ps s₀)
+    (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : Reach EM ps us E i (s₀, log) l t' :=
-  StmtIHAt.via IH hS hS.units hst hlt hms hinv h
+  StmtIHAt.via IH hS hS.units hst hlt hms hinv hlr h
 
 theorem skip_of_cfg_nil {S : St} {K B : Lc.Cont} (hn : ¬ Stutter S K) (h : cfg S K = ([], B)) : S = .skip ∧ K = B := by
   rcases atom_cfg hn with ⟨rfl, -, hc⟩ | ⟨-, -, hc⟩ <;> rw [hc] at h
@@ -89,7 +92,7 @@ theorem null_run {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl
     (hV : X.vars = funcVars a.body) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (L, B)) (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt EM ps us fl stk stk')
     (hd : DstChain a'.fn.sig.ret stk') (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : InvAt fl vo ps (.stmt .null k a stk m))
-    (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hn : ¬ Stutter S K) (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt .null k a stk m, log) l t' := by
   cases hk with
   | stop _ _ =>
@@ -100,11 +103,11 @@ theorem null_run {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl
     cases hsl with
     | nil =>
       refine IH.via hS hU (s := .null) (k := k') .nullSeqEnd ?_ (.stmt hA hX hV (.run (LowSAt.null (n := 0)) hk' (by simpa [flatS] using hc) hm) hi
-        hstk hd) hinv h
+        hstk hd) hinv hlr h
       simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
     | @cons _ s₁ rest' _ st₁ n₂ sts' _ hs₁ hsl' =>
       refine IH.via hS hU (s := s₁) (k := .seq rest' k') .nullSeq ?_
-        (.stmt hA hX hV (.run hs₁ (.seq hsl' hk') (by simpa using hc) hm) hi hstk hd) hinv h
+        (.stmt hA hX hV (.run hs₁ (.seq hsl' hk') (by simpa using hc) hm) hi hstk hd) hinv hlr h
       simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
   | @endBlock _ bs k' K₀ hk' =>
     obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
@@ -147,7 +150,7 @@ theorem null_run {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl
     rcases seEnd_run (L := srcL ps) (E := E) (a'.ctx us) a'.temps (body := body) (k := k') (a := a) (stk := stk) (m := m)
       (log := log) hh with hs | hb
     · refine Reach.prepend hs (IH hU ?_ (.stmt hA hX hV (.run (LowSAt.null (n := 0)) hk' (by simpa [flatS] using hc) hm) hi
-        hstk hd) (InvAt.star hU hS.objs hS.novol hs hinv) h)
+        hstk hd) (InvAt.star hU hS.objs hS.novol hs hinv) hlr h)
       simp only [CMeas, kMeas] at hlt ⊢; omega
     · exact .inl hb
 

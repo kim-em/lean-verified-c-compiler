@@ -133,6 +133,7 @@ theorem done_cond {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k 
     simp only [List.singleton_append] at htl
     obtain ⟨rfl, hK⟩ := cfg_consD htl hns
     have hm₀ := hx.meas
+    have hst₀ := hst
     cases hst with
     | instr hi =>
       cases hi with
@@ -140,7 +141,7 @@ theorem done_cond {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k 
         rw [hv.1] at he; cases he
         rw [← truth_memEqC hx.mem] at htr
         refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by simp only [meas, stSize] at hm₀ ⊢; omega⟩, .inl ?_⟩)
-        refine .expr (hx.act.temps _) hx.ctx hx.vars (.inl ⟨.inr (.inr ⟨v, fp, ⟨.ptr, p⟩, n', _, _, _, rfl,
+        refine .expr (hx.stepAct hst₀) hx.ctx hx.vars (.inl ⟨.inr (.inr ⟨v, fp, ⟨.ptr, p⟩, n', _, _, _, rfl,
           ⟨if b₀ then 1 else 0, b₀, eval_temp_set, by cases b₀ <;> rfl, htr⟩, .ptr, hcond, ?_⟩), hx.mem⟩)
           (Nat.le_refl _) hx.stk hx.dst
         have hc₁ : (cfg .skip K).1 = rest := by simpa [cfg, flatS] using hK

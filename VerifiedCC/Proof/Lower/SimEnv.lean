@@ -862,7 +862,7 @@ C's environment breaks its contract instead (`C.Step.envBad`). -/
 theorem extRet_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesExt EM)
     {i stk m stk' m' f args hist rt' dst K a' r ops m₁ m₂ v}
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
-    (hinv : InvAt fl vo ps (.wait stk m))
+    (hinv : InvAt fl vo ps (.wait stk m)) (hlr : LcRes (.wait (.pending f args hist rt' dst K a' :: stk') m'))
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiRet m₁ rt' r m₂ v) (hbr : ¬ C.RetBreach log m₁) :
     MatchedAt EM ps us fl vo E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂.popView) := by
   cases hms with
@@ -883,7 +883,7 @@ theorem extRet_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
         fun ⟨m₃, v₃, h₃⟩ => hno _ _ _ (by rw [← retTyR_nonAtomic hr]; exact h₃)⟩))⟩⟩, .inr (.inl rfl)⟩
     have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops' (by rw [retTyR_nonAtomic hr]; exact hv') hpl
       (fun h => hbr ((retBreach_withExt _ _ _).1 h))
-    refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX hXv
+    refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v (hA.frameDst hlr.1)) hX hXv
       (hres X e c k a dst _ _ a' rt₀ fp e' v _ _ hsusp hpl (map_abiOf_ty rt₀ rt.ty ▸ retVal_ofAbiRet hv)
         (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (by exact memEq_withExt m₂.popView m.extDefs))
       (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
@@ -902,46 +902,6 @@ theorem entryIds {T : Target} {cs : Array Composite} {slotOf decls} :
       refine .cons ?_ (entryIds hps h2)
       have := entryVal_ofAbi h1
       unfold EntryId; rw [hp.2.1]; exact this
-
-/-- **The entry load of a definition whose result is returned in memory**
-(`Lower.funcMem`): `Lc` runs the sequence, then the load of the result
-slot into `resTemp`, silently and in its memory, to the lowered body. -/
-theorem preRun_entry {G : Cfg.Ctx} {tgt : List St × Lc.Cont} {mC mL : C.Mem} {s : SlotId} {b : C.BlockId}
-    {blk : C.Block} {p : C.Ptr} {bd : St} {K : Lc.Cont} {ρ : Cfg.Temps}
-    (hs : G.slot s = some b) (hb : mL.blocks b = some blk) (hal : blk.alive = true) (hob : blk.isObject = true)
-    (hsz : 8 ≤ blk.size) (hag : blk.align = 8) (hby : C.Mem.getBytes blk 0 8 = ptrBytes p)
-    (hnv : NoVolHit mL b 0 8) (hc : cfg bd K = tgt) (hm : MemEq mC mL) :
-    PreRun G tgt mC (stSize bd + kSize K + 2 + 1) (.seq (.instr (.load Lower.resTemp (.slot s) 8 .plain)) bd) K ρ mL := by
-  refine .step (by simp only [meas, stSize]; omega) (fun _ _ _ _ _ _ _ => ⟨_, _, .seq⟩) ?_ ?_
-  · intro us E log a stk _ _ l t h
-    cases h
-    exact ⟨rfl, _, _, a.temps, _, rfl⟩
-  · intro us E log a stk _ hρ l S' K' ρ' mL' h
-    generalize ht : Lc.State.stmt S' K' { a with temps := ρ' } stk mL' = t at h
-    cases h
-    injection ht with h1 h2 h3 _ h5
-    subst h1 h2 h5
-    have h4 : ρ' = a.temps := congrArg Lc.Act.temps h3
-    have hρ' : ρ' = ρ := h4.trans hρ
-    subst hρ'
-    refine .last (by simp only [meas, stSize, kSize]; omega) ?_ ?_
-    · intro us E log a stk hG _
-      have hs' : (a.ctx us).slot s = some b := by rw [hG]; exact hs
-      obtain ⟨ρ₁, m₁, hi⟩ := (resLoad_step (ρ := a.temps) hs' hb hal hob hsz hag hby hnv).1
-      exact ⟨_, _, .instr hi⟩
-    · intro us E log a stk hG _ l t h
-      have hs' : (a.ctx us).slot s = some b := by rw [hG]; exact hs
-      have hL := resLoad_step (ρ := a.temps) hs' hb hal hob hsz hag hby hnv
-      cases h with
-      | instr hi =>
-        obtain ⟨-, rfl⟩ := hL.2 _ _ hi
-        exact ⟨rfl, .skip, .seq bd K, _, _, rfl, by rw [cfg_skipSeq]; exact hc, hm,
-          by simp only [meas, stSize, kSize]; omega⟩
-      | instrUB _ _ hno => exact absurd hL.1 hno
-      | vol hv => cases hv
-      | volUB hv => cases hv
-      | call hc => cases hc
-      | callUB hcall => cases hcall
 
 /-- **The environment calls a function.** C calls the same one, reads
 the arguments as `Lc` does and binds the parameters as `Lc` does; the
@@ -994,7 +954,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
     · -- A result returned in memory (`Lower.funcMem`): C reads the
       -- result object's address as `Lc` does, checks the object, binds
       -- the result slot and then the parameters; `Lc` loads the slot into
-      -- `resTemp` before the body (`StRAt.pre`).
+      -- `resTemp` before the body (`MSAt.entry`, `resLoad_step`).
       have hok := hok.2 hrm
       obtain ⟨c, hcc⟩ := C.comp_of_retInMem hrm
       have hrm' : C.retInMem (srcL ps).target ((srcL ps).comps u) d.type.ret.ty = true := by rw [hcs]; exact hrm
@@ -1031,7 +991,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
         obtain ⟨n, al, b, off, blk, h1, h2, h3, h4, h5, h6⟩ := hdst
         have hin : C.InArgs (srcL ps) (m₁.withExt m.extDefs) u d body (a :: args') (m₂.withExt m.extDefs) vs' (some p) :=
           .mem hrm' h0c h1 h2 h3 h4 h5 h6 (by rw [hok.incoming_nonAtomic]; exact htl')
-        obtain ⟨m₂', b₀, bs', a', rfl, hres, hb', hA, hbody, rs, blk₀, hrs, hσ, hblk₀, hal, hob, hsz, hag, hby⟩ :=
+        obtain ⟨m₂', b₀, bs', a', rfl, hres, hb', hA, hbody, hrdp, rs, blk₀, hrs, hσ, hblk₀, hal, hob, hsz, hag, hby⟩ :=
           actR_entry_mem (us := us) hP hf hok.entry hrm (entryIds hok.entry.params htl') (hb.ext m.extDefs)
         have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP) hops' hin hres hnv hb'
           (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
@@ -1041,21 +1001,18 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
         obtain ⟨rs₀, hrs₀, -, -, -, bd, hbd, nS, hS⟩ := hok.entry.res
         rw [hrs] at hrs₀; cases hrs₀
         have hrs' := resSlot_eq hrs
+        subst hrs'
         have hnvb : NoVolHit m₃ b₀ 0 8 :=
           (hinv'.scopeNoVol (b := b₀) (by simp [C.Cont.scopes])).hit 0 8
-        refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope (b₀ :: bs') .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
-          (by rw [hbody]) (by rw [hbody]; rfl) (.pre hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) ?_ (Nat.le_refl _))
-          (Nat.le_refl _) (hs.recordEv _) ((hdc _).recordEv _), hinv'⟩)⟩
-        rw [hbd, hrs']
-        have hpre := preRun_entry (G := ({ Lc.Act.start u fn with slots := σ' } : Lc.Act).ctx us)
-          (ρ := ({ Lc.Act.start u fn with slots := σ' } : Lc.Act).temps) (mC := m₃.withExt m.extDefs) (mL := m₃)
-          (K := .scope (b₀ :: bs') .stop) (tgt := (flatS bd ++ [], .scope (b₀ :: bs') .stop)) (bd := bd)
-          (s := (funcVars body).length) (by rw [hrs'] at hσ; exact hσ) hblk₀ hal hob hsz hag hby hnvb
-          (by simp [cfg, kflat]) (memEq_withExt _ _)
-        have e : meas (.seq (.instr (.load Lower.resTemp (.slot (funcVars body).length) 8 .plain)) bd)
-            (.scope (b₀ :: bs') .stop) = stSize bd + kSize (.scope (b₀ :: bs') .stop) + 2 + 1 := by
-          simp only [meas, stSize]; omega
-        rw [e]; exact hpre
+        -- The entry load reads the result object's address from the result
+        -- slot (`resLoad_step`); the match is at the entry (`MSAt.entry`).
+        have hL := resLoad_step (X := ({ Lc.Act.start u fn with slots := σ' } : Lc.Act).ctx us) (ρ := Cfg.Temps.init)
+          (m := m₃) hσ hblk₀ hal hob hsz hag hby hnvb
+        refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope (b₀ :: bs') .stop),
+          .entry (X := funcCtx Target.x86_64_linux P body) (bd := bd) (Kb := .scope (b₀ :: bs') .stop) hrdp hA
+            (by rw [hbody]) (by rw [hbody]; rfl)
+            (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat, flatS]) (memEq_withExt _ _)) hbd
+            (.inl ⟨rfl, rfl⟩) hL.1 hL.2 (Nat.le_refl _) (hs.recordEv _) ((hdc _).recordEv _), hinv'⟩)⟩
 
 /-- A callback whose parameters cannot be placed, in `Lc`, cannot be in
 C either; or C's environment breaks its contract (`C.ContractOK`), or,
@@ -1144,9 +1101,10 @@ which the environment has control is matched. -/
 theorem wait_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     (hres : ResumesExt EM) {i stk m stk' m' l t'}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
+    (hlr : LcRes (.wait stk' m'))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt EM ps us fl vo E log (.wait stk m) l t' := by
   cases h with
-  | extRet hops hv hbr => exact extRet_step hU hV hres hms hinv hops hv hbr
+  | extRet hops hv hbr => exact extRet_step hU hV hres hms hinv hlr hops hv hbr
   | callIn _ ht hops hv hb hbr => exact callIn_step hU hV hl hD hms hinv ht hops hv hb hbr
   | callInUB _ ht hops hv hno hbr => exact callInUB_step hl hD hms hinv ht hops hv hno hbr
   | exit_ _ hops => exact exit_step hU hV hms hinv hops

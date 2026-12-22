@@ -84,10 +84,11 @@ seam proved at `true`. -/
 example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt true ps us) {E : C.EnvSpec} {log : List C.Event}
     {i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt true vo ps (.expr e c k a stk m)) (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hinv : InvAt true vo ps (.expr e c k a stk m)) (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m'))
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
-  exprMatch_step_all hS hms hinv hnc hst
+  exprMatch_step_all hS hms hinv hnc hlr hst
 
 /-! ### A floating condition -/
 

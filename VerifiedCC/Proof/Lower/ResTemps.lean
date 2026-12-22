@@ -227,11 +227,13 @@ body loads `resTemp` and then runs code that sets no `resTemp`. -/
 def MemBody (fn : Lc.Func) : Prop :=
   ∃ s al bd, fn.body = .seq (.instr (.load resTemp (.slot s) al .plain)) bd ∧ resTemp.idx ∉ stWrites bd
 
-/-- The code `S` in `K` of an activation of `fn` sets no `resTemp`, but
-for the entry load, which is `S` or the first statement of `S`. -/
-def ActRes (fn : Lc.Func) (S : St) (K : Lc.Cont) : Prop :=
+/-- The code `S` in `K` of an activation of `fn` with temporaries `ρ`
+sets no `resTemp`, but for the entry load, which is `S` or the first
+statement of `S`, before which `resTemp` is not set (`.undef`). -/
+def ActRes (fn : Lc.Func) (ρ : Cfg.Temps) (S : St) (K : Lc.Cont) : Prop :=
   MemBody fn → resTemp.idx ∉ contWrites K ∧
-    (resTemp.idx ∉ stWrites S ∨ S = fn.body ∨ ∃ s al, S = .instr (.load resTemp (.slot s) al .plain))
+    (resTemp.idx ∉ stWrites S ∨ (ρ ⟨.ptr, resTemp⟩ = .undef ∧
+      (S = fn.body ∨ ∃ s al, S = .instr (.load resTemp (.slot s) al .plain))))
 
 /-- A suspended caller of `fn`: the rest of its code, and the destination
 of the call's result, set no `resTemp`. -/
@@ -247,7 +249,7 @@ def FramesRes : List Lc.Frame → Prop
 /-- **`NoSetRes`**: no code a memory-result activation still runs sets
 `resTemp`, but its entry load (Quake Q5 PR C1b-ii-b 2c-ii-a). -/
 def LcRes : Lc.State → Prop
-  | .stmt S K a stk _ => ActRes a.fn S K ∧ FramesRes stk
+  | .stmt S K a stk _ => ActRes a.fn a.temps S K ∧ FramesRes stk
   | .ret _ K a stk _ => (MemBody a.fn → resTemp.idx ∉ contWrites K) ∧ FramesRes stk
   | .wait stk _ => FramesRes stk
   | _ => True
@@ -463,32 +465,32 @@ theorem setDst_resTemp {a : Lc.Act} {dst : Option ATemp} (h : ∀ d ∈ dst, d.2
     have hne : (⟨.ptr, resTemp⟩ : ATemp) ≠ d := fun e => h d rfl (by subst e; rfl)
     simp [Lc.Act.setDst, Cfg.Temps.set, hne]
 
-theorem ActRes.plain {fn S K S' K'} (h : ActRes fn S K) (hS : ∀ a b, S ≠ .seq a b) (hI : ∀ i, S ≠ .instr i)
+theorem ActRes.plain {fn ρ S K ρ' S' K'} (h : ActRes fn ρ S K) (hS : ∀ a b, S ≠ .seq a b) (hI : ∀ i, S ≠ .instr i)
     (hw : resTemp.idx ∉ contWrites K → resTemp.idx ∉ stWrites S →
-      resTemp.idx ∉ contWrites K' ∧ resTemp.idx ∉ stWrites S') : ActRes fn S' K' := fun hm => by
-  obtain ⟨hk, hs | hs | ⟨s, al, hs⟩⟩ := h hm
+      resTemp.idx ∉ contWrites K' ∧ resTemp.idx ∉ stWrites S') : ActRes fn ρ' S' K' := fun hm => by
+  obtain ⟨hk, hs | ⟨-, hs | ⟨s, al, hs⟩⟩⟩ := h hm
   · exact (hw hk hs).imp_right .inl
   · obtain ⟨_, _, _, hb, _⟩ := hm; exact absurd (hs.trans hb) (hS _ _)
   · exact absurd hs (hI _)
 
-theorem ActRes.skip {fn S K K'} (h : ActRes fn S K) (hK : resTemp.idx ∉ contWrites K → resTemp.idx ∉ contWrites K') :
-    ActRes fn .skip K' := fun hm => ⟨hK (h hm).1, .inl (by simp [stWrites])⟩
+theorem ActRes.skip {fn ρ S K ρ' K'} (h : ActRes fn ρ S K) (hK : resTemp.idx ∉ contWrites K → resTemp.idx ∉ contWrites K') :
+    ActRes fn ρ' .skip K' := fun hm => ⟨hK (h hm).1, .inl (by simp [stWrites])⟩
 
-theorem ActRes.seq {fn s₁ s₂ K} (h : ActRes fn (.seq s₁ s₂) K) : ActRes fn s₁ (.seq s₂ K) := fun hm => by
-  obtain ⟨hk, hs | hs | ⟨s, al, hs⟩⟩ := h hm
+theorem ActRes.seq {fn ρ s₁ s₂ K} (h : ActRes fn ρ (.seq s₁ s₂) K) : ActRes fn ρ s₁ (.seq s₂ K) := fun hm => by
+  obtain ⟨hk, hs | ⟨hu, hs | ⟨s, al, hs⟩⟩⟩ := h hm
   · simp only [stWrites, List.mem_append, not_or] at hs
     exact ⟨by simp [contWrites, hs.2, hk], .inl hs.1⟩
   · obtain ⟨s, al, bd, hb, hr⟩ := hm
     rw [hb] at hs
     cases hs
-    exact ⟨by simp [contWrites, hr, hk], .inr (.inr ⟨s, al, rfl⟩)⟩
+    exact ⟨by simp [contWrites, hr, hk], .inr ⟨hu, .inr ⟨s, al, rfl⟩⟩⟩
   · cases hs
 
 /-- The caller of a call keeps the invariant as a frame: the call is not
 the entry load, so its destination is not `resTemp`. -/
-theorem ActRes.call {fn : Lc.Func} {dst f sig args K} (h : ActRes fn (.instr (.call dst f sig args)) K) :
+theorem ActRes.call {fn : Lc.Func} {ρ dst f sig args K} (h : ActRes fn ρ (.instr (.call dst f sig args)) K) :
     FrameRes fn dst K := fun hm => by
-  obtain ⟨hk, hs | hs | ⟨s, al, hs⟩⟩ := h hm
+  obtain ⟨hk, hs | ⟨-, hs | ⟨s, al, hs⟩⟩⟩ := h hm
   · refine ⟨hk, fun d hd he => hs ?_⟩
     simp only [Option.mem_def] at hd
     subst hd
@@ -525,7 +527,7 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
   case retNone | retSome => exact ⟨fun hm => (h.1 hm).1, h.2⟩
   case call hc =>
     cases hc
-    · exact ⟨fun _ => ⟨by simp [contWrites], .inr (.inl rfl)⟩, h.1.call, h.2⟩
+    · exact ⟨fun _ => ⟨by simp [contWrites], .inr ⟨rfl, .inl rfl⟩⟩, h.1.call, h.2⟩
     · exact ⟨h.1.call, h.2⟩
   case switchV hsel he =>
     rw [(enter_writes he).2.1]
@@ -549,7 +551,7 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
     rw [setDst_fn]
     exact ⟨fun hm => ⟨(h.1 hm).1, .inl (by simp [stWrites])⟩, h.2⟩
   case retOut => exact framesRes_recordEv _ h.2
-  case callIn => exact ⟨fun _ => ⟨by simp [contWrites], .inr (.inl rfl)⟩, framesRes_recordEv _ h⟩
+  case callIn => exact ⟨fun _ => ⟨by simp [contWrites], .inr ⟨rfl, .inl rfl⟩⟩, framesRes_recordEv _ h⟩
   case envIdle | envStep => exact h
 
 /-- A volatile access sets at most its destination. -/
@@ -586,6 +588,29 @@ theorem lcStep_resTemp {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} 
     omega
   | switchV _ _ he => rw [(enter_writes he).2.2]
   | gotoS _ _ _ he => rw [(enter_writes he).2.2]
+  | _ => rfl
+
+/-- **A step that keeps the stack** keeps `resTemp`, if the code sets no
+`resTemp`: it is not a call, which pushes a frame (`lcStep_resTemp`). -/
+theorem lcStep_resTemp_stk {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {S K a stk m l S' K' a' m'}
+    (hst : Lc.Step us E log (.stmt S K a stk m) l (.stmt S' K' a' stk m')) (hS : resTemp.idx ∉ stWrites S) :
+    a'.temps ⟨.ptr, resTemp⟩ = a.temps ⟨.ptr, resTemp⟩ := by
+  refine lcStep_resTemp hst (fun i hi => ?_) hS
+  subst hi
+  cases i with
+  | call dst f sig args =>
+    exfalso
+    generalize ht : Lc.State.stmt S' K' a' stk m' = t at hst
+    cases hst with
+    | instr h => cases h
+    | vol h => cases h
+    | call hc =>
+      cases hc with
+      | internal =>
+        injection ht with _ _ _ h4
+        exact List.cons_ne_self _ _ h4.symm
+      | _ => cases ht
+    | _ => cases ht
   | _ => rfl
 
 end VerifiedCC.Proof.Lower

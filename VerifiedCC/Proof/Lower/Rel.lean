@@ -16,6 +16,7 @@ import VerifiedCC.Proof.Lower.DesigMem
 import VerifiedCC.Proof.Lower.DesigSyms
 import VerifiedCC.Proof.Lower.PathTypedState
 import VerifiedCC.Proof.Lower.DesigAcc
+import VerifiedCC.Proof.Lower.ResTemps
 
 /-!
 # The overall relation of `Lower.correct`
@@ -116,42 +117,6 @@ inductive ZeroRunS (G : Cfg.Ctx) (tgt : List St × Lc.Cont) (mC : C.Mem) :
           ZeroRunS G tgt mC N S' K' ρ' mL') →
       ZeroRunS G tgt mC (N + 1) S K ρ mL
 
-/-- **A silent run of lowered code before the lowering of a statement**
-(`StRAt.pre`): from `S` in `K` with the temporaries `ρ` and the memory
-`mL`, in the evaluation context `G`, the state has a step, every step is
-silent and keeps the activation but for its temporaries, and leads to a
-shorter run, or, for the last step, to the target `tgt` (`cfg`) with the
-memory `mC` but for `extDefs`. The fuel bounds `meas`. -/
-inductive PreRun (G : Cfg.Ctx) (tgt : List St × Lc.Cont) (mC : C.Mem) :
-    Nat → St → Lc.Cont → Cfg.Temps → C.Mem → Prop
-  | last {N S K ρ mL} : meas S K ≤ N + 1 →
-      (∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
-        a.ctx us = G → a.temps = ρ → ∃ l t, Lc.Step us E log (.stmt S K a stk mL) l t) →
-      (∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
-        a.ctx us = G → a.temps = ρ → ∀ l t, Lc.Step us E log (.stmt S K a stk mL) l t →
-          l = none ∧ ∃ S' K' ρ' mL', t = .stmt S' K' { a with temps := ρ' } stk mL' ∧ cfg S' K' = tgt ∧
-            MemEq mC mL' ∧ meas S' K' ≤ N) →
-      PreRun G tgt mC (N + 1) S K ρ mL
-  | step {N S K ρ mL} : meas S K ≤ N + 1 →
-      (∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
-        a.ctx us = G → a.temps = ρ → ∃ l t, Lc.Step us E log (.stmt S K a stk mL) l t) →
-      (∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
-        a.ctx us = G → a.temps = ρ → ∀ l t, Lc.Step us E log (.stmt S K a stk mL) l t →
-          l = none ∧ ∃ S' K' ρ' mL', t = .stmt S' K' { a with temps := ρ' } stk mL') →
-      (∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
-        a.ctx us = G → a.temps = ρ → ∀ l S' K' ρ' mL',
-          Lc.Step us E log (.stmt S K a stk mL) l (.stmt S' K' { a with temps := ρ' } stk mL') →
-          PreRun G tgt mC N S' K' ρ' mL') →
-      PreRun G tgt mC (N + 1) S K ρ mL
-
-theorem PreRun.meas_le {G tgt mC N S K ρ mL} (h : PreRun G tgt mC N S K ρ mL) : meas S K ≤ N := by
-  cases h <;> assumption
-
-theorem PreRun.hasStep {G tgt mC N S K ρ mL} (h : PreRun G tgt mC N S K ρ mL) :
-    ∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
-      a.ctx us = G → a.temps = ρ → ∃ l t, Lc.Step us E log (.stmt S K a stk mL) l t := by
-  cases h <;> assumption
-
 theorem ZeroRunS.meas_le {G tgt mC N S K ρ mL} (h : ZeroRunS G tgt mC N S K ρ mL) : meas S K ≤ N := by
   cases h <;> assumption
 
@@ -189,12 +154,6 @@ inductive StRAt (fl : Bool) (G : Cfg.Ctx) (ρ : Cfg.Temps) (X : SCtx) : Nat → 
   | zeroS {i b ty steps k m s n sts n₁ L B N S K m'} : G.slot s = some b → LowIsAt fl X s ty steps n sts n₁ →
       LowKAt fl X k L B → ZeroRunS G (sts.flatMap flatS ++ L, B) m N S K ρ m' → N ≤ i →
       StRAt fl G ρ X i .null (.initRest b ty steps k) m S K m'
-  /-- `Lc` runs silently, reaching C's memory, to the lowering of `s`
-  (`PreRun`, of fuel at most the index): the entry load of `resTemp`
-  of a definition whose result is returned in memory (`Lower.funcMem`),
-  before its body (Quake Q5 PR C1b-ii-b 2c-ii-a). -/
-  | pre {i s k m n S₀ n' L B N S K m'} : LowSAt fl X s n S₀ n' → LowKAt fl X k L B →
-      PreRun G (flatS S₀ ++ L, B) m N S K ρ m' → N ≤ i → StRAt fl G ρ X i s k m S K m'
 
 /-- `StRAt` without the floats slice. -/
 abbrev StR := StRAt false
@@ -289,6 +248,50 @@ theorem InvAt.initNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps
     (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m)) : LocalNoVol m b :=
   h.locals.1 b (by simp [ecInits])
 
+/-! ### `resTemp` in an activation with a result object -/
+
+/-- A related activation with a result object runs a body lowered by
+`funcMem` (`ActRAt.res`), which sets no `resTemp` after its entry load. -/
+theorem ActRAt.memBody {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
+    {a' : Lc.Act} (hA : ActRAt fl ps us P a a') {p : C.Ptr} (hp : a.resDest = some p) : MemBody a'.fn := by
+  have hm : C.retInMem Target.x86_64_linux P.composites a.fn.type.ret.ty = true := by rw [hA.res, hp]; rfl
+  obtain ⟨rs, bd, -, hb, n, hS⟩ := funcMem_body hA.fn hm
+  exact ⟨_, _, bd, hb, lowS_noSetRes hS⟩
+
+/-- In a related activation with a result object, whose `resTemp` holds
+the result object's address (`ActRAt.resVal`), so is past the entry
+load, the code sets no `resTemp` (`ActRes`). -/
+theorem ActRAt.resW {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
+    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn a'.temps S K) {p : C.Ptr}
+    (hp : a.resDest = some p) : resTemp.idx ∉ stWrites S ∧ resTemp.idx ∉ contWrites K := by
+  obtain ⟨hk, hs | ⟨hu, -⟩⟩ := hr (hA.memBody hp)
+  · exact ⟨hs, hk⟩
+  · rw [hA.resVal p hp] at hu; cases hu
+
+/-- So a step of it, other than a call, keeps `resTemp` (`lcStep_resTemp`). -/
+theorem ActRAt.step_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
+    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn a'.temps S K)
+    {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {stk m l S' K' a'' stk' m'}
+    (hst : Lc.Step us' E log (.stmt S K a' stk m) l (.stmt S' K' a'' stk' m'))
+    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false) :
+    ∀ p, a.resDest = some p → a''.temps ⟨.ptr, resTemp⟩ = a'.temps ⟨.ptr, resTemp⟩ :=
+  fun _ hp => lcStep_resTemp hst hnc (hA.resW hr hp).1
+
+/-- So does a step that keeps the stack (`lcStep_resTemp_stk`). -/
+theorem ActRAt.stepStk_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
+    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn a'.temps S K)
+    {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {stk m l S' K' a'' m'}
+    (hst : Lc.Step us' E log (.stmt S K a' stk m) l (.stmt S' K' a'' stk m')) :
+    ∀ p, a.resDest = some p → a''.temps ⟨.ptr, resTemp⟩ = a'.temps ⟨.ptr, resTemp⟩ :=
+  fun _ hp => lcStep_resTemp_stk hst (hA.resW hr hp).1
+
+/-- A suspended caller with a result object stores the call's result in
+a destination other than `resTemp` (`FrameRes`). -/
+theorem ActRAt.frameDst {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
+    {a' : Lc.Act} {dst : Option ATemp} {k : Lc.Cont} (hA : ActRAt fl ps us P a a') (hf : FrameRes a'.fn dst k) :
+    ∀ p, a.resDest = some p → ∀ d ∈ dst, d.2.idx ≠ resTemp.idx :=
+  fun _ hp => (hf (hA.memBody hp)).2
+
 section
 variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)
 
@@ -306,6 +309,25 @@ inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
       StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → MemEq m m' → MSAt fl i (.ret v K a' stk' m') (.ret v k a stk m)
   | wait {i stk m stk' m'} : StkRAt EM ps us fl stk stk' → (∀ rt, DstChain rt stk') → MemEq m m' →
       MSAt fl i (.wait stk' m') (.wait stk m)
+  /-- **The entry of a definition whose result is returned in memory**
+  (`Lower.funcMem`): `Lc` is at the lowered body, or at its first
+  statement, the load of the result slot into `resTemp`, which reads the
+  result object's address `p` and keeps the memory; C is at the source
+  body (after binding the result slot and the parameters). The C
+  activation is related to the lowered one after the load, and so is
+  the C state to the lowered one after it (the body `bd` in the
+  parameters' scope `Kb`, after the load's `skip`). -/
+  | entry {i s k a stk m S K a' stk' m' P X p sl al bd Kb} : a.resDest = some p →
+      ActRAt fl ps us P a { a' with temps := a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p) } →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
+      StRAt fl (a'.ctx us) (a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p)) X (meas .skip (.seq bd Kb)) s k m .skip (.seq bd Kb) m' →
+      a'.fn.body = .seq (.instr (.load resTemp (.slot sl) al .plain)) bd →
+      ((S = a'.fn.body ∧ K = Kb) ∨ (S = .instr (.load resTemp (.slot sl) al .plain) ∧ K = .seq bd Kb)) →
+      (∃ ρ' m'', InstrStep (a'.ctx us) a'.temps (.load resTemp (.slot sl) al .plain) m' ρ' m'') →
+      (∀ ρ' m'', InstrStep (a'.ctx us) a'.temps (.load resTemp (.slot sl) al .plain) m' ρ' m'' →
+        ρ' = a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p) ∧ m'' = m') →
+      meas S K ≤ i → StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
+      MSAt fl i (.stmt S K a' stk' m') (.stmt s k a stk m)
   | halted {i} : MSAt fl i .halted .halted
   | trapped {i} : MSAt fl i .trapped .trapped
 
@@ -318,7 +340,7 @@ environment contract violation (`SilentBad`), or silently reaches a
 matching state with the invariants. -/
 def RelAt (fl : Bool) (vo : Bool) (E : C.EnvSpec) (i : Nat) (t : Lc.State × List C.Event) (s : C.State × List C.Event) : Prop :=
   t.2 = s.2 ∧ (SilentBad (C.openLTS (srcL ps) E) s ∨
-    ∃ s₁, Star (C.openLTS (srcL ps) E) s [] (s₁, s.2) ∧ MSAt EM ps us fl i t.1 s₁ ∧ InvAt fl vo ps s₁)
+    ∃ s₁, Star (C.openLTS (srcL ps) E) s [] (s₁, s.2) ∧ MSAt EM ps us fl i t.1 s₁ ∧ InvAt fl vo ps s₁ ∧ LcRes t.1)
 
 /-- `RelAt` without the floats slice. -/
 abbrev Rel := RelAt EM ps us false false
@@ -358,13 +380,13 @@ asks: C has gone wrong, or C takes at least one step, with the target's
 label, to a related state. -/
 theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
     {l : Option C.Event} {t' : Lc.State}
-    (h : RelAt EM ps us fl vo E i (t, log) s)
-    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl vo ps s₁ → MatchedAt EM ps us fl vo E log s₁ l t') :
+    (h : RelAt EM ps us fl vo E i (t, log) s) (hres' : LcRes t → LcRes t')
+    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl vo ps s₁ → LcRes t → MatchedAt EM ps us fl vo E log s₁ l t') :
     SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl vo E i' (t', log ++ l.toList) s' ∧
       (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) := by
-  obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
+  obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv, hres⟩⟩ := h
   · exact .inl hb
-  · obtain ⟨s₂, hst, hr⟩ := hm s₁ hms hinv
+  · obtain ⟨s₂, hst, hr⟩ := hm s₁ hms hinv hres
     dsimp only at hlog; subst hlog
     have hp : Plus (C.openLTS (srcL ps) E) s l.toList (s₂, s.2 ++ l.toList) := by
       have := hs.trans_plus (Plus.step (l := l) (s' := (s₂, s.2 ++ l.toList)) ⟨hst, rfl⟩ (.refl _))
@@ -372,7 +394,7 @@ theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s 
     rcases hr with rfl | rfl | ⟨i', hms', hinv'⟩
     · exact .inr ⟨i, _, ⟨rfl, .inl (silentBad_wrong _)⟩, .inl hp⟩
     · exact .inr ⟨i, _, ⟨rfl, .inl (silentBad_envWrong _)⟩, .inl hp⟩
-    · exact .inr ⟨i', _, ⟨rfl, .inr ⟨s₂, .refl _, hms', hinv'⟩⟩, .inl hp⟩
+    · exact .inr ⟨i', _, ⟨rfl, .inr ⟨s₂, .refl _, hms', hinv', hres' hres⟩⟩, .inl hp⟩
 
 /-- **Undefined behaviour of the target** is matched: no state of `Lc`
 that matches is undefined, so C has gone wrong. -/

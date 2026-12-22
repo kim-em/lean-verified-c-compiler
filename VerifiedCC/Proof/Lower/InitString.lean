@@ -305,6 +305,7 @@ theorem stmtFacts_stmt_of_call (F : ExprFactsAt fl)
     ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {vo : Bool}, Progress.UnitsAt fl vo (srcL ps) →
       ∀ {E log i S K a' stk' m' s k a stk m l t'},
       MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl vo ps (.stmt s k a stk m) →
+      LcRes (.stmt S K a' stk' m') →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt F hcall fun hS => zeroH hS
 
