@@ -182,10 +182,11 @@ theorem wholePtr_head {blk : Block} {i : Nat} {p : Ptr} (hp : Mem.wholePtr (Mem.
   have := congrArg (·[0]?) hg
   simpa [Mem.getBytes] using this
 
-/-- **A pointer stored whole in a startup block names a block the
-environment can name**, when no unit object's initialiser holds an
-address: one of a symbol the units do not keep private (`s.unit = none`)
-or one of the environment's own (`EnvBytes`). The units' objects and
+/-- **A pointer stored whole in a startup block points into the
+block of a symbol with external linkage (`s.unit = none`) or of one the
+environment owns** (`EnvBytes`), when no unit object's initialiser holds
+an address. That is not reachability by name: a loader data object has
+external linkage and is no `ExportReach.sym` root. The units' objects and
 string literals hold integer bytes, and a function's block is too small
 to hold a pointer. -/
 theorem initMem_word (hm : InitMem L m) (hna : noInitAddrs L = true) {b' : Nat} {blk' : Block} {i : Nat} {p : Ptr}
@@ -308,8 +309,10 @@ unit object's initialiser holds an address, with recorded comparisons
 `cs` that name only the startup blocks of the symbols and string
 literals and leave a placement (the image's placement facts,
 `Main.pin`): no block has died (`initMem_died`), every exposed block is
-shared, and a pointer stored whole in a shared block names a block the
-environment can name (`initMem_word`), so a shared one. -/
+shared, and a pointer stored whole in a shared block points to a block of
+a symbol with external linkage or of the environment (`initMem_word`),
+which is shared because `ExportReach.word` reaches it from the shared
+block holding the pointer. -/
 theorem memOK_initMem (hm : InitMem L m) (hna : noInitAddrs L = true) {cs : List PlaceCon}
     (hcs : ∀ c ∈ cs, PtrBelow (L.syms.length + L.strs.length) c.p ∧ PtrBelow (L.syms.length + L.strs.length) c.q)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } := by

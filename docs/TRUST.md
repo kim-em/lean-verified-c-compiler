@@ -3535,14 +3535,21 @@ executables*) passes the linked-image check when the reader
   changes no memory or heap, so corresponding source and target
   responses can carry the same marker. That they do for a nonempty list,
   at the time the premise gives the handoff, is the joint theorem's
-  obligation. A listed object is private at startup: the environment
-  does not reach it by its symbol (`C.ExportReach.sym` excludes a loader
-  data object, #1304; `SemTestsLoader.listed_private_at_startup`), so it
-  reaches it only by the loader's writes before the handoff, or once
-  checked code exposes its address; no foreign component but the loader
-  may name one, which the musl inventory checks
-  (`pre_handoff.loader_data_foreign_refs`, empty on the pinned build,
-  docs/design/MUSL-SHARED.md). The
+  obligation. `C.ExportReach.sym` no longer makes a loader data object a
+  startup root (#1304; `SemTestsLoader.listed_private_at_startup`), so a
+  listed object is private at startup unless a block the environment
+  reaches at startup holds a pointer to it (`C.ExportReach.word`) or the
+  environment owns it (`.env`); the joint theorem's premise that no
+  foreign component but the loader names a listed object (OnlyLoaderNames)
+  rules out a foreign block holding such a pointer, and a checked unit's
+  pointer leaves the object shared, as C17 requires. The environment
+  writes a private listed object only by the loader's writes before the
+  handoff, until a boundary crossing finds it reachable and shares it
+  (`C.Mem.ExposeClosure`). OnlyLoaderNames is checked on the
+  `lean-cc`-built `libc.so` (MUSL-SH-6), pending until it exists: the musl
+  inventory's fail-closed `pre_handoff.loader_data_foreign_refs` must be
+  empty there, with every selected input scanned; on the pinned gcc build
+  all 47 of its entries are foreign (docs/design/MUSL-SHARED.md). The
   theorems so far take images that list no object
   (`Open.Image.loaderObjs = []`, `Emit.EnvAgree.noLoader`), so their
   loader cases are empty; the bridge for a nonempty list is the joint

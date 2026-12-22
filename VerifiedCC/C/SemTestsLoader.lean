@@ -154,8 +154,8 @@ def mMR₀ : Mem :=
   { blocks := fun b => if b = 0 then some mrBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false, loaderOn := true }
 
-/-- `mMR₀` with its own shared view as the one view at a handoff
-(`InitMem.handoffViews`). -/
+/-- `mMR₀` with its own shared view as the top-level environment's
+initial view (`InitMem.handoffViews`). -/
 def mMR : Mem := { mMR₀ with handoffViews := [mMR₀.sharedView] }
 
 theorem mMR_cases {b : BlockId} {blk : Block} (h : mMR.blocks b = some blk) : b = 0 ∧ blk = mrBlk := by
@@ -221,8 +221,10 @@ theorem listed_loader_write :
 
 /-- **After the handoff** neither an ordinary write of the environment,
 at any address, nor a loader write of the listed object is permitted, and
-each is the environment's violation: the object is not shared, so no
-address is one the environment may write (`SharedAt`). -/
+each is the environment's violation: the ordinary write because the
+object is not shared, so no address is one the environment may write
+(`SharedAt`); the loader write because the handoff has come
+(`Mem.handedOff`), which forbids it even of a shared block. -/
 theorem listed_after_handoff (a : Nat) :
     (¬ ∃ m', Mem.EnvOps EnvSpec.any.imageArea mMR [.handoff, .write a 1] m') ∧
       Mem.EnvBadOps EnvSpec.any.imageArea mMR [.handoff, .write a 1] ∧

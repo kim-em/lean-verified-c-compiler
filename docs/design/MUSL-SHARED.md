@@ -1162,36 +1162,60 @@ several PRs).
    build it is `__aligned_alloc_replaced`, `__default_stacksize`,
    `__environ`, `__hwcap`, `__libc`, `__libc_version`,
    `__malloc_replaced`, `__sysinfo`. Not every candidate is written in
-   every run: `__environ` is (the store in `__dls3`), `__malloc_replaced`
+   every run: `__environ` is in every run that reaches the store in
+   `__dls3`, `__malloc_replaced`
    only when lookup finds a replacement `malloc`, and `__libc_version` is
    `const` and only read, so the environment's writes stay subject to the
    const rule (C17 6.7.3p6). Beside it the script emits
-   `pre_handoff.loader_data_refs`, every object of the link outside the
-   loader (the objects of the loader-defined names' rule,
-   `ldso/dynlink.lo` and `ldso/dlstart.lo`), every startup object under
-   `obj/crt/`, and GCC's `crtbeginS.o` and `crtendS.o` (the paths the
-   build's `CC` prints for `-print-file-name`), whose symbol table names a
-   listed candidate through a non-local symbol, with its source (`c`;
-   `gcc-c`, a C unit MUSL.md's Q7 builds with gcc; `assembly`; `unknown`;
-   `crt`; `gcc-crt`), and `pre_handoff.loader_data_foreign_refs`, the
-   entries whose object is not a `lean-cc` C unit; the script fails when
-   that is not empty. Q7 has no single list, so the script's
-   (`Q7_GCC_UNITS`) is taken from its text, the conditional units
-   included whatever route is chosen: `fma`, `fmaf`, `ilogb`, `ilogbf`,
-   `nearbyint`, `nearbyintf`, the `lrint` and `lround` families, the
-   nonlocal-transfer C units `siglongjmp.c` and `timer_create.c`,
-   `crt/crt1.c`, `semctl.c`, `mremap.c`, and the four formatted I/O
-   engines (`vfprintf.c`, `vfscanf.c`, `vfwprintf.c`, `vfwscanf.c`); 26 of
-   them are in the link. On the pinned build `loader_data_refs` has 47
-   objects, all `lean-cc` C units (`__libc` is named in 29, `__environ` in
-   10, `__default_stacksize` in 5, `__malloc_replaced` in 4, `__sysinfo` in
-   3, `__hwcap` and `__aligned_alloc_replaced` in 2 each, `__libc_version`
-   in 1), and `loader_data_foreign_refs` is empty: none of the 26 Q7 units
-   in the link, none of its 30 assembly objects, none of `Scrt1.o`,
-   `crt1.o`, `rcrt1.o`, `crti.o` and `crtn.o`, and neither of GCC 11's
-   `crtbeginS.o` and `crtendS.o` names one. That is the evidence for the
-   joint theorem's premise that no foreign component but the loader names
-   a listed object (#1304). In the joint theorem's admitted runs (the startup
+   `pre_handoff.loader_data_refs`: every input the link selects outside
+   the loader (the objects of the loader-defined names' rule,
+   `ldso/dynlink.lo` and `ldso/dlstart.lo`), that is the map's `.lo`
+   objects and the archive members its records show selected (`libgcc.a`'s
+   `_mulsc3.o`, `_muldc3.o` and `_mulxc3.o` on the pinned build, read with
+   `ar p`), every startup object under `obj/crt/`, and GCC's `crtbeginS.o`
+   and `crtendS.o` (the paths the build's `CC`, with its arguments, prints
+   for `-print-file-name` in the build directory), whose symbol table names
+   a listed candidate through a non-local symbol. A map input that is
+   neither a `.lo` object nor an archive, or a member it cannot read, is
+   an input error, and without `--map` the members are not enumerated
+   (`loader_data_inputs_complete` is false). Two fields derive from it.
+   `pre_handoff.loader_data_foreign_refs`, the evidence, fails closed:
+   the entries whose object `lean-cc` is not shown to have compiled, that
+   is every entry but an object with a unit record note whose AST record
+   beside it `lean-cc --check-ast-record` accepts (the check replays the
+   unit and compares the object's digest and the note's hash, tag and
+   level); an archive member or GCC startup object is never shown.
+   `pre_handoff.loader_data_refs_planned_split`, the design's
+   expectation and not evidence, is the entries whose planned source is
+   not a `lean-cc` C unit: `assembly`, `unknown` (no source found),
+   `crt`, `gcc-crt`, `archive`, and `gcc-c`, a C unit the design builds
+   with gcc. The paths fixed in the script (`Q7_GCC_UNITS`) are Q7's
+   (`fma`, `fmaf`, `ilogb`, `ilogbf`, `nearbyint`, `nearbyintf`, the
+   `lrint` family, `crt/crt1.c`), section 3.5's nonlocal-transfer C units
+   (`siglongjmp.c`, `sigsetjmp_tail.c`, `timer_create.c`), and the
+   conditional ones whatever route is chosen (`semctl.c`, `mremap.c`, the
+   `lround` family, the four formatted I/O engines, and O8.21's
+   `strfmon.c`, `snprintf.c`, `fprintf.c` and `fscanf.c`); a route's other
+   selections, such as (A3)'s outlined object, come from its record
+   (`--planned-foreign FILE`). The planned split can be incomplete: a unit
+   built with gcc that no list names counts as a `lean-cc` unit there.
+   The script fails on a nonempty planned split, and with
+   `--require-checked` also on a nonempty evidence field or incomplete
+   inputs. On the pinned gcc build `loader_data_refs` has 47 objects, all
+   `.lo` C units (`__libc` is named in 29, `__environ` in 10,
+   `__default_stacksize` in 5, `__malloc_replaced` in 4, `__sysinfo` in 3,
+   `__hwcap` and `__aligned_alloc_replaced` in 2 each, `__libc_version`
+   in 1), the planned split is empty (none of the 31 fixed-path units in
+   the link, none of its 30 assembly objects, none of the three `libgcc.a`
+   members, none of `Scrt1.o`, `crt1.o`, `rcrt1.o`, `crti.o` and `crtn.o`,
+   and neither of GCC 11's `crtbeginS.o` and `crtendS.o` names one), and
+   all 47 are in the fail-closed evidence field, since gcc built every
+   object (no object carries a unit record note). The joint theorem's
+   premise that no foreign component but the loader names a listed object
+   (#1304, OnlyLoaderNames) is therefore checked on the `lean-cc`-built
+   `libc.so` (MUSL-SH-6) and is pending until it exists; the empty planned
+   split on the reference build is the design's expectation for that
+   check, not evidence for the premise. In the joint theorem's admitted runs (the startup
    scope only, no `dlopen`; run-time loading writes `__libc` after the
    handoff and is modelled separately, section 5.3) the environment may
    write the listed candidates before the handoff and not after (ruling of
@@ -1224,6 +1248,10 @@ several PRs).
    `stdio_impl.h` recorded in MUSL-3's manifest, and the loader's
    disposition (gcc, under (A)) recorded as foreign objects. Depends on 6
    and on MUSL-6 (whose no-glibc rule and archive naming it reuses).
+   Acceptance includes: the fail-closed `loader_data_foreign_refs` is
+   empty on the `lean-cc` build (the inventory with `--map`, `--lean-cc`
+   and the route's `--planned-foreign` record, under `--require-checked`),
+   which checks OnlyLoaderNames (#1304).
 8. **MUSL-SH-7 (M, TRUSTED adapters): the profile's dynamic executable
    link and DSO link** (I11 to I14, and I15's export check), and the
    `-rdynamic` export check. Depends on 3 and 7.

@@ -11208,12 +11208,19 @@ write's block mark. In any other link a handoff is the environment's
 violation too (`handoffBad`). So a link with no list permits the
 executions it did, and its target traces are unchanged; a step whose
 environment response carries a loader operation is there the
-environment's violation (`Step.envBad`). A listed object is private at
-startup (#1304): the environment does not reach it by its symbol, which
-`ExportReach.sym` excludes for a loader data object
-(`SemTestsLoader.listed_private_at_startup`), so it reaches it only by
-the loader's writes before the handoff, or once a unit exposes its
-address. No C17 row: the loader interface belongs
+environment's violation (`Step.envBad`). `ExportReach.sym` makes no
+loader data object a startup root (#1304;
+`SemTestsLoader.listed_private_at_startup`), so a listed object is
+private at startup unless a block the environment reaches at startup
+holds a pointer to it (`ExportReach.word`, as a checked
+`int *exported = &listed;` does) or the environment owns it (`.env`);
+for the joint link, the premise that no foreign component but the loader
+names a listed object (docs/TRUST.md, *The dynamic loader*) rules out a
+foreign block holding one. A private listed object is written by the
+environment only by the loader's writes before the handoff; it becomes
+shared later only when a boundary crossing finds it reachable (a value
+passed out, an exposed block, or a pointer to it stored in shared
+memory) and shares it (`Mem.ExposeClosure`). No C17 row: the loader interface belongs
 to the implementation, outside what C17 5.1.2p1 (static initialization)
 and 5.1.2.2.1p1 (hosted startup) describe. The library's code starts
 from its objects' initialized values (`InitMem`) and, in musl's
@@ -11675,7 +11682,8 @@ state (`resolves_visOnly_iff`). That is a statement about resolution:
 the closed start states have premises of their own (`closedInitA`:
 `noInlineMain`, `mainDefined`, an environment that does not override
 `main`). A plain link resolves to itself in `LinkEnv.plain` (`resolves_plain`; in another environment `resolveWith` still returns it, but a resolution also needs `ResolveOK`, which reads the environment). The environment may reach a
-hidden definition by name (`ExportReach`), as an object file linked
+hidden definition by name (`ExportReach`; not a loader data object,
+`Linked.loaderDataOf b = none`), as an object file linked
 into the executable can, which over-approximates a shared library
 (*`section`, `visibility`, `used`* below). The compiler's
 `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`) is not an input of
@@ -12193,7 +12201,8 @@ resolution drops them.
 * `used` makes GCC emit an unreferenced definition, which C does not
   observe.
 * `visibility` is dropped. **Model choice**: the environment may then
-  reach a hidden definition by name (`ExportReach`), as an object file
+  reach a hidden definition by name (`ExportReach`; not a loader data
+  object, `Linked.loaderDataOf b = none`), as an object file
   linked into the executable can, while a shared library cannot. That
   gives the environment more behaviours than a real shared library has.
   A compiler is held to them and a program must allow for them, so the

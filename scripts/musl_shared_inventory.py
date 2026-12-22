@@ -62,53 +62,90 @@ environment may write these in its admitted runs, only before the handoff
 and subject to the memory model's checks (ledger 195, T a; the
 coordinator's ruling of 2026-12-22, (b)).
 
-`loader_data_refs` lists every object of the link outside the loader,
-every object under `obj/crt/` (musl's startup objects), and GCC's own
-startup objects `crtbeginS.o` and `crtendS.o` (the paths the build's
-compiler, `CC` in `config.mak`, else `gcc`, prints for
-`-print-file-name`), whose symbol table names a `loader_data_objects`
+`loader_data_refs` lists every input the link selects outside the loader
+(the map's `.lo` objects, or without `--map` those under `obj/`, and the
+archive members the map's records show selected, such as `libgcc.a`'s
+`_muldc3.o`, read with `ar p`), every object under `obj/crt/` (musl's
+startup objects), and GCC's own startup objects `crtbeginS.o` and
+`crtendS.o` (the paths the build's compiler command, `CC` in `config.mak`
+with its arguments, else `gcc`, prints for `-print-file-name` when run in
+the build directory), whose symbol table names a `loader_data_objects`
 name through a non-local symbol (a reference or a definition), with the
-names and the object's source: `c`; `gcc-c`, a C unit MUSL.md's Q7 builds
-with gcc (`Q7_GCC_UNITS`); `assembly` (a `.s` or `.S` source of the same
-path under musl's `srcdir`, from `config.mak`, else under the build
-directory); `unknown` (no source found); `crt`; or `gcc-crt`. The loader
-is the objects of the loader-defined names' rule (`ldso/dynlink.lo`,
-`ldso/dlstart.lo`). `loader_data_foreign_refs` is the part whose object
-is not a `lean-cc` C unit (every source but `c`): the joint theorem's
-premise that no foreign component but the loader names a listed object
-(#1304) needs it empty.
+names, the input's planned source and whether `lean-cc` is shown to have
+compiled it (`lean_cc_checked`). The planned source is the design's split:
+`assembly` (a `.s` or `.S` source of the same path under musl's `srcdir`,
+from `config.mak`, else under the build directory); `unknown` (no source
+found); `crt`; `gcc-crt`; `archive`; `gcc-c`, a C unit MUSL.md's Q7 builds
+with gcc (`Q7_GCC_UNITS`, with the unit paths of `--planned-foreign FILE`,
+a route's own selections); and `c`, any other C unit. The loader is the
+objects of the loader-defined names' rule (`ldso/dynlink.lo`,
+`ldso/dlstart.lo`). `loader_data_archive_members` lists the selected
+members, and `loader_data_inputs_complete` is whether the map enumerated
+them (false without `--map`). Every `LOAD` input of the map must be a
+`.lo` object or an archive, and every selected member must be readable;
+otherwise it is an input error.
 
-Exit status: 0 when the closure has no function candidate and no foreign
-object names a loader data object, 1 when either fails, 2 on a usage or
+Two fields derive from it:
+
+* `loader_data_foreign_refs`, the evidence, fails closed: every entry
+  whose object `lean-cc` is not shown to have compiled. An object is shown
+  `lean-cc`'s only when it carries a unit record note (`.note.vcc.unit`)
+  and `lean-cc --check-ast-record=REC OBJ` accepts the AST record
+  `OBJ.vcc-ast-record` beside it: the same check the image check relies
+  on (docs/DRIVER.md, `--check-ast-record`; Driver/AstRecord.lean), which
+  replays the unit's compilation from the record and requires the
+  object's digest and its note's hash, tag and level to be the replay's
+  (Driver/AstRecord.lean:605-606). An archive member or GCC startup object
+  is never shown. Without `--lean-cc LEAN_CC` no object is shown, so every
+  entry is foreign. The joint theorem's premise that no foreign component
+  but the loader names a listed object (#1304, OnlyLoaderNames) needs it
+  empty, with the inputs complete, on the `lean-cc`-built `libc.so`.
+* `loader_data_refs_planned_split`, the design's expectation, not
+  evidence: the entries whose planned source is not `c`. It can be
+  incomplete: a unit the design builds with gcc that no list here names
+  counts as `c`.
+
+Exit status: 0 when the closure has no function candidate and the planned
+split is empty (and, with `--require-checked`, the evidence field too,
+with the inputs complete), 1 when one of them fails, 2 on a usage or
 input error.
 
-usage: musl_shared_inventory.py BUILD_DIR DYNAMIC_LIST [--map LINK_MAP] [--libc LIBC_SO | --no-libc]
+usage: musl_shared_inventory.py BUILD_DIR DYNAMIC_LIST [--map LINK_MAP] [--libc LIBC_SO | --no-libc] [--lean-cc LEAN_CC] [--planned-foreign FILE] [--require-checked]
 """
 
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 
 LOADER = ("ldso/dynlink.lo", "ldso/dlstart.lo")
-# The musl C units docs/design/MUSL.md's Q7 builds with gcc, by source path
-# without the architecture directory (`src/math/x86_64/fma.c` is
+# The planned split only (an expectation, which can be incomplete: the
+# evidence field, `loader_data_foreign_refs`, fails closed and does not use
+# it). The musl C units docs/design/MUSL.md's Q7 builds with gcc, by source
+# path without the architecture directory (`src/math/x86_64/fma.c` is
 # `src/math/fma`). MUSL.md has no single list; this one is taken from Q7's
-# text: `fma`, `fmaf`, `ilogb`, `ilogbf`, `nearbyint`, `nearbyintf`, the
-# `lrint` family and the nonlocal-transfer units (section 3.5: the C units
-# that call `setjmp` or `longjmp`, `siglongjmp.c` and `timer_create.c`, the
-# loader's `dynlink.c` apart), and `crt/crt1.c`; and the conditional ones,
-# included whatever route is chosen: `semctl.c`, `mremap.c`, the `lround`
-# family, and the stdio units with a `va_arg` fetch (O8: the four formatted
-# I/O engines).
+# text and section 3.5's table: `fma`, `fmaf`, `ilogb`, `ilogbf`,
+# `nearbyint`, `nearbyintf`, the `lrint` family, the C units that use the
+# nonlocal transfer (`siglongjmp.c`, `sigsetjmp_tail.c`, `timer_create.c`;
+# the loader's `dynlink.c` apart), and `crt/crt1.c`; and the conditional
+# ones, included whatever route is chosen: `semctl.c`, `mremap.c`, the
+# `lround` family, the stdio units with a `va_arg` fetch (O8: the four
+# formatted I/O engines), and O8.21's foreign `strfmon.c` with the engines'
+# callbacks (`snprintf.c`, `fprintf.c`, `fscanf.c`). A route's other
+# selections, such as (A3)'s outlined object, whose path its recorded patch
+# gives, come from `--planned-foreign FILE`.
 Q7_GCC_UNITS = frozenset([
     "src/math/fma", "src/math/fmaf", "src/math/ilogb", "src/math/ilogbf", "src/math/nearbyint",
     "src/math/nearbyintf", "src/math/lrint", "src/math/lrintf", "src/math/lrintl", "src/math/llrint",
-    "src/math/llrintf", "src/math/llrintl", "src/signal/siglongjmp", "src/time/timer_create", "crt/crt1",
-    "src/ipc/semctl", "src/mman/mremap", "src/math/lround", "src/math/lroundf", "src/math/lroundl",
-    "src/math/llround", "src/math/llroundf", "src/math/llroundl", "src/stdio/vfprintf", "src/stdio/vfscanf",
-    "src/stdio/vfwprintf", "src/stdio/vfwscanf"])
+    "src/math/llrintf", "src/math/llrintl", "src/signal/siglongjmp", "src/signal/sigsetjmp_tail",
+    "src/time/timer_create", "crt/crt1", "src/ipc/semctl", "src/mman/mremap", "src/math/lround",
+    "src/math/lroundf", "src/math/lroundl", "src/math/llround", "src/math/llroundf", "src/math/llroundl",
+    "src/stdio/vfprintf", "src/stdio/vfscanf", "src/stdio/vfwprintf", "src/stdio/vfwscanf",
+    "src/locale/strfmon", "src/stdio/snprintf", "src/stdio/fprintf", "src/stdio/fscanf"])
 GCC_CRT = ("crtbeginS.o", "crtendS.o")
 ENV = dict(os.environ, LC_ALL="C", LANG="C", LANGUAGE="")
 
@@ -418,64 +455,147 @@ def source_kind(src, rel):
     return "c" if os.path.isfile(base + ".c") else "unknown"
 
 
-def q7_unit(rel):
-    """Whether the object `obj/REL` is one of Q7's gcc-built C units."""
+def unit_path(rel):
+    """The source path of the object `obj/REL` without its extension and
+    its architecture directory."""
     parts = os.path.splitext(rel)[0].split("/")
     if len(parts) >= 2 and parts[-2] == "x86_64":
         del parts[-2]
-    return "/".join(parts) in Q7_GCC_UNITS
+    return "/".join(parts)
+
+
+def planned_foreign_units(path):
+    """`Q7_GCC_UNITS` and the unit paths of a route's record (`--planned-foreign
+    FILE`: one source path per line, as `unit_path` writes them; `#` starts a
+    comment)."""
+    units = set(Q7_GCC_UNITS)
+    if path is not None:
+        for line in read_text(path).splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line:
+                units.add(unit_path(line))
+    return units
 
 
 def build_cc(build):
-    """The compiler `config.mak` names (`CC`, its first word), else `gcc`."""
+    """The compiler command `config.mak` records (`CC`, with its arguments,
+    as musl's configure writes it), else `gcc`."""
     p = os.path.join(build, "config.mak")
     if os.path.isfile(p):
         for line in read_text(p).splitlines():
-            m = re.match(r"CC\s*=\s*(\S+)", line)
+            m = re.match(r"CC\s*=\s*(.*\S)\s*$", line)
             if m:
-                return m.group(1)
-    return "gcc"
+                try:
+                    cmd = shlex.split(m.group(1))
+                except ValueError as e:
+                    raise InputError(f"{p}: CC is not a command: {e}")
+                if cmd:
+                    return cmd
+    return ["gcc"]
 
 
 def gcc_crt_objects(build):
-    """GCC's startup objects, as the build's compiler locates them."""
+    """GCC's startup objects, as the build's compiler command locates them,
+    run in the build directory (musl's make runs it there): a relative
+    answer is relative to it, and the bare name is no answer."""
     cc, out = build_cc(build), []
     for name in GCC_CRT:
         try:
-            r = subprocess.run([cc, f"-print-file-name={name}"], capture_output=True, text=True, env=ENV)
+            r = subprocess.run(cc + [f"-print-file-name={name}"], capture_output=True, text=True, env=ENV, cwd=build)
         except OSError as e:
-            raise InputError(f"{cc} -print-file-name={name}: {e.strerror}")
+            raise InputError(f"{' '.join(cc)} -print-file-name={name}: {e.strerror}")
         path = r.stdout.strip()
-        if r.returncode != 0 or not os.path.isabs(path) or not os.path.isfile(path):
-            raise InputError(f"{cc} -print-file-name={name} found no {name} ({path or 'no output'})")
-        out.append(path)
+        full = os.path.normpath(os.path.join(build, path)) if path and path != name else None
+        if r.returncode != 0 or full is None or not os.path.isfile(full):
+            raise InputError(f"{' '.join(cc)} -print-file-name={name} found no {name} ({path or 'no output'})")
+        out.append(full)
     return out
 
 
 def crt_objects(build):
     d = os.path.join(build, "obj", "crt")
     found = []
-    for root, _, fs in os.walk(d):
+
+    def fail(e):
+        raise InputError(f"reading {e.filename}: {e.strerror}")
+    for root, _, fs in os.walk(d, onerror=lambda e: None if e.filename == d and not os.path.exists(d) else fail(e)):
         found += [os.path.relpath(os.path.join(root, f), os.path.join(build, "obj")) for f in fs if f.endswith(".o")]
     return sorted(found)
 
 
-def loader_data_refs(build, los, names):
-    """The objects outside the loader, and the startup objects, whose symbol
-    tables name a loader data object through a non-local symbol, and those
-    of them that are foreign (not a C unit)."""
+def archive_members(map_path, build):
+    """The archive members the link selected, as (archive, member), from the
+    map's archive records (`ARCHIVE(MEMBER)` in column 0); an archive path is
+    relative to the build directory. Every `LOAD` input of the map must be a
+    `.lo` object or an archive, so that the scan sees each selected input."""
+    out = []
+    for line in read_text(map_path).splitlines():
+        m = re.match(r"LOAD (.+?)\s*$", line)
+        if m and not (m.group(1).endswith(".lo") or m.group(1).endswith(".a")):
+            raise InputError(f"the map loads {m.group(1)}, neither a .lo object nor an archive: the scan cannot see it")
+        m = re.match(r"(\S.*?)\(([^()]+)\)(?:\s|$)", line)
+        if m and m.group(1).endswith(".a"):
+            x = (os.path.normpath(os.path.join(build, m.group(1))), m.group(2))
+            if x not in out:
+                out.append(x)
+    return out
+
+
+def lean_cc_checked(path, leancc):
+    """Whether `lean-cc` is shown to have compiled the object at PATH: it has
+    a unit record note and `LEANCC --check-ast-record` accepts the record
+    beside it (fail-closed: no `lean-cc`, no note or no record is no)."""
+    rec = path + ".vcc-ast-record"
+    if leancc is None or not os.path.isfile(rec) or ".note.vcc.unit" not in {n for n, _ in sections(path).values()}:
+        return False
+    try:
+        r = subprocess.run([leancc, f"--check-ast-record={rec}", path], capture_output=True, env=ENV)
+    except OSError as e:
+        raise InputError(f"{leancc}: {e.strerror}")
+    return r.returncode == 0
+
+
+def object_hits(path, names):
+    check_object(path)
+    return sorted({s["name"] for s in symbols(path)
+                   if s["name"] in names and s["bind"] != "LOCAL" and s["type"] not in ("SECTION", "FILE")})
+
+
+def loader_data_refs(build, los, names, members, leancc=None, planned_units=frozenset(Q7_GCC_UNITS)):
+    """The inputs outside the loader (the link's `.lo` objects and selected
+    archive members), musl's startup objects and GCC's whose symbol tables
+    name a loader data object through a non-local symbol; those of them that
+    `lean-cc` is not shown to have compiled (the evidence, fail-closed); and
+    those the design plans as foreign (the planned split)."""
     src, crt, refs = source_dir(build), crt_objects(build), []
-    objs = [(rel, os.path.join(build, "obj", rel)) for rel in [lo for lo in los if lo not in LOADER] + crt]
-    objs += [(path, path) for path in gcc_crt_objects(build)]
-    for rel, path in objs:
-        check_object(path)
-        hit = sorted({s["name"] for s in symbols(path)
-                      if s["name"] in names and s["bind"] != "LOCAL" and s["type"] not in ("SECTION", "FILE")})
+    for rel in [lo for lo in los if lo not in LOADER] + crt:
+        path = os.path.join(build, "obj", rel)
+        hit = object_hits(path, names)
         if hit:
-            kind = ("gcc-crt" if os.path.isabs(rel) else "gcc-c" if q7_unit(rel) else
-                    "crt" if rel in crt else source_kind(src, rel))
-            refs.append(dict(object=rel, source=kind, names=hit))
-    return refs, [e for e in refs if e["source"] != "c"]
+            kind = "crt" if rel in crt else source_kind(src, rel)
+            if kind == "c" and unit_path(rel) in planned_units:
+                kind = "gcc-c"
+            refs.append(dict(object=rel, source=kind, names=hit, lean_cc_checked=lean_cc_checked(path, leancc)))
+    for path in gcc_crt_objects(build):
+        hit = object_hits(path, names)
+        if hit:
+            refs.append(dict(object=path, source="gcc-crt", names=hit, lean_cc_checked=False))
+    if members:
+        tmp = tempfile.mkdtemp(prefix="musl-shared-inventory-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+        try:
+            for i, (ar, member) in enumerate(members):
+                out = os.path.join(tmp, f"{i}.o")
+                r = subprocess.run(["ar", "p", ar, member], capture_output=True, env=ENV)
+                if r.returncode != 0 or not r.stdout:
+                    raise InputError(f"ar p {ar} {member}: {r.stderr.decode(errors='replace').strip() or 'no member'}")
+                with open(out, "wb") as f:
+                    f.write(r.stdout)
+                hit = object_hits(out, names)
+                if hit:
+                    refs.append(dict(object=f"{ar}({member})", source="archive", names=hit, lean_cc_checked=False))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return refs, [e for e in refs if not e["lean_cc_checked"]], [e for e in refs if e["source"] != "c"]
 
 
 def parse_args(argv):
@@ -484,12 +604,12 @@ def parse_args(argv):
     for a in it:
         if a in opts:
             return None
-        if a in ("--map", "--libc"):
+        if a in ("--map", "--libc", "--lean-cc", "--planned-foreign"):
             v = next(it, None)
             if v is None or v.startswith("--"):
                 return None
             opts[a] = v
-        elif a == "--no-libc":
+        elif a in ("--no-libc", "--require-checked"):
             opts[a] = True
         elif a.startswith("--"):
             return None
@@ -507,7 +627,7 @@ def main(argv):
         return 2
     (build, dlist), opts = parsed
     try:
-        for p in [dlist] + [opts[k] for k in ("--map", "--libc") if k in opts]:
+        for p in [dlist] + [opts[k] for k in ("--map", "--libc", "--lean-cc", "--planned-foreign") if k in opts]:
             if not os.path.isfile(p):
                 raise InputError(f"no file {p}")
         if "--map" in opts:
@@ -538,9 +658,15 @@ def main(argv):
             img["exported_objects_unlisted"] = [n for n in img["dynsym"]["objects"] if n not in listed]
             rep["libc_so"] = img
         rep["pre_handoff"] = closure(build, los, listed)
-        refs, foreign = loader_data_refs(build, los, set(rep["pre_handoff"]["loader_data_objects"]))
+        members = archive_members(opts["--map"], build) if "--map" in opts else []
+        refs, foreign, planned = loader_data_refs(build, los, set(rep["pre_handoff"]["loader_data_objects"]),
+                                                  members, opts.get("--lean-cc"),
+                                                  planned_foreign_units(opts.get("--planned-foreign")))
+        rep["pre_handoff"]["loader_data_archive_members"] = [f"{a}({m})" for a, m in members]
+        rep["pre_handoff"]["loader_data_inputs_complete"] = "--map" in opts
         rep["pre_handoff"]["loader_data_refs"] = refs
         rep["pre_handoff"]["loader_data_foreign_refs"] = foreign
+        rep["pre_handoff"]["loader_data_refs_planned_split"] = planned
     except (InputError, OSError) as e:
         print(f"musl-shared-inventory: {e}", file=sys.stderr)
         return 2
@@ -551,11 +677,20 @@ def main(argv):
         print(f"musl-shared-inventory: the pre-handoff closure references the listed name {s['name']}, "
               f"which the link does not define as an object only ({s['object']}, {s['section']}+{s['offset']:#x}, "
               f"{s['reloc']})", file=sys.stderr)
-    foreign = rep["pre_handoff"]["loader_data_foreign_refs"]
+    planned = rep["pre_handoff"]["loader_data_refs_planned_split"]
+    for e in planned:
+        print(f"musl-shared-inventory: the object {e['object']}, planned foreign ({e['source']}), names the loader "
+              f"data object{'s' if len(e['names']) > 1 else ''} {', '.join(e['names'])}", file=sys.stderr)
+    foreign = rep["pre_handoff"]["loader_data_foreign_refs"] if "--require-checked" in opts else []
+    partial = "--require-checked" in opts and not rep["pre_handoff"]["loader_data_inputs_complete"]
+    if partial:
+        print("musl-shared-inventory: without --map the link's selected archive members are not enumerated, "
+              "so loader_data_foreign_refs is not evidence", file=sys.stderr)
     for e in foreign:
-        print(f"musl-shared-inventory: the foreign object {e['object']} ({e['source']}) names the loader data "
-              f"object{'s' if len(e['names']) > 1 else ''} {', '.join(e['names'])}", file=sys.stderr)
-    return 1 if slots or foreign else 0
+        print(f"musl-shared-inventory: the object {e['object']}, which lean-cc is not shown to have compiled, "
+              f"names the loader data object{'s' if len(e['names']) > 1 else ''} {', '.join(e['names'])}",
+              file=sys.stderr)
+    return 1 if slots or planned or foreign or partial else 0
 
 
 if __name__ == "__main__":

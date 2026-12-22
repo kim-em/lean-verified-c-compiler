@@ -20,8 +20,8 @@ the environment's block, zero-filled (`envBlock`). In the class no
 exported initialiser holds a pointer and the environment's objects hold
 none, so the blocks the environment reaches at startup
 (`C.ExportReach`) are exactly those of the symbols with external
-linkage (`exportReach_iff`; a loader data object would be private,
-`C.Linked.loaderObjs`, which the class's links do not list).
+linkage (`exportReach_iff`, for a link that lists no loader data object,
+`C.Linked.loaderObjs = []`, as the class's links do not).
 -/
 
 namespace TrackerTheorems.Top
@@ -404,6 +404,9 @@ theorem exportReach_ext {b : Nat} (h : ExportReach L (startMem L) b) : ∃ s, L.
       · cases hp
     exact absurd h0 (noFrag_ext hwf hc hs' hsu' _ _ _)
 
+/-- The blocks the environment reaches at startup, in a link that lists
+no loader data object (`hlo`), are exactly those of the symbols with
+external linkage. -/
 theorem exportReach_iff {b : Nat} (hlo : L.loaderObjs = [] := by rfl) :
     ExportReach L (startMem L) b ↔ ∃ s, L.syms[b]? = some s ∧ s.unit = none :=
   ⟨exportReach_ext hwf hc, fun ⟨_, hs, hu⟩ => .sym hs hu (Linked.loaderDataOf_nil hlo _)⟩
