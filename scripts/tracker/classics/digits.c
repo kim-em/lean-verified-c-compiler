@@ -33,6 +33,12 @@ static void print_ulong(unsigned long v) {
     putchar(buf[--len]);
 }
 
+/* bench/run.py's bench-sized build sets DIGITS_COUNT (docs/BENCHMARKS.md,
+   *Classics*); without it, this is the tracker's program. */
+#ifndef DIGITS_COUNT
+#define DIGITS_COUNT 100000
+#endif
+
 int main(void) {
   unsigned long v = 1, sum = 0;
   int i;
@@ -41,7 +47,7 @@ int main(void) {
     putchar(i == 19 ? '\n' : ' ');
     v = v * 7 + 1;
   }
-  for (i = 0; i < 100000; i++)
+  for (i = 0; i < DIGITS_COUNT; i++)
     sum += (unsigned long)i * (unsigned long)i;
   print_ulong(sum);
   putchar('\n');

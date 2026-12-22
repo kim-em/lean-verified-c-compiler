@@ -1343,6 +1343,13 @@ ends 24 bytes below the top, has the top as its witness, and the uncut
 window's end does not match. -/
 theorem outWitness_cut : outWitness callMd 0x1028 = 0x1028 := by decide
 
+/-- The numeric witness paired with the argument-window checks of
+`C.SemTestsStackOwn` (`window_ret_breach`, `window_cutoff`): machine data
+with `%rsp` `0x7b78`, on a stack whose top is `0x8000`, gives the witness
+`0x7c00`, the end of the argument window, not `0x7b80`, the end of the
+return slot. -/
+theorem outWitness_stackArg_fixture : outWitness (md 0 0 0 0x7b78) 0x8000 = 0x7c00 := by decide
+
 theorem not_abiMatch_callOut_uncut : ¬ AbiMatch X (.extCall "f" eightB 0x1090) (.callOut 0x2000 callMd 0x1028) := by
   rintro ⟨-, -, -, -, -, h⟩; revert h; decide
 

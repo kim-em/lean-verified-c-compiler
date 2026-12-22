@@ -42,7 +42,7 @@ theorem syms_of_retained_nil (L : Linked) (h : L.retained = fun _ => []) :
 /-- The units as elaborated retain nothing: a `Linked` built without the
 field (as `Main.srcOf` builds it) has the old symbols, by `rfl`. -/
 theorem syms_mk (T : Target) (units : List Ast.Program) (prof : Nat → Profile) :
-    (Linked.mk T units prof (fun _ => [])).syms =
+    (Linked.mk T units prof (fun _ => []) []).syms =
       dedup (units.zipIdx.flatMap fun (P, u) => unitSyms u P) := rfl
 
 end VerifiedCC.C

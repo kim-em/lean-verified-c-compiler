@@ -340,6 +340,7 @@ theorem lowR_atoms {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
   | .convPtr _ h _ => lowR_atoms h
   | .unary h _ => (lowR_atoms h).append (.instr _)
   | .builtin h _ => (lowR_atoms h).append (.instr _)
+  | .vaStart h | .vaEnd h => (lowR_atoms h).append (.instr _)
   | .unreachable => .nil
   | .trap => rfl
   | .overflow _ ha _ _ _ => (lowArgs_atoms ha).append (ovfCode_atoms _ _ _ _ _ _ _)

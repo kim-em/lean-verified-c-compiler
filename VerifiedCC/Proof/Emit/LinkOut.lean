@@ -210,10 +210,10 @@ theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (e l : Kraken.L
 /-- **An object our units may modify is not read-only**, for a linked
 program `L0` whose pieces are well formed (`wfErrors`: in address
 order, so each loaded object's `.rodata` range is inside the global
-hull, `hulls_sub_hull`), whose `.rodata` check passed (`roObjErrsL`) and
+hull, `hulls_sub_hull`), whose `.rodata` check passed (`Link.Linked.readOnlyObjects`) and
 whose RELRO ranges are then `relroKept` of any candidates. -/
 theorem writable_of_kept {cs : List Link.Component} {L0 : Link.Linked} (cands : List (Nat × Nat)) (e : Kraken.Label)
-    (hwf : L0.wfErrors = []) (hro : LinkWithFacts.roObjErrsL L0 cs = []) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
+    (hwf : L0.wfErrors = []) (hro : L0.readOnlyObjects cs = []) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
     {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64}
     (ha : ({ L0 with relro := Link.Linked.relroKept cands cs L0, envRet := e } : Link.Linked).addr l = some a)
     (st : Link.Linked.Stack) {y : Nat} (hy1 : a.toBitVec.toNat ≤ y) (hy2 : y < a.toBitVec.toNat + n) :
@@ -225,13 +225,15 @@ theorem writable_of_kept {cs : List Link.Component} {L0 : Link.Linked} (cands : 
   rw [relro_set_readOnly] at hr
   simp only [List.mem_append] at hr
   rcases hr with hr | hr
-  · obtain ⟨hne, hs1, hs2⟩ := hulls_sub_hull hwf hr
-    unfold LinkWithFacts.roObjErrsL at hro
-    simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
+  · obtain ⟨hne, -, -⟩ := hulls_sub_hull hwf hr
+    simp only [Link.Linked.readOnlyObjects, hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
     have := hro (l, n) hmem
     simp only [ha] at this
     split at this
-    · omega
+    · rename_i hall
+      simp only [List.all_eq_true, decide_eq_true_eq] at hall
+      have := hall r hr
+      omega
     · cases this
   · rw [Link.Linked.relroKept_eq] at hr
     obtain ⟨-, hk⟩ := List.mem_filter.mp hr
@@ -386,7 +388,7 @@ theorem linkOut_of_linkWith {commons : List (Kraken.Label × Nat)} {cs : List Li
   · intro c hc hf l n hw a ha st y hy1 hy2
     obtain ⟨-, he, hL⟩ := LinkWithFacts.linkWith_ok h
     subst hL
-    have hro : LinkWithFacts.roObjErrsL (LinkWithFacts.linkWithL0 commons cs envRet prof) cs = [] := by
+    have hro : (LinkWithFacts.linkWithL0 commons cs envRet prof).readOnlyObjects cs = [] := by
       unfold LinkWithFacts.linkWithErrs at he
       simp only [List.append_eq_nil_iff] at he
       exact he.2
