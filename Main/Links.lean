@@ -10,6 +10,7 @@ import VerifiedCC.Proof.Emit.SymPlace
 import VerifiedCC.Proof.Emit.SecAlign
 import VerifiedCC.Proof.Emit.EmitChecks
 import VerifiedCC.C.RetainedFacts
+import Main.SrcJ
 
 /-!
 # The compiled objects link (Theorem 1's link conjunct)
@@ -830,7 +831,9 @@ structure Setting (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (obj
   pipe : Pipeline units lcs objs
   tags : ∀ u ∈ units, u.1.TagOk
   nodup : (units.map (·.1.unitTag)).Nodup
-  wf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF
+  /-- The units as the link resolves them are well-formed (Theorem 1's
+  premise): `srcJ`, each shadowed common a declaration. -/
+  wf : (srcJ LeanCFrontend.Target.x86_64_linux units).WF
   blen : bases.length = objs.length
   bs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length
 
@@ -852,6 +855,15 @@ variable {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List 
 
 theorem Setting.lower (hS : Setting units lcs objs bases) : (units.map (·.2)).mapM lower = .ok lcs := by
   rw [List.mapM_map]; exact hS.pipe.1
+
+/-- The interface facts of the selected units at the units as the link
+resolves them with no foreign components (`srcJ`, `Proof.Iface.srcAt_nil`). -/
+theorem Setting.ifaceJ (hS : Setting units lcs objs bases) :
+    Proof.Emit.IfaceMx (units.map (·.1))
+      ((Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map prepare)
+      (Target.Open.ifaceOf (srcAt LeanCFrontend.Target.x86_64_linux units []) []) :=
+  Proof.Iface.ifaceMx_at hS.lower (emit_of_pipeline hS.pipe).1 (emit_of_pipeline hS.pipe).2
+    (by rw [Proof.Iface.srcAt_nil]; exact hS.wf) []
 
 theorem Setting.ps_get (hS : Setting units lcs objs bases) {i : Nat} {o : Opts} {P : Ast.Program}
     (h : units[i]? = some (o, P)) : (units.map (·.2))[i]? = some P := by
@@ -959,6 +971,16 @@ theorem mem_uDefined {m : Mx.Unit} {y : Lc.Global} (hy : y ∈ m.globals) {items
   unfold uDefined
   exact List.mem_filterMap.mpr ⟨y, hy, by simp [hi]⟩
 
+/-- A stored object (`uDefined`) of external name is not common: a
+common one (`isComm`) is not stored. -/
+theorem common_of_uDefined {m : Mx.Unit} {y : Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind}
+    (hy : y ∈ uDefined m) (hi : y.1.name.internal = false) : y.1.common = false := by
+  have hc := (stored_some (uDefined_stored hy)).2
+  have hin := (uDefined_mem hy).2.1
+  unfold isComm at hc
+  rw [hi, hin] at hc
+  simpa using hc
+
 /-- **The source of an external symbol a compiled unit defines**: a
 symbol of the linked units, of which the unit has a definition. -/
 theorem Setting.ext_src_fun (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
@@ -979,7 +1001,8 @@ theorem Setting.ext_src_fun (hS : Setting units lcs objs bases) {i o P U obj b} 
 
 theorem Setting.ext_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
     {l : String} (hx : ExtSym (mOf o U) l) : (⟨none, l⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms ∧
-      ((∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs ⟨none, l⟩, x.1 = i) ∨ (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, l⟩, x.1 = i)) := by
+      ((∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs ⟨none, l⟩, x.1 = i) ∨
+        (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, l⟩, x.1 = i ∧ x.2.common = false)) := by
   have hP := hS.ps_get hA.unit
   rcases hx with ⟨f, hf, hi, rfl⟩ | ⟨y, hy, hi, rfl⟩
   · rw [mOf_funcs] at hf
@@ -1004,7 +1027,11 @@ theorem Setting.ext_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
     have hext := refOf_internal.mp hi'
     have hsym : C.symOf i g.symbol g.linkage = ⟨none, y.1.name.name⟩ := by
       rw [hn]; simp [C.symOf, hext, Lower.refOf]
-    exact ⟨hsym ▸ mem_syms hP (global_unitSyms hg hk), .inr ⟨(i, g), hsym ▸ objDefs_of (mem_objDecls hP hg) hst' (noCommon_of_lower hA.low hg hst'), rfl⟩⟩
+    have hs := hsym ▸ mem_syms hP (global_unitSyms hg hk)
+    have hdec := hsym ▸ mem_objDecls hP hg
+    have hcm := SrcJ.common_false hS.wf hs hdec
+      (by rw [← global_common hgy]; exact common_of_uDefined hy (by rw [hn]; exact hi')) hext
+    exact ⟨hs, .inr ⟨(i, g), objDefs_of hdec hst' hcm, rfl, hcm⟩⟩
 
 theorem Setting.defined_of_ext (hS : Setting units lcs objs bases) {i o P U obj b}
     (hA : At units lcs objs bases i o P U obj b) {l : String} (hx : ExtSym (mOf o U) l) : l ∈ definedNames units := by
@@ -1099,12 +1126,12 @@ theorem Setting.ref_label (hS : Setting units lcs objs bases) {i o P U obj b}
       have hsym : C.symOf i g0.symbol g0.linkage = ⟨none, y.name.name⟩ := by
         rw [hn]; simp [C.symOf, hext, Lower.refOf]
       exact hsym ▸ mem_syms hP (global_unitSyms hg0 hk)
-    · obtain ⟨y', hy', hn, hi⟩ := objLocalDef_of hS.lower hS.wf i (mOf o U) y hA.ms_get hy hint
+    · obtain ⟨y', hy', hn, hi⟩ := hS.ifaceJ.objLocalDef i (mOf o U) y hA.ms_get hy hint
       obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.mp hi
       have := symLabel_obj_uLabels (o := o) (y := (y', items, globalKind y' items)) (mem_uDefined hy' ((stored_of_not_comm (hA.noComm y' hy')).trans hitems))
       rw [hn] at this
       exact .inl this
-  · have hint := declExt_of hS.lower hS.wf i (mOf o U) d hA.ms_get hd
+  · have hint := hS.ifaceJ.declExt i (mOf o U) d hA.ms_get hd
     obtain ⟨f0, hf0, -, hused, -, hn⟩ := decl_of_mem hA.lowU (mOf_decls o U ▸ hd)
     have hext := refOf_internal.mp (hn ▸ hint)
     refine .inr ⟨hint, ?_⟩
@@ -1146,20 +1173,25 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     | none => rw [hgi] at hs; simp at hs
     | some ini => rw [hgi] at hs; exact ⟨ini, rfl, hs⟩
   have hused := DataImageProof.used_of_addr hg0 hst hini hm
-  have hwf : (srcL (units.map (·.2))).WF := hS.wf
+  have hwf : ∀ s ∈ (srcL (units.map (·.2))).syms, s.unit.isSome →
+      ((srcL (units.map (·.2))).objDefs s).length + ((srcL (units.map (·.2))).funDefs s).length = 1 :=
+    fun _ hs hu => SrcJ.localDef_S hS.wf hs hu
   have hs0 := mem_syms hP (global_unitSyms hg0 hk)
-  have hdef : (i, g0) ∈ (srcL (units.map (·.2))).objDefs (C.symOf i g0.symbol g0.linkage) :=
-    objDefs_of (mem_objDecls hP hg0) hst (noCommon_of_lower hA.low hg0 hst)
-  obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (hwf.defTypes _ hs0 _ hdef)
-  obtain ⟨bs, hbs, -⟩ := hwf.initOK _ hs0 _ hdef n hn
+  have hdec := mem_objDecls hP hg0
+  have hdef : (i, g0) ∈ (srcJ LeanCFrontend.Target.x86_64_linux units).objDefs (C.symOf i g0.symbol g0.linkage) :=
+    SrcJ.objDefs_S_J (objDefs_of hdec hst (SrcJ.common_false_init hS.wf hs0 hdec (by rw [hini]; rfl)))
+      (SrcJ.common_false_init hS.wf hs0 hdec (by rw [hini]; rfl))
+  have hs0J := SrcJ.syms_S_J hs0
+  obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (hS.wf.defTypes _ hs0J _ hdef)
+  obtain ⟨bs, hbs, -⟩ := hS.wf.initOK _ hs0J _ hdef n hn
   simp only [C.initBytes, hini, Option.map_eq_some_iff] at hbs
   obtain ⟨cl, hcl, -⟩ := hbs
   obtain ⟨z, hz⟩ := mapM_some_mem hcl _ hm
   simp only [C.initItemBytes] at hz
   obtain ⟨blk, hblk⟩ : ∃ blk, (srcL (units.map (·.2))).resolve i s = some blk := by
-    cases hr : (srcL (units.map (·.2))).resolve i s with
+    cases hr : (srcJ LeanCFrontend.Target.x86_64_linux units).resolve i s with
     | none => rw [hr] at hz; cases hz
-    | some blk => exact ⟨blk, rfl⟩
+    | some blk => exact SrcJ.resolve_S_of_J hP hused hr
   unfold C.Linked.resolve at hblk
   have hPu : (srcL (units.map (·.2))).units[i]? = some P := hP
   rw [hPu] at hblk
@@ -1361,7 +1393,7 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
       · exact .inr (mem_writableNames hs rfl hdef.1 hdef.2 hdec hc0)
       · refine .inl ?_
         have hfd : (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs ⟨none, g.name.name⟩ = [] := by
-          rcases hS.wf.oneKind _ hs with h | h
+          rcases SrcJ.oneKind_S hS.wf hs with h | h
           · rw [h] at hdec; cases hdec
           · unfold C.Linked.funDefs; rw [h]; rfl
         have hod : (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, g.name.name⟩ ≠ [] := fun h => hdef ⟨h, hfd⟩
@@ -1370,7 +1402,7 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
         obtain ⟨P1, hP1, hg1, hsym1⟩ := objDecls_inv hdec1
         obtain ⟨hext1, hsn1⟩ := symOf_none hsym1
         have hc1 : C.constObj g1.type = false := by
-          obtain ⟨hq, hct⟩ := hS.wf.sameObjType _ hs _ hdec _ hdec1
+          obtain ⟨hq, hct⟩ := SrcJ.sameObjType_S hS.wf hs hdec hdec1
           rw [← constObj_of_decls hq hct]; exact hc0
         obtain ⟨o1, U1, obj1, b1, hA1⟩ := hS.at_of_ps hP1
         obtain ⟨y1, hy1, hgy1⟩ := mem_of_global hA1.lowU hg1 (kept_of_def hst1)
@@ -1384,7 +1416,7 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
           rw [hn1, hext1]; exact hsn1
         exact e ▸ hl
     · exfalso
-      obtain ⟨y', hy', hn, hi⟩ := objLocalDef_of hS.lower hS.wf i (mOf o U) g hA.ms_get hg hint
+      obtain ⟨y', hy', hn, hi⟩ := hS.ifaceJ.objLocalDef i (mOf o U) g hA.ms_get hg hint
       have hd := hA.names.distinct
       have hsub : List.Sublist ((mOf o U).globals.map (symLabel o ·.name))
           (((mOf o U).funcs.map (·.name) ++ (mOf o U).globals.map (·.name)).map (symLabel o)) := by
@@ -1402,15 +1434,18 @@ theorem two_le_length {α : Type} {l : List α} {a b : α} (ha : a ∈ l) (hb : 
     simp only [List.mem_singleton] at ha hb; exact absurd (ha.trans hb.symm) hne
   | _ :: _ :: _, _, _ => simp
 
-theorem two_defs {s : C.Sym} (hs : s ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) {i j : Nat} (hij : i ≠ j)
-    (hx : (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs s, x.1 = i) ∨ (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs s, x.1 = i))
-    (hy : (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs s, x.1 = j) ∨ (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs s, x.1 = j)) : False := by
-  have h1 := hwf.oneDef s hs
-  rcases hx with ⟨x, hx, rfl⟩ | ⟨x, hx, rfl⟩ <;> rcases hy with ⟨y, hy, rfl⟩ | ⟨y, hy, rfl⟩
+theorem two_defs {s : C.Sym} (hs : s ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms) (hwf : (srcJ LeanCFrontend.Target.x86_64_linux units).WF) {i j : Nat} (hij : i ≠ j)
+    (hx : (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs s, x.1 = i) ∨
+      (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs s, x.1 = i ∧ x.2.common = false))
+    (hy : (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs s, x.1 = j) ∨
+      (∃ x ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs s, x.1 = j ∧ x.2.common = false)) : False := by
+  have h1 := hwf.oneDef s (SrcJ.syms_S_J hs)
+  rw [SrcJ.funDefs_J] at h1
+  rcases hx with ⟨x, hx, rfl⟩ | ⟨x, hx, rfl, hxc⟩ <;> rcases hy with ⟨y, hy, rfl⟩ | ⟨y, hy, rfl, hyc⟩
   · have := two_le_length hx hy (fun e => hij (congrArg (·.1) e)); omega
-  · have := List.length_pos_of_mem hx; have := List.length_pos_of_mem hy; omega
-  · have := List.length_pos_of_mem hx; have := List.length_pos_of_mem hy; omega
-  · have := two_le_length hx hy (fun e => hij (congrArg (·.1) e)); omega
+  · have := List.length_pos_of_mem hx; have := List.length_pos_of_mem (SrcJ.objDefs_S_J hy hyc); omega
+  · have := List.length_pos_of_mem (SrcJ.objDefs_S_J hx hxc); have := List.length_pos_of_mem hy; omega
+  · have := two_le_length (SrcJ.objDefs_S_J hx hxc) (SrcJ.objDefs_S_J hy hyc) (fun e => hij (congrArg (·.1) e)); omega
 
 theorem Setting.tags_ne (hS : Setting units lcs objs bases) {i j : Nat} {o o' : Opts} {P P' : Ast.Program} (hij : i ≠ j)
     (hi : units[i]? = some (o, P)) (hj : units[j]? = some (o', P')) : o.unitTag ≠ o'.unitTag := by
@@ -2015,7 +2050,7 @@ theorem Setting.obj_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
     ∃ g, (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, y.1.name.name⟩ ∧
       (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩ ∧
       (⟨none, y.1.name.name⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms ∧
-      Lower.global LeanCFrontend.Target.x86_64_linux P.composites g = .ok y.1 := by
+      Lower.global LeanCFrontend.Target.x86_64_linux P.composites g = .ok y.1 ∧ g.common = false := by
   have hP := hS.ps_get hA.unit
   obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
   rcases global_of_mem hA.lowU (mOf_globals o U ▸ hy1) with ⟨g, hg, hk, hgy⟩ | ⟨d, -, hd⟩
@@ -2028,8 +2063,10 @@ theorem Setting.obj_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
   have hsym : C.symOf i g.symbol g.linkage = ⟨none, y.1.name.name⟩ := by
     rw [hn]; simp [C.symOf, hext, Lower.refOf]
   have hdec := hsym ▸ mem_objDecls hP hg
-  exact ⟨g, objDefs_of hdec hst' (noCommon_of_lower hA.low hg hst'), hdec,
-    hsym ▸ mem_syms hP (global_unitSyms hg hk), hgy⟩
+  have hs := hsym ▸ mem_syms hP (global_unitSyms hg hk)
+  have hcm := SrcJ.common_false hS.wf hs hdec
+    (by rw [← global_common hgy]; exact common_of_uDefined hy hi) hext
+  exact ⟨g, objDefs_of hdec hst' hcm, hdec, hs, hgy, hcm⟩
 
 /-- **What the source asks of a defined object of a compiled unit**:
 storage of its size, at an alignment dividing its own, that no unit
@@ -2038,13 +2075,13 @@ theorem Setting.need_obj (hS : Setting units lcs objs bases) {i o P U obj b} (hA
     {y : DTriple} (hy : y ∈ uDefined (mOf o U)) (hi : y.1.name.internal = false) :
     ∃ al w, need units y.1.name.name = some (.storage y.1.size al w) ∧ al ∣ y.1.align ∧
       (y.1.readOnly = true → w = false) := by
-  obtain ⟨g, hdef, hdec, hsyms, hgy⟩ := hS.obj_src hA hy hi
+  obtain ⟨g, hdef, hdec, hsyms, hgy, hgc⟩ := hS.obj_src hA hy hi
   obtain ⟨-, hsz, halg, -⟩ := global_ok hgy
   have hpos := (unitChecks_globals (emit_unitChecks hA.emit) y.1 (uDefined_mem hy).1 y.2.1 (uDefined_mem hy).2.1).1
   have hcomps : (srcOf LeanCFrontend.Target.x86_64_linux units).comps i = P.composites := by
     unfold C.Linked.comps; simp only [srcOf]; rw [hS.ps_get hA.unit]
   have hfun : (srcOf LeanCFrontend.Target.x86_64_linux units).funDecls ⟨none, y.1.name.name⟩ = [] := by
-    rcases hS.wf.oneKind _ hsyms with h | h
+    rcases SrcJ.oneKind_S hS.wf hsyms with h | h
     · rw [h] at hdec; cases hdec
     · exact h
   have hin : y.1.size ∈ (( srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩).filterMap
@@ -2056,12 +2093,12 @@ theorem Setting.need_obj (hS : Setting units lcs objs bases) {i o P U obj b} (hA
         ((srcOf LeanCFrontend.Target.x86_64_linux units).comps x.1) x.2.type.ty), x = y.1.size := by
     intro x hx
     obtain ⟨d, hd, hdx⟩ := List.mem_filterMap.mp hx
-    exact (hS.wf.sameSize _ hsyms (i, g) hdec d hd y.1.size x (by rw [hcomps]; exact hsz) hdx).symm
+    exact (SrcJ.sameSize_S hS.wf hsyms (d := (i, g)) hdec hd (by rw [hcomps]; exact hsz) hdx).symm
   have hdvd : ((srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩).foldl
       (fun m d => max m d.2.align) 0 ∣ y.1.align := by
     have hle := (le_foldl_max' (fun d : Nat × Ast.GlobalVar => d.2.align) _ 0).2 (i, g) hdec
     rcases foldl_max_dvd (fun d : Nat × Ast.GlobalVar => d.2.align) y.1.align _ 0 (.inl rfl)
-      (fun d hd => halg ▸ hS.wf.alignDef _ hsyms (i, g) hdef d hd) with h | h
+      (fun d hd => halg ▸ SrcJ.alignDef_S hS.wf hsyms hdef hgc hd) with h | h
     · simp only at hle; rw [h, ← halg] at hle; omega
     · exact h
   have hw : y.1.readOnly = true → ((srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩).any
@@ -2069,7 +2106,7 @@ theorem Setting.need_obj (hS : Setting units lcs objs bases) {i o P U obj b} (hA
     intro hro
     rw [global_readOnly hgy, Bool.and_eq_true] at hro
     refine List.any_eq_false.mpr fun d hd => ?_
-    obtain ⟨hq, hct⟩ := hS.wf.sameObjType _ hsyms (i, g) hdec d hd
+    obtain ⟨hq, hct⟩ := SrcJ.sameObjType_S hS.wf hsyms (d := (i, g)) hdec hd
     rw [← constObj_of_decls hq hct, hro.1]; decide
   unfold need
   simp only [hfun, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false]
@@ -2193,27 +2230,6 @@ theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} :
     obtain ⟨bs, hbs⟩ := mapM_ok_of (l := l) fun a ha => h a (List.mem_cons_of_mem _ ha)
     exact ⟨b :: bs, by simp [List.mapM_cons, hb, hbs, bind, Except.bind, pure, Except.pure]⟩
 
-theorem noCommonDef_of_lower {P : Ast.Program} {U : Lc.Unit} (h : lower P = .ok U) :
-    ∀ g ∈ P.globals.toList, g.isCommonDef = false := by
-  intro g hg
-  by_cases hs : g.status = .declaration
-  · have he : (Ast.DefStatus.declaration == Ast.DefStatus.tentative) = false := by decide
-    simp [Ast.GlobalVar.isCommonDef, hs, he]
-  · simp [Ast.GlobalVar.isCommonDef, noCommon_of_lower h hg hs]
-
-/-- The units of compiled objects have no common definition, so the
-statement's linked units are `srcOf`'s. -/
-theorem srcJ_eq {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List Obj}
-    (hp : Pipeline units lcs objs) : srcJ LeanCFrontend.Target.x86_64_linux units = srcOf LeanCFrontend.Target.x86_64_linux units := by
-  have hlow : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  refine (srcAt_eq_srcOf [] fun u hu g hg => ?_).1
-  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hu
-  have hj' : (units.map (·.2))[j]? = some u.2 := by simp [List.getElem?_map, hj]
-  rcases Proof.Iface.lower_get hlow (u := j) with ⟨h1, -⟩ | ⟨P, U, h1, -, h3⟩
-  · rw [hj'] at h1; cases h1
-  · rw [hj', Option.some.injEq] at h1; subst h1
-    exact noCommonDef_of_lower h3 g hg
-
 /-- **The compiled objects link**: units compiled under tags satisfying
 `Opts.TagOk`, distinct, that link as C units, compile to objects that
 link with any foreign components fit for the units (`ForeignFor`), at
@@ -2222,7 +2238,7 @@ functions the units define, with the interface names' storage apart and
 each realised as the combined resolution has it. -/
 theorem link_of_compile {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objsO : List Obj}
     (hp : Pipeline units lcs objsO) (htag : ∀ u ∈ units, u.1.TagOk)
-    (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF)
+    (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcJ LeanCFrontend.Target.x86_64_linux units).WF)
     {bases : List (List Nat)} {commons : List (_root_.Label × Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} (hP : Placed (objsO.map Obj.toObject) bases commons foreign)
     (hF : ForeignFor units foreign commons envRet prof) :
@@ -2263,13 +2279,12 @@ theorem total_of_compiles {Accepted : Ast.Program → Prop}
   obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
     (g := Obj.toObject) (mapM_compileObj units ▸ hobjs)
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
-  have hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF := srcJ_eq hp ▸ hwfJ
   have htag : ∀ u ∈ units, u.1.TagOk := fun u hu' => (hu u hu').1
   refine ⟨_, hobjs, fun i o ho => ?_, fun prof bases commons foreign envRet hP hF =>
-    link_of_compile hp htag hnd hwf hP hF⟩
+    link_of_compile hp htag hnd hwfJ hP hF⟩
   let bases := objsO.map fun o : Obj => o.sections.map fun _ => (0 : Nat)
   have hS : Setting units lcs objsO bases :=
-    { pipe := hp, tags := htag, nodup := hnd, wf := hwf, blen := by simp [bases]
+    { pipe := hp, tags := htag, nodup := hnd, wf := hwfJ, blen := by simp [bases]
       bs := fun i o b ho hb => by
         simp only [bases, List.getElem?_map, ho, Option.map_some, Option.some.injEq] at hb
         subst hb; simp }
