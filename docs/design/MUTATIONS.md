@@ -5377,6 +5377,8 @@ compiler's proofs.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `sg-enum-tag` | C/SmallGaps | enumMatch: the tags not compared | C/SemTestsSmallGaps `enum_match` | not measured |
+| `tc-unproto-variadic` | C/Value | funCompat: a type without a prototype is compatible with a variadic prototype | C/SemTestsCompat `compat_unproto_noarg` | not measured |
+| `tc-unproto-variadic-in` | C/Value | funCompatIn: a type without a prototype is compatible with another unit's variadic prototype (the link check admits `int f();` against `int f(int, ...)`) | tests/lean/DriverTests `link_compat_c17` | not measured |
 | `tc-union-order` | C/Value | CompMatch: union members matched in order | C/SemTestsCompat `compat_union_any_order` | not measured |
 | `tc-union-perm` | C/Value | MembersCorrespond: any list, not a reordering of the other's members | C/SemTestsCompat `compat_union_any_order` | not measured |
 | `tc-union-onto` | C/Value | MembersCorrespond: each member of the other union's in the list, not one to one | C/SemTestsCompat `compat_union_one_to_one` | not measured |
@@ -8145,8 +8147,12 @@ weekly on the hosted runner, never on the merge path).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `unproto-decl-accepted` | Frontend/Slice | checkFunction: a function without a prototype need not be a definition of the unit | tests/lean/IntakeTests `unproto_function_checked` | not measured |
-| `unproto-extern-refused` | Frontend/Slice | checkFunction: a definition without a prototype must be static again | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `unproto-decl-accepted` | Frontend/Slice | checkFunction: a function without a prototype need not be a definition of the unit or a declaration unprotoDeclOk takes | tests/lean/IntakeTests `unproto_decl_result_checked` | not measured |
+| `unproto-decl-refused` | Frontend/Slice | checkFunction: a declaration without a prototype is refused again, whatever its result | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `unproto-decl-result` | Frontend/Slice | unprotoDeclOk: a declaration without a prototype may have any result, a pointer or a structure | tests/lean/IntakeTests `unproto_decl_result_checked` | not measured |
+| `unproto-decl-args` | Frontend/Slice | unprotoCallOk: a call through a declaration without a prototype may pass arguments | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `unproto-decl-proto-call` | Frontend/Slice | unprotoCallOk: a declaration without a prototype may be called through a prototype | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `unproto-extern-refused` | Frontend/Slice | checkFunction: a definition without a prototype must be static again | tests/lean/IntakeTests `unproto_decl_result_checked` | not measured |
 | `unproto-indirect-msg` | Frontend/Slice | checkUnprotoCall: a call without a prototype through a pointer gets the general message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `unproto-asm-msg` | Frontend/Slice | checkUnprotoCall: a direct call through an `__asm__`-labelled name gets the indirect message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `knr-proto-accepted` | Frontend/Slice | checkFunction: a K&R definition of a function with a prototype is accepted | tests/lean/IntakeTests `unproto_function_checked` | not measured |

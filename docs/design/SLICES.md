@@ -1775,15 +1775,45 @@ f(int);` against `int f() { ... }`, `int g(long);` against a K&R `int`
 parameter). `int main() { ... }` and a K&R `main(argc, argv)` are taken
 (`tests/intake/accept/main-empty.c`, `accept-libc/main-knr.c`).
 
+A declaration without a prototype of a function the unit does not
+define is admitted when its result is of integer or floating type or
+`void` (`Slice.unprotoDeclOk`, `void ping(); int get(); double half();`),
+and a direct call through it when it passes no argument
+(`Slice.unprotoCallOk`). C17 6.5.2.2p6 defines that call exactly when
+the definition, in another unit or the environment, has no parameter and
+is not variadic, which C checks (`C.ArgsOK`, `C.ExtTypeOK`): another
+unit's `int f(int x) { ... }` is compatible with `int f()` (6.7.6.3p15),
+so the units link, and the call has no `CallStep.internal` and is
+undefined (`Step.callUB`); a variadic `int f(int x, ...)` is not
+compatible, and the units do not link (`SemTestsCompat.compat_unproto_noarg`,
+`DriverTests.link_compat_c17`). The call is
+lowered at `T (void)`, the signature of its call type, and the
+declaration as a variadic one with no fixed parameter
+(`Lower.declVariadic`), which fixes only the result, so another unit's
+prototype `T (void)` and the image check's contract (`ImageCheck.protosOf`,
+arity 0) agree with it. Any other use of the function, its address
+included, has a type without a prototype and is refused (`slice.type`,
+`unproto-addr.c`). A program whose units declare one external function
+both `int f();` and `int f(int)`, the environment defining it, gets two
+contracts and the image check refuses it, a completeness limit (C17
+defines that program as long as no call through `int f();` runs). Tests: `tests/intake/accept/unproto-noarg.c`
+(with its environment unit, run against gcc),
+`IntakeTests.unproto_decl_result_checked` and
+`ImageTests.protos_sse_checked`.
+
 Refused, with their C17 status:
 
 * a function without a prototype that the unit uses and does not
-  define: external (another unit or the environment defines it, and the
-  slice lowers such a call by a prototype; an unused declaration,
+  define, beyond the declarations above: external
+  (another unit or the environment defines it; an unused declaration,
   `int unused();`, skips this intake prototype check, though it still
   takes part in the link's compatibility check when its symbol is in
-  the program, C17 6.2.7p2): defined by C17, a slice restriction
-  (`unproto.c`; issue #1153 for calls through such a declaration);
+  the program, C17 6.2.7p2), whose result is a pointer, a structure or
+  a union, or which is called with arguments: defined by C17 when the
+  definition's promoted parameters match, a slice restriction
+  (`unproto-ptr-result.c`, `char *name();`; `unproto.c`, `f(1)` through
+  `int f();`; issue #1153 for calls with arguments through such a
+  declaration);
   static: not C17 (6.9p3, a constraint: the unit must define an
   internal-linkage identifier it uses), refused by `checkStaticDecl`
   too;

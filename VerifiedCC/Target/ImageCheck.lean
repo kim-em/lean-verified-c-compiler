@@ -2581,7 +2581,10 @@ def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunTy
   { name := g, arity := (ft.params.filter fun q => !sseTy T q.ty).length,
     sse := (ft.params.filter fun q => sseTy T q.ty).length, sseRet := sseTy T ft.ret.ty }
 
-/-- The foreign functions linked C units declare with a prototype, with
+/-- The foreign functions linked C units declare with a prototype, or
+without one and with no parameter list (`T f();`, which the intake
+admits only called with no arguments, `Slice.unprotoDeclOk`: its contract
+has no parameter, as its calls pass none), with
 external linkage, no unit defining them and some unit using them (as
 `Open.extNamesOf`), with their prototypes' contracts (`protoOf`; of a
 variadic one, `printf`, its fixed parameters' (those the prototype specifies): a call passes them and
@@ -2594,7 +2597,8 @@ PR C3 (docs/design/ABI-MATCH.md, section 10) removes the link model's
 arity gates, not this comparison or its inputs. -/
 def protosOf (S : C.Linked) : List ForeignFn :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+    if f.linkage == .external && (f.type.prototyped || f.type.params.isEmpty && !f.type.variadic) &&
+        (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
       some (protoOf S.target f.symbol f.type)
     else none

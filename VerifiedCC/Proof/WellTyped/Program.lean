@@ -305,10 +305,12 @@ theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p
     cases hb : f.body with
     | some b => exact hf f hmem b hb
     | none =>
-      simp only [Bool.or_eq_true, Bool.not_eq_true']
       by_cases hu : (C.usedSyms p).contains f.symbol = true
       · have hu' := List.contains_iff_mem.1 hu
-        exact Or.inr (by simp [used_decl_prototyped (fl := true) hs hmem hu' hb])
-      · exact Or.inl (by simpa using hu)
+        rcases used_decl_prototyped (fl := true) hs hmem hu' hb with hp | ⟨hn, hv⟩
+        · simp [hp]
+        · simp [hn, hv]
+      · have hu' : ¬ f.symbol ∈ C.usedSyms p := by simpa using hu
+        simp [hu']
 
 end VerifiedCC.Proof.WellTyped

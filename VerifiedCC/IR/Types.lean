@@ -186,7 +186,11 @@ emits through them match. The strictness therefore never makes an
 admitted program less defined: the intake takes prototyped function
 types, and a type without a prototype only for a definition of the
 unit (of any linkage), called directly when called without one, at the definition's entry type
-(`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), and for an admitted call the IR's check is
+(`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), or for a
+declaration with no parameter list of a result with no mark, called
+directly with no argument, at `T (void)` (`Slice.unprotoDeclOk`; its
+declaration lowers as variadic, `Lower.declVariadic`, so it fixes only the
+result), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
 call; the simulation for an internal one, from C's compatibility check
 for a prototyped definition and, for a call of a definition without a

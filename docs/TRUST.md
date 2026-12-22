@@ -1134,7 +1134,8 @@ own (`Slice.checkCallee`), is a case of the call's: it is compatible
 with the unit's declaration, `C.funCompat`, from the judgement's
 `Compatible` when the declaration and the call's type both have a
 prototype, and otherwise, for a direct call without a prototype of a
-definition of the unit, from `Slice.unprotoCallOk`
+definition of the unit, or one with no argument of a declaration without
+a prototype (`Slice.unprotoDeclOk`), from `Slice.unprotoCallOk`
 (`Slice.unprotoCall_compat`; `res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any

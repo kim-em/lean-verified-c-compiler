@@ -1349,11 +1349,13 @@ theorem align3_rejected_not_internal :
 -- The frontend's units have power-of-two alignments.
 #guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
 
-/-! Integration J: a used foreign declaration, and a call's type of a
-foreign function, are prototyped (`Typed.check`, `Typed.funTypeOk`), for
-`Proof.Lower.decls_proto` and `Proof.Common.extSigOK_of_extCallOK`. The
-frontend's units are prototyped there; dropping the prototype by hand
-makes them not `Typed`. (A direct call without a prototype of a static
+/-! Integration J: a used foreign declaration is prototyped, or has no
+parameter list and is not variadic (`int used();`, `Typed.check`), and a
+call's type of a foreign function is prototyped or passes no argument
+(`Typed.funTypeOk`, `Slice.unprotoCallOk`), for
+`Proof.Lower.decls_proto` and `Proof.Common.extSigOK_of_extCallOK`.
+Dropping the prototype by hand from a declaration with a parameter makes
+the unit not `Typed`. (A direct call without a prototype of a static
 K&R definition of the unit is `Typed`, through `Slice.unprotoCallOk`.) -/
 
 def unproto : Ast.FunType → Ast.FunType
@@ -1371,9 +1373,17 @@ def declsUnproto (name : String) : Ast.Program :=
   { declsProg with functions := declsProg.functions.map fun f =>
       if f.name == name then { f with type := unproto f.type } else f }
 
+/-- `declsProg` with the declaration `name` given one `int` parameter
+and no prototype, as no declarator writes it (`int name(int)` without a
+prototype). -/
+def declsUnprotoParam (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := .mk intTy [intTy] false false } else f }
+
 theorem typed_decl_proto :
     (Frontend.Typed.check declsProg, Frontend.Typed.check (declsUnproto "used"),
-      Frontend.Typed.check (declsUnproto "unused")) = (true, false, true) := by
+      Frontend.Typed.check (declsUnproto "unused"), Frontend.Typed.check (declsUnprotoParam "used"),
+      Frontend.Typed.check (declsUnprotoParam "unused")) = (true, true, true, false, true) := by
   decide +kernel
 
 /-- `declsProg` with the declaration `name` given one `int` parameter,

@@ -81,13 +81,32 @@ theorem Slice.namedType_of_not_variadic {f : FunType} (h : f.variadic = false) :
 
 /-! ### A direct call's callee (`Slice.unprotoCallOk`) -/
 
+/-- A direct call of a declaration `d` without a prototype (no definition
+in the unit), through a type without one and with no parameter list,
+passing no argument (`Slice.unprotoCallOk`'s third case). -/
+def Slice.NoArgCall (d : FunctionDecl) (fty : FunType) (args : Array Expr) : Prop :=
+  d.body = none ∧ d.type.prototyped = false ∧ fty.prototyped = false ∧ fty.params = [] ∧ args = #[]
+
 /-- What a direct call of `d` through the type `fty` with the arguments
 `args` satisfies (`Slice.unprotoCallOk`): both `d`'s type and `fty` are
 prototyped, or `d` is a definition the call's type (`callType`) is
-compatible with, at the type it is entered at (`defType`). -/
+compatible with, at the type it is entered at (`defType`), or `d` is a
+declaration without a prototype, called through a type without one, with
+no parameter list, passing no argument (`Slice.unprotoDeclOk`). -/
 def Slice.CallDefOK (d : FunctionDecl) (fty : FunType) (args : Array Expr) : Prop :=
   (d.type.prototyped = true ∧ fty.prototyped = true) ∨
-    ∃ b, d.body = some b ∧ C.funCompat (Slice.defType d b) (Slice.callType fty args) = true
+    (∃ b, d.body = some b ∧ C.funCompat (Slice.defType d b) (Slice.callType fty args) = true) ∨
+    Slice.NoArgCall d fty args
+
+/-- The type a call with no argument through a type without a prototype
+and with no parameter list passes its arguments as: `T (void)`. -/
+theorem Slice.callType_noArg {fty : FunType} {args : Array Expr} (hp : fty.prototyped = false) (hn : fty.params = [])
+    (ha : args = #[]) : Slice.callType fty args = .mk fty.ret [] false true := by
+  subst ha
+  obtain ⟨r, ps, v, p⟩ := fty
+  simp only [FunType.prototyped, FunType.params] at hp hn
+  subst hp hn
+  simp [Slice.callType, FunType.ret, FunType.params, FunType.prototyped, FunType.variadic]
 
 theorem Slice.callDefOK_of {fs : Array FunctionDecl} {fty : FunType} {args : Array Expr} {f : String}
     {ty₁ : QualType} {c₁ : ValueCat} {l₁ : SrcPos} {cf fe : Bool} {rp} {ty₂ : QualType} {c₂ : ValueCat}
@@ -96,12 +115,17 @@ theorem Slice.callDefOK_of {fs : Array FunctionDecl} {fty : FunType} {args : Arr
       fty args = true)
     (hd : fs.toList.find? (·.symbol == f) = some d) : Slice.CallDefOK d fty args := by
   simp only [Slice.unprotoCallOk, hd, Bool.or_eq_true, Bool.and_eq_true] at h
-  rcases h with h | ⟨-, h⟩
+  rcases h with h | ⟨⟨⟨hp, hdp⟩, -⟩, h⟩
   · exact .inl h
   · right
     split at h
-    · exact ⟨_, ‹_›, h⟩
-    · cases h
+    · exact .inl ⟨_, ‹_›, h⟩
+    · right
+      simp only [Bool.and_eq_true, Bool.not_eq_true', Array.isEmpty_iff] at h
+      simp only [Bool.not_eq_true'] at hdp
+      rw [h.1] at hp
+      simp only [List.isEmpty_iff] at hp
+      exact ⟨‹_›, hdp, h.1, hp.resolve_left (by decide), h.2⟩
 
 /-- A direct call of `d` that is not through a prototype of a function
 declared with one: its type is compatible with `d`'s (`C.funCompat`), and
