@@ -24056,6 +24056,23 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("  | .pointer q => (QualType.elem? q).map .ptr\n", "  | .pointer q => (QualType.slice? q).map .ptr\n")],
          test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+    # The arrays-of-structures unblocker, PR 1.
+    dict(id="aos-va-entry",
+         what="Slice.vaEntry: no entry is the built-in va_list structure, so struct __va_list_tag (*)[1] (&ap, va_list *) is a slice type",
+         file=SLICE,
+         hunks=[("def vaEntry (c : Nat) : Bool := c == 0\n", "def vaEntry (_ : Nat) : Bool := false\n")],
+         test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+    dict(id="aos-va-code",
+         what="Slice.typeReject: a pointer to a va_list object gets slice.type, not its own slice.va-list-ptr",
+         file=SLICE,
+         hunks=[("    reject \"slice.va-list-ptr\" loc\n", "    reject \"slice.type\" loc\n")],
+         test=(MULTIDIM_TESTS, "multidim_outside")),
+    dict(id="aos-ptrcomp-rows",
+         what="Slice.checkPtrComp: a row pointer's structure is not checked, so arithmetic on a pointer to an array of packed structures passes",
+         file=SLICE,
+         hunks=[("    | some c => if compOk cs c then ok else\n        reject \"slice.type\" loc \"pointer arithmetic on a pointer to an array",
+                 "    | some c => if true then ok else\n        reject \"slice.type\" loc \"pointer arithmetic on a pointer to an array")],
+         test=(MULTIDIM_TESTS, "multidim_outside")),
 ]
 
 # --- Milestone 11, S1b2: the stack frontier (docs/TRUST.md, *The finite stack*) ---

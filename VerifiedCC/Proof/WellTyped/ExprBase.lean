@@ -966,7 +966,10 @@ theorem volObjTy_elemV : ∀ {q : QualType}, Slice.volObjTy q = true →
     simp only [Slice.volObjTy, Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨τ, hτ, -⟩ := volObjTy_elemV h.2
     refine ⟨.arr τ n, ?_, fun _ _ h => by cases h⟩
-    simp [Slice.QualType.elemV?, h.1.1, h.1.2, hτ]
+    rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+    · simp [Slice.volObjTy] at h
+    rw [Slice.elemV_arr hnc]
+    simp [h.1.1, h.1.2, hτ]
   | .mk (.int k) _ _, h => by
     simp only [Slice.volObjTy, Bool.and_eq_true] at h
     exact ⟨.int k, by simp [Slice.QualType.elemV?, Slice.CType.sliceV?, Slice.volOkTy, h.1, h.2], fun _ _ h => by cases h⟩

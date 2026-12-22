@@ -82,7 +82,9 @@ theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
 theorem snapLens_elem (a : C.Act) (m : C.Mem) :
     ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elem? q = some τ → C.snapLens a m q.ty = q.ty
   | .mk (.array e (.fixed n)) q w, τ, h => by
-    simp only [Slice.QualType.elem?] at h
+    rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+    · simp [C.snapLens, QualType.ty]
+    rw [Slice.elem_arr hnc] at h
     split at h
     · obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
       have he := snapLens_elem a m e hτ'
@@ -145,7 +147,9 @@ theorem snapLens_csliceV (a : C.Act) (m : C.Mem) :
 theorem snapLens_elemV (a : C.Act) (m : C.Mem) :
     ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elemV? q = some τ → C.snapLens a m q.ty = q.ty
   | .mk (.array e (.fixed n)) q w, τ, h => by
-    simp only [Slice.QualType.elemV?] at h
+    rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+    · simp [C.snapLens, QualType.ty]
+    rw [Slice.elemV_arr hnc] at h
     split at h
     · obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
       have he := snapLens_elemV a m e hτ'
