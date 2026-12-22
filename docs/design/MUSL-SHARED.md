@@ -951,7 +951,8 @@ Specification (`VerifiedCCSpec`):
   #1304), and written by the environment only before the handoff
   (`C.EnvOp.loaderWrite`). The statement asks that no foreign component
   other than the loader's (`ldso`) names one of them, which the
-  inventory checks on the pinned build.
+  inventory checks, fail-closed, on the `lean-cc`-built `libc.so`
+  (MUSL-SH-6); it is pending until that build exists.
 
 Trusted tooling:
 

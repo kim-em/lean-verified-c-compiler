@@ -839,11 +839,15 @@ How the statement carries these:
   code writes them (`C.ExportReach`). The target lists them too
   (`dynImage`). The premise that no foreign component other than the
   loader's names one of them is what makes the loader the only
-  environment code that can reach them; the inventory script checks it
-  on the pinned build. In plain words: before the handoff the loader may
+  environment code that can reach them. The inventory script checks it,
+  counting as foreign every object without a valid record of a `lean-cc`
+  compile; that check is to run on the `lean-cc`-built `libc.so`
+  (MUSL-SH-6) and is pending until that build exists. In plain words: before the handoff the loader may
   write the listed libc objects, which are libc internals (all but
   `__environ` hidden) that only the loader and checked code touch, and
-  lean-cc's guarantee covers every value those writes could leave. That
+  lean-cc's guarantee covers every value those writes could leave
+  (that only the loader names them is checked on the `lean-cc`-built
+  `libc.so`, pending until it exists). That
   the loader hands off once, before it transfers to the executable's
   entry, and writes none of them after, is the loader's contract
   (docs/TRUST.md, *The dynamic loader*).
@@ -965,7 +969,8 @@ def PreHandoffFree (exe : DynImage) : Prop :=
 component of either image other than the loader's (`ldso`) names one
 (`Link.loaderDataObjs`), so that, before the handoff and after it, the
 loader is the only foreign code that can reach them. The inventory
-script checks it on the pinned build. -/
+script checks it on the `lean-cc`-built `libc.so` (MUSL-SH-6), pending
+until that build exists. -/
 def OnlyLoaderNames (exe lib : DynImage) (ldso : List Link.Component) : Prop :=
   ∀ c ∈ exe.foreign ++ lib.foreign, c ∉ ldso → ∀ s ∈ Link.loaderDataObjs, s ∉ c.mentions
 
