@@ -19,10 +19,12 @@ definition whose result is returned in memory (`LowSAt.retMem`,
   `storeAgg_facts`), whose stored bytes are those the lowered exposure
   reads (`getBytes_setBytes_self`);
 * `Lc` shares the closure of the address it returns (`.ptr p`), C that
-  of the returned aggregate value (`.agg bs`, the value before its
-  padding is zeroed; the stored bytes `bs'` of `StoreAgg` and
-  `ExposeFrags` can differ from it in padding bytes, C17 6.2.6.1p6),
-  which reaches no block: once the
+  of the original returned aggregate value (`.agg bs`), which reaches no
+  block. The bytes C stores and exposes (`StoreAgg`, `ExposeFrags`) are
+  `bs'`, any bytes `PadStore` allows from `bs`, which may keep a nonzero
+  padding byte; the simulation chooses the witness with the padding
+  zeroed, which `Lc`'s `copy` stores (C17 6.2.6.1p6 leaves padding
+  bytes unspecified). Once the
   conversion of the address has exposed its block (`exp_ptrToInt`), and
   `PickKeep` keeps it exposed, the two closures are the same relation
   (`exposeClosure_ptr_agg`); so are those of `.void` and of no value

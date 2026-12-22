@@ -51,8 +51,11 @@ target's stuttering steps decrease):
   `Frame.lean`) of the code still to run for the expression, its use and
   the C continuation;
 * returns: the same value, of the function's lowered result type
-  (`RetVal`), the same blocks to free; with a result object, only the
-  value `.void` of a return that reached the closing `}`;
+  (`RetVal`), the same blocks to free; with a result object, the
+  relation asks the value be `.void`. In supported typed source that
+  value comes from falling through the closing `}`: C17 6.8.6.4p1
+  excludes a bare `return;` in a function with a result, and 6.9.1p12
+  makes the caller's use of the missing result undefined;
 * the return of a result in memory (`MSAt.retMem`): C at
   `.ret (.agg bs)`, with its store into the result object still to make
   (`StoreAgg`, of the padded bytes `bs'`), and `Lc` in one of three
@@ -68,7 +71,10 @@ In each, the activations are related (`ActR`), the stacks (`StkR`), the
 destinations of the `Lc` stack's calls fit their results (`DstChain`:
 an internal caller's that of the activation above it; in the
 environment's states, whatever that is, as no internal caller is on
-top), and the memories are equal but for `extDefs` (`MemEq`; for statements and full expressions, as `StR` and `EM.cur` say). The trace logs are
+top), and the memories are equal but for `extDefs` (`MemEq`; for statements and full expressions, as `StR` and `EM.cur` say;
+for the return of a result in memory, `Lc`'s memory is compared with
+the memory after C's pending store or exposure that `RetWin` selects,
+not with C's state memory). The trace logs are
 equal (`Rel`), which the environment's contracts see. The invariants
 (`Inv`): the C semantics' progress invariant (`Progress.SInvAt`, which
 includes `MInv`), live objects of positive size (`ObjPos`), activations running definitions
@@ -339,8 +345,9 @@ theorem ActRAt.frameDst {fl : Bool} {ps : List Program} [Profiles ps] {us : List
 (`LowSAt.retMem`; `MSAt.retMem`), of the activation `a'` on the stack
 `stk'`, whose result object is at `p` (`resTemp`), of `n` bytes; the
 scopes to free are `sc`, and `bs'` are the bytes C stores, into the
-memory `mS`. `copied`: before the exposure of the stored fragments (the
-memories equal); `exposed`: after it, the memory C's `ExposeFrags` gives
+memory `mS`. `copied`: before the exposure of the stored fragments,
+`Lc`'s memory equal up to `extDefs` (`MemEq`) to `mS`, the result of C's
+store still pending, not to C's state memory; `exposed`: after it, the memory C's `ExposeFrags` gives
 of `mS` (`mX`); `ret`: the return of the address. -/
 inductive RetWin (p : C.Ptr) (n : Nat) (sc : List C.BlockId) (bs' : List C.AByte) (mS : C.Mem) (a' : Lc.Act)
     (stk' : List Lc.Frame) : Nat → Lc.State → Prop

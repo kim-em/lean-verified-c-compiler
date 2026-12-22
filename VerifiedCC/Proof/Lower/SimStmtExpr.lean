@@ -119,8 +119,9 @@ theorem ite_run {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hU :
   simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega
 
 /-- A `return e;` whose value is no structure or union is of an
-activation with no result object: its function's result is none either
-(`ret_notComp_of_val`), so not returned in memory (`ActOK.resDest`). -/
+activation with no result object: its function's result type is no
+structure or union either (`ret_notComp_of_val`), so not returned in
+memory (`ActOK.resDest`). -/
 theorem InvAt.retNone_of_val {vo : Bool} {ex k a stk m} (hinv : InvAt fl vo ps (.stmt (.ret (some ex)) k a stk m))
     (hnc : ∀ k, ex.ty.ty ≠ .composite k) : a.resDest = none := by
   obtain ⟨⟨_, _, ht, -⟩, -⟩ := hinv.typed

@@ -16,7 +16,8 @@ The fixture is a definition `f` returning `struct t { long a, b, c; }`
 
 * **`f`'s unit has `UnitsAt.memRes`'s predicate** (`MemResOK`,
   `unitT_memRes`): its result is laid out, with a size and an alignment,
-  and no non-volatile view of it has a volatile member. **A unit with a
+  no non-volatile view of it has a volatile member, and it satisfies
+  `Slice.copyTyOk` (`unitT_copy`). **A unit with a
   definition whose result is returned in memory and has a volatile
   member is not `UnitsAt`, through `memRes` alone** (`unitV_not_memRes`,
   `not_unitsAt_vol`), so the hypothesis does work.
@@ -106,7 +107,8 @@ theorem unitT_copy : Slice.copyTyOk unitT.composites (unitT.composites.size + 1)
   exact ⟨⟨rfl, rfl⟩, by simp [QualType.ty, Slice.copyTyOk]⟩
 
 /-- `memRes` of `unitT`: `struct t` is laid out, 24 bytes aligned to 8,
-and its members are not volatile. -/
+its members are not volatile, and it satisfies `Slice.copyTyOk`
+(`unitT_copy`). -/
 theorem unitT_memRes : MemResOK Target.x86_64_linux unitT := by
   intro d hd b _ _
   simp only [unitT, unitOf, List.mem_singleton] at hd

@@ -17,13 +17,19 @@ check); the lowered return copies it there (Lc's `copy`, which asks
 `NoVolHit` of the destination).
 
 `InArgs.mem` asks that the object have no volatile bit where the
-pointer resolves, in the memory of the call in. A pointer resolves to
-positions that do not depend on the memory, for an access of some bytes
-(`ResPos`, `resPos_of_resolve`), and a block's volatile bits depend only
-on its declared type and size (`tySize`), so the fact carries over every
-memory growth (`NVBack`, `ResDestOK.back`). `ResDests` states it of
-every activation of a state; it is part of `InvAt` (`Rel.lean`), kept by
-every step (`resDests_step`, `DesigStep.lean`).
+pointer resolves, in the memory of the call in. `ResDestOK` states it
+of every potential position of the pointer (`ResPos`), which does not
+depend on the memory: a dead `.blk` pointer has one too, and the block
+record there still falls under the condition. A resolution of a
+positive number of bytes, when it succeeds, selects such a position
+(`resPos_of_resolve`). A block's volatile bits depend only on its
+declared type and size (`tySize`), so the fact carries over every
+memory growth by blocks with no volatile bit (`NVBack`,
+`ResDestOK.back`). `ResDests` states it of every activation of a state;
+it is part of `InvAt` (`Rel.lean`), kept by every step under the Lower
+hypotheses (`resDests_step`, `DesigStep.lean`, from `ObjsNoVol` and
+`InvAt`: a raw C step can allocate a volatile local, which
+`memGrow_step` excludes).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -75,9 +81,11 @@ theorem volBits_congr {blk blk' : C.Block} (h : tySize blk' = tySize blk) (off n
   unfold C.Block.VolBits
   simp only [volatileAt_congr h]
 
-/-- The activation's result object, if it has one, has no volatile bit
-at a position its pointer resolves to (`ResPos`), over the bytes of the
-function's result type (`objSize`), in memory `m`. -/
+/-- The activation's result object, if it has one, has no volatile bit,
+over the bytes of the function's result type (`objSize`), in memory `m`,
+at any potential position of its pointer (`ResPos`, whether or not the
+pointer resolves there now; a successful resolution of a positive
+number of bytes selects one, `resPos_of_resolve`). -/
 def ResDestOK (L : Linked) (m : C.Mem) (a : C.Act) : Prop :=
   ∀ p, a.resDest = some p → ∀ n, objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n →
     ∀ b off, ResPos p b off → ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)

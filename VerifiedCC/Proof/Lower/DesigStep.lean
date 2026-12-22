@@ -233,10 +233,13 @@ theorem volSyms_step (hV : ObjsNoVol ps)
   exact (hg m hm).back hk
 
 /-- **The activations' result objects along every C step**
-(`ResDests`): the memory grows by blocks with no volatile bit
+(`ResDests`), under the Lower hypotheses `ObjsNoVol` and `InvAt` (a raw
+C step can allocate a volatile local; `memGrow_step` uses them to
+exclude it): the memory grows by blocks with no volatile bit
 (`memGrow_step`, `ResDests.back`), the activations keep their result
 objects, units and definitions, and the one a call in starts finds none
-where its result pointer resolves (`resDestOK_startIn`). -/
+at the potential positions of its result pointer
+(`resDestOK_startIn`). -/
 theorem resDests_step (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
     ∀ m', memOf s' = some m' → ResDests (srcL ps) m' s' := by

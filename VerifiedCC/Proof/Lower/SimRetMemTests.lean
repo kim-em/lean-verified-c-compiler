@@ -8,12 +8,14 @@ import VerifiedCC.C.SemTestsRetMemShare
 /-!
 # Tests: the last window of a return of a result in memory
 
-The return of `s` of `SemTestsRetMem`, 24 zero bytes into the
-environment's object at 4096 (`SemTestsRetMemShare.retOutMem_room`), at
-the last window of the simulation (`RetWin.ret`): C holds the aggregate
+A synthetic return state built on the activation and memory fixture of
+`s` of `SemTestsRetMem` (whose body is a synthetic `.ret none`; the
+state is made by hand, as in `SemTestsRetMemShare.retOutMem_room`),
+returning 24 zero bytes into the environment's object at 4096, at the
+last window of the simulation (`RetWin.ret`): C holds the aggregate
 `.ret (.agg zeros)` in `mGood`, before its store, and `Lc` holds the
-object's address `.ret (.ptr pRes)` in `mSt`, after the `copy` and the
-exposure. The premises are satisfiable and are not `UnitsAt`'s (whose
+object's address `.ret (.ptr pRes)` in `mSt`, the memory after the
+store and the (identity) exposure. The premises are satisfiable and are not `UnitsAt`'s (whose
 `noSret` excludes this return today): the transition is checked apart
 from the re-establishment of `InvAt`.
 

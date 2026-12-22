@@ -20,8 +20,9 @@ gone wrong, or C is stuck, or `Lc` has a step.
 and, each at the flag `fl` of the lowering (`MSAt`, `RetsOKAt fl`,
 `RelAt`, `ExprFactsAt fl`):
 * a returning activation: C goes wrong silently, or C is stuck, or `Lc`
-  steps: with no result object (`ret_progress`), with one at its
-  closing `}` (`.void`, `retMissing_progress`), and at the last window
+  steps: with no result object (`ret_progress`), with one and the value
+  `.void` (`MSAt.ret`'s condition; in supported typed source, a fall
+  through the closing `}`; `retMissing_progress`), and at the last window
   of the return of a result in memory (`RetWin.ret`,
   `retMemRet_progress`); at the two earlier windows `Lc`'s statement
   steps (`lc_stmt_step`);
@@ -195,8 +196,10 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
           rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (h.ext _)
   · exact .inr ⟨_, _, .retOutUB hn hr⟩
 
-/-- A returning activation with a result object, related by `MSAt.ret`:
-it reached its closing `}` (`.void`), C goes wrong silently
+/-- A returning activation with a result object, related by `MSAt.ret`,
+whose value is then `.void` (the relation's condition; in supported
+typed source it comes from falling through the closing `}`): C goes
+wrong silently
 (`retNoreturnUB`, `retOutMemMissingShareUB`), or `Lc` returns any bits
 at the pointer result type (`ToAbiRet.missing`), after the closure and
 with a snapshot C's would have (`retOutMemMissing`). -/

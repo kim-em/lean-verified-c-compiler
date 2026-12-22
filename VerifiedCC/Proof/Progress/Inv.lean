@@ -577,12 +577,15 @@ def AutoNoVol (T : Target) (P : Program) : Prop :=
 memory (`C.retInMem`) at the target `t`: a result type laid out
 (`LaidOut`), of a size and an alignment, with no volatile part in any
 non-volatile qualified version of it (`VolIn`), and satisfying the type
-predicate `Slice.copyTyOk` (at `Slice.copyOk`'s fuel; `copyOk` also
-checks `compOk` and sizes, which this does not ask). Their return
-(`Step.retOutMem`) and the lvalue conversion of `return x;`
-(`Red.loadAgg`) need the first four. The last is not C's: the Lower
-proof needs it to show that the padding mask of `Lc`'s `copy` zeroes
-exactly the padding bytes, so the copy is a C `PadStore`
+predicate `Slice.copyTyOk` (at `Slice.copyOk`'s fuel). `copyTyOk`
+itself bounds each structure it checks by `maxCopySize` and asks its
+members' storage sizes; `MemResOK` omits only `copyOk`'s separate
+`compOk` and `compSize` conjuncts. C's return (`Step.retOutMem`) uses
+the size, the alignment and, through `PadStore`, the layout; the lvalue
+conversion of `return x;` (`Red.loadAgg`) checks the source's
+volatility, which the `VolIn` fact settles. `copyTyOk` is not C's: the
+Lower proof needs it to show that the padding mask of `Lc`'s `copy`
+zeroes exactly the padding bytes, so the copy is a C `PadStore`
 (`Frontend.padB_iff`). All are `UnitsAt.memRes`. -/
 def MemResOK (t : Target) (P : Program) : Prop :=
   ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem t P.composites d.type.ret.ty = true →

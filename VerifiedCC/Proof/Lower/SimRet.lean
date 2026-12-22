@@ -24,10 +24,13 @@ the C semantics' steps, in the terms of the overall relation
   passes it at the lowered one (`toAbiRetAt_lc`, `toAbiRetAt_c`), when
   the two types are related (`RetsOKAt fl`: the first slice has no
   function returning a function pointer; a hypothesis here, which holds
-  of every list of units, `retsOKAt`); with a result object, these are
-  the returns that reached the closing `}` (`.void`): C returns any
-  bits without storing (`retOutMemMissing`), as `Lc` does at the
-  pointer result type (`ToAbiRet.missing`).
+  of every list of units, `retsOKAt`); with a result object, the value
+  is `.void` (`MSAt.ret`'s condition; in supported typed source it comes
+  from falling through the closing `}`, C17 6.8.6.4p1 excluding a bare
+  `return;` there and 6.9.1p12 making the caller's use of the missing
+  result undefined): C returns any bits without storing
+  (`retOutMemMissing`), as `Lc` does at the pointer result type
+  (`ToAbiRet.missing`).
 
 These are the returns where C and `Lc` hold the same value (`MSAt.ret`);
 `ret_step` collects them. The return of a result in memory, where C
@@ -190,8 +193,9 @@ theorem InvAt.retNone {vo : Bool} {v k a stk m} (hinv : InvAt fl vo ps (.ret v k
   · exact h
   · rw [hd] at hs; cases hs
 
-/-- **Returning to the environment.** With a result object, the
-activation reached its closing `}` (`MSAt.ret`): C returns any INTEGER
+/-- **Returning to the environment.** With a result object, the value
+is `.void` (`MSAt.ret`'s condition; in supported typed source, a fall
+through the closing `}`): C returns any INTEGER
 bits (`retOutMemMissing`), as `Lc` returns at the pointer result type
 (`ToAbiRet.missing`). -/
 theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ sn}
@@ -241,8 +245,9 @@ theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
 
 /-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
 cannot either, and goes wrong. With a result object there is no such
-value: the activation reached its closing `}` (`MSAt.ret`), and `Lc`
-returns any bits at the pointer result type (`ToAbiRet.missing`). -/
+value: the value is `.void` (`MSAt.ret`'s condition; in supported typed
+source, a fall through the closing `}`), and `Lc` returns any bits at
+the pointer result type (`ToAbiRet.missing`). -/
 theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
