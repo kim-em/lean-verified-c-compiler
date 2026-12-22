@@ -3095,7 +3095,7 @@ destination's padding through a character type is defined. Indeterminate member 
   automatic, non-volatile object of the function of exactly the result
   type, a parameter included. It will refuse a return of any other
   expression, a completeness limit (issue #1359).
-* <a id="c17-PRNUM-1"></a>**The resource fallback of a result returned
+* <a id="c17-1445-1"></a>**The resource fallback of a result returned
   in memory to the environment (`Step.retOutMemShareUB`; restriction
   1 (b), issue #309; Quake Q5 PR C1b-ii-b).** `Step.retOutMem` stores the
   result, exposes the stored pointer fragments (`Mem.ExposeFrags`),
@@ -3108,7 +3108,12 @@ destination's padding through a character type is defined. Indeterminate member 
   every exposure it may take is one the source semantics has an outcome
   for. Both cases are restriction 1 (b) only: while the memory after the
   store has a bounded consistent placement (`Mem.Consistent`,
-  `Mem.Bounded`), every exposure leads to a conversion and a closure,
+  `Mem.Bounded`), every exposure leads to a conversion and a closure
+  (given `MInv` and the freed scopes' blocks live and distinct, which
+  the progress invariant gives, `Progress.SInvAt` through
+  `Progress.MemOKAt`'s `MInv` and `Progress.ScopesOK`; and a result of
+  positive size, which the progress proof establishes (Quake Q5 PR
+  C1b-ii-b 2c-ii-b) from `retInMem`'s `16 < d.size`),
   since each reveal can take its block's address in that placement and
   keeps it, so the fallback does not apply
   (`SemTestsRetMemShare.shareUB_needs_exhaustion`); a return with room

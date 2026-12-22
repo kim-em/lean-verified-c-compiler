@@ -16,7 +16,7 @@ object (`Mem.StoreAgg`), exposes the stored pointer fragments
 what the environment can reach (`Mem.ExposeClosure`). Its fallback
 `Step.retOutMemShareUB` is undefined where no exposure leads to a
 conversion and a closure, or where some exposure leads to none
-(restriction 1 (b), issue #309; docs/C-SEMANTICS.md, `c17-PRNUM-1`).
+(restriction 1 (b), issue #309; docs/C-SEMANTICS.md, `c17-1445-1`).
 
 * **The fallback needs the address space to have run out**
   (`shareUB_needs_exhaustion`): while the memory after the store has a
