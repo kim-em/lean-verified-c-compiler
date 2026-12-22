@@ -17,14 +17,16 @@ output call of one text (`Libc.OutResp`, the premise `hresp` of
 
 * `printf` of a format of literal bytes only, with no further argument:
   the format itself (`printf_lits_resp`), the success result its length
-  as a 32-bit word, which is a non-negative `int` when the length is
-  below 2^31 (`printf_ok`; `PrintfOK` bounds it);
+  encoded as a 32-bit word (`BitVec.ofNat 32`), whose sign bit is set
+  from length 2^31; it is a non-negative `int` (`printf_ok`) given the
+  bound below 2^31 that the caller takes from `PrintfOK`;
 * `puts` of a string: the string and a newline (`puts_resp`);
 * `fputs` of a string to `stdout`: the string, with the stream argument
   `stdout`'s value (`fputs_resp`).
 
-The results' signs are those `Common.reportsError` reads (`*_ok`,
-`*_bad`).
+The results' signs are those `Common.reportsError` reads: `printf_ok`
+for `printf`'s count, `eof_msb` and `eof_bad` for `EOF`. The `puts` and
+`fputs` response predicates already give the signs of their results.
 -/
 
 namespace VerifiedCC.Logic
@@ -45,8 +47,9 @@ theorem OutResp.mono {R R' : Nat → Prop} {ok bad : BitVec 32 → Prop} {text :
 
 /-- **`printf` of a format of literal bytes** (no `%`, ASCII), with no
 other argument: an output call of the format, with reads of it and, in a
-world with `fputs`, of `stdout`; the result the format's length, or
-negative after a prefix. -/
+world with `fputs`, of `stdout`; the result the format's length encoded
+as a 32-bit word (`printf_ok` needs the bound from `PrintfOK` to read it
+as non-negative), or negative after a prefix. -/
 theorem printf_lits_resp {so : Option Nat} {std hl hist} {V₀ V : SharedView} {ev : Event} {fp : BitVec 64}
     {f : List (BitVec 8)} (huniq : ∀ f', Libc.BytesAt V₀ fp.toNat f' → f' = f) (hlit : ∀ x ∈ f, Libc.Fmt.LitByte x)
     (h : (Libc.printf so).allowed std hl [.mk 64 fp] hist V₀ V ev) :

@@ -130,8 +130,9 @@ end
 
 /-- **A call of a function of the environment, ready with the argument
 `x`** (module documentation): with its preconditions (`hpre`) and a
-first outcome of the call (`hex`, which needs a placement of the
-argument's block), every execution makes the call and reaches the wait
+first outcome of the call (`hex`, a witness of a legal call of the
+environment, with the argument's ABI conversion and sharing, and a
+placement where the argument needs one), every execution makes the call and reaches the wait
 the continuation `hk` gives for every outcome. -/
 theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef}
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} {fty : FunType} {gen : Bool}

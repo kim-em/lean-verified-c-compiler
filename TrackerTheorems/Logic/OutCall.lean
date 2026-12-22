@@ -9,7 +9,9 @@ import TrackerTheorems.Run
 # A pending output call, in the open semantics
 
 From the waiting state of a pending output call (`printf`, `puts`,
-`fputs`), each step of an execution idles, breaks the contract, makes a
+`fputs`), in a closed memory whose admitted reads are settled
+(`ReadsSettled`) and with no `_Noreturn` declaration of the function
+linked (`hnr`), each step of an execution idles, breaks the contract, makes a
 partial response (`envStep`), extending the call's history, or returns
 (`reach_outWait`): the derivation covers idling for ever and a breach,
 and gives the continuation for each return the semantics takes. The partial
@@ -48,7 +50,9 @@ theorem AllSteps.eq {hist : List Event} (h : AllSteps hist) : ∃ steps : List (
 the waiting states `W` and the invariant `P` of the trace, from the
 history `hist` and the trace `log`, a derivation to the continuation
 `hk` gives, for every return the contract allows after every sequence
-of partial responses it allows. -/
+of partial responses it allows whose value decodes (`OfAbiRet`) and
+plugs into the caller (`PlugRet`): the derivation follows the returns
+the semantics can take. -/
 theorem reach_outWait {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q : State × List Event → Prop}
     {f : String} {args : List AbiVal} {rt : QualType} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
     {stk : List Frame} {m : Mem} {R : Nat → Prop} {log₀ : List Event} (μ : List Event → Nat)

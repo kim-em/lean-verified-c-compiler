@@ -10,22 +10,27 @@ import VerifiedCCSpec.C.Libc.Stdio
 
 The steps of the waiting state of a pending call whose contract admits
 only the responses of an output call (`printf`, `puts`, `fputs`:
-`Libc.OutResp`, an `envStep` or an `extRet`): the environment idles,
+`Libc.OutResp`, an `envStep` or an `extRet`), in a closed memory whose
+admitted reads are settled and with no `_Noreturn` declaration of the
+function linked (the premises of `step_outWait`): the environment idles,
 breaks its contract, makes a partial response (`envStep`), the call
 staying pending with the response in its history, or returns
 (`step_outWait`).
 
 A response's operations are outputs and reads (`Libc.OutOps`) of the
-addresses `R` the contract admits. A read of a fragment of a live
-pointer reveals and exposes the pointer's block, and a read of a
-fragment of a dead one reveals its address (`Mem.RevealDead`), without
-exposing it; either may change the memory or have no placement
+addresses `R` the contract admits. A read of a fragment exposes the normalized pointer
+(`Mem.ExposeFrags`): a live block pointer's block is revealed and
+exposed (`Mem.PtrToInt`, which leaves an address such as `.addr 0`
+alone); a non-live one is judged by `Mem.RevealDead`, which may record
+the address of a dead block without exposing it, or leave the memory
+as it was (`RevealDead.other`, for instance an unresolved `.amb`). The
+revealing constructors may change the memory or have no placement
 (`Step.envPlaceUB`). The read-specific placement premise of
 docs/design/TRACKER-THEOREMS.md section 10.2 is `ReadsSettled`: every
 shared byte at an address of `R` is no fragment, or a fragment of a
 pointer whose blocks already have addresses and, if alive, are exposed
 (as `stdout`'s stream pointer may be at startup). `NoFragsAt`, no
-fragment at all, is a sufficient condition. With it, in a closed memory
+fragment at all, is a sufficient condition. With `ReadsSettled`, in a closed memory
 (`Mem.EnvClosed`), the operations leave the memory as it was
 (`envOps_outOps`), and no response reaches the placement fallback
 (`not_placeFail_outOps`). `Mem.EnvClosed` at the yield is not enough
@@ -123,7 +128,7 @@ theorem exposeFrags_single_eq {m m₁ : Mem} {x : AByte} (hx : SettledByte m x) 
   | other _ h => cases h; rfl
 
 /-- **The fragments of a settled byte can be exposed**, where a live
-one points inside its block (`Mem.FragsInBlock`, the premise of
+one points within or one past its block (`Mem.FragsInBlock`, the premise of
 `EnvPlaceFail.readExpose`). -/
 theorem exposeFrags_settled_exists {m : Mem} {x : AByte} (hx : SettledByte m x) (hin : m.FragsInBlock [x]) :
     ∃ m₁, m.ExposeFrags [x] m₁ := by
@@ -176,8 +181,10 @@ theorem readOK_eq {m m' : Mem} {R : Nat → Prop} {a : Nat} {v : BitVec 8} (hcl 
   have := exposeFrags_single_eq (hnf a b blk base ha hsh) hf; subst this
   exact exposeClosure_nil_eq hcl hc
 
-/-- **An output call's operations leave the memory as it was**, where
-every byte they may read is settled. -/
+/-- **An output call's operations leave the memory as it was**, in a
+closed memory (`Mem.EnvClosed`: otherwise the closure of a read may
+share a reachable private block) where every byte they may read is
+settled. -/
 theorem envOps_outOps {A R : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (hcl : m.EnvClosed)
     (hnf : ReadsSettled m R) (hops : Libc.OutOps R ops) (h : m.EnvOps A ops m') : m' = m := by
   induction ops generalizing m with
@@ -192,7 +199,9 @@ theorem envOps_outOps {A R : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (hcl 
         exact ih hcl hnf hops' h
 
 /-- **An output call's operations never reach the placement fallback**
-(`Step.envPlaceUB`), where every byte they may read is settled. -/
+(`Step.envPlaceUB`), in a closed memory (`Mem.EnvClosed`: otherwise
+the closure of a read may need a placement it lacks) where every byte
+they may read is settled. -/
 theorem not_placeFail_outOps {A R : Nat → Prop} {m : Mem} {ops : List EnvOp} (hcl : m.EnvClosed)
     (hnf : ReadsSettled m R) (hops : Libc.OutOps R ops) : ¬ m.EnvPlaceFail A ops := by
   intro hf
@@ -228,8 +237,8 @@ theorem envRespOps_erase (ev : Event) : envRespOps ev.erase = envRespOps ev := b
 
 /-- **The steps of a pending output call** (module documentation), its
 contract admitting only `IsResp` responses (`hshape`), whose operations
-are `Libc.OutOps R` (`hreads`), in a closed memory with no fragment at
-`R` (`NoFragsAt`), and with no `_Noreturn` declaration of the function
+are `Libc.OutOps R` (`hreads`), in a closed memory whose bytes at `R`
+are settled (`ReadsSettled`), and with no `_Noreturn` declaration of the function
 linked (`hnr`, `Step.extRetNoreturnUB`, C17 6.7.4p8). -/
 theorem step_outWait {L : Linked} {E : EnvSpec} {log : List Event} {f : String} {args : List AbiVal}
     {hist : List Event} {rt : QualType} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}

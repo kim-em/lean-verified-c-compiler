@@ -16,7 +16,8 @@ takes (`reach_printfWait` for a format of literal bytes,
 covered by the derivation. The continuation gets the call's responses
 as one output call of its text (`Libc.OutResp`), which
 `Common.seg_of_outResp` turns into a one-call segment, after
-`printf_ok` bounds `printf`'s count. While it waits the memory `M` is
+`printf_ok` reads `printf`'s count as non-negative, given the bound the
+caller takes from `PrintfOK`. While it waits the memory `M` is
 the one the call handed over, its definition bound and its view pushed
 (`Mem.bindExt`, `Mem.pushView`: neither changes what the environment
 reaches); the call resumes in `M.popView`.
@@ -131,8 +132,8 @@ theorem reach_putsWait {so : Option Nat} {sa : BitVec 64} {s : List (BitVec 8)}
 
 /-- **Waiting in `fputs`** of the string `s` at `sa` to the stream `fa`
 (`stdout`'s value in the handoff view `M.lastView`, `Libc.WordAt`, for
-every response the contract allows), with the contract installed at
-the home unit and type `fty`. -/
+every response the contract allows), with the contract's optional home
+unit and type `fty` (`none` for the bare `Libc.fputs so`). -/
 theorem reach_fputsWait {so : Nat} {sa fa : BitVec 64} {s : List (BitVec 8)} {fty : Option (Nat × FunType)}
     (hE : E.contract "fputs" = { Libc.fputs so with type := fty })
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "fputs"⟩, d.2.noreturn = true)

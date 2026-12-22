@@ -24,9 +24,9 @@ call of `putchar` (the environment idling), since a silent step at the
 top level does not exist and every step adds at most one event.
 
 In any world `W` (`outcome_of_reachAt`): the waiting states are at the
-top level (`TopAt`) or in a pending call of a function of `W.libc`
-(`CallW`, the trace ending inside that call, after its partial
-responses), and the derivation ends at `W`'s run (`DoneAt`); every
+top level (`TopAt`) or pending (`CallW`: the state waits in a pending
+call, and the trace ends inside a call of a function of `W.libc`, after
+its partial responses; the two are not tied to the same call), and the derivation ends at `W`'s run (`DoneAt`); every
 behaviour then has the outcome `Common.Outcome W out`. The `putchar`
 form is its corollary.
 -/
@@ -67,7 +67,8 @@ def CallW (W : World) (c : State × List Event) : Prop :=
   (∃ f args hist rt e c' k a stk m, c.1 = .wait (.pending f args hist rt e c' k a :: stk) m) ∧ Pending W c.2
 
 /-- The waiting states of a derivation in the world `W`: at the top
-level, or in a pending call of `W.libc`. -/
+level, or pending (`CallW`: the trace, not the frame, is checked
+against `W.libc`). -/
 def WaitAt (W : World) (c : State × List Event) : Prop := CallW W c ∨ TopAt out W c
 
 /-- The end of the run in the world `W`. -/
@@ -159,7 +160,8 @@ theorem callW_step {W : World} {c : State × List Event} (h : CallW W c) : (open
 
 /-- **The behaviours of a derivation of the run, in any world**: from
 the start, with the empty trace, a derivation whose waiting states are
-at the top level or in a pending call of `W.libc` (`WaitAt`), keeping a
+at the top level or pending with the trace inside a call of `W.libc`
+(`WaitAt`), keeping a
 prefix of `W`'s run, and ending at its end (`DoneAt`), gives no
 undefined behaviour, and every behaviour has the outcome
 `Outcome W out`. -/

@@ -16,8 +16,10 @@ Lemmas tying `Libc.Fmt` (the contract's format subset and its rendering,
   `toString` of it (`body_d`, `body_ld`, `body_u`, `body_lu`);
 * the width pads on the left with spaces to at least the width
   (`pad_some`, `length_pad`);
-* a format of ASCII bytes with no `%` is its own literal pieces
-  (`parse_lits`), and renders as itself (`render_lits`); with a `%s`,
+* a supplied byte list of ASCII bytes with no `%` (zero included: the
+  parser works on the bytes it is given, and at a call the bytes before
+  the terminator come from `BytesAt` or `StrIn`) is its own literal
+  pieces (`parse_lits`), and renders as itself (`render_lits`); with a `%s`,
   the string's bytes are written in its place (`render_s`).
 
 The bytes of a Lean string of ASCII characters are `bytes`.
@@ -79,7 +81,9 @@ theorem pad_of_le {w : Nat} {t : List (BitVec 8)} (h : w ≤ t.length) : pad (so
 /-- A byte that is no `%` and is ASCII. -/
 def LitByte (x : BitVec 8) : Prop := x ≠ b '%' ∧ x.toNat < 0x80
 
-/-- **A format of ASCII bytes with no `%` is its literal pieces.** -/
+/-- **A supplied byte list of ASCII bytes with no `%` is its literal
+pieces.** It may contain zero: the C format string is the bytes before
+the terminator, which `BytesAt` or `StrIn` gives at a call. -/
 theorem parse_lits {f : List (BitVec 8)} (h : ∀ x ∈ f, LitByte x) : parse f = some (f.map .lit) := by
   unfold parse
   induction f with
