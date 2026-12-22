@@ -7,6 +7,13 @@
 #include <stdio.h>
 
 int main(void) {
+#ifdef HELLO_REPEAT
+  /* bench/run.py's bench-sized build: HELLO_REPEAT repetitions. */
+  for (long rep = 0; rep < HELLO_REPEAT; rep++) {
+#endif
   printf("hello, world\n");
+#ifdef HELLO_REPEAT
+  }
+#endif
   return 0;
 }
