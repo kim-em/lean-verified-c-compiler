@@ -294,7 +294,7 @@ theorem cellVal_reveal {m m' : Mem} {b a : Nat} (h : m.Reveal b m' a) (b' : Bloc
 theorem cellVal_revealDead {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') (b' : BlockId) (n : Nat) (s : Bool)
     (al : Nat) : cellVal m' b' n s al = cellVal m b' n s al := by
   cases h with
-  | @fresh b _ _ _ hb _ _ _ =>
+  | @fresh b _ _ _ _ hb _ _ _ =>
     by_cases hbb : b' = b
     · subst hbb; simp [cellVal, Mem.update, hb, CellOK, blockConstFree, blockVolFree, Mem.getBytes]
     · simp [cellVal, Mem.update, hbb]
@@ -561,7 +561,7 @@ theorem shapeOf_reveal {m m' : Mem} {b a : Nat} (h : m.Reveal b m' a) (b' : Bloc
 theorem shapeOf_revealDead {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') (b' : BlockId) :
     shapeOf m' b' = shapeOf m b' := by
   cases h with
-  | @fresh b _ _ _ hb _ _ _ =>
+  | @fresh b _ _ _ _ hb _ _ _ =>
     by_cases hbb : b' = b
     · subst hbb; simp [shapeOf, Mem.update, hb, blockShape]
     · simp [shapeOf, Mem.update, hbb]
@@ -678,7 +678,7 @@ theorem cellAt_revealDead {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') {b : Bl
     (hc : CellAt m b n al) : CellAt m' b n al := by
   obtain ⟨blk, hb, hok⟩ := hc
   cases h with
-  | @fresh b₀ _ _ a hb' _ _ _ =>
+  | @fresh b₀ _ _ _ a hb' _ _ _ =>
     by_cases hbb : b = b₀
     · subst hbb; rw [hb] at hb'; cases hb'
       exact ⟨{ blk with addr := some a }, by simp [Mem.update], by simpa [CellOK, blockConstFree, blockVolFree] using hok⟩
