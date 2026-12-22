@@ -132,7 +132,7 @@ theorem internal_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
 
 /-- **Returning into a caller of the units.** -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem retInternal_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesInt EM)
+theorem retInternal_step (hU : Progress.UnitsAt fl false (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesInt EM)
     {i v k a stk m K a' dst K' a'' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m))
     (hinv : InvAt fl false ps (.ret v k a stk m)) :
@@ -165,7 +165,7 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
 
 /-- **Returning to the environment.** -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ sn}
+theorem retOut_step (hU : Progress.UnitsAt fl false (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ sn}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
@@ -209,7 +209,7 @@ theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk'
 /-- **Returns.** Every step of a matching returning `Lc` state is
 matched. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem ret_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
+theorem ret_step (hU : Progress.UnitsAt fl false (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
     {i v k a stk m K a' stk' m' l t'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') : MatchedAt EM ps us fl E log (.ret v k a stk m) l t' := by

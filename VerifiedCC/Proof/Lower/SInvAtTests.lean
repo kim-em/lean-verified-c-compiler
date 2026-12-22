@@ -22,7 +22,9 @@ but not `TypedAt false`:
 - every C step from a waiting state with `SInvAt true` keeps it
   (`SInvAt.step`), a call in to `f` among them;
 - the start of `f`'s body has the statement facts at `true`
-  (`GoodSAt true`) and has no `SInv` at `false`;
+  (`GoodSAt true`) and has no `SInv` at `false`; entering a function of
+  the unit, and the body of any activation of it, have the facts at
+  `vol := true` too (`enter_fun`, `body_good`);
 - the floating constant `1.0` has the expression facts (`GE.floatConst`),
   and `f`'s returning state has `SInvAt true`;
 - a `double` crosses the ABI boundary at `true` (`AbiTyRAt true`,
@@ -51,10 +53,17 @@ namespace VerifiedCC.Proof.Lower.SInvAtTests
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower VerifiedCC.Proof.Lower.TInvTests
 open VerifiedCC.IR VerifiedCC.IR.Lc.LowerTests VerifiedCC.Sem
 
-/-- `dblUnit` has the progress invariant's facts of the units at `true`. -/
-theorem dblUnit_unitsAt : Progress.UnitsAt true (srcL [dblUnit]) where
+/-- `dblUnit` is typed at `vol := true` too (it has no volatile lvalue). -/
+theorem dblUnit_typedV : ∀ P ∈ [dblUnit], Typed.checkAt true P false true = true := by
+  intro P hP
+  simp only [List.mem_singleton] at hP; subst hP
+  decide +kernel
+
+/-- `dblUnit` has the progress invariant's facts of the units at `true`,
+at either flag `vo`. -/
+theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt true vo (srcL [dblUnit]) where
   target := rfl
-  typed := dblUnit_typedAt
+  typed := by cases vo <;> first | exact dblUnit_typedAt | exact dblUnit_typedV
   scope := by
     intro P hP
     simp only [List.mem_singleton] at hP; subst hP
@@ -67,6 +76,20 @@ theorem dblUnit_unitsAt : Progress.UnitsAt true (srcL [dblUnit]) where
     subst hd'
     simp only [dblFn, Option.some.injEq] at hb; subst hb
     simp [jumpBody] at hp
+  incomingTy := by
+    intro P hP d hd b hb p hp
+    simp only [List.mem_singleton] at hP; subst hP
+    have hd' : d = dblFn := by simpa [dblUnit] using hd
+    subst hd'
+    simp only [dblFn, Option.some.injEq] at hb; subst hb
+    simp [jumpBody] at hp
+  noVolObj := by
+    intro P hP d hd b hb v hv
+    simp only [List.mem_singleton] at hP; subst hP
+    have hd' : d = dblFn := by simpa [dblUnit] using hd
+    subst hd'
+    simp only [dblFn, Option.some.injEq] at hb; subst hb
+    simp [jumpBody] at hv
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
@@ -91,6 +114,24 @@ example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
 /-- The start of `f`'s body has the statement facts at `true`. -/
 example {vo : Bool} : Progress.GoodSAt true vo dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
   cases vo <;> (unfold Progress.GoodSAt; decide +kernel)
+
+/-- **Entering a function of `dblUnit` at `vol := true`**: the start of
+its body has `SInvAt true true` (`enter_fun`, generic in `vo` since
+c-2a-iii-2b-1, through `UnitsAt true true`). -/
+example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : (srcL [dblUnit]).funDefIn u sym = some (d, body)) {m m' : C.Mem} {stk : List C.Frame}
+    {vs : List C.Val} {a' : C.Act} {bs : List C.BlockId}
+    (hm : Progress.MemOKAt true true (srcL [dblUnit]) m [] stk)
+    (hb : C.BindParams (srcL [dblUnit]) (C.Act.start u d body) m body.params.toList vs a' m' bs) :
+    Progress.SInvAt true true (srcL [dblUnit]) (.stmt body.body (.endBlock bs .stop) a' stk m') :=
+  Progress.enter_fun dblUnit_unitsAt hdef hm hb
+
+/-- **The body of any activation of `dblUnit`** has the statement facts at
+`vol := true` (`body_good`, which a `goto` needs). -/
+example {a : C.Act} {m : C.Mem} (hact : Progress.ActOK (srcL [dblUnit]) a m)
+    (hP : (srcL [dblUnit]).units[a.unit]? = some dblUnit) :
+    Progress.GoodSAt true true dblUnit a (Progress.pnames a.body) a.body.body :=
+  (Progress.body_good dblUnit_unitsAt hact hP).1
 
 /-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
 example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)

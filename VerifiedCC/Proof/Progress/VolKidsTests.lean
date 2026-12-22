@@ -145,4 +145,22 @@ theorem ptr_store_redex :
   (show VolOK T (.assign qv nullp) vptrTy from ⟨rfl, rfl, rfl, fun h => h.elim⟩).volRedex
     ⟨IsLv.loc, trivial⟩ (by simp [RExpr.done])
 
+/-! ### A pointee with a typedef spelling
+
+`VolOK` compares the node's type and the lvalue's as slice types
+(`sliceV?`), as `Typed` does at `vol := true`: the load of an
+`myint *volatile` (`typedef int myint;`), whose result type is written
+`int *`, is a volatile access, though the two `CType`s differ in the
+pointee's spelling. -/
+
+/-- `int`, written `myint`. -/
+def myintTy : QualType := .mk (.int .int) {} (some "myint")
+/-- `myint *volatile`, and the local `x` at that type. -/
+def qvN : Ast.Expr := .mk (.var (.local "x")) (.mk (.pointer myintTy) { volatile := true } none) .lvalue default
+
+theorem named_load_volOK :
+    VolOK T (.conv .lvalue qvN false false []) (.mk (.pointer intTy) {} none) ∧
+      (QualType.mk (.pointer intTy) {} none).ty ≠ qvN.ty.ty :=
+  ⟨⟨rfl, by decide, rfl, fun h => h.elim⟩, by decide⟩
+
 end VerifiedCC.Proof.Progress.VolKidsTests

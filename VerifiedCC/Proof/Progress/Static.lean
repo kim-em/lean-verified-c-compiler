@@ -59,6 +59,41 @@ theorem ctype_slice {t : CType} {τ : Slice.Ty} (h : Slice.CType.slice? t = some
     exact .inr ⟨q, σ, rfl, h.symm⟩
   · cases h
 
+/-! ### The shapes of `sliceV?` (volatile part (c), c-2a-iii)
+
+`Slice.QualType.sliceV?` has the shapes `slice?` has: an integer kind of
+the slice or a pointer (as `Lower.sliceV_ty` and `Lower.ctype_sliceV`,
+which `Proof/Lower/SliceV.lean` states without this file's imports). -/
+
+theorem sliceV_tyP {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceV? q = some τ) :
+    ∃ t qs w, q = .mk t qs w ∧ Slice.CType.sliceV? t = some τ := by
+  obtain ⟨t, qs, w⟩ := q
+  simp only [Slice.QualType.sliceV?] at h
+  split at h
+  · exact ⟨t, qs, w, rfl, h⟩
+  · cases h
+
+theorem ctype_sliceVP {t : CType} {τ : Slice.Ty} (h : Slice.CType.sliceV? t = some τ) :
+    (∃ k, Slice.intKindOk k = true ∧ t = .int k ∧ τ = .int k) ∨ ∃ q τ', t = .pointer q ∧ τ = .ptr τ' := by
+  unfold Slice.CType.sliceV? at h
+  split at h
+  · rename_i k
+    split at h
+    · cases h; exact .inl ⟨k, by assumption, rfl, rfl⟩
+    · cases h
+  · split at h
+    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+    · cases h
+  · split at h
+    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+    · cases h
+  · rcases ctype_slice h with ⟨_, -, h', -⟩ | ⟨_, τ', h', rfl⟩
+    · cases h'
+    · exact .inr ⟨_, τ', h', rfl⟩
+  · obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨_, σ, rfl, h.symm⟩
+  · cases h
+
 theorem scalar_access {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
     q.quals.volatile = false ∧ (accessOf Target.x86_64_linux q).isSome = true := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
@@ -348,49 +383,105 @@ theorem argList_noAbiAt {X : Typed.Ctx} : ∀ {fl : Bool} {es : List Ast.Expr} {
   | fl, [], _ :: _, h, _, _ => by cases fl <;> simp [Typed.argList] at h
   | fl, _ :: _, [], h, _, _ => by cases fl <;> simp [Typed.argList] at h
 
+/-! ### Slice types at the flag `vo` of volatile lvalues
+
+`Slice.QualType.sliceAt? vo`: `slice?`, or at `true`, `sliceV?`, which
+admits `volatile` at every level; both are integer kinds of the slice
+or pointers (`sliceAt_tyCases`). -/
+
+theorem sliceAt_tyCases {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    (∃ k, Slice.intKindOk k = true ∧ q.ty = .int k) ∨ ∃ q', q.ty = .pointer q' := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  cases vo
+  · obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+    rcases ctype_slice ht with ⟨k, hk, rfl, -⟩ | ⟨q', τ', rfl, -⟩
+    · exact .inl ⟨k, hk, rfl⟩
+    · exact .inr ⟨q', rfl⟩
+  · obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_tyP hτ
+    rcases ctype_sliceVP ht with ⟨k, hk, rfl, -⟩ | ⟨q', τ', rfl, -⟩
+    · exact .inl ⟨k, hk, rfl⟩
+    · exact .inr ⟨q', rfl⟩
+
+theorem sliceAt_notFlt {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    isFltTy q.ty = false := by
+  rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> rfl
+
+theorem sliceAt_noAbi {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    noAbiTy Target.x86_64_linux q.ty = false :=
+  noAbiTy_false (sliceAt_notFlt h)
+
+theorem sliceAt_notCompNA {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    ∀ c, q.ty.nonAtomic ≠ .composite c := by
+  rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> intro c hc <;> cases hc
+
+theorem sliceAt_notEnum {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    ∀ e, q.ty.nonAtomic ≠ .enum e := by
+  rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> intro e he <;> cases he
+
+theorem sliceAt_notAtomicCplx {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    ∀ fk sz al, q.ty ≠ .atomic (.complex fk) sz al := by
+  rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> intro fk sz al he <;> cases he
+
+/-- A slice type at the flag `vo` has an access (`accessOf`). -/
+theorem sliceAt_access {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    (accessOf Target.x86_64_linux q).isSome = true := by
+  obtain ⟨t, qs, w⟩ := q
+  rcases sliceAt_tyCases h with ⟨k, hk, ht⟩ | ⟨q', ht⟩ <;> simp only [QualType.ty] at ht <;> subst ht
+  · cases k <;> first | rfl | simp [Slice.intKindOk] at hk
+  · obtain ⟨t', _, _⟩ := q'
+    cases t' <;> rfl
+
+/-- A slice type at the flag `vo` has a `va_list` class and a chunk, as
+`slice_va`. -/
+theorem sliceAt_va {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    (vaClass Target.x86_64_linux q.ty).isSome = true ∧ (chunkOf Target.x86_64_linux q.ty).isSome = true := by
+  rcases sliceAt_tyCases h with ⟨k, hk, ht⟩ | ⟨q', ht⟩ <;> rw [ht]
+  · cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨rfl, rfl⟩
+  · obtain ⟨t', qs', w'⟩ := q'
+    cases t' <;> exact ⟨rfl, rfl⟩
+
+/-- The result type of a well-formed function type, at the flags `fl`
+and `vo`: a slice type at `vo`, floating (at `fl := true`) or `void`. -/
+theorem funType_ret {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk f fl vo = true) :
+    (Slice.QualType.sliceAt? vo f.ret).isSome = true ∨ (Slice.QualType.flt? f.ret).isSome = true ∨
+      Slice.isVoidTy f.ret = true := by
+  cases fl with
+  | false =>
+    simp only [Typed.funTypeOk, Typed.sigTyOk, Bool.and_eq_true, Bool.or_eq_true] at hf
+    rcases hf.2 with h | h
+    · exact .inl h
+    · exact .inr (.inr h)
+  | true =>
+    simp only [Typed.funTypeOk, Typed.sigTyOk, Bool.and_eq_true, Bool.or_eq_true] at hf
+    rcases hf.2 with (h | h) | h
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr h)
+
 /-- The result type of a well-formed function type, at either flag, is
 not excluded by `noAbiTy`, and is no structure or union. -/
-theorem funType_noAbiAt {f : FunType} {fl : Bool} (hf : Typed.funTypeOk f fl = true) :
+theorem funType_noAbiAt {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk f fl vo = true) :
     noAbiTy Target.x86_64_linux f.ret.ty = false ∧ ∀ c, f.ret.ty ≠ .composite c := by
-  cases fl with
-  | false => exact ⟨noAbiTy_false (funType_notFlt hf), funType_notComp hf⟩
-  | true =>
-    simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hf
-    rcases hf.2 with (h | h) | h
-    · exact ⟨slice_noAbi (Typed.sigTyOk_slice h), slice_notComp (Typed.sigTyOk_slice h)⟩
-    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
-      exact ⟨fltQ_noAbi hk, fltQ_notComp hk⟩
-    · generalize f.ret = q at h ⊢
-      obtain ⟨t, _, _⟩ := q
-      cases t <;> first | (simp [Slice.isVoidTy] at h; done) | exact ⟨rfl, fun c hc => by cases hc⟩
+  rcases funType_ret hf with h | h | h
+  · exact ⟨sliceAt_noAbi h, sliceAt_notComp h⟩
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    exact ⟨fltQ_noAbi hk, fltQ_notComp hk⟩
+  · generalize f.ret = q at h ⊢
+    obtain ⟨t, _, _⟩ := q
+    cases t <;> first | (simp [Slice.isVoidTy] at h; done) | exact ⟨rfl, fun c hc => by cases hc⟩
 
 /-- Nor an atomic structure or union: a well-formed function type's
 result is of the slice, floating or `void`, so not atomic. -/
-theorem funType_retNotCompNA {f : FunType} {fl : Bool} (hf : Typed.funTypeOk f fl = true) :
+theorem funType_retNotCompNA {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk f fl vo = true) :
     ∀ c, f.ret.ty.nonAtomic ≠ .composite c := by
-  have key : ∀ q : QualType, ((Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true ∨
-      Slice.isVoidTy q = true) → ∀ c, q.ty.nonAtomic ≠ .composite c := by
-    intro q hq c hc
-    rcases hq with h | h | h
-    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-      obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-      rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> cases hc
-    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
-      rw [(flt?_inv hk).1] at hc; cases hc
-    · obtain ⟨t, _, _⟩ := q
-      cases t <;> simp_all [Slice.isVoidTy, QualType.ty, CType.nonAtomic]
-  cases fl with
-  | false =>
-    simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hf
-    rcases hf.2 with h | h
-    · exact key _ (.inl (Typed.sigTyOk_slice h))
-    · exact key _ (.inr (.inr h))
-  | true =>
-    simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hf
-    rcases hf.2 with (h | h) | h
-    · exact key _ (.inl (Typed.sigTyOk_slice h))
-    · exact key _ (.inr (.inl h))
-    · exact key _ (.inr (.inr h))
+  intro c hc
+  rcases funType_ret hf with h | h | h
+  · exact sliceAt_notCompNA h c hc
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    rw [(flt?_inv hk).1] at hc; cases hc
+  · generalize f.ret = q at h hc
+    obtain ⟨t, _, _⟩ := q
+    cases t <;> simp_all [Slice.isVoidTy, QualType.ty, CType.nonAtomic]
 
 theorem int_ty {q : QualType} (h : Typed.qIsInt q = true) : ∃ k, q.ty = .int k := by
   simp only [Typed.qIsInt, beq_iff_eq] at h
