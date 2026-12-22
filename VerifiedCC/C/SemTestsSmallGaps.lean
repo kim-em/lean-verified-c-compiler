@@ -791,12 +791,13 @@ theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
 
 /-! ### The kind of a read-modify-write's accesses
 
-`Red.intPtrAdd`, `Red.ptrCompound`, `Red.ptrIncDec` (and their
-variable-length and volatile forms) take the kind of their read and
-write from `touchKind`, as every other access rule does. In frontend
-output their lvalue is never a part of a complex object (a part has a
-floating type, and these rules read an integer or a pointer), so these
-are constructed ASTs: a part lvalue annotated with an integer type. -/
+The scalar access rules take the kind of their touches from
+`touchKind`: the loads and stores, and so `Red.intPtrAdd`, and the
+pointer read-modify-writes `Red.ptrCompound` and `Red.ptrIncDec` (with
+their variable-length forms and the `VolRMW` ones). In frontend output
+their lvalue is never a part of a complex object (a part has a floating
+type, and these rules read an integer or a pointer), so these are
+constructed ASTs: a part lvalue annotated with an integer type. -/
 
 /-- `__real__ z`, annotated `long`: a part lvalue (`isPartLv`). -/
 def partL : Ast.Expr :=
@@ -805,15 +806,47 @@ def partL : Ast.Expr :=
 
 theorem partL_part : touchKind (.int 8 true) partL = .part ∧ touchKind .ptr partL = .part := ⟨rfl, rfl⟩
 
-/-- GNU `partL += p`: every step to a value leaves its read and write of
-`partL` as `part` touches, so with an unsequenced write of the whole
-16-byte object at the same place (`(z = w) + (partL += p)`) the sum has
-no step (C17 6.5p2). -/
+/-- The footprint of `partL += p` at offset 0 of `lObj`: a `part` read
+and a `part` write. -/
+def partFp : Footprint :=
+  [⟨false, 0, 0, 8, false, false, true, .part⟩, ⟨true, 0, 0, 8, false, false, true, .part⟩]
+
+/-- `partL += p` as `intPtrAdd_long`'s `i += p`: the value 4108, and
+`part` touches. -/
+theorem partL_step :
+    ∃ m', Red ctxA (.op (.intPtrAddAssign partL pE 4 .pointerToInt) longQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) []])
+      lObj (.val (.int 4108) partFp) m' := by
+  apply Exists.intro
+  apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12)
+    rfl rfl (compoundNC_nil_right _ _)
+  · exact .ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
+      (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
+  · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
+  · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12)) lObj' (.int 4108)
+    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
+    · exact ⟨_, rfl, rfl⟩
+    · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
+    · decide
+  · exact .mk (m := lObj') (blk := { lBlk with exposed := true })
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
+  · unfold WriteClash Touch.Same
+    decide
+  · intro _ _ h h'; cases h; cases h'
+
+/-- A write of the whole 16-byte object at offset 0 (`z = w`, for a
+`double _Complex z` there). -/
+def wholeW : Touch := ⟨true, 0, 0, 16, false, false, false, .whole⟩
+
+/-- Every step of `partL += p` to a value leaves its read and write of
+`partL` as `part` touches at the designator. So an integer addition
+whose left operand's footprint holds an unsequenced write of the whole
+object (as in `((z = w) != 0) + (partL += p)`, 6.5.9p3 making the left
+operand an `int`) has no step (C17 6.5p2). -/
 theorem intPtrAdd_part_conflict_ub {q : Ptr} {m m' m₂ : Mem} {v : Val} {fp : Footprint}
     (h : Red ctxA (.op (.intPtrAddAssign partL pE 4 .pointerToInt) longQT
       [.loc (.blk 0 0) [], .val (.ptr q) []]) m (.val v fp) m') (a b : Ast.Expr) (w : Int) :
     ¬ ∃ r' m'', Red ctxA (.op (.arith .add (.signed 64) a b false) longQT
-      [.val (.int w) [⟨true, 0, 0, 16, false, false, false, .whole⟩], .val v fp]) m₂ r' m'' := by
+      [.val (.int w) [wholeW], .val v fp]) m₂ r' m'' := by
   have hfp : ∃ r₁ r₂, fp = [⟨false, 0, 0, 8, false, false, r₁, .part⟩, ⟨true, 0, 0, 8, false, false, r₂, .part⟩] := by
     cases h with
     | intPtrAdd _ hacc _ hl =>
@@ -825,20 +858,25 @@ theorem intPtrAdd_part_conflict_ub {q : Ptr} {m m' m₂ : Mem} {v : Val} {fp : F
         | blk => exact ⟨_, _, rfl⟩
   obtain ⟨r₁, r₂, rfl⟩ := hfp
   rintro ⟨r', m'', h'⟩
-  have hc : Conflict [⟨true, 0, 0, 16, false, false, false, .whole⟩]
+  have hc : Conflict [wholeW]
       [⟨false, 0, 0, 8, false, false, r₁, .part⟩, ⟨true, 0, 0, 8, false, false, r₂, .part⟩] :=
-    ⟨_, List.mem_singleton_self _, _, List.mem_cons_self, by unfold Touch.Same; simp, by simp⟩
+    ⟨_, List.mem_singleton_self _, _, List.mem_cons_self, by unfold Touch.Same wholeW; simp, by simp [wholeW]⟩
   cases h' with
   | arith _ hnc => exact hnc 0 1 _ _ (by decide) rfl rfl hc
   | farith hk => simp [arithFltOf] at hk
   | _ => first | contradiction | (rename_i hi; exact absurd (List.mem_of_getElem? hi) (by simp)) | simp_all
 
-/-- The control: with the write of `z` sequenced before (`(z = w,
-partL += p)`), the comma steps to its value. -/
-theorem intPtrAdd_part_comma {m : Mem} {v : Val} {fp : Footprint} (a b : Ast.Expr) :
-    ∃ r', Red ctxA (.seqd (.comma a b) longQT (Footprint.settle [⟨true, 0, 0, 16, false, false, false, .whole⟩])
-      (.val v fp)) m r' m :=
-  ⟨_, .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)⟩
+/-- The control: with the write sequenced before (`(z = w, partL +=
+p)`), the comma's first step settles the left operand's footprint and
+starts the right operand, and once that has stepped to `partL_step`'s
+value, the comma's value is that value, with both footprints and no
+conflict check (C17 6.5.17p2). -/
+theorem intPtrAdd_part_comma (a b : Ast.Expr) (w : Int) (m : Mem) :
+    Red ctxA (.op (.comma a b) longQT [.val (.int w) [wholeW]]) m
+        (.seqd (.comma a b) longQT (Footprint.settle [wholeW]) (.src b)) m ∧
+      Red ctxA (.seqd (.comma a b) longQT (Footprint.settle [wholeW]) (.val (.int 4108) partFp)) m
+        (.val (.int 4108) (Footprint.settle [wholeW] ++ partFp ++ [])) m :=
+  ⟨.commaL rfl, .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)⟩
 
 /-- `long i = 0; i += &g;` with `g` a function: GNU arithmetic on a
 function pointer (as if of size 1), which the semantics does not model,
