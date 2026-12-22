@@ -1,7 +1,8 @@
 /* In the slice since fn-ptr F3d (original work, Apache-2.0): calls
    through pointers to variadic functions (C17 6.5.2.2p7: the trailing
    arguments after the default argument promotions; psABI §3.2.3, §3.5.7:
-   %al the number of vector registers used), to foreign functions
+   %al an upper bound, at most 8, on the vector registers used; the
+   compiler passes the exact number), to foreign functions
    compiled by gcc that read their trailing arguments with va_arg
    (accept-env/fnptr-va-env.c). What it shares with Quake's host_cmd.c
    (`void (*print)(char *fmt, ...)`, set to one of two printers and
@@ -14,8 +15,9 @@
    `double`s up to the eight vector registers (the slice's bound on SSE
    arguments, Slice.maxSseArgs), a `float` and a `char` promoted
    (6.5.2.2p6), and pointers. Each value of a call is weighted by its
-   position and the values of a call differ, so a lost value or two
-   swapped ones change the output. */
+   position, and within each register class the values of a call
+   differ, so a lost value, or two values of a class swapped, changes
+   the output. */
 int putchar(int c);
 
 long (*gpick(int i))(const char *, ...);

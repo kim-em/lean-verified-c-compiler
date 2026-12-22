@@ -1521,10 +1521,21 @@ definition of the units the semantics has it so: `CallStep.internal`
 asks a non-variadic definition and a compatible call type, `internalVa`
 a variadic definition and a call type compatible with it
 (`SemTestsFnPtr.va_def_nonva_call_no_step`, `nonva_def_va_call_no_step`).
-For a function of the environment the call type is checked against the
-type the units declare it with, its contract's, or an earlier call's
-(`ExtCallOK`), so a foreign function with none of these is not caught,
-as for any call through a converted function pointer. A call through a pointer to
+For a function of the environment, once the callee resolves to its
+block (`CallStep.external`), the call type and every declaration of the
+function in the units are each checked against one definition type `t`
+(`ExtCallOK`; compatibility is not transitive, so not against each
+other): the type its contract gives, or else the environment's choice,
+fixed by the first call (`Mem.extDefs`). So a mismatched call to a
+foreign function with no contract type, no declaration and no earlier
+call is not caught, as for any call through a converted function
+pointer. A foreign function the units do not refer to has no block at
+all, a call through a pointer to it goes `wrong`, and a variadic one is
+no exception: that is c17-151's restriction (docs/C-SEMANTICS.md,
+[#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236)),
+whose disposition covers the variadic spelling F3d admits (a foreign
+`get` returning its private `static int target(int, ...)`, called as
+`get()(1, 2)`). A call through a pointer to
 a variadic function passes its trailing arguments as a direct variadic
 call does (`Slice.checkVaArgs`, for "a pointer to a variadic function":
 after the default argument promotions, 6.5.2.2p7, each of a scalar type
@@ -1533,7 +1544,8 @@ and at most 22 INTEGER and 8 SSE arguments counted apart over the call
 type, `Slice.callType`), besides the call's own bounds on its named
 parameters, below; the call's type and its signature are the direct
 call's (`Typed.callArity`, `Lower.sigOf?` of `Slice.callType`, `Sig.vaTys`,
-`%al` the number of vector registers used, psABI §3.5.7). The C
+`%al` the exact number of vector registers used, where psABI §3.5.7
+asks an upper bound on it, of at most 8). The C
 semantics was already the direct call's: every call resolves its callee
 by its block, not its name (`CallStep.internalVa`). The environment
 calling a variadic definition of the units through a pointer the units
@@ -1549,7 +1561,10 @@ has at most 22 INTEGER and 8 SSE arguments, counted apart; `Bounds` caps every
 call's type at 22 INTEGER parameters (`Bounds.maxParams`, stack
 arguments since #776) and 8 SSE ones, counted apart, so 22 `int`s and a
 `double`, all named, pass `Bounds` and are refused for a call through a
-pointer (as trailing arguments of a variadic one they pass).
+pointer, while through a pointer to a variadic function whose 22
+parameters are named `int`s, a call passing 22 `int`s and one trailing
+`double` passes (`IntakeTests.fnptr_callee_va_classes`; a variadic
+prototype has a named parameter before its `...`, 6.7.6.3p9).
 Admitted:
 
 * a function designator decaying to its address, as a value (C17
@@ -1783,14 +1798,20 @@ callees reading their named parameters only, the varargs builtins being
 outside the slice) and `fnptr-va-env.c` (gcc's variadic functions,
 reading their trailing arguments with `va_arg`, through pointers the
 foreign side returns, chosen at run time and called with a format and
-its values, a `void` one too, as Quake's `print`; the unit also calls
+its values, a `void` one too, Quake's `print`'s calling shape; the unit also calls
 each target directly, so that the linked model has its block,
 c17-151), both also at -O1; the IntakeTests
-theorems `fnptr_va_types`, `fnptr_callee_va`, `fnptr_callee_va_more` and
-`fnptr_callee_va_msg`, LowerTests `typed_fnptr_callee_va`, and
-`SemTestsFnPtr.va_def_nonva_call_no_step`; the reject fixtures that
-used a variadic function type as the type outside the slice now use one
-with a `long double` parameter (`fnptr-member*.c`, `fnptr-sig-ldouble.c`).
+theorems `fnptr_va_types`, `fnptr_va_vm` (the variably modified view),
+`fnptr_callee_va`, `fnptr_callee_va_more`, `fnptr_callee_va_classes`
+(the per-class bounds, named against trailing) and `fnptr_callee_va_msg`,
+LowerTests `typed_fnptr_callee_va` and the `callVaF` guards (`Sig.va` and
+`Sig.vaTys` of an indirect variadic call), and
+`SemTestsFnPtr.va_def_nonva_call_no_step` and `nonva_def_va_call_no_step`
+(no call step for the mismatch either way; that `Step.callUB` fires is
+#1386); the fixtures that used a variadic function type as the type
+outside the slice now use one with a `long double` parameter
+(`fnptr-member*.c`, `fnptr-sig-ldouble.c`, and the accept fixture
+`fnptr-member-out.c`).
 
 ## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 

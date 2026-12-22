@@ -74,8 +74,10 @@ definition to a non-variadic function type (fn-ptr F3d: both are types
 of the slice, and the conversion is C17's, 6.3.2.3p8), for example
 `((void (*)(char *))print)("x")` with `void print(char *, ...)`, is
 undefined (6.5.2.2p9: the types are not compatible, 6.7.6.3p15):
-`va_def_nonva_call_no_step`, and `nonva_def_va_call_no_step` the other
-direction (a call through a variadic type to a non-variadic definition).
+it has no call step (`va_def_nonva_call_no_step`, and
+`nonva_def_va_call_no_step` the other direction, a call through a
+variadic type to a non-variadic definition); that `Step.callUB` then
+fires is #1386.
 
 c17-162 (#908), `&*` of a call reaching its closing brace:
 `void_deref_no_step`. An imported function's body address (c17-151,
@@ -148,8 +150,9 @@ of the block of a prototyped, variadic definition `d` of unit `u`, and
 the call's type `fty` is not variadic, as after `(void (*)(char *))print`
 for `void print(char *, ...)`. `internal` asks a non-variadic definition,
 `internalVa` a call type compatible with `d`'s, which a non-variadic one
-is not (C17 6.7.6.3p15), and `external` a block of no unit: the call is
-undefined (6.5.2.2p9; `Step.callUB`). -/
+is not (C17 6.7.6.3p15), and `external` a block of no unit. The call
+is undefined by 6.5.2.2p9; this shows only that it has no `CallStep`
+(that `Step.callUB` then fires is #1386). -/
 theorem va_def_nonva_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
     {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
     {ty : QualType} {q : Ptr} {fp} {rest : List (Val × Footprint)} {b blk u sym d body sz}

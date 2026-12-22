@@ -856,8 +856,9 @@ def CType.fnPtrHeld : CType → Bool
 
 /-- The type holds a pointer to a function type outside the slice (one
 an unqualified pointer to which has no slice type, `CType.slice?`: an
-unprototyped one, or a qualified one, C17 6.7.3p9, or one
-whose signature holds such a type),
+unprototyped one, or a qualified one, C17 6.7.3p9, or one with a
+parameter or result outside the slice, such as `int (*)(int, long
+double)`, a nested pointer to such a function type among them),
 through pointers and arrays, at any depth; whatever the qualifiers,
 alignment and shape of the objects that hold it, which have their own
 reasons (for the messages). -/

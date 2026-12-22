@@ -15,7 +15,9 @@ static long fold(const char *fmt, va_list ap, long m, long k) {
     case 'd': v = (long)(va_arg(ap, double) * 8); break;
     case 'p': v = *va_arg(ap, char *); break;
     }
-    r = r * m + v + k;
+    /* Reduced at each step, so that no evaluation overflows (6.5p5):
+       r < 1000000007, m <= 31 and v small. */
+    r = (r * m + v + k) % 1000000007;
   }
   return r;
 }
@@ -44,7 +46,8 @@ long gmix(double x, const char *fmt, ...) {
   return r;
 }
 long (*ggetmix(void))(double, const char *, ...) { return gmix; }
-/* A `void` variadic function, Quake's print's type: it records its
+/* A `void` variadic function, with the calling shape of Quake's print
+   (whose parameter is `char *`, not `const char *`): it records its
    arguments' fold, read back by glogged. */
 static long logged;
 void glog(const char *fmt, ...) {
