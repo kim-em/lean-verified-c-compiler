@@ -275,8 +275,10 @@ theorem defLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
 the symbol `s` is a common of unit `u` (`isComm`), of size `n`, at `a`,
 the base of a nonforeign blank `.bss` piece of the link of `o ≥ n` bytes
 labelled with its name, `a` a multiple of its alignment. This records
-the piece's shape and placement; for a successful `linkWith`, the piece
-is a common piece of the name's common storage (`ourCommon_resolves`). -/
+the piece's shape and placement only, with no correspondence to the
+link's inputs; that the piece is the name's common storage holds of the
+witness `comm_class` gives, for the emitted units and a successful
+`linkWith` (`ourCommon_resolves`). -/
 def CommAt (ms : List Mx.Unit) (L : Link.Linked) (s : C.Sym) (n a : Nat) : Prop :=
   ∃ (u : Nat) (un : Mx.Unit) (y : Lc.Global) (o : Nat),
     ms[u]? = some un ∧ y ∈ un.globals ∧ isComm y = true ∧ s = Cfg.symOfRef u y.name ∧ n = y.size ∧ n ≤ o ∧

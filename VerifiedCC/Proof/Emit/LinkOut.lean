@@ -18,7 +18,7 @@ modify is read-only in the image, and that each of our common requests
 has a strong regular row of its name or a placed storage piece
 (`commonRes`). `LinkOut cs L` collects them. `Link.link`
 (`linkOut_of_link`, which has no common pieces) gives it when our
-components' definition rows are regular; `Link.linkWith commons`
+components' definition rows are regular and nonweak; `Link.linkWith commons`
 (`linkOut_of_linkWith`) when they are nonweak (`OursStrong`: regular,
 or a common request), as an emitted unit's are (`oursStrong_compsOf`);
 both for any foreign components (commons included). For a successful `linkWith`, a
@@ -279,8 +279,8 @@ theorem writable_of_kept {cs : List Link.Component} {L0 : Link.Linked} (cands : 
     omega
 
 /-- **`Link.link` gives `LinkOut`** of components whose nonforeign ones
-have nonweak definitions, all regular (`hreg`: `Link.link` gives no
-common storage, so `commonRes` holds only with no common request). -/
+have nonweak definitions, all regular (`hreg`, which discharges
+`commonRes` vacuously; `Link.link` allocates no common storage). -/
 theorem linkOut_of_link {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
     (h : Link.link cs envRet prof = .ok L) (hs : ∀ c ∈ cs, c.foreign = false → ∀ d ∈ c.defs, d.weak = false)
     (hreg : ∀ c ∈ cs, c.foreign = false → ∀ d ∈ c.defs, d.form = .regular) :
