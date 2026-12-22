@@ -26,9 +26,14 @@ open VerifiedCC.Frontend.Slice (Ty)
 
 /-! ### The shapes of `sliceV?` -/
 
-theorem sliceQualsAt_of {q : Quals} (h : Slice.sliceQuals q = true) : Slice.sliceQualsAt true q = true := by
-  simp only [Slice.sliceQuals, Slice.sliceQualsAt, Bool.and_eq_true, Bool.true_or] at h ⊢
-  exact ⟨⟨trivial, h.1.2⟩, h.2⟩
+theorem sliceQualsAt_of {b : Bool} {q : Quals} (h : Slice.sliceQuals q = true) : Slice.sliceQualsAt b q = true := by
+  cases b <;> simp_all [Slice.sliceQuals, Slice.sliceQualsAt]
+
+/-- The qualifiers `sliceV?` admits (`sliceQualsAt (Slice.volOkTy t)`)
+are among `sliceQualsAt true`'s. -/
+theorem sliceQualsAt_true_of {b : Bool} {q : Quals} (h : Slice.sliceQualsAt b q = true) :
+    Slice.sliceQualsAt true q = true := by
+  cases b <;> simp_all [Slice.sliceQualsAt]
 
 theorem sliceV_ty {q : QualType} {τ : Ty} (h : Slice.QualType.sliceV? q = some τ) :
     ∃ t qs w, q = .mk t qs w ∧ Slice.CType.sliceV? t = some τ := by
