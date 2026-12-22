@@ -512,8 +512,8 @@ structure UnitsAt (fl : Bool) (L : Linked) : Prop where
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
   declared ones (`Slice.checkFunction`; at `true`, as floating types
-  too): a variadic definition's named parameters have a `va_list` layout
-  (`vaFixed`). -/
+  too). With the typing's parameter types, a variadic definition's named
+  parameters then have a `va_list` layout (`vaFixed`). -/
   incoming : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
     Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
       (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)

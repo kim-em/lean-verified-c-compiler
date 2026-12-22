@@ -24,8 +24,8 @@ that type, extended by the trailing arguments' types for a variadic
 one; `CallGood`).
 
 `lowR_good` (expressions, by induction on `LowRAt X fl`) and
-`lowS_good` (statements, by induction on `LowSAt fl`) state it at the
-flag `fl`, with the typing at `fl`, by `Lc.Stmt.Every` (`LinChecks.lean`);
+`lowS_good` (statements, by induction on `LowSAt fl`, of a function
+whose result is no structure or union) state it at the flag `fl`, with the typing at `fl`, by `Lc.Stmt.Every` (`LinChecks.lean`);
 the shipped `lower` takes `fl = true`.
 
 Owner: lane T (totality).

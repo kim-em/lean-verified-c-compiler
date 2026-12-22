@@ -88,7 +88,8 @@ theorem func_paramTy {T : Target} {p : Program} {d : FunctionDecl} {b : Function
 /-- The named-parameter type (`Slice.namedType`) of the type a
 definition `Typed.func` accepts is entered at (`Slice.defType`: its own
 type, or, without a prototype, its result and declared parameter types)
-passes `funTypeOk` at the same flag. -/
+passes `funTypeOk` at the same flag, if its result is not returned in
+memory (`hns`; otherwise `Typed.func` admits it by `defRetMemOk`). -/
 theorem func_funType {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
     (h : Typed.func T p d b fl = true) (hns : C.retInMem T p.composites d.type.ret.ty = false) :
     Typed.funTypeOk (Slice.namedType (Slice.defType d b)) fl = true := by

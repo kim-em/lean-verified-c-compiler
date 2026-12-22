@@ -8,7 +8,8 @@ import VerifiedCC.Proof.Progress.Step
 # Progress of the source semantics for the first slice
 
 `C.progress`: linked units satisfying `UnitsAt fl` (see it: the linked
-target, `TypedAt fl` at either flag of the floats slice, and `Scoped`)
+target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
+parameters' received types (`incoming`) and `NoSret`)
 never get stuck in the open semantics from
 a startup memory. Every reachable state satisfies
 the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying
@@ -23,8 +24,10 @@ with `InitMem` (see it); `Main.progressUnits` states it as lane G's
 `NoSret`, and `ProgressStatement.of_units` lifts that to `ProgressStatement`.
 `progress_units` and `ProgressUnits` have the hypotheses `Typed`,
 `Scoped`, `IncomingOK` and `NoSret` of each unit (see them; `IncomingOK`, from
-`InSlice`'s `Slice.checkFunction`, gives a variadic definition's named
-parameters a `va_list` layout; `NoSret`, from `InSlice` too, excludes
+`InSlice`'s `Slice.checkFunction`, is that the definitions' parameters'
+received types slice as the declared ones, as floating types too, which
+with the typing gives a variadic definition's named parameters a
+`va_list` layout, `vaFixed`; `NoSret`, from `InSlice` too, excludes
 definitions returning their result in memory until Quake Q5 PR
 C1b-ii-b's fourth PR). `InSlice` alone does not require a variable to be used inside its
 scope (`ScopeTests.checkGap` checks such an AST), and the C semantics
@@ -58,7 +61,8 @@ theorem progress {fl : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl L) {m�
     · exact hn l (s', s₁.2 ++ l.toList) ⟨h, rfl⟩
 
 /-- **Progress** for the linked program of a list of units (with their
-options of any type), as lane G's `ProgressStatement` states it, with
+options of any type), which `Main.ProgressUnits` packages
+(`ProgressStatement.of_units` derives `ProgressStatement` from it), with
 `Typed`, `Scoped`, `IncomingOK` and `NoSret` of each unit as hypotheses, at every assignment of
 profiles to the units (`profile`; the composition gives the units' own,
 so that a link of units of different editions is covered). -/

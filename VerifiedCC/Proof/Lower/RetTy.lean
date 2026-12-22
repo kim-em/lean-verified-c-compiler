@@ -18,8 +18,9 @@ lowered `e` and the lowered function's result type, by the result type
 of a lowered expression (`lowR_valOk`, `LowRTy.lean`) and of a lowered
 function type (`sigOf?_ret`). With the floats slice, `Typed` asks `e`
 for the function's slice or floating type (`sameVal`), and the result
-type is that of `lowR_valOkT` and `sigOf?_ret_of`. The lowered function
-type's signature (`sigOf?_notComp`) first rules out a structure result,
+type is that of `lowR_valOkT` and `sigOf?_ret_of`. The signature of the
+definition's source type (`sigOf?` of `Slice.defType`, from `func_inv`;
+`sigOf?_notComp`) first rules out a structure result,
 so the other disjunct of `Typed`'s check, `Typed.retMem`, is not met.
 
 Owner: lane A (`Lower.correct`).

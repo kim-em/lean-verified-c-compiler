@@ -59,7 +59,8 @@ refuses until that PR's fourth part:
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (see `lvalue`); a call
   is to a named function or through a pointer to a function (fn-ptr F3a);
-* an expression used for its value has a value (a slice type, not
+* an expression used for its value has a value (a slice type, with the
+  floats slice a floating type, or the structure value of `retMem`; not
   `void`), including the operand of a null pointer constant; a `void`
   expression has no value: a `void` `?:` has `void` operands, a `void`
   comma a `void` right operand;
@@ -67,8 +68,9 @@ refuses until that PR's fourth part:
   subobject that exists with a value of the subobject's type; every block
   names objects of the function;
 * `return e` returns a value of the function's result type or, for a
-  structure result returned in memory, is the lvalue conversion of a
-  local, not volatile, of the result's structure type (`retMem`);
+  structure result returned in memory, its operand `e` is the lvalue
+  conversion of a local, not volatile, of the result's structure type,
+  whose value is the structure (`retMem`);
   `return;` occurs in a `void` function;
 * every automatic object a statement names is in scope there: a
   parameter, or a local of an enclosing block (`stmtScoped`);
@@ -267,8 +269,11 @@ def funTypeOk (f : FunType) : (floats : Bool := false) → (vol : Bool := false)
     (sigTyOk f.ret vo || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
 
 /-- The type of a definition `f` whose structure result is returned in
-memory (`C.retInMem`, psABI §3.2.3; Quake Q5 PR C1b-ii-b): declared with a
-prototype and not variadic (`f.type`: the type `func` checks otherwise,
+memory (`C.retInMem`, psABI §3.2.3; Quake Q5 PR C1b-ii-b): its declared
+type `f.type` (the composite type of the unit's declarations of `f`,
+which has a prototype if one of them does, C17 6.2.7p3–4, 6.7.6.3p15,
+even for a K&R definition) has a prototype and is not variadic (the type
+`func` checks otherwise,
 `Slice.namedType (Slice.defType f b)`, is prototyped and not variadic for
 every definition), its parameters those `funTypeOk` admits. Only a definition's type (`func`); a call through
 such a type stays outside the typing (`funTypeOk`, `node'`). -/

@@ -173,13 +173,22 @@ def sretLocal : String :=
 #guard typedRetBoth? sretLocal == (some true, some true)
 #guard !accepted sretLocal
 
-/-- Whether `Slice.check` refuses the result type of `f` (`slice.type`, at
-the declaration of `f` on line `line`): the signature's own refusal, apart
-from the one at the return operand's lvalue conversion. -/
-def refusesResultAt (src : String) (line : Nat) : Option Bool :=
-  (elab? src).map fun p => (Slice.check p).toList.any fun r =>
+/-- Whether `Slice.checkAt fl` refuses the result type of `f` (`slice.type`,
+at the declaration of `f` on line `line`): the signature's own refusal,
+apart from the one at the return operand's lvalue conversion. -/
+def refusesResultAt (src : String) (line : Nat) (fl : Bool) : Option Bool :=
+  (elab? src).map fun p => (Slice.checkAt fl p).toList.any fun r =>
     r.id == "slice.type" && (r.message.splitOn "the result of 'f'").length > 1 && r.loc.map (·.line) == some line
-#guard refusesResultAt sretLocal 2 == some true
+
+/-- Whether `Slice.checkAt fl` refuses, on line `line`, something other than
+the result of `f` (`slice.type`): the return operand's lvalue conversion. -/
+def refusesOperandAt (src : String) (line : Nat) (fl : Bool) : Option Bool :=
+  (elab? src).map fun p => (Slice.checkAt fl p).toList.any fun r =>
+    r.id == "slice.type" && (r.message.splitOn "the result of 'f'").length == 1 && r.loc.map (·.line) == some line
+
+#guard [false, true].all fun fl => refusesResultAt sretLocal 2 fl == some true
+#guard [false, true].all fun fl => refusesOperandAt sretLocal 3 fl == some true
+#guard [false, true].all fun fl => refusesResultAt sretLocal 3 fl == some false
 
 /-- The typing facts of definition `f` (`Typed.func`, at the flag `fl`). -/
 def typedFunc? (src : String) (fl : Bool) : Option Bool :=
@@ -191,7 +200,25 @@ def typedFuncBoth? (src : String) : Option Bool × Option Bool := (typedFunc? sr
 -- The definition's type is admitted (`Typed.defRetMemOk`) though the
 -- intake refuses it (above).
 #guard typedFuncBoth? sretLocal == (some true, some true)
--- Not a variadic or a K&R definition, and not a result in registers.
+/-- The definition-type check alone (`Typed.defRetMemOk`) of `f`, at both
+flags of the floats slice. -/
+def defRetMemBoth? (src : String) : Option Bool × Option Bool :=
+  let at_ fl := (elab? src).bind fun p => (defF? p).map fun (d, b) =>
+    Typed.defRetMemOk Target.x86_64_linux p d b fl
+  (at_ false, at_ true)
+
+#guard defRetMemBoth? sretLocal == (some true, some true)
+-- A floating parameter only with the floats slice, in the definition's
+-- type check too.
+#guard typedFuncBoth? "struct s { long a, b, c; }; struct s f(float x) { struct s v; v.a = 1; v.b = 2; v.c = 3; \
+    return v; }" == (some false, some true)
+#guard defRetMemBoth? "struct s { long a, b, c; }; struct s f(float x) { struct s v; v.a = 1; v.b = 2; v.c = 3; \
+    return v; }" == (some false, some true)
+-- Not a result in registers: the definition's type check alone, on a body
+-- that reaches its `}`.
+#guard defRetMemBoth? "struct s { long a, b; }; struct s f(void) { }" == (some false, some false)
+-- Not a variadic definition, or a K&R definition without a prototype, and
+-- not a result in registers.
 #guard typedFuncBoth? "struct s { long a, b, c; }; struct s f(long x, ...) { struct s v; v.a = x; v.b = 2; v.c = 3; \
     return v; }" == (some false, some false)
 #guard typedFuncBoth? "struct s { long a, b, c; }; struct s f(x) long x; { struct s v; v.a = x; v.b = 2; v.c = 3; \
@@ -202,6 +229,12 @@ def typedFuncBoth? (src : String) : Option Bool × Option Bool := (typedFunc? sr
 -- a `const` one is returned by its unqualified value (C17 6.3.2.1p2).
 #guard typedBoth? "struct s { long a, b, c; }; struct s f(struct s v) { return v; }" == (some true, some true)
 #guard typedBoth? "struct s { long a, b, c; }; struct s f(const struct s v) { return v; }" == (some true, some true)
+-- A `_Generic` selecting the local elaborates to its lvalue conversion,
+-- and typedef names of the same structure compare by the structure.
+#guard typedBoth? "struct s { long a, b, c; }; struct s f(void) { struct s v; v.a = 1; v.b = 2; v.c = 3; \
+    return _Generic(0, int: v); }" == (some true, some true)
+#guard typedBoth? "typedef struct { long a, b, c; } A; typedef A B; A f(void) { B v; v.a = 1; v.b = 2; v.c = 3; \
+    return v; }" == (some true, some true)
 -- 17 bytes is returned in memory.
 #guard typedBoth? "struct s { char a[17]; }; struct s f(void) { struct s v; v.a[0] = 1; return v; }" ==
   (some true, some true)

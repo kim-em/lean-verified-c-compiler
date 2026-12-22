@@ -11,8 +11,9 @@ import VerifiedCC.Proof.Lower.Acts
 `TInv` (`TInv.lean`): the statement, expression and continuations of
 every activation of a C state have the typing facts of `Typed`. It is
 preserved by every step of the C semantics of units with `TypedAt fl`
-from a state with the progress invariant at the same flag
-(`TInvAt.cstep`): statements start their parts (`Typed.stmt` of each
+and `C.NoSret` (no definition returns its result in memory, until Quake
+Q5 PR C1b-ii-b's fourth PR) from a state with the progress invariant at
+the same flag (`TInvAt.cstep`): statements start their parts (`Typed.stmt` of each
 statement form), continuations hand on theirs (`TypedK`), the value of a
 full expression is used as its typed context (`TypedC`) says, redex
 steps keep the source parts typed (`TInv.rstep`), calls suspend the
@@ -372,8 +373,8 @@ def SESpecial : C.State → Prop
   | _ => False
 
 
-/-- A function type the typing admits returns no structure or union (at
-either flag and either `vol`). -/
+/-- A function type `Typed.funTypeOk` admits returns no structure or
+union (at either flag and either `vol`). -/
 theorem funTypeOk_notComp {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk f fl vo = true) :
     ∀ c, f.ret.ty ≠ .composite c := by
   intro c hc
