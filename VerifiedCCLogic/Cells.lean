@@ -144,7 +144,7 @@ theorem aligned_cell {m : Mem} {b : BlockId} {blk : Block} {n al : Nat} (hb : m.
     (hok : CellOK blk n al) : Mem.Aligned m (.blk b 0 .whole) al := by
   intro pl hpl
   obtain ⟨h1, -, -, -⟩ := hpl.1.1 b blk hb
-  simp only [Mem.locOf, Nat.add_zero]
+  simp only [Ptr.loc, Mem.locOf, Nat.add_zero]
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans hok.2.2.2.2.1 (Nat.dvd_of_mod_eq_zero h1))
 
 theorem resolve_cell {m : Mem} {b : BlockId} {blk : Block} {n al : Nat} (hb : m.blocks b = some blk)

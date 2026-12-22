@@ -586,7 +586,7 @@ theorem ptrEq_place {m : Mem} (hw : MInv m) {p q : Ptr} {r : Bool} (h : PtrEq m 
   cases h with
   | @sameBlock b o₁ o₂ _ =>
     refine ⟨pl, hc, ?_⟩
-    simp only [locOf, Nat.add_left_cancel_iff]
+    simp only [Ptr.loc, locOf, Nat.add_left_cancel_iff]
     by_cases h : o₁ = o₂ <;> simp [h]
   | @known _ _ a₁ a₂ _ _ _ h₁ h₂ =>
     refine ⟨pl, hc, ?_⟩

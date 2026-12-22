@@ -15,11 +15,12 @@ spike (docs/design/SUBOBJECT-PTR.md, section 2.1, slice S0; #599's
 minimal separation, which C17-PROFILE's PR 4 also waits for). This
 module holds data only.
 
-A pointer value is a location (`Loc`, the spike's pointer) and, when it
-has provenance, the subobject part of its provenance (`PtrSub`). For now
-`PtrSub` has no fields, so every pointer with a location has exactly one
-value (SUBOBJECT-PTR section 8, *The subsingleton stage*, slice S1).
-Recorded comparisons are over locations.
+A pointer value is a location (`Loc`, which has the constructors of the
+spike's pointer type `Spike.Ptr`) and, when it has provenance, the
+subobject part of its provenance (`PtrSub`). For now `PtrSub` has no
+fields, so every `Loc` is the location (`Ptr.loc`) of exactly one `Ptr`
+(SUBOBJECT-PTR section 8, *The subsingleton stage*, slice S1). Recorded
+comparisons are over locations.
 -/
 
 namespace VerifiedCC.C
@@ -88,13 +89,14 @@ inductive AByte where
   | frag (p : Ptr) (i : Nat)
   deriving DecidableEq, Repr, Inhabited
 
-/-- A recorded pointer comparison, over the two pointers' locations
-(a comparison does not see their `PtrSub`s, C17 6.5.9p6): `p == q` had
-the equality bit `eq`
-(`Mem.observe`; `!=` records the equality bit too). Comparisons are
-recorded whether or not the result was determinate (C17 6.5.9p6); what
-matters is the ones whose result depends on where blocks are placed.
-Every later placement must agree with each recorded comparison. -/
+/-- A recorded pointer comparison: `p == q` had the equality bit `eq`
+(`Mem.observe`; `!=` records the equality bit too). Which pointers
+compare equal is C17 6.5.9p6's; that the record holds only the two
+pointers' locations, not their `PtrSub`s, and that every outcome is
+recorded, determinate or not, is the model's (`Mem.PtrEq`,
+`Mem.observe`): what matters is the outcomes that depend on where
+blocks are placed. Every later placement must agree with each recorded
+comparison. -/
 structure PlaceCon where
   p : Loc
   q : Loc

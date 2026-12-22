@@ -702,7 +702,7 @@ theorem complexPart_lvalue (X : Ctx) (hX : X.L.target = T) :
   have ha : scalarAlign X.L.target zLv.ty.ty = some 8 := by rw [hX]; rfl
   have hal : (cObj (fixTy cdTy) 16).Aligned ((cObj (fixTy cdTy) 16).norm (.blk 0 0 .whole)) 8 := fun pl hc => by
     have h := (hc.1.1 0 _ rfl).1
-    simp only [Mem.norm, Mem.locOf, Nat.add_zero]
+    simp only [Mem.norm, Ptr.loc, Mem.locOf, Nat.add_zero]
     simpa [blk0] using h
   exact ⟨.complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
       ha (.inl hal) (.blk (k := 8) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)),
@@ -1638,7 +1638,7 @@ theorem cplx_access_one (ty : DeclTy) (o : Option Nat)
   have hres : Mem.Resolve m (m.norm (.blk 0 0 .whole)) (Chunk.cplx .f64).size 8 0 0 :=
     .blk rfl rfl rfl (Nat.le_refl 16) fun pl hc => by
       have h := (hc.1.1 0 _ rfl).1
-      simp only [Mem.locOf, Nat.add_zero]
+      simp only [Ptr.loc, Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
   have hx : ∀ (l : List Nat), Mem.ExposeFrags m (l.map fun _ => .int 0) m := by
     intro l
@@ -1943,7 +1943,7 @@ theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
   have hres : Mem.Resolve (cObj (fixTy cdTy) 16) ((cObj (fixTy cdTy) 16).norm (.blk 0 0 .whole)) (Chunk.flt .f64).size 8 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hc => by
       have h := (hc.1.1 0 _ rfl).1
-      simp only [Mem.locOf, Nat.add_zero]
+      simp only [Ptr.loc, Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
   have hx : ∀ (l : List Nat), Mem.ExposeFrags (cObj (fixTy cdTy) 16) (l.map fun _ => .int 0) (cObj (fixTy cdTy) 16) := by
     intro l
@@ -1969,7 +1969,7 @@ theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
   have hres : Mem.Resolve (cObj (fixTy cdTy) 16) ((cObj (fixTy cdTy) 16).norm (.blk 0 0 .whole)) (Chunk.flt .f64).size 8 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hc => by
       have h := (hc.1.1 0 _ rfl).1
-      simp only [Mem.locOf, Nat.add_zero]
+      simp only [Ptr.loc, Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
   exact ⟨⟨m', .assign rfl ha noConflict_nil hs (nc _)⟩,
     ⟨_, .assign rfl hp noConflict_nil (.mk hres rfl (by writable_bytes) rfl) (nc _)⟩⟩
