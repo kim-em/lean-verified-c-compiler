@@ -159,17 +159,38 @@ def itemLen : DataItem → Nat
   | .float80 _ | .float128 _ => 16
   | .addr _ _ | .labelAddr _ _ => 8
 
+/-- The levels `volShape` looks through (the compiler's `constCoverFuel`). -/
+def volShapeFuel : Nat := 256
+
+/-- **The shapes of the objects with a volatile part that the compiler
+lowers** (volatile part (c), c-2c): an integer or pointer scalar, or an
+array of a fixed length of such types, to any depth below `fuel` (at
+`volShapeFuel`, at most 255 arrays). It looks at the spine and the
+scalar's constructor only, not at qualifiers nor a pointer's target
+(the slice's `volObjTy` asks those). No structure or union, array of
+unknown or variable length, or enumerated, floating, complex or atomic
+scalar. The compiler's gate on a global with a volatile part
+(`Compile.volScopeB`) is this predicate
+(`Proof.Lower.volShape_eq_volScopeB`). -/
+def volShape : Nat → QualType → Bool
+  | 0, _ => false
+  | f + 1, .mk (.array e (.fixed _)) _ _ => volShape f e
+  | _ + 1, .mk (.int _) _ _ => true
+  | _ + 1, .mk (.pointer _) _ _ => true
+  | _ + 1, _ => false
+
 /-- An object the unit defines, or declares and uses (as `Lower.unit`
 keeps it), that is too large: its type's size, or its initialiser's
 length, at least `maxObjSize`; or that has a volatile part
-(`C.hasVolatile`; milestone 4: the compiler lowers no volatile object
-until volatile part (c), so the open process's volatile ranges,
-`Open.volsOf`, are empty for a compiled program). -/
+(`C.hasVolatile`) of a shape the compiler does not lower (`volShape`:
+volatile part (c), c-2c, lowers volatile integer and pointer scalars and
+fixed arrays of them; the open process's volatile ranges, `Open.volsOf`,
+are those objects'). -/
 def checkGlobal (p : Program) (g : GlobalVar) : Array Rejection :=
   if g.status != .declaration || (VerifiedCC.C.usedSyms p).contains g.symbol then
-    (if VerifiedCC.C.hasVolatile g.type then
+    (if VerifiedCC.C.hasVolatile g.type && !volShape volShapeFuel g.type then
       #[{ id := "bounds.volatile", loc := some g.loc,
-          message := s!"the global '{g.name}' has a volatile part, which the compiler does not lower yet (milestone 4, volatile part (c))" }]
+          message := s!"the global '{g.name}' has a volatile part of a shape the compiler does not lower (only volatile integer and pointer scalars and arrays of fixed length of them, below 256 levels)" }]
      else #[]) ++
     (if (VerifiedCC.C.objSize Target.x86_64_linux p.composites g.type.ty).all (· < maxObjSize) then #[] else
       #[{ id := "bounds.size", loc := some g.loc,

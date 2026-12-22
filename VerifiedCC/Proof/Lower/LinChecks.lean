@@ -1346,7 +1346,7 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
   have hc := (SliceCheck.isEmpty_append.1 (SliceCheck.isEmpty_append.1 hsrc).1).1
   obtain ⟨q', hq', hok⟩ := unit_ok ht (fun g hg hk => by
     obtain ⟨y, -, hgy⟩ := Proof.Iface.mem_of_global hu hg hk
-    exact Proof.Iface.global_noVol hgy)
+    exact Proof.Iface.global_volScope hgy)
     fun d hd b hb r hr =>
       (SliceCheck.checkFunction_paramsAt hb (SliceCheck.check_functionAt hc hd (by simp [hb])) r hr).2
   rw [hu] at hq'; cases hq'; exact hok

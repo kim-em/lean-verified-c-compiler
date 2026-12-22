@@ -151,6 +151,7 @@ theorem node_convPtr {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.conv .pointerToPointer e cf fe rp) fl = true) :
     Succ (rvalueNode X ty (.conv .pointerToPointer e cf fe rp) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
+  replace h := h.1.1
   obtain ⟨he, h⟩ := h
   rw [rvalueNode]
   rcases Bool.or_eq_true_iff.1 h with h | h
@@ -587,6 +588,7 @@ theorem node_cond (hc : Compat X Y) {ty : QualType} {c a b} (ihc : IH X Y c fl) 
 theorem node_addrOf {ty : QualType} {e} (ih : IHL X Y e fl)
     (h : Typed.node' Y ty (.addrOf e) fl = true) : Succ (rvalueNode X ty (.addrOf e) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
+  replace h := h.1
   rw [rvalueNode]
   refine Succ.bind (ih h.1) fun _ _ => Succ.pure ?_
   rcases Bool.or_eq_true_iff.1 h.2 with h | h

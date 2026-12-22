@@ -7949,8 +7949,9 @@ statement (tests `tests/intake/reject/union-volatile-member.c`,
 `union-flex-volatile-copy.c`, `memcpy-union-whole.c`,
 `union-enum-compat-cast.c`, `union-char-cast-member.c`,
 `struct-volatile-bitfield-ptr.c`, `asm-volatile-union-output.c`). The
-compiler's proofs rely on two facts about the programs it compiles: it
-refuses volatile objects of static storage (`Proof.Iface.global_noVol`), and its
+compiler's proofs rely on two facts about the programs it compiles: a
+volatile object of static storage it lowers has a shape
+`Compile.volScopeB` accepts (`Proof.Iface.global_volScope`), and its
 automatic objects are in stack slots, of a declared type with no
 volatile bit (`FlatLayout.WF.volB_stack`). An unnamed bit-field is
 padding, not a member (6.7.2.1p12): its bits are its structure's padding

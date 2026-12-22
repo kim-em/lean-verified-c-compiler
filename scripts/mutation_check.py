@@ -6871,10 +6871,21 @@ MUTATIONS += [
                  "      OutA P (.require_read_access span ok) o accs\n")],
          test=(OPEN_VOL_TESTS, "outA_records_read")),
     dict(id="m4vb-bounds-volatile",
-         what="Bounds.checkGlobal: an object with a volatile part is not refused",
+         what="Bounds.checkGlobal: an object with a volatile part outside volShape is not refused",
          file=BOUNDS,
-         hunks=[("    (if VerifiedCC.C.hasVolatile g.type then\n", "    (if false then\n")],
-         test=("tests/lean/IntakeTests.lean", "bounds_volatile_rejected")),
+         hunks=[("    (if VerifiedCC.C.hasVolatile g.type && !volShape volShapeFuel g.type then\n",
+                 "    (if false then\n")],
+         test=("tests/lean/IntakeTests.lean", "bounds_volatile_shapes")),
+    dict(id="c2c-bounds-volshape-int",
+         what="Bounds.volShape: a volatile integer scalar is not a lowered shape",
+         file=BOUNDS,
+         hunks=[("  | _ + 1, .mk (.int _) _ _ => true\n", "  | _ + 1, .mk (.int _) _ _ => false\n")],
+         test=("tests/lean/IntakeTests.lean", "bounds_volatile_shapes")),
+    dict(id="c2c-bounds-volshape-other",
+         what="Bounds.volShape: any other scalar (a volatile double) is a lowered shape",
+         file=BOUNDS,
+         hunks=[("  | _ + 1, _ => false\n", "  | _ + 1, _ => true\n")],
+         test=("tests/lean/IntakeTests.lean", "bounds_volatile_shapes")),
 ]
 
 
@@ -8360,9 +8371,6 @@ EVAL_EXEMPT = {
     ("VerifiedCC/C/SemTestsRestriction1.lean", 340, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
-    ("VerifiedCC/Proof/Emit/QuietVolDepsTests.lean", 120, "run_cmd do"):
-        "walks the constants the emission proof and the negative controls reach, and throws if a positive "
-        "check fails or a negative control is not refused for its expected reason; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 52, "#eval checkAccept"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 76, "#eval checkGap"):
@@ -8373,9 +8381,9 @@ EVAL_EXEMPT = {
     ("tests/lean/LogicTests.lean", 1373, "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
-    ("tests/lean/VolsTests.lean", 145, "run_cmd do"):
-        "walks the constants the chain's volatile-range facts and the negative controls reach, and throws if a "
-        "positive check fails or a negative control is not refused for its expected reason; adds no declaration",
+    ("tests/lean/VolsTests.lean", 116, "run_cmd do"):
+        "walks the constants the chain's volatile-range facts reach, and throws if one misses a lemma it "
+        "should use or a removed refusal lemma is still there; adds no declaration",
 }
 
 

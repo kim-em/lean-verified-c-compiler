@@ -560,15 +560,19 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
   -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
   -- Or between two pointers to functions (C17 6.3.2.3p8, fn-ptr F3b-i).
+  -- Not of or to a pointer to an object with a volatile part (#1190 (a),
+  -- c-2c: a volatile array's decay is only indexed; `Slice.volPointee`).
   | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo &&
-      (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty)
+      (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty) &&
+      !Slice.volPointee e.ty && !Slice.volPointee ty
   | .conv .pointerToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e && (qIsVPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _ _, fl, vl, vo => expr X e fl vl vo && isScalar e vo && qIsBool ty vo
   -- A pointer to an object type of the slice to an integer type other
   -- than `_Bool` (C17 6.3.2.3p6), and an integer to such a pointer
   -- (6.3.2.3p5); `Slice.ptrToIntConv`, `Slice.intToPtrConv`.
-  | .conv .pointerToInt e _ _ _, fl, vl, vo => expr X e fl vl vo && isPtr e vo && (qIsIntTy ty vo && !qIsBool ty vo)
+  | .conv .pointerToInt e _ _ _, fl, vl, vo => expr X e fl vl vo && isPtr e vo && (qIsIntTy ty vo && !qIsBool ty vo) &&
+      !Slice.volPointee e.ty
   | .conv .intToPointer e _ _ _, fl, vl, vo => expr X e fl vl vo && isIntTy e vo && qIsPtr ty vo
   -- Between integer types, never to `_Bool` (whose conversion is
   -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`); or
@@ -619,9 +623,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `qIsPtr` recognises, a slice object pointer or `void *`; `Slice.Ty`
   -- forgets pointee qualifiers): the slice check and the frontend's
   -- typing (`WellTyped`) do. With `vla`, the object arm alone.
+  -- Not of an object with a volatile part (#1190 (a), c-2c).
   | .addrOf e, fl, false, vo => lvalue X e fl false vo &&
-      (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty))
-  | .addrOf e, fl, true, vo => lvalue X e fl true vo && qIsPtr ty vo
+      (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)) &&
+      !C.hasVolatile e.ty
+  | .addrOf e, fl, true, vo => lvalue X e fl true vo && qIsPtr ty vo && !C.hasVolatile e.ty
   -- A structure assignment (`aggAssignOk`): `r` is the lvalue conversion
   -- of a designator, typed as one, not as a value.
   | .assign l r, fl, false, vo => lvalue X l fl false vo && (isScalar l vo && expr X r fl false vo && tyOf r vo == tyOf l vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo ||

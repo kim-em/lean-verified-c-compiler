@@ -1055,10 +1055,11 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
 #guard ids? "const char g[] = \"ok\"; int f(void) { const unsigned char s[4] = \"ab\"; return s[0] + g[1]; }" == some []
 -- A member of a volatile object (C17 6.5.2.3p3, 6.7.3p9: the member's
 -- `char` elements are volatile; `C.volAbove` detects the enclosing
--- qualification): refused by the string step, the same member
+-- qualification): refused, as an automatic object with a volatile part
+-- and by the initialiser's step (`compInitStep`, c-2c), the same member
 -- of a non-volatile object accepted.
-#guard (ids? "struct S { char s[3]; }; int f(void) { volatile struct S x = {\"ab\"}; return 0; }").map
-  (·.contains "slice.init") == some true
+#guard ids? "struct S { char s[3]; }; int f(void) { volatile struct S x = {\"ab\"}; return 0; }" ==
+  some ["slice.volatile", "slice.volatile"]
 #guard ids? "struct S { char s[3]; }; int f(void) { struct S x = {\"ab\"}; return x.s[0]; }" == some []
 -- GCC's static initialiser of a flexible array member (a GNU extension,
 -- `GlobalInit.flexCount`, lean-c-frontend#214): refused as an initialiser
@@ -1093,12 +1094,12 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
     let ids := (check p).toList.map (·.id); (ids.contains "slice.init", ids.contains "slice.type")))
   == some ([some 0], (false, true))
 -- The wide case (C17 6.7.9p15): the same refusal.
-#guard (ids? "int f(void) { volatile unsigned short s[3] = u\"ab\"; return 0; }").map
-  (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
--- The string step's refusal is reported at the declaration (its `loc`),
+#guard ids? "int f(void) { volatile unsigned short s[3] = u\"ab\"; return 0; }" ==
+  some ["slice.volatile", "slice.volatile"]
+-- The initialiser's refusal is reported at the declaration (its `loc`),
 -- not at the statement before it.
 #guard (elab? "int f(void) {\n  int n = 0;\n  n++;\n  volatile char s[3] = \"ab\";\n  return n;\n}").map
-  (fun p => ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))) == some [some 4]
+  (fun p => ((check p).toList.filter (·.id == "slice.volatile")).map (·.loc.map (·.line))) == some [some 4, some 4]
 -- So is a zero step's (the implicit zero of the rows `m`, C17 6.7.9p21).
 #guard (elab? "struct S { char m[2][4]; int n; };\nint f(void) {\n  int k = 0;\n  k++;\n  struct S s = { .n = 1 };\n  return k;\n}").map
   (fun p => let l := ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))
@@ -1116,12 +1117,11 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
     m.message.endsWith "(only arrays of a known length of a non-enumerated integer type)")) == some [true]
 -- A static volatile array, or a volatile structure with a string member,
 -- at file scope or `static`: flattened startup data, no string step, so
--- `slice.type` and no `slice.init` (the driver's `bounds.volatile` is a
--- separate check, `Compile.sourceCheck`).
-#guard (ids? "int f(void) { static volatile char a[3] = \"ab\"; return 0; }").map
-  (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
-#guard (ids? "struct S { char s[3]; }; volatile struct S x = {\"ab\"};").map
-  (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
+-- no `slice.init`; the array is in (c-2c), the structure is not a
+-- volatile object of the slice (`slice.volatile`; the driver's
+-- `bounds.volatile` is a separate check, `Compile.sourceCheck`).
+#guard ids? "int f(void) { static volatile char a[3] = \"ab\"; return 0; }" == some []
+#guard ids? "struct S { char s[3]; }; volatile struct S x = {\"ab\"};" == some ["slice.volatile"]
 -- A pointer initialised from a literal designates the literal's object.
 #guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some []
 
@@ -1880,13 +1880,17 @@ theorem bounds_init_rejected :
     boundsOf (unitG #[mkGlob "a" intQ .definition (some { typed := .zero, flat := #[.zeros (2 ^ 62)] })] #[]) =
       ["bounds.size"] := by
   decide +kernel
--- An object with a volatile part, an element's or the object's own
--- (milestone 4: the compiler lowers none yet), but not an unused declaration.
-theorem bounds_volatile_rejected :
+-- An object with a volatile part, an element's or the object's own: in
+-- when the lowering admits its shape (`Bounds.volShape`, c-2c: an
+-- integer, a pointer, a fixed array of them), refused otherwise (a
+-- volatile `double`, an array of them), but not as an unused declaration.
+theorem bounds_volatile_shapes :
     (boundsOf (unitG #[mkGlob "a" (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 2)) {} none)] #[]),
       boundsOf (unitG #[mkGlob "b" (.mk (.int .int) { volatile := true } none)] #[]),
-      boundsOf (unitG #[mkGlob "c" (.mk (.int .int) { volatile := true } none) .declaration] #[])) =
-      (["bounds.volatile"], ["bounds.volatile"], []) := by
+      boundsOf (unitG #[mkGlob "c" (.mk (.float .double) { volatile := true } none)] #[]),
+      boundsOf (unitG #[mkGlob "d" (.mk (.array (.mk (.float .double) { volatile := true } none) (.fixed 2)) {} none)] #[]),
+      boundsOf (unitG #[mkGlob "e" (.mk (.float .double) { volatile := true } none) .declaration] #[])) =
+      ([], [], ["bounds.volatile"], ["bounds.volatile"], []) := by
   decide +kernel
 -- An unused declaration is no object of the unit: its size is not checked.
 theorem bounds_unused_decl_accepted :
@@ -2127,8 +2131,8 @@ theorem stmt_expr_stmt_refused : True := by
 #guard has "slice.type" "int f(int n, volatile int *t) { int a[4][n]; int (*volatile p)[n] = a; (void)((p++, 0) + *t); return 0; }"
 -- At `p`'s own declaration (line 3), not only at the VLA, `t` or the
 -- initializer (line 4).
-#guard (sigAt? "int f(int n, volatile int *t) {\n  int a[4][n];\n  int (*volatile p)[n] =\n    a;\n  (void)((p++, 0) + *t); return 0; }").map
-  (·.any fun (_, l) => l == 3) == some true
+#guard (elab? "int f(int n, volatile int *t) {\n  int a[4][n];\n  int (*volatile p)[n] =\n    a;\n  (void)((p++, 0) + *t); return 0; }").map
+  (fun p => ((check p).toList.filter (·.id == "slice.volatile")).any (·.loc.map (·.line) == some 3)) == some true
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.
@@ -2713,7 +2717,7 @@ theorem qualified_types :
       idsOf (check (unitG #[{ mkGlob "v" (.mk (.int .int) { volatile := true } none) with align := 4 }] #[])),
       idsOf (check (unitG #[{ mkGlob "w" (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)
           with align := 8 }] #[]))) =
-      ([], ["slice.type"], ["slice.type"]) := by
+      ([], [], ["slice.type"]) := by
   decide +kernel
 
 -- From C source: a `const` parameter, a pointer to `const` and the
@@ -2723,7 +2727,7 @@ theorem qualified_types :
   int f(char *q, int *restrict r, const int k) { const int z = 3; char *const w = q; *r = z; return len(q) + len(w) + k; }" ==
   some []
 -- `volatile` stays outside, and so does a structure with a `const` member.
-#guard ids? "int f(volatile int *p) { return *p; }" == some ["slice.type", "slice.type", "slice.type", "slice.type"]
+#guard ids? "int f(volatile int *p) { return *p; }" == some ["slice.type", "slice.type", "slice.type"]
 #guard (ids? "struct s { const int a; int b; }; int f(struct s *p) { return p->b; }").map (·.contains "slice.member") ==
   some true
 -- The slice forgets qualifiers, so the qualifier constraints are the
@@ -3032,10 +3036,10 @@ theorem range_float_op_rejected : True := by
 #guard (idsAt? true "int f(long double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "long double a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "int f(volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
-#guard (idsAt? true "double f(void) { volatile double x = 1.0; return x; }").map (·.contains "slice.type") == some true
-#guard (idsAt? true "volatile float a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "double f(void) { volatile double x = 1.0; return x; }").map (·.contains "slice.volatile") == some true
+#guard (idsAt? true "volatile float a[2]; int f(void) { return 0; }") == some ["slice.volatile"]
 -- The scalar `float` arm on its own (Codex #1016 round 6).
-#guard (idsAt? true "float f(void) { volatile float x = 1.0f; return x; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "float f(void) { volatile float x = 1.0f; return x; }").map (·.contains "slice.volatile") == some true
 -- A store through a `const` floating lvalue is a constraint violation the
 -- frontend reports (C17 6.3.2.1p1, 6.5.16p2), whatever the pointee's
 -- object; through a plain one it elaborates (Codex #1016 round 6).
@@ -3830,7 +3834,7 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard ids? "struct S { int (*(*row)[2])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "a pointer to a function type:" == some false
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "'volatile pointer to a function type'" == some true
-#guard ids? "int (*volatile p)(int); int h(void) { return 0; }" == some ["slice.type"]
+#guard ids? "int (*volatile p)(int); int h(void) { return 0; }" == some ["slice.volatile"]
 #guard anyMsg? "int (*p)(int, ...); int h(void) { return 0; }" "points to a variadic function type" == some true
 #guard ids? "struct S { int (*f)(int, ...); const int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
 #guard ids? "struct S { int (*f)(int, ...); int n; }; int h(struct S *s) { return s->n; }" == some []
@@ -4066,7 +4070,8 @@ theorem fnptr_twin_expr :
 -- another reason, says its function type is the slice's.
 #guard anyMsg? "int (*(*p)[])(int); int h(void) { return 0; }" "though its function type is the slice's" == some true
 #guard ids? "int (*p[2][2])(int); int h(void) { return p[1][0](1); }" == some []
-#guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "though its function type is the slice's" == some true
+-- A volatile pointer to a function is no volatile object of the slice (c-2c).
+#guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "outside the slice's volatile objects" == some true
 
 /-- The messages of `check`, or `none` if elaboration failed. -/
 private def msgs? (src : String) : Option (List String) :=
@@ -5335,7 +5340,7 @@ private def pairs? (src : String) : Option (List (String × String)) :=
 private def puns : String := "struct S { char c; int i; }; struct S s; "
 
 #guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)&s)->c; }")).map
-    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· ∈ ["slice.type", "slice.volatile"]))) == some (false, true, true)
 #guard ids? (puns ++ "int f(void) { return ((const struct S *)&s)->c; }") == some []
 -- (Since #599's C2 a member path the semantics recognises is in,
 -- `Slice.memberPun`, so these use a call's result, which it does not.)
@@ -5346,11 +5351,11 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
 -- two volatile ones are refused by the type checks alone.
 #guard ids? (puns ++ "struct T { char d; int j; }; int f(void) { return ((struct T *)&s)->d; }") == some []
 #guard (ids? (puns ++ "struct T { char d; int j; }; struct T t; int f(void) { return ((volatile struct S *)&t)->c; }")).map
-    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· ∈ ["slice.type", "slice.volatile"]))) == some (false, true, true)
 #guard (ids? (puns ++ "int f(void) { return ((const volatile struct S *)(char *)&s)->c; }")).map
-    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· ∈ ["slice.type", "slice.volatile"]))) == some (false, true, true)
 #guard (ids? "int f(void) { double x = 1; return *(const volatile double *)&x > 0.0; }").map
-    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· ∈ ["slice.type", "slice.volatile"]))) == some (false, true, true)
 #guard (ids? "int f(void) { double x = 1; return ((const volatile double *)&x)[0] > 0.0; }").map
     (fun l => (l.contains "slice.pun", !l.isEmpty)) == some (false, true)
 
@@ -5376,8 +5381,8 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
 -- in-slice object keeps exactly its type checks' refusals; and between
 -- types of the slice `identityConv` alone decides (`startsTC`), so the
 -- const forms stay in.
-#guard ids? "int f(void) { int x = 1; return *(volatile int *)&x; }" == some ["slice.type", "slice.type"]
-#guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *volatile *)&p; }" == some ["slice.type", "slice.type"]
+#guard ids? "int f(void) { int x = 1; return *(volatile int *)&x; }" == some ["slice.type"]
+#guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *volatile *)&p; }" == some ["slice.type"]
 #guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *const *)&p + **(const int *const *)&p; }" == some []
 
 -- A conversion that changes only a GNU alignment (an aligned typedef of
@@ -5386,7 +5391,7 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
 private def alignedS : String :=
   "typedef struct S { char c; int i; } S; typedef S SA __attribute__((aligned(16))); "
 #guard (ids? (alignedS ++ "S s; int f(void) { return ((SA *)&s)->c; }")).map
-    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· ∈ ["slice.type", "slice.volatile"]))) == some (false, true, true)
 #guard (ids? (alignedS ++ "SA t; int f(void) { return ((S *)&t)->c; }")).map
     (fun l => (l.contains "slice.pun", l.contains "slice.type", l.contains "slice.conv",
       l.all (fun i => i == "slice.type" || i == "slice.conv"))) ==

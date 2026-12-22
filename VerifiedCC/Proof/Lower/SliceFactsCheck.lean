@@ -102,7 +102,9 @@ array of them), whose facts `checkComps` checks. -/
 theorem check_local {fn : String} {v : LocalVar} (h : (checkLocal fn v).rejections.isEmpty = true) :
     (∃ t n, QualType.object? v.type = some (t, n) ∧ (v.align = t.size ∨ (n > 1 ∧ t.size * n ≥ 16) ∧ v.align = 16)) ∨
       (QualType.object? v.type = none ∧ ∃ c n, QualType.compObject? v.type = some (c, n)) := by
-  simp only [checkLocal, rej_append, isEmpty_append, checkObjTy, checkAlign] at h
+  cases hv : VerifiedCC.C.hasVolatile v.type
+  case true => simp [checkLocal, hv, rej_append, isEmpty_append, reject] at h
+  simp only [checkLocal, hv, Bool.false_eq_true, ↓reduceIte, rej_append, isEmpty_append, checkObjTy, checkAlign] at h
   obtain ⟨h1, h2⟩ := h
   cases ho : QualType.object? v.type with
   | none =>

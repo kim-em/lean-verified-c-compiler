@@ -299,8 +299,10 @@ theorem ptr_rc (loc : SrcPos) : ∀ (e : Expr) {fl : Bool}, RC (checkMemcpyPtr l
         split
         · exact RC.reject _
         · split
-          · simpa [C.exprRefs, C.nodeRefs] using expr_rc e
           · exact RC.reject _
+          · split
+            · simpa [C.exprRefs, C.nodeRefs] using expr_rc e
+            · exact RC.reject _
       | _ => simp only [checkMemcpyPtr]; exact RC.reject _
     | _ => simp only [checkMemcpyPtr]; exact RC.reject _
 
