@@ -59,7 +59,7 @@ theorem rebuilt_into_neighbour : (nm true).IntToPtr (BitVec.ofNat 64 0x2000) (.b
 theorem rebuilt_ne_null_live : (nm true).PtrEq (.blk 0 0 .whole) (.addr 0) false := by
   have hl : Mem.LivePtr (nm true) (.blk 0 0 .whole) := ⟨nBlk true, rfl, rfl⟩
   have h := Mem.PtrEq.known (m := nm true) (p := .blk 0 0 .whole) (q := .addr 0) (a₁ := 0x2000) (a₂ := 0)
-    hl trivial (fun b o₁ o₂ h => by cases h.2) rfl rfl
+    hl trivial (fun b o₁ o₂ _ _ h => by cases h.2) rfl rfl
   simpa using h
 
 /-- **Once `n` has died, the test against null has no outcome**: every
@@ -107,7 +107,7 @@ theorem load_dead_empty : Mem.Decode (nm false) .ptr pBytes (nm false).bumpAmb (
 
 theorem fresh_ne_null_dead : (nm false).PtrEq (.addr (BitVec.ofNat 64 0x2000)) (.addr 0) false := by
   have h := Mem.PtrEq.known (m := nm false) (p := .addr (BitVec.ofNat 64 0x2000)) (q := .addr 0)
-    (a₁ := 0x2000) (a₂ := 0) trivial trivial (fun b o₁ o₂ h => by cases h.1) rfl rfl
+    (a₁ := 0x2000) (a₂ := 0) trivial trivial (fun b o₁ o₂ _ _ h => by cases h.1) rfl rfl
   simpa using h
 
 /-- The memory after the load (`load_live_into_neighbour`), and then after
