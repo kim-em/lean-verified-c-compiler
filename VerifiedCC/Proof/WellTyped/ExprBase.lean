@@ -111,11 +111,7 @@ disjuncts. `volObjTy` mirrors that PR's `Slice.volObjTy`. -/
 /-- A volatile object type of the slice: an integer type of the slice or
 a pointer of the slice to an object or `void`, with `volatile` admitted,
 or an array of a fixed, positive length of them. -/
-def volObjTy : QualType → Bool
-  | .mk (.array e (.fixed n)) q _ => Slice.sliceQualsAt true q && decide (0 < n) && volObjTy e
-  | .mk (.int k) q _ => Slice.sliceQualsAt true q && Slice.intKindOk k
-  | .mk t@(.pointer _) q _ => Slice.sliceQualsAt true q && (Slice.CType.slice? t).isSome && !Slice.CType.isFnPtr t
-  | _ => false
+abbrev volObjTy (q : QualType) : Bool := Slice.volObjTy q
 
 /-- A pointer, with the slice's qualifiers, to a volatile object of the
 slice with a volatile part: the value of a decay of a volatile array, or
@@ -667,15 +663,39 @@ theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcP
   | some r => rw [hf] at h; simp [reject_append_ne'] at h
   | none => rfl
 
+/-- `Slice.checkObjTyV` (with `floats`) admits an object type of the
+slice, or a volatile object of the slice (c-2c). -/
+theorem checkObjTyV_ok {loc : SrcPos} {w : String} {q : QualType}
+    (h : (Slice.checkObjTyV loc w q true).rejections.isEmpty = true) :
+    ObjTy q ∨ (C.hasVolatile q = true ∧ volObjTy q = true) := by
+  unfold Slice.checkObjTyV at h
+  cases hv : C.hasVolatile q
+  · rw [hv] at h; exact .inl (checkObjTy_ok (by simpa using h))
+  · rw [hv] at h
+    cases ho : Slice.volObjTy q
+    · rw [ho] at h; simp [reject_ne] at h
+    · exact .inr ⟨rfl, ho⟩
+
+/-- A volatile array's decay, or pointer arithmetic on it, that the slice
+admits (`Slice.volDecay`) has a pointer to a volatile object's type. -/
+theorem volDecay_volPtr {n : ExprNode} {ty : QualType} (h : Slice.volDecay n ty = true) : VolPtrTy ty := by
+  unfold Slice.volDecay at h
+  split at h
+  all_goals first
+    | (simp only [Bool.and_eq_true] at h; exact ⟨_, _, _, rfl, h.1.1, h.1.2, h.2⟩)
+    | (cases h)
+
 /-- **What `checkExpr` says of one node** other than a floating constant:
 its form is in the slice, its operands' checks (`checkNode`) find
 nothing, and it has a slice type, a floating type or `void`, or, a
-designator, an object type of the slice. -/
+designator, an object type of the slice, or (c-2c) a volatile object of the slice
+or a volatile array's decay (`Slice.volDecay`). -/
 theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (h : (checkExpr (.mk n ty c loc) false true).rejections.isEmpty = true)
     (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
     Slice.ExprNode.forbidden? n = none ∧ (checkNode loc ty n true).rejections.isEmpty = true ∧
-      ((Desig n ∧ ObjTy ty) ∨ (¬ Desig n ∧ ValTy ty)) := by
+      ((Desig n ∧ (ObjTy ty ∨ (C.hasVolatile ty = true ∧ volObjTy ty = true))) ∨
+        (¬ Desig n ∧ (ValTy ty ∨ (Slice.volDecay n ty = true ∧ VolPtrTy ty)))) := by
   have hf0 := forbidden_none h hn
   unfold checkExpr at h
   split at h
@@ -686,13 +706,17 @@ theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
   all_goals first
     | (simp [reject_ne] at h; done)
     | (rw [rej_append, isEmpty_append] at h
-       exact ⟨hf0, h.2, .inl ⟨trivial, checkObjTy_ok h.1⟩⟩)
+       exact ⟨hf0, h.2, .inl ⟨trivial, checkObjTyV_ok h.1⟩⟩)
     | (split at h
        · rename_i hv
          refine ⟨hf0, h, .inr ⟨fun hd => ?_, ?_⟩⟩
          · unfold Desig at hd; split at hd <;> simp_all
          simp only [Bool.or_eq_true] at hv
-         exact hv.elim (fun h => h.elim .inl (fun h => .inr (.inl h))) (fun h => .inr (.inr h))
+         rcases hv with ((hv | hv) | hv) | hv
+         · exact .inl (.inl hv)
+         · exact .inl (.inr (.inl hv))
+         · exact .inl (.inr (.inr hv))
+         · exact .inr ⟨hv, volDecay_volPtr hv⟩
        · split at h
          · simp [reject_ne] at h
          · rw [rej_append, isEmpty_append] at h

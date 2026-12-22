@@ -1736,34 +1736,54 @@ def vlaExitRetStmtExpr : Stmt → Bool
   | .vlaExit _ (.ret (some e)) => Expr.anyNode ExprNode.isStmtExpr e
   | _ => false
 
+/-- The operands of a node (`C.kidsOf`'s, then a sequenced operator's
+others: `&&`'s and `||`'s right operand, `?:`'s arms, `,`'s right
+operand), for `ExprNode.volForbidden?`. -/
+def ExprNode.volOperands (n : ExprNode) : List Expr :=
+  (VerifiedCC.C.kidsOf n).getD [] ++ match n with
+    | .logAnd _ b | .logOr _ b | .comma _ b => [b]
+    | .cond _ t e => [t, e]
+    | _ => []
+
+/-- An operand that is neither a designator with a volatile part nor a
+pointer to an object with one. -/
+def volFreeOperand (e : Expr) : Bool := !VerifiedCC.C.hasVolatile e.ty && !volPointee e.ty
+
 /-- The volatile operations outside c-2c's first flip (completeness
 limits): a compound assignment, `++` or `--` of a volatile lvalue
 (`C.VolRMW`; `Typed.node'` refuses it too), the address of an object
-with a volatile part, and a conversion of a pointer to one to another
-pointer or to an integer (#1190 (a): pointers to volatile objects stay
-refused; a volatile array's decay is admitted for indexing only,
-`volDecay`). -/
-def ExprNode.volForbidden? : ExprNode → Option (String × String)
+with a volatile part, and any other use of an operand with a volatile
+part or of a pointer to one (#1190 (a): pointers to volatile objects
+stay refused). Only these are admitted: a designator with a volatile
+part read (`ConvKind.lvalue`), decayed (`arrayDecay`) or assigned to (the
+left operand of `assign`), and a pointer to a volatile object (a
+volatile array's decay, `volDecay`) indexed: the operand of `*` and the
+pointer operand of pointer arithmetic. -/
+def ExprNode.volForbidden? (n : ExprNode) : Option (String × String) :=
+  let use (ok : Bool) : Option (String × String) := if ok then none else
+    some ("slice.volatile", "an operand with a volatile part, or a pointer to an object with one, is outside the slice here (a volatile object is only read, assigned to or decayed, and a pointer to one only indexed)")
+  match n with
   | .compoundAssign _ _ l .. | .ptrCompoundAssign l .. | .incDec _ _ l .. | .ptrIncDec _ _ l _ =>
     if l.ty.quals.volatile then
       some ("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the slice (a volatile read-modify-write)")
-    else none
+    else use ((ExprNode.volOperands n).all volFreeOperand)
   | .addrOf e =>
     if VerifiedCC.C.hasVolatile e.ty then
       some ("slice.volatile", "the address of an object with a volatile part is outside the slice (pointers to volatile objects)")
-    else none
-  | .conv k e .. =>
-    if (k == .pointerToPointer || k == .pointerToInt) && volPointee e.ty then
-      some ("slice.volatile", "a conversion of a pointer to a volatile object is outside the slice (pointers to volatile objects; a volatile array is only indexed)")
-    else none
-  | _ => none
+    else use (!volPointee e.ty)
+  | .conv .lvalue e .. | .conv .arrayDecay e .. => use (!volPointee e.ty)
+  | .deref p _ => use (!VerifiedCC.C.hasVolatile p.ty)
+  | .ptrAdd p i _ _ => use (!VerifiedCC.C.hasVolatile p.ty && volFreeOperand i)
+  | .assign l r => use (!volPointee l.ty && volFreeOperand r)
+  | _ => use ((ExprNode.volOperands n).all volFreeOperand)
 
 /-- **A volatile array's decay** (C17 6.3.2.1p3), or pointer arithmetic
 on one, of type `ty`: a pointer to a volatile object of the slice
 (`volObjTy`), the node through which `a[i]` and `*(a + i)` designate a
-volatile element. It is admitted for indexing only: no object,
-parameter or result has its type (`checkObjTy`, `checkTy`), and its
-conversions are refused (`ExprNode.volForbidden?`). -/
+volatile element. It is admitted for indexing (and as a statement's
+controlling expression or discarded value) only: no object, parameter
+or result has its type (`checkObjTy`, `checkTy`), and every other use of
+it as an operand is refused (`ExprNode.volForbidden?`). -/
 def volDecay : ExprNode → QualType → Bool
   | .conv .arrayDecay .., .mk (.pointer pq) q _ | .ptrAdd .., .mk (.pointer pq) q _ =>
     sliceQuals q && VerifiedCC.C.hasVolatile pq && volObjTy pq
@@ -1780,7 +1800,7 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin .complex .. => some ("slice.complex", "__builtin_complex is outside the slice")
   | n@(.ptrDiff _ _ _) => if ExprNode.vmPtrDiffFixed n then
       some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
-    else none
+    else ExprNode.volForbidden? n
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
   | .builtin .vaStart .. | .builtin .vaEnd .. | .builtin .vaCopy .. =>
     some ("slice.expr", "the varargs builtins are outside the slice")

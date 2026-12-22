@@ -84,7 +84,16 @@ theorem vol_objects_admitted : True := by
     "int f(void) { static volatile int v = 2; int x = 1; return x += v; }",
     "int *f(int *p) { static volatile int v = 1; return p += v; }",
     "int a[2]; int *volatile p = a; int f(void) { return (*p)++; }",
-    "unsigned long f(void) { static volatile int v = 3; return sizeof(v++); }"]
+    "unsigned long f(void) { static volatile int v = 3; return sizeof(v++); }",
+    "volatile int a[2]; unsigned long f(void) { return sizeof a; }",
+    "volatile int a[2]; int f(void) { return *(1 + a) + (a + 1)[0] + 1[a]; }",
+    "volatile int x; int f(void) { return (x, 1); }",
+    "volatile int x; int f(void) { return x ? x : 0; }",
+    "volatile int x; void f(void) { x; }",
+    "volatile int x; int f(int y) { return y = x; }",
+    "volatile int x; volatile int y; void f(void) { x = y = 1; }",
+    "volatile int a[2]; void f(void) { a; }",
+    "volatile int a[2]; int f(void) { if (a) return 1; while (a) break; do break; while (a); for (; a; ) break; return 0; }"]
   trivial
 
 /-- A read-modify-write of a volatile lvalue: refused by the slice
@@ -124,15 +133,32 @@ theorem vol_decay_conv_refused : True := by
     expectEq (verdict "volatile int a[2][2]; int (*f(void))[2] { return (int (*)[2])a; }") (["slice.volatile"], [], false)
   trivial
 
+/-- A volatile array's decay used as an operand other than indexed (the
+operand of `*` or the pointer operand of pointer arithmetic): refused by
+the slice (`ExprNode.volForbidden?`). As a statement's controlling
+expression it is admitted (`vol_objects_admitted`). -/
+theorem vol_decay_uses_refused : True := by
+  run_tac do
+    for s in ["volatile int a[2]; int f(void) { return !a; }",
+        "volatile int a[2]; int f(void) { return a && 1; }",
+        "volatile int a[2]; int f(void) { return a ? 1 : 2; }",
+        "volatile int a[2]; void f(void) { (void)a; }",
+        "volatile int a[2]; int f(void) { return (a, 1); }",
+        "volatile int a[2]; int f(void) { return a == a; }",
+        "volatile int a[2]; long f(int i) { return a - (a + i); }",
+        "volatile int a[2]; int f(void) { return a < a + 1; }"] do
+      expectEq (s, (verdict s).1) (s, ["slice.volatile"])
+  trivial
+
 /-- A pointer to a volatile object kept as a value (a parameter's,
 a result's type): refused by the
 slice's types (`CType.slice?` admits no volatile pointee). -/
 theorem vol_ptr_types_refused : True := by
   run_tac do
     expectEq (verdict "volatile int a[2]; void g(volatile int *); void f(void) { g(a); }").1
-      ["slice.type", "slice.type"]
+      ["slice.volatile"]
     expectEq (verdict "volatile int a[2]; volatile int *f(void) { return a; }").1 ["slice.type"]
-    expectEq (verdict "volatile int *p; int f(void) { return *p; }").1 ["slice.type", "slice.type"]
+    expectEq (verdict "volatile int *p; int f(void) { return *p; }").1 ["slice.type", "slice.volatile"]
     expectEq (verdict "volatile int *volatile q; int f(void) { return *q; }").1.head? (some "slice.volatile")
   trivial
 

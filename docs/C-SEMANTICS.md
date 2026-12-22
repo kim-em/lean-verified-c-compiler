@@ -8041,9 +8041,14 @@ domain):
   another pointer (cast or implicit, `void *` included) or to an
   integer, and a `__builtin_memcpy` operand that is one are refused
   (`Slice.ExprNode.volForbidden?`, `Slice.checkMemcpyPtr`, and
-  `Typed.node'`'s conversions and `addrOf`). A volatile array's decay is
-  admitted only as an operand that is indexed, compared or discarded,
-  never stored, passed, returned or converted (`vol_decay_conv_refused`,
+  `Typed.node'`'s conversions and `addrOf`), as is any other operand
+  with a volatile part or that is a pointer to an object with one: a
+  volatile object is only read, assigned to or decayed, and its decay
+  only indexed (the operand of `*`, the pointer operand of pointer
+  arithmetic), or a statement's controlling expression or discarded
+  value, never compared, tested by `!`, `&&`, `||` or `?:`, stored,
+  passed, returned or converted (`Slice.ExprNode.volForbidden?`;
+  `vol_decay_uses_refused`, `vol_decay_conv_refused`,
   `vol_ptr_types_refused`);
 * an automatic object or a parameter with a volatile part, and an
   initialiser of one (`Slice.checkLocal`, `Slice.compInitStep`,
