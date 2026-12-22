@@ -474,9 +474,8 @@ theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowRAt X fl y
 /-- **A `void` `?:` from its ready state**: C's `Red.condL`; the chosen
 operand runs (`MRAt.condVoidRight`; it has no lowered result by `Typed`,
 `condVoid_branch`). -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
-    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcTAt Y fl false (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
+theorem ite_condVoid {vo : Bool} {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
+    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcTAt Y fl vo (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
     (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowRAt X fl x n₂ ca ra n₃) (hy : LowRAt X fl y n₃ cb' rb n₄)
     (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.cond c x y) ty [.val w fp]) m (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) m ∧

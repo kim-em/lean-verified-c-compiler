@@ -73,7 +73,7 @@ open VerifiedCC VerifiedCC.Sem VerifiedCC.Frontend
 
 /-! ### The statement simulation at `true` -/
 
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt true false ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -95,7 +95,7 @@ example :
 /-- **The steps of every matched state at `true`**: from the setting,
 the match, the invariant and the target's step, with no separate `CodeOK`
 premise. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i t s₁ l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i t s₁) (hinv : InvAt true false ps s₁) (h : Lc.Step us E log t l t') :
     ReachAt true (exprMatchAt true us) ps us E i (s₁, log) l t' :=
@@ -115,7 +115,7 @@ example {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true ps us) {E : C.E
   exact call_reach hS hms hinv hR h
 
 /-- The calls' readiness at `true`, from the setting alone. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt (.instr (.call dst f sig args)) K a' stk' m')
       (.expr e c k a stk m))
@@ -126,7 +126,7 @@ example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i dst f sig arg
   exprMatch_call hS hms hinv
 
 /-- A return's step at `true`, from the setting. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true false ps (.ret v k a stk m)) (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
@@ -134,7 +134,7 @@ example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i v k a stk m K
   ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv h
 
 /-- The environment's step at `true`, from the setting. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i stk m stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true false ps (.wait stk m))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true E log (.wait stk m) l t' :=
@@ -161,7 +161,7 @@ example : initTy true dblQ = true ∧ ∀ c, dblQ.ty ≠ .composite c :=
 
 /-- An initialiser's step at `true` takes the `styOf?` at `true` of the
 subobject: a `double` subobject's lowered store is one it covers. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} (F : ExprFactsAt true)
     (hS : SettingAt true ps us) (hcall : CallHAt true (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt true (F.EM ps us) ps us E n)
