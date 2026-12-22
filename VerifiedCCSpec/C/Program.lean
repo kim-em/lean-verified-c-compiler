@@ -606,7 +606,10 @@ structure Linked.WF (L : Linked) : Prop where
   no enumeration's size: a declaration sized only through an enumerated
   type, such as `enum E a[3];` beside a used `unsigned int a[];`, is
   refused (a model restriction, issue #1207: the environment's block of
-  an object no unit defines takes its extent from `objSize`). -/
+  an object no unit defines takes its extent from `objSize`). The
+  premise is `typedSize`'s, not `objSize`'s, and this asks no less than
+  the clause over `objSize` would, because every size `objSize` gives
+  `typedSize` gives too (`Proof.CStep.typedSize_of_objSize`). -/
   elemDiv : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → ∀ d' ∈ L.objDecls s, ∀ e n,
     incElemSize L.target (L.comps d.1) d.2.type.ty = some e →
     typedSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = some n →
