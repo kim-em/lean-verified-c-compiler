@@ -2351,9 +2351,11 @@ inductive Step : State → Option Event → State → Prop
   /-- Returning an indeterminate value to the environment is undefined
   (explicit restriction), whatever its type, as is returning a value with
   no ABI value at any choice of addresses (`Mem.withAddrs`: a fault of
-  the value, not of the placement, #1132). Returning any other
-  `long double` to it is outside the domain (no ABI value, as for
-  `callUB`). -/
+  the value, not of the placement, #1132), where the result type has an
+  ABI value (`noAbiTy`, or the value is not passable) and every
+  structure or union in it is laid out (`AggsLaidOut`). Returning any
+  other `long double` to it, or a structure with no layout here (an
+  enumerated member, say), is outside the domain (as for `callUB`). -/
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →
       (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) → AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty] →
       (¬ ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r) →

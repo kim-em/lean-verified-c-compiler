@@ -1308,9 +1308,11 @@ address space has no such choice. The placement-free shape
 so that a block it places shares no address with another whose lifetime
 overlaps its own (a block allocated after another has died may reuse
 its addresses), so no two live shared objects overlap where live
-blocks' lifetimes overlap (as in any memory the units reach), and a
-view at it is one a placement could give, the bound on the placement as
-a whole (`Bounded`) alone set aside. -/
+blocks' lifetimes overlap (as in any memory the units reach), and the
+addresses it records agree with a consistent placement, the bound on
+the placement as a whole (`Bounded`) alone set aside. The view at it
+can still have unresolved bytes: a block to which `f` gives no address
+stays unplaced (`mFrF` with no address chosen). -/
 def ShapeAddrs (m : Mem) (f : BlockId → Option Nat) : Prop :=
   ∃ pl, Consistent m pl ∧ ∀ b a, f b = some a → pl b = a
 

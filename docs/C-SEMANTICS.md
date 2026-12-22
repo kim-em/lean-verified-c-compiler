@@ -1124,9 +1124,11 @@ or `CallReady` exempts has no step), and a return from `main` that the
 open steps already refuse stays refused without `ExitShape`. The live step places only
 the block of a `.blk` pointer: a fragment of an ambiguous pointer
 (`.amb`, one past one object and at the next) whose candidates are both
-live and unchosen stays ambiguous under `Mem.norm`, is not placed,
-and stays less defined than C17 (`c17-1137-2`): the shared view masks
-the byte (`SharedView.byte`), so an external precondition that requires
+live and unchosen stays ambiguous under `Mem.norm` and is not placed
+by it; where its byte then still has no integer value after the
+resolution (`intByte` `none`: neither block placed by another fragment
+or by an address it already has), it stays less defined than C17
+(`c17-1137-2`): the shared view masks the byte (`SharedView.byte`), so an external precondition that requires
 a value of it is false (`Step.callPreUB`; the stdio contracts' `StrAt`),
 while one with another satisfying branch may hold (or, where another
 fragment's placement fails, the byte is unresolved, `Mem.UnresolvedAt`,
@@ -10056,9 +10058,11 @@ When each check sees memory:
   placements*). The calls that `CallStep.external` cannot make but that
   are outside the domain rather than undefined (`FltCallOut`,
   `CallReady`) ask for `pre` at every outcome of exposing the pointer
-  fragments in the aggregate arguments' bytes (`argFrags`, as `ToAbi.agg`
-  does, here padding included, which the conversion may discard) and then
-  sharing (`ExtPreOK`); where no
+  fragments in the aggregate arguments' raw bytes, padding included
+  (`argFrags`), then sharing and resolving the shared bytes' fragments
+  (`ExtPreOK`'s first clause), where the conversion (`ToAbi.agg`) first
+  replaces the padding (`PadStore`) and exposes the fragments of what it
+  passes, so the two differ in padding (`c17-1302`); where no
   outcome resolves the shared bytes' fragments but one exists with some
   addresses chosen that could be a placement but for the bound
   (`Mem.withAddrs`, `Mem.ShapeAddrs`), the fragments in known padding
@@ -10084,7 +10088,8 @@ When each check sees memory:
   <a id="c17-1312"></a>*less defined than C17 (6.2.6.1p4-6, 6.5.2.2p4,
   p7, 7.24.2.1p2, 7.21.7.9p2): not yet kept out* (note of 2026-12-22
   AEDT, #1294): a precondition that requires an integer value at that
-  byte is false (`Step.callPreUB`;
+  byte is false (`Step.callPreUB`; for a call that `FltCallOut` or
+  `CallReady` would exempt, `ExtPreOK` fails and `Step.callUB` applies;
   the stdio contracts' `StrAt`), so `puts(s)` with `s[0]` a padding byte
   copied by `__builtin_memcpy` and `s[1] = '\0'` is undefined, where C17
   copies the byte's unspecified value, which a character read gives as
@@ -13908,8 +13913,8 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Known imprecisions (TODO)](#c17-114) | 6.5p2 | treating such an unsequenced character access as undefined (or the execution as unreachable), and reordering the field's read-modify-write past the character access so that the result is none of the semantics' orders (a character store lost on the write-back) |
 | [Known imprecisions (TODO)](#c17-115) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
 | [Known imprecisions (TODO)](#c17-116) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined (retiring it lets uses differ, and makes the branch undefined only there) |
-| [Restrictions of the supported domain](#c17-1030-1) | 7.1.4p1, the function's own clause | treating an external call to a library function as undefined for a precondition of its clause that fails whatever the addresses but holds at some completion of the view, where the shared bytes' fragments cannot be resolved (`CallStep.placeRefused` faults first; unreachable in a matched run, `Bridge.MemInv.revealShared_exists`) |
-| [Restrictions of the supported domain](#c17-1030-2) | 5.1.2.2.3p1 (a precondition of the model's `exit` contract; 7.22.4.4p2's are trace-only) | treating the return from the initial call of `main` as undefined for a precondition of the implied `exit` that fails whatever the addresses but holds at some completion of the view, where the return's resolution fails (`Step.retOutRefused` faults first; unreachable in a matched run) |
+| [Restrictions of the supported domain](#c17-1030-1) | 7.1.4p1, the function's own clause | treating an external call to a library function as undefined for a precondition of its clause that fails whatever the addresses but holds at some completion of the view, where the call's preparation (the arguments' conversion, the sharing of what they reach, or the resolution of the shared bytes' fragments) fails for want of a placement and its shape holds (`CallStep.placeRefused` faults first; unreachable in a matched run, `Bridge.MemInv.revealShared_exists`) |
+| [Restrictions of the supported domain](#c17-1030-2) | 5.1.2.2.3p1 (a precondition of the model's `exit` contract; 7.22.4.4p2's are trace-only) | treating the return from the initial call of `main` as undefined for a precondition of the implied `exit` that fails whatever the addresses but holds at some completion of the view, where the return's open preparation fails for want of a placement, so that it is refused, and `ExitShape` holds (`Step.retOutRefused` faults first; unreachable in a matched run) |
 | [Restrictions of the supported domain](#c17-1030-3) | 7.1.4p1 | treating a library call that `FltCallOut` or `CallReady` exempts from `Step.callUB` as undefined for a precondition that fails whatever the addresses but holds at some completion of the view, where no resolution exists (`ExtPreOK` holds; the call has no step; unreachable in a matched run) |
 
 **Less defined than C17**: the parts of the entries above that are
@@ -13968,9 +13973,9 @@ that direction are under *Restrictions of the supported domain* and
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`, for a `register`-like object; tests/intake/reject/struct-uninit-reglike.c, `comp_init`'s `sRegLv` conjunct); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, since #869 `T` a floating type too (`(double *)buf`), and since #755 PR 3 the direct conversion to a structure or union pointer from a less aligned pointee, which `Slice.checkCompCast` refused, and since #361's P2 one `Slice.checkBackCast` refused, such as the bare decay `(struct S *)buf` of an `unsigned char buf[8]`, each with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism) and [#925](https://github.com/kim-em/lean-verified-c-compiler/issues/925) (choice-oracle alignment), the fix, the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` or a structure assignment (`Red.loadAgg`, `Red.assignAgg`) copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, still holding the fragment once the pointee is dead: the pointer load of a pointer object whose bytes are not one pointer's fragments in order (`Mem.wholePtr` fails) but in C17 still represent a determinate pointer rebuilds the pointer from the bytes' integer values (`Mem.Decode.ptrInts`, `Mem.Decode.fnInts`), with provenance only from the live exposed candidates at the address, which can lose or change the provenance of the pointer C17 keeps; every read that interprets such a byte as an integer byte (a scalar load at any width, `_Bool` or floating, a bit-field access, an environment read) gets the byte of the pointer's address for its decode, while a structure or union value load and its assignment (`Mem.LoadAgg`, `Red.assignAgg`) copy the representation, the fragment kept outside the destination's padding (`PadStore`, 6.2.6.1p6), as `__builtin_memcpy` does (6.2.6.1p4, 6.5.16.1p2), and a later integer read resolves it; whose type and access checks still apply (a `_Bool` byte other than 0 or 1 has no step, 6.2.6.1p5), `Mem.intByte`, `Mem.RevealDead`, `SemTestsLostFrag.lost_frag_dead`, `wide_dead`, `bool_dead`, `float_dead`, `double_dead`, `bnd_read_only`, `SemTestsLostFragAgg.agg_frag_copy`) | 6.2.6.1p4, 7.24.1p3 | blocking: [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) for the reloaded pointer's provenance (*Subtraction in the intake*); for `__builtin_memcpy`, the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule for `__builtin_memcpy` is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards; a structure assignment (since the aggregates unblocker's PR B, 6.2.6.1p4, 6.5.16.1p2) is admitted by its own rules, `Slice.aggAssignShape`, `Slice.copyOk`, its value discarded (`Slice.checkExpr`) and `Slice.checkAggPlaced`, as `out = u.b` over a union's pointer member (tests/lean/StructsTests.lean `agg_frag_intake`) |
-| [Pointers through bytes](#c17-1137-2) (a byte `__builtin_memcpy` copied into shared memory from a fragment of an ambiguous pointer (`.amb`, one past one object and at the next), both candidates live and unplaced and the choice not made: the handover's resolution places only a `.blk` pointer's block (`Mem.RevealShared.live`), so the shared view masks the byte (`SharedView.byte`; an external precondition requiring a value of it is false, `Step.callPreUB`, or, where another fragment's placement fails, an unresolved byte, `SemTestsCompletion.mixed_amb_unresolved`, that the completions fill, `Mem.viewCompletion`, the call refused where the whole precondition holds at some completion and the call's other premises hold) and a return's snapshot may give it any byte (`Mem.SnapOK`); `SemTestsRevealShared.ambM_reveal_every`, `ambM_no_live`) | 6.2.6.1p4, 7.24.1p3 | blocking: [#1295](https://github.com/kim-em/lean-verified-c-compiler/issues/1295), the resolution of ambiguous pointers' fragments at a handover; admitted by the same intake rules as `c17-143`'s copies; the stdio contracts read `SharedView.byte` in their preconditions (`StrAt`), no other contract the repository defines does, a user's may |
+| [Pointers through bytes](#c17-1137-2) (a byte `__builtin_memcpy` copied into shared memory from a fragment of an ambiguous pointer (`.amb`, one past one object and at the next), both candidates live and unplaced and the choice not made: the handover's resolution places only a `.blk` pointer's block (`Mem.RevealShared.live`), so where neither block is placed otherwise (by another fragment, or an address it has), the byte has no integer value after the resolution and the shared view masks it (`SharedView.byte`; an external precondition requiring a value of it is false, `Step.callPreUB`, or, where another fragment's placement fails, an unresolved byte, `SemTestsCompletion.mixed_amb_unresolved`, that the completions fill, `Mem.viewCompletion`, the call refused where the whole precondition holds at some completion and the call's other premises hold) and a return's snapshot may give it any byte (`Mem.SnapOK`); `SemTestsRevealShared.ambM_reveal_every`, `ambM_no_live`) | 6.2.6.1p4, 7.24.1p3 | blocking: [#1295](https://github.com/kim-em/lean-verified-c-compiler/issues/1295), the resolution of ambiguous pointers' fragments at a handover; admitted by the same intake rules as `c17-143`'s copies; the stdio contracts read `SharedView.byte` in their preconditions (`StrAt`), no other contract the repository defines does, a user's may |
 | [External contracts](#c17-1302) (a call that `FltCallOut` or `CallReady` exempts from `Step.callUB`, with a pointer fragment in a structure argument's padding: the first clause of `ExtPreOK` exposes it and shares its pointee (`argFrags`), where the conversion replaces the padding (`PadStore`), so a contract that requires that object to stay unshared makes the call undefined, `Step.callUB`, where C17 defines it; the completions' clause leaves known padding alone, `argFragsAt`, `LaidOut`) | 6.2.6.1p6, 6.5.2.2p4 | not yet kept out (note of 2026-12-22 AEDT, #1294): blocking: [#1302](https://github.com/kim-em/lean-verified-c-compiler/issues/1302), the first clause's exposure as the conversion's |
-| [External contracts](#c17-1312) (a shared indeterminate byte, `.undef`, such as a padding byte `__builtin_memcpy` copied into a string's first byte, or an indeterminate byte of a structure argument: the view at a resolution masks it, `SharedView.byte`, `Mem.argViewsAt`, so a precondition that requires an integer value at it, the stdio contracts' `StrAt`, is false and the call undefined, `Step.callPreUB`, where C17 gives the byte an unspecified value a character read, or the argument's conversion, gives as some byte; where no resolution exists the completions fill it, `Mem.UnresolvedAt`, `Mem.argViewsFill`, and the call is refused where the precondition holds at some completion and the call's other premises hold) | 6.2.6.1p4-6, 6.5.2.2p4, p7, 7.24.2.1p2, 7.21.7.9p2 | not yet kept out (note of 2026-12-22 AEDT, #1294): blocking: [#1312](https://github.com/kim-em/lean-verified-c-compiler/issues/1312), judging `pre` at a view in which each shared indeterminate byte reads as some byte |
+| [External contracts](#c17-1312) (a shared indeterminate byte, `.undef`, such as a padding byte `__builtin_memcpy` copied into a string's first byte, or an indeterminate byte of a structure argument: the view at a resolution masks it, `SharedView.byte`, `Mem.argViewsAt`, so a precondition that requires an integer value at it, the stdio contracts' `StrAt`, is false and the call undefined, `Step.callPreUB`, or, for a call that `FltCallOut` or `CallReady` would exempt, `ExtPreOK` fails and `Step.callUB` applies, where C17 gives the byte an unspecified value a character read, or the argument's conversion, gives as some byte; where no resolution exists the completions fill it, `Mem.UnresolvedAt`, `Mem.argViewsFill`, and the call is refused where the precondition holds at some completion and the call's other premises hold) | 6.2.6.1p4-6, 6.5.2.2p4, p7, 7.24.2.1p2, 7.21.7.9p2 | not yet kept out (note of 2026-12-22 AEDT, #1294): blocking: [#1312](https://github.com/kim-em/lean-verified-c-compiler/issues/1312), judging `pre` at a view in which each shared indeterminate byte reads as some byte |
 | [Foreign startup pointers](#c17-154) (a use that needs a live pointer, such as an equality comparison, a test against null or for truth, a conversion to an integer or passing or returning it, of a foreign startup pointer to or just past a foreign private object, once the block that a unit's load rebuilt it into, as normalised at the use, has died) | 6.2.4p2, 6.5.9p6, 6.2.6.1p4 | blocking: [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818) (`SemTestsRebuiltNull.rebuilt_null_after_death_stuck`); intake cannot see it (the pointer is in foreign bytes); outside the theorems by TRUST's premises for foreign startup pointers |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 | [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, or at `float` or `double`, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`), and, since the aggregates unblocker's PR A, through a member with a byte holding `.undef` (never stored, or written back by a copy) of an automatic structure without an initialiser (`struct S s; g(&s); s.n + 1u`; C17: an unspecified value, not undefined for these types on x86-64 outside 6.3.2.1p2's `register`-like objects, which stay refused, `c17-146`, a use undefined only where the consuming operation's own conditions make it so; lvcc: undefined, less defined than C17; lifted when #574 lands: #267's C3 widened to scalars and members, or a dedicated follow-up); at a floating type wherever a byte of the object still holds `.undef` at the load, less defined than C17 outside 6.3.2.1p2's never-addressed `register`-like scalars (whose read C17 leaves undefined too): through a floating member of such a structure (since #692's S3b), through a floating scalar whose address is taken only under `sizeof` (since S3b), and since #869 through one whose address is evaluated (`double x; g(&x); x > 0.0`), a pointer to either, and an element of an array of `float` or `double` (`double a[2]; return a[0] > 0.0;`); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong`, and `SemTestsIndetFloat.a0_read_mixed` and `cmp_mixed_no_step` the floating load and use |
@@ -14011,8 +14016,10 @@ justified*):
    At a handover to the environment (a call out, a return to it), where
    the preparation fails only for want of a placement, the units refuse
    to go on, except at a call out or at the return from the initial call
-   of `main` whose contract's precondition fails at every completion of
-   the view, which is undefined (below): a silent step to `State.refused` (`CallStep.placeRefused`,
+   of `main` that has a placement-free shape (`ExtPrepShape`,
+   `ExitShape`) and whose contract's precondition fails at every
+   completion of the view, which is undefined (below; a refused return
+   from `main` without `ExitShape` stays refused, `main_noshape_refused`): a silent step to `State.refused` (`CallStep.placeRefused`,
    `Step.retOutRefused`, `Step.retOutMemRefused`,
    `Step.retOutMemMissingRefused`; #1132; a `_Noreturn` function's
    return is undefined in the same state regardless, `Step.retNoreturnUB`,
@@ -14045,15 +14052,20 @@ justified*):
    shape holds and the preparation does not. Where the shape fails in a
    memory with a consistent placement to start from (as any memory the
    units reach has, `MInv`), the operands are at fault, not the
-   placement (a block too large for the address space on its own,
-   `Block.Fits`, fails the shape too), and the handover is
+   placement, and the handover is
    undefined (`Step.callUB`, for a call that `CallStep.external` would
    otherwise make, the calls that `FltCallOut` and `CallReady` exempt
    staying exempt; `Step.retOutUB`; `Step.retOutShareUB`,
    `Step.retOutMemShareUB` and `Step.retOutMemMissingShareUB`, whose
    sharing fails at every choice of addresses: with every block placed
    that needs infinitely many reachable blocks, `SemTestsDeep.ret_out_share_ub`,
-   or a pointer fragment past its block's end). The refused state,
+   or a pointer fragment past its block's end). A memory with no
+   consistent placement, as a block too large for the address space on
+   its own (`Block.Fits`) makes one, has no shape of a call or of
+   `main`'s return (`Mem.ShapeAddrs`), so a call out there is undefined
+   for want of a placement alone (`Step.callUB`; no memory the units
+   reach is one, `MInv`), while an open return's shape, at any
+   addresses, may still hold and the return be refused. The refused state,
    `State.refused`, is a fault (`LTS.fault`, in `openLTS` and
    `closedLTS`), not undefined behaviour. So a source fault licenses nothing: it is not in
    `SilentBad` or `BadAfter`, so under `Beh.Improves` it allows only a
@@ -14076,11 +14088,14 @@ justified*):
    each shared byte with no integer value (`intByte` `none`: an
    indeterminate byte, `.undef`, or a fragment of a pointer with no
    address, of an ambiguous pointer or into a missing block;
-   `Mem.viewCompletion`, `Mem.UnresolvedAt`), and with the arguments'
-   views completed too: each indeterminate byte and each byte of known
+   `Mem.viewCompletion`, `Mem.UnresolvedAt`). For a call out
+   (`ExtPreSome`, and `ExtPreOK`'s guarded clause), the arguments' views
+   are completed too: each indeterminate byte and each byte of known
    padding of a structure or union argument given some value, and each
    byte of one whose type has no layout here any value or its own view
-   (`Mem.argViewsFill`). Where it fails at every
+   (`Mem.argViewsFill`); for `main`'s return (`ExitPreSome`) the value is
+   `main`'s `int` result, seen as it is (`Mem.argView`), so only the
+   shared view is completed. Where it fails at every
    completion of every shape, the call or the return is undefined, as at every
    placement it could have had (`Step.callPreCompUB`; for `main`'s
    return with a placement-free shape, `CStep.mainRetCompUB`,
@@ -14119,7 +14134,8 @@ justified*):
    fail at every completion, nor `Step.callPreUB`, which needs a
    resolution (`Mem.RevealShared`). A precondition that reads neither
    the unresolved bytes nor the addresses, such as one that depends only
-   on the trace (as 7.22.4.4p2's for a second `exit`, where the
+   on the trace (as 7.22.4.4p2's for a second `exit`, or for `exit`
+   with `quick_exit` also called, where the
    environment's contract states it), fails at every completion of
    every shape where it fails, so the call is undefined; one that reads no unresolved byte
    and no filled argument byte but an address (an argument's alignment) is the same at the
@@ -14139,7 +14155,8 @@ justified*):
    at every completion (`ExitPreSome`), and `CStep.mainRetUB` needs the
    successful `Step.retOut`. The closing judges the environment's
    contract for `exit` (`E.contract "exit"`); a precondition of it that
-   7.22.4.4p2 states (no second call of `exit`), where the contract
+   7.22.4.4p2 states (no second call of `exit`, and none of `quick_exit`
+   besides it), where the contract
    states it, depends only on the trace, so it fails at every completion
    where it fails and the return is undefined where it has a shape
    (`ExitShape`; one without stays refused). What remains is a
@@ -14153,8 +14170,10 @@ justified*):
    invalid argument to a library function; for another of its
    requirements, the function's own clause): forbids* treating as
    undefined a library call that `FltCallOut` or `CallReady` exempts
-   from `Step.callUB` (a `long double` argument or result, or a
-   fixed-parameter call with an unknown aggregate layout) for such a
+   from `Step.callUB` (for example a `long double` or complex argument
+   or result with no ABI value, `noAbiTy`, or a fixed-parameter call
+   with an unknown aggregate layout; `CallUBGuard` gives the exact
+   guards, `ExtVarAggs` among them) for such a
    precondition that fails whatever addresses the blocks are given but
    holds at some completion of the view, where no resolution exists:
    `ExtPreOK` asks for it at every resolution, and, where none exists,

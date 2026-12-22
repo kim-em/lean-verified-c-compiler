@@ -1114,10 +1114,16 @@ def bcQ : QualType := .mk (.composite 4) {} none
 /-- `int f(struct bc)`. -/
 def bcFty : FunType := .mk intTy [bcQ] false true
 
+/-- `enum E { A, B }`, complete, compatible with `unsigned int`: the
+enumerated member of `cs2`'s `struct e` (entry 11). -/
+def enumE : EnumInfo :=
+  { tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0), ("B", 1)],
+    complete := true }
+
 def unitBc (t : FunType) : Program where
   target := "x86_64-linux"
   composites := cs2
-  enums := #[]
+  enums := #[enumE]
   strings := #[]
   globals := #[]
   functions := #[{ fd "f" .external .none none with type := t }]
@@ -1154,12 +1160,12 @@ theorem bc_expose (m : Mem) : m.ExposeFrags [.int 1, .undef] m :=
   .other (fun _ _ h => nomatch h) (.other (fun _ _ h => nomatch h) .nil)
 
 /-- Its conversion gives the indeterminate byte any value. -/
-theorem bc_toAbi (m : Mem) (v : BitVec 8) :
-    ToAbiList T cs2 #[] m (bcTys.zip bcArgs) m [.agg [1, v]] :=
+theorem bc_toAbi {es : Array EnumInfo} (m : Mem) (v : BitVec 8) :
+    ToAbiList T cs2 es m (bcTys.zip bcArgs) m [.agg [1, v]] :=
   .cons (.agg rfl (padStore_noPad laidOut_bc bc_noPad) (bc_expose m) (.cons (.inl rfl) (.cons (.inr rfl) .nil))) .nil
 
 /-- A conversion of the argument changes nothing. -/
-theorem bc_toAbi_eq {m m₁ : Mem} {abis : List AbiVal} (h : ToAbiList T cs2 #[] m (bcTys.zip bcArgs) m₁ abis) :
+theorem bc_toAbi_eq {es : Array EnumInfo} {m m₁ : Mem} {abis : List AbiVal} (h : ToAbiList T cs2 es m (bcTys.zip bcArgs) m₁ abis) :
     m₁ = m := by
   cases h with
   | cons ht hr =>
@@ -1432,8 +1438,8 @@ theorem pt_expose (m : Mem) : m.ExposeFrags ptBytes m := by
 
 /-- Its conversion keeps the bytes (`PadStore` may also replace the
 padding). -/
-theorem pt_toAbi (m : Mem) :
-    ToAbiList T cs2 #[] m (ptTys.zip ptArgs) m [.agg [0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]] := by
+theorem pt_toAbi {es : Array EnumInfo} (m : Mem) :
+    ToAbiList T cs2 es m (ptTys.zip ptArgs) m [.agg [0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]] := by
   refine .cons (.agg rfl ⟨laidOut_pt, rfl, fun i b b' h1 h2 => .inl ⟨?_, fun _ => ?_⟩⟩ (pt_expose m) ?_) .nil
   · rw [h1] at h2; exact (Option.some.inj h2).symm
   · have := List.mem_of_getElem? h1; simp [ptBytes] at this; rcases this with rfl | rfl | rfl <;> exact ⟨_, rfl⟩
@@ -1464,8 +1470,10 @@ theorem pt_presome (t : FunType) (u₀ : Nat) (hu : u₀ = 0) : ExtPreSome (LBc 
 open VerifiedCC.C.SemTestsStructAbi (eComp pad_store_enum_out)
 
 /-- `struct e` (`SemTestsStructAbi.eComp`, entry 11 of `cs2`: `enum E e;
-char c;`), bytes 5 to 7 padding, though with its enumerated member it
-has no layout here (`LaidOut`). -/
+char c;`, with `enum E` complete, `enumE`), bytes 5 to 7 padding, though
+with its enumerated member it has no layout here (`LaidOut`): a valid
+C17 structure whose layout the model does not compute (#1294 round 6
+P3-1). -/
 def eQ : QualType := .mk (.composite 11) {} none
 
 /-- `int f(struct e)`. -/
