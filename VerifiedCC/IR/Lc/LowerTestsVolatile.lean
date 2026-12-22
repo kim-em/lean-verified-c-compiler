@@ -632,8 +632,9 @@ def oTouch (w : Bool) : C.Touch :=
 def cStoreFp (f₁ f₂ : C.Footprint) : C.RExpr :=
   .op (.assign (lv vintTy) (rv C.SemTestsVolatile.intTy)) C.SemTestsVolatile.intTy [.loc (.blk 0 4) f₁, .val (.int 7) f₂]
 
-/-- The lowered `*p = 7`'s step, from `e2e_store_steps`, through
-`vstore_sim`: C's store steps, or it is undefined. -/
+/-- Where C's `v = 7` with footprints `f₁`, `f₂` has no step, it is
+undefined (`VolUBAt`), from the lowered `*p = 7`'s step
+(`e2e_store_steps`) through `vstore_sim`. -/
 theorem store_sim_at (f₁ f₂ : C.Footprint) (hno : ¬ ∃ ev r' m', VolStep L (cStoreFp f₁ f₂) (mem 8 zeros vI2) ev r' m') :
     VolUBAt L (cStoreFp f₁ f₂) (mem 8 zeros vI2) := by
   obtain ⟨m', h⟩ := e2e_store_steps
@@ -685,6 +686,42 @@ theorem e2e_store_reads_steps : ∃ ev r' m', VolStep L (cStoreFp [oTouch false]
         simp at hf hg; subst hf hg; simp at hx hy; subst hx hy; simp [oTouch] at hw
     · rintro ⟨x, hx, hw, -⟩; simp at hx; rcases hx with rfl | rfl <;> simp [oTouch] at hw
   | indet hn => exact absurd trivial hn
+
+/-- The write of `*p`'s bytes, settled: sequenced before the access (as
+`v[(v[1]++, 1)]`'s increment, C17 6.5.17p2). -/
+def sTouch : C.Touch := ⟨true, 0, 4, 4, true, false, false, C.touchKind (.int 4 true) (lv vintTy)⟩
+
+/-- Mutant: **only an unsettled write clashes**: with the write settled,
+C's `*p` steps, as the lowered one does. -/
+theorem e2e_load_settled_steps {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : VolInstrStep G ρ vl (mem 8 seven vI2) ev ρ' m') :
+    ∃ r', VolStep L (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
+      [.loc (.blk 0 4) [sTouch]]) (mem 8 seven vI2) ev r' m' := by
+  obtain ⟨-, -, _, hc⟩ := e2e_load h
+  cases hc with
+  | load hv hacc hl _ hr ha =>
+    exact ⟨_, .load hv hacc hl (fun ⟨x, hx, _, hs, _⟩ => by
+      simp only [List.mem_singleton] at hx; subst hx; simp [sTouch] at hs) hr ha⟩
+
+/-- **The right operand's write clashes too**: `v = (v = 1)`'s inner
+store pending in `f₂`, with `f₁` empty (C17 6.5.16p3). -/
+theorem e2e_store_clash_right_ub : VolUBAt L (cStoreFp [] [wTouch true]) (mem 8 zeros vI2) :=
+  store_sim_at _ _ fun ⟨_, _, _, hc⟩ => by
+    cases hc with
+    | store _ hacc _ hst hwc =>
+      cases hacc
+      obtain ⟨rfl, rfl⟩ := store_at hst
+      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+
+/-- The conflict fixture has no write clash: `e2e_store_conflict_ub`
+fails by `NoConflict` alone, its write being of `v[0]`, not `*p`. -/
+theorem conflict_no_clash (r : Bool) (k : C.TouchKind) :
+    ¬ WriteClash ([oTouch true] ++ [oTouch false]) ⟨true, 0, 4, 4, false, false, r, k⟩ := by
+  rintro ⟨x, hx, hw, -, hsame⟩
+  simp only [List.singleton_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hx
+  rcases hx with rfl | rfl
+  · simp [oTouch, C.Touch.Same] at hsame
+  · simp [oTouch] at hw
 
 theorem undefs_bytes : Mem.getBytes (blk 8 undefs vI2) 4 4 = [.undef, .undef, .undef, .undef] := rfl
 

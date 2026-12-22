@@ -128,7 +128,7 @@ theorem not_kids_count : ¬ VolKids load [] ∧ ¬ VolKids load [.loc (.blk 0 0)
 
 /-! ### A volatile pointer object -/
 
-/-- `int *volatile`, and `q`, a local of that type. -/
+/-- `int *volatile`, and the local `x` at that type. -/
 def vptrTy : QualType := .mk (.pointer intTy) { volatile := true } none
 def qv : Ast.Expr := .mk (.var (.local "x")) vptrTy .lvalue default
 def nullp : Ast.Expr := .mk (.intConst 0) (.mk (.pointer intTy) {} none) .rvalue default
