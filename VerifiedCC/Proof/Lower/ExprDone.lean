@@ -90,7 +90,7 @@ theorem InvAt.decomp {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk 
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
     (hinv : InvAt fl false ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
     (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
-    DecompAt (srcL ps) a X G (actY P a) ρ m fl e n code (MRPAt X G fl n r n') := by
+    DecompAt (srcL ps) a X G (actY P a) ρ m fl false e n code (MRPAt X G fl n r n') := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨ht, _⟩ := hinv.typed
   rcases ht with ⟨P', hP', ht, _⟩ | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩

@@ -28,7 +28,7 @@ variable (hA : AtomR X G L a)
 include hA
 
 theorem sePost_decomp {fl e n code r n'} (hp : SEPost e) (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
-    DecompAt L a X G Y ρ m fl e n code (MRPAt X G fl n r n') := by
+    DecompAt L a X G Y ρ m fl vo e n code (MRPAt X G fl n r n') := by
   cases hp with
   | conv =>
     cases hm
