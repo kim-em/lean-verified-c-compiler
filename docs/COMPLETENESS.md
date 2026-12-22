@@ -310,7 +310,7 @@ refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
 locally (`-Bsymbolic-functions`), so a non-PIE consumer's canonical PLT
 address of the same function could compare unequal to it (C17 6.5.9p6).
 A direct call `inc(0)` and a `static` function's address are accepted,
-and so is every PIE compile (`-fPIE`, or the host compiler's default where that is PIE) and every non-PIC one, but for the non-PIE refusal below. `--emit-c-unit`
+and so is every PIE compile (`-fPIE`, or the host compiler's default where that is PIE) and every non-PIC one (but see the non-PIE link's refusal below). `--emit-c-unit`
 and the reconstruction of `--check-image --c-unit` apply the same
 refusal. It is a driver
 refusal, not one of the compiler Theorem 1 covers, which accepts the
@@ -322,8 +322,8 @@ preemptible GOT lookup could select different definitions, where the
 source's one external binding of the name (C17 6.2.2p2, 6.9p5) denotes
 one function, and two pointers to it compare equal (6.5.9p6).
 
-**Refused: the address of a declared function in a non-PIE build**
-(fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
+**Refused: in a non-PIE link, the address of a function no lean-cc unit
+of the link defines (a shared library's, or another compiler's object's)** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
 docs/design/CODE-MODELS.md §2; the fix is #859). A non-PIE link
 resolves our PC-relative reference in a body to a PLT stub of the
 executable's, and a PLT stub is not the function's canonical address
@@ -333,17 +333,30 @@ and the two compare unequal (C17 6.5.9p6; measured, a GCC library's
 (`static F p = f;` alone), with no canonical PLT entry, the link can
 instead leave to the loader, which resolves it to the library's own
 address, where the model, whose block for the function is at the PLT
-entry, has none. Both are refused. So under `-fno-pie` (or a
-non-PIE host default), a unit that forms the address of a function with
-external linkage it only declares is refused, in a body or an address
-word: `int inc(int); int (*f)(int) = inc;`. A unit compiled `-fPIE` and
-linked `-no-pie` is refused at a checked link, by the delivery link's
-check, and by `--check-image` of a dynamically linked `ET_EXEC` (a checked link: one outside the check's scope, `-static` or `-z lazy`, `Build.uncheckedReason`, runs no check and so no guard, gets the driver's note that it is unchecked, and is refused under `-fvcc-require-image-check`), for the
-address of a function no kept lean-cc C unit of the link defines with
-external linkage (a definition in an object another compiler made does
-not count: the check reads the lean-cc units' sources). The address of a
-function a kept lean-cc unit of the link defines with external linkage,
-and a direct call, are accepted.
+entry, has none. Both are refused, by the link: a dynamically linked
+non-PIE executable is refused for the address, in a body or an address
+word, of a function a kept lean-cc C unit only declares and no kept
+lean-cc unit of the link defines with external linkage (a definition in
+an object another compiler made does not count: the check reads the
+lean-cc units' sources; an inline definition alone, C17 6.7.4p7, emits
+no symbol and does not count either). The delivery link's check refuses
+it, `--check-image` of a dynamically linked `ET_EXEC` without `DF_1_PIE`
+too (a PIE GNU ld linked at a fixed address gets its own diagnostic),
+and so does the driver's own `-z lazy` link, which skips the
+linked-image comparison (the common-symbol gate still runs), over the
+units compiled in the invocation and the recorded units it replays, a
+definition counting only from a unit known to be in the image and only
+where the image binds the name in the executable (its dynamic symbol
+table does not hold the name, or its `--wrap` name, undefined: a
+partial link can keep a unit's note and drop its code), so that where
+no readable map settles an occurrence it may refuse a link that would
+pass, or where the only unit defining the function is a recorded one
+whose replay fails (an image with no dynamic segment, a static link, is
+not judged). The address of a function a lean-cc unit of the
+link defines with external linkage, and a direct call, are accepted
+under `-fno-pie` and `-fPIE` alike: neither compile refuses it (a PIC
+compile still does, above), since a `-fno-pie` compile emits, for the same elaborated unit, the code a
+`-fPIE` one does and cannot know what its link defines.
 Compiling as a PIE is no workaround for a shared library's function
 (`putchar`): a PIE takes that address through the GOT too, and `ld`
 refuses our `lea putchar(%rip)` (CODE-MODELS §2) where the output has
@@ -351,11 +364,11 @@ that relocation (a discarded `(void)putchar;` emits none, so `ld`
 accepts it, and a `-fPIE -c` compile of it succeeds; its checked link
 still refuses a used declaration whose function the image does not
 hold, `Open.declsFit`, unless the unit also calls it), so the refusal's PIE
-advice names a function a unit of the executable defines.
-The compile cannot tell a declared function another unit defines from a
-shared library's, so a `-fno-pie` unit taking the address of a function
-another unit defines is refused too; compiled `-fPIE`, it links
-`-no-pie` and is checked. For an address taken in a body, the fix takes
+advice is for a function another compiler's object of the executable
+defines, with every input compiled to allow a PIE (a `-fno-pie` object
+of another compiler's with an absolute relocation is rebuilt `-fPIE` or
+`-fPIC` first).
+For an address taken in a body, the fix takes
 it through the GOT, as GCC does in a PIE or PIC compile (`movq
 inc@GOTPCREL(%rip)` under `-fPIE`; under `-fno-pie` GCC instead writes
 the absolute `movl $inc`, and the link makes the executable's PLT entry

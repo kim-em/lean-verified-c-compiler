@@ -91,7 +91,7 @@ declarator or of an expression naming the object, the offset not 0
 (which a position that is not a token's has too), and no other token of
 the same spelling has them. Any other occurrence of the name counts as
 before: a parameter of a declaration that is not a definition, a
-member, a block-scope `static` or `extern` declaration, a name in a
+member, a block-scope `static` or external-linkage declaration, a name in a
 declaration's specifiers before the shadowing declarator
 (`__typeof__(abort) abort;`), and a use the elaborated unit does not
 keep. -/

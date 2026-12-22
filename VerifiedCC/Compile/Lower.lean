@@ -1088,7 +1088,7 @@ def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
   | .ret v => .ret v
   | .trap => .trap
   | .dynExit ss j => .dynExit ss (setPaths B j)
-  | .dynAlloc sl n => .dynAlloc sl n
+  | .dynAlloc sl n dims => .dynAlloc sl n dims
   | .dynFree ss => .dynFree ss
   | .alloca x n => .alloca x n
 

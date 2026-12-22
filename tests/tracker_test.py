@@ -5717,8 +5717,9 @@ try:
            "is outside the verified subset (...); to compile it, ..., or compile as a PIE (-fPIE, or the host "
            "compiler's default where that is PIE) rather than with -fpic; a shared library's function's address needs "
            "the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-pic]")
-    fn_ = (":20:7: the address of 'f', a function with external linkage this unit only declares, taken in a "
-           "non-PIE compile (...), is outside the verified subset (...) a PIE takes a shared library's function's "
+    fn_ = (":20:7: the address of 'f', a function with external linkage no lean-cc C unit of the link defines, "
+           "taken by a unit linked into a non-PIE executable (-no-pie), is outside the verified subset (...) a PIE "
+           "takes a shared library's function's "
            "address through the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-nopie]")
     fa_r = collect.driver_refusal("lean-cc: generated:12:3: section.c" + fa_)
     fn_r = collect.driver_refusal("lean-cc: generated:12:3: section.c" + fn_)
@@ -6755,7 +6756,7 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprAttr"): 1,
          (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1,
          (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 2,
-         (os.path.join("Driver", "FnAddr.lean"), "fnAddrNoPie"): 2}
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrNoPie"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),

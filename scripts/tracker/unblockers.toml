@@ -1257,8 +1257,9 @@ unblocker = "pic"
 code = "driver.fn-addr-pic"
 unblocker = "pic"
 
-# The address of a function a unit only declares, in a non-PIE compile or
-# link (Driver/FnAddr.lean, docs/design/CODE-MODELS.md section 2): for an
+# The address of a function a unit only declares and no lean-cc unit of
+# the link defines, in a dynamically linked non-PIE executable (Driver/FnAddr.lean,
+# docs/design/CODE-MODELS.md section 2): for an
 # address taken in a body, taking it through the GOT, as GCC's PIE and PIC
 # code does (its -fno-pie code uses an absolute reference and the
 # canonical PLT entry), lifts it, with the same GOT slice; an address word

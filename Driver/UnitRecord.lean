@@ -30,7 +30,8 @@ A source unit's record is its `--c-unit` data (`Record`; a frozen unit's,
 path, directory or preprocessor arguments): the source path
 as given, its canonical path, the working directory of the compile, the
 frontend options (`-std=`, `-w` and the preprocessor arguments the
-frontend takes, `Driver.frontendOptions`), the code model (the PIE and
+frontend takes, `Driver.frontendOptions`), the profile's trailing-array
+level (`VerifiedCC.C.Profile.flexArrays`), the code model (the PIE and
 PIC levels), the optimisation level, whether the compile was under
 `-fvisibility=hidden`, whether it was under `-fstack-clash-protection`
 (which the replay re-checks the dynamic-allocation gate under,
@@ -41,7 +42,8 @@ the version is an assembler option), the include-path variables (`CPATH`,
 printed assembly (`fnv1a64`). The descriptor's wire order is
 `Record.encode`'s, not `Record`'s: the format word, the source path,
 canonical path, directory, tag, hash, the `-std=` value (`c17`, say, or
-empty when none is given), `w` (or empty without `-w`), the code-model
+empty when none is given), the trailing-array level (`0` to `3`), `w`
+(or empty without `-w`), the code-model
 word (`codeModelWord`: `0`, `1`, `2`, `pic1` or `pic2`), the
 optimisation level (`O0`, `O1`, …), the visibility (`hidden`, or
 empty for the default) and the stack-clash setting (`stack-clash` under
@@ -75,7 +77,7 @@ def owner : String := "VCC"
 def noteType : Nat := 1
 
 /-- The first field of a record: its format. -/
-def version : String := "vcc-unit-8"
+def version : String := "vcc-unit-9"
 
 /-- How a unit was compiled (the `--c-unit` data of the unit). -/
 structure Record where
@@ -92,6 +94,11 @@ structure Record where
   hash : String
   /-- `-std=`'s value, or empty. -/
   std : String
+  /-- The profile's trailing-array level (`VerifiedCC.C.Profile.flexArrays`,
+  the last `-fstrict-flex-arrays` spelling, 0 without one), which the
+  replay compiles at again (`CUnit.replayDriverOptions`), so that a
+  separate link rebuilds the unit at its own level. -/
+  flexArrays : Fin 4
   /-- `-w` was given. -/
   noWarnings : Bool
   /-- The PIE level the compile predefined (`Options.pieLevel`: 0, 1 or
@@ -210,7 +217,8 @@ def debugOfWord (w : String) : Option (Nat × Nat) :=
 /-- The record's descriptor: its fields, each followed by a NUL byte (no
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
-  String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
+  String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, toString r.flexArrays.val,
+    if r.noWarnings then "w" else "",
     codeModelWord r.pie r.pic, optLevelName r.level, if r.hidden then "hidden" else "",
     if r.stackClash then stackClashWord else "", debugWord r.debugLevel r.dwarfVersion, r.compDir, r.cpath,
     r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs ++ [toString r.debugMaps.length] ++
@@ -328,14 +336,14 @@ def decode (s : String) : Except String Record := do
       | .error e => throw e
       | .ok _ => throw frozenRefusal
     if v != version then
-      -- The earlier formats (`vcc-unit-1` to `vcc-unit-7`; `-7` added the
+      -- The earlier formats (`vcc-unit-1` to `vcc-unit-8`; `-7` added the
       -- debug field, `-8` the compilation directory and the debug prefix
-      -- maps) are an older
+      -- maps, `-9` the trailing-array level) are an older
       -- lean-cc's; any other word is another lean-cc's, older or not.
-      let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5", "vcc-unit-6", "vcc-unit-7"].contains v then "an older" else "another"
+      let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5", "vcc-unit-6", "vcc-unit-7", "vcc-unit-8"].contains v then "an older" else "another"
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives {who} lean-cc compiled)"
   match fs with
-  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: scp :: dbg :: compDir :: cpath ::
+  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: fx :: w :: pie :: level :: vis :: scp :: dbg :: compDir :: cpath ::
       cIncludePath :: n :: rest =>
     let some k := n.toNat?
       | throw "a unit record whose argument count is not a number"
@@ -351,6 +359,9 @@ def decode (s : String) : Except String Record := do
     -- flags give again (`CUnit.replayDriverOptions`).
     if debugMaps.any (·.2.contains '=') then
       throw "a unit record with a debug prefix map whose new prefix contains '=', which no -fdebug-prefix-map= gives"
+    let some flexArrays := (match fx with
+        | "0" => some (0 : Fin 4) | "1" => some 1 | "2" => some 2 | "3" => some 3 | _ => none)
+      | throw "a unit record whose trailing-array level is not 0, 1, 2 or 3"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
     if vis != "" && vis != "hidden" then throw "a unit record with an unknown visibility field"
     if scp != "" && scp != stackClashWord then throw "a unit record with an unknown stack-clash field"
@@ -374,7 +385,7 @@ def decode (s : String) : Except String Record := do
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
     if let some e := compDirProblem debugLevel cwd debugMaps compDir then throw e
-    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, level, hidden := vis == "hidden",
+    pure { path, canonical, cwd, tag, hash, std, flexArrays, noWarnings := w == "w", pie, pic, level, hidden := vis == "hidden",
            stackClash := scp == stackClashWord, debugLevel, dwarfVersion, debugMaps, compDir, cppArgs := args, cpath,
            cIncludePath }
   | _ => throw "a unit record with too few fields"

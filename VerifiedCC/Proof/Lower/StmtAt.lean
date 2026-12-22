@@ -98,6 +98,7 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
       hinv h)
   | halted => cases h
   | trapped => cases h
+  | refused => cases h
 
 /-- **The backward simulation at the flag `fl`**, for the expression
 match at `fl`, from the setting at `fl`: its steps are `msAt_reach`, its
@@ -113,7 +114,7 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
     rcases rel_progress hS.rets (fun hA hX hc => (exprFactsAt fl).codeOK hS hA hX hc) h hf with h | h | h
     · exact .inl h
     · exact .inr (.inl h)
-    · exact .inr (.inr (.inr h))
+    · exact .inr (.inr h)
   step := fun {i t s l t'} h hst => by
     obtain ⟨t, log⟩ := t
     obtain ⟨t₁, log₁⟩ := t'

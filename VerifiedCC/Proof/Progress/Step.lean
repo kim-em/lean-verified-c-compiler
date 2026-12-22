@@ -39,20 +39,21 @@ theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.
 /-- **Progress** of a state satisfying the invariant. -/
 theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (hs : SInvAt fl vo L s) (hj : JInv s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
-      (openLTS L E).trap (s, log) ∨ ∃ l s', Step L E log s l s' := by
+      (openLTS L E).trap (s, log) ∨ (openLTS L E).fault (s, log) ∨ ∃ l s', Step L E log s l s' := by
   cases s with
   | wrong => exact .inr (.inl trivial)
   | envWrong => exact .inr (.inr (.inl trivial))
   | halted => exact .inl trivial
   | trapped => exact .inr (.inr (.inr (.inl trivial)))
-  | emit evs s => cases evs <;> exact .inr (.inr (.inr (.inr ⟨_, _, by first | exact .emitNil | exact .emitCons⟩)))
+  | refused => exact .inr (.inr (.inr (.inr (.inl trivial))))
+  | emit evs s => cases evs <;> exact .inr (.inr (.inr (.inr (.inr ⟨_, _, by first | exact .emitNil | exact .emitCons⟩))))
   | wait stk m =>
-    refine .inr (.inr (.inr (.inr ?_)))
+    refine .inr (.inr (.inr (.inr (.inr ?_))))
     by_cases hc : ContractOK L E log m stk (.exit 0 [])
     · exact ⟨_, _, .exit hc .nil⟩
     · exact ⟨_, _, .envBad (ev := .exit 0 []) (.inr ⟨m, .nil, hc⟩)⟩
   | ret v k a stk m =>
-    refine .inr (.inr (.inr (.inr ?_)))
+    refine .inr (.inr (.inr (.inr (.inr ?_))))
     by_cases hi : ∃ e c k' a' stk', stk = .internal e c k' a' :: stk'
     · obtain ⟨e, c, k', a', stk', rfl⟩ := hi
       by_cases hp : Passable m v
@@ -65,18 +66,23 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
-      by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
-      · by_cases hcl : ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
-            (m₁.freeAll k.scopes).ExposeClosure [v] m₃
-        · obtain ⟨m₁, r, m₃, hto, hcl⟩ := hcl
-          obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
-          obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
-          exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl) hm₂.1).1)⟩
-        · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hcl⟩
+      by_cases hfull : ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+          (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
+      · obtain ⟨m₁, r, m₃, m₄, hto, hcl, hrs⟩ := hfull
+        obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
+        obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
+        exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl hrs (VerifiedCC.Proof.CStep.snapOK_snapOf
+          ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
+      by_cases hsh : ∃ f m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+          (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+      · obtain ⟨f, m₁, r, m₃, hto, hcl⟩ := hsh
+        exact ⟨_, _, .retOutRefused hne hs.2.2.2 hto hcl hfull⟩
+      by_cases hr : ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r
+      · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hsh⟩
       · exact ⟨_, _, .retOutUB hne hs.2.2.2 (.inl hs.2.1) (fun t ht c hc => by
           simp at ht; subst ht; exact absurd hc (hs.2.2.1 c)) hr⟩
   | expr e c k a stk m =>
-    refine .inr (.inr (.inr (.inr ?_)))
+    refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
     rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
     rotate_left
@@ -155,7 +161,7 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
         | _ => exact False.elim (hl.resolve_left fun h => by cases h)
       | _ => simp [RExpr.done] at hd
   | stmt st k a stk m =>
-    refine .inr (.inr (.inr (.inr ?_)))
+    refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     rcases hk with hk | ⟨rfl, rfl⟩
     rotate_left
