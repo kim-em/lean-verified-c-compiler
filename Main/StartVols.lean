@@ -26,8 +26,8 @@ every bit of it is volatile when the symbol's declarations are volatile
 throughout (`VolsCoveredAt`). That is a hypothesis of `vols_correspond`
 (`VolsCovered`), discharged at the composition point (`volsCovered`):
 the lowering admits only volatile globals of the shape
-`Compile.volScopeB` accepts (integer and pointer scalars, and arrays of
-fixed length of them; `Proof.Iface.global_volScope`), every declaration
+`Compile.volScopeB` accepts (non-enumerated integer (`.int`) and
+pointer scalars, and arrays of fixed length of them; `Proof.Iface.global_volScope`), every declaration
 compatible with one of those has a volatile part
 (`hasVolatile_of_compat`), and one that has a size (`C.typedSize`) has
 the same size and a volatile leaf at every bit
@@ -110,15 +110,16 @@ theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.s
 /-- **The declarations of an admitted volatile object are volatile
 throughout**: in a well-formed link, for a declaration `(u, g)` of `s`
 whose type has a volatile part (`C.hasVolatile`) and is one the lowering
-admits (`Compile.volScopeB`: integer and pointer scalars and arrays of
-fixed length of them), every declaration of `s` is compatible with it
+admits (`Compile.volScopeB`: non-enumerated integer (`.int`) and pointer
+scalars and arrays of fixed length of them), every declaration of `s` is compatible with it
 (`Linked.WF.sameObjType`, C17 6.2.7p2), so has a volatile part
 (`hasVolatile_of_compat`) and, when it has a size, `g`'s size
 (`Proof.Lower.VolWhole.typedSize_of_compat_volScope`), and every bit of its bytes is
 volatile (`VolWhole.volatileAt_of_volScope`). This holds whatever the
 other declarations' units are, an unused declaration included: the
-slice's type check of a global (`Slice.checkGlobal`) is not run on a
-declaration its unit does not use (`Slice.defsCheck`, `Slice.checkAt`),
+slice's type check of a global (`Slice.checkGlobal`) runs on every
+definition (`Slice.defsCheck`) but on a declaration that is not a
+definition only when its unit refers to it (`Slice.checkAt`),
 but `objDecls` lists it, `Linked.WF.sameObjType` compares it, and the
 startup block of an object no unit defines may have its type. -/
 theorem volsCoveredAt_of_volScope {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.syms)
@@ -150,8 +151,9 @@ global `g` of unit `u` that the lowering keeps and lowers
 of its symbol are volatile throughout (`VolsCoveredAt`), so every byte of
 its startup block is volatile (`volHit_initBlock`). The gap this closes:
 a volatile union whose members are all unnamed bit-fields (`union U {
-int : 3; }`, of size 1 with GCC; C17 6.7.2.1p8 leaves a member list with
-no named member undefined) has bytes with no leaf, so not volatile, while the layout marks its whole extent volatile;
+int : 3; }`, of size 1 in GCC's default x86-64 System V layout; C17
+6.7.2.1p8 leaves a member list with no named member undefined) has, in
+the model, bytes with no leaf (`C.Leaf`), so not volatile, while the layout marks its whole extent volatile;
 the lowering admits only the volatile objects `Compile.volScopeB`
 accepts (`Proof.Iface.global_volScope`), and every declaration
 compatible with one of those is volatile throughout
@@ -170,7 +172,7 @@ theorem volsCovered {units : List (Opts × Ast.Program)} (hwf : (srcOf .x86_64_l
   fun _ _ _ _ hP hg _ hgy hv hs =>
     volsCoveredAt_of_volScope hwf hs (Proof.Iface.mem_objDecls hP hg) hv (Proof.Iface.global_volScope hgy hv)
 
-/-- **The layout's volatile bytes are the startup blocks' volatile bytes**
+/-- **A volatile byte of the layout inside a startup block is a volatile byte of the block**
 (`Bridge.StartBlock`'s `vol`, so `Bridge.VolAt` at startup): for the
 pipeline's emitted units, linked and loaded with the units' interface,
 a byte of a volatile range inside the block of a static object of a

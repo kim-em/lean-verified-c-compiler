@@ -130,8 +130,8 @@ theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc
   · rw [hc] at this; cases this
 
 /-- **A lowered object's volatile part is of the admitted shape**
-(`Compile.volScopeB` at `constCoverFuel`: integer and pointer scalars,
-and arrays of fixed length of them): the one fact of the lowering's gate
+(`Compile.volScopeB` at `constCoverFuel`: non-enumerated integer
+(`.int`) and pointer scalars, and arrays of fixed length of them): the one fact of the lowering's gate
 on volatile globals that `Main.volsCovered` reads. Today it holds
 vacuously, as `Lower.global` refuses every object with a volatile part
 (`global_noVol`); the gate that admits volatile globals (c-2c) asks

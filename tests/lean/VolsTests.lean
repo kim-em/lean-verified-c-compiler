@@ -76,7 +76,8 @@ open VerifiedCC.Target VerifiedCC.Backend VerifiedCC.Compile.CompiledLoadedTests
 
 /-- The constants reachable from `todo`: those used by the type and the
 value (an `opaque` body included) of every declaration of the project's
-modules (`VerifiedCC.*`, `Main.*`) reached. -/
+modules (`VerifiedCC.*`, `Main.*`) reached. A constant of `stop` is
+recorded as reached, but neither its type nor its value is walked. -/
 partial def reach (todo : List Name) (seen : NameSet) (stop : List Name := []) : CoreM NameSet := do
   match todo with
   | [] => return seen
@@ -100,7 +101,8 @@ partial def reach (todo : List Name) (seen : NameSet) (stop : List Name := []) :
 
 /-- Why `n` fails the check, if it does: it reaches a constant of
 `avoid`, or misses one of `need`, the walk not entering the constants
-of `stop` (`n` itself is always entered). -/
+of `stop` (`n` itself is exempt from `stop`, though, like every
+constant, walked only if it is of the project's modules). -/
 def fault (n : Name) (avoid : List Name) (need : List Name := []) (stop : List Name := []) :
     CoreM (Option String) := do
   unless (← getEnv).contains n do return some s!"unknown constant {n}"
@@ -108,15 +110,18 @@ def fault (n : Name) (avoid : List Name) (need : List Name := []) (stop : List N
   for b in avoid do
     if s.contains b then return some s!"{n} depends on {b}"
   for g in need do
-    unless s.contains g do return some s!"{n} does not use {g}"
+    unless s.contains g do
+      return some (if stop.isEmpty then s!"{n} does not use {g}"
+        else s!"{n} does not reach {g} with the walk stopped at {stop}")
   return none
 
-/-- Fail if `n` reaches a constant of `avoid` or misses one of `need`. -/
+/-- Fail if `n` reaches a constant of `avoid` or misses one of `need`,
+with the walk stopped at `stop` (`fault`). -/
 def checkDeps (n : Name) (avoid : List Name) (need : List Name := []) (stop : List Name := []) :
     CommandElabM Unit := liftCoreM do
   if let some e ← fault n avoid need stop then throwError e
 
-/-- Fail unless `checkDeps n avoid` throws, with the message `why`. -/
+/-- Fail unless `checkDeps n avoid [] stop` throws, with the message `why`. -/
 def rejects (n : Name) (avoid : List Name) (why : String) (stop : List Name := []) : CommandElabM Unit := do
   let thrown ← try checkDeps n avoid [] stop; pure none catch e => pure (some (← e.toMessageData.toString))
   match thrown with
@@ -143,10 +148,10 @@ opaque hidesVolsOf : Nat := let _h := @Proof.Iface.vols_of; 0
 theorem viaOpaque : hidesVolsOf = hidesVolsOf := rfl
 
 run_cmd do
-  checkDeps ``Main.volEntry_of emptiness
-  checkDeps ``Main.vols_in emptiness [``Main.volEntry_of, ``Proof.Iface.volsOf_mem]
-  checkDeps ``Main.vols_correspond emptiness [``Main.volHit_initBlock]
-  checkDeps ``Main.volHit_initBlock emptiness
+  checkDeps ``Main.volEntry_of (``Proof.Iface.global_noVol :: emptiness)
+  checkDeps ``Main.vols_in (``Proof.Iface.global_noVol :: emptiness) [``Main.volEntry_of, ``Proof.Iface.volsOf_mem]
+  checkDeps ``Main.vols_correspond (``Proof.Iface.global_noVol :: emptiness) [``Main.volHit_initBlock]
+  checkDeps ``Main.volHit_initBlock (``Proof.Iface.global_noVol :: emptiness)
   -- The coverage of the admitted volatile objects comes from their shape
   -- (`volScopeB`) and the link's compatibility, not the lowering's refusal
   -- of every volatile global: only `global_volScope`, the gate's one fact
@@ -307,9 +312,11 @@ theorem rS_defs : (rS.objDefs ⟨none, "r"⟩).length = 1 ∧ rS.objDefs ⟨none
 Unit 0 declares `extern volatile unsigned int x[2];` and uses it: its
 definition `p`, a `volatile unsigned int *` (8-byte aligned), has a
 flattened initialiser holding `x`'s address, which makes `x` used
-(`C.usedSyms`). This is a synthetic fixture for the link's checks
-(`wfCheck`), not an elaborated unit: the typed initialiser is left
-`.zero`, which `wfCheck` does not read. Unit 1 declares `extern volatile
+(`C.usedSyms`, which reads the flattened initialiser's addresses and
+the typed one's names). This is a synthetic fixture for the link's
+checks (`wfCheck`), not an elaborated unit: its reference to `x` is in
+the flattened initialiser, the typed one is left `.zero`, and the link
+check does not ask the two to agree. Unit 1 declares `extern volatile
 enum E x[2];`, which it does not use, for a complete `enum E` whose
 compatible integer type is `unsigned int` (C17 6.7.2.2p4). No unit
 defines `x`, so its startup block may have unit 1's type
@@ -318,11 +325,15 @@ of a global (`Slice.checkGlobal`) is not run on that unused declaration,
 though `wfCheck` compares it with unit 0's, and `Compile.coversB` refuses
 it (an enumerated scalar has no `objSize`); every byte of it is still
 volatile, from unit 0's admitted type (`volScopeB`) and the
-declarations' compatibility. -/
+declarations' compatibility. Unit 2 declares, unused, `extern volatile
+unsigned int x[];` (compatible, C17 6.7.6.2p6), which has no size, so
+no block has its type and the coverage asks nothing of it. -/
 
 /-- `volatile unsigned int`, and an array of two of them. -/
 def volUIntTy : LeanCFrontend.Ast.QualType := .mk (.int .uint) { volatile := true } none
 def volUIntArr : LeanCFrontend.Ast.QualType := .mk (.array volUIntTy (.fixed 2)) {} none
+/-- `volatile unsigned int []`. -/
+def volUIntInc : LeanCFrontend.Ast.QualType := .mk (.array volUIntTy .incomplete) {} none
 /-- `volatile enum E`, `enum E` entry 0 of unit 1's table, and an array of two. -/
 def volEnumArr : LeanCFrontend.Ast.QualType := .mk (.array (.mk (.enum 0) { volatile := true } none) (.fixed 2)) {} none
 
@@ -339,7 +350,8 @@ def eS : C.Linked :=
           align := 8, init := some { typed := .zero, flat := #[.addr "x" 0] } }] },
       { VerifiedCC.Target.OpenTests.prog #[] with
         enums := #[enumE],
-        globals := #[gv "x" volEnumArr .external .declaration] }] }
+        globals := #[gv "x" volEnumArr .external .declaration] },
+      { VerifiedCC.Target.OpenTests.prog #[] with globals := #[gv "x" volUIntInc .external .declaration] }] }
 
 theorem eS_wf : eS.WF := Driver.CLinkCheck.wfCheck_sound (by decide +kernel)
 
@@ -348,6 +360,9 @@ and `coversB` refuses it: the case `volsCoveredAt_of_volScope` covers
 beyond `coversB`. -/
 example : (C.typedSize eS.target (eS.comps 1) (eS.enums 1) volEnumArr.ty).isSome = true ∧
     Compile.coversB eS.target (eS.comps 1) Compile.constCoverFuel volEnumArr = false := by decide +kernel
+
+/-- Unit 2's declaration of unknown length has no size. -/
+example : C.typedSize eS.target (eS.comps 2) (eS.enums 2) volUIntInc.ty = none := by decide
 
 /-- Every byte of a startup block of `x`, whichever declaration's type it has, is volatile. -/
 theorem x_block {blk : C.Block} (hib : C.InitBlock eS ⟨none, "x"⟩ blk) {i : Nat} (hi : i < blk.size) :
@@ -378,11 +393,27 @@ theorem xEnumBlk_init : C.InitBlock eS ⟨none, "x"⟩ xEnumBlk := by
 example : xEnumBlk.ty = eS.declTy 1 volEnumArr ∧ xEnumBlk.VolBits 7 1 (fun _ => 255) :=
   ⟨rfl, x_block xEnumBlk_init (by decide)⟩
 
+open VerifiedCC.Target.OpenVolTests (gv) in
+/-- Every bit of it is volatile (`Block.VolatileAt`, not only one bit of
+each byte as `Block.VolBits` asks): here the last bit of the last byte,
+from the coverage of unit 1's declaration. -/
+example : xEnumBlk.VolatileAt 7 7 := by
+  have hd0 := Proof.Lower.VolFree.mem_objDecls (L := eS) (u := 0) (P := eS.units[0]) rfl (List.mem_of_getElem? (i := 0) rfl)
+  have hd1 := Proof.Lower.VolFree.mem_objDecls (L := eS) (u := 1) (P := eS.units[1]) rfl (List.mem_of_getElem? (i := 0) rfl)
+  obtain ⟨n, hn, -, hva⟩ := Main.volsCoveredAt_of_volScope eS_wf (by decide +kernel) hd0 (by decide) (by decide)
+    _ hd1 (by decide +kernel)
+  have h8 : n = 8 := by
+    have : C.typedSize eS.target (eS.comps 1) (eS.enums 1) volEnumArr.ty = some 8 := by decide +kernel
+    exact Option.some.inj (hn.symm.trans this)
+  subst h8
+  exact ⟨by decide, hva 7 (by decide) 7 (by decide)⟩
+
 /-! ### What `volScopeB` admits
 
-Accepted: an integer and a pointer scalar (`int * volatile`), arrays of
-fixed length of them (an array of `int * volatile` included), arrays of
-arrays. Refused: a structure or union type (`.composite`, whatever its
+Accepted: a non-enumerated integer (`.int`) and a pointer scalar
+(`int * volatile`, `void * volatile`), arrays of fixed length of them
+(an array of `int * volatile` included), arrays of arrays, and a plain
+`int` (the shape alone: the volatile part is `hasVolatile`'s). Refused: a structure or union type (`.composite`, whatever its
 table entry: `volScopeB` reads no table; the motivating case is a union
 whose members are all unnamed bit-fields, with bytes with no leaf), an
 array of unknown (`volatile int a[]`), variable or unspecified
@@ -396,7 +427,9 @@ example : Compile.volScopeB Compile.constCoverFuel volIntTy = true ∧
     Compile.volScopeB Compile.constCoverFuel (.mk (.array volArrTy (.fixed 3)) {} none) = true ∧
     Compile.volScopeB Compile.constCoverFuel (.mk (.pointer (.mk (.int .int) {} none)) { volatile := true } none) = true ∧
     Compile.volScopeB Compile.constCoverFuel
-      (.mk (.array (.mk (.pointer (.mk (.int .int) {} none)) { volatile := true } none) (.fixed 4)) {} none) = true := by
+      (.mk (.array (.mk (.pointer (.mk (.int .int) {} none)) { volatile := true } none) (.fixed 4)) {} none) = true ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.pointer (.mk .void {} none)) { volatile := true } none) = true ∧
+    Compile.volScopeB Compile.constCoverFuel (.mk (.int .int) {} none) = true := by
   decide
 
 /-- `n` nested arrays of one element around `volatile int`. -/
