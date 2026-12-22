@@ -196,7 +196,7 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
         rw [hfk] at hal
         have hal := ite_ok hal
         simp only [beq_iff_eq] at hal
-        refine ⟨.inr (.inr hfs), good_of_flt hfk, by simp [hn, hpos], ?_⟩
+        refine ⟨.inr (.inr (.inl hfs)), good_of_flt hfk, by simp [hn, hpos], ?_⟩
         rw [hal]; exact fltAlign_ok (flt_parts hfk).2.2
     | some cn =>
       obtain ⟨c, n⟩ := cn
@@ -295,14 +295,21 @@ theorem param_flt {T : Target} {P : Program} {a : CType} {q v : QualType} {k : F
 /-- A parameter's facts (`param_slice`, `param_flt`) for a prototype type
 of the slice or floating. -/
 theorem param_ok {T : Target} {P : Program} (hP : NoLinked P) {a : CType} {q v : QualType} (hc : Compatible T P a q.ty)
-    (hq : ParTy q) (he : a.erase = v.ty.erase) (hobj : ObjTy v) :
+    (hq : ParTy q) (he : a.erase = v.ty.erase) (hobj : ObjTy v) {cs : Array Composite}
+    (hsz : (C.objSize Target.x86_64_linux cs v.ty).any (0 < ·) = true) :
     Slice.QualType.slice? v = Slice.QualType.slice? q ∧ Slice.QualType.flt? v = Slice.QualType.flt? q := by
   unfold ParTy at hq
   rcases Bool.or_eq_true_iff.1 hq with hq | hq
   · have hobj' : (Slice.QualType.object? v).isSome = true ∨ (Slice.QualType.compObject? v).isSome = true := by
-      rcases hobj with h | h | h
+      rcases hobj with h | h | h | h
       · exact .inl h
       · exact .inr h
+      rotate_left
+      · -- A parameter has a size, which an array of unknown size has not.
+        exfalso
+        have hs : (C.objSize Target.x86_64_linux cs v.ty).isSome = true := by
+          cases h' : C.objSize Target.x86_64_linux cs v.ty <;> simp_all
+        exact absurd (Lower.incElemSize_of_incArrElem h cs) (C.not_incElem hs)
       · exfalso
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
         have hvt := (flt_parts hk).2.1
@@ -319,26 +326,28 @@ theorem param_ok {T : Target} {P : Program} (hP : NoLinked P) {a : CType} {q v :
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq
     exact param_flt hc hk he hobj
 
-theorem params_slice {T : Target} {P : Program} (hP : NoLinked P) :
+theorem params_slice {T : Target} {P : Program} {cs : Array Composite} (hP : NoLinked P) :
     ∀ (ps : List Param) (qs : List QualType), ps.length = qs.length →
       (∀ pq ∈ ps.zip qs, Compatible T P pq.1.incoming.ty pq.2.ty) →
       (∀ pa ∈ ps, pa.incoming.ty.erase = pa.var.type.ty.erase) →
       (∀ pa ∈ ps, ObjTy pa.var.type) →
+      (∀ pa ∈ ps, (C.objSize Target.x86_64_linux cs pa.var.type.ty).any (0 < ·) = true) →
       (∀ q ∈ qs, ParTy q) →
       ps.map (fun pa => Slice.QualType.slice? pa.var.type) = qs.map Slice.QualType.slice? ∧
       ps.map (fun pa => Slice.QualType.flt? pa.var.type) = qs.map Slice.QualType.flt? ∧
       ∀ pa ∈ ps, ParTy pa.var.type
-  | [], [], _, _, _, _, _ => ⟨rfl, rfl, fun _ h => by cases h⟩
-  | pa :: ps, q :: qs, hl, hc, he, ho, hq => by
+  | [], [], _, _, _, _, _, _ => ⟨rfl, rfl, fun _ h => by cases h⟩
+  | pa :: ps, q :: qs, hl, hc, he, ho, hz, hq => by
     simp only [List.map_cons, List.cons.injEq, List.mem_cons, forall_eq_or_imp]
-    have h1 := param_ok hP (hc (pa, q) (by simp)) (hq q (by simp)) (he pa (by simp)) (ho pa (by simp))
+    have h1 := param_ok hP (hc (pa, q) (by simp)) (hq q (by simp)) (he pa (by simp)) (ho pa (by simp)) (hz pa (by simp))
     have ih := params_slice hP ps qs (by simpa using hl) (fun pq h => hc pq (by simp [h]))
-      (fun pa h => he pa (by simp [h])) (fun pa h => ho pa (by simp [h])) (fun q h => hq q (by simp [h]))
+      (fun pa h => he pa (by simp [h])) (fun pa h => ho pa (by simp [h])) (fun pa h => hz pa (by simp [h]))
+      (fun q h => hq q (by simp [h]))
     refine ⟨⟨h1.1, ih.1⟩, ⟨h1.2, ih.2.1⟩, ?_, ih.2.2⟩
     have := hq q (by simp)
     unfold ParTy Typed.sigTyOk at this ⊢
     rw [h1.1, h1.2]; exact this
-  | [], _ :: _, hl, _, _, _, _ | _ :: _, [], hl, _, _, _, _ => by simp at hl
+  | [], _ :: _, hl, _, _, _, _, _ | _ :: _, [], hl, _, _, _, _, _ => by simp at hl
 
 /-! ### Function definitions -/
 
@@ -418,7 +427,8 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       have herase : ∀ pa ∈ b.params.toList, pa.incoming.ty.erase = pa.var.type.ty.erase := fun pa h => by
         have := (hpar.2 pa h).2; rw [hk] at this; exact this.1
       obtain ⟨hmap, hfmap, hpty⟩ := params_slice hS.noLinked b.params.toList f.type.params (by simpa using hlen) hcompat herase
-        (fun pa h => (hok pa.var (List.mem_append_left _ (List.mem_map_of_mem h))).1) hsig.1
+        (fun pa h => (hok pa.var (List.mem_append_left _ (List.mem_map_of_mem h))).1)
+        (fun pa h => (hok pa.var (List.mem_append_left _ (List.mem_map_of_mem h))).2.2.1) hsig.1
       exact ⟨hmap, hfmap, hpty, hsig.1⟩
     · have hd : Slice.defType f b = .mk f.type.ret (b.params.toList.map (·.var.type)) f.type.variadic true := by
         simp [Slice.defType, hpro]

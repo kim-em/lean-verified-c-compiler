@@ -35,8 +35,9 @@ fixtures they reuse), one or more per finding of the review;
 * callbacks into K&R definitions: `callIn_knr_ok` (`CallInTarget`);
 * out-of-range placements at pointer-to-integer conversions (6.3.2.3p6):
   `ptrToInt_high_placement_ub` (`RedUB`, `Step.exprUBSome`);
-* no external incomplete array (6.7.6.2p4; #1107):
-  `extern_array_refused` (`DeclTypeOK`);
+* an external incomplete array (6.7.6.2p4; #1207) is a declared type
+  (`extern_array_declType`, `DeclTypeOK`), refused when no unit defines
+  it (`extern_array_env_refused`, `Linked.WF.envSized`; #1107);
 * internal-linkage references (6.9p3): `static_fn_undefined_unlinkable`
   (`Linked.WF.localDef`);
 * impossible reads are no violation: `impossible_read_not_envbad`
@@ -515,7 +516,7 @@ theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk 
     (by decide))
   simp [intObj, mem1, hne] at hb
 
-/-! ### External incomplete arrays: `int a[]` is no type a used declaration may have -/
+/-! ### External incomplete arrays: `int a[]` is a declared type, refused when no unit defines it -/
 
 def gAI : GlobalVar := { gv "a" .external .declaration with type := .mk (.array intTy .incomplete) {} none }
 
@@ -527,12 +528,27 @@ def unitAI : Program where
   globals := #[gAI]
   functions := #[]
 
-/-- **An incomplete array is no declared type of the semantics**
-(`DeclTypeOK`, `Linked.WF.objTypes`; #1107): nothing would bound the
-size of the environment's block of an `int a[]` that no declaration
-completes, so a used declaration of one is refused. -/
-theorem extern_array_refused : ¬ DeclTypeOK T #[] gAI.type.ty := by
+/-- **An array of unknown length of elements of positive size is a declared type of
+the semantics** (`DeclTypeOK`, `incElemSize`; C17 6.7.6.2p4, #1207): its
+extent is its definition's (`InitBlock.objUnit`). -/
+theorem extern_array_declType : DeclTypeOK T #[] gAI.type.ty := by
   unfold DeclTypeOK; decide
+
+/-- `a` declared `int a[]` and used, defined by no unit. -/
+def unitAIUsed : Program :=
+  { unitAI with functions := #[mainFd { mainRet0 with body := .expr (.mk (.var (.global "a")) gAI.type .lvalue default) }] }
+
+def LAIEnv : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAIUsed] }
+
+/-- **No unit defines it: refused** (`Linked.WF.envSized`; #1107, #1207):
+nothing ties the environment's block of an `int a[]` that no
+declaration sizes to its foreign definition's size yet. -/
+theorem extern_array_env_refused : ¬ LAIEnv.WF := by
+  intro h
+  have ho : LAIEnv.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
+  have := h.envSized ⟨none, "a"⟩ (by decide) rfl (0, gAI) (by rw [ho]; exact List.mem_cons_self)
+    (.inr ⟨unitAIUsed, rfl, by decide⟩)
+  revert this; decide
 
 /-! ### Two declarations of an environment object: `a` declared (not
 defined) as `int a[]` in one unit and as `int a[2]` in another
@@ -587,7 +603,7 @@ def LUse : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.bas
 `a` is a symbol of the program, only through unit 1's use, so it needs a
 startup block; that block exists, of the sized declaration's size and
 type (`InitBlock.objEnv`, whose declared-type premise has a witness
-whenever a declaration is used, `Linked.WF.objTypes`). -/
+whenever a declaration of an object no unit defines is used, `Linked.WF.envSized`). -/
 theorem objEnv_used_sized :
     (⟨none, "a"⟩ : Sym) ∈ LUse.syms ∧ (usedSyms unitAI).contains "a" = false ∧
       InitBlock LUse ⟨none, "a"⟩ (envA (LUse.declTy 1 gAC.type)) :=

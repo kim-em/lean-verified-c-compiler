@@ -331,7 +331,8 @@ union member an alternative, 6.7.2.1p16), so an intermediate aggregate
 (`a[1]` of type `struct Inner` in `struct Outer { struct Inner a[2];
 }`) is one. A bit-field is no subobject here (its bits are leaves,
 `Leaf.bitField`). The elements of an array of unknown size (a flexible
-array member: no object has an incomplete array type, `DeclTypeOK`) are those
+array member; an object declared as an array of unknown length without defining it is its definition's,
+of a complete type, `InitBlock.objUnit`) are those
 that fit in the `n` bytes (`famElem`), and for an array deeper in the object (`famElemIn`, a
 flexible array member of a structure that is a union's member) those
 that also fit in that structure's own size: for a flexible array member this is more

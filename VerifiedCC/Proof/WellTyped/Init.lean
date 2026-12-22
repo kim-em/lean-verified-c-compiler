@@ -179,7 +179,7 @@ theorem fits_of (hT : X.T = Target.x86_64_linux) {ty sty : QualType} {off : Nat}
 of an object of a `Good` type of the slice. -/
 theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc loc' : SrcPos} {ty : QualType}
     (hg : Good X.P.composites ty)
-    (hobj : ObjTy ty)
+    (hobj : ObjTy ty) (hsz : (C.objSize X.T X.P.composites ty.ty).isSome = true)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep loc st true).rejections.isEmpty = true)
     (hm : (Slice.compInitStep X.P.composites X.P.functions loc' ty st true).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true = true := by
@@ -205,7 +205,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           Slice.initFits X.P.composites ty off sty = true := by
         rcases hcond with h | ⟨h1, h2⟩
         · exact h
-        · rcases hobj with h | h | h
+        · rcases hobj with h | h | h | h
           · rw [Option.isNone_iff_eq_none.1 h1] at h; cases h
           · rw [Option.isNone_iff_eq_none.1 h2] at h; cases h
           · -- A floating object has no subobject but itself.
@@ -214,6 +214,9 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
             subst hoff hsty
             obtain ⟨n, hn, -⟩ := flt_objSize (cs := X.P.composites) h
             exact ⟨.inr h, by simp [Slice.initFits, hn]⟩
+          · -- An array of unknown size has no size, as a local has.
+            rw [hT] at hsz
+            exact absurd (Lower.incElemSize_of_incArrElem h X.P.composites) (C.not_incElem hsz)
       cases hw with
       | store hok hv =>
         unfold StoreOK at hok

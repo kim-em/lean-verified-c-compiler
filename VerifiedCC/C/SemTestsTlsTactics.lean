@@ -30,7 +30,7 @@ for a program of the symbols `t` (a thread-local declaration, a symbol
 since the typed initialiser refers to it) and `b`, with `hs`, `ho`,
 `hod`, `hf`, `hfd` of `b` and `hot`, `hodt`, `hft`, `hfdt` of `t`. -/
 macro "agg_wf_tac" : tactic => `(tactic| (
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LAgg, LArr, LStr, LUni, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
@@ -53,6 +53,7 @@ macro "agg_wf_tac" : tactic => `(tactic| (
     | exact ⟨trivial, ⟨fun a b => a == 1 && b == 1, fun a b h => by
         simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
         exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ⟨_, List.Perm.refl _, rfl, by decide⟩⟩⟩,
-        fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩⟩))
+        fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩⟩
+    | ((repeat' (first | apply And.intro | intro _)) <;> first | exact .inl (by decide) | exact absurd ‹VerifiedCC.C.incElemSize _ _ _ = some _› (VerifiedCC.C.incElemSize_ne_some (by decide)) | exact absurd ‹(VerifiedCC.C.incElemSize _ _ _).isSome = true› (VerifiedCC.C.not_incElem (by decide)) | decide)))
 
 end VerifiedCC.C.SemTestsTls

@@ -571,7 +571,7 @@ theorem objDef_pos {fl : Bool} {ps : List Program} [Profiles ps]
   have hP : P ∈ ps := unitsOf_mem hu
   rw [CStep.comps_of_unit (unitsOf_get hu)] at hn
   have h := (ht P hP).1
-  obtain ⟨sz, hsz, hpos⟩ := option_any (h.globalSize g (List.mem_filter.1 hg').1 (by simp [hdef]))
+  obtain ⟨sz, hsz, hpos⟩ := option_any (h.globalSize_sized (List.mem_filter.1 hg').1 (by simp [hdef]) (by rw [hn]; rfl))
   rw [hn] at hsz; cases hsz
   exact of_decide_eq_true hpos
 

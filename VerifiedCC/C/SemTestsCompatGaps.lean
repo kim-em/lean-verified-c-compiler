@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.DeclType
 import VerifiedCC.C.SemTestsSmallGaps
 
 /-!
@@ -256,7 +257,7 @@ theorem aligned_typedef_links : LG.WF := by
   have hod : LG.objDefs ⟨none, "g"⟩ = [(0, gAI)] := rfl
   have hf : LG.funDecls ⟨none, "g"⟩ = [] := rfl
   have hfd : LG.funDefs ⟨none, "g"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   -- `tlsNoRef`: neither unit has an initialiser.
   case tlsNoRef =>
     intro u P hP g hg i hi
@@ -268,7 +269,7 @@ theorem aligned_typedef_links : LG.WF := by
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
     forall_eq, false_implies, implies_true, List.length_nil, List.length_cons]
-  all_goals first | decide | trivial |
+  all_goals first | (exact .inl (by decide)) | (intro _ _ _ he _; exact absurd he (VerifiedCC.C.incElemSize_ne_some (by decide))) | (intro _ he; exact absurd he (VerifiedCC.C.not_incElem (by decide))) | (intro _ _; decide) | decide | trivial |
     exact ⟨⟨⟨trivial, Linked.compatTy_none (by decide)⟩, rfl, Linked.compatTy_none (by decide)⟩,
       ⟨rfl, Linked.compatTy_none (by decide)⟩, trivial, Linked.compatTy_none (by decide)⟩ |
     exact ⟨fun _ => rfl, fun _ => rfl⟩ |
@@ -276,7 +277,8 @@ theorem aligned_typedef_links : LG.WF := by
     (intro h; exact absurd h (by decide)) |
     (intro n hn; exact ⟨List.replicate n (.int 0), by simp [initBytes, gAI, SemTests.gv]⟩) |
     (intro i hi; simp [gAI, SemTests.gv] at hi) |
-    (intro i sym off hm; simp_all [gAI, SemTests.gv])
+    (intro i sym off hm; simp_all [gAI, SemTests.gv]) |
+    ((repeat' (first | apply And.intro | intro _)) <;> first | exact .inl (by decide) | exact absurd ‹VerifiedCC.C.incElemSize _ _ _ = some _› (VerifiedCC.C.incElemSize_ne_some (by decide)) | exact absurd ‹(VerifiedCC.C.incElemSize _ _ _).isSome = true› (VerifiedCC.C.not_incElem (by decide)) | decide)
 
 /-- **`AI g;` and a declaration of `g` as `const int` do not**: `const` is a
 qualifier (6.7.3p10). -/

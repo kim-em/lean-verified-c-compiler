@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.DeclType
 import VerifiedCC.C.WritableTactics
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.Tls
@@ -247,7 +248,7 @@ theorem LP_wf_but_noAddr
     rcases hg with rfl | rfl
     · simp [gv] at hi
     · simp only [pAddrT, gv, Option.some.injEq] at hi; subst hi; simp [staticInitRefs] at hsym
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LP, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
@@ -255,6 +256,10 @@ theorem LP_wf_but_noAddr
   all_goals simp only [hot, hop, hdt, hdp, hft, hfp, hfdt, hfdp, List.mem_singleton, List.not_mem_nil,
     forall_eq, false_implies, implies_true, List.length_nil, List.length_singleton]
   all_goals first
+    | exact .inl (by decide)
+    | (intro _ _ _ he _; exact absurd he (VerifiedCC.C.incElemSize_ne_some (by decide)))
+    | (intro _ he; exact absurd he (VerifiedCC.C.not_incElem (by decide)))
+    | (intro _ _; decide)
     | decide | trivial | rfl
     | exact Linked.compatTy_none (by decide)
     | exact ⟨rfl, Linked.compatTy_none (by decide)⟩
@@ -264,6 +269,7 @@ theorem LP_wf_but_noAddr
     | exact fun _ => rfl
     | (intro i hi; simp [gv] at hi; done)
     | (intro i hi sym off hm; simp [gv] at hi; done)
+    | ((repeat' (first | apply And.intro | intro _)) <;> first | exact .inl (by decide) | exact absurd ‹VerifiedCC.C.incElemSize _ _ _ = some _› (VerifiedCC.C.incElemSize_ne_some (by decide)) | exact absurd ‹(VerifiedCC.C.incElemSize _ _ _).isSome = true› (VerifiedCC.C.not_incElem (by decide)) | decide)
     | skip
 
 /-- `_Thread_local int t;` only declared, and `_Bool b = (_Bool)&t;`, as a `Linked`
@@ -307,7 +313,7 @@ theorem LB_wf_but_noRef
   have hodt : LB.objDefs ⟨none, "t"⟩ = [] := rfl
   have hft : LB.funDecls ⟨none, "t"⟩ = [] := rfl
   have hfdt : LB.funDefs ⟨none, "t"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LB, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
@@ -315,6 +321,10 @@ theorem LB_wf_but_noRef
   all_goals simp only [ho, hod, hf, hfd, hot, hodt, hft, hfdt, List.mem_singleton, List.not_mem_nil, forall_eq,
     false_implies, implies_true, List.length_nil, List.length_singleton]
   all_goals first
+    | exact .inl (by decide)
+    | (intro _ _ _ he _; exact absurd he (VerifiedCC.C.incElemSize_ne_some (by decide)))
+    | (intro _ he; exact absurd he (VerifiedCC.C.not_incElem (by decide)))
+    | (intro _ _; decide)
     | decide | trivial | rfl
     | exact Linked.compatTy_none (by decide)
     | exact ⟨rfl, Linked.compatTy_none (by decide)⟩
@@ -323,6 +333,7 @@ theorem LB_wf_but_noRef
     | (intro i hi sym off hm; simp only [bRefT, gv, Option.some.injEq] at hi; subst hi; simp at hm)
     | exact ⟨trivial, Linked.compatTy_none (by decide)⟩
     | exact fun _ => rfl
+    | ((repeat' (first | apply And.intro | intro _)) <;> first | exact .inl (by decide) | exact absurd ‹VerifiedCC.C.incElemSize _ _ _ = some _› (VerifiedCC.C.incElemSize_ne_some (by decide)) | exact absurd ‹(VerifiedCC.C.incElemSize _ _ _).isSome = true› (VerifiedCC.C.not_incElem (by decide)) | decide)
 
 /-- `(_Bool)&t`, a scalar that names the thread-local `t`. -/
 def tRefE : StaticInit :=
@@ -518,7 +529,7 @@ theorem LV_wf : LV.WF := by
         rcases hg' with rfl | rfl | rfl <;> simp_all [gv, qAddrG]
     · simp only [unitV1, unitOf, List.mem_cons, List.not_mem_nil, or_false] at hg
       subst hg; simp [gv] at hi
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP
     simp only [LV, List.mem_cons, List.not_mem_nil, or_false] at hP
     rcases hP with rfl | rfl <;> rfl
@@ -543,6 +554,7 @@ theorem LV_wf : LV.WF := by
     | (refine ⟨⟨?_, ?_⟩, ?_, ?_⟩ <;> exact fun n n' h h' => by injection h.symm.trans (Eq.trans (by decide) h'))
     | (intro i hi; simp [gv] at hi; done)
     | (intro i hi sym off hm; simp only [gv, Option.some.injEq] at hi; subst hi; simp [init3] at hm)
+    | ((repeat' (first | apply And.intro | intro _)) <;> first | exact .inl (by decide) | exact absurd ‹VerifiedCC.C.incElemSize _ _ _ = some _› (VerifiedCC.C.incElemSize_ne_some (by decide)) | exact absurd ‹(VerifiedCC.C.incElemSize _ _ _).isSome = true› (VerifiedCC.C.not_incElem (by decide)) | decide)
     | skip
   -- `q = &g`: `g` is not thread-local.
   · intro i hi sym off hm

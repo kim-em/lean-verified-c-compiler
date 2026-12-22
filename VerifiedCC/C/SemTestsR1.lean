@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.DeclType
 import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR1Base
 import VerifiedCC.C.InitOrderFacts
@@ -214,12 +215,12 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
     intro u P hP g hg i hi
     rcases u with _ | u <;> simp [LU] at hP
     subst hP; simp [unitU] at hg; subst hg; simp [gv] at hi
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩⟩
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
     implies_true, List.length_nil, List.length_singleton]
-  all_goals first | decide | trivial | exact Linked.compatTy_none (by decide) | (intro h; exact absurd h (by decide))
+  all_goals first | (exact .inl (by decide)) | (intro _ _ _ he _; exact absurd he (VerifiedCC.C.incElemSize_ne_some (by decide))) | (intro _ he; exact absurd he (VerifiedCC.C.not_incElem (by decide))) | (intro _ _; decide) | decide | trivial | exact Linked.compatTy_none (by decide) | (intro h; exact absurd h (by decide))
 
 /-! ### Linking at open startup: a declaration (no definition) of `int x`, and
 `unsigned x = 0;` -/

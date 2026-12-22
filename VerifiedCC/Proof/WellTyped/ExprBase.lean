@@ -89,10 +89,12 @@ theorem compNode_of {cs : Array Composite} {fs : Array FunctionDecl} {n : ExprNo
 
 /-- An object type of the slice: a scalar, structure or union, or an
 array of either, or a floating type of the floats slice
-(`Slice.checkObjTy` with `floats`). -/
+(`Slice.checkObjTy` with `floats`), or the type of a global declared as
+an array of unknown length (`Slice.QualType.incArrElem?`,
+`Slice.checkDesigTy`; #1207). -/
 def ObjTy (q : QualType) : Prop :=
   (Slice.QualType.object? q).isSome = true ∨ (Slice.QualType.compObject? q).isSome = true ∨
-    (Slice.QualType.flt? q).isSome = true
+    (Slice.QualType.flt? q).isSome = true ∨ (Slice.QualType.incArrElem? q).isSome = true
 
 /-- `Typed`'s fact of an expression: as a value, `Typed.expr`, of a slice
 type or `void`; as a designator, `Typed.lvalue`, of an object type of
@@ -138,8 +140,19 @@ theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSo
     · cases h
   all_goals simp [Slice.QualType.compObject?] at h
 
+theorem incArr_quals {q : QualType} (h : (Slice.QualType.incArrElem? q).isSome = true) :
+    Slice.sliceQuals q.quals = true := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t
+  case array e len =>
+    cases len <;> simp only [Slice.QualType.incArrElem?, Option.isSome_none, Bool.false_eq_true] at h
+    split at h
+    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact hc.1
+    · cases h
+  all_goals simp [Slice.QualType.incArrElem?] at h
+
 theorem ObjTy.quals {q : QualType} (h : ObjTy q) : Slice.sliceQuals q.quals = true :=
-  h.elim object_quals fun h => h.elim compObject_quals flt_quals
+  h.elim object_quals fun h => h.elim compObject_quals fun h => h.elim flt_quals incArr_quals
 
 theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
     (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q := by
@@ -147,6 +160,22 @@ theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
   unfold ObjTy
   cases ho : Slice.QualType.object? q <;> cases hc : Slice.QualType.compObject? q <;>
     cases hf : Slice.CType.fnTyOut q.ty <;> cases hf' : Slice.QualType.flt? q <;> simp_all [reject_ne]
+
+theorem checkDesigTy_ok {loc : SrcPos} {w : String} {n : ExprNode} {q : QualType}
+    (h : (Slice.checkDesigTy loc w n q true).rejections.isEmpty = true) : ObjTy q := by
+  unfold Slice.checkDesigTy at h
+  split at h
+  · rename_i hi; exact .inr (.inr (.inr (by rw [hi]; rfl)))
+  · exact checkObjTy_ok h
+
+/-- `Slice.checkGlobal`'s type check: an object type of the slice, or a
+declaration's array of unknown size of one (#1207). -/
+theorem globalTy_ok {loc : SrcPos} {w : String} {b : Bool} {q : QualType}
+    (h : (if (b && (Slice.QualType.incArrElem? q).isSome) = true then Slice.ok
+      else Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q := by
+  split at h
+  · rename_i hc; simp only [Bool.and_eq_true] at hc; exact .inr (.inr (.inr hc.2))
+  · exact checkObjTy_ok h
 
 /-- A slice type of an integer type is that integer type. -/
 theorem slice_int {q : QualType} {k : IntKind} {P : Program} (h : (Slice.QualType.slice? q).isSome = true)
@@ -311,7 +340,7 @@ theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
   all_goals first
     | (simp [reject_ne] at h; done)
     | (rw [rej_append, isEmpty_append] at h
-       exact ⟨hf0, h.2, .inl ⟨trivial, checkObjTy_ok h.1⟩⟩)
+       exact ⟨hf0, h.2, .inl ⟨trivial, checkDesigTy_ok h.1⟩⟩)
     | (split at h
        · rename_i hv
          refine ⟨hf0, h, .inr ⟨fun hd => ?_, ?_⟩⟩

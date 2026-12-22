@@ -2321,10 +2321,11 @@ theorem ext_atomic_struct_ret (m : Mem) :
 /-- The `atomic_flag` of GCC's `<stdatomic.h>` (`_Atomic struct { _Bool
 __val; }`) has no size, so a program that uses an `atomic_flag` object,
 even one the environment defines (an external declaration), does not
-link (`Linked.WF.objTypes`: `DeclTypeOK`). -/
+link (`Linked.WF.objTypes`: `DeclTypeOK`; nor is it an array of unknown
+size, `incElemSize`). -/
 theorem atomic_flag_decl_not_ok (cs : Array Composite) : ¬ DeclTypeOK T cs (.atomic (.composite 0) 1 1) := by
   intro h
-  simp [DeclTypeOK, objSize, scalarSize, atomicScalarOk] at h
+  simp [DeclTypeOK, objSize, scalarSize, atomicScalarOk, incElemSize] at h
 
 /-- A callback into `int g(_Atomic int x)` (its block, 3, shared at 64):
 the environment passes a 32-bit `int` (`Step.callIn` reads it as the

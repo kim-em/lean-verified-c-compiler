@@ -132,10 +132,19 @@ def FlatLayout.volB (FL : FlatLayout) (x : Nat) : Bool :=
 /-! ### Symbols of a list of `Cfg` units -/
 
 /-- Every symbol unit `u` declares or defines, with the size of its block
-(a function's block has size 1, as in the C semantics). -/
+(a function's block has size 1, as in the C semantics). A declaration
+of size 0 is of an array of unknown length (`Lower.global`, #1207),
+whose extent is its definition's, in another unit: it has no entry
+here. -/
 def unitSymSizes (u : Nat) (g : Cfg.Unit) : List (C.Sym × Nat) :=
-  g.globals.map (fun x => (Cfg.symOfRef u x.name, x.size)) ++
+  (g.globals.filter (fun x => x.init.isSome || 0 < x.size)).map (fun x => (Cfg.symOfRef u x.name, x.size)) ++
     g.decls.map (fun d => (Cfg.symOfRef u d.name, 1)) ++ g.funcs.map (fun f => (Cfg.symOfRef u f.name, 1))
+
+/-- A definition, or a global of positive size, has its entry. -/
+theorem mem_unitSymSizes_global {u : Nat} {g : Cfg.Unit} {y : Lc.Global} (hy : y ∈ g.globals)
+    (hp : y.init.isSome = true ∨ 0 < y.size) : (Cfg.symOfRef u y.name, y.size) ∈ unitSymSizes u g := by
+  simp only [unitSymSizes, List.mem_append, List.mem_map, List.mem_filter]
+  exact .inl (.inl ⟨y, ⟨hy, by rcases hp with hp | hp <;> simp [hp]⟩, rfl⟩)
 
 /-- Every symbol of the units, with its size, in unit order (duplicates of
 a symbol with external linkage included). -/

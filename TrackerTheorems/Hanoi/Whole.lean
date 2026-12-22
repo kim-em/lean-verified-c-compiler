@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.DeclType
 import TrackerTheorems.Hanoi.Main
 import TrackerTheorems.Hanoi.Start
 import TrackerTheorems.Logic.Top
@@ -219,6 +220,21 @@ theorem linked_wf : (linked o).WF where
     · cases hu
   objTypes := by
     intro s hs d hd _
+    refine .inl ?_
+    obtain ⟨name, hn, rfl, rfl, -⟩ := objDecls_cases o hs hd
+    rcases hn with rfl | rfl <;> exact rfl
+  elemDiv := by
+    intro s hs d hd _ _ _ e _ he _
+    refine absurd he (VerifiedCC.C.incElemSize_ne_some ?_)
+    obtain ⟨name, hn, rfl, rfl, -⟩ := objDecls_cases o hs hd
+    rcases hn with rfl | rfl <;> exact rfl
+  envSized := by
+    intro s hs _ d hd _
+    obtain ⟨name, hn, rfl, rfl, -⟩ := objDecls_cases o hs hd
+    rcases hn with rfl | rfl <;> exact rfl
+  volSized := by
+    intro s hs d hd _ he
+    refine absurd he (VerifiedCC.C.not_incElem ?_)
     obtain ⟨name, hn, rfl, rfl, -⟩ := objDecls_cases o hs hd
     rcases hn with rfl | rfl <;> exact rfl
   defTypes := by

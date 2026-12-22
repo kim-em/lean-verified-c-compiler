@@ -718,7 +718,7 @@ theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {
   -- The global's symbol, of the global's size.
   have hmem : (C.symOf u g.symbol g.linkage, y.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
     have := Proof.Emit.symsOf_global (middles_get (os := units.map (·.1)) hU) (y := y)
-      (by rw [middleAt_globals]; exact hy)
+      (by rw [middleAt_globals]; exact hy) (.inr (by simp only at hx; omega))
     rwa [hname, Proof.Iface.cfg_symOfRef_refOf] at this
   -- Its address.
   have hm' := hmem

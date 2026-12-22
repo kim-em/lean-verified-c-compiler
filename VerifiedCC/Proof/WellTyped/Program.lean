@@ -174,13 +174,11 @@ theorem flt_objSize {cs : Array Composite} {q : QualType} (h : (QualType.flt? q)
       by simp [C.objSize, C.scalarSize]; exact ⟨_, rfl⟩, by decide⟩
   · exact absurd rfl hk'
 
-/-- **An object the slice checks has a type of positive size.** -/
-theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal g true).rejections.isEmpty = true)
+/-- **An object type the slice checks has a positive size.** -/
+theorem objTy_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} {w : String}
+    (hobj : (checkObjTy g.loc w g.type true).rejections.isEmpty = true)
     (h2 : (compGlobal cs fs g).rejections.isEmpty = true) :
     (C.objSize Target.x86_64_linux cs g.type.ty).any (0 < ·) = true := by
-  unfold checkGlobal at h1
-  simp only [rej_append, isEmpty_append] at h1
-  have hobj := h1.1.1.1.1.1
   unfold checkObjTy at hobj
   cases ho : QualType.object? g.type with
   | some tn =>
@@ -220,6 +218,22 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
 
 /-! ### Declarations the unit uses -/
 
+
+/-- **An object the slice checks has a type of positive size**, or is a
+declaration of an array of unknown length of elements with a size
+(`Slice.QualType.incArrElem?`, #1207). -/
+theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal g true).rejections.isEmpty = true)
+    (h2 : (compGlobal cs fs g).rejections.isEmpty = true) :
+    ((C.objSize Target.x86_64_linux cs g.type.ty).any (0 < ·) ||
+      (g.status == .declaration && (C.incElemSize Target.x86_64_linux cs g.type.ty).isSome)) = true := by
+  unfold checkGlobal at h1
+  simp only [rej_append, isEmpty_append] at h1
+  have hobj := h1.1.1.1.1.1
+  split at hobj
+  · rename_i hi
+    simp only [Bool.and_eq_true] at hi
+    simp [hi.1, Lower.incElemSize_of_incArrElem hi.2 cs]
+  · simp [objTy_pos hobj.1.1 h2]
 /-- A checked parameter or result type is one of `Typed.sigTyOk`. -/
 theorem checkTy_sig {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q = true := by

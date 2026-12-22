@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.DeclType
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCC.Frontend.CallTypeFacts
 
@@ -92,11 +93,32 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
 theorem TypedAt.defsNodup {fl : Bool} (h : TypedAt fl p) :
     (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup := by
   simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
+/-- A kept global has a type of positive size, or is a declaration of
+an array of unknown length of elements of positive size (#1207). -/
 theorem TypedAt.globalSize {fl : Bool} (h : TypedAt fl p) :
     ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
-      (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true := by
+      ((C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) ||
+        (g.status == .declaration && (C.incElemSize Target.x86_64_linux p.composites g.type.ty).isSome)) = true := by
   simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
   exact fun g hg hk => h.1.1.2 g ⟨hg, hk⟩
+
+/-- A kept global with a size has a positive one. -/
+theorem TypedAt.globalSize_sized {fl : Bool} (h : TypedAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hk : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true)
+    (hs : (C.objSize Target.x86_64_linux p.composites g.type.ty).isSome = true) :
+    (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true := by
+  have := h.globalSize g hg hk
+  rw [C.incElemSize_eq_none hs] at this
+  simpa using this
+
+/-- A global the unit defines has a type of positive size. -/
+theorem TypedAt.globalSize_def {fl : Bool} (h : TypedAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hd : (g.status != .declaration) = true) :
+    (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true := by
+  have := h.globalSize g hg (by simp [hd])
+  have hd' : (g.status == .declaration) = false := by
+    revert hd; cases g.status <;> decide
+  simpa [hd'] using this
 theorem TypedAt.funcsNodup {fl : Bool} (h : TypedAt fl p) : (p.functions.toList.map (·.symbol)).Nodup := by
   simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
 theorem TypedAt.funcs {fl : Bool} (h : TypedAt fl p) : ∀ f ∈ p.functions.toList, (match f.body with

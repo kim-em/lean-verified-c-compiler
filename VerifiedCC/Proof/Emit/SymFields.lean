@@ -285,13 +285,14 @@ def SymClass (os : List Opts) (ms : List Mx.Unit) (L : Link.Linked) (F : Open.If
   (s.unit = none ∧ n = 1 ∧ s.name ∈ F.extNames ∧ Open.addrNat L s.name = some a)
 
 theorem mx_symsOf_mem {ms : List Mx.Unit} {s : C.Sym} {n : Nat} (h : (s, n) ∈ Mx.symsOf ms) :
-    ∃ u un, ms[u]? = some un ∧ ((∃ y ∈ un.globals, s = Cfg.symOfRef u y.name ∧ n = y.size) ∨
+    ∃ u un, ms[u]? = some un ∧ ((∃ y ∈ un.globals, s = Cfg.symOfRef u y.name ∧ n = y.size ∧
+      (y.init.isSome = true ∨ 0 < y.size)) ∨
       (∃ d ∈ un.decls, s = Cfg.symOfRef u d.name ∧ n = 1) ∨ (∃ fn ∈ un.funcs, s = Cfg.symOfRef u fn.name ∧ n = 1)) := by
-  simp only [Mx.symsOf, List.mem_flatMap, List.mem_append, List.mem_map] at h
+  simp only [Mx.symsOf, List.mem_flatMap, List.mem_append, List.mem_map, List.mem_filter] at h
   obtain ⟨⟨un, u⟩, hz, h⟩ := h
   refine ⟨u, un, List.mem_zipIdx_iff_getElem?.mp hz, ?_⟩
-  rcases h with (⟨y, hy, he⟩ | ⟨d, hd, he⟩) | ⟨fn, hf, he⟩ <;> simp only [Prod.mk.injEq] at he
-  · exact .inl ⟨y, hy, he.1.symm, he.2.symm⟩
+  rcases h with (⟨y, ⟨hy, hp⟩, he⟩ | ⟨d, hd, he⟩) | ⟨fn, hf, he⟩ <;> simp only [Prod.mk.injEq] at he
+  · exact .inl ⟨y, hy, he.1.symm, he.2.symm, by simpa using hp⟩
   · exact .inr (.inl ⟨d, hd, he.1.symm, he.2.symm⟩)
   · exact .inr (.inr ⟨fn, hf, he.1.symm, he.2.symm⟩)
 
@@ -356,7 +357,7 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
     ∃ a, (Emit.layout L objs st F).symAddr s = some a ∧ SymClass os ms L F s n a := by
   have hwf := hld.link.wf
   obtain ⟨u, un, hu, hcase⟩ := mx_symsOf_mem h
-  rcases hcase with ⟨y, hy, rfl, rfl⟩ | ⟨d, hd, rfl, rfl⟩ | ⟨fn, hfn, rfl, rfl⟩
+  rcases hcase with ⟨y, hy, rfl, rfl, hyp⟩ | ⟨d, hd, rfl, rfl⟩ | ⟨fn, hfn, rfl, rfl⟩
   · cases hi : y.init with
     | some items => exact ourObj_class he hl hb hbs hL hwf hu hy hi rfl
     | none =>
@@ -364,7 +365,7 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
       | true =>
         obtain ⟨y', hy', hn', hi'⟩ := hI.objLocalDef u un y hu hy hint
         obtain ⟨items', hi'⟩ := Option.isSome_iff_exists.mp hi'
-        have hsz := hI.sameSize u u un un y y' hu hu hy hy' (by rw [hn'])
+        have hsz := hI.sameSize u u un un y y' hu hu hy hy' hyp (.inl (by simp [hi'])) (by rw [hn'])
         rw [hsz]
         exact ourObj_class he hl hb hbs hL hwf hu hy' hi' (by rw [hn'])
       | false =>
@@ -373,7 +374,7 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
           obtain ⟨items', hi'⟩ := Option.isSome_iff_exists.mp hi'
           have hsym : Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name := by
             simp [Cfg.symOfRef, hn', hint]
-          rw [hI.sameSize u u' un un' y y' hu hu' hy hy' hsym]
+          rw [hI.sameSize u u' un un' y y' hu hu' hy hy' hyp (.inl (by simp [hi'])) hsym]
           exact ourObj_class he hl hb hbs hL hwf hu' hy' hi' hsym
         · have hm := hI.objDecl u un y hu hy hi hint (fun u' un' y' hu' hy' hn' => by
             cases h' : y'.init with
@@ -502,9 +503,9 @@ theorem oneSize_of (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
   rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h h'
   obtain ⟨u, un, hu, hc⟩ := mx_symsOf_mem h
   obtain ⟨u', un', hu', hc'⟩ := mx_symsOf_mem h'
-  rcases hc with ⟨y, hy, hs, rfl⟩ | ⟨d, hd, hs, rfl⟩ | ⟨fn, hfn, hs, rfl⟩ <;>
-    rcases hc' with ⟨y', hy', hs', rfl⟩ | ⟨d', hd', hs', rfl⟩ | ⟨fn', hfn', hs', rfl⟩
-  · exact hI.sameSize u u' un un' y y' hu hu' hy hy' (hs.symm.trans hs')
+  rcases hc with ⟨y, hy, hs, rfl, hyp⟩ | ⟨d, hd, hs, rfl⟩ | ⟨fn, hfn, hs, rfl⟩ <;>
+    rcases hc' with ⟨y', hy', hs', rfl, hyp'⟩ | ⟨d', hd', hs', rfl⟩ | ⟨fn', hfn', hs', rfl⟩
+  · exact hI.sameSize u u' un un' y y' hu hu' hy hy' hyp hyp' (hs.symm.trans hs')
   · exact absurd (hs.symm.trans hs') (hI.oneKind u u' un un' y d'.name hu hu' hy (.inl (List.mem_map_of_mem hd')))
   · exact absurd (hs.symm.trans hs') (hI.oneKind u u' un un' y fn'.name hu hu' hy (.inr (List.mem_map_of_mem hfn')))
   · exact absurd (hs'.symm.trans hs) (hI.oneKind u' u un' un y' d.name hu' hu hy' (.inl (List.mem_map_of_mem hd)))
@@ -645,11 +646,9 @@ theorem objsFit_le {L : Link.Linked} {F : Open.Iface} (h : Open.objsFit L F = tr
   exact this
 
 theorem symsOf_global {gs : List Cfg.Unit} {u : Nat} {g : Cfg.Unit} (hg : gs[u]? = some g) {y : Lc.Global}
-    (hy : y ∈ g.globals) : (Cfg.symOfRef u y.name, y.size) ∈ Bridge.symsOf gs := by
+    (hy : y ∈ g.globals) (hp : y.init.isSome = true ∨ 0 < y.size) : (Cfg.symOfRef u y.name, y.size) ∈ Bridge.symsOf gs := by
   unfold Bridge.symsOf
-  refine List.mem_flatMap.mpr ⟨(g, u), List.mem_zipIdx_iff_getElem?.mpr hg, ?_⟩
-  simp only [Bridge.unitSymSizes, List.mem_append, List.mem_map]
-  exact .inl (.inl ⟨y, hy, rfl⟩)
+  exact List.mem_flatMap.mpr ⟨(g, u), List.mem_zipIdx_iff_getElem?.mpr hg, Bridge.mem_unitSymSizes_global hy hp⟩
 
 theorem symsOf_func {gs : List Cfg.Unit} {u : Nat} {g : Cfg.Unit} (hg : gs[u]? = some g) {f : Cfg.Func}
     (hf : f ∈ g.funcs) : (Cfg.symOfRef u f.name, 1) ∈ Bridge.symsOf gs := by
@@ -663,7 +662,7 @@ theorem inSym_of_owned {gs : List Cfg.Unit} {FL : Bridge.FlatLayout} {x : Nat} (
     (hs : ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.stackLo)) : Bridge.InSym gs FL x := by
   rcases h with h | ⟨u, g, y, a, hg, hy, -, ha, h1, h2⟩ | ⟨u, f, hf, ha⟩
   · exact absurd h hs
-  · exact ⟨_, _, a, symsOf_global hg hy, ha, h1, h2⟩
+  · exact ⟨_, _, a, symsOf_global hg hy (.inr (by omega)), ha, h1, h2⟩
   · obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
     exact ⟨_, _, x, symsOf_func hg (List.mem_of_getElem? hfi), ha, Nat.le_refl _, Nat.lt_succ_self _⟩
 

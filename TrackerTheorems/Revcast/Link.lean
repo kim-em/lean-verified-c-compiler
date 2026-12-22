@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.DeclType
 import TrackerTheorems.Revcast.Body
 import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.StartMem
@@ -155,8 +156,23 @@ theorem linked_wf : (linked o).WF where
     · cases hu
   objTypes := by
     intro s hs d hd _
+    refine .inl ?_
     obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
-    exact (by unfold VerifiedCC.C.DeclTypeOK; rw [objSize_text o]; rfl)
+    exact (by rw [objSize_text o]; rfl)
+  elemDiv := by
+    intro s hs d hd _ _ _ e _ he _
+    refine absurd he (VerifiedCC.C.incElemSize_ne_some ?_)
+    obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
+    exact (by rw [objSize_text o]; rfl)
+  envSized := by
+    intro s hs _ d hd _
+    obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
+    exact (by rw [objSize_text o]; rfl)
+  volSized := by
+    intro s hs d hd _ he
+    refine absurd he (VerifiedCC.C.not_incElem ?_)
+    obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
+    exact (by rw [objSize_text o]; rfl)
   defTypes := by
     intro s hs d hd
     obtain ⟨rfl, rfl⟩ := objDefs_cases o hs hd

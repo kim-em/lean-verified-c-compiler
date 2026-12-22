@@ -94,7 +94,8 @@ structure StartBlock (gs : List IR.Cfg.Unit) (FL : FlatLayout) (s : C.Sym) (blk 
   bytes lie in a writable section). -/
   writable : wSel blk = true →
     (∀ u g y, gs[u]? = some g → y ∈ g.globals → y.init.isSome → symOfRef u y.name = s → y.readOnly = false) ∧
-    ∃ u g y, gs[u]? = some g ∧ y ∈ g.globals ∧ symOfRef u y.name = s ∧ y.readOnly = false
+    ∃ u g y, gs[u]? = some g ∧ y ∈ g.globals ∧ symOfRef u y.name = s ∧ y.readOnly = false ∧
+      (y.init.isSome = true ∨ 0 < y.size)
   /-- A function block is a function symbol's, and says whether a unit
   defines it. -/
   func : ∀ uo x, blk.kind = .function uo x → blk.owner ≠ .envHeap ∧ isFuncSym gs s = true ∧ FunKindOK gs s uo x
@@ -151,12 +152,12 @@ theorem symAt_inj {b b' : BlockId} {s : C.Sym} (h : symAt gs b = some s) (h' : s
 theorem mem_zipIdx {g : IR.Cfg.Unit} {u : Nat} (h : (g, u) ∈ gs.zipIdx) : gs[u]? = some g :=
   List.mk_mem_zipIdx_iff_getElem?.1 h
 
-theorem global_mem_symsOf {u : Nat} {g : IR.Cfg.Unit} {y : IR.Lc.Global} (hg : gs[u]? = some g) (hy : y ∈ g.globals) :
+theorem global_mem_symsOf {u : Nat} {g : IR.Cfg.Unit} {y : IR.Lc.Global} (hg : gs[u]? = some g) (hy : y ∈ g.globals)
+    (hp : y.init.isSome = true ∨ 0 < y.size) :
     (symOfRef u y.name, y.size) ∈ symsOf gs := by
   unfold symsOf
   refine List.mem_flatMap.2 ⟨(g, u), List.mk_mem_zipIdx_iff_getElem?.2 hg, ?_⟩
-  simp only [unitSymSizes, List.mem_append, List.mem_map]
-  exact .inl (.inl ⟨y, hy, rfl⟩)
+  exact mem_unitSymSizes_global hy hp
 
 theorem startMem_inv (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m₀ f₀) :
     MemInv (startTa gs FL) m₀ f₀ where
@@ -240,7 +241,7 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
     rw [startTa_eq hs] at hta
     rcases hS.unitOwned hown with ⟨u, g, y, hg, hy, hinit, rfl⟩ | ⟨u, fn, hf, rfl⟩
-    · have hsz := hwf.oneSize _ _ _ hS.size (global_mem_symsOf hg hy)
+    · have hsz := hwf.oneSize _ _ _ hS.size (global_mem_symsOf hg hy (.inl hinit))
       exact .inr (.inl ⟨u, g, y, a, hg, hy, hinit, hta, by omega, by omega⟩)
     · have h1 : (symOfRef u fn.name, 1) ∈ symsOf gs := by
         unfold funcsOf at hf
@@ -279,7 +280,7 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hrange
         by_cases e : symOfRef u y.name = s
         · have := (hS.writable hw).1 u g y hg hy hinit e; rw [this] at hro; cases hro
-        · have := hwf.disjoint s blk.size _ y.size a c hS.size (global_mem_symsOf hg hy) (Ne.symm e) hta hc
+        · have := hwf.disjoint s blk.size _ y.size a c hS.size (global_mem_symsOf hg hy (.inr (by omega))) (Ne.symm e) hta hc
           unfold Meets at this; omega
       · cases hrange
   · -- funcs
@@ -299,8 +300,8 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     intro b blk a hb _ _ hw hta i hi
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
     rw [startTa_eq hs] at hta
-    obtain ⟨u, g, y, hg, hy, e, hro⟩ := (hS.writable hw).2
-    have hsz := hwf.oneSize _ _ _ hS.size (e ▸ global_mem_symsOf hg hy)
+    obtain ⟨u, g, y, hg, hy, e, hro, hpos⟩ := (hS.writable hw).2
+    have hsz := hwf.oneSize _ _ _ hS.size (e ▸ global_mem_symsOf hg hy hpos)
     unfold writableB
     refine Bool.or_eq_true_iff.2 (.inl (Bool.or_eq_true_iff.2 (.inr ?_)))
     refine List.any_eq_true.2 ⟨(g, u), List.mk_mem_zipIdx_iff_getElem?.2 hg, ?_⟩

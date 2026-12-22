@@ -1489,8 +1489,8 @@ structure or union are not looked at, unlike the C semantics' byte
 masks, `C.volRanges`, and the slice has no volatile member) that a unit defines, or declares and uses,
 at their labels (the symbol for external linkage, `localLabel` of the
 unit's tag otherwise), with their sizes (`C.objSize`: a definition and
-a used declaration have one, `C.Linked.WF`; the semantics has no object
-of incomplete array type, #1107). The selection
+a used volatile declaration have one, `C.Linked.WF`; a used volatile
+array of unknown size is refused, `C.Linked.WF.volSized`, #1207). The selection
 does not look at storage duration; these are objects of static storage
 duration because the slice refuses `_Thread_local`. The boundary
 relation's volatile ranges (`Ctx.volRanges`, `volRangesOf` of the

@@ -148,6 +148,18 @@ theorem good_of_checks {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {w
         | some k => exact good_of_flt hk
         | none => rw [hk] at h1; simp [reject_ne] at h1
 
+/-- A declaration's array of unknown size of an object type of the slice
+(`QualType.incArrElem?`, #1207) is `Good`. -/
+theorem good_of_incArr {cs : Array Composite} {q : QualType} (h : (QualType.incArrElem? q).isSome = true) :
+    Good cs q := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t <;> simp [QualType.incArrElem?] at h
+  rename_i e len
+  cases len <;> simp [QualType.incArrElem?] at h
+  obtain ⟨hq, ho⟩ := h
+  obtain ⟨⟨τ, n⟩, hτ⟩ := Option.isSome_iff_exists.1 ho
+  exact WellTyped.good_array (WellTyped.sliceQuals_vol hq) (good_of_object hτ).1
+
 /-- Equal C qualifiers (`Quals.cvr`, compared with `==` by `qtCompatIn`)
 have the same `volatile`. -/
 theorem cvr_volatile {a b : Quals} (h : (a.cvr == b.cvr) = true) : a.volatile = b.volatile := by
@@ -380,7 +392,10 @@ theorem global_good {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVa
   simp only [rej_append, isEmpty_append] at h1
   unfold compGlobal at h2
   rw [rej_append, isEmpty_append] at h2
-  exact good_of_checks h1.1.1.1.1.1.1.1 h2.1
+  have h0 := h1.1.1.1.1.1.1.1
+  split at h0
+  · rename_i hi; simp only [Bool.and_eq_true] at hi; exact good_of_incArr hi.2
+  · exact good_of_checks h0 h2.1
 
 /-- **The parameters and locals of a definition of a unit in the slice
 have `Good` types** (`checkLocal`, and `compFunction`'s `checkCompObj`). -/

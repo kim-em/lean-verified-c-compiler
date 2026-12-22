@@ -718,7 +718,9 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
     (hpow : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList, Pow2 g.align)
     (hpos : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList,
       (g.status != .declaration || (usedSyms P).contains g.symbol) = true →
-      (C.objSize S.target P.composites g.type.ty).any (0 < ·) = true) : BlockFacts S where
+      ((C.objSize S.target P.composites g.type.ty).any (0 < ·) ||
+        (g.status == .declaration && (C.incElemSize S.target P.composites g.type.ty).isSome)) = true) :
+    BlockFacts S where
   wf := hwf
   pow2 s _ d hd := by
     obtain ⟨P, hP, hg, -⟩ := mem_objDecls_iff hd
@@ -732,12 +734,47 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
     rcases List.mem_append.1 hs with h | h
     · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
       obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
-      have := hpos u P hP g hg hk
-      obtain ⟨n, hn, hn0⟩ : ∃ n, C.objSize S.target P.composites g.type.ty = some n ∧ 0 < n := by
+      -- A kept object's type has a positive size if it has one.
+      have hsized : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList,
+          (g.status != .declaration || (usedSyms P).contains g.symbol) = true →
+          (g.status ≠ .declaration ∨ (C.objSize S.target P.composites g.type.ty).isSome) →
+          ∃ n, C.objSize S.target P.composites g.type.ty = some n ∧ 0 < n := by
+        intro u P hP g hg hk hd
+        have := hpos u P hP g hg hk
         cases h' : C.objSize S.target P.composites g.type.ty with
-        | none => rw [h'] at this; cases this
-        | some n => rw [h'] at this; exact ⟨n, rfl, by simpa using this⟩
-      exact ⟨(u, g), mem_objDecls hP hg, n, by rw [Proof.CStep.comps_of_unit hP]; exact hn, hn0⟩
+        | none =>
+          rcases hd with hd | hd
+          · rw [h'] at this
+            have hd' : (g.status == .declaration) = false := by
+              revert hd; cases g.status <;> decide
+            simp [hd'] at this
+          · rw [h'] at hd; cases hd
+        | some n => rw [h'] at this; exact ⟨n, rfl, by simpa [VerifiedCC.C.incElemSize_eq_none (t := g.type.ty) (by rw [h']; rfl)] using this⟩
+      have hused : S.DeclUsed (u, g) := by
+        rcases Bool.or_eq_true_iff.1 hk with h | h
+        · exact .inl (fun he => by rw [he] at h; exact absurd h (by decide))
+        · exact .inr ⟨P, hP, List.contains_iff_mem.1 h⟩
+      have hsm : symOf u g.symbol g.linkage ∈ S.syms := by
+        unfold Linked.syms; rw [Proof.Progress.mem_dedup]
+        exact List.mem_flatMap.2 ⟨(P, u), hPu, by unfold unitSyms; exact List.mem_append_left _ (List.mem_map.2 ⟨g, List.mem_filter.2 ⟨hg, hk⟩, rfl⟩)⟩
+      cases hdefs : S.objDefs (symOf u g.symbol g.linkage) with
+      | nil =>
+        -- No unit defines it: the used declaration has a size (`Linked.WF.envSized`).
+        have hes := hwf.envSized _ hsm hdefs (u, g) (mem_objDecls hP hg) hused
+        rw [Proof.CStep.comps_of_unit hP] at hes
+        obtain ⟨n, hn, hn0⟩ := hsized u P hP g hg hk (.inr hes)
+        exact ⟨(u, g), mem_objDecls hP hg, n, by rw [Proof.CStep.comps_of_unit hP]; exact hn, hn0⟩
+      | cons d _ =>
+        -- Its definition has one (`Linked.WF.defTypes`), positive as the unit's.
+        have hd : d ∈ S.objDefs (symOf u g.symbol g.linkage) := by rw [hdefs]; exact List.mem_cons_self
+        obtain ⟨hdd, hst⟩ := Linked.mem_objDefs hd
+        obtain ⟨P', hP', hg', -⟩ := mem_objDecls_iff hdd
+        have hk' : (d.2.status != .declaration || (usedSyms P').contains d.2.symbol) = true := by
+          have : (d.2.status != .declaration) = true := by
+            revert hst; cases d.2.status <;> decide
+          simp [this]
+        obtain ⟨n, hn, hn0⟩ := hsized d.1 P' hP' d.2 hg' hk' (.inl hst)
+        exact ⟨d, hdd, n, by rw [Proof.CStep.comps_of_unit hP']; exact hn, hn0⟩
     · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
       have hfd := mem_funDecls hP (List.mem_filter.1 hf).1
       have hsm : symOf u f.symbol f.linkage ∈ S.syms := by
