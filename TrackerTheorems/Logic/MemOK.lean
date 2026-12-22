@@ -366,8 +366,8 @@ theorem envOps_aux {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m op
   | output _ ih => exact ih (fun op hop => hr op (by simp [hop]))
   | input _ ih => exact ih (fun op hop => hr op (by simp [hop]))
   | @loaderWrite m₀ _ sy off v ops b blk _ hb _ _ _ _ _ ih =>
-    intro hfr hcl hcons hex hwd
-    refine ih (fun op hop => hr op (by simp [hop])) ?_ ?_ (fun c hc => hcons c (by simpa [Mem.update] using hc)) ?_ ?_
+    intro hfr hcl hcons hex hwd hfg
+    refine ih (fun op hop => hr op (by simp [hop])) ?_ ?_ (fun c hc => hcons c (by simpa [Mem.update] using hc)) ?_ ?_ ?_
     · intro b' hle
       have hne : b' ≠ b := fun e => by subst e; rw [hfr _ hle] at hb; cases hb
       simp [Mem.update, hne, hfr b' hle]
@@ -398,6 +398,30 @@ theorem envOps_aux {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m op
         exact hback blk₀ hb₀ hs₀
       · obtain ⟨blk₀, hb₀, hs₀⟩ := hwd b' blk' i p hb' hsh hi hp b₀ hpb
         exact hback blk₀ hb₀ hs₀
+    · intro b' blk' i p k hb' hobj hsh hi hc b₀ hpb
+      have hback : ∀ blk₀, m₀.blocks b₀ = some blk₀ → blk₀.shared = true → blk₀.addr.isSome = true →
+          ∃ blk₁, (m₀.update b (Mem.setBytes blk off [.int v])).blocks b₀ = some blk₁ ∧ blk₁.shared = true ∧
+            blk₁.addr.isSome = true := by
+        intro blk₀ hb₀ hs₀ ha₀
+        by_cases e : b₀ = b
+        · subst e; rw [hb] at hb₀; obtain rfl := Option.some.inj hb₀
+          exact ⟨Mem.setBytes blk off [.int v], by simp [Mem.update], hs₀, ha₀⟩
+        · exact ⟨blk₀, by simp [Mem.update, e, hb₀], hs₀, ha₀⟩
+      simp only [Mem.update] at hb'
+      split at hb'
+      · next e =>
+        subst e; cases hb'
+        have hc' : blk.contents i = .frag p k := by
+          simp only [Mem.setBytes] at hc
+          split at hc
+          · next h =>
+            have h0 : i - off = 0 := by simp at h; omega
+            rw [h0] at hc; simp at hc
+          · exact hc
+        obtain ⟨blk₀, hb₀, hs₀, ha₀⟩ := hfg b' blk i p k hb hobj hsh hi hc' b₀ hpb
+        exact hback blk₀ hb₀ hs₀ ha₀
+      · obtain ⟨blk₀, hb₀, hs₀, ha₀⟩ := hfg b' blk' i p k hb' hobj hsh hi hc b₀ hpb
+        exact hback blk₀ hb₀ hs₀ ha₀
   | handoff _ _ _ ih => exact ih (fun op hop => hr op (by simp [hop]))
 
 /-- **The environment's operations that read nothing.** -/
