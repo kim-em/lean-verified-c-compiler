@@ -582,6 +582,55 @@ theorem vol_bool_placement_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     (by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl)
     (.reveal (.step (bmem_reveal 0x1002 (by decide) (by decide)) .refl)) vol_bool_no_step
 
+/-! #### A `_Bool` byte other than 0 and 1
+
+A `volatile _Bool` object (block 0, revealed at 16) whose byte is 2, a
+non-value representation of `_Bool` (C17 6.2.6.1p5, 6.2.5p2: `_Bool`
+holds 0 and 1): its volatile read has no step (`Mem.Decode.bool` asks a
+byte of at most 1), so the read is undefined (`Step.volUB`), never a
+defined value. (c-2c admits volatile `_Bool` scalars on this condition,
+coordinator ruling 2026-12-22.) -/
+
+/-- Block 0 of `bmem`, holding the byte 2. -/
+def b2Blk : Block := { bBlk0 with contents := fun _ => .int 2 }
+
+/-- The memory of block 0 alone, `b2Blk`. -/
+def b2mem : Mem := { bmem with blocks := fun b => if b = 0 then some b2Blk else none, next := 1 }
+
+/-- **The byte 2 has no volatile read.** -/
+theorem vol_bool_byte2_no_step : ¬ ∃ ev r' m', VolStep L vbload b2mem ev r' m' := by
+  rintro ⟨ev, r', m', h⟩
+  cases h with
+  | load _ hacc hl =>
+    cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
+    cases hl with
+    | mk hr hb hd =>
+      cases hr
+      simp only [b2mem] at hb
+      simp at hb; subst hb
+      change Mem.Decode b2mem .bool [.int 2] _ _ at hd
+      generalize hk : Chunk.bool = c at hd
+      cases hd with
+      | bool he hi hv =>
+        cases he with
+        | other _ he' =>
+          cases he'
+          simp [Mem.intBytes, Mem.intByte] at hi
+          subst hi; exact absurd hv (by decide)
+      | flt | cplx => cases hk
+      | indet _ _ he hi =>
+        cases he with
+        | other _ he' => cases he'; simp [Mem.intBytes, Mem.intByte] at hi
+      | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet => cases hk
+
+/-- **So the read is undefined** (`Step.volUB`, with nothing revealed). -/
+theorem vol_bool_byte2_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr vbload .discard k a [] b2mem) none .wrong :=
+  .volUB (r' := .hole []) (e' := .hole []) .here
+    (by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl)
+    (.reveal .refl) vol_bool_byte2_no_step
+
 /-! ### Stores -/
 
 /-- **A volatile store is an event with the stored value,** and stores it:
