@@ -1,4 +1,5 @@
 import VerifiedCCSpec.Frontend.Slice
+import VerifiedCC.Frontend.ElemFacts
 
 /-!
 # The variably modified views agree with the slice types elsewhere
@@ -61,9 +62,11 @@ theorem cvmSlice_eq : ∀ t : CType, (CType.vmSlice? t).filter (fun x => !x.hasV
 
 theorem vmElem_eq : ∀ q : QualType, (QualType.vmElem? q).filter (fun x => !x.hasVla) = QualType.elem? q
   | .mk (.array e (.fixed n)) q _ => by
-    simp only [QualType.vmElem?, QualType.elem?]; split
-    · rw [filter_map_noVla (f := (Ty.arr · n)) (fun _ => rfl), vmElem_eq e]
-    · rfl
+    rcases notComp_or e with ⟨c, q', w', rfl⟩ | hc
+    · rw [vmElem_arr_comp, elem_arr_comp]; split <;> simp [Ty.hasVla]
+    · rw [vmElem_arr hc, elem_arr hc]; split
+      · rw [filter_map_noVla (f := (Ty.arr · n)) (fun _ => rfl), vmElem_eq e]
+      · rfl
   | .mk (.array e (.variable _)) q _ => by
     simp only [QualType.vmElem?, QualType.elem?]; split
     · simp [filter_vla_none, CType.slice?]

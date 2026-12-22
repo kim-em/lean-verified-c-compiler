@@ -127,12 +127,12 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
                 split at hr
                 · next t ht => simp [ht] at hc
                 · split at hr
-                  · exact nomatch hr
+                  · simp [reject] at hr
                   · split at hr
                     · split at hr
                       · next hs => simp [hs] at hc
-                      · exact nomatch hr
-                    · exact nomatch hr
+                      · simp [reject] at hr
+                    · simp [reject] at hr
 
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by

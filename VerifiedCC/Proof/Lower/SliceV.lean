@@ -98,7 +98,15 @@ theorem ctype_sliceV_of : ∀ {t : CType} {τ : Ty}, Slice.CType.slice? t = some
 
 theorem elemV_of : ∀ {q : QualType} {τ : Ty}, Slice.QualType.elem? q = some τ → Slice.QualType.elemV? q = some τ
   | .mk (.array e (.fixed n)) q _, _, h => by
-    simp only [Slice.QualType.elem?, Slice.QualType.elemV?] at h ⊢
+    rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+    · rw [Slice.elem_arr_comp] at h; rw [Slice.elemV_arr_comp]
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        simp only [sliceQualsAt_of hc.1.1.1, hc.1.1.2, hc.1.2, hc.2, Bool.and_self, ↓reduceIte]
+        exact h
+      · cases h
+    rw [Slice.elem_arr hnc] at h; rw [Slice.elemV_arr hnc]
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
@@ -446,6 +454,7 @@ theorem elemV_ne_fn {q : QualType} {r : Slice.Ty} {ps : Slice.TyList} : Slice.Qu
   obtain ⟨t, qs, w⟩ := q
   unfold Slice.QualType.elemV? at h
   split at h
+  · split at h <;> cases h
   · split at h
     · obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h; cases h
     · cases h

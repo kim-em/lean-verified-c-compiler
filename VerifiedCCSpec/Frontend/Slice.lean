@@ -373,7 +373,9 @@ inductive Ty where
   | fn (ret : Ty) (params : TyList)
   -- Arrays of arrays (aggregates PR C): an array of `n` elements of `t`
   -- (`QualType.elem?`), as a pointer's target only (`int (*)[3]`, the
-  -- type `int a[2][3]` decays to), never a value's type.
+  -- type `int a[2][3]` decays to), never a value's type; since the
+  -- arrays-of-structures unblocker `t` may be a structure or union
+  -- (`comp c`: `struct S (*)[8]`).
   | arr (t : Ty) (n : Nat)
   -- `float` or `double` (#869), with the slice's qualifiers (`sliceQuals`,
   -- since #870, which it forgets): as a
@@ -514,6 +516,33 @@ def fnRet? (r : QualType) (t? : Option Ty) : Option Ty :=
   | .mk .void q _, _ => if plainQuals q then some .void else none
   | _, t? => t?
 
+/-- The entry of the frontend's built-in `va_list` structure, `struct
+__va_list_tag`, in a unit's composite table: entry 0, which the frontend
+creates before any declaration (`LeanCFrontend.Elab.initState`;
+`C.isVaListParam` reads its tag). A `va_list` object is an array of one
+such structure (psABI §3.5.7), so a pointer to it (`&ap`, `va_list *`)
+is a pointer to an array of entry 0, which the slice refuses
+(`QualType.elem?`, `slice.va-list-ptr`): the semantics of a `va_list`
+object reached through such a pointer is a later varargs item. By the
+entry alone, a unit whose entry 0 were another structure would only
+lose its pointers to arrays of it (a completeness limit). -/
+def vaEntry (c : Nat) : Bool := c == 0
+
+/-- The type is or holds, through pointers and arrays, a pointer to an
+array (of arrays) of the built-in `va_list` structure (`vaEntry`): `&ap`
+and `va_list *` (`struct __va_list_tag (*)[1]`), for the messages of
+`typeReject` (`slice.va-list-ptr`). -/
+def CType.vaRowPtr : CType → Bool
+  | .pointer (.mk t _ _) => vaRow t || CType.vaRowPtr t
+  | .array (.mk t _ _) _ => CType.vaRowPtr t
+  | _ => false
+where
+  /-- An array, to any depth, of the built-in `va_list` structure. -/
+  vaRow : CType → Bool
+    | .array (.mk (.composite c) _ _) _ => vaEntry c
+    | .array (.mk t _ _) _ => vaRow t
+    | _ => false
+
 mutual
 /-- A type, spelt for diagnostics (in the order the parts are read, so
 `int *const` is `const pointer to int`). -/
@@ -579,12 +608,24 @@ target (aggregates PR C, arrays of arrays): a slice type, or an array,
 with the slice's qualifiers, of a positive, fixed number of such
 elements (`Ty.arr`; C17 6.7.6.2p3: `int a[2][3]` is an array of two
 arrays of three `int`s, to any depth), or since #869 a `float` or
-`double` (`Ty.flt`; with the slice's qualifiers since #870), though that is no `QualType.slice?`. Not an array of structures or
-unions (`QualType.compObject?` has the one-dimensional ones), of
+`double` (`Ty.flt`; with the slice's qualifiers since #870), though that is no `QualType.slice?`. Since
+the arrays-of-structures unblocker, also an array of a positive, fixed
+number of structures or unions (`Ty.arr (Ty.comp c) n`, at any depth
+through the arrays around it: `struct S (*)[8]`, the type `struct S
+a[2][8]` decays to), with the slice's qualifiers on the array and on
+its element, of any entry but the frontend's built-in `va_list`
+structure (`vaEntry`: `&ap` and `va_list *` stay refused,
+`slice.va-list-ptr`). A structure or union itself is not an element
+type here (`QualType.compObject?` has the objects), nor is an array of
 unknown or variable length, or of length 0 (a GNU extension). The
 frontend keeps an array's qualifiers on its element type, so `const int
 [2][3]` is an array of arrays of `const int`. -/
 def QualType.elem? : QualType → Option Ty
+  -- An array of structures or unions (the arrays-of-structures
+  -- unblocker): `Ty.comp` stays a pointer's target or an array's
+  -- element only.
+  | .mk (.array (.mk (.composite c) q' _) (.fixed n)) q _ =>
+    if sliceQuals q && sliceQuals q' && n > 0 && !vaEntry c then some (.arr (.comp c) n) else none
   | .mk (.array e (.fixed n)) q _ =>
     if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none
   -- `float` and `double`, with the slice's qualifiers (#869, #870;
@@ -644,6 +685,10 @@ def QualType.sliceV? : QualType → Option Ty
 /-- `QualType.elem?`, with `volatile` admitted (`sliceQualsAt true`),
 except on `float` and `double` (`QualType.flt?`'s qualifiers, #1004). -/
 def QualType.elemV? : QualType → Option Ty
+  -- An array of structures or unions, as in `QualType.elem?`, without
+  -- `volatile` on the structure (a completeness limit of `vol`).
+  | .mk (.array (.mk (.composite c) q' _) (.fixed n)) q _ =>
+    if sliceQualsAt true q && sliceQuals q' && n > 0 && !vaEntry c then some (.arr (.comp c) n) else none
   | .mk (.array e (.fixed n)) q _ =>
     if sliceQualsAt true q && n > 0 then (QualType.elemV? e).map (.arr · n) else none
   | .mk (.float .float) q _ => if sliceQuals q then some (.flt .float) else none
@@ -725,6 +770,9 @@ def QualType.vmSlice? : QualType → Option Ty
 incomplete one (`[]`, which only a lifted declaration's erased type has,
 `QualType.liftedSlice?`). -/
 def QualType.vmElem? : QualType → Option Ty
+  -- An array of structures or unions, as in `QualType.elem?`.
+  | .mk (.array (.mk (.composite c) q' _) (.fixed n)) q _ =>
+    if sliceQuals q && sliceQuals q' && n > 0 && !vaEntry c then some (.arr (.comp c) n) else none
   | .mk (.array e (.fixed n)) q _ =>
     if sliceQuals q && n > 0 then (QualType.vmElem? e).map (.arr · n) else none
   | .mk (.array e (.variable _)) q _ | .mk (.array e .unspecified) q _ =>
@@ -1038,6 +1086,10 @@ that its function type is not the reason (`fnOkNote`), or `slice.vla`
 for a variably modified type the VLA recognisers admit, the holdback
 until the VLA lift (`QualType.vmHeld`; docs/design/VLA.md, section 3.1). -/
 abbrev typeReject (loc : SrcPos) (what : String) (q : QualType) (scope : String) : Result :=
+  if CType.vaRowPtr q.ty && !QualType.vmHeld q then
+    reject "slice.va-list-ptr" loc
+      s!"{what} has type '{QualType.show q}', a pointer to a 'va_list' object (an array of the built-in 'struct __va_list_tag'), or holds one: outside the slice until the semantics gives access to a 'va_list' through a pointer (a later varargs item)"
+  else
   reject (if QualType.vmHeld q then "slice.vla" else "slice.type") loc
     (if QualType.vmHeld q then
       s!"{what} has the variably modified type '{QualType.show q}', outside the slice (variable length arrays and variably modified types)"
@@ -1052,9 +1104,9 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
     if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
     match floats with
     | true => if (QualType.flt? q).isSome then ok else typeReject loc what q
-        "(only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
+        "(only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of structures and unions and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
     | false => typeReject loc what q
-      "(only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
+      "(only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of structures and unions and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
 type, a structure or union, a one-dimensional array of either, or an
@@ -1066,9 +1118,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
     if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
     match floats with
     | true => if (QualType.flt? q).isSome then ok else typeReject loc what q
-        "(only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
+        "(only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of structures and unions and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
     | false => typeReject loc what q
-      "(only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
+      "(only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of structures and unions and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
 
 
 /-- A parameter or argument type of a function without a prototype (a
@@ -4416,8 +4468,9 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
       | _ => unprotoIndirectMsg)
 
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
-`p += i`): if it points to a structure or union, the structure or union
-is of the slice (`compOk`), whose size the arithmetic uses. A pointer
+`p += i`): if it points to a structure or union, or to an array (of
+arrays) of them, the structure or union is of the slice (`compOk`),
+whose size the arithmetic uses. A pointer
 to any structure or union may be carried, passed and compared; its
 pointee's layout is checked where it is used (here, `checkMember`). -/
 def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
@@ -4425,6 +4478,14 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
   | .mk (.pointer (.mk (.composite c) _ _)) _ _ =>
     if compOk cs c then ok else
       reject "slice.type" loc "pointer arithmetic on a pointer to a structure or union outside the slice"
+  -- A pointer to an array (of arrays) of them (the arrays-of-structures
+  -- unblocker): the structure or union of its rows, whose size is then
+  -- positive (`compOk`), so is the row's.
+  | .mk (.pointer (.mk (.array e _) _ _)) _ _ =>
+    match QualType.heldComp? e with
+    | some c => if compOk cs c then ok else
+        reject "slice.type" loc "pointer arithmetic on a pointer to an array of structures or unions outside the slice"
+    | none => ok
   | _ => ok
 
 /- A conversion to a pointer to a structure or union of a stricter

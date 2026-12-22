@@ -255,7 +255,14 @@ theorem slice_hasVolatile {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q 
 
 theorem elem_hasVolatile : ∀ {q : QualType} {τ : Ty}, Slice.QualType.elem? q = some τ → C.hasVolatile q = false
   | .mk (.array e (.fixed n)) qs w, τ, h => by
-    simp only [Slice.QualType.elem?] at h
+    rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+    · rw [Slice.elem_arr_comp] at h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        simp [C.hasVolatile, sliceQuals_vol hc.1.1.1, sliceQuals_vol hc.1.1.2]
+      · cases h
+    rw [Slice.elem_arr hnc] at h
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc

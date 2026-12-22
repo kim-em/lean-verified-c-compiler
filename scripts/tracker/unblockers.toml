@@ -869,6 +869,14 @@ code = "slice.expr"
 match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
+# A pointer to a va_list object (`&ap`, `va_list *`; Slice.typeReject's
+# slice.va-list-ptr), kept out when the arrays-of-structures unblocker
+# admitted pointers to arrays of structures: access to a va_list through
+# a pointer is a later varargs item.
+[[rule]]
+code = "slice.va-list-ptr"
+unblocker = "varargs-defs"
+
 # A definition outside the ABI relation's domain (Slice.checkCovered,
 # decision 50) is abi-domain. Since varargs-defs PR 1a admits variadic
 # definitions, a variadic one is refused here only for a named parameter
