@@ -14,7 +14,7 @@ Issue #28: totality against the frontend's judgement
 (`TotalWTStatement`) owes `WellTyped ∧ InSlice ∧ Bounds ∧ Names → Typed ∧
 Scoped`. This file proves the conjuncts of `Typed.checkAt true p false
 vo` about the unit as a whole, at either flag `vol` (`typedAt_of_funcs`;
-`typed_of_funcs` at `vol := false`), leaving the facts of each function
+`typed_of_funcs` at `vol := true`, `Typed`), leaving the facts of each function
 definition (`Typed.func`, which `func_of` proves) as the premise:
 
 * the functions have distinct symbols (`WellTyped.symbolsUnique`);
@@ -36,7 +36,7 @@ Owner: lane T (totality).
 namespace VerifiedCC.Proof.WellTyped
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
-open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty reject_ne object_size)
+open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty reject_ne reject_append_ne object_size)
 open VerifiedCC.Proof.Lower.SliceRefs
 
 /-! ### Symbols -/
@@ -66,7 +66,7 @@ theorem check_comps {p : Program} (h : InSlice p) :
     (checkComps p (fun s => (defsOf true p).refs.toList.contains s) true).rejections.isEmpty = true := by
   unfold InSlice check checkAt at h
   simp only [isEmpty_append] at h
-  exact h.1.1.1.2
+  exact h.1.1.1.1.2
 
 /-- An object the unit defines, or declares and uses, passes the slice's
 checks of objects: `checkGlobal` (by the definitions' part, or by the
@@ -175,6 +175,23 @@ theorem flt_objSize {cs : Array Composite} {q : QualType} (h : (QualType.flt? q)
       by simp [C.objSize, C.scalarSize]; exact ⟨_, rfl⟩, by decide⟩
   · exact absurd rfl hk'
 
+/-- A volatile object of the slice (`Slice.volObjTy`) has a positive size. -/
+theorem volObjTy_pos {cs : Array Composite} : ∀ {q : QualType}, Slice.volObjTy q = true →
+    ∃ n, C.objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n
+  | .mk (.array e (.fixed n)) _ _, h => by
+    simp only [Slice.volObjTy, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨m, hm, hp⟩ := volObjTy_pos (cs := cs) h.2
+    obtain ⟨t, _, _⟩ := e
+    exact ⟨n * m, by simp_all [QualType.ty, C.objSize], Nat.mul_pos h.1.2 hp⟩
+  | .mk (.int k) _ _, h => by
+    simp only [Slice.volObjTy, Bool.and_eq_true] at h
+    cases k <;> simp_all [intKindOk, QualType.ty, C.objSize, C.scalarSize] <;> decide
+  | .mk (.array _ .incomplete) _ _, h | .mk (.array _ (.variable _)) _ _, h
+  | .mk (.array _ .unspecified) _ _, h
+  | .mk .void _ _, h | .mk (.enum _) _ _, h | .mk (.float _) _ _, h | .mk (.complex _) _ _, h
+  | .mk (.function _) _ _, h | .mk (.composite _) _ _, h | .mk .nullptr _ _, h
+  | .mk (.pointer _) _ _, h | .mk (.atomic ..) _ _, h => by simp [Slice.volObjTy] at h
+
 /-- **An object the slice checks has a type of positive size.** -/
 theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal g true).rejections.isEmpty = true)
     (h2 : (compGlobal cs fs g).rejections.isEmpty = true) :
@@ -182,6 +199,12 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
   unfold checkGlobal at h1
   simp only [rej_append, isEmpty_append] at h1
   have hobj := h1.1.1.1.1.1
+  unfold checkObjTyV at hobj
+  split at hobj
+  · split at hobj
+    · obtain ⟨n, hn, hpos⟩ := volObjTy_pos (cs := cs) ‹_›
+      simp [hn, hpos]
+    · simp [reject_append_ne] at hobj
   unfold checkObjTy at hobj
   cases ho : QualType.object? g.type with
   | some tn =>
@@ -334,9 +357,10 @@ theorem typedAt_of_funcs {vo : Bool} {p : Program} (hw : Check.WellTyped Target.
       · have hu' : ¬ f.symbol ∈ C.usedSyms p := by simpa using hu
         simp [hu']
 
-/-- `typedAt_of_funcs` at `vol := false`: `Typed`. -/
+/-- `typedAt_of_funcs` at `vol := true` (`Typed.check`'s flag since
+c-2c's first flip): `Typed`. -/
 theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : InSlice p)
-    (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b true = true) :
+    (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b true false true = true) :
     Typed p :=
   typedAt_of_funcs hw hs hf
 

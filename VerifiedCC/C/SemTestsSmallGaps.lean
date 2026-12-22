@@ -1143,7 +1143,7 @@ units do not declare `stop`. -/
 theorem noreturn_ext_ret_ub (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LStop EnvSpec.any log (.wait [stopFrame] m) (some (.extRet (some (.mk 32 0)) [])) .wrong ∧
       ¬ ∃ d ∈ L2.funDecls ⟨none, "stop"⟩, d.2.noreturn = true :=
-  ⟨.extRetNoreturnUB trivial .nil (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr,
+  ⟨.extRetNoreturnUB trivial .nil (OfAbiRet.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr,
     by decide +kernel⟩
 
 /-- A response that is no return of an `int` (no result) fails
@@ -1155,7 +1155,8 @@ theorem noreturn_ext_bad_ret (m : Mem) :
     ¬ Step LStop EnvSpec.any log (.wait [stopFrame] m) (some (.extRet none [])) .wrong := by
   intro h
   cases h with
-  | extRetNoreturnUB _ _ ho => cases ho
+  | extRetNoreturnUB _ _ ho =>
+    cases ho
   | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
 
 end VerifiedCC.C.SemTestsSmallGaps

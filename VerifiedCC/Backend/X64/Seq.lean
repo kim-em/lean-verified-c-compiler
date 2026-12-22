@@ -200,7 +200,9 @@ def SCtx.addr (c : SCtx) (a : Mx.Addr) : Code :=
   (match a.base with
     | .reg v => c.ldV .rcx v
     | .slot s => leaRsp .rcx (c.fr.rspOff ((c.fr.slots.lookup s).getD 0))
-    | .sym g => [leaLabel .rcx (symLabel c.o g)]) ++
+    | .sym g => [leaLabel .rcx (symLabel c.o g)]
+    | .regSave => leaRsp .rcx (c.fr.rspOff (c.fr.va.getD 0))
+    | .inArgs => leaRsp .rcx (c.fr.rspOff 0)) ++
   (match a.index with
     | some (v, sc) => c.ldV .rdx v ++
         [i64 (.lea (r64 .rcx) { base := some (.reg .rcx), idx := some ⟨.rdx, scaleW sc⟩, disp := .int64 0 })]
