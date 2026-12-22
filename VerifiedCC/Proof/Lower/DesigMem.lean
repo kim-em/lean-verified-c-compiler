@@ -625,7 +625,7 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
       rcases (hA _ _ hP).globals g hg (Bool.or_eq_true_iff.2 (.inl hdef)) with hgood | hv
       · refine .inl (IR.NoVolTy.block ?_)
         rw [hty]
-        have : WellTyped.Good (L.comps u) g.type := by rw [CStep.comps_of_unit hP]; exact hgood
+        have : WellTyped.Good (L.comps u) (L.enums u) g.type := by rw [CStep.comps_of_unit hP, CStep.enums_of_unit hP]; exact hgood
         exact noVolTy_good this _ _ _
       · exact .inr hv
     | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
@@ -639,7 +639,7 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
         obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
         obtain ⟨P₁, hP₁, -⟩ := objDecls_mem hd
         rcases (hA _ _ hP₀).globals _ hg₀ hk₀ with hgood | hv
-        · have hgood : WellTyped.Good (L.comps d₀.1) d₀.2.type := by rw [CStep.comps_of_unit hP₀]; exact hgood
+        · have hgood : WellTyped.Good (L.comps d₀.1) (L.enums d₀.1) d₀.2.type := by rw [CStep.comps_of_unit hP₀, CStep.enums_of_unit hP₀]; exact hgood
           obtain ⟨hcvr, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀
           have hq := congrArg Quals.volatile hcvr
           refine noVolTy_compat (b := d₀.2.type) hR ?_ hq hty hgood _ _ _

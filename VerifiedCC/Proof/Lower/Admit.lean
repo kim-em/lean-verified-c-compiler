@@ -50,7 +50,7 @@ structure Admit (p : Program) : Prop where
   compatible declaration of another unit, `VolFree.noVolTy_compat`), or
   is volatile throughout. -/
   globals : ∀ g ∈ p.globals.toList, (g.status != .declaration || (usedSyms p).contains g.symbol) = true →
-    WellTyped.Good p.composites g.type ∨ hasVolatile g.type = true
+    WellTyped.Good p.composites p.enums g.type ∨ hasVolatile g.type = true
   /-- No incomplete entry of the table lists members. -/
   inc : ∀ e ∈ p.composites.toList, e.complete = false → e.members = #[]
   /-- The member paths of the bodies are typed where the root is

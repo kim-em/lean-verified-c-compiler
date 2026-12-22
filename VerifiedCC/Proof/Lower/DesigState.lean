@@ -37,7 +37,7 @@ theorem desig_unrooted {r r'} (hr : ∀ lv b, ¬ RootAt L a lv b r) (hd' : Desig
     DesigOK L a r → DesigOK L a r' ∧ ∀ lv b, RootAt L a lv b r → RootAt L a lv b r' :=
   fun _ => ⟨hd', fun lv b h => absurd h (hr lv b)⟩
 
-theorem desig_volStep {r m ev r' m'} (h : VolStep L r m ev r' m') (hd : DesigOK L a r) :
+theorem desig_volStep {r m ev r' m'} (h : VolStep L a r m ev r' m') (hd : DesigOK L a r) :
     DesigOK L a r' ∧ ∀ lv b, RootAt L a lv b r → RootAt L a lv b r' := by
   cases h with
   | load =>
@@ -60,7 +60,7 @@ theorem desig_atomicVolStep {r m ev r' m'} (h : AtomicVolStep L a r m ev r' m') 
     DesigOK L a r' ∧ ∀ lv b, RootAt L a lv b r → RootAt L a lv b r' := by
   cases h <;> exact desig_atomicStep ‹_› hd
 
-theorem desig_volRMW {T P r m evs r' m'} (h : VolRMW T P r m evs r' m') (hd : DesigOK L a r) :
+theorem desig_volRMW {T es P r m evs r' m'} (h : VolRMW T es P r m evs r' m') (hd : DesigOK L a r) :
     DesigOK L a r' ∧ ∀ lv b, RootAt L a lv b r → RootAt L a lv b r' := by
   cases h <;> exact desig_unrooted (fun _ _ => not_rootAt_op (by simp [rootL]) (by simp [rootP]))
     (by first | trivial | (split <;> trivial)) hd
@@ -143,7 +143,7 @@ theorem stateDesig_step {fl : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     exact desig_call ‹CallStep _ _ _ _ _ _ _ _ _ _ _› hs.1 hs.2
   case vol =>
     simp only [StateDesig] at hs ⊢
-    exact ⟨(desig_plug ‹Plug _ _ _ _› (desig_volStep ‹VolStep _ _ _ _ _ _›) hs.1).1, frameDesig_recordEv hs.2 _⟩
+    exact ⟨(desig_plug ‹Plug _ _ _ _› (desig_volStep ‹VolStep _ _ _ _ _ _ _›) hs.1).1, frameDesig_recordEv hs.2 _⟩
   case atomic =>
     simp only [StateDesig] at hs ⊢
     exact ⟨(desig_plugRet ‹PlugRet _ _ _ _› (desig_atomicStep ‹AtomicStep _ _ _ _ _ _›) hs.1).1, hs.2⟩
@@ -153,7 +153,7 @@ theorem stateDesig_step {fl : Bool} {E log s l s'} (h : C.Step L E log s l s') (
       frameDesig_recordEv hs.2 _⟩
   case volRMW =>
     simp only [StateDesig] at hs ⊢
-    exact ⟨(desig_plug (Plug2.plug ‹Plug2 _ _ _ _ _ _›) (desig_volRMW ‹VolRMW _ _ _ _ _ _ _›) hs.1).1,
+    exact ⟨(desig_plug (Plug2.plug ‹Plug2 _ _ _ _ _ _›) (desig_volRMW ‹VolRMW _ _ _ _ _ _ _ _›) hs.1).1,
       frameDesig_foldl hs.2 _⟩
   case retInternal | extRet =>
     simp only [StateDesig, FrameDesig, List.mem_cons, forall_eq_or_imp] at hs ⊢

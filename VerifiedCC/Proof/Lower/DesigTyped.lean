@@ -216,7 +216,7 @@ theorem tyOf_composite {vo : Bool} {e : Ast.Expr} {k : Nat} (h : e.ty.ty = .comp
 `Slice.copyOk`, `copyTyOk_laidOut`), as `RedUB.volAgg` asks. -/
 theorem srcT_assign_laidOut {fl : Bool} {Y : Typed.Ctx} {l q : Ast.Expr} {ty c lc} {k : Nat}
     (h : SrcTAt Y fl (.mk (.assign l q) ty c lc)) (hk : l.ty.ty = .composite k) :
-    LaidOut Target.x86_64_linux Y.P.composites l.ty.ty := by
+    LaidOut Target.x86_64_linux Y.P.composites Y.P.enums l.ty.ty := by
   have hagg : Typed.aggAssignOk Y l q ty fl = true := by
     rcases h with h | h | h | h
     · have hs := tyOf_composite (vo := false) hk

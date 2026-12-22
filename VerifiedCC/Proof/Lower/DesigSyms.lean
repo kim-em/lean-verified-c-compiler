@@ -52,7 +52,7 @@ sized by `typedSize`, and `t'`, of unit `u'`, by `objSize`
 (`CompMatch` asks complete compatible structures for one size). -/
 theorem typedSize_compat {L : C.Linked} {u u' : Nat} {R : Nat → Nat → Bool} (hR : L.CompRel u u' R) :
     ∀ (t t' : CType) {m n : Nat}, tyCompatIn R (L.enumRel u u') t t' = true →
-      typedSize L.target (L.comps u) (L.enums u) t = some m → objSize L.target (L.comps u') t' = some n → m = n
+      typedSize L.target (L.comps u) (L.enums u) t = some m → objSize L.target (L.comps u') (L.enums u') t' = some n → m = n
   | t, t', m, n, hc, ht, ho => by
     cases t <;> cases t'
     case array.array ea k eb k' =>
@@ -123,7 +123,7 @@ still refuses one with a volatile part, so this lemma, not
 `volSyms_init`, is what changes. -/
 theorem _root_.VerifiedCC.C.Linked.WF.used_sized_of_volatile' {L : C.Linked} {s : Sym}
     {d : Nat × GlobalVar} (hwf : L.WF) (hs : s ∈ L.syms) (hd : d ∈ L.objDecls s) (hu : L.DeclUsed d)
-    (_hv : hasVolatile d.2.type = true) : ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n :=
+    (_hv : hasVolatile d.2.type = true) : ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n :=
   Option.isSome_iff_exists.1 (hwf.objTypes s hs d hd hu)
 
 open VolFree in
