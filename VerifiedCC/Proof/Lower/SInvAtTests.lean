@@ -83,16 +83,15 @@ example (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblUnit]) m₀) 
 
 /-- Every C step from a waiting state of `dblUnit` with `SInvAt true`, a
 call in to `f` among them, keeps `SInvAt true`. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2b-1
 example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
     (hs : Progress.SInvAt true false (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
     Progress.SInvAt true false (srcL [dblUnit]) s' :=
   Progress.SInvAt.step dblUnit_unitsAt h hs
 
 /-- The start of `f`'s body has the statement facts at `true`. -/
--- vol := false: generalised by c-2a-iii-2 M3
-example : Progress.GoodSAt true false dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
-  unfold Progress.GoodSAt; decide +kernel
+example {vo : Bool} : Progress.GoodSAt true vo dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
+  cases vo <;> (unfold Progress.GoodSAt; decide +kernel)
 
 /-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
 example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
@@ -152,9 +151,8 @@ example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k
 
 /-- **The returning state of `f`** has `SInvAt true` with its memory's
 facts: its result type `double` passes the return clause. -/
--- vol := false: generalised by c-2a-iii-2 M3
-example {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true false (srcL [dblUnit]) m [] []) :
-    Progress.SInvAt true false (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
+example {vo : Bool} {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true vo (srcL [dblUnit]) m [] []) :
+    Progress.SInvAt true vo (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
   ⟨hm, rfl, (fun c h => by cases h), rfl⟩
 
 /-- A parameter `x` of declared type `t`, passed as `inc`. -/
