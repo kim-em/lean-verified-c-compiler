@@ -2497,6 +2497,26 @@ PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
      is false in place of `strlen`);
    - `Seg` composition, `Reach.loop`, and locals in a loop body;
    - the exposure question of section 3.5.
+
+   *Split and narrowings (2026-12-22, coordinator's ruling):* PR 4 lands
+   as three PRs. PR 4a has the tools, as separate pieces rather than the
+   bundled call rules of section 10.2: the ready-call lemmas
+   (`reach_readyV`, `reach_readyN`), the waiting lemmas of the output
+   calls (`reach_printfWait`, `reach_putsWait`, `reach_fputsWait`), the
+   per-call precondition obligation (`PreOK`), the `Fmt.render` lemmas,
+   the segment conversion (`seg_of_outResp`), and `Outcome` in any world.
+   The call-site proof composes them. PR 4a also changes one trusted
+   sample statement, with the coordinator's approval: `Seg.out` in
+   `TrackerTheorems/Common.lean` takes the call's partial responses
+   (`envStep`s) as well as its return. The compiler's main specification
+   is unchanged. PR 4b is the exposure
+   question of section 3.5. PR 4c is hello. #1260's test gaps are a
+   separate PR. Moved to the first program that needs them: `Reach.loop`,
+   locals in a loop body, the `putcharS` call rule, the
+   `putchar(0) + strlen(NULL)` fixture, and a `printf` call rule for
+   formats with conversions, with the evaluation of several arguments
+   under `PreOK`. PR 4a's `printf` rule covers a format of literal bytes
+   with no other argument, which is what hello needs.
 5. **The stdio programs.** **hello** first, as the pilot of PRs 3–4, at
    about 600 lines. Then **times**, **fizzbuzz**, **collatz** (with
    its `LIMIT` changed to 100, its oracle and comment updated) and **sieve**, at about 1000–2500 each.
