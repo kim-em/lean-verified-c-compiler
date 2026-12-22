@@ -637,13 +637,14 @@ theorem compile_correct (fm : FloatModel) {P : Prog} {globalAddr : String → Op
     (hexe : I.exe = out.code.toExecutable) (hext : ∀ g, I.extArity g = out.externs.lookup g)
     (hexp : ∀ f, I.exported f ↔ ∃ fn, P.funcs.lookup f = some fn ∧ fn.exported = true)
     (henv : I.envRet = Codegen.envRet)
-    (hcode : I.codeLo ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ I.codeHi)
+    (hcode : ∃ r ∈ I.code, r.1 ≤ l.start.toBitVec.toNat ∧ l.start.toBitVec.toNat + Kraken.Program.size out.code ≤ r.2)
     (hguard : I.guardLo + guardSize ≤ I.stackLo) (hro : I.readOnly = [])
     (L : Flat.Layout) (hov : L.overhead = out.frame) (hsl : L.stackLo = I.stackLo)
     (hga : L.globalAddr = globalAddr)
     (s₀ : MachineState) (hload : Loaded I s₀) (f₀ : Flat.FMem) (hmem : ∀ a, byte s₀.data.dmem a = f₀ a) :
     Refines (X64.lts I) (.wait s₀ []) (Flat.lts fm P L) (.wait [] f₀ I.top) := by
-  obtain ⟨eret, hS⟩ := setup_of_compile hc hexe hext hexp henv ⟨hcode.1, hcode.2, hload.codeHi⟩ hguard hload.top
+  obtain ⟨r, hr, h1, h2⟩ := hcode
+  obtain ⟨eret, hS⟩ := setup_of_compile hc hexe hext hexp henv ⟨r, hr, h1, h2, hload.codeHi r hr⟩ hguard hload.top
     (fun f => by rw [hov]) hsl hga hro
   exact refines_of_setup hS hmem ⟨hload.stack, hload.guard, hload.last⟩
 
@@ -697,10 +698,11 @@ theorem tiny_exp : ∀ f, tinyImage.exported f ↔ ∃ fn, tinyProg.funcs.lookup
     have : (f == "main") = false := by simpa using hf
     rw [this] at h; cases h
 
-theorem tiny_code : tinyImage.codeLo ≤ tinyLayout.start.toBitVec.toNat ∧
-    tinyLayout.start.toBitVec.toNat + Kraken.Program.size tinyOut.code ≤ tinyImage.codeHi := by
+theorem tiny_code : ∃ r ∈ tinyImage.code, r.1 ≤ tinyLayout.start.toBitVec.toNat ∧
+    tinyLayout.start.toBitVec.toNat + Kraken.Program.size tinyOut.code ≤ r.2 := by
   have hsize : Kraken.Program.size tinyOut.code ≤ 0x1000 := by decide +kernel
-  rw [tinyLayout_start]; simp only [tinyImage]; omega
+  refine ⟨(0x1000, 0x2000), by simp [tinyImage], ?_⟩
+  rw [tinyLayout_start]; omega
 
 /-- The loader assumption holds for `tinyState`. -/
 theorem tiny_loaded : Loaded tinyImage tinyState := by
@@ -711,17 +713,18 @@ theorem tiny_loaded : Loaded tinyImage tinyState := by
     cases h : byte (stackMem 0x11000 0xF000) a with
     | none => rfl
     | some => rw [h] at this; cases this
-  refine ⟨fun a h1 h2 => hnone a ?_, ?_, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_, hnone _ (by omega), Or.inl (by decide), by decide,
+  have hcode : ∀ r ∈ tinyImage.code, r = (0x1000, 0x2000) := fun r hr => by simpa [tinyImage] using hr
+  refine ⟨fun r hr a h1 h2 => hnone a ?_, fun r hr => by rw [hcode r hr]; decide,
+    by simp only [tinyImage]; exact List.pairwise_singleton _ _, fun a h1 h2 => hnone a ?_, fun a h1 h2 => ?_, ?_,
+    hnone _ (by omega), fun r hr => by rw [hcode r hr]; decide, by decide,
     boundary_of_compile (l := tinyLayout) tiny_ok rfl tiny_ext tiny_exp rfl
-      ⟨by rw [tinyLayout_start]; simp only [tinyImage]; omega, by
-        have hsize : Kraken.Program.size tinyOut.code ≤ 0x1000 := by decide +kernel
-        rw [tinyLayout_start]; simp only [tinyImage]; omega, by simp only [tinyImage]; omega⟩,
-    extent_of_compile (l := tinyLayout) rfl tiny_code (by simp only [tinyImage]; omega), labels_of_compile (l := tinyLayout) tiny_ok rfl,
+      (by obtain ⟨r, hr, h1, h2⟩ := tiny_code; exact ⟨r, hr, h1, h2, by rw [hcode r hr]; decide⟩),
+    extent_of_compile (l := tinyLayout) rfl tiny_code (fun r hr => by rw [hcode r hr]; decide),
+    labels_of_compile (l := tinyLayout) tiny_ok rfl,
     ⟨by decide, by decide, fun a h => hnone a (by omega)⟩,
     (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
+  · rw [hcode r hr] at h1 h2; omega
   all_goals simp only [tinyImage] at *
-  · omega
-  · omega
   · omega
   · have := hb a; rw [decide_eq_true (by omega)] at this; exact this
   · omega

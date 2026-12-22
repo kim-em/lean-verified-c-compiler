@@ -43,7 +43,7 @@ def incTouch (lhs : Ast.Expr) (b n : Nat) (s : Bool) : Touch :=
 
 /-- The pending store of the operation (`Red.defer`, a read-modify-write). -/
 def incPend (b n : Nat) (w : Int) : PendStore :=
-  ⟨b, 0, (bytesOfInt n w).map VerifiedCC.Spike.AByte.int, true⟩
+  ⟨b, 0, (bytesOfInt n w).map VerifiedCC.C.AByte.int, true⟩
 
 /-- The forms of the evaluation. -/
 inductive IS (X : Ctx) (m : Mem) (pre inc : Bool) (lhs : Ast.Expr) (k : ArithKind) (ct : QualType) (fe : Bool)
@@ -147,22 +147,25 @@ theorem Inc.not_redUB (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool}
   | placed hrm hs hn =>
     exact hn (h.red_exists hl (hs.1 _ (by simp)) (by rw [cellVal_revealMore hrm]; exact hcell))
   | picked hrm hrc hpk =>
-    obtain ⟨t', p, s', al', hrt, ha', hres⟩ := hrc
+    obtain ⟨t', p, c', al', hrt, ha', -, hsz, hres⟩ := hrc
     rcases hl.var_cases with rfl | ⟨b'', hb'', rfl⟩
     · simp [readTarget] at hrt
     rw [hb] at hb''; cases hb''
     simp only [readTarget, Option.some.injEq, Prod.mk.injEq] at hrt
     obtain ⟨rfl, rfl⟩ := hrt
-    simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq, Chunk.int.injEq] at ha'
-    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ha'
+    simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at ha'
+    obtain ⟨rfl, rfl⟩ := ha'
     obtain ⟨hbe, rfl⟩ := resolve_blk_inv (by simpa [Mem.norm] using hres)
     subst hbe
     have hc := hcell
     rw [← cellVal_revealMore hrm] at hc
     obtain ⟨blk, ints, hblk, hok, -, -⟩ := cellVal_some hc
-    obtain ⟨x', hx'⟩ := cellVal_byte hc hblk hok.1
     cases hpk with
-    | mk hb₀ _ _ hu => rw [hblk] at hb₀; cases hb₀; rw [hx'] at hu; cases hu
+    | mk hb₀ _ _ hex =>
+      obtain ⟨i, hi, hu⟩ := hex
+      rw [hblk] at hb₀; cases hb₀
+      obtain ⟨x', hx'⟩ := cellVal_byte hc hblk (i := i) (by simp only [Chunk.size] at hsz; omega)
+      rw [Nat.zero_add, hx'] at hu; cases hu
   | volObj hacc htv' hen hva hres hb₁ hvt hs =>
     rcases hl.var_cases with rfl | ⟨b', hb', rfl⟩
     · simp [accessed] at hacc
@@ -210,9 +213,9 @@ theorem Inc.red_node (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool} 
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n (convInt X.L.target kl r)).map VerifiedCC.Spike.AByte.int).length = n := by
+        have hlen : ((bytesOfInt n (convInt X.L.target kl r)).map VerifiedCC.C.AByte.int).length = n := by
           simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl r)).map VerifiedCC.Spike.AByte.int)
+        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl r)).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [incPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := hcell

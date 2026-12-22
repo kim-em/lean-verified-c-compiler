@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Expr
+import VerifiedCC.Proof.Lower.SliceV
 import VerifiedCC.Proof.Lower.CodeRun
 import VerifiedCC.Frontend.IdentityCastFacts
 
@@ -149,14 +150,21 @@ theorem node_convNull {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
 theorem node_convPtr {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.conv .pointerToPointer e cf fe rp) fl = true) :
     Succ (rvalueNode X ty (.conv .pointerToPointer e cf fe rp) fl) (ValOk ty) := by
-  simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
-  obtain ⟨he, hp, hty⟩ := h
-  obtain ⟨τ, hτ⟩ := ptr_of hp
+  simp only [Typed.node', Bool.and_eq_true] at h
+  obtain ⟨he, h⟩ := h
   rw [rvalueNode]
-  refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure ?_
-  rcases Bool.or_eq_true_iff.1 hty with hty | hty
-  · exact valOk_ptr hty _
-  · exact valOk_voidPtr hty _
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · simp only [Bool.and_eq_true] at h
+    obtain ⟨τ, hτ⟩ := ptr_of h.1
+    refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure ?_
+    rcases Bool.or_eq_true_iff.1 h.2 with hty | hty
+    · exact valOk_ptr hty _
+    · exact valOk_voidPtr hty _
+  · -- Between two pointers to functions (fn-ptr F3b-i).
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨τ, hτ⟩ := fnPtr_of h.1
+    exact Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ =>
+      Succ.pure (valOk_fnPtr h.2 _)
 
 theorem node_convPtrInt {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.conv .pointerToInt e cf fe rp) fl = true) :
@@ -580,7 +588,12 @@ theorem node_addrOf {ty : QualType} {e} (ih : IHL X Y e fl)
     (h : Typed.node' Y ty (.addrOf e) fl = true) : Succ (rvalueNode X ty (.addrOf e) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
-  exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOk_ptr h.2 _)
+  refine Succ.bind (ih h.1) fun _ _ => Succ.pure ?_
+  rcases Bool.or_eq_true_iff.1 h.2 with h | h
+  · exact valOk_ptr h _
+  · -- Of a function designator (fn-ptr F3b-i).
+    simp only [Bool.and_eq_true] at h
+    exact valOk_fnPtr h.1.2 _
 
 /-- A composite type has no slice type. -/
 theorem slice_comp {q : QualType} {c : Nat} (h : q.ty = .composite c) : Slice.QualType.slice? q = none := by
@@ -590,16 +603,17 @@ theorem slice_comp {q : QualType} {c : Nat} (h : q.ty = .composite c) : Slice.Qu
 
 /-- **A typed structure assignment** `lv = e` (`Typed.aggAssignOk`): both
 designators are typed. -/
-theorem node'_assignAgg {Y : Typed.Ctx} {fl : Bool} {ty : QualType} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType}
-    {c : ValueCat} {l : SrcPos} {k : Nat} (h : Typed.node' Y ty (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c l)) fl = true)
+theorem node'_assignAgg {Y : Typed.Ctx} {fl vo : Bool} {ty : QualType} {lv e : Ast.Expr} {cf fe : Bool} {rp}
+    {rty : QualType} {c : ValueCat} {l : SrcPos} {k : Nat}
+    (h : Typed.node' Y ty (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c l)) fl false vo = true)
     (hk : lv.ty.ty = .composite k) :
-    Typed.lvalue Y lv fl = true ∧ Typed.lvalue Y e fl = true ∧
-      Typed.aggAssignOk Y lv (.mk (.conv .lvalue e cf fe rp) rty c l) ty fl = true := by
+    Typed.lvalue Y lv fl false vo = true ∧ Typed.lvalue Y e fl false vo = true ∧
+      Typed.aggAssignOk Y lv (.mk (.conv .lvalue e cf fe rp) rty c l) ty fl false vo = true := by
   simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h
   rcases h.2 with h' | h'
   · exfalso
-    have := h'.1.1.1
-    simp [Typed.isScalar, Typed.tyOf, slice_comp hk] at this
+    obtain ⟨τ, hτ⟩ := scalarAt_of h'.1.1.1
+    rw [sliceAt_comp hk] at hτ; cases hτ
   · obtain ⟨_, _, _, _, _, _, _, _, hr, -, -, -, -, -, -, hel, -⟩ := aggAssignOk_spec h'
     cases hr
     exact ⟨h.1, hel, h'⟩
@@ -610,6 +624,17 @@ theorem node'_assignScalar {Y : Typed.Ctx} {fl : Bool} {ty : QualType} {lv rv : 
     (h : Typed.node' Y ty (.assign lv rv) fl = true) (hk : ∀ k, lv.ty.ty ≠ .composite k) :
     Typed.lvalue Y lv fl = true ∧ Typed.isScalar lv = true ∧ Typed.expr Y rv fl = true ∧
       Typed.tyOf rv = Typed.tyOf lv ∧ Slice.QualType.slice? ty = Typed.tyOf lv := by
+  simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+  rcases h.2 with h' | h'
+  · exact ⟨h.1, h'.1.1.1, h'.1.1.2, h'.1.2, h'.2⟩
+  · obtain ⟨k, -, -, -, -, -, -, -, -, hl, -⟩ := aggAssignOk_spec h'
+    exact absurd hl (hk k)
+
+/-- `node'_assignScalar` at the flag `vol`. -/
+theorem node'_assignScalarAt {Y : Typed.Ctx} {fl vo : Bool} {ty : QualType} {lv rv : Ast.Expr}
+    (h : Typed.node' Y ty (.assign lv rv) fl false vo = true) (hk : ∀ k, lv.ty.ty ≠ .composite k) :
+    Typed.lvalue Y lv fl false vo = true ∧ Typed.isScalar lv vo = true ∧ Typed.expr Y rv fl false vo = true ∧
+      Typed.tyOf rv vo = Typed.tyOf lv vo ∧ Slice.QualType.sliceAt? vo ty = Typed.tyOf lv vo := by
   simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
   rcases h.2 with h' | h'
   · exact ⟨h.1, h'.1.1.1, h'.1.1.2, h'.1.2, h'.2⟩

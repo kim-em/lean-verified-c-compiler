@@ -65,6 +65,20 @@ theorem Slice.defType_of_prototyped {f : FunctionDecl} (h : f.type.prototyped = 
     Slice.defType f b = f.type := by
   simp [Slice.defType, h]
 
+/-- A type that is not variadic is its own named-parameter type. -/
+theorem Slice.namedType_of_not_variadic {f : FunType} (h : f.variadic = false) : Slice.namedType f = f := by
+  obtain ⟨r, ps, v, p⟩ := f
+  simp only [FunType.variadic] at h
+  subst h; rfl
+
+/-- The named-parameter type is not variadic. -/
+@[simp] theorem Slice.namedType_variadic (f : FunType) : (Slice.namedType f).variadic = false := rfl
+
+/-- The named-parameter type keeps the parameters, the result and the prototype. -/
+@[simp] theorem Slice.namedType_params (f : FunType) : (Slice.namedType f).params = f.params := rfl
+@[simp] theorem Slice.namedType_ret (f : FunType) : (Slice.namedType f).ret = f.ret := rfl
+@[simp] theorem Slice.namedType_prototyped (f : FunType) : (Slice.namedType f).prototyped = f.prototyped := rfl
+
 /-! ### A direct call's callee (`Slice.unprotoCallOk`) -/
 
 /-- What a direct call of `d` through the type `fty` with the arguments

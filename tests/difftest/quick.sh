@@ -209,7 +209,7 @@ if py "$here/check_slice.py" "$out"/slice/*.c > "$out/slice.log"; then pass "120
 else fail "generated programs leave the first slice: $(head -3 "$out/slice.log")"; fi
 py "$here/gen_slice.py" --seed 3 --features +fnptr > "$out/fnptr.c"
 if ! py "$here/check_slice.py" "$out/fnptr.c" >/dev/null && py "$here/check_slice.py" --allow fnptr "$out/fnptr.c" >/dev/null
-then pass "slice checker rejects function pointers (opt-in feature fnptr, outside the lexical first slice)"; else fail "slice checker on function pointers"; fi
+then pass "slice checker admits function pointers only with --allow fnptr (opt-in feature fnptr)"; else fail "slice checker on function pointers"; fi
 py "$here/gen_slice.py" --seed 3 --features +bits --size large > "$out/bits.c"
 if grep -q '__builtin_' "$out/bits.c" && ! py "$here/check_slice.py" "$out/bits.c" >/dev/null \
    && py "$here/check_slice.py" --allow bits "$out/bits.c" >/dev/null
@@ -352,42 +352,54 @@ if [ "$real_slice" -eq 1 ]; then
   dt slice --seeds 0:120 --size large --features +strinit,+loops,+switch > "$out/real-slice-strinit.log" 2>&1 || ok=0
   if [ "$ok" -eq 1 ]; then pass "1320 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops, with +bits,+loops,+switch, with +memcpy,+loops,+switch, with +voidptr,+loops,+switch, with +const,+loops,+switch and with +strinit,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
-  # A rejection, not any failure: exit 1, and the program counted as
-  # outside the slice with no checker error.
-  # The cause checked too: a [slice.type] rejection located at dt_apply's
-  # declaration or call (its function-pointer parameter, F3b's), by the
-  # diagnostic's location and code, not its prose, which a configured
-  # checker may word differently (docs/TESTING.md). Seed 81 below is the
-  # positive control: function pointers themselves are admitted.
-  dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; rc=$?
-  py "$here/gen_slice.py" --seed 3 --size medium --features +fnptr > "$out/fnptr3.c"
-  # The diagnostic from the checker `dt slice` used (harness.slice_argv:
-  # $SLICE_CHECK, else lean-cc), so the verdict and the cause are one
-  # checker's: the verdict, then the checker's whole standard error, run
-  # as slice_check runs it (slice_check's own text is cut for display).
-  # The second line is that run's own exit status, so the location and
-  # code below are read from a run that itself refused (exit 1).
-  py -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness
-a = harness.slice_argv(); v, _ = harness.slice_check(a, sys.argv[2]); print(v)
-st, _, err = harness.run(a + ["-fsyntax-only", sys.argv[2]] + harness.CODE_MODEL_CC, timeout=120)
-print(st)
-print(err.decode(errors="replace") if isinstance(err, bytes) else err)' "$here" "$out/fnptr3.c" > "$out/fnptr3.err" 2>&1
-  if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log" \
-     && [ "$(head -n 1 "$out/fnptr3.err")" = out ] && [ "$(sed -n 2p "$out/fnptr3.err")" = 1 ] \
-     && dt_lines=$(grep -n 'dt_apply(' "$out/fnptr3.c" | cut -d: -f1) && [ -n "$dt_lines" ] \
-     && [ "$(for L in $dt_lines; do grep -F "$out/fnptr3.c:$L:" "$out/fnptr3.err" || true; done \
-           | grep -c ': error: .*\[slice\.type\]$')" -ge 1 ]
-  then pass "the real slice check rejects the opt-in function pointers at dt_apply's declaration or call, for its function-pointer parameter (medium seed 3)"
-  else fail "the real slice check on function pointers (exit $rc): $(tail -1 "$out/real-slice-fnptr.log")"; fi
-  # ... and admits them as locals, called indirectly, dt_apply uncalled
-  # (fn-ptr F3a; medium seed 81, docs/TESTING.md): the source checked to
-  # have a function-pointer local and a call through one.
-  py "$here/gen_slice.py" --seed 81 --size medium --features +fnptr > "$out/fnptr81.c"
-  if grep -qE 'int \(\*fp[0-9]+\)\(int, int\) = ' "$out/fnptr81.c" && grep -qE '= fp[0-9]+\(' "$out/fnptr81.c" \
-     && [ "$(grep -c 'dt_apply(' "$out/fnptr81.c")" = 1 ] \
-     && dt slice --seeds 81:82 --features +fnptr > "$out/real-slice-fnptr81.log" 2>&1
-  then pass "the real slice check admits the opt-in function pointers as locals called indirectly, dt_apply uncalled (medium seed 81)"
-  else fail "the real slice check on local function pointers (medium seed 81): $(tail -1 "$out/real-slice-fnptr81.log" 2>/dev/null)"; fi
+  # Function pointers, parameters included, are in the slice since fn-ptr F3b-i.
+  if dt slice --seeds 0:120 --size large --features +fnptr,+loops,+switch > "$out/real-slice-fnptr.log" 2>&1
+  then pass "120 generated programs with function pointers (+fnptr,+loops,+switch, large) pass the real slice check"
+  else fail "the real slice check on function pointers: $(tail -1 "$out/real-slice-fnptr.log")"; fi
+  # ... the forms the batches must exercise, pinned by seed at each
+  # batch's own size and features (+fnptr,+loops,+switch): a call of
+  # dt_apply, a function-pointer parameter, and a function-pointer local
+  # called indirectly, in large seed 0 (of the real slice check's batch
+  # above) and in medium seed 5 (of the differential run's, the cut-fnptr
+  # comparison below, whose default seeds 0:60 include it, which passes
+  # with no disagreement and at least one agreement, and a separate run of
+  # which must agree on seed 5 itself): seed 5
+  # must execute a dt_apply call and its local indirect call, so that
+  # moving them into an untaken branch fails here, not only the spelling.
+  py "$here/gen_slice.py" --seed 0 --size large --features +fnptr,+loops,+switch > "$out/fnptr-l0.c"
+  py "$here/gen_slice.py" --seed 5 --size medium --features +fnptr,+loops,+switch > "$out/fnptr-m5.c"
+  pin_ok=1
+  for f in "$out/fnptr-l0.c" "$out/fnptr-m5.c"; do
+    [ "$(grep -c 'dt_apply(' "$f")" -ge 2 ] && grep -qE 'int \(\*fp[0-9]+\)\(int, int\) = ' "$f" \
+      && grep -qE '= fp[0-9]+\(' "$f" || pin_ok=0
+  done
+  # Each call form gets an execution marker (`(dt_mark_a(), dt_apply)(...)`,
+  # `= (dt_mark_f(), fpN)(...)`), counted at exit, so a call in an untaken
+  # branch on an executed line does not count; the run is bounded, as the
+  # harness's are (10 s), and it must end by exit (its own status, often
+  # nonzero, allowed), not by a signal or the timeout.
+  cov="$out/fnptr-m5-marks"; mkdir -p "$cov"
+  cat > "$cov/mark.c" <<'MARKS'
+#include <stdio.h>
+static int na, nf;
+void dt_mark_a(void) { na++; }
+void dt_mark_f(void) { nf++; }
+__attribute__((destructor)) static void dt_mark_report(void) { fprintf(stderr, "dt_marks %d %d\n", na, nf); }
+MARKS
+  { echo 'void dt_mark_a(void); void dt_mark_f(void);'
+    sed -E '/^int dt_apply\(/!s/\bdt_apply\(/(dt_mark_a(), dt_apply)(/g; s/= (fp[0-9]+)\(/= (dt_mark_f(), \1)(/g' "$out/fnptr-m5.c"; } > "$cov/m5.c"
+  if [ "$pin_ok" -eq 1 ] && gcc -O0 -w "$cov/m5.c" "$here/rt.c" "$cov/mark.c" -o "$cov/m5" \
+     && py -c 'import subprocess, sys
+try:
+    r = subprocess.run([sys.argv[1]], stdout=subprocess.DEVNULL, stderr=open(sys.argv[2], "w"), timeout=10)
+except subprocess.TimeoutExpired:
+    sys.exit(1)
+sys.exit(0 if r.returncode >= 0 else 1)' "$cov/m5" "$cov/m5.err" \
+     && grep -qE '^dt_marks [1-9][0-9]* [1-9][0-9]*$' "$cov/m5.err"; then :; else pin_ok=0; fi
+  if [ "$pin_ok" -eq 1 ] \
+     && dt slice --seeds 5:6 --features +fnptr,+loops,+switch > "$out/real-slice-fnptr-m5.log" 2>&1
+  then pass "the pinned function-pointer seeds (large 0, medium 5; +fnptr,+loops,+switch) call dt_apply and a function-pointer local (medium 5 executes both, by execution markers), and pass the real slice check"
+  else fail "the pinned function-pointer seeds: $(tail -1 "$out/real-slice-fnptr-m5.log" 2>/dev/null)"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 
 # --- Self-tests against gcc. The first run also validates every program
@@ -825,6 +837,28 @@ print(f"{a} agree, {n} inconclusive")
 sys.exit(0 if a > 0 else 1)' "$d/summary.json")
   then pass "$cut vs gcc -O0, char arrays initialised from string literals (+strinit,+loops,+switch): $nseeds seeds, zero disagreements ($agr)"
   else fail "$cut vs gcc -O0 (+strinit,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-fnptr"
+  # Zero disagreements, and some seeds agreeing, as for +strinit.
+  if dtc run --seeds "$SEEDS" --features +fnptr,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1 \
+     && agr=$(py -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+a = d["counts"].get("agree", 0)
+n = d["inconclusive"]
+print(f"{a} agree, {n} inconclusive")
+sys.exit(0 if a > 0 else 1)' "$d/summary.json")
+  then pass "$cut vs gcc -O0, function pointers, parameters included (+fnptr,+loops,+switch): $nseeds seeds, zero disagreements ($agr)"
+  else fail "$cut vs gcc -O0 (+fnptr,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  # The pinned coverage seed (medium 5, checked above by execution markers to run
+  # dt_apply and a local indirect call) must itself agree, whatever
+  # $SEEDS holds: an inconclusive verdict on it does not pass.
+  d="$out/cut-fnptr-m5"
+  # By `dt`, which clears INTERP_UNDER_TEST, so the verdict is the
+  # compiled program's against gcc's, not a configured interpreter's.
+  if dt run --seeds 5:6 --features +fnptr,+loops,+switch --cc "$cut" --out "$d" $SL > "$d.log" 2>&1 \
+     && py -c 'import json, sys
+sys.exit(0 if json.load(open(sys.argv[1]))["counts"].get("agree", 0) == 1 else 1)' "$d/summary.json"
+  then pass "$cut vs gcc -O0 agrees on the pinned function-pointer seed (medium 5, +fnptr,+loops,+switch)"
+  else fail "$cut vs gcc -O0 on the pinned function-pointer seed (medium 5): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -3) (cases in $d/cases)"; fi
   d="$out/cut-voidptr"
   if dtc run --seeds "$SEEDS" --features +voidptr,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, void * round trips (+voidptr,+loops,+switch): $nseeds seeds, zero disagreements"

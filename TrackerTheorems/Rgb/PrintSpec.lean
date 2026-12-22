@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Rgb.Start
-import TrackerTheorems.Rgb.Output
+import TrackerTheorems.Rgb.Model
 import TrackerTheorems.Rgb.BlendBody
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Keeps

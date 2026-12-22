@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Emit.Data
 import VerifiedCC.Proof.Emit.Total
 import VerifiedCC.Proof.Emit.Run
 import VerifiedCC.Proof.Emit.LinkOut
+import VerifiedCC.Proof.Emit.LinkHulls
 
 /-!
 # Emission: the data of a linked image (`Emit.data`)
@@ -559,134 +560,6 @@ theorem globalKind_rodata_iff (g : Lc.Global) (items : Array LeanCFrontend.Ast.D
   · simp only [Bool.not_true, Bool.and_false, Bool.false_eq_true, ite_false, and_false, iff_false]
     split <;> simp
 
-/-- The pieces' order: each ends before the next starts, in section order. -/
-def PieceLe (p q : Link.Piece) : Prop := p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank
-
-theorem pairwise_of_adj : ∀ l : List Link.Piece,
-    (∀ x ∈ l.zip l.tail, x.1.hi ≤ x.2.base ∧ x.1.kind.rank ≤ x.2.kind.rank) → l.Pairwise PieceLe
-  | [], _ => List.Pairwise.nil
-  | [_], _ => List.pairwise_singleton _ _
-  | p :: q :: rest, h => by
-    have hq := pairwise_of_adj (q :: rest) (fun x hx => h x (by simp at hx ⊢; exact Or.inr hx))
-    have hpq : p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank := h (p, q) (by simp)
-    refine List.Pairwise.cons ?_ hq
-    intro r hr
-    simp only [List.mem_cons] at hr
-    rcases hr with rfl | hr
-    · exact hpq
-    · have hqr := List.rel_of_pairwise_cons hq hr
-      have : q.base ≤ q.hi := Nat.le_add_right _ _
-      exact ⟨by have := hqr.1; omega, Nat.le_trans hpq.2 hqr.2⟩
-
-theorem wf_sorted {L : Link.Linked} (h : L.wfErrors = []) : L.pieces.Pairwise PieceLe := by
-  unfold Link.Linked.wfErrors at h
-  simp only [List.append_eq_nil_iff] at h
-  apply pairwise_of_adj
-  intro x hx
-  have := List.filterMap_eq_nil_iff.mp h.1.1.1.1.1.1 x hx
-  split at this
-  · assumption
-  · cases this
-
-
-theorem hi_le_last : ∀ (l : List Link.Piece) (d : Link.Piece), l.Pairwise PieceLe → ∀ x ∈ l,
-    x.hi ≤ (l.getLast?.getD d).hi
-  | [], _, _, x, hx => by cases hx
-  | [y], _, _, x, hx => by simp at hx; subst hx; simp
-  | y :: z :: zs, d, hp, x, hx => by
-    have hl : (y :: z :: zs).getLast?.getD d = (z :: zs).getLast?.getD d := by
-      simp [List.getLast?_cons_cons]
-    rw [hl]
-    simp only [List.mem_cons] at hx
-    rcases hx with rfl | hx
-    · have hlast : (z :: zs).getLast?.getD d ∈ z :: zs := by
-        rw [List.getLast?_eq_some_getLast (by simp)]; exact List.getLast_mem _
-      have h1 := (List.rel_of_pairwise_cons hp hlast).1
-      have h2 : ((z :: zs).getLast?.getD d).base ≤ ((z :: zs).getLast?.getD d).hi := Nat.le_add_right _ _
-      omega
-    · exact hi_le_last (z :: zs) d (List.Pairwise.of_cons hp) x (by simpa using hx)
-
-theorem pairwise_total {R : Link.Piece → Link.Piece → Prop} : ∀ {l : List Link.Piece}, l.Pairwise R →
-    ∀ {x y}, x ∈ l → y ∈ l → x = y ∨ R x y ∨ R y x
-  | [], _, _, _, hx, _ => by cases hx
-  | z :: zs, hp, x, y, hx, hy => by
-    simp only [List.mem_cons] at hx hy
-    rcases hx with rfl | hx <;> rcases hy with rfl | hy
-    · exact Or.inl rfl
-    · exact Or.inr (Or.inl (List.rel_of_pairwise_cons hp hy))
-    · exact Or.inr (Or.inr (List.rel_of_pairwise_cons hp hx))
-    · exact pairwise_total (List.Pairwise.of_cons hp) hx hy
-
-/-- **Read-only data**: in a well-formed linked program, every byte of a
-`.rodata` piece is read-only in its image. -/
-theorem rodata_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linked.Stack) {p : Link.Piece}
-    (hp : p ∈ L.pieces) (hk : p.kind = .rodata) {a : Nat} (h1 : p.base ≤ a) (h2 : a < p.hi) :
-    (L.toImage st).ReadOnlyAt a := by
-  have hs : (L.ofKind .rodata).Pairwise PieceLe := (wf_sorted h).filter _
-  have hm : p ∈ L.ofKind .rodata := List.mem_filter.mpr ⟨hp, by simp [hk]⟩
-  have hne : L.ofKind .rodata ≠ [] := List.ne_nil_of_mem hm
-  refine ⟨L.hull .rodata, by simp [Link.Linked.toImage, hne], ?_, ?_⟩
-  · unfold Link.Linked.hull
-    revert hs hm
-    cases L.ofKind .rodata with
-    | nil => intro _ hm; cases hm
-    | cons q qs =>
-      intro hs hm
-      simp only [List.mem_cons] at hm
-      rcases hm with rfl | hm
-      · exact h1
-      · have h3 := (List.rel_of_pairwise_cons hs hm).1
-        have h4 : q.base ≤ q.hi := Nat.le_add_right _ _
-        simp only; omega
-  · unfold Link.Linked.hull
-    revert hs hm
-    cases L.ofKind .rodata with
-    | nil => intro _ hm; cases hm
-    | cons q qs =>
-      intro hs hm
-      have := hi_le_last (q :: qs) q hs p hm
-      have hl : (q :: qs).getLast?.getD q = qs.getLast?.getD q := by
-        cases qs <;> simp [List.getLast?_cons_cons]
-      rw [hl] at this
-      simp only; omega
-
-/-- **Writable data**: in a well-formed linked program, no byte of a
-`.data` or `.bss` piece outside the kept ranges (`Linked.relro`) is
-read-only in its image. -/
-theorem data_not_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linked.Stack) {p : Link.Piece}
-    (hp : p ∈ L.pieces) (hk : p.kind = .data ∨ p.kind = .bss) {a : Nat} (h1 : p.base ≤ a)
-    (hrel : ∀ r ∈ L.relro, a < r.1 ∨ r.2 ≤ a) :
-    ¬ (L.toImage st).ReadOnlyAt a := by
-  rintro ⟨r, hr, hr1, hr2⟩
-  simp only [Link.Linked.toImage, List.mem_append] at hr
-  rcases hr with hr | hr
-  case inr => rcases hrel r hr with h' | h' <;> omega
-  have hs := wf_sorted h
-  by_cases hne : L.ofKind .rodata = []
-  · simp [hne] at hr
-  · simp only [hne, ite_false, List.mem_singleton] at hr
-    subst hr
-    unfold Link.Linked.hull at hr2
-    revert hr2
-    have hsub : ∀ q ∈ L.ofKind .rodata, q ∈ L.pieces ∧ q.kind = .rodata := by
-      intro q hq; have := List.mem_filter.mp hq; simpa using this
-    cases hof : L.ofKind .rodata with
-    | nil => exact absurd hof hne
-    | cons q qs =>
-      intro hr2
-      have hlast : qs.getLast?.getD q ∈ q :: qs := by
-        cases qs with
-        | nil => simp
-        | cons _ _ => simp only [List.getLast?_eq_some_getLast (List.cons_ne_nil _ _), Option.getD_some]; exact List.mem_cons_of_mem _ (List.getLast_mem _)
-      obtain ⟨hlp, hlk⟩ := hsub _ (hof ▸ hlast)
-      have hrank : ∀ x y : Link.Piece, x.kind = .rodata → (y.kind = .data ∨ y.kind = .bss) → ¬ y.kind.rank ≤ x.kind.rank := by
-        intro x y hx hy; rcases hy with hy | hy <;> simp [hx, hy, Link.SecKind.rank]
-      rcases pairwise_total hs hlp hp with heq | hle | hle
-      · rw [heq] at hlk; rcases hk with hk | hk <;> rw [hk] at hlk <;> cases hlk
-      · have := hle.1; simp only at hr2; omega
-      · exact absurd hle.2 (hrank _ _ hlk hk)
-
-
 /-! ## Resolving the address words -/
 
 /-- `globalBytes` is defined when every name the initialiser's address
@@ -865,7 +738,7 @@ theorem layout_split : ∀ (ps : List Link.Piece) (pos : Nat), ps.Pairwise Piece
       simp only [List.flatMap_cons] at hn
       have hn' := (List.nodup_append.mp hn)
       obtain ⟨X, Y, hXY, hsz, hX⟩ := layout_split qs q.hi (List.Pairwise.of_cons hs)
-        (fun r hr => (List.rel_of_pairwise_cons hs (List.mem_of_mem_head? hr)).1) hn'.2.1 p hp l hl
+        (fun r hr => List.rel_of_pairwise_cons hs (List.mem_of_mem_head? hr)) hn'.2.1 p hp l hl
       refine ⟨(if pos < q.base then [Link.blank (q.base - pos)] else []) ++ q.dirs ++ X, Y, ?_, ?_, ?_⟩
       · rw [hXY]; simp
       · rw [sizeOf_append, sizeOf_append, sizeOf_gap _ _ hq]

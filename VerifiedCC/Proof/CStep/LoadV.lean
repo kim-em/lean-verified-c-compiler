@@ -30,8 +30,11 @@ theorem pickOf_pres {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} 
 
 theorem loadV_pres {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
     (h : LoadV m c al p b off m' v) : Pres m m' := by
-  rcases loadV_cases h with ⟨h, -⟩ | h
+  rcases loadV_frame h with h | ⟨m₀, v₀, blk, bs, hl, hb₀, rfl, -⟩ | ⟨_, _, blk, bs, _, -, hbw, -, hlw⟩
   · exact load_pres h
-  · exact pickOf_pres h
+  · exact (load_pres hl).trans (pres_update (blk := blk) (blk' := setBytes blk off bs) hb₀
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+  · exact (pres_update (blk := blk) (blk' := setBytes blk off bs) hbw
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans (load_pres hlw)
 
 end VerifiedCC.Proof.CStep

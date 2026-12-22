@@ -547,7 +547,7 @@ test is the only thing standing between that bug and the semantics.
 | `x64-first-unmapped` | X64 | `FirstUnmappedInGuard`: earlier bytes need not be mapped | Guard `load_below_guard_stuck` | TargetTests |
 | `x64-guard-lo` | X64 | `FirstUnmappedInGuard`: no lower bound `guardLo` | TargetTests `unmapped_below_guard` | CodegenProof/Steps |
 | `x64-fault-kind` | X64 | `GuardFault`: every fault kind | TargetTests `only_unmapped_faults` | none |
-| `x64-exec-hi` | X64 | `Image.canExec` (`Image.perms` until review 14): exec bound `codeHi` dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
+| `x64-exec-hi` | X64 | `Image.canExec` (`Image.perms` until review 14): exec upper bound (the code range's end, `codeHi` before multi-image code) dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
 | `x64-exec-wrap` | X64 | `Image.canExec` (`Image.perms` until review 14): exec span may wrap (`lower ≤ upper` dropped) | TargetTests `exec_refuses_wrap` | CodegenProof/Compile |
 
 Seventh review, target side (`scripts/mutation-check.sh -j 4 --full` on
@@ -1146,6 +1146,14 @@ once with `scripts/mutation_check.py -j 4`, 4/4 killed):
 | `link-env-ret-any` | Link | no profile asks for the return label | LinkTests `env_not_foreign` |
 | `link-lib-exports` | Link | `toImageAs`: a `lib` image exports the link's functions (`Boundary.envAddr` then requires a resolvable return label) | LinkTests `lib_exports_none` |
 | `link-exe-exports` | Link | `toImageAs`: no image exports anything | LinkTests `exe_exports` |
+
+Code as one range per loaded object (#1291, 2026-12-22, not in the runs
+above; each run once with `scripts/mutation_check.py -j 4`, 2/2 killed):
+
+| Mutation | File | Change | Named test |
+|---|---|---|---|
+| `link-image-runs` | Link | `imageErrors`: no run check, so a loaded object's pieces may resume after another object's | LinkTests `images_interleaved` |
+| `link-image-hull` | Link | `toImage`: one `.text` hull over every loaded object (the single code range before multi-image code), so data between two objects' code is in the code range | LinkTests `two_image_code` |
 
 ### PR 10, first review: linking
 
@@ -3917,6 +3925,9 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-callout-layout` | C/Step | VaCallOut: a variadic argument with no layout makes the call undefined | C/SemTestsVarargs `call_va_nullptr_out` | not measured |
 | `va-callout-types-only` | C/Step | VaCallOut: every variadic call with a trailing argument is outside the domain, whatever its type | C/SemTestsVarargs `call_va_scalars_not_out` | not measured |
 | `va-callout-value-layout` | C/Step | VaCallOut: a trailing value that does not encode at its type's chunk puts the call outside the domain | C/SemTestsVarargs `call_va_value_mismatch_not_out` | not measured |
+| `va-def-unproto-slice` | Frontend/Slice | Slice.checkFunction: a variadic definition without a prototype is admitted | C/SemTestsVarargsFrontend `intake_refuses_variadic_unproto` | not measured |
+| `va-main-slice` | Frontend/Slice | Slice.checkFunction: a variadic main is admitted | C/SemTestsVarargsFrontend `intake_refuses_variadic_main` | not measured |
+| `va-def-unproto-typed` | Frontend/Typed | Typed.func: a variadic definition without a prototype is typed | C/SemTestsVarargsFrontend `intake_refuses_variadic_unproto` | not measured |
 | `va-callout-fixed` | C/Step | VaCallOut: a named parameter with no psABI class leaves the call inside the domain | C/SemTestsStructAbi `call_va_named_agg_out` | not measured |
 | `va-target-entry` | C/Step | CallStep.internalVa: the System V layout on any target | C/SemTestsVarargs `call_va_sysv` | not measured |
 | `va-target-callout` | C/Step | VaCallOut: a call on a non-System V target is not outside the domain | C/SemTestsVarargs `call_va_aapcs64_out` | not measured |
@@ -4474,6 +4485,7 @@ The compiler's proofs were not run against the mutants.
 | `sg-slice-intptradd-fun` | C/Expr | NodeInSlice: `i += p` with a function pointer `p` in the slice | C/SemTestsSmallGaps `intPtrAdd_funPtr_out` | not measured |
 | `sg-intptradd-read` | C/Expr | Red.intPtrAdd: the read of `i` not in the conflict check | C/SemTestsSmallGaps `intPtrAdd_read_conflict_ub` | not measured |
 | `sg-intptradd-call` | C/Expr | Red.intPtrAdd: the read of `i` conflicts with a write a call settled | C/SemTestsSmallGaps `intPtrAdd_after_call` | not measured |
+| `sg-intptradd-part-kind` | C/Expr | Red.intPtrAdd: the result footprint's read and write of a part lvalue are plain touches, not part ones | C/SemTestsSmallGaps `intPtrAdd_part_conflict_ub` | not measured |
 
 ## Loads against pending writes, C semantics
 
@@ -7331,7 +7343,26 @@ back (`Mem.LoadChar.pick`); a `register`-like object's byte stored as `.undef`
 and, at C1 (before C2a, section *A dead pointer's fragment reads as its address byte* below),
 a dead pointer's fragment still read as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a
-character (`RedReadsChar`, `readTarget`) leaves it no step.
+character (`RedReadsChar`, `readTarget`) leaves it no step. Since #574
+the rule is `RedReadsPick`, over a read at any chunk that picks
+(`Chunk.picks`), and a wide read picks too (`Mem.LoadV.wide`,
+`Mem.PickAt` over a list of bytes): `ix-readschar-any`,
+`ix-readschar-anybyte`, `ix-picked-before` and `ix-revealpick-nopick`
+follow the new text, and `ix-wide-off`, `ix-wide-mixed`, `ix-wide-indet`,
+`ix-wide-int`, `ix-wide-flt` and `ix-pickat-reglike` are new, as are
+`ix-revealpick-reveal` and `ix-picked-reveal`: `RedReadsPick` is judged
+in the memory after the reveal, as `RedReadsChar` was. Both are
+equivalent in verdict: a location that resolves only after a reveal has
+a misaligned placement, so the redex is undefined through the reveal
+alone (`RedUB.placed`, `RevealPick.reveal`); they are killed because the
+tests' proofs use the picked witness. These mutants
+of `Mem.LoadV`, `Mem.PickAt` and `Chunk.wide`, but `ix-wide-flt`, are judged by
+C/SemTestsIndetWide, which imports no proof of the compiler (a mutant
+that makes one false would otherwise fail outside the named test, in
+VerifiedCC/IR/Instr/LoadV.lean).
+`ix-wide-indet` is an equivalent mutant while `Mem.Decode` gives no
+`.undef` at a wide chunk (`Mem.load_wide_ne_undef`); it is killed
+because `u_load_not_indet`'s proof uses the premise, not that fact.
 
 The read rules' move to `Mem.LoadV` moves the hunk text of 18 earlier
 mutations (`eo-compoundread-call` and `eo-compoundread-noexpose`, whose rule C1 changed, and 16 others: `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
@@ -7352,7 +7383,7 @@ they follow the move and were not rerun.
 | `ix-pick-writeback` | C/Mem | LoadChar.pick: the picked byte is not written back, so a later read may differ | C/SemTestsIndet `pick_read` | not measured |
 | `ix-reglike-any` | C/Mem | LoadChar.regLike: any object's never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
 | `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
-| `ix-readschar-any` | C/Expr | RedReadsChar: a _Bool read counts too, so it is judged over a pick of its byte | C/SemTestsIndet `bR_not_ub` | not measured |
+| `ix-readschar-any` | C/Expr | RedReadsPick: a _Bool read counts too, so it is judged over a pick of its byte | C/SemTestsIndet `bR_not_ub` | not measured |
 | `ix-readtarget-compound` | C/Expr | readTarget: a compound assignment's read is not the redex's own, so c += INT_MAX on a never-written c is defined | C/SemTestsIndet `caR_picked_ub` | not measured |
 | `ix-readtarget-intptradd` | C/Expr | readTarget: a GNU integer-plus-pointer assignment's read is not the redex's own, so a pick putting the pointer out of its object is not judged | C/SemTestsSmallGaps `intPtrAdd_char_picked_ub` | not measured |
 | `ix-pick-writable` | C/Mem | LoadChar.pick: only a writable object's byte is picked, so a const object's never-written byte is not | C/SemTestsIndet `const_pick` | not measured |
@@ -7367,12 +7398,20 @@ they follow the move and were not rerun.
 | `ix-reglikein-notreg` | C/AddrTaken | regLikeIn: a local the frontend marks notRegisterable (an erased address use or alignment specifier) is register-like | C/SemTestsIndet `frontend_regLike_erased` | not measured |
 | `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |
 | `ix-compoundread-load` | C/Expr | Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick | C/SemTestsIndet `early_read_not_held` | not measured |
-| `ix-readschar-anybyte` | C/Expr | RedReadsChar: a redex's character read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |
+| `ix-readschar-anybyte` | C/Expr | RedReadsPick: a redex's read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |
 | `ix-incdec-load` | C/Expr | Red.incDec: the read is a Load, so ++ on a never-written character has no step | C/SemTestsIndet `preIncR_steps` | not measured |
 | `ix-fcompound-load` | C/Expr | Red.fcompound: the read is a Load, so a floating compound on a never-written character has no step | C/SemTestsFltCompound `fcompound_pick_ok` | not measured |
 | `ix-volload-load` | C/Step | VolStep.load: the read is a Load, so a volatile character read of a never-written byte has no ABI value | C/SemTestsVolatile `vol_char_pick` | not measured |
 | `ix-earlyvolobj-loadv` | C/Expr | RedUB.earlyVolObj: the early read is a LoadV leaving the memory unchanged, so a character read that would pick is not judged early | C/SemTestsEvalOrder `early_read_vol_pick_ub` | not measured |
 | `ix-revealpick-nopick` | C/Expr | RevealPick: no pick is fixed in advance, so a volatile RMW's failing pick is not undefined | C/SemTestsVolRMW `sadd_pick_ub` | not measured |
+| `ix-revealpick-reveal` | C/Expr | RevealPick.pick: the read's location is resolved before the reveal, so a read that only the reveal aligns has no pick (a reveal alone, RevealPick.reveal, still fixes a misaligned placement) | C/SemTestsIndetWide `pick_after_reveal` | not measured |
+| `ix-picked-reveal` | C/Expr | RedUB.picked: the read's location is resolved before the reveal, so x += 1 on an unplaced int of alignment 1, whose access resolves only after the reveal, has no picked witness (RedUB.placed still makes it undefined through a misaligned placement) | C/SemTestsIndetWide `addR_picked_after_reveal` | not measured |
+| `ix-wide-off` | C/Mem | LoadV.wide: a wide read never picks, so the read of w, a never-written unsigned int that is not register-like, has no result | C/SemTestsIndetWide `w_read_picks` | not measured |
+| `ix-wide-mixed` | C/Mem | LoadV.other: a wide read of a never-written byte may still give mixed | C/SemTestsIndetWide `u_load_not_indet` | not measured |
+| `ix-wide-indet` | C/Mem | LoadV.other: the premise excludes mixed only, not .undef | C/SemTestsIndetWide `u_load_not_indet` | not measured |
+| `ix-wide-int` | C/Mem | Chunk.wide: no multi-byte integer chunk is wide, so the read of w, a never-written unsigned int that is not register-like, gives mixed (LoadV.other) and loses its picked result (character reads still pick) | C/SemTestsIndetWide `w_read_picks` | not measured |
+| `ix-wide-flt` | C/Mem | Chunk.wide: no floating chunk picks | C/SemTestsIndetFloat `a0_read_picks` | not measured |
+| `ix-pickat-reglike` | C/Mem | PickAt: a register-like object's never-written bytes are picked too | C/SemTestsIndetWide `r_load_indet` | not measured |
 | `ix-addrtaken-assign` | C/AddrTaken | ExprNode.addrTaken: an assignment's object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-addrtaken-incdec` | C/AddrTaken | ExprNode.addrTaken: an incremented object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-addrtaken-init` | C/AddrTaken | Stmt.addrTaken: an object declared with an initialiser stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
@@ -7913,30 +7952,35 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 |---|---|---|---|---|
 | `va-call-bound` | Frontend/Slice | checkVaArgs: a variadic call may pass 23 arguments | tests/lean/IntakeTests `variadic_call_checked` | not measured |
 | `va-call-trailing` | Frontend/Slice | checkVaArgs: the trailing arguments' types are not checked | tests/lean/IntakeTests `variadic_call_checked` | not measured |
-| `va-def-accepted` | Frontend/Slice | checkFunction: a variadic definition is not refused as one | tests/lean/IntakeTests `variadic_definition_refused` | not measured |
+| `va-def-covered-declared` | Frontend/Slice | Slice.checkCovered: a definition's coverage is asked of its declared type, so a variadic one is refused | tests/lean/IntakeTests `variadic_definition_accepted` | not measured |
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
 | `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass 23 arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
 
-## Function pointers in the intake (fn-ptr F3a)
+## Function pointers in the intake (fn-ptr F3a, F3b-i, F3b-ii)
 
 Registered, run once locally before the merge (the merge policy runs
 mutations weekly on the hosted runner, never on the merge path).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `fnptr-member-node` | Frontend/Slice | checkExpr (.member): a member access of a type holding a pointer to a function is admitted (fn-ptr F3b's) | tests/lean/IntakeTests `fnptr_member_node` | not measured |
-| `fnptr-member-init` | Frontend/Slice | checkInitStep: an initialiser storing a pointer to a function into a member is admitted | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-init-null` | Frontend/Slice | nullConstE: an integer constant expression other than a literal (`(long)0`) is not recognised, so a member initialised to it is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-init-void-null` | Frontend/Slice | nullConstE: `(void *)0` is not recognised, so a member initialised to it is refused | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-init-any-ptr` | Frontend/Slice | nullConstE: any nullToPointer conversion is taken, `(void *)(void *)0` (#1121) included | tests/lean/IntakeTests `fnptr_member_init` | not measured |
-| `fnptr-member-static` | Frontend/Slice | StaticInit.fnMember: a structure's members are not taken as members, so a static initialiser storing a pointer to a function into one is admitted | tests/lean/IntakeTests `fnptr_member_static` | not measured |
-| `fnptr-sig-ok` | Frontend/Slice | Ty.fnSigOk: a function type may take a pointer to a function (fn-ptr F3b's) | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
-| `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion from or to a function pointer is admitted | tests/lean/IntakeTests `fnptr_conv_refused` | not measured |
-| `fnptr-sig-ty` | Frontend/Slice | checkSigTy: a parameter or result holding a function pointer is admitted | tests/lean/IntakeTests `fnptr_sig_refused` | tests/intake/reject/fnptr-param.c; not measured |
+| `fnptr-twin-tag` | Frontend/Slice | compTwin: two entries of one tag are twins only with the same member data | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
+| `fnptr-twin-untagged` | Frontend/Slice | compTwin: two untagged entries are never twins, complete or not | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
+| `fnptr-twin-site` | Frontend/Slice | CType.fnTwin?: an entry a function type names counts only outside a function type | tests/lean/IntakeTests `fnptr_twin_site` | not measured |
+| `fnptr-twin-size` | Frontend/Slice | compTwin: two complete untagged entries are twins only of one size | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
+| `fnptr-twin-union` | Frontend/Slice | compTwin: two complete untagged unions are twins only with their members in one order | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
+| `fnptr-twin-callee` | Frontend/Slice | ExprNode.twin?: an indirect call's callee is not walked | tests/lean/IntakeTests `fnptr_twin_expr` | not measured |
+| `fnptr-twin-stmt` | Frontend/Slice | twinStmt: an expression statement is not walked | tests/lean/IntakeTests `fnptr_twin_expr` | not measured |
+| `fnptr-param-plain` | Frontend/Slice | QualType.sliceParams?: a function type of the slice may have a qualified parameter | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
+| `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion between two function pointers is refused | tests/lean/IntakeTests `fnptr_conv` | not measured |
+| `fnptr-ptr-conv-mixed` | Frontend/Slice | ptrToPtrConv: a conversion between a function pointer and void * is admitted | tests/lean/IntakeTests `fnptr_conv` | not measured |
+| `fnptr-addr-type` | Frontend/Slice | checkNode: &f may be at a pointer to another function type | tests/lean/IntakeTests `fnptr_addr_type` | not measured |
 | `fnptr-callee-bound` | Frontend/Slice | checkCallee: a call through a function pointer may have any number of parameters | tests/lean/IntakeTests `fnptr_callee_checked` | not measured |
 | `typed-fnptr-callee` | Frontend/Typed | calleeCompat: a call through a function pointer may be through another function type | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
 | `typed-fnptr-callee-bound` | Frontend/Typed | calleeCompat: a call through a function pointer may have any number of parameters | IR/Lc/LowerTests `typed_fnptr_callee_bound` | not measured |
 | `typed-isptr-fn` | Frontend/Typed | isPtr: a function pointer is an object pointer (arithmetic and relational comparison on it) | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
+| `typed-ptrptr-fn` | Frontend/Typed | node': a function pointer converts to any type (the destination unchecked, void * included) | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
+| `typed-addrof-fn` | Frontend/Typed | node': &f may be at a pointer to another function type | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
+
 ## Parameters and arguments per register class (floats S2b2b, #692, F16)
 
 `Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` count a
@@ -8523,3 +8567,20 @@ change in flight there has landed. Registered and run once on the PR.
 | `drv-fnaddr-declared-only` | Driver/FnAddr | FnAddr.externalFns: a function with external linkage that the unit defines counts as one it only declares | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's are, by the body walk) | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |
+
+## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
+
+The pair classifier of `VerifiedCCSpec/Frontend/UnionAdmit.lean`
+(#1228). The classifier is proved sound (`classify_sound`) and the
+enumeration's coverage is proved (`covers_sib`, `covers_own`); three
+mutations change the designation extraction, whose link to the semantics
+(A2) and to provenance (A3) is still to be proved, and one changes the
+coverage guard. Each is killed by its named test in
+tests/lean/UnionAdmitTests.lean. Registered and run on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ua-ptr-root-ws` | Frontend/UnionAdmit | ptrRootOk: an automatic pointer the full expression writes is a ptr root | tests/lean/UnionAdmitTests `ua_unresolved` | not measured |
+| `ua-named-unreached` | Frontend/UnionAdmit | Expr.desigPath: an automatic object whose address is taken is unreached | tests/lean/UnionAdmitTests `ua_unresolved` | not measured |
+| `ua-written-locals` | Frontend/UnionAdmit | Expr.writtenLocals: an increment or assignment of a named automatic object is not a write of it | tests/lean/UnionAdmitTests `ua_unresolved` | not measured |
+| `ua-covered-bitfield` | Frontend/UnionAdmit | coveredNode: a bit-field designator is covered | tests/lean/UnionAdmitTests `ua_covered` | not measured |

@@ -625,10 +625,11 @@ def notAggAtB (O : ObjType) (off n : Nat) (it : Item) : Bool := !aggAtB O off n 
 /-- Not an exact candidate, or volatile. -/
 def notAggAtOrVolB (O : ObjType) (off n : Nat) (it : Item) : Bool := !aggAtB O off n it || it.2.2.volatile
 
-/-- A subobject holding the `n` bytes at `off`, of volatility `v`. -/
+/-- A subobject holding the `n` bytes at `off`, of volatility `v` (its
+inherited qualifiers, or for an array its elements'). -/
 def containsB (O : ObjType) (off n : Nat) (v : Bool) (it : Item) : Bool :=
   match O.size it.2.1.ty with
-  | some s => decide (it.1 ≤ off) && decide (off + n ≤ it.1 + s) && it.2.2.volatile == v
+  | some s => decide (it.1 ≤ off) && decide (off + n ≤ it.1 + s) && (it.2.2.volatile || (arrayQuals it.2.1).volatile) == v
   | none => false
 
 /-- Not holding the `n` bytes at `off`. -/
@@ -637,10 +638,11 @@ def notContainsB (O : ObjType) (off n : Nat) (it : Item) : Bool :=
   | some s => !(decide (it.1 ≤ off) && decide (off + n ≤ it.1 + s))
   | none => true
 
-/-- Not holding the `n` bytes at `off`, or volatile. -/
+/-- Not holding the `n` bytes at `off`, or volatile (its inherited
+qualifiers, or for an array its elements'). -/
 def notContainsOrVolB (O : ObjType) (off n : Nat) (it : Item) : Bool :=
   match O.size it.2.1.ty with
-  | some s => !(decide (it.1 ≤ off) && decide (off + n ≤ it.1 + s)) || it.2.2.volatile
+  | some s => !(decide (it.1 ≤ off) && decide (off + n ≤ it.1 + s)) || it.2.2.volatile || (arrayQuals it.2.1).volatile
   | none => true
 
 private theorem aggAtB_of {O : ObjType} {off n o : Nat} {t : QualType} {q : Quals} {c : Nat}
@@ -685,7 +687,7 @@ theorem aggContain {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (notA
     (hex : exSubB (containsB O off n true) O D = true) (hall : allSubB (notContainsOrVolB O off n) O sz D = true) :
     (¬ ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
       (∃ p o q t' s, Sub O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
-      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true := by
+      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true := by
   refine ⟨noAggAt D hno, ?_, fun p o q t' s hs hsz h1 h2 => ?_⟩
   · obtain ⟨p, o, t', q, hs, he⟩ := sub_of_exSubB sz hex
     simp only [containsB] at he
@@ -705,7 +707,7 @@ theorem notAggExact {O : ObjType} {sz off n : Nat} (D : Nat) (hex : exSubB (aggA
       ∀ p q t' c, Sub O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true) ∨
     ((¬ ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
       (∃ p o q t' s, Sub O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
-      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true)) := by
+      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true)) := by
   obtain ⟨p, q, t', c, hs, hc, hsz, hv⟩ := exact_of_exSubB (sz := sz) hex
   rintro (⟨-, hall⟩ | ⟨hno, -⟩)
   · simp [hall p q t' c hs hc hsz] at hv
@@ -719,7 +721,7 @@ theorem notAggContain {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (n
       ∀ p q t' c, Sub O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true) ∨
     ((¬ ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
       (∃ p o q t' s, Sub O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
-      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true)) := by
+      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true)) := by
   obtain ⟨p, o, t', q, hs, he⟩ := sub_of_exSubB sz hex
   simp only [containsB] at he
   split at he
@@ -727,7 +729,7 @@ theorem notAggContain {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (n
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at he
     rintro (⟨hex', -⟩ | ⟨-, -, hall⟩)
     · exact noAggAt D hno hex'
-    · simp [hall p o q t' s hs hsz he.1.1 he.1.2] at he
+    · rcases hall p o q t' s hs hsz he.1.1 he.1.2 with h | h <;> simp [h] at he
   · cases he
 
 /-- No exact candidate and no subobject containing the access, by the
@@ -738,7 +740,7 @@ theorem notAggNone {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (notA
       ∀ p q t' c, Sub O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true) ∨
     ((¬ ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
       (∃ p o q t' s, Sub O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
-      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true)) := by
+      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true ∨ (arrayQuals t').volatile = true)) := by
   rintro (⟨hex, -⟩ | ⟨-, ⟨p, o, q, t', s, hs, hsz, h1, h2⟩, -⟩)
   · exact noAggAt D hno hex
   · have h := sub_of_allSubB hnc hs

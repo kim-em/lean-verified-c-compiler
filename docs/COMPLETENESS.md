@@ -300,8 +300,9 @@ elaborated function bodies and the flattened static initialisers, not of
 the output: `(void)ext;` is refused though lowering emits no address of
 `ext`, and a static initialiser's condition that the frontend folds is in
 neither, so `static F p = ext ? impl : 0;` and `(&ext != 0) ? impl : 0`
-are admitted, with no reference to `ext` in the output, #862; `&ext ?
-impl : 0` the slice refuses, `slice.expr`). Under `-fpic` or `-fPIC` (and so in a
+are admitted, with no reference to `ext` in the output, #862; so is
+`&ext ? impl : 0` since fn-ptr F3b-i: the slice admits `&ext` in the
+retained condition, and the scan sees only `impl`). Under `-fpic` or `-fPIC` (and so in a
 `-shared` link of C sources), a unit that forms the address of a
 function with external linkage, defined in it or only declared, is
 refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
@@ -654,7 +655,7 @@ above; lifting the position restrictions also needs the frontend to
 agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
-**Temporarily refused: three GNU folds the frontend gets wrong (#980).**
+**Temporarily refused: two GNU folds the frontend gets wrong (#980).**
 Until lean-c-frontend fixes them, the driver refuses on the source path
 (`--compile-frozen` has no tokens to scan), by a scan of the
 preprocessed tokens (`Driver/GnuFold.lean`, system headers included; its
@@ -662,17 +663,17 @@ docstring gives the exact shapes):
 GNU `__alignof__` of an expression that may designate a function declared
 `aligned` above 1 (`driver.alignof-function`); GNU `__alignof__` of an
 indirection through a cast of an assignment's result
-(`driver.alignof-assign`); and a statement expression whose last block
-item is a declaration GCC skips, after an expression statement, in the
-operand of `sizeof`, an alignof, `typeof` or `_Generic`
-(`driver.stmt-expr-decl`). The pinned frontend folds each to a value
+(`driver.alignof-assign`). The pinned frontend folds each to a value
 other than GCC's (docs/TRUST.md). The scans also refuse some neighbours
 whose value is right, which they cannot tell apart without types and
-scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`,
-`({ (void)1; typedef int T; })`; the module docstring lists them). TODO: lifted with
-the pin of each fix. Also refused so, from issue #997: a statement
-expression that ends in a GNU attribute statement after an expression
-statement, in the same operands (`sizeof (({ 1L;
+scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`; the
+module docstring lists them). TODO: lifted with the pin of each fix. A
+third, a statement expression whose last block item is a declaration
+GCC skips after an expression statement (`driver.stmt-expr-decl`), is
+admitted since the pin folds it as GCC does (#1135). Also refused so,
+from issue #997: a statement expression that ends in a GNU attribute
+statement after an expression statement, in the operand of `sizeof`, an
+alignof, `typeof` or `_Generic` (`sizeof (({ 1L;
 __attribute__((fallthrough)); }))` is 8 in the pinned frontend, GCC 1;
 `driver.stmt-expr-attr`).
 
@@ -699,38 +700,57 @@ p` (so `p == NULL` with the `<stddef.h>` `NULL` the host's GCC gives, `((void *)
 the pinned frontend converts the null pointer constant by
 `nullToPointer`, as C17 6.3.2.3p3 makes it (tests/intake/accept/funptr.c).
 Before that pin it gave a `pointerToPointer` between `void *` and the
-function pointer type, which the slice refused (`slice.conv`, the
-message naming F3b).
+function pointer type, which the slice refused with its own message; since
+fn-ptr F3b-i such a conversion is refused as every conversion between a
+function pointer and `void *` is (`slice.conv`, J.5.7).
 
 **Still refused, with an explicit guard: a function pointer as a
-variadic argument or a `__builtin_memcpy` operand** (fn-ptr F3a, #752).
-Before F3a both were refused with every other use of a function pointer
-type (`slice.type`); F3a admits function pointer values, but not these
-two uses, which now have their own guards and messages: `sink(1, f)`
-for an `int sink(int n, ...)`, a trailing argument holding a function
-pointer (`Slice.checkVaArgs`, by `checkSigTy`, `slice.type`), and
-`__builtin_memcpy(b, fp, 8)`, a function pointer converted to `void *`
-or `const void *` as an operand (`Slice.checkMemcpyPtr`, `slice.conv`).
-`Typed` refuses both (a call type's parameters are `sigTyOk`; the
-operand's conversion needs an object pointer), so the intake refuses
-them first: the variadic argument with a message naming F3b, the memcpy
-operand with one giving J.5.7's extension and suggesting `&fp` (routed
-to gnu-ext) when the operand reaches the slice check (under `-std=c17`
-the frontend rejects an implicit conversion, `[conv.incompatible-pointer]`,
-C17 6.5.2.2p2, 6.5.16.1p1, before it can) and its outermost conversion, implicit or explicit, is
-from the function pointer (`__builtin_memcpy(b, fp, 8)`,
-`__builtin_memcpy((void *)fp, b, 8)`, `__builtin_memcpy(b, (const void
-*)fp, 8)`). When the function pointer's conversion is inside another,
-as `(void *)fp` as the source is, which the frontend converts again to
-`const void *`, the inner cast gets its own J.5.7 message, without the
-suggestion. The variadic argument is lifted
-by fn-ptr F3b, which admits function-pointer parameters (and so the
-argument's type). The memcpy operand stays refused after it: F3b's C17
-conversions are between function pointer types, and C17 converts a
+`__builtin_memcpy` operand** (fn-ptr F3a, #752). Before F3a it was
+refused with every other use of a function pointer type (`slice.type`);
+F3a gives it its own guard and message: `__builtin_memcpy(b, fp, 8)`, a
+function pointer converted to `void *` or `const void *` as an operand
+(`Slice.checkMemcpyPtr`, `slice.conv`). C17 converts a
 function pointer to `void *` only by a cast of a null one (6.3.2.3p1,
 p4, p8, 6.5.4; the argument's implicit conversion violates 6.5.2.2p2 and
-6.5.16.1p1 whatever the value), any other being a GNU/POSIX extension; a copy of a function pointer object's bytes passes `&fp`, an
-object pointer, which F3a admits.
+6.5.16.1p1 whatever the value); any other is no C17 conversion (J.5.7
+lists it as a common extension, routed to gnu-ext), so it stays refused whatever the value, as every
+conversion between a function pointer and an object pointer is; its
+message suggests `&fp` when the operand reaches the slice check (under
+`-std=c17` the frontend rejects an implicit conversion,
+`[conv.incompatible-pointer]`, C17 6.5.2.2p2, 6.5.16.1p1, before it
+can) and its outermost conversion, implicit or explicit, is from the
+function pointer
+(`__builtin_memcpy(b, fp, 8)`, tests/intake/reject/fnptr-memcpy.c, `__builtin_memcpy((void *)fp, b, 8)`,
+`__builtin_memcpy(b, (const void *)fp, 8)`); when the function
+pointer's conversion is inside another, as `(void *)fp` as the source
+is, which the frontend converts again to `const void *`, the inner cast
+gets its own J.5.7 message, without the suggestion (a copy of a function pointer object's bytes through `unsigned char`
+storage is another matter, docs/C-SEMANTICS.md, *Pointers through
+bytes*: `c17-152` for a partly overwritten representation, `c17-157`
+for a whole copy's provenance). `Typed`
+refuses it too (the operand's conversion needs an object pointer), so
+the intake refuses it first. F3a also refused a function pointer as a
+variadic argument (`sink(1, f)` for an `int sink(int n, ...)`,
+`Slice.checkVaArgs`); fn-ptr F3b-i admits that, with function-pointer
+parameters and results.
+
+**Refused since fn-ptr F3b-ii: function types naming twin structures
+or unions** (decision-72 case 2). F3b-ii admits function-pointer types
+whose signatures hold pointers to structures and unions, at any depth
+(`int (*)(struct S *)`; F3a and F3b-i refused them all). It refuses
+such a type (`slice.fnptr-twin`) only when an entry it names has a twin
+(`Slice.compTwin`) in the unit (`Slice.checkTwins`), or in another unit
+of the link that the link check does not find compatible with it
+(`CLinkCheck.twinUnitsOK`): another structure or union of one tag and
+kind, whatever its members, or, untagged, one with the same member
+names, offsets and bit-field layouts, sizes and member types not
+compared (`C.CompMatch` asks for one size where C17 6.2.7p1 does not:
+a flexible array member against `char d[8]`). That is a coarse
+over-approximation of the pairs another unit's single type may be
+compatible with: `ldiv_t`- and `lldiv_t`-shaped untagged pairs are refused
+though no type is compatible with both, and two units' differing
+`struct S`, both named in function types, though no third unit declares
+`struct S` incomplete.
 
 **Refused for missing capabilities** (PR #978): a frozen AST document
 that does not declare every capability of the pinned encoding

@@ -125,10 +125,33 @@ placement where the precondition fails, never applies. -/
 class _root_.VerifiedCC.C.EnvSpec.PreTrue (E : EnvSpec) : Prop where
   pre : ∀ sym std log args sv, (E.contract sym).pre std log args sv
 
+/-- **The precondition of every ready external call holds** (the
+obligation replacing `EnvSpec.PreTrue`, docs/design/TRACKER-THEOREMS.md
+section 12, PR 4): for every ready call redex of `r` whose designator
+is a function block of the environment, at every outcome of passing and
+sharing its arguments (`ToAbiList`, `Mem.ExposeClosure`), the callee's
+contract's precondition holds of the memory the call hands over. It
+quantifies over more candidates than `Step.callPreUB` applies to (a
+dead block, say), and implies the precondition in each case that
+applies: so `Step.callPreUB` has no step from `r`, whichever ready call
+and placement a step would take. -/
+def PreOK (L : Linked) (E : EnvSpec) (log : List Event) (r : RExpr) (a : Act) (m : Mem) : Prop :=
+  ∀ fn args fty gen ty kids e' p vs fps b blk sym m₁ abis m₂,
+    Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 → m.blocks b = some blk →
+    blk.kind = .function none sym →
+    ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
+    m₁.ExposeClosure vs m₂ →
+    (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView
+
+theorem PreOK.of_preTrue {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r : RExpr} {a : Act} {m : Mem} :
+    PreOK L E log r a m :=
+  fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => EnvSpec.PreTrue.pre _ _ _ _ _
+
 /-- `step_calls` for redexes inert or at a call node whatever its operands
 (`CallAt`, a pending store among them allowed). -/
-theorem step_callsA {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
-    {stk : List Frame} {m : Mem}
+theorem step_callsAP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} (hpre : PreOK L E log r a m)
     (hp : ∀ r₀ x r', Plug r r₀ x r' → Inert L a m r₀ ∨ CallAt r₀)
     (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → Inert L a m r₀ ∨ CallAt r₀)
     (hnc : ¬ ExprConflict r) (hd : r.done = none) (hc : NotAsm c)
@@ -155,7 +178,9 @@ theorem step_callsA {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r
     · exact absurd hr hcn.notRed
   case call => exact .inr ‹_›
   all_goals exfalso
-  case callPreUB => exact ‹¬ (E.contract _).pre _ _ _ _› (EnvSpec.PreTrue.pre _ _ _ _ _)
+  case callPreUB =>
+    exact ‹¬ (E.contract _).pre _ _ _ _› (hpre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹valsOf _ = _›
+      ‹Mem.norm _ _ = _› ‹Mem.blocks _ _ = some _› ‹Block.kind _ = _› ‹ToAbiList _ _ _ _ _ _ _› ‹Mem.ExposeClosure _ _ _›)
   case callUB =>
     exact ‹¬ ∃ _ _, CallStep _ _ _ _ _ _ _ _ _ _ _› (hcs _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹∀ k ∈ _, _›
       ‹RExpr.rmwOpen _ = false›)
@@ -187,6 +212,19 @@ theorem step_callsA {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r
   case volRMW => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _›)
   case volRMWReadConflictUB => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _›)
   case volRMWUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVolRMWRedex ‹VolRMWRedex _ _›) (·.notVolRMWRedex ‹VolRMWRedex _ _›)
+/-- `step_callsAP` where every precondition holds (`EnvSpec.PreTrue`). -/
+theorem step_callsA {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont}
+    {a : Act} {stk : List Frame} {m : Mem}
+    (hp : ∀ r₀ x r', Plug r r₀ x r' → Inert L a m r₀ ∨ CallAt r₀)
+    (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → Inert L a m r₀ ∨ CallAt r₀)
+    (hnc : ¬ ExprConflict r) (hd : r.done = none) (hc : NotAsm c)
+    (hcs : ∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
+      (∀ k ∈ kids, k.done.isSome) → r.rmwOpen = false → ∃ l s, CallStep L E log r c k a stk m l s)
+    {l : Option Event} {s : State} (hs : Step L E log (.expr r c k a stk m) l s) :
+    (l = none ∧ ∃ r₀ x r' m', Plug r r₀ x r' ∧ Inert L a m r₀ ∧ Red ⟨L, a⟩ r₀ m x m' ∧ s = .expr r' c k a stk m') ∨
+      CallStep L E log r c k a stk m l s :=
+  step_callsAP .of_preTrue hp hpr hnc hd hc hcs hs
+
 /-- **The steps of an expression whose every redex is inert or a call**:
 an ordinary `Red` step at an inert redex, or a call (`CallStep`). The
 premise `hcs` gives, for a ready call node, a `CallStep` of the whole
@@ -206,6 +244,21 @@ theorem step_calls {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r 
       CallStep L E log r c k a stk m l s :=
   step_callsA (fun _ _ _ h => (hp _ _ _ h).imp id (·.toAt)) (fun _ _ _ h => (hpr _ _ _ h).imp id (·.toAt)) hnc hd hc
     hcs hs
+
+/-- `step_calls` with the preconditions of the ready calls proved
+(`PreOK`) in place of `EnvSpec.PreTrue`. -/
+theorem step_callsP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} (hpre : PreOK L E log r a m)
+    (hp : ∀ r₀ x r', Plug r r₀ x r' → InertOrCall L a m r₀)
+    (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → InertOrCall L a m r₀)
+    (hnc : ¬ ExprConflict r) (hd : r.done = none) (hc : NotAsm c)
+    (hcs : ∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
+      (∀ k ∈ kids, k.done.isSome) → r.rmwOpen = false → ∃ l s, CallStep L E log r c k a stk m l s)
+    {l : Option Event} {s : State} (hs : Step L E log (.expr r c k a stk m) l s) :
+    (l = none ∧ ∃ r₀ x r' m', Plug r r₀ x r' ∧ Inert L a m r₀ ∧ Red ⟨L, a⟩ r₀ m x m' ∧ s = .expr r' c k a stk m') ∨
+      CallStep L E log r c k a stk m l s :=
+  step_callsAP hpre (fun _ _ _ h => (hp _ _ _ h).imp id (·.toAt)) (fun _ _ _ h => (hpr _ _ _ h).imp id (·.toAt))
+    hnc hd hc hcs hs
 
 /-- The callee of every ready call in `r` is a non-variadic definition of
 the units with no volatile parameter. -/

@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Crc32.Spec
-import TrackerTheorems.Crc32.Output
+import TrackerTheorems.Crc32.Model
 import TrackerTheorems.Logic.InitStatic
 import TrackerTheorems.Logic.HexLoop
 

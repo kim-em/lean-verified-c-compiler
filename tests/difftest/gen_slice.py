@@ -12,10 +12,8 @@ and calls back from it into named functions of the unit. They never use
 `for`, `do`, `break`, `continue`, `switch`, `goto`, any type other than
 `int`, `int *`, `int [N]` and `void` (as a return type), function
 pointers, casts, pointer subtraction, string, character or floating
-literals, or varargs. (The opt-in feature `fnptr` adds function pointers:
-the lexical check refuses them all, and the real slice check refuses a
-function-pointer parameter, `dt_apply`'s, until fn-ptr F3b, and admits
-function-pointer locals called indirectly since F3a; `loops` adds `do`,
+literals, or varargs. (The opt-in feature `fnptr` adds function pointers,
+in the slice since fn-ptr F3b-i; `loops` adds `do`,
 `for`, `break` and `continue`, `switch` adds `switch` statements,
 `goto` adds labels and `goto`, `bits` GCC's byte swaps and bit
 counts, `memcpy` `__builtin_memcpy` of a literal size, `const` `const`
@@ -31,7 +29,8 @@ observation (its standard output and exit status), by construction:
     to operands masked to a range where it cannot overflow;
   - division and shifts have guarded or constant operands;
   - every variable is initialised at its declaration;
-  - pointers only ever point to live `int` objects: a pointer variable
+  - object pointers only ever point to live `int` objects (with
+    +fnptr, a function pointer designates a function, 6.3.2.1p4): a pointer variable
     never holds the address of an object whose lifetime is shorter than
     its own scope, global pointers only hold addresses of globals, and
     functions return only addresses of globals;
@@ -73,7 +72,7 @@ INT_MIN = -2147483648
 
 # Feature name -> (default on?, description).
 FEATURES = {
-    "fnptr": (False, "pointers to functions of type int (*)(int, int) (outside the lexical first slice; the real intake admits them since fn-ptr F3a, but not a function-pointer parameter such as dt_apply's until F3b)"),
+    "fnptr": (False, "pointers to functions of type int (*)(int, int), parameters included (fn-ptr F3b-i)"),
     "callback": (True, "calls from the environment back into the unit's named dt_unit_cb"),
     "ptrinit": (True, "global pointers initialised with addresses"),
     "void": (True, "functions returning void"),

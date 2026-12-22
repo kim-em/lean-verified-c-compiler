@@ -40,8 +40,8 @@ import Driver.CLinkCheck
 * `arity_address_premise` (issue #1076): the same, for an `f` the unit
   refers to only by address, by a discarded `(void)&f` (C17 6.3.2.2p1,
   6.8.3p2; 6.9p5) or by a stored `&f`: `f` stays a foreign symbol of the
-  units, and no metadata is refused; the compiler refuses both units
-  (`slice.type`: a pointer to a function is outside the slice).
+  units, and no metadata is refused; both compile, and only the stored
+  `&f` leaves a mention of `f` in the emitted components.
 * `loser_labels_premise` (issue #1076): `ForeignFor.defLabels` reads the
   regular rows before erasure: a losing weak `x` with no label of its own
   is refused beside a labelled strong winner, and fits with its label.
@@ -582,15 +582,15 @@ open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 (`ForeignFor.hasArity`): `f` stays a foreign symbol of the units, from
 the source, with the earlier foreign common request kept; no metadata
 is refused, arity zero fits, arity seven is refused. The premise reads
-the source, so the discarded `(void)&f` counts as a reference. Neither
-unit compiles today: `&f` has a pointer-to-function type, outside the
-slice, so `compileObj` refuses both (a `slice.type` reason, with a
-`slice.expr` one), and there is no emitted object whose mentions could
-differ from the source's. The refusal's reason ids are checked as
-listed, multiplicity included: `slice.expr` then `slice.type` for each. -/
+the source, so the discarded `(void)&f` counts as a reference. Both
+units compile (fn-ptr F3b-i, #782, admits `&f`), and the emitted
+objects differ from the source: the discarded `(void)&f` leaves no
+mention of `f` in the placed components (`Component.mentions`), the
+stored `&f` leaves one, the address word of `fp`'s initialiser
+(settled items 32, 46). -/
 theorem arity_address_premise : True := by
   run_tac do
-    for (s, ids) in [(srcVoidAddrF, ["slice.expr", "slice.type"]), (srcStoreAddrF, ["slice.expr", "slice.type"])] do
+    for (s, mentioned) in [(srcVoidAddrF, false), (srcStoreAddrF, true)] do
       let p ← match IR.Lc.LowerTests.parse s with
         | .ok p => pure p
         | .error e => throw (.error .missing s!"{e}")
@@ -599,11 +599,12 @@ theorem arity_address_premise : True := by
       expectEq (decide (ForeignFor units (commonThenFn none) [] "__vcc_env_ret")) false
       expectEq (decide (ForeignFor units (commonThenFn (some 7)) [] "__vcc_env_ret")) false
       expectEq (decide (ForeignFor units (commonThenFn (some 0)) [] "__vcc_env_ret")) true
-      -- Owed (settled items 32, 46): the first change to admit taking a foreign function's address (expected #859) replaces this with the emitted `Component.mentions` check (`f` absent for `(void)&f`, present for a stored `&f`).
+      -- The emitted check owed by settled items 32 and 46, now that #782 admits `&f`.
       match compileObj opts p with
-      | .error (.rejected rs) => expectEq (rs.toList.map (·.id)) ids
-      | .error e => throw (.error .missing s!"compileObj fails otherwise: {reprStr e}")
-      | .ok _ => throw (.error .missing "compileObj accepts a unit taking a function's address")
+      | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
+      | .ok o =>
+        let ms := (placedComps [o] (basesFor [o])).flatMap Link.Component.mentions
+        expectEq (ms.contains "f") mentioned
   trivial
 
 /-! ### A losing regular row, before erasure (issue #1076) -/

@@ -80,9 +80,9 @@ theorem strInitBytes_split (w : Nat) (units : Array Nat) {count n : Nat} (h : co
   rw [List.range_add, List.map_append, List.flatMap_append, show count + d - count = d by omega]
   congr 1
   · have : ∀ l : List Nat, (∀ j ∈ l, j < count) →
-        List.flatMap (fun u : Nat => (C.bytesOfInt w (u : Int)).map VerifiedCC.Spike.AByte.int)
+        List.flatMap (fun u : Nat => (C.bytesOfInt w (u : Int)).map VerifiedCC.C.AByte.int)
           (l.map fun j => if j < count then units.getD j 0 else 0) =
-        (l.flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)).map VerifiedCC.Spike.AByte.int := by
+        (l.flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)).map VerifiedCC.C.AByte.int := by
       intro l hl
       induction l with
       | nil => rfl
@@ -300,10 +300,11 @@ theorem zeroH (hS : SettingAt fl ps us) : ZeroHAt fl ps us E :=
 
 /-- **The statements' steps**, from `ExprFactsAt fl`, `SettingAt fl` and the step lemmas
 of calls; the initialisation premises come from `zeroH`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem stmtFacts_stmt_of_call (F : ExprFactsAt fl)
     (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E) :
     ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
-      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl ps (.stmt s k a stk m) →
+      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl false ps (.stmt s k a stk m) →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt F hcall fun hS => zeroH hS
 

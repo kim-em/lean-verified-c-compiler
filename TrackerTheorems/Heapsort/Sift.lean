@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Heapsort.SiftFrame
 import TrackerTheorems.Logic.Internal
-import TrackerTheorems.Heapsort.Heap
+import TrackerTheorems.Heapsort.Math
 import TrackerTheorems.Heapsort.SiftCall
 
 /-!
@@ -87,7 +87,8 @@ theorem sift_tail (hL : SiftLink L u bs bh) {m : Mem} (hB : SBase m bh) {n : Nat
     · simp only [Cont.scopes, hK]; exact (hP.ret hB).2
   · -- the exchange
     have hk' : ¬ (a (child a i n)).1 ≤ (a i).1 := fun h => by simp [h] at h0
-    refine exec_swapRecs hX (hP.heap hB) siftIAct_t (hA'.declVol (by simp)) (by bomega) (slotAt_of_cellAt hP.ct)
+    refine exec_swapRecs hX (hP.heap hB) siftIAct_t (hA'.declVol (by simp))
+      (fun _ => by simp only [arrNoVol, namedObj, lvT, hA'.lv_eq (x := "t") (by simp)]; rfl) (by bomega) (slotAt_of_cellAt hP.ct)
       hi5 hc5 hic (fun M' hS => ?_) (fun M' hS => ?_) (fun M' hS => ?_) (fun M' hS => ?_) ?_
     · rw [pureVal_rdLocal_sameBut hS hA'.i (by bomega) (by bomega)]
       exact pureVal_rdI hT hA' (.inl rfl) hA'.i hP.ci _ _
