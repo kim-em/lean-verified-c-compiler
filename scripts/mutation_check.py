@@ -8372,7 +8372,7 @@ EVAL_EXEMPT = {
     ("tests/lean/LogicTests.lean", 1373, "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
-    ("tests/lean/VolsTests.lean", 124, "run_cmd do"):
+    ("tests/lean/VolsTests.lean", 150, "run_cmd do"):
         "walks the constants the chain's volatile-range facts and the negative controls reach, and throws if a "
         "positive check fails or a negative control is not refused for its expected reason; adds no declaration",
 }
@@ -24138,6 +24138,27 @@ MUTATIONS += [
          hunks=[("  | .compoundLit .. | .stmtExpr .. | .bitField .. | .vlaSizeof ..",
                  "  | .compoundLit .. | .stmtExpr .. | .vlaSizeof ..")],
          test=(UNION_ADMIT_TESTS, "ua_covered")),
+]
+
+# --- ledger 195 T a: the loader's writes ---
+C_TESTS_LOADER = "VerifiedCC/C/SemTestsLoader.lean"
+MUTATIONS += [
+    dict(id="loader-write-after-handoff",
+         what="EnvOps.loaderWrite: the loader may write its objects after the handoff",
+         file="VerifiedCCSpec/C/Env.lean",
+         hunks=[("  | loaderWrite {m m' s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →\n"
+                 "      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →\n"
+                 "      EnvOps A",
+                 "  | loaderWrite {m m' s off v ops b blk} : m.blocks b = some blk →\n"
+                 "      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →\n"
+                 "      EnvOps A")],
+         test=(C_TESTS_LOADER, "loader_write_after_handoff")),
+    dict(id="handoff-without-loader",
+         what="EnvOps.handoff: a link with no loader data objects may hand off",
+         file="VerifiedCCSpec/C/Env.lean",
+         hunks=[("  | handoff {m m' ops} : m.loaderOn = true → m.handedOff = false → EnvOps A",
+                 "  | handoff {m m' ops} : m.handedOff = false → EnvOps A")],
+         test=(C_TESTS_LOADER, "handoff_without_list_bad")),
 ]
 
 if __name__ == "__main__":

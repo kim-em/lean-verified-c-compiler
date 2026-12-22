@@ -230,6 +230,10 @@ structure BlockFacts (S : Linked) : Prop where
   pow2 : ∀ s ∈ S.syms, ∀ d ∈ S.objDecls s, Pow2 d.2.align
   complete : ∀ s ∈ S.syms, S.objDecls s ≠ [] → ∃ d ∈ S.objDecls s, ∃ n,
     C.objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n ∧ 0 < n
+  /-- The link lists no loader data objects (`Linked.loaderObjs`), so the
+  environment performs neither loader operation (`EnvOp.loaderWrite`,
+  `EnvOp.handoff`); its ordinary writes keep their own rules. -/
+  noLoader : S.loaderObjs = []
 
 theorem findSome_spec {α β : Type} {f : α → Option β} : ∀ {l : List α} {b : β}, l.findSome? f = some b →
     ∃ a ∈ l, f a = some b
@@ -384,6 +388,8 @@ theorem blockFor_died : (blockFor S FL f₀ sh s).died = none := by
 theorem blockFor_regLike : (blockFor S FL f₀ sh s).regLike = false := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_eff : (blockFor S FL f₀ sh s).eff = fun _ => none := by
+  unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
+theorem blockFor_loaderData : (blockFor S FL f₀ sh s).loaderData = none := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_key (sh' : Bool) : key (blockFor S FL f₀ sh s) = key (blockFor S FL f₀ sh' s) := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
@@ -589,7 +595,13 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     fun _ _ hb => by
       rcases blockAt_cases (startMem_blocks hb) with ⟨_, -, -, rfl⟩ | ⟨_, -, -, -, rfl⟩
       · exact blockFor_eff
-      · rfl⟩, ⟨rfl, ?_, ?_⟩⟩
+      · rfl,
+    fun b _ hb => by
+      rw [Linked.loaderDataOf_nil hB.noLoader b]
+      rcases blockAt_cases (startMem_blocks hb) with ⟨_, -, -, rfl⟩ | ⟨_, -, -, -, rfl⟩
+      · exact blockFor_loaderData
+      · rfl,
+    rfl, by rw [hB.noLoader]; rfl⟩, ⟨rfl, ?_, ?_⟩⟩
   · intro b s hs
     refine ⟨_, by simp only [startMem, startMem₀, blockAt, hs]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩
@@ -718,8 +730,10 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
     (hpow : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList, Pow2 g.align)
     (hpos : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList,
       (g.status != .declaration || (usedSyms P).contains g.symbol) = true →
-      (C.objSize S.target P.composites P.enums g.type.ty).any (0 < ·) = true) : BlockFacts S where
+      (C.objSize S.target P.composites P.enums g.type.ty).any (0 < ·) = true) (hlo : S.loaderObjs = [] := by rfl) :
+    BlockFacts S where
   wf := hwf
+  noLoader := hlo
   pow2 s _ d hd := by
     obtain ⟨P, hP, hg, -⟩ := mem_objDecls_iff hd
     exact hpow _ P hP _ hg

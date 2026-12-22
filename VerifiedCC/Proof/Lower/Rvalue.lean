@@ -285,6 +285,7 @@ theorem node_builtin {nm : String} {fe : Bool} {ty : QualType} {b e} (ih : IH X 
   rw [hke] at hb
   obtain ⟨hs, hw, hr⟩ := bitBuiltinOk_spec hb
   rw [rvalueNode]
+  all_goals try (rintro rfl; simp [BitOps.widthOf] at hw; done)
   refine Succ.bindVal (ih he) hke fun v hv => ?_
   refine Succ.bind (succ_asInt hv) fun ⟨w, s, x⟩ ⟨hw', hs'⟩ => ?_
   simp only at hw' hs'

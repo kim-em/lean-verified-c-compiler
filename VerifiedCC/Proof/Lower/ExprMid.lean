@@ -69,7 +69,7 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
   | instr hs =>
     rcases hstep.1 _ _ hs with ⟨hr, hH'⟩ | ⟨hr, v, fp, mC', hred, hmC, hv, hrb, hle, hag⟩ | hwr
     · refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by omega⟩, .inl ?_⟩)
-      refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok⟩ hX hV (.inr ⟨n, rest ++ tail₀, r, n', tail,
+      refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok, hA.va⟩ hX hV (.inr ⟨n, rest ++ tail₀, r, n', tail,
         ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hE ▸ hH', hctx⟩, hcfg, ?_⟩) (Nat.le_refl _) hstk hdc
       rw [hcfg2]; exact hfull
     · subst hr
@@ -78,7 +78,7 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
       rcases hs₁.plus (E := E) (c := c) (k := k) (stk := stk) (log := log) with
         hp | hb
       · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
-        refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok⟩ hX hV (.inl ⟨.inl ⟨n, [] ++ tail₀, r, n', tail, hmr, by rw [hcfg], ?_⟩, hmC⟩)
+        refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok, hA.va⟩ hX hV (.inl ⟨.inl ⟨n, [] ++ tail₀, r, n', tail, hmr, by rw [hcfg], ?_⟩, hmC⟩)
           (Nat.le_refl _) hstk hdc
         rw [hcfg2]; exact hfull
       · exact .inl (.inl hb)

@@ -228,6 +228,8 @@ structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
   LT : L.target = Target.x86_64_linux
   /-- The unit's enum table is the lowered program's. -/
   enums : L.enums a.unit = X.P.enums
+  /-- The lowered context's variadic frame is the C activation's. -/
+  va : G.va = a.va
   slot : ∀ x s, X.slotOf x = some s → G.slot s = a.locals x
   sym : ∀ g ln, C.declLinkage X.P g = some ln → G.sym (refOf g ln) = L.resolve a.unit g
   /-- A string literal of the unit, whose symbol it does not declare, is
@@ -755,6 +757,7 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .ptrAdd _ _ hx, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, _, .overflow .., hc, _, _ => by simp [Overflow.code] at hc
   | _, _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .vaStart .., hc, _, _ | _, _, _, _, _, _, .vaEnd .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .memcpyLen (e := e) (v := v) hv, _, hg, _ => by
     obtain ⟨hsl, h0, h1⟩ := memcpyLen_spec hv
     have hvr := memcpyLen_valR (G := G) (ρ := ρ) h0 h1
@@ -917,6 +920,7 @@ theorem MRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, _, .callVoid .., hc, _, _
   | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .vaStart .., hc, _, _ | _, _, _, _, _, _, .vaEnd .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .assignAgg .., hc, _, _ | _, _, _, _, _, _, .assignAggOp .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .fltConv .., hc, _, _ | _, _, _, _, _, _, .fneg .., hc, _, _
   | _, _, _, _, _, _, .farith .., hc, _, _ | _, _, _, _, _, _, .fcmp .., hc, _, _

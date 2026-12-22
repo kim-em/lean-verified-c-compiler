@@ -21,11 +21,17 @@ among the units' symbols (`startSize_of`; a string literal's,
 global's, `lit_ne_symOf`). Every byte of its startup block is then
 volatile (`volHit_initBlock`, `Block.VolBits`): the block has the type of
 a complete declaration of the symbol (the definition's, or for an object
-no unit defines one of the declarations'), which has a volatile part as
-`g`'s does (`hasVolatile_of_compat`), so every bit of its bytes is
-volatile where the type is covered (`VolWhole.volatileAt_of_coversB`). That coverage is a
-hypothesis (`VolsCovered`), not proved here: the composition point
-discharges it (`volsCovered`).
+no unit defines one of the declarations'), of the block's size, and
+every bit of it is volatile when the symbol's declarations are volatile
+throughout (`VolsCoveredAt`). That is a hypothesis of `vols_correspond`
+(`VolsCovered`), discharged at the composition point (`volsCovered`):
+the lowering admits only volatile globals of the shape
+`Compile.volScopeB` accepts (non-enumerated integer (`.int`) and
+pointer scalars, and arrays of fixed length of them; `Proof.Iface.global_volScope`), every declaration
+compatible with one of those has a volatile part
+(`hasVolatile_of_compat`), and one that has a size (`C.typedSize`) has
+the same size and a volatile leaf at every bit
+(`volsCoveredAt_of_volScope`).
 -/
 
 -- The chain is generic in the schedule: no proof here may unfold it.
@@ -37,38 +43,48 @@ variable {prof : VerifiedCC.Target.Link.Profile}
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem VerifiedCC.Target VerifiedCC.IR VerifiedCC.Compile
   VerifiedCC.Compile.Lower VerifiedCC.Backend
-open VerifiedCC.Proof.Lower.VolWhole (hasVolatile_of_compat volatileAt_of_coversB)
+open VerifiedCC.Proof.Lower.VolWhole (hasVolatile_of_compat)
 
-/-- **The startup block of an object declared with a volatile part is
-volatile throughout**: in a well-formed link (`C.Linked.WF`, whose
-`sameObjType` makes the declarations of one object compatible, C17
-6.2.7p2, so the declaration whose type the block has is volatile where
-`g` is), for a declaration `(u, g)` of the symbol `s` whose type has a
-volatile part (`C.hasVolatile`), every byte of the startup block of `s`
-(`C.InitBlock`) is a volatile byte (`Block.VolBits`), when every complete
-declaration of `s` with a volatile part has a leaf at every bit of its
-bytes (`hcov`, `Compile.coversB`). Without that, a byte with no leaf is
-not volatile: a volatile union whose members are all unnamed bit-fields,
-or one with no members (6.7.2.1p8 leaves both undefined), has none. -/
+/-- The object type of the declaration `d` (its type in its unit's
+tables): the type a startup block of the declaration's type has
+(`C.Linked.declTy`). -/
+def declObj (S : C.Linked) (d : Nat × GlobalVar) : C.ObjType :=
+  ⟨S.target, d.1, S.comps d.1, S.enums d.1, d.2.type⟩
+
+/-- **The declarations of `s` are volatile throughout**: every
+declaration of the object `s` that has a size (`C.typedSize`, in its
+unit's tables) has a size `n` that some declaration's `C.objSize` also
+gives, and every bit of its `n` bytes is volatile (`C.VolatileAt`, at
+the declaration's type in its unit's tables). The size witness is what
+ties `n` to a startup block's size (`volHit_initBlock`): a block of an
+object no unit defines (`InitBlock.objEnv`) has the size of every
+declaration `objSize` sizes, so `n`; a block of a definition has the
+definition's own `objSize`, which is its `typedSize`. -/
+def VolsCoveredAt (S : C.Linked) (s : C.Sym) : Prop :=
+  ∀ d ∈ S.objDecls s, (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome = true →
+    ∃ n, C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n ∧
+      (∃ d' ∈ S.objDecls s, C.objSize S.target (S.comps d'.1) (S.enums d'.1) d'.2.type.ty = some n) ∧
+      ∀ j < n, ∀ k < 8,
+        C.VolatileAt (declObj S d) n j k
+
+/-- **The startup block of an object whose declarations are volatile
+throughout is volatile throughout**: in a well-formed link
+(`C.Linked.WF`), every byte of the startup block of `s` (`C.InitBlock`)
+is a volatile byte (`Block.VolBits`), when `s` is an object (`hd`) whose
+declarations are volatile throughout (`VolsCoveredAt`): the block has the type of one of
+them (the definition's, or for an object no unit defines one of the
+declarations' that has a size), of the block's size. -/
 theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.syms) {blk : C.Block}
-    (hib : C.InitBlock S s blk) {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ S.objDecls s)
-    (hv : C.hasVolatile g.type = true)
-    (hcov : ∀ d ∈ S.objDecls s, C.hasVolatile d.2.type = true →
-      (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome = true →
-      coversB S.target (S.comps d.1) (S.enums d.1) constCoverFuel d.2.type = true)
-    {i : Nat} (hi : i < blk.size) : blk.VolBits i 1 (fun _ => 255) := by
+    (hib : C.InitBlock S s blk) {d₀ : Nat × GlobalVar} (hd : d₀ ∈ S.objDecls s) (hcov : VolsCoveredAt S s) {i : Nat} (hi : i < blk.size) :
+    blk.VolBits i 1 (fun _ => 255) := by
   have hfun : S.funDecls s = [] := by
     rcases hwf.oneKind s hs with h | h
     · rw [h] at hd; cases hd
     · exact h
   -- The declaration whose type the block has, of the block's size.
-  obtain ⟨d, hdd, hty, hcd, hsz⟩ : ∃ d ∈ S.objDecls s, blk.ty = S.declTy d.1 d.2.type ∧
-      coversB S.target (S.comps d.1) (S.enums d.1) constCoverFuel d.2.type = true ∧
-      C.objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some blk.size := by
-    have hvol : ∀ d ∈ S.objDecls s, C.hasVolatile d.2.type = true := fun d hd' => by
-      obtain ⟨hcvr, R, -, -, hty⟩ := hwf.sameObjType s hs (u, g) hd d hd'
-      have hq := congrArg Quals.volatile hcvr
-      exact hasVolatile_of_compat hq hty hv
+  obtain ⟨d, -, hty, hva⟩ : ∃ d ∈ S.objDecls s, blk.ty = S.declTy d.1 d.2.type ∧
+      ∀ j < blk.size, ∀ k < 8,
+        C.VolatileAt (declObj S d) blk.size j k := by
     cases hib with
     | fnUnit hd' =>
       unfold C.Linked.funDefs at hd'
@@ -76,49 +92,87 @@ theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.s
     | fnEnv hdecl => exact absurd hfun hdecl
     | @objUnit u₀ g₀ n₀ bs _ hd₀ hsz _ hsize _ _ _ _ hty =>
       have hdef : (u₀, g₀) ∈ S.objDecls s := (C.Linked.mem_objDefs (hd₀ ▸ List.mem_singleton_self _)).1
-      refine ⟨_, hdef, hty, hcov _ hdef (hvol _ hdef) ?_, hsize ▸ hsz⟩
-      rw [Proof.CStep.typedSize_of_objSize _ hsz]; rfl
+      have hts := Proof.CStep.typedSize_of_objSize (es := S.enums u₀) _ (hsize ▸ hsz)
+      obtain ⟨n, hn, -, hva⟩ := hcov _ hdef (by rw [hts]; rfl)
+      rw [hts] at hn; cases hn
+      exact ⟨_, hdef, hty, hva⟩
     | objEnv _ _ hsizes _ _ _ _ _ hty =>
       obtain ⟨d, hdd, hty, hts⟩ := hty
-      have hcd := hcov d hdd (hvol d hdd) hts
-      obtain ⟨sz, hsz⟩ := Proof.CStep.objSize_of_coversB _ _ hcd
-      exact ⟨d, hdd, hty, hcd, (hsizes d hdd sz hsz) ▸ hsz⟩
-  have hvd : C.hasVolatile d.2.type = true := by
-    obtain ⟨hcvr, R, -, -, hty⟩ := hwf.sameObjType s hs (u, g) hd d hdd
-    have hq := congrArg Quals.volatile hcvr
-    exact hasVolatile_of_compat hq hty hv
+      obtain ⟨n, -, ⟨d', hd', hn'⟩, hva⟩ := hcov d hdd hts
+      have := hsizes d' hd' n hn'
+      subst this
+      exact ⟨d, hdd, hty, hva⟩
   refine ⟨i, 0, Nat.le_refl _, by omega, by simp, ?_⟩
   unfold C.Block.VolatileAt
   rw [hty]
-  exact ⟨hi, volatileAt_of_coversB hvd hcd hsz hi (by decide)⟩
+  exact ⟨hi, hva i hi 0 (by decide)⟩
+
+/-- **The declarations of an admitted volatile object are volatile
+throughout**: in a well-formed link, for a declaration `(u, g)` of `s`
+whose type has a volatile part (`C.hasVolatile`) and is one the lowering
+admits (`Compile.volScopeB`: non-enumerated integer (`.int`) and pointer
+scalars and arrays of fixed length of them), every declaration of `s` is compatible with it
+(`Linked.WF.sameObjType`, C17 6.2.7p2), so has a volatile part
+(`hasVolatile_of_compat`) and, when it has a size, `g`'s size
+(`Proof.Lower.VolWhole.typedSize_of_compat_volScope`), and every bit of its bytes is
+volatile (`VolWhole.volatileAt_of_volScope`). This holds whatever the
+other declarations' units are, an unused declaration included: the
+slice's type check of a global (`Slice.checkGlobal`) runs on every
+definition (`Slice.defsCheck`) but on a declaration that is not a
+definition only when its unit refers to it (`Slice.checkAt`),
+but `objDecls` lists it, `Linked.WF.sameObjType` compares it, and the
+startup block of an object no unit defines may have its type. -/
+theorem volsCoveredAt_of_volScope {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.syms)
+    {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ S.objDecls s) (hv : C.hasVolatile g.type = true)
+    (hsc : volScopeB constCoverFuel g.type = true) : VolsCoveredAt S s := by
+  intro d hdd hts
+  obtain ⟨hcvr, R, -, -, hc⟩ := hwf.sameObjType s hs (u, g) hd d hdd
+  have hE : ∀ e k, (S.enumRel u d.1).right e = some k →
+      C.typedSize S.target (S.comps d.1) (S.enums d.1) (.enum e) = some (S.target.intLayout k).size := by
+    intro e k he
+    simp only [C.Linked.enumRel, C.Linked.enumInt] at he
+    simp only [C.typedSize]
+    split at he
+    · rename_i i hi
+      rw [hi]
+      split at he
+      · cases he; simp [*]
+      · cases he
+    · cases he
+  have hn := Proof.Lower.VolWhole.typedSize_of_compat_volScope (cs' := S.comps u) (es' := S.enums u) hE constCoverFuel hsc hc hts
+  obtain ⟨n, hn'⟩ := Option.isSome_iff_exists.1 hts
+  refine ⟨n, hn', ⟨(u, g), hd, hn ▸ hn'⟩, fun j hj k hk => ?_⟩
+  have hq := congrArg Quals.volatile hcvr
+  exact Proof.Lower.VolWhole.volatileAt_of_volScope hsc hc (hasVolatile_of_compat hq hc hv) hn' hj hk
 
 /-- **Every volatile object the pipeline lowers is covered**: for a
 global `g` of unit `u` that the lowering keeps and lowers
-(`Lower.global`) with a volatile part (`C.hasVolatile`), every complete
-declaration of its symbol with a volatile part has a leaf at every bit of
-its bytes (`Compile.coversB`), so each of those bits is volatile
-(`volHit_initBlock`). The gap this closes: a volatile union whose members
-are all unnamed bit-fields, or one with no members (C17 6.7.2.1p8 leaves
-both undefined), has bytes with no leaf, so not volatile, while the
-layout marks its whole extent volatile; a lowering that accepts volatile
-globals (c-2b-ii) must refuse those, and its check gives this fact. Until
-then the lowering refuses every volatile global, and `volsCovered` gives
-it from that refusal at the composition point only. -/
+(`Lower.global`) with a volatile part (`C.hasVolatile`), the declarations
+of its symbol are volatile throughout (`VolsCoveredAt`), so every byte of
+its startup block is volatile (`volHit_initBlock`). The gap this closes:
+a volatile union whose members are all unnamed bit-fields (`union U {
+int : 3; }`, of size 1 in GCC's default x86-64 System V layout; C17
+6.7.2.1p8 leaves a member list with no named member undefined) has, in
+the model, bytes with no leaf (`C.Leaf`), so not volatile, while the layout marks its whole extent volatile;
+the lowering admits only the volatile objects `Compile.volScopeB`
+accepts (`Proof.Iface.global_volScope`), and every declaration
+compatible with one of those is volatile throughout
+(`volsCoveredAt_of_volScope`). -/
 def VolsCovered (units : List (Opts × Ast.Program)) : Prop :=
   ∀ (u : Nat) (P : Ast.Program) (g : GlobalVar) (y : Lc.Global), (units.map (·.2))[u]? = some P →
     g ∈ P.globals.toList → Proof.Iface.kept P g = true → Lower.global Target.x86_64_linux P.composites P.enums g = .ok y →
-    C.hasVolatile g.type = true →
-    ∀ d ∈ (srcOf .x86_64_linux units).objDecls (C.symOf u g.symbol g.linkage), C.hasVolatile d.2.type = true →
-      (C.typedSize (srcOf .x86_64_linux units).target ((srcOf .x86_64_linux units).comps d.1)
-        ((srcOf .x86_64_linux units).enums d.1) d.2.type.ty).isSome = true →
-      coversB (srcOf .x86_64_linux units).target ((srcOf .x86_64_linux units).comps d.1) ((srcOf .x86_64_linux units).enums d.1) constCoverFuel d.2.type = true
+    C.hasVolatile g.type = true → C.symOf u g.symbol g.linkage ∈ (srcOf .x86_64_linux units).syms →
+    VolsCoveredAt (srcOf .x86_64_linux units) (C.symOf u g.symbol g.linkage)
 
-/-- `VolsCovered` today, from the lowering's refusal of every volatile
-global (`Proof.Iface.global_noVol`): the one discharge c-2b-ii replaces. -/
-theorem volsCovered (units : List (Opts × Ast.Program)) : VolsCovered units :=
-  fun _ _ _ _ _ _ _ hgy hv => absurd hv (by rw [Proof.Iface.global_noVol hgy]; decide)
+/-- `VolsCovered`, from the shape of the volatile globals the lowering
+admits (`Proof.Iface.global_volScope`) and the link's compatible
+declarations (`volsCoveredAt_of_volScope`). -/
+theorem volsCovered {units : List (Opts × Ast.Program)} (hwf : (srcOf .x86_64_linux units).WF) :
+    VolsCovered units :=
+  fun _ _ _ _ hP hg _ hgy hv hs =>
+    volsCoveredAt_of_volScope hwf hs (Proof.Iface.mem_objDecls hP hg) hv (Proof.Iface.global_volScope hgy hv)
 
-/-- **The layout's volatile bytes are the startup blocks' volatile bytes**
+/-- **A volatile byte of the layout inside a startup block is a volatile byte of the block**
 (`Bridge.StartBlock`'s `vol`, so `Bridge.VolAt` at startup): for the
 pipeline's emitted units, linked and loaded with the units' interface,
 a byte of a volatile range inside the block of a static object of a
@@ -163,7 +217,7 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
     have hsize := startSize_of (os := units.map (·.1)) hl hwf s hs blk hib
     have he' := hsame _ hsize hi
     subst he'
-    exact volHit_initBlock hwf hs hib (Proof.Iface.mem_objDecls hP hg) hv (hcov u P g y hP hg hk hgy hv) hi
+    exact volHit_initBlock hwf hs hib (Proof.Iface.mem_objDecls hP hg) (hcov u P g y hP hg hk hgy hv hs) hi
   | none =>
     rw [Proof.Lower.statics_lit hsy] at hsb
     obtain ⟨x, hx', rfl⟩ := Option.map_eq_some_iff.1 hsb

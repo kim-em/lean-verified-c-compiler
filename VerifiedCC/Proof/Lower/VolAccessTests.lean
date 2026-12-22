@@ -736,6 +736,7 @@ theorem atom : AtomR ctxP Gp L ap where
   T := rfl
   LT := rfl
   enums := rfl
+  va := rfl
   slot x s h := by
     simp only [ctxP] at h
     split at h
