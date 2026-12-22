@@ -401,8 +401,12 @@ directory it is compiled in. At a debug level above 0 the record also
 keeps the debug prefix maps (`debugMaps`) and the compilation directory
 the debug sections name (`compDir`, `debugCompDir`: the physical working
 directory under the maps, so that value depends on the directory only
-as the maps leave it); at level 0 both are empty. -/
-def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String) : IO UnitRecord.Record := do
+as the maps leave it); at level 0 both are empty. `transTime` is the
+date and time of translation the intake had, when the unit names
+`__DATE__` or `__TIME__` (`Intake.transTime`), which the replay expands
+them with (`compileRecorded`). -/
+def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
+    (transTime : Option (String × String) := none) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""
   let cIncludePath := (← IO.getEnv "C_INCLUDE_PATH").getD ""
   let envRelative := relativeSearchPath cpath || relativeSearchPath cIncludePath
@@ -414,7 +418,8 @@ def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
          stackClash := o.codegen.stackClashProtection, level,
          debugLevel := o.codegen.debugLevel, dwarfVersion := if o.codegen.debugLines then o.codegen.dwarfVersionOf else 0,
          debugMaps := o.codegen.debugPrefixMap, compDir := if o.codegen.debugLines then debugCompDir o else "",
-         cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         cppArgs := o.cppArgs.toList, cpath, cIncludePath,
+         transDate := (transTime.map (·.1)).getD "", transTime := (transTime.map (·.2)).getD "" }
 
 /-- Write `bytes` to the file `path` (created, or truncated), flushed
 before it returns, so that a write the file system refuses only at the
@@ -701,7 +706,11 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
   withReplayCpp scratch r fun fo => do
     -- A replay, not a fresh compile: the #984 intake check is not run
     -- (`frontendSliceFull`'s `fresh`); the object gate is the compile's.
-    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) with
+    -- With the compile's date and time of translation, when its record
+    -- has them (`Record.transDate`), so that `__DATE__` and `__TIME__`
+    -- expand as they did there.
+    let transTime := if r.transDate.isEmpty then none else some (r.transDate, r.transTime)
+    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) (transTime := transTime) with
     | .error e => return .error e
     | .ok p =>
       -- The dynamic-allocation gate, under the recorded setting.

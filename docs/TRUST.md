@@ -3463,7 +3463,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-8`) and the AST record carry the visibility, and the
+  (`vcc-unit-9`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 **A foreign component's external names** (`Component.extSyms`). A
@@ -5154,7 +5154,7 @@ for the symbols `C.SymAddr` names there.
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-8`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-9`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

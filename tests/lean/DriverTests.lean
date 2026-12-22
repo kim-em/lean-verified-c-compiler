@@ -4273,14 +4273,39 @@ theorem unit_records : True := by
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate (({ sampleRecord with stackClash := true }.encode.splitOn "\x00").eraseIdx 11))).toOption.isNone) true
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 11))).toOption.isNone) true
   -- A format word this lean-cc does not know is another lean-cc's.
-  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-9" ++ (sampleRecord.encode.drop "vcc-unit-8".length).toString) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-9', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives another lean-cc compiled)")
+  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-10" ++ (sampleRecord.encode.drop "vcc-unit-9".length).toString) with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-10', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives another lean-cc compiled)")
+  -- The previous format, `vcc-unit-8`, which has no date and time of
+  -- translation, is refused by name, as it was written (its fields up to
+  -- the include-path variables, then the argument count), not decoded
+  -- with empty ones: no unit is replayed with a guessed translation time.
+  run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
+      String.join ((["vcc-unit-8", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
+        UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, "", "", "", "", r.cpath, r.cIncludePath,
+        toString r.cppArgs.length] ++ r.cppArgs ++ ["0"]).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-8', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
+  -- The date and time of translation (Q7 PR 6): read back, both empty by
+  -- default, and refused when only one is given or either is not as the
+  -- preprocessor spells it.
+  run_tac (expectEq ((UnitRecord.decode { sampleRecord with transDate := "\"Dec 22 2026\"", transTime := "\"21:15:00\"" }.encode).toOption.map
+    (fun r => (r.transDate, r.transTime))) (some ("\"Dec 22 2026\"", "\"21:15:00\"")))
+  run_tac (expectEq ((UnitRecord.decode { sampleRecord with transDate := "\"Jan  1 1970\"", transTime := "\"00:00:00\"" }.encode).toOption.isSome) true)
+  run_tac (expectEq ((UnitRecord.decode sampleRecord.encode).toOption.map (fun r => (r.transDate, r.transTime))) (some ("", "")))
+  run_tac (expectEq ([("\"Dec 22 2026\"", ""), ("", "\"21:15:00\""), ("Dec 22 2026", "\"21:15:00\""),
+      ("\"Dez 22 2026\"", "\"21:15:00\""), ("\"Dec 02 2026\"", "\"21:15:00\""), ("\"Dec 32 2026\"", "\"21:15:00\""),
+      ("\"Dec  0 2026\"", "\"21:15:00\""), ("\"Dec 22 26\"", "\"21:15:00\""), ("\"Dec 22 2026\"", "\"24:00:00\""),
+      ("\"Dec 22 2026\"", "\"21:15\""), ("\"Dec 22 2026\" x", "\"21:15:00\""), ("\"Dec 22 2026\"", "21:15:00")].map fun (d, t) =>
+    (UnitRecord.decode { sampleRecord with transDate := d, transTime := t }.encode).toOption.isNone)
+    (List.replicate 12 true))
+  -- `namesTranslationTime`: either name, anywhere in the bytes.
+  run_tac (expectEq (["__DATE__", "x__TIME__y", "__DATE", "__TIME_", "", "#define D __DA ## TE__"].map
+    (fun t => namesTranslationTime t.toUTF8)) [true, true, false, false, false, false])
   -- The previous format, `vcc-unit-6`, which has no debug field, is
   -- refused by name: no unit is replayed at a guessed debug level.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-6", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, "", "", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-6', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-6', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
   -- The debug field (D1b3a): read back, its absence (level 0) too, only
   -- `gL:V` with L 1 or 2 and V 2 to 5, and replayed (`replayDriverOptions`).
   run_tac (expectEq ((UnitRecord.decode { sampleRecord with debugLevel := 2, dwarfVersion := 4, compDir := "/w" }.encode).toOption.map
@@ -4329,9 +4354,9 @@ theorem unit_records : True := by
     [true, true, true])
   -- The previous format, `vcc-unit-7`, which has no compilation directory
   -- or maps, is refused by name.
-  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-8".length).toString) with
+  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-9".length).toString) with
     | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-7', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-7', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac (expectEq ((CUnit.replayDriverOptions { sampleRecord with debugLevel := 1, dwarfVersion := 4 }).codegen.debugLines,
     (CUnit.replayDriverOptions { sampleRecord with debugLevel := 1, dwarfVersion := 4 }).codegen.dwarfVersionOf,
     (CUnit.replayDriverOptions sampleRecord).codegen.debugLines) (true, 4, false))
@@ -4343,28 +4368,28 @@ theorem unit_records : True := by
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-5", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, "", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-5', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-5', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
   -- A record of an older format is named as one, however short (#187's
   -- second review).
   run_tac (expectEq (match UnitRecord.decode "vcc-unit-2\x00a.c\x00" with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
   -- An earlier format, `vcc-unit-3`, which has no level or visibility, is
   -- refused by name, not replayed at a guessed level.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-3", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         toString r.pie, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
   -- Both layouts that were `vcc-unit-4` (main's #469, the visibility and
   -- no level; this PR's before the merge, the level and no visibility),
   -- complete, are refused by name too: neither has a field guessed.
   run_tac (expectEq (match UnitRecord.decode (let r := { sampleRecord with hidden := true }
       String.join ((["vcc-unit-4", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, "hidden", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-4", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-8' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [] }).toOption.map (·.macros == frontendMacros ++ pieMacros 1 0)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 0)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0, pic := 2 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 2)) (some true)
@@ -5537,7 +5562,7 @@ def bitsEnumProg : Option LeanCFrontend.Ast.Program :=
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) (lvl : VerifiedCC.Compile.OptLevel := .O0) :
     Option Driver.AstRecord.Source := do
   let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
-  let ik : Driver.Intake := ⟨p, ∅, p, none⟩
+  let ik : Driver.Intake := ⟨p, ∅, p, none, none⟩
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm, false, lvl, false, []⟩
   let cg : Driver.Codegen := { optLevel := lvl }
   -- The unit document is the unit's canonical encoding (`AstRecord.toJson` checks it).

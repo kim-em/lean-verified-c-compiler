@@ -4,7 +4,7 @@ ld: GNU ld version 2.41-50.amzn2023.0.5
 objdump: GNU objdump version 2.41-50.amzn2023.0.5
 link: ld -m elf_x86_64 -static --emit-relocs -z noseparate-code -Map=map.txt start.o u.o -o image
 PIE link: ld -m elf_x86_64 -pie -dynamic-linker /lib64/ld-linux-x86-64.so.2 -z now --emit-relocs -z noseparate-code -Map=map.txt start.o u.o -o image
-sha256 of the image: d120b2f9d157d28691dc336b434eb3c1e18790c789ea335db2fc6b357b014186
+sha256 of the image: 45409c129e1d817adc6d3418bc265c2ebb4627ec9fa5a1574dd490febb9c7dd9
 size of the image: 5600 bytes
-sha256 of the PIE: 68c34af79e57be1a372c35f5b6d86048c46e30ab00fb85d28d46fbb1fec52220
+sha256 of the PIE: c803d3249eea15973fe61c7e4b11baf8ef64b8b9f5d4f187332f1c41d9a53c4c
 size of the PIE: 6136 bytes

@@ -292,6 +292,7 @@ def toJson (s : Source) : Except String Json := do
                       ("noWarnings", .bool n.noWarnings), ("pie", num n.pie), ("pic", num n.pic),
                       ("cppArgs", .arr (n.cppArgs.toArray.map .str)), ("cpath", .str n.cpath),
                       ("cIncludePath", .str n.cIncludePath), ("compDir", .str n.compDir),
+                      ("transDate", .str n.transDate), ("transTime", .str n.transTime),
                       ("reads", readsJson s.intake.reads)])])
 
 /-- The record's text: its JSON, then a newline. -/
@@ -609,8 +610,8 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   -- the dialect, the PIE and PIC levels, the visibility, the stack-clash
   -- setting, the debug level and DWARF version (the pair, compared
   -- exactly, though levels 1 and 2 compile to the same assembly), the
-  -- debug prefix maps, the compilation directory, and the
-  -- preprocessing inputs. (`codegen`'s section switches change no
+  -- debug prefix maps, the compilation directory, the
+  -- preprocessing inputs, and the date and time of translation. (`codegen`'s section switches change no
   -- compiled code and are informational.)
   let jn (b : Bool) : Json := .bool b
   ensure ((← strField j ["source", "noteFormat"]) == UnitRecord.version &&
@@ -622,8 +623,9 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
       hidden == d.hidden && sc == d.stackClash && dl == d.debugLevel && dv == d.dwarfVersion && dm == d.debugMaps &&
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath &&
-      (← strField j ["source", "compDir"]) == d.compDir)
-    "the object's unit record names another source, directory, dialect, PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record"
+      (← strField j ["source", "compDir"]) == d.compDir &&
+      (← strField j ["source", "transDate"]) == d.transDate && (← strField j ["source", "transTime"]) == d.transTime)
+    "the object's unit record names another source, directory, dialect, PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory, preprocessing or date and time of translation than the record"
   -- The files the preprocessor read: provenance the note does not
   -- record and the check cannot replay (it does not preprocess), so
   -- only their form is checked: `null`, or the sorted names, each once.

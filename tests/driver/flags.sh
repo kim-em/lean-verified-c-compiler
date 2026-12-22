@@ -371,13 +371,13 @@ code_of() {
     && awk '/^Relocation section/ {print $3; next} NF >= 5 && $1 ~ /^[0-9a-f]+$/ {print $1, $3, $5, $6, $7}' "$2.rel" >> "$2" \
     && has '^.\.rela\.data.$' < "$2"
 }
-# note_fields OBJ: the fields of OBJ's one vcc-unit-8 descriptor (the
+# note_fields OBJ: the fields of OBJ's one vcc-unit-9 descriptor (the
 # NUL-terminated fields of Record.encode), one repr per line, read from
 # the ELF note's exact descriptor bytes (its descsz) in the one
 # .note.vcc.unit section, of the notes whose owner is VCC and whose type
 # is the unit note's (1, UnitRecord.noteType); it fails unless exactly
 # one such descriptor is of that format, ends with a NUL and has exactly
-# the 17 fields, the arguments the count field 16 declares, and the
+# the 19 fields, the arguments the count field 18 declares, and the
 # debug prefix maps' count and maps.
 note_fields() {
   python3 -I -c 'import struct, sys
@@ -402,10 +402,10 @@ while off < len(sec):
     if sec[off + 12:off + 12 + namesz] == b"VCC\0" and ty == 1:
         descs.append(sec[d:d + descsz])
     off = d + (descsz + 3) // 4 * 4
-descs = [d for d in descs if d.startswith(b"vcc-unit-8\0")]
+descs = [d for d in descs if d.startswith(b"vcc-unit-9\0")]
 assert len(descs) == 1 and descs[0].endswith(b"\0")
 fs = descs[0][:-1].split(b"\0")
-assert len(fs) >= 18 and len(fs) == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])])
+assert len(fs) >= 20 and len(fs) == 20 + int(fs[18]) + 2 * int(fs[19 + int(fs[18])])
 print("\n".join(repr(f) for f in fs))' "$1"
 }
 # note_field OBJ K: field K of that descriptor (9 the optimisation level,

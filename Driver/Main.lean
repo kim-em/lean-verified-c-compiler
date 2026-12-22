@@ -182,7 +182,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
       -- then a hidden library or reserved name (issue #245).
       if let some n := CUnit.ldAssignedSymbol obj then die (CUnit.ldAssignedRefusal i.path n)
       if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
-      let rd ← CUnit.recordOf i.path o settings.optLevel tag asm
+      let rd ← CUnit.recordOf i.path o settings.optLevel tag asm ik.transTime
       -- A mapped name the assembler's compilation-directory rule would map
       -- again (`compDirFileRefusal?`): the file table's, and the unit's
       -- name when `.file 0` gives it (`CUnit.file0Names`).

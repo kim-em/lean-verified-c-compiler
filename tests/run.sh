@@ -884,7 +884,7 @@ cm_word() {
   python3 -I - "$1" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-8\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-9\x00"):].split(b"\x00")[8].decode())
 PY
 }
 for m in -pie -no-pie; do
@@ -1932,7 +1932,7 @@ app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
-i = b.index(b"vcc-unit-8\x00")
+i = b.index(b"vcc-unit-9\x00")
 fs = bytes(b[i:]).split(b"\x00")
 j = i + sum(len(f) + 1 for f in fs[:5])
 assert len(fs[5]) == 16, fs[5]
@@ -2595,16 +2595,16 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   #   The published image's notes: a's (from a0.o) names O0 and b's,
   #   written by the link that compiled it, O1 (field 9 of each
-  #   vcc-unit-8 descriptor; -O1 and -O2 select the same rules, so the
+  #   vcc-unit-9 descriptor; -O1 and -O2 select the same rules, so the
   #   replay alone does not tell them apart).
   python3 -I -c 'import os, sys
 b = open(sys.argv[1], "rb").read()
 lv = {}
-i = b.find(b"vcc-unit-8\0")
+i = b.find(b"vcc-unit-9\0")
 while i >= 0:
     fs = b[i:].split(b"\0")
     lv[os.path.basename(fs[1]).decode()] = fs[9].decode()
-    i = b.find(b"vcc-unit-8\0", i + 1)
+    i = b.find(b"vcc-unit-9\0", i + 1)
 assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
     && pass "level: the same-invocation link's notes name a at O0 and b at O1" \
     || fail "level: the same-invocation link's notes: $(tail -1 "$out/stage.err")"
@@ -2811,6 +2811,78 @@ if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -c -Iinc c.c -
    && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app4" ]; then
   pass "separate link: __TIMESTAMP__ follows the zone of the caller-relative TZDIR at the replay: a changed zone makes the replay stale, and the link is refused"
 else fail "separate link: __TIMESTAMP__ under a caller-relative TZDIR zone: $(head -3 "$out/stage.err")"; fi
+#     __DATE__ and __TIME__ (Q7 PR 6; C17 6.10.8.1p1, the date and time of
+#     translation): a unit that names either keeps the expansions it had in
+#     its record (vcc-unit-9: fields 16 and 17), and its replay expands them
+#     so, under another SOURCE_DATE_EPOCH or none: the link and a
+#     --check-image of it are checked. A -D body that names one is recorded
+#     too. A unit that names neither records neither, so its object does not
+#     depend on the time it was compiled. A changed recorded date is stale,
+#     and a vcc-unit-8 record (which has no such fields) is refused by name.
+mkdir -p "$sl/when"
+printf 'const char *vcc_when(void) { return __DATE__ " " __TIME__; }\n' > "$sl/when/w.c"
+printf 'const char *vcc_built(void) { return BUILT; }\n' > "$sl/when/d.c"
+printf 'int vcc_plain(void) { return 7; }\n' > "$sl/when/p.c"
+note_tt() {  # OBJ: its unit record's fields 16 and 17, joined by |
+  python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+assert b.count(b"vcc-unit-9\0") == 1
+fs = b[b.index(b"vcc-unit-9\0"):].split(b"\0")
+print(fs[16].decode() + "|" + fs[17].decode())' "$1"
+}
+rm -f "$sl/when/app" "$sl/when/app-d" "$sl/when/app-bad" "$sl/when/app-v8"
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c w.c -o w.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/w.o")" = '"Jan  1 1970"|"00:00:00"' ] \
+   && SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/w.o" -o "$sl/when/app" 2>>"$out/stage.err" \
+   && env -u SOURCE_DATE_EPOCH "$cc" --check-image="$sl/when/app" 2>>"$out/stage.err" \
+   && SOURCE_DATE_EPOCH=1700000000 "$cc" --check-image="$sl/when/app" 2>>"$out/stage.err"; then
+  pass "separate link: a unit's __DATE__ and __TIME__ are recorded, and its link and --check-image under another epoch, or none, replay them and are checked"
+else fail "separate link: __DATE__ and __TIME__ recorded and replayed: $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c -DBUILT=__DATE__ d.c -o d.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/d.o")" = '"Jan  1 1970"|"00:00:00"' ] \
+   && SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/d.o" -o "$sl/when/app-d" 2>>"$out/stage.err"; then
+  pass "separate link: a -D body naming __DATE__ has the date and time recorded, and the link under another epoch is checked"
+else fail "separate link: -DBUILT=__DATE__: $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c p.c -o p0.o && SOURCE_DATE_EPOCH=1000000000 "$cc" -c p.c -o p1.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/p0.o")" = "|" ] && cmp -s "$sl/when/p0.o" "$sl/when/p1.o"; then
+  pass "separate link: a unit naming neither __DATE__ nor __TIME__ records neither, and its objects compiled at two epochs are the same bytes"
+else fail "separate link: a unit without __DATE__ or __TIME__: $(note_tt "$sl/when/p0.o" 2>&1) $(head -3 "$out/stage.err")"; fi
+#     The recorded date changed in the object (same length, another valid
+#     date): the replay expands it, its assembly differs, and the link is
+#     refused as stale.
+if python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+assert b.count(b"\0\"Jan  1 1970\"\0") == 1
+open(sys.argv[2], "wb").write(b.replace(b"\0\"Jan  1 1970\"\0", b"\0\"Jan  2 1970\"\0"))' "$sl/when/w.o" "$sl/when/w-bad.o" \
+   && { "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/w-bad.o" -o "$sl/when/app-bad" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/when/app-bad" ]; then
+  pass "separate link: a changed recorded date of translation makes the replay stale, and the link is refused"
+else fail "separate link: a changed recorded date: $(head -3 "$out/stage.err")"; fi
+#     The unit's -S text with its note rewritten as a vcc-unit-8 record (no
+#     date and time fields), then assembled: the link and --check-image
+#     both refuse it by name.
+v8msg="a unit record of format 'vcc-unit-8', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)"
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -S w.c -o w.s) 2>"$out/stage.err" && python3 -I -c '
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
+assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
+d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
+assert len(d) == int(m.group(1))
+fs = d.split(b"\0")
+assert fs[0] == b"vcc-unit-9" and fs[-1] == b"", fs[:1]
+fs = [b"vcc-unit-8"] + fs[1:16] + fs[18:]
+d = b"\0".join(fs)
+rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
+note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
+open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$sl/when/w.s" "$sl/when/w8.s" 2>>"$out/stage.err" \
+   && as -o "$sl/when/w8.o" "$sl/when/w8.s" 2>>"$out/stage.err" \
+   && { "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/w8.o" -o "$sl/when/app-v8" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "$v8msg" < "$out/stage.err" && [ ! -e "$sl/when/app-v8" ] \
+   && gcc -Wl,-z,now "$sl/a.o" "$sl/b.o" "$sl/when/w8.o" -o "$sl/when/app-v8g" 2>"$out/stage.err" \
+   && { "$cc" --check-image="$sl/when/app-v8g" > "$out/stage.err" 2>&1; [ $? = 1 ]; } && has -F "$v8msg" < "$out/stage.err"; then
+  pass "separate link: a vcc-unit-8 record (no date and time of translation) is refused by name, by the link and by --check-image"
+else fail "separate link: a vcc-unit-8 record: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
@@ -3034,16 +3106,16 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-8" and fs[-1] == b"" and len(fs) - 1 == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs[:17]
+assert fs[0] == b"vcc-unit-9" and fs[-1] == b"" and len(fs) - 1 == 20 + int(fs[18]) + 2 * int(fs[19 + int(fs[18])]), fs[:19]
 # vcc-unit-3: the fixed fields to the code model, then CPATH,
 # C_INCLUDE_PATH, the count and the counted arguments (no maps).
-fs = [b"vcc-unit-3"] + fs[1:9] + fs[14:17 + int(fs[16])] + [b""]
+fs = [b"vcc-unit-3"] + fs[1:9] + fs[14:16] + fs[18:19 + int(fs[18])] + [b""]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
 open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$2.s" "$2.v3.s" && as -o "$2" "$2.v3.s"
 }
-v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-8' (rebuild"
+v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-9' (rebuild"
 if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
   rm -f "$sl/app-v3"
@@ -3245,7 +3317,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-8", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "", "", "", "2", "-o", sl + "/evil.dep", "0"]
+fs = ["vcc-unit-9", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "", "", "", "", "", "2", "-o", sl + "/evil.dep", "0"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):
@@ -7013,12 +7085,12 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-8: the PIE level is field 8, the optimisation level field 9,
+# (vcc-unit-9: the PIE level is field 8, the optimisation level field 9,
 # the visibility field 10, the stack-clash setting field 11, the debug
 # setting field 12, the compilation directory field 13, the count field
-# 16, then the arguments and the count of the debug prefix maps; Codex round 25
+# 18 (after the date and time of translation, fields 16 and 17), then the arguments and the count of the debug prefix maps; Codex round 25
 # on PR #206, #424, #245, milestone 9 PR 7a, M11 D1b3a and D1b3b.)
-assert fs[0] == b"vcc-unit-8", fs[:1]
+assert fs[0] == b"vcc-unit-9", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -7037,11 +7109,12 @@ assert fs[13] == b"", fs[13]  # so with no compilation directory
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[16] == b"0" and fs[17] == b"0" and len(fs) == 18, fs[16:]
+assert fs[16] == b"" and fs[17] == b""  # it names neither __DATE__ nor __TIME__
+assert fs[18] == b"0" and fs[19] == b"0" and len(fs) == 20, fs[18:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 18 and len(fs) == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs
+assert len(fs) >= 20 and len(fs) == 20 + int(fs[18]) + 2 * int(fs[19 + int(fs[18])]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325
@@ -9227,9 +9300,9 @@ EOF
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
   # The exact set's two code-generation settings together: the note
-  # records the PIC level and the hidden visibility (vcc-unit-8: fields 8
+  # records the PIC level and the hidden visibility (vcc-unit-9: fields 8
   # and 10), and the external definitions are hidden.
-  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-8\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-9\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
        || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
        || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
        || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then

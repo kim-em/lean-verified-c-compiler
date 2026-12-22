@@ -96,7 +96,7 @@ recognises (`IsAlloca`: lean-c-frontend#365's own node,
 `VerifiedCCSpec/C/Vla.lean`). The effective setting (the last
 of `-f[no-]stack-clash-protection`) is recorded in both unit notes, the
 source unit's (`UnitRecord.Record.stackClash`, field `stack-clash` of
-`vcc-unit-8`) and the frozen one's (`FrozenNote.stackClash`, of
+`vcc-unit-9`) and the frozen one's (`FrozenNote.stackClash`, of
 `vcc-unit-frozen-3`), and in the AST record
 (`config.codegen.stackClashProtection`), so that every path re-runs the
 gate from the setting it compiles or replays under: `-S` and `-c`
@@ -1883,8 +1883,9 @@ the `--c-unit` data of the unit (a frozen unit's note, `lean-cc
 --compile-frozen`, has its own format, `vcc-unit-frozen-3`, with the
 tag's logical inputs and no source fields: *Frozen units*):
 
-* a format word (`vcc-unit-8`; a record of another format, such as an
-  older lean-cc's `vcc-unit-7`, which has no compilation directory or
+* a format word (`vcc-unit-9`; a record of another format, such as an
+  older lean-cc's `vcc-unit-8`, which has no date and time of
+  translation, `vcc-unit-7`, which has no compilation directory or
   debug prefix maps, `vcc-unit-6`, which has no debug setting,
   `vcc-unit-5`, which has no stack-clash setting, or
   `vcc-unit-4`, which has no level or no visibility
@@ -1944,6 +1945,20 @@ tag's logical inputs and no source fields: *Frozen units*):
   environment: the replay sets them so, whatever the link's environment
   has, and restores them after (`CUnit.withRecordedSearchPaths`; PR 61's
   third review);
+* the expansions of `__DATE__` and `__TIME__` at the compile, as the
+  built-in preprocessor spells them, quotes included (`"Dec 22 2026"`,
+  `"21:15:00"`: C17 6.10.8.1p1's forms), when a file it read (the
+  source, a header, an `-include` file) or a `-D` body names either
+  macro (`Intake.transTime`); both empty otherwise, so that the object of
+  a unit that names neither does not depend on when it was compiled. The
+  replay expands the two macros with them (`CUnit.compileRecorded`), so
+  that it translates as the compile did, whatever the time and
+  `SOURCE_DATE_EPOCH` at the link or the check. Whether a unit names
+  them is read from those bytes, not from the expansion: a unit that
+  forms either name by token pasting (`__DA ## TE__`) records neither,
+  and its replay expands its own (a refusal as stale when they differ).
+  A record with one of the two, or with one not of that form, is
+  refused;
 * the count of the preprocessor arguments (a decimal, NUL-terminated
   like every field; `0` with none), then the arguments in order (`-D`,
   `-U`, `-I`, `-include`, `-pthread`), as `frontendOptions` reads them;
@@ -2397,9 +2412,7 @@ is.
   outside the slice);
 * its recompiled assembly hashes differently from its record (the
   source, a header or an option changed since it was compiled): rebuild
-  the object. A known limit: the record does not hold the translation
-  time, so the replay expands `__DATE__` and `__TIME__` with its own
-  (or that of the `SOURCE_DATE_EPOCH` in effect), `__TIMESTAMP__`
+  the object. A known limit: `__TIMESTAMP__`
   depends on the modification time of the file it is expanded in (the
   source file or a header) and on the time zone when the replay runs
   (`SOURCE_DATE_EPOCH` does not fix it, and touching a header can change
@@ -2411,12 +2424,18 @@ is.
   recorded image, when it replays the image's records (not under
   `--loader-only`, nor with the units given by `--unit` or `--c-unit`),
   has the same limit: a changed assembly hash is this stale-record
-  refusal, and a matching one lets the other checks proceed. One `SOURCE_DATE_EPOCH` (digits only, a Unix time GCC
-  accepts: a sign, which GCC takes and the replay's built-in preprocessor
-  does not, can itself make the two disagree) in effect at the unit's
-  compilation, the link and any replaying `--check-image` makes the
-  expansions of `__DATE__` and `__TIME__` reproducible, not those of
-  `__TIMESTAMP__` (a rebuild alone can fail again a second later);
+  refusal, and a matching one lets the other checks proceed.
+  `__DATE__` and `__TIME__` are not this limit: the record keeps their
+  expansions, which the replay uses (*Checking separate links*), except
+  in a unit that forms either name by token pasting, which records
+  neither and so has the limit; and `SOURCE_DATE_EPOCH` does not fix
+  `__TIMESTAMP__` (a rebuild alone can fail again a second later). A
+  standalone `--check-image --c-unit` has no record: its replay expands
+  `__DATE__` and `__TIME__` with its own date and time, or those of the
+  `SOURCE_DATE_EPOCH` in effect (digits only, a Unix time GCC accepts: a
+  sign, which GCC takes and the built-in preprocessor does not, can
+  itself make the two disagree), so one epoch in effect at the
+  compilation and the check makes them reproducible there;
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous: among every
   replayed record, before the discards are read;

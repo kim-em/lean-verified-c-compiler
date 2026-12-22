@@ -37,7 +37,8 @@ PIC levels), the optimisation level, whether the compile was under
 `CUnit.dynAllocGate`), the debug level and DWARF version (whether
 the level is above 0 decides whether the assembly carries line rows;
 the version is an assembler option), the include-path variables (`CPATH`,
-`C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
+`C_INCLUDE_PATH`), the date and time of translation when the unit names
+`__DATE__` or `__TIME__`, the unit tag its anchors carry, and a hash of its
 printed assembly (`fnv1a64`). The descriptor's wire order is
 `Record.encode`'s, not `Record`'s: the format word, the source path,
 canonical path, directory, tag, hash, the `-std=` value (`c17`, say, or
@@ -47,7 +48,9 @@ optimisation level (`O0`, `O1`, …), the visibility (`hidden`, or
 empty for the default) and the stack-clash setting (`stack-clash` under
 `-fstack-clash-protection`, or empty), the debug setting (`debugWord`:
 `g1:4`, say, or empty at level 0), the compilation directory (empty at
-level 0; above it, empty only when a map gives it that spelling), then `CPATH` and `C_INCLUDE_PATH`, then the count
+level 0; above it, empty only when a map gives it that spelling), then `CPATH` and `C_INCLUDE_PATH`, then the
+expansions of `__DATE__` and `__TIME__` (both empty when the unit does not
+name them), then the count
 of the preprocessor arguments (a decimal) and the arguments, then the
 count of the debug prefix maps (a decimal) and each map's old and new
 prefixes, each field NUL-terminated. The hash is a mandatory
@@ -75,7 +78,7 @@ def owner : String := "VCC"
 def noteType : Nat := 1
 
 /-- The first field of a record: its format. -/
-def version : String := "vcc-unit-8"
+def version : String := "vcc-unit-9"
 
 /-- How a unit was compiled (the `--c-unit` data of the unit). -/
 structure Record where
@@ -157,7 +160,43 @@ structure Record where
   replay (`CUnit.includePathVars`; PR 61's third review). -/
   cpath : String := ""
   cIncludePath : String := ""
+  /-- The expansions of `__DATE__` and `__TIME__` at the compile, as the
+  built-in preprocessor spells them (quotes included: `"Dec 22 2026"`,
+  `"21:15:00"`), when a file it read or a `-D` body names either macro
+  (`Intake.transTime`, `namesTranslationTime`); both empty otherwise. The
+  replay expands the two macros with them (`CUnit.compileRecorded`), so
+  that it translates as the compile did: C17 6.10.8.1p1 gives them the
+  date and time of translation, which the replay's would not be. -/
+  transDate : String := ""
+  transTime : String := ""
   deriving Repr, BEq, Inhabited
+
+/-- The month names of `__DATE__` (C17 6.10.8.1p1, as `asctime`'s). -/
+def monthNames : List String :=
+  ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/-- `d` is a `__DATE__` expansion: `"Mmm dd yyyy"` with its quotes, the
+day's first character a space when it is below 10 (C17 6.10.8.1p1), and
+a year of four or more digits. -/
+def dateWordOk (d : String) : Bool :=
+  match d.toList with
+  | '"' :: m1 :: m2 :: m3 :: ' ' :: d1 :: d2 :: ' ' :: rest =>
+    monthNames.contains (String.ofList [m1, m2, m3]) && (d1 == ' ' || d1.isDigit) && d2.isDigit &&
+      !(d1 == ' ' && d2 == '0') && d1 != '0' && (String.ofList (if d1 == ' ' then [d2] else [d1, d2])).toNat! ≤ 31 &&
+      (match rest.reverse with
+       | '"' :: ys => ys.length ≥ 4 && ys.all Char.isDigit
+       | _ => false)
+  | _ => false
+
+/-- `t` is a `__TIME__` expansion: `"hh:mm:ss"` with its quotes (C17
+6.10.8.1p1), each field two digits in range. -/
+def timeWordOk (t : String) : Bool :=
+  match t.toList with
+  | ['"', h1, h2, ':', m1, m2, ':', s1, s2, '"'] =>
+    [h1, h2, m1, m2, s1, s2].all Char.isDigit &&
+      (String.ofList [h1, h2]).toNat! < 24 && (String.ofList [m1, m2]).toNat! < 60 &&
+      (String.ofList [s1, s2]).toNat! < 61
+  | _ => false
 
 /-- FNV-1a, 64 bits, of the UTF-8 bytes of `s` (a diagnostic hash, not a
 security one). -/
@@ -213,7 +252,7 @@ def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
     codeModelWord r.pie r.pic, optLevelName r.level, if r.hidden then "hidden" else "",
     if r.stackClash then stackClashWord else "", debugWord r.debugLevel r.dwarfVersion, r.compDir, r.cpath,
-    r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs ++ [toString r.debugMaps.length] ++
+    r.cIncludePath, r.transDate, r.transTime, toString r.cppArgs.length] ++ r.cppArgs ++ [toString r.debugMaps.length] ++
     r.debugMaps.flatMap (fun (a, b) => [a, b])).map (· ++ "\x00"))
 
 /-- The first field of the record of a frozen unit (`lean-cc
@@ -328,15 +367,15 @@ def decode (s : String) : Except String Record := do
       | .error e => throw e
       | .ok _ => throw frozenRefusal
     if v != version then
-      -- The earlier formats (`vcc-unit-1` to `vcc-unit-7`; `-7` added the
+      -- The earlier formats (`vcc-unit-1` to `vcc-unit-8`; `-7` added the
       -- debug field, `-8` the compilation directory and the debug prefix
-      -- maps) are an older
+      -- maps, `-9` the date and time of translation) are an older
       -- lean-cc's; any other word is another lean-cc's, older or not.
-      let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5", "vcc-unit-6", "vcc-unit-7"].contains v then "an older" else "another"
+      let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5", "vcc-unit-6", "vcc-unit-7", "vcc-unit-8"].contains v then "an older" else "another"
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives {who} lean-cc compiled)"
   match fs with
   | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: scp :: dbg :: compDir :: cpath ::
-      cIncludePath :: n :: rest =>
+      cIncludePath :: transDate :: transTime :: n :: rest =>
     let some k := n.toNat?
       | throw "a unit record whose argument count is not a number"
     let args := rest.take k
@@ -374,9 +413,13 @@ def decode (s : String) : Except String Record := do
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
     if let some e := compDirProblem debugLevel cwd debugMaps compDir then throw e
+    -- Both or neither, each as the preprocessor spells it: the replay
+    -- gives them to it as the two macros' expansions.
+    unless (transDate.isEmpty && transTime.isEmpty) || (dateWordOk transDate && timeWordOk transTime) do
+      throw "a unit record whose date and time of translation are not both empty or a __DATE__ and a __TIME__ expansion"
     pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, level, hidden := vis == "hidden",
            stackClash := scp == stackClashWord, debugLevel, dwarfVersion, debugMaps, compDir, cppArgs := args, cpath,
-           cIncludePath }
+           cIncludePath, transDate, transTime }
   | _ => throw "a unit record with too few fields"
 
 

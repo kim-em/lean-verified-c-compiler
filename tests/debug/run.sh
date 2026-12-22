@@ -97,9 +97,9 @@ crow() { local t; t=$(LC_ALL=C readelf --debug-dump=decodedline "$1" 2>/dev/null
 field12() {
   python3 -I -c 'import sys
 b = open(sys.argv[1], "rb").read()
-assert b.count(b"vcc-unit-8\0") == 1
-fs = b[b.index(b"vcc-unit-8\0"):].split(b"\0")
-assert len(fs) > 16
+assert b.count(b"vcc-unit-9\0") == 1
+fs = b[b.index(b"vcc-unit-9\0"):].split(b"\0")
+assert len(fs) > 18
 print(fs[12].decode())' "$1"
 }
 # gcclevel OBJ: gcc's level for calls.c's object, 1 or 2: level 1 has no
@@ -573,14 +573,14 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-8" and fs[-1] == b"" and len(fs) - 1 == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs[:17]
+assert fs[0] == b"vcc-unit-9" and fs[-1] == b"" and len(fs) - 1 == 20 + int(fs[18]) + 2 * int(fs[19 + int(fs[18])]), fs[:19]
 fs[12] = sys.argv[3].encode()
 # A consistent record: no compilation directory or maps at level 0, a
-# directory above it (vcc-unit-8: field 13, the maps after the arguments).
-n = int(fs[16])
+# directory above it (vcc-unit-9: field 13, the maps after the arguments).
+n = int(fs[18])
 if not fs[12]:
     fs[13] = b""
-    fs[17 + n:-1] = [b"0"]
+    fs[19 + n:-1] = [b"0"]
 elif not fs[13]:
     fs[13] = fs[3]
 d = b"\0".join(fs)
