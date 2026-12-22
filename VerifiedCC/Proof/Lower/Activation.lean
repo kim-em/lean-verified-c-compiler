@@ -49,7 +49,7 @@ structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Progra
   unit : a'.unit = a.unit
   fn : Lower.func Target.x86_64_linux P a.fn a.body fl = .ok a'.fn
   slots : SlotR (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.slots a.locals
-  ok : SlotsOK Target.x86_64_linux P.composites (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.fn.slots a
+  ok : SlotsOK Target.x86_64_linux P.composites P.enums (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.fn.slots a
 
 /-- The lowered function's object tables, in the activation's unit, give
 the C semantics' declared types. -/
@@ -75,6 +75,7 @@ theorem ActRAt.atomR {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a where
   T := rfl
   LT := rfl
+  enums := by simp [C.Linked.enums, srcL, hr.prog]; rfl
   slot := fun x s hx => hr.slots x s hx
   sym := fun g ln hl => by
     show Lc.resolve us a'.unit (refOf g ln) = _
@@ -102,8 +103,8 @@ theorem ActRAt.setDst {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (dst : Opt
   | some d => exact hr.temps _
 
 /-- `SlotsOK` reads only the activation's function body. -/
-theorem SlotsOK.congr {T cs slotOf decls} {a a₁ : C.Act} (h : SlotsOK T cs slotOf decls a)
-    (hb : a₁.body = a.body) : SlotsOK T cs slotOf decls a₁ := by
+theorem SlotsOK.congr {es : Array LeanCFrontend.Ast.EnumInfo} {T cs slotOf decls} {a a₁ : C.Act} (h : SlotsOK T cs es slotOf decls a)
+    (hb : a₁.body = a.body) : SlotsOK T cs es slotOf decls a₁ := by
   refine ⟨h.1, fun x s lv hx hlv => ?_⟩
   have hlv' : a.localVar x = some lv := by unfold C.Act.localVar at hlv ⊢; rwa [hb] at hlv
   rw [hb]; exact h.2 x s lv hx hlv'
@@ -147,11 +148,11 @@ the floating kind the caller passes (not a K&R `float` parameter passed
 as a `double`, which C converts at entry, `C.BindParams.consFlt`). It
 asks nothing of the flag of the floats slice: a parameter of a floating
 type lowers to a floating slot at `true`. -/
-def ParamOK (T : Target) (cs : Array Composite) (slotOf : String → Option SlotId) (decls : List SlotDecl) (p : Param)
+def ParamOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (slotOf : String → Option SlotId) (decls : List SlotDecl) (p : Param)
     (st : SlotId × Sty) : Prop :=
   slotOf p.var.name = some st.1 ∧ C.entryVal T p.incoming.ty p.var.type.ty = C.entryVal T p.incoming.ty p.incoming.ty ∧
-    (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
-      (∃ c, C.accessOf T p.var.type = some (c, d.align) ∧ ParamChunk c st.2) ∧
+    (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T es p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
+      (∃ c, C.accessOf T es p.var.type = some (c, d.align) ∧ ParamChunk c st.2) ∧
       d.type = p.var.type) ∧
     ∀ fk₁ fk₂, p.incoming.ty.nonAtomic = .float fk₁ → p.var.type.ty.nonAtomic = .float fk₂ → fk₁ = fk₂
 
@@ -174,7 +175,7 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
     {dt : QualType → C.DeclTy} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)} {vs : List C.Val} {σ σ' : Slots} {a : C.Act}
       {m m' : C.Mem} {bs : List Spike.BlockId}, (∀ t, dt t = L.declTy a.unit t) →
-    Pw (ParamOK L.target (L.comps a.unit) slotOf decls) params lps → Pw (EntryId L.target) params vs →
+    Pw (ParamOK L.target (L.comps a.unit) (L.enums a.unit) slotOf decls) params lps → Pw (EntryId L.target) params vs →
     (∀ x y s, slotOf x = some s → slotOf y = some s → x = y) → SlotR slotOf σ a.locals →
     BindParams decls dt σ m lps vs σ' m' bs →
     ∃ a', C.BindParams L a m params vs a' m' bs ∧ SlotR slotOf σ' a'.locals ∧ a'.fn = a.fn ∧
@@ -208,7 +209,7 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
     {dt : QualType → C.DeclTy} {params : List Param} {vs : List C.Val} {a a' : C.Act} {m m' : C.Mem} {bs : List Spike.BlockId}
     (h : C.BindParams L a m params vs a' m' bs) :
     ∀ {lps : List (SlotId × Sty)} {σ : Slots}, (∀ t, dt t = L.declTy a.unit t) →
-      Pw (ParamOK L.target (L.comps a.unit) slotOf decls) params lps →
+      Pw (ParamOK L.target (L.comps a.unit) (L.enums a.unit) slotOf decls) params lps →
       Pw (EntryId L.target) params vs → ∃ σ', BindParams decls dt σ m lps vs σ' m' bs := by
   induction h with
   | nil => intro lps σ _ hp _; cases hp; exact ⟨σ, .nil⟩
@@ -243,8 +244,8 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
 its objects described by the slot declarations: what `actR_entry`
 needs of a definition and its lowering. -/
 structure EntryOK (T : Target) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
-  params : Pw (ParamOK T P.composites (funcCtx T P body).E.slotOf fn.slots) body.params.toList fn.params
-  slots : ∀ a : C.Act, a.body = body → SlotsOK T P.composites (funcCtx T P body).E.slotOf fn.slots a
+  params : Pw (ParamOK T P.composites P.enums (funcCtx T P body).E.slotOf fn.slots) body.params.toList fn.params
+  slots : ∀ a : C.Act, a.body = body → SlotsOK T P.composites P.enums (funcCtx T P body).E.slotOf fn.slots a
 
 theorem slotR_start {slotOf : String → Option SlotId} {u d body} :
     SlotR slotOf (fun _ => none) (C.Act.start u d body).locals := fun _ _ _ => rfl

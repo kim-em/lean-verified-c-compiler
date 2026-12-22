@@ -56,8 +56,8 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
   | valSet {fl v fp n t x n'} {e : Expr t} : e.eval G ρ = some v → TyOK t v → n ≤ x → x < n' →
       OwnAt fl (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   | load {fl e ty k n a n₁ t al cf fe rp} : MLAt X G ρ m fl k n [] a n₁ → styOf? X.T ty.ty fl = some t →
-      C.alignOf X.T e.ty.ty = some al →
-      OwnAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+      C.alignOf X.T X.P.enums e.ty.ty = some al →
+      OwnAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty))] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | ptrToInt {fl e ty k n p n₁ w s cf fe rp} : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some (.int w s) →
       OwnAt fl (.op (.conv .pointerToInt e cf fe rp) ty [k]) n [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)]
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
@@ -115,28 +115,28 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
       MRAt X G ρ m fl kb n₅ [] (some ⟨t, eb⟩) n₃ →
       OwnAt fl (.seqd (.cond cnd x y) ty fp kb) n [.instr (.set (⟨n₂⟩ : Temp t) eb)] (some ⟨t, .temp ⟨n₂⟩⟩) n₄
   | assign {fl lv rv ty kl kr n a n₁ t v n₂ al} : MLAt X G ρ m fl kl n [] a n₁ → styOf? X.T lv.ty.ty fl = some t →
-      MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al →
+      MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
       OwnAt fl (.op (.assign lv rv) ty [kl, kr]) n [.instr (.store a v al)] (some ⟨t, v⟩) n₂
   | compound {fl op ak lv rv ct tc fc ty kl kr n a n₁ vr n₂ wl sl wc sc al er fe} :
       MLAt X G ρ m fl kl n [] a n₁ → MRAt X G ρ m fl kr n₁ [] (some vr) n₂ → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
-      styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
+      styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T X.P.enums lv.ty.ty = some al → KindR ak (.int wc sc) →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
       OwnAt fl (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-        (.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind X.T lv.ty)) :: compSets n₂ a al (wl := wl) (sl := sl) er)
+        (.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind X.T X.P.enums lv.ty)) :: compSets n₂ a al (wl := wl) (sl := sl) er)
         (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | ptrCompound {fl lv i sz sub ty kl ki n a n₁ vi n₂ al cx x n₃} :
-      MLAt X G ρ m fl kl n [] a n₁ → MRAt X G ρ m fl ki n₁ [] (some vi) n₂ → C.alignOf X.T lv.ty.ty = some al →
+      MLAt X G ρ m fl kl n [] a n₁ → MRAt X G ρ m fl ki n₁ [] (some vi) n₂ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
       PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOk i.ty (some vi) →
       OwnAt fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
         (.instr (.load (⟨n₂⟩ : Temp .ptr) a al .plain) :: (cx ++ [.instr (.store a x al)])) (some ⟨.ptr, x⟩) n₃
   | incDec {fl pre inc lv ak ct ty kl n a n₁ wl sl wc sc al fe} :
       MLAt X G ρ m fl kl n [] a n₁ → styOf? X.T lv.ty.ty fl = some (.int wl sl) → styOf? X.T ct.ty fl = some (.int wc sc) →
-      C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
+      C.alignOf X.T X.P.enums lv.ty.ty = some al → KindR ak (.int wc sc) →
       OwnAt fl (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
-        (.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al (readKind X.T lv.ty)) :: compSets n₁ a al (wl := wl) (sl := sl) (incEr inc n₁ wc sc))
+        (.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al (readKind X.T X.P.enums lv.ty)) :: compSets n₁ a al (wl := wl) (sl := sl) (incEr inc n₁ wc sc))
         (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
   | ptrIncDec {fl pre inc lv sz ty kl n a n₁ al} :
-      MLAt X G ρ m fl kl n [] a n₁ → C.alignOf X.T lv.ty.ty = some al →
+      MLAt X G ρ m fl kl n [] a n₁ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
       OwnAt fl (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
         [.instr (.load (⟨n₁⟩ : Temp .ptr) a al .plain),
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
@@ -175,10 +175,10 @@ whose result goes to the temporary `n₂` after the operands'
   | fcompound {op ak lv rv ct tc fc ty kl kr n a n₁ f er n₂ tl al o y z fe} :
       MLAt X G ρ m true kl n [] a n₁ → MRAt X G ρ m true kr n₁ [] (some ⟨.flt f, er⟩) n₂ →
       styOf? X.T lv.ty.ty true = some tl → styOf? X.T ct.ty true = some (.flt f) → lv.ty.ty ≠ .int .bool →
-      C.alignOf X.T lv.ty.ty = some al → C.arithFltOf X.T ak = some f → fbinOf op = some o →
+      C.alignOf X.T X.P.enums lv.ty.ty = some al → C.arithFltOf X.T ak = some f → fbinOf op = some o →
       FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) y → FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) z →
       OwnAt true (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-        [.instr (.load (⟨n₂⟩ : Temp tl) a al (readKind X.T lv.ty)), y,
+        [.instr (.load (⟨n₂⟩ : Temp tl) a al (readKind X.T X.P.enums lv.ty)), y,
           .instr (.farith ⟨n₂ + 2⟩ o (.temp (⟨n₂ + 1⟩ : Temp (.flt f))) er), z,
           .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp tl)) al)]
         (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
@@ -186,9 +186,9 @@ whose result goes to the temporary `n₂` after the operands'
   store. -/
   | fincDec {pre inc lv ak ct ty kl n a n₁ f al fe} :
       MLAt X G ρ m true kl n [] a n₁ → styOf? X.T lv.ty.ty true = some (.flt f) →
-      styOf? X.T ct.ty true = some (.flt f) → C.alignOf X.T lv.ty.ty = some al → C.arithFltOf X.T ak = some f →
+      styOf? X.T ct.ty true = some (.flt f) → C.alignOf X.T X.P.enums lv.ty.ty = some al → C.arithFltOf X.T ak = some f →
       OwnAt true (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
-        [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (readKind X.T lv.ty)),
+        [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (readKind X.T X.P.enums lv.ty)),
           .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)]
         (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)
@@ -408,9 +408,9 @@ section Nodes
 variable {lo : Nat}
 
 theorem dec_load {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ m fl k n cl p n₁) (hs : styOf? X.T ty.ty fl = some t)
-    (hal : C.alignOf X.T e.ty.ty = some al) (d : cl ≠ [] → GR L a k → TRAt Y fl k → DecompAt L a X G Y ρ m fl k n cl (MLPAt X G fl n p n₁))
+    (hal : C.alignOf X.T X.P.enums e.ty.ty = some al) (d : cl ≠ [] → GR L a k → TRAt Y fl k → DecompAt L a X G Y ρ m fl k n cl (MLPAt X G fl n p n₁))
     (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe rp) ty [k])) :
-    DecompAt L a X G Y ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (cl ++ [.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))])
+    DecompAt L a X G Y ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (cl ++ [.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T X.P.enums e.ty))])
       (MRPAt X G fl n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     (fun _ _ _ _ h _ => MRAt.load h hs hal) (fun h0 => by subst h0; exact DecompAt.own (.load hl hs hal) hg ht)
@@ -603,7 +603,7 @@ theorem dec_ptrDiff {x y sz ty ka kb n ca pa n₁ cb pb n₂} (ha : MRAt X G ρ 
 
 theorem dec_assign {lv rv ty kl kr n cl p n₁ t cr v n₂ al} (hl : MLAt X G ρ m fl kl n cl p n₁)
     (hs : styOf? X.T lv.ty.ty fl = some t) (hr : MRAt X G ρ m fl kr n₁ cr (some ⟨t, v⟩) n₂) (hq : Seq2 cl kr)
-    (hal : C.alignOf X.T lv.ty.ty = some al)
+    (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al)
     (da : DLAt L a X G Y ρ m fl kl n cl p n₁) (db : DRAt L a X G Y ρ m fl kr n₁ cr (some ⟨t, v⟩) n₂)
     (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl (.op (.assign lv rv) ty [kl, kr])) :
     DecompAt L a X G Y ρ m fl (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.store p v al)])
@@ -615,13 +615,13 @@ theorem dec_assign {lv rv ty kl kr n cl p n₁ t cr v n₂ al} (hl : MLAt X G ρ
 theorem dec_compound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr vr n₂ wl sl wc sc al er}
     (hl : MLAt X G ρ m fl kl n cl p n₁) (hr : MRAt X G ρ m fl kr n₁ cr (some vr) n₂) (hq : Seq2 cl kr)
     (h₁ : styOf? X.T lv.ty.ty fl = some (.int wl sl)) (h₂ : styOf? X.T ct.ty fl = some (.int wc sc))
-    (hal : C.alignOf X.T lv.ty.ty = some al) (hk : KindR ak (.int wc sc))
+    (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hk : KindR ak (.int wc sc))
     (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩)
     (da : DLAt L a X G Y ρ m fl kl n cl p n₁) (db : DRAt L a X G Y ρ m fl kr n₁ cr (some vr) n₂)
     (hg : GR L a (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]))
     (ht : TRAt Y fl (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr])) :
     DecompAt L a X G Y ρ m fl (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) p al (readKind X.T lv.ty)),
+      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) p al (readKind X.T X.P.enums lv.ty)),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
           .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
@@ -664,7 +664,7 @@ theorem ptrCompound_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : T
 
 theorem dec_ptrCompound {lv i sz sub ty kl ki n cl p n₁ ci vi n₂ al cx x n₃}
     (hl : MLAt X G ρ m fl kl n cl p n₁) (hr : MRAt X G ρ m fl ki n₁ ci (some vi) n₂) (hq : Seq2 cl ki)
-    (hal : C.alignOf X.T lv.ty.ty = some al) (hx : PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃)
+    (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hx : PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃)
     (hvi : ValOk i.ty (some vi)) (da : DLAt L a X G Y ρ m fl kl n cl p n₁) (db : DRAt L a X G Y ρ m fl ki n₁ ci (some vi) n₂)
     (hg : GR L a (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]))
     (ht : TRAt Y fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki])) :
@@ -678,10 +678,10 @@ theorem dec_ptrCompound {lv i sz sub ty kl ki n cl p n₁ ci vi n₂ al cx x n�
 
 theorem dec_incDec {fe : Bool} {pre inc lv ak ct ty kl n cl p n₁ wl sl wc sc al} (hl : MLAt X G ρ m fl kl n cl p n₁)
     (h₁ : styOf? X.T lv.ty.ty fl = some (.int wl sl)) (h₂ : styOf? X.T ct.ty fl = some (.int wc sc))
-    (hal : C.alignOf X.T lv.ty.ty = some al) (hk : KindR ak (.int wc sc)) (d : DLAt L a X G Y ρ m fl kl n cl p n₁)
+    (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hk : KindR ak (.int wc sc)) (d : DLAt L a X G Y ρ m fl kl n cl p n₁)
     (hg : GR L a (.op (.incDec pre inc lv ak ct fe) ty [kl])) (ht : TRAt Y fl (.op (.incDec pre inc lv ak ct fe) ty [kl])) :
     DecompAt L a X G Y ρ m fl (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
-      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) p al (readKind X.T lv.ty)),
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) p al (readKind X.T X.P.enums lv.ty)),
           .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
             (.bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1))),
@@ -691,7 +691,7 @@ theorem dec_incDec {fe : Bool} {pre inc lv ak ct ty kl n cl p n₁ wl sl wc sc a
   dec_oneL d (fun _ _ _ _ h => .incDec h h₁ h₂ hal hk) (fun h0 => by subst h0; exact .incDec hl h₁ h₂ hal hk) hg ht
 
 theorem dec_ptrIncDec {pre inc lv sz ty kl n cl p n₁ al} (hl : MLAt X G ρ m fl kl n cl p n₁)
-    (hal : C.alignOf X.T lv.ty.ty = some al) (d : DLAt L a X G Y ρ m fl kl n cl p n₁)
+    (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (d : DLAt L a X G Y ρ m fl kl n cl p n₁)
     (hg : GR L a (.op (.ptrIncDec pre inc lv sz) ty [kl])) (ht : TRAt Y fl (.op (.ptrIncDec pre inc lv sz) ty [kl])) :
     DecompAt L a X G Y ρ m fl (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
       (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) p al .plain),
@@ -792,14 +792,14 @@ theorem dec_fcmp {fe : Bool} {op ck x y ty ka kb n ca f ea n₁ cb eb n₂} (hck
 theorem dec_fcompound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr f er n₂ tl al o y z}
     (hl : MLAt X G ρ m true kl n cl p n₁) (hr : MRAt X G ρ m true kr n₁ cr (some ⟨.flt f, er⟩) n₂) (hq : Seq2 cl kr)
     (h₁ : styOf? X.T lv.ty.ty true = some tl) (h₂ : styOf? X.T ct.ty true = some (.flt f))
-    (hb : lv.ty.ty ≠ .int .bool) (hal : C.alignOf X.T lv.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
+    (hb : lv.ty.ty ≠ .int .bool) (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
     (ho : fbinOf op = some o) (hy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) y)
     (hz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) z)
     (da : DLAt L a X G Y ρ m true kl n cl p n₁) (db : DRAt L a X G Y ρ m true kr n₁ cr (some ⟨.flt f, er⟩) n₂)
     (hg : GR L a (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]))
     (ht : TRAt Y true (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr])) :
     DecompAt L a X G Y ρ m true (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) p al (readKind X.T lv.ty)), y,
+      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) p al (readKind X.T X.P.enums lv.ty)), y,
           .instr (.farith ⟨n₂ + 2⟩ o (.temp (⟨n₂ + 1⟩ : Temp (.flt f))) er), z,
           .instr (.store p (.temp (⟨n₂ + 3⟩ : Temp tl)) al)])
       (MRPAt X G true n (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)) :=
@@ -811,11 +811,11 @@ theorem dec_fcompound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr 
 
 theorem dec_fincDec {fe : Bool} {pre inc lv ak ct ty kl n cl p n₁ f al} (hl : MLAt X G ρ m true kl n cl p n₁)
     (h₁ : styOf? X.T lv.ty.ty true = some (.flt f)) (h₂ : styOf? X.T ct.ty true = some (.flt f))
-    (hal : C.alignOf X.T lv.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
+    (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
     (d : DLAt L a X G Y ρ m true kl n cl p n₁)
     (hg : GR L a (.op (.incDec pre inc lv ak ct fe) ty [kl])) (ht : TRAt Y true (.op (.incDec pre inc lv ak ct fe) ty [kl])) :
     DecompAt L a X G Y ρ m true (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
-      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (readKind X.T lv.ty)),
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (readKind X.T X.P.enums lv.ty)),
           .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
           .instr (.store p (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
       (MRPAt X G true n (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)) :=
@@ -881,7 +881,7 @@ theorem dec_call {nd ty kf ks n cc callee n₁ ca vs n₂ s r n'} (hcal : MCalle
 theorem dec_ovf {nm : String} {fe : Bool} {o x₁ x₂ x₃ ty ks n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es}
     (hk : C.ovfTarget [x₁, x₂, x₃] = some (k, pq))
     (hargs : MArgsAt X G ρ m fl ks n ca [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁)
-    (hs : styOf? X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T pq.ty = some al)
+    (hs : styOf? X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T X.P.enums pq.ty = some al)
     (hes : Overflow.sets o ea eb wk sk n₁ = some es)
     (dargs : ca ≠ [] →
       (∀ ρ' m' ks' c, MArgsAt X G ρ' m' fl ks' n c [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
@@ -935,7 +935,7 @@ theorem dec_assignAggOp {lv e cf fe rp rty c' l' ty kl ke n p n₁ ce q n₂ k s
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
     (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])) :
     DecompAt L a X G Y ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
-      n (ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites k sz))]) (MRPAt X G fl n none n₂) := by
+      n (ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites X.P.enums k sz))]) (MRPAt X G fl n none n₂) := by
   by_cases h0 : ce = []
   · subst h0; simpa using DecompAt.own (.copy (.aggOp hk hl he hz)) hg ht
   · have hK : IsCtx (fun x => C.RExpr.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
@@ -985,7 +985,7 @@ theorem dec_assignAgg {lv e cf fe rp rty c' l' ty kl n cl p n₁ ce q n₂ k sz}
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
     (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])) :
     DecompAt L a X G Y ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])
-      n (cl ++ ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites k sz))]) (MRPAt X G fl n none n₂) := by
+      n (cl ++ ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites X.P.enums k sz))]) (MRPAt X G fl n none n₂) := by
   by_cases h0 : cl = []
   · subst h0
     have hkid : C.kidsOf (.conv .lvalue e cf fe rp) = some [e] := rfl
@@ -994,7 +994,7 @@ theorem dec_assignAgg {lv e cf fe rp rty c' l' ty kl n cl p n₁ ce q n₂ k sz}
     simpa using dec_assignAggOp hk hl (.src he) hz
       (fun h1 h2 h3 => de h1 (gr_src h2) (tr_src h3)) hg' ht'
   · exact (DecompAt.lift (isCtx_two_left _ _ _) (Nat.le_refl _) (da h0 (gr_kid hg (by simp)) (tr_kid ht (by simp)))
-      (rest := ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites k sz))]) fun ρ' m' e' c h _ => by
+      (rest := ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites X.P.enums k sz))]) fun ρ' m' e' c h _ => by
         simpa using MRAt.assignAgg (cf := cf) (fe := fe) (rty := rty) (c' := c') (l' := l') (ty := ty) hk h he hz).code
       (by simp)
 

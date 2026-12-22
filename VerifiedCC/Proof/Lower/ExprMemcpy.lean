@@ -44,7 +44,7 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
       n (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])) [] (some ⟨.ptr, pd⟩) n₁ := by
   have hN := copyLen_eq h0 h1
   generalize (BitVec.ofInt 64 v).toNat = N at hN ⊢
-  have hin : C.RedInSlice L.target
+  have hin : C.RedInSlice L.target (L.enums a.unit)
       (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂, .val (.int v) g₃]) :=
     ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl | rfl <;> rfl,
       trivial⟩

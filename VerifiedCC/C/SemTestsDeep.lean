@@ -290,7 +290,7 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | callUB hp => cases hp

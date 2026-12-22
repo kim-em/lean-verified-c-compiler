@@ -70,15 +70,15 @@ def checkD72Arr (p : Program) (used : String → Bool) : Result :=
     else acc) ok ++
   p.functions.foldl (fun acc f =>
     match f.body with
-    | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
+    | some b => acc ++ d72Stmt p.composites p.enums (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok ++
   checkTwins p used
 
 /-- `Slice.checkComps` over the arrays. -/
 def checkCompsArr (p : Program) (used : String → Bool) (floats : Bool := false) : Result :=
   p.globals.foldl (fun acc g =>
-    if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites p.functions g else acc) ok ++
-  p.functions.foldl (fun acc f => acc ++ compFunction p.composites p.functions f floats) ok ++
+    if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites p.enums p.functions g else acc) ok ++
+  p.functions.foldl (fun acc f => acc ++ compFunction p.composites p.enums p.functions f floats) ok ++
   checkLinkReach p used
 
 /-- `Slice.fenvPragmas` over the array. -/
@@ -95,18 +95,18 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
   let tgt : Result := if p.target == targetName then fenvPragmasArr floats p else
     { rejections := #[{ id := "slice.target", message := tgtMsg }] }
   let defs₀ : Result :=
-    p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
+    p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g floats) ok ++
     p.functions.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction p.enums f floats ++ checkCovered p f else acc) ok
   let usedAll : List String := C.usedSyms p ++ defs₀.refs.toList
   let defs : Result := defs₀ ++
     p.functions.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok
   let used (s : String) : Bool := defs.refs.contains s
   let decls : Result :=
     p.globals.foldl (fun acc g =>
-      if g.status == .declaration && used g.symbol then acc ++ checkGlobal g floats else acc) ok ++
+      if g.status == .declaration && used g.symbol then acc ++ checkGlobal p.enums g floats else acc) ok ++
     p.functions.foldl (fun acc f =>
-      if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction f floats else acc) ok
+      if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction p.enums f floats else acc) ok
   let asms : Result := p.fileAsms.foldl (fun acc a =>
     acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok ++
     (p.functions ++ p.sharedFunctions).foldl (fun acc f => acc ++ checkNoreturn p f) ok

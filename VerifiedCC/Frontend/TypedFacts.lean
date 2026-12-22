@@ -37,7 +37,7 @@ slice, within the object, with no volatile part and not inside a
 volatile object, and the counts `C.Step.initString` asks for. -/
 theorem Typed.strStep_facts {X : Typed.Ctx} {ty : QualType} {path : Array SubobjectStep} {units : Array Nat}
     {count : Nat} {fl : Bool} (h : Typed.initStep X ty (.string path units count) fl = true) :
-    ∃ off sty k qs a n, C.subobject X.T X.P.composites ty path.toList = some (off, sty) ∧
+    ∃ off sty k qs a n, C.subobject X.T X.P.composites X.P.enums ty path.toList = some (off, sty) ∧
       sty.ty = .array (.mk (.int k) qs a) (.fixed n) ∧ Slice.intKindOk k = true ∧ C.hasVolatile sty = false ∧
       C.volAbove X.P.composites ty path.toList = false ∧ count = min n units.size ∧ units.size ≤ n + 1 ∧
       Typed.fits X ty off sty = true := by
@@ -100,7 +100,7 @@ theorem TypedAt.defsNodup {fl : Bool} (h : TypedAt fl p) :
   simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
 theorem TypedAt.globalSize {fl : Bool} (h : TypedAt fl p) :
     ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
-      (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true := by
+      (C.objSize Target.x86_64_linux p.composites p.enums g.type.ty).any (0 < ·) = true := by
   simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
   exact fun g hg hk => h.1.1.2 g ⟨hg, hk⟩
 theorem TypedAt.funcsNodup {fl : Bool} (h : TypedAt fl p) : (p.functions.toList.map (·.symbol)).Nodup := by

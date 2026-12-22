@@ -687,7 +687,7 @@ theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) 
 /-- The automatic object of type `ty` at block 0, indeterminate: its
 size, alignment and declared type are its declaration's. -/
 def blkL (ty : QualType) : Block :=
-  { size := (objSize T (LS.comps 0) ty.ty).getD 0, align := (objAlign T (LS.comps 0) ty.ty).getD 1,
+  { size := (objSize T (LS.comps 0) (LS.enums 0) ty.ty).getD 0, align := (objAlign T (LS.comps 0) (LS.enums 0) ty.ty).getD 1,
     contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
     died := none, kind := .object true, owner := .unit, ty := LS.declTy 0 ty }
 
@@ -871,7 +871,7 @@ theorem vol_string_step_pending (E : EnvSpec) (log : List Event) (k : Cont) (a :
       [.string #[.member 0 0] #[97, 98, 0] 3, .store #[.member 0 1] oneV] k) a [] mC) l s) :
     s = .expr (.src oneV) (.initHold 0 (.mk (.composite 0) {} none) [.step (.string #[.member 0 0] #[97, 98, 0] 3)]
       #[.member 0 1] oneV []) k a [] mC := by
-  have hs : subobject LV.target (LV.comps a.unit) (.mk (.composite 0) {} none)
+  have hs : subobject LV.target (LV.comps a.unit) (LV.enums a.unit) (.mk (.composite 0) {} none)
       (#[.member 0 0] : Array SubobjectStep).toList = some (0, arrTy 3 vcTy) := by rw [ha]; rfl
   cases h with
   | initString hsub _ _ hv => rw [hs] at hsub; cases hsub; exact absurd hv (by decide)
@@ -887,7 +887,7 @@ theorem vol_string_held_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : A
     (l : Option Event) (s : State) (v : Val) (fp : Footprint) :
     ¬ Step LV E log (.stmt .null (.initRest 0 (.mk (.composite 0) {} none) [.string #[.member 0 0] #[97, 98, 0] 3]
       (.initSlots 0 (.mk (.composite 0) {} none) [.held #[.member 0 1] oneV v fp] k)) a [] mC) l s := by
-  have hs : subobject LV.target (LV.comps a.unit) (.mk (.composite 0) {} none)
+  have hs : subobject LV.target (LV.comps a.unit) (LV.enums a.unit) (.mk (.composite 0) {} none)
       (#[.member 0 0] : Array SubobjectStep).toList = some (0, arrTy 3 vcTy) := by rw [ha]; rfl
   intro h
   cases h with

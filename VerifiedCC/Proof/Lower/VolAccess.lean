@@ -64,12 +64,12 @@ object's bytes into a volatile one's, hits a volatile byte, and C's rule
 makes it undefined, so `VolAccAt` holds of each state C reaches. -/
 inductive OrdAccess (X : C.Ctx) (r : C.RExpr) (m : C.Mem) : C.BlockId → Nat → Nat → Prop
   | scalar {p t e c al b off} : C.accessed r = some (p, t, e) → t.quals.volatile = false →
-      C.accessOf X.L.target t = some (c, al) → m.Resolve (m.norm p) c.size al b off →
-      C.RedInSlice X.L.target r → OrdAccess X r m b off c.size
+      C.accessOf X.L.target (X.L.enums X.act.unit) t = some (c, al) → m.Resolve (m.norm p) c.size al b off →
+      C.RedInSlice X.L.target (X.L.enums X.act.unit) r → OrdAccess X r m b off c.size
   | agg {p t e k n al b off} : C.accessed r = some (p, t, e) → t.quals.volatile = false →
       ¬ C.VolIn (X.L.comps X.act.unit) t → t.ty = .composite k →
-      C.objSize X.L.target (X.L.comps X.act.unit) t.ty = some n →
-      C.objAlign X.L.target (X.L.comps X.act.unit) t.ty = some al → m.Resolve (m.norm p) n al b off →
+      C.objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t.ty = some n →
+      C.objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t.ty = some al → m.Resolve (m.norm p) n al b off →
       OrdAccess X r m b off n
   | copy {args nm fe ty d s fd fs fn q b off} {n : Int} :
       r = .op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn] →

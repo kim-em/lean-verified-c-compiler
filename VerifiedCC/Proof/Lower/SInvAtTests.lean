@@ -157,15 +157,15 @@ example {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true (srcL [dblUnit]) m [
 def param (inc t : QualType) : Param := { incoming := inc, var := { name := "x", type := t, align := 8, loc := pos0 } }
 
 /-- `ParamOK` refuses a K&R `float` parameter passed as a `double`. -/
-example {T cs slotOf decls st} :
-    ¬ ParamOK T cs slotOf decls (param dblTy (.mk (.float .float) {} none)) st :=
+example {T cs es slotOf decls st} :
+    ¬ ParamOK T cs es slotOf decls (param dblTy (.mk (.float .float) {} none)) st :=
   fun h => by have := h.2.2.2 .double .float rfl rfl; cases this
 
 /-- And admits a `double` parameter passed as a `double`, bound to a
 slot of the floating IR type: its slot, of the size, alignment and
 access of a `double`. -/
-example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
-    ParamOK Target.x86_64_linux #[] (fun n => if n = "x" then some 0 else none)
+example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux #[] dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
+    ParamOK Target.x86_64_linux #[] #[] (fun n => if n = "x" then some 0 else none)
       [{ id := 0, size := 8, align := 8, type := dblTy }] (param dblTy dblTy) (0, .flt fm) := by
   refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ⟨_, ha, .inl rfl⟩, rfl⟩, ?_⟩
   intro fk₁ fk₂ h₁ h₂
@@ -175,7 +175,7 @@ example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chu
 /-- Its access hypothesis holds: a `double` is read and written by the
 chunk of its floating IR type. -/
 example : ∃ fm, C.fltFmt Target.x86_64_linux .double = some fm ∧
-    C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8) := ⟨_, rfl, rfl⟩
+    C.accessOf Target.x86_64_linux #[] dblTy = some (Cfg.chunkOf (.flt fm), 8) := ⟨_, rfl, rfl⟩
 
 /- The intake at the flag refuses a K&R definition with a `float`
 parameter, whose argument C converts at entry (C17 6.9.1p10,

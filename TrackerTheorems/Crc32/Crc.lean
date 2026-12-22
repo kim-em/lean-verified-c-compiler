@@ -298,19 +298,19 @@ theorem cr_body (hL : CLink L E u I) {m : Mem} (hok : MemOK m) (hA : ArrBlk I.tb
   obtain ⟨l₀, lz, lc, li, lt, lx, lb, ls, a, b, lr, hbody⟩ := crcBody_body
   rw [hbody]
   have hloc : ∀ x ∈ ["c", "i"], ∃ lv n al, (crcPA u m.next).localVar x = some lv ∧
-      LocalObj L.target (L.comps (crcPA u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (crcPA u m.next).unit) (L.enums (crcPA u m.next).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl
-    · exact ⟨_, 4, 4, crcPA_lv (.inl rfl), (crcLV_c hT).obj.local _⟩
-    · exact ⟨_, 8, 8, crcPA_lv (.inr rfl), (crcLV_i hT).obj.local _⟩
+    · exact ⟨_, 4, 4, crcPA_lv (.inl rfl), (crcLV_c hT).obj.local _ _⟩
+    · exact ⟨_, 8, 8, crcPA_lv (.inr rfl), (crcLV_i hT).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine exec_block hal ?_
   have hcc₁ : CellAt M₁ (m.next + 2) 4 4 := by
-    simpa using hc₁ 0 (by decide) (crcPA_lv (.inl rfl)) ((crcLV_c hT).obj.local _)
+    simpa using hc₁ 0 (by decide) (crcPA_lv (.inl rfl)) ((crcLV_c hT).obj.local _ _)
   have hci₁ : CellAt M₁ (m.next + 3) 8 8 := by
-    have := hc₁ 1 (by decide) (crcPA_lv (.inr rfl)) ((crcLV_i hT).obj.local _)
+    have := hc₁ 1 (by decide) (crcPA_lv (.inr rfl)) ((crcLV_i hT).obj.local _ _)
     simpa [Nat.add_assoc] using this
   have hpriv : ∀ {X : Mem}, Pushed (crcEntry L u m bp bs.length) X 2 → ∀ c', m.next + 2 ≤ c' → c' < m.next + 4 →
       ∀ blk, X.blocks c' = some blk → blk.shared = false := by

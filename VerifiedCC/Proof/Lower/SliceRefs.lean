@@ -68,10 +68,10 @@ theorem RC.foldl {α : Type} (f : α → Result) (g : α → List String) (hf : 
 
 /-- An expression of a form or type outside the slice is rejected, at
 either flag `fl`. -/
-theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl : Bool} {l : List String}
+theorem rc_mk {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl : Bool} {l : List String}
     (hv : ∀ x, n ≠ .var x) (hfc : ∀ v, n ≠ .floatConst v)
-    (h : Slice.ExprNode.forbidden? n = none → RC (checkNode loc ty n fl) l) :
-    RC (checkExpr (.mk n ty c loc) d fl) l := by
+    (h : Slice.ExprNode.forbidden? n = none → RC (checkNode es loc ty n fl) l) :
+    RC (checkExpr es (.mk n ty c loc) d fl) l := by
   cases fl with
   | false =>
     unfold checkExpr
@@ -140,9 +140,9 @@ theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.expr
   rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, e, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rp, rfl, -⟩ <;>
     simp [C.exprRefs, C.nodeRefs]
 
-theorem memcpy_rc {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a b k : Expr}
-    (ha : RC (checkMemcpyPtr loc a fl) (C.exprRefs a)) (hb : RC (checkMemcpyPtr loc b fl) (C.exprRefs b)) :
-    RC (checkNode loc ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl) (C.nodeRefs (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) := by
+theorem memcpy_rc {es : Array LeanCFrontend.Ast.EnumInfo} {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a b k : Expr}
+    (ha : RC (checkMemcpyPtr es loc a fl) (C.exprRefs a)) (hb : RC (checkMemcpyPtr es loc b fl) (C.exprRefs b)) :
+    RC (checkNode es loc ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl) (C.nodeRefs (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) := by
   simp only [checkNode, C.nodeRefs, C.exprArrRefs, C.exprListRefs, List.append_nil]
   have hl : RC (if (memcpyLen? k).isSome = true then ok else
       if (match k.node with | .sizeofType _ _ true | .alignofType _ _ true => true | _ => false) then
@@ -161,9 +161,9 @@ theorem memcpy_rc {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a
 
 /-- A decay's operand that is no dereference refers to what it names
 (`checkFnDesignator`). -/
-theorem fnDesig_rc (loc : SrcPos) (e : Expr) (fl : Bool)
+theorem fnDesig_rc {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) (e : Expr) (fl : Bool)
     (hd : ∀ p sb t c l, e ≠ .mk (.deref p sb) t c l) :
-    RC (checkFnDesignator loc e fl) (C.exprRefs e) := by
+    RC (checkFnDesignator es loc e fl) (C.exprRefs e) := by
   unfold checkFnDesignator
   split
   · exact RC.sub (RC.refer _) (by simp [C.nodeRefs, C.exprRefs])
@@ -172,11 +172,11 @@ theorem fnDesig_rc (loc : SrcPos) (e : Expr) (fl : Bool)
   · exact RC.reject _
 
 mutual
-theorem expr_rc : ∀ (e : Expr) {d fl : Bool}, RC (checkExpr e d fl) (C.exprRefs e)
+theorem expr_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (e : Expr) {d fl : Bool}, RC (checkExpr es e d fl) (C.exprRefs e)
   | .mk n ty c loc, d, fl => node_rc n ty c loc d fl
 
-theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPos) (d fl : Bool),
-    RC (checkExpr (.mk n ty c loc) d fl) (C.nodeRefs n)
+theorem node_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPos) (d fl : Bool),
+    RC (checkExpr es (.mk n ty c loc) d fl) (C.nodeRefs n)
   | .var (.global s), ty, c, loc, _, fl => by
     cases fl <;> (unfold checkExpr; exact RC.skip (RC.refer s))
   | .var (.local _), ty, c, loc, _, _ => RC.nil _
@@ -289,7 +289,7 @@ theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr)
   | none => unfold checkCallee; exact RC.skipR (RC.skipR (RC.skipR (RC.refer _)))
   | some n => unfold checkCallee; exact RC.reject _
 
-theorem ptr_rc (loc : SrcPos) : ∀ (e : Expr) {fl : Bool}, RC (checkMemcpyPtr loc e fl) (C.exprRefs e)
+theorem ptr_rc {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) : ∀ (e : Expr) {fl : Bool}, RC (checkMemcpyPtr es loc e fl) (C.exprRefs e)
   | .mk n ty c l, fl => by
     cases n with
     | conv k e =>
@@ -304,9 +304,9 @@ theorem ptr_rc (loc : SrcPos) : ∀ (e : Expr) {fl : Bool}, RC (checkMemcpyPtr l
       | _ => simp only [checkMemcpyPtr]; exact RC.reject _
     | _ => simp only [checkMemcpyPtr]; exact RC.reject _
 
-theorem list_rc : ∀ (es : List Expr) {fl : Bool}, RC (checkExprList es fl) (C.exprListRefs es)
+theorem list_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (xs : List Expr) {fl : Bool}, RC (checkExprList es xs fl) (C.exprListRefs xs)
   | [], _ => RC.nil _
-  | e :: es, _ => RC.app (expr_rc e) (list_rc es)
+  | e :: xs, _ => RC.app (expr_rc e) (list_rc xs)
 end
 
 /-! ### Statements -/
@@ -322,20 +322,20 @@ theorem stepListRefs_eq : ∀ l : List InitStep, C.stepListRefs l = l.flatMap st
   | .zero _ :: l => by simp [C.stepListRefs, stepRefs, stepListRefs_eq l]
   | .string _ _ _ :: l => by simp [C.stepListRefs, stepRefs, stepListRefs_eq l]
 
-theorem step_rc (loc : SrcPos) {fl : Bool} : ∀ st : InitStep, RC (checkInitStep loc st fl) (stepRefs st)
+theorem step_rc {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) {fl : Bool} : ∀ st : InitStep, RC (checkInitStep es loc st fl) (stepRefs st)
   | .store _ e => RC.skip (expr_rc e)
   | .zero _ => RC.nil _
   | .string _ _ _ => RC.nil _
 
-theorem steps_rc (loc : SrcPos) {fl : Bool} (steps : Array InitStep) :
-    RC (steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok) (C.stepArrRefs steps) := by
+theorem steps_rc {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) {fl : Bool} (steps : Array InitStep) :
+    RC (steps.foldl (fun acc st => acc ++ checkInitStep es loc st fl) ok) (C.stepArrRefs steps) := by
   obtain ⟨l⟩ := steps
   rw [← Array.foldl_toList]
-  have := RC.foldl (checkInitStep loc · fl) stepRefs (step_rc loc) l ok [] (RC.nil _)
+  have := RC.foldl (checkInitStep es loc · fl) stepRefs (step_rc loc) l ok [] (RC.nil _)
   simpa [C.stepArrRefs, stepListRefs_eq] using this
 
 mutual
-theorem stmt_rc {fl : Bool} : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st fl) (C.stmtRefs st)
+theorem stmt_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt es loc st fl) (C.stmtRefs st)
   | _, .expr e => by
     rw [checkStmt]
     split
@@ -367,11 +367,11 @@ theorem stmt_rc {fl : Bool} : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc 
   termination_by _ st => sizeOf st
   decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf ‹_› | decreasing_tactic
 
-theorem stmts_rc {fl : Bool} : ∀ (loc : SrcPos) (ss : Array Stmt), RC (checkStmts loc ss fl) (C.stmtArrRefs ss)
+theorem stmts_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} : ∀ (loc : SrcPos) (ss : Array Stmt), RC (checkStmts es loc ss fl) (C.stmtArrRefs ss)
   | loc, ⟨ss⟩ => by rw [checkStmts]; exact stmtList_rc loc ss
   termination_by _ ss => sizeOf ss
 
-theorem stmtList_rc {fl : Bool} : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList loc ss fl) (C.stmtListRefs ss)
+theorem stmtList_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList es loc ss fl) (C.stmtListRefs ss)
   | _, [] => by rw [checkStmtList]; exact RC.nil _
   | loc, st :: ss => by rw [checkStmtList]; exact RC.app (stmt_rc _ st) (stmtList_rc _ ss)
   termination_by _ ss => sizeOf ss
@@ -427,7 +427,7 @@ theorem usedSyms_eq (p : Program) :
     | none => rfl
     | some i => exact congrArg (· ++ C.staticInitRefs i.typed) (filterMap_addr _)
 
-theorem function_rc (f : FunctionDecl) {fl : Bool} : RC (checkFunction f fl) (bodyRefs f) := by
+theorem function_rc {es : Array LeanCFrontend.Ast.EnumInfo} (f : FunctionDecl) {fl : Bool} : RC (checkFunction es f fl) (bodyRefs f) := by
   unfold checkFunction bodyRefs
   cases f.body with
   | none => exact RC.nil _
@@ -438,7 +438,7 @@ theorem dataItem_rc (d : DataItem) : RC (DataItem.refs d) (addrRefs d) := by
 
 mutual
 /-- The slice's check of a typed static initialiser refers to its names. -/
-theorem staticInit_rc (loc : SrcPos) {fl : Bool} : ∀ i : StaticInit, RC (checkStaticInit loc i fl) (C.staticInitRefs i)
+theorem staticInit_rc {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) {fl : Bool} : ∀ i : StaticInit, RC (checkStaticInit es loc i fl) (C.staticInitRefs i)
   | .scalar e => by unfold checkStaticInit C.staticInitRefs; exact RC.skipR (expr_rc e)
   | .array ⟨is⟩ => by
     unfold checkStaticInit C.staticInitRefs C.staticArrRefs; exact staticInits_rc loc is
@@ -448,15 +448,15 @@ theorem staticInit_rc (loc : SrcPos) {fl : Bool} : ∀ i : StaticInit, RC (check
   | .zero => by unfold checkStaticInit C.staticInitRefs; exact RC.nil _
   | .string _ => by unfold checkStaticInit C.staticInitRefs; exact RC.nil _
 
-theorem staticInits_rc (loc : SrcPos) {fl : Bool} :
-    ∀ is : List StaticInit, RC (checkStaticInits loc is fl) (C.staticListRefs is)
+theorem staticInits_rc {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) {fl : Bool} :
+    ∀ is : List StaticInit, RC (checkStaticInits es loc is fl) (C.staticListRefs is)
   | [] => by unfold checkStaticInits C.staticListRefs; exact RC.nil _
   | i :: is => by
     unfold checkStaticInits C.staticListRefs; exact RC.app (staticInit_rc loc i) (staticInits_rc loc is)
 end
 
-theorem global_rc (g : GlobalVar) {fl : Bool} (hd : (g.status == .declaration) = false) :
-    RC (checkGlobal g fl) (initRefs g) := by
+theorem global_rc {es : Array LeanCFrontend.Ast.EnumInfo} (g : GlobalVar) {fl : Bool} (hd : (g.status == .declaration) = false) :
+    RC (checkGlobal es g fl) (initRefs g) := by
   have hd' : g.status ≠ .declaration := by intro h; rw [h] at hd; cases hd
   unfold checkGlobal initRefs
   simp only [hd', if_false]
@@ -477,9 +477,9 @@ theorem global_rc (g : GlobalVar) {fl : Bool} (hd : (g.status == .declaration) =
 /-- The definitions' own checks in `Slice.checkAt fl`, before the static
 declarations'. -/
 def defs₀Of (fl : Bool) (p : Program) : Result :=
-  p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g fl) ok ++
+  p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g fl) ok ++
   p.functions.toList.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction f fl ++ checkCovered p f else acc) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction p.enums f fl ++ checkCovered p f else acc) ok
 
 /-- The definitions' part of `Slice.checkAt fl`. -/
 def defsOf (fl : Bool) (p : Program) : Result :=
@@ -496,9 +496,9 @@ theorem covered_rc (p : Program) (f : FunctionDecl) : RC (checkCovered p f) [] :
 /-- The declarations' part of `Slice.checkAt fl`. -/
 def declsOf (fl : Bool) (p : Program) : Result :=
   p.globals.toList.foldl (fun acc g =>
-    if g.status == .declaration && (defsOf fl p).refs.toList.contains g.symbol then acc ++ checkGlobal g fl else acc) ok ++
+    if g.status == .declaration && (defsOf fl p).refs.toList.contains g.symbol then acc ++ checkGlobal p.enums g fl else acc) ok ++
   p.functions.toList.foldl (fun acc f =>
-    if f.body.isNone && f.definition == .none && (defsOf fl p).refs.toList.contains f.symbol then acc ++ checkFunction f fl
+    if f.body.isNone && f.definition == .none && (defsOf fl p).refs.toList.contains f.symbol then acc ++ checkFunction p.enums f fl
     else acc) ok
 
 theorem check_parts {fl : Bool} {p : Program} (h : InSliceAt fl p) :
@@ -510,19 +510,19 @@ theorem check_parts {fl : Bool} {p : Program} (h : InSliceAt fl p) :
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf fl p).refs := by
   have hd := (check_parts h).1
-  have hg := RC.foldlIf (fun g : GlobalVar => !(g.status == .declaration)) (checkGlobal · fl) initRefs
+  have hg := RC.foldlIf (fun g : GlobalVar => !(g.status == .declaration)) (checkGlobal p.enums · fl) initRefs
     (fun g hc => global_rc g (by simpa using hc)) p.globals.toList ok [] (RC.nil _)
   have hf := RC.foldlIf (fun f : FunctionDecl => f.body.isSome || f.definition != .none)
-    (fun f => checkFunction f fl ++ checkCovered p f) bodyRefs
+    (fun f => checkFunction p.enums f fl ++ checkCovered p f) bodyRefs
     (fun f _ => RC.skipR (function_rc f)) p.functions.toList ok [] (RC.nil _)
-  have hg' : RC (p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g fl) ok)
+  have hg' : RC (p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g fl) ok)
       ((p.globals.toList.filter fun g : GlobalVar => !(g.status == .declaration)).flatMap initRefs) := by
-    have e : (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g fl) =
-        (fun acc (g : GlobalVar) => if !(g.status == .declaration) then acc ++ checkGlobal g fl else acc) := by
+    have e : (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g fl) =
+        (fun acc (g : GlobalVar) => if !(g.status == .declaration) then acc ++ checkGlobal p.enums g fl else acc) := by
       funext acc g; cases g.status == .declaration <;> rfl
     rw [e]; simpa using hg
   have hf' : RC (p.functions.toList.foldl (fun acc f => if f.body.isSome || f.definition != .none then
-        acc ++ checkFunction f fl ++ checkCovered p f else acc) ok)
+        acc ++ checkFunction p.enums f fl ++ checkCovered p f else acc) ok)
       ((p.functions.toList.filter fun f : FunctionDecl => f.body.isSome || f.definition != .none).flatMap bodyRefs) := by
     simpa [result_append_assoc] using hf
   have hall := RC.skipR (b := p.functions.toList.foldl (fun acc f =>
@@ -551,14 +551,14 @@ open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty)
 status, otherwise by the declarations' part, since the definitions refer
 to it (`used_refs`). -/
 theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : FunctionDecl}
-    (hf : f ∈ p.functions.toList) (hu : f.symbol ∈ C.usedSyms p) : (checkFunction f fl).rejections.isEmpty = true := by
+    (hf : f ∈ p.functions.toList) (hu : f.symbol ∈ C.usedSyms p) : (checkFunction p.enums f fl).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts h
   by_cases hc : (f.body.isSome || f.definition != .none) = true
   · unfold defsOf defs₀Of at hd
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
     have hfs := hd.1.2
     have := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
-      (checkFunction f fl ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
+      (checkFunction p.enums f fl ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
     simp only [hc, if_true, rej_append, isEmpty_append] at this
     exact this.1
   · have hr := used_refs h _ hu
@@ -566,7 +566,7 @@ theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Fu
     rw [rej_append, isEmpty_append] at hdc
     have hfs := hdc.2
     have := (foldl_empty _ (fun f => if f.body.isNone && f.definition == .none && (defsOf fl p).refs.toList.contains f.symbol
-      then (checkFunction f fl).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
+      then (checkFunction p.enums f fl).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
     have hc' : (f.body.isNone && f.definition == .none && (defsOf fl p).refs.toList.contains f.symbol) = true := by
       simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hc
       obtain ⟨h1, h2⟩ := hc
@@ -574,7 +574,7 @@ theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Fu
       refine ⟨⟨by simpa using h1, by revert h2; cases f.definition <;> decide⟩, hr⟩
     rw [if_pos hc'] at this; exact this
 
-theorem checkFunction_prototyped {f : FunctionDecl} {fl : Bool} (h : (checkFunction f fl).rejections.isEmpty = true) :
+theorem checkFunction_prototyped {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} {fl : Bool} (h : (checkFunction es f fl).rejections.isEmpty = true) :
     f.type.prototyped = true ∨ f.body.isSome = true := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
@@ -620,7 +620,7 @@ theorem slice_noCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Globa
   unfold defs₀Of at hdf
   rw [rej_append, isEmpty_append] at hdf
   have hgs := hdf.1
-  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g fl).rejections)
+  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal p.enums g fl).rejections)
     (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
   have hd' : (g.status == .declaration) = false := by
     revert hd; cases g.status <;> decide

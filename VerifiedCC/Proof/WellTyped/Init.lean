@@ -33,9 +33,9 @@ theorem hasVolatile_eq : ∀ q : QualType, C.hasVolatile q = Slice.QualType.vola
 
 /-- A type with no volatile part whose structures and unions, and those
 they hold at any depth, are of the slice (`compShallowOk`). -/
-def Good (cs : Array Composite) (q : QualType) : Prop :=
+def Good (cs : Array Composite) (es : Array EnumInfo) (q : QualType) : Prop :=
   C.hasVolatile q = false ∧ ∀ c, Slice.CType.heldComp? q.ty = some c →
-    ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Slice.compShallowOk cs d = true
+    ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Slice.compShallowOk cs es d = true
 
 theorem Reach.trans {cs : Array Composite} {a b c : Nat} (h : Reach cs a b) (h' : Reach cs b c) : Reach cs a c := by
   induction h with
@@ -46,9 +46,9 @@ theorem heldComp_ty (q : QualType) : Slice.QualType.heldComp? q = Slice.CType.he
   cases q; rfl
 
 /-- **A subobject of an object of a `Good` type is `Good`.** -/
-theorem subobject_good {cs : Array Composite} :
-    ∀ (path : List SubobjectStep) (ty : QualType) {off : Nat} {sty : QualType}, Good cs ty →
-      C.subobject Target.x86_64_linux cs ty path = some (off, sty) → Good cs sty
+theorem subobject_good {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} :
+    ∀ (path : List SubobjectStep) (ty : QualType) {off : Nat} {sty : QualType}, Good cs es ty →
+      C.subobject Target.x86_64_linux cs es ty path = some (off, sty) → Good cs es sty
   | [], ty, _, _, hg, h => by simp only [C.subobject, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact hg
   | .element i :: rest, ⟨t, qs, w⟩, _, _, hg, h => by
     cases t
@@ -103,7 +103,7 @@ theorem subobject_good {cs : Array Composite} :
 /-- **The subobject a step names is the one the judgement types.** -/
 theorem subobject_pathType {P : Program} :
     ∀ (path : List SubobjectStep) (ty : QualType) {off : Nat} {sty : QualType} {S : CType},
-      C.subobject Target.x86_64_linux P.composites ty path = some (off, sty) →
+      C.subobject Target.x86_64_linux P.composites P.enums ty path = some (off, sty) →
       pathType P ty.ty path = some S → S = sty.ty
   | [], ty, _, _, _, h, h' => by
     simp only [C.subobject, Option.some.injEq, Prod.mk.injEq] at h
@@ -161,9 +161,9 @@ theorem subobject_pathType {P : Program} :
 variable {Γ : Env} {X : Typed.Ctx}
 
 /-- **A floating object's only subobject is itself.** -/
-theorem subobject_flt {T : Target} {cs : Array Composite} {ty sty : QualType} {k : FloatKind}
+theorem subobject_flt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {ty sty : QualType} {k : FloatKind}
     {path : List SubobjectStep} {off : Nat} (hty : ty.ty = .float k)
-    (h : C.subobject T cs ty path = some (off, sty)) : off = 0 ∧ sty = ty := by
+    (h : C.subobject T cs es ty path = some (off, sty)) : off = 0 ∧ sty = ty := by
   cases path with
   | nil => simp only [C.subobject, Option.some.injEq, Prod.mk.injEq] at h; exact ⟨h.1.symm, h.2.symm⟩
   | cons s rest =>
@@ -172,16 +172,16 @@ theorem subobject_flt {T : Target} {cs : Array Composite} {ty sty : QualType} {k
     cases s <;> simp [C.subobject] at h
 
 theorem fits_of (hT : X.T = Target.x86_64_linux) {ty sty : QualType} {off : Nat}
-    (h : Slice.initFits X.P.composites ty off sty = true) : Typed.fits X ty off sty = true := by
+    (h : Slice.initFits X.P.composites X.P.enums ty off sty = true) : Typed.fits X ty off sty = true := by
   unfold Typed.fits; rw [hT]; exact h
 
 /-- **`Typed.initStep` of a well-typed initialisation step of the slice**
 of an object of a `Good` type of the slice. -/
 theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc loc' : SrcPos} {ty : QualType}
-    (hg : Good X.P.composites ty)
+    (hg : Good X.P.composites X.P.enums ty)
     (hobj : ObjTy ty)
-    {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep loc st true).rejections.isEmpty = true)
-    (hm : (Slice.compInitStep X.P.composites X.P.functions loc' ty st true).rejections.isEmpty = true)
+    {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep X.P.enums loc st true).rejections.isEmpty = true)
+    (hm : (Slice.compInitStep X.P.composites X.P.enums X.P.functions loc' ty st true).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true = true := by
   cases st with
   | store path v =>
@@ -193,7 +193,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       · rfl
       · rw [h] at hm1; simp [reject_ne] at hm1
     rw [hrow] at hm1; simp only [Bool.false_eq_true, ↓reduceIte] at hm1
-    cases hsub : C.subobject Target.x86_64_linux X.P.composites ty path.toList with
+    cases hsub : C.subobject Target.x86_64_linux X.P.composites X.P.enums ty path.toList with
     | none => rw [hsub] at hm1; simp [reject_ne] at hm1
     | some os =>
       obtain ⟨off, sty⟩ := os
@@ -202,7 +202,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       have hcond := ite_ok hm1
       simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.true_and] at hcond
       have hcond : ((Slice.QualType.slice? sty).isSome = true ∨ (Slice.QualType.flt? sty).isSome = true) ∧
-          Slice.initFits X.P.composites ty off sty = true := by
+          Slice.initFits X.P.composites X.P.enums ty off sty = true := by
         rcases hcond with h | ⟨h1, h2⟩
         · exact h
         · rcases hobj with h | h | h
@@ -212,7 +212,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
             obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
             obtain ⟨hoff, hsty⟩ := subobject_flt (flt_parts hk).2.1 hsub
             subst hoff hsty
-            obtain ⟨n, hn, -⟩ := flt_objSize (cs := X.P.composites) h
+            obtain ⟨n, hn, -⟩ := flt_objSize (cs := X.P.composites) (es := X.P.enums) h
             exact ⟨.inr h, by simp [Slice.initFits, hn]⟩
       cases hw with
       | store hok hv =>
@@ -243,7 +243,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       · rfl
       · rw [h] at hm; simp [reject_ne] at hm
     rw [hrow] at hm; simp only [Bool.false_eq_true, ↓reduceIte] at hm
-    cases hsub : C.subobject Target.x86_64_linux X.P.composites ty path.toList with
+    cases hsub : C.subobject Target.x86_64_linux X.P.composites X.P.enums ty path.toList with
     | none => rw [hsub] at hm; simp [reject_ne] at hm
     | some os =>
       obtain ⟨off, sty⟩ := os
@@ -255,7 +255,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       exact ⟨fits_of hT hf, hgs.1⟩
   | string path units count =>
     simp only [Slice.compInitStep] at hm
-    cases hsub : C.subobject Target.x86_64_linux X.P.composites ty path.toList with
+    cases hsub : C.subobject Target.x86_64_linux X.P.composites X.P.enums ty path.toList with
     | none => rw [hsub] at hm; simp [reject_ne] at hm
     | some os =>
       obtain ⟨off, sty⟩ := os

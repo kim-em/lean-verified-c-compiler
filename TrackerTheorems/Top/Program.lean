@@ -448,7 +448,7 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event
     | val ha =>
       cases ha with
       | int hsz =>
-        rw [show scalarSize (linkOf units os).target (.int .int) = some 4 from rfl] at hsz
+        rw [show scalarSize (linkOf units os).target ((linkOf units os).enums a.unit) (.int .int) = some 4 from rfl] at hsz
         cases hsz
         obtain rfl := exposeClosure_ints (by simp) hok'.envClosed hxc'
         simpa [recordEv] using reach_returned F ho (fa := fa) (ops := ops) (lo := lo) (top := top) (sn := sn')

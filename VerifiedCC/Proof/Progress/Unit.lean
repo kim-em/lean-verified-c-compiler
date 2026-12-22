@@ -120,7 +120,7 @@ theorem defFacts {fl : Bool} {P : Program} (h₁ : TypedAt fl P) (h₂ : Scoped 
 theorem func_facts {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func Target.x86_64_linux P d body fl = true) :
     let vars := body.params.toList.map (·.var) ++ body.locals.toList
-    (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.objSize Target.x86_64_linux P.composites v.type.ty).isSome) ∧
+    (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).isSome) ∧
       (pnames body ++ Typed.blockVars body.body).Nodup ∧
       Typed.stmt { P, vars } d.type.ret body.body fl = true := by
   cases fl with

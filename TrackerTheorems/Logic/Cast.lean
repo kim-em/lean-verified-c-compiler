@@ -54,10 +54,10 @@ theorem inert_cast_op {L : Linked} {a : Act} {k : RExpr} {k₁ k₂ : IntKind} (
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.op (.conv .cast e true fe []) ty [k]) →
+    have hred : ∀ m₁, RedInSlice L.target (L.enums a.unit) (.op (.conv .cast e true fe []) ty [k]) →
         ∃ r' m', Red ⟨L, a⟩ (.op (.conv .cast e true fe []) ty [k]) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs

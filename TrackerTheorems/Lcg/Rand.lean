@@ -55,7 +55,7 @@ theorem step_int (x : Nat) : ((x : Int) * 1103515245 % 2 ^ 64 + 12345) % 2 ^ 64 
 variable (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_ulong' : accessOf L.target tULong = some (.int 8 false, 8) := access_ulong hT
+theorem access_ulong' {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tULong = some (.int 8 false, 8) := access_ulong hT
 
 theorem pv_reseed {r : Int} (hc : cellVal m b 4 true 4 = some r) (l : List SrcPos) :
     pureVal (rCtx L u b) m (.mk (.conv .lvalue (.mk (.var (.local "reseed")) tInt .lvalue l[0]!) false false []) tInt

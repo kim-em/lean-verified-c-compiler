@@ -23,7 +23,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 /-- An object type `objSize` gives a size has that size in `typedSize`,
 whatever the enum table. -/
 theorem typedSize_of_objSize {T : Target} {cs : Array Composite} {es : Array EnumInfo} :
-    (t : CType) → {s : Nat} → objSize T cs t = some s → typedSize T cs es t = some s
+    (t : CType) → {s : Nat} → objSize T cs es t = some s → typedSize T cs es t = some s
   | .array (.mk t _ _) (.fixed n), s, h => by
       simp only [objSize, typedSize, Option.map_eq_some_iff] at h ⊢
       obtain ⟨s', h', rfl⟩ := h
@@ -56,7 +56,7 @@ of a path is a `Sub` subobject at the whole path. -/
 theorem sub_of_subobject {O : ObjType} {n : Nat} :
     (rest : List SubobjectStep) → {p : List SubobjectStep} → {o₀ : Nat} → {ty : QualType} →
     {q₀ : Quals} → {o : Nat} → {t : QualType} → Sub O n p o₀ ty q₀ →
-    subobject O.target O.comps ty rest = some (o, t) → ∃ q, Sub O n (p ++ rest) (o₀ + o) t q
+    subobject O.target O.comps O.enums ty rest = some (o, t) → ∃ q, Sub O n (p ++ rest) (o₀ + o) t q
   | [], p, o₀, ty, q₀, o, t, hs, h => by
       simp only [subobject, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
@@ -125,7 +125,7 @@ theorem sub_of_subobject {O : ObjType} {n : Nat} :
 declared type is the `Sub` subobject at that path, at the same offset and
 of the same type. -/
 theorem sub_of_subobject_root {O : ObjType} {n : Nat} {path : List SubobjectStep} {o : Nat}
-    {t : QualType} (h : subobject O.target O.comps O.type path = some (o, t)) :
+    {t : QualType} (h : subobject O.target O.comps O.enums O.type path = some (o, t)) :
     ∃ q, Sub O n path o t q := by
   simpa using sub_of_subobject path Sub.self h
 
@@ -135,7 +135,7 @@ with the layout `bfSubobject` gives. -/
 theorem sub_of_bfSubobject {O : ObjType} {n : Nat} :
     (rest : List SubobjectStep) → {p : List SubobjectStep} → {o₀ : Nat} → {ty : QualType} →
     {q₀ : Quals} → {o : Nat} → {bf : BitFieldLayout} → Sub O n p o₀ ty q₀ →
-    bfSubobject O.target O.comps ty rest = some (o, bf) →
+    bfSubobject O.target O.comps O.enums ty rest = some (o, bf) →
     ∃ p' c i qc w q d mb, p ++ rest = p' ++ [.member c i] ∧
       Sub O n p' (o₀ + o) (.mk (.composite c) qc w) q ∧ O.comps[c]? = some d ∧
       d.members[i]? = some mb ∧ mb.bitField = some bf
@@ -225,7 +225,7 @@ block's declared type is a bit-field member of the `Sub` structure or
 union subobject at the path's prefix, at the offset and with the layout
 `bfSubobject` gives. -/
 theorem sub_of_bfSubobject_root {O : ObjType} {n : Nat} {path : List SubobjectStep} {o : Nat}
-    {bf : BitFieldLayout} (h : bfSubobject O.target O.comps O.type path = some (o, bf)) :
+    {bf : BitFieldLayout} (h : bfSubobject O.target O.comps O.enums O.type path = some (o, bf)) :
     ∃ p' c i qc w q d mb, path = p' ++ [.member c i] ∧
       Sub O n p' o (.mk (.composite c) qc w) q ∧ O.comps[c]? = some d ∧
       d.members[i]? = some mb ∧ mb.bitField = some bf := by

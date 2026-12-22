@@ -66,13 +66,13 @@ theorem asm_ret_union_defined (log : List Event) (k : Cont) (a : Act) :
       generalize hav : AbiVal.mk 32 1 = av at h1
       cases h1 with
       | int _ _ hsz =>
-        rw [show scalarSize SemTestsAsm.L.target (.int .int) = some 4 from rfl] at hsz; cases hsz; cases hav
+        rw [show ∀ es, scalarSize SemTestsAsm.L.target es (.int .int) = some 4 from fun _ => rfl] at hsz; cases hsz; cases hav
         exact hno ⟨_, .cons rfl (.mk (x_resolve _) rfl (by writable_bytes) rfl) .nil⟩
   | asmRetVolUB _ hops hof hp hacc hr hb hv =>
     cases hops
     simp only [List.mem_singleton, Prod.mk.injEq] at hp
     obtain ⟨rfl, rfl⟩ := hp
-    rw [show accessOf SemTestsAsm.L.target SemTestsAsm.intTy = some (.int 4 true, 4) from rfl] at hacc
+    rw [show ∀ es, accessOf SemTestsAsm.L.target es SemTestsAsm.intTy = some (.int 4 true, 4) from fun _ => rfl] at hacc
     cases hacc
     cases hof with
     | cons h1 h2 =>

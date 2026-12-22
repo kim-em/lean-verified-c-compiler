@@ -30,7 +30,7 @@ def gridAddr (b : Nat) : Nat := startStride * (b + 1)
 /-- The startup block of a symbol defined as the object `g` by unit `u`,
 shared (and revealed at `a`) as `sh` says. -/
 def objBlock (L : Linked) (u : Nat) (g : GlobalVar) (sh : Bool) (a : Option Nat) : Block :=
-  let n := (objSize L.target (L.comps u) g.type.ty).getD 0
+  let n := (objSize L.target (L.comps u) (L.enums u) g.type.ty).getD 0
   { size := n, align := g.align, contents := fun i => ((initBytes L u g n).getD []).getD i .undef,
     alive := true, addr := a, exposed := sh, born := 0, died := none, shared := sh, kind := .object true,
     owner := .unit, ty := L.declTy u g.type }
@@ -408,11 +408,11 @@ an object over `startStride` is refused without building its bytes. -/
 def startupCheck (S : Linked) : Bool :=
   S.syms.all (fun s => (S.objDecls s).isEmpty || !(S.objDefs s).isEmpty) &&
   S.syms.all (fun s => (S.objDefs s).all fun d =>
-    match objSize S.target (S.comps d.1) d.2.type.ty with
+    match objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty with
     | some n => decide (n ≤ startStride) && startStride % d.2.align == 0
     | none => true) &&
   S.syms.all (fun s => s.unit.isSome || (S.objDefs s).all fun d =>
-    match objSize S.target (S.comps d.1) d.2.type.ty with
+    match objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty with
     | some n => match initBytes S d.1 d.2 n with
       | some bs => bs.all notFrag
       | none => true

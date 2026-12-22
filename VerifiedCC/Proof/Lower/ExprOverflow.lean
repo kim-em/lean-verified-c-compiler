@@ -88,10 +88,10 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
     {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} {ep : Expr .ptr} {k : IntKind} {pq : QualType}
     {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr} {i : Nat} {s : St} {rest : List St}
     (henv : NodeEnv X G L a (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) m)
-    (hnis : C.NodeInSlice L.target (.builtin (.overflow o) args nm fe) ty)
+    (hnis : C.NodeInSlice L.target (L.enums a.unit) (.builtin (.overflow o) args nm fe) ty)
     (hty : Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl = true)
     (hk : C.ovfTarget args.toList = some (k, pq)) (hs : styOf? X.T pq.ty fl = some (.int wk sk))
-    (hal : C.alignOf X.T pq.ty = some al) (hot : OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i)
+    (hal : C.alignOf X.T X.P.enums pq.ty = some al) (hot : OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i)
     (hc : s :: rest = Overflow.setsFrom (n₀ + i) (es.drop i) ++
       [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)]) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
@@ -168,7 +168,7 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
     have h10 : ρ ⟨.int .b8 false, ⟨n₀ + (Overflow.rkOff o + 3)⟩⟩ = .int (ovfVal o x y wk sk (Overflow.rkOff o + 3)) :=
       hot.done.get _ (by unfold ovfLen; omega) _ (by simp [ovfTy])
     rw [ovfVal_flag o x y wk sk hot.fx hot.fy] at h10
-    have hin : C.RedInSlice L.target
+    have hin : C.RedInSlice L.target (L.enums a.unit)
         (.op (.builtin (.overflow o) ⟨al₀⟩ nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) :=
       ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl | rfl <;> rfl,
         ⟨_, _, hk, hvol, hacc⟩⟩
@@ -225,7 +225,7 @@ theorem ovf_start {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a
     (ht : TRAt Y fl (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
     (hk : C.ovfTarget [a₁, a₂, a₃] = some (k, pq))
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁)
-    (hs : styOf? X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T pq.ty = some al)
+    (hs : styOf? X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T X.P.enums pq.ty = some al)
     (hes : Overflow.sets o ea eb wk sk n₁ = some es)
     (hc : s :: rest = Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →

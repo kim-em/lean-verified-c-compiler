@@ -66,15 +66,15 @@ operands, with the unit's table `cs`: the lvalue conversion of a
 structure or union without volatile parts, and its assignment, of a
 known padding layout (`LaidOut`); with every operand evaluated and no
 `Red` step, each is undefined (`Step.exprAggUB`, `aggOK_in`). -/
-def AggOK (T : Target) (cs : Array Composite) : ExprNode → QualType → Prop
+def AggOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) : ExprNode → QualType → Prop
   | .conv .lvalue e _ _ _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧ (∃ c, e.ty.ty = .composite c) ∧
-      (objSize T cs e.ty.ty).isSome
-  | .assign l _, _ => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs l.ty.ty).isSome ∧
-      l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs l.ty.ty
+      (objSize T cs es e.ty.ty).isSome
+  | .assign l _, _ => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs es l.ty.ty).isSome ∧
+      l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs es l.ty.ty
   | _, _ => False
 
-theorem aggOK_in {T : Target} {cs : Array Composite} {n : ExprNode} {ty : QualType} (h : AggOK T cs n ty)
-    (kids : List RExpr) : AggNodeIn T cs n ty kids := by
+theorem aggOK_in {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {n : ExprNode} {ty : QualType} (h : AggOK T cs es n ty)
+    (kids : List RExpr) : AggNodeIn T cs es n ty kids := by
   unfold AggOK at h
   split at h
   · exact h
@@ -90,12 +90,12 @@ and with a `va_list` class and chunk for each argument (`vaClass`,
 `chunkOf`: so a call to a variadic definition is not `VaCallOut` for its
 trailing arguments' types), `__builtin_trap()` (`Step.trap`), or a structure or union node of the
 unit's table `cs` (`AggOK`, `Step.exprAggUB`). -/
-def NodeOK (T : Target) (cs : Array Composite) (n : ExprNode) (ty : QualType) : Prop :=
-  NodeInSlice T n ty ∨
+def NodeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (n : ExprNode) (ty : QualType) : Prop :=
+  NodeInSlice T es n ty ∨
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
-      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T x.ty.ty).isSome) ∨
-    (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs n ty
+      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T es x.ty.ty).isSome) ∨
+    (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs es n ty
 
 /-- The operands a sequenced operator may evaluate after its first: for
 pointer arithmetic on a pointer to a variable length array, the element
@@ -122,7 +122,7 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
       GE L a (.mk (.floatConst n) ty cat loc)
   | sizeofType {t v e ty cat loc} : GE L a (.mk (.sizeofType t v e) ty cat loc)
   | alignofType {t v e ty cat loc} : GE L a (.mk (.alignofType t v e) ty cat loc)
-  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
+  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty → (∀ e ∈ es, GE L a e) →
       (∀ e ∈ seqRest n, GE L a e) → GE L a (.mk n ty cat loc)
 
 /-- A runtime expression every part of which has a rule. -/
@@ -131,7 +131,7 @@ inductive GR (L : Linked) (a : Act) : RExpr → Prop
   | val {v fp} : GR L a (.val v fp)
   | loc {p fp} : GR L a (.loc p fp)
   | hole {fp} : GR L a (.hole fp)
-  | op {n ty kids} : NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
+  | op {n ty kids} : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
       (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → GR L a (.op n ty kids)
   /-- A sequenced operator's remaining operand; not a compound literal's
   store being evaluated (`Red.litPick`), whose literal has no rule here. -/
@@ -286,7 +286,7 @@ def GoodCAt (fl : Bool) (L : Linked) (P : Program) (a : Act) (B : List String) :
   | .discard | .ret => True
   | .ite t e => GoodSAt fl P a B t ∧ GoodSAt fl P a B e
   | .whileCond c body => GoodSAt fl P a B (.while c body)
-  | .init _ _ ty => (accessOf L.target ty).isSome ∧ ty.quals.volatile = false
+  | .init _ _ ty => (accessOf L.target (L.enums a.unit) ty).isSome ∧ ty.quals.volatile = false
   | .doCond body c => GoodSAt fl P a B (.doWhile body c)
   | .forCond cond step body i | .forStep cond step body i => GoodSAt fl P a B (.for cond step body i)
   | .switchCond body => GoodSAt fl P a B body
@@ -308,9 +308,9 @@ abbrev GoodC := GoodCAt false
 the activation binds has a block of its type's size. -/
 structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   sizes : ∀ v ∈ a.body.params.toList.map (·.var) ++ a.body.locals.toList,
-    (objSize L.target (L.comps a.unit) v.type.ty).isSome
+    (objSize L.target (L.comps a.unit) (L.enums a.unit) v.type.ty).isSome
   bound : ∀ x b, a.locals x = some b → ∃ lv blk, a.localVar x = some lv ∧ m.blocks b = some blk ∧
-    objSize L.target (L.comps a.unit) lv.type.ty = some blk.size
+    objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some blk.size
   /-- It runs a definition of the units. -/
   defn : ∃ sym, L.funDefIn a.unit sym = some (a.fn, a.body)
   /-- Distinct locals have distinct blocks. -/

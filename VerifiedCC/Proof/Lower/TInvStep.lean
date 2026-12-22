@@ -319,14 +319,14 @@ evaluated out of list order (`C.Step.initEarly`): its value is typed (no
 store of the slice is to a bit-field). -/
 theorem typed_storeOK {P : Program} {a : C.Act} {ty : QualType} {path : Array SubobjectStep} {e : Ast.Expr}
     (hP : ps[a.unit]? = some P) (hst : Typed.initStep (actY P a) ty (.store path e) fl = true)
-    (hok : C.InitStoreOK (srcL ps).target ((srcL ps).comps a.unit) ty path) : Typed.expr (actY P a) e fl = true := by
+    (hok : C.InitStoreOK (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path) : Typed.expr (actY P a) e fl = true := by
   have hT' : (actY P a).T = Target.x86_64_linux := rfl
   have hP' : (actY P a).P = P := rfl
   rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
   · cases fl <;> simp only [Typed.initStep] at hst
     all_goals
       rw [hT', hP'] at hst
-      rw [comps_of_unit hP] at hsub
+      rw [comps_of_unit hP, enums_of_unit hP] at hsub
       simp only [srcL] at hsub
       rw [hsub] at hst
       simp only [Bool.and_eq_true] at hst
@@ -334,7 +334,7 @@ theorem typed_storeOK {P : Program} {a : C.Act} {ty : QualType} {path : Array Su
   · cases fl <;> simp only [Typed.initStep] at hst
     all_goals
       rw [hT', hP'] at hst
-      rw [comps_of_unit hP] at hbf
+      rw [comps_of_unit hP, enums_of_unit hP] at hbf
       simp only [srcL] at hbf
       rw [Progress.bfSubobject_subobject hbf] at hst
       cases hst
@@ -437,7 +437,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log :
       have hT' : (actY P a).T = Target.x86_64_linux := rfl
       have hP' : (actY P a).P = P := rfl
       rw [hT', hP'] at this
-      rw [comps_of_unit hP] at hsub
+      rw [comps_of_unit hP, enums_of_unit hP] at hsub
       simp only [srcL] at hsub
       rw [hsub] at this
       simp only [Bool.and_eq_true] at this
@@ -451,7 +451,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log :
       have hT' : (actY P a).T = Target.x86_64_linux := rfl
       have hP' : (actY P a).P = P := rfl
       rw [hT', hP'] at this
-      rw [comps_of_unit hP] at hbf
+      rw [comps_of_unit hP, enums_of_unit hP] at hbf
       simp only [srcL] at hbf
       rw [Progress.bfSubobject_subobject hbf] at this
       cases this
@@ -471,7 +471,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log :
       have hT' : (actY P a).T = Target.x86_64_linux := rfl
       have hP' : (actY P a).P = P := rfl
       rw [hT', hP'] at this
-      rw [comps_of_unit hP] at hsub
+      rw [comps_of_unit hP, enums_of_unit hP] at hsub
       simp only [srcL] at hsub
       rw [hsub] at this; simp only [hv] at this
       simp at this
@@ -528,7 +528,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log :
       have hT' : (actY P a).T = Target.x86_64_linux := rfl
       have hP' : (actY P a).P = P := rfl
       rw [hT', hP'] at this
-      rw [comps_of_unit hP] at hsub
+      rw [comps_of_unit hP, enums_of_unit hP] at hsub
       simp only [srcL] at hsub
       rw [hsub] at this; simp only [hv] at this
       simp at this

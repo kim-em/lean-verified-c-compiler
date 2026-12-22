@@ -140,7 +140,7 @@ one definition is the object `g` of unit `u`, which declares no
 function of it. -/
 theorem init_obj (hm : InitMem L m) {b : Nat} {s : Sym} {u : Nat} {g : GlobalVar} {n : Nat} {bs : List AByte}
     (hs : L.syms[b]? = some s) (hd : L.objDefs s = [(u, g)]) (hf : L.funDecls s = [])
-    (hn : objSize L.target (L.comps u) g.type.ty = some n) (hbs : initBytes L u g n = some bs)
+    (hn : objSize L.target (L.comps u) (L.enums u) g.type.ty = some n) (hbs : initBytes L u g n = some bs)
     (hv : VerifiedCC.Logic.volFreeIn (L.comps u) g.type = true) :
     ∃ blk, m.blocks b = some blk ∧ InitObj g n bs blk := by
   obtain ⟨blk, hblk, hi, hal, -, hdied⟩ := hm.blocks b s hs

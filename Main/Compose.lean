@@ -663,7 +663,7 @@ theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {
     ∃ (u : Nat) (P : Ast.Program) (U : Lc.Unit) (g : Ast.GlobalVar) (y : Lc.Global) (a : Nat),
       (units.map (·.2))[u]? = some P ∧ lcs[u]? = some U ∧ g ∈ P.globals.toList ∧
       C.hasVolatile g.type = true ∧ Proof.Iface.kept P g = true ∧
-      Lower.global Target.x86_64_linux P.composites g = .ok y ∧ y ∈ U.globals ∧
+      Lower.global Target.x86_64_linux P.composites P.enums g = .ok y ∧ y ∈ U.globals ∧
       (C.symOf u g.symbol g.linkage, y.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) ∧
       (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr (C.symOf u g.symbol g.linkage) = some a ∧
       a ≤ x ∧ x < a + y.size := by

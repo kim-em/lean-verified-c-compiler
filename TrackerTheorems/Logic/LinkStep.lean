@@ -65,7 +65,7 @@ def agreeCands (hd : Name) : TacticM (Array (TSyntax `tactic)) := do
   else if hd == ``OfAbiRet then
     pure #[← `(tactic| exact ofAbiRet_agree ($hA).at_.target ‹_›), ← `(tactic| exact ofAbiRet_agree ($hA).at_.symm.target ‹_›)]
   else if hd == ``VolStep then
-    pure #[← `(tactic| exact volStep_agree ($hA).at_.target ‹_›), ← `(tactic| exact volStep_agree ($hA).at_.symm.target ‹_›)]
+    pure #[← `(tactic| exact volStep_agree ($hA).at_ ‹_›), ← `(tactic| exact volStep_agree ($hA).at_.symm ‹_›)]
   else pure #[]
 
 open Lean Elab Tactic Meta in

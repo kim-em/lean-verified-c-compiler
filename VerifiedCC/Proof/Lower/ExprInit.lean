@@ -91,9 +91,9 @@ theorem eval_constOf_off {G : Cfg.Ctx} {ρ : Cfg.Temps} {off : Nat} (h : off < 2
 /-- **The C access of a slice-typed subobject** is related to the chunk
 of its lowered type (`ChunkR`): the same chunk, but for `_Bool`'s
 `.bool`, which initialises as the lowered unsigned byte. -/
-theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualType.slice? ty).isSome = true)
-    (ht : styOf? Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
-    ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
+theorem accessOf_slice {es : Array LeanCFrontend.Ast.EnumInfo} {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualType.slice? ty).isSome = true)
+    (ht : styOf? Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
+    ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
   obtain ⟨t', qs, w, rfl, -, ht'⟩ := slice_ty hτ
   rcases ctype_slice ht' with ⟨k, hk, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩
@@ -120,18 +120,18 @@ theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualTyp
 (`ChunkR`): the same chunk, but for `_Bool`'s `.bool`, which
 initialises as the lowered unsigned byte (`ChunkR.init_iff`); a
 floating one's is its format's (`flt_access`). -/
-theorem accessOf_initTy {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy fl ty = true)
-    (ht : styOf? Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
-    ty.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
+theorem accessOf_initTy {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy fl ty = true)
+    (ht : styOf? Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
+    ty.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
   have hsl : (Slice.QualType.slice? ty).isSome = true →
-      ty.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
+      ty.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
     intro hs
     have ht' : styOf? Target.x86_64_linux ty.ty = some t := by
       cases fl
       · exact ht
       · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
         rwa [styOf?_true (slice_not_float hτ)] at ht
-    exact ⟨(Progress.scalar_access hs).1, accessOf_slice hs ht' ha⟩
+    exact ⟨(Progress.scalar_access (es := #[]) hs).1, accessOf_slice hs ht' ha⟩
   cases fl
   · exact hsl hi
   · simp only [initTy, Bool.or_eq_true] at hi
@@ -203,7 +203,7 @@ theorem done_init (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n 
     {L : List St} {B : Lc.Cont}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e (.init b off ty) k a stk m))
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some ⟨t, v⟩) n')
-    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T ty.ty = some al)
+    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
     (ho : OffR (.slot s) off n' co addr n₁) (his : LowIsAt fl X s ty₀ rest n₂ sts n₃) (hk : LowKAt fl X k' L B)
     (hsl : initTy fl ty = true) (hkk : k = .initRest b ty₀ rest k')
     (hT : (cfg S K).1 = co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) (hB : (cfg S K).2 = B) :

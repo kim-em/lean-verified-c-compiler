@@ -110,7 +110,7 @@ theorem pureVal_memberInt {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualTy
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat}
     (ht : intTy t = true) (hv : volFree X (.mk (.member e c i) t .lvalue l) = true)
     (hl : locVal X m (.mk (.member e c i) t .lvalue l) = some (.blk b off))
-    (hacc : accessOf X.L.target t = some (.int n s, al)) :
+    (hacc : accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)) :
     pureVal X m (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) f₁ f₂ rp) ty cat l') =
       cellValAt m b off n s al := by
   rw [pureVal.eq_4]
@@ -127,7 +127,7 @@ theorem ptrVal_memberPtr {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualTyp
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off al : Nat}
     (ht : ptrTy t = true) (hv : volFree X (.mk (.member e c i) t .lvalue l) = true)
     (hl : locVal X m (.mk (.member e c i) t .lvalue l) = some (.blk b off))
-    (hacc : accessOf X.L.target t = some (.ptr, al)) :
+    (hacc : accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, al)) :
     ptrVal X m (.mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) f₁ f₂ rp) ty cat l') = ptrCellAt m b off al := by
   rw [ptrVal.eq_2]
   simp [ht, hv, hl, hacc]

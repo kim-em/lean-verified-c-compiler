@@ -421,7 +421,7 @@ theorem bounds_fun (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions.toL
 
 /-- **`Bounds` bounds the size of every object the unit keeps.** -/
 theorem bounds_glob (h : Bounds p) {g : GlobalVar} (hg : g ∈ p.globals.toList) (hk : Proof.Iface.kept p g = true) :
-    (∀ n, C.objSize Target.x86_64_linux p.composites g.type.ty = some n → n < 2 ^ 62) ∧
+    (∀ n, C.objSize Target.x86_64_linux p.composites p.enums g.type.ty = some n → n < 2 ^ 62) ∧
       ∀ i, g.init = some i → (i.flat.toList.map Bounds.itemLen).sum < 2 ^ 62 := by
   have := (bounds_parts h).2 g hg
   unfold Bounds.checkGlobal at this
@@ -501,7 +501,7 @@ theorem plain_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit
     ∀ g ∈ unitRefs o (selectWith opt (middleAt oa q)), RefOk g := by
   intro g hg
   have hy : ∀ y ∈ q.globals, (∃ g0 ∈ p.globals.toList, kept p g0 = true ∧
-      Lower.global Target.x86_64_linux p.composites g0 = .ok y) → RefOk y.name := by
+      Lower.global Target.x86_64_linux p.composites p.enums g0 = .ok y) → RefOk y.name := by
     rintro y - ⟨g0, hg0, hk, hy0⟩
     rw [(global_ok hy0).1]
     rcases symOk_cases ((names_sound hn).1 _ (names_glob (mem_keptGlobals hg0 hk))) with h | ⟨g1, hg1, hb, he⟩
@@ -533,8 +533,8 @@ theorem funcs_names {T : Target} {fl : Bool} : ∀ {l : List FunctionDecl} {fs :
   | _, _, .decl hb hr => by
     simp only [List.filter_cons, hb, Option.isSome_none, Bool.false_eq_true, if_false, funcs_names hr]
 
-theorem globals_names {T : Target} {cs : Array Composite} : ∀ {l : List GlobalVar} {ys : List Lc.Global},
-    Pw (fun g y => Lower.global T cs g = .ok y) l ys → ys.map (·.name.name) = l.map (·.symbol)
+theorem globals_names {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} : ∀ {l : List GlobalVar} {ys : List Lc.Global},
+    Pw (fun g y => Lower.global T cs es g = .ok y) l ys → ys.map (·.name.name) = l.map (·.symbol)
   | _, _, .nil => rfl
   | _, _, .cons h hr => by
     simp only [List.map_cons, (global_ok h).1, globals_names hr]
@@ -604,7 +604,7 @@ theorem distinct_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.u
 
 /-! #### Objects -/
 
-theorem global_init {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
+theorem global_init {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs es g = .ok y) :
     y.init = if g.status == .declaration then none else some ((g.init.map (·.flat)).getD #[.zeros y.size]) := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
@@ -614,12 +614,12 @@ theorem global_init {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.
 open Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty) in
 /-- An object the unit defines passes `Slice.checkGlobal`. -/
 theorem slice_global (h : Slice.InSlice p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
-    (hd : g.status ≠ .declaration) : (Slice.checkGlobal g true).rejections.isEmpty = true := by
+    (hd : g.status ≠ .declaration) : (Slice.checkGlobal p.enums g true).rejections.isEmpty = true := by
   have hdf := (Proof.Lower.SliceRefs.check_parts h).1
   unfold Proof.Lower.SliceRefs.defsOf Proof.Lower.SliceRefs.defs₀Of at hdf
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
   have hgs := hdf.1.1
-  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (Slice.checkGlobal g true).rejections)
+  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (Slice.checkGlobal p.enums g true).rejections)
     (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
   have hd' : (g.status == .declaration) = false := by
     revert hd; cases g.status <;> decide
@@ -627,7 +627,7 @@ theorem slice_global (h : Slice.InSlice p) {g : GlobalVar} (hg : g ∈ p.globals
 
 open Proof.Lower.SliceCheck (rej_append isEmpty_append) in
 /-- An object of the slice has an alignment of at most 16. -/
-theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl).rejections.isEmpty = true) :
+theorem slice_align_le {es : Array LeanCFrontend.Ast.EnumInfo} {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal es g fl).rejections.isEmpty = true) :
     g.align ≤ 16 := by
   unfold Slice.checkGlobal at h
   simp only [rej_append, isEmpty_append] at h
@@ -684,7 +684,7 @@ definitions of the source, with their initialisers, or a string literal's
 (`Lower.strGlobal`), with its code units. -/
 theorem mglobal_src (hu : Lower.unit Target.x86_64_linux p true = .ok q) {y : Lc.Global}
     (hy : y ∈ (selectWith opt (middleAt oa q)).globals) {items : Array DataItem} (hi : y.init = some items) :
-    (∃ g ∈ p.globals.toList, kept p g = true ∧ Lower.global Target.x86_64_linux p.composites g = .ok y ∧
+    (∃ g ∈ p.globals.toList, kept p g = true ∧ Lower.global Target.x86_64_linux p.composites p.enums g = .ok y ∧
       g.status ≠ .declaration ∧ items = (g.init.map (·.flat)).getD #[.zeros y.size]) ∨
     ∃ d ∈ p.strings.toList, y = Lower.strGlobal Target.x86_64_linux d ∧
       items = d.units.map (DataItem.int (C.unitSize Target.x86_64_linux d.elem) ·) := by

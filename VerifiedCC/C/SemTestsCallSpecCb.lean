@@ -244,7 +244,7 @@ theorem toAbiRet_int {L : Linked} {cs es m m₁ r} {n : Int} (hT : L.target = T)
     cases h with
     | int hn =>
       rw [hT] at hn
-      have : scalarSize T (.int .int) = some 4 := rfl
+      have : ∀ es, scalarSize T es (.int .int) = some 4 := fun _ => rfl
       rw [this] at hn; cases hn
       exact ⟨rfl, rfl⟩
 
@@ -264,7 +264,7 @@ theorem stepOutN {L E log} {n : Int} {k a stk m l s'} (hs : CallerStack stk) (hT
         (m.freeAll k.scopes).ExposeClosure [.int n] m₃ ∧ m₃.SnapOK sn := by
   have hv : ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic (.int n) m
       (some (.mk 32 (BitVec.ofInt 32 n))) := by
-    rw [hty]; exact .val (.int (by rw [hT]; rfl : scalarSize L.target (.int .int) = some 4))
+    rw [hty]; exact .val (.int (by rw [hT]; rfl : scalarSize L.target (L.enums a.unit) (.int .int) = some 4))
   cases h
   all_goals try (simp [CallerStack] at hs; done)
   case retOut =>
@@ -591,7 +591,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
     case asmRet =>
       obtain ⟨h1, -⟩ | ⟨-, h2⟩ | ⟨h1, -⟩ := ‹(cbE.asm _).allowed _ _ _ _›
       · cases h1
-      · cases h2; cases ‹Mem.AsmOps _ _ _ _ _ _›; cases ‹OfAbiList _ _ _ _ _ _ _ _›; cases ‹AsmStores _ _ _ _ _›
+      · cases h2; cases ‹Mem.AsmOps _ _ _ _ _ _›; cases ‹OfAbiList _ _ _ _ _ _ _ _›; cases ‹AsmStores _ _ _ _ _ _›
         exact .inl .p3
       · cases h1
     case asmIdle => exact .inr (.inl ⟨rfl, rfl, trivial, rfl⟩)

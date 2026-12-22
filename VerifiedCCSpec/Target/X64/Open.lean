@@ -917,7 +917,7 @@ alignment the lowering gives the object, `Lower.global`). -/
 def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ then
-      (C.objSize S.target P.composites g.type.ty).map fun n => (g.symbol, n, g.align)
+      (C.objSize S.target P.composites P.enums g.type.ty).map fun n => (g.symbol, n, g.align)
     else none
 
 /-- The alignments (`Iface.objAligns`) of the declarations without a
@@ -932,7 +932,7 @@ the environment's `x` to be 32-aligned (`C.InitBlock.objEnv`). -/
 def objAlignsOf (S : C.Linked) : List (Label × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&
-        (C.objSize S.target P.composites g.type.ty).isNone then
+        (C.objSize S.target P.composites P.enums g.type.ty).isNone then
       some (g.symbol, g.align)
     else none
 
@@ -951,7 +951,7 @@ reviews of PR #142). `tags` are the units' tags, in order. -/
 def volsOf (S : C.Linked) (tags : List String) : List (Label × Nat) :=
   (S.units.zip tags).flatMap fun (P, tag) => P.globals.toList.filterMap fun g =>
     if C.hasVolatile g.type && (g.status != .declaration || (C.usedSyms P).contains g.symbol) then
-      (C.objSize S.target P.composites g.type.ty).map fun n =>
+      (C.objSize S.target P.composites P.enums g.type.ty).map fun n =>
         (if g.linkage == .external then g.symbol else localLabel tag g.symbol, n)
     else none
 

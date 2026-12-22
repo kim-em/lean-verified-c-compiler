@@ -34,14 +34,14 @@ def SlotR (slotOf : String → Option SlotId) (σ : Slots) (locals : String → 
   ∀ x s, slotOf x = some s → σ s = locals x
 
 /-- What the slot declarations say of the C function's objects. -/
-def SlotsOK (T : Target) (cs : Array Composite) (slotOf : String → Option SlotId) (decls : List SlotDecl) (a : C.Act) : Prop :=
+def SlotsOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (slotOf : String → Option SlotId) (decls : List SlotDecl) (a : C.Act) : Prop :=
   (∀ x y s, slotOf x = some s → slotOf y = some s → x = y) ∧
   ∀ x s lv, slotOf x = some s → a.localVar x = some lv →
-    ∃ d, slotDecl decls s = some d ∧ C.objSize T cs lv.type.ty = some d.size ∧ d.align = C.localAlign T cs lv ∧
+    ∃ d, slotDecl decls s = some d ∧ C.objSize T cs es lv.type.ty = some d.size ∧ d.align = C.localAlign T cs es lv ∧
       d.regLike = C.regLikeIn a.body lv ∧ d.type = lv.type
 
-theorem SlotsOK.bind {T cs slotOf decls} {a : C.Act} (h : SlotsOK T cs slotOf decls a) (x : String)
-    (b : Spike.BlockId) : SlotsOK T cs slotOf decls (a.bind x b) := h
+theorem SlotsOK.bind {es : Array LeanCFrontend.Ast.EnumInfo} {T cs slotOf decls} {a : C.Act} (h : SlotsOK T cs es slotOf decls a) (x : String)
+    (b : Spike.BlockId) : SlotsOK T cs es slotOf decls (a.bind x b) := h
 
 theorem SlotR.bind {slotOf : String → Option SlotId} {σ : Slots} {locals : String → Option Spike.BlockId}
     (h : SlotR slotOf σ locals) (hinj : ∀ x y s, slotOf x = some s → slotOf y = some s → x = y)
@@ -59,7 +59,7 @@ theorem allocSlots_allocLocals {L : C.Linked} {slotOf : String → Option SlotId
     {dt : QualType → C.DeclTy} :
     ∀ {xs : List String} {ss : List SlotId} {σ σ' : Slots} {a : C.Act} {m m' : C.Mem} {bs : List Spike.BlockId},
     (∀ t, dt t = L.declTy a.unit t) →
-    SlotsOK L.target (L.comps a.unit) slotOf decls a → SlotR slotOf σ a.locals → xs.map slotOf = ss.map some →
+    SlotsOK L.target (L.comps a.unit) (L.enums a.unit) slotOf decls a → SlotR slotOf σ a.locals → xs.map slotOf = ss.map some →
     (∀ x ∈ xs, ∃ lv, a.localVar x = some lv) →
     AllocSlots decls dt σ m ss σ' m' bs →
     ∃ a', C.AllocLocals L a m xs a' m' bs ∧ SlotR slotOf σ' a'.locals ∧ a'.fn = a.fn ∧ a'.body = a.body ∧
@@ -96,7 +96,7 @@ theorem allocLocals_allocSlots {L : C.Linked} {slotOf : String → Option SlotId
     {xs : List String} {a a' : C.Act} {m m' : C.Mem} {bs : List Spike.BlockId}
     (h : C.AllocLocals L a m xs a' m' bs) :
     ∀ {ss : List SlotId} {σ : Slots}, (∀ t, dt t = L.declTy a.unit t) →
-      SlotsOK L.target (L.comps a.unit) slotOf decls a → xs.map slotOf = ss.map some →
+      SlotsOK L.target (L.comps a.unit) (L.enums a.unit) slotOf decls a → xs.map slotOf = ss.map some →
     ∃ σ', AllocSlots decls dt σ m ss σ' m' bs := by
   induction h with
   | nil => intro ss σ _ _ hx; cases ss with | nil => exact ⟨σ, .nil⟩ | cons _ _ => cases hx
@@ -114,10 +114,10 @@ theorem allocLocals_allocSlots {L : C.Linked} {slotOf : String → Option SlotId
       exact ⟨σ', .cons hd (by rw [hdt]; exact hpl) (by rw [hdt]; exact h')⟩
 
 /-- The C block's objects have sizes, as `C.Step.blockUB` asks. -/
-theorem localVar_sized {T : Target} {cs : Array Composite} {slotOf : String → Option SlotId}
-    {decls : List SlotDecl} {a : C.Act} (hok : SlotsOK T cs slotOf decls a) {xs : List String} {ss : List SlotId} (hx : xs.map slotOf = ss.map some)
+theorem localVar_sized {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {slotOf : String → Option SlotId}
+    {decls : List SlotDecl} {a : C.Act} (hok : SlotsOK T cs es slotOf decls a) {xs : List String} {ss : List SlotId} (hx : xs.map slotOf = ss.map some)
     (hlv : ∀ x ∈ xs, ∃ lv, a.localVar x = some lv) :
-    ∀ x ∈ xs, ∃ lv, a.localVar x = some lv ∧ (C.objSize T cs lv.type.ty).isSome := by
+    ∀ x ∈ xs, ∃ lv, a.localVar x = some lv ∧ (C.objSize T cs es lv.type.ty).isSome := by
   intro x hxs
   obtain ⟨lv, hl⟩ := hlv x hxs
   have : slotOf x ∈ ss.map some := hx ▸ List.mem_map_of_mem hxs
@@ -134,7 +134,7 @@ theorem block_step {us : List Lc.Unit} {E : C.EnvSpec} {log log' : List C.Event}
     (hk : LowK X k (kflat K).1 (kflat K).2) {a : C.Act} {stk : List C.Frame} {a' : Lc.Act}
     {stk' : List Lc.Frame} {m : C.Mem} {l t}
     (hdt : ∀ t, a'.fn.tables.declTy a'.unit t = L.declTy a.unit t)
-    (hok : SlotsOK L.target (L.comps a.unit) X.E.slotOf a'.fn.slots a) (hr : SlotR X.E.slotOf a'.slots a.locals)
+    (hok : SlotsOK L.target (L.comps a.unit) (L.enums a.unit) X.E.slotOf a'.fn.slots a) (hr : SlotR X.E.slotOf a'.slots a.locals)
     (hlv : ∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv)
     (h : Lc.Step us E log (.stmt (.scope ss (seqList sts)) K a' stk' m) l t) :
     l = none ∧
@@ -180,14 +180,14 @@ theorem findIdx?_getElem {α : Type} {p : α → Bool} :
       obtain ⟨j, hj, rfl⟩ := h
       simpa using findIdx?_getElem hj
 
-theorem zipIdx_slotDecl {T : Target} {cs : Array Composite} {body : FunctionBody}
+theorem zipIdx_slotDecl {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {body : FunctionBody}
     {g : LocalVar × Nat → Except CompileError SlotDecl}
-    (hg : ∀ v i d, g (v, i) = .ok d → d.id = i ∧ C.objSize T cs v.type.ty = some d.size ∧ d.align = C.localAlign T cs v ∧
+    (hg : ∀ v i d, g (v, i) = .ok d → d.id = i ∧ C.objSize T cs es v.type.ty = some d.size ∧ d.align = C.localAlign T cs es v ∧
       d.regLike = C.regLikeIn body v ∧
       d.type = v.type) :
     ∀ {l : List LocalVar} {j : Nat} {ds : List SlotDecl}, Pw (fun p d => g p = .ok d) (l.zipIdx j) ds →
     ∀ {i : Nat} {lv : LocalVar}, l[i]? = some lv →
-      ∃ d, slotDecl ds (j + i) = some d ∧ C.objSize T cs lv.type.ty = some d.size ∧ d.align = C.localAlign T cs lv ∧
+      ∃ d, slotDecl ds (j + i) = some d ∧ C.objSize T cs es lv.type.ty = some d.size ∧ d.align = C.localAlign T cs es lv ∧
         d.regLike = C.regLikeIn body lv ∧
         d.type = lv.type
   | [], _, _, _, _, _, h => by simp at h
@@ -212,7 +212,7 @@ theorem zipIdx_slotDecl {T : Target} {cs : Array Composite} {body : FunctionBody
 function's objects. -/
 theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     (h : func T P f body = .ok fn) {a : C.Act} (ha : a.body = body) :
-    SlotsOK T P.composites (funcCtx T P body).E.slotOf fn.slots a := by
+    SlotsOK T P.composites P.enums (funcCtx T P body).E.slotOf fn.slots a := by
   obtain ⟨-, -, hs, -⟩ := func_inv h
   have hp := forall₂_of_mapM hs
   refine ⟨fun x y s hx hy => ?_, fun x s lv hx hlv => ?_⟩

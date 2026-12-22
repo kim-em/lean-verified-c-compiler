@@ -1236,9 +1236,9 @@ theorem constObj_of_decls {S : C.Linked} {u u' : Nat} {g g' : LeanCFrontend.Ast.
   obtain ⟨R, -, -, h⟩ := hc
   exact constObj_qt _ _ hq h
 
-theorem global_readOnly {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {g : LeanCFrontend.Ast.GlobalVar}
-    {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
-    y.readOnly = (C.constObj g.type && ((g.readOnly && Compile.constCovered T cs g.type) || g.status == .declaration)) := by
+theorem global_readOnly {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array LeanCFrontend.Ast.Composite} {g : LeanCFrontend.Ast.GlobalVar}
+    {y : Lc.Global} (h : Lower.global T cs es g = .ok y) :
+    y.readOnly = (C.constObj g.type && ((g.readOnly && Compile.constCovered T cs es g.type) || g.status == .declaration)) := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h

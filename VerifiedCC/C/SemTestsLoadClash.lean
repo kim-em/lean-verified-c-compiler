@@ -139,7 +139,7 @@ end Frontend
 of `a[0]` clashes with the pending increment in its designator, so the
 redex of the slice has no step (`Step.exprUB`). -/
 theorem load_clash_ub :
-    RedInSlice T (loadAt (.blk 0 0) incA0) ∧ ¬ ∃ r' m', Red ctxA (loadAt (.blk 0 0) incA0) intObj r' m' :=
+    RedInSlice T #[] (loadAt (.blk 0 0) incA0) ∧ ¬ ∃ r' m', Red ctxA (loadAt (.blk 0 0) incA0) intObj r' m' :=
   ⟨⟨by simp [RExpr.done], rfl, rfl⟩, by
     rintro ⟨_, _, h₀⟩
     refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -207,9 +207,9 @@ theorem nullptr_load_clash_ub :
 (`v[v[1]++ - 6]` with `v[1]` seven, for `volatile int v[2]`: the outer read
 of `v[1]`, at offset 4, against the pending update of `v[1]` in the
 footprint; `Step.volUB`). -/
-theorem vol_load_clash_ub :
-    VolRedex T (vLoad [⟨true, 0, 4, 4, false, false, false, .plain⟩]) ∧
-      ¬ ∃ ev r' m', VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, false, false, false, .plain⟩]) v7 ev r' m' := by
+theorem vol_load_clash_ub {a : Act} :
+    VolRedex T #[] (vLoad [⟨true, 0, 4, 4, false, false, false, .plain⟩]) ∧
+      ¬ ∃ ev r' m', VolStep SemTestsVolatile.L a (vLoad [⟨true, 0, 4, 4, false, false, false, .plain⟩]) v7 ev r' m' := by
   refine ⟨⟨rfl, rfl, id⟩, ?_⟩
   rintro ⟨ev, r', m', h⟩
   cases h with
@@ -476,8 +476,8 @@ theorem nullptr_load_settled_ok :
 /-- **A volatile load with the write settled is defined** (`v[(v[1]++,
 1)]`, the update of `v[1]` settled): it reads 7, the value `v[1]` holds
 in the fixture. -/
-theorem vol_load_settled_ok :
-    VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, true, false, false, .plain⟩]) v7 (.vol false 20 (.mk 32 7))
+theorem vol_load_settled_ok {a : Act} :
+    VolStep SemTestsVolatile.L a (vLoad [⟨true, 0, 4, 4, true, false, false, .plain⟩]) v7 (.vol false 20 (.mk 32 7))
       (.val (.int 7) [⟨true, 0, 4, 4, true, false, false, .plain⟩, ⟨false, 0, 4, 4, false, false, false, .plain⟩]) v7 :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
     (.ofLoad (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl SemTestsVolatile.decode7) (by simp))

@@ -230,16 +230,16 @@ example : initTy true dblTy = true ∧ initTy false dblTy = false ∧
 /-- The concrete accesses: a `double`'s is the binary64 chunk at
 alignment `8`, a `float`'s the binary32 chunk at alignment `4`, the
 chunks of their lowered types (`Cfg.chunkOf`). -/
-example : C.accessOf Target.x86_64_linux dblTy = some (.flt .f64, 8) ∧
-    C.accessOf Target.x86_64_linux (.mk (.float .float) {} none) = some (.flt .f32, 4) ∧
+example : C.accessOf Target.x86_64_linux #[] dblTy = some (.flt .f64, 8) ∧
+    C.accessOf Target.x86_64_linux #[] (.mk (.float .float) {} none) = some (.flt .f32, 4) ∧
     Cfg.chunkOf (.flt .f64) = .flt .f64 ∧ Cfg.chunkOf (.flt .f32) = .flt .f32 ∧
     styOf? Target.x86_64_linux dblTy.ty true = some (.flt .f64) ∧
     styOf? Target.x86_64_linux (.float .float) true = some (.flt .f32) := by decide
 
 /-- Its access is not volatile, and is its format's chunk. -/
 example {t : Sty} {al : Nat} (ht : styOf? Target.x86_64_linux dblTy.ty true = some t)
-    (ha : C.alignOf Target.x86_64_linux dblTy.ty = some al) :
-    dblTy.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux dblTy = some (c, al) ∧ ChunkR c t :=
+    (ha : C.alignOf Target.x86_64_linux #[] dblTy.ty = some al) :
+    dblTy.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux #[] dblTy = some (c, al) ∧ ChunkR c t :=
   accessOf_initTy rfl ht ha
 
 /-! ### Sources with these cases -/

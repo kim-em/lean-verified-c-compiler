@@ -63,10 +63,10 @@ theorem inert_arith_int {L : Linked} {a₀ : Act} {m : Mem} {o : ArithOp} {kd : 
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.op (.arith o kd a b fe) ty [k₁, k₂]) →
+    have hred : ∀ m₁, RedInSlice L.target (L.enums a₀.unit) (.op (.arith o kd a b fe) ty [k₁, k₂]) →
         ∃ r' m', Red ⟨L, a₀⟩ (.op (.arith o kd a b fe) ty [k₁, k₂]) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
@@ -595,7 +595,7 @@ object is the cell `b`, read with chunk `.int n s` and alignment `al`
 (`Asg`, without the right operand's value). -/
 structure AsgVar (X : Ctx) (m : Mem) (lhs : Ast.Expr) (b n : Nat) (s : Bool) (al : Nat) : Prop where
   var : ∃ r t l, lhs = .mk (.var r) t .lvalue l ∧ refBlock X r = some b ∧ intTy t = true ∧ declVol X r = false ∧
-    accessOf X.L.target t = some (.int n s, al)
+    accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)
   cell : CellAt m b n al
 
 /-- The right operand of an assignment as it is evaluated: not a pending
@@ -631,7 +631,7 @@ theorem AsgVar.red_val (h : AsgVar X m lhs b n s al) {ty : QualType} {kl kr : RE
     | (simp [Ast.Expr.ty, htk] at *; done)
     | (cases hl; done)
     | skip
-  have hacc := ‹accessOf X.L.target (Expr.mk _ t _ _).ty = some _›
+  have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
   have hst := ‹m.Store _ _ _ _ _ _ _›
   simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at hacc
   obtain ⟨rfl, rfl⟩ := hacc
@@ -762,7 +762,7 @@ theorem AsgVar.inert_node {L : Linked} {a : Act} (h : AsgVar ⟨L, a⟩ m lhs b 
       cases he
       simp [AggNodeIn, Ast.Expr.ty, htk] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := h'.not_redUB hl hr
     slice := fun hs => h'.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp)) h'.cell }

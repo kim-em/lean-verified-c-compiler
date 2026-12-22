@@ -122,8 +122,8 @@ theorem params_length (h : func T P f body fl = .ok fn) : fn.params.length = bod
 
 /-- The slot declaration of object `i` of the function. -/
 theorem func_slot (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
-    ∃ d, fn.slots[i]? = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧ d.id = i ∧
-      d.align = C.localAlign T P.composites v ∧
+    ∃ d, fn.slots[i]? = some d ∧ C.objSize T P.composites P.enums v.type.ty = some d.size ∧ d.id = i ∧
+      d.align = C.localAlign T P.composites P.enums v ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
   obtain ⟨-, -, hs, -, -⟩ := func_inv h
   obtain ⟨d, hd⟩ := some_of_length (slots_length h).symm hv
@@ -146,8 +146,8 @@ theorem func_param (h : func T P f body fl = .ok fn) {i : Nat} {p : Param} (hp :
 
 /-- The slot declaration of slot `i`. -/
 theorem func_slotDecl (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
-    ∃ d, slotDecl fn.slots i = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧
-      d.align = C.localAlign T P.composites v ∧
+    ∃ d, slotDecl fn.slots i = some d ∧ C.objSize T P.composites P.enums v.type.ty = some d.size ∧
+      d.align = C.localAlign T P.composites P.enums v ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
   obtain ⟨d, hd, hsz, -, hal, hrl, hty⟩ := func_slot h hv
   have hids : ∀ j e, fn.slots[j]? = some e → e.id = 0 + j := fun j e he => by
@@ -182,9 +182,9 @@ theorem entryVal_slice {a b : QualType} {τ : Ty} (ha : Slice.QualType.slice? a 
     · funext v; cases v <;> rfl
 
 open Frontend.Slice (Ty) in
-theorem access_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType.slice? q = some τ) (hnb : τ ≠ .int .bool)
+theorem access_slice {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType.slice? q = some τ) (hnb : τ ≠ .int .bool)
     (hnf : τ.isFnPtr = false) :
-    C.accessOf Target.x86_64_linux q = some (Cfg.chunkOf (sty τ), τ.size) := by
+    C.accessOf Target.x86_64_linux es q = some (Cfg.chunkOf (sty τ), τ.size) := by
   have hn := (isFnPtr_slice h).trans hnf
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
@@ -195,9 +195,9 @@ theorem access_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType
 open Frontend.Slice (Ty) in
 /-- A parameter or object of a pointer to a function type of the slice is
 accessed at C's `fnPtr` chunk, and lowered to `ptr`. -/
-theorem access_sliceFn {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType.slice? q = some τ)
+theorem access_sliceFn {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType.slice? q = some τ)
     (hf : τ.isFnPtr = true) :
-    C.accessOf Target.x86_64_linux q = some (.fnPtr, τ.size) ∧ sty τ = .ptr := by
+    C.accessOf Target.x86_64_linux es q = some (.fnPtr, τ.size) ∧ sty τ = .ptr := by
   have hn := (isFnPtr_slice h).trans hf
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
@@ -211,12 +211,12 @@ theorem access_sliceFn {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualTy
 unit that lowers at the flag `fl`: each parameter is of a slice type, received as
 it, at that type's alignment, or (at `true`) of a floating type,
 received as it, at its alignment (`Slice.fltAlign`). -/
-structure DefSliceAt (fl : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop where
+structure DefSliceAt (fl : Bool) (es : Array EnumInfo) (d : FunctionDecl) (body : FunctionBody) : Prop where
   params : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧
     Slice.QualType.slice? p.incoming = some τ ∧ p.var.align = τ.size) ∨
     (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧ Slice.QualType.flt? p.incoming = some k ∧
       p.var.align = Slice.fltAlign k)
-  objs : ∀ v ∈ funcVars body, ∀ n, C.sizeOf Target.x86_64_linux v.type.ty = some n → 0 < n
+  objs : ∀ v ∈ funcVars body, ∀ n, C.sizeOf Target.x86_64_linux es v.type.ty = some n → 0 < n
   names : ((funcVars body).map (·.name)).Nodup
   /-- No parameter is a `_Bool` (`Typed.func`). -/
   nobool : ∀ p ∈ body.params.toList, Typed.qIsBool p.var.type = false
@@ -229,7 +229,7 @@ structure DefSliceAt (fl : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop
 theorem typedFunc_facts {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func Target.x86_64_linux P d body fl = true) :
     (∀ p ∈ body.params.toList, Typed.qIsBool p.var.type = false) ∧ ((funcVars body).map (·.name)).Nodup ∧
-      (∀ v ∈ funcVars body, ((C.objSize Target.x86_64_linux P.composites v.type.ty).all (0 < ·)) = true) ∧
+      (∀ v ∈ funcVars body, ((C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).all (0 < ·)) = true) ∧
       ∀ p ∈ body.params.toList, (Slice.QualType.slice? p.var.type).isSome ∨
         (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome) := by
   cases fl with
@@ -280,7 +280,7 @@ theorem typedFunc_pmap {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl}
 
 theorem defSlice {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
-    (hb : d.body = some body) : DefSliceAt fl d body := by
+    (hb : d.body = some body) : DefSliceAt fl P.enums d body := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨hsrc, ht, -⟩ := lowerAt_ok hU
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
@@ -349,7 +349,7 @@ theorem defObjsPos {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
     (hb : d.body = some body) :
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
-      C.objSize Target.x86_64_linux P.composites v.type.ty = some n → 0 < n := by
+      C.objSize Target.x86_64_linux P.composites P.enums v.type.ty = some n → 0 < n := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨-, ht, -⟩ := lowerAt_ok hU
   have htf : Typed.func Target.x86_64_linux P d body fl = true := by
@@ -364,7 +364,7 @@ theorem defObjsPos {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.
 lowering's slot declarations, at either flag. -/
 theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
     (hf : func Target.x86_64_linux P d body fl = .ok fn) :
-    ∀ a : C.Act, a.body = body → SlotsOK Target.x86_64_linux P.composites
+    ∀ a : C.Act, a.body = body → SlotsOK Target.x86_64_linux P.composites P.enums
       (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots a := by
   intro a ha
   refine ⟨fun x y s hx hy => ?_, fun x s lv hx hlv => ?_⟩
@@ -381,10 +381,10 @@ theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
 /-- A floating type of the floats slice: its lowered type at `true`, its
 access at its alignment (`Slice.fltAlign`), that `sizeOf` succeeds on
 it, and the type itself. -/
-theorem flt_facts {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
+theorem flt_facts {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
     ∃ t, styOf? Target.x86_64_linux q.ty true = some t ∧
-      C.accessOf Target.x86_64_linux q = some (Cfg.chunkOf t, Slice.fltAlign k) ∧
-      (C.sizeOf Target.x86_64_linux q.ty).isSome ∧ q.ty = .float k := by
+      C.accessOf Target.x86_64_linux es q = some (Cfg.chunkOf t, Slice.fltAlign k) ∧
+      (C.sizeOf Target.x86_64_linux es q.ty).isSome ∧ q.ty = .float k := by
   obtain ⟨ht, hk, -⟩ := Progress.flt?_inv h
   unfold C.accessOf
   rw [ht]
@@ -425,7 +425,7 @@ theorem abiOfs_unmarked : ∀ {cs : List CType} {ts : List Sty}, (∀ c ∈ cs, 
   | _ :: _, [], _, hl => by simp at hl
 
 /-- **A definition and its lowering are `DefOKAt`**, at either flag. -/
-theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSliceAt fl d body)
+theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSliceAt fl P.enums d body)
     (hcov : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
     (hf : func Target.x86_64_linux P d body fl = .ok fn)
     (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
@@ -441,8 +441,8 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
     rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, -⟩ | ⟨rfl, k, hk, hinc, -⟩
     · rw [styOf?_sliceFl hτ] at hsty; cases hsty
       exact ⟨styOf?_sliceFl hinc, noAbiTy_of_styOfAt (fl := fl) (styOf?_sliceFl hinc)⟩
-    · obtain ⟨-, -, -, -, hvt⟩ := flt_facts hk
-      obtain ⟨-, -, -, -, hit⟩ := flt_facts hinc
+    · obtain ⟨-, -, -, -, hvt⟩ := flt_facts (es := P.enums) hk
+      obtain ⟨-, -, -, -, hit⟩ := flt_facts (es := P.enums) hinc
       have hsi : styOf? Target.x86_64_linux p.incoming.ty true = some t := by rw [hit, ← hvt]; exact hsty
       exact ⟨hsi, noAbiTy_of_styOfAt hsi⟩
   · refine pw_of_index hlen.symm fun i p st hp hst => ?_
@@ -457,8 +457,8 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
         simp only [QualType.ty] at he; subst he
         simp [Slice.QualType.slice?, Slice.CType.slice?] at h
       rw [CStep.localAlign_of_not_array (hna' _ _ hτ)] at hdal
-      have hsz' : C.sizeOf Target.x86_64_linux p.var.type.ty = some dd.size := by
-        have h1 := SliceCheck.slice_size hτ
+      have hsz' : C.sizeOf Target.x86_64_linux P.enums p.var.type.ty = some dd.size := by
+        have h1 := SliceCheck.slice_size (es := P.enums) hτ
         rw [CStep.objSize_of_sizeOf h1] at hsz; rw [h1, hsz]
       refine ⟨hname, entryVal_slice hinc hτ, ⟨dd, hdd, hsz', hdal, ?_, ?_⟩,
         fun _ _ _ h => absurd h (Progress.slice_notFltKind (by rw [hτ]; rfl) _)⟩
@@ -471,11 +471,11 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
           obtain ⟨h1, h2⟩ := access_sliceFn hτ hfn
           exact ⟨_, h1, .inr ⟨rfl, h2⟩⟩
       · exact hty
-    · obtain ⟨t', hst'', hacc, hsom, hvt⟩ := flt_facts hk
-      obtain ⟨-, -, -, -, hit⟩ := flt_facts hinc
+    · obtain ⟨t', hst'', hacc, hsom, hvt⟩ := flt_facts (es := P.enums) hk
+      obtain ⟨-, -, -, -, hit⟩ := flt_facts (es := P.enums) hinc
       rw [hsty] at hst''; cases hst''
       rw [CStep.localAlign_of_not_array (fun e n he => by rw [hvt] at he; cases he)] at hdal
-      have hsz' : C.sizeOf Target.x86_64_linux p.var.type.ty = some dd.size := by
+      have hsz' : C.sizeOf Target.x86_64_linux P.enums p.var.type.ty = some dd.size := by
         obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 hsom
         rw [CStep.objSize_of_sizeOf hn] at hsz; rw [hn, hsz]
       refine ⟨hname, by rw [hit, hvt], ⟨dd, hdd, hsz', hdal, ?_, ?_⟩, fun fk₁ fk₂ h₁ h₂ => ?_⟩
@@ -522,7 +522,7 @@ theorem sliceFacts_setting {fl : Bool} {ps : List Program} [Profiles ps] {us : L
       fun p hp => hV p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
   · obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
     obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
-    rw [CStep.comps_of_unit hP]
+    rw [CStep.comps_of_unit hP, CStep.enums_of_unit hP]
     exact defObjsPos hl hP hmem hb
 
 /-! ### The startup memory -/
@@ -556,7 +556,7 @@ theorem unitsOf_get {L : C.Linked} {s : C.Sym} {u : Nat} {P : Program} (h : (u, 
 theorem objDef_pos {fl : Bool} {ps : List Program} [Profiles ps]
     (ht : ∀ p ∈ ps, Frontend.TypedAt fl p ∧ Proof.Progress.Scoped p) {s : C.Sym}
     {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ (srcL ps).objDefs s) {n : Nat}
-    (hn : C.objSize Target.x86_64_linux ((srcL ps).comps u) g.type.ty = some n) : 0 < n := by
+    (hn : C.objSize Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) g.type.ty = some n) : 0 < n := by
   unfold C.Linked.objDefs at hd
   obtain ⟨hd, hdef⟩ := List.mem_filter.1 (C.mem_keepFirstCommon hd)
   unfold C.Linked.objDecls at hd
@@ -564,7 +564,7 @@ theorem objDef_pos {fl : Bool} {ps : List Program} [Profiles ps]
   obtain ⟨g', hg', he⟩ := List.mem_map.1 hg
   cases he
   have hP : P ∈ ps := unitsOf_mem hu
-  rw [CStep.comps_of_unit (unitsOf_get hu)] at hn
+  rw [CStep.comps_of_unit (unitsOf_get hu), CStep.enums_of_unit (unitsOf_get hu)] at hn
   have h := (ht P hP).1
   obtain ⟨sz, hsz, hpos⟩ := option_any (h.globalSize g (List.mem_filter.1 hg').1 (by simp [hdef]))
   rw [hn] at hsz; cases hsz

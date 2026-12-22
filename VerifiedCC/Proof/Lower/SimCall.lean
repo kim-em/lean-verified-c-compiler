@@ -192,7 +192,7 @@ theorem funTypeOk_proto {fl : Bool} {f : FunType} (h : Typed.funTypeOk f fl = tr
 /-- The definition C calls is received at its declared types
 (`SF.DefSliceAt`). -/
 theorem def_slice {fl : Bool} (hS : SettingAt fl ps us) {u sym d body}
-    (hd : (srcL ps).funDefIn u sym = some (d, body)) : SF.DefSliceAt fl d body := by
+    (hd : (srcL ps).funDefIn u sym = some (d, body)) : SF.DefSliceAt fl ((srcL ps).enums u) d body := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -203,7 +203,7 @@ theorem def_slice {fl : Bool} (hS : SettingAt fl ps us) {u sym d body}
     | some f =>
       simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
       obtain ⟨b, hfb, rfl, rfl⟩ := hd
-      exact SF.defSlice hS.lower hP (List.mem_of_find?_eq_some hf) hfb
+      rw [CStep.enums_of_unit (L := srcL ps) hP]; exact SF.defSlice hS.lower hP (List.mem_of_find?_eq_some hf) hfb
 
 /-- **Whenever C can make the call, so can `Lc`.** -/
 theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args

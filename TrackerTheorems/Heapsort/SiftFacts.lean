@@ -92,7 +92,7 @@ theorem sLV_int {x : String} (hx : x = "i" ∨ x = "n" ∨ x = "c") : IntVar L.t
   rw [hT]
   rcases hx with rfl | rfl | rfl <;> exact IntVar.x86 rfl rfl (by simp [x86Ints])
 
-theorem sLV_t_obj {u : Nat} (hC : L.comps u = program.composites) : LocalObj L.target (L.comps u) (sLV "t") 8 4 := by
+theorem sLV_t_obj {u : Nat} (hC : L.comps u = program.composites) : LocalObj L.target (L.comps u) (L.enums u) (sLV "t") 8 4 := by
   rw [hT, hC]; exact ⟨rfl, rfl, by decide +kernel, by decide +kernel, by decide, by decide, .inl (by decide), by decide⟩
 
 end

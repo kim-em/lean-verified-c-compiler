@@ -1217,9 +1217,9 @@ def constDecl (status : Ast.DefStatus) (ty : Ast.QualType) : Ast.GlobalVar :=
     loc := pos0 }
 
 theorem lower_const_decl :
-    ((Lower.global Target.x86_64_linux #[] (constDecl .declaration cintTy)).toOption.map (·.readOnly),
-      (Lower.global Target.x86_64_linux #[] (constDecl .declaration intTy)).toOption.map (·.readOnly),
-      (Lower.global Target.x86_64_linux #[] (constDecl .tentative cintTy)).toOption.map (·.readOnly)) =
+    ((Lower.global Target.x86_64_linux #[] #[] (constDecl .declaration cintTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux #[] #[] (constDecl .declaration intTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux #[] #[] (constDecl .tentative cintTy)).toOption.map (·.readOnly)) =
       (some true, some false, some false) := by
   decide
 
@@ -1228,9 +1228,9 @@ definition whose type is not `const` (writable in C: no bit of it is `C.ConstAt`
 ignored, so the object is not placed in `.rodata`; on a `const`
 definition it is kept. -/
 theorem lower_readonly_nonconst :
-    ((Lower.global Target.x86_64_linux #[] { constDecl .definition intTy with readOnly := true }).toOption.map
+    ((Lower.global Target.x86_64_linux #[] #[] { constDecl .definition intTy with readOnly := true }).toOption.map
         (·.readOnly),
-      (Lower.global Target.x86_64_linux #[] { constDecl .definition cintTy with readOnly := true }).toOption.map
+      (Lower.global Target.x86_64_linux #[] #[] { constDecl .definition cintTy with readOnly := true }).toOption.map
         (·.readOnly)) =
       (some false, some true) := by
   decide
@@ -1253,10 +1253,10 @@ only when `Compile.constCovered` finds every bit of it `const`: `const
 struct { enum E e; }` is lowered writable, `const struct { int i; }`
 read-only. -/
 theorem lower_readonly_covered :
-    ((Lower.global Target.x86_64_linux #[enumStruct]
+    ((Lower.global Target.x86_64_linux #[enumStruct] #[]
         { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
         (·.readOnly),
-      (Lower.global Target.x86_64_linux #[intStruct]
+      (Lower.global Target.x86_64_linux #[intStruct] #[]
         { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
         (·.readOnly)) =
       (some false, some true) := by
@@ -2145,9 +2145,9 @@ or are undefined (`Step.volUB`), never a plain `Red.load`/`Red.assign`
 (which ask a non-volatile lvalue). -/
 theorem vol_fnptr_accesses (e l : Ast.Expr) (he : e.ty = volFnPtrTy) (hl : l.ty = volFnPtrTy) :
     (∀ (a b c) (ty : Ast.QualType) p fp,
-      C.VolRedex Target.x86_64_linux (.op (.conv .lvalue e a b c) ty [.loc p fp])) ∧
+      C.VolRedex Target.x86_64_linux #[] (.op (.conv .lvalue e a b c) ty [.loc p fp])) ∧
     (∀ (r : Ast.Expr) (ty : Ast.QualType) p fp v fv,
-      C.VolRedex Target.x86_64_linux (.op (.assign l r) ty [.loc p fp, .val v fv])) := by
+      C.VolRedex Target.x86_64_linux #[] (.op (.assign l r) ty [.loc p fp, .val v fv])) := by
   refine ⟨fun a b c ty p fp => ?_, fun r ty p fp v fv => ?_⟩ <;>
     simp only [C.VolRedex, he, hl] <;> exact ⟨rfl, by decide, by simp [volFnPtrTy, C.IsCplx, Ast.QualType.ty]⟩
 

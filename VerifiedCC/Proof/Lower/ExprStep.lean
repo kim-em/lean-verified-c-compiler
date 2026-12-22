@@ -44,7 +44,7 @@ theorem CU.agree {k : C.RExpr} {r : Option AExpr} {hi : Nat} (h : CU L a G ρ k 
   · exact .inr hw
 
 /-- An operand that C evaluates to a value of no step is undefined. -/
-theorem Wrongs.of_nored {x : C.RExpr} (hs : C.RedInSlice L.target x) (hn : ¬ ∃ r' m', C.Red ⟨L, a⟩ x m r' m') :
+theorem Wrongs.of_nored {x : C.RExpr} (hs : C.RedInSlice L.target (L.enums a.unit) x) (hn : ¬ ∃ r' m', C.Red ⟨L, a⟩ x m r' m') :
     Wrongs L a x m := ⟨fun x => x, x, m, IsCtx.id, .refl, .inl (.inl ⟨hs, hn⟩)⟩
 
 /-- An undefined redex goes wrong. -/
@@ -57,7 +57,7 @@ theorem Wrongs.of_ub {x : C.RExpr} (h : C.RedUB ⟨L, a⟩ x m) : Wrongs L a x m
 `Conv.int`. -/
 theorem step_convInt {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} {m' : C.Mem} {T : Target} (hT : L.target = T) (hck : IntConv ck)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
     (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
     m' = m ∧ CU L a G ρ' (.op (.conv ck e cf fe rp) ty [k]) m (some ⟨.int w' s', .temp ⟨n₁⟩⟩) := by
@@ -90,7 +90,7 @@ theorem step_convInt {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : Qu
 integer, and C's conversion has no rule either. -/
 theorem step_convInt_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} (hck : IntConv ck)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂)
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
     Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
@@ -138,13 +138,13 @@ theorem Wrongs.op2 {n ty ka kb ra rb} (ha : CU L a G ρ ka m ra) (hb : CU L a G 
     · exact Wrongs.pre (hsa.ctx (isCtx_two_left n ty kb)) (hw.ctx (isCtx_two_right n ty _))
   · exact hw.ctx (isCtx_two_left n ty kb)
 
-theorem inSlice2 {n ty} {x y : C.RExpr} (hx : x.done.isSome) (hy : y.done.isSome) (hn : C.NodeInSlice L.target n ty) :
-    C.RedInSlice L.target (.op n ty [x, y]) := ⟨by simp_all, hn⟩
+theorem inSlice2 {n ty} {x y : C.RExpr} (hx : x.done.isSome) (hy : y.done.isSome) (hn : C.NodeInSlice L.target (L.enums a.unit) n ty) :
+    C.RedInSlice L.target (L.enums a.unit) (.op n ty [x, y]) := ⟨by simp_all, hn⟩
 
 /-- **Integer arithmetic**: the lowered `set` of the operator is C's
 `Red.arith`, unless the operands' accesses conflict (undefined). -/
 theorem step_arith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
-    {va vb r : AExpr} {n₂ : Nat} {m' : C.Mem} (hn : C.NodeInSlice L.target (.arith op ak x y fe) ty)
+    {va vb r : AExpr} {n₂ : Nat} {m' : C.Mem} (hn : C.NodeInSlice L.target (L.enums a.unit) (.arith op ak x y fe) ty)
     (hka : KindR ak va.1) (har : ArithR op va vb r)
     (ha : CU L a G ρ ka m (some va)) (hb : CU L a G ρ kb m (some vb)) (hra : ReadsBelow n₂ va.2)
     (hrb : ReadsBelow n₂ vb.2) (h : InstrStep G ρ (.set (⟨n₂⟩ : Temp r.1) r.2) m ρ' m') :
@@ -175,7 +175,7 @@ theorem step_arith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} 
 
 /-- Integer arithmetic with no lowered step: C's redex has none either. -/
 theorem step_arith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
-    {va vb r : AExpr} {n₂ : Nat} (hn : C.NodeInSlice L.target (.arith op ak x y fe) ty)
+    {va vb r : AExpr} {n₂ : Nat} (hn : C.NodeInSlice L.target (L.enums a.unit) (.arith op ak x y fe) ty)
     (hka : KindR ak va.1) (har : ArithR op va vb r)
     (ha : CU L a G ρ ka m (some va)) (hb : CU L a G ρ kb m (some vb))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₂⟩ : Temp r.1) r.2) m ρ' m') :

@@ -114,12 +114,12 @@ theorem succ_loopTest {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
   · show (sc.isStatic && (true && true)) = true
     rw [hr.2.2.2]; rfl
 
-theorem stOk_zeroBody (base : Expr .ptr) (es k : Nat) (w : Bits) (i : Temp .offset) (p : Temp .ptr) :
-    StOk (.loop (zeroBody base es k w i p)) :=
+theorem stOk_zeroBody (base : Expr .ptr) (wd k : Nat) (w : Bits) (i : Temp .offset) (p : Temp .ptr) :
+    StOk (.loop (zeroBody base wd k w i p)) :=
   ⟨fun _ _ => by simp [Lc.Stmt.check, zeroBody, Instr.sigOk], rfl, rfl, rfl⟩
 
-theorem succ_zeroLoop (base : Expr .ptr) {es : Nat} (hb : (bitsOf (8 * es)).isSome = true) (k : Nat) :
-    Succ (zeroLoop base es k) (fun _ => True) := by
+theorem succ_zeroLoop (base : Expr .ptr) {wd : Nat} (hb : (bitsOf (8 * wd)).isSome = true) (k : Nat) :
+    Succ (zeroLoop base wd k) (fun _ => True) := by
   obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hb
   unfold zeroLoop
   rw [hw]
@@ -155,8 +155,8 @@ theorem succ_strStores (s : SlotId) : ∀ (N : Nat) (off : Nat) (bs : List (BitV
 
 /-- The scalar types of the slice have sizes the lowering stores zeros
 of. -/
-theorem scalarSize_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
-    ∃ es, C.scalarSize Target.x86_64_linux q.ty = some es ∧ (bitsOf (8 * es)).isSome = true := by
+theorem scalarSize_slice {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    ∃ wd, C.scalarSize Target.x86_64_linux es q.ty = some wd ∧ (bitsOf (8 * wd)).isSome = true := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   · cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨_, rfl, rfl⟩
@@ -164,20 +164,20 @@ theorem scalarSize_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q =
 
 /-- A zero initialisation's shape exists for an object with a size, and
 its stores have a width. -/
-theorem zeroShape_ok {T : Target} {cs : Array Composite} {q : QualType} {n : Nat}
-    (h : C.objSize T cs q.ty = some n) :
-    ∃ k es, zeroShape T cs q = some (k, es) ∧ (bitsOf (8 * es)).isSome = true := by
+theorem zeroShape_ok {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {n : Nat}
+    (h : C.objSize T cs es q.ty = some n) :
+    ∃ k wd, zeroShape T cs es q = some (k, wd) ∧ (bitsOf (8 * wd)).isSome = true := by
   unfold zeroShape
   simp only
   split
-  · rename_i n' es' hel
+  · rename_i n' wd' hel
     split
     · rename_i hb; exact ⟨_, _, rfl, hb⟩
     · rw [h]; exact ⟨_, _, rfl, rfl⟩
   · rw [h]; exact ⟨_, _, rfl, rfl⟩
 
-theorem zeroShape_bits {T : Target} {cs : Array Composite} {q : QualType} {k es : Nat}
-    (h : zeroShape T cs q = some (k, es)) : (bitsOf (8 * es)).isSome = true := by
+theorem zeroShape_bits {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {k wd : Nat}
+    (h : zeroShape T cs es q = some (k, wd)) : (bitsOf (8 * wd)).isSome = true := by
   unfold zeroShape at h
   simp only at h
   split at h
@@ -186,8 +186,8 @@ theorem zeroShape_bits {T : Target} {cs : Array Composite} {q : QualType} {k es 
     · obtain ⟨_, _, he⟩ := Option.map_eq_some_iff.1 h; cases he; rfl
   · obtain ⟨_, _, he⟩ := Option.map_eq_some_iff.1 h; cases he; rfl
 
-theorem zeroAt_bits {T : Target} {cs : Array Composite} {ty : QualType} {i : InitStep} {off k es : Nat}
-    (h : zeroAt T cs ty i = some (off, k, es)) : (bitsOf (8 * es)).isSome = true := by
+theorem zeroAt_bits {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {ty : QualType} {i : InitStep} {off k wd : Nat}
+    (h : zeroAt T cs es ty i = some (off, k, wd)) : (bitsOf (8 * wd)).isSome = true := by
   cases i with
   | store _ _ => simp [zeroAt] at h
   | string _ _ _ => simp [zeroAt] at h
@@ -204,33 +204,33 @@ theorem zeroAt_bits {T : Target} {cs : Array Composite} {ty : QualType} {i : Ini
 
 /-- The groups of `initGroups`: a step of the list, or a run of zeros of
 elements of a store width. -/
-theorem initGroups_mem {T : Target} {cs : Array Composite} {ty : QualType} :
-    ∀ {l : List InitStep} {g : InitGroup}, g ∈ initGroups T cs ty l →
-      (∃ i ∈ l, g = .one i) ∨ ∃ off es k, g = .run off es k ∧ (bitsOf (8 * es)).isSome = true
+theorem initGroups_mem {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {ty : QualType} :
+    ∀ {l : List InitStep} {g : InitGroup}, g ∈ initGroups T cs es ty l →
+      (∃ i ∈ l, g = .one i) ∨ ∃ off wd k, g = .run off wd k ∧ (bitsOf (8 * wd)).isSome = true
   | [], _, h => by simp [initGroups] at h
   | i :: rest, g, h => by
-    have ih : ∀ g ∈ initGroups T cs ty rest,
-        (∃ j ∈ i :: rest, g = .one j) ∨ ∃ off es k, g = .run off es k ∧ (bitsOf (8 * es)).isSome = true :=
+    have ih : ∀ g ∈ initGroups T cs es ty rest,
+        (∃ j ∈ i :: rest, g = .one j) ∨ ∃ off wd k, g = .run off wd k ∧ (bitsOf (8 * wd)).isSome = true :=
       fun g hg => (initGroups_mem hg).imp (fun ⟨j, hj, e⟩ => ⟨j, List.mem_cons_of_mem _ hj, e⟩) id
-    have hone : ∀ g ∈ InitGroup.one i :: initGroups T cs ty rest,
-        (∃ j ∈ i :: rest, g = .one j) ∨ ∃ off es k, g = .run off es k ∧ (bitsOf (8 * es)).isSome = true := by
+    have hone : ∀ g ∈ InitGroup.one i :: initGroups T cs es ty rest,
+        (∃ j ∈ i :: rest, g = .one j) ∨ ∃ off wd k, g = .run off wd k ∧ (bitsOf (8 * wd)).isSome = true := by
       intro g hg
       rcases List.mem_cons.1 hg with rfl | hg
       · exact .inl ⟨i, List.mem_cons_self .., rfl⟩
       · exact ih g hg
     simp only [initGroups] at h
     revert h
-    generalize initGroups T cs ty rest = gs at ih hone
+    generalize initGroups T cs es ty rest = gs at ih hone
     unfold groupCons
     split
-    · rename_i off k es off' es' K gs' hz
+    · rename_i off k wd off' wd' K gs' hz
       split
       · intro h
         rcases List.mem_cons.1 h with rfl | h
         · exact .inr ⟨_, _, _, rfl, zeroAt_bits hz⟩
         · exact ih g (List.mem_cons_of_mem _ h)
       · exact hone g
-    · rename_i off k es j gs' hz
+    · rename_i off k wd j gs' hz
       split
       · split
         · intro h
@@ -308,7 +308,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       rw [hc.T] at h
       split at h
       · rename_i n N hn _
-        obtain ⟨k, es, hz, hb⟩ := zeroShape_ok hn
+        obtain ⟨k, wd, hz, hb⟩ := zeroShape_ok hn
         rw [hz]
         exact Succ.bind (succ_sub' (P := fun _ => True) (Succ.bind (succ_offsetAddr _ _) fun _ _ =>
           succ_zeroLoop _ hb _)) fun _ hr =>
@@ -602,10 +602,10 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
           exact Succ.bind (succ_initStep hc h0) fun b hb =>
             Succ.pure (by simpa using hb)
         · exact Succ.pure (by simp)
-      have hgs : Succ ((initGroups X.E.T X.E.P.composites lv.type steps.toList).mapM (initGroup X sl lv.type · fl))
+      have hgs : Succ ((initGroups X.E.T X.E.P.composites X.E.P.enums lv.type steps.toList).mapM (initGroup X sl lv.type · fl))
           (fun ss => ∀ b ∈ ss, StOk b) := by
         refine succ_mapM_all fun g hg => ?_
-        rcases initGroups_mem hg with ⟨i, hi, rfl⟩ | ⟨off, es, k, rfl, hb⟩
+        rcases initGroups_mem hg with ⟨i, hi, rfl⟩ | ⟨off, wd, k, rfl, hb⟩
         · exact succ_initStep hc (h i (by simp [C.initPre, hi]))
         · rw [initGroup]
           exact Succ.bind (succ_sub' (P := fun _ => True) (Succ.bind (succ_offsetAddr _ _) fun _ _ =>

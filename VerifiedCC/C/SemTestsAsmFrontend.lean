@@ -48,10 +48,11 @@ def asmOf (src : String) : Except String (AsmInfo × Array Ast.Expr × Array Ast
 
 /-- The operands as the semantics sees them (`asmItems`, with placeholder
 evaluations: `regOut`, `rw` and `output` do not depend on them), as
-(output, read-write, register output) triples. -/
+(output, read-write, register output) triples. The programs declare no
+enumeration, so their enum table is empty. -/
 def itemsOf (info : AsmInfo) (outs ins : Array Ast.Expr) : List (Bool × Bool × Bool) :=
   (asmItems info outs ins (List.replicate (outs.size + ins.size) (.loc (.blk 0 0) []))).map
-    fun it => (it.output, it.rw, it.regOut Target.x86_64_linux)
+    fun it => (it.output, it.rw, it.regOut Target.x86_64_linux #[])
 
 def check (b : Bool) (msg : String) : TacticM Unit := unless b do throwError msg
 

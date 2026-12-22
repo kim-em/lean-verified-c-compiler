@@ -55,7 +55,7 @@ theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.s
     (hv : C.hasVolatile g.type = true)
     (hcov : ∀ d ∈ S.objDecls s, C.hasVolatile d.2.type = true →
       (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome = true →
-      coversB S.target (S.comps d.1) constCoverFuel d.2.type = true)
+      coversB S.target (S.comps d.1) (S.enums d.1) constCoverFuel d.2.type = true)
     {i : Nat} (hi : i < blk.size) : blk.VolBits i 1 (fun _ => 255) := by
   have hfun : S.funDecls s = [] := by
     rcases hwf.oneKind s hs with h | h
@@ -63,8 +63,8 @@ theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.s
     · exact h
   -- The declaration whose type the block has, of the block's size.
   obtain ⟨d, hdd, hty, hcd, hsz⟩ : ∃ d ∈ S.objDecls s, blk.ty = S.declTy d.1 d.2.type ∧
-      coversB S.target (S.comps d.1) constCoverFuel d.2.type = true ∧
-      C.objSize S.target (S.comps d.1) d.2.type.ty = some blk.size := by
+      coversB S.target (S.comps d.1) (S.enums d.1) constCoverFuel d.2.type = true ∧
+      C.objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some blk.size := by
     have hvol : ∀ d ∈ S.objDecls s, C.hasVolatile d.2.type = true := fun d hd' => by
       obtain ⟨hcvr, R, -, -, hty⟩ := hwf.sameObjType s hs (u, g) hd d hd'
       have hq := congrArg Quals.volatile hcvr
@@ -106,12 +106,12 @@ then the lowering refuses every volatile global, and `volsCovered` gives
 it from that refusal at the composition point only. -/
 def VolsCovered (units : List (Opts × Ast.Program)) : Prop :=
   ∀ (u : Nat) (P : Ast.Program) (g : GlobalVar) (y : Lc.Global), (units.map (·.2))[u]? = some P →
-    g ∈ P.globals.toList → Proof.Iface.kept P g = true → Lower.global Target.x86_64_linux P.composites g = .ok y →
+    g ∈ P.globals.toList → Proof.Iface.kept P g = true → Lower.global Target.x86_64_linux P.composites P.enums g = .ok y →
     C.hasVolatile g.type = true →
     ∀ d ∈ (srcOf .x86_64_linux units).objDecls (C.symOf u g.symbol g.linkage), C.hasVolatile d.2.type = true →
       (C.typedSize (srcOf .x86_64_linux units).target ((srcOf .x86_64_linux units).comps d.1)
         ((srcOf .x86_64_linux units).enums d.1) d.2.type.ty).isSome = true →
-      coversB (srcOf .x86_64_linux units).target ((srcOf .x86_64_linux units).comps d.1) constCoverFuel d.2.type = true
+      coversB (srcOf .x86_64_linux units).target ((srcOf .x86_64_linux units).comps d.1) ((srcOf .x86_64_linux units).enums d.1) constCoverFuel d.2.type = true
 
 /-- `VolsCovered` today, from the lowering's refusal of every volatile
 global (`Proof.Iface.global_noVol`): the one discharge c-2b-ii replaces. -/

@@ -167,9 +167,9 @@ outside it is refused by `WorldFits`, not left to fail its proof. -/
 def StartupClass (S : C.Linked) : Prop :=
   (∀ s ∈ S.syms, S.objDecls s ≠ [] → S.objDefs s ≠ []) ∧
   (∀ s ∈ S.syms, s.unit = none → ∀ d ∈ S.objDefs s, ∀ n bs,
-    objSize S.target (S.comps d.1) d.2.type.ty = some n → initBytes S d.1 d.2 n = some bs →
+    objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n → initBytes S d.1 d.2 n = some bs →
       ∀ x ∈ bs, ∀ p i, x ≠ .frag p i) ∧
-  (∀ s ∈ S.syms, ∀ d ∈ S.objDefs s, ∀ n, objSize S.target (S.comps d.1) d.2.type.ty = some n →
+  (∀ s ∈ S.syms, ∀ d ∈ S.objDefs s, ∀ n, objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n →
     n ≤ startStride ∧ startStride % d.2.align = 0) ∧
   (∀ x ∈ S.strs, x.2.units.size * unitSize S.target x.2.elem ≤ startStride ∧
     startStride % (S.target.intLayout x.2.elem).align = 0) ∧

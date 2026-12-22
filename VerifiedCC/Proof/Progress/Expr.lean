@@ -388,7 +388,7 @@ theorem GR.not_volAssign {l r : Ast.Expr} {ty : QualType} {kids : List RExpr}
     · cases hn
     · simp only [AggOK] at hn; simp_all
 
-theorem GR.not_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r) (hv : VolStep L r m ev r' m') :
+theorem GR.not_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r) (hv : VolStep L a r m ev r' m') :
     False := by
   cases hv with
   | load hv => exact h.not_volLoad hv
@@ -397,7 +397,7 @@ theorem GR.not_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r) (
 /-- Nor a volatile read-modify-write: `NodeInSlice` asks the lvalue of
 a compound assignment or `++`/`--` to be non-volatile. -/
 theorem GR.not_volRMW {P : LeanCFrontend.Ast.Program} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : GR L a r)
-    (hv : VolRMW L.target P r m evs r' m') : False := by
+    (hv : VolRMW L.target (L.enums a.unit) P r m evs r' m') : False := by
   cases hv with
   | compound hv | ptrCompound hv | incDec hv | ptrIncDec hv | vmPtrCompound hv | vmPtrIncDec hv =>
     cases h with
@@ -408,7 +408,7 @@ theorem GR.not_volRMW {P : LeanCFrontend.Ast.Program} {r r' : RExpr} {m m' : Mem
       · cases hn
       · simp [AggOK] at hn
 
-theorem GR.not_volRedex {r : RExpr} (h : GR L a r) (hv : VolRedex L.target r) : False := by
+theorem GR.not_volRedex {r : RExpr} (h : GR L a r) (hv : VolRedex L.target (L.enums a.unit) r) : False := by
   unfold VolRedex at hv
   split at hv
   · exact h.not_volLoad hv.1
@@ -422,7 +422,7 @@ atomic node, so no `AtomicStep` and no `Step.atomicUB` applies to its
 redexes. -/
 
 theorem GR.not_atomicOp {n : ExprNode} {ty : QualType} {kids : List RExpr}
-    (h : GR L a (.op n ty kids)) (hn : AtomicNodeIn L.target n) : False := by
+    (h : GR L a (.op n ty kids)) (hn : AtomicNodeIn L.target (L.enums a.unit) n) : False := by
   cases h with
   | op hok =>
     rcases hok with hok | ⟨_, _, _, _, rfl, -⟩ | ⟨_, _, rfl⟩ | hok
@@ -444,7 +444,7 @@ theorem GR.not_atomicVolStep {a' : Act} {r r' : RExpr} {m m' : Mem} {ev : Event}
   | store _ ha => exact h.not_atomicStep ha
   | exchange _ ha => exact h.not_atomicStep ha
 
-theorem GR.not_atomicRedex {r : RExpr} (h : GR L a r) (hv : AtomicRedex L.target r) : False := by
+theorem GR.not_atomicRedex {r : RExpr} (h : GR L a r) (hv : AtomicRedex L.target (L.enums a.unit) r) : False := by
   unfold AtomicRedex at hv
   split at hv
   · exact h.not_atomicOp hv.2
@@ -590,7 +590,7 @@ theorem not_vaCallOut {L : Linked}
       (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
     (hT : L.target.vaList = .sysvX86_64) {u₀ : Nat} {m : Mem}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr}
-    (hA : ∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome = true ∧ (chunkOf L.target x.ty.ty).isSome = true) :
+    (hA : ∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome = true ∧ (chunkOf L.target #[] x.ty.ty).isSome = true) :
     ¬ VaCallOut L u₀ m args fty kids := by
   rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, hor⟩
   rcases hor with ⟨c, hc⟩ | hf | ⟨t, ht, hn⟩ | hv
@@ -611,7 +611,7 @@ value that does not encode at its chunk (`Mem.encode`). The placement
 overflow area's size. So with every argument classed, chunked and
 encoded, it lays them out from any offsets. -/
 theorem vaLayout_isSome {T : Target} :
-    ∀ {gp fp o : Nat} {xs : List VaArg}, (∀ x ∈ xs, ∃ k c bs, vaClass T x.ty = some k ∧ chunkOf T x.ty = some c ∧
+    ∀ {gp fp o : Nat} {xs : List VaArg}, (∀ x ∈ xs, ∃ k c bs, vaClass T x.ty = some k ∧ chunkOf T #[] x.ty = some c ∧
       Mem.encode c x.val = some bs) → ∃ r, vaLayout T gp fp o xs = some r
   | _, _, o, [], _ => ⟨([], o), rfl⟩
   | gp, fp, o, x :: xs, h => by
@@ -634,8 +634,8 @@ theorem vaClass_snapLens (T : Target) (a : Act) (m : Mem) (t : CType) : vaClass 
   | _ => rfl
 
 /-- And its chunk (`chunkOf`). -/
-theorem chunkOf_snapLens (T : Target) (a : Act) (m : Mem) (t : CType) : chunkOf T (snapLens a m t) = chunkOf T t := by
-  have hp : ∀ (t' : CType) q' w, chunkOf T (.pointer (.mk (snapLens a m t') q' w)) = chunkOf T (.pointer (.mk t' q' w)) := by
+theorem chunkOf_snapLens (T : Target) (es : Array LeanCFrontend.Ast.EnumInfo) (a : Act) (m : Mem) (t : CType) : chunkOf T es (snapLens a m t) = chunkOf T es t := by
+  have hp : ∀ (t' : CType) q' w, chunkOf T es (.pointer (.mk (snapLens a m t') q' w)) = chunkOf T es (.pointer (.mk t' q' w)) := by
     intro t' q' w
     cases t' with
     | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
@@ -643,8 +643,8 @@ theorem chunkOf_snapLens (T : Target) (a : Act) (m : Mem) (t : CType) : chunkOf 
     | array e l => obtain ⟨_, _, _⟩ := e; rfl
     | atomic _ _ _ => rfl
     | _ => rfl
-  have hap : ∀ (t' : CType) q' w sz al, chunkOf T (.atomic (.pointer (.mk (snapLens a m t') q' w)) sz al) =
-      chunkOf T (.atomic (.pointer (.mk t' q' w)) sz al) := by
+  have hap : ∀ (t' : CType) q' w sz al, chunkOf T es (.atomic (.pointer (.mk (snapLens a m t') q' w)) sz al) =
+      chunkOf T es (.atomic (.pointer (.mk t' q' w)) sz al) := by
     intro t' q' w sz al
     cases t' with
     | function f => obtain ⟨⟨r, q, w⟩, ps, v, pr⟩ := f; rfl
@@ -677,20 +677,20 @@ theorem extVarAggs_args {L : Linked} {E : EnvSpec} {u₀ : Nat} {m : Mem} {args 
     {kids : List RExpr} (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : ¬ ExtVarAggs L E u₀ m args fty kids :=
   fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hv⟩ => varAggs_args h hv
 
-theorem aggsLaidOut_args {T : Target} {cs : Array Composite} {args : Array Ast.Expr}
-    (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : AggsLaidOut T cs (args.toList.map (·.ty.ty)) := by
+theorem aggsLaidOut_args {T : Target} {cs : Array Composite} {es : Array LeanCFrontend.Ast.EnumInfo} {args : Array Ast.Expr}
+    (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : AggsLaidOut T cs es (args.toList.map (·.ty.ty)) := by
   intro t ht c hc
   obtain ⟨x, hx, rfl⟩ := List.mem_map.1 ht
   exact absurd hc (h x hx c)
 
 /-- What a full expression that is not a value can do next. -/
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
-  (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
+  (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target (L.enums a.unit) r ∨
     (∃ fn args fty gen ty kids, r = .op (.call fn args fty gen) ty kids ∧ (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy L.target fty.ret.ty = false ∧
-      (∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome ∧ (chunkOf L.target x.ty.ty).isSome) ∧ ∀ k ∈ kids, k.done.isSome) ∨
+      (∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome ∧ (chunkOf L.target (L.enums a.unit) x.ty.ty).isSome) ∧ ∀ k ∈ kids, k.done.isSome) ∨
     (∃ ty nm fe, r = .op (.builtin .trap ⟨[]⟩ nm fe) ty []) ∨
-    ∃ n ty kids, r = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧ AggNodeIn L.target (L.comps a.unit) n ty kids
+    ∃ n ty kids, r = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids
 
 theorem holesL_zero : ∀ {ks : List RExpr}, holesL ks = 0 → ∀ k ∈ ks, k.holes = 0
   | [], _, _, hk => by cases hk
@@ -757,9 +757,9 @@ gives the read up when a call is ready there (`Red.compoundDrop`,
 theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
     (hN : ∀ r', ∃ e', Plug e N r' e') (hr : N.rmwHere = true) :
     ∃ r₀, (∀ r', ∃ e', Plug e r₀ r' e') ∧
-      ((∃ r'' m', Red ⟨L, a⟩ r₀ m r'' m') ∨ RedInSlice L.target r₀ ∨
+      ((∃ r'' m', Red ⟨L, a⟩ r₀ m r'' m') ∨ RedInSlice L.target (L.enums a.unit) r₀ ∨
         (∃ ty nm fe, r₀ = .op (.builtin .trap ⟨[]⟩ nm fe) ty []) ∨
-        ∃ n ty kids, r₀ = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧ AggNodeIn L.target (L.comps a.unit) n ty kids) := by
+        ∃ n ty kids, r₀ = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids) := by
   obtain ⟨e₀, hp₀⟩ := hN N
   have hgN := (plug_GR hp₀ he).1
   have hhN : N.holes = 0 := by have := hp₀.holes_le; omega
@@ -834,7 +834,7 @@ steps, or is undefined (`Step.exprAggUB`). -/
 theorem agg_step {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
     {m : Mem} {n : ExprNode} {ty : QualType} {kids : List RExpr} (hx : ¬ ExprConflict e)
     (hr : ∀ r', ∃ e', Plug e (.op n ty kids) r' e') (hall : ∀ k ∈ kids, k.done.isSome)
-    (hin : AggNodeIn L.target (L.comps a.unit) n ty kids) :
+    (hin : AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hred : ∃ r'' m', Red ⟨L, a⟩ (.op n ty kids) m r'' m'
   · obtain ⟨r'', m', hred⟩ := hred

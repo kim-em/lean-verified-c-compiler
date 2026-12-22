@@ -75,8 +75,8 @@ theorem constObj_compat {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} {a
   exact constObj_compat_ty t t' q q' w w' hc' hc
 
 /-- A lowered declaration has no initialiser. -/
-theorem global_init_decl {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
-    (h : Lower.global T cs g = .ok y) (hd : g.status = .declaration) : y.init = none := by
+theorem global_init_decl {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs es g = .ok y) (hd : g.status = .declaration) : y.init = none := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, -, h⟩ := bind_ok h
@@ -84,8 +84,8 @@ theorem global_init_decl {T : Target} {cs : Array Composite} {g : GlobalVar} {y 
   show (if (g.status == .declaration) = true then _ else _) = none
   rw [hd]; rfl
 
-theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
-    y.readOnly = (C.constObj g.type && ((g.readOnly && Compile.constCovered T cs g.type) || g.status == .declaration)) := by
+theorem global_readOnly {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs es g = .ok y) :
+    y.readOnly = (C.constObj g.type && ((g.readOnly && Compile.constCovered T cs es g.type) || g.status == .declaration)) := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, -, h⟩ := bind_ok h
@@ -114,7 +114,7 @@ omit [Profiles ps] in
 /-- A global of the lowered units is the lowering of an object of the unit. -/
 theorem global_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {G : Cfg.Unit} (hG : (middles os lcs)[u]? = some G)
     {y : Lc.Global} (hy : y ∈ G.globals) :
-    (∃ P g, ps[u]? = some P ∧ g ∈ P.globals.toList ∧ Lower.global Target.x86_64_linux P.composites g = .ok y) ∨
+    (∃ P g, ps[u]? = some P ∧ g ∈ P.globals.toList ∧ Lower.global Target.x86_64_linux P.composites P.enums g = .ok y) ∨
       ∃ P U d, ps[u]? = some P ∧ lower P = .ok U ∧ d ∈ P.strings.toList ∧ y = Lower.strGlobal Target.x86_64_linux d := by
   obtain ⟨U, hU, rfl⟩ := gs_get_inv hG
   obtain ⟨P, hP, hlow⟩ := lower_get_right hl hU
@@ -357,13 +357,13 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     have hro : Bridge.wSel blk = true → ∀ u' G' (y' : Lc.Global), (middles os lcs)[u']? = some G' →
         y' ∈ G'.globals → y'.init.isSome → Cfg.symOfRef u' y'.name = s → y'.readOnly = false := by
       intro hw u' G' y' hG' hy' hini hys'
-      have hcc : Compile.constCovered Target.x86_64_linux P.composites g.type = false := by
+      have hcc : Compile.constCovered Target.x86_64_linux P.composites P.enums g.type = false := by
         simp only [Bridge.wSel, Bool.and_eq_true, Bool.not_eq_true'] at hw
         have h1 := hw.2
         rw [C.Block.allConstB, hty] at h1
-        simp only [C.Linked.declTy, Proof.CStep.comps_of_unit (L := srcL ps) hP] at h1
-        have hsz2 : C.objSize Target.x86_64_linux P.composites g.type.ty = some n := by
-          rw [← Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hsz'
+        simp only [C.Linked.declTy, Proof.CStep.comps_of_unit (L := srcL ps) hP, Proof.CStep.enums_of_unit (L := srcL ps) hP] at h1
+        have hsz2 : C.objSize Target.x86_64_linux P.composites P.enums g.type.ty = some n := by
+          rw [← Proof.CStep.comps_of_unit (L := srcL ps) hP, ← Proof.CStep.enums_of_unit (L := srcL ps) hP]; exact hsz'
         rw [hsz2, hsize'] at h1
         simpa using h1
       rcases global_src hl hG' hy' with ⟨P', g', hP', hg', hgy⟩ | ⟨P', U, d, hP', hlow, hd', rfl⟩

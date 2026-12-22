@@ -82,10 +82,10 @@ theorem mLV_int (hT : L.target = Target.x86_64_linux) {x : String} (hx : x = "i"
 /-- `main`'s locals, automatic objects. -/
 theorem mainLocals (hT : L.target = Target.x86_64_linux) : ∀ x ∈ ["i", "start"], ∃ lv n al,
     (Act.start u mainDecl mainBody).localVar x = some lv ∧
-      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) lv n al := by
+      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) (L.enums (Act.start u mainDecl mainBody).unit) lv n al := by
   intro x hx
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-  exact ⟨_, 4, 4, mLV_eq u hx, (mLV_int hT hx).obj.local _⟩
+  exact ⟨_, 4, 4, mLV_eq u hx, (mLV_int hT hx).obj.local _ _⟩
 end
 
 /-! ### The values -/

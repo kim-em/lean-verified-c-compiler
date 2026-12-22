@@ -57,7 +57,7 @@ stored pointer (`ptrCellAt`). Other bytes, such as the zero bytes
 as null (`Mem.Decode.ptrInts`), are not covered. (Sketch; the definition is normative.) -/
 theorem ptrVal_rdLocal {X : Ctx} {m : Mem} {x : String} {t : QualType} {l₁ l₂ : SrcPos} {b : BlockId} {q : Ptr}
     (ht : ptrTy t = true) (hd : declVol X (.local x) = false) (hb : refBlock X (.local x) = some b)
-    (ha : accessOf X.L.target t = some (.ptr, 8)) (hq : ptrCellAt m b 0 8 = some q) :
+    (ha : accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, 8)) (hq : ptrCellAt m b 0 8 = some q) :
     ptrVal X m (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false []) t .rvalue l₂) = some q := by
   simp [ptrVal, readPtr, ht, hd, hb, ha, hq]
 
@@ -73,7 +73,7 @@ No bounds are asked. -/
 theorem ptrVal_castLocal {X : Ctx} {m : Mem} {x : String} {t ty : QualType} {q₀ q : QualType} {l₁ l₂ l₃ : SrcPos}
     {f₁ f₂ : Bool} {b bx : BlockId} {o : Nat} {blk : Block}
     (ht : ptrTy t = true) (hd : declVol X (.local x) = false) (hbx : refBlock X (.local x) = some bx)
-    (ha : accessOf X.L.target t = some (.ptr, 8)) (hq : ptrCellAt m bx 0 8 = some (.blk b o))
+    (ha : accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, 8)) (hq : ptrCellAt m bx 0 8 = some (.blk b o))
     (htt : t.ty = .pointer q₀) (hty : ty.ty = .pointer q)
     (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ o)
     (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :
@@ -114,7 +114,7 @@ structure CastFn (L : Linked) (u : Nat) (sym : String) (d : FunctionDecl) (body 
     p₁.incoming.ty.nonAtomic = tP.ty
   vol : ∀ b, declVol ⟨L, bindFrom (Act.start u d body) [pn] b⟩ (.local pn) = false
   ptr : ptrTy tP = true
-  access : accessOf L.target tP = some (.ptr, 8)
+  access : accessOf L.target (L.enums u) tP = some (.ptr, 8)
   tP_ty : tP.ty = .pointer q₀
   tR_ty : tR.ty = .pointer q
   body_eq : ∃ l₁ l₂ l₃ f₁ f₂, body.body = .block #[] #[castRetS pn tP tR l₁ l₂ l₃ f₁ f₂]

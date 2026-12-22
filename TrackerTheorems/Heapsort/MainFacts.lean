@@ -385,7 +385,7 @@ theorem mpv_serUL {j : Nat} (hc : cellVal M (b + 3) 4 true 4 = some (j : Int)) (
   have hv : pureVal ⟨L, A⟩ M (serE (rdI "i" l₁ l₂) lh) = some ((a j).2 : Int) := by
     rw [serE, pureVal_memberInt rfl (volFree_memberH hX _ lh (by decide) _ _)
       (locVal_serialH hX hH (mpv_rdI hT hA (.inl rfl) hA.i hc _ _) hj lh _ _)
-      (show accessOf L.target tUInt = some (.int 4 false, 4) by rw [hT]; rfl), hH.serial hj hs]
+      (show accessOf L.target (L.enums A.unit) tUInt = some (.int 4 false, 4) by rw [hT]; rfl), hH.serial hj hs]
   rw [pureVal]
   all_goals try (simp; done)
   rw [hv]

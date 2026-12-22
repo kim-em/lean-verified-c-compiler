@@ -92,8 +92,8 @@ theorem leaf_const {O : ObjType} {n j k : Nat} (hc : constObj O.type = true) {p 
   | tail => exact arrayQuals_const _ hc
 
 /-- An accepted type has a size. -/
-theorem objSize_of_coversB {T : Target} {cs : Array Composite} :
-    (f : Nat) → (t : QualType) → coversB T cs f t = true → ∃ s, objSize T cs t.ty = some s
+theorem objSize_of_coversB {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} :
+    (f : Nat) → (t : QualType) → coversB T cs es f t = true → ∃ s, objSize T cs es t.ty = some s
   | 0, _, h => by simp [coversB] at h
   | f + 1, ⟨ty, q, w⟩, h => by
     cases ty with
@@ -117,13 +117,13 @@ theorem objSize_of_coversB {T : Target} {cs : Array Composite} :
 /-- **Coverage.** In an object of type `O.type` with the tables `T`,
 `cs`, every bit of the bytes of a subobject whose type `coversB`
 accepts has a leaf. -/
-theorem hasLeaf_of_coversB {O : ObjType} {n : Nat} {T : Target} {cs : Array Composite} (hT : O.target = T) (hcs : O.comps = cs) :
-    (f : Nat) → {t : QualType} → coversB T cs f t = true → {p : List SubobjectStep} → {o : Nat} → {q : Quals} →
-      Sub O n p o t q → {s : Nat} → objSize T cs t.ty = some s → ∀ j k, o ≤ j → j < o + s → k < 8 → HasLeaf O n j k
+theorem hasLeaf_of_coversB {O : ObjType} {n : Nat} {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} (hT : O.target = T) (hcs : O.comps = cs) (hes : O.enums = es) :
+    (f : Nat) → {t : QualType} → coversB T cs es f t = true → {p : List SubobjectStep} → {o : Nat} → {q : Quals} →
+      Sub O n p o t q → {s : Nat} → objSize T cs es t.ty = some s → ∀ j k, o ≤ j → j < o + s → k < 8 → HasLeaf O n j k
   | 0, _, h, _, _, _, _, _, _, _, _, _, _, _ => by simp [coversB] at h
   | f + 1, ⟨ty, qt, w⟩, h, p, o, q, hs, s, hsz, j, k, hoj, hjs, hk => by
-    have hsize : ∀ {t : CType} {s : Nat}, objSize T cs t = some s → O.size t = some s := fun h' => by
-      simpa [ObjType.size, hT, hcs] using typedSize_of_objSize (es := O.enums) _ h'
+    have hsize : ∀ {t : CType} {s : Nat}, objSize T cs es t = some s → O.size t = some s := fun h' => by
+      simpa [ObjType.size, hT, hcs, hes] using typedSize_of_objSize _ h'
     simp only [QualType.ty] at hsz
     cases ty with
     | composite c =>
@@ -145,14 +145,14 @@ theorem hasLeaf_of_coversB {O : ObjType} {n : Nat} {T : Target} {cs : Array Comp
           | some bf =>
             exact ⟨_, _, _, _, Leaf.bitField hs hd' hget hbf hk hoj hh⟩
           | none =>
-            have hcov : coversB T cs f d.members[i].type = true := by
+            have hcov : coversB T cs es f d.members[i].type = true := by
               have := hall i hi
               simpa [hbf] using this
             obtain ⟨s', hs'⟩ := objSize_of_coversB f _ hcov
             simp only [memberHasBit, hbf] at hh
             obtain ⟨s'', hs'', hlo, hhi⟩ := hh
             rw [hsize hs'] at hs''; cases hs''
-            exact hasLeaf_of_coversB hT hcs f hcov (Sub.member hs hd' hget hbf) hs' j k (by omega) (by omega) hk
+            exact hasLeaf_of_coversB hT hcs hes f hcov (Sub.member hs hd' hget hbf) hs' j k (by omega) (by omega) hk
         by_cases hex : ∃ mb ∈ d.members, memberHasBit O mb (j - o) k
         · obtain ⟨mb, hmb, hh⟩ := hex
           exact hmem mb hmb hh
@@ -189,7 +189,7 @@ theorem hasLeaf_of_coversB {O : ObjType} {n : Nat} {T : Target} {cs : Array Comp
         have hlo : (j - o) / sz * sz ≤ j - o := Nat.div_mul_le_self _ _
         have hhi : j - o < (j - o) / sz * sz + sz := by
           have := Nat.lt_div_mul_add (a := j - o) hpos; omega
-        exact hasLeaf_of_coversB hT hcs f hcov (Sub.elem hs hi (hsize hsz')) hsz' j k
+        exact hasLeaf_of_coversB hT hcs hes f hcov (Sub.elem hs hi (hsize hsz')) hsz' j k
           (by omega) (by omega) hk
       | _ => simp [coversB] at h
     | _ =>
@@ -197,11 +197,11 @@ theorem hasLeaf_of_coversB {O : ObjType} {n : Nat} {T : Target} {cs : Array Comp
 
 /-- **Soundness of `constCovered`.** Every bit of the bytes of an object
 whose type it accepts is `const` (`C.ConstAt`). -/
-theorem constAt_of_constCovered {O : ObjType} {n : Nat} (h : constCovered O.target O.comps O.type = true)
-    (hsz : objSize O.target O.comps O.type.ty = some n) {j k : Nat} (hj : j < n) (hk : k < 8) :
+theorem constAt_of_constCovered {O : ObjType} {n : Nat} (h : constCovered O.target O.comps O.enums O.type = true)
+    (hsz : objSize O.target O.comps O.enums O.type.ty = some n) {j k : Nat} (hj : j < n) (hk : k < 8) :
     ConstAt O n j k := by
   simp only [constCovered, Bool.and_eq_true] at h
-  refine ⟨hasLeaf_of_coversB rfl rfl constCoverFuel h.2 Sub.self hsz j k (Nat.zero_le _) (by omega) hk, ?_⟩
+  refine ⟨hasLeaf_of_coversB rfl rfl rfl constCoverFuel h.2 Sub.self hsz j k (Nat.zero_le _) (by omega) hk, ?_⟩
   intro p o t q hl
   exact leaf_const h.1 hl
 
@@ -210,7 +210,7 @@ theorem constAt_of_constCovered {O : ObjType} {n : Nat} (h : constCovered O.targ
 read-only. -/
 def _root_.VerifiedCC.C.Block.allConstB (blk : Block) : Bool :=
   match blk.ty with
-  | .declared O => constCovered O.target O.comps O.type && objSize O.target O.comps O.type.ty == some blk.size
+  | .declared O => constCovered O.target O.comps O.enums O.type && objSize O.target O.comps O.enums O.type.ty == some blk.size
   | .untyped | .unknown => false
 
 theorem Block.constAt_of_allConstB {blk : Block} (h : blk.allConstB = true) {j k : Nat} (hj : j < blk.size)

@@ -98,7 +98,7 @@ def NodeAt (m : Mem) (b : BlockId) : Prop :=
 
 theorem rdP_val {c : Nat} {q : Ptr} (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
     (hp : ptrCellAt m bp 0 8 = some q) : ptrVal ⟨L, a⟩ m (rdP c) = some q := by
-  have ha : accessOf L.target tPN = some (.ptr, 8) := rfl
+  have ha : accessOf L.target (L.enums a.unit) tPN = some (.ptr, 8) := rfl
   have ht : ptrTy tPN = true := rfl
   simp [rdP, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
 
@@ -268,7 +268,7 @@ theorem nodeBlk_fields {b : BlockId} (hn : NodeBlk listNode m b) :
 theorem rdV_val (hU : UnitN L a) {x : String} {bx : BlockId} {c : Nat} {q : Ptr} (hbx : a.locals x = some bx)
     (hd : declVol ⟨L, a⟩ (.local x) = false) (hp : ptrCellAt m bx 0 8 = some q) :
     ptrVal ⟨L, a⟩ m (rdV x c) = some q := by
-  have ha : accessOf L.target tPN = some (.ptr, 8) := by rw [hU.target]; rfl
+  have ha : accessOf L.target (L.enums a.unit) tPN = some (.ptr, 8) := by rw [hU.target]; rfl
   have ht : ptrTy tPN = true := rfl
   simp [rdV, ptrVal, readPtr, ht, hd, refBlock, hbx, ha, hp]
 

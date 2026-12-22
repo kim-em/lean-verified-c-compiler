@@ -20,8 +20,8 @@ namespace VerifiedCC.C
 open LeanCFrontend LeanCFrontend.Ast
 
 /-- A type that is no structure or union is not returned in memory. -/
-theorem retInMem_of_notComp {T : Target} {cs : Array Composite} {t : CType} (h : ∀ c, t ≠ .composite c) :
-    retInMem T cs t = false := by
+theorem retInMem_of_notComp {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : CType} (h : ∀ c, t ≠ .composite c) :
+    retInMem T cs es t = false := by
   cases t <;> simp only [retInMem]
   exact absurd rfl (h _)
 
@@ -37,7 +37,7 @@ theorem retInMem_of_notComp {T : Target} {cs : Array Composite} {t : CType} (h :
 returned in memory are its parameters', with no result object. -/
 theorem InArgs.scalar_of_retInMem {L : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
     {args : List AbiVal} {m₂ : Mem} {vs : List Val} {dest : Option Ptr}
-    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false) (h : InArgs L m u d body args m₂ vs dest) :
+    (hr : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false) (h : InArgs L m u d body args m₂ vs dest) :
     OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs ∧
       dest = none := by
   cases h with
@@ -85,7 +85,7 @@ theorem InArgs.of_notComp {L : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {b
 /-- The argument shapes of a call in to a definition whose result is not
 returned in memory are its parameters'. -/
 theorem inShapes_of_retInMem {L : Linked} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
-    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false) :
+    (hr : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false) :
     inShapes L u d body =
       body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) := by
   simp [inShapes, hr]

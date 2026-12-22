@@ -195,7 +195,7 @@ example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true 
     (∃ a', C.BindParams (srcL [cUnit]) (C.Act.start 0 cF cBody) m cBody.params.toList [.f64 negZero64, .int 3] a' m' bs ∧
       ActRAt true [cUnit] cLcs cUnit a' { Lc.Act.start 0 fn with slots := σ' } ∧ a'.body = cBody) ∧
     C.entryVal Target.x86_64_linux dblTy.ty dblTy.ty (.f64 negZero64) = .f64 negZero64 ∧
-    C.accessOf Target.x86_64_linux dblTy = some (.flt .f64, 8) ∧
+    C.accessOf Target.x86_64_linux #[] dblTy = some (.flt .f64, 8) ∧
     C.Mem.encode (.flt .f64) (.f64 negZero64) = some ([0, 0, 0, 0, 0, 0, 0, 0x80].map .int) ∧
     fn.params[0]? = some (0, .flt .f64) := by
   have hd : (srcL [cUnit]).funDefIn 0 "f" = some (cF, cBody) := rfl
@@ -274,7 +274,7 @@ objects of positive sizes (`objPos_init` at `true`, through
 `objDef_pos`); the `double`'s object size is 8 bytes. This checks the
 type's size, not the size of `d0`'s block in `m₀`. -/
 example {m₀ : C.Mem} (hm : C.InitMem (srcL [dUnit]) m₀) :
-    CStep.ObjPos m₀ ∧ C.objSize Target.x86_64_linux #[] d0.type.ty = some 8 :=
+    CStep.ObjPos m₀ ∧ C.objSize Target.x86_64_linux #[] #[] d0.type.ty = some 8 :=
   ⟨objPos_init dUnit_lowers.1 (SF.lowerAt_units dUnit_lowers.1) hm, by decide⟩
 
 /-! ### Totality at `true` (`Lower.total`)

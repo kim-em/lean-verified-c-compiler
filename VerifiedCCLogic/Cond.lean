@@ -1015,7 +1015,7 @@ theorem plug_red_CE {X : Ctx} {m m' : Mem} {e : Ast.Expr} {r r₀ x r' : RExpr} 
 /-- **A redex of the slice in a partly evaluated condition has a step**,
 also in a memory with the same cells. -/
 theorem progress_CE {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.Expr} {r : RExpr} (h : CE X m e r)
-    (hs : RedInSlice X.L.target r) : ∃ r' m', Red X r m₁ r' m' := by
+    (hs : RedInSlice X.L.target (X.L.enums X.act.unit) r) : ∃ r' m', Red X r m₁ r' m' := by
   cases h with
   | pure _ hp => exact progress_slice hce hp hs
   | src => simp [RedInSlice] at hs
@@ -1179,7 +1179,7 @@ theorem CE.not_exprConflict {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : 
   · exact conflict_reads (he₀.kids_reads _ (List.mem_of_getElem? hi)) (he₀.kids_reads _ (List.mem_of_getElem? hj)) hcf
 
 theorem CE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m e r) : ¬ RedUB X r m := by
-  have hpr : ∀ m₁, CellsEq m₁ m → RedInSlice X.L.target r → ∃ r' m', Red X r m₁ r' m' :=
+  have hpr : ∀ m₁, CellsEq m₁ m → RedInSlice X.L.target (X.L.enums X.act.unit) r → ∃ r' m', Red X r m₁ r' m' :=
     fun m₁ hc hs => progress_CE hc h hs
   intro hu
   cases h with
@@ -1189,7 +1189,7 @@ theorem CE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m 
     cases hu
     all_goals first
       | exact ‹¬ ∃ _ _, _› (hpr _ (cellsEq_revealMore ‹_›) ‹_›)
-      | (cases ‹BFRedex _ _›; done)
+      | (cases ‹BFRedex _ _ _›; done)
       | simp_all [RedReadsChar, readTarget, accessed, NullptrRedex, vaAccessed, compoundLhs]
 
 theorem CE.inert {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE ⟨L, a⟩ m e r) :
@@ -1208,6 +1208,7 @@ theorem CE.inert {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h 
       | (intro _ _ _ _ hv; cases hv; done)
       | (intro _ _ _ _ _ hv; cases hv; done)
       | (intro _ _ _ _ _ _ hv; cases hv; done)
+      | (intro _ _ _ _ _ _ _ hv; cases hv; done)
       | (intro _ _ hv; cases hv; done)
       | (intro _ _ _ he; cases he; simp [AggNodeIn]; done)
       | (intro _ _ _ he; cases he; done)

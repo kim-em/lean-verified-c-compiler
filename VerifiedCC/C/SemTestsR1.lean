@@ -140,7 +140,7 @@ theorem incdec_clash_ub (m' : Mem) (r' : RExpr) :
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | incDec _ hacc _ _ _ hl _ _ hcl =>
-    have : accessOf ctxA.L.target (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl
+    have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
     obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
@@ -565,7 +565,7 @@ theorem init_list_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 0] = some (0, intTy))
     exact .inl rfl
   | initEarly heq =>
     rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
@@ -675,7 +675,7 @@ theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) 
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 0] = some (0, intTy))
     exact .inl rfl
   | initEarly heq =>
     rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨-, h, -⟩
@@ -748,15 +748,15 @@ theorem init_early_needs_rule (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 0] = some (0, intTy))
     exact .inl rfl
   | initEarly heq hok =>
     rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
     · cases h; exact .inr rfl
     unfold st9 at h
     cases h
-    have h9 : subobject L2.target (L2.comps a.unit) tableTy [.element 9] = none := rfl
-    have b9 : bfSubobject L2.target (L2.comps a.unit) tableTy [.element 9] = none := rfl
+    have h9 : subobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 9] = none := rfl
+    have b9 : bfSubobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 9] = none := rfl
     rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
     · cases hsub.symm.trans h9
     · cases hbf.symm.trans b9
@@ -786,7 +786,7 @@ theorem init_conv_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 0] = some (0, intTy))
     exact .inl rfl
   | initEarly heq _ _ hc =>
     rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩

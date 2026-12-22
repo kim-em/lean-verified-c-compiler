@@ -1148,7 +1148,7 @@ theorem slot_declared (hfn : func Target.x86_64_linux p f b true = .ok fn) {s : 
 
 /-- A slot declaration of a lowered function is that of one of its objects. -/
 theorem slot_of_mem (hfn : func Target.x86_64_linux p f b true = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
-    ∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧ d.align = C.localAlign Target.x86_64_linux p.composites v := by
+    ∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites p.enums v.type.ty = some d.size ∧ d.align = C.localAlign Target.x86_64_linux p.composites p.enums v := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
   obtain ⟨v, hv⟩ := some_of_length (slots_length hfn) hi
   obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn hv
@@ -1172,7 +1172,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
 /-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
 theorem var_facts (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) {v : LocalVar}
-    (hv : v ∈ funcVars b) : (∀ n, C.objSize Target.x86_64_linux p.composites v.type.ty = some n → 0 < n) ∧
+    (hv : v ∈ funcVars b) : (∀ n, C.objSize Target.x86_64_linux p.composites p.enums v.type.ty = some n → 0 < n) ∧
       0 < v.align ∧ 16 % v.align = 0 := by
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
@@ -1219,9 +1219,9 @@ theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = s
     rw [flt?_ty hk] at hsz
     refine ⟨d, List.mem_of_getElem? hd, hid, ?_⟩
     rcases flt?_kind hk with rfl | rfl <;> simp only [C.objSize] at hsz
-    · have h4 : C.scalarSize Target.x86_64_linux (.float .float) = some 4 := rfl
+    · have h4 : C.scalarSize Target.x86_64_linux p.enums (.float .float) = some 4 := rfl
       rw [h4] at hsz; rw [← Option.some.inj hsz]; decide
-    · have h8 : C.scalarSize Target.x86_64_linux (.float .double) = some 8 := rfl
+    · have h8 : C.scalarSize Target.x86_64_linux p.enums (.float .double) = some 8 := rfl
       rw [h8] at hsz; rw [← Option.some.inj hsz]; decide
 
 end funcs
@@ -1357,7 +1357,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     refine ⟨fun d hd => ?_, fun lb hlb => ⟨fun i hi => ?_, ?_⟩⟩
     · obtain ⟨v, hv, hsz, hal⟩ := slot_of_mem hlow hd
       obtain ⟨hpos, ha1, ha2⟩ := var_facts ht hf hfb hv
-      have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) ha1 ha2
+      have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) (es := p.enums) ha1 ha2
       exact ⟨hpos _ hsz, by rw [hal]; exact hla.1, by rw [hal]; exact hla.2⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with

@@ -399,11 +399,11 @@ def nz32 : BitVec 32 := 0x80000000
 to 8, each with its chunk of two parts; `long double _Complex` has no
 values (no size, alignment or chunk here). -/
 theorem layout :
-    sizeOf T (.complex .float) = some 8 ∧ alignOf T (.complex .float) = some 4 ∧
-      sizeOf T (.complex .double) = some 16 ∧ alignOf T (.complex .double) = some 8 ∧
-      chunkOf T (.complex .float) = some (.cplx .f32) ∧ chunkOf T (.complex .double) = some (.cplx .f64) ∧
+    sizeOf T #[] (.complex .float) = some 8 ∧ alignOf T #[] (.complex .float) = some 4 ∧
+      sizeOf T #[] (.complex .double) = some 16 ∧ alignOf T #[] (.complex .double) = some 8 ∧
+      chunkOf T #[] (.complex .float) = some (.cplx .f32) ∧ chunkOf T #[] (.complex .double) = some (.cplx .f64) ∧
       (Chunk.cplx .f32).size = 8 ∧ (Chunk.cplx .f64).size = 16 ∧
-      sizeOf T (.complex .longDouble) = none ∧ chunkOf T (.complex .longDouble) = none := by
+      sizeOf T #[] (.complex .longDouble) = none ∧ chunkOf T #[] (.complex .longDouble) = none := by
   decide
 
 /-- Where `long double` has the format of a `double`
@@ -411,8 +411,8 @@ theorem layout :
 no part format, no chunk, no scalar size. -/
 theorem layout_ldbl64 :
     cplxFmt LeanCFrontend.Target.x86_64_linux_ldbl64 .longDouble = none ∧
-      chunkOf LeanCFrontend.Target.x86_64_linux_ldbl64 (.complex .longDouble) = none ∧
-      scalarSize LeanCFrontend.Target.x86_64_linux_ldbl64 (.complex .longDouble) = none ∧
+      chunkOf LeanCFrontend.Target.x86_64_linux_ldbl64 #[] (.complex .longDouble) = none ∧
+      scalarSize LeanCFrontend.Target.x86_64_linux_ldbl64 #[] (.complex .longDouble) = none ∧
       cplxFmt LeanCFrontend.Target.x86_64_linux_ldbl64 .double = some .f64 := by
   decide
 
@@ -566,8 +566,8 @@ theorem cplx_to_wide (m m' : Mem) (r : Val) :
 
 /-- Both directions are in the slice, as for the real floating types. -/
 theorem wide_cplx_inSlice :
-    ConvInSlice T .usualArith (.int .int128) (.complex .float) ∧
-      ConvInSlice T .assign (.complex .double) (.int .uint128) := by
+    ConvInSlice T #[] .usualArith (.int .int128) (.complex .float) ∧
+      ConvInSlice T #[] .assign (.complex .double) (.int .uint128) := by
   simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt] <;> decide
 
 /-- A real floating value converts with an imaginary part of `+0`:
@@ -636,13 +636,13 @@ cast; from one to a real or integer type by assignment or a cast; to
 argument (6.5.2.2p6 promotes only `float`), and the frontend gives
 `(_Bool)z` as `toBool`, not a cast. -/
 theorem slice_convs :
-    ConvInSlice T .usualArith (.int .int) (.complex .float) ∧
-      ConvInSlice T .assign (.complex .float) (.float .double) ∧
-      ConvInSlice T .toBool (.complex .double) (.int .bool) ∧
-      ¬ ConvInSlice T .defaultArgPromotion (.complex .float) (.complex .double) ∧
-      ¬ ConvInSlice T .cast (.complex .double) (.int .bool) ∧
-      ¬ ConvInSlice T .usualArith (.complex .double) (.float .double) ∧
-      ¬ ConvInSlice T .cast (.complex .longDouble) (.complex .double) := by
+    ConvInSlice T #[] .usualArith (.int .int) (.complex .float) ∧
+      ConvInSlice T #[] .assign (.complex .float) (.float .double) ∧
+      ConvInSlice T #[] .toBool (.complex .double) (.int .bool) ∧
+      ¬ ConvInSlice T #[] .defaultArgPromotion (.complex .float) (.complex .double) ∧
+      ¬ ConvInSlice T #[] .cast (.complex .double) (.int .bool) ∧
+      ¬ ConvInSlice T #[] .usualArith (.complex .double) (.float .double) ∧
+      ¬ ConvInSlice T #[] .cast (.complex .longDouble) (.complex .double) := by
   simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, IsScalar, fltFmt] <;> decide
 
 /-! ### Evaluation -/
@@ -698,8 +698,8 @@ theorem complexPart_lvalue (X : Ctx) (hX : X.L.target = T) :
       Red X (.op (.complexPart false zLv) dblTy [.loc (.blk 0 0) []]) (cObj (fixTy cdTy) 16)
         (.loc (.blk 0 0) []) ((cObj (fixTy cdTy) 16).commitAdd (.blk 0 0) 16) := by
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
-  have hs : scalarSize X.L.target zLv.ty.ty = some 16 := by rw [hX]; rfl
-  have ha : scalarAlign X.L.target zLv.ty.ty = some 8 := by rw [hX]; rfl
+  have hs : scalarSize X.L.target (X.L.enums X.act.unit) zLv.ty.ty = some 16 := by rw [hX]; rfl
+  have ha : scalarAlign X.L.target (X.L.enums X.act.unit) zLv.ty.ty = some 8 := by rw [hX]; rfl
   have hal : (cObj (fixTy cdTy) 16).Aligned ((cObj (fixTy cdTy) 16).norm (.blk 0 0)) 8 := fun pl hc => by
     have h := (hc.1.1 0 _ rfl).1
     simp only [Mem.norm, Mem.locOf, Nat.add_zero]
@@ -721,8 +721,8 @@ theorem complexPart_lvalue_f32 (X : Ctx) (hX : X.L.target = T) :
       Red X (.op (.complexPart false wLv) fltQT [.loc (.blk 0 0) []]) (cObj (fixTy cfTy) 8)
         (.loc (.blk 0 0) []) ((cObj (fixTy cfTy) 8).commitAdd (.blk 0 0) 8) := by
   have e : cplxFmt X.L.target .float = some .f32 := by rw [hX]; rfl
-  have hs : scalarSize X.L.target wLv.ty.ty = some 8 := by rw [hX]; rfl
-  have ha : scalarAlign X.L.target wLv.ty.ty = some 4 := by rw [hX]; rfl
+  have hs : scalarSize X.L.target (X.L.enums X.act.unit) wLv.ty.ty = some 8 := by rw [hX]; rfl
+  have ha : scalarAlign X.L.target (X.L.enums X.act.unit) wLv.ty.ty = some 4 := by rw [hX]; rfl
   have hal : (cObj (fixTy cfTy) 8).Aligned ((cObj (fixTy cfTy) 8).norm (.blk 0 0)) 4 := fun pl hc => by
     have h := (hc.1.1 0 _ rfl).1
     simp only [Mem.norm, Mem.locOf, Nat.add_zero]
@@ -746,8 +746,8 @@ theorem complexPart_misaligned_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m
     rcases ha with ha | hm
     case inr => exact absurd hm (by decide)
     rw [hX] at hal
-    have e : scalarAlign T zLv.ty.ty = some 8 := rfl
-    rw [e] at hal; cases hal
+    have e : ∀ es, scalarAlign T es zLv.ty.ty = some 8 := fun _ => rfl
+    rw [e _] at hal; cases hal
     have hc := SemTests.placement_one (blk0 (fixTy (fxArr dblTy 3)) 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
       (by decide) (by simp [blk0])
     exact absurd (ha _ hc) (by simp [Mem.locOf, Mem.norm])
@@ -772,8 +772,8 @@ theorem complexPart_packed_member (X : Ctx) (hX : X.L.target = T) :
         [.loc (.blk 0 1) []]) (cObj pkTy 17)
       (.loc (.blk 0 1) []) ((cObj pkTy 17).commitAdd (.blk 0 1) 16) := by
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
-  have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
-  have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
+  have hs : scalarSize X.L.target (X.L.enums X.act.unit) cdTy.ty = some 16 := by rw [hX]; rfl
+  have ha : scalarAlign X.L.target (X.L.enums X.act.unit) cdTy.ty = some 8 := by rw [hX]; rfl
   exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
     (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
 
@@ -813,8 +813,8 @@ theorem complexPart_packed_stmtExpr (X : Ctx) (hX : X.L.target = T) (loc : LeanC
         cdTy .lvalue loc)) dblTy [.loc (.blk 0 1) []]) (cObj pkTy 17)
       (.loc (.blk 0 1) []) ((cObj pkTy 17).commitAdd (.blk 0 1) 16) := by
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
-  have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
-  have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
+  have hs : scalarSize X.L.target (X.L.enums X.act.unit) cdTy.ty = some 16 := by rw [hX]; rfl
+  have ha : scalarAlign X.L.target (X.L.enums X.act.unit) cdTy.ty = some 8 := by rw [hX]; rfl
   exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
     (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
 
@@ -826,8 +826,8 @@ theorem complexPart_packed_derefAddr (X : Ctx) (hX : X.L.target = T) :
         (.mk (.pointer cdTy) {} none)) false) cdTy)) dblTy [.loc (.blk 0 1) []]) (cObj pkTy 17)
       (.loc (.blk 0 1) []) ((cObj pkTy 17).commitAdd (.blk 0 1) 16) := by
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
-  have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
-  have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
+  have hs : scalarSize X.L.target (X.L.enums X.act.unit) cdTy.ty = some 16 := by rw [hX]; rfl
+  have ha : scalarAlign X.L.target (X.L.enums X.act.unit) cdTy.ty = some 8 := by rw [hX]; rfl
   exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
     (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
 
@@ -840,8 +840,8 @@ theorem complexPart_small_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m' : M
   cases h with
   | complexPartLoc _ _ hsz hp =>
     rw [hX] at hsz
-    have e : scalarSize T zLv.ty.ty = some 16 := rfl
-    rw [e] at hsz; cases hsz
+    have e : ∀ es, scalarSize T es zLv.ty.ty = some 16 := fun _ => rfl
+    rw [e _] at hsz; cases hsz
     cases hp with
     | blk hb _ _ _ _ h₂ =>
       simp only [cObj, mem1, ↓reduceIte, Option.some.injEq] at hb
@@ -1209,17 +1209,17 @@ frontend gives no `++` on a complex lvalue; a complex compound assignment
 is outside the domain, stuck, with a complex destination, `z += 2.0`, or
 a real one whose complex result is converted back, `d += z`). -/
 theorem slice_nodes (a b : Ast.Expr) (ty : QualType) (args : Array Ast.Expr) (nm : String) :
-    NodeInSlice T (.arith .mul .complexDouble a b false) ty ∧
-      NodeInSlice T (.arith .div .complexFloat a b false) ty ∧
-      NodeInSlice T (.unary .neg .complexDouble a) ty ∧
-      NodeInSlice T (.cmp .ne .complexFloat a b false) ty ∧
-      NodeInSlice T (.complexPart true zLv) ty ∧
-      NodeInSlice T (.builtin .complex args nm false) ty ∧
-      ¬ NodeInSlice T (.arith .rem .complexDouble a b false) ty ∧
-      ¬ NodeInSlice T (.unary .bitNot .complexDouble a) ty ∧
-      ¬ NodeInSlice T (.cmp .lt .complexDouble a b false) ty ∧
-      ¬ NodeInSlice T (.compoundAssign .add .complexDouble zLv b cdTy .usualArith .assign false) ty ∧
-      ¬ NodeInSlice T (.compoundAssign .add .complexDouble (ex (.var (.local "d")) dblTy) b cdTy .usualArith
+    NodeInSlice T #[] (.arith .mul .complexDouble a b false) ty ∧
+      NodeInSlice T #[] (.arith .div .complexFloat a b false) ty ∧
+      NodeInSlice T #[] (.unary .neg .complexDouble a) ty ∧
+      NodeInSlice T #[] (.cmp .ne .complexFloat a b false) ty ∧
+      NodeInSlice T #[] (.complexPart true zLv) ty ∧
+      NodeInSlice T #[] (.builtin .complex args nm false) ty ∧
+      ¬ NodeInSlice T #[] (.arith .rem .complexDouble a b false) ty ∧
+      ¬ NodeInSlice T #[] (.unary .bitNot .complexDouble a) ty ∧
+      ¬ NodeInSlice T #[] (.cmp .lt .complexDouble a b false) ty ∧
+      ¬ NodeInSlice T #[] (.compoundAssign .add .complexDouble zLv b cdTy .usualArith .assign false) ty ∧
+      ¬ NodeInSlice T #[] (.compoundAssign .add .complexDouble (ex (.var (.local "d")) dblTy) b cdTy .usualArith
         .assign false) ty := by
   have hd : fltFmt T .double = some .f64 := rfl
   have hf : fltFmt T .float = some .f32 := rfl
@@ -1240,11 +1240,11 @@ AArch64), not on this theorem, which shows only that the operation is
 admitted; no AArch64 result is checked here, the recovery path's
 included. -/
 theorem cplx_div_target (a : Ast.Expr) (ty : QualType) :
-    NodeInSlice T (.arith .div .complexDouble a zLv false) ty ∧
-      ¬ NodeInSlice LeanCFrontend.Target.aarch64_linux (.arith .div .complexDouble a zLv false) ty ∧
-      NodeInSlice LeanCFrontend.Target.aarch64_linux (.arith .div .complexDouble a (ex (.var (.local "d")) dblTy) false) ty ∧
-      NodeInSlice LeanCFrontend.Target.aarch64_linux (.arith .div .complexFloat a wLv false) ty ∧
-      NodeInSlice LeanCFrontend.Target.aarch64_linux (.arith .mul .complexDouble a zLv false) ty := by
+    NodeInSlice T #[] (.arith .div .complexDouble a zLv false) ty ∧
+      ¬ NodeInSlice LeanCFrontend.Target.aarch64_linux #[] (.arith .div .complexDouble a zLv false) ty ∧
+      NodeInSlice LeanCFrontend.Target.aarch64_linux #[] (.arith .div .complexDouble a (ex (.var (.local "d")) dblTy) false) ty ∧
+      NodeInSlice LeanCFrontend.Target.aarch64_linux #[] (.arith .div .complexFloat a wLv false) ty ∧
+      NodeInSlice LeanCFrontend.Target.aarch64_linux #[] (.arith .mul .complexDouble a zLv false) ty := by
   have hz : zLv.ty.ty = .complex .double := rfl
   have hw : wLv.ty.ty = .complex .float := rfl
   have hd : (ex (.var (.local "d")) dblTy).ty.ty = .float .double := rfl
@@ -1297,9 +1297,9 @@ volatile redex (so not undefined by `Step.volUB`), and not a redex of the
 slice (so not undefined by `Step.exprUB`): outside the domain. A
 volatile `double`'s is a volatile redex. -/
 theorem vol_cplx_outside (p : Ptr) (fp : Footprint) :
-    ¬ VolRedex T (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) dblTy [.loc p fp]) ∧
-      ¬ RedInSlice T (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) cdTy [.loc p fp]) ∧
-      VolRedex T (.op (.conv .lvalue (ex (.var (.local "d")) (.mk (.float .double) { volatile := true } none))
+    ¬ VolRedex T #[] (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) dblTy [.loc p fp]) ∧
+      ¬ RedInSlice T #[] (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) cdTy [.loc p fp]) ∧
+      VolRedex T #[] (.op (.conv .lvalue (ex (.var (.local "d")) (.mk (.float .double) { volatile := true } none))
         false false []) dblTy [.loc p fp]) := by
   refine ⟨fun h => h.2.2 rfl, fun h => ?_, ⟨rfl, rfl, fun h => h⟩⟩
   exact absurd h.2.1 (by decide)
@@ -1443,8 +1443,8 @@ theorem complexPart_amb_commits (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m' 
   cases h with
   | complexPartLoc _ _ hsz =>
     rw [hX] at hsz
-    have e : scalarSize T zLv.ty.ty = some 16 := rfl
-    rw [e] at hsz; cases hsz
+    have e : ∀ es, scalarSize T es zLv.ty.ty = some 16 := fun _ => rfl
+    rw [e _] at hsz; cases hsz
     simp [Mem.commitAdd, Mem.commit, Mem.choiceOf, ambMem]
   | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
@@ -1454,8 +1454,8 @@ theorem complexPart_amb_steps (X : Ctx) (hX : X.L.target = T) :
     ∃ p', Red X (.op (.complexPart false zLv) dblTy [.loc (.amb 0 1 0) []]) ambMem (.loc p' [])
       (ambMem.commitAdd (.amb 0 1 0) 16) ∧ (ambMem.commitAdd (.amb 0 1 0) 16).norm p' = .blk 1 0 := by
   have hf : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
-  have hsz : scalarSize X.L.target zLv.ty.ty = some 16 := by rw [hX]; rfl
-  have hal : scalarAlign X.L.target zLv.ty.ty = some 8 := by rw [hX]; rfl
+  have hsz : scalarSize X.L.target (X.L.enums X.act.unit) zLv.ty.ty = some 16 := by rw [hX]; rfl
+  have hal : scalarAlign X.L.target (X.L.enums X.act.unit) zLv.ty.ty = some 8 := by rw [hX]; rfl
   refine ⟨.amb 0 1 0, .complexPartLoc (q := .blk 1 16) rfl hf hsz ?_ hal ?_ ?_, ?_⟩
   · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, ambMem, Mem.aliveB, blk0]
     rw [hn]
@@ -1483,7 +1483,7 @@ theorem vol_cplx_null_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
         [.loc (.addr 0) [], .val (.c64 one64 two64) []]) c k a stk m) none .wrong := by
   have hc : IsCplx L.target (ex (.var (.local "z")) vcdTy).ty.ty := by rw [hT]; exact rfl
-  have hacc : accessOf L.target (ex (.var (.local "z")) vcdTy).ty = some (.cplx .f64, 8) := by rw [hT]; rfl
+  have hacc : accessOf L.target (L.enums a.unit) (ex (.var (.local "z")) vcdTy).ty = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine ⟨.exprUBSome (r' := .hole []) .here (.volCplxLoad rfl hc hacc .refl ?_),
     .exprUBSome (r' := .hole []) .here (.volCplxStore rfl hc hacc .refl ?_)⟩
   · rintro ⟨_, _, _, _, ⟨hr, _, _⟩, -⟩; cases hr
@@ -1502,7 +1502,7 @@ theorem vol_cplx_indet_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.
       Step L E log (.expr (.op (.assign vzLv r) cdTy [.loc (.blk 0 0) [], .val (.mixed (List.replicate 16 .undef)) []])
         c k a stk (cObj (fixTy vcdTy) 16)) none .wrong := by
   have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
-  have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
+  have hacc : accessOf L.target (L.enums a.unit) vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine ⟨.exprUBSome (r' := .hole []) .here (.volCplxLoad rfl hc hacc .refl ?_),
     .exprUBSome (r' := .hole []) .here (.volCplxStore rfl hc hacc .refl ?_)⟩
   · rintro ⟨_, _, _, v, ⟨_, hb, hd⟩, hni⟩
@@ -1525,7 +1525,7 @@ theorem vol_cplx_load_clash_ub (L : Linked) (hT : L.target = T) (a : Act) :
     RedUB ⟨L, a⟩ (.op (.conv .lvalue vzLv false false []) cdTy
       [.loc (.blk 0 0) [⟨true, 0, 0, 16, false, false, false, .whole⟩]]) (cObj (fixTy vcdTy) 16) := by
   have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
-  have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
+  have hacc : accessOf L.target (L.enums a.unit) vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine .volCplxLoad rfl hc hacc .refl ?_
   rintro ⟨b, off, m', v, hl, -, hnc⟩
   cases hl with
@@ -1544,7 +1544,7 @@ theorem vol_cplx_store_clash_ub (L : Linked) (hT : L.target = T) (a : Act) (r : 
     RedUB ⟨L, a⟩ (.op (.assign vzLv r) cdTy
       [.loc (.blk 0 0) [⟨true, 0, 8, 8, false, false, true, .part⟩], .val (.c64 one64 three64) []]) (cObj (fixTy vcdTy) 16) := by
   have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
-  have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
+  have hacc : accessOf L.target (L.enums a.unit) vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine .volCplxStore rfl hc hacc .refl ?_
   rintro ⟨b, off, m', -, -, hs, hnc⟩
   cases hs with
@@ -1566,8 +1566,8 @@ double` (the part has the operand's qualifiers), so reading it is one
 `VolStep.load` with an event of the 64 bits at the imaginary part's
 address (16 + 8), and a `part` touch of its 8 bytes. Only the access of
 the whole object has no event (`vol_cplx_outside`). -/
-theorem vol_imag_read :
-    VolStep SemTestsVolatile.L (.op (.conv .lvalue (ex (.complexPart true vzLv) SemTestsVolatile.vdblTy) false false [])
+theorem vol_imag_read {a : Act} :
+    VolStep SemTestsVolatile.L a (.op (.conv .lvalue (ex (.complexPart true vzLv) SemTestsVolatile.vdblTy) false false [])
         dblTy [.loc (.blk 0 8) []]) (SemTestsVolatile.mem 16 imagNan (fixTy vcdTy))
       (.vol false 24 (.mk 64 SemTestsVolatile.nanPat))
       (.val (.f64 SemTestsVolatile.nanPat) [⟨false, 0, 8, 8, false, false, true, .part⟩])
@@ -1585,8 +1585,8 @@ theorem vol_imag_read :
 /-- ... and a volatile store of `__imag__ z = 1.0` is one `VolStep.store`
 with an event of the 64 bits of `1.0` at the imaginary part's address,
 and a `part` touch. -/
-theorem vol_imag_store (r : Ast.Expr) : ∃ m',
-    VolStep SemTestsVolatile.L (.op (.assign (ex (.complexPart true vzLv) SemTestsVolatile.vdblTy) r) dblTy
+theorem vol_imag_store {a : Act} (r : Ast.Expr) : ∃ m',
+    VolStep SemTestsVolatile.L a (.op (.assign (ex (.complexPart true vzLv) SemTestsVolatile.vdblTy) r) dblTy
         [.loc (.blk 0 8) [], .val (.f64 one64) []]) (SemTestsVolatile.mem 16 imagNan (fixTy vcdTy))
       (.vol true 24 (.mk 64 one64))
       (.val (.f64 one64) [⟨true, 0, 8, 8, false, false, true, .part⟩]) m' := by
@@ -1666,7 +1666,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
   have mem : ∀ {i : Nat} {q : RExpr} {l : List RExpr}, l[i]? = some q → q ∈ l := fun h =>
     List.mem_of_getElem? h
   have kid : ∀ (q : RExpr) r r' e', q ∈ ks → Plug q r r' e' →
-      ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r (cObj (fixTy vcdTy) 16) ∧ ¬ VolRedex L.target r := by
+      ¬ RedInSlice L.target (L.enums a.unit) r ∧ ¬ RedUB ⟨L, a⟩ r (cObj (fixTy vcdTy) 16) ∧ ¬ VolRedex L.target (L.enums a.unit) r := by
     intro q r r' e' hq hp
     simp only [ks, List.mem_cons, List.not_mem_nil, or_false] at hq
     rcases hq with rfl | rfl <;> cases hp <;>
@@ -1692,7 +1692,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
   have sub1 : ∀ q ∈ [RExpr.loc (.blk 0 0) []], q ∈ ks := by simp [ks]
   have sub2 : ∀ q ∈ ks, q ∈ ks := fun _ h => h
   have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
-  have hacc : accessOf L.target vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
+  have hacc : accessOf L.target (L.enums a.unit) vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine ⟨SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm (fun r r' e' hp => ?_)
       (fun n ty kids r' e' hp => ?_)
       (fun n ty kids r' e' hp hn => by
@@ -1928,7 +1928,7 @@ whole object (`TouchKind.whole`), which conflicts with an access of a part
 theorem cplx_load_touch (X : Ctx) (hX : X.L.target = T) :
     ∃ v m', Red X (.op (.conv .lvalue zLv false false []) cdTy [.loc (.blk 0 0) []]) (cObj (fixTy cdTy) 16)
       (.val v [⟨false, 0, 0, 16, false, false, false, .whole⟩]) m' := by
-  have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
+  have ha : accessOf X.L.target (X.L.enums X.act.unit) zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
   obtain ⟨m', v, hl, -⟩ := (cplx_access_one (fixTy cdTy) none).1
   exact ⟨v, m', .load rfl ha (.other (by simp) hl) (fun ⟨_, h, _⟩ => by cases h)⟩
 
@@ -1938,7 +1938,7 @@ with one of another union member (`union_members_defined`). -/
 theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
     ∃ v m', Red X (.op (.conv .lvalue (ex (.complexPart false zLv) dblTy) false false []) dblTy
       [.loc (.blk 0 0) []]) (cObj (fixTy cdTy) 16) (.val v [⟨false, 0, 0, 8, false, false, true, .part⟩]) m' := by
-  have ha : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
+  have ha : accessOf X.L.target (X.L.enums X.act.unit) (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
   have hres : Mem.Resolve (cObj (fixTy cdTy) 16) ((cObj (fixTy cdTy) 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hc => by
       have h := (hc.1.1 0 _ rfl).1
@@ -1961,8 +1961,8 @@ theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
       (.val (.c64 one64 two64) ([] ++ [] ++ [⟨true, 0, 0, 16, false, false, false, .whole⟩])) m') ∧
     ∃ m', Red X (.op (.assign (ex (.complexPart false zLv) dblTy) r) dblTy [.loc (.blk 0 0) [], .val (.f64 three64) []])
       (cObj (fixTy cdTy) 16) (.val (.f64 three64) ([] ++ [] ++ [⟨true, 0, 0, 8, false, false, true, .part⟩])) m' := by
-  have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
-  have hp : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
+  have ha : accessOf X.L.target (X.L.enums X.act.unit) zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
+  have hp : accessOf X.L.target (X.L.enums X.act.unit) (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
   have nc : ∀ t : Touch, ¬ WriteClash ([] ++ []) t := by rintro t ⟨x, hx, -⟩; simp at hx
   obtain ⟨m', hs⟩ := (cplx_access_one (fixTy cdTy) none).2
   have hres : Mem.Resolve (cObj (fixTy cdTy) 16) ((cObj (fixTy cdTy) 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
@@ -2125,7 +2125,7 @@ domain): its only undefined behaviour is a value that cannot be stored
 theorem initVol_cplx_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
     {v fp b off k a stk m} (h : Step L E log (.expr (.val v fp) (.init b off vcdTy) k a stk m) none .wrong) :
     (¬ ∃ m', m.Initialise (.cplx .f64) 8 (.blk b off) v b off m') ∨ v.Indet := by
-  have hacc : accessOf L.target vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
+  have hacc : accessOf L.target (L.enums a.unit) vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
   cases h with
   | initUB ha hi => rw [hacc] at ha; cases ha; exact .inl hi
   | initVolUB _ _ hc _ => exact absurd (by rw [hT]; exact rfl) hc
@@ -2162,7 +2162,7 @@ theorem vol_cplx_init_indet_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT
     {fp b off k a stk m bs} :
     Step L E log (.expr (.val .undef fp) (.init b off vcdTy) k a stk m) none .wrong ∧
       Step L E log (.expr (.val (.mixed bs) fp) (.init b off vcdTy) k a stk m) none .wrong :=
-  have hacc : accessOf L.target vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
+  have hacc : accessOf L.target (L.enums a.unit) vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
   have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
   ⟨.initVolCplxUB hacc rfl hc trivial, .initVolCplxUB hacc rfl hc trivial⟩
 
@@ -2485,7 +2485,7 @@ theorem init_complex_bytes (L : Linked) (u : Nat) :
 (`BindParams`): 16 bytes, its chunk, aligned to 8, the argument
 unchanged. -/
 theorem bind_complex_param (v : Val) :
-    sizeOf T cdTy.ty = some 16 ∧ accessOf T cdTy = some (.cplx .f64, 8) ∧
+    sizeOf T #[] cdTy.ty = some 16 ∧ accessOf T #[] cdTy = some (.cplx .f64, 8) ∧
       entryVal T cdTy.ty cdTy.ty v = v := by
   refine ⟨rfl, rfl, ?_⟩
   cases v <;> rfl
@@ -2978,7 +2978,7 @@ theorem cplx_to_enum_no_step {k : ConvKind} {x : Val} {m : Mem} (hk : k = .assig
 theorem cplx_to_enum_ub (m : Mem) :
     RedUB ctxE (cv .cast (.complex .double) (.enum 0) (.c64 negOne64 z64)) m ∧
       RedUB ctxE (cv .cast (.complex .double) (.enum 0) (.c64 qnan64 one64)) m := by
-  have hs : ConvInSlice T .cast (.complex .double) (.int .uint) := by
+  have hs : ConvInSlice T #[] .cast (.complex .double) (.int .uint) := by
     simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt] <;> decide
   refine ⟨.enumFlt (by decide) rfl hs (cplx_to_enum_no_step (.inr rfl) ?_),
     .enumFlt (by decide) rfl hs (cplx_to_enum_no_step (.inr rfl) ?_)⟩ <;>
@@ -3006,7 +3006,7 @@ function that could be made is outside the domain, not undefined
 
 /-- An `_Atomic double _Complex` object has no chunk, so no access
 (`accessOf`), and `BindParams` cannot store an argument in it. -/
-theorem atomic_cplx_no_chunk (sz al : Nat) : chunkOf T (.atomic (.complex .double) sz al) = none := rfl
+theorem atomic_cplx_no_chunk (sz al : Nat) : chunkOf T #[] (.atomic (.complex .double) sz al) = none := rfl
 
 /-- **A ready call into a definition with an atomic complex parameter
 is not undefined**: `f(1.0)` into `int f(_Atomic(double _Complex) z)`

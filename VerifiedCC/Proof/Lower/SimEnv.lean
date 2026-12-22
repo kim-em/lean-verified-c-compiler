@@ -179,7 +179,7 @@ theorem objPos_initAgg {m m' : Mem} {n al p bs b off} (h : m.InitAgg n al p bs b
 
 /-- Binding parameters of positive sizes. -/
 theorem objPos_bindParams {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
-    (h : BindParams L a m ps vs a' m' bs) (hpos : ∀ p ∈ ps, ∀ n, sizeOf L.target p.var.type.ty = some n → 0 < n)
+    (h : BindParams L a m ps vs a' m' bs) (hpos : ∀ p ∈ ps, ∀ n, sizeOf L.target (L.enums a.unit) p.var.type.ty = some n → 0 < n)
     (hp : ObjPos m) : ObjPos m' := by
   induction h with
   | nil => exact hp
@@ -204,7 +204,7 @@ positive sizes, and it is in the ABI relation's domain (`DefCovered`). -/
 structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
   abi : Pw (AbiTyRAt fl Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
   entry : EntryOK Target.x86_64_linux P d body fn
-  pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n
+  pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux P.enums p.var.type.ty = some n → 0 < n
   /-- It is in the ABI relation's domain (`slice.abi`). -/
   covered : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true
   /-- `Lc` reads its parameters from the ABI as C reads them: marked where
@@ -259,7 +259,7 @@ theorem tyShape_of_styOf_false {T : Target} {cs : Array LeanCFrontend.Ast.Compos
       split at h
       · cases h; rfl
       · cases h
-    · obtain ⟨hsz, hw, -⟩ := styOf_int_size h
+    · obtain ⟨hsz, hw, -⟩ := styOf_int_size (es := #[]) h
       simp [C.tyShape, hk, hnb, C.abiWidth, hsz, Cfg.shapeOf, hw]
   | ptr => obtain ⟨q, rfl⟩ := styOf_ptr h; rfl
   | flt f => exact (styOf_flt h).elim
@@ -756,8 +756,8 @@ theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hr
 
 /-- The arguments of a call read from the ABI need no conversion at
 entry. -/
-theorem entryIds {T : Target} {cs : Array Composite} {slotOf decls} :
-    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T cs slotOf decls) params lps →
+theorem entryIds {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {slotOf decls} :
+    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T cs es slotOf decls) params lps →
       ∀ {cs' : Array Composite} {es} {m m' : C.Mem} {as vs}, C.OfAbiList T cs' es m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T) params vs
   | [], [], .nil, _, _, _, _, _, _, h => by cases h; exact .nil
   | p :: _, _ :: _, .cons hp hps, _, _, _, _, _, _, h => by

@@ -48,7 +48,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "putchar"⟩, d.2.noreturn = true)
     (hc : NotAsm c)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none "putchar")
-    (hety : e.ty.ty = .int .int) (hsz : scalarSize L.target (.int .int) = some 4)
+    (hety : e.ty.ty = .int .int) (hsz : scalarSize L.target (L.enums a.unit) (.int .int) = some 4)
     (hsg : L.target.isSigned .int = true)
     (hrt : fty.ret.ty.nonAtomic = .int .int) (hna : noAbiTy L.target fty.ret.ty = false)
     (hok : ∃ h t' knr, ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr)

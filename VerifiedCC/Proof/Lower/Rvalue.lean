@@ -634,7 +634,7 @@ theorem styOf?_noComp {T : Target} {t : CType} {fl : Bool} {s : Sty} (h : styOf?
   rintro k rfl; rw [styOf?_comp] at h; cases h
 
 /-- The size a structure the slice assigns has (`Slice.copyOk`). -/
-theorem copyOk_size {cs : Array Composite} {c : Nat} (h : Slice.copyOk cs c = true) :
+theorem copyOk_size {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {c : Nat} (h : Slice.copyOk cs es c = true) :
     ∃ n, C.compSize cs c = some n ∧ 0 < n ∧ n ≤ Slice.maxCopySize := by
   unfold Slice.copyOk at h
   simp only [Bool.and_eq_true] at h

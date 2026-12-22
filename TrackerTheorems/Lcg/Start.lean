@@ -52,7 +52,7 @@ theorem objDefs_next : (linked o).objDefs ⟨some 0, "next.rand_seeded.0"⟩ = [
 
 theorem funDecls_next : (linked o).funDecls ⟨some 0, "next.rand_seeded.0"⟩ = [] := by rfl
 
-theorem objSize_next : objSize (linked o).target ((linked o).comps 0) (staticDef "next").type.ty = some 8 := by
+theorem objSize_next {es : Array LeanCFrontend.Ast.EnumInfo} : objSize (linked o).target ((linked o).comps 0) es (staticDef "next").type.ty = some 8 := by
   rfl
 
 theorem initBytes_next : initBytes (linked o) 0 (staticDef "next") 8 = some nextBytes := by rfl

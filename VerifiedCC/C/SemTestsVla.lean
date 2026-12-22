@@ -208,7 +208,7 @@ theorem m1_ty : vTy LV actV m0 lvA = LV.declTy 0 (.mk (.array intTy (.fixed 3)) 
 write clashes with. -/
 theorem loadE {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p : Spike.Ptr} {m : Mem} {c : Chunk}
     {al : Nat} {b : BlockId} {off : Nat} {m' : Mem} {v : Val} (h₁ : e.ty.quals.volatile = false)
-    (h₂ : accessOf X.L.target e.ty = some (c, al)) (h₃ : m.LoadV c al p b off m' v) :
+    (h₂ : accessOf X.L.target (X.L.enums X.act.unit) e.ty = some (c, al)) (h₃ : m.LoadV c al p b off m' v) :
     Red X (.op (.conv .lvalue e cst fe []) ty [.loc p []]) m (.val v ([] ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩])) m' :=
   .load h₁ h₂ h₃ (by simp [WriteClash])
 
@@ -312,8 +312,8 @@ theorem vla_bound_too_large_no_store (E : EnvSpec) (fp : Footprint) (k : Cont) (
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
 
 /-- A size of 0 is undefined (C17 6.7.6.2p5). -/
@@ -343,8 +343,8 @@ theorem vla_bound_zero_no_store (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
 
 /-! ### Exact sizes -/
@@ -405,8 +405,8 @@ theorem vla_alloc_wrapped_no_alloc (E : EnvSpec) (fp : Footprint) (k : Cont) (st
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
 
 /-- `long double l[n]` with `n = 2^60`: the exact size, `2^64`, comes from
@@ -440,7 +440,7 @@ theorem vla_alloc_unknown_stuck (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
     obtain ⟨P, e, hP, he⟩ := ‹VlaSizeKnown _ _ _ _›
     exact hn P e hP he
   case exprStep hp hr => cases hp.val; cases hr
-  case exprUB => rename_i hr hp _; cases plug_val hp; simp [RedInSlice] at hr
+  case exprUB => cases plug_val ‹Plug _ _ _ _›; have hr := ‹RedInSlice _ _ _›; simp [RedInSlice] at hr
   case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with
     | placed _ hr _ => simp [RedInSlice] at hr
     | picked _ _ _ hr _ => simp [RedInSlice] at hr
@@ -453,13 +453,13 @@ theorem vla_alloc_unknown_stuck (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   all_goals first | (cases plug_val ‹Plug _ _ _ _›) | (cases plugRet_val ‹PlugRet _ _ _ _›) | skip
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
-  case volUB => exact absurd ‹VolRedex _ _› id
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
+  case volUB => exact absurd ‹VolRedex _ _ _› id
   case volRMWUB => exfalso; assumption
   case atomic => cases ‹AtomicStep _ _ _ _ _ _›
-  case atomicUB => exact absurd ‹AtomicRedex _ _› id
-  case atomicVolUB => exact absurd ‹AtomicRedex _ _› id
+  case atomicUB => exact absurd ‹AtomicRedex _ _ _› id
+  case atomicVolUB => exact absurd ‹AtomicRedex _ _ _› id
   case atomicUBSome => cases ‹AtomicUBSome _ _ _›
 
 /-- `char g[n]` with `n = 2^63`: its size, `2^63` bytes, is computed
@@ -517,8 +517,8 @@ theorem vla_alloc_keeps_cont (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Li
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
   case exprUBSome hp hu =>
     cases plug_val hp
@@ -545,7 +545,7 @@ theorem vla_alloc_keeps_cont (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Li
     | (exfalso; cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; done)
     | (exfalso; rename_i h0 _; rcases h0 with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h; done)
     | (exfalso; cases plug_val ‹Plug _ _ _ _›
-       first | cases ‹RedUB _ _ _› | cases ‹VolRedex _ _› | cases ‹AtomicRedex _ _› | cases ‹RedInSlice _ _›
+       first | cases ‹RedUB _ _ _› | cases ‹VolRedex _ _ _› | cases ‹AtomicRedex _ _ _› | cases ‹RedInSlice _ _ _›
        done)
     | skip
 
@@ -635,8 +635,8 @@ theorem vla_const_cast_store_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : L
       | compoundRead _ _ _ hd => simp [RExpr.done] at hd
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | assign _ hacc _ hs =>
-        change accessOf LV.target (.mk (.int .int) {} none) = _ at hacc
-        have e : accessOf LV.target (.mk (.int .int) {} none) = some (.int 4 true, 4) := rfl
+        change accessOf LV.target #[] (.mk (.int .int) {} none) = _ at hacc
+        have e : accessOf LV.target #[] (.mk (.int .int) {} none) = some (.int 4 true, 4) := rfl
         rw [e] at hacc; cases hacc
         cases hs with
         | mk hr hb' hw' =>
@@ -1247,7 +1247,7 @@ theorem vm_ptr_add_one_past :
 /-- `p + 5` with rows of 12 bytes is 60 bytes into an object of 48: in the
 slice, with no step, so undefined (C17 6.5.6p8). -/
 theorem vm_ptr_add_oob_ub :
-    RedInSlice T (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy
+    RedInSlice T #[] (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy
         [.val (.ptr (.blk 0 0)) [], .val (.int 5) [], .val (.int 12) []]) ∧
       ¬ ∃ r m', Red ctxV (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy
         [.val (.ptr (.blk 0 0)) [], .val (.int 5) [], .val (.int 12) []]) mRows r m' := by
@@ -1612,7 +1612,7 @@ theorem vm_ptr_diff_unfolds (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m :
 /-- Pointers 6 bytes apart do not point into elements of the same array
 of rows of 12 bytes: undefined (C17 6.5.6p9). -/
 theorem vm_ptr_diff_inexact_ub :
-    RedInSlice T (.op (.vmPtrDiff ptrE ptrE sizeE) longTy [.val (.ptr (.blk 0 18)) [], .val (.ptr (.blk 0 12)) [],
+    RedInSlice T #[] (.op (.vmPtrDiff ptrE ptrE sizeE) longTy [.val (.ptr (.blk 0 18)) [], .val (.ptr (.blk 0 12)) [],
         .val (.int 12) []]) ∧
       ¬ ∃ r m', Red ctxV (.op (.vmPtrDiff ptrE ptrE sizeE) longTy [.val (.ptr (.blk 0 18)) [],
         .val (.ptr (.blk 0 12)) [], .val (.int 12) []]) mRows r m' := by
@@ -1635,9 +1635,9 @@ theorem vm_ptr_diff_zero_stride_ub :
 /-- The three nodes, with their operands evaluated, are redexes of the
 slice: one with no step is undefined (`Step.exprUB`), not stuck. -/
 theorem vm_nodes_inSlice (fp : Footprint) (v : Val) (p q : Spike.Ptr) (n sz : Int) (sub : Bool) (ty : QualType) :
-    RedInSlice T (.op (.vlaSizeof vlaTy sizeE) ty [.val v fp]) ∧
-      RedInSlice T (.op (.vmPtrAdd ptrE ptrE sizeE sub) ty [.val (.ptr p) fp, .val (.int n) fp, .val (.int sz) fp]) ∧
-      RedInSlice T (.op (.vmPtrDiff ptrE ptrE sizeE) ty [.val (.ptr p) fp, .val (.ptr q) fp, .val (.int sz) fp]) :=
+    RedInSlice T #[] (.op (.vlaSizeof vlaTy sizeE) ty [.val v fp]) ∧
+      RedInSlice T #[] (.op (.vmPtrAdd ptrE ptrE sizeE sub) ty [.val (.ptr p) fp, .val (.int n) fp, .val (.int sz) fp]) ∧
+      RedInSlice T #[] (.op (.vmPtrDiff ptrE ptrE sizeE) ty [.val (.ptr p) fp, .val (.ptr q) fp, .val (.int sz) fp]) :=
   ⟨⟨by simp [RExpr.done], trivial⟩, ⟨by simp [RExpr.done], trivial⟩, ⟨by simp [RExpr.done], trivial⟩⟩
 
 /-- An `alloca` inside a statement expression (`({ p = __builtin_alloca(8);
@@ -2619,9 +2619,9 @@ theorem alloca_placeable_not_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
         | (simp_all [RedInSlice, NodeInSlice, bitWidthOk, allocE, allocaN, accessed, bfAccessed, vaAccessed, compoundLhs]; done)
         | (cases ‹NullptrRedex _›; done)
         | (simp [BFRedex, allocE, allocaN] at *; done)
-        | (cases ‹BFRedex _ _›; done))
+        | (cases ‹BFRedex _ _ _›; done))
     | (cases ‹AtomicUBSome _ _ _›; done)
-    | (cases ‹VolRedex _ _›; done)
+    | (cases ‹VolRedex _ _ _›; done)
     | (simp [AtomicRedex, AtomicNodeIn, allocE, allocaN] at *; done)
     | (simp_all [RedInSlice, NodeInSlice, bitWidthOk, allocE, allocaN, accessed, bfAccessed, vaAccessed, compoundLhs]; done)
 
@@ -3320,15 +3320,15 @@ theorem pend_huge_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List
     all_goals first
       | (simp_all [RedReadsChar, readTarget, accessed, bfAccessed, vaAccessed]; done)
       | (cases ‹NullptrRedex _›; done)
-      | (cases ‹BFRedex _ _›; done)
+      | (cases ‹BFRedex _ _ _›; done)
   all_goals first
     | (cases ‹RedUB _ _ _› <;> first
         | (simp_all [RedInSlice, NodeInSlice, bitWidthOk, sPend, neNull, plusN, allocaN, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]; done)
         | (cases ‹NullptrRedex _›; done)
         | (simp [BFRedex, sPend, plusN, neNull, allocaN] at *; done)
-        | (cases ‹BFRedex _ _›; done))
+        | (cases ‹BFRedex _ _ _›; done))
     | (cases ‹AtomicUBSome _ _ _›; done)
-    | (cases ‹VolRedex _ _›; done)
+    | (cases ‹VolRedex _ _ _›; done)
     | (simp [AtomicRedex, AtomicNodeIn, sPend, plusN, neNull, allocaN] at *; done)
     | (simp_all [RedInSlice, NodeInSlice, bitWidthOk, sPend, plusN, neNull, allocaN, accessed, bfAccessed, vaAccessed, compoundLhs, AggNodeIn, RExpr.done]; done)
 

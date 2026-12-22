@@ -45,6 +45,9 @@ structure HeapCtx (X : Ctx) (bh : BlockId) : Prop where
 theorem HeapCtx.prog {X : Ctx} {bh : BlockId} (h : HeapCtx X bh) : X.L.prog X.act.unit = program := by
   simp [Linked.prog, h.unit]
 
+theorem HeapCtx.enums {X : Ctx} {bh : BlockId} (h : HeapCtx X bh) : X.L.enums X.act.unit = program.enums := by
+  simp [Linked.enums, h.unit]
+
 /-- `struct rec`'s member `key`. -/
 def recKey : Member := (memberOf program.composites 10 0).get!
 /-- `struct rec`'s member `serial`. -/
@@ -136,6 +139,6 @@ theorem pureVal_keyE {X : Ctx} {bh : BlockId} {M : Mem} {a : Arr} (hX : HeapCtx 
     {k : Ast.Expr} {j : Nat} (hk : pureVal X M k = some (j : Int)) (hj : j < 5000) (hfit : (a j).1 < 2 ^ 32)
     (l : List SrcPos) : pureVal X M (keyE k l) = some ((a j).1 : Int) := by
   rw [keyE, pureVal_memberInt rfl (volFree_memberH hX k l (by decide) _ _) (locVal_keyH hX hH hk hj l _ _)
-    (show accessOf X.L.target tUInt = some (.int 4 false, 4) by rw [hX.target]; rfl), hH.key hj hfit]
+    (show accessOf X.L.target (X.L.enums X.act.unit) tUInt = some (.int 4 false, 4) by rw [hX.target]; rfl), hH.key hj hfit]
 
 end TrackerTheorems.Heapsort

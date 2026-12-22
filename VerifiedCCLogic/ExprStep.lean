@@ -145,13 +145,13 @@ theorem not_callStep {L : Linked} {E : EnvSpec} {log : List Event} {m : Mem} {e 
   cases hs <;> (obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ (.op (.call _ _ _ _) _ _) _ _› h; cases he₀)
 
 theorem PE.not_volStep {L : Linked} {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r)
-    {m₀ ev r' m'} (hv : VolStep L r m₀ ev r' m') : False := by
+    {a m₀ ev r' m'} (hv : VolStep L a r m₀ ev r' m') : False := by
   cases hv with
   | load hvol => simp [h.load_ty.1] at hvol
   | store => cases h
 
-theorem PE.not_volRedex {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r) {T}
-    (hvr : VolRedex T r) : False := by
+theorem PE.not_volRedex {es : Array LeanCFrontend.Ast.EnumInfo} {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r) {T}
+    (hvr : VolRedex T es r) : False := by
   cases h with
   | load hpv hk =>
     have := (PE.load hpv hk).load_ty.1
@@ -179,16 +179,16 @@ theorem PE.not_atomicVolStep {L : Linked} {X : Ctx} {m : Mem} {e₀ : Ast.Expr} 
     {a m₀ ev r' m'} (ha : AtomicVolStep L a r m₀ ev r' m') : False := by
   cases h <;> cases ha
 
-theorem PE.not_atomicRedex {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r) {T}
-    (ha : AtomicRedex T r) : False := by
+theorem PE.not_atomicRedex {es : Array LeanCFrontend.Ast.EnumInfo} {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r) {T}
+    (ha : AtomicRedex T es r) : False := by
   cases h <;> simp [AtomicRedex, AtomicNodeIn] at ha
 
 theorem PE.not_atomicUBSome {X Y : Ctx} {m m' : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r)
     (ha : AtomicUBSome Y r m') : False := by
   cases h <;> cases ha
 
-theorem PE.not_aggNodeIn {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {n ty kids} (h : PE X m e₀ (.op n ty kids)) {T cs}
-    (hagg : AggNodeIn T cs n ty kids) : False := by
+theorem PE.not_aggNodeIn {es : Array LeanCFrontend.Ast.EnumInfo} {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {n ty kids} (h : PE X m e₀ (.op n ty kids)) {T cs}
+    (hagg : AggNodeIn T cs es n ty kids) : False := by
   cases h with
   | load hpv hk =>
     obtain ⟨-, ⟨ik, htk⟩ | ⟨q, htk⟩⟩ := (PE.load hpv hk).load_ty <;> simp [AggNodeIn, htk] at hagg
@@ -210,12 +210,12 @@ theorem PE.not_aggNodeIn {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {n ty kids} (h : 
       simp [AggNodeIn, Ast.Expr.cat] at hagg
   | _ => simp [AggNodeIn] at hagg
 
-theorem PE.not_volRMW {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r) {T P m₀ evs r' m'}
-    (hv : VolRMW T P r m₀ evs r' m') : False := by
+theorem PE.not_volRMW {es : Array LeanCFrontend.Ast.EnumInfo} {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r) {T P m₀ evs r' m'}
+    (hv : VolRMW T es P r m₀ evs r' m') : False := by
   cases h <;> cases hv
 
-theorem PE.not_volRMWRedex {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r) {T}
-    (hvr : VolRMWRedex T r) : False := by
+theorem PE.not_volRMWRedex {es : Array LeanCFrontend.Ast.EnumInfo} {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r) {T}
+    (hvr : VolRMWRedex T es r) : False := by
   cases h with
   | load _ hk => rcases hk.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRMWRedex] at hvr
   | pload _ hk => rcases hk.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRMWRedex] at hvr
@@ -249,28 +249,28 @@ theorem step_PE {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {r 
   case allocaUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; cases he₀
   case exprUB =>
     obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h
-    exact ‹¬ ∃ _ _, _› (progress_slice (cellsEq_refl m) he₀ ‹RedInSlice _ _›)
+    exact ‹¬ ∃ _ _, _› (progress_slice (cellsEq_refl m) he₀ ‹RedInSlice _ _ _›)
   case exprUBSome => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_redUB ‹RedUB _ _ _›
   case exprConflictUB => exact h.not_exprConflict ‹ExprConflict _›
   case call => exact not_callStep h ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
   case trap => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; cases he₀
-  case vol => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_volStep ‹VolStep _ _ _ _ _ _›
-  case volUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_volRedex ‹VolRedex _ _›
+  case vol => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_volStep ‹VolStep _ _ _ _ _ _ _›
+  case volUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_volRedex ‹VolRedex _ _ _›
   case atomic => obtain ⟨e₀, he₀⟩ := plugRet_PE ‹PlugRet _ _ _ _› h; exact he₀.not_atomicStep ‹AtomicStep _ _ _ _ _ _›
   case atomicVol =>
     obtain ⟨e₀, he₀⟩ := plugRet_PE ‹PlugRet _ _ _ _› h; exact he₀.not_atomicVolStep ‹AtomicVolStep _ _ _ _ _ _ _›
-  case atomicUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_atomicRedex ‹AtomicRedex _ _›
-  case atomicVolUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_atomicRedex ‹AtomicRedex _ _›
+  case atomicUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_atomicRedex ‹AtomicRedex _ _ _›
+  case atomicVolUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_atomicRedex ‹AtomicRedex _ _ _›
   case atomicUBSome => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_atomicUBSome ‹AtomicUBSome _ _ _›
   case callUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; cases he₀
   case callPreUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; cases he₀
-  case exprAggUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_aggNodeIn ‹AggNodeIn _ _ _ _ _›
+  case exprAggUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_aggNodeIn ‹AggNodeIn _ _ _ _ _ _›
   case stmtExprS => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_src_stmtExpr
   case stmtExprUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_src_stmtExpr
-  case volRMW => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug2 _ _ _ _ _ _›.plug h; exact he₀.not_volRMW ‹VolRMW _ _ _ _ _ _ _›
+  case volRMW => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug2 _ _ _ _ _ _›.plug h; exact he₀.not_volRMW ‹VolRMW _ _ _ _ _ _ _ _›
   case volRMWReadConflictUB =>
-    obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug2 _ _ _ _ _ _›.plug h; exact he₀.not_volRMW ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_volRMWRedex ‹VolRMWRedex _ _›
+    obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug2 _ _ _ _ _ _›.plug h; exact he₀.not_volRMW ‹VolRMW _ _ _ _ _ _ _ _›
+  case volRMWUB => obtain ⟨e₀, he₀, -⟩ := plug_PE ‹Plug _ _ _ _› h; exact he₀.not_volRMWRedex ‹VolRMWRedex _ _ _›
 
 /-- **A partly evaluated expression has a step.** -/
 theorem step_PE_exists {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {r : RExpr} {c : ExprCont}
@@ -323,18 +323,18 @@ operand's (`step_inert`). -/
 structure Inert (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop where
   notBuiltin : r.isBuiltin = false
   notCall : ∀ fn args fty gen ty kids, r ≠ .op (.call fn args fty gen) ty kids
-  notVol : ∀ m₀ ev r' m', ¬ VolStep L r m₀ ev r' m'
-  notVolRedex : ¬ VolRedex L.target r
+  notVol : ∀ m₀ ev r' m', ¬ VolStep L a r m₀ ev r' m'
+  notVolRedex : ¬ VolRedex L.target (L.enums a.unit) r
   notAtomic : ∀ Y m₀ acc r' m', ¬ AtomicStep Y r m₀ acc r' m'
   notAtomicVol : ∀ a' m₀ ev r' m', ¬ AtomicVolStep L a' r m₀ ev r' m'
-  notAtomicRedex : ¬ AtomicRedex L.target r
+  notAtomicRedex : ¬ AtomicRedex L.target (L.enums a.unit) r
   notAtomicUBSome : ∀ Y m₀, ¬ AtomicUBSome Y r m₀
-  notAgg : ∀ n ty kids, r = .op n ty kids → ¬ AggNodeIn L.target (L.comps a.unit) n ty kids
+  notAgg : ∀ n ty kids, r = .op n ty kids → ¬ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids
   notStmtExpr : ∀ xs body v ty cat loc, r ≠ .src (.mk (.stmtExpr xs body v) ty cat loc)
-  notVolRMW : ∀ T P m₀ evs r' m', ¬ VolRMW T P r m₀ evs r' m'
-  notVolRMWRedex : ¬ VolRMWRedex L.target r
+  notVolRMW : ∀ T es P m₀ evs r' m', ¬ VolRMW T es P r m₀ evs r' m'
+  notVolRMWRedex : ¬ VolRMWRedex L.target (L.enums a.unit) r
   notUB : ¬ RedUB ⟨L, a⟩ r m
-  slice : RedInSlice L.target r → ∃ r' m', Red ⟨L, a⟩ r m r' m'
+  slice : RedInSlice L.target (L.enums a.unit) r → ∃ r' m', Red ⟨L, a⟩ r m r' m'
 
 theorem PE.inert {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE ⟨L, a⟩ m e r) : Inert L a m r where
   notBuiltin := h.not_builtin
@@ -347,7 +347,7 @@ theorem PE.inert {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h 
   notAtomicUBSome := fun _ _ ha => h.not_atomicUBSome ha
   notAgg := by intro _ _ _ he; subst he; exact h.not_aggNodeIn
   notStmtExpr := by intro _ _ _ _ _ _ he; subst he; exact h.not_src_stmtExpr
-  notVolRMW := fun _ _ _ _ _ _ hv => h.not_volRMW hv
+  notVolRMW := fun _ _ _ _ _ _ _ hv => h.not_volRMW hv
   notVolRMWRedex := h.not_volRMWRedex
   notUB := h.not_redUB
   slice := progress_slice (cellsEq_refl m) h
@@ -361,20 +361,20 @@ memory with more addresses revealed (`Mem.RevealMore`), so that
 structure InertA (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop where
   notBuiltin : r.isBuiltin = false
   notCall : ∀ fn args fty gen ty kids, r ≠ .op (.call fn args fty gen) ty kids
-  notVol : ∀ m₀ ev r' m', ¬ VolStep L r m₀ ev r' m'
-  notVolRedex : ¬ VolRedex L.target r
+  notVol : ∀ m₀ ev r' m', ¬ VolStep L a r m₀ ev r' m'
+  notVolRedex : ¬ VolRedex L.target (L.enums a.unit) r
   notAtomic : ∀ Y m₀ acc r' m', ¬ AtomicStep Y r m₀ acc r' m'
   notAtomicVol : ∀ a' m₀ ev r' m', ¬ AtomicVolStep L a' r m₀ ev r' m'
-  notAtomicRedex : ¬ AtomicRedex L.target r
+  notAtomicRedex : ¬ AtomicRedex L.target (L.enums a.unit) r
   notAtomicUBSome : ∀ Y m₀, ¬ AtomicUBSome Y r m₀
   aggStep : ∀ n ty kids, r = .op n ty kids → (∀ k ∈ kids, k.done.isSome) →
-    AggNodeIn L.target (L.comps a.unit) n ty kids → ∀ m₁, Mem.RevealMore m m₁ →
+    AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids → ∀ m₁, Mem.RevealMore m m₁ →
     ∃ r' m', Red ⟨L, a⟩ r m₁ r' m'
   notStmtExpr : ∀ xs body v ty cat loc, r ≠ .src (.mk (.stmtExpr xs body v) ty cat loc)
-  notVolRMW : ∀ T P m₀ evs r' m', ¬ VolRMW T P r m₀ evs r' m'
-  notVolRMWRedex : ¬ VolRMWRedex L.target r
+  notVolRMW : ∀ T es P m₀ evs r' m', ¬ VolRMW T es P r m₀ evs r' m'
+  notVolRMWRedex : ¬ VolRMWRedex L.target (L.enums a.unit) r
   notUB : ¬ RedUB ⟨L, a⟩ r m
-  slice : RedInSlice L.target r → ∃ r' m', Red ⟨L, a⟩ r m r' m'
+  slice : RedInSlice L.target (L.enums a.unit) r → ∃ r' m', Red ⟨L, a⟩ r m r' m'
 
 theorem Inert.toA {L : Linked} {a : Act} {m : Mem} {r : RExpr} (h : Inert L a m r) : InertA L a m r where
   notBuiltin := h.notBuiltin
@@ -418,31 +418,31 @@ theorem step_inertA {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c
   case alloca => exact absurd (hpr _ _ _ ‹PlugRet _ _ _ _›).notBuiltin (by simp [RExpr.isBuiltin])
   case allocaUB => exact absurd (hp _ _ _ ‹Plug _ _ _ _›).notBuiltin (by simp [RExpr.isBuiltin])
   case exprUB =>
-    exact ‹¬ ∃ _ _, _› ((hp _ _ _ ‹Plug _ _ _ _›).slice ‹RedInSlice _ _›)
+    exact ‹¬ ∃ _ _, _› ((hp _ _ _ ‹Plug _ _ _ _›).slice ‹RedInSlice _ _ _›)
   case exprUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).notUB ‹RedUB _ _ _›
   case exprConflictUB => exact hnc ‹ExprConflict _›
   case call =>
     cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _› <;>
       exact (hp _ _ _ ‹Plug _ (.op (.call _ _ _ _) _ _) _ _›).notCall _ _ _ _ _ _ rfl
   case trap => exact absurd (hp _ _ _ ‹Plug _ _ _ _›).notBuiltin (by simp [RExpr.isBuiltin])
-  case vol => exact (hp _ _ _ ‹Plug _ _ _ _›).notVol _ _ _ _ ‹VolStep _ _ _ _ _ _›
-  case volUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notVolRedex ‹VolRedex _ _›
+  case vol => exact (hp _ _ _ ‹Plug _ _ _ _›).notVol _ _ _ _ ‹VolStep _ _ _ _ _ _ _›
+  case volUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notVolRedex ‹VolRedex _ _ _›
   case atomic => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).notAtomic _ _ _ _ _ ‹AtomicStep _ _ _ _ _ _›
   case atomicVol => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).notAtomicVol _ _ _ _ _ ‹AtomicVolStep _ _ _ _ _ _ _›
-  case atomicUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicRedex ‹AtomicRedex _ _›
-  case atomicVolUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicRedex ‹AtomicRedex _ _›
+  case atomicUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicRedex ‹AtomicRedex _ _ _›
+  case atomicVolUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicRedex ‹AtomicRedex _ _ _›
   case atomicUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicUBSome _ _ ‹AtomicUBSome _ _ _›
   case callUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notCall _ _ _ _ _ _ rfl
   case callPreUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notCall _ _ _ _ _ _ rfl
   case exprAggUB =>
-    exact ‹¬ ∃ _ _, _› ((hp _ _ _ ‹Plug _ _ _ _›).aggStep _ _ _ rfl ‹∀ k ∈ _, _› ‹AggNodeIn _ _ _ _ _› _
+    exact ‹¬ ∃ _ _, _› ((hp _ _ _ ‹Plug _ _ _ _›).aggStep _ _ _ rfl ‹∀ k ∈ _, _› ‹AggNodeIn _ _ _ _ _ _› _
       ‹Mem.RevealMore _ _›)
   case stmtExprS => exact (hp _ _ _ ‹Plug _ _ _ _›).notStmtExpr _ _ _ _ _ _ rfl
   case stmtExprUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notStmtExpr _ _ _ _ _ _ rfl
-  case volRMW => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›
+  case volRMW => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).notVolRMW _ _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _ _›
   case volRMWReadConflictUB =>
-    exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notVolRMWRedex ‹VolRMWRedex _ _›
+    exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).notVolRMW _ _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _ _›
+  case volRMWUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notVolRMWRedex ‹VolRMWRedex _ _ _›
 
 /-- **The steps of an expression whose every redex is inert**: ordinary
 `Red` steps (`step_inertA`, an inert redex having no structure node). -/

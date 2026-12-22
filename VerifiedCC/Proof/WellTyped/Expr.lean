@@ -80,8 +80,8 @@ theorem fnPtr_shape {q : QualType} {r : Ty} {ps : Slice.TyList} (h : Slice.QualT
   · rename_i f qs w heq; intro; exact ⟨f, qs, w, heq⟩
   · intro h'; cases h'
 
-theorem ValTy.of_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
-    (h : (checkExpr (.mk n ty c loc) false true).rejections.isEmpty = true) (hn : ¬ Desig n)
+theorem ValTy.of_mk {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (h : (checkExpr es (.mk n ty c loc) false true).rejections.isEmpty = true) (hn : ¬ Desig n)
     (hf : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) : ValTy ty :=
   ((checkExpr_mk h hf).2.2.resolve_left fun h => hn h.1).2
 
@@ -108,8 +108,8 @@ theorem res_logNot (_hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat
       exact ⟨⟨hxe, isScalar_of hxv hxs hxf⟩, hi⟩
     · simp only [Typed.expr, Typed.fltNode, hxf, ↓reduceIte, Typed.nodeF, hxe, hi, Bool.and_self]
 
-theorem ObjTy.of_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
-    (h : (checkExpr (.mk n ty c loc) false true).rejections.isEmpty = true) (hn : Desig n) : ObjTy ty :=
+theorem ObjTy.of_mk {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (h : (checkExpr es (.mk n ty c loc) false true).rejections.isEmpty = true) (hn : Desig n) : ObjTy ty :=
   ((checkExpr_mk h fun v hv => by subst hv; exact hn.elim).2.2.resolve_right fun h => h.1 hn).2
 
 theorem ObjTy.not_void {q : QualType} (h : ObjTy q) : q.ty ≠ .void := by
@@ -701,9 +701,9 @@ theorem ValTy.not_comp {q : QualType} (h : ValTy q) : ∀ k, q.ty ≠ .composite
 
 /-- The checks of an assignment of no structure or union type: its
 operands'. -/
-theorem checkNode_assign_nc {loc : SrcPos} {ty : QualType} {a b : Expr} {fl : Bool}
+theorem checkNode_assign_nc {es : Array LeanCFrontend.Ast.EnumInfo} {loc : SrcPos} {ty : QualType} {a b : Expr} {fl : Bool}
     (h : ∀ k, ty.ty ≠ .composite k) :
-    checkNode loc ty (.assign a b) fl = checkExpr a (floats := fl) ++ checkExpr b (floats := fl) := by
+    checkNode es loc ty (.assign a b) fl = checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl) := by
   rw [checkNode.eq_def]
   dsimp only
   split
@@ -756,7 +756,7 @@ theorem res_assignD (hS : Setting Γ X) {l r : Expr} {ty : QualType} {c : ValueC
     split at ha
     · exact ⟨_, by assumption⟩
     · cases ha
-  have hn : (checkNode loc ty (.assign l r) true).rejections.isEmpty = true := by
+  have hn : (checkNode X.P.enums loc ty (.assign l r) true).rejections.isEmpty = true := by
     have h := hs.check
     have hf := forbidden_none hs.check
     unfold checkExpr at h
@@ -799,7 +799,7 @@ theorem res_assignD (hS : Setting Γ X) {l r : Expr} {ty : QualType} {c : ValueC
                 simp only [Bool.and_eq_true, beq_iff_eq] at hsh
                 rw [h₁, hsh.1.1.1.1]
               · cases hsh
-            have hcp : Slice.copyOk X.P.composites k = true := by
+            have hcp : Slice.copyOk X.P.composites X.P.enums k = true := by
               have := hc.1.1
               unfold Slice.checkAggAssign at this
               rw [hlk] at this
@@ -935,7 +935,7 @@ theorem elem_size_pos {P : Program} : ∀ {q : QualType} {τ : Ty} {s : Nat}, Sl
 
 theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos}
     (hq : Slice.QualType.slice? e.ty = some (.ptr τ))
-    (hc : (Slice.checkPtrComp P.composites loc e).rejections.isEmpty = true)
+    (hc : (Slice.checkPtrComp P.composites P.enums loc e).rejections.isEmpty = true)
     (hs : ptrElemSize Target.x86_64_linux P e.ty.ty = some sz) (hnf : ∀ r ps, τ ≠ .fn r ps) : 0 < sz := by
   obtain ⟨t, qs, w, he, -, ht⟩ := Lower.slice_ty hq
   unfold Slice.checkPtrComp at hc
@@ -948,7 +948,7 @@ theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos
   cases pt
   case composite c =>
     simp only at hc
-    have hok : Slice.compOk P.composites c = true := ite_ok hc
+    have hok : Slice.compOk P.composites P.enums c = true := ite_ok hc
     obtain ⟨s, hsz, hpos⟩ := compOk_size hok
     simp only [ptrElemSize, QualType.ty, sizeOfTy] at hs
     unfold C.compSize at hsz
@@ -1143,7 +1143,7 @@ theorem sliceIsInt {q : QualType} (h : Slice.isIntTy q = true) : ∃ k, Slice.Qu
   · cases h
 
 /-- A designator of the slice is no bit-field (`Slice.ExprNode.forbidden?`). -/
-theorem bitFieldOf_none {x : Expr} {d : Bool} (h : (checkExpr x d true).rejections.isEmpty = true) :
+theorem bitFieldOf_none {es : Array LeanCFrontend.Ast.EnumInfo} {x : Expr} {d : Bool} (h : (checkExpr es x d true).rejections.isEmpty = true) :
     bitFieldOf? Γ x = none := by
   obtain ⟨n, ty, c, loc⟩ := x
   cases n
@@ -1482,7 +1482,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
   have hn' : (Slice.checkConv loc k x.ty ty true (nullSrc := Slice.nullVoidConst x)).rejections.isEmpty = true ∧
-      (checkExpr x (k == .toVoid) true).rejections.isEmpty = true := by
+      (checkExpr X.P.enums x (k == .toVoid) true).rejections.isEmpty = true := by
     cases k <;> first
       | exact absurd rfl hk0
       | (simp only [checkNode, rej_append, isEmpty_append] at hn
@@ -2110,7 +2110,7 @@ theorem funType_parts {loc : SrcPos} {name : String} {f : FunType}
     (h : (Slice.checkFunType loc name f true).rejections.isEmpty = true) : Typed.sliceSig f true = true :=
   checkFunType_sliceSig h
 
-theorem funType_of_checkFunction {f : FunctionDecl} (h : (Slice.checkFunction f true).rejections.isEmpty = true) :
+theorem funType_of_checkFunction {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} (h : (Slice.checkFunction es f true).rejections.isEmpty = true) :
     (Slice.checkFunType f.loc f.name f.type true).rejections.isEmpty = true := by
   unfold Slice.checkFunction at h
   simp only [rej_append, isEmpty_append] at h
@@ -2118,8 +2118,8 @@ theorem funType_of_checkFunction {f : FunctionDecl} (h : (Slice.checkFunction f 
 
 /-- **A checked definition is not variadic** (`Slice.checkFunction`:
 variadic definitions are a later slice). -/
-theorem notVariadic_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
-    (h : (Slice.checkFunction f true).rejections.isEmpty = true) : f.type.variadic = false := by
+theorem notVariadic_of_checkFunction {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
+    (h : (Slice.checkFunction es f true).rejections.isEmpty = true) : f.type.variadic = false := by
   unfold Slice.checkFunction at h
   simp only [rej_append, isEmpty_append] at h
   have h' := h.1.1.1.2
@@ -2339,8 +2339,8 @@ theorem sliceSig_of_erase {f g : FunType} (h : f.erase = g.erase) (hg : Typed.sl
   obtain ⟨q', hq', h1, h2⟩ := eraseList_par h.2.1 q hq
   rw [h1, h2]; exact hg.1 q' hq'
 
-theorem checkExprList_mem : ∀ {es : List Expr}, (Slice.checkExprList es true).rejections.isEmpty = true →
-    ∀ e ∈ es, (checkExpr e false true).rejections.isEmpty = true
+theorem checkExprList_mem {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ {xs : List Expr}, (Slice.checkExprList es xs true).rejections.isEmpty = true →
+    ∀ e ∈ xs, (checkExpr es e false true).rejections.isEmpty = true
   | [], _, _, h => by cases h
   | a :: as, h, e, he => by
     simp only [Slice.checkExprList, rej_append, isEmpty_append] at h
@@ -2348,8 +2348,8 @@ theorem checkExprList_mem : ∀ {es : List Expr}, (Slice.checkExprList es true).
     · exact h.1
     · exact checkExprList_mem h.2 e he
 
-theorem compExprList_mem {cs : Array Composite} {fs : Array FunctionDecl} : ∀ {es : List Expr},
-    (Slice.compExprList cs fs es).rejections.isEmpty = true → ∀ e ∈ es, (compExpr cs fs e).rejections.isEmpty = true
+theorem compExprList_mem {cs : Array Composite} {es : Array LeanCFrontend.Ast.EnumInfo} {fs : Array FunctionDecl} : ∀ {xs : List Expr},
+    (Slice.compExprList cs es fs xs).rejections.isEmpty = true → ∀ e ∈ xs, (compExpr cs es fs e).rejections.isEmpty = true
   | [], _, _, h => by cases h
   | a :: as, h, e, he => by
     simp only [Slice.compExprList, rej_append, isEmpty_append] at h
@@ -2367,7 +2367,7 @@ theorem exprListRefs_mem : ∀ {es : List Expr} {e : Expr}, e ∈ es → ∀ s �
 
 /-- An argument the slice checks is no `__builtin_va_arg_pack()` and no
 conversion into a transparent union. -/
-theorem arg_plain {e : Expr} (h : (checkExpr e false true).rejections.isEmpty = true) :
+theorem arg_plain {es : Array LeanCFrontend.Ast.EnumInfo} {e : Expr} (h : (checkExpr es e false true).rejections.isEmpty = true) :
     e.isVaArgPack = false ∧ e.argOperand = e := by
   obtain ⟨n, ty, c, loc⟩ := e
   by_cases hfc : ∃ v, n = .floatConst v
@@ -2534,10 +2534,10 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
   simp only [checkNode, rej_append, isEmpty_append] at hn
   simp only [compNode, rej_append, isEmpty_append] at hc
   obtain ⟨⟨hcal, hfe⟩, hargs⟩ := hn
-  have hargs' : ∀ a ∈ args.toList, (checkExpr a false true).rejections.isEmpty = true := by
-    obtain ⟨es⟩ := args; exact checkExprList_mem hargs
-  have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites X.P.functions a).rejections.isEmpty = true := by
-    obtain ⟨es⟩ := args; exact compExprList_mem hc.2
+  have hargs' : ∀ a ∈ args.toList, (checkExpr X.P.enums a false true).rejections.isEmpty = true := by
+    obtain ⟨X.P.enums⟩ := args; exact checkExprList_mem hargs
+  have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites X.P.enums X.P.functions a).rejections.isEmpty = true := by
+    obtain ⟨X.P.enums⟩ := args; exact compExprList_mem hc.2
   have hpass : Expr.passedArgs args = args := passedArgs_eq fun a h => (arg_plain (hargs' a h)).1
   cases hw with
   | call hC hok _ hfn hwa =>
@@ -2547,7 +2547,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
     have hsa : ∀ a ∈ args.toList, SOk X a := fun a h =>
       hs.child (hargs' a h) (hcargs a h) (fun s hs' => by
         simp only [C.exprRefs, C.nodeRefs, List.mem_append]
-        obtain ⟨es⟩ := args
+        obtain ⟨X.P.enums⟩ := args
         exact .inr (exprListRefs_mem h s hs'))
     have hra : ∀ a ∈ args.toList, Typed.expr X a true = true ∧ ValTy a.ty := fun a h => by
       have hwa' := hwa a h (arg_plain (hargs' a h)).1
@@ -2835,9 +2835,9 @@ theorem not_memcpy_builtin {b : Builtin} {args : Array Expr} {nm : String} {fe :
     (h : isMemcpyNode (.builtin b args nm fe) = false) : b ≠ .memcpy := by
   rintro rfl; simp [isMemcpyNode] at h
 
-theorem checkNode_builtin {loc : SrcPos} {ty : QualType} {b : Builtin} {args : Array Expr} {nm : String}
+theorem checkNode_builtin {es : Array LeanCFrontend.Ast.EnumInfo} {loc : SrcPos} {ty : QualType} {b : Builtin} {args : Array Expr} {nm : String}
     {fe : Bool} (hb : b ≠ .memcpy) :
-    checkNode loc ty (.builtin b args nm fe) true = Slice.checkBuiltinTy loc b args ty ++ Slice.checkArgs args true := by
+    checkNode es loc ty (.builtin b args nm fe) true = Slice.checkBuiltinTy loc b args ty ++ Slice.checkArgs es args true := by
   cases b <;> first | rfl | exact absurd rfl hb
 
 theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name : String} {fe : Bool}
@@ -2852,14 +2852,14 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
   rw [checkNode_builtin hb, rej_append, isEmpty_append] at hn
   simp only [compNode] at hc
   obtain ⟨hbt, hargs⟩ := hn
-  have hargs' : ∀ a ∈ args.toList, (checkExpr a false true).rejections.isEmpty = true := by
-    obtain ⟨es⟩ := args; exact checkExprList_mem hargs
-  have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites X.P.functions a).rejections.isEmpty = true := by
-    obtain ⟨es⟩ := args; exact compExprList_mem hc
+  have hargs' : ∀ a ∈ args.toList, (checkExpr X.P.enums a false true).rejections.isEmpty = true := by
+    obtain ⟨X.P.enums⟩ := args; exact checkExprList_mem hargs
+  have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites X.P.enums X.P.functions a).rejections.isEmpty = true := by
+    obtain ⟨X.P.enums⟩ := args; exact compExprList_mem hc
   have hsa : ∀ a ∈ args.toList, SOk X a := fun a h =>
     hs.child (hargs' a h) (hcargs a h) (fun s hs' => by
       simp only [C.exprRefs, C.nodeRefs]
-      obtain ⟨es⟩ := args
+      obtain ⟨X.P.enums⟩ := args
       exact exprListRefs_mem h s hs')
   cases hw with
   | builtin hC hok hwa =>
@@ -2867,8 +2867,8 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
     have hra : ∀ a ∈ args.toList, Typed.expr X a true = true ∧ ValTy a.ty := fun a h =>
       (iha a h (hwa a h) (hsa a h)).1 (hac a h)
     refine Res.rv hcat ?_ hv
-    obtain ⟨es⟩ := args
-    rcases es with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | ⟨w, rest⟩⟩⟩⟩
+    obtain ⟨X.P.enums⟩ := args
+    rcases X.P.enums with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | ⟨w, rest⟩⟩⟩⟩
     · cases b <;> (try simp only at hm) <;> first
         | exact hm.elim
         | (simp [Slice.ExprNode.forbidden?] at hf; done)
@@ -2937,8 +2937,8 @@ theorem qIsVoidPtr_of_plain {q : QualType} (h : Slice.isPlainVoidPtrTy q = true)
 
 /-- A pointer operand of `__builtin_memcpy` (`Slice.checkMemcpyPtr`): a
 pointer of the slice converted to `void *` or `const void *`. -/
-theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a true).rejections.isEmpty = true)
-    (hw : ExprWT Γ a) (hm : (compExpr X.P.composites X.P.functions a).rejections.isEmpty = true)
+theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr X.P.enums loc a true).rejections.isEmpty = true)
+    (hw : ExprWT Γ a) (hm : (compExpr X.P.composites X.P.enums X.P.functions a).rejections.isEmpty = true)
     (hrefs : ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P)
     (ih : ∀ k p f g rp, a.node = .conv k p f g rp → ExprWT Γ p → SOk X p → Res X p) :
     Typed.expr X a true = true ∧ Typed.memcpyPtrOk a = true := by
@@ -3017,7 +3017,7 @@ theorem res_memcpy (hS : Setting Γ X) {args : Array Expr} {nm : String} {fe : B
     (hs : SOk X (.mk (.builtin .memcpy args nm fe) ty c loc) true)
     (ihm : ∀ a ∈ args.toList, ∀ k p f g rp, a.node = .conv k p f g rp → ExprWT Γ p → SOk X p → Res X p) :
     Typed.expr X (.mk (.builtin .memcpy args nm fe) ty c loc) true = true := by
-  have hn : (checkNode loc ty (.builtin .memcpy args nm fe) true).rejections.isEmpty = true := by
+  have hn : (checkNode X.P.enums loc ty (.builtin .memcpy args nm fe) true).rejections.isEmpty = true := by
     have h := hs.check
     simp only [checkExpr, forbidden_none hs.check, ite_true] at h
     exact h
@@ -3025,11 +3025,11 @@ theorem res_memcpy (hS : Setting Γ X) {args : Array Expr} {nm : String} {fe : B
   simp only [compNode] at hc
   cases hw with
   | builtin hC hok hwa =>
-    obtain ⟨es⟩ := args
-    have hcargs : ∀ a ∈ es, (compExpr X.P.composites X.P.functions a).rejections.isEmpty = true := compExprList_mem hc
-    have hrefs : ∀ a ∈ es, ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P := fun a h s hs' =>
+    obtain ⟨xs⟩ := args
+    have hcargs : ∀ a ∈ xs, (compExpr X.P.composites X.P.enums X.P.functions a).rejections.isEmpty = true := compExprList_mem hc
+    have hrefs : ∀ a ∈ xs, ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P := fun a h s hs' =>
       hs.refs s (by simp only [C.exprRefs, C.nodeRefs]; exact exprListRefs_mem h s hs')
-    rcases es with _ | ⟨d, _ | ⟨s, _ | ⟨n, _ | ⟨w, rest⟩⟩⟩⟩
+    rcases xs with _ | ⟨d, _ | ⟨s, _ | ⟨n, _ | ⟨w, rest⟩⟩⟩⟩
     · simp [checkNode, reject_ne] at hn
     · simp [checkNode, reject_ne] at hn
     · simp [checkNode, reject_ne] at hn

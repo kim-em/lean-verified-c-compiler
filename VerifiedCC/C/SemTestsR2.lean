@@ -98,7 +98,7 @@ theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ hacc hnc hl =>
-    have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
+    have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) lx.ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
     obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
@@ -344,7 +344,7 @@ def decayNode : ExprNode := .conv .arrayDecay derefNull false false []
 /-- The decay of `*p` with `p` null has no step, and is in the slice, so
 it is undefined (C11 6.5.3.2p4), although no load follows. -/
 theorem null_array_decay_ub (m : Mem) :
-    RedInSlice T (.op decayNode ptrTy [.loc (.addr 0) []]) ∧
+    RedInSlice T #[] (.op decayNode ptrTy [.loc (.addr 0) []]) ∧
       ¬ ∃ r' m', Red ctxA (.op decayNode ptrTy [.loc (.addr 0) []]) m r' m' := by
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨_, _, h₀⟩
@@ -374,7 +374,7 @@ theorem knr_bool_entry (a a' : Act) (m m' : Mem) (bs : List BlockId)
   | consFlt _ _ _ _ hty => cases hty
   | cons hn hacc _ hs hrest =>
     cases hrest
-    have : accessOf L2.target boolParam.var.type = some (.bool, 1) := rfl
+    have : accessOf L2.target (L2.enums a.unit) boolParam.var.type = some (.bool, 1) := rfl
     rw [this] at hacc; cases hacc
     cases hn
     cases hs with
@@ -531,7 +531,7 @@ def unitAI : Program where
 (`DeclTypeOK`, `Linked.WF.objTypes`; #1107): nothing would bound the
 size of the environment's block of an `int a[]` that no declaration
 completes, so a used declaration of one is refused. -/
-theorem extern_array_refused : ¬ DeclTypeOK T #[] gAI.type.ty := by
+theorem extern_array_refused : ¬ DeclTypeOK T #[] #[] gAI.type.ty := by
   unfold DeclTypeOK; decide
 
 /-! ### Two declarations of an environment object: `a` declared (not

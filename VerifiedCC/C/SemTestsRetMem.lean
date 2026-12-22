@@ -119,12 +119,12 @@ def aS : Act := Act.startIn 0 sF sBody (some (.blk 1 0))
 
 /-! ### Which results are returned in memory -/
 
-theorem retInMem_t : retInMem Target.x86_64_linux comps (.composite 0) = true := by decide
-theorem not_retInMem_16 : retInMem Target.x86_64_linux comps (.composite 1) = false := by decide
-theorem not_retInMem_union : retInMem Target.x86_64_linux comps (.composite 2) = false := by decide
-theorem not_retInMem_incomplete : retInMem Target.x86_64_linux comps (.composite 3) = false := by decide
-theorem not_retInMem_aarch64 : retInMem Target.aarch64_linux comps (.composite 0) = false := by decide
-theorem not_retInMem_int : retInMem Target.x86_64_linux comps (.int .long) = false := by decide
+theorem retInMem_t : retInMem Target.x86_64_linux comps #[] (.composite 0) = true := by decide
+theorem not_retInMem_16 : retInMem Target.x86_64_linux comps #[] (.composite 1) = false := by decide
+theorem not_retInMem_union : retInMem Target.x86_64_linux comps #[] (.composite 2) = false := by decide
+theorem not_retInMem_incomplete : retInMem Target.x86_64_linux comps #[] (.composite 3) = false := by decide
+theorem not_retInMem_aarch64 : retInMem Target.aarch64_linux comps #[] (.composite 0) = false := by decide
+theorem not_retInMem_int : retInMem Target.x86_64_linux comps #[] (.int .long) = false := by decide
 
 /-! ### The definition -/
 
@@ -285,7 +285,7 @@ violation that `Step.envPlaceUB` must see first**: the response passes
 operations may be what announce the result object. -/
 theorem bad_respOK : EnvRespOK LS [] mBad (.callIn 64 [.mk 64 4096] [] 0 0) := by
   refine ⟨0, sF, sBody, target_bad, s_covered, by decide, ?_⟩
-  rw [InArgsDecode, if_pos (show retInMem LS.target (LS.comps 0) sF.type.ret.ty = true from rfl)]
+  rw [InArgsDecode, if_pos (show retInMem LS.target (LS.comps 0) (LS.enums 0) sF.type.ret.ty = true from rfl)]
   exact ⟨_, [], _, _, _, _, rfl, .ptr (fun _ h => nomatch h) (.none bad_no_cand), .nil⟩
 
 /-! ### A result object gone by the return -/

@@ -74,7 +74,7 @@ theorem declVol_mA {x : String} (hx : x = "recs" ∨ x = "s" ∨ x = "i") :
   rcases hx with rfl | rfl | rfl <;> rfl
 
 theorem mLV_recs_obj (hT : L.target = Target.x86_64_linux) (hC : L.comps u = program.composites) :
-    LocalObj L.target (L.comps u) (mLV "recs") 48 16 := by
+    LocalObj L.target (L.comps u) (L.enums u) (mLV "recs") 48 16 := by
   rw [hT, hC]; exact ⟨rfl, rfl, by decide +kernel, by decide +kernel, by decide, by decide, .inr (by decide), by decide⟩
 
 theorem mLV_s_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (mLV "s") 4 false := by
@@ -86,13 +86,13 @@ theorem mLV_i_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (mLV "
 /-- `main`'s locals, automatic objects. -/
 theorem mainLocals (hT : L.target = Target.x86_64_linux) (hC : L.comps u = program.composites) :
     ∀ x ∈ ["recs", "s", "i"], ∃ lv n al, (Act.start u mainDecl mainBody).localVar x = some lv ∧
-      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) lv n al := by
+      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) (L.enums (Act.start u mainDecl mainBody).unit) lv n al := by
   intro x hx
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
   rcases hx with rfl | rfl | rfl
   · exact ⟨_, 48, 16, mLV_eq u (.inl rfl), mLV_recs_obj hT hC⟩
-  · exact ⟨_, 4, 4, mLV_eq u (.inr (.inl rfl)), (mLV_s_int hT).obj.local _⟩
-  · exact ⟨_, 4, 4, mLV_eq u (.inr (.inr rfl)), (mLV_i_int hT).obj.local _⟩
+  · exact ⟨_, 4, 4, mLV_eq u (.inr (.inl rfl)), (mLV_s_int hT).obj.local _ _⟩
+  · exact ⟨_, 4, 4, mLV_eq u (.inr (.inr rfl)), (mLV_i_int hT).obj.local _ _⟩
 
 /-- The hexadecimal loop's variables: `s`, the value, and `i`, the
 counter. -/
@@ -102,9 +102,9 @@ theorem hexVars_mA : HexVars L (mA u b) "s" "i" (b + 1) (b + 2) where
   voli := declVol_mA (.inr (.inr rfl))
   volv := declVol_mA (.inr (.inl rfl))
 
-theorem access_mU (hT : L.target = Target.x86_64_linux) : accessOf L.target tU = some (.int 4 false, 4) := by
+theorem access_mU {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tU = some (.int 4 false, 4) := by
   rw [hT]; rfl
-theorem access_mI (hT : L.target = Target.x86_64_linux) : accessOf L.target tI = some (.int 4 true, 4) := by
+theorem access_mI {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tI = some (.int 4 true, 4) := by
   rw [hT]; rfl
 end
 

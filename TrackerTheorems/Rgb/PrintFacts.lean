@@ -46,7 +46,7 @@ theorem prBodyAct_v (u : Nat) (b : BlockId) : (prBodyAct u b).locals "v" = some 
 
 /-- `i`'s block, allocated in `M`. -/
 abbrev iAlloc (L : Linked) (u : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) prLV) (L.declTy u prLV.type)
+  M.alloc 4 (localAlign L.target (L.comps u) (L.enums u) prLV) (L.declTy u prLV.type)
     (.object true) .unit (regLikeIn prBody prLV)
 
 section
@@ -68,9 +68,9 @@ theorem allocLocals_pr {b : BlockId} {M : Mem} (hpl : ∃ pl, Consistent (iAlloc
 theorem iAlloc_cellAt (M : Mem) : CellAt (iAlloc L u M).1 M.next 4 4 := by
   rw [iAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
 
-theorem access_tI : accessOf L.target tI = some (.int 4 true, 4) := by rw [hT]; rfl
-theorem access_tU : accessOf L.target tU = some (.int 4 false, 4) := by rw [hT]; rfl
-theorem access_tCC : accessOf L.target tCC = some (.int 1 true, 1) := by rw [hT]; rfl
+theorem access_tI {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tI = some (.int 4 true, 4) := by rw [hT]; rfl
+theorem access_tU {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tU = some (.int 4 false, 4) := by rw [hT]; rfl
+theorem access_tCC {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tCC = some (.int 1 true, 1) := by rw [hT]; rfl
 
 theorem width_tI : L.target.intWidth .int = 32 := by rw [hT]; rfl
 

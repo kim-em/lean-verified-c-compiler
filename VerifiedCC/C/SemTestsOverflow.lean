@@ -130,7 +130,7 @@ theorem ovf_unsigned_step :
 
 /-- The builtin is in the slice when `*p` is a non-volatile integer
 object (`NodeInSlice`). -/
-theorem ovf_inSlice (o : OverflowOp) : NodeInSlice T (ovfN o) boolTy ∧ NodeInSlice T (ovfN o uptrTy) boolTy :=
+theorem ovf_inSlice (o : OverflowOp) : NodeInSlice T #[] (ovfN o) boolTy ∧ NodeInSlice T #[] (ovfN o uptrTy) boolTy :=
   ⟨⟨.int, intTy, rfl, rfl, rfl⟩, ⟨.uint, uintTy, rfl, rfl, rfl⟩⟩
 
 /-- The builtin unfolds to its three operands (`builtinKids`). -/
@@ -163,7 +163,7 @@ theorem ovf_dest_conflict_ub (m m' : Mem) (r : RExpr) :
 /-- `__builtin_add_overflow(1, 2, (int *)0)` is undefined: the store has
 no object (`Mem.Store`), and the redex is in the slice. -/
 theorem ovf_null_ub (m : Mem) :
-    RedInSlice T (ovfR .add 1 2 (.addr 0)) ∧ ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.addr 0)) m r m' := by
+    RedInSlice T #[] (ovfR .add 1 2 (.addr 0)) ∧ ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.addr 0)) m r m' := by
   refine ⟨⟨by simp [RExpr.done], (ovf_inSlice .add).1⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
@@ -193,7 +193,7 @@ theorem ovf_readonly_ub : ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.blk 0 0)) roObj
 be a volatile access, which this slice does not give its event. With the
 operands evaluated, the redex is stuck (`RedInSlice` fails), not
 undefined. -/
-theorem ovf_volatile_stuck : ¬ RedInSlice T (ovfR .add 1 2 (.blk 0 0) [] vptrTy) := by
+theorem ovf_volatile_stuck : ¬ RedInSlice T #[] (ovfR .add 1 2 (.blk 0 0) [] vptrTy) := by
   rintro ⟨-, k, pq, h, hv, -⟩
   simp only [ovfTarget, pArg, vptrTy, vintTy] at h
   cases h

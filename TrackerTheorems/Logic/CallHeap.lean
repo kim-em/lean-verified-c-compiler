@@ -179,10 +179,10 @@ theorem exec_initPtrCallH {Q : State → Prop} {x : String} {k : Cont} {stk : Li
     (hbg : refBlock ⟨L, a⟩ rg = some bg) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (h : ∀ q M, R m₀ (.ptr q) M → MemOK M → Exec L E log Q (.stmt .null k a stk (storePtrMem M b 0 q))) :
     Exec L E log Q (.stmt (.init x #[.store #[] (callNE rg tg lvg pTg lfg es fty geng tyg catg lg)]) k a stk m₀) := by
-  refine exec_initEnter hb hlv hpv.not_comp (hpv.no_bf _) ((exec_callH notAsm_init hs hI hok₀ hbg hv).bind ?_)
+  refine exec_initEnter hb hlv hpv.not_comp (hpv.no_bf _ _) ((exec_callH notAsm_init hs hI hok₀ hbg hv).bind ?_)
   rintro _ ⟨M, w, fp, hR, hok, rfl⟩
   obtain ⟨q, rfl⟩ := hw _ _ hR
-  exact exec_initValPtr hpv.not_comp hpv.access hpv.not_vol (hcb _ _ hR) (h q M hR hok)
+  exact exec_initValPtr hpv.not_comp (hpv.access _) hpv.not_vol (hcb _ _ hR) (h q M hR hok)
 end
 
 /-! ### Callees that relink a list -/

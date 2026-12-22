@@ -73,7 +73,7 @@ declarations' part, which the definitions' references reach,
 `used_refs`) and `compGlobal`. -/
 theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
-    (checkGlobal g true).rejections.isEmpty = true ∧ (compGlobal p.composites p.functions g).rejections.isEmpty = true := by
+    (checkGlobal p.enums g true).rejections.isEmpty = true ∧ (compGlobal p.composites p.enums p.functions g).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts (fl := true) h
   have hused : (g.status == .declaration) = true → (defsOf true p).refs.toList.contains g.symbol = true := by
     intro hdecl
@@ -89,14 +89,14 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
       rw [rej_append, isEmpty_append] at hdc
       have hgs := hdc.1
       have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf true p).refs.toList.contains g.symbol
-        then (checkGlobal g true).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+        then (checkGlobal p.enums g true).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       have hm : g.symbol ∈ (defsOf true p).refs := by simpa using hused hdecl
       rw [if_pos (by simp [hdecl, hm])] at this
       exact this
     · unfold defsOf defs₀Of at hd
       rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
       have hgs := hd.1.1
-      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g true).rejections)
+      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal p.enums g true).rejections)
         (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       simpa [hdecl] using this
   · have hcc := check_comps h
@@ -104,7 +104,7 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
     have hgs := hcc.1.1
     have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf true p).refs.toList.contains g.symbol
-      then (compGlobal p.composites p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+      then (compGlobal p.composites p.enums p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
     have hc' : (g.status != .declaration || (defsOf true p).refs.toList.contains g.symbol) = true := by
       by_cases hdecl : (g.status == .declaration) = true
       · have hm : g.symbol ∈ (defsOf true p).refs := by simpa using hused hdecl
@@ -131,7 +131,7 @@ theorem deepAll_root {cs : Array Composite} {P : Composite → Bool} {c : Nat} (
     exact ⟨d, rfl, h.1⟩
 
 /-- A structure or union of the slice (`compOk`) has a positive size. -/
-theorem compOk_size {cs : Array Composite} {c : Nat} (h : compOk cs c = true) :
+theorem compOk_size {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {c : Nat} (h : compOk cs es c = true) :
     ∃ sz, C.compSize cs c = some sz ∧ 0 < sz := by
   obtain ⟨d, hd, hp⟩ := deepAll_root h
   simp only [compShallowOk, Bool.and_eq_true, decide_eq_true_eq] at hp
@@ -140,9 +140,9 @@ theorem compOk_size {cs : Array Composite} {c : Nat} (h : compOk cs c = true) :
 
 /-- A structure or union object, or an array of them, of an entry of
 positive size has a positive size. -/
-theorem compObject_pos {cs : Array Composite} {q : QualType} {c n sz : Nat}
+theorem compObject_pos {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {c n sz : Nat}
     (hco : QualType.compObject? q = some (c, n)) (hsz : C.compSize cs c = some sz) (hpos : 0 < sz) :
-    (C.objSize Target.x86_64_linux cs q.ty).any (0 < ·) = true := by
+    (C.objSize Target.x86_64_linux cs es q.ty).any (0 < ·) = true := by
   obtain ⟨ty, qs, w⟩ := q
   unfold QualType.compObject? at hco
   split at hco
@@ -162,8 +162,8 @@ theorem compObject_pos {cs : Array Composite} {q : QualType} {c n sz : Nat}
   · cases hco
 
 /-- A floating object has a positive size. -/
-theorem flt_objSize {cs : Array Composite} {q : QualType} (h : (QualType.flt? q).isSome = true) :
-    ∃ n, C.objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n := by
+theorem flt_objSize {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} (h : (QualType.flt? q).isSome = true) :
+    ∃ n, C.objSize Target.x86_64_linux cs es q.ty = some n ∧ 0 < n := by
   obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨-, ht, hk'⟩ := flt_parts hk
   rw [ht]
@@ -175,9 +175,9 @@ theorem flt_objSize {cs : Array Composite} {q : QualType} (h : (QualType.flt? q)
   · exact absurd rfl hk'
 
 /-- **An object the slice checks has a type of positive size.** -/
-theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal g true).rejections.isEmpty = true)
-    (h2 : (compGlobal cs fs g).rejections.isEmpty = true) :
-    (C.objSize Target.x86_64_linux cs g.type.ty).any (0 < ·) = true := by
+theorem global_pos {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal es g true).rejections.isEmpty = true)
+    (h2 : (compGlobal cs es fs g).rejections.isEmpty = true) :
+    (C.objSize Target.x86_64_linux cs es g.type.ty).any (0 < ·) = true := by
   unfold checkGlobal at h1
   simp only [rej_append, isEmpty_append] at h1
   have hobj := h1.1.1.1.1.1
@@ -201,7 +201,7 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
       simp only [Bool.false_eq_true, ↓reduceIte] at hobj
       split at hobj
       · rename_i hf
-        obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) hf
+        obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) (es := es) hf
         simp [hn, hpos]
       · simp [reject_ne] at hobj
     | some cn =>

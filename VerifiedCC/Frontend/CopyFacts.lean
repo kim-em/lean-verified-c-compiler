@@ -25,11 +25,11 @@ namespace VerifiedCC.Frontend
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- The conjuncts of `copyTyOk` at a structure. -/
-theorem copyTyOk_comp {cs : Array Composite} {fuel : Nat} {c : Nat}
-    (h : Slice.copyTyOk cs (fuel + 1) (.composite c) = true) :
+theorem copyTyOk_comp {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {fuel : Nat} {c : Nat}
+    (h : Slice.copyTyOk cs es (fuel + 1) (.composite c) = true) :
     ∃ d, cs[c]? = some d ∧ d.isUnion = false ∧ d.complete = true ∧ d.hasFlexibleArray = false ∧
       ∀ mb ∈ d.members, mb.bitField = none ∧ mb.type.quals.volatile = false ∧
-        (layoutSize Target.x86_64_linux cs mb.type.ty).isSome ∧ Slice.copyTyOk cs fuel mb.type.ty = true := by
+        (layoutSize Target.x86_64_linux cs es mb.type.ty).isSome ∧ Slice.copyTyOk cs es fuel mb.type.ty = true := by
   unfold Slice.copyTyOk at h
   split at h
   · rename_i d hd
@@ -42,9 +42,9 @@ theorem copyTyOk_comp {cs : Array Composite} {fuel : Nat} {c : Nat}
   · cases h
 
 /-- The conjuncts of `copyTyOk` at an array. -/
-theorem copyTyOk_arr {cs : Array Composite} {fuel : Nat} {t : CType} {q : Quals} {a : Option String}
-    {n : ArrayLen} (h : Slice.copyTyOk cs fuel (.array (.mk t q a) n) = true) :
-    ∃ k, n = .fixed k ∧ q.volatile = false ∧ Slice.copyTyOk cs fuel t = true := by
+theorem copyTyOk_arr {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {fuel : Nat} {t : CType} {q : Quals} {a : Option String}
+    {n : ArrayLen} (h : Slice.copyTyOk cs es fuel (.array (.mk t q a) n) = true) :
+    ∃ k, n = .fixed k ∧ q.volatile = false ∧ Slice.copyTyOk cs es fuel t = true := by
   cases n with
   | fixed k =>
     unfold Slice.copyTyOk at h
@@ -53,8 +53,8 @@ theorem copyTyOk_arr {cs : Array Composite} {fuel : Nat} {t : CType} {q : Quals}
   | _ => simp [Slice.copyTyOk] at h
 
 /-- **The layout is known** of a type of `copyTyOk`. -/
-theorem copyTyOk_laidOut {cs : Array Composite} :
-    ∀ (fuel : Nat) (t : CType), Slice.copyTyOk cs fuel t = true → LaidOut Target.x86_64_linux cs t
+theorem copyTyOk_laidOut {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} :
+    ∀ (fuel : Nat) (t : CType), Slice.copyTyOk cs es fuel t = true → LaidOut Target.x86_64_linux cs es t
   | fuel, .int _, _ => .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
   | fuel, .pointer _, _ => .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
   | fuel, .float _, _ => .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
@@ -75,22 +75,22 @@ decreasing_by
     | (apply Prod.Lex.left; omega)
 
 /-- `memberCoversB` decides `memberCovers`. -/
-theorem memberCoversB_iff {T : Target} {cs : Array Composite} {mb : Member} {o : Nat} :
-    Compile.memberCoversB T cs mb o = true ↔ memberCovers T cs mb o := by
+theorem memberCoversB_iff {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {mb : Member} {o : Nat} :
+    Compile.memberCoversB T cs es mb o = true ↔ memberCovers T cs es mb o := by
   unfold Compile.memberCoversB memberCovers
   cases mb.bitField with
   | some bf => simp [Bool.and_eq_true, decide_eq_true_eq, and_assoc]
   | none =>
-    cases hs : layoutSize T cs mb.type.ty with
+    cases hs : layoutSize T cs es mb.type.ty with
     | some s => simp
     | none => simp
 
 /-- **`padB` is `PadAt`** on every type of `copyTyOk` (with the same
 fuel): the offsets the lowering zeroes on a structure assignment are
 exactly its padding bytes. -/
-theorem padB_iff {cs : Array Composite} :
-    ∀ (fuel : Nat) (t : CType) (o : Nat), Slice.copyTyOk cs fuel t = true →
-      (Compile.padB Target.x86_64_linux cs fuel t o = true ↔ PadAt Target.x86_64_linux cs t o)
+theorem padB_iff {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} :
+    ∀ (fuel : Nat) (t : CType) (o : Nat), Slice.copyTyOk cs es fuel t = true →
+      (Compile.padB Target.x86_64_linux cs es fuel t o = true ↔ PadAt Target.x86_64_linux cs es t o)
   | fuel, .int _, o, _ => by
     simp only [Compile.padB, Bool.false_eq_true, false_iff]; intro h; cases h
   | fuel, .pointer _, o, _ => by
@@ -104,11 +104,11 @@ theorem padB_iff {cs : Array Composite} :
     obtain ⟨k, rfl, -, h⟩ := copyTyOk_arr h
     have ih := fun o => padB_iff fuel t o h
     rw [Compile.padB]
-    cases hsz : layoutSize Target.x86_64_linux cs t with
+    cases hsz : layoutSize Target.x86_64_linux cs es t with
     | none =>
       simp only [Bool.false_eq_true, false_iff]
       intro hp; cases hp with
-      | elem hs _ _ _ => change layoutSize _ cs t = _ at hs; rw [hsz] at hs; cases hs
+      | elem hs _ _ _ => change layoutSize _ cs es t = _ at hs; rw [hsz] at hs; cases hs
     | some sz =>
       simp only [Bool.and_eq_true, decide_eq_true_eq]
       constructor
@@ -121,7 +121,7 @@ theorem padB_iff {cs : Array Composite} :
       · intro hp
         cases hp with
         | @elem _ _ i sz' o' hs hi ho hp =>
-          change layoutSize _ cs t = _ at hs; rw [hsz] at hs; cases hs
+          change layoutSize _ cs es t = _ at hs; rw [hsz] at hs; cases hs
           have h0 : 0 < sz := by omega
           refine ⟨⟨h0, ?_⟩, ?_⟩
           · have : (i + 1) * sz ≤ k * sz := Nat.mul_le_mul_right _ hi
@@ -145,9 +145,9 @@ theorem padB_iff {cs : Array Composite} :
       | @comp _ d' _ hd' ho hbf hpad =>
         rw [hd] at hd'; cases hd'
         refine ⟨ho, fun mb hmb => ?_⟩
-        by_cases hc : memberCovers Target.x86_64_linux cs mb o
+        by_cases hc : memberCovers Target.x86_64_linux cs es mb o
         · exact .inr ⟨hbf mb hmb hc, (padB_iff fuel mb.type.ty _ (hm mb hmb).2.2.2).2 (hpad mb hmb hc)⟩
-        · left; cases hb : Compile.memberCoversB Target.x86_64_linux cs mb o
+        · left; cases hb : Compile.memberCoversB Target.x86_64_linux cs es mb o
           · rfl
           · exact absurd (memberCoversB_iff.1 hb) hc
   | _, .void, _, h | _, .enum _, _, h | _, .complex _, _, h | _, .function _, _, h | _, .nullptr, _, h
@@ -160,8 +160,8 @@ decreasing_by
 
 /-- **No volatile part**: a qualified type that is not volatile, of a type
 of `copyTyOk`. -/
-theorem copyTyOk_noVol {cs : Array Composite} {q : QualType} (hv : VolIn cs q) :
-    ∀ {fuel}, q.quals.volatile = false → Slice.copyTyOk cs fuel q.ty = true → False := by
+theorem copyTyOk_noVol {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} (hv : VolIn cs q) :
+    ∀ {fuel}, q.quals.volatile = false → Slice.copyTyOk cs es fuel q.ty = true → False := by
   induction hv with
   | here h => intro _ h' _; rw [h] at h'; cases h'
   | @elem q e n hq _ ih =>
@@ -184,10 +184,10 @@ theorem copyTyOk_noVol {cs : Array Composite} {q : QualType} (hv : VolIn cs q) :
 /-- **Storing a value with its padding bytes zeroed**: keeping each
 other byte, and writing the integer byte 0 at each padding byte, is a
 store `PadStore` allows. -/
-theorem padStore_of {T : Target} {cs : Array Composite} {t : CType} {bs bs' : List AByte}
-    (hl : LaidOut T cs t) (hlen : bs'.length = bs.length)
-    (h : ∀ i < bs.length, (¬ PadAt T cs t i ∧ bs'[i]? = bs[i]?) ∨ (PadAt T cs t i ∧ bs'[i]? = some (.int 0))) :
-    PadStore T cs t bs bs' := by
+theorem padStore_of {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : CType} {bs bs' : List AByte}
+    (hl : LaidOut T cs es t) (hlen : bs'.length = bs.length)
+    (h : ∀ i < bs.length, (¬ PadAt T cs es t i ∧ bs'[i]? = bs[i]?) ∨ (PadAt T cs es t i ∧ bs'[i]? = some (.int 0))) :
+    PadStore T cs es t bs bs' := by
   refine ⟨hl, hlen, fun i b b' h1 h2 => ?_⟩
   have hi : i < bs.length := (List.getElem?_eq_some_iff.1 h1).1
   rcases h i hi with ⟨hp, he⟩ | ⟨hp, he⟩
@@ -198,11 +198,11 @@ theorem padStore_of {T : Target} {cs : Array Composite} {t : CType} {bs bs' : Li
 assigns**, not volatile: its size and alignment, its layout and no
 volatile part; and what the byte-copy proof asks besides, that `padB`
 finds its padding bytes (`padB_iff`), which the lowered copy zeroes. -/
-theorem copyOk_facts {cs : Array Composite} {c : Nat} {q : QualType} (h : Slice.copyOk cs c = true)
+theorem copyOk_facts {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {c : Nat} {q : QualType} (h : Slice.copyOk cs es c = true)
     (hq : q.ty = .composite c) (hv : q.quals.volatile = false) :
-    ∃ n al, objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n ∧ n ≤ Slice.maxCopySize ∧
-      objAlign Target.x86_64_linux cs q.ty = some al ∧ LaidOut Target.x86_64_linux cs q.ty ∧
-      (∀ o, Compile.padB Target.x86_64_linux cs (cs.size + 1) q.ty o = true ↔ PadAt Target.x86_64_linux cs q.ty o) ∧
+    ∃ n al, objSize Target.x86_64_linux cs es q.ty = some n ∧ 0 < n ∧ n ≤ Slice.maxCopySize ∧
+      objAlign Target.x86_64_linux cs es q.ty = some al ∧ LaidOut Target.x86_64_linux cs es q.ty ∧
+      (∀ o, Compile.padB Target.x86_64_linux cs es (cs.size + 1) q.ty o = true ↔ PadAt Target.x86_64_linux cs es q.ty o) ∧
       ¬ VolIn cs q := by
   unfold Slice.copyOk at h
   simp only [Bool.and_eq_true] at h
@@ -223,7 +223,7 @@ theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Expr} {ty : QualType} {fl : Bool
     (h : Typed.aggAssignOk Y l r ty fl = true) :
     ∃ k e cf fe rp rty c lc, r = .mk (.conv .lvalue e cf fe rp) rty c lc ∧ l.ty.ty = .composite k ∧ ty.ty = .composite k ∧
       e.ty.ty = .composite k ∧ rty.ty = .composite k ∧ l.ty.quals.volatile = false ∧
-      e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl = true ∧ Slice.copyOk Y.P.composites k = true := by
+      e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl = true ∧ Slice.copyOk Y.P.composites Y.P.enums k = true := by
   unfold Typed.aggAssignOk at h
   split at h
   · rename_i e cf fe rp rty c lc

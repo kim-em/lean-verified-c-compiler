@@ -104,14 +104,14 @@ theorem main_spec (hL : CLink L E u I) (hW : ∀ c, PutW c → W c) (log₀ : Li
   have hlt := hL.ids_lt
   -- The block: `i`'s block `m₀.next`.
   have hloc : ∀ x ∈ ["i"], ∃ lv n al, (Act.start u mainDecl mainBody).localVar x = some lv ∧
-      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) lv n al := by
+      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) (L.enums (Act.start u mainDecl mainBody).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     subst hx
-    exact ⟨_, 8, 8, mPA_i, (mLVi_int hT).obj.local _⟩
+    exact ⟨_, 8, 8, mPA_i, (mLVi_int hT).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hok₀
   refine reach_of_rule (exec_block hal) hP₀ ?_
-  have hck₁ : CellAt M₁ m₀.next 8 8 := by simpa using hc₁ 0 (by decide) mPA_i ((mLVi_int hT).obj.local _)
+  have hck₁ : CellAt M₁ m₀.next 8 8 := by simpa using hc₁ 0 (by decide) mPA_i ((mLVi_int hT).obj.local _ _)
   -- `unsigned long i;`
   refine reach_of_rule exec_nullSeq hP₀ ?_
   refine Exec.reach (exec_initNone_post (n := 8) (mA_i (u := u) (b := m₀.next)) mA_lvi rfl (by rw [hT]; rfl)) hP₀ ?_

@@ -127,11 +127,11 @@ theorem sePre_step {E₀ : Ast.Expr} {body : Array Stmt} {e : RExpr} {k : Cont} 
   case volRMW =>
     exfalso
     have := hok.plug (Plug2.plug (by assumption))
-    cases (by assumption : VolRMW _ _ _ _ _ _ _) <;> cases this
+    cases (by assumption : VolRMW _ _ _ _ _ _ _ _) <;> cases this
   case volRMWReadConflictUB =>
     exfalso
     have := hok.plug (Plug2.plug (by assumption))
-    cases (by assumption : VolRMW _ _ _ _ _ _ _) <;> cases this
+    cases (by assumption : VolRMW _ _ _ _ _ _ _ _) <;> cases this
   case volRMWUB =>
     exfalso
     have := hok.plug (by assumption)

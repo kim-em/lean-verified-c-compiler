@@ -142,7 +142,9 @@ theorem RetShape.not_unread {L : Linked} {stk r} (h : RetShape L stk r) : ∀ a 
 
 theorem OfAbi.shape {T cs es m t a m' v} (h : OfAbi T cs es m t a m' v) : tyShape T cs es t = some a.shape := by
   induction h with
-  | int hk hb hs => simp [tyShape, abiWidth, hk, hb, hs, AbiVal.shape]
+  | int hk hb hs =>
+    have hs' : scalarSize T #[] (.int _) = some _ := hs
+    simp [tyShape, abiWidth, hk, hb, hs', AbiVal.shape]
   | bool => rfl
   | ptr | funPtr => rfl
   | f32 hf | f64 hf => simp [tyShape, hf, AbiVal.shape]
@@ -188,7 +190,7 @@ def State.EmitsOK : State → Prop
 theorem Event.vol_unitOK {w addr v} (hv : v.isUnread = false) : (Event.vol w addr v).UnitOK :=
   ⟨by simp, by simp, by simpa [Event.abiVals] using hv⟩
 
-theorem VolStep.unitOK {L r m ev r' m'} (h : VolStep L r m ev r' m') : ev.UnitOK := by
+theorem VolStep.unitOK {L a r m ev r' m'} (h : VolStep L a r m ev r' m') : ev.UnitOK := by
   cases h with
   | load _ _ _ _ _ hv => exact Event.vol_unitOK hv.not_unread
   | store _ _ _ _ _ _ hv => exact Event.vol_unitOK hv.not_unread
@@ -200,17 +202,17 @@ theorem AtomicVolStep.unitOK {L a r m ev r' m'} (h : AtomicVolStep L a r m ev r'
   | exchange _ _ _ h₁ h₂ =>
     exact ⟨by simp, by simp, by simp [Event.abiVals, h₁.not_unread, h₂.not_unread]⟩
 
-theorem VolRMW.unitOK {T P r m evs r' m'} (h : VolRMW T P r m evs r' m') : ∀ ev ∈ evs, ev.UnitOK := by
+theorem VolRMW.unitOK {es : Array LeanCFrontend.Ast.EnumInfo} {T P r m evs r' m'} (h : VolRMW T es P r m evs r' m') : ∀ ev ∈ evs, ev.UnitOK := by
   cases h <;>
   · intro ev hm
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
     rcases hm with rfl | rfl <;> exact Event.vol_unitOK (VolAbi.not_unread (by assumption))
 
-theorem VolRMWRead.unitOK {T r m ev} (h : VolRMWRead T r m ev) : ev.UnitOK := by
+theorem VolRMWRead.unitOK {es : Array LeanCFrontend.Ast.EnumInfo} {T r m ev} (h : VolRMWRead T es r m ev) : ev.UnitOK := by
   obtain ⟨_, _, _, _, hv⟩ := h
   exact Event.vol_unitOK hv.not_unread
 
-theorem VolRMWReadEvs.unitOK {T r m evs} (h : VolRMWReadEvs T r m evs) : ∀ ev ∈ evs, ev.UnitOK := by
+theorem VolRMWReadEvs.unitOK {es : Array LeanCFrontend.Ast.EnumInfo} {T r m evs} (h : VolRMWReadEvs T es r m evs) : ∀ ev ∈ evs, ev.UnitOK := by
   rcases h with ⟨ev, hr, rfl⟩ | ⟨_, rfl⟩
   · simpa using hr.unitOK
   · simp

@@ -219,8 +219,8 @@ variable {L : Linked} {a : Act} {x iv : String} {bv bi : BlockId} {M : Mem}
   (hT : L.target = Target.x86_64_linux) (hx : HexVars L a x iv bv bi)
 include hT hx
 
-theorem hx_accessI : accessOf L.target hxI = some (.int 4 true, 4) := by rw [hT]; rfl
-theorem hx_accessU : accessOf L.target hxU = some (.int 4 false, 4) := by rw [hT]; rfl
+theorem hx_accessI : accessOf L.target (L.enums a.unit) hxI = some (.int 4 true, 4) := by rw [hT]; rfl
+theorem hx_accessU : accessOf L.target (L.enums a.unit) hxU = some (.int 4 false, 4) := by rw [hT]; rfl
 
 theorem pureVal_hxRdI {y : Int} (hc : cellVal M bi 4 true 4 = some y) (l₁ l₂ : SrcPos) :
     pureVal ⟨L, a⟩ M (hxRd iv hxI l₁ l₂) = some y := by

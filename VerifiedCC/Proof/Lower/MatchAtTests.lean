@@ -222,7 +222,7 @@ example {us : List Lc.Unit} {X : SCtx} {e c k a dst code B a'} :
 (`MidHAt … true`, as the floating ones are), is a `MidMAt true` match:
 the redex at the top, its own code, then the full expression's use. -/
 example {us : List Lc.Unit} {X : SCtx} {h : C.RExpr} {c k m mL B a'} {ρ₀ n₀ cs r₀ n₀'}
-    (hh : MidHAt (a'.ctx us) ρ₀ m true h n₀ a'.temps mL cs r₀ n₀')
+    (hh : MidHAt (a'.ctx us) ρ₀ m X.E.P.enums true h n₀ a'.temps mL cs r₀ n₀')
     (hf : FullRAt true (a'.ctx us) a'.fn.sig.ret X c k r₀ n₀' [] B) :
     MidMAt true us X h c k m mL (cs ++ []) B a' :=
   ⟨n₀, cs ++ [], r₀, n₀', [], ⟨fun x => x, h, ρ₀, n₀, cs, r₀, n₀', [], CStep.IsCtx.id, rfl, rfl, hh,

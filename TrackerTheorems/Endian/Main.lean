@@ -107,11 +107,11 @@ theorem main_spec (hL : SbLink L u) (hH : HexLink L E u bc bh) (hC : L.comps u =
     have hc0 : CellAt M₁ m₀.next 8 8 := by
       simpa using hc₁ 0 (by decide) (mLV_eq u (.inl rfl)) (mLV_w_obj hT hC)
     have hc1 : CellAt M₁ (m₀.next + 1) 4 4 :=
-      hc₁ 1 (by decide) (mLV_eq u (.inr (.inl rfl))) ((mLV_total_int hT).obj.local _)
+      hc₁ 1 (by decide) (mLV_eq u (.inr (.inl rfl))) ((mLV_total_int hT).obj.local _ _)
     have hc2 : CellAt M₁ (m₀.next + 2) 4 4 :=
-      hc₁ 2 (by decide) (mLV_eq u (.inr (.inr (.inl rfl)))) ((mLV_i_int hT).obj.local _)
+      hc₁ 2 (by decide) (mLV_eq u (.inr (.inr (.inl rfl)))) ((mLV_i_int hT).obj.local _ _)
     have hc3 : CellAt M₁ (m₀.next + 3) 4 4 :=
-      hc₁ 3 (by decide) (mLV_eq u (.inr (.inr (.inr rfl)))) ((mLV_k_int hT).obj.local _)
+      hc₁ 3 (by decide) (mLV_eq u (.inr (.inr (.inr rfl)))) ((mLV_k_int hT).obj.local _ _)
     obtain ⟨blk₁, hb₁, ha₁, hk₁⟩ := hsb₀
     obtain ⟨blk₃, hb₃, ha₃, hk₃⟩ := hpc₀
     have hbh : bh < m₀.next := Nat.lt_of_lt_of_le (hlt bh (by simp)) hN₀

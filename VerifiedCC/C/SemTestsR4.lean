@@ -115,7 +115,7 @@ def fExp : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) "f") .unit (some 4
 they designate `f` (C11 6.3.2.3p5, `Mem.IntToFunPtr`), so the callback
 can be called. -/
 theorem env_callback_bytes :
-    chunkOf T fnQT.ty = some .fnPtr ∧
+    chunkOf T #[] fnQT.ty = some .fnPtr ∧
       Mem.Decode fExp .fnPtr ((bytesOfInt 8 4096).map .int) fExp (.ptr (.blk 0 0)) := by
   refine ⟨rfl, ?_⟩
   have hd := Mem.Decode.fnInts (m := fExp) (bs := (bytesOfInt 8 4096).map .int) (ints := bytesOfInt 8 4096)
@@ -294,7 +294,7 @@ theorem tentative_const_readonly (blk : Block) (h : InitBlock LTC ⟨none, "x"�
     rw [hd] at hdef
     simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hdef
     obtain ⟨rfl, rfl⟩ := hdef
-    rw [show objSize LTC.target (LTC.comps 0) gTC.type.ty = some 4 by decide +kernel] at hn
+    rw [show objSize LTC.target (LTC.comps 0) (LTC.enums 0) gTC.type.ty = some 4 by decide +kernel] at hn
     cases hn
     refine ⟨hk, fun j k hj hk' => Block.constAt_scalar hty (by intro c h; cases h) (by intro e l h; cases h)
       (s := 4) (by decide +kernel) rfl hj (by rw [hs]; exact hj) hk'⟩

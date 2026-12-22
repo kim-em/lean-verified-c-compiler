@@ -282,7 +282,7 @@ theorem hasLayout_agree : hasLayout ⟨L', a⟩ = hasLayout ⟨L, a⟩ := by
 
 theorem volTouch_agree : VolTouch ⟨L', a⟩ = VolTouch ⟨L, a⟩ := by
   funext e blk off n mask
-  simp only [VolTouch, namedObj_agree hA, hasLayout_agree hA, hA.target, hA.comps]
+  simp only [VolTouch, namedObj_agree hA, hasLayout_agree hA, hA.target, hA.comps, hA.enums]
 
 theorem volTouchAgg_agree : VolTouchAgg ⟨L', a⟩ = VolTouchAgg ⟨L, a⟩ := by
   funext e blk off n
@@ -348,7 +348,7 @@ macro "agree_cases" : tactic => `(tactic| (
     | apply_case_ctor RedStar
     | apply_case_ctor AtomicStep
     | apply_case_ctor AtomicUBSome
-    | (dsimp only; simp only [← hT, ← hC]; first
+    | (dsimp only; simp only [← hT, ← hC, ← hE]; first
         | apply_case_ctor Red | apply_case_ctor RedUB | apply_case_ctor RedStar
         | apply_case_ctor AtomicStep | apply_case_ctor AtomicUBSome)
   all_goals (try simp only [hT, hC, hE, hP, hU, hR, hS, hD, hVT, hVA, hBF])
@@ -452,7 +452,7 @@ theorem allocLocals_agree {a : Act} (hA : AgreeAt L L' a.unit) {m xs a' m' bs} (
     have e1 := hA.target
     have e2 := hA.comps
     have e3 := hA.declTy
-    simp only [← e1, ← e2, ← e3] at hn hc ih ⊢
+    simp only [← e1, ← e2, ← e3, ← hA.enums] at hn hc ih ⊢
     exact .cons hx hn hc ih
 
 theorem enter_agree {a : Act} (hA : AgreeAt L L' a.unit) {m fs k a' m' k'} (h : Enter L a m fs k a' m' k') :
@@ -474,7 +474,7 @@ theorem bindParams_agree {a : Act} (hA : AgreeAt L L' a.unit) {m ps vs a' m' bs}
   | _ =>
     rename_i ih
     have ih := ih hA
-    apply_case_ctor BindParams <;> (try simp only [hA.target, hA.comps, hA.declTy]) <;> assumption
+    apply_case_ctor BindParams <;> (try simp only [hA.target, hA.comps, hA.enums, hA.declTy]) <;> assumption
 
 theorem toAbiRet_agree (hT : L'.target = L.target) {cs es m t v m' a} (h : ToAbiRet L cs es m t v m' a) :
     ToAbiRet L' cs es m t v m' a := by
@@ -484,9 +484,9 @@ theorem ofAbiRet_agree (hT : L'.target = L.target) {cs es m t a m' v} (h : OfAbi
     OfAbiRet L' cs es m t a m' v := by
   cases h <;> apply_case_ctor OfAbiRet <;> (try simp only [hT]) <;> assumption
 
-theorem volStep_agree (hT : L'.target = L.target) {r m ev r' m'} (h : VolStep L r m ev r' m') :
-    VolStep L' r m ev r' m' := by
-  cases h <;> apply_case_ctor VolStep <;> (try simp only [hT]) <;> assumption
+theorem volStep_agree {a : Act} (hA : AgreeAt L L' a.unit) {r m ev r' m'} (h : VolStep L a r m ev r' m') :
+    VolStep L' a r m ev r' m' := by
+  cases h <;> apply_case_ctor VolStep <;> (try simp only [hA.target, hA.enums]) <;> assumption
 
 theorem atomicVolStep_agree {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r m ev r' m'} (hN : NB B m)
     (h : AtomicVolStep L a r m ev r' m') : AtomicVolStep L' a r m ev r' m' := by
@@ -495,7 +495,7 @@ theorem atomicVolStep_agree {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r
     first | assumption | exact atomicStep_agree hA hN ‹_›
 
 theorem pathSized_agree {a : Act} (hA : AgreeAt L L' a.unit) {fs} : PathSized L' a fs ↔ PathSized L a fs := by
-  simp only [PathSized, hA.target, hA.comps]
+  simp only [PathSized, hA.target, hA.comps, hA.enums]
 
 theorem vlaSizeOk_agree {a : Act} (hA : AgreeAt L L' a.unit) {m t s} : VlaSizeOk L' a m t s ↔ VlaSizeOk L a m t s := by
   simp only [VlaSizeOk, hA.target, hA.units]

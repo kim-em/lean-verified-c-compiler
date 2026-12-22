@@ -48,7 +48,7 @@ theorem rb_tempM {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp �
 /-- What a lowered step of a `MidH` stage gives. -/
 def MidOut (L : C.Linked) (A : C.Act) (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.Mem) (fl : Bool) (hd : C.RExpr)
     (n₀ : Nat) (ρ' : Cfg.Temps) (mL' : C.Mem) (rest : List St) (r₀ : Option AExpr) (n₀' : Nat) : Prop :=
-  (rest ≠ [] ∧ MidHAt G ρ₀ m fl hd n₀ ρ' mL' rest r₀ n₀') ∨
+  (rest ≠ [] ∧ MidHAt G ρ₀ m (L.enums A.unit) fl hd n₀ ρ' mL' rest r₀ n₀') ∨
     (rest = [] ∧ ∃ v fp mC', C.Red ⟨L, A⟩ hd m (.val v fp) mC' ∧ MemEq mC' mL' ∧ ValR G ρ' v r₀ ∧ RB n₀' r₀ ∧
       n₀ ≤ n₀' ∧ AgreeBelow n₀ ρ₀ ρ') ∨
     C.RedWrong ⟨L, A⟩ hd m
@@ -57,7 +57,7 @@ def MidOut (L : C.Linked) (A : C.Act) (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.M
 theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {m : C.Mem}
     {hd : C.RExpr} {n₀ : Nat} {ρ : Cfg.Temps} {mL : C.Mem} {i : Instr} {rest : List St} {r₀ : Option AExpr}
     {n₀' : Nat} (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
-    (hva : VolAccAt L A hd m) (h : MidHAt G ρ₀ m fl hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
+    (hva : VolAccAt L A hd m) (h : MidHAt G ρ₀ m (L.enums A.unit) fl hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
     (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → MidOut L A G ρ₀ m fl hd n₀ ρ' mL' rest r₀ n₀') ∧
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → C.RedWrong ⟨L, A⟩ hd m) := by
   -- An undefined redex: C goes wrong. Otherwise the store, at the load's

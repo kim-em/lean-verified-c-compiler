@@ -187,9 +187,9 @@ theorem rvLV_t : IntVar L.target (rvLV "t") 1 true := by
 theorem rvLV_ptr {x : String} (hx : x = "lo" ∨ x = "hi") : PtrVar L.target (rvLV x) := by
   rw [hT]; rcases hx with rfl | rfl <;> exact PtrVar.x86 rfl (by intro _ _ _ h; cases h) rfl
 
-theorem access_char : accessOf L.target tChar = some (.int 1 true, 1) := by rw [hT]; rfl
-theorem access_pc : accessOf L.target tPC = some (.ptr, 8) := by rw [hT]; rfl
-theorem access_int : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+theorem access_char {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tChar = some (.int 1 true, 1) := by rw [hT]; rfl
+theorem access_pc {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tPC = some (.ptr, 8) := by rw [hT]; rfl
+theorem access_int {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tInt = some (.int 4 true, 4) := by rw [hT]; rfl
 
 theorem convInt_int {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) : convInt L.target .int x = x :=
   have hw : Target.x86_64_linux.intWidth .int = 32 := rfl

@@ -259,7 +259,7 @@ theorem enter_fun (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl
     fun b hb => by simp [vaBlocks, af.va, Act.start] at hb, fun _ b _ hb => by simp [vaBlocks, af.va, Act.start] at hb⟩,
     P, pnames body,
     by rw [hunit]; exact hP, ?_, .inl ?_⟩
-  · rw [hbody, hU.target, hunit, comps_of_unit hP]; exact hsizes
+  · rw [hbody, hU.target, hunit, comps_of_unit hP, enums_of_unit hP]; exact hsizes
   · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
       (List.nodup_append.1 hnd).2.1, facts.refs, ?_⟩
     · unfold ctxOf; rw [hbody, hfn]; exact hst
@@ -340,17 +340,17 @@ theorem hasVolatile_of_volatile {t : QualType} (h : t.quals.volatile = true) : h
 
 theorem GoodStepAt.zero {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
     {off : Nat} (h : GoodStepAt fl P a B ty (.zero path))
-    (hs : subobject Target.x86_64_linux P.composites ty path.toList = some (off, sty)) :
+    (hs : subobject Target.x86_64_linux P.composites P.enums ty path.toList = some (off, sty)) :
     hasVolatile sty = false := by
   obtain ⟨h₁, -, -⟩ := h
   simp only [Typed.initStep] at h₁
   have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
-  rw [hT, show (ctxOf P a).P.composites = P.composites from rfl, hs] at h₁
+  rw [hT, show (ctxOf P a).P.composites = P.composites from rfl, show (ctxOf P a).P.enums = P.enums from rfl, hs] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁; exact h₁.2
 
 theorem GoodStepAt.store {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
     {e : Ast.Expr} {off : Nat} (h : GoodStepAt fl P a B ty (.store path e))
-    (hs : subobject Target.x86_64_linux P.composites ty path.toList = some (off, sty)) :
+    (hs : subobject Target.x86_64_linux P.composites P.enums ty path.toList = some (off, sty)) :
     ((Slice.QualType.slice? sty).isSome = true ∨ (Slice.QualType.flt? sty).isSome = true) ∧
       (Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) := by
   obtain ⟨h₁, h₂, h₃⟩ := h
@@ -369,8 +369,8 @@ theorem GoodStepAt.store {P : Program} {a : Act} {B : List String} {ty sty : Qua
     exact ⟨h₁.1.1.1, h₁.1.1.2, h₂', h₃'⟩
 
 /-- A path ending in a bit-field (`bfSubobject`) names no subobject. -/
-theorem bfSubobject_subobject {T : Target} {cs : Array Composite} :
-    ∀ {ty : QualType} {path : List SubobjectStep} {x}, bfSubobject T cs ty path = some x → subobject T cs ty path = none := by
+theorem bfSubobject_subobject {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} :
+    ∀ {ty : QualType} {path : List SubobjectStep} {x}, bfSubobject T cs es ty path = some x → subobject T cs es ty path = none := by
   intro ty path
   induction path generalizing ty with
   | nil => intro x h; cases ty with | mk t q w => cases t <;> simp [bfSubobject] at h
@@ -405,9 +405,9 @@ evaluated out of list order (`Step.initEarly`): in the slice it is no
 bit-field store, and its value is a good expression. -/
 theorem GoodStepAt.storeOK (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List String} {ty : QualType}
     {path : Array SubobjectStep} {e : Ast.Expr} (hP : L.units[a.unit]? = some P)
-    (h : GoodStepAt fl P a B ty (.store path e)) (hok : InitStoreOK L.target (L.comps a.unit) ty path) :
+    (h : GoodStepAt fl P a B ty (.store path e)) (hok : InitStoreOK L.target (L.comps a.unit) (L.enums a.unit) ty path) :
     Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
-  rw [hU.target, comps_of_unit hP] at hok
+  rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hok
   rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
   · exact (h.store hsub).2
   · exfalso
@@ -421,13 +421,13 @@ the context `.init` of its value is good. -/
 theorem GoodStepAt.initCtx (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List String} {ty sty : QualType}
     {path : Array SubobjectStep} {e : Ast.Expr} {off : Nat} (hP : L.units[a.unit]? = some P)
     (h : GoodStepAt fl P a B ty (.store path e))
-    (hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty)) :
-    (accessOf L.target sty).isSome = true ∧ sty.quals.volatile = false := by
-  rw [hU.target, comps_of_unit hP] at hsub
+    (hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty)) :
+    (accessOf L.target (L.enums a.unit) sty).isSome = true ∧ sty.quals.volatile = false := by
+  rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hsub
   obtain ⟨hsl, -⟩ := h.store hsub
   rw [hU.target]
   rcases hsl with hsl | hsl
-  · exact ⟨(scalar_access hsl).2, (scalar_access hsl).1⟩
+  · exact ⟨(scalar_access (es := L.enums a.unit) hsl).2, (scalar_access (es := #[]) hsl).1⟩
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hsl
     exact ⟨flt_access hk, (flt?_inv hk).2.2⟩
 
@@ -533,14 +533,14 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
     have hst := hsteps _ (List.mem_cons_self ..)
-    rw [hU.target, comps_of_unit hP] at hsub
+    rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hsub
     obtain ⟨hsl, he⟩ := hst.store hsub
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk he
     refine ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, ?_, fun st h => hsteps st (List.mem_cons_of_mem _ h), hb, hk⟩
-    show (accessOf L.target sty).isSome = true ∧ sty.quals.volatile = false
+    show (accessOf L.target (L.enums a.unit) sty).isSome = true ∧ sty.quals.volatile = false
     rw [hU.target]
     rcases hsl with hsl | hsl
-    · exact ⟨(scalar_access hsl).2, (scalar_access hsl).1⟩
+    · exact ⟨(scalar_access (es := L.enums a.unit) hsl).2, (scalar_access (es := #[]) hsl).1⟩
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hsl
       exact ⟨flt_access hk, (flt?_inv hk).2.2⟩
   | @initZero b ty path rest k a stk m off sty n blk hsub _ hn hblk hal hoff =>
@@ -553,13 +553,13 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | initZeroVol hsub hv =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
-    rw [hU.target, comps_of_unit hP] at hsub
+    rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hsub
     have := (hsteps _ (List.mem_cons_self ..)).zero hsub
     rw [hasVolatile_of_volatile hv] at this; cases this
   | initZeroSplit hsub _ hv =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
-    rw [hU.target, comps_of_unit hP] at hsub
+    rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hsub
     have := (hsteps _ (List.mem_cons_self ..)).zero hsub
     rw [hv] at this; cases this
   | @initString b ty path units count rest k a stk m off sty q n ek blk _ _ _ _ _ _ _ hblk =>
@@ -573,7 +573,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | @initStoreBF _ _ _ _ _ _ a _ _ _ _ hbf =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
-    rw [hU.target, comps_of_unit hP] at hbf
+    rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hbf
     have h₁ := (hsteps _ (List.mem_cons_self ..)).1
     have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
     have hPc : (ctxOf P a).P = P := rfl
@@ -581,7 +581,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | @initZeroBF _ _ _ _ _ a _ _ _ _ _ hbf _ _ =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
-    rw [hU.target, comps_of_unit hP] at hbf
+    rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hbf
     have h₁ := (hsteps _ (List.mem_cons_self ..)).1
     have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
     have hPc : (ctxOf P a).P = P := rfl
@@ -637,7 +637,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | @initSlotsHeldBF b ty path e v fp rest k a stk m off bf hbf =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsl, _, _⟩ := goodK_of hk (by nostop)
-    rw [hU.target, comps_of_unit hP] at hbf
+    rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hbf
     have h₁ := (show GoodStepAt fl P a B ty (.store path e) from hsl _ (List.mem_cons_self ..)).1
     have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
     have hPc : (ctxOf P a).P = P := rfl
@@ -645,7 +645,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | @initSlotsSplit b ty path rest k a stk m off sty q n hsub _ hv =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsl, _, _⟩ := goodK_of hk (by nostop)
-    rw [hU.target, comps_of_unit hP] at hsub
+    rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hsub
     have := (show GoodStepAt fl P a B ty (.zero path) from hsl _ (List.mem_cons_self ..)).zero hsub
     rw [hv] at this; cases this
   | initSlotsNil =>

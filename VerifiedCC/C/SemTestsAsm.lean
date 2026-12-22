@@ -246,7 +246,7 @@ theorem two_outputs : ∀ (items : List AsmItem) (i j : Nat) (it jt : AsmItem), 
       simp only [List.filter_cons]; split <;> (try simp only [List.length_cons]) <;> omega
 
 /-- Blocks with at most one output have no overlapping register outputs. -/
-theorem outsDisj_le1 {T m items} (h : (items.filter (·.output)).length ≤ 1) : AsmOutsDisjoint T m items := by
+theorem outsDisj_le1 {T es m items} (h : (items.filter (·.output)).length ≤ 1) : AsmOutsDisjoint T es m items := by
   intro i j it jt _ _ _ _ _ _ _ _ _ _ _ _ hij hi hj hri hrj
   have hoi : it.output = true := by simp only [AsmItem.regOut, Bool.and_eq_true] at hri; exact hri.1.1
   have hoj : jt.output = true := by simp only [AsmItem.regOut, Bool.and_eq_true] at hrj; exact hrj.1.1
@@ -259,7 +259,7 @@ theorem nc_single (f : Footprint) : NoConflict [f] := by
 
 /-- The operands of `addInfo` have a meaning. -/
 theorem addInfo_ok (p : Ptr) (fp : Footprint) (v : Val) (fp' : Footprint) :
-    AsmItemsOK T #[] (asmItems addInfo #[lv intTy] #[rv intTy] [.loc p fp, .val v fp']) := by
+    AsmItemsOK T #[] #[] (asmItems addInfo #[lv intTy] #[rv intTy] [.loc p fp, .val v fp']) := by
   intro it hit
   simp [asmItems, addInfo, mkInfo, oR] at hit
   rcases hit with rfl | rfl
@@ -475,7 +475,7 @@ theorem asm_conflict_no_next (E : EnvSpec) (log : List Event) (k : Cont) (a : Ac
 /-- `asm ("" : "=r"(x))`. -/
 def outInfo : AsmInfo := mkInfo #[oR .write] #[]
 
-theorem outInfo_ok : AsmItemsOK T #[] (asmItems outInfo #[lv intTy] #[] [.loc (.blk 0 0) []]) := by
+theorem outInfo_ok : AsmItemsOK T #[] #[] (asmItems outInfo #[lv intTy] #[] [.loc (.blk 0 0) []]) := by
   intro it hit
   simp [asmItems, outInfo, mkInfo, oR] at hit
   subst hit
@@ -488,7 +488,7 @@ def bitsTy : QualType := .mk (.int (.bits true 40)) {} none
 /-- **A register output of a `bits` type is refused**: the block could
 never give back its value (`OfAbi` reads no `bits` type), so every end
 would be a violation; the block has no meaning instead (stuck). -/
-theorem asm_bits_out_refused : ¬ AsmItemsOK T #[] (asmItems outInfo #[lv bitsTy] #[] [.loc (.blk 0 0) []]) := by
+theorem asm_bits_out_refused : ¬ AsmItemsOK T #[] #[] (asmItems outInfo #[lv bitsTy] #[] [.loc (.blk 0 0) []]) := by
   intro h
   have := (h _ (List.mem_singleton_self _)).1 (by decide)
   exact absurd this.2.2 (by decide)
@@ -501,7 +501,7 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
     ¬ Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv bitsTy] #[] [none] 0) k a stk mem) l s' := by
   intro h
   have hbad : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0) [])) = rs.map some →
-      ¬ AsmItemsOK T #[] (asmItems outInfo #[lv bitsTy] #[] rs) := by
+      ¬ AsmItemsOK T #[] #[] (asmItems outInfo #[lv bitsTy] #[] rs) := by
     intro rs hh hok
     rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh
     subst hh
@@ -516,7 +516,7 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
   | allocaUB _ hp _ _ _ => cases hp
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -553,14 +553,14 @@ theorem asm_dead_output_ub (log : List Event) (k : Cont) (a : Act) (stk : List F
     cases hr with
     | blk hb hal => simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkAt] at hal
   | outRW _ h => exact absurd h (by decide)
-  | outMem _ h => exact absurd h (by decide)
+  | outMem _ h => exact absurd h (by vdecide)
   | inVal h => exact absurd h (by decide)
   | inMem h => exact absurd h (by decide)
 
 /-- `asm ("" :: "r"(v))`. -/
 def inInfo : AsmInfo := mkInfo #[] #[iR]
 
-theorem inInfo_ok (v : Val) : AsmItemsOK T #[] (asmItems inInfo #[] #[rv intTy] [.val v []]) := by
+theorem inInfo_ok (v : Val) : AsmItemsOK T #[] #[] (asmItems inInfo #[] #[rv intTy] [.val v []]) := by
   intro it hit
   simp [asmItems, inInfo, mkInfo] at hit
   subst hit
@@ -573,8 +573,8 @@ theorem asm_indet_input_ub (log : List Event) (k : Cont) (a : Act) (stk : List F
   refine .asmUB (rs := [.val .undef []]) rfl rfl (inInfo_ok _) .refl (mem_placed _ _) (outsDisj_le1 (by decide)) ?_
   rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
   cases ha with
-  | outW h => exact absurd h (by decide)
-  | outRW h => exact absurd h (by decide)
+  | outW h => exact absurd h (by vdecide)
+  | outRW h => exact absurd h (by vdecide)
   | outMem h => exact absurd h (by decide)
   | inVal _ hres ht =>
     simp only [RExpr.val.injEq] at hres; obtain ⟨rfl, -⟩ := hres
@@ -637,11 +637,11 @@ theorem asm_readonly_output_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
   · intro it hit
     simp [asmItems, memOutInfo, mkInfo, oM] at hit
     subst hit
-    exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩
+    exact ⟨fun h => absurd h (by vdecide), fun ⟨h, _⟩ => absurd h (by vdecide), fun _ => ⟨⟨_, rfl, by vdecide⟩, rfl⟩⟩
   · rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
     cases ha with
-    | outW h => exact absurd h (by decide)
-    | outRW h => exact absurd h (by decide)
+    | outW h => exact absurd h (by vdecide)
+    | outRW h => exact absurd h (by vdecide)
     | outMem _ _ hres _ _ hr hb hw =>
       simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
       cases hr
@@ -690,8 +690,8 @@ theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : L
     | outW _ h => exact absurd h (by decide)
     | outRW _ _ hres _ hacc hl _ ha =>
       simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
-      have hacc2 : accessOf T intTy = some (.int 4 true, 4) := rfl
-      change accessOf T intTy = _ at hacc; rw [hacc2] at hacc; cases hacc
+      have hacc2 : accessOf T #[] intTy = some (.int 4 true, 4) := rfl
+      change accessOf T #[] intTy = _ at hacc; rw [hacc2] at hacc; cases hacc
       cases hl with
       | mk hr =>
         cases hr
@@ -701,11 +701,11 @@ theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : L
           refine hnc 0 1 _ _ (by decide) rfl rfl
             ⟨⟨false, 0, 0, 4, false, false, false, .plain⟩, ?_, ⟨true, 0, 0, 4, false, false, false, .plain⟩, ?_, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩ <;>
             simp [asmFootprints, asmItems, RExpr.touched, Chunk.size, lv, lvRepr]
-        | outW h => exact absurd h (by decide)
-        | outRW h => exact absurd h (by decide)
+        | outW h => exact absurd h (by vdecide)
+        | outRW h => exact absurd h (by vdecide)
         | outMem h => exact absurd h (by decide)
         | inMem _ h => cases h
-    | outMem _ h => exact absurd h (by decide)
+    | outMem _ h => exact absurd h (by vdecide)
     | inVal h => exact absurd h (by decide)
     | inMem h => exact absurd h (by decide)
 
@@ -940,7 +940,7 @@ theorem asm_memory_shares_input :
 /-- Two register outputs of `x`, as the first two operands of a block,
 are refused: they overlap in every placement. -/
 theorem overlap_refused {m₀ : Mem} {items : List AsmItem} (hrm : Mem.RevealMore mem m₀)
-    (hd : AsmOutsDisjoint T m₀ items)
+    (hd : AsmOutsDisjoint T #[] m₀ items)
     (h0 : items[0]? = some { output := true, rw := false, reg := true, ty := intTy, res := .loc (.blk 0 0) [], repr := false })
     (h1 : items[1]? = some { output := true, rw := false, reg := true, ty := intTy, res := .loc (.blk 0 0) [], repr := false }) :
     False := by
@@ -979,7 +979,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   | atomicUBSome hp hu => cases hp; cases hu
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -1007,16 +1007,16 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
         simp only [RExpr.loc.injEq] at hres'; obtain ⟨rfl, rfl⟩ := hres'
         cases hr'
         rw [hacc] at hacc'; cases hacc'
-        change accessOf T intTy = _ at hacc
-        rw [show accessOf T intTy = some (.int 4 true, 4) from rfl] at hacc; cases hacc
+        change accessOf T #[] intTy = _ at hacc
+        rw [show accessOf T #[] intTy = some (.int 4 true, 4) from rfl] at hacc; cases hacc
         have := hw 0 1 _ _ (by decide) rfl rfl
         simp [Chunk.size] at this
       | outRW _ h => exact absurd h (by decide)
-      | outMem _ h => exact absurd h (by decide)
+      | outMem _ h => exact absurd h (by vdecide)
       | inVal h => exact absurd h (by decide)
       | inMem h => exact absurd h (by decide)
     | outRW _ h => exact absurd h (by decide)
-    | outMem _ h => exact absurd h (by decide)
+    | outMem _ h => exact absurd h (by vdecide)
     | inVal h => exact absurd h (by decide)
     | inMem h => exact absurd h (by decide)
   | asmUB _ hrs _ hrm _ hdis _ =>
@@ -1048,7 +1048,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | callUB hp => cases hp
   | callPreUB hp => cases hp
@@ -1087,7 +1087,7 @@ theorem asm_float_out_ok (log : List Event) (k : Cont) (a : Act) (bits : BitVec 
   ⟨⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) rfl rfl
       (fun it hit => by
         simp [asmItems, fltInfo, mkInfo] at hit; subst hit
-        exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩)
+        exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by vdecide), fun ⟨h, _⟩ => absurd h (by vdecide)⟩)
       .refl (mem_placed _ _)
       (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl resolveX .nil)
       (nc_reads (by simp [asmFootprints, asmItems, fltInfo, mkInfo, RExpr.touched])) (disj_single _)
@@ -1105,7 +1105,7 @@ theorem asm_float_gpr_tag (log : List Event) (k : Cont) (a : Act) (bits : BitVec
   ⟨⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) rfl rfl
       (fun it hit => by
         simp [asmItems, outInfo, mkInfo, oR] at hit; subst hit
-        exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩)
+        exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by vdecide), fun ⟨h, _⟩ => absurd h (by vdecide)⟩)
       .refl (mem_placed _ _)
       (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl resolveX .nil)
       (nc_reads (by simp [asmFootprints, asmItems, outInfo, mkInfo, RExpr.touched])) (disj_single _)
@@ -1132,7 +1132,7 @@ theorem asm_float_in_ok (log : List Event) (k : Cont) (a : Act) (bits : BitVec 6
 /-- **A `long double` register input is refused**: it has no ABI format
 (`abiFmt`), so the block has no meaning (stuck). -/
 theorem asm_ldouble_in_refused :
-    ¬ AsmItemsOK T #[] (asmItems dblInInfo #[] #[rv (.mk (.float .longDouble) {} none)] [.val (.int 0) []]) := by
+    ¬ AsmItemsOK T #[] #[] (asmItems dblInInfo #[] #[rv (.mk (.float .longDouble) {} none)] [.val (.int 0) []]) := by
   intro h
   exact absurd ((h _ (List.mem_singleton_self _)).2.1 ⟨rfl, _, _, rfl⟩) (by decide)
 
@@ -1176,7 +1176,7 @@ theorem asm_read_mismatch_no_step (log : List Event) (k : Cont) (a : Act) (s' : 
       | read h hf hv => exact hrd h hf hv
   | envBad hv => simp [EnvViolation] at hv
 
-theorem memOutInfo_ok : AsmItemsOK T #[] (asmItems memOutInfo #[lv intTy] #[] [.loc (.blk 0 0) []]) := by
+theorem memOutInfo_ok : AsmItemsOK T #[] #[] (asmItems memOutInfo #[lv intTy] #[] [.loc (.blk 0 0) []]) := by
   intro it hit
   simp [asmItems, memOutInfo, mkInfo, oM] at hit
   subst hit
@@ -1199,7 +1199,7 @@ theorem asm_mem_out_dead (log : List Event) (k : Cont) (a : Act) :
 
 def memRWInfo : AsmInfo := mkInfo #[{ mode := .readWrite, constraint := cM }] #[]
 
-theorem memRWInfo_ok : AsmItemsOK T #[] (asmItems memRWInfo #[lv intTy] #[] [.loc (.blk 0 0) []]) := by
+theorem memRWInfo_ok : AsmItemsOK T #[] #[] (asmItems memRWInfo #[lv intTy] #[] [.loc (.blk 0 0) []]) := by
   intro it hit
   simp [asmItems, memRWInfo, mkInfo] at hit
   subst hit
@@ -1231,7 +1231,7 @@ redex of the slice, so neither is it undefined (`Step.exprUB`). An input
 (`Red.bfLoad`). -/
 theorem asm_bitfield_output_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i : Nat) (ty : QualType)
     (p : Ptr) (fp : Footprint) (m m' : Mem) (r : RExpr) :
-    kidsOf (.bitField e c i) = some [e] ∧ ¬ RedInSlice T (.op (.bitField e c i) ty [.loc p fp]) ∧
+    kidsOf (.bitField e c i) = some [e] ∧ ¬ RedInSlice T #[] (.op (.bitField e c i) ty [.loc p fp]) ∧
       ¬ Red X (.op (.bitField e c i) ty [.loc p fp]) m r m' := by
   refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice] at h, ?_⟩
   intro h
@@ -1246,8 +1246,8 @@ a meaning. -/
 theorem asm_mem_2d_ok :
     let arr2 : QualType := .mk (.array intTy (.fixed 2)) {} none
     let arr22 : QualType := .mk (.array arr2 (.fixed 2)) {} none
-    objSize T #[] arr22.ty = some 16 ∧
-    AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arr22] [.loc (.blk 0 0) []]) := by
+    objSize T #[] #[] arr22.ty = some 16 ∧
+    AsmItemsOK T #[] #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arr22] [.loc (.blk 0 0) []]) := by
   intro arr2 arr22
   refine ⟨rfl, fun it hit => ?_⟩
   simp [asmItems, mkInfo] at hit; subst hit
@@ -1258,8 +1258,8 @@ incomplete array type, has no extent the block may access, so the block
 has no meaning and is refused (stuck). -/
 theorem asm_mem_layout_refused :
     let arrI : QualType := .mk (.array intTy .incomplete) {} none
-    objSize T #[] arrI.ty = none ∧
-    ¬ AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arrI] [.loc (.blk 0 0) []]) := by
+    objSize T #[] #[] arrI.ty = none ∧
+    ¬ AsmItemsOK T #[] #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arrI] [.loc (.blk 0 0) []]) := by
   intro arrI
   refine ⟨rfl, fun h => ?_⟩
   have := (h _ (List.mem_singleton_self _)).2.2 ⟨by decide, .inr ⟨_, _, rfl⟩⟩
@@ -1271,12 +1271,12 @@ is of a GNU zero-length array type, of size 0, so it would be one past
 `x` as readily as an object; the block has no meaning (stuck). -/
 theorem asm_mem_zero_refused :
     let arr0 : QualType := .mk (.array (.mk (.int .char) {} none) (.fixed 0)) {} none
-    objSize T #[] arr0.ty = some 0 ∧
-    ¬ AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arr0] [.loc (.blk 0 4) []]) := by
+    objSize T #[] #[] arr0.ty = some 0 ∧
+    ¬ AsmItemsOK T #[] #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arr0] [.loc (.blk 0 4) []]) := by
   intro arr0
   refine ⟨rfl, fun h => ?_⟩
   obtain ⟨⟨n, hn, hpos⟩, -⟩ := (h _ (List.mem_singleton_self _)).2.2 ⟨by decide, .inr ⟨_, _, rfl⟩⟩
-  have h0 : objSize T #[] arr0.ty = some 0 := rfl
+  have h0 : objSize T #[] #[] arr0.ty = some 0 := rfl
   have := hn.symm.trans h0; cases this; omega
 
 /-- **An input that aliases a write-only memory output keeps its
@@ -1376,7 +1376,7 @@ def atSpec : EnvSpec :=
   { asm := fun _ => { pre := fun _ _ m => ∃ blk, m.blocks 0 = some blk ∧ blk.addr = some 0x1008 } }
 
 /-- The operand of `asm ("" :: "m"(*p))` has a meaning. -/
-theorem inMemOK (p : Ptr) : AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv intTy] [.loc p []]) := by
+theorem inMemOK (p : Ptr) : AsmItemsOK T #[] #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv intTy] [.loc p []]) := by
   intro it hit
   simp [asmItems, mkInfo] at hit; subst hit
   exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h, fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩
@@ -1421,8 +1421,8 @@ theorem asm_pre_placement_operand_ub (log : List Event) (k : Cont) (a : Act) :
       | fresh hb' _ hn =>
         simp only [Mem.commit, Mem.update, ↓reduceIte, Option.some.injEq] at hb'
         subst hb'; simp at hn
-  | outW h => exact absurd h (by decide)
-  | outRW h => exact absurd h (by decide)
+  | outW h => exact absurd h (by vdecide)
+  | outRW h => exact absurd h (by vdecide)
   | outMem h => exact absurd h (by decide)
   | inVal _ h => cases h
 
@@ -1647,7 +1647,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | callUB hp => cases hp
   | callPreUB hp => cases hp
@@ -1691,8 +1691,8 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
       have hz : blk'.addr = none :=
         hpre { blk' with kind := blk'.viewKind, ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hk])
       rw [hz] at this; cases this
-    | outW h => exact absurd h (by decide)
-    | outRW h => exact absurd h (by decide)
+    | outW h => exact absurd h (by vdecide)
+    | outRW h => exact absurd h (by vdecide)
     | outMem h => exact absurd h (by decide)
     | inMem _ h => cases h
 
@@ -1819,7 +1819,7 @@ theorem asm_amb_out_commits (log : List Event) (k : Cont) (a : Act) :
   ⟨_, .asmEnter (rs := [.loc (.amb 0 1 0) []]) (xs := [[]]) rfl rfl
     (fun it hit => by
       simp [asmItems, outInfo, mkInfo, oR] at hit; subst hit
-      exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩)
+      exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by vdecide), fun ⟨h, _⟩ => absurd h (by vdecide)⟩)
     .refl amem_placed
     (.outW (b := 1) (off := 0) rfl rfl rfl rfl rfl resolveAmb .nil)
     (nc_reads (by simp [asmFootprints, asmItems, outInfo, mkInfo, RExpr.touched])) (disj_single _)
@@ -1835,7 +1835,7 @@ theorem asm_amb_mem_out_commits (log : List Event) (k : Cont) (a : Act) :
   ⟨_, .asmEnter (rs := [.loc (.amb 0 1 0) []]) (xs := [[]]) (ws := []) rfl rfl
     (fun it hit => by
       simp [asmItems, memOutInfo, mkInfo, oM] at hit; subst hit
-      exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩)
+      exact ⟨fun h => absurd h (by vdecide), fun ⟨h, _⟩ => absurd h (by vdecide), fun _ => ⟨⟨_, rfl, by vdecide⟩, rfl⟩⟩)
     .refl amem_placed
     (.outMem (p := .amb 0 1 0) (fp := []) (n := 4) (al := 4) (b := 1) (off := 0) (base := 20) rfl rfl rfl rfl rfl
       resolveAmb rfl (by writable_bytes) (.mk (.known rfl rfl rfl) rfl) .nil)
@@ -1878,7 +1878,7 @@ theorem asm_dead_out_not_shared (log : List Event) (k : Cont) (a : Act) :
   refine ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl
     (fun it hit => by
       simp [asmItems, memOutMemInfo, mkInfo, oM] at hit; subst hit
-      exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩)
+      exact ⟨fun h => absurd h (by vdecide), fun ⟨h, _⟩ => absurd h (by vdecide), fun _ => ⟨⟨_, rfl, by vdecide⟩, rfl⟩⟩)
     .refl kmem_placed
     (.outMem (p := .blk 0 0) (fp := []) (n := 8) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl rfl
       (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) rfl (by writable_bytes) (.mk (.known rfl rfl rfl) rfl) .nil)
@@ -1919,7 +1919,7 @@ theorem asm_two_outputs (log : List Event) (k : Cont) (a : Act) :
     (fun it hit => by
       simp [asmItems, xyInfo, mkInfo, oR] at hit
       rcases hit with rfl | rfl <;>
-        exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩)
+        exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by vdecide), fun ⟨h, _⟩ => absurd h (by vdecide)⟩)
     .refl (mem_placed _ _)
     (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl resolveX (.outW (b := 1) (off := 0) rfl rfl rfl rfl rfl resolveY .nil))
     (nc_reads (by simp [asmFootprints, asmItems, xyInfo, mkInfo, RExpr.touched])) ?_
@@ -1947,7 +1947,7 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
     ¬ Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv vIntTy] #[] [none] 0) k a stk mem) l s' := by
   intro h
   have hbad : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0) [])) = rs.map some →
-      ¬ AsmItemsOK T #[] (asmItems outInfo #[lv vIntTy] #[] rs) := by
+      ¬ AsmItemsOK T #[] #[] (asmItems outInfo #[lv vIntTy] #[] rs) := by
     intro rs hh hok
     rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh
     subst hh
@@ -1967,7 +1967,7 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
   | atomicUBSome hp hu => cases hp; cases hu
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp

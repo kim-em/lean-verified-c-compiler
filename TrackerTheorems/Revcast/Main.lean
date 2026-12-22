@@ -152,8 +152,8 @@ theorem main_spec (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (log₀ : List
   have hold : ∀ c, c < m₀.next → M₁.blocks c = m₀.blocks c := hp₁.old
   have hI₁ : MInv L E u m₀.next M₁ := by
     have hc0 : CellAt M₁ m₀.next 4 4 := by
-      simpa using hc₁ 0 (by decide) (mLV_eq u (.inl rfl)) ((mLV_int hT (.inl rfl)).obj.local _)
-    have hc1 : CellAt M₁ (m₀.next + 1) 4 4 := hc₁ 1 (by decide) (mLV_eq u (.inr rfl)) ((mLV_int hT (.inr rfl)).obj.local _)
+      simpa using hc₁ 0 (by decide) (mLV_eq u (.inl rfl)) ((mLV_int hT (.inl rfl)).obj.local _ _)
+    have hc1 : CellAt M₁ (m₀.next + 1) 4 4 := hc₁ 1 (by decide) (mLV_eq u (.inr rfl)) ((mLV_int hT (.inr rfl)).obj.local _ _)
     obtain ⟨blk₁, hb₁, ha₁, hk₁⟩ := hpc₀
     obtain ⟨blk₂, hb₂, ha₂, hk₂⟩ := hrv₀
     exact {

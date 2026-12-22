@@ -189,7 +189,7 @@ theorem sub_varr1 : Sub (obj (.mk (.array intTy (.fixed 2)) { volatile := true }
 
 /-- The initialisation rules' `subobject` finds `p.b[1]` at offset 8, and
 so it is a `Sub` subobject there. -/
-theorem subobject_p_b1 : subobject T cs OP.type [.member 0 1, .element 1] = some (8, cIntTy) := by
+theorem subobject_p_b1 : subobject T cs #[] OP.type [.member 0 1, .element 1] = some (8, cIntTy) := by
   decide +kernel
 
 theorem sub_p_b1' : ∃ q, Sub OP 12 [.member 0 1, .element 1] 8 cIntTy q :=
@@ -199,7 +199,7 @@ def OQ2 : ObjType := obj (.mk (.array (.mk (.composite 3) {} none) (.fixed 2)) {
 
 /-- The initialisation rules' `bfSubobject` finds `q[1].b` of `struct Q
 q[2]` in the structure at offset 8, with `b`'s layout. -/
-theorem bfSubobject_q1b : bfSubobject T cs OQ2.type [.element 1, .member 3 1] = some (8, bfQ) := by
+theorem bfSubobject_q1b : bfSubobject T cs #[] OQ2.type [.element 1, .member 3 1] = some (8, bfQ) := by
   decide +kernel
 
 /-- So `b` is a bit-field member of the `Sub` structure `q[1]` at offset 8. -/

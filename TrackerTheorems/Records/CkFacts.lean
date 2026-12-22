@@ -223,15 +223,15 @@ theorem ckLV_b_ptr (hT : L.target = Target.x86_64_linux) : PtrVar L.target (ckLV
 theorem ckLV_r_ptr (hT : L.target = Target.x86_64_linux) : PtrVar L.target (ckLV "r") := by
   rw [hT]; exact PtrVar.x86 rfl (by intro _ _ _ h; cases h) rfl
 
-theorem access_tI (hT : L.target = Target.x86_64_linux) : accessOf L.target tI = some (.int 4 true, 4) := by
+theorem access_tI {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tI = some (.int 4 true, 4) := by
   rw [hT]; rfl
-theorem access_tU (hT : L.target = Target.x86_64_linux) : accessOf L.target tU = some (.int 4 false, 4) := by
+theorem access_tU {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tU = some (.int 4 false, 4) := by
   rw [hT]; rfl
-theorem access_tcU (hT : L.target = Target.x86_64_linux) : accessOf L.target tcU = some (.int 4 false, 4) := by
+theorem access_tcU {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tcU = some (.int 4 false, 4) := by
   rw [hT]; rfl
-theorem access_tPcR (hT : L.target = Target.x86_64_linux) : accessOf L.target tPcR = some (.ptr, 8) := by
+theorem access_tPcR {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tPcR = some (.ptr, 8) := by
   rw [hT]; rfl
-theorem access_tPcUC (hT : L.target = Target.x86_64_linux) : accessOf L.target tPcUC = some (.ptr, 8) := by
+theorem access_tPcUC {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tPcUC = some (.ptr, 8) := by
   rw [hT]; rfl
 
 theorem convInt_uint (hT : L.target = Target.x86_64_linux) {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 32) :
@@ -258,7 +258,7 @@ theorem pureVal_opU {o : ArithOp} {a b : Ast.Expr} {l : SrcPos} {x y : Int} (ha 
 
 theorem pureVal_rdInt {x : String} {t : QualType} {l₁ l₂ : SrcPos} {bx : BlockId} {n : Nat} {s : Bool} {al : Nat}
     {v : Int} (ht : intTy t = true) (hd : declVol X (.local x) = false) (hb : refBlock X (.local x) = some bx)
-    (ha : accessOf X.L.target t = some (.int n s, al)) (hc : cellVal m bx n s al = some v) :
+    (ha : accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)) (hc : cellVal m bx n s al = some v) :
     pureVal X m (rdV x t l₁ l₂) = some v := by
   simp only [pureVal]; rw [readVal_eq ht hd hb ha, hc]
 end

@@ -110,10 +110,10 @@ theorem exec_initPtrCall {Q : State → Prop} {x : String} {k : Cont} {stk : Lis
     (hbg : refBlock ⟨L, a⟩ rg = some bg) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (h : ∀ M, Keeps m₀ M → MemOK M → Exec L E log Q (.stmt .null k a stk (storePtrMem M b 0 q))) :
     Exec L E log Q (.stmt (.init x #[.store #[] (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)]) k a stk m₀) := by
-  refine exec_initEnter hb hlv hpv.not_comp (hpv.no_bf _) ((exec_callV notAsm_init hs hI hok₀ hbg hv).bind ?_)
+  refine exec_initEnter hb hlv hpv.not_comp (hpv.no_bf _ _) ((exec_callV notAsm_init hs hI hok₀ hbg hv).bind ?_)
   rintro _ ⟨M, fp, hk', hok, rfl⟩
   obtain ⟨blk, hblk, hcok⟩ := hcb
-  exact exec_initValPtr hpv.not_comp hpv.access hpv.not_vol
+  exact exec_initValPtr hpv.not_comp (hpv.access _) hpv.not_vol
     ⟨blk, by rw [hk'.old b hbl]; exact hblk, readOK_of_cellOK hcok⟩ (h M hk' hok)
 end
 

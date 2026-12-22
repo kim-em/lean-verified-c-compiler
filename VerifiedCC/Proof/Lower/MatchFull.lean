@@ -107,7 +107,7 @@ inductive FullRAt (fl : Bool) (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprC
   remaining initialisation steps, in the same slot (`LowIs`), and the
   continuation. -/
   | init {X b off ty k s t al v n co addr n₁ ty₀ rest n₂ sts n₃ L B} : G.slot s = some b →
-      styOf? X.E.T ty.ty fl = some t → C.alignOf X.E.T ty.ty = some al → OffR (.slot s) off n co addr n₁ →
+      styOf? X.E.T ty.ty fl = some t → C.alignOf X.E.T X.E.P.enums ty.ty = some al → OffR (.slot s) off n co addr n₁ →
       LowIsAt fl X s ty₀ rest n₂ sts n₃ → LowKAt fl X k L B → initTy fl ty = true →
       FullRAt fl G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
         (co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) B
@@ -236,7 +236,7 @@ theorem full_ret {e : C.RExpr} {r : AExpr} {k : C.Cont} {v : C.Val} (hcu : CU L 
 subobject is C's initialisation of it with the value. -/
 theorem full_init {e : C.RExpr} {t : Sty} {v : Expr t} {k : C.Cont} {b : C.BlockId} {off : Nat}
     {ty : QualType} {al : Nat} {x : C.Val} {m' : C.Mem} (hcu : CU L a G ρ e m (some ⟨t, v⟩))
-    (hacc : C.accessOf L.target ty = some (Cfg.chunkOf t, al)) (hnv : ty.quals.volatile = false)
+    (hacc : C.accessOf L.target (L.enums a.unit) ty = some (Cfg.chunkOf t, al)) (hnv : ty.quals.volatile = false)
     (hv : v.eval G ρ = some x) (hst : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') :
     Plus (C.openLTS L E) (.expr e (.init b off ty) k a stk m, log) [] (.stmt .null k a stk m', log) ∨
       SilentBad (C.openLTS L E) (.expr e (.init b off ty) k a stk m, log) :=

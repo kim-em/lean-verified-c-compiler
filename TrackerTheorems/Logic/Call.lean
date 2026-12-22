@@ -44,7 +44,7 @@ theorem CallAt.notRed (h : CallAt r) {X : Ctx} {x m'} : ¬ Red X r m x m' := by
   intro hr
   cases hr <;> simp_all [storeLhs, compoundLhs, liftThrough, vmStride]
 
-theorem CallAt.notSlice (h : CallAt r) : ¬ RedInSlice L.target r := by
+theorem CallAt.notSlice (h : CallAt r) : ¬ RedInSlice L.target (L.enums a.unit) r := by
   obtain ⟨_, _, _, _, _, _, rfl⟩ := h
   simp [RedInSlice, NodeInSlice]
 
@@ -54,10 +54,10 @@ theorem CallAt.notUB (h : CallAt r) {X : Ctx} : ¬ RedUB X r m := by
     | (simp_all [accessed, bfAccessed, vaAccessed, RedInSlice, NodeInSlice, NullptrRedex, compoundLhs]; done)
     | (rename_i hbf _ _; cases hbf; done)
 
-theorem CallAt.notVol (h : CallAt r) {m₀ ev r' m'} : ¬ VolStep L r m₀ ev r' m' := by
+theorem CallAt.notVol (h : CallAt r) {a m₀ ev r' m'} : ¬ VolStep L a r m₀ ev r' m' := by
   obtain ⟨_, _, _, _, _, _, rfl⟩ := h; intro hv; cases hv
 
-theorem CallAt.notVolRedex (h : CallAt r) : ¬ VolRedex L.target r := by
+theorem CallAt.notVolRedex (h : CallAt r) : ¬ VolRedex L.target (L.enums a.unit) r := by
   obtain ⟨_, _, _, _, _, _, rfl⟩ := h; simp [VolRedex]
 
 theorem CallAt.notAtomic (h : CallAt r) {Y m₀ acc r' m'} : ¬ AtomicStep Y r m₀ acc r' m' := by
@@ -66,20 +66,20 @@ theorem CallAt.notAtomic (h : CallAt r) {Y m₀ acc r' m'} : ¬ AtomicStep Y r m
 theorem CallAt.notAtomicVol (h : CallAt r) {a' m₀ ev r' m'} : ¬ AtomicVolStep L a' r m₀ ev r' m' := by
   obtain ⟨_, _, _, _, _, _, rfl⟩ := h; intro hv; cases hv
 
-theorem CallAt.notAtomicRedex (h : CallAt r) : ¬ AtomicRedex L.target r := by
+theorem CallAt.notAtomicRedex (h : CallAt r) : ¬ AtomicRedex L.target (L.enums a.unit) r := by
   obtain ⟨_, _, _, _, _, _, rfl⟩ := h; simp [AtomicRedex, AtomicNodeIn]
 
 theorem CallAt.notAtomicUBSome (h : CallAt r) {Y m₀} : ¬ AtomicUBSome Y r m₀ := by
   obtain ⟨_, _, _, _, _, _, rfl⟩ := h; intro hv; cases hv
 
 theorem CallAt.notAgg (h : CallAt r) {n ty kids} (he : r = .op n ty kids) :
-    ¬ AggNodeIn L.target (L.comps a.unit) n ty kids := by
+    ¬ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids := by
   obtain ⟨_, _, _, _, _, _, rfl⟩ := h; cases he; simp [AggNodeIn]
 
-theorem CallAt.notVolRMW (h : CallAt r) {T P m₀ evs r' m'} : ¬ VolRMW T P r m₀ evs r' m' := by
+theorem CallAt.notVolRMW {es : Array LeanCFrontend.Ast.EnumInfo} (h : CallAt r) {T P m₀ evs r' m'} : ¬ VolRMW T es P r m₀ evs r' m' := by
   obtain ⟨_, _, _, _, _, _, rfl⟩ := h; intro hv; cases hv
 
-theorem CallAt.notVolRMWRedex (h : CallAt r) : ¬ VolRMWRedex L.target r := by
+theorem CallAt.notVolRMWRedex (h : CallAt r) : ¬ VolRMWRedex L.target (L.enums a.unit) r := by
   obtain ⟨_, _, _, _, _, _, rfl⟩ := h; simp [VolRMWRedex]
 
 
@@ -87,28 +87,28 @@ theorem CallNode.notBuiltin (h : CallNode r) : r.isBuiltin = false :=
   h.toAt.notBuiltin
 theorem CallNode.notRed (h : CallNode r) {X : Ctx} {x m'} : ¬ Red X r m x m' :=
   h.toAt.notRed
-theorem CallNode.notSlice (h : CallNode r) : ¬ RedInSlice L.target r :=
+theorem CallNode.notSlice (h : CallNode r) : ¬ RedInSlice L.target (L.enums a.unit) r :=
   h.toAt.notSlice
 theorem CallNode.notUB (h : CallNode r) {X : Ctx} : ¬ RedUB X r m :=
   h.toAt.notUB
-theorem CallNode.notVol (h : CallNode r) {m₀ ev r' m'} : ¬ VolStep L r m₀ ev r' m' :=
+theorem CallNode.notVol (h : CallNode r) {a m₀ ev r' m'} : ¬ VolStep L a r m₀ ev r' m' :=
   h.toAt.notVol
-theorem CallNode.notVolRedex (h : CallNode r) : ¬ VolRedex L.target r :=
+theorem CallNode.notVolRedex (h : CallNode r) : ¬ VolRedex L.target (L.enums a.unit) r :=
   h.toAt.notVolRedex
 theorem CallNode.notAtomic (h : CallNode r) {Y m₀ acc r' m'} : ¬ AtomicStep Y r m₀ acc r' m' :=
   h.toAt.notAtomic
 theorem CallNode.notAtomicVol (h : CallNode r) {a' m₀ ev r' m'} : ¬ AtomicVolStep L a' r m₀ ev r' m' :=
   h.toAt.notAtomicVol
-theorem CallNode.notAtomicRedex (h : CallNode r) : ¬ AtomicRedex L.target r :=
+theorem CallNode.notAtomicRedex (h : CallNode r) : ¬ AtomicRedex L.target (L.enums a.unit) r :=
   h.toAt.notAtomicRedex
 theorem CallNode.notAtomicUBSome (h : CallNode r) {Y m₀} : ¬ AtomicUBSome Y r m₀ :=
   h.toAt.notAtomicUBSome
 theorem CallNode.notAgg (h : CallNode r) {n ty kids} (he : r = .op n ty kids) :
-    ¬ AggNodeIn L.target (L.comps a.unit) n ty kids :=
+    ¬ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids :=
   h.toAt.notAgg he
-theorem CallNode.notVolRMW (h : CallNode r) {T P m₀ evs r' m'} : ¬ VolRMW T P r m₀ evs r' m' :=
+theorem CallNode.notVolRMW {es : Array LeanCFrontend.Ast.EnumInfo} (h : CallNode r) {T P m₀ evs r' m'} : ¬ VolRMW T es P r m₀ evs r' m' :=
   h.toAt.notVolRMW
-theorem CallNode.notVolRMWRedex (h : CallNode r) : ¬ VolRMWRedex L.target r :=
+theorem CallNode.notVolRMWRedex (h : CallNode r) : ¬ VolRMWRedex L.target (L.enums a.unit) r :=
   h.toAt.notVolRMWRedex
 
 end
@@ -165,17 +165,17 @@ theorem step_callsA {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r
   case exprConflictUB => exact hnc ‹ExprConflict _›
   case exprUB =>
     rcases hp _ _ _ ‹Plug _ _ _ _› with hi | hcn
-    · exact ‹¬ ∃ _ _, _› (hi.slice ‹RedInSlice _ _›)
-    · exact hcn.notSlice ‹RedInSlice _ _›
+    · exact ‹¬ ∃ _ _, _› (hi.slice ‹RedInSlice _ _ _›)
+    · exact hcn.notSlice ‹RedInSlice _ _ _›
   case exprUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notUB ‹RedUB _ _ _›) (·.notUB ‹RedUB _ _ _›)
-  case vol => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVol _ _ _ _ ‹VolStep _ _ _ _ _ _›) (·.notVol ‹VolStep _ _ _ _ _ _›)
-  case volUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVolRedex ‹VolRedex _ _›) (·.notVolRedex ‹VolRedex _ _›)
+  case vol => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVol _ _ _ _ ‹VolStep _ _ _ _ _ _ _›) (·.notVol ‹VolStep _ _ _ _ _ _ _›)
+  case volUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVolRedex ‹VolRedex _ _ _›) (·.notVolRedex ‹VolRedex _ _ _›)
   case atomic => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).elim (·.notAtomic _ _ _ _ _ ‹AtomicStep _ _ _ _ _ _›) (·.notAtomic ‹AtomicStep _ _ _ _ _ _›)
   case atomicVol => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).elim (·.notAtomicVol _ _ _ _ _ ‹AtomicVolStep _ _ _ _ _ _ _›) (·.notAtomicVol ‹AtomicVolStep _ _ _ _ _ _ _›)
-  case atomicUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _›) (·.notAtomicRedex ‹AtomicRedex _ _›)
-  case atomicVolUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _›) (·.notAtomicRedex ‹AtomicRedex _ _›)
+  case atomicUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _ _›) (·.notAtomicRedex ‹AtomicRedex _ _ _›)
+  case atomicVolUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _ _›) (·.notAtomicRedex ‹AtomicRedex _ _ _›)
   case atomicUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicUBSome _ _ ‹AtomicUBSome _ _ _›) (·.notAtomicUBSome ‹AtomicUBSome _ _ _›)
-  case exprAggUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAgg _ _ _ rfl ‹AggNodeIn _ _ _ _ _›) (·.notAgg rfl ‹AggNodeIn _ _ _ _ _›)
+  case exprAggUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAgg _ _ _ rfl ‹AggNodeIn _ _ _ _ _ _›) (·.notAgg rfl ‹AggNodeIn _ _ _ _ _ _›)
   case stmtExprS =>
     rcases hp _ _ _ ‹Plug _ _ _ _› with hi | ⟨_, _, _, _, _, _, he⟩
     · exact hi.notStmtExpr _ _ _ _ _ _ rfl
@@ -184,9 +184,9 @@ theorem step_callsA {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r
     rcases hp _ _ _ ‹Plug _ _ _ _› with hi | ⟨_, _, _, _, _, _, he⟩
     · exact hi.notStmtExpr _ _ _ _ _ _ rfl
     · cases he
-  case volRMW => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _›)
-  case volRMWReadConflictUB => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _›)
-  case volRMWUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVolRMWRedex ‹VolRMWRedex _ _›) (·.notVolRMWRedex ‹VolRMWRedex _ _›)
+  case volRMW => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _ _›)
+  case volRMWReadConflictUB => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _ _›)
+  case volRMWUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVolRMWRedex ‹VolRMWRedex _ _ _›) (·.notVolRMWRedex ‹VolRMWRedex _ _ _›)
 /-- **The steps of an expression whose every redex is inert or a call**:
 an ordinary `Red` step at an inert redex, or a call (`CallStep`). The
 premise `hcs` gives, for a ready call node, a `CallStep` of the whole
@@ -246,8 +246,8 @@ abbrev paramAlloc (L : Linked) (a : Act) (m : Mem) (p : Param) (n : Nat) : Mem �
 argument converted to the parameter's type. -/
 theorem bindParams_one {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int} {a' : Act} {m' : Mem}
     {bs : List BlockId} {sz n : Nat} {sg : Bool} {al : Nat}
-    (h : BindParams L a m [p] [.int v] a' m' bs) (hsz : sizeOf L.target p.var.type.ty = some sz)
-    (hacc : accessOf L.target p.var.type = some (.int n sg, al))
+    (h : BindParams L a m [p] [.int v] a' m' bs) (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz)
+    (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.int n sg, al))
     (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
     (hcell : CellAt (paramAlloc L a m p sz).1 m.next n al) :
     bs = [m.next] ∧ a' = a.bind p.var.name m.next ∧ m' = storeMem (paramAlloc L a m p sz).1 m.next n x := by
@@ -262,8 +262,8 @@ theorem bindParams_one {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int} 
 
 /-- The parameter binding of `bindParams_one` exists, given a placement. -/
 theorem bindParams_one_exists {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int}
-    {sz n : Nat} {sg : Bool} {al : Nat} (hsz : sizeOf L.target p.var.type.ty = some sz)
-    (hacc : accessOf L.target p.var.type = some (.int n sg, al))
+    {sz n : Nat} {sg : Bool} {al : Nat} (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz)
+    (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.int n sg, al))
     (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
     (hcell : CellAt (paramAlloc L a m p sz).1 m.next n al)
     (hpl : ∃ pl, Mem.Consistent (paramAlloc L a m p sz).1 pl) :

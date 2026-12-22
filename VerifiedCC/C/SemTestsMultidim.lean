@@ -81,11 +81,11 @@ alignment): `int [2][3]` is 24 bytes aligned to 4, `int [2][2][2]` 32,
 array of rows of unknown length (`int [2][]`) and an incomplete array of
 rows have no size. -/
 theorem layout :
-    objSize T #[] mat.ty = some 24 ∧ objAlign T #[] mat.ty = some 4 ∧ objSize T #[] row3.ty = some 12 ∧
-      objSize T #[] cube.ty = some 32 ∧ objAlign T #[] cube.ty = some 4 ∧
-      objSize T #[] lmat.ty = some 48 ∧ objAlign T #[] lmat.ty = some 8 ∧
-      objSize T cs smat.ty = some 32 ∧ objAlign T cs smat.ty = some 4 ∧
-      objSize T #[] incMat.ty = none ∧ objSize T #[] badMat.ty = none ∧ objAlign T #[] badMat.ty = none := by
+    objSize T #[] #[] mat.ty = some 24 ∧ objAlign T #[] #[] mat.ty = some 4 ∧ objSize T #[] #[] row3.ty = some 12 ∧
+      objSize T #[] #[] cube.ty = some 32 ∧ objAlign T #[] #[] cube.ty = some 4 ∧
+      objSize T #[] #[] lmat.ty = some 48 ∧ objAlign T #[] #[] lmat.ty = some 8 ∧
+      objSize T cs #[] smat.ty = some 32 ∧ objAlign T cs #[] smat.ty = some 4 ∧
+      objSize T #[] #[] incMat.ty = none ∧ objSize T #[] #[] badMat.ty = none ∧ objAlign T #[] #[] badMat.ty = none := by
   decide
 
 /-- **The extent `arrayExtent` gives an array type**: the whole of `int
@@ -105,12 +105,12 @@ element `j` of row `i`, `3 * i + j` elements in): the path `[1][2]` of
 name nothing. The path `[1][1][0]` of `int [2][2][2]` is at 24, and
 `[1][0].x` of `struct S [2][2]` at 20. -/
 theorem paths :
-    subobject T #[] mat [.element 1, .element 2] = some (20, intTy) ∧
-      subobject T #[] mat [.element 1] = some (12, row3) ∧
-      subobject T #[] mat [.element 0, .element 3] = none ∧ subobject T #[] mat [.element 2] = none ∧
-      subobject T #[] mat [.element 1, .element 2, .element 0] = none ∧
-      subobject T #[] cube [.element 1, .element 1, .element 0] = some (24, intTy) ∧
-      subobject T cs smat [.element 1, .element 0, .member 0 1] = some (20, intTy) :=
+    subobject T #[] #[] mat [.element 1, .element 2] = some (20, intTy) ∧
+      subobject T #[] #[] mat [.element 1] = some (12, row3) ∧
+      subobject T #[] #[] mat [.element 0, .element 3] = none ∧ subobject T #[] #[] mat [.element 2] = none ∧
+      subobject T #[] #[] mat [.element 1, .element 2, .element 0] = none ∧
+      subobject T #[] #[] cube [.element 1, .element 1, .element 0] = some (24, intTy) ∧
+      subobject T cs #[] smat [.element 1, .element 0, .member 0 1] = some (20, intTy) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **`const` at any depth** (C11 6.7.3p9: an array's qualifiers are its
@@ -166,7 +166,7 @@ theorem init_agg_whole_matrix (E : EnvSpec) (steps : Array InitStep) (hne : step
     · simp [hw] at hco
   | initAgg hb hl _ _ hn hblk _ _ =>
     rw [hlv] at hl; cases hl
-    have e : objSize LS.target (LS.comps sAct.unit) sLv.type.ty = some 32 := rfl
+    have e : objSize LS.target (LS.comps sAct.unit) (LS.enums sAct.unit) sLv.type.ty = some 32 := rfl
     rw [e] at hn; cases hn
     simp only [sAct, ↓reduceIte, Option.some.injEq] at hb; subst hb
     simp only [sMem, mem1, ↓reduceIte, Option.some.injEq] at hblk; subst hblk
@@ -181,7 +181,7 @@ def actM : Act := Act.start 0 (fd "f" .external .external none) bodyM
 
 /-- The 24-byte block of `a`, at least 16-aligned (System V AMD64 ABI
 §3.1.2: a local array of at least 16 bytes). -/
-theorem localAlign_mat : localAlign T #[] lvA = 16 := rfl
+theorem localAlign_mat : localAlign T #[] #[] lvA = 16 := rfl
 
 /-- The memory after `a`'s allocation. -/
 def mA : Mem := (Mem.empty.alloc 24 16 (L2.declTy actM.unit lvA.type) (.object true) .unit false).1
@@ -643,8 +643,8 @@ theorem init_slots_split (E : EnvSpec) (k : Cont) (m : Mem) (e : Ast.Expr) (v : 
 
 /-- The elements the split reaches are the volatile `int`s at 16 and 20. -/
 theorem split_elements :
-    subobject T #[] vcube [.element 1, .element 0, .element 0] = some (16, vintTy) ∧
-      subobject T #[] vcube [.element 1, .element 0, .element 1] = some (20, vintTy) := ⟨rfl, rfl⟩
+    subobject T #[] #[] vcube [.element 1, .element 0, .element 0] = some (16, vintTy) ∧
+      subobject T #[] #[] vcube [.element 1, .element 0, .element 1] = some (20, vintTy) := ⟨rfl, rfl⟩
 
 /-- The steps after both splits. -/
 def splitSteps : List InitStep :=
@@ -685,7 +685,7 @@ theorem split_vol_order (E : EnvSpec) (k : Cont) (ev : Event) (s' : State)
   unfold splitSteps at h
   cases h with
   | initZeroVol hsub _ _ _ hb _ _ hw hrev _ =>
-    have e : subobject L2.target (L2.comps actA0.unit) vcube [.element 1, .element 0, .element 0] =
+    have e : subobject L2.target (L2.comps actA0.unit) (L2.enums actA0.unit) vcube [.element 1, .element 0, .element 0] =
       some (16, vintTy) := rfl
     rw [e] at hsub; cases hsub
     cases hw
@@ -785,7 +785,7 @@ def initOffsets (src x : String) : Except String (List String) :=
       match b.locals.toList.find? (fun (l : LocalVar) => l.name == x), (inits b.body).find? (·.1 == x) with
       | some lv, some (_, steps) => .ok (steps.map fun st =>
           let path := match st with | .store p _ | .zero p | .string p _ _ => p
-          s!"{stepStr st}@" ++ match subobject T p.composites lv.type path.toList with
+          s!"{stepStr st}@" ++ match subobject T p.composites p.enums lv.type path.toList with
             | some (o, t) => s!"{o}:{qtStr t}" ++ (if hasVolatile t then " (volatile part)" else "")
             | none => "none")
       | _, _ => .error s!"no {x}"
@@ -846,10 +846,10 @@ theorem frontend_static : True := by
     | .error ids => throwError m!"rejected: {ids}"
     | .ok p =>
       let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
-      let sizes := p.globals.toList.map fun (g : GlobalVar) => (objSize T p.composites g.type.ty).getD 0
+      let sizes := p.globals.toList.map fun (g : GlobalVar) => (objSize T p.composites p.enums g.type.ty).getD 0
       expectEq sizes [24, 16, 24]
       let lens := p.globals.toList.map fun (g : GlobalVar) =>
-        ((initBytes L 0 g ((objSize T p.composites g.type.ty).getD 0)).map List.length).getD 0
+        ((initBytes L 0 g ((objSize T p.composites p.enums g.type.ty).getD 0)).map List.length).getD 0
       expectEq lens [24, 16, 24]
       let gBytes := p.globals.toList.head?.bind fun (g : GlobalVar) => initBytes L 0 g 24
       expectEq (gBytes.map fun bs => bs.map fun | .int v => v.toNat | _ => 999)

@@ -204,15 +204,15 @@ no member misaligned), a flexible
 array member, an alignment above 16, a misaligned member (8) or a
 `const` one (9), and holding no structure that is not (10, 14), are in
 the slice. -/
-theorem comp_ok : Slice.compOk cs 0 = true ∧ Slice.compOk cs 1 = false ∧ Slice.compOk cs 2 = false ∧
-    Slice.compOk cs 3 = false ∧ Slice.compOk cs 4 = false ∧ Slice.compOk cs 6 = false ∧
-    Slice.compOk cs 7 = true ∧ Slice.compOk cs 15 = false ∧ Slice.compOk cs 99 = false := by
+theorem comp_ok : Slice.compOk cs #[] 0 = true ∧ Slice.compOk cs #[] 1 = false ∧ Slice.compOk cs #[] 2 = false ∧
+    Slice.compOk cs #[] 3 = false ∧ Slice.compOk cs #[] 4 = false ∧ Slice.compOk cs #[] 6 = false ∧
+    Slice.compOk cs #[] 7 = true ∧ Slice.compOk cs #[] 15 = false ∧ Slice.compOk cs #[] 99 = false := by
   decide +kernel
 
 /-- A member with its own `packed` attribute, misaligned for its type,
 puts its structure outside the slice (`Slice.memberOk`). -/
-theorem comp_member_misaligned : Slice.compOk cs 8 = false ∧
-    Slice.compOk #[comp #[{ name := some "i", type := intTy, offset := 1, align := 4 }] 8 4] 0 = false := by
+theorem comp_member_misaligned : Slice.compOk cs #[] 8 = false ∧
+    Slice.compOk #[comp #[{ name := some "i", type := intTy, offset := 1, align := 4 }] 8 4] #[] 0 = false := by
   decide +kernel
 
 /-- `int [n][n]`. -/
@@ -224,16 +224,16 @@ offset 1 (its own `packed` attribute) is misaligned; `int a[2][2]` at
 offset 4 is not. -/
 theorem comp_member_nested_array :
     Slice.compOk #[comp #[{ name := some "c", type := charTy, offset := 0, align := 1 },
-      { name := some "a", type := int2Ty 1, offset := 1, align := 1 }] 5 1] 0 = false ∧
-    Slice.compOk #[comp #[mem 0, { name := some "a", type := int2Ty 2, offset := 4, align := 4 }] 20 4] 0 = true := by
+      { name := some "a", type := int2Ty 1, offset := 1, align := 1 }] 5 1] #[] 0 = false ∧
+    Slice.compOk #[comp #[mem 0, { name := some "a", type := int2Ty 2, offset := 4, align := 4 }] 20 4] #[] 0 = true := by
   decide +kernel
 
 /-- So does a `const` member, at any depth. -/
-theorem comp_const_member : Slice.compOk cs 9 = false ∧ Slice.compOk cs 14 = false := by decide +kernel
+theorem comp_const_member : Slice.compOk cs #[] 9 = false ∧ Slice.compOk cs #[] 14 = false := by decide +kernel
 
 /-- A structure holding one outside the slice is outside it (`deepAll`),
 one holding one inside it is in. -/
-theorem comp_deep : Slice.compOk cs 10 = false ∧ Slice.compOk cs 13 = true := by decide +kernel
+theorem comp_deep : Slice.compOk cs #[] 10 = false ∧ Slice.compOk cs #[] 13 = true := by decide +kernel
 
 /-- `int (*)(enum e)`. -/
 def fpEnum : QualType :=
@@ -243,9 +243,9 @@ def fpEnum : QualType :=
 divisible offset) is outside the slice; a member of an enumerated type
 or a pointer to a function taking one too. -/
 theorem comp_member_align_enum :
-    Slice.compOk #[comp #[{ name := some "x", type := intTy, offset := 8, align := 8 }] 16 8] 0 = false ∧
-      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] 0 = false ∧
-      Slice.compOk #[comp #[{ name := some "f", type := fpEnum, offset := 0, align := 8 }] 8 8] 0 = false := by
+    Slice.compOk #[comp #[{ name := some "x", type := intTy, offset := 8, align := 8 }] 16 8] #[] 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] #[] 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "f", type := fpEnum, offset := 0, align := 8 }] 8 8] #[] 0 = false := by
   decide +kernel
 
 /-- Entry `i` of `chain`: 0 a structure of one `int`, and each further
@@ -261,7 +261,7 @@ def chain (n : Nat) : Array Composite :=
 /-- The deep check visits each entry once (`Slice.deepAllGo`), so a
 table of shared entries, with `2 ^ 39` paths to its first entry, is
 checked in time linear in its size. -/
-theorem comp_shared_linear : Slice.compOk (chain 40) 39 = true ∧ Slice.reachAll (chain 40) Slice.linkFree [39] = true ∧
+theorem comp_shared_linear : Slice.compOk (chain 40) #[] 39 = true ∧ Slice.reachAll (chain 40) Slice.linkFree [39] = true ∧
     Slice.reachAll (chain 40) (fun d => !d.isUnion) [39] = false := by
   decide +kernel
 
@@ -282,8 +282,8 @@ structure outside the slice (`Slice.memberOk`). -/
 def vintTy : QualType := .mk (.int .int) { volatile := true } none
 
 theorem comp_volatile_member :
-    Slice.compOk #[comp #[{ name := some "v", type := vintTy, offset := 0, align := 4 }] 4 4] 0 = false ∧
-      Slice.compOk #[comp #[{ name := some "a", type := .mk (.array vintTy (.fixed 2)) {} none, offset := 0, align := 4 }] 8 4] 0
+    Slice.compOk #[comp #[{ name := some "v", type := vintTy, offset := 0, align := 4 }] 4 4] #[] 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "a", type := .mk (.array vintTy (.fixed 2)) {} none, offset := 0, align := 4 }] 8 4] #[] 0
         = false := by
   decide +kernel
 
@@ -293,10 +293,10 @@ def boolTy : QualType := .mk (.int .bool) {} none
 /-- A `_Bool` member, or an array of `_Bool` as a member, is refused
 (`Slice.memberOk`, `CType.boolHeld`); a pointer to `_Bool` is not. -/
 theorem comp_bool_member :
-    Slice.compOk #[comp #[{ name := some "b", type := boolTy, offset := 0, align := 1 }] 1 1] 0 = false ∧
-      Slice.compOk #[comp #[{ name := some "a", type := .mk (.array boolTy (.fixed 2)) {} none, offset := 0, align := 1 }] 2 1] 0
+    Slice.compOk #[comp #[{ name := some "b", type := boolTy, offset := 0, align := 1 }] 1 1] #[] 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "a", type := .mk (.array boolTy (.fixed 2)) {} none, offset := 0, align := 1 }] 2 1] #[] 0
         = false ∧
-      Slice.compOk #[comp #[{ name := some "p", type := .mk (.pointer boolTy) {} none, offset := 0, align := 8 }] 8 8] 0
+      Slice.compOk #[comp #[{ name := some "p", type := .mk (.pointer boolTy) {} none, offset := 0, align := 8 }] 8 8] #[] 0
         = true := by
   decide +kernel
 
@@ -307,10 +307,10 @@ def atomicInt : CType := .atomic (.int .int) 4 4
 def memOf (t : CType) (al : Nat) : Member := { name := some "x", type := .mk t {} none, offset := 0, align := al }
 
 theorem comp_unmodelled_member :
-    Slice.compOk #[comp #[memOf atomicInt 4] 4 4] 0 = false ∧
-      Slice.compOk #[comp #[memOf (.complex .float) 4] 8 4] 0 = false ∧
-      Slice.compOk #[comp #[memOf (.pointer (.mk atomicInt {} none)) 8] 8 8] 0 = false ∧
-      Slice.compOk #[comp #[memOf (.pointer (.mk (.int .int) {} none)) 8] 8 8] 0 = true := by
+    Slice.compOk #[comp #[memOf atomicInt 4] 4 4] #[] 0 = false ∧
+      Slice.compOk #[comp #[memOf (.complex .float) 4] 8 4] #[] 0 = false ∧
+      Slice.compOk #[comp #[memOf (.pointer (.mk atomicInt {} none)) 8] 8 8] #[] 0 = false ∧
+      Slice.compOk #[comp #[memOf (.pointer (.mk (.int .int) {} none)) 8] 8 8] #[] 0 = true := by
   decide +kernel
 
 -- From source: a `_Bool` member, in a structure and in a union.
@@ -320,9 +320,9 @@ theorem comp_unmodelled_member :
 /-- Pointer arithmetic on a pointer to a structure needs the structure
 in the slice (`Slice.checkPtrComp`). -/
 theorem ptr_comp :
-    (Slice.checkPtrComp cs pos0 (.mk (.var (.local "p")) (.mk (.pointer (compTy 0)) {} none) .lvalue pos0)).rejections.isEmpty
+    (Slice.checkPtrComp cs #[] pos0 (.mk (.var (.local "p")) (.mk (.pointer (compTy 0)) {} none) .lvalue pos0)).rejections.isEmpty
       = true ∧
-    (Slice.checkPtrComp cs pos0 (.mk (.var (.local "p")) (.mk (.pointer (compTy 4)) {} none) .lvalue pos0)).rejections.isEmpty
+    (Slice.checkPtrComp cs #[] pos0 (.mk (.var (.local "p")) (.mk (.pointer (compTy 4)) {} none) .lvalue pos0)).rejections.isEmpty
       = false := by
   decide +kernel
 
@@ -337,16 +337,16 @@ def volComp : Composite :=
 (`Slice.compInitStep`: the subobject's type is not of the slice), of
 the other member accepted. -/
 theorem init_dest :
-    (Slice.compInitStep #[volComp] #[] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false ∧
-      (Slice.compInitStep #[volComp] #[] pos0 (compTy 0) (.store #[.member 0 1] default)).rejections.isEmpty = true := by
+    (Slice.compInitStep #[volComp] #[] #[] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false ∧
+      (Slice.compInitStep #[volComp] #[] #[] pos0 (compTy 0) (.store #[.member 0 1] default)).rejections.isEmpty = true := by
   decide +kernel
 
 /-- The initialisers of an object whose type is outside the slice
 (`__int128`) are not refused: the object is, for its type
 (`Slice.checkObjTy`), and only for it. -/
 theorem init_dest_bad_object :
-    (Slice.compInitStep #[] #[] pos0 (.mk (.int .int128) {} none) (.store #[] default)).rejections.isEmpty = true ∧
-      (Slice.compInitStep #[volComp] #[] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false := by
+    (Slice.compInitStep #[] #[] #[] pos0 (.mk (.int .int128) {} none) (.store #[] default)).rejections.isEmpty = true ∧
+      (Slice.compInitStep #[volComp] #[] #[] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false := by
   decide +kernel
 
 def sArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 0) (.fixed 2)) {} none, align := 4, loc := pos0 }
@@ -380,23 +380,23 @@ an unnamed member, a bit-field, a volatile member, an array member, a
 members are narrower than the union (a GNU `aligned(8)` union of
 `unsigned` and `float`), does not; nor does an incomplete union. -/
 theorem union_full :
-    Slice.unionFull (uComp #[uMem "i" (.int .uint), uMem "f" (.float .float)] 4) = true ∧
-      Slice.unionFull (uComp #[uMem "p" (.pointer intTy), uMem "l" (.int .long)] 8) = true ∧
-      Slice.unionFull (uComp #[uMem "c" (.int .char), uMem "s" (.int .schar), uMem "u" (.int .uchar)] 1) = true ∧
-      Slice.unionFull (uComp #[uMem "s" (.int .short), uMem "t" (.int .ushort)] 2) = true ∧
-      Slice.unionFull (uComp #[uMem "i" (.int .int), uMem "l" (.int .long)] 8) = false ∧
-      Slice.unionFull (uComp #[uMem "i" (.int .uint), { uMem "j" (.int .uint) with offset := 4 }] 4) = false ∧
-      Slice.unionFull (uComp #[uMem "b" (.int .bool)] 1) = false ∧
-      Slice.unionFull (uComp #[{ uMem "i" (.int .uint) with name := none }] 4) = false ∧
-      Slice.unionFull (uComp #[{ uMem "i" (.int .uint) with bitField := some default }] 4) = false ∧
-      Slice.unionFull (uComp #[uMem "i" (.int .uint) { volatile := true }] 4) = false ∧
-      Slice.unionFull (uComp #[uMem "a" (.array intTy (.fixed 1))] 4) = false ∧
-      Slice.unionFull (uComp #[uMem "n" .nullptr] 8) = false ∧
-      Slice.unionFull (uComp #[uMem "w" (.int .int128)] 16) = false ∧
-      Slice.unionFull (uComp #[uMem "b" (.int (.bits false 3))] 1) = false ∧
-      Slice.unionFull (uComp #[uMem "i" (.int .uint), uMem "f" (.float .float)] 8) = false ∧
-      Slice.unionFull ({ uComp #[uMem "i" (.int .uint)] 4 with complete := false }) = false ∧
-      Slice.unionFull (uComp #[] 4) = false := by
+    Slice.unionFull #[] (uComp #[uMem "i" (.int .uint), uMem "f" (.float .float)] 4) = true ∧
+      Slice.unionFull #[] (uComp #[uMem "p" (.pointer intTy), uMem "l" (.int .long)] 8) = true ∧
+      Slice.unionFull #[] (uComp #[uMem "c" (.int .char), uMem "s" (.int .schar), uMem "u" (.int .uchar)] 1) = true ∧
+      Slice.unionFull #[] (uComp #[uMem "s" (.int .short), uMem "t" (.int .ushort)] 2) = true ∧
+      Slice.unionFull #[] (uComp #[uMem "i" (.int .int), uMem "l" (.int .long)] 8) = false ∧
+      Slice.unionFull #[] (uComp #[uMem "i" (.int .uint), { uMem "j" (.int .uint) with offset := 4 }] 4) = false ∧
+      Slice.unionFull #[] (uComp #[uMem "b" (.int .bool)] 1) = false ∧
+      Slice.unionFull #[] (uComp #[{ uMem "i" (.int .uint) with name := none }] 4) = false ∧
+      Slice.unionFull #[] (uComp #[{ uMem "i" (.int .uint) with bitField := some default }] 4) = false ∧
+      Slice.unionFull #[] (uComp #[uMem "i" (.int .uint) { volatile := true }] 4) = false ∧
+      Slice.unionFull #[] (uComp #[uMem "a" (.array intTy (.fixed 1))] 4) = false ∧
+      Slice.unionFull #[] (uComp #[uMem "n" .nullptr] 8) = false ∧
+      Slice.unionFull #[] (uComp #[uMem "w" (.int .int128)] 16) = false ∧
+      Slice.unionFull #[] (uComp #[uMem "b" (.int (.bits false 3))] 1) = false ∧
+      Slice.unionFull #[] (uComp #[uMem "i" (.int .uint), uMem "f" (.float .float)] 8) = false ∧
+      Slice.unionFull #[] ({ uComp #[uMem "i" (.int .uint)] 4 with complete := false }) = false ∧
+      Slice.unionFull #[] (uComp #[] 4) = false := by
   decide +kernel
 
 /-- An automatic structure, or an array of them, needs no initialiser
@@ -407,21 +407,21 @@ whose members do not all cover it (`Slice.unionFull`)
 cover it (16) is admitted, its `register`-like counterpart is not; with
 an initialiser each is admitted, and a scalar needs none. -/
 theorem comp_init :
-    (Slice.checkCompInit cs fb0 ["u"] "f" uLv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit cs fb0 [] "f" uLv).rejections.isEmpty = false ∧
-      (Slice.checkCompInit cs fb0 [] "f" u11Lv).rejections.isEmpty = false ∧
-      (Slice.checkCompInit cs fb0 [] "f" u12ArrLv).rejections.isEmpty = false ∧
-      (Slice.checkCompInit cs fb0 ["a"] "f" u12ArrLv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit cs fb0 [] "f" sLv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit cs fb0 [] "f" s13Lv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit cs fb0 [] "f" sArrLv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit cs fb0 [] "f" sRegLv).rejections.isEmpty = false ∧
-      (Slice.checkCompInit cs fb0 ["s"] "f" sRegLv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit cs fb0 [] "f" sAlignLv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit #[] fb0 [] "f" sLv).rejections.isEmpty = false ∧
-      (Slice.checkCompInit cs fb0 [] "f" iLv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit cs fb0 [] "f" uFullLv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit cs fb0 [] "f" uFullRegLv).rejections.isEmpty = false := by
+    (Slice.checkCompInit cs #[] fb0 ["u"] "f" uLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" uLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" u11Lv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" u12ArrLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs #[] fb0 ["a"] "f" u12ArrLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" sLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" s13Lv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" sArrLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" sRegLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs #[] fb0 ["s"] "f" sRegLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" sAlignLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit #[] #[] fb0 [] "f" sLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" iLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" uFullLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs #[] fb0 [] "f" uFullRegLv).rejections.isEmpty = false := by
   decide +kernel
 
 -- From source: a structure without an initialiser whose address is
@@ -500,10 +500,10 @@ def volInit : Stmt := .init "s" #[.store #[.member 0 0] default]
 reach the bodies of `do` and `for` loops (PR #56's loops), as they do a
 `while` loop's. -/
 theorem comp_stmt_loops :
-    (Slice.compStmt #[volComp] #[] [volLv] pos0 (.while default volInit)).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.doWhile volInit default)).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.for none none volInit .none)).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.for none none .null .none)).rejections.isEmpty = true := by
+    (Slice.compStmt #[volComp] #[] #[] [volLv] pos0 (.while default volInit)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] #[] [volLv] pos0 (.doWhile volInit default)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] #[] [volLv] pos0 (.for none none volInit .none)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] #[] [volLv] pos0 (.for none none .null .none)).rejections.isEmpty = true := by
   decide +kernel
 
 /-- They reach a `switch`'s body and its labelled statements (PR #69's
@@ -511,11 +511,11 @@ theorem comp_stmt_loops :
 in a function body, here built directly; PR #76's `goto` brings labels
 into the slice). -/
 theorem comp_stmt_switch :
-    (Slice.compStmt #[volComp] #[] [volLv] pos0 (.switch default volInit)).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.switch default (.case 1 1 volInit))).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.switch default (.default volInit))).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.block #[] #[.label "L" volInit])).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.switch default (.case 1 1 .null))).rejections.isEmpty = true := by
+    (Slice.compStmt #[volComp] #[] #[] [volLv] pos0 (.switch default volInit)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] #[] [volLv] pos0 (.switch default (.case 1 1 volInit))).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] #[] [volLv] pos0 (.switch default (.default volInit))).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] #[] [volLv] pos0 (.block #[] #[.label "L" volInit])).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] #[] [volLv] pos0 (.switch default (.case 1 1 .null))).rejections.isEmpty = true := by
   decide +kernel
 
 /-- A structure whose member `m` is an `int [2][2]`, and one whose `m` is an
@@ -532,12 +532,12 @@ paths through a member `int m[2][2]`, but the intake refuses an
 initialiser step on them (`Slice.rowsOnPath`), a store into `m[1][1]`, a
 zero step of `m`, or a store into `a[1].m[1][1]` of an array of them; a zero step of a one-dimensional member is in. -/
 theorem comp_init_rows :
-    (Slice.compStmt rowsCs #[] [rowsLv 0] pos0
+    (Slice.compStmt rowsCs #[] #[] [rowsLv 0] pos0
       (.init "s" #[.store #[.member 0 0, .element 1, .element 1] default])).rejections.isEmpty = false ∧
-    (Slice.compStmt rowsCs #[] [rowsLv 0] pos0 (.init "s" #[.zero #[.member 0 0]])).rejections.isEmpty = false ∧
-    (Slice.compStmt rowsCs #[] [rowsArrLv] pos0
+    (Slice.compStmt rowsCs #[] #[] [rowsLv 0] pos0 (.init "s" #[.zero #[.member 0 0]])).rejections.isEmpty = false ∧
+    (Slice.compStmt rowsCs #[] #[] [rowsArrLv] pos0
       (.init "a" #[.store #[.element 1, .member 0 0, .element 1, .element 1] default])).rejections.isEmpty = false ∧
-    (Slice.compStmt rowsCs #[] [rowsLv 1] pos0 (.init "s" #[.zero #[.member 1 0]])).rejections.isEmpty = true := by
+    (Slice.compStmt rowsCs #[] #[] [rowsLv 1] pos0 (.init "s" #[.zero #[.member 1 0]])).rejections.isEmpty = true := by
   decide +kernel
 
 open Lean Elab Tactic in
@@ -566,10 +566,10 @@ theorem comp_switch_source : True := by
 
 /-- A member access: to a member that exists, at an offset below `2 ^ 62`. -/
 theorem member_ok :
-    (Slice.checkMember cs pos0 0 1).rejections.isEmpty = true ∧
-      (Slice.checkMember cs pos0 0 2).rejections.isEmpty = false ∧
-      (Slice.checkMember cs pos0 5 1).rejections.isEmpty = false ∧
-      (Slice.checkMember cs pos0 3 0).rejections.isEmpty = false := by
+    (Slice.checkMember cs #[] pos0 0 1).rejections.isEmpty = true ∧
+      (Slice.checkMember cs #[] pos0 0 2).rejections.isEmpty = false ∧
+      (Slice.checkMember cs #[] pos0 5 1).rejections.isEmpty = false ∧
+      (Slice.checkMember cs #[] pos0 3 0).rejections.isEmpty = false := by
   decide +kernel
 
 def P : Program where
@@ -635,7 +635,7 @@ def unmodCs : Array Composite :=
     comp #[mem 0, { name := some "p", type := .mk (.pointer (compTy 0)) {} none, offset := 8, align := 8 }] 16 8]
 
 theorem unmodelled_reach :
-    Slice.compOk unmodCs 1 = true ∧ Slice.reachAll unmodCs Slice.linkFree [1] = false ∧
+    Slice.compOk unmodCs #[] 1 = true ∧ Slice.reachAll unmodCs Slice.linkFree [1] = false ∧
       (Slice.checkLinkReach { P with composites := unmodCs, globals := #[enumG 1] } (· == "g")).rejections.isEmpty
         = false := by
   decide +kernel
@@ -654,20 +654,20 @@ def sArrQ (n : Nat) : QualType := .mk (.array sQ (.fixed n)) {} none
 array of at least 16 bytes (of one element too: System V AMD64 ABI
 §3.1.2), never more than 16. -/
 theorem comp_obj_align :
-    (Slice.checkCompObj cs pos0 "x" sQ 4).rejections.isEmpty = true ∧
-      (Slice.checkCompObj cs pos0 "x" sQ 8).rejections.isEmpty = false ∧
-      (Slice.checkCompObj cs pos0 "x" (sArrQ 2) 16).rejections.isEmpty = true ∧
-      (Slice.checkCompObj cs pos0 "x" (sArrQ 1) 16).rejections.isEmpty = false ∧
-      (Slice.checkCompObj cs pos0 "x" (.mk (.composite 1) {} none) 1).rejections.isEmpty = false ∧
-      (Slice.checkCompObj cs pos0 "x" (.mk (.composite 6) {} none) 32).rejections.isEmpty = false := by
+    (Slice.checkCompObj cs #[] pos0 "x" sQ 4).rejections.isEmpty = true ∧
+      (Slice.checkCompObj cs #[] pos0 "x" sQ 8).rejections.isEmpty = false ∧
+      (Slice.checkCompObj cs #[] pos0 "x" (sArrQ 2) 16).rejections.isEmpty = true ∧
+      (Slice.checkCompObj cs #[] pos0 "x" (sArrQ 1) 16).rejections.isEmpty = false ∧
+      (Slice.checkCompObj cs #[] pos0 "x" (.mk (.composite 1) {} none) 1).rejections.isEmpty = false ∧
+      (Slice.checkCompObj cs #[] pos0 "x" (.mk (.composite 6) {} none) 32).rejections.isEmpty = false := by
   decide +kernel
 
 /-- An array of one 16-byte structure has alignment 16 (as the frontend
 gives a global one); the structure itself has its own. -/
 theorem comp_arr1_align :
-    (Slice.checkCompObj cs pos0 "x" (.mk (.array (compTy 7) (.fixed 1)) {} none) 16).rejections.isEmpty = true ∧
-      (Slice.checkCompObj cs pos0 "x" (compTy 7) 16).rejections.isEmpty = false ∧
-      (Slice.checkCompObj cs pos0 "x" (compTy 7) 8).rejections.isEmpty = true := by
+    (Slice.checkCompObj cs #[] pos0 "x" (.mk (.array (compTy 7) (.fixed 1)) {} none) 16).rejections.isEmpty = true ∧
+      (Slice.checkCompObj cs #[] pos0 "x" (compTy 7) 16).rejections.isEmpty = false ∧
+      (Slice.checkCompObj cs #[] pos0 "x" (compTy 7) 8).rejections.isEmpty = true := by
   decide +kernel
 
 /-- `Slice.checkAlign` (of every global and local): a structure or union
@@ -1294,10 +1294,10 @@ the root's exemption as a shape only (a store from an overlapping object
 is a separate matter, C17 6.5.16.1p3; the source guards use computed
 right operands such as `g.i = (g.u != 0)`). -/
 theorem d72_union_unseq :
-    rejIds (Slice.fullChecks cs [] (addI (asg gM one) (prom (rv gC)))) = ["slice.union-unseq"] ∧
-      rejIds (Slice.fullChecks cs [] (asg gM (asgConv (rv gC)))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (asg gM one) (prom (rv starQ)))) = ["slice.union-unseq"] ∧
-      rejIds (Slice.fullChecks cs [] (asg gM (asgConv (rv starQ)))) = [] := by
+    rejIds (Slice.fullChecks cs #[] [] (addI (asg gM one) (prom (rv gC)))) = ["slice.union-unseq"] ∧
+      rejIds (Slice.fullChecks cs #[] [] (asg gM (asgConv (rv gC)))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI (asg gM one) (prom (rv starQ)))) = ["slice.union-unseq"] ∧
+      rejIds (Slice.fullChecks cs #[] [] (asg gM (asgConv (rv starQ)))) = [] := by
   decide +kernel
 
 def iL : Expr := .mk (.var (.local "i")) intTy .lvalue pos0
@@ -1321,10 +1321,10 @@ def mcpy : Expr :=
 /-- `i++ + __builtin_add_overflow(...)` is refused when `i`'s address is
 taken (`Slice.fullChecks`), not otherwise. -/
 theorem d72_builtin_rmw :
-    rejIds (Slice.fullChecks cs ["i"] (addI iPP (prom ovf))) = ["slice.builtin-rmw"] ∧
-      rejIds (Slice.fullChecks cs [] (addI iPP (prom ovf))) = [] ∧
-      rejIds (Slice.fullChecks cs ["i"] (addI (rv iL) (prom ovf))) = [] ∧
-      rejIds (Slice.fullChecks cs ["i"] (addI iPP mcpy)) = ["slice.builtin-rmw"] := by
+    rejIds (Slice.fullChecks cs #[] ["i"] (addI iPP (prom ovf))) = ["slice.builtin-rmw"] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI iPP (prom ovf))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] ["i"] (addI (rv iL) (prom ovf))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] ["i"] (addI iPP mcpy)) = ["slice.builtin-rmw"] := by
   decide +kernel
 
 def ipTy : QualType := .mk (.pointer intTy) {} none
@@ -1465,32 +1465,32 @@ or 64 nested writes, a call with a nested write is refused, without one
 it is not: 64 accesses (63 reads and a write) or 64 writes are counted,
 65 are refused. -/
 theorem d72_call_order :
-    rejIds (Slice.fullChecks cs [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (asg starPick one)) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addP (rv starPick) (asg pG pickE))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (rv starPick) (asg nL one))) = [] ∧
-      rejIds (Slice.fullChecks cs ["n"] (addI (rv starPick) (asg nL one))) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (addI (asg xG one) (.mk (.comma pickE (rv xG)) intTy .rvalue pos0))) =
+    rejIds (Slice.fullChecks cs #[] [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs #[] [] (asg starPick one)) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addP (rv starPick) (asg pG pickE))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI (rv starPick) (asg nL one))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] ["n"] (addI (rv starPick) (asg nL one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI (asg xG one) (.mk (.comma pickE (rv xG)) intTy .rvalue pos0))) =
         ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (addI (asg xG (addI (rv xG) (rv starPick))) one)) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (asg nL one) (cm pickE (rv nL)))) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (addI (cm (asg xG one) (rv xG)) (callOf one))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (asg xG (callOf (asg xG one)))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (asg xG (addI (asg xG one) (callOf one)))) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (cAdd xG (callOf (asg xG one)))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (cAdd xG (cm (asg xG one) (callOf one)))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (cAdd xG (cm (asg xG one) (.mk (.logAnd (rv skG) pickE) intTy .rvalue pos0)))) =
+      rejIds (Slice.fullChecks cs #[] [] (addI (asg xG (addI (rv xG) (rv starPick))) one)) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI (asg nL one) (cm pickE (rv nL)))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI (cm (asg xG one) (rv xG)) (callOf one))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (asg xG (callOf (asg xG one)))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (asg xG (addI (asg xG one) (callOf one)))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs #[] [] (cAdd xG (callOf (asg xG one)))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (cAdd xG (cm (asg xG one) (callOf one)))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (cAdd xG (cm (asg xG one) (.mk (.logAnd (rv skG) pickE) intTy .rvalue pos0)))) =
         [] ∧
-      rejIds (Slice.fullChecks cs [] (cAdd starPick (cm (asg xG one) (.mk (.logAnd (rv skG) pickE) intTy .rvalue pos0)))) =
+      rejIds (Slice.fullChecks cs #[] [] (cAdd starPick (cm (asg xG one) (.mk (.logAnd (rv skG) pickE) intTy .rvalue pos0)))) =
         ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (addI manyE (asg xG (callOf one)))) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (addI manyE (rv starPick))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI manyW (callOf one))) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (addI manyW one)) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addP (manyEn 63) (asg pG pickE))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addP (manyEn 64) (asg pG pickE))) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (addI (manyWn 64) (callOf one))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (manyWn 65) (callOf one))) = ["slice.call-order"] := by
+      rejIds (Slice.fullChecks cs #[] [] (addI manyE (asg xG (callOf one)))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI manyE (rv starPick))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI manyW (callOf one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI manyW one)) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addP (manyEn 63) (asg pG pickE))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addP (manyEn 64) (asg pG pickE))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI (manyWn 64) (callOf one))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI (manyWn 65) (callOf one))) = ["slice.call-order"] := by
   decide +kernel
 
 /-- `int buf[4]`. -/
@@ -1514,19 +1514,19 @@ and to the same variable (`buf[buf[1] = 1] = h(1)`, `*&x = (x = 1) + h(1)`)
 it is. The cap counts element accesses by their arrays: 63 of them and a
 write pass, 64 and a write are past it. -/
 theorem d72_call_order_base :
-    rejIds (Slice.fullChecks cs [] (asg (elemOf (decayOf bufG) (asg xG one)) (callOf one))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (asg (elemOf (rv pG) (asg xG one)) (callOf one))) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs []
+    rejIds (Slice.fullChecks cs #[] [] (asg (elemOf (decayOf bufG) (asg xG one)) (callOf one))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (asg (elemOf (rv pG) (asg xG one)) (callOf one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs #[] []
         (asg (elemOf (.mk (.conv .cast (decayOf bufG) false false []) ptrQ .rvalue pos0) (asg xG one)) (callOf one))) =
         ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs []
+      rejIds (Slice.fullChecks cs #[] []
         (asg (elemOf (decayOf bufG) (asg (elemOf (decayOf bufG) one) one)) (callOf one))) =
         ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs []
+      rejIds (Slice.fullChecks cs #[] []
         (asg (.mk (.deref (.mk (.addrOf xG) ptrQ .rvalue pos0) false) intTy .lvalue pos0)
           (addI (asg xG one) (callOf one)))) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (addI (manyArr 63) (asg xG (callOf one)))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (manyArr 64) (asg xG (callOf one)))) = ["slice.call-order"] := by
+      rejIds (Slice.fullChecks cs #[] [] (addI (manyArr 63) (asg xG (callOf one)))) = [] ∧
+      rejIds (Slice.fullChecks cs #[] [] (addI (manyArr 64) (asg xG (callOf one)))) = ["slice.call-order"] := by
   decide +kernel
 
 /-- Which calls can separate a pair (`Slice.NestedWrite`): a call's body
@@ -1669,7 +1669,7 @@ theorem agg_assign_source : True := by
   run_tac expectEq ((ids? "struct s { volatile int a; } x, y; void f(void) { x = y; }").map (·.contains "slice.type")) (some true)
   run_tac expectEq ((elab? "struct s { volatile int a; } x, y; void f(void) { x = y; }").map (fun p =>
     match (p.globals.find? (·.name == "x")).map (·.type.ty) with
-    | some (CType.composite c) => Slice.copyOk p.composites c
+    | some (CType.composite c) => Slice.copyOk p.composites p.enums c
     | _ => true)) (some false)
   run_tac expectEq (ids? "struct s { int a; } x; volatile struct s y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.expr"])
   run_tac expectEq (ids? "struct s { int a; } y; volatile struct s x; void f(void) { x = y; }") (some ["slice.type", "slice.type"])
@@ -1797,30 +1797,30 @@ met with no fuel left is refused, so running out admits nothing; a
 structure that holds itself (a cyclic table, which the frontend never
 builds) exhausts `copyOk`'s bound, `cs.size + 1`. -/
 theorem agg_copy_ty : True := by
-  run_tac expectEq (Slice.copyTyOk #[sAB] 2 (.composite 0)) true
-  run_tac expectEq (Slice.copyTyOk #[{ sAB with isUnion := true }] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[{ sAB with complete := false }] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[{ sAB with hasFlexibleArray := true }] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sOf vintTy 4] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sOf vintArr 8] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array intTy (.fixed 2)) {} none) 8] 2 (.composite 0)) true
-  run_tac expectEq (Slice.copyTyOk #[comp #[{ memN "a" 0 with bitField := some default }, memN "b" 4] 8 4] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .double) {} none) 8] 2 (.composite 0)) true
-  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .float) {} none) 4] 2 (.composite 0)) true
-  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array (.mk (.float .float) {} none) (.fixed 3)) {} none) 12] 2 (.composite 0)) true
-  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .longDouble) {} none) 16] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .float) { volatile := true } none) 4] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sPad] 2 (.composite 0)) true
-  run_tac expectEq (Slice.copyTyOk #[sTail] 2 (.composite 0)) true
-  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (compTy 0) 8] 3 (.composite 1)) true
-  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (.mk (.array (compTy 0) (.fixed 2)) {} none) 16] 3 (.composite 1)) true
-  run_tac expectEq (Slice.copyTyOk #[sSelf] (#[sSelf].size + 1) (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[comp #[{ name := some "z", type := .mk (.array intTy (.fixed 0)) {} none, offset := 0, align := 4 }, memN "b" 0] 4 4] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 5000)) {} none, offset := 0, align := 1 }] 5000 1] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sAB] 0 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sAB] 1 (.composite 0)) true
-  run_tac expectEq (Slice.copyTyOk #[sAB, sOut] 1 (.composite 1)) false
-  run_tac expectEq (Slice.copyTyOk #[sAB, sOut] (#[sAB, sOut].size + 1) (.composite 1)) true
+  run_tac expectEq (Slice.copyTyOk #[sAB] #[] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[{ sAB with isUnion := true }] #[] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[{ sAB with complete := false }] #[] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[{ sAB with hasFlexibleArray := true }] #[] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sOf vintTy 4] #[] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sOf vintArr 8] #[] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array intTy (.fixed 2)) {} none) 8] #[] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[comp #[{ memN "a" 0 with bitField := some default }, memN "b" 4] 8 4] #[] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .double) {} none) 8] #[] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .float) {} none) 4] #[] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array (.mk (.float .float) {} none) (.fixed 3)) {} none) 12] #[] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .longDouble) {} none) 16] #[] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .float) { volatile := true } none) 4] #[] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sPad] #[] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sTail] #[] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (compTy 0) 8] #[] 3 (.composite 1)) true
+  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (.mk (.array (compTy 0) (.fixed 2)) {} none) 16] #[] 3 (.composite 1)) true
+  run_tac expectEq (Slice.copyTyOk #[sSelf] #[] (#[sSelf].size + 1) (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[comp #[{ name := some "z", type := .mk (.array intTy (.fixed 0)) {} none, offset := 0, align := 4 }, memN "b" 0] 4 4] #[] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 5000)) {} none, offset := 0, align := 1 }] 5000 1] #[] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sAB] #[] 0 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sAB] #[] 1 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sAB, sOut] #[] 1 (.composite 1)) false
+  run_tac expectEq (Slice.copyTyOk #[sAB, sOut] #[] (#[sAB, sOut].size + 1) (.composite 1)) true
   trivial
 
 /-- `Compile.aggPad`, the offsets a structure assignment's lowered copy
@@ -1830,24 +1830,24 @@ every type of `copyTyOk`): 1 to 3 of `sPad`, 5 to 7 of `sTail`, none of
 from source, those beside a `double` and at the end, those of a member
 structure at offset 4, and those of a 4096-byte structure. -/
 theorem agg_pad : True := by
-  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad] 0 8) [1, 2, 3]
-  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sTail] 0 8) [5, 6, 7]
-  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sAB] 0 8) []
-  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad, sOf (compTy 0) 8] 1 8) [1, 2, 3]
-  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad, sOf (.mk (.array (compTy 0) (.fixed 2)) {} none) 16] 1 16) [1, 2, 3, 9, 10, 11]
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad] #[] 0 8) [1, 2, 3]
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sTail] #[] 0 8) [5, 6, 7]
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sAB] #[] 0 8) []
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad, sOf (compTy 0) 8] #[] 1 8) [1, 2, 3]
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad, sOf (.mk (.array (compTy 0) (.fixed 2)) {} none) 16] #[] 1 16) [1, 2, 3, 9, 10, 11]
   run_tac expectEq ((elab? "struct s { char k; double d; float x; } x;").map (fun p =>
     match (p.globals.find? (·.name == "x")).map (·.type.ty) with
-    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites c 24
+    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites p.enums c 24
     | _ => [])) (some [1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23])
   -- a member structure at offset 4: its padding at 5 to 7
   run_tac expectEq ((elab? "struct s { char c; int a; }; struct t { short h; struct s in; long l; char z; } x;").map (fun p =>
     match (p.globals.find? (·.name == "x")).map (·.type.ty) with
-    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites c 32
+    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites p.enums c 32
     | _ => [])) (some [2, 3, 5, 6, 7, 12, 13, 14, 15, 25, 26, 27, 28, 29, 30, 31])
   -- 4096 bytes, the bound, its padding at 4089 to 4095
   run_tac expectEq ((elab? "struct s { double d; unsigned char a[4081]; } x;").map (fun p =>
     match (p.globals.find? (·.name == "x")).map (·.type.ty) with
-    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites c 4096
+    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites p.enums c 4096
     | _ => [])) (some [4089, 4090, 4091, 4092, 4093, 4094, 4095])
   trivial
 
@@ -1856,18 +1856,18 @@ theorem agg_pad : True := by
 table's bound (the nesting 1), of 1 to 4096 bytes, is assigned; others
 are refused, and a scalar assignment is not checked. -/
 theorem agg_copy_ok : True := by
-  run_tac expectEq (Slice.copyOk #[sAB] 0) true
-  run_tac expectEq (Slice.copyOk #[sAB, sOut] 1) true
-  run_tac expectEq (Slice.copyOk cs 3) false
-  run_tac expectEq (Slice.copyOk cs 2) false
-  run_tac expectEq (Slice.copyOk #[sPad] 0) true
-  run_tac expectEq (Slice.copyOk #[{ sAB with isUnion := true }] 0) false
-  run_tac expectEq (Slice.copyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 4096)) {} none, offset := 0, align := 1 }] 4096 1] 0) true
-  run_tac expectEq (Slice.copyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 4100)) {} none, offset := 0, align := 1 }] 4100 1] 0) false
-  run_tac expectEq (rejIds (Slice.checkAggAssign #[sAB] pos0 (cLv "x" 0))) ([])
-  run_tac expectEq (rejIds (Slice.checkAggAssign #[{ sAB with isUnion := true }] pos0 (cLv "x" 0))) (["slice.type"])
-  run_tac expectEq (rejIds (Slice.checkAggAssign #[{ sAB with isUnion := true }] pos0 iL)) ([])
-  run_tac expectEq (rejIds (Slice.compExpr #[{ sAB with isUnion := true }] #[] (cAsg 0 (cLv "x" 0) (cRv (cLv "y" 0))))) (["slice.type"])
+  run_tac expectEq (Slice.copyOk #[sAB] #[] 0) true
+  run_tac expectEq (Slice.copyOk #[sAB, sOut] #[] 1) true
+  run_tac expectEq (Slice.copyOk cs #[] 3) false
+  run_tac expectEq (Slice.copyOk cs #[] 2) false
+  run_tac expectEq (Slice.copyOk #[sPad] #[] 0) true
+  run_tac expectEq (Slice.copyOk #[{ sAB with isUnion := true }] #[] 0) false
+  run_tac expectEq (Slice.copyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 4096)) {} none, offset := 0, align := 1 }] 4096 1] #[] 0) true
+  run_tac expectEq (Slice.copyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 4100)) {} none, offset := 0, align := 1 }] 4100 1] #[] 0) false
+  run_tac expectEq (rejIds (Slice.checkAggAssign #[sAB] #[] pos0 (cLv "x" 0))) ([])
+  run_tac expectEq (rejIds (Slice.checkAggAssign #[{ sAB with isUnion := true }] #[] pos0 (cLv "x" 0))) (["slice.type"])
+  run_tac expectEq (rejIds (Slice.checkAggAssign #[{ sAB with isUnion := true }] #[] pos0 iL)) ([])
+  run_tac expectEq (rejIds (Slice.compExpr #[{ sAB with isUnion := true }] #[] #[] (cAsg 0 (cLv "x" 0) (cRv (cLv "y" 0))))) (["slice.type"])
   trivial
 
 /-- `Slice.aggAssignShape`: the assignment, both designators and the
@@ -1881,7 +1881,7 @@ theorem agg_assign_shape : True := by
   run_tac expectEq (Slice.aggAssignShape (compTy 0) (cLv "x" 0 true) (cLv "y" 0) (compTy 0)) false
   run_tac expectEq (Slice.aggAssignShape (compTy 0) (cLv "x" 0) (cLv "y" 0 true) (compTy 0)) false
   run_tac expectEq (Slice.aggAssignShape intTy iL iL intTy) false
-  run_tac expectEq (rejIds (Slice.checkExpr (cAsg 0 (cLv "x" 0) (cRv (cLv "y" 1))) (discarded := true))) (["slice.type"])
+  run_tac expectEq (rejIds (Slice.checkExpr #[] (cAsg 0 (cLv "x" 0) (cRv (cLv "y" 1))) (discarded := true))) (["slice.type"])
   trivial
 
 /-- Locals `x` and `y` of entry 0 and `z` of entry 1, of the table `t`. -/

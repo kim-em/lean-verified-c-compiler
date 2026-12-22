@@ -68,9 +68,9 @@ theorem allocLocals_det {a m xs a₁ m₁ bs₁ a₂ m₂ bs₂} (h₁ : AllocLo
 
 /-- A block of one object allocates it at the next block. -/
 theorem allocLocals_one {a m x a' m' bs} (h : AllocLocals L a m [x] a' m' bs) :
-    ∃ lv n, a.localVar x = some lv ∧ objSize L.target (L.comps a.unit) lv.type.ty = some n ∧
+    ∃ lv n, a.localVar x = some lv ∧ objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n ∧
       a' = a.bind x m.next ∧ bs = [m.next] ∧
-      m' = (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type)
+      m' = (m.alloc n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv) (L.declTy a.unit lv.type)
         (.object true) .unit (regLikeIn a.body lv)).1 := by
   cases h with
   | cons hlv hn _ h' => cases h'; exact ⟨_, _, hlv, hn, rfl, rfl, rfl⟩
@@ -306,18 +306,18 @@ theorem exec_loopFor {c : Option Ast.Expr} {st : Option Ast.Expr} {body : Stmt} 
 `int x = e;`. -/
 theorem exec_init {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar} {n : Nat} {s : Bool}
     {al : Nat} {v : Int} (hb : a.locals x = some b) (hlv : a.localVar x = some lv)
-    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
-    (hacc : accessOf L.target lv.type = some (.int n s, al)) (hvol : lv.type.quals.volatile = false)
+    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type [] = none)
+    (hacc : accessOf L.target (L.enums a.unit) lv.type = some (.int n s, al)) (hvol : lv.type.quals.volatile = false)
     (hc : CellAt m b n al) (hv : pureVal ⟨L, a⟩ m e = some v)
     (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n v))) :
     Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) := by
-  have hbf' : bfSubobject L.target (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList = none := hbf
+  have hbf' : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type (#[] : Array SubobjectStep).toList = none := hbf
   refine Exec.det (.initS hb hlv (.inl hcomp)) ?_ ?_
   · intro l st hs
     cases hs with
     | initS hb' hlv' => rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'; exact ⟨rfl, rfl⟩
     | initAgg hb' hlv' hc' => rw [hlv] at hlv'; cases hlv'; simp [hcomp] at hc'
-  have hsub : subobject L.target (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList = some (0, lv.type) := rfl
+  have hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) lv.type (#[] : Array SubobjectStep).toList = some (0, lv.type) := rfl
   have hnc : ∀ c, lv.type.ty = .composite c → volAbove (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList = false := by
     intro c hc'; simp [hc', holdsComp] at hcomp
   refine Exec.det (.initStore hsub hnc) ?_ ?_
@@ -334,7 +334,7 @@ theorem exec_init {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : Lo
     cases hs
     all_goals first | (exfalso; val_generic) | skip
     case initV =>
-      rename_i c' al' m'' hacc' _ hin
+      rename_i c' al' m'' _ hacc' hin
       rw [hacc] at hacc'; cases hacc'
       exact ⟨rfl, by rw [initialise_cell_inv hc hin]⟩
     all_goals exfalso
@@ -347,7 +347,7 @@ stay as they are or become indeterminate (`ResetOf`), and every execution
 goes on from either. -/
 theorem exec_initNone {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n : Nat} (hb : a.locals x = some b)
     (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false)
-    (hn : objSize L.target (L.comps a.unit) lv.type.ty = some n)
+    (hn : objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n)
     (h : ∀ m', ResetOf m b n m' → Exec L E log Q (.stmt .null k a stk m')) :
     Exec L E log Q (.stmt (.init x #[]) k a stk m) := by
   refine .step ⟨_, .initS hb hlv (.inl hcomp)⟩ ?_ ?_
@@ -366,7 +366,7 @@ theorem exec_initNone {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n 
 execution goes on from the object's bytes kept or reset (`exec_initNone`). -/
 theorem exec_initNone_post {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n : Nat} (hb : a.locals x = some b)
     (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false)
-    (hn : objSize L.target (L.comps a.unit) lv.type.ty = some n) :
+    (hn : objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n) :
     Exec L E log (fun st => ∃ m', ResetOf m b n m' ∧ st = .stmt .null k a stk m') (.stmt (.init x #[]) k a stk m) :=
   exec_initNone hb hlv hcomp hn fun m' hr => .done ⟨m', hr, rfl⟩
 
@@ -432,7 +432,7 @@ theorem pureVal_valOf {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} (h : (pure
 
 theorem exec_assignStmt_auto {lhs rhs : Ast.Expr} {ty cat loc} {k a stk m} {r : VarRef} {t : QualType} {l : SrcPos}
     {b n s al} (hl : lhs = .mk (.var r) t .lvalue l) (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true)
-    (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target t = some (.int n s, al)) (hc : CellAt m b n al)
+    (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target (L.enums a.unit) t = some (.int n s, al)) (hc : CellAt m b n al)
     (hv : (pureVal ⟨L, a⟩ m rhs).isSome)
     (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n (valOf L a m rhs)))) :
     Exec L E log Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k a stk m) :=
@@ -454,7 +454,7 @@ theorem exec_for_auto {c : Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : F
 theorem exec_nullForAssign_auto {c : Option Ast.Expr} {lhs rhs : Ast.Expr} {ty cat loc} {body : Stmt}
     {i : ForInit} {k a stk m} {r : VarRef} {t : QualType} {l : SrcPos} {b n s al}
     (hl : lhs = .mk (.var r) t .lvalue l) (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true)
-    (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target t = some (.int n s, al)) (hc : CellAt m b n al)
+    (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target (L.enums a.unit) t = some (.int n s, al)) (hc : CellAt m b n al)
     (hv : (pureVal ⟨L, a⟩ m rhs).isSome)
     (h : Exec L E log Q (.stmt (.for c (some (.mk (.assign lhs rhs) ty cat loc)) body i) k a stk
       (storeMem m b n (valOf L a m rhs)))) :
@@ -472,7 +472,7 @@ abbrev incOf (T : Target) (inc : Bool) (sg : Bool) (w : Nat) (kc : IntKind) (x :
 theorem inc_auto {X : Ctx} {m : Mem} {lhs : Ast.Expr} {inc : Bool} {kd : ArithKind} {ct : QualType} {r : VarRef}
     {t : QualType} {l : SrcPos} {b n s al kl kc sg w} (hl : lhs = .mk (.var r) t .lvalue l)
     (hb : refBlock X r = some b) (ht : intTy t = true) (hd : declVol X r = false)
-    (hacc : accessOf X.L.target t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
+    (hacc : accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
     (hk : arithIntOf kd = some (sg, w)) (hc : (cellVal m b n s al).isSome)
     (hr : (intArith (if inc then .add else .sub) sg w (convInt X.L.target kc (cellOf m b n s al)) 1).isSome) :
     Inc X m lhs inc kd ct b n s al (cellOf m b n s al) (incOf X.L.target inc sg w kc (cellOf m b n s al)) kl := by
@@ -483,7 +483,7 @@ theorem inc_auto {X : Ctx} {m : Mem} {lhs : Ast.Expr} {inc : Bool} {kd : ArithKi
 theorem exec_incDecStmt_auto {lhs : Ast.Expr} {pre inc fe : Bool} {kd : ArithKind} {ct ty cat loc} {k a stk m}
     {r : VarRef} {t : QualType} {l : SrcPos} {b n s al kl kc sg w} (hl : lhs = .mk (.var r) t .lvalue l)
     (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true) (hd : declVol ⟨L, a⟩ r = false)
-    (hacc : accessOf L.target t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
+    (hacc : accessOf L.target (L.enums a.unit) t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
     (hk : arithIntOf kd = some (sg, w)) (hc : (cellVal m b n s al).isSome)
     (hr : (intArith (if inc then .add else .sub) sg w (convInt L.target kc (cellOf m b n s al)) 1).isSome)
     (h : Exec L E log Q (.stmt .null k a stk
@@ -495,7 +495,7 @@ theorem exec_nullForIncDec_auto {c : Option Ast.Expr} {lhs : Ast.Expr} {pre inc 
     {ct ty cat loc} {body : Stmt} {i : ForInit} {k a stk m} {r : VarRef} {t : QualType} {l : SrcPos}
     {b n s al kl kc sg w} (hl : lhs = .mk (.var r) t .lvalue l)
     (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true) (hd : declVol ⟨L, a⟩ r = false)
-    (hacc : accessOf L.target t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
+    (hacc : accessOf L.target (L.enums a.unit) t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
     (hk : arithIntOf kd = some (sg, w)) (hc : (cellVal m b n s al).isSome)
     (hr : (intArith (if inc then .add else .sub) sg w (convInt L.target kc (cellOf m b n s al)) 1).isSome)
     (h : Exec L E log Q (.stmt (.for c (some (.mk (.incDec pre inc lhs kd ct fe) ty cat loc)) body i) k a stk
@@ -513,7 +513,7 @@ abbrev cpdOf (T : Target) (o : ArithOp) (sg : Bool) (w : Nat) (kc : IntKind) (x 
 theorem cpd_auto {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType}
     {tc fc : ConvKind} {r : VarRef} {t : QualType} {l : SrcPos} {b n s al kl kc sg w}
     (hl : lhs = .mk (.var r) t .lvalue l) (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true)
-    (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target t = some (.int n s, al)) (htk : t.ty = .int kl)
+    (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target (L.enums a.unit) t = some (.int n s, al)) (htk : t.ty = .int kl)
     (hct : ct.ty = .int kc) (htc : intConvKind tc = true) (hfc : intConvKind fc = true)
     (hk : arithIntOf kd = some (sg, w)) (hc : (cellVal m b n s al).isSome) (hv : (pureVal ⟨L, a⟩ m rhs).isSome)
     (hr : (intArith o sg w (convInt L.target kc (cellOf m b n s al)) (valOf L a m rhs)).isSome) :
@@ -526,7 +526,7 @@ theorem cpd_auto {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {o : ArithOp} {kd : Ar
 theorem exec_compoundStmt_auto {lhs rhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {ct : QualType}
     {tc fc : ConvKind} {fe : Bool} {ty cat loc} {k a stk m} {r : VarRef} {t : QualType} {l : SrcPos}
     {b n s al kl kc sg w} (hl : lhs = .mk (.var r) t .lvalue l) (hb : refBlock ⟨L, a⟩ r = some b)
-    (ht : intTy t = true) (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target t = some (.int n s, al))
+    (ht : intTy t = true) (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target (L.enums a.unit) t = some (.int n s, al))
     (htk : t.ty = .int kl) (hct : ct.ty = .int kc) (htc : intConvKind tc = true) (hfc : intConvKind fc = true)
     (hk : arithIntOf kd = some (sg, w)) (hc : (cellVal m b n s al).isSome) (hv : (pureVal ⟨L, a⟩ m rhs).isSome)
     (hr : (intArith o sg w (convInt L.target kc (cellOf m b n s al)) (valOf L a m rhs)).isSome)
@@ -539,7 +539,7 @@ theorem exec_nullForCompound_auto {c : Option Ast.Expr} {lhs rhs : Ast.Expr} {o 
     {ct : QualType} {tc fc : ConvKind} {fe : Bool} {ty cat loc} {body : Stmt} {i : ForInit} {k a stk m}
     {r : VarRef} {t : QualType} {l : SrcPos} {b n s al kl kc sg w} (hl : lhs = .mk (.var r) t .lvalue l)
     (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true) (hd : declVol ⟨L, a⟩ r = false)
-    (hacc : accessOf L.target t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
+    (hacc : accessOf L.target (L.enums a.unit) t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
     (htc : intConvKind tc = true) (hfc : intConvKind fc = true) (hk : arithIntOf kd = some (sg, w))
     (hc : (cellVal m b n s al).isSome) (hv : (pureVal ⟨L, a⟩ m rhs).isSome)
     (hr : (intArith o sg w (convInt L.target kc (cellOf m b n s al)) (valOf L a m rhs)).isSome)
@@ -561,8 +561,8 @@ theorem exec_ret_auto {e : Ast.Expr} {k a stk m} (hv : (pureVal ⟨L, a⟩ m e).
 
 theorem exec_init_auto {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar} {n : Nat} {s : Bool}
     {al : Nat} (hb : a.locals x = some b) (hlv : a.localVar x = some lv)
-    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
-    (hacc : accessOf L.target lv.type = some (.int n s, al)) (hvol : lv.type.quals.volatile = false)
+    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type [] = none)
+    (hacc : accessOf L.target (L.enums a.unit) lv.type = some (.int n s, al)) (hvol : lv.type.quals.volatile = false)
     (hc : CellAt m b n al) (hv : (pureVal ⟨L, a⟩ m e).isSome)
     (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n (valOf L a m e)))) :
     Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) :=

@@ -124,9 +124,9 @@ theorem rmLV_int {x : String} (hx : x = "n" ∨ x = "len" ∨ x = "place" ∨ x 
 theorem rmLV_out : PtrVar L.target (rmLV "out") := by
   rw [hT]; exact PtrVar.x86 rfl (by intro _ _ _ h; cases h) rfl
 
-theorem access_char : accessOf L.target tChar = some (.int 1 true, 1) := by rw [hT]; rfl
-theorem access_cchar : accessOf L.target tCC = some (.int 1 true, 1) := by rw [hT]; rfl
-theorem access_pc : accessOf L.target tPC = some (.ptr, 8) := by rw [hT]; rfl
+theorem access_char {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tChar = some (.int 1 true, 1) := by rw [hT]; rfl
+theorem access_cchar {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tCC = some (.int 1 true, 1) := by rw [hT]; rfl
+theorem access_pc {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tPC = some (.ptr, 8) := by rw [hT]; rfl
 end
 
 /-! ### The entry -/

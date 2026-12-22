@@ -249,7 +249,7 @@ set_option maxHeartbeats 4000000 in
 theorem AtomicStep.va {X r m acc r' m'} (h : AtomicStep X r m acc r' m') : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [Red.va, AtomicRMWNew.va, AtomicSame.va]
 
-theorem VolRMW.va {T P r m evs r' m'} (h : VolRMW T P r m evs r' m') : m'.vaSlots = m.vaSlots := by
+theorem VolRMW.va {es : Array LeanCFrontend.Ast.EnumInfo} {T P r m evs r' m'} (h : VolRMW T es P r m evs r' m') : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [VolAbi.va]
 theorem AllocLocals.va {L a m xs a' m' bs} (h : AllocLocals L a m xs a' m' bs) : m'.vaSlots = m.vaSlots := by
   induction h <;> va_close
@@ -261,7 +261,7 @@ theorem ToAbiRet.va {L cs es m t v m' a} (h : ToAbiRet L cs es m t v m' a) : m'.
   cases h <;> va_close [ToAbi.va]
 theorem OfAbiRet.va {L cs es m t a m' v} (h : OfAbiRet L cs es m t a m' v) : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [OfAbi.va]
-theorem VolStep.va {L r m ev r' m'} (h : VolStep L r m ev r' m') : m'.vaSlots = m.vaSlots := by
+theorem VolStep.va {L a r m ev r' m'} (h : VolStep L a r m ev r' m') : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [VolAbi.va]
 theorem AtomicVolStep.va {L a r m ev r' m'} (h : AtomicVolStep L a r m ev r' m') : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [VolAbi.va, AtomicStep.va]

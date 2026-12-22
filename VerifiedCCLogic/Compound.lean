@@ -45,7 +45,7 @@ non-volatile integer variable of kind `kl` with cell `b` holding `x`,
 structure Cpd (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (o : ArithOp) (k : ArithKind) (ct : QualType)
     (tc fc : ConvKind) (b n : Nat) (s : Bool) (al : Nat) (x y z : Int) (kl : IntKind) : Prop where
   var : ∃ rr t l, lhs = .mk (.var rr) t .lvalue l ∧ refBlock X rr = some b ∧ intTy t = true ∧ declVol X rr = false ∧
-    accessOf X.L.target t = some (.int n s, al) ∧ t.ty = .int kl
+    accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧ t.ty = .int kl
   cell : cellVal m b n s al = some x
   val : pureVal X m rhs = some y
   conv : intConvKind tc = true ∧ intConvKind fc = true
@@ -216,7 +216,7 @@ theorem Cpd.red_val (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe : B
   obtain ⟨ik, htk', hkb, htv⟩ := intTy_ty hit
   cases hred
   case compound =>
-    have hacc := ‹accessOf X.L.target (Expr.mk _ t _ _).ty = some _›
+    have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
     have hload := ‹m.LoadV _ _ _ _ _ _ _›
     have hst := ‹Mem.Store _ _ _ _ _ _ _ _›
     have hk' := ‹arithIntOf k = _›
@@ -354,7 +354,7 @@ theorem Cpd.red_node (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe : 
     cases hred
     case compoundRead =>
       have hl₀ := ‹compoundLhs _ = some _›
-      have hacc := ‹accessOf _ _ = some _›
+      have hacc := ‹accessOf _ _ _ = some _›
       have hload := ‹m.LoadV _ _ _ _ _ _ _›
       have hm₀ := ‹_ = m›
       have hblk := ‹m.blocks _ = some _›
@@ -565,7 +565,7 @@ theorem Cpd.inert_node (h : Cpd ⟨L, a⟩ m lhs rhs o k ct tc fc b n s al x y z
       cases he
       simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h <;> simp_all [Ast.Expr.ty]
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h <;> simp_all [Ast.Expr.ty]
     notVolRMWRedex := by
       rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> cases kr <;> simp [VolRMWRedex, Ast.Expr.ty, htv]
     notUB := h.not_redUB hl hr
@@ -593,7 +593,7 @@ theorem Cpd.inert_held (h : Cpd ⟨L, a⟩ m lhs rhs o k ct tc fc b n s al x y z
       cases he
       simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := h.not_redUB_held hr hb
     slice := fun hs => h.red_exists_held hr (hs.1 _ (by simp)) (by simp [Mem.getBytes]) (by simp [hi, hx])
@@ -617,7 +617,7 @@ theorem Cpd.inert_pend (h : Cpd ⟨L, a⟩ m lhs rhs o k ct tc fc b n s al x y z
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu

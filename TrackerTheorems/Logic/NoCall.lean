@@ -561,8 +561,8 @@ theorem stkNC_recordEvs {stk : List Frame} : ∀ (evs : List Event), stkNC stk =
   | ev :: evs, h => stkNC_recordEvs (stk := recordEv stk ev) evs (stkNC_recordEv ev h)
 
 set_option maxHeartbeats 8000000 in
-theorem volRMW_nc {T : Target} {P : Program} {r : RExpr} {m : Mem} {evs} {r' : RExpr} {m' : Mem}
-    (h : VolRMW T P r m evs r' m') : rNC r' = true := by
+theorem volRMW_nc {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : Program} {r : RExpr} {m : Mem} {evs} {r' : RExpr} {m' : Mem}
+    (h : VolRMW T es P r m evs r' m') : rNC r' = true := by
   cases h <;> simp [rNC]
 
 theorem rmwAfterRead_nc {r : RExpr} (h : rNC r = true) : rNC (rmwAfterRead r) = true := by

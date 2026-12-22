@@ -84,7 +84,7 @@ include hT
 
 omit hT in
 theorem pv_rdLoc {x : String} {t : QualType} {c : BlockId} {n : Nat} {sg : Bool} {al : Nat} {y : Int}
-    (hx : x = "v" ∨ x = "sum" ∨ x = "i") (hc : refBlock ⟨L, mA u b⟩ (.local x) = some c) (hacc : accessOf L.target t = some (.int n sg, al)) (ht : intTy t = true)
+    (hx : x = "v" ∨ x = "sum" ∨ x = "i") (hc : refBlock ⟨L, mA u b⟩ (.local x) = some c) (hacc : accessOf L.target (L.enums (mA u b).unit) t = some (.int n sg, al)) (ht : intTy t = true)
     (hv : cellVal M c n sg al = some y) (l₁ l₂ : SrcPos) : pureVal ⟨L, mA u b⟩ M (rdL x t l₁ l₂) = some y := by
   simp only [pureVal]
   rw [readVal_eq ht (by rcases hx with rfl | rfl | rfl <;> rfl) hc hacc, hv]
