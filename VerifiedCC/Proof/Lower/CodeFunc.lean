@@ -114,6 +114,18 @@ theorem funcMem_body {T : Target} {P : Program} {f : FunctionDecl} {body : Funct
     rw [hr'] at hr; cases hr
     exact ⟨_, lowS_setPaths _ (stmt_inv _ _ _ _ _ hr').1⟩
 
+/-- **The lowered body's jump targets**, of either lowering: those of
+the source body's lowering (from temporary 0 by `funcScalar`, from 1 by
+`funcMem`, whose entry load holds no label). -/
+theorem func_body_seek {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P f body fl = .ok fn) :
+    ∃ n₀ S n, LowSAt fl (funcCtx T P body) body.body n₀ S n ∧ ∀ J, Lc.seek J fn.body = Lc.seek J S := by
+  cases hm : C.retInMem T P.composites f.type.ret.ty
+  · obtain ⟨-, -, -, -, n, hS⟩ := func_inv h hm
+    exact ⟨0, fn.body, n, hS, fun _ => rfl⟩
+  · obtain ⟨rs, bd, -, hb, n, hS⟩ := funcMem_body h hm
+    exact ⟨1, bd, n, hS, fun J => by rw [hb]; rfl⟩
+
 /-- A lowered function's slots: the declarations of the function's own
 objects, in order, then any further ones (the result slot of `funcMem`). -/
 theorem func_slots {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}

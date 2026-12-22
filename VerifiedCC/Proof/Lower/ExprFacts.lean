@@ -114,7 +114,8 @@ inductive StartAt (fl : Bool) (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont �
       LowSAt fl X (.for cond (some e) body fi) n₀ (.loop body') n' → LowKAt fl X k (kflat K).1 (kflat K).2 →
       StartAt fl G X e (.forStep cond (some e) body fi) k code (.loop body' K)
   /-- The value of `return` (`C.Step.retSome`). -/
-  | ret {X e k n code r n₁ L B} : LowRAt X.E fl e n code r n₁ → LowKAt fl X k L B → StartAt fl G X e .ret k (code ++ .ret r :: L) B
+  | ret {X e k n code r n₁ L B} : (∀ k, e.ty.ty ≠ .composite k) → LowRAt X.E fl e n code r n₁ → LowKAt fl X k L B →
+      StartAt fl G X e .ret k (code ++ .ret r :: L) B
   /-- The first remaining initialiser of an automatic object, in slot
   `s` of block `b` (`C.Step.initStore` of the first step). -/
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →

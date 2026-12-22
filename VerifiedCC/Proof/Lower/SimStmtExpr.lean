@@ -121,6 +121,7 @@ theorem retSome_run {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (
     (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' ex k a stk m l t' P X n₀ code r n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
+    (hnc : ∀ k, ex.ty.ty ≠ .composite k)
     (hl : LowRAt X.E fl ex n₀ code r n₁) (hk : LowKAt fl X k L B) (hc : cfg S K = (flatS (.seq (seqList code) (.ret r)) ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.stmt (.ret (some ex)) k a stk m) ≤ n) (hinv : InvAt fl vo ps (.stmt (.ret (some ex)) k a stk m))
@@ -128,7 +129,7 @@ theorem retSome_run {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (
     ReachAt fl (F.EM ps us) ps us E i (.stmt (.ret (some ex)) k a stk m, log) l t' := by
   rw [flatS, (lowR_atoms hl).seqList] at hc
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
-  refine start_stay F hS hU hcall IH .retSome hA hX hV (by rw [h1, h2]; simpa [flatS] using StartAt.ret (G := a'.ctx us) hl hk)
+  refine start_stay F hS hU hcall IH .retSome hA hX hV (by rw [h1, h2]; simpa [flatS] using StartAt.ret (G := a'.ctx us) hnc hl hk)
     hm hi hstk hd ?_ hinv h
   simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega
 

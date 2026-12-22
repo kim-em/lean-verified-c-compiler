@@ -192,7 +192,7 @@ theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
       (.wait (Lc.recordEv stk' (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
-    have hrt := hR _ _ _ _ _ hA.prog hA.scalar hA.fn
+    have hrt := hR _ _ _ _ _ hA.prog (hA.scalar_of_none (hinv.retNoMem hU).2.2) hA.fn
     have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
       rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
@@ -215,7 +215,7 @@ theorem retOutUB_step {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hR : 
     MatchedAt EM ps us fl vo E log (.ret v k a stk m) none .wrong := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
-    have hrt := hR _ _ _ _ _ hA.prog hA.scalar hA.fn
+    have hrt := hR _ _ _ _ _ hA.prog (hA.scalar_of_none (hinv.retNoMem hU).2.2) hA.fn
     obtain ⟨hna, hnc, hnd⟩ := hinv.retNoMem hU
     refine ⟨_, .retOutUB (hs.notInternal hn) hnd (.inl hna) (fun t ht c hc => by
       simp at ht; subst ht; exact absurd hc (hnc c)) ?_, .inl rfl⟩

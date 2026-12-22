@@ -225,7 +225,7 @@ example {vo : Bool} {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit d
   have hA := dbl_actR h us ρ σ
   have hf : FullMAt true us dblX (.src oneD) .ret .stop m (cfg S K).1 (cfg S K).2
       { unit := 0, fn, slots := σ, temps := ρ } := by
-    rw [hcfg]; exact exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret hl (.stop rfl rfl))
+    rw [hcfg]; exact exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret (fun _ h => nomatch h) hl (.stop rfl rfl))
   have hE : ExprAtAt true [dblUnit] us (meas S K) S K { unit := 0, fn, slots := σ, temps := ρ } [] m dblAct [] m
       dblUnit dblX := ⟨hA, rfl, rfl, Nat.le_refl _, .nil, trivial, C.Mem.MemEq.refl m⟩
   exact .inl (.inr ⟨meas S K, (.expr (.src oneD) .ret .stop dblAct [] m, log), .inr ⟨.refl _, hi⟩, .inl (hE.ms hf)⟩)
