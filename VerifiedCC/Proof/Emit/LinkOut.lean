@@ -207,8 +207,10 @@ theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (e l : Kraken.L
     ({ L with relro := r, envRet := e } : Link.Linked).addr l = L.addr l := rfl
 
 /-- **An object our units may modify is not read-only**, for a linked
-program `L0` whose `.rodata` check passed (`roObjErrsL`) and whose
-RELRO ranges are then `relroKept` of any candidates. -/
+program `L0` whose pieces are well formed (`wfErrors`: in address
+order, so each loaded object's `.rodata` range is inside the global
+hull, `hulls_sub_hull`), whose `.rodata` check passed (`roObjErrsL`) and
+whose RELRO ranges are then `relroKept` of any candidates. -/
 theorem writable_of_kept {cs : List Link.Component} {L0 : Link.Linked} (cands : List (Nat × Nat)) (e : Kraken.Label)
     (hwf : L0.wfErrors = []) (hro : LinkWithFacts.roObjErrsL L0 cs = []) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
     {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64}
