@@ -62,7 +62,7 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("membyte", "provenance"), ("trace", "varargs-defs"), ("tagsort", "aggregates"),
+        ("membyte", "provenance"), ("vsum", "varargs-defs"), ("tagsort", "aggregates"),
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
@@ -93,9 +93,15 @@ DEMOS = {
 # call, #868; bytes: a byte view of an integer variable, #361 P1; isqrt
 # and crc32: their sources without the options of their demos, isqrt-fp
 # and crc32-g3, which took those roles over; bytetype: a byte member read
-# through a cast, #599 C2).
+# through a cast, #599 C2; trace-va: a variadic definition called with
+# trailing arguments, varargs-defs PR 1a, which took trace.c's construct
+# over from the library-unit demo, vsum.c the demo now).
+# Former demos that are library units (compiled with -c, neither linked
+# nor run): trace.c, varargs-defs' demo before PR 1a admitted its
+# variadic definition.
+LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype"]
+           "isqrt", "crc32", "bytetype", "trace-va"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -314,7 +320,7 @@ check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
 check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* limits are unclassified (bounds "
-      "finished, #755), bounds.volatile volatile, a variadic definition varargs-defs",
+      "finished, #755), bounds.volatile volatile, an unprototyped variadic definition functions",
       gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes "
                    "at most 22", rules) == "unclassified"
       and gen.classify("slice.call", "a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice "
@@ -322,8 +328,8 @@ check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* 
       and gen.classify("bounds.params", "x", rules) == "unclassified"
       and gen.classify("bounds.align", "x", rules) == "unclassified"
       and gen.classify("bounds.volatile", "x", rules) == "volatile"
-      and gen.classify("slice.function", "the function 'f' has a variadic definition; variadic definitions are a "
-                       "later slice", rules) == "varargs-defs")
+      and gen.classify("slice.function", "the function 'f' is a variadic definition without a prototype, outside "
+                       "the slice", rules) == "functions")
 check("classify: a call without a prototype outside the slice is functions",
       gen.classify("slice.call", "a call without a prototype (of a function declared without one, or through a type "
                    "without one) that is not a direct call of a definition of the unit whose parameters its arguments "
@@ -499,7 +505,7 @@ check("classify: unsupported types nested or qualified, aligned arrays, volatile
 # features counts under both (`also` rules), so neither is the only
 # blocker; the first match is unchanged.
 ca_ = lambda c_, m_: gen.classify_all(c_, m_, rules)
-VF0_ = "the function '{}' has a variadic definition; variadic definitions are a later slice"
+VF0_ = "the function '{}' is a variadic definition without a prototype, outside the slice"
 alone_bad_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-alone-"), "t.toml")
 with open(alone_bad_, "w") as f:
     f.write('[[unblocker]]\nid = "unclassified"\ntitle = "u"\norder = 1\n'
@@ -565,10 +571,10 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.type", ty_.format("int").replace("'x'", "'my_Complex_volatile_Atomic'")) == ["aggregates"]
       and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments of class INTEGER; the slice "
               "passes at most 22") == ["unclassified"]
-      and ca_("slice.function", "the function 'my_Complex_log' has a variadic definition; variadic definitions "
-              "are a later slice") == ["varargs-defs"]
-      and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
-              "relation's domain, outside the slice") == ["varargs-defs"])
+      and ca_("slice.function", "the function 'my_Complex_log' is a variadic definition without a prototype, "
+              "outside the slice") == ["functions"]
+      and ca_("slice.abi", "the function 'my_Complex_log' has a parameter or result outside the ABI relation's "
+              "domain, outside the slice") == ["abi-domain"])
 # Codex #642 round 4: a GNU name with '$' is a name, not a type; a
 # refusal naming its own cause (provenance, a volatile string
 # destination) takes no other unblocker.
@@ -597,11 +603,13 @@ p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                file="a.c", line=1, col=1)])
 check("reasons: a diagnostic needing two unblockers is under both",
       sorted(gen.reasons(p642_, rules)) == ["unsupported", "volatile"])
-# A variadic definition's two refusals at its location, slice.function's
-# "has a variadic definition" and slice.abi's (#335: each says it is a
-# definition), are both varargs-defs; a floating trailing argument of a
-# variadic call is floats, a structure or union one aggregates.
-VF_ = "the function '{}' has a variadic definition; variadic definitions are a later slice"
+# varargs-defs PR 1a admits variadic definitions: slice.function's "has a
+# variadic definition" and slice.abi's "is variadic" refusals are gone. An
+# unprototyped variadic definition (Slice.checkFunction's "without a
+# prototype") is functions alone, and a slice.abi refusal is abi-domain,
+# whatever its text says (the "is variadic" rule is gone). A floating
+# trailing argument of a variadic call is floats, a structure or union one
+# aggregates.
 VD_ = ("the function '{}' is variadic, and a variadic definition is outside the ABI relation's domain, outside "
        "the slice")
 
@@ -610,11 +618,16 @@ def vrs_(*ds):
     return sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                    diagnostics=[dict(code=c_, message=m_, file=f_, line=l_, col=k_)
                                                 for c_, m_, f_, l_, k_ in ds]), rules))
-check("reasons: a variadic definition's slice.function and slice.abi refusals are varargs-defs alone",
-      vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))
-      == ["varargs-defs"]
-      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-defs"]
-      and vrs_(("slice.function", VF_.format("t"), None, None, None),) == ["varargs-defs"])
+VM_ = ("the function '{}' is a variadic definition with the C name or symbol 'main', which the slice refuses for any "
+       "variadic definition (a variadic main is a form C17 5.1.2.2.1p1 leaves to the implementation), outside the slice")
+check("classify: a variadic main (Slice.checkFunction, varargs-defs PR 1a) is unsupported, not functions",
+      gen.classify_all("slice.function", VM_.format("main"), rules) == ["unsupported"])
+check("reasons: an unprototyped variadic definition is functions; a slice.abi refusal, even one saying "
+      "'is variadic', is abi-domain",
+      vrs_(("slice.function", VF0_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))
+      == ["abi-domain", "functions"]
+      and vrs_(("slice.function", VF0_.format("t"), "a.c", 3, 5),) == ["functions"]
+      and vrs_(("slice.abi", VD_.format("t"), None, None, None),) == ["abi-domain"])
 # Codex #690 round 4: a call passing 23 int arguments and a trailing
 # long double (counted as INTEGER too, Slice.sseTy) has both refusals at the call, at the same position (the Lean
 # test variadic_call_both_refusals; a trailing double is accepted since
@@ -887,11 +900,14 @@ check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
 # A definition outside the ABI relation's domain (slice.abi,
-# Slice.checkCovered): a variadic one is varargs-defs, any other
-# abi-domain.
-check("classify: a variadic definition outside the ABI relation's domain (slice.abi) is varargs-defs",
+# Slice.checkCovered) is abi-domain. varargs-defs PR 1a admits variadic
+# definitions and drops the "is variadic" rule: a slice.abi refusal whose
+# text says "is variadic" is abi-domain too, not varargs-defs.
+check("classify: a slice.abi refusal saying 'is variadic' is abi-domain (the varargs-defs rule is gone)",
       gen.classify("slice.abi", "the function 'f' is variadic, and a variadic definition is outside the ABI "
-                   "relation's domain, outside the slice", rules) == "varargs-defs")
+                   "relation's domain, outside the slice", rules) == "abi-domain"
+      and ca_("slice.abi", "the function 'f' is variadic, and a variadic definition is outside the ABI "
+              "relation's domain, outside the slice") == ["abi-domain"])
 check("classify: any other definition outside the ABI relation's domain (slice.abi) is abi-domain",
       gen.classify("slice.abi", "the function 'g' has a parameter or result outside the ABI relation's "
                    "domain (such as a va_list parameter), outside the slice", rules) == "abi-domain")
@@ -1185,9 +1201,8 @@ try:
     rows_by_name_ = {p_["name"]: p_ for p_ in progs}
     for name_, (src_, wit_) in DEMOS.items():
         r_ = rows_by_name_.get(name_, {})
-        # Linked and run, but for a library unit (trace, compiled alone).
-        lr_ = (False, False) if name_ == "trace" else (True, True)
-        check(f"demos: {name_} is a classic of {src_} alone, witness {wit_}, linked and run unless a library unit",
+        lr_ = (True, True)
+        check(f"demos: {name_} is a classic of {src_} alone, witness {wit_}, linked and run",
               {k_: v_ for k_, v_ in r_.items() if k_ not in ("title", "defs")}
               == dict(name=name_, kind="classic", record="repo", root="scripts/tracker/classics", srcs=[src_],
                       link=lr_[0], run=lr_[1], witness=wit_)
@@ -1208,6 +1223,12 @@ try:
               {k_: v_ for k_, v_ in r_.items() if k_ != "title"} == want_)
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
+    # trace, the former varargs-defs demo, stays a library row: compiled
+    # alone, neither linked nor run, with no witness (vsum.c is the demo).
+    check("demos: trace is a library row of trace.c alone, not linked or run, with no witness",
+          {k_: v_ for k_, v_ in rows_by_name_.get("trace", {}).items() if k_ != "title"}
+          == dict(name="trace", kind="classic", record="repo", root="scripts/tracker/classics", srcs=["trace.c"],
+                  link=False, run=False))
     for name_, (src_, wit_) in DEMOS.items():
         with open(os.path.join(demo_dir_, src_), encoding="utf-8") as f:
             head_m_ = re.match(r"\s*/\*(.*?)\*/", f.read(), re.S)
@@ -1836,7 +1857,8 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype",
+                                      "trace-va", "trace"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -1867,7 +1889,7 @@ try:
                  results={"lean-cc": {"-O1": dict(status="refused", compile_seconds=0.1, units={})},
                           "gcc": {"-O0": dict(status="ok", compile_seconds=0.05, units={}),
                                   "-O1": dict(status="ok", compile_seconds=0.05, units={})}},
-                 diagnostics=[dict(code="slice.function", message="the function " + evil + " has a variadic definition",
+                 diagnostics=[dict(code="slice.expr", message="the varargs builtins in the function " + evil + " are outside the slice",
                                    file=evil, line=1, col=2, repeats=3),
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
@@ -6425,7 +6447,7 @@ else:
             os.makedirs(ltmp_)
             lr_ = procgroup.run_group([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
                                        "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none", "--levels=-O1",
-                                       "--run-reps", "1", "--only", ",".join(list(DEMOS) + LEAN_OK), "--out", lout_],
+                                       "--run-reps", "1", "--only", ",".join(list(DEMOS) + LEAN_OK + LEAN_LIB_OK), "--out", lout_],
                                       3600, input=None, text=True, tmpdir=ltmp_,
                                       taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT},
                                       env=dict(os.environ, TMPDIR=ltmp_))
@@ -6448,12 +6470,16 @@ else:
                       if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) != "same"}
             check("demos through lean-cc: the former demos lean-cc now compiles still compile at -O1 and run as gcc's"
                   + ("" if not notok_ else f": {notok_}"), not notok_)
+            libbad_ = {n_: (got_.get(n_), runs_.get(n_)) for n_ in LEAN_LIB_OK
+                       if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) is not None}
+            check("demos through lean-cc: the former library-unit demos (trace.c) compile at -O1 with their "
+                  "compile-only settings, not run" + ("" if not libbad_ else f": {libbad_}"), not libbad_)
             badw_ = {p_["name"]: p_.get("witness") for p_ in lres_["programs"]
                      if p_.get("witness") != DEMOS.get(p_["name"], (None, None))[1]}
             check("demos through lean-cc: each collected row carries its declared witness"
                   + ("" if not badw_ else f": {badw_}"), not badw_)
             check("demos through lean-cc: each is refused at -O1 for its witness alone"
-                  + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(list(DEMOS) + LEAN_OK))
+                  + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(list(DEMOS) + LEAN_OK + LEAN_LIB_OK))
             # The general refusal of a call without a prototype, as lean-cc
             # prints it (knr-arity.c), is classified functions: a change of
             # its text cannot move such refusals to unclassified unseen.

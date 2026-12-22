@@ -586,11 +586,6 @@ type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) 
 unblocker = "aggregates"
 also = true
 
-[[rule]]
-code = "slice.function"
-match = "\\bhas a variadic definition\\b"
-unblocker = "varargs-defs"
-
 # A call without a prototype through a pointer to a function type
 # (Slice.unprotoIndirectMsg): not direct, so refused as a call through a
 # function pointer too (slice.expr, "only direct calls"), and credited
@@ -625,10 +620,13 @@ unblocker = "unclassified"
 # main declared _Noreturn, a constraint violation (C17 6.7.4p4), and a
 # _Noreturn function whose assembler symbol is 'main' (an intake
 # restriction: closedInitA refuses such an entry), refused by
-# design (Slice.checkNoreturn), not further function forms.
+# design (Slice.checkNoreturn), not further function forms; and a
+# variadic definition with the C name or symbol 'main' (varargs-defs PR 1a:
+# a variadic main is an implementation-defined form closing does not
+# boot, Slice.checkFunction).
 [[rule]]
 code = "slice.function"
-match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'"
+match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'|is a variadic definition with the C name or symbol 'main', which the slice refuses for any variadic definition"
 unblocker = "unsupported"
 
 [[rule]]
@@ -870,16 +868,13 @@ match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
 # A definition outside the ABI relation's domain (Slice.checkCovered,
-# decision 50): a variadic definition is varargs-defs; any other is
-# abi-domain (for example an enumerated or va_list parameter, an aggregate
-# or long double parameter or result, an old-style parameter recorded with
+# decision 50) is abi-domain. Since varargs-defs PR 1a admits variadic
+# definitions, a variadic one is refused here only for a named parameter
+# or result outside the domain, and slice.abi's "is variadic" message is
+# gone (for example an enumerated or va_list parameter, an aggregate or
+# long double parameter or result, an old-style parameter recorded with
 # an atomic type the default promotions change, such as _Atomic short; an
 # ordinary promoted short or float is covered; AbiDomain.lean, DefCovered).
-[[rule]]
-code = "slice.abi"
-match = "is variadic"
-unblocker = "varargs-defs"
-
 [[rule]]
 code = "slice.abi"
 unblocker = "abi-domain"
