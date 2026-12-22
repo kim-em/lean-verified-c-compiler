@@ -108,11 +108,12 @@ theorem rUnit_lowers : [rUnit].mapM (lowerAt true · true) = .ok rLcs := by
   | ok u => intro _; rfl
   | error e => intro h; cases h
 
--- The lowered body: the store and the read of `v` are a `vstore` and a
--- `vload` at `&v`.
-#guard (match Lower.func Target.x86_64_linux rUnit rF rBody true with
-  | .ok fn => IR.Lc.LowerTestsVolatile.acc fn.body | .error _ => []) =
-  ["scope []", "vstore i32 @&v 3:i32 al4", "t0 := vload i32 @&v al4 char", "ret t0", "end"]
+-- The lowered unit the refinement is of (`rLcs`): its one function `f`,
+-- whose store and read of `v` are a `vstore` and a `vload` at `&v`, and
+-- its one global, `v`, of four bytes.
+#guard (rLcs.flatMap (·.funcs)).map (fun fn => (fn.name.name, IR.Lc.LowerTestsVolatile.acc fn.body)) =
+  [("f", ["scope []", "vstore i32 @&v 3:i32 al4", "t0 := vload i32 @&v al4 char", "ret t0", "end"])]
+#guard (rLcs.flatMap (·.globals)).map (fun g => (g.name.name, g.size)) = [("v", 4)]
 
 instance : Profiles [rUnit] := ⟨fun _ => C.Profile.base⟩
 
