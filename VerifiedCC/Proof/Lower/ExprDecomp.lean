@@ -567,7 +567,7 @@ theorem dec_vaStart {nm : String} {fe : Bool} {e ty k n c p n₁} (h : MRAt X G 
       (MRPAt X G fl n none n₁) :=
   dec_oneR d (fun _ _ _ _ h => .vaStart h) (fun h0 => by subst h0; exact .va (.start h)) hg ht
 
-theorem dec_vaArg {e ty k n c p n₁ t} (hs : styOf? X.T ty.ty fl = some t) (hok : vaArgTyOk X.T ty.ty = true)
+theorem dec_vaArg {e ty k n c p n₁ t} (hs : styOf? X.T ty.ty fl = some t) (hok : vaArgTyOk ty.ty = true)
     (h : MRAt X G ρ m fl k n c (some ⟨.ptr, p⟩) n₁)
     (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.ptr, p⟩) n₁)
     (hg : GR L a (.op (.vaArg e) ty [k])) (ht : TRAt Y fl vo (.op (.vaArg e) ty [k])) :

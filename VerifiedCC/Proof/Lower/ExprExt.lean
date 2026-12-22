@@ -211,28 +211,22 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     rcases h5 with h5 | ⟨m₁, gp, ovf, reg, hg, hs⟩
     · exact .inl h5
     · exact .inr ⟨_, gp, ovf, reg, hg.ext d, hs⟩
-  | vaArgReg h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+  | vaArgReg h0 h1 h2 h3 h4 h5 h7 h8 h9 =>
     rw [setAt_withExt]
     have h5' := h5.ext d; rw [commitAdd_ext] at h5'
-    refine .vaArgReg h0 h1 (h2.ext d) h3 (h4.ext d) h5' ?_ h7 h8 h9
-    rcases h6 with ⟨bo, oo, u, ty, sf, hc, hs⟩ | h6
-    · exact .inl ⟨bo, oo, u, ty, sf, hc.ext d, hs⟩
-    · exact .inr h6
-  | vaArgOvf h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+    exact .vaArgReg h0 h1 (h2.ext d) h3 (h4.ext d) h5' h7 h8 h9
+  | vaArgOvf h0 h1 h2 h3 h4 h5 h7 h8 h9 =>
     rw [setAt_withExt]
     have h5' := h5.ext d; rw [commit_ext] at h5'
-    exact .vaArgOvf h0 h1 (h2.ext d) h3 (h4.ext d) h5' h6 h7 h8 h9
-  | vaArgSse h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+    exact .vaArgOvf h0 h1 (h2.ext d) h3 (h4.ext d) h5' h7 h8 h9
+  | vaArgSse h0 h1 h2 h3 h4 h5 h7 h8 h9 =>
     rw [setAt_withExt]
     have h5' := h5.ext d; rw [commitAdd_ext] at h5'
-    refine .vaArgSse h0 h1 (h2.ext d) h3 (h4.ext d) h5' ?_ h7 h8 h9
-    rcases h6 with ⟨bo, oo, u, ty, sf, hc, hs⟩ | h6
-    · exact .inl ⟨bo, oo, u, ty, sf, hc.ext d, hs⟩
-    · exact .inr h6
-  | vaArgSseOvf h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+    exact .vaArgSse h0 h1 (h2.ext d) h3 (h4.ext d) h5' h7 h8 h9
+  | vaArgSseOvf h0 h1 h2 h3 h4 h5 h7 h8 h9 =>
     rw [setAt_withExt]
     have h5' := h5.ext d; rw [commit_ext] at h5'
-    exact .vaArgSseOvf h0 h1 (h2.ext d) h3 (h4.ext d) h5' h6 h7 h8 h9
+    exact .vaArgSseOvf h0 h1 (h2.ext d) h3 (h4.ext d) h5' h7 h8 h9
 
 /-- The lowered memory's instruction step, from the C memory equal to it
 but for `extDefs`. -/

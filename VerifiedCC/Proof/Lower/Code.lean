@@ -177,7 +177,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   /-- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
   `vaArgSseOvf`): the pointer, then the `vaArg` through it at `T`'s IR
   type, for a `T` of one eightbyte (`vaArgTyOk`). -/
-  | vaArg {fl e ty c l n code p n₁ t} : styOf? X.T ty.ty fl = some t → vaArgTyOk X.T ty.ty = true →
+  | vaArg {fl e ty c l n code p n₁ t} : styOf? X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
       LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
       LowRAt X fl (.mk (.vaArg e) ty c l) n (code ++ [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
