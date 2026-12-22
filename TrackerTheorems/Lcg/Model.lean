@@ -2,30 +2,28 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Decimal
+import TrackerTheorems.Math.Decimal
 
 /-!
-# lcg: the output the program is meant to write
+# lcg: the model
 
 The specification of `lcg.c` in Lean, with no reference to how the C
-code computes it. The generator is the C standard's example (C17
+code computes it, and with no C semantics (docs/design/TRACKER-THEOREMS.md,
+section 10.1). The generator is the C standard's example (C17
 7.22.2.2p5) on x86-64, where `unsigned long` has 64 bits: a call of
 `rand_seeded` replaces the state `x` by `step x = (x * 1103515245 +
 12345) % 2 ^ 64` and returns `value (step x)`, `value y = (y / 65536) %
 32768`. From the state 1 (the static's initial value), `iter n 1` is the
 state after `n` calls. `output` is what `main` passes to `putchar`: the
-first ten values in decimal (`Common.decimal`, what `print_uint` passes),
+first ten values in decimal (`decimal`, what `print_uint` passes),
 separated by spaces, and a newline (`firstLine`); the value after
 reseeding with 7, `value (step 7)`, and a newline; and the sum of the
 next 100000 values (`sumVals 100000 (step 7)`, below `2 ^ 64`, so the
-`unsigned long` sum does not wrap: `sumVals_le`) and a newline.
+`unsigned long` sum does not wrap: `sumVals_le`) and a newline;
+`outputS` is it as a string.
 
 The statements state one fact about it, its first space-separated piece
-(`output_piece0`: `16838`, the first value from seed 1). Its proof
-evaluates only the first value: `output` is that value's text, a space,
-and the rest (`output_cons`), whatever the rest is. There is no
-`output_eq` against `scripts/tracker/classics/lcg.expected`: it would
-make the kernel evaluate the 100000 steps of the sum.
+(`output_piece0`, `TrackerTheorems/Lcg/Math.lean`).
 -/
 
 namespace TrackerTheorems.Lcg
@@ -83,42 +81,10 @@ theorem sumVals_le (n x : Nat) : sumVals n x ≤ 32767 * n := by
   | zero => simp [sumVals]
   | succ n ih => have := value_lt (iter (n + 1) x); simp only [sumVals]; omega
 
-/-- `output` is the first value's text, a space, and the rest. -/
-theorem output_cons : ∃ rest, output = decimal (value (step 1)) ++ ' ' :: rest := by
-  refine ⟨(((List.range' 1 9).map piece).flatten) ++ (decimal (value (step 7)) ++ ['\n']) ++
-    (decimal (sumVals 100000 (step 7)) ++ ['\n']), ?_⟩
-  have h : List.range 10 = 0 :: List.range' 1 9 := by decide
-  simp only [output, firstLine, pieces, h, List.map_cons, List.flatten_cons, piece, iter]
-  simp [List.append_assoc]
+/-- `output` as a string, the form the full description takes. -/
+def outputS : String := String.ofList output
 
-/-- **The first space-separated piece of `output`** is `16838`: the
-generator's first value from seed 1. -/
-theorem output_piece0 : Piece ' ' 0 "16838" output := by
-  obtain ⟨rest, h⟩ := output_cons
-  unfold Piece
-  rw [h, List.splitOn_append_cons_self_of_not_mem (by decide)]
-  simp only [List.getElem?_cons_zero, Option.some.injEq]
-  decide
-
-theorem bytes_append {a b : List Char} (ha : Bytes a) (hb : Bytes b) : Bytes (a ++ b) := by
-  intro ch hch
-  rcases List.mem_append.1 hch with h | h
-  · exact ha ch h
-  · exact hb ch h
-
-theorem bytes_decimal_nl (n : Nat) : Bytes (decimal n ++ ['\n']) :=
-  bytes_append (decimal_bytes n) (by intro ch h; simp at h; subst h; decide)
-
-/-- `output`'s characters are bytes. -/
-theorem output_bytes : Bytes output := by
-  have hp : ∀ k, Bytes (pieces k) := by
-    intro k
-    induction k with
-    | zero => intro ch h; simp [pieces] at h
-    | succ k ih =>
-      rw [pieces_succ]
-      refine bytes_append ih (bytes_append (decimal_bytes _) ?_)
-      intro ch h; simp at h; subst h; split <;> decide
-  exact bytes_append (bytes_append (hp 10) (bytes_decimal_nl _)) (bytes_decimal_nl _)
+/-- `outputS`'s characters are `output`'s. -/
+theorem outputS_toList : outputS.toList = output := String.toList_ofList
 
 end TrackerTheorems.Lcg

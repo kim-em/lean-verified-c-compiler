@@ -705,6 +705,15 @@ def redact_arg(a, roots):
     return a if i is None else a[:i] + display_path(a[i:], roots)
 
 
+def published_defs(prog):
+    """(the defines of PROG as published, with no host path (redact_arg),
+    and whether any was changed so): a redacted define may read the same
+    as another program's unredacted one (`-DROOT=/var/tmp/config` is shown
+    `-DROOT=config`), so the page attaches no theorem to such a result."""
+    shown = [redact_arg(d, prog.roots) for d in prog.defs]
+    return shown, shown != list(prog.defs)
+
+
 def redact_args(text, argv, roots):
     """TEXT with each of ARGV's arguments quoted in it ('A') redacted."""
     for a in sorted(set(argv), key=len, reverse=True):
@@ -909,6 +918,23 @@ class Program:
             # The files the generation step reads (relative to root),
             # linked on the program page.
             self.gen_inputs = [os.path.join(root, s) for s in spec.get("gen_inputs", [])]
+        # A source spelled with a `..` component: the kernel applies it after
+        # the symbolic links before it (`alias/../p.c` opens p.c beside
+        # alias's target), so the normalized name shown, and compared with a
+        # theorem's program module, could be another file than the one
+        # compiled (theorem-ast.py refuses the same spelling).
+        dots = [s for s in self.srcs if ".." in s.split(os.sep)]
+        if dots:
+            raise SystemExit(f"collect: {self.name}: the source {dots[0]!r} has a '..' component, which names, as"
+                             " shown, possibly another file than the one compiled")
+        # A level in defs (a row's or its workload's) comes after the
+        # column's and overrides it: the results would be shown under a level
+        # they were not built at.
+        # GCC's long spelling, `--optimize` or `--optimize=LEVEL`, is a level too.
+        lv = [d for d in self.defs if re.fullmatch(r"-O.*|--optimize(=.*)?", d, re.S)]
+        if lv:
+            raise SystemExit(f"collect: {self.name}: defs give the optimisation level '{lv[0]}', which would"
+                             " override the level each result is shown under")
         # What is measured (docs/TRACKER.md, What the runtimes measure): the
         # repository's files a run reads or a driver embeds as data
         # (`inputs`), and, for a row run through a driver of ours
@@ -1093,6 +1119,12 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
     attempt and the link)."""
     res = dict(units={}, compile_seconds=0.0)
     objs, diags, other, ok = [], [], [], True
+    # Each unit's result is kept under its displayed name: two units of one
+    # name (the same source twice, say) would overwrite each other's.
+    shown = [display_path(src, prog.roots) for src in prog.srcs]
+    dup = next((u for i, u in enumerate(shown) if u in shown[:i]), None)
+    if dup is not None:
+        raise SystemExit(f"collect: {prog.name}: two of its units are shown as {dup!r}")
     for k, src in enumerate(prog.srcs):
         obj = os.path.join(bdir, f"{k:02d}-{os.path.basename(src)}.o")
         unit = display_path(src, prog.roots)
@@ -1119,7 +1151,14 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 ls = ls[:-len(opt[1])]
             return join_refusals(ls, src), opt
 
+        # A compile that exits 0 and writes no object has not compiled: each
+        # attempt writes its own object (a later attempt does not inherit an
+        # earlier one's), checked as soon as it exits, so an objectless
+        # attempt makes the unit an error whatever the attempts after it do.
+        no_object = False
         for _ in range(max(1, reps)):
+            if os.path.lexists(obj):
+                os.unlink(obj)
             around()
             rc, sec, _, err = run_timed(cmd, bdir)
             around()
@@ -1128,6 +1167,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 failed = True
                 fail_err = fail_err if fail_err is not None else err
             if rc != 0:
+                break
+            if not os.path.isfile(obj) or os.path.getsize(obj) == 0:
+                no_object = True
                 break
         if fail_err is not None and not failure_in(split(err)[0]):
             err = fail_err  # publish the attempt that failed, not a later clean one
@@ -1151,6 +1193,8 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
+        if no_object:
+            res["units"][unit]["object"] = False
         if lean:
             # Whether one of the unit's own reasons has a code, recorded
             # before the program's diagnostics are deduplicated: a unit
@@ -1158,7 +1202,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             # (generate.py, reasons).
             res["units"][unit]["coded"] = any(x.get("code") for x in d)
         res["compile_seconds"] += best
-        if rc != 0 or failed:
+        if rc != 0 or failed or no_object:
             ok = False
         if keep_diags:
             for x in d:
@@ -1172,12 +1216,18 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             # With each line's failure flag, from the line as lean-cc
             # wrote it: a unit's displayed name may hold `: ` itself.
             other += [(failure_line(line), f"{unit}: {sanitise(line, prog.roots)}") for line in o]
+            # The collector's own reason for an objectless compile, ranked
+            # above every compiler line (2: failures are 1, other lines 0),
+            # so the cap on other errors cannot drop it, however many
+            # failure lines the compile printed.
+            if no_object:
+                other.append((2, f"{unit}: the compile exited 0 but wrote no object (or an empty one)"))
         objs.append(obj)
     res["compile_seconds"] = round(res["compile_seconds"], 4)
     units = list(res["units"].values())
     if ok:
         res["status"] = "ok"
-    elif lean and all((u["rc"] == 0 and not u["failed"]) or u["refused"] for u in units):
+    elif lean and all((u["rc"] == 0 and not u["failed"] and u.get("object", True)) or u["refused"] for u in units):
         res["status"] = "refused"
     else:
         res["status"] = "error"
@@ -1189,9 +1239,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
         around()
         # A link that exits 0 but writes no executable has not linked, and
         # nor has a lean-cc link that reports a failure (a panic) on the way.
-        written = rc == 0 and os.path.isfile(exe)
+        written = rc == 0 and os.path.isfile(exe) and os.path.getsize(exe) > 0
         if rc == 0 and not written:
-            err += "the link exited 0 but wrote no executable\n"
+            err += "the link exited 0 but wrote no executable (or an empty one)\n"
         # lean-cc's records as join_refusals reads them: a fragment of a
         # refusal a `#line` name split (`generated\nPANIC: worker.c`) is no
         # failure, a separate crash line still is.
@@ -1440,7 +1490,8 @@ def _collect(argv):
             ap.error(f"unknown level {lv}")
     if DIAG_LEVEL not in levels:
         ap.error(f"--levels must include {DIAG_LEVEL}")
-    cache = os.path.realpath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
+    # An empty BENCH_CACHE is unset, as bench/fetch.sh takes it.
+    cache = os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))
     os.environ["BENCH_CACHE"] = cache
     br = load_bench_run()
     # As bench/run.py does: no variable that changes a compiler's options
@@ -1565,7 +1616,7 @@ def _collect(argv):
             # What the build was made from, beyond the names: the defines and
             # each source's SHA-256 (the page attaches a sample theorem only to
             # a build of the source and defines its program module records).
-            entry["defs"] = [redact_arg(d, prog.roots) for d in prog.defs]  # no host path published
+            entry["defs"], entry["defs_redacted"] = published_defs(prog)
             entry["unit_sha256"] = [file_sha256(s) for s in prog.srcs]
             if "witness" in prog.spec:
                 entry["witness"] = prog.spec["witness"]
@@ -1621,8 +1672,9 @@ def _collect(argv):
                         # cause of an error.
                         entry["diagnostics"].sort(key=lambda x: not x.get("failure"))
                         entry["diagnostics"] = entry["diagnostics"][:MAX_DIAGS]
-                        # Failure lines first, so the cap cannot drop the cause.
-                        other.sort(key=lambda x: not x[0])
+                        # The collector's own reasons first, then failure lines,
+                        # so the cap cannot drop the cause.
+                        other.sort(key=lambda x: -int(x[0]))
                         entry["other_errors"] = [x[1] for x in other[:MAX_OTHER]]
                     if prog.run and exe:
                         got = run_exe(exe, prog.args, bdir, prog.stdin, prog.unset_env)[:2]

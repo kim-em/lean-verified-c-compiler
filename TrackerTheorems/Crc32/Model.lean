@@ -2,14 +2,14 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Decimal
-import TrackerTheorems.Hex
+import TrackerTheorems.Math.Hex
 
 /-!
-# crc32: the output the program is meant to write
+# crc32: the model
 
 The specification of `crc32.c` in Lean, with no reference to how the C
-code computes it: the CRC-32 of IEEE 802.3, reflected, with the
+code computes it, and with no C semantics (docs/design/TRACKER-THEOREMS.md,
+section 10.1): the CRC-32 of IEEE 802.3, reflected, with the
 polynomial `0xedb88320`, computed a byte at a time through a table,
 with the initial and final xor `0xffffffff`. All values are below
 `2 ^ 32`, the 32-bit `unsigned` of the x86-64 Linux target (C17
@@ -25,14 +25,10 @@ with the initial and final xor `0xffffffff`. All values are below
 * `checkBytes` is the codes of `"123456789"` (ASCII), and `bufBytes` the
   65536 bytes `bufByte i = (i * 7 + (i >> 8)) mod 256`.
 * `output` is the CRC of each in hexadecimal (`Common.hex8`), each
-  followed by a newline.
+  followed by a newline; `outputS` is it as a string.
 
-The statements state one fact about it: its line 0 is `cbf43926`
-(`output_line0`), the standard check value of CRC-32. Its proof
-evaluates the first line only (`line0_eq`: the table's entries at the
-nine indices the fold reaches, and the fold over the nine bytes), not
-the CRC of `bufBytes`: `output` is that line, a newline and the rest,
-whatever the rest is.
+The statements state one fact about it, its line 0 (`output_line0`,
+`TrackerTheorems/Crc32/Math.lean`).
 -/
 
 namespace TrackerTheorems.Crc32
@@ -112,43 +108,10 @@ theorem bufBytes_length : bufBytes.length = 65536 := by simp [bufBytes]
 
 theorem checkBytes_length : checkBytes.length = 9 := by decide
 
-/-! ### The fact -/
+/-- `output` as a string, the form the full description takes. -/
+def outputS : String := String.ofList output
 
-/-- **The first line**: the CRC of `"123456789"` is `cbf43926`, by
-evaluation of the table's entries the fold reaches and of the fold. -/
-theorem line0_eq : hex8 (crcBytes checkBytes) = "cbf43926".toList := by decide +kernel
-
-/-- **Line 0 of `output`** is `cbf43926`, the CRC-32 of `"123456789"`. -/
-theorem output_line0 : Piece '\n' 0 "cbf43926" output := by
-  unfold Piece output
-  rw [line0_eq, List.splitOn_append_cons_self, List.getElem?_append_left (by decide)]
-  decide
-
-/-! ### Bytes -/
-
-
-theorem bytes_hexText (ss : List Nat) (v : Nat) : Bytes (hexText ss v) := by
-  intro ch h
-  simp only [hexText, List.mem_map] at h
-  obtain ⟨s, -, rfl⟩ := h
-  unfold hexDigit
-  rw [List.getD_eq_getElem?_getD]
-  by_cases hd : (v >>> s) &&& 15 < 16
-  · rw [List.getElem?_eq_getElem (by simpa [hexChars] using hd)]
-    have : ∀ i : Fin 16, (hexChars[i.1]'(by simp [hexChars])).toNat < 256 := by decide
-    exact this ⟨_, hd⟩
-  · rw [List.getElem?_eq_none (by simp [hexChars]; omega)]
-    decide
-
-/-- `output`'s characters are bytes. -/
-theorem output_bytes : Bytes output := by
-  refine Bytes.append (bytes_hexText _ _) ?_
-  intro ch h
-  simp only [List.mem_cons] at h
-  rcases h with rfl | h
-  · decide
-  · rcases List.mem_append.1 h with h | h
-    · exact bytes_hexText _ _ ch h
-    · simp at h; subst h; decide
+/-- `outputS`'s characters are `output`'s. -/
+theorem outputS_toList : outputS.toList = output := String.toList_ofList
 
 end TrackerTheorems.Crc32

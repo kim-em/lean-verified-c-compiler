@@ -2222,6 +2222,12 @@ def statement_body(text, defline, last):
     return "\n".join(text.split("\n")[defline - 1:last])
 
 
+# A program module's doc-comment metadata, as theorem-ast.py writes it
+# (theoremrows.comment), read back; and whether a text is exactly that.
+uncomment = theoremrows.uncomment
+encoded = theoremrows.encoded
+
+
 def load_theorems(path=THEOREMS, root=REPO):
     """{program: {"file", "ast", "statements": [(name, first, last)],
     "summary", "fact", "proofs", "rev", "bench"}} of theorems.toml (docs/TRACKER.md,
@@ -2234,12 +2240,14 @@ def load_theorems(path=THEOREMS, root=REPO):
     revision's. Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks."""
-    try:
-        rows = theoremrows.load(path, os.path.join(HERE, "programs.toml"))
-    except ValueError as e:
-        raise DataError(str(e)) from e
+    # The table is read once: the rows are parsed from, and the revision
+    # checked against, the same bytes.
     with open(path, encoding="utf-8") as f:
         table = f.read()
+    try:
+        rows = theoremrows.load(path, os.path.join(HERE, "programs.toml"), text=table)
+    except ValueError as e:
+        raise DataError(str(e)) from e
     with open(os.path.join(HERE, "programs.toml"), encoding="utf-8") as f:
         programs_bench = {q.get("name"): q.get("bench") for q in tomlsubset.loads(f.read()).get("program", [])
                           if isinstance(q, dict)}
@@ -2266,12 +2274,16 @@ def load_theorems(path=THEOREMS, root=REPO):
         # path all of the rest of the line), normalized as collect.py's
         # display_path normalizes a repository source.
         srcm = re.search(r"^Source: ([0-9a-f]{64})  (.+)$", ast_text, re.M) if ast_text is not None else None
-        src = os.path.normpath(srcm.group(2)) if srcm else None
+        cmdm = re.search(r"^    (lean-cc .*)$", ast_text, re.M) if ast_text is not None else None
+        legacy = [m.group(i) for m, i in ((srcm, 2), (cmdm, 1)) if m and not encoded(m.group(i))]
+        if legacy:
+            raise DataError(f"{ast}: its metadata ({legacy[0]!r}) is not in theorem-ast.py's escaping (an older"
+                            " generator's?); regenerate it with scripts/tracker/theorem-ast.py")
+        src = os.path.normpath(uncomment(srcm.group(2))) if srcm else None
         src_sha = srcm.group(1) if srcm else None
         # The defines of the command it records (`    lean-cc ARGS`).
-        cmdm = re.search(r"^    (lean-cc .*)$", ast_text, re.M) if ast_text is not None else None
         try:
-            defs = [x for x in shlex.split(cmdm.group(1)) if x.startswith(("-D", "-U"))] if cmdm else None
+            defs = [x for x in shlex.split(uncomment(cmdm.group(1))) if x.startswith(("-D", "-U"))] if cmdm else None
         except ValueError:
             defs = None
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev, "summary": r["summary"],
@@ -2312,16 +2324,25 @@ def theorem_of(thms, p):
     units = p.get("units")
     # A row whose program is no workload (theorem-ast.py's repository-source
     # classic) matches a result built from this repository's files with no
-    # workload; a workload row only a result of its workloads.
+    # workload; a workload row only a result of its workloads. Either way
+    # the result's recorded build is the plain one-unit recipe (repo_recipe:
+    # no include directories, FLAGS_STR, libraries, generation step or
+    # driver), so a result of an older workload definition with, say, an
+    # extra -I has none.
     b = p.get("build")
-    built = t is not None and ((t.get("bench") and p.get("bench") == t["bench"])
+    built = t is not None and ((t.get("bench") and p.get("bench") == t["bench"] and repo_recipe(b, t))
                                or (not t.get("bench") and p.get("bench") == [] and p.get("record") == "repo"
                                    and p.get("kind") == "classic" and repo_recipe(b, t)))
     ok = (built and t.get("src")
           and isinstance(units, list) and len(units) == 1 and isinstance(units[0], str)
           and os.path.normpath(units[0]) == t["src"]
           and t.get("src_sha") and p.get("unit_sha256") == [t["src_sha"]]
-          and t.get("defs") is not None and p.get("defs") == t["defs"])
+          and t.get("defs") is not None and p.get("defs") == t["defs"]
+          # A result whose defines were redacted for publication (a host
+          # path in one) has no identity to compare: no theorem. Only a
+          # result that records it was not (`defs_redacted` false) has
+          # one; an older result, without the field, has none.
+          and p.get("defs_redacted") is False)
     return t if ok else None
 
 
