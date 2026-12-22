@@ -219,6 +219,11 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   `ResDest.lean`; kept by `resDests_step`), for the lowered return's
   `copy` (`InvAt.resNoVolHit`). -/
   resDests : ∀ m, memOf s = some m → ResDests (srcL ps) m s
+  /-- The activations directly above internal frames have no result
+  object, and a waiting stack has no internal frame on top (`IntRes`,
+  `Acts.lean`; kept by `IntRes.step`): a returning activation with a
+  result object returns to the environment. -/
+  intRes : IntRes s
 
 /-- `InvAt` without the floats slice, at `vol := false`. -/
 abbrev Inv := InvAt false false
