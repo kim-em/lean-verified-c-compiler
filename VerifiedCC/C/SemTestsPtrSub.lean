@@ -31,12 +31,17 @@ struct G2 { long n; int a[2]; };              /* 14, size 16, a at 8 */
 union X { union W w; int big[8]; };           /* 15, size 32 */
 struct Leading { unsigned :0; int x; int y; };  /* 16, size 8: x 0, y 4 */
 struct LeadBf { unsigned a:3; int x; };       /* 17, size 8: x 4 */
-struct K { long n; union W w; };              /* 18, size 24: w 8 */
+struct K { long n; union W w; };              /* 18, size 24: w 8 (GNU: C17 6.7.2.1p3
+                                                 bars a union holding a flexible member
+                                                 from being a structure member) */
+struct SA { int a[2]; };                      /* 19, size 8 */
+struct AH { struct H hs[2]; };                /* 20, size 8 */
+struct GV { long n; volatile int a[1]; };     /* 21, size 16, a at 8 */
 ```
 
-in unit 0, with the identity step translation, and the same tables in
-unit 1 but for `union B`, whose members it lists in the other order
-(`ctx2`). No rule calls the
+in unit 0, with the identity step translation, and in unit 1 the same
+tables with one more entry, 22, a `union B` whose members it lists in
+the other order, compatible with unit 0's 12 (`ctx2`). No rule calls the
 constructors yet; these fix what they compute.
 -/
 
@@ -46,6 +51,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 def intTy : QualType := .mk (.int .int) {} none
 def cintTy : QualType := .mk (.int .int) { const := true } none
+def vintTy : QualType := .mk (.int .int) { volatile := true } none
 def uintTy : QualType := .mk (.int .uint) {} none
 def ucharTy : QualType := .mk (.int .uchar) {} none
 def longTy : QualType := .mk (.int .long) {} none
@@ -85,9 +91,12 @@ def comps : Array Composite := #[
   comp "Leading" false 8 4 #[{ name := none, type := uintTy, offset := 0, bitField := some { bfB0 with width := 0 } },
     mem "x" intTy 0, mem "y" intTy 4],
   comp "LeadBf" false 8 4 #[{ name := some "a", type := uintTy, offset := 0, bitField := some bfB0 }, mem "x" intTy 4],
-  comp "K" false 24 8 #[mem "n" longTy 0, mem "w" (compTy 5) 8]]
+  comp "K" false 24 8 #[mem "n" longTy 0, mem "w" (compTy 5) 8],
+  comp "SA" false 8 4 #[mem "a" (arrTy intTy (.fixed 2)) 0],
+  comp "AH" false 8 4 #[mem "hs" (arrTy (compTy 0) (.fixed 2)) 0],
+  comp "GV" false 16 8 #[mem "n" longTy 0, mem "a" (arrTy vintTy (.fixed 1)) 8]]
 
-/-- Unit 1's tables: unit 0's, and at 19 a `union B` with its members in
+/-- Unit 1's tables: unit 0's, and at 22 a `union B` with its members in
 the other order (`union B { unsigned b:3; int i; }`, compatible with
 unit 0's 12, C17 6.2.7p1). -/
 def comps1 : Array Composite :=
@@ -328,8 +337,9 @@ example : Sub (.ofLevel 0 ⟨Target.x86_64_linux, 0, comps, #[], compTy 4⟩) �
 
 /-! ### Round-1 review fixtures
 
-The check of each fix is an `example` the kernel decides; the `#guard`s
-around it are the controls. -/
+The check of each fix is an `example` the kernel decides, or for the
+zero-stride `trailElem` fix the theorem `trailElem_zero_stride`, proved
+by cases; the `#guard`s around them are the controls. -/
 
 /-! #### The type walks see through atomic types and function returns (P2-1) -/
 
@@ -409,7 +419,7 @@ example : PtrSub.complexPart (ctx 32) ⟨some r16, none, none⟩ 16 cplxTy = .wh
   ⟨some r16, some ⟨0, 16, 0, cplxTy, [], false, false, some r16, true, true⟩, none⟩
 -- An unbounded base fits it in the block.
 #guard PtrSub.complexPart (ctx 24) ⟨none, some { dU with lim := 24 }, none⟩ 16 cplxTy == .whole
--- The fresh branch keeps the base's `chr` (a character view of `u.i`,
+-- The fresh branch keeps the base's `chr` (a character view of `u`,
 -- converted to a complex pointer: `z` is no candidate).
 example : PtrSub.complexPart (ctx 16) ⟨some r16, some { dU16 with chr := true }, none⟩ 0 cplxTy =
   ⟨some r16, some ⟨0, 16, 0, cplxTy, [], false, true, some r16, true, true⟩, none⟩ := by decide
@@ -510,31 +520,31 @@ theorem trailElem_zero_stride {o t q} : ¬ Sub (.ofLevel 0 OY) OY 24 [.member 11
 
 /-! #### Member translation into another unit's order (P3-2) -/
 
-/-- Unit 1's `union B`, 19, read as unit 0's, 12. -/
-def ren1 (u : Nat) (t : CType) : CType := if u = 1 ∧ t = .composite 19 then .composite 12 else t
+/-- Unit 1's `union B`, 22, read as unit 0's, 12. -/
+def ren1 (u : Nat) (t : CType) : CType := if u = 1 ∧ t = .composite 22 then .composite 12 else t
 
-/-- Unit 0 acting on designations of unit 1, whose `union B` (19) lists
+/-- Unit 0 acting on designations of unit 1, whose `union B` (22) lists
 `b` first: the step map swaps the member indices between unit 0's 12
-and unit 1's 19. -/
+and unit 1's 22. -/
 def ctx2 (n : Nat) : PCtx :=
   { ctx n with comps := fun u => if u = 1 then comps1 else comps,
                compat := fun u t u' t' => tyCompat (ren1 u t) (ren1 u' t'),
                stepMap := fun u c u' c' i =>
-                 if u ≠ u' ∧ ((c = 12 ∧ c' = 19) ∨ (c = 19 ∧ c' = 12)) then some (1 - i)
+                 if u ≠ u' ∧ ((c = 12 ∧ c' = 22) ∨ (c = 22 ∧ c' = 12)) then some (1 - i)
                  else if c = c' then some i else none }
 
-def dB1 : Des := ⟨0, 4, 1, compTy 19, [], false, false, some ⟨0, 4⟩, false, false⟩
--- Unit 0's `i` (12, index 0) is unit 1's (19, index 1); its `b` (1) is unit 1's 0.
+def dB1 : Des := ⟨0, 4, 1, compTy 22, [], false, false, some ⟨0, 4⟩, false, false⟩
+-- Unit 0's `i` (12, index 0) is unit 1's (22, index 1); its `b` (1) is unit 1's 0.
 #guard (PtrSub.member (ctx2 4) ⟨some ⟨0, 4⟩, some dB1, none⟩ 0 (compTy 12) 0).des.map (·.path) ==
-  some [.member 19 1]
+  some [.member 22 1]
 #guard (PtrSub.bfDes (ctx2 4) ⟨some ⟨0, 4⟩, some dB1, none⟩ 0 (compTy 12) 1).map (·.path) ==
-  some [.member 19 0]
+  some [.member 22 0]
 -- Through an elements-mode parent, `union B a[2]` of unit 1: `a[1].i`.
-def dBa1 : Des := ⟨0, 8, 1, arrTy (compTy 19) (.fixed 2), [], true, false, some ⟨0, 8⟩, false, false⟩
+def dBa1 : Des := ⟨0, 8, 1, arrTy (compTy 22) (.fixed 2), [], true, false, some ⟨0, 8⟩, false, false⟩
 #guard (PtrSub.member (ctx2 8) ⟨some ⟨0, 8⟩, some dBa1, none⟩ 4 (compTy 12) 0).des.map (·.path) ==
-  some [.element 1, .member 19 1]
+  some [.element 1, .member 22 1]
 #guard (PtrSub.bfDes (ctx2 8) ⟨some ⟨0, 8⟩, some dBa1, none⟩ 4 (compTy 12) 1).map (·.path) ==
-  some [.element 1, .member 19 0]
+  some [.element 1, .member 22 0]
 #guard (PtrSub.member (ctx2 8) ⟨some ⟨0, 8⟩, some dBa1, none⟩ 4 (compTy 12) 0).bound == some ⟨4, 8⟩
 
 /-! #### Decay branches (P3-3) -/
@@ -660,7 +670,7 @@ example : dY.objAt? (ctx 8 0) [.member 11 1, .element 1] = some ⟨[.member 11 1
 #guard dY.objAt? (ctx 8 3) [.member 11 1, .element 1] == some ⟨[.member 11 1, .element 1], 8, arrTy intTy (.fixed 0)⟩
 #guard dY.objAt? (ctx 8 0) [.member 11 1, .element 2] == none
 -- No row is inferred from the address.
-#guard dY.resolve (ctx 8 0) 8 (arrTy intTy (.fixed 0)) == none
+#guard ({ dY with path := [.member 11 1] } : Des).resolve (ctx 8 0) 8 (arrTy intTy (.fixed 0)) == none
 
 /-! #### An empty incomplete member off the policy is not sticky (P2-4) -/
 
@@ -675,10 +685,10 @@ example : PtrSub.decay (ctx 32 3) ⟨some ⟨8, 8⟩, some dVfa, none⟩ 8 (arrT
 
 -- `int a[2][0]` decayed through an `int[2][n]` view, `n` unevaluated.
 example : PtrSub.decay (ctx 0) rA20 0 (arrTy (arrTy intTy (.variable "n")) (.fixed 2)) = .whole := by decide
-#guard PtrSub.decay (ctx 0 (ds := [none, some 0])) rA20 0 (arrTy (arrTy intTy (.variable "n")) (.fixed 2)) == .whole
+#guard PtrSub.decay (ctx 0 (ds := [some 0])) rA20 0 (arrTy (arrTy intTy (.variable "n")) (.fixed 2)) == .whole
 #guard PtrSub.decay (ctx 0) rA20 0 a20 == .whole
 
-/-! #### A fresh view's object-mode endpoint is its span's (P3) -/
+/-! #### A fresh view's object-mode endpoint is clipped at its span (P3) -/
 
 -- `pc12`'s view, `int[2]` over `[12, 16)`, in object mode: one past is 16.
 def dV12 : Des := ⟨12, 16, 0, arrTy intTy (.fixed 2), [], false, false, none, false, true⟩
@@ -762,5 +772,78 @@ def dKfa (lim : Nat) : Des := ⟨8, lim, 0, compTy 18, pKfa, false, false, some 
 #guard (dKfa 48).flexEnd (ctx 48 3) pKfa = 32
 #guard (dKfa 28).flexEnd (ctx 28 3) pKfa = 28
 #guard (dKfa 48).elemsOf (ctx 48 3) ⟨pKfa, 24, arrTy intTy .incomplete⟩ == some (4, 2)
+
+/-! ### Round-3 review fixtures -/
+
+/-! #### Decay's outer-length fallback asks the designated object only (P2-1) -/
+
+-- `struct SA { int a[2]; } s` viewed as `int (*)[n]`, `n == 3`, widened:
+-- `s.a` is below `s`, not `s` itself, so case (c)'s fresh view.
+def dSA : Des := ⟨0, 8, 0, compTy 19, [], false, false, some ⟨0, 8⟩, false, false⟩
+example : PtrSub.decay (ctx 8 (ds := [some 3])) ⟨none, some dSA, none⟩ 0 (arrTy intTy (.variable "n")) =
+    ⟨none, some ⟨0, 8, 0, arrTy intTy (.fixed 3), [], true, false, none, false, true⟩, none⟩ := by decide
+-- Element 0 of `s.a` (of `struct S`): its array is above it, so case (c) too.
+example : PtrSub.decay (ctx 16 (ds := [some 3])) ⟨none, some dSae, none⟩ 8 (arrTy intTy (.variable "n")) =
+    ⟨none, some ⟨8, 16, 0, arrTy intTy (.fixed 3), [], true, false, none, false, true⟩, none⟩ := by decide
+-- The designated array itself still matches by its outer length (above).
+#guard PtrSub.decay (ctx 16) pSa 8 (arrTy intTy (.fixed 3)) == ⟨some ⟨8, 16⟩, some dSae, none⟩
+
+/-! #### No search below an array with no viable element (P3) -/
+
+/-- The chain of `chain`, with `union C0 { int z[0]; long pad; }` at its
+bottom: `int` is in every leaf, but in no element of one. -/
+def chainZ (k : Nat) : Array Composite :=
+  (List.range k).toArray.map fun j =>
+    if j = 0 then comp "C0" true 8 8 #[mem "z" (arrTy intTy (.fixed 0)) 0, mem "pad" longTy 0]
+    else comp "C" true 8 8 #[mem "a" (compTy (j - 1)) 0, mem "b" (compTy (j - 1)) 0]
+def dCZ (k : Nat) : Des := ⟨0, 8, 0, compTy (k - 1), [], false, false, some ⟨0, 8⟩, false, false⟩
+#guard (dCZ 12).resolve { ctx 8 with comps := fun _ => chainZ 12 } 0 intTy == none
+#guard (dCZ 40).resolve { ctx 8 with comps := fun _ => chainZ 40 } 0 intTy == none
+#guard (dCZ 40).resolve { ctx 8 with comps := fun _ => chainZ 40 } 0 longTy == none
+#guard (dCZ 1).resolve { ctx 8 with comps := fun _ => chainZ 1 } 0 longTy == some ⟨[.member 0 1], 0, longTy⟩
+
+/-! #### The downward walk adds nothing once two are found (P3) -/
+
+def anyTy : QualType → Bool := fun _ => true
+def two : List DObj := [⟨[], 0, intTy⟩, ⟨[], 0, intTy⟩]
+#guard (dSa.down (ctx 16) anyTy 3 ⟨sa, 8, arrTy intTy (.fixed 2)⟩ two).length == 2
+#guard (dSa.down (ctx 16) anyTy 3 ⟨sa, 8, arrTy intTy (.fixed 2)⟩ []).length == 1
+
+/-! #### A designated object ends within the view (P3) -/
+
+-- `s.y`, `[4, 8)`, in a view clipped to 4 bytes: not designated.
+#guard ({ dS with lim := 4, path := sy } : Des).resolve (ctx 16) 4 intTy == none
+#guard ({ dS with path := sy } : Des).resolve (ctx 16) 4 intTy == some ⟨sy, 4, intTy⟩
+-- An empty flexible member at the end, and a zero-size object, still are.
+#guard dFa.objAtOff? (ctx 8) 8 == some ⟨[.member 3 1], 8, arrTy intTy .incomplete⟩
+#guard ({ dS with ty := compTy 8, lim := 0 } : Des).objAtOff? (ctx 0) 0 == some ⟨[], 0, compTy 8⟩
+
+/-! #### Resolution against the full candidate list (P3) -/
+
+-- A sole match through an array of composites: `ah.hs[0].h`.
+def dAH : Des := ⟨0, 8, 0, compTy 20, [], false, false, some ⟨0, 8⟩, false, false⟩
+#guard dAH.resolve (ctx 8) 0 intTy == some ⟨[.member 20 0, .element 0, .member 0 0], 0, intTy⟩
+#guard dAH.resolve (ctx 8) 0 (compTy 0) == some ⟨[.member 20 0, .element 0], 0, compTy 0⟩
+-- `B` (`s.h`) fails; its ancestor `s` and its descendant `s.h.h` both
+-- match: ambiguous. Each alone is the one.
+def dSh' : Des := { dS with path := sh }
+#guard dSh'.resolveBy (ctx 16) 0 (fun t => t == intTy || t == compTy 1) == none
+#guard dSh'.resolveBy (ctx 16) 0 (fun t => t == compTy 1) == some ⟨[], 0, compTy 1⟩
+#guard dSh'.resolveBy (ctx 16) 0 (fun t => t == intTy) == some ⟨shh, 0, intTy⟩
+
+/-! #### `trailElem` keeps the element's own qualifiers (P3) -/
+
+def cGVTy : QualType := .mk (.composite 21) { const := true } none
+def OGV : ObjType := ⟨Target.x86_64_linux, 0, comps, #[], cGVTy⟩
+
+/-- `a[3]` of a `const struct GV`'s trailing `volatile int a[1]`, at
+level 0 in 24 bytes: a scalar leaf, both `volatile` and `const`. -/
+example : Leaf (.ofLevel 0 OGV) OGV 24 20 0 ([.member 21 1] ++ [.element 3]) (8 + 3 * 4) vintTy
+    { const := true, volatile := true } := by
+  have h : Sub (.ofLevel 0 OGV) OGV 24 ([] ++ [.member 21 1]) (0 + 8) (arrTy vintTy (.fixed 1))
+      ((arrTy vintTy (.fixed 1)).quals.union { const := true }) :=
+    Sub.member (d := comps[21]!) (mb := mem "a" (arrTy vintTy (.fixed 1)) 8) Sub.self rfl rfl rfl
+  have h3 := Sub.trailElem h (by decide) rfl (by decide) (i := 3) (by decide)
+  exact Leaf.scalar h3 (by intro c h; cases h) (by intro e l h; cases h) rfl (by decide) (by decide) (by decide)
 
 end VerifiedCC.C.SemTestsPtrSub

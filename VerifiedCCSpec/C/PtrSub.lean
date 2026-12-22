@@ -17,13 +17,14 @@ on a designation they use (docs/design/SUBOBJECT-PTR.md, sections 2.1,
 them to the same arguments, so they read no `Block` and no linked
 program: everything else is an explicit argument, in the context record
 `PCtx` (section 3, *The context of a rule*). Every constructor is total
-(section 3.2, *Metadata construction is total*): where a case condition
-of the final rules fails, the result is `PtrSub.whole`, except a decay
-whose extent cannot be computed, which keeps its input without evidence
-(cases (b) and (c)).
+(section 3.2, *Metadata construction is total*): each docstring gives
+its fallback, `PtrSub.whole` where a case condition of the final rules
+fails, a fresh designation where a resolution or translation fails,
+`none` from `PtrSub.bfDes` for a non-composite, and a decay whose
+extent cannot be computed keeps its input without evidence.
 
 No rule calls these functions yet (slice S2a's first part), and every
-pointer that enters the semantics from outside is whole (`EnvBytes`,
+pointer with a sub that enters the semantics from outside is whole (`EnvBytes`,
 `Mem.IntToPtr`, `Mem.IntToFunPtr`): so every `.blk` and `.amb` pointer
 the semantics makes has `PtrSub.whole` (an `.addr` carries none). The existing structural checks of stored fragments
 (`Mem.wholePtr`, `Mem.WordReach`, `heldBytes`) compare whole
@@ -246,7 +247,8 @@ where
 2.2, *The designated object at an offset*): in elements mode, the
 element of the array at `d.path` there; for a part pointer, the part of
 the complex object at `d.path` there; otherwise the object at `d.path`,
-if it starts at `off`. One past the end designates no object. -/
+if it starts at `off` and ends within `d.lim`. One past the end
+designates no object. -/
 def Des.objAtOff? (ctx : PCtx) (d : Des) (off : Nat) : Option DObj := do
   let A ← d.objAt? ctx d.path
   if d.elems then
@@ -260,7 +262,7 @@ def Des.objAtOff? (ctx : PCtx) (d : Des) (off : Nat) : Option DObj := do
     if off = A.off ∨ off = A.off + (ctx.target.floatLayout k).size then
       some ⟨A.path, off, .mk (.float k) q none⟩
     else none
-  else if off = A.off then some A else none
+  else if off = A.off ∧ (ctx.size d.unit A.ty).all (A.off + · ≤ d.lim) then some A else none
 
 /-- The ancestors of an object at path `rev.reverse`, at offset `C.off`,
 that lie at its address, innermost first (SUBOBJECT-PTR section 3,
@@ -299,10 +301,12 @@ def atAddr (dc : Composite) (i : Nat) (mb : Member) : Bool :=
   (dc.isUnion || initIdx dc = some i) && mb.bitField.isNone && mb.offset = 0
 
 /-- Whether `m` holds of `t` or of the type of an object at its address
-below it (as `Des.downIn` reaches them, element counts aside), with
+below it (as `Des.downIn` reaches them, element counts aside, but
+none below an array of length 0 or of elements of size 0, `sz`), with
 `tab c` whether it does below an object of composite `c`. -/
-def holdsAt (m : QualType → Bool) (tab : Nat → Bool) : QualType → Bool
-  | .mk (.array e l) q w => m (.mk (.array e l) q w) || holdsAt m tab e
+def holdsAt (m : QualType → Bool) (sz : QualType → Option Nat) (tab : Nat → Bool) : QualType → Bool
+  | .mk (.array e l) q w =>
+    m (.mk (.array e l) q w) || (l != .fixed 0 && sz e != some 0 && holdsAt m sz tab e)
   | .mk (.composite c) q w => m (.mk (.composite c) q w) || tab c
   | t => m t
 
@@ -317,8 +321,9 @@ def PCtx.mayHold (ctx : PCtx) (u : Nat) (m : QualType → Bool) (t : QualType) :
     | .mk (.array e _) _ _ => base e
     | .mk (.composite c) _ _ => some c
     | _ => none
-  holdsAt m (fun c => (compMemo cs (fun dc => (cands dc).filterMap base)
-    (fun dc tab => (cands dc).any (holdsAt m tab)) (fun _ => true) true (cs.size + 1) c .nil).1) t
+  holdsAt m (ctx.size u) (fun c => (compMemo cs (fun dc => (cands dc).filterMap base)
+    (fun dc tab => (cands dc).any (holdsAt m (ctx.size u) tab)) (fun _ => true) true (cs.size + 1) c
+    .nil).1) t
 
 /-- The descendants of the object `A` of type `t` at its address
 (SUBOBJECT-PTR section 3, *Resolution*, candidates 3) of which `m`
@@ -359,7 +364,7 @@ has no composite inside itself, so `k` one more than its number of
 entries reaches every descendant. -/
 def Des.down (ctx : PCtx) (d : Des) (m : QualType → Bool) : Nat → DObj → List DObj → List DObj
   | 0, _, acc => acc
-  | k + 1, A, acc => d.downIn ctx m (Des.down ctx d m k) A A.ty.ty acc
+  | k + 1, A, acc => if 2 ≤ acc.length then acc else d.downIn ctx m (Des.down ctx d m k) A A.ty.ty acc
 
 /-- Resolution by a match `m` of a type (SUBOBJECT-PTR section 3,
 *Resolution*): `B`, the object `d` designates at `off`, if it matches;
@@ -547,7 +552,8 @@ the first case that applies:
 * an array of zero-size elements gives `PtrSub.whole` (section 3.8),
   also where only the resolved array's are known to be;
 * (a) a designation through which an array of type `aty` resolves, or
-  failing that one differing only in its outermost length: that array in
+  failing that whose designated object (not another on its chain) is
+  one differing only in its outermost length: that array in
   elements mode, bounded by its extent (`Des.extentOf`) when the base is
   bounded, its designation not fresh and not sticky (an empty flexible
   member), by `d.top` when it is fresh, and widened when the base is;
@@ -572,7 +578,7 @@ def PtrSub.decay (ctx : PCtx) (s : PtrSub) (off : Nat) (aty : QualType) : PtrSub
             lensSym (lensOf ctx.dims aty).tail (lensOf [] t).tail
         | _ => false
       let caseA := s.des.bind fun d => ((d.resolve ctx off aty).orElse fun _ =>
-        d.resolveBy ctx off outer).map (d, ·)
+        (d.objAtOff? ctx off).filter (outer ·.ty)).map (d, ·)
       match caseA with
       | some (d, R) =>
         if (d.elemsOf ctx R).any (·.1 == 0) then .whole else

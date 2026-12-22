@@ -403,7 +403,8 @@ from outside is whole, the environment's startup fragments (`EnvBytes`
 asks for `PtrSub.whole`), an initialiser's relocations, `argv`, and a
 pointer from integer bytes or an ABI value (`Mem.IntToPtr`,
 `Mem.IntToFunPtr`). The existing rules only propagate a sub (arithmetic
-and normalisation copy it, a stored fragment carries it), and the
+and normalisation keep it, or give `.whole`, as on an ambiguous
+pointer's lower block; a stored fragment carries it), and the
 fragment checks `Mem.wholePtr`, `Mem.WordReach` and `heldBytes` compare
 it as part of a pointer's structural equality, which with only whole
 subs is the comparison of locations they made before. So this part

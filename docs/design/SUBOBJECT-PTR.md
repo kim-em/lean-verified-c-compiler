@@ -1072,13 +1072,17 @@ separately. Both routes are in S2b's obligations and corpus list.
     the designation, the model's choice (6.3.2.3p7 gives the conversion's
     alignment condition and the round trip's equality);
   - a captured pointer to `int[3]` reaching `int (*p)[n]` with `n == 4`
-    takes the same case (a). Where it arrives by assignment or
-    initialisation, which require compatible pointed-to types (6.5.16.1p1,
-    6.7.9p11), the unequal evaluated lengths make that operation
-    undefined (6.7.6.2p6); where it arrives by an explicit cast, the cast
-    imposes no compatibility requirement, only its alignment one
-    (6.3.2.3p7), and any later undefined behaviour is that of an
-    access through `p` or of arithmetic on it past its array
+    takes the same case (a). Where it arrives by an operation that
+    requires the two array types to be compatible, an assignment or
+    initialisation from an `int (*)[3]` (6.5.16.1p1, 6.7.9p11), the
+    unequal evaluated lengths make that operation undefined (6.7.6.2p6).
+    Where it arrives by an explicit cast, which imposes only its
+    alignment requirement (6.3.2.3p7), or through `void *`
+    (`void *v = &a; int (*p)[n] = v;`, the `void` alternative of
+    6.5.16.1p1 with 6.7.9p11, which compares no lengths), any later
+    undefined behaviour is that of evaluating `*p` where it designates
+    no object of type `int[n]` (6.3.2.1p1, as section 4.3 reads it), of
+    an access through `p`, or of arithmetic on it past its array
     (6.5.6p7 to p9).
 
   So for `int a[2] = {7, 8}; int (*p)[] = &a;`, `(*(int (*)[3])p)[0]`
@@ -4063,15 +4067,21 @@ Precondition before any PR makes a non-`whole` `PtrSub` reachable (the
 switch-on PRs of S2a, P5 and P6; coordinator, 22 Dec): every verdict on
 `Ptr` values must be shown to depend on locations only, and every rule
 that moves a sub must be shown to carry, clear or reconcile it as
-intended. The verdicts are `==` and `!=` (`Mem.PtrEq`, `Mem.observe`),
-relational comparison, pointer-to-integer conversion, `memcmp`, the
-reachability of a stored word (`Mem.WordReach`), the held-pointer check
-(`heldBytes`), and any use of `Ptr`'s derived `DecidableEq` or `=`. The
-transport is the pointer bytes stored in memory (`AByte.frag`, `encode`,
-which carry the sub, section 3.6), their reading back (`wholePtr`, which
-asks one common sub, and the object and function decode dispatches
-`Decode.ptrWhole`, `Decode.fnWhole`, `Decode.ptrInts`), and the reload
-of section 3.6, which reconciles it. The rules that bring pointers in
+intended. The location-only verdicts are `==` and `!=` (`Mem.PtrEq`,
+`Mem.observe`), relational comparison, pointer-to-integer conversion,
+`memcmp`, the reachability of a stored word (`Mem.WordReach`), the
+held-pointer check (`heldBytes`), and any use of `Ptr`'s derived
+`DecidableEq` or `=` as a structural identity check. The verdicts that
+read bounds (`Mem.PtrAdd`, `Mem.Resolve` and the accesses they check) are
+required instead to read only the bound the rules of section 3 carry.
+The transport is the pointer bytes stored in memory (`AByte.frag`,
+`encode`, which carry the sub, section 3.6), their reading back
+(`wholePtr`, where matching locations and fragment indices decide
+whether reassembly succeeds and the fragments' common metadata
+determines the returned sub, and the object and function decode
+dispatches `Decode.ptrWhole`, `Decode.fnWhole`, `Decode.ptrInts` and
+`Decode.fnInts`, the function pointer's integer-byte route), and the
+reload of section 3.6, which reconciles it. The rules that bring pointers in
 from outside are part of it: the foreign startup fragments (`EnvBytes`,
 which asks for `PtrSub.whole`), the initialiser relocations, `argv`,
 and the ABI inputs through `Mem.IntToPtr` and `Mem.IntToFunPtr` each
