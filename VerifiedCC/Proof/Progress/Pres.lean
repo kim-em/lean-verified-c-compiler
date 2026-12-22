@@ -784,7 +784,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm', hkp⟩ := hm.pres (red_pres hred)
     obtain ⟨hr, hr'⟩ := plugRed_GR hp he
     have h₁ := hp.holes; have h₃ := hp.holes_zero hh; have h₂ := red_holes hred h₃
-    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' (red_GR hred hr)), by omega, ?_, hc, hk⟩
+    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' (red_GR hred hr) (red_isLv hred) (red_notLv hred)), by omega, ?_, hc, hk⟩
     rcases hl with hl | hl
     · exact .inl hl
     · exact .inr (plugRed_notLv hp hl (red_notLv hred))
@@ -813,7 +813,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     cases hc with
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
     | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hbind _ _ hc _ =>
-      have hsusp := suspend hp hP hact he hh hl hgc hk
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
       have hm₁ : MemOKAt fl false L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
           fun f hf => by
@@ -823,7 +823,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
       rw [def_noVolParam hU hdef]
       exact enter_funVa hU hdef hm₁ hbind hc
     | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hbind =>
-      have hsusp := suspend hp hP hact he hh hl hgc hk
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
       have hm₁ : MemOKAt fl false L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
           fun f hf => by
@@ -832,7 +832,7 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
             · exact hm.2.2 f hf⟩
       exact enter_fun hU hdef hm₁ hbind
     | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl =>
-      have hsusp := suspend hp hP hact he hh hl hgc hk
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
       obtain ⟨hm', hkp⟩ := hm.pres ((((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _ _)).trans (pushView_pres _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
         fun f hf => by
