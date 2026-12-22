@@ -1040,4 +1040,19 @@ theorem volObjTy_flt {q : QualType} (h : Slice.volObjTy q = true) : Slice.QualTy
   obtain ⟨t, qs, w⟩ := q
   cases t <;> simp_all [Slice.volObjTy, Slice.QualType.flt?]
 
+/-- A volatile object of the slice is of no floating type. -/
+theorem volObjTy_nf {q : QualType} (h : Slice.volObjTy q = true) : ∀ k, q.ty ≠ .float k := by
+  obtain ⟨t, qs, w⟩ := q
+  intro k hk; simp only [QualType.ty] at hk; subst hk; simp [Slice.volObjTy] at h
+
+/-- A value type of the slice is no pointer to an object with a volatile
+part. -/
+theorem ValTy.volPointee {q : QualType} (h : ValTy q) : Slice.volPointee q = false := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t
+  case pointer p =>
+    rcases ValTy.cases h with h' | ⟨_, h', -⟩ | ⟨_, τ, h', hτ⟩ | ⟨_, h', -⟩ <;> simp only [QualType.ty] at h' <;> cases h'
+    simpa [Slice.volPointee] using slice_ptr_hasVolatile hτ rfl
+  all_goals rfl
+
 end VerifiedCC.Proof.WellTyped
