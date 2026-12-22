@@ -31,15 +31,20 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedC
 
 /-- The units' facts that the progress invariant needs, from `Intake`. -/
 theorem unitsAt_of_intake {units : List (Opts × Ast.Program)} (hin : ∀ u ∈ units, Intake u.2) :
-    Proof.Progress.UnitsAt true (srcOf .x86_64_linux units) := by
-  refine ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_⟩
+    Proof.Progress.UnitsAt true false (srcOf .x86_64_linux units) := by
+  refine ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
+    fun P hP d hd b hb p hp => ?_, fun P hP => ?_⟩
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact (hin u hu).2.1
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact (hin u hu).2.2
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     have hi := Proof.Lower.SliceCheck.incomingOK_of_inSlice (hin u hu).1
-    exact ⟨(hi d hd b hb p hp).1, fun _ => (hi d hd b hb p hp).2⟩
+    exact ⟨(hi d hd b hb p hp).1, fun _ => (hi d hd b hb p hp).2.1⟩
+  · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
+    exact (Proof.Lower.SliceCheck.incomingOK_of_inSlice (hin u hu).1 d hd b hb p hp).2.2
+  · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
+    exact Proof.Lower.autoNoVol_of_inSlice (hin u hu).1
 
 /-- A startup memory is `EnvClosed`, and so is its pinned memory: the
 pins are placement facts, which `EnvClosed` does not read. -/

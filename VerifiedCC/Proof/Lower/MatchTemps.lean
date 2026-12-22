@@ -144,7 +144,7 @@ mutual
 theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r n' →
     n ≤ n' ∧ WritesIn n n' code ∧ RB n' r
   | .intConst _ | .sizeofType _ | .alignofType _ => ⟨Nat.le_refl _, .nil, .some .const⟩
-  | .load h _ _ => by
+  | .load h _ _ _ => by
     obtain ⟨h₁, h₂, h₃⟩ := lowL_temps h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
   | .arrayDecay h | .funDecay h | .addrOf h => by
@@ -222,7 +222,7 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
     obtain ⟨h₁, h₂, -⟩ := lowR_temps ha
     obtain ⟨h₄, h₅, h₆⟩ := lowR_temps hb
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega)), h₆⟩
-  | .assign hl _ hr _ => by
+  | .assign hl _ hr _ _ => by
     obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
     obtain ⟨h₄, h₅, h₆⟩ := lowR_temps hr
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
