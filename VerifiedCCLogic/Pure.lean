@@ -38,8 +38,9 @@ by.
   `ptrCellAt`, `readPtr`) or of an object or `void` pointer member
   (`ptrCellAt` at the member's location; there is no pointer-valued read
   of `*p` or of a function pointer member), the
-  decay of a named array of fixed length, or of a member array at
-  offset 0 of a named variable (`decayPtr`), pointer
+  decay of a named array, a member array at offset 0 of a named
+  variable, or a string literal, of a type with no run-time bound
+  (`decayPtr`), pointer
   arithmetic within its block, one past the end included (`addPtr`),
   `&e` when `locVal` computes `e`'s designator (not `&s.a[0]` for a
   member array at a nonzero offset), and a conversion between object pointer types, to and
@@ -56,8 +57,9 @@ by.
   started (`.src`), evaluated (`.val` of its value, an integer or a
   pointer, with some footprint of reads only; `PE` keeps only that
   property of the footprint, not which reads it has), a variable, a
-  `*p` or a member designated (`.loc` of its location), or a node with
-  its operands so.
+  `*p`, a member or a string literal designated (`.loc` of its
+  location; a literal's with the empty footprint), or a node with its
+  operands so.
   It may also hold of trees no evaluation reaches.
 * `W r`: the work left, which every step decreases.
 -/
@@ -263,13 +265,13 @@ def memberPtr (X : Ctx) (m : Mem) (c : CompositeId) (i : Nat) : Ptr → Option P
     | _, _ => none
   | _ => none
 
-/-- **The pointer an array variable decays to** (`Red.arrayDecay`): the
-start of the variable's block, if the decay's check (`decayExtent`)
-accepts it: a named array variable (`.var`), or a member array at
-offset 0 of a named variable, such as `w.b` for a union `w` (C17
-6.3.2.1p3), the start of the variable's block; a string literal
-(`.stringLit`, C17 6.4.5p6), the start of the block the unit's startup
-gives it (`Red.stringLit`); not a member array at
+/-- **The pointer an array designator decays to** (`Red.arrayDecay`,
+C17 6.3.2.1p3), for three designator forms: a named array variable
+(`.var`) or a member array at offset 0 of a named variable, such as
+`w.b` for a union `w`, decay to the start of the variable's block; a
+string literal (`.stringLit`, C17 6.4.5p6) to the start of the block
+the unit's startup gives it (`Red.stringLit`). The decay is checked by
+`DecayOK`, of the extent and alignment `decayExtent` supplies: not a member array at
 another offset or of another designator; and only an
 array of a size known at compile time (`runtimeArray`): the extent of a
 variable length array is read from memory. (Sketch; the definition is normative.) -/
@@ -484,8 +486,10 @@ def Reads (fp : Footprint) : Prop := ∀ t ∈ fp, t.write = false
 with a value (an integer, `pureVal`, or a pointer, `ptrVal`), or a
 designator that designates: a variable that resolves to a block (whose
 cell need not hold a value: the left operand of an assignment is not
-read; a read is `readVal`/`cellVal`), or `*p` with `p` a pointer
-(whose object is checked by the read, `pureVal`). -/
+read; a read is `readVal`/`cellVal`), `*p` with `p` a pointer
+(whose object is checked by the read, `pureVal`), a member that
+`locVal` designates, or a string literal that the unit's `strBlock`
+finds. -/
 def Good (X : Ctx) (m : Mem) (e : Ast.Expr) : Prop :=
   (pureVal X m e).isSome ∨ (∃ r t l, e = .mk (.var r) t .lvalue l ∧ (refBlock X r).isSome) ∨
     (ptrVal X m e).isSome ∨ (∃ p sb t l, e = .mk (.deref p sb) t .lvalue l ∧ (ptrVal X m p).isSome) ∨
@@ -2032,15 +2036,18 @@ theorem readPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (r : V
     · rfl
   · rfl
 
-/-- The decay of a variable of an array type of a size known at compile
-time does not read memory. -/
+/-- The extent and alignment `decayExtent` computes for a variable of an
+array type of a size known at compile time do not depend on memory (the
+decay itself still checks the block, `DecayOK`). -/
 theorem decayExtent_var (L : Linked) (a : Act) (m₁ m : Mem) {r : VarRef} {t : QualType} {l : SrcPos}
     (ht : runtimeArray t.ty = false) :
     decayExtent L a m₁ (.mk (.var r) t .lvalue l) = decayExtent L a m (.mk (.var r) t .lvalue l) := by
   simp [decayExtent, Ast.Expr.ty, ht]
 
-/-- The decay of a string literal (an array of a size known at compile
-time) does not read memory. -/
+/-- The extent and alignment `decayExtent` computes for a string literal
+(an array of a size known at compile time) do not depend on memory; the
+decay itself still checks the literal's block (`DecayOK`), reading no
+object bytes. -/
 theorem decayExtent_slit (L : Linked) (a : Act) (m₁ m : Mem) {s : String} {t : QualType} {l : SrcPos}
     (ht : runtimeArray t.ty = false) :
     decayExtent L a m₁ (.mk (.stringLit s) t .lvalue l) = decayExtent L a m (.mk (.stringLit s) t .lvalue l) := by
@@ -2067,8 +2074,9 @@ theorem memberPtr_liveAlike {X : Ctx} {m₁ m : Mem} (h : LiveAlike m₁ m) (c :
     memberPtr X m₁ c i q = memberPtr X m c i q := by
   cases q <;> simp [memberPtr, addPtr_liveAlike h]
 
-/-- The decay of a member of an array type of a size known at compile
-time does not read memory. -/
+/-- The extent and alignment `decayExtent` computes for a member of an
+array type of a size known at compile time do not depend on memory (the
+decay itself still checks the block, `DecayOK`). -/
 theorem decayExtent_member (L : Linked) (a : Act) (m₁ m : Mem) {e : Ast.Expr} {c : CompositeId} {i : Nat}
     {t : QualType} {l : SrcPos} (ht : runtimeArray t.ty = false) :
     decayExtent L a m₁ (.mk (.member e c i) t .lvalue l) = decayExtent L a m (.mk (.member e c i) t .lvalue l) := by
@@ -2323,7 +2331,9 @@ theorem PE.done_ptr {X : Ctx} {m : Mem} {e : Ast.Expr} {k : RExpr} (h : PE X m e
   | sloc => simp [ptrVal] at hv
   | _ => simp [RExpr.done] at hd
 
-/-- A partly evaluated lvalue, done, is designated. -/
+/-- A partly evaluated lvalue that `locVal` designates, done, is
+designated (a done string literal, which `locVal` does not designate, is
+`PE.slit_done`'s). -/
 theorem PE.done_loc {X : Ctx} {m : Mem} {e : Ast.Expr} {k : RExpr} (h : PE X m e k) (hd : k.done.isSome)
     (hl : (locVal X m e).isSome) : ∃ q fp, locVal X m e = some q ∧ Reads fp ∧ k = .loc q fp := by
   obtain ⟨q, hq⟩ := isSome_iff'.mp hl
@@ -2531,8 +2541,9 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
 
 theorem cellsEq_refl (m : Mem) : CellsEq m m := fun _ => rfl
 
-/-- A source expression with a value, or a variable to designate, has a
-step. -/
+/-- A source expression satisfying `Good` (with a value, or a variable,
+`*p`, member or string literal, resolving in its unit, to designate)
+has a step. -/
 theorem src_red {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) : ∃ r', Red X (.src e) m r' m := by
   rcases hg with hv | ⟨r, t, l, rfl, hb⟩ | hpv | ⟨p, sb, t, l, rfl, -⟩ | ⟨a, c, i, t, l, rfl, -⟩ |
     ⟨s, t, l, rfl, hb⟩
