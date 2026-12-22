@@ -1133,15 +1133,23 @@ reject "a musl-interpreter PIE under --loader=glibc" "the program interpreter is
   "$cc" --check-image="$out/muslpie" --loader-only --loader=glibc
 reject "a glibc PIE under --loader=musl" "the program interpreter is not /lib/ld-musl-x86_64.so.1" \
   "$cc" --check-image="$out/dyn-pie-now" --loader-only --loader=musl
+# Controls: the explicit --loader=glibc spelling on that PIE, and a static
+# executable (no interpreter, no lookup table) under --loader=musl.
+if "$cc" --check-image="$out/dyn-pie-now" --loader-only --loader=glibc 2>"$out/err"; then pass "a glibc PIE under an explicit --loader=glibc: the loader's view passes"
+else fail "a glibc PIE under --loader=glibc must pass: $(head -3 "$out/err")"; fi
+if "$cc" --check-image="$out/min" --loader-only --loader=musl 2>"$out/err"; then pass "a static executable under --loader=musl: the loader's view passes"
+else fail "a static executable under --loader=musl must pass: $(head -3 "$out/err")"; fi
 reject "version tables under --loader=musl" "a version table or count (DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM, DT_VERDEF or DT_VERDEFNUM, or a version section) under musl's loader" \
   "$cc" --check-image="$out/muslpie-glibcver" --loader-only --loader=musl
 # A musl-interpreter PIE that needs libc.so (a stand-in shared object of
 # that soname, unversioned) and imports labs from it through the PLT: the
 # full check passes under --loader=musl, and the default refuses its
 # interpreter. (readelf in English: its locale-pinned wrapper is below.)
-if LC_ALL=C readelf -dW "$out/muslimp" > "$out/muslimp.dyn" 2>&1 && has -F 'Shared library: [libc.so]' < "$out/muslimp.dyn" \
-    && LC_ALL=C readelf -rW "$out/muslimp" > "$out/muslimp.rel" 2>&1 && has -E 'R_X86_64_JUMP_SLOT .* labs( |$)' < "$out/muslimp.rel" \
-    && "$cc" --check-image="$out/muslimp" --c-unit="$out/muslimp.c" --loader=musl 2>"$out/err"; then
+if ! { LC_ALL=C readelf -dW "$out/muslimp" > "$out/muslimp.dyn" 2>&1 && has -F 'Shared library: [libc.so]' < "$out/muslimp.dyn"; }; then
+  fail "fixture premise: muslimp needs libc.so: $(head -3 "$out/muslimp.dyn")"
+elif ! { LC_ALL=C readelf -rW "$out/muslimp" > "$out/muslimp.rel" 2>&1 && has -E 'R_X86_64_JUMP_SLOT .* labs( |$)' < "$out/muslimp.rel"; }; then
+  fail "fixture premise: muslimp has a JUMP_SLOT for labs: $(head -3 "$out/muslimp.rel")"
+elif "$cc" --check-image="$out/muslimp" --c-unit="$out/muslimp.c" --loader=musl 2>"$out/err"; then
   pass "a musl-interpreter PIE needing libc.so, an import from it: passes under --loader=musl"
 else fail "the musl-interpreter PIE needing libc.so must pass under --loader=musl: $(head -3 "$out/err")"; fi
 reject "a musl-interpreter PIE needing libc.so under the default loader" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" \
@@ -1314,21 +1322,25 @@ if solink lib plain $B && sosyms plain --dyn-syms "$so/plain.dyn" \
   acceptso "two exports (gcc -shared -z now -Bsymbolic-functions)" plain lib
 fi
 # Under musl's loader (MUSL-SH-3): impver.so imports labs from glibc's
-# libc.so.6, whose version it records, and is refused; plain.so's link
-# without the default libraries has no version table, and passes.
+# libc.so.6, whose version it records, and is refused; nodef.so, lib.c
+# linked without the default libraries, has no version table, and
+# passes.
 # The dynamic tags of SO.so in SO.dyntags, or a failure (never a premise).
 dyntags() { readelf -dW "$so/$1.so" > "$so/$1.dyntags" 2>"$so/readelf-err" \
   || { fail "shared object: readelf -d $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
-versioned() { dyntags "$1" && has -E 'VERSYM|VERNEED|VERDEF' < "$so/$1.dyntags"; }
-unversioned() { dyntags "$1" && ! has -E 'VERSYM|VERNEED|VERDEF' < "$so/$1.dyntags"; }
+# The version tags, in readelf's tag column; absence is grep's status 1.
+vtags='\((VERSYM|VERNEED|VERNEEDNUM|VERDEF|VERDEFNUM)\)'
+versioned() { dyntags "$1" && has -E "$vtags" < "$so/$1.dyntags"; }
+unversioned() { local r; dyntags "$1" || return 1; grep -qE -- "$vtags" "$so/$1.dyntags"; r=$?; [ "$r" -eq 1 ]; }
 if solink imp impver $B && premise "impver.so: version tables" versioned impver; then
   reject "shared object: version tables under --loader=musl" "a version table or count" checkso impver imp --loader=musl
 fi
 if solink lib nodef $B -nodefaultlibs && premise "nodef.so: no version table" unversioned nodef; then
   acceptso "unversioned, under --loader=musl" nodef lib --loader=musl
 fi
-# Where musl's lookup (find_sym2 stops at a name's first entry) and the
-# reader's glibc walk differ, musl's loader refuses: an absolute export of
+# Where musl's lookup (its walk stops at a name's first entry in each
+# object, and find_sym2 goes to the next object when that entry is
+# ineligible) and the reader's glibc walk differ, musl's loader refuses: an absolute export of
 # value 0 is glibc's match, not musl's. The glibc lane's loader view
 # accepts it; nodef.so above is the control.
 if solink lib abszero $B -nodefaultlibs -Wl,--defsym,zero=0 && sosyms abszero --dyn-syms "$so/abszero.dyn" \

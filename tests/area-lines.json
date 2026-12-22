@@ -2033,7 +2033,7 @@
   ]
  },
  "tests/link-image.sh": {
-  "digest": "6dd197e6bd974cdc2e07f3ece5ed5278d2eb4580c707d27ea1f5e8ee28473ec1",
+  "digest": "4cd50e0105a0e07861fdef79d3622e35aa8f61ddc54cc4d985aa557b9772eead",
   "none": [
    "# The linked-image check end to end (PLAN.md, *Testing*, item 6):",
    "# registered units (VerifiedCC/Target/ImageUnits.lean) printed by",

@@ -4214,11 +4214,12 @@ and `sysv_lookup` stop at the name's first entry (`:255`, `:270`), and
 `find_sym2` moves to the next object when that entry is ineligible
 (`:312`, `:326–335`). Under musl's loader the reader refuses every file
 in which, for some dynamic symbol's name, the two walks find different
-entries of the file. Examples are an ineligible first entry with an
-eligible one after it, an absolute entry of value 0, an indirect
-function and a local entry. musl can return an undefined first entry of
-nonzero value only for some relocations, when it is otherwise eligible
-(`need_def`); the reader refuses every undefined first entry of nonzero
+entries of the file. Examples, each the name's first entry in its chain:
+an ineligible entry with an eligible one after it, and an entry the
+reader's filter takes and musl does not (an absolute entry of value 0, a
+nonzero indirect function, a nonzero local entry). musl can return an
+undefined first entry of nonzero value, when it is otherwise eligible,
+only where `need_def` is 0 (non-PLT relocations, `dlsym`); the reader refuses every undefined first entry of nonzero
 value, a broader refusal. So in every file with a lookup table that is
 accepted under musl's loader, `find_sym2`'s result in that file is the
 one the reader's verdict uses. Modelling musl's lookup instead, and
@@ -4254,7 +4255,9 @@ refuses or agrees with musl:
   table. In it both compare the hash's top 31 bits and read the Bloom
   word `(h / 64) mod n` for a power-of-two `n`, which the reader
   requires. In the SysV table both follow the chain from the name's
-  bucket, comparing names, until index 0.
+  bucket, comparing names: musl returns at the first entry of that name,
+  and index 0 ends a miss (the reader walks each chain once for all its
+  names, which gives the same first entries).
 
 The reader does not model which object an import binds to in either
 loader. Its verdict treats an imported function or object as the

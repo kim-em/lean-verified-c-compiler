@@ -744,9 +744,11 @@ asks the loader for no more than that (`dynamicErrors`):
 * the dynamic section's tags are among those the reader knows
   (`knownTags`), each that it reads at most once; no text relocations
   (`DT_TEXTREL`, `DF_TEXTREL`), no `SHT_REL`/`DT_RELR` relocations;
-* **eager binding**: `DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`, so the
-  loader resolves every relocation before `e_entry`, and the GOT's
-  initial contents are overwritten (lazy binding is not covered);
+* **eager binding**: `DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`, so
+  glibc's loader resolves every relocation before `e_entry`, and the
+  GOT's initial contents are overwritten (lazy binding is not covered;
+  musl's loader binds eagerly regardless, and the profile still requires
+  the tag);
 * the tables the loader reads are the sections the reader reads:
   `DT_SYMTAB`/`DT_SYMENT` the dynamic symbol table, `DT_STRTAB`/`DT_STRSZ`
   its string table, `DT_RELA`/`DT_RELASZ`/`DT_RELAENT` and
@@ -770,9 +772,10 @@ asks the loader for no more than that (`dynamicErrors`):
   other loadable segment's file range contains `e_phoff` (Linux passes
   the last such mapping; PR 21's tenth review), and a `PT_PHDR` is that
   table at that address (PR 21's seventh review);
-* no preinitializers (`DT_PREINIT_ARRAY`, which run before `e_entry`);
+* no preinitializers (`DT_PREINIT_ARRAY`, which glibc's loader runs
+  before `e_entry`; musl's runs its constructor queue after it);
 * every dynamic relocation (`dynRelocErrors`) is `R_X86_64_64`,
-  `R_X86_64_COPY`, `R_X86_64_GLOB_DAT` or `R_X86_64_JUMP_SLOT` (only in
+  `R_X86_64_COPY` (refused under musl's loader), `R_X86_64_GLOB_DAT` or `R_X86_64_JUMP_SLOT` (only in
   the `DT_JMPREL` table), against a symbol, with addend 0 but for
   `R_X86_64_64`, and its field (8 bytes; a `COPY`'s, its defined
   symbol's size, not 0) inside one allocated writable section that is not
@@ -1324,11 +1327,13 @@ def lookupStart (t : Option (Bool × Section)) (name : String) : Option (Nat × 
     return some (h % nb, 0)
   | none => return none
 
-/-- glibc's walk of bucket `b` of the table `t` (`lookupTable`;
-`lookupFinds`), for every name at once:
+/-- The reader's candidate walk of bucket `b` of the table `t`
+(`lookupTable`; `lookupFinds`), after glibc's, for every name at once:
 for each hash bits and name (`lookupStart`), the first entry of the
-chain, before its end, with those bits and that name that glibc's
-`check_match` does not skip (`lookupCandidate`). With `keep` everywhere
+chain, before its end, with those bits and that name that passes the
+reader's type-and-value filter (`lookupCandidate`, glibc's `check_match`
+in those respects only: binding, visibility and versions are left to
+other checks). With `keep` everywhere
 true, the first entry of those bits and that name whatever it is:
 musl's walk (`muslLookupDiffers`). -/
 def lookupWalk (t : Option (Bool × Section)) (syms : Array Symbol) (b : Nat) (keep : Symbol → Bool := lookupCandidate) :
@@ -1397,8 +1402,9 @@ def lookupFinds (syms : Array Symbol) (idx : Nat) (name : String) : Bool :=
   | none => false
 
 /-- An entry musl's `find_sym2` accepts once its walk has stopped at it
-(`ldso/dynlink.c:326–335`): defined (an undefined entry is accepted only
-by some relocations, `need_def`: see `muslLookupDiffers`), `st_value`
+(`ldso/dynlink.c:326–335`): defined (an undefined entry is accepted
+when `need_def` is 0, as for non-PLT relocations and `dlsym`: see
+`muslLookupDiffers`), `st_value`
 nonzero unless `STT_TLS` (an absolute entry of value 0 included), a type
 of `OK_TYPES` (no type, object, function, common, TLS: not an indirect
 function) and a binding of `OK_BINDS` (global, weak, GNU unique). -/
@@ -1416,14 +1422,15 @@ first entry of nonzero value, or `none`. musl's `gnu_lookup` and `sysv_lookup`
 the name's hash bits and name (no version table is read: under musl's
 loader the reader refuses them), and `find_sym2` (`:312`) takes it if it
 is eligible (`muslEligible`), else moves to the next object. The
-reader's walk (`lookupWalk`) passes over an entry glibc's `check_match`
-skips (`lookupCandidate`) and goes on in the same chain. The two find the
+reader's walk (`lookupWalk`) passes over an entry its type-and-value
+filter rejects (`lookupCandidate`) and goes on in the same chain. The two find the
 same entry of this file, or both none, unless the first entry is one
-the reader passes over and a later one is not, or the first entry is a
+the reader's filter passes over and a later one is not, or the first entry is a
 candidate of one and not the other. An undefined first entry of nonzero
 value (a canonical PLT address, for example) counts as a difference too,
 whatever its type and binding: musl accepts such an entry, when its
-other `find_sym2` tests pass, for some relocations only (`need_def`), and
+other `find_sym2` tests pass, where `need_def` is 0 (non-PLT relocations,
+`dlsym`), and
 the reader refuses the shape rather than model that. Each bucket is
 walked twice, once each way. -/
 def muslLookupDiffers : Option (String × Bool) := Id.run do
@@ -2142,7 +2149,7 @@ def dynamicErrors (ld : Loader := .glibc) : R Unit := do
     | some (n, true) =>
       throw (.dynamic s!"dynamic symbol {n}: its first entry of that name is undefined with a nonzero value, which musl's lookup (find_sym2) accepts for some relocations when its other tests pass (the shape is refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)")
     | some (n, false) =>
-      throw (.dynamic s!"dynamic symbol {n}: musl's lookup (find_sym2) stops at the name's first entry, which the reader's walk would treat otherwise (refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)")
+      throw (.dynamic s!"dynamic symbol {n}: musl's lookup (find_sym2) stops at the name's first entry in this file (and goes to the next object if that entry is ineligible), which the reader's walk would treat otherwise (refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)")
     | none => pure ()
   -- The program-header table, which the loader reads at `AT_PHDR` (the
   -- kernel's address for `e_phoff`: in the first loadable segment), is
