@@ -220,8 +220,8 @@ theorem lost_frag_before :
       ∀ r m', Red ctxA beforeR lfMem0 r m' → m' = lfMem ∧ ∃ fp, r = .val (.int 0x34) fp := by
   have hd : Mem.Decode lfMem0 (.int 1 false) [.frag (.blk 2 0 .whole) 0] lfMem (.int 0x34) :=
     .int (ints := [0x34]) (.fragLive (i := 0) ⟨localBlk0, rfl, rfl⟩
-      (.blk (blk := localBlk0) rfl .whole (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) (by decide +kernel)
-  refine ⟨⟨_, .load rfl rfl (.ofLoadSet (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl hd) rfl
+      (.blk (blk := localBlk0) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) (by decide +kernel)
+  refine ⟨⟨_, .load rfl rfl (.ofLoadSet (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd) rfl
       (by first | decide | simp_all | simp [*]))
     (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
@@ -267,8 +267,8 @@ theorem lost_frag_copy :
       ∀ r m', Red ctxA (mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 1 [] [qTouch]) lfMem r m' →
         r = .val (.ptr (.blk 1 0 .whole)) qSettled ∧
         (m'.blocks 1).map (·.contents 0) = some (.frag (.blk 2 0 .whole) 0) := by
-  refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)), ?_⟩
+  refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)), ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -291,10 +291,10 @@ theorem lost_frag_live :
   have hd : Mem.Decode lfCopied (.int 1 false) [.frag (.blk 2 0 .whole) 0]
       (lfCopied.update 2 { localBlk with exposed := true }) (.int 0x34) :=
     .int (ints := [0x34]) (.fragLive (i := 0) ⟨localBlk, rfl, rfl⟩
-      (.blk (blk := localBlk) rfl .whole (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) (by decide +kernel)
+      (.blk (blk := localBlk) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) (by decide +kernel)
   have hl : Mem.Load lfCopied (.int 1 false) 1 (.blk 1 0 .whole) 1 0
       (lfCopied.update 2 { localBlk with exposed := true }) (.int 0x34) :=
-    .mk (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl hd
+    .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd
   refine ⟨⟨_, .load (c := .int 1 false) (al := 1) rfl rfl (.ofLoad hl (by simp)) (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
@@ -373,7 +373,7 @@ theorem exposeFrags_dead {m m' : Mem} {blk : Block} {a i : Nat} {bs : List AByte
     | known => exact exposeFrags_ints hbs h
     | fresh hb' _ hn _ => rw [hb] at hb'; cases hb'; rw [ha] at hn; cases hn
     | none hb' => rw [hb] at hb'; cases hb'
-    | other hne => exact absurd rfl (hne _ _)
+    | other hne => exact absurd rfl (hne _ _ _)
   | other hne _ => exact absurd rfl (hne _ _)
 
 theorem exposeFrags_dead_mk {m : Mem} {blk : Block} {a i : Nat} {bs : List AByte}
@@ -416,7 +416,7 @@ theorem lost_frag_dead :
   obtain ⟨dblk, hdb, hal, ha⟩ :
       ∃ blk, lfDead.blocks 2 = some blk ∧ blk.alive = false ∧ blk.addr = some 0x1234 := ⟨_, rfl, rfl, rfl⟩
   have hl : Mem.Load lfDead (.int 1 false) 1 (.blk 1 0 .whole) 1 0 lfDead (.int 0x34) :=
-    .mk (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (decode_dead_mk lfDead dblk hdb hal ha)
+    .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (decode_dead_mk lfDead dblk hdb hal ha)
   refine ⟨⟨_, .load (c := .int 1 false) (al := 1) rfl rfl (.ofLoad hl (by simp)) (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
@@ -591,7 +591,7 @@ theorem live_unreachable : liveU.isAlive 2 ∧
   rintro ⟨-, ⟨blk, hb, he⟩ | ⟨v, hv, hr⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩
   · simp [liveU, objN] at hb; subst hb; simp at he
   · simp only [List.mem_singleton] at hv; subst hv
-    rcases hr with ⟨o, h⟩ | ⟨b₁, b₂, i, h, -⟩ <;> simp [Mem.norm] at h
+    rcases hr with ⟨o, _, h⟩ | ⟨b₁, b₂, i, _, h, -⟩ <;> simp [Mem.norm] at h
   · rcases b' with _ | _ | _ | b' <;> simp [liveU, savedShared, objN] at hb' <;> subst hb' <;> simp at hi
 
 /-- **The shared view masks the byte**: no value at `saved`'s address. -/
@@ -644,7 +644,7 @@ theorem live_word_unreachable : ¬ liveU8.WordReach (Mem.getBytes saved8 0 8) 2 
   rintro ⟨-, ⟨blk, hb, he⟩ | ⟨v, hv, hr⟩ | ⟨b', blk', i, hb', -, -, hi, hr⟩⟩
   · simp [liveU8, liveU, objN] at hb; subst hb; simp at he
   · simp only [List.mem_singleton] at hv; subst hv
-    rcases hr with ⟨o, h⟩ | ⟨b₁, b₂, i, h, -⟩ <;> simp [Mem.norm] at h
+    rcases hr with ⟨o, _, h⟩ | ⟨b₁, b₂, i, _, h, -⟩ <;> simp [Mem.norm] at h
   · rcases b' with _ | _ | _ | b' <;> simp [liveU8, liveU, objN] at hb' <;> subst hb'
     · exact hw i (by simpa [saved8, objN] using hi) hr
     · simp at hi
@@ -672,7 +672,7 @@ theorem own_bytes_dead :
   obtain ⟨dblk, hdb, hal, ha⟩ :
       ∃ blk, ownDead.blocks 2 = some blk ∧ blk.alive = false ∧ blk.addr = some 0x1234 := ⟨_, rfl, rfl, rfl⟩
   have hl : Mem.Load ownDead (.int 1 false) 1 (.blk 0 0 .whole) 0 0 ownDead (.int 0x34) :=
-    .mk (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (decode_dead_mk ownDead dblk hdb hal ha)
+    .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (decode_dead_mk ownDead dblk hdb hal ha)
   refine ⟨⟨_, .load (c := .int 1 false) (al := 1) rfl rfl (.ofLoad hl (by simp)) (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
@@ -766,7 +766,7 @@ theorem ownU_expose (m₁ : Mem) (he : Mem.ExposeFrags ownDeadU [.frag (.blk 2 0
     cases hd with
     | known hb _ ha => rw [ownDeadU_blocks2] at hb; cases hb; cases ha
     | none hb => rw [ownDeadU_blocks2] at hb; cases hb
-    | other hne => exact absurd rfl (hne _ _)
+    | other hne => exact absurd rfl (hne _ _ _)
     | fresh hb _ _ hv => rw [ownDeadU_blocks2] at hb; cases hb; cases he; exact ⟨_, hv, rfl⟩
 
 /-- **A pointee that had no address when it died** (`c17-144`): once `x`,
@@ -782,7 +782,7 @@ theorem own_unplaced_reads : ∃ r, Red ctxA beforeR ownDeadU r (ownPlaced 0x123
       (.fresh ownDeadU_blocks2 rfl rfl ownU_deadAddr) .nil)
       (by rw [ownPlaced_intBytes]; decide)
   have hl : Mem.Load ownDeadU (.int 1 false) 1 (.blk 0 0 .whole) 0 0 (ownPlaced 0x1234) (.int 0x34) :=
-    .mk (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl hd
+    .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd
   exact ⟨_, .load (c := .int 1 false) (al := 1) rfl rfl (.ofLoad hl (by simp)) (noClash _ _ (by simp))⟩
 
 theorem own_unplaced_every (r : RExpr) (m' : Mem) (h : Red ctxA beforeR ownDeadU r m') :
@@ -827,7 +827,7 @@ theorem own_unplaced_stable (a : Nat) :
     .int (exposeFrags_dead_mk (i := 0) (bs := []) (ownPlaced_blocks2 a) rfl rfl (by simp)) (ownPlaced_intBytes a)
   have hl : Mem.Load (ownPlaced a) (.int 1 false) 1 (.blk 0 0 .whole) 0 0 (ownPlaced a)
       (.int (intOfBytes false [(bytesOfInt 8 a).getD 0 0])) :=
-    .mk (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl hd
+    .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd
   refine ⟨⟨_, .load (c := .int 1 false) (al := 1) rfl rfl (.ofLoad hl (by simp)) (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
@@ -881,9 +881,9 @@ theorem own_copy_dead :
   obtain ⟨dblk, hdb, hal, ha⟩ :
       ∃ blk, ownCopied.blocks 2 = some blk ∧ blk.alive = false ∧ blk.addr = some 0x1234 := ⟨_, rfl, rfl, rfl⟩
   have hl : Mem.Load ownCopied (.int 1 false) 1 (.blk 1 0 .whole) 1 0 ownCopied (.int 0x34) :=
-    .mk (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (decode_dead_mk ownCopied dblk hdb hal ha)
-  refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)), ?_, ?_,
+    .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (decode_dead_mk ownCopied dblk hdb hal ha)
+  refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)), ?_, ?_,
       ⟨_, .load (c := .int 1 false) (al := 1) rfl rfl (.ofLoad hl (by simp)) (noClash _ _ (by simp))⟩, ?_⟩
   · intro r m' h
     cases h with
@@ -957,21 +957,21 @@ theorem deadMem_dst (d : Block) (o : Nat) :
 /-- The copy into a 4-byte `unsigned` (or `float`). -/
 theorem copy_wide : Red ctxA (mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 1 [] [qTouch]) (dstMem (zBlk uintTy 4 4))
     (.val (.ptr (.blk 1 0 .whole)) qSettled) (copiedMem (zBlk uintTy 4 4) 0) :=
-  .memcpy noConflict_q (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
+  .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
 
 /-- The copy of `p`'s byte `o` into a 1-byte `_Bool`. -/
 theorem copy_bool (o : Nat) (ho : o < 8) :
     Red ctxA (mcR (.blk 1 0 .whole) (.blk 0 o .whole) 1 [] [qTouch]) (dstMem (zBlk boolTy 1 1))
       (.val (.ptr (.blk 1 0 .whole)) qSettled) (copiedMem (zBlk boolTy 1 1) o) :=
-  .memcpy noConflict_q (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl .whole rfl (by simp [pBlk, objN]; omega) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
+  .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by simp [pBlk, objN]; omega) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
 
 /-- The copy into an 8-byte `double`. -/
 theorem copy_dbl : Red ctxA (mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 1 [] [qTouch]) (dstMem (zBlk dblTy 8 8))
     (.val (.ptr (.blk 1 0 .whole)) qSettled) (copiedMem (zBlk dblTy 8 8) 0) :=
-  .memcpy noConflict_q (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
+  .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
 
 /-- `unsigned int`. -/
 def uintQT : QualType := .mk (.int .uint) {} none
@@ -1030,7 +1030,7 @@ theorem wide_dead :
   have hd : Mem.Decode wideDead (.int 4 false) uBytes wideDead (.int (intOfBytes false [0x34, 0, 0, 0])) :=
     .int (exposeFrags_dead_mk (i := 0) hdb hal ha zeros3) wide_ints
   have hl : Mem.Load wideDead (.int 4 false) 4 (.blk 1 0 .whole) 1 0 wideDead (.int (intOfBytes false [0x34, 0, 0, 0])) :=
-    .mk (.blk hblk (by decide) .whole (by decide) (by decide) (aligned_blk _ _ _ _ _ hblk (by decide) (by decide)))
+    .mk (.blk hblk (by decide) (by decide) (by decide) (aligned_blk _ _ _ _ _ hblk (by decide) (by decide)))
       hblk (by
         show Mem.Decode wideDead (.int 4 false) (Mem.getBytes _ 0 4) _ _
         rw [wide_bytes]; exact hd)
@@ -1136,7 +1136,7 @@ theorem bool_dead :
     .bool (v := 0) (exposeFrags_dead_mk (i := 7) (bs := []) hdb hal ha (by simp))
       (by rw [bool_ints]; decide) (by decide)
   have hl : Mem.Load (boolDead 7) .bool 1 (.blk 1 0 .whole) 1 0 (boolDead 7) (.int 0) :=
-    .mk (.blk hblk (by decide) .whole (by decide) (by decide) (aligned_one _ _)) hblk (by
+    .mk (.blk hblk (by decide) (by decide) (by decide) (aligned_one _ _)) hblk (by
         show Mem.Decode (boolDead 7) .bool (Mem.getBytes _ 0 1) _ _
         rw [bool_bytes 7 (by decide)]; exact hd)
   refine ⟨⟨_, .load (c := .bool) (al := 1) rfl rfl (.ofNonChar hl (fun _ h => by cases h)) (noClash _ _ (by simp))⟩,
@@ -1186,7 +1186,7 @@ theorem float_dead :
   have hd : Mem.Decode wideDead (.flt .f32) uBytes wideDead (fltOfBytes .f32 [0x34, 0, 0, 0]) :=
     .flt (exposeFrags_dead_mk (i := 0) hdb hal ha zeros3) wide_ints
   have hl : Mem.Load wideDead (.flt .f32) 4 (.blk 1 0 .whole) 1 0 wideDead (fltOfBytes .f32 [0x34, 0, 0, 0]) :=
-    .mk (.blk hblk (by decide) .whole (by decide) (by decide) (aligned_blk _ _ _ _ _ hblk (by decide) (by decide)))
+    .mk (.blk hblk (by decide) (by decide) (by decide) (aligned_blk _ _ _ _ _ hblk (by decide) (by decide)))
       hblk (by
         show Mem.Decode wideDead (.flt .f32) (Mem.getBytes _ 0 4) _ _
         rw [wide_bytes]; exact hd)
@@ -1261,7 +1261,7 @@ theorem double_dead :
   have hd : Mem.Decode dblDead (.flt .f64) dBytes dblDead (fltOfBytes .f64 (0x34 :: List.replicate 7 0)) :=
     .flt (exposeFrags_dead_mk (i := 0) hdb hal ha hints) dbl_ints
   have hl : Mem.Load dblDead (.flt .f64) 8 (.blk 1 0 .whole) 1 0 dblDead (fltOfBytes .f64 (0x34 :: List.replicate 7 0)) :=
-    .mk (.blk hblk (by decide) .whole (by decide) (by decide) (aligned_blk _ _ _ _ _ hblk (by decide) (by decide)))
+    .mk (.blk hblk (by decide) (by decide) (by decide) (aligned_blk _ _ _ _ _ hblk (by decide) (by decide)))
       hblk (by
         show Mem.Decode dblDead (.flt .f64) (Mem.getBytes _ 0 8) _ _
         rw [dbl_bytes]; exact hd)

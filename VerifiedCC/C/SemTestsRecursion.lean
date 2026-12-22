@@ -137,7 +137,7 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
   -- the read of `n`
   have hload : Mem.Load m (.int 4 false) 4 (.blk b 0 .whole) b 0 m (.int (intOfBytes false (bytesOfInt 4 v))) :=
     have hsz : (Chunk.int 4 false).size = 4 := rfl
-    .mk (.blk hpb hpa .whole (by simp [Block.isObject, hpk]) (by simp [hsz, hps]) (hpal ▸ aligned_blk hpb)) hpb
+    .mk (.blk hpb hpa (by simp [Block.isObject, hpk]) (by simp [hsz, hps]) (hpal ▸ aligned_blk hpb)) hpb
       (.int (by rw [hsz, hpv]; exact exposeFrags_ints _ _) (by rw [hsz, hpv]; exact intBytes_ints _ _))
   let x := intOfBytes false (bytesOfInt 4 v)
   let r := wrapU 32 (x + 1)
@@ -145,7 +145,7 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
   have hinit : m₁.Initialise (.int 4 false) 4 (.blk m.next 0 .whole) (.int w) m.next 0
       (m₁.update m.next (Mem.setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false) 0
         ((bytesOfInt 4 w).map .int))) :=
-    .mk (.blk hm₁ rfl .whole rfl (by simp [Proof.CStep.newBlock, Chunk.size]) (aligned_blk hm₁)) hm₁ rfl
+    .mk (.blk hm₁ rfl rfl (by simp [Proof.CStep.newBlock, Chunk.size]) (aligned_blk hm₁)) hm₁ rfl
   let t : Touch := ⟨false, b, 0, (Chunk.int 4 false).size, false, false, lvRepr nLv, touchKind (Chunk.int 4 false) nLv⟩
   let m' := m₁.update m.next (Mem.setBytes (Proof.CStep.newBlock m 4 4 (LF.declTy (actOf b).unit uTy) (.object true) .unit false) 0
     ((bytesOfInt 4 w).map .int))

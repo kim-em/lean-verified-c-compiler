@@ -243,8 +243,8 @@ theorem aligned_mat (off : Nat) (h : 4 ∣ off) : Mem.Aligned matObj (.blk 0 off
 last (C11 6.5.6p8). -/
 theorem row_add : Red ctxA (rowR 1) matObj (.val (.ptr (.blk 0 12 .whole)) []) matObj ∧
     Red ctxA (rowR 2) matObj (.val (.ptr (.blk 0 24 .whole)) []) matObj :=
-  ⟨.ptrAdd noConflict_nil2 (.blk rfl rfl .whole rfl (by decide) (by decide) (by decide)),
-    .ptrAdd noConflict_nil2 (.blk rfl rfl .whole rfl (by decide) (by decide) (by decide))⟩
+  ⟨.ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
+    .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide))⟩
 
 /-- **`a + 3` is undefined**: 36 bytes in, beyond one past the end. -/
 theorem row_add_oob_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (rowR 3) matObj r' m' := by
@@ -259,7 +259,7 @@ theorem row_add_oob_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (rowR 3) matObj r' 
 its 12 bytes and aligned for `int`, so it designates an array, and its
 pointer has its address. -/
 theorem row_decay : Red ctxA (decayR (.blk 0 12 .whole)) matObj (.val (.ptr (.blk 0 12 .whole)) []) matObj :=
-  .arrayDecay rfl (.blk rfl rfl .whole rfl (by decide) (aligned_mat 12 (by decide)))
+  .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 12 (by decide)))
 
 /-- **`a[2]`, one past the last row, decays**, and so does a designator
 16 bytes in, whose row only partly fits: a decay of an array type with
@@ -273,8 +273,8 @@ access is checked. A designator 28 bytes in, beyond one past the end,
 does not decay. -/
 theorem row_decay_one_past : Red ctxA (decayR (.blk 0 24 .whole)) matObj (.val (.ptr (.blk 0 24 .whole)) []) matObj ∧
     Red ctxA (decayR (.blk 0 16 .whole)) matObj (.val (.ptr (.blk 0 16 .whole)) []) matObj :=
-  ⟨.arrayDecay rfl (.blk rfl rfl .whole rfl (by decide) (aligned_mat 24 (by decide))),
-    .arrayDecay rfl (.blk rfl rfl .whole rfl (by decide) (aligned_mat 16 (by decide)))⟩
+  ⟨.arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 24 (by decide))),
+    .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 16 (by decide)))⟩
 
 /-- **`a[2][0]` read is undefined**, although `a[2]` decays: the load of
 the `int` 24 bytes into `a`, one past its end, has no 4 bytes there
@@ -329,7 +329,7 @@ the decay with the pointer already in hand, after the foreign handoff
 pointer or `void *` result). -/
 theorem flex_row_decay :
     Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8 .whole) []]) flexObj (.val (.ptr (.blk 0 8 .whole)) []) flexObj :=
-  .arrayDecay rfl (.blk rfl rfl .whole rfl (by decide) (aligned_of _ 0 _ 8 4 rfl (by decide) (by decide)))
+  .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ 0 _ 8 4 rfl (by decide) (by decide)))
 
 /-- `s`'s block, exposed at 4096 (announced to the environment), and no
 other object: the memory in which the foreign `row` returns. -/
@@ -356,7 +356,7 @@ theorem flex_row_decay_from_abi :
   have h8 : (BitVec.ofNat 64 4104).toNat - 4096 = 8 := by decide
   rw [h8] at hi
   refine ⟨OfAbi.ptr (fun _ h => nomatch h) hi, ?_⟩
-  exact .arrayDecay rfl (.blk rfl rfl .whole rfl (by decide) (aligned_of _ 0 _ 8 4 rfl (by decide) (by decide)))
+  exact .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ 0 _ 8 4 rfl (by decide) (by decide)))
 
 /-- **A decay commits nothing (c17-108)**: whatever its operand, a decay's
 step gives back the designator's pointer, an unresolved ambiguous one
@@ -393,7 +393,7 @@ result is the same ambiguous pointer, and the memory is unchanged, no
 choice recorded (C17 6.3.2.1p3). -/
 theorem amb_row_decay :
     Red ctxA (decayR (.amb 0 1 5 .whole)) twoObj (.val (.ptr (.amb 0 1 5 .whole)) []) twoObj :=
-  .arrayDecay rfl (.amb rfl rfl rfl .whole (by decide) (aligned_of _ 1 _ 0 4 rfl (by decide) (by decide)))
+  .arrayDecay rfl (.amb rfl rfl rfl (by decide) (aligned_of _ 1 _ 0 4 rfl (by decide) (by decide)))
 
 /-- **`&a[2]` is defined, one past the last row** (C17 6.5.3.2p3: `&*E`
 evaluates neither operator, and `a + 2` is the one-past pointer of
@@ -409,7 +409,7 @@ theorem row_addr_one_past :
 /-- **`a[1][2]`** is the `int` 20 bytes in: the row's pointer plus 2
 `int`s. -/
 theorem elem_add : Red ctxA (elemR (.blk 0 12 .whole) 2) matObj (.val (.ptr (.blk 0 20 .whole)) []) matObj :=
-  .ptrAdd noConflict_nil2 (.blk rfl rfl .whole rfl (by decide) (by decide) (by decide))
+  .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- **Model choice: the bound of `a[0] + j` is the whole of `a`**
 (docs/C-SEMANTICS.md, *Arrays of arrays*). `a[0][3]` is undefined in C17
@@ -426,9 +426,9 @@ theorem row_overrun_whole_object (r' : RExpr) (m' : Mem) :
       Red ctxA (elemR (.blk 0 0 .whole) 4) matObj (.val (.ptr (.blk 0 16 .whole)) []) matObj ∧
       Red ctxA (elemR (.blk 0 12 .whole) 3) matObj (.val (.ptr (.blk 0 24 .whole)) []) matObj ∧
       ¬ Red ctxA (elemR (.blk 0 12 .whole) 4) matObj r' m' := by
-  refine ⟨.ptrAdd noConflict_nil2 (.blk rfl rfl .whole rfl (by decide) (by decide) (by decide)),
-    .ptrAdd noConflict_nil2 (.blk rfl rfl .whole rfl (by decide) (by decide) (by decide)),
-    .ptrAdd noConflict_nil2 (.blk rfl rfl .whole rfl (by decide) (by decide) (by decide)), fun h => ?_⟩
+  refine ⟨.ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
+    .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
+    .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)), fun h => ?_⟩
   cases h with
   | vmStride hk => simp_all [vmStride, elemAdd]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -930,17 +930,17 @@ theorem static_row_one_past_decays :
           (.kid (i := 0) rfl (.kid (i := 0) rfl .here))))))) (.globalVar hres)
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
           (.kid (i := 0) rfl .here))))))
-        (.arrayDecay rfl (.blk hb rfl .whole rfl (by decide) (aligned_mat 0 (by decide))))
+        (.arrayDecay rfl (.blk hb rfl rfl (by decide) (aligned_mat 0 (by decide))))
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
           (.kid (i := 1) rfl .here)))))) .intConst
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))))
-        (.ptrAdd noConflict_nil2 (.blk hb rfl .whole rfl (by decide) (by decide) (by decide)))
+        (.ptrAdd noConflict_nil2 (.blk hb rfl rfl (by decide) (by decide) (by decide)))
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) .deref
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
-        (.arrayDecay rfl (.blk hb rfl .whole rfl (by decide) (aligned_mat 24 (by decide))))
+        (.arrayDecay rfl (.blk hb rfl rfl (by decide) (aligned_mat 24 (by decide))))
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))) .intConst
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
-        (.ptrAdd noConflict_nil2 (.blk hb rfl .whole rfl (by decide) (by decide) (by decide)))
+        (.ptrAdd noConflict_nil2 (.blk hb rfl rfl (by decide) (by decide) (by decide)))
       (.step (.kid (i := 0) rfl .here) .deref
       (.step .here .addrOf .refl))))))))))))))))⟩
 

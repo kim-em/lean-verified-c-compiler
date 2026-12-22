@@ -96,7 +96,7 @@ theorem foreign_fnptr_bytes :
   have hs : LFP.syms = [⟨none, "f"⟩] := by decide
   have hg : Mem.getBytes pBlk 0 8 = (List.range 8).map (fun k => (.frag (.blk 0 0 .whole) k : AByte)) := by
     simp [Mem.getBytes, pBlk]
-  refine ⟨fun i hi => .inr ⟨0, 0, 0, fBlk, Nat.zero_le _, by simp [pBlk, blk0] at hi; omega, by decide, hg, rfl,
+  refine ⟨fun i hi => .inr ⟨0, 0, 0, .whole, fBlk, Nat.zero_le _, by simp [pBlk, blk0] at hi; omega, by decide, hg, rfl,
     .inl ⟨_, by rw [hs]; rfl, rfl⟩, by decide, fun s h d hd => ?_⟩, .fnWhole (by rw [hg]; decide)⟩
   rw [hs] at h; cases h
   have : LFP.objDecls ⟨none, "f"⟩ = [] := by decide

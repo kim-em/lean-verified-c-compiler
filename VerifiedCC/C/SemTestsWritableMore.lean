@@ -47,8 +47,8 @@ def mcS1 : Mem :=
 theorem memcpy_s1_a :
     ∃ r m', Red ctxA (SemTestsMemcpy.mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 4) mcS1 r m' :=
   ⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
-    (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
-    (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
     ⟨rfl, fun j k _ hj hm ⟨_, hc⟩ => s1_a_not_const (by simpa using hj) (BitVec.lt_of_getLsbD hm) hc⟩ rfl
     (.inl (by decide))⟩
 
@@ -183,7 +183,7 @@ theorem s1Sh_al (off : Nat) (h : 4 ∣ off) : Mem.Aligned (mem1 s1Sh) (.blk 0 of
 theorem asm_out_s1_a :
     ∃ m' ins vals rs ds xs ws roots, AsmArgs T #[] #[] (mem1 s1Sh) [itM (.blk 0 0 .whole)] m' ins vals rs ds xs ws roots :=
   ⟨_, _, _, _, _, _, _, _, .outMem (n := 4) (al := 4) (b := 0) (off := 0) (blk := s1Sh) rfl rfl rfl rfl rfl
-    (.blk rfl rfl .whole rfl (by decide) (s1Sh_al 0 (Nat.dvd_zero 4))) rfl
+    (.blk rfl rfl rfl (by decide) (s1Sh_al 0 (Nat.dvd_zero 4))) rfl
     ⟨rfl, fun j k _ hj hm ⟨_, hc⟩ => s1_a_not_const (by omega) (BitVec.lt_of_getLsbD hm) hc⟩
     (.mk (.known rfl rfl rfl) rfl) .nil⟩
 

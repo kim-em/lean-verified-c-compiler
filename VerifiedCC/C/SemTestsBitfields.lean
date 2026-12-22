@@ -415,7 +415,7 @@ theorem exposeFrags_ints (m : Mem) : ∀ bs : List AByte, allInts bs = true → 
   | .undef :: _, h | .frag _ _ :: _, h => by simp [allInts] at h
 
 theorem resolve_s1 (bs : List Nat) (w : Bool) : (memB bs w).Resolve (.blk 0 0 .whole) 16 1 0 0 :=
-  .blk rfl rfl .whole rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)
+  .blk rfl rfl rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)
 
 instance (x y : Touch) : Decidable (x.Same y) := by unfold Touch.Same; infer_instance
 instance (f g : Footprint) : Decidable (Conflict f g) := by unfold Conflict; infer_instance
@@ -474,7 +474,7 @@ theorem bf_element_offset :
           memArr (.val (.int 1) (bfFoot bfA true 0 16)) m' ∧
         Mem.BFRead m' bfA 0 16 m' (.int 1) ∧ Mem.BFRead m' bfA 0 0 m' (.int (-1)) := by
   have hat : BFAt (X.L.comps X.act.unit) memArr 0 0 (.blk 0 16 .whole) bfA 0 16 :=
-    ⟨s1Members[0]!, 16, .int, rfl, rfl, rfl, rfl, .blk rfl rfl .whole rfl (by simp [blkArr, blk0]) (fun _ _ => Nat.mod_one _)⟩
+    ⟨s1Members[0]!, 16, .int, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkArr, blk0]) (fun _ _ => Nat.mod_one _)⟩
   refine ⟨?_, Red.bfLoad (bty := intTy) rfl hat (by decide) (bfRead_ints rfl rfl (by decide)), ?_⟩
   · decide
   · exact ⟨_, Red.bfAssign (bty := intTy) (r := ex (.intConst 1) intTy) rfl hat rfl (by bf_writable) (by decide) noConflict_nil
@@ -1577,7 +1577,7 @@ theorem bf_union_store_step (E : EnvSpec) (log : List Event) (k : Cont) :
         (.expr (.val (.int 5) (bfFoot bfU true 0 0)) .discard k X.act [] (afterStore [0xf8] bfU 5 [0])) ∧
       (afterStore [0xf8] bfU 5 [0]).Load (.int 1 false) 1 (.blk 0 0 .whole) 0 0 (afterStore [0xf8] bfU 5 [0]) (.int 0xfd) := by
   have hat : BFAt (X.L.comps X.act.unit) (memB [0xf8]) 3 0 (.blk 0 0 .whole) bfU 0 0 :=
-    ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl .whole rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
+    ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
   have hnc : ¬ ExprConflict uAssign := by
     rintro ⟨n, ty, kids, r', e', hp, hk⟩
     replace hk := hk.of_unseq
@@ -1601,7 +1601,7 @@ theorem bf_union_store_step (E : EnvSpec) (log : List Event) (k : Cont) :
   refine ⟨.exprStep hnc (.of_plug (by rfl) .here)
     (Red.bfAssign (bty := uintTy) (blk := blkB [0xf8]) rfl hat rfl (by bf_writable) (by decide) noConflict_nil
       (Mem.BFWrite.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)), ?_⟩
-  exact .mk (.blk rfl rfl .whole rfl (by decide) (fun _ _ => Nat.mod_one _))
+  exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
     rfl (.int (ints := [0xfd]) (exposeFrags_ints _ _ (by decide)) (by decide))
 
 end VerifiedCC.C.SemTestsBitfields

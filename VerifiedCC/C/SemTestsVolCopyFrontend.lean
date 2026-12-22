@@ -197,15 +197,15 @@ theorem copy_v_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) 
     Step ctxF.L E log (.expr (copyR nodeV) c k actF stk SemTestsMemcpy.mcMem) none .wrong :=
   .exprUBSome (r' := .hole []) (e' := .hole []) .here
     (.volCopy (q := .blk 1 0 .whole) (by decide) (.inl ⟨rfl, rfl⟩)
-      (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (.inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩))
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (.inl ⟨rfl, _, 0, Nat.le_refl _, by omega, by decide⟩))
 
 /-- **The elaborated copy to `d` takes its step.** -/
 theorem copy_d_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Step ctxF.L E log (.expr (copyR nodeD) c k actF stk SemTestsMemcpy.mcMem) none
       (.expr (.val (.ptr (.blk 1 0 .whole)) []) c k actF stk (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 4)) :=
   .exprStep (r := copyR nodeD) (copyR_no_conflict _) (show PlugRet _ _ _ _ from .here)
-    (.memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
-      (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)))
+    (.memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)))
 
 /-- Revealing more addresses keeps every block but for its address. -/
 theorem revealMore_same {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
@@ -225,7 +225,7 @@ theorem revealMore_same {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
   | dead hr _ ih =>
     intro b blk hb
     cases hr with
-    | @fresh b' _ _ _ hb' =>
+    | @fresh b' _ _ _ _ hb' =>
       by_cases hbb : b = b'
       · subst hbb; rw [hb] at hb'; cases hb'
         obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
@@ -247,8 +247,8 @@ theorem copy_d_steps_revealed {m₁ : Mem} (hm : Mem.RevealMore SemTestsMemcpy.m
   have t1 := congrArg Block.ty e1
   dsimp only at t1
   exact ⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
-    (.blk h1 a1 .whole (by simp [Block.isObject, k1]) (by rw [s1]; decide) (SemTestsMemcpy.aligned_one _ _))
-    (.blk h0 a0 .whole (by simp [Block.isObject, k0]) (by rw [s0]; decide) (SemTestsMemcpy.aligned_one _ _)) h1
+    (.blk h1 a1 (by simp [Block.isObject, k1]) (by rw [s1]; decide) (SemTestsMemcpy.aligned_one _ _))
+    (.blk h0 a0 (by simp [Block.isObject, k0]) (by rw [s0]; decide) (SemTestsMemcpy.aligned_one _ _)) h1
     (Block.writableBytes_of_constFree (by simp [Block.isWritable, k1])
       (by unfold Block.constFree; rw [t1]; decide +kernel) _ _) h0 (.inl (by decide))⟩
 
@@ -375,11 +375,11 @@ theorem assign_ptrs (rp rq : Ast.Expr) :
     (∃ r', Red ctxF (.op (.assign (pLv "p") rp) intPT [.loc (.blk 3 0 .whole) [], .val (.ptr (.blk 1 0 .whole)) []]) memP r' memPa) ∧
     ∃ r', Red ctxF (.op (.assign (pLv "q") rq) intPT [.loc (.blk 4 0 .whole) [], .val (.ptr (.blk 2 0 .whole)) []]) memPa r' memPb :=
   ⟨⟨_, .assign rfl rfl noConflict_nil2
-      (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of memP 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memP 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
         rfl (by writable_bytes) rfl)
       (fun ⟨_, hx, _⟩ => by simp at hx)⟩,
    ⟨_, .assign rfl rfl noConflict_nil2
-      (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of memPa 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPa 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
         rfl (by writable_bytes) rfl)
       (fun ⟨_, hx, _⟩ => by simp at hx)⟩⟩
 
@@ -391,11 +391,11 @@ theorem load_ptrs :
     ∃ fp, Red ctxF (.op (.conv .lvalue (pLv "q") false false []) intPT [.loc (.blk 4 0 .whole) []]) memPb
       (.val (.ptr (.blk 2 0 .whole)) fp) memPb :=
   ⟨⟨_, .load rfl rfl
-      (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of memPb 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
         rfl (.ptrWhole (by decide))) (by simp))
       (fun ⟨_, hx, _⟩ => by simp at hx)⟩,
    ⟨_, .load rfl rfl
-      (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsR1.aligned_of memPb 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
         rfl (.ptrWhole (by decide))) (by simp))
       (fun ⟨_, hx, _⟩ => by simp at hx)⟩⟩
 
@@ -413,7 +413,7 @@ theorem copy_ptr_wrong (dst : Ast.Expr) (h : addrObj dst = none) (E : EnvSpec) (
     (k : Cont) (stk : List Frame) : Step ctxF.L E log (.expr (copyP dst 1) c k actF stk memPb) none .wrong :=
   .exprUBSome (r' := .hole []) (e' := .hole []) .here
     (.volCopy (q := .blk 1 0 .whole) (by decide) (.inl ⟨rfl, rfl⟩)
-      (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
       (by
         show VolTouch _ ((some dst).bind addrObj) _ _ _ _
         rw [Option.bind_some, h]
@@ -425,8 +425,8 @@ theorem copy_ptr_plain (dst : Ast.Expr) (h : addrObj dst = none) :
     (∃ r' m', Red ctxF (copyP dst 2) memPb r' m') ∧
     ∀ blk, memPb.blocks 2 = some blk → ¬ VolTouch ctxF ((some dst).bind addrObj) blk 0 4 (fun _ => 255) := by
   refine ⟨⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
-    (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
-    (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))⟩, fun blk hb => ?_⟩
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))⟩, fun blk hb => ?_⟩
   rw [Option.bind_some, h]
   simp only [memPb, memPa, memP, Mem.update, Mem.commit] at hb; cases hb
   exact Block.not_volBits_of_volFree (by decide +kernel) _ _ _
@@ -446,8 +446,8 @@ theorem copy_ptr_plain_steps_revealed (dst : Ast.Expr) {m₁ : Mem} (hm : Mem.Re
   have t2 := congrArg Block.ty e2
   dsimp only at t2
   exact ⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
-    (.blk h2 a2 .whole (by simp [Block.isObject, k2]) (by rw [s2]; decide) (SemTestsMemcpy.aligned_one _ _))
-    (.blk h0 a0 .whole (by simp [Block.isObject, k0]) (by rw [s0]; decide) (SemTestsMemcpy.aligned_one _ _)) h2
+    (.blk h2 a2 (by simp [Block.isObject, k2]) (by rw [s2]; decide) (SemTestsMemcpy.aligned_one _ _))
+    (.blk h0 a0 (by simp [Block.isObject, k0]) (by rw [s0]; decide) (SemTestsMemcpy.aligned_one _ _)) h2
     (Block.writableBytes_of_constFree (by simp [Block.isWritable, k2])
       (by unfold Block.constFree; rw [t2]; decide +kernel) _ _) h0 (.inl (by decide))⟩
 

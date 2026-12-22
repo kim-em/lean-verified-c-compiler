@@ -154,14 +154,14 @@ theorem load_int {m : Mem} {b off n al : Nat} {s : Bool} {blk : Block} {ints : L
     (hal : Mem.Aligned m (.blk b off .whole) al) (hall : (Mem.getBytes blk off n).all isIntByte = true)
     (hi : Mem.intBytes m (Mem.getBytes blk off n) = some ints) (hx : intOfBytes s ints = x) :
     m.Load (.int n s) al (.blk b off .whole) b off m (.int x) := by
-  subst hx; exact .mk (.blk hb ha .whole ho hsz hal) hb (.int (exposeFrags_ints _ _ hall) hi)
+  subst hx; exact .mk (.blk hb ha ho hsz hal) hb (.int (exposeFrags_ints _ _ hall) hi)
 
 /-- A load of a pointer stored whole. -/
 theorem load_ptr {m : Mem} {b off al : Nat} {blk : Block} {p : Ptr}
     (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true) (hsz : off + 8 ≤ blk.size)
     (hal : Mem.Aligned m (.blk b off .whole) al) (hw : Mem.wholePtr (Mem.getBytes blk off 8) = some p) :
     m.Load .ptr al (.blk b off .whole) b off m (.ptr p) :=
-  .mk (.blk hb ha .whole ho hsz hal) hb (.ptrWhole hw)
+  .mk (.blk hb ha ho hsz hal) hb (.ptrWhole hw)
 
 theorem objDefs_LAV (ps : Array Param) (s : Sym) : (LAV ps).objDefs s = [] := by
   rcases s with ⟨_ | u, n⟩
@@ -234,10 +234,10 @@ theorem boot_argv (E : EnvSpec) :
   have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   refine ⟨_, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
-      (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
       (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
-        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
     rfl, rfl, load_int rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4)) (by decide)
       rfl (by decide),
     (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl)⟩
@@ -277,10 +277,10 @@ theorem vol_argc_booted (E : EnvSpec) :
   have g1 : Grid (mA.alloc 4 4 ((LAV #[pArgc volIntTy, pArgv]).declTy 0 (pArgc volIntTy).var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   exact ⟨_, _, .boot args2_mem (startupOK_LAV _ _) vol_main_def
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
-      (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
       (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
-        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil))⟩
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil))⟩
 
 /-! ### No arguments, from an initial state of the closed program -/
 
@@ -353,10 +353,10 @@ theorem boot_no_args (E : EnvSpec) :
   refine ⟨⟨LAV_wf, m₀, [], startup_mem, by unfold ProgArgs.OK; decide, ⟨_, _, hm⟩, rfl⟩, _, _,
     .boot hm (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
-      (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
       (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
-        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
     load_int rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4)) (by decide)
       rfl (by decide),
     (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl),
@@ -456,7 +456,7 @@ theorem argv_null_end :
     mA.Load .ptr 8 (.blk 3 16 .whole) 3 16 mA (.ptr (.addr 0)) ∧ Mem.PtrEq mA (.addr 0) (.addr 0) true :=
   ⟨load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 16 8 rfl (by decide) (by decide)) rfl,
    .known (m := mA) (p := .addr 0) (q := .addr 0) (a₁ := 0) (a₂ := 0) trivial trivial
-     (fun _ _ _ h => by cases h.1) rfl rfl⟩
+     (fun _ _ _ _ _ h => by cases h.1) rfl rfl⟩
 
 /-! ### Writes -/
 
@@ -465,14 +465,14 @@ and one into the null character of `argv[0]`. -/
 theorem argv_str_writable :
     (∃ m', mA.Store (.int 1 true) 1 (.blk 2 0 .whole) (.int 0x7a) 2 0 m') ∧
       ∃ m', mA.Store (.int 1 true) 1 (.blk 1 1 .whole) (.int 0x62) 1 1 m' :=
-  ⟨⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl⟩,
-   ⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl⟩⟩
+  ⟨⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl⟩,
+   ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl⟩⟩
 
 /-- So is the array (a model choice: the standard names only the
 parameters and the strings; on Linux the array is in writable stack
 memory): a store into `argv[0]`. -/
 theorem argv_array_writable : ∃ m', mA.Store .ptr 8 (.blk 3 0 .whole) (.ptr (.blk 2 0 .whole)) 3 0 m' :=
-  ⟨_, .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl⟩
+  ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl⟩
 
 /-- A modified argument string keeps its last-stored value past the end
 of `main`'s parameter objects (5.1.2.2.1p2): after the boot, a store of
@@ -488,11 +488,11 @@ theorem argv_str_survives (E : EnvSpec) :
   have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   refine ⟨_, _, _, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
-      (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
       (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
-        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl),
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl),
     (load_int rfl rfl rfl (by decide) (aligned_one _ _) (by decide) rfl (by decide))⟩
 
 /-! ### Undefined reads -/

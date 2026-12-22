@@ -362,7 +362,7 @@ theorem const_local_inits (E : EnvSpec) (log : List Event) (k : Cont) (stk : Lis
     rw [this] at hlv; cases hlv
     have hn' : objSize L2.target (L2.comps SemTestsR3.constAct.unit) SemTestsR3.constX.type.ty = some 4 := rfl
     rw [hn'] at hn; cases hn
-    exact ⟨_, rfl, _, .initV rfl rfl (.mk (.blk (alloc_self ..) rfl .whole rfl (by dsimp only; decide)
+    exact ⟨_, rfl, _, .initV rfl rfl (.mk (.blk (alloc_self ..) rfl rfl (by dsimp only; decide)
       (SemTestsR1.aligned_of _ _ _ 0 4 (alloc_self ..) (by dsimp only; decide) (Nat.dvd_zero 4))) (alloc_self ..) rfl)⟩
 
 /-- A unit with the composites `wcs`, and a `main` with the local
@@ -409,7 +409,7 @@ theorem const_member_inits (E : EnvSpec) (log : List Event) (k : Cont) (stk : Li
     rw [this] at hlv; cases hlv
     have hn' : objSize LSw.target (LSw.comps actS.unit) sLv.type.ty = some 8 := by decide +kernel
     rw [hn'] at hn; cases hn
-    refine ⟨_, rfl, ⟨_, .initV rfl rfl (.mk (.blk (alloc_self ..) rfl .whole rfl (by dsimp only; decide)
+    refine ⟨_, rfl, ⟨_, .initV rfl rfl (.mk (.blk (alloc_self ..) rfl rfl (by dsimp only; decide)
       (SemTestsR1.aligned_of _ _ _ 0 4 (alloc_self ..) (by dsimp only; decide) (Nat.dvd_zero 4))) (alloc_self ..) rfl)⟩, ?_⟩
     rintro c al v b' off m₃ hc ⟨hr, hb, hw, -⟩
     cases hr with
