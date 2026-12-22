@@ -593,9 +593,9 @@ text of GNU ld's map, the directory the link ran in (`linkDir`, section
   is accepted when exactly one file among the `LOAD` rows' shared
   objects (each already read as `ET_DYN`, one per real path) is named
   by a row whose last path component it is (`asNeededFile`), and it can
-  be no archive member: it does not end in `)` (a regular archive's
-  member, `A(M)`, nested ones included), its own path is no relocatable
-  object (a thin archive's member is spelled by its path), and it reads
+  be no archive member: it is not of the form `A(M)` (a regular
+  archive's member, nested ones included), its own path is no x86-64
+  relocatable object (a thin archive's member is spelled by its path), and it reads
   as no member of a loaded archive (`memberCandidates`); anything else
   is an error;
 * the map's rows, symbol rows, assignments and common table
@@ -644,19 +644,19 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
     let why := "an archive member printed after that table cannot be told from one"
     let (isDyn, isRel) ← match ← read s with
       | .ok b => pure (UnitRecord.elfForTarget b && UnitRecord.elfType b == some 3,
-                       UnitRecord.isElf b && UnitRecord.elfType b == some 1)
+                       UnitRecord.elfForTarget b && UnitRecord.elfType b == some 1)
       | .error _ => pure (false, false)
     unless isDyn do
       if s.contains '/' then
         return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object ({why})")
-      if s.endsWith ")" then
+      if s.endsWith ")" && s.contains '(' then
         return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object, and it is spelled as an archive member ({why})")
       if isRel then
         return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is a relocatable object, which a thin archive's member is ({why})")
       match asNeededFile dyn.toList s with
       | [_] => pure ()
       | [] => return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name ({why})")
-      | ps => return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and LOAD rows name {ps.length} different shared objects of that file name ({", ".intercalate ps})")
+      | ps => return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and {ps.length} LOAD rows of different real paths name shared objects of that file name ({", ".intercalate ps})")
       unless (memberCandidates ars.toList s).isEmpty do
         return .error (.input s!"{s}: listed as an as-needed library, and reads both as the file name of a shared object a LOAD row names and as a member of an archive the map loads ({why})")
   let mut inputs : Array InputObj := #[]

@@ -317,7 +317,7 @@ done
 # an as-needed table naming the library by its bare SONAME (libc.so.6),
 # its file being a LOAD row of the same file name.
 for pie in -no-pie -pie; do
-  if ! gcc $pie -Wl,--as-needed -Wl,-z,now -Wl,--emit-relocs -Wl,-Map=r17n$pie.map hmain.o a.o -o r17n$pie 2> r17n.log; then
+  if ! LC_ALL=C gcc $pie -Wl,--as-needed -Wl,-z,now -Wl,--emit-relocs -Wl,-Map=r17n$pie.map hmain.o a.o -o r17n$pie 2> r17n.log; then
     fail "17. the --as-needed link ($pie): $(head -c 300 r17n.log)"; continue
   fi
   # The as-needed table's entries, from its heading to the next blank line

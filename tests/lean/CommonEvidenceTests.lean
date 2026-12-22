@@ -400,9 +400,9 @@ def witnessMap (members loads : List String) (asNeeded : List String := []) : St
 common `x`), b.o, m.o in the regular archive lib.a, t.o in the thin
 archive thin.a, u.o (gone) in the thin archive thin2.a, a shared object x.so (an ELF header only), shared objects
 l1/libc.so.6, l2/libc.so.6, l1/lib.a(m.o), l2/libz.so.1, l2/t.o,
-libq.so, l1/libq.so, l2/libq.so, l2/b.o and l2/libw.so (likewise), an
+libq.so, l1/libq.so, l2/libq.so, l2/b.o, l2/libw.so and l2/libp.so) (likewise), an
 ELF64 shared object for EM_386 libw.so (likewise), a text file libz.so.1, an object
-l1/b.o (as b.o), an executable e (an ELF header only), and a linker
+l1/r.o, an executable e (an ELF header only), and a linker
 script s.ld. -/
 def writeInputs (d : String) : IO Unit := do
   let obj (n : String) := relObj [{ name := ".text", flags := 6, size := 1 }] [{ name := n, info := 0x12, shndx := 1 }]
@@ -421,10 +421,10 @@ def writeInputs (d : String) : IO Unit := do
   IO.FS.writeBinFile (d ++ "/l2/libz.so.1") (elfOfType 3)
   IO.FS.writeBinFile (d ++ "/l2/t.o") (elfOfType 3)
   IO.FS.writeFile (d ++ "/libz.so.1") "not ELF\n"
-  for f in ["libq.so", "l1/libq.so", "l2/libq.so", "l2/b.o", "l2/libw.so", "l2/inner.a(m.o)"] do
+  for f in ["libq.so", "l1/libq.so", "l2/libq.so", "l2/b.o", "l2/libw.so", "l2/inner.a(m.o)", "l2/libp.so)"] do
     IO.FS.writeBinFile (d ++ "/" ++ f) (elfOfType 3)
   IO.FS.writeBinFile (d ++ "/libw.so") ((relObj [] [] (etype := 3) (machine := 3)).extract 0 64)
-  IO.FS.writeBinFile (d ++ "/l1/b.o") (obj "g")
+  IO.FS.writeBinFile (d ++ "/l1/r.o") (obj "r")
   IO.FS.writeBinFile (d ++ "/e") (elfOfType 2)
   IO.FS.writeFile (d ++ "/s.ld") "INPUT(b.o)\n"
   IO.FS.writeBinFile (d ++ "/u.o") (obj "u")
@@ -449,6 +449,8 @@ another machine, and that is the file name of one `LOAD` shared object
 (accepted), one whose own path is a relocatable object (refused: a thin
 archive's member is spelled so), a bare name whose own path is a shared object beside
 two `LOAD` shared objects of that file name (accepted), a bare name
+ending in `)` but not of the form `A(M)` that is the file name of one
+`LOAD` shared object (accepted), a bare name
 matching no `LOAD` shared object, one matching two, a readable
 relocatable object matching none, one matching only a `LOAD` relocatable
 object, a SONAME that is not its `LOAD` row's file name,
@@ -480,7 +482,8 @@ def collectCases : IO (List (Option (List (String × Nat × List String × List 
     let asnRelOk ← run [] ["a.o", "l2/b.o"] (asNeeded := ["b.o"])
     let asnI386 ← run [] ["a.o", "l2/libw.so"] (asNeeded := ["libw.so"])
     let asnDirect ← run [] ["a.o", "l1/libq.so", "l2/libq.so"] (asNeeded := ["libq.so"])
-    let asnOnlyRel ← run [] ["a.o", "l1/b.o"] (asNeeded := ["b.o"])
+    let asnOnlyRel ← run [] ["a.o", "l1/r.o"] (asNeeded := ["r.o"])
+    let asnParen ← run [] ["a.o", "l2/libp.so)"] (asNeeded := ["libp.so)"])
     let asnSoname ← run [] ["a.o", "l1/libq.so"] (asNeeded := ["libq.so.1"])
     let asnNested ← run [] ["a.o", "thin.a", "l2/inner.a(m.o)"] (asNeeded := ["inner.a(m.o)"])
     let asnGone ← run [] ["a.o", "thin2.a", "l2/u.o"] (asNeeded := ["u.o"])
@@ -490,7 +493,7 @@ def collectCases : IO (List (Option (List (String × Nat × List String × List 
     let asnSlash ← run [] ["a.o", "l1/libc.so.6"] (asNeeded := ["l3/libc.so.6"])
     let asnMem ← run [] ["a.o", "lib.a", "l1/lib.a(m.o)"] (asNeeded := ["lib.a(m.o)"])
     let asnThin ← run [] ["a.o", "thin.a", "l2/t.o"] (asNeeded := ["t.o"])
-    return [ok, noAr, both, (gone.1, (gone.2.take 32).toString), exe, asn, asnOk, asnText, asnRelOk, asnI386, asnDirect,
+    return [ok, noAr, both, (gone.1, (gone.2.take 32).toString), exe, asn, asnOk, asnText, asnRelOk, asnI386, asnDirect, asnParen,
             asnNone, asnTwo, asnRel, asnOnlyRel, asnSoname, asnSlash, asnMem, asnThin, asnNested, asnGone]
   finally IO.FS.removeDirAll d
 
@@ -510,10 +513,11 @@ theorem collectWitness_cases : True := by
        (none, "input: b.o: listed as an as-needed library, but the file of that path is a relocatable object, which a thin archive's member is (an archive member printed after that table cannot be told from one)"),
        (some ([("a.o", 0, ["rec-a"], ["x"])], ["l2/libw.so"], ["libx.so"]), ""),
        (some ([("a.o", 0, ["rec-a"], ["x"])], ["l1/libq.so", "l2/libq.so"], ["libx.so"]), ""),
+       (some ([("a.o", 0, ["rec-a"], ["x"])], ["l2/libp.so)"], ["libx.so"]), ""),
        (none, "input: libc.so.6: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name (an archive member printed after that table cannot be told from one)"),
-       (none, "input: libc.so.6: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and LOAD rows name 2 different shared objects of that file name (l1/libc.so.6, l2/libc.so.6)"),
+       (none, "input: libc.so.6: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and 2 LOAD rows of different real paths name shared objects of that file name (l1/libc.so.6, l2/libc.so.6)"),
        (none, "input: b.o: listed as an as-needed library, but the file of that path is a relocatable object, which a thin archive's member is (an archive member printed after that table cannot be told from one)"),
-       (none, "input: b.o: listed as an as-needed library, but the file of that path is a relocatable object, which a thin archive's member is (an archive member printed after that table cannot be told from one)"),
+       (none, "input: r.o: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name (an archive member printed after that table cannot be told from one)"),
        (none, "input: libq.so.1: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name (an archive member printed after that table cannot be told from one)"),
        (none, "input: l3/libc.so.6: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object (an archive member printed after that table cannot be told from one)"),
        (none, "input: lib.a(m.o): listed as an as-needed library, but the file of that path is not a readable x86-64 shared object, and it is spelled as an archive member (an archive member printed after that table cannot be told from one)"),

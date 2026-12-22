@@ -274,10 +274,10 @@ Otherwise an entry with no `/` is accepted when exactly one file among
 the `LOAD` rows' shared objects is named by a row whose last path
 component the entry is (rows whose files have one real path count once:
 GNU ld repeats a library it loads twice, and can spell one file two
-ways), and the entry can be no archive member: it does not end in `)`
-(a regular archive's member is spelled `A(M)`, nested ones included),
-its own path is no relocatable object (a thin archive's member is
-spelled by its path), and it reads as no member of a loaded archive.
+ways), and the entry can be no archive member: it is not of the form
+`A(M)` (a regular archive's member, nested ones included), its own path
+is no x86-64 relocatable object (a thin archive's member is spelled by
+its path), and it reads as no member of a loaded archive.
 Anything else is refused (`commonInputUnknown`). So is a library whose
 `DT_SONAME` is not the file name of any `LOAD` row's shared object,
 with no shared object of that name in the link's directory: `-lz` alone
