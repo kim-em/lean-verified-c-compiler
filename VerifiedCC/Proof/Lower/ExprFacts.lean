@@ -61,16 +61,17 @@ def ObjsPos (ps : List Program) [Profiles ps] : Prop :=
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
       C.objSize Target.x86_64_linux ((srcL ps).comps u) v.type.ty = some n → 0 < n
 
-/-- The setting of `Lower.correct`, at the flag `fl` of the lowering:
-the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with
-its facts at the flag, and link: the progress invariant's facts of the
-units (`Progress.UnitsAt fl`, of `TypedAt fl`), the definitions'
+/-- The setting of `Lower.correct`, at the flag `fl` of the lowering
+and the flag `vo` of volatile lvalues: the units `ps` lower to `us`
+(`lowerAt fl · vo`), are of the first slice with its facts at the flags,
+and link: the progress invariant's facts of the units
+(`Progress.UnitsAt fl vo`, of `Typed.checkAt fl · false vo`), the definitions'
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
-structure SettingAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
-  lower : ps.mapM (lowerAt fl) = .ok us
-  units : Progress.UnitsAt fl false (srcL ps)
+structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
+  lower : ps.mapM (lowerAt fl · vo) = .ok us
+  units : Progress.UnitsAt fl vo (srcL ps)
   defs : DefsOKAt fl ps
   rets : RetsOKAt fl ps
   objs : ObjsPos ps
@@ -79,7 +80,7 @@ structure SettingAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.
   novol : ObjsNoVol ps
 
 /-- `SettingAt` without the floats slice. -/
-abbrev Setting := SettingAt false
+abbrev Setting := SettingAt false false
 
 /-- **The ways a statement starts a full expression**, with the code
 the lowering runs for the expression, its use and the C continuation,
