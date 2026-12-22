@@ -48,7 +48,10 @@ state `c₀` that matches the image (`ImageStart`):
     every outcome of its operations), the call is totally correct
     (`C.CallInTotal`): no undefined behaviour, no stuck state, no
     divergence under the environment-progress premise, and its
-    returns, process ends and traps meet `spec`. The machine
+    returns, process ends and traps meet `spec`. With no call pending
+    (`stk = []`, a call in from the top level), the call in names such a
+    symbol: one with a specification (premise (c) of the statements
+    asks it of the environment). The machine
     behaviour is `tp` followed by a behaviour `bt'`, which is permitted
     (`PermitsBy`) by a behaviour `bs` from `c` whose trace starts with
     that call in: the machine's continuation from the call in is
@@ -144,6 +147,8 @@ def ImageGuarantee (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (L : Lin
           abiRel Target.x86_64_linux units L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
           (∀ sym spec, specs sym = some spec → C.SymAddr (srcOf Target.x86_64_linux units) E m ops' sym fa →
             C.CallInTotal (srcOf Target.x86_64_linux units) E spec stk m c.2 fa args ops' lo' top') ∧
+          (stk = [] → ∃ sym spec, specs sym = some spec ∧
+            C.SymAddr (srcOf Target.x86_64_linux units) E m ops' sym fa) ∧
           bt = prependBeh tp bt' ∧
           Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c bs ∧
           bs.HasPrefix [.callIn fa args ops' lo' top'] ∧

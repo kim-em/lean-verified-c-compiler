@@ -24,7 +24,9 @@ of `CallInTests` (`LX`, proved `lffi_xor_spec`):
   and returns has its return register equal to its argument register
   xor `0x5555…` (`Abi.ArgsInAt`, `Abi.RetAt`), unless the environment
   broke its contract by then (case (A), or a violation inside the call)
-  or the source entry does not name `lffi_xor`.
+  or the call is a callback (a call pending) whose source entry does not
+  name `lffi_xor`. A call in from the top level always names it: the
+  guarantee gives a symbol with a specification there.
 * **Case (A) is not always available.** `callIn_no_violation`: at a
   concrete entry (`m0`, the argument 0, the environment `EnvSpec.any`)
   the call in is no violation of the environment, and the entry names
@@ -212,7 +214,8 @@ theorem ending_star {L : Linked} {E : EnvSpec} {c c' : State × List Event} {t :
 returns its argument xor `0x5555…`**, in the registers (`Abi.ArgsInAt`,
 `Abi.RetAt`), unless a source execution from the start shows the
 environment's violation by the return (case (A), or a violation inside
-the call), or the source entry does not name `lffi_xor`. -/
+the call), or the call is a callback (a call pending) whose source entry
+does not name `lffi_xor`; from the top level, (B) names it. -/
 theorem xor_machine_ret {units : List (Opts × Ast.Program)} {E : EnvSpec} {L : Link.Linked}
     {st : Link.Linked.Stack} {s₀ : MachineState} (hG : ImageGuarantee units E L st s₀ xSpecs) :
     ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
@@ -223,18 +226,25 @@ theorem xor_machine_ret {units : List (Opts × Ast.Program)} {E : EnvSpec} {L : 
           ∃ tt ts, tt <+: tp ++ [.callIn pc d lo top ops, .retOut d'] ∧
             Chop (abiRel Target.x86_64_linux units L st) tt ts ∧ tr <+: ts) ∨
         (∃ ts c stk m fa ops', Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ ts c ∧
-          c.1 = .wait stk m ∧ ¬ SymAddr (srcOf Target.x86_64_linux units) E m ops' xSym fa) ∨
+          c.1 = .wait stk m ∧ stk ≠ [] ∧ ¬ SymAddr (srcOf Target.x86_64_linux units) E m ops' xSym fa) ∨
         ∃ w, Abi.ArgsInAt [.mk 64 w] d top ∧ Abi.RetAt (some (.mk 64 (w ^^^ xorConst))) d' := by
   obtain ⟨c₀, hs, -, hcall⟩ := hG
   refine ⟨c₀, hs, fun tp pc d lo top ops d' hbt => ?_⟩
   have hp : (Beh.term (tp ++ [Abi.X64Event.callIn pc d lo top ops, .retOut d'])).HasPrefix
       (tp ++ [.callIn pc d lo top ops]) := ⟨[.retOut d'], by simp⟩
   rcases hcall _ hbt tp pc d lo top ops hp with
-    ⟨tr, hb, tt, ts, h1, h2, h3⟩ | ⟨ts, c, stk, m, fa, args, ops', lo', top', bt', bs, hch, hst, hc, hR, hT, hbt',
+    ⟨tr, hb, tt, ts, h1, h2, h3⟩ | ⟨ts, c, stk, m, fa, args, ops', lo', top', bt', bs, hch, hst, hc, hR, hT, htop, hbt',
       hbs, hbsp, hperm⟩
   · exact .inl ⟨tr, hb, tt, ts, h1.trans ⟨[.retOut d'], by simp⟩, h2, h3⟩
   by_cases hsa : SymAddr (srcOf Target.x86_64_linux units) E m ops' xSym fa
-  case neg => exact .inr (.inl ⟨ts, c, stk, m, fa, ops', hst, hc, hsa⟩)
+  case neg =>
+    by_cases hstk : stk = []
+    · obtain ⟨sym, spec, hsp, hsa'⟩ := htop hstk
+      unfold xSpecs at hsp
+      split at hsp
+      · rename_i he; subst he; exact (hsa hsa').elim
+      · cases hsp
+    · exact .inr (.inl ⟨ts, c, stk, m, fa, ops', hst, hc, hstk, hsa⟩)
   have hT' := hT xSym xorSpec (by simp [xSpecs]) hsa
   -- The machine behaviour after `tp`.
   have hbt'' : bt' = .term [.callIn pc d lo top ops, .retOut d'] := by

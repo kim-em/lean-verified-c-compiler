@@ -4722,7 +4722,10 @@ The guarantee itself (`ImageGuarantee`, its module documentation) says
 nothing once the environment has broken its contract (case (A)),
 including where a response is permitted in one outcome of its
 operations and forbidden in another; nor about a machine call in whose
-source entry names no symbol with a specification.
+source entry names no symbol with a specification. A call in from the top
+level always names one (premise (c)), but a callback entry, made while a
+call is pending, gets `C.CallInTotal` only for the symbols `C.SymAddr`
+names there.
 
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 
