@@ -129,6 +129,19 @@ theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc
   · rfl
   · rw [hc] at this; cases this
 
+/-- **A lowered object's volatile part is of the admitted shape**
+(`Compile.volScopeB` at `constCoverFuel`: non-enumerated integer
+(`.int`) and pointer scalars, and arrays of fixed length of them): the one fact of the lowering's gate
+on volatile globals that `Main.volsCovered` reads. Today it holds
+vacuously, as `Lower.global` refuses every object with a volatile part
+(`global_noVol`); the gate that admits volatile globals (c-2c) asks
+`volScopeB constCoverFuel` of the type of each one it admits, and this
+lemma is re-proved from that check. -/
+theorem global_volScope {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) (hv : C.hasVolatile g.type = true) :
+    Compile.volScopeB Compile.constCoverFuel g.type = true :=
+  absurd hv (by rw [global_noVol h]; decide)
+
 /-- A global of a lowered unit is the lowering of a kept object, or a
 string literal's read-only global (`Lower.strGlobal`). -/
 theorem global_of_mem {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) {y : Lc.Global}
