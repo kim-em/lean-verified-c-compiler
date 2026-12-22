@@ -5,7 +5,7 @@ name: Nightly
 # (docs/BENCHMARKS.md, job `pinned`), not on shared runners; the hosted
 # jobs run the full suite and a benchmark smoke check (`long`: every
 # check of ci.yml's job, which runs only the essentials and a smoke subset
-# of tests/run.sh on each push, with every area of tests/run.sh and the
+# of tests/run.sh on pushes to main, with every area of tests/run.sh and the
 # audit's self-test), the
 # Cerberus witness (`cerberus`), the independent-kernel check of the main
 # theorems (`kernel`), and the full differential and ABI harnesses
@@ -65,7 +65,7 @@ jobs:
       # differential harness's corpus guard -ftrivial-auto-var-init (GCC
       # 11 lacks it) and the harness's fallback ASan/UBSan build, used
       # only when GCC's fails its probes; gcc stays the reference (MSan
-      # is off here: see nightly.yml's Test suite step); and tzdata, for
+      # is off in this container: see nightly.yml's Test suite step, where the harness runs); and tzdata, for
       # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
       # preprocessor reads for __DATE__ and __TIME__ and which the bare
       # image lacks; acl, for the delivery tests of default ACLs
@@ -122,7 +122,7 @@ jobs:
       # manifest, else the newest of the same image and toolchain, else
       # none (an evicted cache); Lake then rebuilds whatever is missing or
       # out of date.
-      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long, before the build (tests/run.sh, area workflows).
+      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows).
       - name: Restore Lake
         id: lake-cache
         uses: actions/cache/restore@v4
@@ -133,32 +133,7 @@ jobs:
             lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
             lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-
       # <<< The Lake restore (end).
-      # The downloads of every tests/MANIFEST record this job fetches (the
-      # benchmark inputs, and the tools and projects the suite uses), keyed
-      # on the manifest and fetch script, restored before any fetch and
-      # saved straight after the benchmark fetch (the cache action's own
-      # save runs only when the whole job succeeds). fetch.sh re-verifies
-      # every checksum and every unpacked tree on a cache hit: a fetched
-      # file that does not match is downloaded again, and an unpacked tree
-      # that does not match its (verified) archives is re-extracted from
-      # them. The paths are the cache's entries, not the directory itself:
-      # the cache action hands the matched paths to tar, which archives a
-      # directory whole, so an exclusion only removes an entry the pattern
-      # matched. Every entry of .cache/bench is kept but build, results,
-      # .tmp.* (fetch.sh's scratch: an interrupted download, extraction or
-      # lock creation) and .lock.* (the records' locks).
-      - name: Restore benchmark downloads
-        id: bench-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            .cache/bench/*
-            !.cache/bench/build
-            !.cache/bench/results
-            !.cache/bench/.tmp.*
-            !.cache/bench/.lock.*
-          key: bench-inputs-${{ hashFiles('tests/MANIFEST', 'bench/fetch.sh') }}
-      # Checkout and the cache restores ran as root.
+      # Checkout and the cache restore ran as root.
       - name: Hand the workspace and HOME to ci
         id: handoff
         shell: bash --noprofile --norc -eo pipefail {0}
@@ -168,8 +143,11 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
           bash elan-init.sh -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # The limits on the build and the suite leave the steps after them
+      # room inside the job's 360 minutes.
       - name: Build
         id: build
+        timeout-minutes: 150
         run: lake build
       # Each check after the build runs whenever the build passed, whatever
       # the checks before it did, in a step of its own so that each result
@@ -195,10 +173,11 @@ jobs:
       - name: Statement dependencies of the main theorems
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/statement-deps.sh
-      # The fetches (tests/MANIFEST, kind tool), each its own step, so that
-      # one failed download is reported and does not stop the others or
-      # the suite (whose areas that need it then fail or skip as they
-      # say). The pinned real projects of tests/build-systems/run.sh,
+      # The fetches (tests/MANIFEST, kind tool), three steps independent of
+      # one another, so that a failed step is reported and does not stop
+      # the others or the suite (whose areas that need its download then
+      # fail or skip as they say; the workflows area gets actionlint only
+      # from a fetch that passed). The pinned real projects of tests/build-systems/run.sh,
       # which tests/run.sh builds with CC=lean-cc when their cache is
       # present; the build tools come from the image's archive (the first
       # step). c-testsuite, at its pinned revision and checksum, so that
@@ -213,6 +192,7 @@ jobs:
         if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}
         run: bench/fetch.sh c-testsuite
       - name: Fetch actionlint
+        id: actionlint
         if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}
         run: bench/fetch.sh actionlint
       # Every area. The toy projects and the pinned projects must both
@@ -225,25 +205,59 @@ jobs:
       # whatever the program. The `difftest` job, on the runner itself,
       # lets the harness use MSan when its probes pass, and a local run on
       # the pinned host toolchain (docs/TOOLCHAIN.md) uses it too. The
-      # limit (the suite took 40 to 75 minutes in CI's container, December
-      # 2026) leaves the benchmark steps below room within the job's 360.
+      # suite took 45 to 53 minutes in CI's container when it finished
+      # (December 2026). Without a verified actionlint (its fetch failed),
+      # ACTIONLINT stays unset and the workflows area fails, as
+      # REQUIRE_ACTIONLINT requires.
       - name: Test suite
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 180
+        timeout-minutes: 150
         env:
           DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
+          ACTIONLINT_FETCH: ${{ steps.actionlint.outcome }}
         run: |
-          export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
+          if [ "$ACTIONLINT_FETCH" = success ]; then
+            export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
+          fi
           REQUIRE_ACTIONLINT=1 BUILD_SYSTEMS_REQUIRE=toy,real tests/run.sh
       # Benchmark smoke run: fetch every pinned input (checksums verified)
       # and check every workload's output with gcc. Timings from shared
       # runners are not used against the targets (docs/BENCHMARKS.md):
       # --mode smoke keeps CoreMark short, and --cpu -1 disables pinning
       # (CPU 8 is the pinned machine's; hosted runners have fewer CPUs).
-      # These steps need no build, and run whatever the build and the suite
-      # did, once the workspace is the user ci's. The token is the fetch's
-      # alone: the benchmark run (its compilers and workloads) does not
-      # get it.
+      # These steps need no build: they run whether or not the build and
+      # the suite passed, once the workspace is the user ci's (within the
+      # job's limit). The downloads are cached, keyed on the manifest and
+      # fetch script, and saved straight after the fetch (the cache
+      # action's own save runs only when the whole job succeeds). fetch.sh
+      # re-verifies every checksum and every unpacked tree on a cache hit:
+      # a fetched file that does not match is downloaded again, and an
+      # unpacked tree that does not match its (verified) archives is
+      # re-extracted from them. The paths are the cache's entries, not the
+      # directory itself: the cache action hands the matched paths to tar,
+      # which archives a directory whole, so an exclusion only removes an
+      # entry the pattern matched. Every entry of .cache/bench is kept but
+      # build, results, .tmp.* (fetch.sh's scratch: an interrupted download,
+      # extraction or lock creation) and .lock.* (the records' locks).
+      - name: Restore benchmark downloads
+        id: bench-cache
+        if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/bench/*
+            !.cache/bench/build
+            !.cache/bench/results
+            !.cache/bench/.tmp.*
+            !.cache/bench/.lock.*
+          key: bench-inputs-${{ hashFiles('tests/MANIFEST', 'bench/fetch.sh') }}
+      # The restore ran as root.
+      - name: Hand the restored downloads to ci
+        if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: chown -R ci:ci "$GITHUB_WORKSPACE"
+      # The token is the fetch's alone: the benchmark run (its compilers
+      # and workloads) does not get it.
       - name: Benchmark inputs
         id: bench-inputs
         if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}

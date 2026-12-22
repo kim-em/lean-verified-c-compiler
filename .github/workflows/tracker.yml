@@ -8,7 +8,9 @@ name: Software tracker
 # schedule (ledger decision 74): a failed CI run starts no build (a
 # tracker run for an earlier, passing CI run may still publish its own
 # revision afterwards). It restores CI's Lake cache:
-# on a commit CI built, `lake build lean-cc` is a no-op; otherwise it
+# on a commit CI built, `lake build lean-cc` is usually a no-op (Lake
+# rebuilds what is out of date, such as a C input the key does not hash);
+# otherwise it
 # builds what the restored cache lacks, up to the whole compiler, and
 # saves the result under a key of its own (`tracker-` and CI's key), so
 # the next tracker run on that commit restores it; CI never does, and its
@@ -167,8 +169,8 @@ jobs:
     # cancellation or the timeout still can); GitHub keeps one pending
     # build, the one that entered the group last (usually, not always,
     # the latest revision CI passed), and cancels the one it replaces,
-    # which then never reaches the `newer` checks. Of the builds that
-    # run, the `newer` checks decide which may publish.
+    # which then never reaches the build or the later `newer` checks. Of
+    # the builds that run, the `newer` checks decide which may publish.
     concurrency:
       group: ${{ github.workflow }}-build
       cancel-in-progress: false
@@ -212,7 +214,7 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      # A no-op on a commit CI built; otherwise this builds what the
+      # Usually a no-op on a commit CI built; otherwise this builds what the
       # restored cache lacks.
       - name: Build lean-cc
         run: lake build lean-cc

@@ -1158,7 +1158,8 @@ running build, then take about an hour to build, then wait to deploy:
 roughly one to two hours behind `main` (an estimate), more after a cold
 build. When a pending build is replaced by an older revision's and no
 further CI run passes, the page stays at that revision until the next
-green CI run or a manual run.
+green CI run or a manual run, whichever revisions the remaining `newer`
+checks let publish.
 
 The `newer` check reads, through the API (`gh api`), validating in jq,
 before the shell sees them, the answers that decide its verdict (a
@@ -1220,9 +1221,9 @@ group never cancels a running build (a manual cancellation or the build's
 240-minute timeout still can), and GitHub keeps one pending build, the
 one that entered the group last (usually, not always, the latest revision
 CI passed: a delayed run of an older revision can replace a newer one),
-cancelling the one it replaces. A cancelled pending build never reaches
-the `newer` checks; those decide only which of the builds that run may
-publish. So the builds that follow a series of green CI runs do not
+cancelling the one it replaces. A cancelled pending build has passed only
+the first `newer` check (job `current`) and never reaches the later ones;
+those decide which of the builds that run may publish. So the builds that follow a series of green CI runs do not
 pile up side by side on the shared runners. The group applies to runs of
 this version of the workflow; a build already running under the earlier
 per-revision groups finishes beside it.
@@ -1288,7 +1289,7 @@ container image (`docs/TOOLCHAIN.md`). Lake links lean-cc against the
 pinned Lean release's own glibc (its `lib/glibc`), not the image's, so the
 cached lean-cc needs no newer glibc at run time than the runner's. When CI
 has saved a cache under that key (CI saves it straight after its build,
-and a tracker run follows a successful CI run), `lake build lean-cc`
+and a CI-triggered tracker run follows a successful CI run), `lake build lean-cc`
 usually rebuilds nothing; Lake rebuilds whatever is out of date, for
 example after a change to a C input the key does not hash. Otherwise (a manual run on a
 commit CI has not built, or after the cache was evicted) it restores the

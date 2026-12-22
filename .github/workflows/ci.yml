@@ -4,8 +4,9 @@ name: CI
 # evidence (scripts and gate in the PR brief); per-push PR runs from many
 # parallel agents saturated the shared kim-em runner pool.
 #
-# This job checks only what is essential on each push, and must stay fast
-# (ledger 200): the build, the dependency pins, the Cerberus witness's Lean
+# This job checks only what is essential, and must stay fast (ledger 200;
+# a push to main starts a run, and a newer push replaces a run still
+# pending, below): the build, the dependency pins, the Cerberus witness's Lean
 # check modules, the forbidden-construct audit, the main theorems' axioms
 # and statement dependencies, and a smoke subset of tests/run.sh. The rest
 # of tests/run.sh and the audit's self-test run in nightly.yml's `long`,
@@ -63,7 +64,7 @@ jobs:
       # differential harness's corpus guard -ftrivial-auto-var-init (GCC
       # 11 lacks it) and the harness's fallback ASan/UBSan build, used
       # only when GCC's fails its probes; gcc stays the reference (MSan
-      # is off here: see nightly.yml's Test suite step); and tzdata, for
+      # is off in this container: see nightly.yml's Test suite step, where the harness runs); and tzdata, for
       # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
       # preprocessor reads for __DATE__ and __TIME__ and which the bare
       # image lacks; acl, for the delivery tests of default ACLs
@@ -150,7 +151,7 @@ jobs:
       # not start from nothing), else none. Lake then rebuilds whatever is
       # missing or out of date, and moves the dependency checkouts to the
       # manifest's revisions; dep_pins.py checks them after the build.
-      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long, before the build (tests/run.sh, area workflows).
+      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows).
       - name: Restore Lake
         id: lake-cache
         uses: actions/cache/restore@v4

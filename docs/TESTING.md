@@ -1219,8 +1219,9 @@ sanitizer builds.
 
 ## CI
 
-Hosted CI (`.github/workflows/ci.yml`) runs on each push to `main` and on
-demand, never on PRs: PRs are merged on the local gate's evidence, which
+Hosted CI (`.github/workflows/ci.yml`) is started by pushes to `main` (a
+newer push replaces a run still pending, so not every revision is
+checked) and on demand, never on PRs: PRs are merged on the local gate's evidence, which
 covers the areas a change touches. It checks only what is essential, and
 must stay fast and cheap (ledger 200; about 10 minutes with a warm cache):
 
@@ -1254,8 +1255,9 @@ tests, the pinned real build-system projects), with c-testsuite and
 actionlint fetched, and `scripts/audit-selftest.sh`. Once the build has
 passed, the audit, its self-test, the axioms and the statement
 dependencies run there before the suite, each in its own step, so that no
-area's failure or hang can hide them; the suite has a 180-minute limit,
-and each fetch is a step of its own, which the suite does not depend on. `long` restores CI's `.lake` cache read only. The
+area's failure or hang can hide them; the build and the suite each have a
+150-minute limit, inside the job's 360, and each fetch is a step of its
+own, which the suite does not depend on. `long` restores CI's `.lake` cache read only. The
 other nightly jobs (`kernel`, `difftest`, `cerberus`, `pinned`) and the
 weekly mutation checks are unchanged. Locally, `tests/run.sh` with no
 option still runs every area, and the gate is unchanged.
@@ -1296,7 +1298,9 @@ actionlint is mandatory: each fetches the release pinned in
 `tests/MANIFEST` (`[actionlint]`, v1.7.12, archive and binary checksums;
 `bench/fetch.sh actionlint`) and runs `tests/run.sh` (CI: its smoke
 subset, which includes the workflows area) with `REQUIRE_ACTIONLINT=1`,
-under which a missing actionlint fails. Elsewhere it runs if installed.
+under which a missing actionlint fails. `long` passes the fetched
+actionlint to the suite only when its fetch step passed, so a failed
+fetch fails the workflows area rather than running an unverified file. Elsewhere it runs if installed.
 actionlint checks each `run:` script with shellcheck, which
 `tests/workflow_check.py` hands it explicitly (`$SHELLCHECK`, else on
 `PATH`): without one the integration is off and the check says so, and
@@ -1539,7 +1543,7 @@ names), one that cannot be listed, or a path with a newline (also one that a lin
 pinned trees against the checked-in `tests/MANIFEST` whatever
 `BENCH_MANIFEST` says, pins CMake's generator (`Unix Makefiles`), bounds
 the demonstration programs with a timeout, and, under
-`BUILD_SYSTEMS_REQUIRE=toy` or `toy,real` (the nightly `long` job), fails a part
+`BUILD_SYSTEMS_REQUIRE=toy,real` (as the nightly `long` job sets it) or `toy` (a local setting), fails a part
 that cannot run instead of skipping it. `tests/build-systems/selftest.sh`
 (run by `tests/run.sh`) tests each of these (PR 50's first six reviews).
 
