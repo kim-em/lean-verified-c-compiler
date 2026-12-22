@@ -3530,12 +3530,11 @@ sixth review of PR #142).
 | `c2c-typed-addrof` | Frontend/Typed | Typed: the address of an object with a volatile part is typed | tests/lean/VolFlipTests `vol_addr_refused` | KILLED (2026-12-22) |
 | `c2c-slice-volforbidden-rmw` | Frontend/Slice | Slice: a read-modify-write of a volatile lvalue is not refused as a form | tests/lean/VolFlipTests `vol_rmw_refused` | KILLED (2026-12-22) |
 | `c2c-slice-volforbidden-addrof` | Frontend/Slice | Slice: the address of an object with a volatile part is not refused | tests/lean/VolFlipTests `vol_addr_refused` | KILLED (2026-12-22) |
-| `c2c-slice-volforbidden-conv` | Frontend/Slice | Slice: a volatile array's decay is admitted as the operand of any node | tests/lean/VolFlipTests `vol_decay_uses_refused` | KILLED (2026-12-22) |
-| `c2c-slice-volforbidden-read` | Frontend/Slice | Slice: an operand with a volatile part is admitted under any node | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-conv` | Frontend/Slice | Slice: `volFreeOperand` drops its `volPointee` conjunct, so the operand checks that use it (`volOperands`' default arm, assignment's right operand, pointer arithmetic's integer operand) admit a volatile array's decay | tests/lean/VolFlipTests `vol_decay_uses_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-read` | Frontend/Slice | Slice: `volForbidden?`'s default arm no longer checks its operands (the read-modify-write, address-of and other explicit arms still do) | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
 | `c2c-slice-voldecay` | Frontend/Slice | Slice: a volatile array's decay is not admitted | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 | `c2c-slice-volobjty-int` | Frontend/Slice | Slice: a volatile integer is not a volatile object of the slice | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
-| `c2c-slice-volobjty-ptr-pointee` | Frontend/Slice | Slice: a volatile pointer to a volatile object is a volatile object of the slice | tests/lean/VolFlipTests `vol_ptr_types_refused` | KILLED (2026-12-22) |
-| `c2c-slice-volobjty-fnptr` | Frontend/Slice | Slice: a volatile pointer to a function is a volatile object of the slice | tests/lean/VolFlipTests `vol_shapes_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volobjty-ptr` | Frontend/Slice | Slice: a volatile pointer to an object of the slice is a volatile object of the slice | tests/lean/VolFlipTests `vol_ptr_objects_refused` | KILLED (2026-12-22) |
 | `c2c-slice-checkobjtyv` | Frontend/Slice | Slice: an object type with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 | `c2c-slice-checklocal` | Frontend/Slice | Slice: an automatic object or parameter with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-22) |
 | `c2c-slice-compinit` | Frontend/Slice | Slice: an initialiser of an automatic object with a volatile part is not refused | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-22) |

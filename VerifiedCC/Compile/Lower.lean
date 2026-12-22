@@ -1438,7 +1438,7 @@ def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileE
   -- An object with a volatile part only of the shapes `volScopeB` admits
   -- (volatile part (c), c-2c: integer and pointer scalars and fixed
   -- arrays of them; the intake's `Bounds.volShape`, the same predicate,
-  -- and `Slice.volObjTy` refuse the others).
+  -- refuses the others, and `Slice.volObjTy` the pointers too).
   let _ ← liftOpt s!"the global '{g.name}' has a volatile part of a shape the lowering does not admit"
     (if C.hasVolatile g.type && !volScopeB constCoverFuel g.type then none else some ())
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)

@@ -8015,13 +8015,13 @@ read-modify-write instruction may make both events).
 
 <a id="volatile-intake"></a>**What the intake admits (volatile part (c), c-2c's first flip).** The
 intake admits objects with a volatile part of static storage duration
-(at file scope, `extern`, and `static` locals) of the shapes the
-compiler lowers: a volatile integer type of the slice (`_Bool`
-included; a `volatile _Bool` read of a byte other than 0 or 1 is
-undefined, `Step.volUB`, `SemTestsVolatile.vol_bool_byte2_ub`), a
-volatile pointer to an object or to `void` with no volatile part, and
-arrays of fixed, positive length of them (`Slice.volObjTy`,
-`Bounds.volShape`, the lowering's gate `Compile.volScopeB`; tests
+(at file scope, `extern`, and `static` locals) of a volatile integer
+type of the slice (`_Bool` included; a `volatile _Bool` read of a byte
+other than 0 or 1 is undefined, `Step.volUB`,
+`SemTestsVolatile.vol_bool_byte2_ub`), and arrays of fixed, positive
+length of them (`Slice.volObjTy`; the compiler lowers these shapes and
+volatile pointers, `Bounds.volShape`, the lowering's gate
+`Compile.volScopeB`; tests
 `tests/lean/VolFlipTests.lean`, tests/intake/accept/volatile-objects.c,
 and the two-unit tests/intake/accept/volatile-kill.c, whose flag a
 gcc-compiled unit defines, as nauty's `nauty_kill_request`). Their
@@ -8057,6 +8057,14 @@ domain):
   initialiser of one (`Slice.checkLocal`, `Slice.compInitStep`,
   `slice.volatile`; `vol_locals_refused`): lifted with iii-2d's
   volatile entry and initialisation writes;
+* a volatile object of pointer type (`Slice.volObjTy`, `slice.volatile`;
+  `vol_ptr_objects_refused`, tests/intake/reject/volatile-ptr-dead-read.c
+  and volatile-ptr-dead-store.c): read after its pointee died, or
+  assigned a pointer to a dead object, its value is indeterminate
+  (6.2.4p2) but may be an unspecified value (3.19.2–3.19.3), so C17
+  completes the access, where the semantics has no volatile access of
+  such a pointer and goes `wrong` (`VolAbi`, `Step.volUB`; *Restrictions
+  of the supported domain*, 2), so it is kept out;
 * a volatile structure or union, a volatile pointer to a function, an
   array of unknown length, and a volatile enumerated, floating, complex or
   atomic object (`slice.volatile`; `bounds.volatile` where the lowering
@@ -13930,7 +13938,9 @@ justified*):
    as an argument of an internal or external call, as the value
    returned into the units or to the environment, or as the value stored
    to, initialising or read from a volatile object (`VolStep`,
-   `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`), or as an
+   `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`; for
+   a dangling pointer, kept out by the intake's refusal of volatile
+   pointer objects, *What the intake admits*), or as an
    input of an `asm` block or the value of a read-write register output
    (`AsmArgs`, `asm_indet_input_ub`). C passes such values
    on (6.2.4p2 makes the pointer indeterminate, not its passing

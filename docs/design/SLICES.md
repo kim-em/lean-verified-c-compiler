@@ -253,7 +253,10 @@ tests/intake/accept/volatile-objects.c): pointers to volatile objects
 completeness limits of c-2c's first flip, each a refusal
 (`slice.volatile`; lifting tracked by #1370): automatic volatile
 objects and volatile parameters, and their initialisers
-(`Slice.checkLocal`, `Slice.compInitStep`); every use of a volatile
+(`Slice.checkLocal`, `Slice.compInitStep`); volatile objects of pointer
+type (`Slice.volObjTy`: one read after its pointee died, or assigned a
+dangling pointer, has no volatile access in the semantics, where C17
+completes it); every use of a volatile
 array's decay other than indexing it, its controlling expression or its
 discarded value, comparisons of it included
 (`Slice.ExprNode.volForbidden?`); and a read-modify-write (compound

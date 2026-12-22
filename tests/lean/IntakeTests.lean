@@ -5378,11 +5378,13 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
   some true
 
 -- An access through a volatile, or nested volatile, conversion of an
--- in-slice object keeps exactly its type checks' refusals; and between
+-- in-slice object keeps exactly its type checks' refusals (and, since
+-- c-2c, a designator of a volatile pointer, which is outside the slice's
+-- volatile objects, `Slice.volObjTy`, its `slice.volatile`); and between
 -- types of the slice `identityConv` alone decides (`startsTC`), so the
 -- const forms stay in.
 #guard ids? "int f(void) { int x = 1; return *(volatile int *)&x; }" == some ["slice.type"]
-#guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *volatile *)&p; }" == some ["slice.type"]
+#guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *volatile *)&p; }" == some ["slice.volatile", "slice.type"]
 #guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *const *)&p + **(const int *const *)&p; }" == some []
 
 -- A conversion that changes only a GNU alignment (an aligned typedef of
@@ -5391,7 +5393,7 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
 private def alignedS : String :=
   "typedef struct S { char c; int i; } S; typedef S SA __attribute__((aligned(16))); "
 #guard (ids? (alignedS ++ "S s; int f(void) { return ((SA *)&s)->c; }")).map
-    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· ∈ ["slice.type", "slice.volatile"]))) == some (false, true, true)
+    (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· == "slice.type"))) == some (false, true, true)
 #guard (ids? (alignedS ++ "SA t; int f(void) { return ((S *)&t)->c; }")).map
     (fun l => (l.contains "slice.pun", l.contains "slice.type", l.contains "slice.conv",
       l.all (fun i => i == "slice.type" || i == "slice.conv"))) ==

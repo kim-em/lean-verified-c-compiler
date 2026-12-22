@@ -1279,12 +1279,12 @@ with the floats slice. With `Slice.check`, the one place the floats
 flag is pinned: the compiler compiles floating code since #692's S3b
 (docs/design/FLOATS.md, section 16). `vla` is `false`; `vol` is `true`
 (volatile part (c), c-2c's first flip): the intake admits volatile
-objects of integer and pointer types and arrays of them, read, assigned
-and indexed (`Slice.volObjTy`, `Slice.ExprNode.volForbidden?`). Before
-the flip, `grep -rn "generalised by c-2a-iii-" VerifiedCC` found no
-pin other than the `generalised by c-2a-iii-2d` labels, which this grep
-excludes on purpose: iii-2d lifts the volatile-parameter and
-local-initialiser completeness limits, which this flip keeps. -/
+objects of integer types and fixed arrays of them, read, assigned and
+indexed (`Slice.volObjTy`, `Slice.ExprNode.volForbidden?`). The flip
+lands once no `generalised by c-2a-iii-2` pin is left in VerifiedCC
+other than the `generalised by c-2a-iii-2d` labels: iii-2d lifts the
+volatile-parameter and local-initialiser completeness limits, which this
+flip keeps. -/
 def check (p : Program) : Bool := checkAt true p false true
 
 end VerifiedCC.Frontend.Typed

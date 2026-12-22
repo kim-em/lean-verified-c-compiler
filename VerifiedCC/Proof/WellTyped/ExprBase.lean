@@ -109,9 +109,8 @@ check asks free of volatile parts (`freeOps`) has the strict facts
 (`Res.strictIn`). -/
 
 /-- The object shapes the volatile slice admits (`Slice.volObjTy`), with
-`volatile` permitted but not required: an integer type of the slice or a
-pointer of the slice to an object or `void`, or an array of a fixed,
-positive length of them. `ObjTyV`'s second disjunct separately requires a
+`volatile` permitted but not required: an integer type of the slice, or
+an array of a fixed, positive length of them. `ObjTyV`'s second disjunct separately requires a
 volatile part (`C.hasVolatile`). -/
 abbrev volObjTy (q : QualType) : Bool := Slice.volObjTy q
 
@@ -952,7 +951,7 @@ theorem Res.strictIn {vo : Bool} {X : Typed.Ctx} {x : Expr} {n : ExprNode} {ty :
 /-! ### Volatile objects and pointers to them -/
 
 /-- The element type of a volatile object of the slice (`Slice.volObjTy`)
-at `vol := true`: an integer, pointer or array element type, no function. -/
+at `vol := true`: an integer or array element type, no function. -/
 theorem volObjTy_elemV : ∀ {q : QualType}, Slice.volObjTy q = true →
     ∃ τ, Slice.QualType.elemV? q = some τ ∧ ∀ r ps, τ ≠ .fn r ps
   | .mk (.array e (.fixed n)) _ _, h => by
@@ -963,19 +962,11 @@ theorem volObjTy_elemV : ∀ {q : QualType}, Slice.volObjTy q = true →
   | .mk (.int k) _ _, h => by
     simp only [Slice.volObjTy, Bool.and_eq_true] at h
     exact ⟨.int k, by simp [Slice.QualType.elemV?, Slice.CType.sliceV?, h.1, h.2], fun _ _ h => by cases h⟩
-  | .mk (.pointer p) _ _, h => by
-    simp only [Slice.volObjTy, Bool.and_eq_true, Bool.not_eq_true'] at h
-    obtain ⟨σ, hσ⟩ := Option.isSome_iff_exists.1 h.1.2
-    refine ⟨σ, ?_, ?_⟩
-    · simp [Slice.QualType.elemV?, h.1.1, Lower.ctype_sliceV_of hσ]
-    · intro r ps he; subst he
-      revert hσ; unfold Slice.CType.slice?; split <;> simp_all
-      intros; split <;> simp_all
   | .mk (.array _ .incomplete) _ _, h | .mk (.array _ (.variable _)) _ _, h
   | .mk (.array _ .unspecified) _ _, h
   | .mk .void _ _, h | .mk (.enum _) _ _, h | .mk (.float _) _ _, h | .mk (.complex _) _ _, h
   | .mk (.function _) _ _, h | .mk (.composite _) _ _, h | .mk .nullptr _ _, h
-  | .mk (.atomic ..) _ _, h => by simp [Slice.volObjTy] at h
+  | .mk (.pointer _) _ _, h | .mk (.atomic ..) _ _, h => by simp [Slice.volObjTy] at h
 
 
 theorem sliceQualsAt_of {q : Quals} (h : Slice.sliceQuals q = true) : Slice.sliceQualsAt true q = true := by
@@ -1025,14 +1016,6 @@ theorem volRead {q ty : QualType} (hq : Slice.volObjTy q = true) (hv : ValTy ty)
     have := erase_int (k := k) (by simpa [CType.erase] using hTe)
     subst this
     simp [Slice.QualType.slice?, Slice.QualType.sliceV?, Slice.CType.sliceV?, Slice.CType.slice?, htq, hq.1, hq.2]
-  case pointer p =>
-    simp only [Slice.volObjTy, Bool.and_eq_true, Bool.not_eq_true'] at hq
-    obtain ⟨σ, hσ⟩ := Option.isSome_iff_exists.1 hq.1.2
-    have h1 : Slice.QualType.slice? (.mk tt tq tw) = Slice.CType.slice? tt := by
-      simp [Slice.QualType.slice?, htq]
-    have h2 : Slice.CType.slice? tt = Slice.CType.slice? (.pointer p) := by
-      rw [← ctype_slice_erase tt, hTe, ctype_slice_erase]
-    simp [h1, h2, hσ, Slice.QualType.sliceV?, hq.1.1, Lower.ctype_sliceV_of hσ]
   case array e n =>
     exfalso
     rcases ValTy.cases hv with h | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ | ⟨_, h, -⟩ <;>

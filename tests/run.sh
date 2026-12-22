@@ -5791,16 +5791,17 @@ for t in "long double:compare-long-double" "__int128:compare-int128" "double _Co
 done
 # The initialiser's refusal is at the declaration (line 8), not at the
 # statement before it (line 7): from the loop's run, rejected (status 1,
-# the driver's summary last), each [slice.volatile] at line 8 (since
-# c-2c the automatic volatile object and its initialiser, Slice.checkLocal
-# and Slice.compInitStep).
+# the driver's summary last), exactly two [slice.volatile], both at line 8
+# (since c-2c the automatic volatile object and its initialiser,
+# Slice.checkLocal and Slice.compInitStep, one each).
 e="$out/reject-string-init-volatile.c.err"
 if [ -f "$e" ] && grep -E -- '\[slice\.volatile\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
    && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
         { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
-        END { exit !(n > 0 && !bad) }' "$out/s2.err" \
+        END { exit !(n == 2 && !bad) }' "$out/s2.err" \
+   && grep -c -F -- 'automatic volatile objects and volatile parameters' "$out/s2.err" | has -Fx 1 \
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
-  pass "intake: string-init-volatile.c's slice.volatile is reported at the declaration's line"
+  pass "intake: string-init-volatile.c's two slice.volatile are reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
 # fnptr-qual-call.c's global declaration gives a slice.type of its own;
 # the call `p(1)` (line 9) must give one too, naming the qualified
