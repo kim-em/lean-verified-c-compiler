@@ -12,6 +12,7 @@ import TrackerTheorems.Math.Decimal
 import TrackerTheorems.Decimal
 import TrackerTheorems.Says
 import TrackerTheorems.OutSeg
+import TrackerTheorems.StdioClause
 import TrackerTheorems.Stdio
 import TrackerTheorems.Place
 import TrackerTheorems.Logic.Bits
