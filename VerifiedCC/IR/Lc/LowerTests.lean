@@ -2776,4 +2776,23 @@ def vaRejectionLines (src : String) : List (Nat × String) :=
 #guard vaRejectionLines (vaPre ++ "int f(int n, ...) { volatile __builtin_va_list ap;\n__builtin_va_start(ap, n);\n__builtin_va_end(ap);\nreturn 0; }") =
   [(2, vaOperandMsg), (3, vaOperandMsg)]
 
+/-! ### `va_arg` (varargs-defs PR 2-i)
+
+The lowering emits one `vaArg` through the pointer `ap` decays to, at
+`T`'s IR type, for a `T` of one eightbyte of the INTEGER class or of the
+SSE class (`Lower.vaArgTyOk`); the intake still refuses `va_arg`
+(`slice.expr`) until PR 2-ii, so the checked entry point refuses the
+source. -/
+
+def vaArgSrc : String :=
+  "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int x = __builtin_va_arg(ap, int); " ++
+  "long y = __builtin_va_arg(ap, long); char *s = __builtin_va_arg(ap, char *); __builtin_va_end(ap); return x + (int)y + (s != 0); }"
+
+#guard (bodyTagsAny vaArgSrc "f").filter (fun (t : String) => t == "vaStart" || t == "vaArg" || t == "vaEnd") =
+  ["vaStart", "vaArg", "vaArg", "vaArg", "vaEnd"]
+#guard !vaLowers vaArgSrc
+#guard (rejectionMsgs vaArgSrc).contains "va_arg is outside the slice"
+-- A 16-byte `__int128` is no one-eightbyte read: the lowering fails.
+#guard (bodyTagsAny "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __int128 x = __builtin_va_arg(ap, __int128); __builtin_va_end(ap); return (int)x; }" "f").all (· != "vaArg")
+
 end VerifiedCC.IR.Lc.LowerTests
