@@ -72,11 +72,16 @@ theorem scalar_access {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} (h 
 
 /-- A slice type is a scalar type (`C.IsScalar`): an integer or a
 pointer. -/
-theorem slice_isScalar {T : Target} {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
-    IsScalar T q.ty := by
+theorem slice_isScalar {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType}
+    (h : (Slice.QualType.slice? q).isSome = true) : IsScalar T es q.ty := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
   rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> trivial
+
+/-- An integer type has its own kind in any enum table (`intKindIn`). -/
+theorem intKindIn_of {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} (h : ∃ k, t = .int k) :
+    ∃ k, intKindIn es t = some k := by
+  obtain ⟨k, rfl⟩ := h; exact ⟨k, rfl⟩
 
 /-- A slice type is not floating. -/
 theorem slice_notFlt {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) : isFltTy q.ty = false := by
@@ -180,13 +185,13 @@ theorem flt_isFlt {k : FloatKind} (hk : k = .float ∨ k = .double) : IsFlt Targ
   rcases hk with rfl | rfl <;> rfl
 
 /-- An integer type of the slice has at most 64 bits on x86-64. -/
-theorem sliceInt_inv {q : QualType} {k : IntKind} (h : Slice.QualType.slice? q = some (.int k)) :
-    q.ty = .int k ∧ IsInt64 Target.x86_64_linux q.ty := by
+theorem sliceInt_inv {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {k : IntKind}
+    (h : Slice.QualType.slice? q = some (.int k)) : q.ty = .int k ∧ IsInt64 Target.x86_64_linux es q.ty := by
   obtain ⟨t, qs, w, rfl, -, hs⟩ := slice_ty h
   rcases ctype_slice hs with ⟨k', hk, rfl, he⟩ | ⟨q', τ', -, he⟩
   · cases he
     refine ⟨rfl, ?_⟩
-    simp only [QualType.ty, IsInt64]
+    simp only [QualType.ty, IsInt64, intKindIn]
     cases k <;> simp_all [Slice.intKindOk] <;> decide
   · cases he
 
@@ -207,9 +212,9 @@ theorem fltQ_isFlt {q : QualType} (h : (Slice.QualType.flt? q).isSome = true) : 
   | none => rw [hq] at h; cases h
   | some fk => obtain ⟨ht, hk, -⟩ := flt?_inv hq; rw [ht]; exact flt_isFlt hk
 
-theorem srcInt_int64 {q : QualType}
+theorem srcInt_int64 {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType}
     (h : (match Slice.QualType.slice? q with | some (.int _) => true | _ => false) = true) :
-    IsInt64 Target.x86_64_linux q.ty := by
+    IsInt64 Target.x86_64_linux es q.ty := by
   cases hq : Slice.QualType.slice? q with
   | none => rw [hq] at h; cases h
   | some τ =>
@@ -217,9 +222,9 @@ theorem srcInt_int64 {q : QualType}
     | int k => exact (sliceInt_inv hq).2
     | _ => rw [hq] at h; cases h
 
-theorem dstInt_int64 {q : QualType}
+theorem dstInt_int64 {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType}
     (h : (match Slice.QualType.slice? q with | some (.int kd) => kd != .bool | _ => false) = true) :
-    IsInt64 Target.x86_64_linux q.ty ∧ q.ty ≠ .int .bool := by
+    IsInt64 Target.x86_64_linux es q.ty ∧ intKindIn es q.ty ≠ some .bool := by
   cases hq : Slice.QualType.slice? q with
   | none => rw [hq] at h; cases h
   | some τ =>
@@ -228,7 +233,7 @@ theorem dstInt_int64 {q : QualType}
       rw [hq] at h
       obtain ⟨ht, h64⟩ := sliceInt_inv hq
       refine ⟨h64, ?_⟩
-      rw [ht]; intro he; cases he; exact absurd h (by decide)
+      rw [ht]; intro he; simp only [intKindIn, Option.some.injEq] at he; subst he; exact absurd h (by decide)
     | _ => rw [hq] at h; cases h
 
 /-- The conversions of the floats slice are the semantics'. -/
@@ -239,10 +244,10 @@ theorem fltConvOk_inSlice {es : Array LeanCFrontend.Ast.EnumInfo} {k : ConvKind}
   simp only [Bool.or_eq_true, Bool.and_eq_true, hb] at h
   rcases h with (h | h) | h
   · have ⟨⟨h₁, h₂⟩, h₃⟩ := h
-    have a := srcInt_int64 h₁; have b := fltQ_isFlt h₂
+    have a := srcInt_int64 (es := es) h₁; have b := fltQ_isFlt h₂
     rcases h₃ with (rfl | rfl) | rfl <;> exact .inr (.inl ⟨by simp, a, b⟩)
   · have ⟨⟨h₁, h₂⟩, h₃⟩ := h
-    have a := fltQ_isFlt h₁; have b := dstInt_int64 h₂
+    have a := fltQ_isFlt h₁; have b := dstInt_int64 (es := es) h₂
     rcases h₃ with rfl | rfl <;> exact .inr (.inr (.inl ⟨by simp, a, b.1, b.2⟩))
   · have ⟨⟨h₁, h₂⟩, h₃⟩ := h
     have a := fltQ_isFlt h₁; have b := fltQ_isFlt h₂
@@ -545,12 +550,13 @@ theorem ge_convInt {fl cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty : Qu
   simp only [scN, Bool.and_eq_true] at h₂
   have hn' : NodeInSlice L.target (L.enums a.unit) (.conv k e cf fe rp) ty := by
     rcases hn.2.2 with hc' | hid
-    · have hint : (∃ k₁, e.ty.ty = .int k₁) ∧ ∃ k₂, ty.ty = .int k₂ :=
-        ⟨intTy_ty (isIntTy_q hc'.1), intTy_ty hc'.2.1⟩
+    · have hint : (∃ k₁, intKindIn (L.enums a.unit) e.ty.ty = some k₁) ∧
+          ∃ k₂, intKindIn (L.enums a.unit) ty.ty = some k₂ :=
+        ⟨intKindIn_of (intTy_ty (isIntTy_q hc'.1)), intKindIn_of (intTy_ty hc'.2.1)⟩
       cases k <;> simp only [Typed.intConv] at hk <;> first | exact Or.inl hint | cases hk
     · obtain ⟨rfl, ⟨τ, hτ⟩, -, hcomp⟩ := identityPtrCast_spec hid
       obtain ⟨p, hp⟩ := ptrTy_ty hτ
-      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Or.inl ⟨p, hp, hcomp⟩⟩))))))
+      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Or.inl ⟨p, hp, hcomp⟩⟩)))))))
   exact ge_one rfl (.inl hn') rfl (ih hn.2.1 h₂.2 (by simpa [nodeRefs] using h₃))
 
 mutual
@@ -683,18 +689,19 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : S
       simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hlt
       rcases hlt with ⟨hix, hnb⟩ | hfx
       · have ha := scalar_access (es := L.enums a.unit) (isIntTy_scalar hix)
-        have hint : IsInt64 Target.x86_64_linux x.ty.ty ∧ x.ty.ty ≠ .int .bool := by
+        have hint : IsInt64 Target.x86_64_linux (L.enums a.unit) x.ty.ty ∧
+            intKindIn (L.enums a.unit) x.ty.ty ≠ some .bool := by
           unfold Typed.isIntTy Typed.qIsIntTy at hix
           split at hix
           · rename_i kx hq
             obtain ⟨ht, h64⟩ := sliceInt_inv hq
             refine ⟨h64, ?_⟩
-            rw [ht]; intro he; cases he
+            rw [ht]; intro he; simp only [intKindIn, Option.some.injEq] at he; subst he
             simp [Typed.qIsBool, hq] at hnb
           · cases hix
         have hback : fltBack .assign x.ty.ty = .assign := by
           unfold fltBack; split
-          · rename_i he; exact absurd he hint.2
+          · rename_i he; exact absurd (by rw [he]; rfl) hint.2
           · rfl
         rw [hback]
         exact ⟨ha.1, ha.2, .inr (.inl ⟨by simp, hint.1, hctF⟩), .inr (.inr (.inl ⟨by simp, hctF, hint.1, hint.2⟩))⟩
@@ -1007,17 +1014,17 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
   | fl, ty, _, _, .conv .toBool e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using Or.inl (slice_isScalar (T := L.target) h₁.1.2))) rfl
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using Or.inl (slice_isScalar (T := L.target) (es := L.enums a.unit) h₁.1.2))) rfl
       (ge_expr hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, ty, _, _, .conv .pointerToInt e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨ptr_ty (isPtr_q h₁.1.2), intTy_ty h₁.2.1⟩)) rfl
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨ptr_ty (isPtr_q h₁.1.2), intKindIn_of (intTy_ty h₁.2.1)⟩)) rfl
       (ge_expr hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, ty, _, _, .conv .intToPointer e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨intTy_ty h₁.1.2, ptr_ty h₁.2⟩)) rfl
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨intKindIn_of (intTy_ty h₁.1.2), ptr_ty h₁.2⟩)) rfl
       (ge_expr hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, _, _, _, .conv .toTransparentUnion _ _ _ _, h, _, _ => by cases fl <;> simp [Typed.node', Typed.intConv] at h
   | fl, _, _, _, .complexConst .., h, _, _ => by cases fl <;> simp [Typed.node'] at h

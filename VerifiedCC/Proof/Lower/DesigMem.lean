@@ -306,7 +306,6 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | vmCompoundHeld _ _ hb _ ih => exact (setBytes hb _ _).trans ih
   | load _ _ hl => exact loadV hl
   | conv hc => exact conv hc
-  | convEnumFlt _ _ hc => exact conv hc
   | ptrRel _ _ hs => exact sameObj hs
   | ptrAdd => exact commitAdd _ _ _
   | member => exact commitAdd _ _ _

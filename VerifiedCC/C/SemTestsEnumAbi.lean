@@ -185,12 +185,13 @@ theorem callIn_enum_readable (m : Mem) :
   | cons h _ => exact (ofAbi_enum_width m _ _ 5 0 0).1 h
 
 /-- An enumerated result converts to `_Bool` (`Conv.toBool`, C17
-6.3.1.2: `_Bool f(void) { return get(); }`); its conversion to an integer
-type has no rule (`Conv.int` asks an integer source type). -/
-theorem enum_toBool (m m' : Mem) (v : Val) :
+6.3.1.2: `_Bool f(void) { return get(); }`), and to an integer type as
+its compatible type does (`Conv.int` through `intKindIn`: `int f(void) {
+return get(); }`). -/
+theorem enum_toBool (m : Mem) (hP : enumKind P.enums 0 = some .uint) :
     Conv T P m .toBool (.enum 0) (.int .bool) (.int 7) m (.int 1) ∧
-      ¬ Conv T P m .assign (.enum 0) (.int .int) (.int 7) m' v :=
-  ⟨.toBool (t := true) rfl, fun h => by cases h <;> simp_all⟩
+      Conv T P m .assign (.enum 0) (.int .int) (.int 7) m (.int (convInt T .int 7)) :=
+  ⟨.toBool (t := true) rfl, .int (k₁ := .uint) (.inr (.inr (.inr (.inl rfl)))) (by simp [intKindIn, hP]) rfl⟩
 
 /-! ### Passing an enumerated value (`ToAbi.enum`, `ToAbiRet.missingEnum`) -/
 

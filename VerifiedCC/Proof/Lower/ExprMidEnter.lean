@@ -511,7 +511,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     obtain ⟨htc, hfc⟩ := fcomp_kinds hsrc hfk
     rw [hXT] at h₁ h₂ hal hk
     rw [hT] at hflt
-    have hty : FCompTy Target.x86_64_linux X.P.enums _ _ _ _ _ _ _ _ _ := ⟨h₁, h₂, hnb, hk, ho, htc, hfc, hflt⟩
+    have hty : FCompTy Target.x86_64_linux X.P.enums _ _ _ _ _ _ _ _ _ := ⟨h₁, h₂, hnb, hk, ho, htc, hfc, hAt.enums ▸ hflt⟩
     simp only [hXT]
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy' hs₀ =>

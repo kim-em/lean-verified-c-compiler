@@ -45,7 +45,7 @@ theorem step_ptrToInt {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.
     have h₁ := hx.1
     rw [← eval_agree hag _ hr, hp] at h₁; cases h₁
     have hf := hall _ _ hpi
-    exact CUm.red (.conv (.ptrToInt hty hl hpi ((inRange_iff_intFits hs hnb _).2 hf))) (valR_set (TyOK.int hf))
+    exact CUm.red (.conv (.ptrToInt (by rw [hty]; rfl) hnb hl hpi ((inRange_iff_intFits hs hnb _).2 hf))) (valR_set (TyOK.int hf))
 
 /-- Pointer to integer with no lowered step: C has no rule, or some
 placement puts the address out of range of the type (undefined). -/
@@ -62,16 +62,15 @@ theorem step_ptrToInt_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | conv hc =>
         cases hc with
-        | @ptrToInt _ _ k₃ pv m₃ ad hd hl hpi _ =>
+        | @ptrToInt _ _ k₃ pv m₃ ad hd _ hl hpi _ =>
           rw [hty] at hd; cases hd
           by_cases hall : ∀ m₄ a₄, m.PtrToInt (m.norm pv) m₄ a₄ → Sty.IntFits w s a₄.toNat
           · exact absurd ⟨_, _, .ptrToInt hx.1 hl hpi hall⟩ h
           · obtain ⟨m₄, a₄, h₄, hnf⟩ : ∃ m₄ a₄, m.PtrToInt (m.norm pv) m₄ a₄ ∧ ¬ Sty.IntFits w s a₄.toNat := by
               apply Classical.byContradiction; intro hc; apply hall; intro m₄ a₄ h₄
               exact Classical.byContradiction fun hn => hc ⟨m₄, a₄, h₄, hn⟩
-            exact .inl (.inr (.ptrToIntRange hty hl h₄ fun hin => hnf ((inRange_iff_intFits hs hnb _).1 hin)))
-        | _ => simp_all
-      | convEnumFlt hk' => rcases hk' with h | h | h <;> cases h
+            exact .inl (.inr (.ptrToIntRange (by rw [hty]; rfl) hnb hl h₄ fun hin => hnf ((inRange_iff_intFits hs hnb _).1 hin)))
+        | _ => simp_all [C.intKindIn]
     · exact .inl (.inl ⟨inSlice1 rfl hn, hr⟩)
   · exact hw.ctx (isCtx_one _ _)
 

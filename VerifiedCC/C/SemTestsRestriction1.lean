@@ -120,7 +120,6 @@ def table : List (Name × Class) := [
   (``RedUB.bitFieldAt, neither),  -- no `BFAt`, which resolves without revealing
   (``RedUB.held, reveal),
   (``RedUB.earlyRead, reveal),
-  (``RedUB.enumFlt, neither),  -- a failed enum/floating conversion
   (``RedUB.litStoreUB, neither),  -- a failed store, which reveals nothing
   (``RedUB.litStoreBFUB, reveal),
   (``RedUB.litZeroBFUB, reveal),

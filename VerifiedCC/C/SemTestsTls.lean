@@ -936,7 +936,6 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | earlyRead => cases h
     | earlyVolObj => cases h
     | bitFieldAt => cases h
-    | enumFlt => cases h
     | litStoreUB => cases h
     | litStoreBFUB => cases h
     | litZeroBFUB => cases h

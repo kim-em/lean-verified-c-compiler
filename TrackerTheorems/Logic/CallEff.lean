@@ -196,7 +196,7 @@ theorem CastC.step {L : Linked} {a : Act} {k r₀ x k' : RExpr}
         rcases List.getElem?_eq_some_iff.mp hi' with ⟨hlt, hget⟩
         simp at hlt; subst hlt
         simp at hget; subst hget; cases hc
-      | _ => cases hc <;> simp_all [storeLhs, Ast.Expr.ty, enumFltConvTys]
+      | _ => cases hc <;> simp_all [storeLhs, Ast.Expr.ty]
     · obtain ⟨rfl, hc', hlt⟩ := hc.step hbg hv hp₁ hi hr
       exact ⟨rfl, .op hc', by simp only [μ, μl]; omega⟩
 
@@ -361,7 +361,7 @@ theorem CastV.progress {k : RExpr} {k₁ k₂ : IntKind} (he : e.ty.ty = .int k�
     (h : CastV (.conv .cast e true fe []) tyc w w' k) (hd : k.done = none) :
     ∃ r₀ x k', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red X r₀ m x m := by
   cases h with
-  | op => exact ⟨_, _, _, .here, rfl, .conv (.int (.inr (.inr (.inr (.inr rfl)))) he htc)⟩
+  | op => exact ⟨_, _, _, .here, rfl, .conv (.int (.inr (.inr (.inr (.inr rfl)))) (by rw [he]; rfl) (by rw [htc]; rfl))⟩
   | val => simp [RExpr.done] at hd
 end
 

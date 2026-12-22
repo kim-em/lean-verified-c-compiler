@@ -1659,7 +1659,6 @@ theorem red_pconv {X : Ctx} {m : Mem} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : 
       obtain ⟨hq', hf⟩ := hk.ptr_inv
       rw [hq] at hq'; cases hq'
       exact ⟨rfl, .ptr hp hf, by simp [W]⟩
-    case convEnumFlt => simp_all
     all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
     all_goals first
       | (rename_i h; have := getElem_singleton_pend h; subst this; exact hk.not_pend.elim)
@@ -1682,7 +1681,6 @@ theorem red_pcast {X : Ctx} {m : Mem} {e : Ast.Expr} {cst fe : Bool} {rp : List 
     | ptr hq' hf =>
       rw [hq] at hq'; cases hq'
       cases hcv <;> first | exact ⟨rfl, .ptr hp hf, by simp [W]⟩ | (simp_all; done) | skip
-  case convEnumFlt => simp_all [enumFltConvTys]
   case castAgg => cases hk
   all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
   all_goals first
@@ -1792,9 +1790,8 @@ theorem red_op {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType}
       | val hx' hf =>
       rw [hx] at hx'; cases hx'
       rename_i hc
-      cases hc <;> simp_all [Ast.Expr.ty, intConvKind]
+      cases hc <;> simp_all [Ast.Expr.ty, intConvKind, intKindIn]
       exact ⟨.val hv hf, by simp [W, Wl]⟩
-    case convEnumFlt => simp_all [enumFltConvTys]
     all_goals simp_all [Ast.Expr.ty, intConvKind]
     all_goals first
       | (rename_i h; have := getElem_singleton_pend h; subst this; exact hk.not_pend.elim)
@@ -2262,7 +2259,7 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
     obtain ⟨hte, k₂, x, htk, hx, hvx⟩ := pureVal_conv_inv hk₁ hv'
     obtain ⟨x', fx, hx', hfx, rfl⟩ := he.done_val (hs.1 _ (by simp)) (by simp [hx])
     obtain ⟨ie, hie, -, -⟩ := intTy_ty hte
-    exact ⟨_, _, .conv (.int (by revert hk₁; cases k <;> simp [intConvKind]) hie htk)⟩
+    exact ⟨_, _, .conv (.int (by revert hk₁; cases k <;> simp [intConvKind]) (by rw [hie]; rfl) (by rw [htk]; rfl))⟩
   | ptr => simp [RedInSlice] at hs
   | dloc => simp [RedInSlice] at hs
   | @decay a cst fe rp ty cat loc k hv hk =>
@@ -2453,7 +2450,7 @@ theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualTyp
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
     obtain ⟨hte, k₂, x, htk, hx, hvx⟩ := pureVal_conv_inv hk₁ hv
     obtain ⟨ie, hie, -, -⟩ := intTy_ty hte
-    revert hk₁; cases k <;> simp [intConvKind, NodeInSlice, ConvInSlice, hie, htk]
+    revert hk₁; cases k <;> simp [intConvKind, NodeInSlice, ConvInSlice, hie, htk, intKindIn]
   | decay => simp [NodeInSlice]
   | ptrAdd => simp [NodeInSlice]
   | deref => simp [NodeInSlice]
@@ -2510,7 +2507,7 @@ theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualTyp
     obtain ⟨-, hc⟩ := ptrVal_cast_inv hp
     obtain ⟨q₀, hq₀, htc⟩ := castSameB_iff hc
     show ConvInSlice X.L.target (X.L.enums X.act.unit) .cast e.ty.ty ty.ty
-    exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨q₀, hq₀, htc⟩⟩))))))
+    exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨q₀, hq₀, htc⟩⟩)))))))
 
 theorem PE.not_builtin {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : r.isBuiltin = false := by
   cases h <;> rfl
@@ -3166,24 +3163,6 @@ theorem PE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m 
     | _ => cases hb
   | earlyRead hl => cases h <;> simp [compoundLhs] at hl
   | earlyVolObj hl => cases h <;> simp [compoundLhs] at hl
-  | enumFlt hk hen =>
-    cases h with
-    | load => simp at hk
-    | pload => simp at hk
-    | decay => simp at hk
-    | dload => simp at hk
-    | mload => simp at hk
-    | mpload => simp at hk
-    | pconv => simp at hk
-    | pcast hv =>
-      obtain ⟨p, hp⟩ := isSome_iff'.mp hv
-      obtain ⟨-, hc⟩ := ptrVal_cast_inv hp
-      obtain ⟨q, hq, -⟩ := castSameB_iff hc
-      rw [hq] at hen
-      simp [enumFltConvTys] at hen
-    | conv hk₁ hv =>
-      obtain ⟨⟨ie, hie⟩, ⟨k₂, htk⟩, -⟩ := conv_facts hk₁ hv
-      simp [enumFltConvTys, hie, htk] at hen
   | volBitField hba =>
     cases h with
     | load _ hk => rcases hk.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [bfAccessed] at hba

@@ -3425,8 +3425,6 @@ After PR #441 (issue #418) removed `arrayBase`, the hunk follows
 | `cx-volub-indet-store` | C/Expr | RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-touch-flag` | C/Mem | Chunk.isCplx: a load of a complex chunk records an access of no whole complex object | C/SemTestsComplex `cplx_load_touch` | not measured |
 | `cx-fltty` | C/Float | noAbiTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `noAbiTy_complex` | not measured |
-| `cx-enum-to-cplx` | C/EnumFloat | enumFltConvTys: to a complex type as an `unsigned int` | C/SemTestsComplex `senum_to_cplx` | not measured |
-| `cx-cplx-to-enum` | C/EnumFloat | enumFltConvTys: from a complex type as to `int` | C/SemTestsComplex `cplx_to_enum_ub` | not measured |
 | `cx-callub-atomic-param` | C/Step | CallUBGuard: a ready call into a definition with an atomic complex parameter is undefined | C/SemTestsComplex `atomic_cplx_call_not_ub` | not measured |
 | `cx-through-assign` | C/Expr | lvThrough: a pointer assignment's value is not followed | C/SemTestsComplex `frontend_member_part_forms` | not measured |
 | `cx-lift-part` | C/EvalOrder | liftThrough: a pending store is not lifted past `__real__`/`__imag__` | C/SemTestsComplex `pend_lift_part` | not measured |
@@ -5908,29 +5906,48 @@ killed by the named test.
 | `bfp-aggbitwrites-read` | C/Expr | aggBitWrites: a whole write's bits are reads, so it does not conflict with a read of a bit-field member | VerifiedCC/C/SemTestsBitFoot `agg_bf_conflict` | not measured |
 | `bfp-assignagg-nobits` | C/Expr | Red.assignAgg: the footprint has no bit writes, so a whole store does not conflict with a bit-field read | VerifiedCC/C/SemTestsStructAbi `assign_agg_stores` | not measured |
 
-## Enumerated types and the floating types (semantics first)
+## Enumerated types: conversions (semantics first)
 
-One mutation per new rule and helper of docs/C-SEMANTICS.md, *Enumerated
-types and the floating types* (`Red.convEnumFlt`, `RedUB.enumFlt`,
-`enumCompat`, `enumFltConvTys`), each killed by a definitions-only test
-of `VerifiedCC/C/SemTestsEnumFloat.lean`. Each was run once
+One mutation per reading of an enumerated type's integer kind in the
+conversions of docs/C-SEMANTICS.md, *Conversions*, *Enumerated types
+(`intKindIn`)* (`Conv`, `ConvInSlice`, `IsScalar`, `IsInt64`,
+`Conv.toBoolEnum`, `Conv.ptrToBool`, `RedUB.ptrToIntRange`), each killed
+by a definitions-only test of `VerifiedCC/C/SemTestsEnumConv.lean` (two
+of `VerifiedCC/C/SemTestsComplex.lean`). They replace the mutations of
+the retired *Enumerated types and the floating types* rules (`ef-*`,
+`cx-enum-to-cplx`, `cx-cplx-to-enum`), whose `EnumFloat.lean`,
+`Red.convEnumFlt` and `RedUB.enumFlt` are gone. Each was run once
 (`scripts/mutation_check.py -j 4`, without Lake's artifact cache) and
-killed in its named test (`ef-ub-kinds`, `ef-red-unit0` and
-`ef-ub-unit0` after Codex round 2 on PR #219). The compiler's proofs
-were not run against the mutants.
+killed in its named test, with the earlier mutations whose text this
+stage changed (`flt-toint-bool`, `flt-toint-kind`, `flt-slice-tobool`,
+`cx-slice-promote`, `cx-slice-wide-src`, `cx-slice-wide-dst`, `cx-slice-bool`,
+`sg-flt-towide-range`, `sg-slice-tobool-nullptr`, and
+`tc-enum-int-incomplete`, now of `enumKind` in `Layout.lean`). The
+compiler's proofs were not run against the mutants.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `ef-compat-complete` | C/EnumFloat | enumCompat: an incomplete enumerated type has its recorded compatible type | C/SemTestsEnumFloat `incomplete_enum_stuck` | not measured |
-| `ef-tys-to` | C/EnumFloat | enumFltConvTys: to a floating type as an `unsigned int` | C/SemTestsEnumFloat `senum_to_double` | not measured |
-| `ef-tys-from` | C/EnumFloat | enumFltConvTys: from a floating type as to `int` | C/SemTestsEnumFloat `double_to_wenum` | not measured |
-| `ef-red-kinds` | C/Expr | Red.convEnumFlt: any conversion kind | C/SemTestsEnumFloat `convEnumFlt_kinds` | not measured |
-| `ef-red-table` | C/Expr | Red.convEnumFlt: the type read in another unit's enum table | C/SemTestsEnumFloat `enum_to_double` | not measured |
-| `ef-ub-slice` | C/Expr | RedUB.enumFlt: undefined whether or not the conversion on the compatible type is of the slice | C/SemTestsEnumFloat `benum_from_double_stuck` | not measured |
-| `ef-ub-nostep` | C/Expr | RedUB.enumFlt: undefined even when the conversion steps | C/SemTestsEnumFloat `enum_to_double_not_ub` | not measured |
-| `ef-ub-kinds` | C/Expr | RedUB.enumFlt: any conversion kind | C/SemTestsEnumFloat `enumFlt_ub_kinds` | not measured |
-| `ef-red-unit0` | C/Expr | Red.convEnumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum` | not measured |
-| `ef-ub-unit0` | C/Expr | RedUB.enumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum_ub` | not measured |
+| `en-int-src` | C/Value | Conv.int: an enumerated source has no integer kind (as an integer type only) | C/SemTestsEnumConv `enum_to_int` | not measured |
+| `en-int-dst` | C/Value | Conv.int: an enumerated destination has no integer kind (as an integer type only) | C/SemTestsEnumConv `penum_from_int` | not measured |
+| `en-ptrtoint-dst` | C/Value | Conv.ptrToInt: no pointer converts to an enumerated type | C/SemTestsEnumConv `addr_to_penum` | not measured |
+| `en-ptrtoint-range` | C/Expr | RedUB.ptrToIntRange: no range check to an enumerated type | C/SemTestsEnumConv `addr_to_penum_ub` | not measured |
+| `en-ptrtobool-truth` | C/Value | Conv.ptrToBool: the negated truth value | C/SemTestsEnumConv `addr_to_benum` | not measured |
+| `en-ptrrange-bool` | C/Expr | RedUB.ptrToIntRange: a pointer converted to a bool-backed enumerated type is range checked | C/SemTestsEnumConv `addr_to_benum_not_ub` | not measured |
+| `en-inttoflt-src` | C/Value | Conv.intToFlt: an enumerated value has no conversion to a floating type | C/SemTestsEnumConv `enum_to_double` | not measured |
+| `en-flttoint-dst` | C/Value | Conv.fltToInt: a floating value has no conversion to an enumerated type | C/SemTestsEnumConv `double_to_enum` | not measured |
+| `en-widetoflt-src` | C/Value | Conv.wideToFlt: an enumerated value with a 128-bit compatible type has no floating conversion | C/SemTestsEnumConv `wenum_to_double` | not measured |
+| `en-flttowide-dst` | C/Value | Conv.fltToWide: a floating value has no conversion to an enumerated type with a 128-bit compatible type | C/SemTestsEnumConv `double_to_wenum` | not measured |
+| `en-inttocplx-src` | C/Value | Conv.intToCplx: an enumerated value has no conversion to a complex type | C/SemTestsComplex `enum_to_cplx` | not measured |
+| `en-cplxtoint-dst` | C/Value | Conv.cplxToInt: a complex value has no conversion to an enumerated type | C/SemTestsComplex `cplx_to_enum` | not measured |
+| `en-boolenum-truth` | C/Value | Conv.toBoolEnum: the negated truth value | C/SemTestsEnumConv `benum_from_double` | not measured |
+| `en-boolenum-any` | C/Value | Conv.toBoolEnum: the truth value to any enumerated type, not only a bool-backed one | C/SemTestsEnumConv `flt_to_enum_no_step_in` | not measured |
+| `en-slice-int` | C/Value | ConvInSlice: an integer conversion to or from an enumerated type is outside the slice | C/SemTestsEnumConv `int_enum_inSlice` | not measured |
+| `en-slice-boolenum` | C/Value | ConvInSlice: a floating value to a bool-backed enumerated type is outside the slice | C/SemTestsEnumConv `benum_from_double_inSlice` | not measured |
+| `en-scalar-enum` | C/Value | IsScalar: an enumerated type is not scalar, so its toBool is outside the slice | C/SemTestsEnumConv `enum_toBool_inSlice` | not measured |
+| `en-scalar-incomplete` | C/Value | IsScalar: an incomplete enumerated type is scalar | C/SemTestsEnumConv `incomplete_toBool_not_inSlice` | not measured |
+| `en-slice-ptrtoint` | C/Value | ConvInSlice: a pointer to an enumerated type's conversion is outside the slice | C/SemTestsEnumConv `ptr_enum_inSlice` | not measured |
+| `en-slice-inttoptr` | C/Value | ConvInSlice: an enumerated value's conversion to a pointer is outside the slice | C/SemTestsEnumConv `ptr_enum_inSlice` | not measured |
+| `en-int64-enum` | C/Value | IsInt64: an enumerated type is no integer type of at most 64 bits | C/SemTestsEnumConv `uenum_inSlice` | not measured |
 
 ## Enumerated types at the boundary
 

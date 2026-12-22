@@ -149,14 +149,6 @@ theorem not_rootAt_lit {L : C.Linked} {a : C.Act} {lv b x steps ty kids} :
     ¬ RootAt L a lv b (.op (.compoundLit x steps) ty kids) := by
   rintro ⟨c, l, r, hr, -⟩; cases lv <;> simp [rootL, rootP] at hr
 
-theorem enumFlt_not_ptr {es s d p} (h : enumFltConvTys es s d = some p) (q : QualType) (hq : q.ty = d) :
-    isPtrTy q = false := by
-  cases hp : isPtrTy q
-  · rfl
-  · obtain ⟨t, ht⟩ := isPtrTy_ty hp
-    rw [ht] at hq; subst hq
-    cases s <;> simp [enumFltConvTys] at h
-
 theorem desigOK_val {L : C.Linked} {a : C.Act} {v fp} : DesigOK L a (.val v fp) := trivial
 theorem desigOK_src {L : C.Linked} {a : C.Act} {e} : DesigOK L a (.src e) := trivial
 theorem desigOK_loc {L : C.Linked} {a : C.Act} {p fp} : DesigOK L a (.loc p fp) := trivial
@@ -208,6 +200,7 @@ theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h 
             | exact absurd hpt.2 (by decide)
             | (simp_all; done)
             | (simp_all [RootAt]; done)
+            | (simp_all [C.intKindIn]; done)
         · cases hr
     · cases k <;> simp [rootL] at hr
   case commaL a' b' ty k fp m _ =>
@@ -374,13 +367,6 @@ theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h 
     | 0, hk' => exact hk'
     | 1, hk' => exact hk'
     | _ + 2, hk' => omega
-  case convEnumFlt =>
-    rename_i ty _ _ _ _ _ _ _ _ _ hty _
-    refine ⟨trivial, fun lv b hb => ?_⟩
-    obtain ⟨c, l, r, hr, hv⟩ := hb
-    cases lv
-    · rcases ‹_ ∨ _› with rfl | rfl | rfl <;> simp [rootP, enumFlt_not_ptr hty ty rfl] at hr
-    · simp [rootL] at hr
   case allocaUnfold =>
     refine ⟨⟨fun es hes => ?_, ?_⟩, fun lv b hb => ⟨_, _, hb⟩⟩
     · rename_i hb; cases hb; simp [kidsOf, builtinKids, vmKids] at hes

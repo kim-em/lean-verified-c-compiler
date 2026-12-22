@@ -198,7 +198,6 @@ theorem red_convA_op {X : Ctx} {M M' : Mem} {e : Ast.Expr} {cst fe : Bool} {rp :
     cases hc with
     | int _ h₁ h₂ => rw [ht] at h₂; cases h₂; exact ⟨_, _, rfl, rfl, rfl⟩
     | _ => simp_all
-  | convEnumFlt => simp_all [enumFltConvTys]
   | pendLift _ hi =>
     rcases List.getElem?_eq_some_iff.mp hi with ⟨hlt, hget⟩
     simp at hlt; subst hlt
@@ -228,7 +227,7 @@ theorem inert_convA_op {M : Mem} {e : Ast.Expr} {cst fe : Bool} {rp : List ConvK
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
       obtain ⟨hd, -⟩ := hs
       cases k with
-      | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inl rfl)))) he ht)⟩
+      | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inl rfl)))) (by rw [he]; rfl) (by rw [ht]; rfl))⟩
       | loc p fp => exact (hl p fp rfl).elim
       | _ => simp [RExpr.done] at hd
     intro h
@@ -236,13 +235,12 @@ theorem inert_convA_op {M : Mem} {e : Ast.Expr} {cst fe : Bool} {rp : List ConvK
     | placed _ hs hn => exact hn (hred _ hs)
     | picked _ _ _ hs hn => exact hn (hred _ hs)
     | bitField _ hbf => cases hbf
-    | enumFlt _ h => simp [enumFltConvTys, he, ht] at h
     | _ => simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed]
   slice hs := by
     simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
     obtain ⟨hd, -⟩ := hs
     cases k with
-    | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inl rfl)))) he ht)⟩
+    | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inl rfl)))) (by rw [he]; rfl) (by rw [ht]; rfl))⟩
     | loc p fp => exact (hl p fp rfl).elim
     | _ => simp [RExpr.done] at hd
 end
@@ -586,7 +584,7 @@ theorem AF0.exists {k : RExpr} (h : AF0 L a m S D c kA k) (hd : k.done = none) :
     | some _ =>
       cases hk with
       | node => simp [RExpr.done] at hd₁
-      | val => exact ⟨_, _, _, _, .here, .conv (.int (.inr (.inr (.inr (.inl rfl)))) hD.tC hD.tA), rfl⟩
+      | val => exact ⟨_, _, _, _, .here, .conv (.int (.inr (.inr (.inr (.inl rfl)))) (by show intKindIn _ D.tC.ty = _; rw [hD.tC]; rfl) (by show intKindIn _ D.tA.ty = _; rw [hD.tA]; rfl)), rfl⟩
   | val => simp [RExpr.done] at hd
 
 theorem XF.exists {k : RExpr} {M : Mem} (h : XF L a m S D c kA k M) (hd : k.done = none) :
@@ -601,7 +599,7 @@ theorem XF.exists {k : RExpr} {M : Mem} (h : XF L a m S D c kA k M) (hd : k.done
       exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hred, hb⟩
     | some _ =>
       cases hl with
-      | vd => exact ⟨_, _, _, _, .here, .conv (.int (.inr (.inr (.inr (.inl rfl)))) hD.tC hD.tA), rfl⟩
+      | vd => exact ⟨_, _, _, _, .here, .conv (.int (.inr (.inr (.inr (.inl rfl)))) (by show intKindIn _ D.tC.ty = _; rw [hD.tC]; rfl) (by show intKindIn _ D.tA.ty = _; rw [hD.tA]; rfl)), rfl⟩
       | _ => simp [RExpr.done] at hd₁
   | vd => simp [RExpr.done] at hd
   | vp => exact ⟨_, _, _, _, .here, .pendFire (by simpa [incPend] using hb) hok.2.1, rfl⟩

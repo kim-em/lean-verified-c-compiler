@@ -13,7 +13,7 @@ import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.C.SemTestsVarargs
-import VerifiedCC.C.SemTestsEnumFloat
+import VerifiedCC.C.SemTestsEnumConv
 import VerifiedCC.C.SemTestsCompLitBF
 import LeanCFrontend.Float.Complex
 import LeanCFrontend.Frontend
@@ -568,7 +568,7 @@ theorem cplx_to_wide (m m' : Mem) (r : Val) :
 theorem wide_cplx_inSlice :
     ConvInSlice T #[] .usualArith (.int .int128) (.complex .float) ∧
       ConvInSlice T #[] .assign (.complex .double) (.int .uint128) := by
-  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt] <;> decide
+  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt, intKindIn, IsBoolEnum] <;> decide
 
 /-- A real floating value converts with an imaginary part of `+0`:
 `(double _Complex)1.0f` is `1 + 0i`, and `-0.0` stays `-0 + 0i`. -/
@@ -643,7 +643,7 @@ theorem slice_convs :
       ¬ ConvInSlice T #[] .cast (.complex .double) (.int .bool) ∧
       ¬ ConvInSlice T #[] .usualArith (.complex .double) (.float .double) ∧
       ¬ ConvInSlice T #[] .cast (.complex .longDouble) (.complex .double) := by
-  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, IsScalar, fltFmt] <;> decide
+  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, IsScalar, fltFmt, intKindIn, IsBoolEnum] <;> decide
 
 /-! ### Evaluation -/
 
@@ -2909,80 +2909,74 @@ theorem cplx_char_member_vs_repr :
 
 namespace EnumCplx
 
-abbrev ctxE : Ctx := VerifiedCC.C.SemTestsEnumFloat.ctxE
-abbrev cv : ConvKind → Ast.CType → Ast.CType → Val → RExpr := VerifiedCC.C.SemTestsEnumFloat.cv
+abbrev ctxE : Ctx := VerifiedCC.C.SemTestsEnumConv.ctxE
+abbrev cv : ConvKind → Ast.CType → Ast.CType → Val → RExpr := VerifiedCC.C.SemTestsEnumConv.cv
 
-def twoPt9 : BitVec 64 := VerifiedCC.C.SemTestsEnumFloat.twoPt9
+def twoPt9 : BitVec 64 := VerifiedCC.C.SemTestsEnumConv.twoPt9
 
 /-- `(double _Complex)e` for an `enum U` `e` holding `2` (compatible with
 `unsigned int`): `2 + 0i`, by `Conv.intToCplx` at the compatible type (an
 enumerated type is an integer type, C17 6.2.5p17; 6.3.1.7p1;
-`enumFltConvTys`). -/
+`intKindIn`). -/
 theorem enum_to_cplx (m : Mem) :
     Red ctxE (cv .cast (.enum 0) (.complex .double) (.int 2)) m (.val (.c64 two64 z64) []) m :=
-  .convEnumFlt (by decide) rfl (.intToCplx (.inr (.inr rfl)) rfl (by decide) rfl rfl rfl (by decide +kernel))
+  .conv (.intToCplx (.inr (.inr rfl)) rfl (by decide) rfl rfl rfl (by decide +kernel))
 
 /-- `float _Complex w = e;` for an `enum S` `e` holding `-1` (compatible
 with `int`): `-1 + 0i`. -/
 theorem senum_to_cplx (m : Mem) :
     Red ctxE (cv .assign (.enum 1) (.complex .float) (.int (-1))) m (.val (.c32 0xBF800000 0) []) m :=
-  .convEnumFlt (by decide) rfl (.intToCplx (.inr (.inl rfl)) rfl (by decide) rfl rfl rfl (by decide +kernel))
+  .conv (.intToCplx (.inr (.inl rfl)) rfl (by decide) rfl rfl rfl (by decide +kernel))
 
 /-- `(enum U)z` for `z = 2.9 + 1i`: the imaginary part discarded and the
 real part truncated toward zero at the compatible type, `2` (6.3.1.7p2,
 6.3.1.4p1; `Conv.cplxToInt`). -/
 theorem cplx_to_enum (m : Mem) :
     Red ctxE (cv .cast (.complex .double) (.enum 0) (.c64 twoPt9 one64)) m (.val (.int 2) []) m :=
-  .convEnumFlt (by decide) rfl (.cplxToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) rfl (by decide +kernel))
+  .conv (.cplxToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) rfl (by decide +kernel))
 
 /-- The real part is truncated toward zero before the range check of
 the compatible type `unsigned int` (6.3.1.7p2, 6.3.1.4p1; `fltToInt`):
 `(enum U)(-0.5 + 1i)` is `0`, not undefined. -/
 theorem cplx_to_enum_neg_half (m : Mem) :
     Red ctxE (cv .cast (.complex .double) (.enum 0) (.c64 0xBFE0000000000000 one64)) m (.val (.int 0) []) m :=
-  .convEnumFlt (by decide) rfl (.cplxToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) rfl (by decide +kernel))
-
-/-- `Conv` has no rule from a complex type to an enumerated type: its
-complex rules are to the integer and floating types. -/
-theorem no_conv_cplx_enum {k : ConvKind} {fk : FloatKind} {i : Nat} {m m' : Mem} {v v' : Val}
-    (hk : k = .assign ∨ k = .cast) : ¬ Conv T Pu m k (.complex fk) (.enum i) v m' v' := by
-  intro h
-  rcases hk with rfl | rfl <;> cases h <;> simp_all
+  .conv (.cplxToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) rfl (by decide +kernel))
 
 /-- A complex-to-enumerated conversion of `x` with no conversion of its
 real part at the compatible type `unsigned int` (`enum U`) has no step. -/
 theorem cplx_to_enum_no_step {k : ConvKind} {x : Val} {m : Mem} (hk : k = .assign ∨ k = .cast)
     (hn : ∀ re, cplxRe x = some re → fltToInt T .uint .f64 re = none) :
     ¬ ∃ r' m', Red ctxE (cv k (.complex .double) (.enum 0) x) m r' m' := by
-  rintro ⟨r', m', h⟩
-  cases h with
-  | pendLift _ hi => exact (pend_kid_false (by simp [RExpr.done]) hi).elim
-  | conv hc => exact no_conv_cplx_enum hk hc
-  | convQualImplicit => rcases hk with h | h <;> cases h
-  | convEnumFlt _ hs hc =>
-    have e : enumFltConvTys (ctxE.L.enums ctxE.act.unit) (VerifiedCC.C.SemTestsEnumFloat.rv (.complex .double)).ty.ty (VerifiedCC.C.SemTestsEnumFloat.qt (.enum 0)).ty =
-        some (.complex .double, .int .uint) := rfl
-    rw [e] at hs; cases hs
-    cases hc with
+  refine VerifiedCC.C.SemTestsEnumConv.cv_no_step (by rcases hk with rfl | rfl <;> decide) (by simp)
+    fun m' v' hc => ?_
+  rcases hk with rfl | rfl <;>
+  · cases hc with
     | cplxToInt _ hs hf hd _ _ hre hr =>
-      cases hs; cases hd
+      cases hs
       rw [show cplxFmt ctxE.L.target .double = some .f64 from rfl] at hf; cases hf
+      simp only [show intKindIn (ctxE.L.prog ctxE.act.unit).enums (.enum 0) = some .uint from rfl,
+        Option.some.injEq] at hd
+      subst hd
       have h2 : fltToInt ctxE.L.target .uint .f64 _ = none := hn _ hre
       rw [h2] at hr; cases hr
-    | cplxToWide _ hs _ hd hw' => cases hd; exact absurd hw' (by decide)
-    | _ => simp_all
-  | castAgg hty => cases hty
+    | cplxToWide _ hs _ hd hw' =>
+      simp only [show intKindIn (ctxE.L.prog ctxE.act.unit).enums (.enum 0) = some .uint from rfl,
+        Option.some.injEq] at hd
+      subst hd; exact absurd hw' (by decide)
+    | toBoolEnum _ _ hd he => cases hd; cases he
+    | _ => simp_all [intKindIn]
 
 /-- `(enum U)(-1 + 0i)` and `(enum U)(NaN + 1i)`: the real part is out of
 `unsigned int`'s range, or a NaN, so the conversion is undefined, as
-`(enum U)-1.0` is (6.3.1.4p1; `RedUB.enumFlt`). -/
+`(enum U)-1.0` is (6.3.1.4p1; `RedUB.placed`). -/
 theorem cplx_to_enum_ub (m : Mem) :
     RedUB ctxE (cv .cast (.complex .double) (.enum 0) (.c64 negOne64 z64)) m ∧
       RedUB ctxE (cv .cast (.complex .double) (.enum 0) (.c64 qnan64 one64)) m := by
-  have hs : ConvInSlice T #[] .cast (.complex .double) (.int .uint) := by
-    simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt] <;> decide
-  refine ⟨.enumFlt (by decide) rfl hs (cplx_to_enum_no_step (.inr rfl) ?_),
-    .enumFlt (by decide) rfl hs (cplx_to_enum_no_step (.inr rfl) ?_)⟩ <;>
+  have hs : ConvInSlice T VerifiedCC.C.SemTestsEnumConv.unitE.enums .cast (.complex .double) (.enum 0) := by
+    simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, IsBoolEnum, CastSame, fltFmt,
+      intKindIn, enumKind, VerifiedCC.C.SemTestsEnumConv.unitE, VerifiedCC.C.SemTestsEnumConv.eU] <;> decide
+  refine ⟨VerifiedCC.C.SemTestsEnumConv.cv_ub hs (cplx_to_enum_no_step (.inr rfl) ?_),
+    VerifiedCC.C.SemTestsEnumConv.cv_ub hs (cplx_to_enum_no_step (.inr rfl) ?_)⟩ <;>
   · intro re hre; cases hre; decide +kernel
 
 /-- The frontend's conversions between an enumerated type and a complex
@@ -2990,9 +2984,9 @@ type are these direct ones: `(enum E)z` and a return of `e` from a
 `double _Complex` function. -/
 theorem frontend_enum_cplx_conv : True := by
   run_tac do
-    VerifiedCC.C.SemTestsEnumFloat.expectConv "enum E { A, B }; enum E f(double _Complex z) { return (enum E)z; }"
+    VerifiedCC.C.SemTestsEnumConv.expectConv "enum E { A, B }; enum E f(double _Complex z) { return (enum E)z; }"
       .cast (.complex .double) (.enum 0)
-    VerifiedCC.C.SemTestsEnumFloat.expectConv "enum E { A, B }; double _Complex f(enum E e) { return e; }"
+    VerifiedCC.C.SemTestsEnumConv.expectConv "enum E { A, B }; double _Complex f(enum E e) { return e; }"
       .assign (.enum 0) (.complex .double)
   trivial
 

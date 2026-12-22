@@ -342,7 +342,6 @@ theorem noVolMem_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m')
   | vmCompoundHeld _ _ hb _ ih => exact ih (noVolMem_setBytes hp hb _ _)
   | load _ _ hl => exact noVolMem_loadV hl hp
   | conv hc => exact noVolMem_conv hc hp
-  | convEnumFlt _ _ hc => exact noVolMem_conv hc hp
   | ptrRel _ _ hs => exact noVolMem_sameObj hs hp
   | ptrAdd => exact noVolMem_commitAdd hp _ _
   | member => exact noVolMem_commitAdd hp _ _

@@ -351,8 +351,8 @@ theorem caR_steps_at0 : ∃ fp m', Red ctxA caR uMem (.val (.int 255) fp) m' ∧
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 0) ?_ rfl (by decide) ?_
     (.mk (blk := Mem.setBytes uBlk 0 [.int 0]) (.blk (blk := Mem.setBytes uBlk 0 [.int 0]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ (by writable_bytes) rfl)
     (by simp [WriteClash]), ?_⟩
-  · exact .int (by simp) rfl rfl
-  · exact .int (by simp) rfl rfl
+  · exact .int (k₂ := .int) (.inr (.inl rfl)) rfl rfl
+  · exact .int (k₂ := .uchar) (.inr (.inr (.inr (.inl rfl)))) rfl rfl
   · rfl
   · rfl
   · simp [Mem.update, Mem.commit, Mem.setBytes, pickMem, uMem, mem1, uBlk, blk0]; decide
@@ -573,8 +573,8 @@ theorem incR_steps : ∃ fp m', Red ctxA incR uMem (.val (.int 6) fp) m' ∧
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 5) ?_ rfl (by decide) ?_
     (.mk (blk := Mem.setBytes uBlk 0 [.int 5]) (.blk (blk := Mem.setBytes uBlk 0 [.int 5]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ (by writable_bytes) rfl)
     (by simp [WriteClash]), ?_⟩
-  · exact .int (by simp) rfl rfl
-  · exact .int (by simp) rfl rfl
+  · exact .int (k₂ := .int) (.inr (.inl rfl)) rfl rfl
+  · exact .int (k₂ := .uchar) (.inr (.inr (.inr (.inl rfl)))) rfl rfl
   · rfl
   · rfl
   · simp [Mem.update, Mem.commit, Mem.setBytes, pickMem, uMem, mem1, uBlk, blk0]; decide

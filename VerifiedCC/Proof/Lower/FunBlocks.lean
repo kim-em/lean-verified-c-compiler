@@ -309,7 +309,6 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
   | vmCompoundHeld _ _ hb _ ih => exact ih (funBlocks_setBytes hp hb _ _)
   | load _ _ hl => exact funBlocks_loadV hl hp
   | conv hc => exact funBlocks_conv hc hp
-  | convEnumFlt _ _ hc => exact funBlocks_conv hc hp
   | ptrRel _ _ hs => exact funBlocks_sameObj hs hp
   | ptrAdd => exact funBlocks_commitAdd hp _ _
   | member => exact funBlocks_commitAdd hp _ _

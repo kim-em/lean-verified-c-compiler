@@ -2001,6 +2001,7 @@ theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     ¬ Conv T default mRows .pointerToPointer (.pointer charQT) (.pointer vlaTy) (.ptr (.blk 0 1)) m' v := by
   intro h
   cases h with
+  | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
   | ptrToPtr hdst hal =>
     cases hdst
     rcases hal with hv | hv | hal
@@ -3523,7 +3524,7 @@ theorem arm_flag0 (E : EnvSpec) (log : List Event) (stk : List Frame) :
           ⟨SemTestsCompoundCall.noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
           (.ofLoad (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl
             (SemTestsEvalOrder.decode_ints [0, 0, 0, 0] (by decide))) (by simp))
-          (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+          (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .int) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
           (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl (by writable_bytes) rfl)
           (by unfold WriteClash Touch.Same; decide))) ?_
     exact .refl
@@ -3613,7 +3614,7 @@ theorem arm_flag1 (E : EnvSpec) (log : List Event) (stk : List Frame) :
         ⟨SemTestsCompoundCall.noConflict_nil_left _, by unfold Conflict Touch.Same Footprint.settleCall Footprint.settle; decide⟩
         (.ofLoad (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl
           (SemTestsEvalOrder.decode_ints [1, 0, 0, 0] (by decide))) (by simp))
-        (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+        (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .int) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
         (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl (by writable_bytes) rfl)
         (by unfold WriteClash Touch.Same; decide)) ?_
     exact .refl

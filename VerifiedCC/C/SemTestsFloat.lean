@@ -131,7 +131,8 @@ theorem conv_toBool_not_trunc (m m' : Mem) :
   | fltToInt _ _ _ hd hb _ => cases hd; exact hb rfl
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | toBoolEnum _ _ hd => cases hd
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, intKindIn]
 
 /-- The `.toBool` conversion (the frontend's for `(_Bool)x`,
 `SemTestsFloatFrontend.frontend_toBool`) compares with zero (6.3.1.2):
@@ -158,7 +159,8 @@ theorem usualArith_not_toInt (m m' : Mem) (v : Val) :
 /-- A conversion of a floating value to `_Bool` is not in the slice as a
 truncating conversion (`toBool` is). -/
 theorem slice_toBool_not_trunc : ¬ ConvInSlice T #[] .cast (.float .double) (.int .bool) := by
-  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt]
+  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, IsBoolEnum, CastSame, fltFmt,
+    intKindIn]
   decide
 
 /-! ### Conversions from integers (6.3.1.4p2) -/

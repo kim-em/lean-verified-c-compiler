@@ -234,7 +234,7 @@ theorem conv_lcv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k 
       rw [intToFlt_S hs]; exact ⟨rfl, .itof⟩
     | wideToFlt _ hsrc hw' => cases hsrc; have := bits_n_le w; omega
     | toBool => simp at hk
-    | _ => first | (simp at hk; done) | simp_all
+    | _ => first | (simp at hk; done) | simp_all [C.intKindIn]
   | @ftoi f _ w s =>
     obtain ⟨fk, rfl, hff⟩ := styOf_flt_inv h₁
     have h₂' := styOf?_unflag h₂ (fun _ h => by cases h)
@@ -246,7 +246,7 @@ theorem conv_lcv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k 
       rw [fltToInt_S hw hs] at hr; exact ⟨rfl, .ftoi hr⟩
     | fltToWide _ _ _ hdst hw' => cases hdst; have := bits_n_le w; omega
     | toBool => simp at hk
-    | _ => first | (simp at hk; done) | simp_all
+    | _ => first | (simp at hk; done) | simp_all [C.intKindIn]
   | @fconv f _ f' =>
     obtain ⟨fk, rfl, hff⟩ := styOf_flt_inv h₁
     obtain ⟨fk', rfl, hff'⟩ := styOf_flt_inv h₂
@@ -255,7 +255,7 @@ theorem conv_lcv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k 
       cases hsrc; cases hdst; rw [hff] at hf₁; cases hf₁; rw [hff'] at hf₂; cases hf₂
       exact ⟨rfl, .fconv hc⟩
     | toBool => simp at hk
-    | _ => first | (simp at hk; done) | simp_all
+    | _ => first | (simp at hk; done) | simp_all [C.intKindIn]
 
 /-- **The lowered conversion is one of C's**, of a kind the conversion
 takes (`usualArith` only to a floating type). -/
