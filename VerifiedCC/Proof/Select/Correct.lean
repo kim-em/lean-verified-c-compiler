@@ -278,7 +278,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
                   srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := resp_mapped hmap hresp }
         · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
             (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, Cfg.retFits_of_ofAbiRet hres, .inl hr⟩)⟩
-  | @callIn _ _ _ _ f args ops m' u fn' fr sp' b ρ hresp hfind hfit hfr hsp hlo hblk hin =>
+  | @callIn _ _ _ _ f args ops m' u fn' fr sp' b ρ hresp hfind hva hfit hfr hsp hlo hblk hin =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     have hb := entry_eq hblk; subst hb
     rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfind')).1.sig] at hfit
@@ -293,19 +293,19 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       obtain ⟨m₂, blk, hbp, hblk', hR⟩ := entry_R (csp := sp) hgs hwf (findByAddr_mem hfind') hfr hlo htop' hs hi
         hainv (resp_mapped hmap hresp) htypes hin (fun _ => rfl) rfl
       exact ⟨_, _, hR _ rfl, Plus.single' (l := some _)
-        (Cfg.FStep.callIn hn hfind' hr hvs hsp' hfr hlo hbp hblk')⟩
+        (Cfg.FStep.callIn hn hfind' hva hr hvs hsp' hfr hlo hbp hblk')⟩
     · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
-        (Cfg.FStep.envWrong ⟨hn, .inr ⟨u, fn, hfind', Cfg.argsFit_of_ofAbiList hvs⟩, .inl hr⟩)⟩
-  | @callInFault _ _ _ _ f args ops m' u fn' fr sp' hresp hfind hfit hfr hsp hlt =>
+        (Cfg.FStep.envWrong ⟨hn, .inr (.inr ⟨u, fn, hfind', hva, Cfg.argsFit_of_ofAbiList hvs⟩), .inl hr⟩)⟩
+  | @callInFault _ _ _ _ f args ops m' u fn' fr sp' hresp hfind hva hfit hfr hsp hlt =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfind')).1.sig] at hfit
     obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.params 0 hfit
     have hsp' : Cfg.EnvSP FL fstk sp sp' := by
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
     rcases resp_widen hs hresp with hr | hr
-    · exact ⟨0, _, R.fault.rs, Plus.single' (l := some _) (Cfg.FStep.callInFault hn hfind' hr hvs hsp' hfr hlt)⟩
+    · exact ⟨0, _, R.fault.rs, Plus.single' (l := some _) (Cfg.FStep.callInFault hn hfind' hva hr hvs hsp' hfr hlt)⟩
     · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
-        (Cfg.FStep.envWrong ⟨hn, .inr ⟨u, fn, hfind', Cfg.argsFit_of_ofAbiList hvs⟩, .inl hr⟩)⟩
+        (Cfg.FStep.envWrong ⟨hn, .inr (.inr ⟨u, fn, hfind', hva, Cfg.argsFit_of_ofAbiList hvs⟩), .inl hr⟩)⟩
   | exit hresp =>
     rcases resp_widen hs hresp with hr | hr
     · exact ⟨0, _, R.halted.rs, Plus.single' (l := some _) (Cfg.FStep.exit hr)⟩
@@ -346,13 +346,15 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
           exact ⟨_, _, _, _, _, _, _, rfl, Cfg.retFits_of_ofAbiRet hres, .inl (respBad_widen hs' hw)⟩
     | .callIn f args ops _ _, ⟨hsh, hw⟩ =>
       refine ⟨hn, ?_, ?_⟩
-      · rcases hsh with hnone | ⟨u, fn', hfd, hfit⟩
+      · rcases hsh with hnone | ⟨u, fn', hfd, hv⟩ | ⟨u, fn', hfd, hv, hfit⟩
         · rw [findByAddr_selUnits, Option.map_eq_none_iff] at hnone
           exact .inl hnone
         · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
+          exact .inr (.inl ⟨u, fn, hfd', hv⟩)
+        · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
           rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfd')).1.sig] at hfit
-          exact .inr ⟨u, fn, hfd', argsFit_of_argsShape hfit⟩
-      rcases hw with hbad | ⟨m', hr, hnone⟩ | ⟨u, fn', m', hfd, hr, hfit⟩
+          exact .inr (.inr ⟨u, fn, hfd', hv, argsFit_of_argsShape hfit⟩)
+      rcases hw with hbad | ⟨m', hr, hnone⟩ | ⟨u, fn', m', hfd, hr, hv⟩ | ⟨u, fn', m', hfd, hr, hfit⟩
       · exact .inl (respBad_widen hs hbad)
       · rw [findByAddr_selUnits, Option.map_eq_none_iff] at hnone
         rcases resp_widen hs hr with hr' | hr'
@@ -360,7 +362,11 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         · exact .inl hr'
       · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
         rcases resp_widen hs hr with hr' | hr'
-        · refine .inr (.inr ⟨u, fn, m', hfd', hr', ?_⟩)
+        · exact .inr (.inr (.inl ⟨u, fn, m', hfd', hr', hv⟩))
+        · exact .inl hr'
+      · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
+        rcases resp_widen hs hr with hr' | hr'
+        · refine .inr (.inr (.inr ⟨u, fn, m', hfd', hr', ?_⟩))
           cases hvs : Cfg.ofAbiList (fn.params.map (·.2)) args with
           | none => rfl
           | some vs =>

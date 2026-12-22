@@ -52,8 +52,9 @@ RUN_LEVELS = ["-O0", "-O1", "-O2", "-O3"]
 MAX_SHOWN_DIAGS = 50
 STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt", "banner.webp"]
 # An identifier in quotes, in a diagnostic: masked when reasons are
-# grouped, so that "the function 'f' has a variadic definition" and "the
-# function 'g' has a variadic definition" are one reason. Quoted types ('pointer to const char')
+# grouped, so that "the function 'f' is a variadic definition without a
+# prototype" and "the function 'g' is a variadic definition without a
+# prototype" are one reason. Quoted types ('pointer to const char')
 # contain spaces and are kept.
 # The quoted parts of a diagnostic ('pointer to const char'), paired from
 # the left.

@@ -685,6 +685,26 @@ root = "scripts/tracker/classics"
 srcs = ["trace.c"]
 link = false
 run = false
+
+[[program]]
+name = "trace-va"
+title = "A variadic trace hook called with trailing arguments"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["trace-va.c"]
+link = true
+run = true
+
+[[program]]
+name = "vsum"
+title = "Sums of a variadic count of integers (va_arg)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["vsum.c"]
+link = true
+run = true
 witness = "varargs-defs"
 
 [[program]]
