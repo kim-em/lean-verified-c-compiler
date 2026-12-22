@@ -23,6 +23,8 @@ holds 7 (`mem 8 seven vI2`):
   the event of address 20 and the 32-bit value 7, to the state `vNext`
   holding the value 7; no silent step, and none to undefined behaviour.
   So the step progress gives is that `Step.vol` (`vState_progress_read`);
+- the execution of the read keeps both invariants at `vol := true`
+  (`SInvAt.star`, `SJInvAt.star`), so `vNext` has them (`vNext_inv`);
 - and the invariant holds at `vol := false` too, where `GR` admits the
   read as well (`GR`'s volatile cases do not depend on the flag).
 
@@ -356,5 +358,17 @@ example (r' : C.RExpr) (m' : C.Mem) : ¬ C.Red ⟨LD, dblAct⟩ vload (mem 8 sev
 /-- The invariant at `vol := false` too: `GR`'s volatile cases do not
 depend on the flag. -/
 example : Progress.SInvAt true false LD vState := vState_sInv
+
+/-- **Preservation over the read, at `vol := true`**: the execution of
+the read keeps both invariants (`SInvAt.star`, `SJInvAt.star`, generic in
+`vol` since c-2a-iii-2b-1), so the state it reaches has them. -/
+theorem vNext_inv (E : C.EnvSpec) (log : List C.Event) :
+    Progress.SInvAt true true LD vNext ∧ Progress.JInv vNext := by
+  obtain ⟨l, s', h, rfl, rfl⟩ := vState_progress_read E log
+  have hst : VerifiedCC.Sem.Star (C.openLTS LD E) (vState, log) ((some (.vol false 20 (.mk 32 7))).toList ++ [])
+      (vNext, log ++ (some (.vol false 20 (.mk 32 7))).toList) :=
+    .step (s' := (vNext, log ++ (some (.vol false 20 (.mk 32 7))).toList)) ⟨h, rfl⟩ (.refl _)
+  exact ⟨Progress.SInvAt.star (vo := true) dblUnit_unitsAt hst vState_sInv,
+    (Progress.SJInvAt.star (vo := true) dblUnit_unitsAt hst ⟨vState_sInv, vState_jInv⟩).2⟩
 
 end VerifiedCC.Proof.Lower.VolProgressTests
