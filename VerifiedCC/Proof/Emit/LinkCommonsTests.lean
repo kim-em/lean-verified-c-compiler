@@ -23,7 +23,8 @@ A strong foreign `x` preempts our common instead (`preempted`): the
 link resolves `x` to the foreign row, and our unit's `writable` entry
 of `x` keeps the foreign definition's bytes out of the read-only ranges
 (`preempted_writable`). Another unit of ours that defines `x` preempts
-it too (`preemptedOurs`), its piece kept.
+it too (`preemptedOurs`), its piece kept. A foreign weak regular `x`
+does not: our common keeps its storage (`weak_commonRes`).
 -/
 
 namespace VerifiedCC.Proof.Emit.LinkCommonsTests
@@ -150,6 +151,58 @@ theorem out_commonRes {L : Linked} (h : linkWith [("x", 0x405000)] cs envRetL = 
   rcases (out h).commonRes 0 _ rfl rfl (comm "x" 4 4) (by simp [ourC]) 4 rfl with
     ⟨j, c', d', hc', hd', hn, hr, hw⟩ | ⟨-, b, o, hb, ho, hp⟩
   · exact (no_strong_x hc' hd' hn hr hw).elim
+  · exact ⟨b, o, hb, ho, hp⟩
+
+/-- Our common `x` and a foreign weak regular `x`, which loses to the
+common (`LinkTests.res_weak_loses_to_common`). -/
+def csWeak : List Component :=
+  [ourC [comm "x" 4 4] ["x"], libc,
+    fc [{ name := "x", weak := true, func := false, size := 8 }] [opaquePiece .data 0x403000 8 [("x", 0)]]]
+
+theorem strongWeak : OursStrong csWeak := by
+  intro c hc hf d hd
+  simp only [csWeak, List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl | rfl
+  · simp only [ourC, comm, List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl <;> rfl
+  · cases hf
+  · cases hf
+
+theorem weak_ok : ∃ L, linkWith [("x", 0x405000)] csWeak envRetL = .ok L := by
+  cases h : linkWith [("x", 0x405000)] csWeak envRetL with
+  | ok L => exact ⟨L, rfl⟩
+  | error e =>
+    have : resOf (linkWith [("x", 0x405000)] csWeak envRetL) "x" = some (.commonStorage 4 4) :=
+      res_weak_loses_to_common.2.1
+    rw [h] at this
+    cases this
+
+/-- **`LinkOut.commonRes` of our common `x` beside a foreign weak regular
+`x`**: a regular row of `x` exists but no strong one, so the field
+takes its storage branch, a placed nonforeign blank `.bss` piece
+labelled `x` of at least 4 bytes at a 4-aligned base; the preemption
+branch is impossible. -/
+theorem weak_commonRes {L : Linked} (h : linkWith [("x", 0x405000)] csWeak envRetL = .ok L) :
+    ∃ b o, b % 4 = 0 ∧ 4 ≤ o ∧
+      ({ foreign := false, kind := .bss, base := b, dirs := [⟨.label "x", 0⟩, blank o] } : Piece) ∈ L.pieces := by
+  rcases (linkOut_of_linkWith h strongWeak).commonRes 0 _ rfl rfl (comm "x" 4 4) (by simp [ourC]) 4 rfl with
+    ⟨j, c', d', hc', hd', hn, hr, hw⟩ | ⟨-, b, o, hb, ho, hp⟩
+  · exfalso
+    rcases j with _ | _ | _ | j
+    · simp only [csWeak, List.getElem?_cons_zero, Option.some.injEq] at hc'
+      subst hc'
+      simp only [ourC, comm, List.mem_cons, List.not_mem_nil, or_false] at hd'
+      rcases hd' with rfl | rfl <;> revert hn hr <;> decide
+    · simp only [csWeak, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hc'
+      subst hc'
+      simp only [libc, List.mem_cons, List.not_mem_nil, or_false] at hd'
+      rcases hd' with rfl | rfl <;> revert hn <;> decide
+    · simp only [csWeak, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hc'
+      subst hc'
+      simp only [fc, List.mem_singleton] at hd'
+      subst hd'
+      cases hw
+    · simp [csWeak] at hc'
   · exact ⟨b, o, hb, ho, hp⟩
 
 /-- Our unit with the common `x`, which it may modify (`writable`). -/

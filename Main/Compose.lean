@@ -676,10 +676,12 @@ theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipelin
   rw [ht] at h
   exact h
 
-/-- **The commons the environment provides** (`Proof.Emit.CommEnv`) of
-the allocated selected units, for any foreign components and interface:
-vacuous while the intake refuses commons (`Proof.Iface.commEnv_noComm`).
-Issue #1077's 4c-1c proves it at the source the link resolves. -/
+/-- **The interface of the commons** (`Proof.Emit.CommEnv`: the rows of
+a name a foreign definition preempts, `env`, and the alignments under
+common storage, `storageAlign`) of the allocated selected units, for any
+foreign components and interface: both vacuous while the intake refuses
+commons (`Proof.Iface.commEnv_noComm`). Issue #1077's 4c-1c proves it at
+the source the link resolves. -/
 theorem commEnv_lower (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : List X64.Obj)
     (hp : Pipeline units lcs objs) (foreign : List Link.Component) (F : Open.Iface) :
     Proof.Emit.CommEnv

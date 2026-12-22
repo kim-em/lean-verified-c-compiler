@@ -15,7 +15,10 @@ is at a multiple of `2 ^ Nat.log2 g.align` from its section's base
 divides the section's alignment (`secAlign_dvd`), a divisor of the
 section's base (the statements' `BasesAligned`). A common (`isComm`)
 is at the preempting definition, a stored object (whose alignment a
-declaration's divides, `IfaceMx.alignDiv`, C17 6.7.5p8), or a foreign
+declaration's divides, `IfaceMx.alignDiv`: the model's rule over
+effective alignments, against the resolved definition; C17 6.7.5p8
+separately asks declarations that specify an alignment to specify
+equivalent ones), or a foreign
 object of `F` (each declaration of the name has its own row,
 `CommEnv.env`, which the loader checks, `Open.declsFit`); or, with
 neither, at its storage's base, a multiple of the common's alignment
