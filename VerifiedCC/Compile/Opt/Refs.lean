@@ -78,12 +78,12 @@ def instrRefs (fn : SymRef) : Instr → List RefKey
 
 /-- The references of a block instruction: `alloc`, `free` and
 `dynAlloc` name slots; `dynAlloc` and `alloca` their size's
-references. -/
+references, and `dynAlloc` its dimensions'. -/
 def instRefs (fn : SymRef) : Inst → List RefKey
   | .op i => instrRefs fn i
   | .alloc ss => ss.map (.slot fn)
   | .free ss => ss.map (.slot fn)
-  | .dynAlloc s n => .slot fn s :: exprRefs fn n
+  | .dynAlloc s n dims => .slot fn s :: (exprRefs fn n ++ dims.flatMap (exprRefs fn))
   | .alloca _ n => exprRefs fn n
 
 /-- The references of an edge's arguments. -/

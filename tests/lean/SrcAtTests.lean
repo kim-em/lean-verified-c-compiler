@@ -496,8 +496,8 @@ theorem g_returns_seven :
   refine stepS (l := none) (C.Step.retV (by simp)) ?_
   refine stepS (l := some (C.Event.retOut (some (.mk 32 7)) (Proof.CStep.snapOf mR)))
     (C.Step.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl)) (.done fun b blk _ hb => ?_)
-      (Proof.CStep.snapOK_snapOf mR_minv)) (.refl _)
-  rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+      (.done fun _ _ b _ _ blk _ hb => ?_) (Proof.CStep.snapOK_snapOf mR_minv)) (.refl _)
+  all_goals rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 /-- **From an initial state, `g` returns 7**: the trace of
 `g_returns_seven` starts at an initial state of the open semantics
@@ -693,8 +693,8 @@ local macro "gI_run" cs:term:max hcs:term:max : tactic => `(tactic| (
   refine stepS (l := none) (C.Step.retV (by simp)) ?_
   refine stepS (l := some (C.Event.retOut (some (.mk 32 7)) (Proof.CStep.snapOf (mIc $cs).bumpAmb)))
     (C.Step.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl)) (.done fun b blk _ hb => ?_)
-      (Proof.CStep.snapOK_snapOf (mIb_minv $cs $hcs))) (.refl _)
-  rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl))
+      (.done fun _ _ b _ _ blk _ hb => ?_) (Proof.CStep.snapOK_snapOf (mIb_minv $cs $hcs))) (.refl _)
+  all_goals rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl))
 
 /-- **`g` returns 7 from the loaded address bytes**: the run of
 `g_returns_seven` from `mI`, whose `p` holds `&x` as the image's integer

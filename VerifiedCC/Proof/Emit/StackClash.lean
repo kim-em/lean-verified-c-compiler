@@ -333,6 +333,8 @@ theorem addr_q {c : SCtx} (a : Mx.Addr) : QCode (c.addr a) := by
     · exact ldV_q (c := c.toFCtx) (by decide) _
     · exact leaRsp_q (by decide) _
     · simp only [QCode_cons, QCode_nil, and_true]; q_ok
+    · exact leaRsp_q (by decide) _
+    · exact leaRsp_q (by decide) _
   · split
     · simp only [QCode_append, QCode_cons, QCode_nil, and_true]
       exact ⟨ldV_q (c := c.toFCtx) (by decide) _, by q_ok⟩
