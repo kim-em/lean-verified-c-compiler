@@ -1771,7 +1771,7 @@ try:
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
             dict(name="fib", title="Fib", kind="classic", record="repo", bench=["fib"], units=["scripts/tracker/classics/fib.c"],
-                 defs=["-DFIB_MAX=38"], unit_sha256=[FIB_SHA],
+                 defs=["-DFIB_MAX=38"], defs_redacted=False, unit_sha256=[FIB_SHA],
                  results={"lean-cc": {"-O0": dict(status="ok", compile_seconds=0.2, units={}, run="differs"),
                                       "-O1": dict(status="ok", compile_seconds=0.2, units={}, run="same",
                                                   runtime=dict(median=0.3, samples=[0.3] * 5))},
@@ -2508,7 +2508,7 @@ try:
           gen.statement_span(nb_src_, "S", "x") == (1, 2, 1) and gen.statement_span(nb2_src_, "S", "x") == (1, 2, 1)
           and amb_ok_)
     thf_ = {"fib": dict(bench=["fib"], src="f.c", src_sha="a" * 64, defs=["-DN=1"])}
-    okp_ = dict(name="fib", bench=["fib"], units=["f.c"], unit_sha256=["a" * 64], defs=["-DN=1"],
+    okp_ = dict(name="fib", bench=["fib"], units=["f.c"], unit_sha256=["a" * 64], defs=["-DN=1"], defs_redacted=False,
                 build=dict(sources=[dict(repo="f.c", unit="f.c")], incs=[], defs=["-DN=1"], flags_str=False, libs=[],
                            gen=[], driver=[], driver_calls=None))
     check("theorem_of: a result built from the row's workloads, recorded source, source digest and defines, by the"
@@ -2543,11 +2543,18 @@ try:
         dd_err_ = None
     except SystemExit as e:
         dd_err_ = str(e)
-    check("theorem_of: a result whose defines were redacted for publication has no theorem, though its shown"
-          " defines are the theorem's; collection refuses a source spelled with '..'",
+    check("theorem_of: a result whose defines were redacted for publication, or that does not record whether they"
+          " were (an older result), has no theorem, though its shown defines are the theorem's; collection refuses"
+          " a source spelled with '..'",
           rd_shown_ == ["-DROOT=config"] and rd_flag_ is True and rd_plain_ == (["-DN=1"], False)
           and gen.theorem_of(rd_thf_, rd_okp_) is not None
           and gen.theorem_of(rd_thf_, dict(rd_okp_, defs_redacted=True)) is None
+          # An older result, without the field, whose build records the
+          # redaction: no theorem (round 8 P2-1).
+          and gen.theorem_of(rd_thf_, dict({k: v for k, v in rd_okp_.items() if k != "defs_redacted"},
+                                           build=dict(rd_okp_["build"], redacted=["-DROOT=config"]))) is None
+          and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs_redacted"}) is None
+          and gen.theorem_of(thf_, dict(okp_, defs_redacted=None)) is None
           and dd_err_ is not None and "has a '..' component" in dd_err_)
     # Every registered row attaches to its program's result as collect.py
     # records it (its real recipe, sources and digests, and the committed
@@ -2557,9 +2564,10 @@ try:
     att_miss_ = []
     for n_ in att_thms_:
         ap_ = collect.Program(att_progs_[n_], br, "/c/bench")
+        ae_defs_, ae_red_ = collect.published_defs(ap_)
         ae_ = dict(name=n_, kind=ap_.spec["kind"], record=ap_.record, bench=list(ap_.spec.get("bench", [])),
                    units=[collect.display_path(x_, ap_.roots) for x_ in ap_.srcs],
-                   defs=[collect.redact_arg(d_, ap_.roots) for d_ in ap_.defs],
+                   defs=ae_defs_, defs_redacted=ae_red_,
                    unit_sha256=[collect.file_sha256(x_) for x_ in ap_.srcs], build=ap_.describe())
         if gen.theorem_of(att_thms_, ae_) is None:
             att_miss_.append(n_)
@@ -2574,7 +2582,7 @@ try:
     bld_ = dict(sources=[dict(repo="c/rgb.c", unit="c/rgb.c")], incs=[], defs=[], flags_str=False, libs=[], gen=[],
                 driver=[], driver_calls=None)
     okr_ = dict(name="rgb", kind="classic", bench=[], record="repo", units=["c/rgb.c"], unit_sha256=["a" * 64],
-                defs=[], build=bld_)
+                defs=[], defs_redacted=False, build=bld_)
     check("theorem_of: a repository-source classic's result (no workload, record repo) of the recorded source,"
           " digest and no defines, built by the plain recipe, has its theorem; one with a workload, another record"
           " or kind, defines (the result's or its build's), include directories, libraries, a generation step, a"
@@ -2751,7 +2759,7 @@ try:
     lm_src_ = wr_ws_["fib"]["srcs"][0][1]
     lm_thm_ = {"fib": dict(bench=["fib"], src=lm_src_, src_sha="a" * 64, defs=list(wr_ws_["fib"]["defs"]))}
     lm_res_ = dict(name="fib", bench=["fib"], units=[lm_src_], unit_sha256=["a" * 64],
-                   defs=list(wr_ws_["fib"]["defs"]),
+                   defs=list(wr_ws_["fib"]["defs"]), defs_redacted=False,
                    build=dict(sources=[dict(repo=lm_src_, unit=lm_src_)], incs=[], defs=list(wr_ws_["fib"]["defs"]),
                               flags_str=False, libs=["-lm"], gen=[], driver=[], driver_calls=None))
     check("theorem rows: a workload with libs = [\"-lm\"] is refused by the replay, not run for the proof checker,"

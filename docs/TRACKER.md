@@ -881,7 +881,9 @@ these shows no theorem), its one source path,
 that source's SHA-256 and the defines (`collect.py` records each
 program's `defs` and `unit_sha256`; a result without them shows none,
 and so does one whose defines were redacted for publication, a host path
-in one: `defs_redacted`).
+in one, or that does not record that they were not: only a result with
+`defs_redacted` false shows one, so an older results file, without the
+field, shows none).
 The digest is the source's before the program's first build, and is
 recorded only if the source has it again immediately before and after
 every compiler invocation (each compile, each repetition of one, and

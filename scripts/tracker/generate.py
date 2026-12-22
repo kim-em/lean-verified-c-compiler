@@ -2035,8 +2035,10 @@ def theorem_of(thms, p):
           and t.get("src_sha") and p.get("unit_sha256") == [t["src_sha"]]
           and t.get("defs") is not None and p.get("defs") == t["defs"]
           # A result whose defines were redacted for publication (a host
-          # path in one) has no identity to compare: no theorem.
-          and not p.get("defs_redacted"))
+          # path in one) has no identity to compare: no theorem. Only a
+          # result that records it was not (`defs_redacted` false) has
+          # one; an older result, without the field, has none.
+          and p.get("defs_redacted") is False)
     return t if ok else None
 
 
