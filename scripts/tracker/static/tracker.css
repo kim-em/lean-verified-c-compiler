@@ -18,6 +18,9 @@ td.thm code.fact { white-space: pre-wrap; display: block; }
 td.name { white-space: normal; overflow-wrap: anywhere; min-width: 14em; max-width: 20em; }
 td.codes { white-space: normal; overflow-wrap: anywhere; min-width: 8em; max-width: 24em; }
 td.codes code { white-space: nowrap; }
+/* A bench-sized ratio's label (generate.py ratio_sized_label) wraps in
+   its narrow ratio cell, a long define anywhere. */
+.sized-label { display: inline-block; white-space: normal; overflow-wrap: anywhere; max-width: 9em; }
 table th.num, table td.num { padding-left: 0.5em; padding-right: 0.5em; }
 table th.num { white-space: normal; }
 td.tags .tag { margin: 0.1rem 0; }

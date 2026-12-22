@@ -166,7 +166,7 @@ theorem decl_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP 
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
     exact this
   obtain ⟨sig, hsig⟩ := Option.isSome_iff_exists.1 (sigOf?_of_sliceSig hft)
-  have hd : ({ name := refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl) ∈ U.decls := by
+  have hd : ({ name := refOf f.symbol f.linkage, sig, variadic := declVariadic f.type } : Lc.FuncDecl) ∈ U.decls := by
     rw [unit_decls hunit, List.mem_filterMap]
     exact ⟨f, hf, by simp [hb, List.contains_iff_mem.1 hu, hsig]⟩
   exact ⟨middleAt (optsAt os u) U, _, gs_get hU, (middleAt_decls _ U).symm ▸ hd, by simp only [cfg_symOfRef_refOf]⟩
@@ -522,6 +522,6 @@ theorem startBlocksPiece : StartBlocksPiece := by
   have hI := iface_lower units lcs objs hp hwf
   exact startMem_of hl hwf hT (funcSymsUnique_of_pipeline hp hwf)
     (Proof.Emit.globalAlign_of he hlen hb hbs hal hL hld hI) hm₀ hsh.next hsh.revealed
-    (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered units))
+    (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered hwf))
 
 end VerifiedCC.Main

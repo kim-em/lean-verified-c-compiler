@@ -26,6 +26,12 @@ static void print_uint(unsigned long v) {
   putchar('0' + (int)(v % 10));
 }
 
+/* bench/run.py's bench-sized build sets LCG_COUNT (docs/BENCHMARKS.md,
+   *Classics*); without it, this is the tracker's program. */
+#ifndef LCG_COUNT
+#define LCG_COUNT 100000
+#endif
+
 int main(void) {
   unsigned long sum = 0;
   int i;
@@ -35,7 +41,7 @@ int main(void) {
   }
   print_uint((unsigned long)rand_seeded(1, 7u));
   putchar('\n');
-  for (i = 0; i < 100000; i++)
+  for (i = 0; i < LCG_COUNT; i++)
     sum += (unsigned long)rand_seeded(0, 0);
   print_uint(sum);
   putchar('\n');
