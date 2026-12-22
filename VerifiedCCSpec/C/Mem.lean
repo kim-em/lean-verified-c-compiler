@@ -1176,7 +1176,10 @@ otherwise.
 current contents are `.undef` (never written, or since made so, as
 `LoadChar` lists) is given an unspecified byte, chosen here and written
 back (`PickAt`), and the bytes are then read as `Load` reads them (a
-pointer's fragment exposed, `ExposeFrags`; the read before the pick, as
+pointer's fragment exposed, `ExposeFrags`, at a pointer chunk only
+revealed, `RevealFrags`, the completed pattern then the
+integer-to-pointer conversion of the address it spells,
+`Decode.ptrInts`, `Decode.fnInts`, since #839; the read before the pick, as
 `Load` makes it, checks the access as `LoadChar.pick`'s does): C17 6.2.6.1p5, 3.19.3, as
 `Chunk.wide` gives it (these types have no trap representation on this
 target, so the read of an object holding an indeterminate value is not

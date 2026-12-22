@@ -1574,8 +1574,10 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   decay has (6.5.3.2p3, 6.3.2.1p4), and `&*fp`, which is `fp` (6.5.3.2p3:
   `&` and `*` cancel, so `&*z` of a null `z` is `z`; the model evaluates
   the `*` rather than cancel it, which gives the same value for a pointer,
-  but no step for one whose load gives `mixed`, `Mem.Decode.fnIndet`, where C17's
-  `(void)&*p` is `(void)p`: docs/C-SEMANTICS.md, c17-155, #839; and
+  but no step for a `mixed` value, `Mem.Decode.fnIndet`, where C17's
+  `(void)&*p` is `(void)p`; since #839 the lvalue read of a pointer with
+  a `.undef` byte picks it, outside a `register`-like object, whose read
+  C17 leaves undefined (docs/C-SEMANTICS.md, c17-155); and
   `&*` of a call, or of a comma or conditional whose value may be one's,
   is refused, `slice.expr`, whatever the pointer type, an object
   pointer's included (`Slice.derefCallCheck`), since a call reaching its
