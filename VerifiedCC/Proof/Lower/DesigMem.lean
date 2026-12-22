@@ -109,6 +109,7 @@ theorem revealShared {m m' : C.Mem} (h : RevealShared m m') : TyKeep m m' := by
   induction h with
   | done => exact refl _
   | step _ hd _ ih => exact (revealDead hd).trans ih
+  | live _ _ hr _ ih => exact (reveal hr).trans ih
 
 theorem revealFrags {m m' : C.Mem} {bs : List C.AByte} (h : RevealFrags m bs m') : TyKeep m m' := by
   induction h with
