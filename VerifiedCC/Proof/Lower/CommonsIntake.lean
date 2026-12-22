@@ -220,11 +220,11 @@ end Res
 `Slice.checkLinkReach` walks the structures and unions reachable from
 the types of the kept globals and functions (`reachAll`); the rewritten
 unit's roots are among the unit's, so its walk succeeds when the unit's
-does. `reachAll_iff` reads the walk as a property of the entries
+does. `SliceWalk` reads the walk as a property of the entries
 reachable from the roots: the walk visits each once, and its fuel covers
 every visit. -/
 
-section Reach
+namespace SliceWalk
 open VerifiedCC.Frontend.Slice
 
 /-- The entries a member of `d` names (the walk's successors). -/
@@ -440,7 +440,9 @@ theorem reachAll_mono {cs : Array Composite} {p : Composite → Bool} {roots roo
   refine go_complete cs p _ roots' _ hsz (fun c hc => hg c (hc.mono fun x hx => .inl (hsub x hx))) ?_
   rw [unseenKids_init]; omega
 
-end Reach
+end SliceWalk
+
+export SliceWalk (reachAll_mono)
 
 /-! ### The slice (`Slice.checkAt`) -/
 
