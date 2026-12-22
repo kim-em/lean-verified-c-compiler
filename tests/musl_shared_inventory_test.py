@@ -376,6 +376,15 @@ try:
                             flags={"src/misc/hook.c": ["-fcommon"]}), ["--no-libc"])
     check("a listed common symbol is data", rc == 0 and R(rep).get("pre_handoff", {}).get("data_symbols") ==
           ["__environ", "hook"], (rc, err, R(rep).get("pre_handoff")))
+    check("a common object outside the loader is a loader data object",
+          R(rep).get("pre_handoff", {}).get("loader_data_objects") == ["__environ", "hook"], R(rep).get("pre_handoff"))
+    mut6b = dict(STOCK)
+    mut6b["ldso/dynlink.c"] = ("extern char **__environ; int helper(void); int own; "
+                               "int __dls3(void) { __environ = 0; own = 1; return helper() + own; }")
+    rc, rep, err = run(tree("loader-common", mut6b, flags={"ldso/dynlink.c": ["-fcommon"]}), ["--no-libc"])
+    check("a loader's own common object is not a loader data object",
+          rc == 0 and R(rep).get("pre_handoff", {}).get("loader_data_objects") == ["__environ"],
+          (rc, err, R(rep).get("pre_handoff")))
 
     mut7 = dict(STOCK)
     mut7["src/misc/weird.s"] = ".data\n.weak weird\n.type weird, @object\nweird: .quad 0"
@@ -386,6 +395,8 @@ try:
                             link=False), ["--no-libc"])
     check("a listed name defined both as an object and as a function is a function candidate",
           rc == 1 and [s[0] for s in fslots(rep)] == ["weird"], (rc, fslots(rep)))
+    check("a name defined both as an object and as a function is not a loader data object",
+          "weird" not in R(rep).get("pre_handoff", {}).get("loader_data_objects", ["weird"]), R(rep).get("pre_handoff"))
 
     mut8 = dict(STOCK)
     mut8["src/misc/a.c"] = "__attribute__((weak)) int helper2(void) { return 0; }"

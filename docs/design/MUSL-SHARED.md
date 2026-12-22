@@ -1154,15 +1154,27 @@ several PRs).
    2026-12-22, the future joint link's admission consumes them: it will
    refuse a program in which an image other than `libc.so` defines one,
    so a program that defines its own `__environ` is refused, a
-   completeness limit. It also emits `loader_data_objects`: the objects
-   that the loader's own objects reference and the other objects define
-   (on the pinned build `__aligned_alloc_replaced`, `__default_stacksize`,
+   completeness limit. It also emits `pre_handoff.loader_data_objects`,
+   a conservative list of candidates: each name that a relocation in a
+   loader object's sections names through a non-local symbol, that no
+   loader object defines (common requests included), and that the other
+   objects define only as objects (`STT_OBJECT` or common). On the pinned
+   build it is `__aligned_alloc_replaced`, `__default_stacksize`,
    `__environ`, `__hwcap`, `__libc`, `__libc_version`,
-   `__malloc_replaced`, `__sysinfo`). The joint theorem's environment may
-   write them before the handoff and not after (ruling of 2026-12-22 on
-   ledger 195's T a, (b)): musl's bootstrap interleaves those writes with
-   its calls into checked code, `__malloc_replaced` being read by
-   `calloc` during `load_deps` and set later. The second part, with the reference runs, records
+   `__malloc_replaced`, `__sysinfo`; `__libc_version` is `const` and only
+   read, and the environment's writes stay subject to the const rule
+   (C17 6.7.3p6). In the joint theorem's admitted runs (the startup
+   scope only, no `dlopen`; run-time loading writes `__libc` after the
+   handoff and is modelled separately, section 5.3) the environment may
+   write the listed objects before the handoff and not after (ruling of
+   2026-12-22 on ledger 195's T a, (b)). musl's bootstrap interleaves
+   those writes with its calls into checked code: the loader's `calloc`
+   is the hidden `__libc_calloc` (`src/malloc/libc_calloc.c`, a second
+   build of `calloc.c`), which, when the allocation succeeds, reads
+   `__malloc_replaced` during `load_deps`; the loader stores 1 to it later
+   only when lookup finds a replacement `malloc` (dynlink.c:2054). An
+   initial value chosen at the start would show the final flag too early
+   on the interposed run. The second part, with the reference runs, records
    the link options, the loader's incoming boundary, the runs' data and
    the stage-wise writes.
 3. **MUSL-SH-3 (M, TRUSTED): musl's loader facts** (T-L1) and the
