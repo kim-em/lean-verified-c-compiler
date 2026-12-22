@@ -1283,15 +1283,18 @@ def copyIntoProblems (f : Elf.File) (L : Linked) : List Problem :=
 
 /-- **A foreign regular definition overriding a common of ours**: a
 name of ours (`ourCommonNames`) whose resolution in `L` is a regular
-definition of a foreign component (one past the units, `units.length ≤
-x.comp`). The check refuses it, a completeness limit
+definition of a foreign component (one after the unit components,
+`units.length ≤ x.comp`). The resolution is read from the model's index
+(`modelIndex`, built once; `indexResolution_eq`), one lookup per name,
+as section 7 asks. The check refuses it, a completeness limit
 (docs/COMPLETENESS.md): the statements read the source as the link
 resolves it (`Main.srcAt`), which makes such a common a declaration, and
 the interface the driver passes is that of the source with no common
 overridden (`CUnit.ifaceOfTagged`). -/
 def overrideProblems (L : Linked) (units : List CompiledUnit) : List Problem :=
+  let idx := modelIndex L
   (ourCommonNames units).filterMap fun n =>
-    match L.resolution n with
+    match indexResolution idx n with
     | some (.regular x) => if units.length ≤ x.comp then
         some (.commonProvider n "a foreign regular definition overrides a common of ours, which the check refuses (docs/COMPLETENESS.md)")
       else none
@@ -1670,7 +1673,7 @@ theorem overrideProblems_nil {L : Linked} {units : List CompiledUnit} (h : overr
     ∀ n ∈ ourCommonNames units, ∀ x, L.resolution n = some (.regular x) → x.comp < units.length := by
   intro n hn x hr
   have := List.filterMap_eq_nil_iff.mp h n hn
-  simp only [hr] at this
+  simp only [indexResolution_eq, hr] at this
   revert this; split
   · intro h; cases h
   · rename_i hk; intro _; omega

@@ -668,13 +668,16 @@ cm_run "a common and a strong definition of ours, the image checked, run (the st
 cm_run "three commons of one name, the image checked, run" three "$cm/common-get.c" "$cm/common-set.c" "$cm/common-main.c"
 # A split allocation: our 4-byte common x beside a gcc object's 16-byte
 # common request of x. Our 4 bytes load as zero, and the foreign code's
-# store to byte 4, past our request, leaves them alone.
+# store to byte 4, past our request, leaves them alone (the first and
+# last bytes load as zero).
 if gcc -fcommon -O0 -c "$cm/split-foreign.c" -o "$o/split-foreign.o" 2>"$o/sf.err"; then
   cm_run "our common beside a larger foreign common request (a split allocation), the image checked, run" split "$cm/split-ours.c" "$o/split-foreign.o"
 else fail "commons: gcc -c split-foreign.c (test setup): $(head -3 "$o/sf.err")"; fi
 if gcc -O0 -c "$cm/foreign-strong.c" -o "$o/foreign-strong.o" 2>"$o/fs.err"; then
-  if "$cc" -fvcc-require-image-check "$cm/common-get.c" "$cm/main.c" "$o/foreign-strong.o" -o "$o/override" 2>"$o/override.err"; then
-    fail "commons: a foreign strong definition overriding a common of ours must be refused"
+  rm -f "$o/override"
+  "$cc" -fvcc-require-image-check "$cm/common-get.c" "$cm/main.c" "$o/foreign-strong.o" -o "$o/override" 2>"$o/override.err"; st=$?
+  if [ "$st" != 1 ] || [ -e "$o/override" ]; then
+    fail "commons: a foreign strong definition overriding a common of ours must be refused with exit 1 and no output (exit $st)"
   else has -F "common x: its regular provider: a foreign regular definition overrides a common of ours, which the check refuses" < "$o/override.err" \
     && pass "commons: a foreign strong definition overriding a common of ours is refused by the check" \
     || fail "commons: the override's refusal: $(head -3 "$o/override.err")"; fi
@@ -1539,8 +1542,10 @@ rm -f "$shd/fa-dso" "$shd/fa-np"
 if rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-common.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
    && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
    && scc -fPIE -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
-   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" "$shd/fa-common.c" -o "$shd/fa-np" 2>"$shd/err" \
-   && [ ! -s "$shd/err" ] && LC_ALL=C readelf -h "$shd/fa-np" 2>&1 | has "Type: *EXEC" && "$shd/fa-np"; then
+   && scc -c "$shd/fa-common.c" -o "$shd/fa-common.o" 2>"$shd/err" && nm "$shd/fa-common.o" | has -E '^ *[0-9a-f]+ C cx$' \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" "$shd/fa-common.o" -o "$shd/fa-np" 2>"$shd/err" \
+   && [ ! -s "$shd/err" ] && LC_ALL=C readelf -h "$shd/fa-np" 2>&1 | has "Type: *EXEC" \
+   && LC_ALL=C readelf -lW "$shd/fa-np" 2>&1 | has "INTERP" && "$shd/fa-np"; then
   pass "shared: a non-PIE link with a common and a function-address unit: refused with fn-addr-nopie for a library's function, checked and run for a unit's"
 else fail "shared: non-PIE links of fa-grab.c or fa-cross.o with fa-common.c: $(head -3 "$shd/err")"; fi
 # A unit the link discards whole (--gc-sections) is no part of the checked
@@ -5284,6 +5289,15 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e" && [ "$st" = 1 ]; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# const-common.c is refused by the same intake check when compiled (-S),
+# not only under -fsyntax-only: [slice.const-common], not the lowering's
+# [lower.const-common], and no output.
+rm -f "$out/const-common.s"
+"$cc" -S "$root/tests/intake/reject/const-common.c" -o "$out/const-common.s" 2>"$out/const-common-S.err"; st=$?
+if [ "$st" = 1 ] && [ ! -e "$out/const-common.s" ] && has -F -- "[slice.const-common]" < "$out/const-common-S.err" \
+   && ! has -F -- "[lower.const-common]" < "$out/const-common-S.err"; then
+  pass "intake: const-common.c compiled with -S is refused by slice.const-common, with no output"
+else fail "intake: -S const-common.c: exit $st, $(head -3 "$out/const-common-S.err")"; fi
 # alloca-redeclaration.c is refused by an error at the call (line 9), not
 # the declaration (line 8), and not by the profile class alloca: the
 # frontend's refusal of the use comes first (lean-c-frontend#482).

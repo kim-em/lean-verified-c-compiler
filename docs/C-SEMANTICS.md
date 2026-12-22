@@ -11811,8 +11811,8 @@ into the executable can, which over-approximates a shared library
 the source semantics (`Main.srcOf`): it changes the visibility of
 unannotated external definitions only, which changes neither the
 admission of a link (`visDef` reads attributes) nor its steps.
-Common symbols: *Common symbols* above; the intake refuses them
-(`Slice.checkGlobal`). The link is an executable, PIE or not, or a
+Common symbols: *Common symbols* above; the intake refuses only a common
+definition of a `const` type (`Slice.checkGlobal`, `slice.const-common`). The link is an executable, PIE or not, or a
 shared object (the profile `lib`; docs/design/CODE-MODELS.md, section
 10), and its units may be compiled under any code model (`nonPic`,
 `pie`, or `pic` for `-fpic` and `-fPIC` objects; a shared object the
@@ -12914,8 +12914,9 @@ verbatim (`Program.fileAsms`), but which the semantics does not look at
 (`slice.asm`); and the
 `__start_`/`__stop_` symbols of the units' sections (refused above).
 
-The compiler's intake still refuses every common symbol and inline-only
-definition, and every symbol attribute (`SymbolAttrs`: a section, an
+The compiler's intake still refuses a common definition of a `const`
+type (`slice.const-common`), every inline-only definition, and every
+symbol attribute (`SymbolAttrs`: a section, an
 alias, `weak`, `used`, a visibility) on a definition or on a declaration
 that a definition refers to, but a lone `visibility` of `default` or
 `hidden`, which it admits (`Slice.check`, `Slice.checkAttrs`).

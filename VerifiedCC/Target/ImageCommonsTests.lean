@@ -482,7 +482,8 @@ as `Elf.objType` makes it. A final row of another kind, `STT_TLS` or
 `STT_FUNC`, is still refused (`commonRow`). -/
 theorem stt_common_row : True := by
   run_tac (expectEq (tags (run (f := cFile { xSym with type := 5 }))) [])
-  run_tac (expectEq (tags (run (strongWit) (f := strongFile 4 5) (R := strongRaw))) ["commonProvider"])
+  run_tac (expectEq ((run (strongWit) (f := strongFile 4 5) (R := strongRaw)).map toString)
+    ["common x: its regular provider: a foreign regular definition overrides a common of ours, which the check refuses (docs/COMPLETENESS.md)"])
   run_tac (expectEq (tags (run (f := cFile { xSym with type := 6 }))) ["commonRow"])
   run_tac (expectEq (tags (run (f := cFile { xSym with type := 2 }))) ["commonRow"])
   trivial
@@ -494,13 +495,14 @@ GNU ld writes the final row `STT_OBJECT`: it passes the evidence
 final `STT_NOTYPE` row there is not what GNU ld writes, and is refused
 (`commonRow`). -/
 theorem untyped_winner : True := by
-  run_tac (expectEq (tags (run (strongWit 4 Elf.STT_NOTYPE) (f := strongFile 4 Elf.STT_OBJECT) (R := strongRaw))) ["commonProvider"])
+  run_tac (expectEq ((run (strongWit 4 Elf.STT_NOTYPE) (f := strongFile 4 Elf.STT_OBJECT) (R := strongRaw)).map toString)
+    ["common x: its regular provider: a foreign regular definition overrides a common of ours, which the check refuses (docs/COMPLETENESS.md)"])
   run_tac (expectEq (tags (run (strongWit 4 Elf.STT_NOTYPE) (f := strongFile 4 Elf.STT_NOTYPE) (R := strongRaw)))
       ["commonRow"])
   trivial
 
 /-- **An untyped winner with a function contract** (`kindProblems`): the
-accepted untyped winner above, with a `--foreign` contract `x:0`, or a
+untyped winner above, which passes the evidence, with a `--foreign` contract `x:0`, or a
 prototype of ours `x:0`, is a function winning our object common
 (`commonProviderKind`). -/
 theorem untyped_function_winner : True := by

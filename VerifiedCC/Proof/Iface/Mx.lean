@@ -16,7 +16,9 @@ back end emits them)
 emit (with options `os`), and that link (`C.Linked.WF`),
 `Proof.Emit.IfaceMx` holds of the allocated units and
 the C units' interface `Open.ifaceOf` (with the options' unit tags). The
-chain's `iface_lower` (`Main/Compose.lean`) is this theorem.
+`ifaceMx` theorem is gone (Q7 4c-3); the chain's `iface_lower`
+(`Main/Compose.lean`) is `Proof.Iface.ifaceMx_at`, of the resolved
+source (`Main.srcAt`).
 
 * `extDecl`: a declaration of a lowered unit is a used declaration of
   external linkage of the C unit, which no unit defines (`funDefs_nil`),

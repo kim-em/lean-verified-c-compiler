@@ -653,7 +653,7 @@ trace; and each lane's top-level lemma is a theorem, used in
 `InitRel.stackMapped`, `Select.correct_units`, `Select.ok_of_cfgOk`,
 `Proof.Destruct.prepare_correct` (`Proof.Alloc.correct` and
 `Proof.Destruct.correct`), `Proof.Destruct.prepare_ok`, `Proof.Emit.emitCorrect`
-and `Proof.Iface.ifaceMx`. -/
+and `Proof.Iface.ifaceMx_at`. -/
 structure Chain where
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
   of the source (`C.InitMem`) and, if its static initialisers are

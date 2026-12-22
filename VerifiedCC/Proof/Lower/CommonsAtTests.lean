@@ -14,7 +14,9 @@ The commons' rewrite (`rewriteProg`) keeps the intake
 entries it reads, not because the rewrite leaves the unit unchanged.
 
 The slice admits a common definition that is not `const` (Q7 stage
-4c-3; `Slice.checkGlobal` refuses only `slice.const-common`). So the
+4c-3; `slice.const-common` is `Slice.checkGlobal`'s one refusal
+specific to common definitions, beside its refusals of any global, such
+as a thread-local one). So the
 theorem is tested on a used common the rewrite changes, with a
 hypothesis that holds:
 

@@ -1103,8 +1103,9 @@ our components (`Links.Setting.oursOk`); the resolution, realiser and
 (the slice refuses only one of a `const` type, `slice.const-common`):
 the proof takes the units under the common rule (`Links.Setting.wf`,
 `(srcJ Target.x86_64_linux units).WF`), and each unit's common
-definition contributes a common request (`OursOk`'s `commonOk` and
-`commonNeed`). The proof reads `Link.linkWith` directly, not through its
+definition contributes a common request, one for one
+(`Links.Setting.contribs_perm`), which is valid and fits the source's
+need (`OursOk`'s `commonOk` and `commonNeed`). The proof reads `Link.linkWith` directly, not through its
 agreement with `Link.link`. What it leaves
 out: the conjunct is about the model's linker, not the system linker
 (`ld`) or the loader, which stay trusted as before; it asks nothing of
@@ -4494,7 +4495,8 @@ it was, when the outputs the user asks for have distinct names). The post-link g
 as C (`C.Linked.WF` of the units under the common rule,
 `CLinkCheck.linkedOf`, `srcJ`'s source: with no common overridden,
 which the image check asks, it is the refinement theorem's premise,
-`srcAt`'s), with a decision
+`srcAt`'s; `C.Linked.WF` reads no unit's profile, so the gate's
+`Profile.base` does not change it), with a decision
 procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
 `problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
@@ -4783,8 +4785,12 @@ source semantics (decision 72, PLAN.md, is about those):
   statements read the resolved source, `srcAt`, in which such a common
   is a retained declaration, while the interface the driver passes is
   `Open.ifaceOf` of the units under the common rule
-  (`CUnit.ifaceOfTagged`); with no override the two sources agree
-  (`CommonEvidence.notOverridden`);
+  (`CUnit.ifaceOfTagged`). With no override the two sources agree:
+  the refused names are the compiled units' common requests, which
+  correspond to the source's common definitions
+  (`Links.Setting.contribs_perm`), so `CommonEvidence.notOverridden`
+  leaves `overriddenCommons` empty; and `Open.ifaceOf` reads no unit's
+  profile;
 * **sorted input-section statements** (`commonOrderUnknown`): the input
   order is read from every `SORT`-free input-section statement that
   lists every relevant occurrence (a covering statement); each must

@@ -2431,6 +2431,11 @@ theorem conv_ptr_int_edges :
 #guard ids? "int g __attribute__((common)); int f(void) { return g; }" == some []
 #guard ids? "const int g __attribute__((common)); int f(void) { return g; }" == some ["slice.const-common"]
 #guard ids? "const int g __attribute__((common)) = 1; int f(void) { return g; }" == some []
+-- The qualifier boundary (`C.constObj`): an array of `const` elements and
+-- a `const` pointer are `const` objects; a pointer to `const` is not.
+#guard ids? "const int g[2] __attribute__((common)); int f(void) { return g[0]; }" == some ["slice.const-common"]
+#guard ids? "int * const g __attribute__((common)); int f(void) { return g != 0; }" == some ["slice.const-common"]
+#guard ids? "const int *g __attribute__((common)); int f(void) { return g != 0; }" == some []
 #guard ids? "_Thread_local int g; int f(void) { return g; }" == some ["slice.global"]
 -- An initialiser whose folding has a floating result C does not fix
 -- (`GlobalInit.freeFloat`); one whose results are fixed is accepted.
@@ -2646,6 +2651,18 @@ theorem const_common_rejected :
     (idsOf (check (unitG #[{ mkGlob "g" intQ with align := 4, common := true }] #[])),
       idsOf (check (unitG #[{ mkGlob "g" constIntQ with align := 4, common := true }] #[])),
       idsOf (check (unitG #[{ mkGlob "g" constIntQ with align := 4 }] #[]))) = ([], ["slice.const-common"], []) := by
+  decide +kernel
+
+/-- The refusal reads `GlobalVar.isCommonDef`, not the raw `common` bit:
+hand-built `const` entries with the bit set that are not common
+definitions (an initialised definition, a declaration, an internal
+tentative definition) are not refused by it. -/
+theorem const_common_bit_only :
+    (idsOf (check (unitG #[{ mkGlob "g" constIntQ .definition (some { typed := .zero, flat := #[.zeros 4] })
+        with align := 4, common := true }] #[])),
+      idsOf (check (unitG #[{ mkGlob "g" constIntQ .declaration with align := 4, common := true }] #[])),
+      idsOf (check (unitG #[{ mkGlob "g" constIntQ with align := 4, common := true, linkage := .internal }] #[]))) =
+      ([], [], []) := by
   decide +kernel
 
 theorem freeFloat_rejected :

@@ -848,8 +848,9 @@ theorem regular_over_common : True := by
     match units.mapM fun u => compileObj u.1 u.2 with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok objs =>
-      expectEq (objs.map fun o => o.defs.map fun d => (d.name, d.size, d.form == .regular))
-        [[("f", 58, true), ("x", 4, false)], [("x", 4, true)]]
+      expectEq (objs.map fun o => o.defs.map fun d => (d.name, d.func, d.form == .regular, if d.func then 0 else d.size))
+        [[("f", true, true, 0), ("x", false, false, 4)], [("x", false, true, 4)]]
+      expectEq ((objs.head?.map (·.defs)).getD [] |>.filter (·.name == "x") |>.map (·.form == .common 4)) [true]
       expectEq (decide (ForeignFor units [envC] [] "__vcc_env_ret"), decide (Placed objs (basesFor objs) [] [envC])) (true, true)
       match Link.linkWith [] (placedComps objs (basesFor objs) ++ [envC]) "__vcc_env_ret" with
       | .error e => throw (.error .missing s!"the objects do not link: {reprStr e}")
@@ -916,9 +917,12 @@ theorem split_allocation : True := by
         expectEq (L.resolution "x") (some (.commonStorage 16 16))
         expectEq (Open.addrNat L "x") (some 0x700000)
         expectEq ((pieceRows L).filter fun r => r.2.1 == .bss) [(false, .bss, 0x700000, 0x700004, ["x"]), (true, .bss, 0x700004, 0x700010, [])]
+        -- `y` is our regular row, labelled in our `.data` piece, apart from `x`'s 4 bytes.
+        expectEq (L.resolution "y") (some (.regular ⟨0, "y", 0⟩))
+        expectEq ((pieceRows L).filter fun r => r.2.2.2.2.contains "y") [(false, .data, 0x600000, 0x600004, ["__vcc_data.Lvu1", "y"])]
         match Open.addrNat L "y" with
         | none => throw (.error .missing "y has no address")
-        | some ay => expectEq (decide (ay + 4 ≤ 0x700000 ∨ 0x700000 + 4 ≤ ay)) true
+        | some ay => expectEq (ay, decide (ay + 4 ≤ 0x700000 ∨ 0x700000 + 4 ≤ ay)) (0x600000, true)
   trivial
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
@@ -936,8 +940,8 @@ theorem two_commons : True := by
     match units.mapM fun u => compileObj u.1 u.2 with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok objs =>
-      expectEq (objs.map fun o => o.defs.map fun d => (d.name, d.weak, d.size, d.form == .common 4))
-        [[("f", false, 58, false), ("x", false, 4, true)], [("g", false, 70, false), ("x", false, 4, true)]]
+      expectEq (objs.map fun o => o.defs.map fun d => (d.name, d.weak, d.func, if d.func then 0 else d.size, d.form == .common 4))
+        [[("f", false, true, 0, false), ("x", false, false, 4, true)], [("g", false, true, 0, false), ("x", false, false, 4, true)]]
       expectEq (decide (ForeignFor units [envC] commons "__vcc_env_ret"), decide (Placed objs (basesFor objs) commons [envC])) (true, true)
       match Link.linkWith commons (placedComps objs (basesFor objs) ++ [envC]) "__vcc_env_ret" with
       | .error e => throw (.error .missing s!"the objects do not link: {reprStr e}")

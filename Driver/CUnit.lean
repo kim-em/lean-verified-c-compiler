@@ -736,8 +736,11 @@ profile). The statements read `Open.ifaceOf` of the resolved source
 definition overrides (`Main.overriddenCommons`) made declarations. The
 two agree here by two facts. First, the linked-image check refuses a
 foreign regular definition of a name of our commons
-(`ImageCommons.overrideProblems`, `CommonEvidence.notOverridden`), so
-for an accepted image no common is overridden and `srcAt` is `srcJ`.
+(`ImageCommons.overrideProblems`, `CommonEvidence.notOverridden`). Those
+names are the compiled units' common requests, which correspond, unit by
+unit and name by name, to the source's common definitions
+(`Links.Setting.contribs_perm`), so for an accepted image
+`Main.overriddenCommons` is empty and `srcAt` is `srcJ`.
 Second, `Open.ifaceOf` reads the units, the target and the retained
 names, never a unit's profile, so `srcJ`'s recorded profiles and the
 `Profile.base` given here yield the same interface. -/

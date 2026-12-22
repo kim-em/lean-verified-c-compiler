@@ -411,13 +411,16 @@ GCC 10). Test: `tests/intake/reject/const-common.c`.
 
 **Refused by the linked-image check: a foreign override of a common of
 ours** (#1077, `ImageCommons.overrideProblems`, reported as
-`commonProvider`). A link in which a foreign object (a library, or an
-object `lean-cc` did not compile) strongly defines a name one of our
-units leaves common is refused: the statements read the source as the
-link resolves it (`Main.srcAt`), in which such a common is a
-declaration, and the interface the driver passes is that of the units
-with no common overridden. Computing the overridden set from the
-checked link would lift the limit. WinQuake, built as the tracker
+`commonProvider`). A link whose model resolves a name one of our units
+leaves common to a regular definition in a foreign component the link
+selects (an object `lean-cc` did not compile, or an archive member the
+link extracts) is refused. A library member the link does not select
+takes no part, and shared objects fall under the dynamic restrictions.
+The statements read the source as the link resolves it (`Main.srcAt`),
+in which such a common is a declaration, and the interface the driver
+passes is that of the units with no common overridden. Lifting the
+limit needs both the C-link gate and the interface to read the
+overridden set computed from the checked link. WinQuake, built as the tracker
 builds it, has none: no global definition in glibc 2.34's libc, libm or
 startup objects of any of its 608 common names.
 
