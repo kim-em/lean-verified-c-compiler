@@ -9,7 +9,9 @@
 # clears tests/out, so to keep the logs of several areas, name them in one
 # --only list. A PR's gate runs the areas its change touches
 # (decision 57:b; the PR brief's TEST RULE); the full run, about 2.5 h
-# under load, is for main.
+# under load, is for main. Hosted CI on pushes to main runs only a
+# smoke subset (.github/workflows/ci.yml, ledger 200); nightly.yml's long
+# job runs every area (docs/TESTING.md, *CI*).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The areas, in the order each first appears in this file, with what each
@@ -34,7 +36,7 @@ area_list=(
   "debug: lean-cc -g (tests/debug/run.sh): levels and versions against gcc's, the modifiers' verdicts, the records' replay, backtrace() and gdb by line"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
-  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
+  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container and Lake restore blocks that ci.yml and nightly.yml share"
   "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243), its lazy link refused and its -z now link passed by --check-image (#244)"
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
@@ -4347,7 +4349,7 @@ if area build-systems; then
 # --- Real builds with CC=lean-cc (milestone 5; tests/build-systems/run.sh):
 #     the Autoconf, CMake and Meson toy projects, configured, built and
 #     tested, and the pinned real projects when their cache is present
-#     (BUILD_SYSTEMS_REQUIRE, set by CI and the nightly job, makes a part
+#     (BUILD_SYSTEMS_REQUIRE, set by the nightly long job, makes a part
 #     that cannot run a failure). The harness pins CMake's generator, so
 #     it runs here with CMAKE_GENERATOR=Ninja, which must not change it
 #     (PR 50's first review). Then its self-tests (selftest.sh).
@@ -8102,6 +8104,9 @@ cat > "$out/same-setup.py" <<'PY'
 import sys
 B = b"    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
 E = b"    # <<< The pinned container (end)."
+# Other markers (the Lake restore's), given as the third and fourth arguments.
+if len(sys.argv) > 3:
+    B, E = sys.argv[3].encode(), sys.argv[4].encode()
 def block(path):
     lines = open(path, "rb").read().split(b"\n")
     b = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == B]
@@ -8138,6 +8143,24 @@ for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
     else fail "workflows: the edit '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
   elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the same edit '$both' to both files the blocks still match"
   else fail "workflows: the edit '$both' to both: exit $wf_rc, '$wf_out'"; fi
+done
+# nightly.yml's long restores CI's Lake cache read only, with ci.yml's
+# Lake restore step: the marked blocks are the same bytes (same-setup.py,
+# with the Lake restore's markers). The check fails when nightly's block
+# alone differs (a changed key, one line's CRLF ending).
+lb="      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
+le="      # <<< The Lake restore (end)."
+wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$root/.github/workflows/nightly.yml" "$lb" "$le" 2>&1) || wf_rc=$?
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: the Lake restore blocks of ci.yml and nightly.yml are the same bytes"
+else fail "workflows: the Lake restore blocks (exit $wf_rc): $wf_out"; fi
+lopen='^      # >>> The Lake restore'; lclose='^      # <<< The Lake restore'
+for edit in "/$lopen/,/$lclose/s/b70dd3c4c010/000000000000/" "/$lopen/,/$lclose/{/path: .lake/s/\$/\\r/;}"; do
+  sed -e "$edit" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml"
+  wf_rc=0; wf_out=""
+  if cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml"; then wf_rc=2; wf_out="the edit changed nothing"
+  else wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$out/nightly-edited.yml" "$lb" "$le" 2>&1) || wf_rc=$?; fi
+  if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"the marked blocks differ"* ]]; then pass "workflows: the Lake restore edit '$edit' to nightly.yml is caught"
+  else fail "workflows: the Lake restore edit '$edit': exit $wf_rc, '$wf_out'"; fi
 done
 fi # workflows
 

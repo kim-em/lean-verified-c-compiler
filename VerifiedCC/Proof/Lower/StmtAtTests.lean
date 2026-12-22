@@ -127,13 +127,13 @@ example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i v k a stk m K
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true ps (.ret v k a stk m)) (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
     MatchedAt (exprMatchAt true us) ps us true E log (.ret v k a stk m) l t' :=
-  ret_step hS.units hS.rets (exprMatch_resumesInt us) hms hinv h
+  ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv h
 
 /-- The environment's step at `true`, from the setting. -/
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i stk m stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true ps (.wait stk m))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true E log (.wait stk m) l t' :=
-  wait_step hS.units hS.lower hS.defs (exprMatch_resumesExt us) hms hinv h
+  wait_step hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv h
 
 /-- The zero initialisations at `true`, from the setting alone. -/
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E : C.EnvSpec} : ZeroHAt true ps us E :=

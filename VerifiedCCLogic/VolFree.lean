@@ -88,6 +88,17 @@ theorem qtNoVol_quals : ∀ {t : QualType}, qtNoVol t = true → t.quals.volatil
   | .mk (.atomic _ _ _) _ _, h | .mk .nullptr _ _, h => by
     simp only [qtNoVol, Bool.not_eq_eq_eq_not, Bool.not_true] at h; exact h
 
+/-- A type with no volatile qualifier at any array depth passes none to
+its innermost elements (`arrayQuals`). -/
+theorem qtNoVol_arrayQuals : ∀ {t : QualType}, qtNoVol t = true →
+    (arrayQuals t).volatile = false
+  | .mk (.array e _) q _, h => by
+    simp only [qtNoVol, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at h
+    simp only [arrayQuals, Quals.union, qtNoVol_arrayQuals h.2, h.1, Bool.or_self]
+  | .mk (.void) _ _, h | .mk (.int _) _ _, h | .mk (.enum _) _ _, h | .mk (.float _) _ _, h
+  | .mk (.complex _) _ _, h | .mk (.pointer _) _ _, h | .mk (.function _) _ _, h | .mk (.composite _) _ _, h
+  | .mk (.atomic _ _ _) _ _, h | .mk .nullptr _ _, h => by simpa [qtNoVol, arrayQuals] using h
+
 section
 variable {O : ObjType}
 
