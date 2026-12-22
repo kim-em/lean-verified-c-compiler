@@ -283,7 +283,7 @@ def stored (v : Int) : Mem :=
   | none => m0
 
 theorem bound_init (v : Int) : m0.Initialise (.int 8 false) 8 (.blk 0 0 .whole) (.int v) 0 0 (stored v) :=
-  .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl rfl
+  .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl rfl
 
 /-- A positive size, 3, is stored in the bound. -/
 theorem vla_bound_stores (E : EnvSpec) (k : Cont) (stk : List Frame) :
@@ -830,7 +830,7 @@ theorem vla_return_reads_then_frees (E : EnvSpec) (e e' : RExpr) (c : ExprCont) 
       (.localVar rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (loadE (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
-        (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _))) rfl
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _))) rfl
           (.int (ints := [7, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [7, 0, 0, 0]) rfl)) (by simp))),
     .retV (fun h => by cases h),
     .retInternal (by simp [Passable, Val.Indet]) hp, rfl, rfl⟩
@@ -927,7 +927,7 @@ theorem vla_goto_back_reevaluates (E : EnvSpec) (stk : List Frame) :
     .vlaBoundV (kb := .ulong) (by decide) rfl (by decide) rfl (by
       have : convInt LV.target .ulong 2 = 2 := by decide
       rw [this]
-      exact .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl rfl),
+      exact .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl rfl),
     .vlaAllocS,
     .vlaAllocV (lv := lvA) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable _ 8 16 _ rfl hsb (by decide) (by decide) (by decide)),
     _, rfl, rfl, rfl⟩
@@ -1044,12 +1044,12 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (loadE (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-        (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
           (.int (ints := [2, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [2, 0, 0, 0]) rfl)) (by simp))),
     .vlaBoundV (kb := .ulong) (by decide) rfl (by decide) rfl (by
       have : convInt LV.target .ulong 2 = 2 := by decide
       rw [this]
-      exact .mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl rfl),
+      exact .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl rfl),
     .nullSeq, .vlaAllocS,
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here) (.unfold (n := .arith .mul (.unsigned 64) cB fourE false) (ty := ulongTy) (cat := .rvalue) (loc := default) (es := [cB, fourE]) rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.unfold (n := .conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false []) (ty := ulongTy)
@@ -1057,7 +1057,7 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.localVar rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here))
       (loadE (c := .int 8 false) (al := 8) (b := 1) (off := 0) rfl rfl
-        (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
           (.int (ints := [2, 0, 0, 0, 0, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [2, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp))),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) .intConst,
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here) (.arith rfl (noConflict_right_nil _) rfl),
@@ -1137,7 +1137,7 @@ theorem vla_sizeof_saved_bound (E : EnvSpec) (k : Cont) (stk : List Frame) :
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) (.localVar rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (loadE (c := .int 8 false) (al := 8) (b := 1) (off := 0) rfl rfl
-        (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
           (.int (ints := [3, 0, 0, 0, 0, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [3, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp))),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 1) rfl .here))) .intConst,
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here))
@@ -1229,12 +1229,12 @@ def mRows : Mem := (Mem.empty.alloc 48 16 (LV.declTy 0 rows43Ty) (.object true) 
 theorem vm_ptr_add_scaled :
     Red ctxV (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 2) [], .val (.int 12) []])
       mRows (.val (.ptr (.blk 0 24 .whole)) []) mRows :=
-  .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl .whole rfl (by decide) (by decide) (by decide))
+  .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide))
 
 theorem vm_ptr_sub_scaled :
     Red ctxV (.op (.vmPtrAdd ptrE ptrE sizeE true) intTy [.val (.ptr (.blk 0 36 .whole)) [], .val (.int 1) [], .val (.int 12) []])
       mRows (.val (.ptr (.blk 0 24 .whole)) []) mRows :=
-  .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl .whole rfl (by decide) (by decide) (by decide))
+  .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- `p + 4` with rows of 12 bytes is one past the end of the 48-byte
 object: defined (C17 6.5.6p8); only its decay or an access through it is
@@ -1242,7 +1242,7 @@ not (`vla_rows_one_past_no_step`). -/
 theorem vm_ptr_add_one_past :
     Red ctxV (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 4) [], .val (.int 12) []])
       mRows (.val (.ptr (.blk 0 48 .whole)) []) mRows :=
-  .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl .whole rfl (by decide) (by decide) (by decide))
+  .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- `p + 5` with rows of 12 bytes is 60 bytes into an object of 48: in the
 slice, with no step, so undefined (C17 6.5.6p8). -/
@@ -1290,7 +1290,7 @@ theorem vm_ptr_add_stride_after_operand :
         .val (.int 12) rBound]) mRows (.val (.ptr (.blk 0 12 .whole)) (wBound ++ [] ++ rBound)) mRows ∧
       Red ctxV (.op (.vmPtrDiff ptrE ptrE sizeE) (.mk (.int .long) {} none) [.val (.ptr (.blk 0 12 .whole)) wBound, .val (.ptr (.blk 0 0 .whole)) [],
         .val (.int 12) rBound]) mRows (.val (.int 1) (wBound ++ [] ++ rBound)) mRows :=
-  ⟨.vmPtrAdd (noConflict_right_nil _) (by exact .blk rfl rfl .whole rfl (by decide) (by decide) (by decide)),
+  ⟨.vmPtrAdd (noConflict_right_nil _) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_right_nil _) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
      (by decide) rfl (by decide) (fun _ _ ha hb => by cases ha; cases hb; trivial)⟩
 
@@ -1353,15 +1353,15 @@ theorem vla_std_example :
         .val (.int 12) []]) mEx (.val (.int 1) []) mEx ∧
       Red ctxV (.op (.conv .lvalue a12E false false []) intTy [.loc (.blk 1 20 .whole) []]) mEx
         (.val (.int 99) ([] ++ [⟨false, 1, 20, 4, false, false, lvRepr a12E, touchKind (.int 4 true) a12E⟩])) mEx :=
-  ⟨.vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl .whole rfl (by decide) (by decide) (by decide)),
+  ⟨.vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .assign (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_empty _ (by simp))
-     (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
      (by simp [WriteClash]),
    .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
      (by decide) rfl (by decide)
      (fun _ _ ha hb => by cases ha; cases hb; exact ⟨fun x y hx hy => Option.some.inj (hx.symm.trans hy), trivial⟩),
    loadE (c := .int 4 true) (al := 4) (b := 1) (off := 20) rfl rfl
-     (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
+     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
        (.int (ints := [99, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [99, 0, 0, 0]) rfl)) (by simp))⟩
 
 /-- The address of `(*p)[2]` in that example, from `p`'s new value, in
@@ -1383,8 +1383,8 @@ theorem vla_std_example_row :
         (.val (.ptr (.blk 1 20 .whole)) []) (mRowsB.commitAdd (.blk 1 12 .whole) ((if false then -2 else 2) * 4)) :=
   ⟨.deref, rfl,
    .arrayDecay (n := 12) (al := 4) rfl
-     (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))),
-   .ptrAdd (noConflict_empty _ (by simp)) (.blk rfl rfl .whole rfl (by decide) (by decide) (by decide))⟩
+     (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))),
+   .ptrAdd (noConflict_empty _ (by simp)) (.blk rfl rfl rfl (by decide) (by decide) (by decide))⟩
 
 /-- The example's writeback of `p += 1`: `p` (an object of type `int
 (*)[n]`, block 2, after `a` in `mRowsB`) holds `a` (offset 0 of block 1);
@@ -1406,12 +1406,12 @@ theorem vla_std_example_writeback :
       Red ctxV (.op (.vmPtrDiff rowPE rowPE sizeE) longTy [.val (.ptr (.blk 1 12 .whole)) [], .val (.ptr (.blk 1 0 .whole)) [],
         .val (.int 12) []]) m₂ (.val (.int 1) []) m₂ :=
   ⟨_, _, _,
-   .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl .whole rfl (by decide) (by decide) (by decide)),
+   .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .assign (f₁ := []) (f₂ := []) (c := .ptr) (al := 8) rfl rfl (noConflict_empty _ (by simp))
-     (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
      (by simp [WriteClash]),
    loadE (c := .ptr) (al := 8) (b := 2) (off := 0) rfl rfl
-     (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
+     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
        (.ptrWhole rfl)) (by simp)),
    .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
      (by decide) rfl (by decide)
@@ -1853,7 +1853,7 @@ theorem vla_decay_ok (fp : Footprint) (ty : QualType) :
     Red ctxV (.op (.conv .arrayDecay (.mk (.intConst 0) vlaTy .lvalue default) false false []) ty
         [.loc (.blk 1 0 .whole) fp]) mAp (.val (.ptr (.blk 1 0 .whole)) fp) mAp :=
   .arrayDecay (n := 8) (al := 4) rfl
-    (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _)))
+    (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _)))
 
 theorem vla_decay_short_no_step (fp : Footprint) (ty : QualType) (r : RExpr) (m' : Mem) :
     ¬ Red ctxV (.op (.conv .arrayDecay (.mk (.intConst 0) vlaTy .lvalue default) false false []) ty
@@ -2160,7 +2160,7 @@ theorem vla_sizeof_deref_live (E : EnvSpec) (k : Cont) (stk : List Frame) (fp : 
     (SemTestsVolatile.noConflict_le1 _ (by simpa [atDecay, RExpr.touched, touchedList] using hfp))
     (.of_plug rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
     (.arrayDecay (n := 12) (al := 4) rfl
-      (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _)))),
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _)))),
     (sizeof_deref_tail (hfp := hfp) ..)⟩
 
 /-- `m1` with `p` (block 2, 8 bytes, of type `int (*)[n]`). -/
@@ -2188,18 +2188,18 @@ theorem vla_sizeof_deref_from_load (E : EnvSpec) (k : Cont) (stk : List Frame) :
       TailOk log E k stk m₂ (.blk 1 0 .whole) rdP :=
   ⟨_, _,
    .assign (f₁ := []) (f₂ := []) (c := .ptr) (al := 8) rfl rfl (noConflict_empty _ (by simp))
-     (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
      (by simp [WriteClash]),
    .exprStep (SemTestsVolatile.noConflict_le1 _ (by simp [atLoad, RExpr.touched, touchedList]))
      (.of_plug rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))))
      (loadE (c := .ptr) (al := 8) (b := 2) (off := 0) rfl rfl
-       (.ofLoad (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
+       (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
          (.ptrWhole rfl)) (by simp))),
    (sizeof_deref_step (hfp := by simp [rdP]) ..),
    .exprStep (SemTestsVolatile.noConflict_le1 _ (by simp [atDecay, rdP, RExpr.touched, touchedList]))
      (.of_plug rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
      (.arrayDecay (n := 12) (al := 4) rfl
-       (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _)))),
+       (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _)))),
    (sizeof_deref_tail (hfp := by simp [rdP]) ..)⟩
 
 /-- The decay of `*p` at the location `q` in `m` with no step reaches
@@ -2289,7 +2289,7 @@ theorem vla_sizeof_deref_inner_one_past (E : EnvSpec) (k : Cont) (stk : List Fra
     (SemTestsVolatile.noConflict_le1 _ (by simpa [atDecay, RExpr.touched, touchedList] using hfp))
     (.of_plug rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
     (.arrayDecay (n := 12) (al := 4) rfl
-      (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide)))),
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide)))),
     (sizeof_deref_tail (hfp := hfp) ..)⟩
 
 /-- `char a[2]`: block 1, 2 bytes. -/
@@ -2702,8 +2702,8 @@ theorem vm_rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
       m₂.blocks 1 = some blk ∧ Mem.getBytes blk 0 8 = stP.bytes := by
   have h₁ : Red SemTests.ctxA (SemTestsMemcpy.mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 8) mPQ
       (.val (.ptr (.blk 1 0 .whole)) []) (SemTestsMemcpy.copied mPQ 0 0 8) :=
-    .memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
-      (.blk rfl rfl .whole rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
+    .memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
   have h₂ : Red SemTests.ctxA (.pend stP (.val (.int 0) [])) (SemTestsMemcpy.copied mPQ 0 0 8)
       (.val (.int 0) []) _ :=
     .pendFire (blk := Mem.setBytes (pqBlk (fun _ => .int 0)) 0 (Mem.getBytes (pqBlk SemTestsMemcpy.srcBytes) 0 8)) rfl rfl
@@ -2992,7 +2992,7 @@ def wN : Touch := ⟨true, 0, 0, 4, false, false, false, .plain⟩
 theorem resolveN {m : Mem} {blk : Block} (hb : m.blocks 0 = some blk) (hl : blk.alive = true)
     (ho : blk.isObject = true) (hs : blk.size = 4) (ha : blk.align = 4) :
     m.Resolve (.blk 0 0 .whole) 4 4 0 0 :=
-  .blk hb hl .whole ho (by simp [hs]) (SemTestsCompoundCall.aligned_of _ _ _ 0 4 hb (by simp [ha]) (by decide))
+  .blk hb hl ho (by simp [hs]) (SemTestsCompoundCall.aligned_of _ _ _ 0 4 hb (by simp [ha]) (by decide))
 
 /-- `n++` with `n` holding `v`: the old value, `n` holding `v + 1`. -/
 def incMem (v : Int) : Mem := ((mInt v).commit (.blk 0 0 .whole) true).update 0 (Mem.setBytes (nBlk v) 0 ((bytesOfInt 4 (v + 1)).map .int))
@@ -3052,7 +3052,7 @@ theorem ne_null {X : Ctx} (m : Mem) (b : BlockId) (blk : Block) (hb : m.blocks b
     Red X (.op (neNull a) intTy [.val (.ptr (.blk b 0 .whole)) f, .val (.ptr (.addr 0)) []]) m
       (.val (.int 1) (f ++ [])) (m.observe (.blk b 0 .whole) (.addr 0) false) :=
   .ptrEq (r := false) (.inr rfl) (noConflict_nil_right f)
-    (.unknownNe ⟨blk, hb, ha⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, Mem.norm, hb, ha, hn]))
+    (.unknownNe ⟨blk, hb, ha⟩ trivial (fun _ _ _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, Mem.norm, hb, ha, hn]))
       (not_mayAlias_null m b blk hb))
 
 /-- `nullE`, from its source: the constant 0 converted to a null pointer. -/
@@ -3270,7 +3270,7 @@ theorem alive_revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) {b : BlockId
   | dead hr _ ih =>
     cases hr with
     | known => exact ih hb ha
-    | @fresh b' _ _ _ hb' hd _ _ =>
+    | @fresh b' _ _ _ _ hb' hd _ _ =>
       by_cases hbb : b = b'
       · subst hbb; cases hb.symm.trans hb'; simp [ha] at hd
       · exact ih (by simp [Mem.update, hbb, hb]) ha
@@ -3438,7 +3438,7 @@ def uM : Mem := mem1 (uBlkI 0)
 theorem resolveU {m : Mem} {blk : Block} {sz al : Nat} (hb : m.blocks 0 = some blk) (hl : blk.alive = true)
     (ho : blk.isObject = true) (hs : blk.size = 4) (ha : blk.align = 4) (hsz : sz ≤ 4) (hal : al ∣ 4) :
     m.Resolve (.blk 0 0 .whole) sz al 0 0 :=
-  .blk hb hl .whole ho (by simp [hs]; omega) (SemTestsCompoundCall.aligned_of _ _ _ 0 al hb (by simp [ha]; exact hal) (by simp))
+  .blk hb hl ho (by simp [hs]; omega) (SemTestsCompoundCall.aligned_of _ _ _ 0 al hb (by simp [ha]; exact hal) (by simp))
 
 theorem u_loc (m : Mem) : Red XU (.src uV) m (.loc (.blk 0 0 .whole) []) m := .localVar rfl
 
@@ -3481,8 +3481,8 @@ theorem arm_flag0 (E : EnvSpec) (log : List Event) (stk : List Frame) :
     refine Silent.red (by decide) (.kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (u_loc _) ?_
     refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl
       (.member (mb := { name := some "i", type := intTy, offset := 0, align := 4 }) (sz := 4) rfl rfl
-        (.blk (off := 0) rfl .whole rfl rfl (by decide) (by decide) (by decide)) (by decide)
-        (.blk (k := 0) (off := 0) .whole rfl rfl rfl (by decide) (by decide) (by decide))) ?_
+        (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+        (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))) ?_
     refine Silent.red (by decide) .here rfl
       (.compoundRead rfl rfl rfl rfl rfl
         (by rintro (⟨_, _, _, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, _, _, _, hp, _⟩) <;> cases hp)
@@ -3496,8 +3496,8 @@ theorem arm_flag0 (E : EnvSpec) (log : List Event) (stk : List Frame) :
       rfl (u_loc _) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl
       (.member (mb := { name := some "s", type := shortTy, offset := 0, align := 2 }) (sz := 4) rfl rfl
-        (.blk (off := 0) rfl .whole rfl rfl (by decide) (by decide) (by decide)) (by decide)
-        (.blk (k := 0) (off := 0) .whole rfl rfl rfl (by decide) (by decide) (by decide))) ?_
+        (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+        (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 1) rfl <| .kid (i := 0) rfl .here)
       rfl .intConst ?_
@@ -3551,8 +3551,8 @@ theorem arm_flag1 (E : EnvSpec) (log : List Event) (stk : List Frame) :
     refine Silent.red (by decide) (.kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (u_loc _) ?_
     refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl
       (.member (mb := { name := some "i", type := intTy, offset := 0, align := 4 }) (sz := 4) rfl rfl
-        (.blk (off := 0) rfl .whole rfl rfl (by decide) (by decide) (by decide)) (by decide)
-        (.blk (k := 0) (off := 0) .whole rfl rfl rfl (by decide) (by decide) (by decide))) ?_
+        (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+        (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))) ?_
     refine Silent.red (by decide) .here rfl
       (.compoundRead rfl rfl rfl rfl rfl
         (by rintro (⟨_, _, _, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, _, _, _, hp, _⟩) <;> cases hp)
@@ -3566,8 +3566,8 @@ theorem arm_flag1 (E : EnvSpec) (log : List Event) (stk : List Frame) :
       rfl (u_loc _) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl
       (.member (mb := { name := some "s", type := shortTy, offset := 0, align := 2 }) (sz := 4) rfl rfl
-        (.blk (off := 0) rfl .whole rfl rfl (by decide) (by decide) (by decide)) (by decide)
-        (.blk (k := 0) (off := 0) .whole rfl rfl rfl (by decide) (by decide) (by decide))) ?_
+        (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+        (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
     refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 1) rfl <| .kid (i := 0) rfl .here)
       rfl .intConst ?_
