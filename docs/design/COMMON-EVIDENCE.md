@@ -264,18 +264,18 @@ The map's *As-needed library included to satisfy reference by file
 sure that it holds no archive member: an archive member printed after
 that table could not be told from one of its entries, and such a member,
 a selected static input, would be missing from the witness. So each of
-its entries must name an x86-64 `ET_DYN` file. An
-entry names the file of its path when that path can be read (and then
-the file must be a shared object). GNU ld prints a library there by its
-`DT_SONAME`, or else its file name, with no directory (`libc.so.6`,
-under `--as-needed`, which Ubuntu's GCC passes by default). An entry
-with no `/` whose path cannot be read names the one shared object among
-the `LOAD` rows' files whose file name it is (rows of one path are one
-file), and must not also read as a member of a loaded archive. No such
-file, several, or a reading as a member is refused
-(`commonInputUnknown`). A library whose `DT_SONAME` is not the file name
-of its `LOAD` row is refused too: `-lz` gives the row `LOAD …/libz.so`
-and the entry `libz.so.1`.
+its entries must name an x86-64 `ET_DYN` file. An entry whose path
+(read against the link's directory) is a readable x86-64 `ET_DYN` file
+is accepted. GNU ld prints a library there by its `DT_SONAME`, a bare
+name (`libc.so.6`, under `--as-needed`, which Ubuntu's GCC passes by
+default), or with no `DT_SONAME` by the name it was given. Otherwise an
+entry with no `/` is accepted when exactly one path among the `LOAD`
+rows' shared objects has it as its file name (rows of one path count
+once, as GNU ld repeats a library it loads twice) and the entry reads as
+no member of a loaded archive. No such path, several, or a reading as a
+member is refused (`commonInputUnknown`). A library whose `DT_SONAME`
+is not the file name of its `LOAD` row is refused too: `-lz` gives the
+row `LOAD …/libz.so` and the entry `libz.so.1`.
 
 `LOAD` rows naming a shared object (`ET_DYN`) are recorded in `loads`,
 for diagnostics only: GNU ld opens files it does not select (a saved

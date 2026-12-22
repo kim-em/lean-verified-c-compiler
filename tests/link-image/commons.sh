@@ -317,11 +317,16 @@ done
 # an as-needed table naming the library by its bare SONAME (libc.so.6),
 # its file being a LOAD row of the same file name.
 for pie in -no-pie -pie; do
-  gcc $pie -Wl,--as-needed -Wl,-z,now -Wl,--emit-relocs -Wl,-Map=r17n$pie.map hmain.o a.o -o r17n$pie 2> r17n.log
-  if grep -qx 'As-needed library included to satisfy reference by file (symbol)' r17n$pie.map \
-     && grep -qE '^libc\.so\.6 ' r17n$pie.map && grep -qE '^LOAD (.*/)?libc\.so\.6$' r17n$pie.map; then
+  if ! gcc $pie -Wl,--as-needed -Wl,-z,now -Wl,--emit-relocs -Wl,-Map=r17n$pie.map hmain.o a.o -o r17n$pie 2> r17n.log; then
+    fail "17. the --as-needed link ($pie): $(head -c 300 r17n.log)"; continue
+  fi
+  # The as-needed table's entries, from its heading to the next blank line
+  # after the first entry.
+  asn=$(awk '/^As-needed library included to satisfy reference by file \(symbol\)$/ { t = 1; next }
+             t && /^$/ { if (seen) exit; next } t { seen = 1; print }' r17n$pie.map)
+  if printf '%s\n' "$asn" | has -E '^libc\.so\.6 ' && [ "$(grep -cE '^LOAD (.*/)?libc\.so\.6$' r17n$pie.map)" = 1 ]; then
     ck "17. a hosted link with --as-needed ($pie): its bare-SONAME as-needed entry is its LOAD row's file, accepted" 0 "needed [libc.so.6]" $(ev r17n$pie --unit=$A --print-witness)
-  else fail "17. the --as-needed link ($pie): its map has no as-needed entry libc.so.6 with a LOAD row of that file name: $(head -c 300 r17n.log)"; fi
+  else fail "17. the --as-needed link ($pie): its map has no as-needed entry libc.so.6 with one LOAD row of that file name"; fi
 done
 grep -q 'libgcc_s' r17-no-pie.map && ! readelf -dW r17-no-pie | has libgcc_s \
   && pass "17. the hosted map loads libgcc_s, which DT_NEEDED does not name" || skip "17. this host's hosted map has no libgcc_s LOAD row"
