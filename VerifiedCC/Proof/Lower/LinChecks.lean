@@ -768,15 +768,25 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .unary (op := op) h _, ht => by
     have := lowR_ok h (by cases op <;> typed_op ht)
     simp_all
-  | _, _, _, _, _, _, .builtin h hb, ht => by
-    have := lowR_ok h (by typed_op ht)
+  | _, _, _, _, _, _, .builtin (b := b) h hb, ht => by
+    have hnv : b ≠ .vaStart ∧ b ≠ .vaEnd := by
+      constructor <;> rintro rfl <;> simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hb
+    have := lowR_ok h (by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩
+      · rw [node'_bit hnv] at h'; simp only [Bool.and_eq_true] at h'; exact h'.1
+      · simp +decide [Typed.nodeF] at h')
     have hs := slotsLt_bitExpr hb (by simpa using this.2)
     simp_all
-  -- `Typed` refuses `va_start` and `va_end` (`bitBuiltinOk`), and must
-  -- while selection refuses their instructions (`scaleOkB`).
-  | _, _, _, _, _, _, .vaStart _, ht | _, _, _, _, _, _, .vaEnd _, ht => by
-    exfalso
-    rcases expr_node ht with h' | ⟨rfl, h'⟩ <;> simp [Typed.node', Typed.nodeF, Typed.bitBuiltinOk] at h'
+  | _, _, _, _, _, _, .vaStart h, ht | _, _, _, _, _, _, .vaEnd h, ht => by
+    have := lowR_ok h (by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩ <;>
+        simp +decide [Typed.node', Typed.nodeF, Bool.and_eq_true] at h' <;> exact h'.1.1)
+    refine ⟨fun st hs => ?_, by simp [ROk]⟩
+    rcases List.mem_append.1 hs with hs | hs
+    · exact this.1 st hs
+    · simp only [List.mem_singleton] at hs; subst hs
+      have h2 := this.2
+      simp_all [Lc.Stmt.Every, IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
   | _, _, _, _, _, _, .unreachable, ht => by simp_all
   | _, _, _, _, _, _, .trap, ht => ⟨fun st hst => by simp at hst; subst hst; trivial, fun _ h => by cases h⟩
   | _, _, _, _, _, _, .logNot h hc, ht => by
@@ -1337,7 +1347,7 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
     cases i with
     | op i => exact this.1.2.1 s hs
     | alloc _ | free _ => simp [instSlots] at hs
-    | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
+    | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
   · cases hb : b.term with
     | jump e =>
       rw [hb] at ht hs; simp only [TermEvery] at ht
@@ -1419,7 +1429,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       cases i with
       | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
       | alloc _ | free _ => rfl
-      | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
+      | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with
       | branch c t f =>
@@ -1443,7 +1453,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       cases i with
       | op i => exact this.2
       | alloc _ | free _ => rfl
-      | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
+      | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with
       | ret v =>

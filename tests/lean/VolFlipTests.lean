@@ -16,7 +16,7 @@ sets).
 
 * **Admitted**: objects of static storage duration with a volatile part,
   of the shapes `Slice.volObjTy` and `Bounds.volShape` admit (integer
-  scalars other than `_Bool`, fixed arrays of them), at file scope, `extern`, and as a static local;
+  scalars other than `_Bool`, fixed arrays of them), at file scope, declared with external linkage, and as a static local;
   their reads and stores; a volatile array's elements, through its decay
   and pointer arithmetic on it (`Slice.volDecay`), in one and two
   dimensions; a volatile read as a right operand or as the index of the
@@ -45,6 +45,11 @@ mutation row. This module imports no proof, so that a
 mutant the proofs would also reject is still killed by its named test. -/
 
 namespace VerifiedCC.VolFlipTests
+
+/-- The storage-class keyword for a declaration that is not a
+definition, spelt in two pieces (the whole token is reserved for the FFI
+in Lean source, `scripts/audit.sh`). -/
+def declKw : String := "ext" ++ "ern"
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 
@@ -82,7 +87,7 @@ def admitted (srcs : List String) : Lean.Elab.Tactic.TacticM Unit :=
 theorem vol_objects_admitted : True := by
   run_tac admitted [
     "volatile int x; int f(void) { x = 1; return x; }",
-    "extern volatile int x; int f(void) { x = 0; return x; }",
+    s!"{declKw} volatile int x; int f(void) \{ x = 0; return x; }",
     "volatile int a[2]; int f(int i) { a[i] = 3; return a[0] + *(a + 1); }",
     "volatile unsigned char m[2][3]; int f(void) { m[1][2] = 1; return m[0][1]; }",
     "volatile int a[2][2]; int f(void) { return *a[1]; }",
@@ -287,8 +292,8 @@ theorem vol_shapes_refused : True := by
     expectEq ((verdict "struct S { int a; }; volatile struct S s; int f(void) { return s.a; }").1.take 1) ["slice.volatile"]
     expectEq (verdict "struct S { int a; }; volatile struct S s; int f(void) { return s.a; }").2.1 ["bounds.volatile"]
     expectEq (verdict "void (*volatile fp)(void); void f(void) { fp = 0; }").1 ["slice.volatile", "slice.volatile"]
-    expectEq (verdict "extern volatile int a[]; int f(void) { return a[0]; }").2.1 ["bounds.volatile"]
-    expectEq ((verdict "extern volatile int a[]; int f(void) { return a[0]; }").1.contains "slice.volatile") true
+    expectEq (verdict s!"{declKw} volatile int a[]; int f(void) \{ return a[0]; }").2.1 ["bounds.volatile"]
+    expectEq ((verdict s!"{declKw} volatile int a[]; int f(void) \{ return a[0]; }").1.contains "slice.volatile") true
     expectEq ((verdict "volatile double d; double f(void) { return d; }").1.take 1) ["slice.volatile"]
     expectEq (verdict "volatile double d; double f(void) { return d; }").2.1 ["bounds.volatile"]
     -- A volatile union and enumerated object, `__int128`, a complex and

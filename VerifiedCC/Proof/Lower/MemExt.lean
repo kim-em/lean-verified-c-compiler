@@ -34,6 +34,8 @@ def withExt (m : Mem) (d : String → Option (Nat × Ast.FunType × Bool)) : Mem
 @[simp] theorem withExt_extDefs (m : Mem) (d) : (m.withExt d).extDefs = d := rfl
 @[simp] theorem withExt_withExt (m : Mem) (d d') : (m.withExt d).withExt d' = m.withExt d' := rfl
 @[simp] theorem withExt_self (m : Mem) : m.withExt m.extDefs = m := rfl
+@[simp] theorem withAddrs_withExt (m : Mem) (f d) : (m.withAddrs f).withExt d = (m.withExt d).withAddrs f := rfl
+@[simp] theorem withAddrs_extDefs (m : Mem) (f) : (m.withAddrs f).extDefs = m.extDefs := rfl
 
 /-- `mC` and `mL` are equal but for `extDefs`. -/
 def MemEq (mC mL : Mem) : Prop := mC.withExt mL.extDefs = mL
@@ -49,6 +51,9 @@ theorem MemEq.eq_withExt {mC mL : Mem} (h : MemEq mC mL) : mC = mL.withExt mC.ex
 theorem MemEq.of_withExt (m : Mem) (d d') : MemEq (m.withExt d) (m.withExt d') := rfl
 
 theorem MemEq.blocks {mC mL : Mem} (h : MemEq mC mL) : mC.blocks = mL.blocks := by rw [← h]; rfl
+
+theorem MemEq.shapeAddrs {mC mL : Mem} (h : MemEq mC mL) (f) : mC.ShapeAddrs f ↔ mL.ShapeAddrs f := by
+  rw [← h]; exact Iff.rfl
 
 /-- The shared view has no `extDefs` (`Mem.sharedView`). -/
 theorem MemEq.sharedView {mC mL : Mem} (h : MemEq mC mL) : mC.sharedView = mL.sharedView := by rw [← h]; rfl
@@ -143,6 +148,12 @@ theorem ExposeClosure.ext {roots} {m m' : Mem} (h : ExposeClosure roots m m') :
   | step h1 _ ih =>
     cases h1 with
     | mk h1 h2 h3 h4 => exact .step (.mk h1 h2 h3 (h4.ext d)) ih
+
+theorem RevealShared.ext {m m' : Mem} (h : RevealShared m m') : RevealShared (m.withExt d) (m'.withExt d) := by
+  induction h with
+  | done h1 => exact .done h1
+  | step h1 h2 _ ih => exact .step h1 (h2.ext d) ih
+  | live h1 h2 h3 _ ih => exact .live h1 (by rw [norm_ext]; exact h2) (h3.ext d) ih
 
 theorem ReadOK.ext {m m' : Mem} {a v} (h : ReadOK m a v m') : ReadOK (m.withExt d) a v (m'.withExt d) := by
   obtain ⟨b, blk, base, m₁, h1, h2, h3, h4⟩ := h

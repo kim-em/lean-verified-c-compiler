@@ -775,7 +775,7 @@ def atomicComps : Array Composite :=
 -- into the atomic member, whose volatile member `C.VolPart` does not see
 -- either, so the refusal is the atomic member's (`enumOK`), not #979's.
 #guard (((Driver.CLinkCheck.problem
-    (commonsOf atomicComps (.mk (.composite 1) {} none)).units).getD "").splitOn "atomic type").length == 2
+    ((commonsOf atomicComps (.mk (.composite 1) {} none)).units.map (C.Profile.base, ·))).getD "").splitOn "atomic type").length == 2
 
 -- The link check refuses a common symbol named as one GNU ld assigns, and one
 -- with a weak alternate name in its unit, saying which.

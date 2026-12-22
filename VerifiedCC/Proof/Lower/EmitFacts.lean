@@ -274,12 +274,28 @@ theorem calleeCompat_indirect {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr}
 /-- The bounds of a call through a pointer to a function at its call type
 (`Slice.callType`): for a non-variadic prototyped type, the type's own
 (`calleeCompat_indirect`); for a variadic one (fn-ptr F3d), the
-per-class counts `Typed.callArity` asks. -/
+per-class counts `Typed.callArity` asks; for one without a prototype
+(fn-ptr F3e), the arguments' types, pointers (`Slice.unprotoIndirectOk`),
+at most `Slice.maxCallArgs` of them and none of class SSE. -/
 theorem indirect_callType_bounds {fty : FunType} {args : Array Ast.Expr}
     (hn : fty.params.length ≤ Slice.maxCallArgs) (hs : Slice.sseCount fty.params ≤ Slice.maxSseArgs)
-    (hp : fty.prototyped = true) (ha : Typed.callArity fty args = true) :
+    (hpro : fty.prototyped = true ∨ Slice.unprotoIndirectOk fty args = true) (ha : Typed.callArity fty args = true) :
     Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
       Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs := by
+  cases hp : fty.prototyped
+  · obtain ⟨-, hn₀, hsz, hpa⟩ := Slice.unprotoIndirectOk_facts (hpro.resolve_left (by simp [hp]))
+    rw [Slice.callType_params_unproto hp hn₀]
+    have hnone : ∀ a ∈ args.toList, Slice.sseTy a.ty = false := fun a h => by
+      obtain ⟨t, q, w, he, -⟩ := hpa a h
+      obtain ⟨n, ⟨c, qs, w'⟩, cat, l⟩ := a
+      simp only [Ast.Expr.ty, QualType.ty] at he
+      subst he
+      rfl
+    have h0 : Slice.sseCount (args.toList.map (·.ty)) = 0 := by
+      simp only [Slice.sseCount, List.length_eq_zero_iff, List.filter_eq_nil_iff, List.mem_map]
+      rintro _ ⟨a, ha', rfl⟩
+      simp [hnone a ha']
+    refine ⟨Nat.le_trans (List.length_filter_le _ _) (by simpa using hsz), by rw [h0]; exact Nat.zero_le _⟩
   cases hv : fty.variadic
   · rw [Slice.callType_of_not_variadic hv hp]
     exact ⟨Nat.le_trans (List.length_filter_le _ _) hn, hs⟩
@@ -469,7 +485,12 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case builtin =>
     intro fl b e ty c l n code w s v n₁ r _ _ hR hb ih ht hr
-    have := ih (by typed_op ht)
+    have hnv : b ≠ .vaStart ∧ b ≠ .vaEnd := by
+      constructor <;> rintro rfl <;> simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hb
+    have := ih (by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩
+      · rw [node'_bit hnv] at h'; simp only [Bool.and_eq_true] at h'; exact h'.1
+      · simp +decide [Typed.nodeF] at h')
       (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
     exact ⟨this.1.append (CodeGood.one ⟨esyms_bitExpr hb this.2.get, trivial⟩), RGood.temp⟩
   case overflow =>

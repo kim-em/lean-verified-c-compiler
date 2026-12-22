@@ -98,4 +98,33 @@ theorem inShapes_of_notComp {L : Linked} {u : Nat} {d : FunctionDecl} {body : Fu
       body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) := by
   simp [inShapes, retInMem_of_notComp hc]
 
+/-- An activation with no pending result temporary (`Act.outDest`)
+reads an external call's result as `OfAbiRet` does: the
+memory-result branch of `ExtRetVal` needs a temporary. -/
+theorem ExtRetVal.ofAbiRet_of_outDest {L : Linked} {m : Mem} {a : Act} {rt r m₂ v}
+    (ho : a.outDest = none) (h : ExtRetVal L m a rt r m₂ v) :
+    OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v := by
+  unfold ExtRetVal at h
+  split at h
+  · obtain ⟨-, _, _, _, _, _, _, _, _, hp, -⟩ := h
+    rw [ho] at hp; cases hp
+  · exact h
+
+/-- A result returned in registers (`retInMem` false) is read as
+`OfAbiRet` reads it. -/
+theorem extRetVal_iff_ofAbiRet {L : Linked} {m : Mem} {a : Act} {rt r m₂ v}
+    (hr : retInMem L.target (L.comps a.unit) rt.ty = false) :
+    ExtRetVal L m a rt r m₂ v ↔ OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v := by
+  unfold ExtRetVal; rw [if_neg (by rw [hr]; decide)]
+
+/-- Resetting an activation's absent result temporary changes nothing. -/
+theorem Act.outDest_none_eq {a : Act} (h : a.outDest = none) : { a with outDest := none } = a := by
+  cases a; cases h; rfl
+
+/-- A call whose result is no structure or union passes no result
+temporary (`CallStep.externalMem` needs `retInMem`). -/
+theorem retInMem_call_false {T : Target} {cs : Array Composite} {fty : FunType}
+    (h : ∀ c, fty.ret.ty ≠ .composite c) : retInMem T cs fty.ret.ty = false :=
+  retInMem_of_notComp h
+
 end VerifiedCC.C

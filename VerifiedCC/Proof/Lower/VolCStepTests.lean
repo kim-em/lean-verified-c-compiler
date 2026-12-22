@@ -109,6 +109,7 @@ theorem pAct_ok : Progress.ActOK LP pAct (mem 8 seven vI2) where
   defn := ⟨pFn.symbol, by simp [C.Linked.funDefIn, pUnit, pFn, pAct]⟩
   inj _ _ _ h := by cases h
   resDest := rfl
+  outDest := rfl
   vaLive b hb := by simp [Progress.vaBlocks, pAct] at hb
   vaLocal _ _ h := by cases h
 
