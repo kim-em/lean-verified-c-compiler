@@ -285,17 +285,16 @@ theorem stepOutN {L E log} {n : Int} {k a stk m l s'} (hs : CallerStack stk) (hT
     obtain rfl := (‹Mem.RevealShared _ _›).eq_of_resolved (hres _ h₁)
     exact ⟨_, rfl, _, rfl, h₁, ‹_›⟩
   case retOutRefused =>
-    have h₂ := ‹ToAbiRet _ _ _ _ _ _ _ _›
-    rw [hty] at h₂
-    obtain ⟨rfl, rfl⟩ := toAbiRet_int hT h₂
-    exact absurd ⟨_, Mem.revealShared_self (hres _ ‹_›)⟩ ‹¬ ∃ _, _›
+    obtain ⟨m₃, hx'⟩ := hx
+    rename_i hn
+    exact absurd ⟨_, _, _, _, hv, hx', Mem.revealShared_self (hres _ hx')⟩ hn
   case retOutMem | retOutMemShareUB | retOutMemRefused => exact nomatch ‹Val.int _ = Val.agg _›
   case retOutMemGone => exact nomatch hd.symm.trans ‹a.resDest = some _›
-  case retOutUB h => exact absurd ⟨_, _, hv⟩ h
+  case retOutUB h => exact absurd ⟨_, _, _, ToAbiRet.withAddrs_none hv⟩ h
   case retNoreturnUB h => exact absurd h hnr
   case retOutShareUB h =>
     obtain ⟨m₃, hx⟩ := hx
-    exact absurd ⟨_, _, _, hv, hx⟩ h
+    exact absurd ⟨_, _, _, _, ToAbiRet.withAddrs_none hv, hx⟩ h
 
 /-- The environment reaches through no root that is an integer. -/
 theorem reach_ints {m b} {roots : List Val} (hr : ∀ v ∈ roots, ∃ n, v = .int n) (h : Mem.Reachable m roots b) :

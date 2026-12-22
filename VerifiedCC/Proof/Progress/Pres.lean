@@ -868,7 +868,7 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
   | exprUBSome => trivial
   | exprConflictUB => trivial
   | callUB => trivial
-  | callPreUB => trivial
+  | callPreUB | callPreCompUB => trivial
 
   | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs

@@ -322,14 +322,12 @@ theorem bndU_return_every (L : Linked) (E : EnvSpec) (log : List Event) (a : Act
 
 /-- **A return of `0` from `bndDeadU` is never refused**: a resolution
 exists. -/
-theorem bndU_return_not_refused (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) :
+theorem bndU_return_not_refused (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (hT : L.target = T)
+    (hty : a.fn.type.ret.ty.nonAtomic = .int .int) :
     ¬ Step L E log (.ret (.int 0) .stop a [] bndDeadU) none .refused := by
   intro h
   cases h with
-  | retOutRefused _ _ hr hc hn =>
-    obtain rfl := toAbiRet_int_mem hr
-    obtain rfl := likeU_expose_eq likeU_bndDeadU hc
-    exact hn ⟨_, bndU_reveal⟩
+  | retOutRefused _ _ _ _ hn => exact hn ⟨_, _, _, _, toAbiRet_int0 hT hty, likeU_expose_done likeU_bndDeadU 0, bndU_reveal⟩
   | retOutMemRefused _ _ hv => cases hv
 
 /-! ### The refusal -/
@@ -358,8 +356,12 @@ theorem huge_no_reveal : ¬ ∃ m', bndHuge.RevealShared m' := by
 theorem huge_return_refused (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (hT : L.target = T)
     (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hd : a.resDest = none) :
     Step L E log (.ret (.int 0) .stop a [] bndHuge) none .refused :=
-  .retOutRefused (fun _ _ _ _ _ h => by cases h) hd (toAbiRet_int0 hT hty) (likeU_expose_done likeU_bndHuge 0)
-    huge_no_reveal
+  Step.retOutRefused (f := fun _ => none) (fun _ _ _ _ _ h => by cases h) hd (toAbiRet_int0 hT hty).withAddrs_none
+    (likeU_expose_done likeU_bndHuge 0)
+    fun ⟨_, _, _, _, hr, hc, hrs⟩ => by
+      obtain rfl := toAbiRet_int_mem hr
+      obtain rfl := likeU_expose_eq likeU_bndHuge hc
+      exact huge_no_reveal ⟨_, hrs⟩
 
 /-- **The refusal is the return's only step**: from `bndHuge`, a return
 of `0` from an `int` function that is not `_Noreturn` steps silently to
@@ -375,8 +377,9 @@ theorem huge_return_only_refused (L : Linked) (E : EnvSpec) (log : List Event) (
     obtain rfl := likeU_expose_eq likeU_bndHuge hc
     exact absurd ⟨_, hrs⟩ huge_no_reveal
   | retOutRefused => exact ⟨rfl, rfl⟩
-  | retOutUB _ _ _ _ h => exact absurd ⟨_, _, hv⟩ h
-  | retOutShareUB _ _ _ _ h => exact absurd ⟨_, _, _, hv, likeU_expose_done likeU_bndHuge 0⟩ h
+  | retOutUB _ _ _ _ h => exact absurd ⟨_, _, _, ToAbiRet.withAddrs_none hv⟩ h
+  | retOutShareUB _ _ _ _ h =>
+    exact absurd ⟨_, _, _, _, ToAbiRet.withAddrs_none hv, likeU_expose_done likeU_bndHuge 0⟩ h
   | retNoreturnUB h => exact absurd h hnr
   | retOutMem _ h | retOutMemShareUB _ h | retOutMemGone _ h | retOutMemRefused _ h => exact nomatch hd.symm.trans h
 
@@ -519,8 +522,12 @@ refuses** (#1132): a return of `0` from `bndLive hugeL` steps to
 theorem hugeL_return_refused (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (hT : L.target = T)
     (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hd : a.resDest = none) :
     Step L E log (.ret (.int 0) .stop a [] (bndLive hugeL)) none .refused :=
-  .retOutRefused (fun _ _ _ _ _ h => by cases h) hd (toAbiRet_int0 hT hty) (bndLive_expose_done hugeL_live 0)
-    hugeL_no_reveal
+  Step.retOutRefused (f := fun _ => none) (fun _ _ _ _ _ h => by cases h) hd (toAbiRet_int0 hT hty).withAddrs_none
+    (bndLive_expose_done hugeL_live 0)
+    fun ⟨_, _, _, _, hr, hc, hrs⟩ => by
+      obtain rfl := toAbiRet_int_mem hr
+      obtain rfl := bndLive_expose_eq hugeL_live hc
+      exact hugeL_no_reveal ⟨_, hrs⟩
 
 /-- **The refusal is the return's only step**, and so a fault of the
 open semantics, not undefined behaviour (as `huge_return_fault`). -/
@@ -535,8 +542,9 @@ theorem hugeL_return_only_refused (L : Linked) (E : EnvSpec) (log : List Event) 
     obtain rfl := bndLive_expose_eq hugeL_live hc
     exact absurd ⟨_, hrs⟩ hugeL_no_reveal
   | retOutRefused => exact ⟨rfl, rfl⟩
-  | retOutUB _ _ _ _ h => exact absurd ⟨_, _, hv⟩ h
-  | retOutShareUB _ _ _ _ h => exact absurd ⟨_, _, _, hv, bndLive_expose_done hugeL_live 0⟩ h
+  | retOutUB _ _ _ _ h => exact absurd ⟨_, _, _, ToAbiRet.withAddrs_none hv⟩ h
+  | retOutShareUB _ _ _ _ h =>
+    exact absurd ⟨_, _, _, _, ToAbiRet.withAddrs_none hv, bndLive_expose_done hugeL_live 0⟩ h
   | retNoreturnUB h => exact absurd h hnr
   | retOutMem _ h | retOutMemShareUB _ h | retOutMemGone _ h | retOutMemRefused _ h => exact nomatch hd.symm.trans h
 
@@ -676,5 +684,51 @@ theorem argView_pad :
   · simp [ptBs, pad_at_padding.1]
     rfl
   · rw [hres, bndDead_intByte1]
+
+/-- **The completions' exposure leaves the padding alone, as the
+conversion does** (`argFragsAt`, #1294 round 1; C17 6.2.6.1p6): of
+`ptBs`, as `struct pt`, it exposes fragment 0 of `&local`, in `x`'s
+byte 4, and not fragment 1, in padding byte 1, which the first clause
+of `ExtPreOK` exposes (`argFrags`, #1302). -/
+theorem argFragsAt_pad :
+    .frag (.blk 2 0 .whole) 0 ∈ argFragsAt T cs2 [.composite 0] [.agg ptBs] ∧
+      .frag (.blk 2 0 .whole) 1 ∉ argFragsAt T cs2 [.composite 0] [.agg ptBs] ∧
+      .frag (.blk 2 0 .whole) 1 ∈ argFrags [.agg ptBs] := by
+  have hl : LaidOut T cs2 (.composite 0) := laidOut_flat rfl rfl
+  refine ⟨?_, ?_, by simp [argFrags, ptBs]⟩
+  · simp only [argFragsAt, List.append_nil, List.mem_filterMap]
+    exact ⟨(.frag (.blk 2 0 .whole) 0, 4), List.mem_zipIdx_iff_getElem?.mpr (by simp [ptBs]),
+      by simp [hl, pad_at_padding.2]⟩
+  · simp only [argFragsAt, List.append_nil, List.mem_filterMap, not_exists, not_and]
+    intro xi hxi hsome
+    obtain ⟨x, i⟩ := xi
+    split at hsome
+    · cases hsome
+    · rename_i hk
+      cases hsome
+      have hj := List.mem_zipIdx_iff_getElem?.mp hxi
+      rcases i with _ | _ | _ | _ | _ | i
+      · simp [ptBs] at hj
+      · exact hk ⟨hl, pad_at_padding.1⟩
+      · simp [ptBs] at hj
+      · simp [ptBs] at hj
+      · simp [ptBs] at hj
+      · simp [ptBs] at hj
+        have := List.mem_of_getElem? hj
+        simp at this
+
+/-- **A structure argument with no layout keeps all its bytes in the
+completions' exposure** (#1294 round 2): with no padding known (here no
+composite table entry, so not `LaidOut`), `argFragsAt` leaves out
+nothing: its byte list is `argFrags`' (whether its exposure and
+sharing then succeed is not shown here). -/
+theorem argFragsAt_noLayout :
+    argFragsAt T #[] [.composite 0] [.agg ptBs] = argFrags [.agg ptBs] := by
+  have hn : ¬ LaidOut T #[] (.composite 0) := by
+    intro h
+    cases h with
+    | comp hd => simp at hd
+    | leaf hc => exact hc 0 rfl
+  simp [argFragsAt, argFrags, hn]
 
 end VerifiedCC.C.SemTestsRevealShared

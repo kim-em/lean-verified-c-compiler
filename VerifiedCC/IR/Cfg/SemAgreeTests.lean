@@ -83,8 +83,8 @@ theorem callStep_refine {gs log a dst f sig args body term stk m l s}
     exact .internal (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
   | external h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
     exact .external (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11
-  | placeRefused h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
-    exact .placeRefused (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11
+  | placeRefused h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 =>
+    exact .placeRefused (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
 
 /-- A step at `R` that does not go to `.wrong` is a step at `R'`. -/
 theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠ .wrong) : Step R' gs E log s l s' := by

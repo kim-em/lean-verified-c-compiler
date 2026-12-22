@@ -1,4 +1,4 @@
-import VerifiedCCSpec.C.Mem
+import VerifiedCCSpec.C.Step
 
 /-!
 # Facts about resolving shared dead fragments
@@ -11,6 +11,63 @@ use these to give the handovers' resolutions. Not trusted.
 -/
 
 namespace VerifiedCC.C.Mem
+
+/-- No address chosen leaves the memory as it is (`Mem.withAddrs`, #1132). -/
+@[simp] theorem withAddrs_none (m : Mem) : m.withAddrs (fun _ => none) = m := by
+  have h : (fun b => (m.blocks b).map fun blk => { blk with addr := blk.addr <|> none }) = m.blocks := by
+    funext b; cases m.blocks b <;> simp
+  simp only [Mem.withAddrs, h]
+
+/-- No address chosen could be a placement wherever the memory has a
+consistent one (`Mem.ShapeAddrs`, #1132). -/
+theorem shapeAddrs_none {m : Mem} (h : ∃ pl, m.Consistent pl) : m.ShapeAddrs (fun _ => none) := by
+  obtain ⟨pl, hc⟩ := h
+  exact ⟨pl, hc, fun _ _ h => by cases h⟩
+
+/-- Whether addresses could be a placement does not depend on `extDefs`. -/
+@[simp] theorem shapeAddrs_extDefs (m : Mem) (d) (f) :
+    Mem.ShapeAddrs { m with extDefs := d } f ↔ m.ShapeAddrs f := Iff.rfl
+
+/-- Choosing addresses leaves every pointer's normalisation (`Mem.norm`)
+alone. -/
+@[simp] theorem norm_withAddrs (m : Mem) (f) (p : Ptr) : (m.withAddrs f).norm p = m.norm p := by
+  have hs : ∀ b, (m.withAddrs f).blockSize b = m.blockSize b := fun b => by
+    simp only [Mem.blockSize, Mem.withAddrs]; cases m.blocks b <;> rfl
+  have ha : ∀ b, (m.withAddrs f).aliveB b = m.aliveB b := fun b => by
+    simp only [Mem.aliveB, Mem.withAddrs]; cases m.blocks b <;> rfl
+  cases p with
+  | amb b₁ b₂ i => simp only [Mem.norm, hs, ha]; rfl
+  | _ => rfl
+
+/-- Choosing addresses leaves every block's liveness alone. -/
+@[simp] theorem isAlive_withAddrs (m : Mem) (f) (b : BlockId) : (m.withAddrs f).isAlive b ↔ m.isAlive b := by
+  simp only [Mem.isAlive, Mem.withAddrs]
+  cases m.blocks b <;> simp
+
+/-- Choosing addresses leaves every live-pointer check alone. -/
+@[simp] theorem livePtr_withAddrs (m : Mem) (f) (p : Ptr) : (m.withAddrs f).LivePtr p ↔ m.LivePtr p := by
+  cases p <;> simp [Mem.LivePtr]
+
+/-- Choosing addresses commutes with freeing: a death touches no
+address. -/
+theorem withAddrs_freeAll (m : Mem) (f) (bs : List BlockId) :
+    (m.withAddrs f).freeAll bs = (m.freeAll bs).withAddrs f := by
+  induction bs generalizing m with
+  | nil => rfl
+  | cons b bs ih =>
+    simp only [Mem.freeAll]
+    cases hb : m.blocks b with
+    | none =>
+      have : (m.withAddrs f).blocks b = none := by simp [Mem.withAddrs, hb]
+      rw [this]; exact ih m
+    | some blk =>
+      have : (m.withAddrs f).blocks b = some { blk with addr := blk.addr <|> f b } := by simp [Mem.withAddrs, hb]
+      rw [this, ← ih]
+      congr 1
+      simp only [Mem.free, Mem.update, Mem.withAddrs]
+      congr 2
+      funext b'
+      by_cases h : b' = b <;> simp [h]
 
 /-- A resolved memory resolves only to itself: no step of
 `RevealShared` can place a block. -/
@@ -124,3 +181,19 @@ theorem RevealShared.blocks_addr {m m' : Mem} (h : m.RevealShared m') {b : Block
 theorem revealShared_self {m : Mem} (h : m.SharedResolved) : m.RevealShared m := .done h
 
 end VerifiedCC.C.Mem
+
+namespace VerifiedCC.C
+
+/-- In a memory with a consistent placement, a preparation is its own
+shape, with no address chosen (`ExtPrepShape`, #1132). -/
+theorem ExtPrep.shape {L : Linked} {u : Nat} {m : Mem} {ts : List LeanCFrontend.Ast.CType} {vs : List Val}
+    (hc : ∃ pl, m.Consistent pl) (h : ExtPrep L u m ts vs) : ExtPrepShape L u m ts vs := by
+  obtain ⟨m₁, abis, m₂, -, h1, h2, h3, -⟩ := h
+  exact ⟨fun _ => none, m₁, abis, m₂, Mem.shapeAddrs_none hc, by rwa [Mem.withAddrs_none], h2, h3⟩
+
+/-- A conversion at `m` is one at `m` with no address chosen. -/
+theorem ToAbiRet.withAddrs_none {L : Linked} {cs es} {m m₁ : Mem} {t v r}
+    (h : ToAbiRet L cs es m t v m₁ r) : ToAbiRet L cs es (m.withAddrs fun _ => none) t v m₁ r := by
+  rwa [Mem.withAddrs_none]
+
+end VerifiedCC.C

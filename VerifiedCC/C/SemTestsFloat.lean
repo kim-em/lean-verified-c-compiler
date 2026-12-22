@@ -754,7 +754,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   | exprConflictUB hx => cases hs; obtain ⟨_, _, _, _, _, hp, hk⟩ := hx; exact hc _ _ _ _ _ hp hk.of_unseq
   | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
   | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ _ hp)
-  | callPreUB hp _ _ _ _ _ _ _ hr harg =>
+  | callPreUB hp _ _ _ _ _ _ _ hr harg | callPreCompUB hp _ _ _ _ _ _ _ hr harg =>
     cases hs
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hf⟩ := hout _ _ _ _ _ _ _ _ hp
     rcases hf with ⟨x, hx, hfx⟩ | hfr
@@ -1040,7 +1040,8 @@ theorem retOutUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {v k a stk
     (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hd : a.resDest = none)
     (ht : noAbiTy L.target a.fn.type.ret.ty = false)
     (hl : AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty])
-    (hr : ¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) : Step L E log (.ret v k a stk m) none .wrong :=
+    (hr : ¬ ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r) :
+    Step L E log (.ret v k a stk m) none .wrong :=
   .retOutUB hn hd (.inl ht) hl hr
 
 /-- ... and, whatever the result type, when the value cannot be passed:
@@ -1049,7 +1050,8 @@ undefined. -/
 theorem retOutUB_indet (L : Linked) (E : EnvSpec) (log : List Event) {v k a stk m}
     (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hd : a.resDest = none) (hi : ¬ Passable m v)
     (hl : AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty])
-    (hr : ¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) : Step L E log (.ret v k a stk m) none .wrong :=
+    (hr : ¬ ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r) :
+    Step L E log (.ret v k a stk m) none .wrong :=
   .retOutUB hn hd (.inr hi) hl hr
 
 /-! ### Floating values at the boundary (the C side of the ABI) -/

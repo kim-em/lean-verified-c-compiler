@@ -259,6 +259,7 @@ theorem vState_step_read (E : C.EnvSpec) (log : List C.Event) {l : Option C.Even
     rename_i hc
     cases hc <;> (rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h)
   case callPreUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
+  case callPreCompUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
   case callUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
   case exprAggUB =>
     rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp only [vload, C.RExpr.op.injEq, reduceCtorEq] at h

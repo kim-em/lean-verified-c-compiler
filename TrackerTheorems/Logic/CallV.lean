@@ -17,8 +17,9 @@ in place of `EnvSpec.PreTrue`). A call of a function of the
 environment (`CallStep.external`) is its event `extCall`, and then the
 environment waits in the call, in the memory after the argument was
 passed (`ToAbiList`), what it reaches shared (`Mem.ExposeClosure`) and
-the shared bytes' dead fragments resolved (`Mem.RevealShared`); where
-they cannot be, the call is refused (`CallStep.placeRefused`)
+the shared bytes' fragments resolved (`Mem.RevealShared`); where no
+such preparation exists (`ExtPrep`), the call is refused
+(`CallStep.placeRefused`)
 (`callStep_readyV`). From there every execution reaches the call's
 continuation given for each such outcome (`reach_readyV`); a
 derivation of the wait itself is `reach_outWait`'s for an output call.
@@ -27,10 +28,9 @@ The premise `hex` is one legal outcome of the call: its definition, the
 arguments' ABI values and the sharing of what they reach. For a pointer
 argument whose block has no address yet, passing it places the block
 (`Mem.PtrToInt`), so `hex` includes the exposure premise of
-docs/design/TRACKER-THEOREMS.md section 3.5. The premise `hrv`
-excludes the refusal: every such sharing can be resolved. A tracker
-theorem using `reach_readyV` or `reach_readyN` discharges it (as
-`Mem.SharedResolved` gives `Mem.RevealShared.done`), not carries it.
+docs/design/TRACKER-THEOREMS.md section 3.5. Its resolution of the
+shared bytes' fragments (`Mem.RevealShared`) is a preparation of the
+call (`ExtPrep`), so it also excludes the refusal.
 -/
 
 namespace VerifiedCC.Logic
@@ -101,14 +101,12 @@ theorem step_of_readyV {l : Option Event} {s : State}
 /-- **A call of a function of the environment**, ready with the argument
 `x`: its call steps are `CallStep.external`'s, the event `extCall`, and
 then the environment waits in the call, in the memory after the
-argument was passed, what it reaches shared and its dead fragments
-resolved, its definition bound; or `CallStep.placeRefused`'s, where they
-cannot be resolved. -/
+argument was passed, what it reaches shared and its fragments
+resolved, its definition bound; or `CallStep.placeRefused`'s, where the
+call has no preparation (`ExtPrep`). -/
 theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.kind = .function none sym)
     {l : Option Event} {s : State} (hs : CallStep L E log (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m l s) :
-    (l = none ∧ s = .refused ∧ ∃ m₁ abis m₂,
-      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m [(e.ty.ty, x)] m₁ abis ∧ m₁.ExposeClosure [x] m₂ ∧
-      ¬ ∃ m₃, m₂.RevealShared m₃) ∨
+    (l = none ∧ s = .refused ∧ ¬ ExtPrep L a.unit m [e.ty.ty] [x]) ∨
     ∃ sp h t' knr m₁ abis m₂ m₃, l = some (.extCall sym abis sp) ∧
       ExtCallOK L E m a.unit sym fty [e.ty.ty] [x] h t' knr ∧
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m [(e.ty.ty, x)] m₁ abis ∧ m₁.ExposeClosure [x] m₂ ∧
@@ -137,11 +135,11 @@ theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk �
       simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
       exact .inr ⟨_, _, _, _, _, _, _, _, rfl, hx, by simpa using hta, hxc, hrs, by simpa using hpre, rfl⟩
     · cases he
-  | placeRefused hp hv _ hn hb' _ hk _ _ _ hta _ hxc hno =>
+  | placeRefused hp hv _ hn hb' _ hk _ _ _ _ hno =>
     rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩
     · cases he
       simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
-      exact .inl ⟨rfl, rfl, _, _, _, by simpa using hta, hxc, hno⟩
+      exact .inl ⟨rfl, rfl, by simpa using hno⟩
     · cases he
 
 end
@@ -150,8 +148,7 @@ end
 `x`** (module documentation): with its preconditions (`hpre`) and a
 first outcome of the call (`hex`, a witness of a legal call of the
 environment, with the argument's ABI conversion and sharing, and a
-placement where the argument needs one) and the resolution of every
-sharing (`hrv`), every execution makes the call and reaches the wait
+placement where the argument needs one), every execution makes the call and reaches the wait
 the continuation `hk` gives for every outcome. -/
 theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef}
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} {fty : FunType} {gen : Bool}
@@ -167,8 +164,6 @@ theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
       m₁.ExposeClosure [x] m₂ ∧ m₂.RevealShared m₃ ∧
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
         (m₃.argViewsAt L.target (L.comps a.unit) [e.ty.ty] [x]) m₃.sharedView)
-    (hrv : ∀ m₁ abis m₂, ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m [(e.ty.ty, x)] m₁ abis →
-      m₁.ExposeClosure [x] m₂ → ∃ m₃, m₂.RevealShared m₃)
     (hP : P log)
     (hk : ∀ sp h t' knr m₁ abis m₂ m₃, ExtCallOK L E m a.unit sym fty [e.ty.ty] [x] h t' knr →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m [(e.ty.ty, x)] m₁ abis → m₁.ExposeClosure [x] m₂ →
@@ -191,8 +186,8 @@ theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
     (by simp [openLTS]) ⟨_, (_, _), step_of_readyV hcs, rfl⟩ fun l s hs => ?_
   obtain ⟨hs, hlog⟩ := hs
   rcases callStep_readyV ⟨blk, hb, hkd⟩ (step_readyV hpre hc ⟨_, _, hcs⟩ hs) with
-    ⟨-, -, m₁, abis, m₂, hta, hxc, hno⟩ | ⟨sp, h, t', knr, m₁, abis, m₂, m₃, rfl, hx, hta, hxc, hrs, hpr, hs1⟩
-  · exact absurd (hrv m₁ abis m₂ hta hxc) hno
+    ⟨-, -, hno⟩ | ⟨sp, h, t', knr, m₁, abis, m₂, m₃, rfl, hx, hta, hxc, hrs, hpr, hs1⟩
+  · exact absurd ⟨_, _, _, _, by simpa using hta₀, by simpa using hlen₀, hxc₀, hrs₀⟩ hno
   rcases s with ⟨s, lg⟩
   simp only at hs1 hlog; subst hs1; subst hlog
   simpa using hk sp h t' knr m₁ abis m₂ m₃ hx hta hxc hrs hpr
@@ -230,9 +225,7 @@ arguments**: its call steps are `CallStep.external`'s and
 theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.kind = .function none sym)
     {l : Option Event} {s : State} (hs : CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m l s) :
-    (l = none ∧ s = .refused ∧ ∃ m₁ abis m₂,
-      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((es.toList.map (·.ty.ty)).zip vs) m₁ abis ∧
-      m₁.ExposeClosure vs m₂ ∧ ¬ ∃ m₃, m₂.RevealShared m₃) ∨
+    (l = none ∧ s = .refused ∧ ¬ ExtPrep L a.unit m (es.toList.map (·.ty.ty)) vs) ∨
     ∃ sp h t' knr m₁ abis m₂ m₃ e', l = some (.extCall sym abis sp) ∧
       Plug (readyN r t lv pT lf es fty gen ty bf kas) (.op (.call (decayE r t lv pT lf) es fty gen) ty
         (.val (.ptr (.blk bf 0 .whole)) [] :: kas)) (.hole ([] :: (C.valsOf kas).elim [] (·.2)).flatten) e' ∧
@@ -264,11 +257,11 @@ theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
       simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
       exact .inr ⟨_, _, _, _, _, _, _, _, _, rfl, by simpa [hvk] using hp, hx, hta, hxc, hrs, hpre, rfl⟩
     · cases he
-  | placeRefused hp hv _ hn hb' _ hk _ _ _ hta _ hxc hno =>
+  | placeRefused hp hv _ hn hb' _ hk _ _ _ _ hno =>
     rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩
     · cases he
       simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
-      exact .inl ⟨rfl, rfl, _, _, _, hta, hxc, hno⟩
+      exact .inl ⟨rfl, rfl, hno⟩
     · cases he
 
 end
@@ -292,9 +285,6 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
       abis.length = vs.length ∧ m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃ ∧
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
         (m₃.argViewsAt L.target (L.comps a.unit) (es.toList.map (·.ty.ty)) vs) m₃.sharedView)
-    (hrv : ∀ m₁ abis m₂,
-      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((es.toList.map (·.ty.ty)).zip vs) m₁ abis →
-      m₁.ExposeClosure vs m₂ → ∃ m₃, m₂.RevealShared m₃)
     (hP : P log)
     (hk : ∀ fps, C.valsOf kas = some (vs, fps) → ∀ sp h t' knr m₁ abis m₂ m₃,
       ExtCallOK L E m a.unit sym fty (es.toList.map (·.ty.ty)) vs h t' knr →
@@ -319,8 +309,8 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
     (by simp [openLTS]) ⟨_, (_, _), step_of_readyNP hav hcs, rfl⟩ fun l s hs => ?_
   obtain ⟨hs, hlog⟩ := hs
   rcases callStep_readyN hav ⟨blk, hb, hkd⟩ (step_readyNP hpre hc hav ⟨_, _, hcs⟩ hs) with
-    ⟨-, -, m₁, abis, m₂, hta, hxc, hno⟩ | ⟨sp, h, t', knr, m₁, abis, m₂, m₃, e', rfl, hpl, hx, hta, hxc, hrs, hpr, hs1⟩
-  · exact absurd (hrv m₁ abis m₂ hta hxc) hno
+    ⟨-, -, hno⟩ | ⟨sp, h, t', knr, m₁, abis, m₂, m₃, e', rfl, hpl, hx, hta, hxc, hrs, hpr, hs1⟩
+  · exact absurd ⟨_, _, _, _, hta₀, hlen₀, hxc₀, hrs₀⟩ hno
   rcases s with ⟨s, lg⟩
   simp only at hs1 hlog; subst hs1; subst hlog
   rcases readyN_plug hav hpl with ⟨-, rfl⟩ | ⟨w, fp, he⟩

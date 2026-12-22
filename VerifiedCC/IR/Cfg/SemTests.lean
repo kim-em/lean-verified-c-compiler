@@ -1064,7 +1064,7 @@ theorem ret_first_failures (E : EnvSpec) (m : Mem) :
       Step R [] E [] (.run [] (.ret (some ⟨_, .temp x0⟩) [3]) aD2 [.internal none [] (.ret none) caller] m) none .wrong ∧
       Step R [] E [] (.run [] (.ret (some ⟨_, .temp x0⟩) [3]) aD2 [] m) none .wrong :=
   ⟨.retUB rfl, .retIndetUB rfl (by simp [Val.Indet, aD2, act, Temps.init]),
-    .retOutUB (fun _ _ _ _ _ h => by cases h) rfl fun ⟨_, _, h⟩ => by
+    .retOutUB (fun _ _ _ _ _ h => by cases h) rfl fun ⟨_, _, _, h⟩ => by
       change ToAbiRet _ _ .undef _ _ at h
       cases h with | val h => cases h⟩
 

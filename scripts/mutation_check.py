@@ -8436,7 +8436,7 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 97, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 342, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", 345, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
     ("VerifiedCC/Proof/Emit/QuietVolDepsTests.lean", 120, "run_cmd do"):
@@ -17109,8 +17109,10 @@ MUTATIONS += [
     dict(id="ea-retoutub-enums",
          what="Step.retOutUB: a return to the environment is checked with unit 0's enum table",
          file=C_STEP,
-         hunks=[("      (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) → Step (.ret v k a stk m) none .wrong\n",
-                 "      (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums 0) m a.fn.type.ret.ty.nonAtomic v m₁ r) → Step (.ret v k a stk m) none .wrong\n")],
+         hunks=[("      (¬ ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r) →\n"
+                 "      Step (.ret v k a stk m) none .wrong\n",
+                 "      (¬ ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums 0) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r) →\n"
+                 "      Step (.ret v k a stk m) none .wrong\n")],
          test=(C_TESTS_EA, "retOut_enum_own_table")),
     dict(id="ea-noreturn-enums",
          what="Step.extRetNoreturnUB: a return from a _Noreturn external function is read with unit 0's enum table",
@@ -20344,18 +20346,18 @@ MUTATIONS += [
                  "    m.Resolve (m.norm p) c.size al b off → m.Resolve (m.norm q) c'.size al' b' off' →\n")],
          test=(VOL_CASES, "asm_place_overlap_not_ub")),
     dict(id="rf-retoutshare-ub",
-         what="Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared is never undefined",
+         what="Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared at any choice of addresses is never undefined",
          file=C_STEP,
-         hunks=[("      (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
+         hunks=[("      (¬ ∃ f m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
                  "        (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong\n",
                  "      False → Step (.ret v k a stk m) none .wrong\n")],
          test=(C_TESTS_DEEP, "ret_out_share_ub")),
     dict(id="rf-retoutshare-demonic",
-         what="Step.retOutShareUB: a return is undefined when some conversion is followed by no closure, though another is",
+         what="Step.retOutShareUB: a return is undefined when some conversion at some choice of addresses is followed by no closure, though another is",
          file=C_STEP,
-         hunks=[("      (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
+         hunks=[("      (¬ ∃ f m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
                  "        (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong\n",
-                 "      (∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
+                 "      (∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
                  "        ¬ ∃ m₃, (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong\n")],
          test=(C_TESTS_DEEP, "ret_choice_not_ub")),
     dict(id="rf-envplace-ub",
@@ -20695,6 +20697,7 @@ MUTATIONS += [
 # section 10): the handovers resolve the shared bytes' dead fragments
 # (Mem.RevealShared), or the units refuse to go on (State.refused, a fault).
 REVEAL_TESTS = "VerifiedCC/C/SemTestsRevealShared.lean"
+C_TESTS_COMPLETION = "VerifiedCC/C/SemTestsCompletion.lean"
 MUTATIONS += [
     dict(id="c2b-retout-no-reveal",
          what="Step.retOut: the resolution of the shared bytes' dead fragments is discarded: the snapshot, "
@@ -20715,14 +20718,110 @@ MUTATIONS += [
          what="Step.retOutRefused: a return whose shared dead fragments cannot be resolved is undefined "
               "(it steps to .wrong, not .refused)",
          file=C_STEP,
-         hunks=[("(¬ ∃ m₄, m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused",
-                 "(¬ ∃ m₄, m₃.RevealShared m₄) → Step (.ret v k a stk m) none .wrong")],
+         hunks=[("∧ m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused",
+                 "∧ m₃.RevealShared m₄) → Step (.ret v k a stk m) none .wrong")],
          test=(REVEAL_TESTS, "huge_return_refused")),
+    dict(id="c2c-retout-refused-shape",
+         what="Step.retOutRefused: a return is refused without its placement-free shape (no conversion and "
+              "sharing at some choice of addresses)",
+         file=C_STEP,
+         hunks=[("      ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r →\n"
+                 "      (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →\n"
+                 "      (¬ ∃ m₁ r m₃ m₄,",
+                 "      (ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∨ True) →\n"
+                 "      ((m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∨ True) →\n"
+                 "      (¬ ∃ m₁ r m₃ m₄,")],
+         test=(C_TESTS_DEEP, "ret_undef_not_refused")),
+    dict(id="c2c-placerefused-presome",
+         what="CallStep.placeRefused: a call is refused without its contract's precondition at some completion "
+              "of the view (no ExtPreSome premise)",
+         file=C_STEP,
+         hunks=[("      ExtPreSome L E log a.unit sym m (args.toList.map (·.ty.ty)) vs →\n"
+                 "      ¬ ExtPrep L a.unit m (args.toList.map (·.ty.ty)) vs →\n"
+                 "      CallStep log e c k a stk m none .refused",
+                 "      True →\n"
+                 "      ¬ ExtPrep L a.unit m (args.toList.map (·.ty.ty)) vs →\n"
+                 "      CallStep log e c k a stk m none .refused")],
+         test=(C_TESTS_COMPLETION, "call_completion_not_refused")),
+    dict(id="c2c-presome-shape",
+         what="ExtPreSome: the precondition is judged at a completion without the call's sharing (no "
+              "placement-free shape)",
+         file=C_STEP,
+         hunks=[("    abis.length = vs.length ∧ m₁.ExposeClosure vs m₂ ∧\n"
+                 "    (E.contract sym).pre",
+                 "    abis.length = vs.length ∧ (m₁.ExposeClosure vs m₂ ∨ True) ∧\n"
+                 "    (E.contract sym).pre")],
+         test=(C_TESTS_COMPLETION, "call_noshape_not_refused")),
+    dict(id="c2c-mainretcompub-shape",
+         what="CStep.mainRetCompUB: main's refused return is undefined where exit's precondition fails at "
+              "every completion, also without a placement-free shape (no ExitShape premise)",
+         file=C_CLOSED,
+         hunks=[("none .refused → ExitShape L v k a m₀ →",
+                 "none .refused → True →")],
+         test=(C_TESTS_COMPLETION, "main_noshape_not_wrong")),
+    dict(id="c2c-presome-shapeaddrs",
+         what="ExtPreSome: the shape's addresses need not be a placement (no Mem.ShapeAddrs), so a block it "
+              "places may overlap another and a completion read the other's byte",
+         file=C_STEP,
+         hunks=[("  ∃ f m₁ abis m₂ c d, m.ShapeAddrs f ∧ ToAbiList",
+                 "  ∃ f m₁ abis m₂ c d, True ∧ ToAbiList")],
+         test=(C_TESTS_COMPLETION, "buf_no_presome")),
+    dict(id="c2c-argfragsat-pad",
+         what="argFragsAt: the completions' exposure includes the padding's fragments (no ¬ PadAt condition)",
+         file=C_STEP,
+         hunks=[("if LaidOut T cs t ∧ PadAt T cs t xi.2 then none else some xi.1",
+                 "if False then none else some xi.1")],
+         test=(REVEAL_TESTS, "argFragsAt_pad")),
+    dict(id="c2c-argfragsat-nolayout",
+         what="argFragsAt: a structure argument with no layout contributes no bytes to the completions' exposure",
+         file=C_STEP,
+         hunks=[("if LaidOut T cs t ∧ PadAt T cs t xi.2 then none else some xi.1",
+                 "if LaidOut T cs t ∧ ¬ PadAt T cs t xi.2 then some xi.1 else none")],
+         test=(REVEAL_TESTS, "argFragsAt_noLayout")),
+    dict(id="c2c-unresolved-undef",
+         what="Mem.UnresolvedAt: only pointer fragments are filled by the completions, not indeterminate (.undef) bytes",
+         file=C_MEM,
+         hunks=[("  ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = none",
+                 "  ∃ b blk base, m.SharedAt a b blk base ∧ (∃ p i, blk.contents (a - base) = .frag p i) ∧\n"
+                 "    intByte m (blk.contents (a - base)) = none")],
+         test=(C_TESTS_COMPLETION, "mFrF_undef_at")),
+    dict(id="c2c-argfill-undef",
+         what="Mem.argViewFill: the completions' argument views fill only padding, not an aggregate argument's "
+              "indeterminate bytes",
+         file=C_ENV,
+         hunks=[("        if x = .undef ∨ PadAt T cs t i then .int ((d i).getD 0) else m.byteViewRes x",
+                 "        if PadAt T cs t i then .int ((d i).getD 0) else m.byteViewRes x")],
+         test=(C_TESTS_COMPLETION, "bc_presome")),
+    dict(id="c2c-argfill-pad",
+         what="Mem.argViewFill: the completions' argument views fill only indeterminate bytes, not a structure "
+              "argument's known padding",
+         file=C_ENV,
+         hunks=[("        if x = .undef ∨ PadAt T cs t i then .int ((d i).getD 0) else m.byteViewRes x",
+                 "        if x = .undef then .int ((d i).getD 0) else m.byteViewRes x")],
+         test=(C_TESTS_COMPLETION, "pt_presome")),
+    dict(id="c2c-argfill-nolayout",
+         what="Mem.argViewFill: a structure argument with no layout keeps every byte's view at the completions "
+              "(no byte may take another value)",
+         file=C_ENV,
+         hunks=[("      else (d i).elim (m.byteViewRes x) .int)",
+                 "      else m.byteViewRes x)")],
+         test=(C_TESTS_COMPLETION, "e_preOK")),
+    dict(id="c2c-retout-refused-share",
+         what="Step.retOutRefused: a return is refused without the sharing of its placement-free shape "
+              "(the conversion kept)",
+         file=C_STEP,
+         hunks=[("      (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →\n"
+                 "      (¬ ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧",
+                 "      ((m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∨ True) →\n"
+                 "      (¬ ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧")],
+         test=(C_TESTS_DEEP, "ret_noshare_not_refused")),
     dict(id="c2b-argview-pad",
          what="Mem.argViewAt: a padding byte of an aggregate argument is resolved too (no ¬ PadAt condition)",
          file=C_ENV,
-         hunks=[("if LaidOut T cs t ∧ ¬ PadAt T cs t i then m.byteViewRes x else m.byteView x",
-                 "if LaidOut T cs t then m.byteViewRes x else m.byteView x")],
+         hunks=[("  | .agg bs => .agg (bs.mapIdx fun i x =>\n"
+                 "      if LaidOut T cs t ∧ ¬ PadAt T cs t i then m.byteViewRes x else m.byteView x",
+                 "  | .agg bs => .agg (bs.mapIdx fun i x =>\n"
+                 "      if LaidOut T cs t then m.byteViewRes x else m.byteView x")],
          test=(REVEAL_TESTS, "argView_pad")),
     dict(id="c2b-shared-resolved-alive",
          what="Mem.SharedResolved: only live pointees need an address, so a shared fragment of a dead block "

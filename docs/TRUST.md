@@ -1534,8 +1534,9 @@ are written to be read.
     have no outcome), explicit restriction 1 (b), caused by the
     environment and excused as `envWrong` is; `.wrong` has no step, so
     nothing after it is excused. The units' own fallbacks
-    (`Step.retOutShareUB`, `Step.asmS0PlaceUB`) stay undefined
-    behaviour the function must rule out;
+    (`Step.asmPlaceUB`, `Step.asmS0PlaceUB`) stay undefined behaviour the
+    function must rule out; a return the units cannot share for want of a placement is
+    refused (`Step.retOutRefused`, #1132), a fault `safe` admits;
   - the safety fields need no progress premise; `total` assumes it: an
     infinite execution in which a pending operation of the environment
     never ends (taking turns for ever, or calling back for ever with each
@@ -1928,11 +1929,17 @@ assumes of the other code in the process:
   call's or block's own history (the frame's `hist`) is given as
   `Event.eraseLog hist`: its returns were restricted when recorded. The
   checks are `Contract.pre` (`C.CallStep.external`, `C.Step.callPreUB`,
-  `C.ExtPreOK`) and `allowed` (`C.ContractOK`), the `asm` contracts'
+  `C.ExtPreOK`, which reads the view at each resolution and, under its
+  own guards, at the completions of the view and of the arguments
+  (`C.Mem.viewCompletion`, `C.Mem.argViewsFill`), and at those
+  completions alone, `C.ExtPreSome`, for `C.CallStep.placeRefused` and
+  `C.Step.callPreCompUB`) and `allowed` (`C.ContractOK`), the `asm` contracts'
   `pre`, `allowed` and `trap` (`C.Step.asmS`, `asmS0` and their `UB`
   rules, `C.ContractOK`, `AsmContract.trap`, `C.Step.asmTrap`),
   `EnvSpec.topLevel` (`C.ContractOK`'s empty stack), the `exit`
-  precondition of `C.CStep.mainRet` and `mainRetUB`, and the function
+  precondition, at the view of `C.CStep.mainRet` and `mainRetUB` and at
+  the completions of `C.ExitPreSome` for `mainRetCompUB` and for
+  `C.CStep.step`'s guard on a refused return, and the function
   specifications (`CallEntry.log`, `C.invView`). `Lc` and `Cfg` record
   and project the same way; the backend has no masks. What a reader
   must check:
@@ -1949,7 +1956,18 @@ assumes of the other code in the process:
     (its `handoffViews` updated as *The view at the last handoff* says),
     so the mask is dropped with the event and the closed trace keeps one mask per
     `retOut`. `mainRetUB`, where the precondition fails, steps silently
-    to `.wrong`.
+    to `.wrong`. Where the return is refused for want of a placement
+    (`Step.retOutRefused`, and its `retOutMem` forms in the closing
+    relation as such: `MainDef` boots an `int` result, so no initial
+    `main` returns in memory) and the return has
+    a placement-free shape (`C.ExitShape`, at addresses that could be a
+    placement but for the bound, `C.Mem.ShapeAddrs`), `mainRetCompUB` steps
+    silently to `.wrong` if the precondition fails at every completion
+    of the view (`C.ExitPreSome` fails, #1132), and `C.CStep.step`
+    forwards the refusal only where it holds; a refused return without
+    a shape is forwarded as it is (`SemTestsCompletion.main_noshape_refused`,
+    a direct test of the closing relation at a return state whose
+    `long double` result has no shape).
   - **One mask per `retOut`** (`RetAligned`,
     `VerifiedCC/Proof/CStep/RetAligned.lean`): in every state reachable
     from startup that has a memory, its `retMasks` has as many entries

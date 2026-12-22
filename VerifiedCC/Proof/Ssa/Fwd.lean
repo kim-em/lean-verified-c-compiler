@@ -152,14 +152,15 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
       rw [← h.retVal_eq] at hv
-      rw [← h.retFrees_eq] at hex
-      exact ⟨_, .retOutRefused ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex hno⟩
+      rw [← h.retFrees_eq] at hex hno
+      exact ⟨_, .retOutRefused ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex
+        (by rw [h.same.fn]; exact hno)⟩
     | retOutUB hni hv hno =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
       rw [← h.retVal_eq] at hv
       exact ⟨_, .retOutUB ((notInternal_rel hstk).mpr hni) hv
-        (fun ⟨m₁, x, hab⟩ => hno ⟨m₁, x, by rw [h.same.fn] at hab; exact hab⟩)⟩
+        (fun ⟨f, m₁, x, hab⟩ => hno ⟨f, m₁, x, by rw [h.same.fn] at hab; exact hab⟩)⟩
     | retUB hv =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]

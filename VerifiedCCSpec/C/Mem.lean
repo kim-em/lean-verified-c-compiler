@@ -1378,6 +1378,66 @@ inductive RevealShared : Mem → Mem → Prop
   | live {m m₁ m₂ p b off s a} : m.SharedFrag p → m.norm p = .blk b off s → Reveal m b m₁ a → RevealShared m₁ m₂ →
       RevealShared m m₂
 
+/-- `m` with the address `f b` recorded for each block `b` that has
+none (`Block.addr`) and for which `f b` is some address, every other
+field as in `m`. `withAddrs` itself asks nothing of the addresses (no
+`ValidAddr`, `DeadAddr` or `Placement`); the call's and `main`'s
+return's shapes take it at a choice that could be a placement but for
+the bound (`ShapeAddrs`), the open returns' at any choice. The first
+steps of a handover's preparation at such a memory, the conversion (or
+the exposure) and the sharing, without the resolution of the shared
+bytes' fragments that the full preparation also asks, are its
+**placement-free shape** (#1132; `Step.retOut`, `CallStep.external`,
+`ExtPrepShape`): where `f` gives an
+address to every block the preparation reveals, the choice could be a
+placement (`ShapeAddrs`) and what the preparation reaches is finite (as
+in any memory the units reach; the sharing closure fails at every
+choice where infinitely many blocks are reachable), only its operand
+checks can fail there (`LivePtr`, `PtrToInt`'s offset check, the types' sizes
+and layouts), and where it gives none to a block, the preparation may
+still reveal it as at `m`. Where some shape holds but the preparation
+at `m` itself does not, only the placement is missing, a resource limit
+(`State.refused`, or undefined where a contract's precondition fails at
+every completion, `Step.callPreCompUB`); where no shape holds, the
+operands are at fault: undefined where the rule's own guards on the
+operands and the domain allow (a `long double` result, with no ABI
+value, is outside the domain instead, `noAbiTy`). -/
+def withAddrs (m : Mem) (f : BlockId → Option Nat) : Mem :=
+  { m with blocks := fun b => (m.blocks b).map fun blk => { blk with addr := blk.addr <|> f b } }
+
+/-- **The addresses `f` chooses could be a placement** (#1132): they
+agree with some consistent placement of `m` (`Consistent`: aligned,
+nonzero, disjoint for blocks whose lifetimes overlap, and agreeing with
+every recorded address and pointer comparison), only not necessarily a
+bounded one (`Bounded`). Each block's own fit (`Block.Fits`) and its
+recorded address are still checked, so a block too large for the
+address space has no such choice. The placement-free shape
+(`withAddrs`) of a call or of `main`'s return is taken at such a choice,
+so that a block it places shares no address with another whose lifetime
+overlaps its own (a block allocated after another has died may reuse
+its addresses), so no two live shared objects overlap where live
+blocks' lifetimes overlap (as in any memory the units reach), and the
+addresses it records agree with a consistent placement, the bound on
+the placement as a whole (`Bounded`) alone set aside. The view at it
+can still have unresolved bytes: a block to which `f` gives no address
+stays unplaced (`mFrF` with no address chosen). -/
+def ShapeAddrs (m : Mem) (f : BlockId → Option Nat) : Prop :=
+  ∃ pl, Consistent m pl ∧ ∀ b a, f b = some a → pl b = a
+
+/-- Address `a` is in a live object shared with the environment
+(`SharedAt`) whose byte there has no integer value (`intByte` is
+`none`): an indeterminate byte (`.undef`), which a character read may
+read as any byte (C17 6.2.6.1p4-6; `Mem.ReadOK`), or a pointer fragment
+with none, mostly of a pointer into a block with no address yet, which
+a resolution (`RevealShared`) would place, but also one of an ambiguous
+pointer whose choice is not made (`.amb`, which no resolution places;
+#1295) or of a pointer into a block that is not there. The shared view
+(`sharedView`) masks each such byte, and a completion of the view
+(`viewCompletion`) gives it any value (#1132; for `.undef`, #1294
+round 3). -/
+def UnresolvedAt (m : Mem) (a : Nat) : Prop :=
+  ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = none
+
 /-- **The snapshot `s` agrees with the memory `m`** at a return to the
 environment (#36's snapshot part, decision 61:a): every byte of a live
 object shared with the environment (`SharedAt`) is mapped in `s`, to

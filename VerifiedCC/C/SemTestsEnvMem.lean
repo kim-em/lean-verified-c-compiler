@@ -544,6 +544,36 @@ theorem agg_frag_exposed {m₁ : Mem} (h : aggMem.ExposeFrags [.frag (.blk 0 0 .
 /-- **`pre` is judged after the structure's fragments are exposed**: at
 every outcome, `x` is shared, and `aggC` holds. -/
 theorem agg_pre_ok (L : Linked) (u₀ : Nat) (ts : List CType) : ExtPreOK L aggE log u₀ "f" aggMem ts aggArgs := by
+  refine ⟨?_, fun _ hno => absurd ?_ hno⟩
+  rotate_left
+  · -- A resolution exists, so the completions' clause does not apply:
+    -- `x` placed at 0x1000, the fragment exposes it, the closure shares it
+    -- and no shared byte is a fragment.
+    let xA : Block := { aggX with addr := some 0x1000 }
+    have hb0 : aggMem.blocks 0 = some aggX := rfl
+    have hv : Mem.ValidAddr aggMem 0 aggX 0x1000 :=
+      ⟨by decide, by decide, by simp [aggX, blk0, Mem.addrBound],
+        fun b' _ _ hne hb' _ _ => by simp [mem1, hne] at hb',
+        ⟨_, Mem.placement_of_bounded (consistent_one aggX 0x1000 (by decide) (by decide)
+          (by simp [aggX, blk0, Mem.addrBound]) (by simp [aggX, blk0]))
+          (fun b blk hb => by
+            by_cases h0 : b = 0
+            · subst h0; simp [mem1] at hb; subst hb; simp [aggX, blk0, Mem.addrBound]
+            · simp [mem1, h0] at hb), rfl⟩⟩
+    have hb1 : (aggMem.update 0 xA).blocks 0 = some xA := by simp [Mem.update]
+    refine ⟨_, _, _,
+      .fragLive (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, mem1, aggX, blk0])
+        (.blk hb0 (by simp [aggX, blk0]) (.mk (.fresh hb0 rfl rfl hv) hb1)) .nil,
+      .step (.mk (b := 0) ⟨⟨_, by simp [Mem.update]; rfl, rfl⟩, .inl ⟨_, by simp [Mem.update]; rfl, rfl⟩⟩
+        (by simp [Mem.update]; rfl) rfl (.mk (.known (by simp [Mem.update]; rfl) rfl rfl) (by simp [Mem.update]; rfl)))
+        (.done fun b blk _ hb' => ?_), .done fun p hf => ?_⟩
+    · by_cases h0 : b = 0
+      · subst h0; simp [Mem.update] at hb'; subst hb'; rfl
+      · simp [Mem.update, mem1, h0] at hb'
+    · obtain ⟨a, b, blk, base, i, ⟨hb, -⟩, hc⟩ := hf
+      by_cases h0 : b = 0
+      · subst h0; simp [Mem.update] at hb; subst hb; simp [xA, aggX, blk0] at hc
+      · simp [Mem.update, mem1, h0] at hb
   intro m₁ m₂ m₃ h1 h2 h3
   obtain ⟨blk, a, hb, hal, hex, ha⟩ := agg_frag_exposed (by simpa [argFrags, aggArgs] using h1)
   obtain ⟨blk', hb', hal', hex', ha', -⟩ := (SemTestsCallInVis.keeps_exposeClosure h2).2 0 blk a hb hal hex ha

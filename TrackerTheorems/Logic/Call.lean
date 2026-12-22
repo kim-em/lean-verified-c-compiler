@@ -136,20 +136,31 @@ the arguments as `Mem.argViewsAt` presents them. It
 quantifies over more candidates than `Step.callPreUB` applies to (a
 dead block, say), and implies the precondition in each case that
 applies: so `Step.callPreUB` has no step from `r`, whichever ready call
-and placement a step would take. -/
+and placement a step would take. Where the call's preparation has a
+placement-free shape (`ExtPrepShape`), the precondition holds at some
+completion of it (`ExtPreSome`), so `Step.callPreCompUB` has no step
+either. -/
 def PreOK (L : Linked) (E : EnvSpec) (log : List Event) (r : RExpr) (a : Act) (m : Mem) : Prop :=
-  ∀ fn args fty gen ty kids e' p vs fps b blk sym m₁ abis m₂ m₃,
+  (∀ fn args fty gen ty kids e' p vs fps b blk sym m₁ abis m₂ m₃,
     Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
     valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 .whole → m.blocks b = some blk →
     blk.kind = .function none sym →
     ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
     m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
     (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-      (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView
+      (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView) ∧
+  ∀ fn args fty gen ty kids e' p vs fps b s blk sym,
+    Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 s → m.blocks b = some blk →
+    blk.kind = .function none sym →
+    ExtPrepShape L a.unit m (args.toList.map (·.ty.ty)) vs →
+    ExtPreSome L E log a.unit sym m (args.toList.map (·.ty.ty)) vs
 
 theorem PreOK.of_preTrue {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r : RExpr} {a : Act} {m : Mem} :
     PreOK L E log r a m :=
-  fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => EnvSpec.PreTrue.pre _ _ _ _ _
+  ⟨fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => EnvSpec.PreTrue.pre _ _ _ _ _,
+    fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ⟨f, m₁, abis, m₂, h0, h1, h2, h3⟩ =>
+      ⟨f, m₁, abis, m₂, fun _ => 0, fun _ _ => some 0, h0, h1, h2, h3, EnvSpec.PreTrue.pre _ _ _ _ _⟩⟩
 
 /-- `step_calls` for redexes inert or at a call node whatever its operands
 (`CallAt`, a pending store among them allowed). -/
@@ -182,9 +193,12 @@ theorem step_callsAP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {
   case call => exact .inr ‹_›
   all_goals exfalso
   case callPreUB =>
-    exact ‹¬ (E.contract _).pre _ _ _ _› (hpre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹valsOf _ = _›
+    exact ‹¬ (E.contract _).pre _ _ _ _› (hpre.1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹valsOf _ = _›
       ‹Mem.norm _ _ = _› ‹Mem.blocks _ _ = some _› ‹Block.kind _ = _› ‹ToAbiList _ _ _ _ _ _ _› ‹Mem.ExposeClosure _ _ _›
       ‹Mem.RevealShared _ _›)
+  case callPreCompUB =>
+    exact ‹¬ ExtPreSome _ _ _ _ _ _ _ _› (hpre.2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹valsOf _ = _›
+      ‹Mem.norm _ _ = _› ‹Mem.blocks _ _ = some _› ‹Block.kind _ = _› ‹ExtPrepShape _ _ _ _ _›)
   case callUB =>
     exact ‹¬ ∃ _ _, CallStep _ _ _ _ _ _ _ _ _ _ _› (hcs _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹∀ k ∈ _, _›
       ‹RExpr.rmwOpen _ = false›)

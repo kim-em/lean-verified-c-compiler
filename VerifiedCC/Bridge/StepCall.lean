@@ -256,13 +256,13 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {log : List Event}
     (hI : Inv gs E FL m₀ ta (.run fa (.op (.call dst g sig args) :: body) term fstk f)
       (.run (.op (.call dst g sig args) :: body) term ca stk m) log)
-    {p : Ptr} {vs : List Val} {b : BlockId} {blk : C.Block} {sym : String} {m₁ : Mem} {abis : List AbiVal}
+    {p : Ptr} {vs : List Val} {b : BlockId} {blk : C.Block} {sym : String}
     {fvs : List FVal} (hroom' : fa.Room)
     (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p))
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs)
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive)
     (hk : blk.kind = .function none sym) (hx : Lc.ExtSigOK (gs.map (·.decls)) sym sig)
-    (hT : ToAbiList m ((args.map (·.1)).zip vs) m₁ abis) (hfev : fa.evalList FL args = some fvs) :
+    (hsh : ∀ tv ∈ (args.map (·.1)).zip vs, AbiShape m tv) (hfev : fa.evalList FL args = some fvs) :
     ∃ s', Rel gs E FL m₀ 0 (.wait (.pending fa dst sig.ret sym body term :: fstk) f fa.sp fa.heap) s' ∧
       Plus (Cfg.lts gs E) (.run (.op (.call dst g sig args) :: body) term ca stk m, log)
         [.extCall sym (fvs.map FVal.abi) (outWit FL fa.sp)] s' := by
@@ -271,7 +271,7 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
   obtain ⟨fvs', hfev', hlr, hlen⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
   have hfev'' : fa.evalList FL args = some fvs' := hfev'
   rw [hfev] at hfev''; cases hfev''
-  obtain ⟨m₁', hT', hI₁, hg₁⟩ := toAbiList_exists hM hlr (toAbiList_shape hT)
+  obtain ⟨m₁', hT', hI₁, hg₁⟩ := toAbiList_exists hM hlr hsh
   obtain ⟨m₂', hX, hI₂, hg₂⟩ := hI₁.exposeClosure_exists vs
   obtain ⟨m₃₀, hRS, hI₃₀, hg₃₀⟩ := hI₂.revealShared_exists _ rfl
   have hI₃ := hI₃₀.pushView
@@ -875,7 +875,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
             rw [hfev'] at h5; cases h5
             rw [hname]
             have hco := callsOut_of_ext hI.code.1 ha.unit hres hfd hu
-            exact .inr (ext_sim hwf hI (room_of_ext ha hco) hc hev hn hb hal hk hx hT hfev')
+            exact .inr (ext_sim hwf hI (room_of_ext ha hco) hc hev hn hb hal hk hx (toAbiList_shape hT) hfev')
         | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu (by rw [hname]; exact hx) hfev'⟩ hno
         | instr h => simp [FAct.instr] at h
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
@@ -883,7 +883,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         | volWrong hv _ => cases hv
         | dynFault h => simp [FAct.dynSize] at h
         | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
-      | @placeRefused p vs b blk x m₁ abis m₂ hc hev hn hb hal hk hx hT hlen hX _ =>
+      | placeRefused hc hev hn hb hal hk hx _ hT hlen hX _ =>
         obtain ⟨sym, hres, hfd, hu, hname⟩ := callee_sym hwf hM hsr ha hI.fn hc hn hb hk
         obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
         have hfev' : fa.evalList FL args = some fvs := hfev
@@ -901,7 +901,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
             rw [hfev'] at h5; cases h5
             rw [hname]
             have hco := callsOut_of_ext hI.code.1 ha.unit hres hfd hu
-            exact .inr (ext_sim hwf hI (room_of_ext ha hco) hc hev hn hb hal hk hx hT hfev')
+            exact .inr (ext_sim hwf hI (room_of_ext ha hco) hc hev hn hb hal hk hx (toAbiList_shape_withAddrs hT) hfev')
         | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu (by rw [hname]; exact hx) hfev'⟩ hno
         | instr h => simp [FAct.instr] at h
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)

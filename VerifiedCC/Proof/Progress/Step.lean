@@ -66,18 +66,19 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
-      by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
-      · by_cases hcl : ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
-            (m₁.freeAll k.scopes).ExposeClosure [v] m₃
-        · obtain ⟨m₁, r, m₃, hto, hcl⟩ := hcl
-          obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
-          obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
-          by_cases hrs : ∃ m₄, m₃.RevealShared m₄
-          · obtain ⟨m₄, hrs⟩ := hrs
-            exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl hrs (VerifiedCC.Proof.CStep.snapOK_snapOf
-              ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
-          · exact ⟨_, _, .retOutRefused hne hs.2.2.2 hto hcl hrs⟩
-        · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hcl⟩
+      by_cases hfull : ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+          (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
+      · obtain ⟨m₁, r, m₃, m₄, hto, hcl, hrs⟩ := hfull
+        obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
+        obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
+        exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl hrs (VerifiedCC.Proof.CStep.snapOK_snapOf
+          ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
+      by_cases hsh : ∃ f m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+          (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+      · obtain ⟨f, m₁, r, m₃, hto, hcl⟩ := hsh
+        exact ⟨_, _, .retOutRefused hne hs.2.2.2 hto hcl hfull⟩
+      by_cases hr : ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r
+      · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hsh⟩
       · exact ⟨_, _, .retOutUB hne hs.2.2.2 (.inl hs.2.1) (fun t ht c hc => by
           simp at ht; subst ht; exact absurd hc (hs.2.2.1 c)) hr⟩
   | expr e c k a stk m =>

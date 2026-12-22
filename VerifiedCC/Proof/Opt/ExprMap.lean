@@ -540,9 +540,9 @@ theorem RwOk.callStep_fwd {log : List C.Event} {a : Act} {dst f sig args body te
   | external hp hv hn hb ha hkd hsig habi hl hx hrs =>
     refine CallStep.external (by rw [hK.callee]; exact hp) (by rw [hK.evalArgs]; exact hv) hn hb ha hkd
       (by rw [hK.decls]; exact hsig) (by rw [mapArgs_fst]; exact habi) hl hx hrs
-  | placeRefused hp hv hn hb ha hkd hsig habi hl hx hno =>
+  | placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno =>
     exact CallStep.placeRefused (by rw [hK.callee]; exact hp) (by rw [hK.evalArgs]; exact hv) hn hb ha hkd
-      (by rw [hK.decls]; exact hsig) (by rw [mapArgs_fst]; exact habi) hl hx hno
+      (by rw [hK.decls]; exact hsig) hsa (by rw [mapArgs_fst]; exact habi) hl hx (by rw [mapArgs_fst]; exact hno)
 
 theorem RwOk.callStep_back {log : List C.Event} {a : Act} {dst f sig args body term stk m l s'}
     (h : CallStep instrSem gs' log (rwAct K a) dst (mapCallee (K a.unit a.fn) f) sig (mapArgs (K a.unit a.fn) args)
@@ -560,10 +560,10 @@ theorem RwOk.callStep_back {log : List C.Event} {a : Act} {dst f sig args body t
     rw [hK.callee] at hp; rw [hK.evalArgs] at hv
     rw [hK.decls] at hsig; rw [mapArgs_fst] at habi
     exact ⟨_, .external hp hv hn hb ha hkd hsig habi hl hx hrs, rfl⟩
-  | placeRefused hp hv hn hb ha hkd hsig habi hl hx hno =>
+  | placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno =>
     rw [hK.callee] at hp; rw [hK.evalArgs] at hv
-    rw [hK.decls] at hsig; rw [mapArgs_fst] at habi
-    exact ⟨_, .placeRefused hp hv hn hb ha hkd hsig habi hl hx hno, rfl⟩
+    rw [hK.decls] at hsig; rw [mapArgs_fst] at habi hno
+    exact ⟨_, .placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno, rfl⟩
 
 theorem RwOk.callStep_iff {log : List C.Event} {a : Act} {dst f sig args body term stk m} :
     (∃ l s', CallStep instrSem gs' log (rwAct K a) dst (mapCallee (K a.unit a.fn) f) sig (mapArgs (K a.unit a.fn) args)

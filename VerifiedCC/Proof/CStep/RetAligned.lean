@@ -368,7 +368,7 @@ theorem cRetAligned_step {L : Linked} {E : EnvSpec} {c l c'} (h : CStep L E c l 
   | mainRet hs _ =>
     have := retAligned_step hs ha
     simp_all [CRetAligned, RetAligned, retOutB]
-  | mainRetUB => trivial
+  | mainRetUB | mainRetCompUB => trivial
 
 theorem cRetAligned_star {L : Linked} {E : EnvSpec} {c c' : CState} {t : List Event}
     (h : Star (closedLTS L E) c t c') (ha : CRetAligned c) : CRetAligned c' := by

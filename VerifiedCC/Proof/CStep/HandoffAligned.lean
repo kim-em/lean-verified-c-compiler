@@ -169,7 +169,7 @@ theorem cHandoffAligned_step {L : Linked} {E : EnvSpec} {c l c'} (h : CStep L E 
     simp only [CHandoffAligned, HandoffAligned, exitFrame, waitDepth_pending, waitDepth_nil, hvf_recordRet,
       List.length_cons, List.length_tail] at this ⊢
     omega
-  | mainRetUB => trivial
+  | mainRetUB | mainRetCompUB => trivial
 
 theorem cHandoffAligned_star {L : Linked} {E : EnvSpec} {c c' : CState} {t : List Event}
     (h : Star (closedLTS L E) c t c') (ha : CHandoffAligned c) : CHandoffAligned c' := by

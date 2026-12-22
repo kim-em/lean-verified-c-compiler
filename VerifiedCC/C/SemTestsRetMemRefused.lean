@@ -416,9 +416,13 @@ succeed, and then the return refuses, with no event and no result given
 back. -/
 theorem retMem_refused (E : EnvSpec) (log : List Event) :
     Step LS E log (.ret (.agg bs24) .stop aS [] mH) none .refused :=
-  .retOutMemRefused (fun _ _ _ _ _ h => by cases h) rfl rfl objSize_t objAlign_t padStore_bs24
-    (store_bs24 (m := mH) rfl) (exposeFrags_bs24 _) (toAbi_at (stored_blocks1 mH) rfl rfl)
-    (likeR_expose_done (likeR_stored likeR_mH) rfl _) (huge_no_reveal (likeR_stored likeR_mH))
+  Step.retOutMemRefused (f := fun _ => none) (fun _ _ _ _ _ h => by cases h) rfl rfl objSize_t objAlign_t padStore_bs24
+    (store_bs24 (m := mH) rfl) (by rw [Mem.withAddrs_none]; exact exposeFrags_bs24 _) (toAbi_at (stored_blocks1 mH) rfl rfl)
+    (likeR_expose_done (likeR_stored likeR_mH) rfl _) fun ⟨_, _, _, _, _, hef, hto, hc, hrs⟩ => by
+      obtain rfl := exposeFrags_bs24_eq hef
+      obtain ⟨rfl, rfl⟩ := toAbi_inv (r := bufStored) (by simp [Mem.update, bufStored]) rfl hto
+      obtain rfl := likeR_expose_eq (likeR_stored likeR_mH) rfl hc
+      exact huge_no_reveal (likeR_stored likeR_mH) ⟨_, hrs⟩
 
 /-- **The refusal is that return's only step**: from a memory like `mH`
 with the result object in place, it steps silently to `State.refused`
@@ -444,8 +448,8 @@ theorem retMem_only_refused {E : EnvSpec} {log : List Event} {m : Mem} (hm : Lik
     rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
     obtain rfl := SemTestsStructAbi.padStore_noPad_eq t_nopad hps
     obtain rfl := store_inv hb hst
-    exact absurd ⟨_, _, _, _, exposeFrags_bs24 _, toAbi_at (stored_blocks1 m) rfl rfl,
-      likeR_expose_done (likeR_stored hm) rfl _⟩ hne
+    exact absurd ⟨fun _ => none, _, _, _, _, by rw [Mem.withAddrs_none]; exact exposeFrags_bs24 _,
+      toAbi_at (stored_blocks1 m) rfl rfl, likeR_expose_done (likeR_stored hm) rfl _⟩ hne
   | retOutMemGone _ hd _ hn hal hne =>
     rw [resDest_aS] at hd; cases hd
     rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
@@ -456,8 +460,11 @@ theorem retMem_only_refused {E : EnvSpec} {log : List Event} {m : Mem} (hm : Lik
 closing `}` gives (`Step.nullStop`). -/
 theorem retMemMissing_refused (E : EnvSpec) (log : List Event) :
     Step LS E log (.ret .void .stop aS [] mH) none .refused :=
-  .retOutMemMissingRefused (fun _ _ _ _ _ h => by cases h) rfl (likeR_expose_done likeR_mH rfl _)
-    (huge_no_reveal likeR_mH)
+  Step.retOutMemMissingRefused (f := fun _ => none) (fun _ _ _ _ _ h => by cases h) rfl
+    (by rw [Mem.withAddrs_none]; exact likeR_expose_done likeR_mH rfl _)
+    fun ⟨_, _, hc, hrs⟩ => by
+      obtain rfl := likeR_expose_eq likeR_mH rfl hc
+      exact huge_no_reveal likeR_mH ⟨_, hrs⟩
 
 /-- **And only refused**, from any memory like `mH`, with or without the
 result object. -/
@@ -471,7 +478,8 @@ theorem retMemMissing_only_refused {E : EnvSpec} {log : List Event} {m : Mem} (h
   | retOutMemMissing _ _ hc hrs =>
     obtain rfl := likeR_expose_eq hm rfl hc
     exact absurd ⟨_, hrs⟩ (huge_no_reveal hm)
-  | retOutMemMissingShareUB _ _ hne => exact absurd ⟨_, likeR_expose_done hm rfl _⟩ hne
+  | retOutMemMissingShareUB _ _ hne =>
+    exact absurd ⟨fun _ => none, _, by rw [Mem.withAddrs_none]; exact likeR_expose_done hm rfl _⟩ hne
   | retOutMem _ _ hv => cases hv
   | retOutMemShareUB _ _ hv => cases hv
   | retOutMemRefused _ _ hv => cases hv
@@ -633,7 +641,10 @@ theorem gone_envWrong' (E : EnvSpec) (log : List Event) :
 `retMemMissing_only_refused`). -/
 theorem gone_missing_refused (E : EnvSpec) (log : List Event) :
     Step LS E log (.ret .void .stop aS [] mG) none .refused :=
-  .retOutMemMissingRefused (fun _ _ _ _ _ h => by cases h) rfl (likeR_expose_done likeR_mG rfl _)
-    (huge_no_reveal likeR_mG)
+  Step.retOutMemMissingRefused (f := fun _ => none) (fun _ _ _ _ _ h => by cases h) rfl
+    (by rw [Mem.withAddrs_none]; exact likeR_expose_done likeR_mG rfl _)
+    fun ⟨_, _, hc, hrs⟩ => by
+      obtain rfl := likeR_expose_eq likeR_mG rfl hc
+      exact huge_no_reveal likeR_mG ⟨_, hrs⟩
 
 end VerifiedCC.C.SemTestsRetMemRefused

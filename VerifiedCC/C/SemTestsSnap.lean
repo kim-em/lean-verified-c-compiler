@@ -802,6 +802,7 @@ theorem closed_callback_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v 
   obtain ⟨m', rfl, -⟩ := callback_snapshot_in_hist L E log h
   exact .step h (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
     (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ _ h' => by cases h')
+    (fun _ _ _ _ h' => by cases h')
 
 /-- **The closed semantics forwards every callback's return**, with its
 snapshot, whatever frame it resumes: a pending external call or a
@@ -815,14 +816,17 @@ theorem closed_callback_retOut_any (L : Linked) (E : EnvSpec) (log : List Event)
     exact .step (.retOut hn hd hT hE hrs hsn) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
+      (fun _ _ _ _ h' => by cases h')
   | retOutMem hn h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ hrs h₁₀ =>
     exact .step (.retOutMem hn h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ hrs h₁₀) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
+      (fun _ _ _ _ h' => by cases h')
   | retOutMemMissing hn h₁ h₂ hrs h₃ =>
     exact .step (.retOutMemMissing hn h₁ h₂ hrs h₃) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
+      (fun _ _ _ _ h' => by cases h')
 
 /-! ## The closed return from `main` -/
 

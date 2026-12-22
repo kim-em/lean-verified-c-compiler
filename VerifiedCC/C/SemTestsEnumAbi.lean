@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsCallInMem
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Regression tests of the C semantics: enumerated types at the ABI boundary
@@ -368,9 +369,9 @@ theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ m₄ : Mem} {sn :
   refine ⟨.retOut (fun _ _ _ _ _ h => by cases h) rfl hr hcl hrs hsn, rfl, fun h => ?_⟩
   have hnr : ¬ L2e.NoreturnFn act1s.fn := by unfold Linked.NoreturnFn; decide
   cases h with
-  | retOutUB _ _ _ _ hno => exact hno ⟨_, _, hr⟩
+  | retOutUB _ _ _ _ hno => exact hno ⟨_, _, _, ToAbiRet.withAddrs_none hr⟩
   | retNoreturnUB hn => exact hnr hn
-  | retOutShareUB _ _ _ _ hno => exact hno ⟨_, _, _, hr, hcl⟩
+  | retOutShareUB _ _ _ _ hno => exact hno ⟨_, _, _, _, ToAbiRet.withAddrs_none hr, hcl⟩
   | retOutMemShareUB _ hd => cases hd
 
 /-- **An external call from unit 1 passes its enum 0 argument as 32 bits**

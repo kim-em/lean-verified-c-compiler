@@ -207,9 +207,9 @@ theorem exec_call1 {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : 
       obtain ⟨-, fpa, hfa, he⟩ := hk.call_pos hv hp hd
       exact absurd ⟨fpa, hfa, he⟩ hrd
     have hpre : PreOK L E log k a m := by
-      intro _ _ _ _ _ kids _ _ _ _ _ _ _ _ _ _ _ hp hvs
-      obtain ⟨-, fpa, hfa, he⟩ := hk.call_pos hv hp (valsOf_done hvs)
-      exact absurd ⟨fpa, hfa, he⟩ hrd
+      refine ⟨fun _ _ _ _ _ kids _ _ _ _ _ _ _ _ _ _ _ hp hvs => ?_, fun _ _ _ _ _ kids _ _ _ _ _ _ _ _ hp hvs => ?_⟩ <;>
+      · obtain ⟨-, fpa, hfa, he⟩ := hk.call_pos hv hp (valsOf_done hvs)
+        exact absurd ⟨fpa, hfa, he⟩ hrd
     have hcls := fun {l s} (hs : Step L E log (.expr k c kk a stk m) l s) =>
       step_callsP hpre hx.plug hx.plugRet hnc hk.done hc hcs hs
     rcases hk.progress hv with ⟨r₀, x, k', hp₀, hbi, hr₀⟩ | ⟨fpa, hfa, he⟩

@@ -89,6 +89,38 @@ array of pointers to them (`ArgsMem`, whose block is `argv`). -/
 def mainArgs (body : FunctionBody) (args : ProgArgs) (argv : BlockId) : List Val :=
   if body.params.isEmpty then [] else [.int args.length, .ptr (.blk argv 0 .whole)]
 
+/-- **The placement-free shape of the return of `v` from `main`**
+(#1132, as `ExtPrepShape` for a call): the conversion of the value
+(`ToAbiRet`) and the sharing (`ExposeClosure`) with some addresses
+recorded (`Mem.withAddrs`) that could be a placement but for the bound
+on the placement as a whole (`Mem.ShapeAddrs`; each block's own fit,
+`Block.Fits`, and its recorded address still checked). It is checked after the open refusal
+(`Step.retOutRefused`, whose shape takes any addresses), which may hold
+where this fails (a block too large for the bound has addresses past it
+but no placement). A refused return without it (so refused, or one
+refused by another rule, such as `Step.retOutMemMissingRefused`) is not
+judged at the completions (`CStep.mainRetCompUB`): it stays refused. -/
+def ExitShape (L : Linked) (v : Val) (k : Cont) (a : Act) (m₀ : Mem) : Prop :=
+  ∃ f m₁ r m₂, m₀.ShapeAddrs f ∧ ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m₀.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+    (m₁.freeAll k.scopes).ExposeClosure [v] m₂
+
+/-- **The precondition of `exit`'s contract holds at some completion**
+at the return of `v` from `main` (#1132, as `ExtPreSome` for a call):
+at some shape of the return's preparation (`ExitShape`: the conversion
+and the sharing with some addresses recorded, `Mem.withAddrs`, that
+could be a placement, `Mem.ShapeAddrs`), with the value as
+`Mem.argView` presents it there and some completion of the shared view
+(`Mem.viewCompletion`, which agrees with the shared view of the memory
+after sharing on every resolved byte). A return from `main` refused for
+want of a placement (`Step.retOutRefused`) is the refusal where this
+holds (`CStep.step`) and undefined where it does not
+(`CStep.mainRetCompUB`), at a return with a shape (`ExitShape`). -/
+def ExitPreSome (L : Linked) (E : EnvSpec) (log : List Event) (v : Val) (k : Cont) (a : Act) (m₀ : Mem) : Prop :=
+  ∃ f m₁ r m₂ c, m₀.ShapeAddrs f ∧ ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m₀.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+    (m₁.freeAll k.scopes).ExposeClosure [v] m₂ ∧
+    (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) [m₂.argView v]
+      (m₂.viewCompletion c)
+
 /-- The steps of the closed program. -/
 inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState → Prop
   /-- Program startup: the runtime calls `main` (C11 5.1.2.2.1), once the
@@ -127,12 +159,17 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   `main` (a `retOut` to `.wait []`, which `mainRet` makes a call of
   `exit`, C11 5.1.2.2.3, or `mainRetUB` undefined when it violates the
   precondition of `exit`'s contract; a return from a later call of `main`, a
-  callback during an external call or a block, is forwarded). -/
+  callback during an external call or a block, is forwarded). The
+  placement refusal of that return (`Step.retOutRefused`) is forwarded
+  only where the precondition of `exit`'s contract holds at some
+  completion (`ExitPreSome`; otherwise `mainRetCompUB`), or where the
+  return has no placement-free shape (`ExitShape`). -/
   | step {s log l s'} : Step L E log s l s' → s' ≠ .envWrong →
       (∀ f args ops lo top m, l = some (.callIn f args ops lo top) → s ≠ .wait [] m) →
       (∀ r ops args hist rt e c k a stk m, l = some (.extRet r ops) →
         s ≠ .wait (.pending "exit" args hist rt e c k a :: stk) m) →
       (∀ r sn m, l = some (.retOut r sn) → s' ≠ .wait [] m) →
+      (∀ v k a m₀, s = .ret v k a [] m₀ → s' = .refused → ExitShape L v k a m₀ → ExitPreSome L E log v k a m₀) →
       CStep L E (.run s log) l (.run s' (log ++ l.toList))
   /-- Returning `r` from `main` is calling `exit` with it (C11 5.1.2.2.3),
   with the value `v` returned, checked against the precondition of the
@@ -161,6 +198,19 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   would be (`Step.callPreUB`). -/
   | mainRetUB {v k a m₀ log r sn} {m : Mem} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m.recordRet) →
       ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
+  /-- The return from `main` is refused silently (any refusal of the
+  open steps: for a booted `main`, `Step.retOutRefused`, for want of a
+  placement; a synthetic memory-result return can give
+  `Step.retOutMemRefused` too) and the precondition of `exit`'s contract fails
+  at every completion of the view at every shape (`ExitPreSome` does not
+  hold; #1132), where the return has a shape (`ExitShape`): undefined,
+  by the check analogous to an explicit call's (`Step.callPreCompUB`),
+  judged at the view after the return, with `main`'s scopes freed
+  (`Mem.freeAll`), where an explicit `exit` inside `main` would still
+  see its automatic objects live (C17 5.1.2.2.3p1). -/
+  | mainRetCompUB {v k a m₀ log} : Step L E log (.ret v k a [] m₀) none .refused → ExitShape L v k a m₀ →
+      ¬ ExitPreSome L E log v k a m₀ →
+      CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
 
 /-- The whole-program semantics of linked units `L`, closed by the
 library contracts `E`. -/
