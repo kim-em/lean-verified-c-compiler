@@ -132,7 +132,7 @@ theorem cmp_high_false (r : Bool) (h : mCmp.PtrEq (.blk 0 0 .whole) high r) : r 
 
 /-- **The comparison is made, and is false** (see `PtrEq.unknownNe`). -/
 theorem cmp_high_made : mCmp.PtrEq (.blk 0 0 .whole) high false :=
-  .unknownNe ⟨_, rfl, rfl⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mCmp, memOf, ublk]))
+  .unknownNe ⟨_, rfl, rfl⟩ trivial (fun _ _ _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mCmp, memOf, ublk]))
     fun ⟨pl, hP, hd⟩ => by
       have hb := hP.2 ⟨_, mCmp_consistent, mCmp_bounded⟩ 0 (ublk 1 1) rfl
       simp [Mem.locOf, high, ublk] at hd hb
@@ -341,7 +341,7 @@ theorem unbounded_reveal : ∃ m', mU.Reveal 2 m' 8 :=
 
 /-- See `Mem.PtrEq` and `PlaceWith` (issue #309). -/
 theorem unbounded_cmp_true : mU.PtrEq (.blk 3 0 .whole) (.addr (BitVec.ofNat 64 (2 ^ 47 + 8))) true :=
-  .unknownMay ⟨_, rfl, rfl⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mU, memOf, ublk]))
+  .unknownMay ⟨_, rfl, rfl⟩ trivial (fun _ _ _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mU, memOf, ublk]))
     ⟨plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, by simp [Mem.locOf, plU]⟩
     ⟨plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, by simp [Mem.locOf, plU]⟩
 
@@ -386,7 +386,7 @@ theorem forced_aligned : mAl.Aligned (.blk 2 0 .whole) 8 := by
   have d1 := hP.1.2.1 2 1 _ _ (by decide) h2 h1 trivial trivial
   have bd := hbd 2 _ h2
   simp only [ublk, rblk, Mem.addrBound] at a2 d0 d1 bd
-  simp only [Mem.locOf]
+  simp only [Mem.locOf, Ptr.loc]
   omega
 
 /-! ### The bound is exact (`Block.Fits`) -/

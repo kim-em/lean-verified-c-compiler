@@ -1030,10 +1030,10 @@ theorem env_startup_no_tls_ptr (m : Mem) (blk : Block) (hg : m.blocks 1 = some b
     (hgo : blk.isObject = true) :
     ¬ EnvBytes LT m (envPtrBlk 0) ∧ EnvBytes LT m (envPtrBlk 1) := by
   have hs : LT.syms = [⟨none, "x"⟩, ⟨none, "g"⟩, ⟨none, "main"⟩] := by decide
-  refine ⟨fun he => ?_, fun i hi => .inr ⟨0, 1, 0, blk, Nat.zero_le _, by simp [envPtrBlk] at hi; omega,
+  refine ⟨fun he => ?_, fun i hi => .inr ⟨0, 1, 0, .whole, blk, Nat.zero_le _, by simp [envPtrBlk] at hi; omega,
     by decide, by simp [Mem.getBytes, envPtrBlk], hg, .inl ⟨_, by rw [hs]; rfl, rfl⟩,
     by simp [hgo], fun s h d hd => ?_⟩⟩
-  · rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, tb, hj, -, -, hb, -, -, -, hn⟩
+  · rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, sb, tb, hj, -, -, hb, -, -, -, hn⟩
     · cases hv
     · have hj0 : j = 0 := by omega
       subst hj0
@@ -1134,7 +1134,7 @@ theorem tls_read_main_instance (a : Act) :
       (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mX := by
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_) (by simp)) (by simp [WriteClash])
-  · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
+  · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl, bytes_x]; exact .int (exposeInts _ [3, 0, 0, 0]) rfl
 
 /-- The activation of `f`, in `LV`'s unit 1, which declares `x`. -/
@@ -1153,7 +1153,7 @@ theorem f_reads_x :
   refine .step .here ?_ .refl
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_) (by simp)) (by simp [WriteClash])
-  · simp only [Mem.locOf, (hc.1.1 0 _ rfl).2.2.2 16 rfl]
+  · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 _ rfl).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl,
       show Mem.getBytes (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true) (LV.declTy 0 (gv "x" .external .definition true init3).type)) 0 4 =
         ([3, 0, 0, 0] : List (BitVec 8)).map .int from rfl]
@@ -1279,7 +1279,7 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
   refine ⟨h0, ⟨_, rfl, rfl⟩, ?_⟩
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
     (.ofLoad (.mk (.blk h0 rfl rfl (by decide) fun pl hc => ?_) h0 ?_) (by simp)) (by simp [WriteClash])
-  · simp only [Mem.locOf, (hc.1.1 0 xBlk h0).2.2.2 16 rfl]
+  · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 xBlk h0).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl, bytes_x]; exact .int (exposeInts _ [3, 0, 0, 0]) rfl
 
 /-! #### `atexit`: a handler reads what `main` left in a thread-local object -/
@@ -1451,11 +1451,11 @@ theorem atexit_reads_main_tls :
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
       (fun _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
       fun h => absurd (h rfl) regH_not_failed⟩
-  · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
+  · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · unfold WriteClash Touch.Same; decide
   · refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
       (.ofLoad (.mk (.blk hb rfl rfl (by decide) fun pl hc => ?_) hb ?_) (by simp)) (by simp [WriteClash])
-    · simp only [Mem.locOf, (hc.1.1 0 xBlk7 hb).2.2.2 16 rfl]
+    · simp only [Mem.locOf, Ptr.loc, (hc.1.1 0 xBlk7 hb).2.2.2 16 rfl]
     · rw [show (Chunk.int 4 true).size = 4 from rfl,
         show Mem.getBytes xBlk7 0 4 = ([7, 0, 0, 0] : List (BitVec 8)).map .int from rfl]
       exact .int (exposeInts _ [7, 0, 0, 0]) rfl
@@ -1974,7 +1974,7 @@ foreign object's startup bytes may point to it (`EnvBytes`, whose
 theorem env_startup_no_env_tls_ptr (m : Mem) : ¬ EnvBytes LE m (envPtrBlk 0) := by
   have hs : LE.syms = [⟨none, "e"⟩, ⟨none, "f"⟩] := by decide
   intro he
-  rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, tb, hj, -, -, hb, -, -, -, hn⟩
+  rcases he 0 (by decide) with ⟨v, hv⟩ | ⟨j, b, off, sb, tb, hj, -, -, hb, -, -, -, hn⟩
   · cases hv
   · have hj0 : j = 0 := by omega
     subst hj0
