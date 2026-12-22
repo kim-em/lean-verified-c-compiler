@@ -290,10 +290,15 @@ def volOk : Sty → LoadKind → Bool
   | _, .fnPtr => false
   | _, _ => true
 
-/-- A `va_arg` type the lowering reads with one `vaArg`: one eightbyte of
-the INTEGER class (`C.vaWords`), or the SSE class (`C.vaClass`). -/
-def vaArgTyOk (T : Target) (c : CType) : Bool :=
-  C.vaWords T c == some 1 || C.vaClass T c == some .sse
+/-- A `va_arg` type the lowering reads with one `vaArg`: a promoted
+type of one eightbyte (`int`, `long`, `long long`, their unsigned types,
+a pointer) or `double`, whose C chunk is the IR type's (`aChunk`); not
+`_Bool`, `char`, `short` or `float`, which no argument has after the
+default argument promotions and whose chunks differ. -/
+def vaArgTyOk : CType → Bool
+  | .int .int | .int .uint | .int .long | .int .ulong | .int .llong | .int .ullong | .pointer _
+  | .float .double => true
+  | _ => false
 
 /-- The read `x := *a`, read as `k`: `vload` through a volatile lvalue
 (`vol`; `C.VolStep.load`), else `load`. -/
@@ -901,16 +906,16 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .vaArg e, fl => do
     -- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
     -- `vaArgSseOvf`): the pointer `ap` elaborates to, then a `vaArg` at
-    -- `T`'s IR type, for a `T` of one eightbyte of the INTEGER class or of
-    -- the SSE class (`vaArgTyOk`); `fn` for a pointer to a function type,
+    -- `T`'s IR type, for a promoted `T` of one eightbyte or `double`
+    -- (`vaArgTyOk`); `fn` for a pointer to a function type,
     -- read at C's chunk of one (`C.Chunk.fnPtr`).
     let t ← styOf X.T ty fl
-    if vaArgTyOk X.T ty.ty then
+    if vaArgTyOk ty.ty then
       let p ← asTy .ptr (← needVal (← rvalue X e fl))
       let x ← fresh t
       emitI (.vaArg x p (isFnPtr ty.ty))
       pure (some ⟨t, .temp x⟩)
-    else fail "a va_arg of a type of more than one eightbyte or of no class"
+    else fail "a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double"
   | .builtin b ⟨[e]⟩ _ _, fl => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
     -- of its tree (`BitOps.bitExpr?`).
