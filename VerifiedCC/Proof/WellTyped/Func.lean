@@ -387,11 +387,12 @@ theorem func_of {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_li
     ⟨rfl, rfl, rfl, fun_symbols_nodup hw, fun d hd hu => Lower.SliceRefs.used_decl_checked (fl := true) hs hd hu,
       fun g hg hu => (global_checked hs hg (Bool.or_eq_true_iff.2 (.inr (List.contains_iff_mem.2 hu)))).1,
       Slice.InSlice.strings hs, noLinked_of (Lower.SliceCheck.check_linkedForwardAt hs)⟩
-  have hO : Objs X f.type.ret :=
+  have hO : Objs vo X f.type.ret :=
     { target := rfl
       nodup := hFW.namesUnique
       good := fun v hv => (hok v hv).2.1
-      obj := fun v hv => (hok v hv).1
+      obj := fun v hv => (hok v hv).1.objTyV
+      nonvol := fun v hv => (hok v hv).1.hasVolatile
       size := fun v hv => by
         have := (hok v hv).2.2.1
         cases h : C.objSize Target.x86_64_linux p.composites v.type.ty <;> simp_all
@@ -491,9 +492,9 @@ theorem func_of {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_li
 
 /-- **`Typed`'s facts from `WellTyped` and the slice, at either flag
 `vol`**: a well-typed unit of the slice has the typing facts at `vo`
-(`Typed.checkAt true p false vo`). The slice refuses volatile objects, so
-the types it admits have one slice type at either flag (`ValTy.sliceV`,
-`ObjTy.sliceV`). -/
+(`Typed.checkAt true p false vo`). The two views agree on the value and
+object types the slice's checks give the proof (`ValTy.sliceV`,
+`ObjTy.sliceV`), which have no volatile qualifier. -/
 theorem typedAt_of {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p) :
     Typed.checkAt true p false vo = true :=
   typedAt_of_funcs hw hs fun _ hf _ hb => func_of hw hs hf hb
@@ -504,8 +505,10 @@ theorem typed_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs 
   typedAt_of hw hs
 
 /-- **A well-typed unit of the slice has the typing facts at `vol :=
-true`** (`Typed.checkAt true p false true`: volatile part (c)'s view, in
-which `volatile` types have slice types, `Slice.QualType.sliceV?`). -/
+true`** (`Typed.checkAt true p false true`: volatile part (c)'s view,
+`Slice.QualType.sliceV?`, which admits `volatile` on integer and pointer
+shapes; the floating views and function pointers' signatures stay
+strict). -/
 theorem typed_vol_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p) :
     Typed.checkAt true p false true = true :=
   typedAt_of hw hs

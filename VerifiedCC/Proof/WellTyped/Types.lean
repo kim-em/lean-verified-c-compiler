@@ -90,11 +90,11 @@ def ValTy (q : QualType) : Prop :=
 
 `Typed` at `vol` types values through `Slice.QualType.sliceAt? vol`
 (`slice?`, or with `vol`, `sliceV?`), written out in its definitions as
-the `match` of `Typed.tyOf`. On the types the slice admits today, which
-have no `volatile` part, the two flags agree (`sliceV_eq`), and the
-`match` with equal branches is its branch (`tyOf_match_same`): so `simp`
-with the agreement of an expression's type turns a fact of `Typed` at
-`vol` into the one at `vol := false`. -/
+the `match` of `Typed.tyOf`. The two views agree, as optional results,
+on a type with a slice type and on one that is neither an integer nor a
+pointer (`sliceV_eq`; both are `none` on `void`, the floating types,
+arrays and structures). Where a fact's types agree, the `match` has equal
+branches and is its branch (`tyOf_match_same`). -/
 
 /-- The `match` on the flag `vol` that `Typed`'s definitions write out
 (`Typed.tyOf`'s), with equal branches. -/
@@ -143,7 +143,9 @@ theorem sliceAt_eq {vo : Bool} {q : QualType} (h : Slice.QualType.sliceV? q = Sl
   · rfl
   · exact h
 
-/-- **A value type of the slice has one slice type at either flag.** -/
+/-- **The two views agree on a value type of the slice**: `sliceV? q =
+slice? q`, `some` on an integer or pointer type, `none` on `void` and the
+floating types. -/
 theorem ValTy.sliceV {q : QualType} (h : ValTy q) : Slice.QualType.sliceV? q = Slice.QualType.slice? q := by
   rcases h with h | h | h
   · have hv := (void_quals h).2
