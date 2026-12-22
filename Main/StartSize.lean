@@ -43,6 +43,31 @@ theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f true = t
       FunType.variadic] using h)
   exact Option.isSome_iff_exists.2 ⟨sig, hs⟩
 
+theorem gs_get {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : (middles os lcs)[u]? = some (middleAt (optsAt os u) U) :=
+  middles_get hU
+
+omit [Profiles ps] in
+/-- A kept object of a unit is a lowered global of its symbol, of its type's size. -/
+theorem global_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
+    {g : GlobalVar} (hg : g ∈ P.globals.toList) (hk : kept P g = true) {n : Nat}
+    (hn : C.objSize Target.x86_64_linux P.composites g.type.ty = some n) :
+    (C.symOf u g.symbol g.linkage, n) ∈ Bridge.symsOf (middles os lcs) := by
+  obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
+  obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
+  obtain ⟨hname, hsz, -, -⟩ := global_ok hgy
+  rw [hn] at hsz; cases hsz
+  have := Bridge.global_mem_symsOf (gs := middles os lcs) (gs_get hU) (y := y) ((middleAt_globals _ U).symm ▸ hy)
+  rwa [hname, cfg_symOfRef_refOf] at this
+
+omit [Profiles ps] in
+/-- A literal's global (`Lower.strGlobal`) is one of its unit's lowering. -/
+theorem lit_global (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
+    {d : StringData} (hd : d ∈ P.strings.toList) :
+    ∃ U, lcs[u]? = some U ∧ lower P = .ok U ∧ Lower.strGlobal Target.x86_64_linux d ∈ U.globals := by
+  obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
+  obtain ⟨gs, -, hgs⟩ := Proof.Iface.unit_globals (lower_ok hlow).2.2
+  exact ⟨U, hU, hlow, by rw [hgs]; exact List.mem_append_right _ (List.mem_map.2 ⟨d, hd, rfl⟩)⟩
+
 omit [Profiles ps] in
 /-- A defined function of a unit is a lowered function of its symbol. -/
 theorem func_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
