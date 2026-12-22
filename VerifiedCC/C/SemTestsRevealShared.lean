@@ -703,18 +703,33 @@ theorem argFragsAt_pad :
     intro xi hxi hsome
     obtain ⟨x, i⟩ := xi
     split at hsome
+    · cases hsome
     · rename_i hk
       cases hsome
       have hj := List.mem_zipIdx_iff_getElem?.mp hxi
       rcases i with _ | _ | _ | _ | _ | i
       · simp [ptBs] at hj
-      · exact hk.2 pad_at_padding.1
+      · exact hk ⟨hl, pad_at_padding.1⟩
       · simp [ptBs] at hj
       · simp [ptBs] at hj
       · simp [ptBs] at hj
       · simp [ptBs] at hj
         have := List.mem_of_getElem? hj
         simp at this
-    · cases hsome
+
+/-- **A structure argument with no layout keeps all its bytes in the
+completions' exposure** (#1294 round 2): with no padding known (here no
+composite table entry, so not `LaidOut`), `argFragsAt` leaves out
+nothing, as `argFrags`, so the pointee of its pointer member is shared
+at the completions and the call, outside the domain, is not made
+undefined by `ExtPreOK`. -/
+theorem argFragsAt_noLayout :
+    argFragsAt T #[] [.composite 0] [.agg ptBs] = argFrags [.agg ptBs] := by
+  have hn : ¬ LaidOut T #[] (.composite 0) := by
+    intro h
+    cases h with
+    | comp hd => simp at hd
+    | leaf hc => exact hc 0 rfl
+  simp [argFragsAt, argFrags, hn]
 
 end VerifiedCC.C.SemTestsRevealShared

@@ -1278,8 +1278,11 @@ return's shapes take it at a choice that could be a placement but for
 the bound (`ShapeAddrs`), the open returns' at any choice. A handover's
 preparation at such a memory is its **placement-free shape** (#1132;
 `Step.retOut`, `CallStep.external`, `ExtPrepShape`): where `f` gives an
-address to every block the preparation reveals, only its operand checks
-can fail there (`LivePtr`, `PtrToInt`'s offset check, the types' sizes
+address to every block the preparation reveals, the choice could be a
+placement (`ShapeAddrs`) and what the preparation reaches is finite (as
+in any memory the units reach; the sharing closure fails at every
+choice where infinitely many blocks are reachable), only its operand
+checks can fail there (`LivePtr`, `PtrToInt`'s offset check, the types' sizes
 and layouts), and where it gives none to a block, the preparation may
 still reveal it as at `m`. Where some shape holds but the preparation
 at `m` itself does not, only the placement is missing, a resource limit

@@ -47,9 +47,11 @@ are #1290's):
 * `buf_no_presome`: the shapes' addresses could be a placement
   (`Mem.ShapeAddrs`), so a block a shape places overlaps no other, and
   an unterminated buffer has no string at any completion;
+  `buf_call_ub`, `buf_call_not_refused`: the call on it is undefined,
+  not refused;
 * `mixed_amb_unresolved`: where one shared fragment's placement fails,
-  an ambiguous pointer's fragment is unresolved too, and the completions
-  fill it.
+  no resolution exists and an ambiguous pointer's fragment is
+  unresolved too (`Mem.UnresolvedAt`), a byte the completions fill.
 -/
 
 namespace VerifiedCC.C.SemTestsCompletion
@@ -476,8 +478,9 @@ within the bound fits, where `f` requires a string at its argument as
 zero-filled object would find a terminator there, and the call would be
 refused. The shapes' addresses could be a placement but for the bound
 (`Mem.ShapeAddrs`), so `buf` lies past the bound, alone, and no
-completion holds a string at it: the call is undefined
-(`Step.callPreCompUB`), not refused. -/
+completion holds a string at it (`buf_no_presome`): the call, to the
+declared `int f(int *)` (`LB`), is undefined (`Step.callPreCompUB`,
+`buf_call_ub`), not refused (`buf_call_not_refused`). -/
 
 /-- A shared zero-filled object from 1 to `2 ^ 47 - 1`. -/
 def fillZ : Block := blk0 .untyped (Mem.addrBound - 2) 1 (.object true) .unit (some 1) true
@@ -498,6 +501,26 @@ def strSpec : EnvSpec :=
 
 def bufArgs : List Val := [.ptr (.blk 2 0)]
 def bufTys : List CType := [.pointer intTy]
+
+/-- `int *`. -/
+def ptrQ : QualType := .mk (.pointer intTy) {} none
+
+/-- `int f(int *)`. -/
+def bufFty : FunType := .mk intTy [ptrQ] false true
+
+/-- `int f(int *);` -/
+def unitB : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[{ fd "f" .external .none none with type := bufFty }]
+
+def LB : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitB] }
+
+/-- `f(buf)`. -/
+def callB : ExprNode := .call (ex (.var (.global "f"))) #[.mk (.var (.global "buf")) ptrQ .rvalue default] bufFty false
 
 /-- A block's address, contents, size, liveness and kind. -/
 def fields (x : Block) := (x.addr, x.contents, x.size, x.alive, x.kind)
@@ -559,7 +582,7 @@ holds a string at `buf`** (#1294): the conversion reveals `buf` at the
 address the shape gives it, which lies past the bound, since a
 placement keeps it apart from the zero-filled object and from `f`; the
 only shared object there is `buf`, whose byte is `'X'`. -/
-theorem buf_no_presome (u₀ : Nat) : ¬ ExtPreSome LO strSpec log u₀ "f" mBuf bufTys bufArgs := by
+theorem buf_no_presome (u₀ : Nat) : ¬ ExtPreSome LB strSpec log u₀ "f" mBuf bufTys bufArgs := by
   rintro ⟨f, m₁, abis, m₂, c, ⟨pl, hc, hpl⟩, hto, -, hcl, hpre⟩
   -- The conversion: `f` gives `buf` an address `x`.
   obtain ⟨x, hx, hs₁⟩ : ∃ x, f 2 = some x ∧ SameAs (mBuf.withAddrs f) m₁ := by
@@ -639,13 +662,121 @@ theorem buf_no_presome (u₀ : Nat) : ¬ ExtPreSome LO strSpec log u₀ "f" mBuf
       rcases b with _ | _ | _ | b <;> simp at hW <;> subst hW <;> rw [hfc] at hci <;>
         simp [fillZ, fBuf, bufX, blk0] at hci
 
+/-- A placement of `mBuf` but for the bound, `buf` at `2 ^ 47`. -/
+def plB (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then Mem.addrBound - 1 else Mem.addrBound
+
+/-- **`buf` at `2 ^ 47` could be a placement of `mBuf`** but for the
+bound (`Mem.ShapeAddrs`). -/
+theorem mBuf_shapeAddrs : mBuf.ShapeAddrs (fAt Mem.addrBound) := by
+  refine ⟨plB, ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mBuf] at hc⟩,
+    fun b a h => ?_⟩
+  · rcases b with _ | _ | _ | b <;> simp [mBuf] at hb <;> subst hb <;>
+      simp [plB, fillZ, fBuf, bufX, blk0, Block.Fits, Mem.addrBound]
+  · rcases b with _ | _ | _ | b <;> simp [mBuf] at hb <;> subst hb <;>
+      rcases b' with _ | _ | _ | b' <;> simp [mBuf] at hb' <;> subst hb' <;>
+      simp_all [plB, fillZ, fBuf, bufX, blk0, Mem.addrBound]
+  · by_cases hb : b = 2 <;> simp [fAt, hb] at h
+    subst hb; simp [plB, h]
+
+/-- `buf` revealed at `2 ^ 47` and exposed. -/
+def bufE : Block := { bufX with addr := some Mem.addrBound, exposed := true }
+
+theorem mBuf_reachB :
+    ((mBuf.withAddrs (fAt Mem.addrBound)).update 2 bufE).Reachable bufArgs 2 :=
+  ⟨by simp [Mem.isAlive, Mem.update, bufE, bufX, blk0], .inl ⟨bufE, by simp [Mem.update], rfl⟩⟩
+
+/-- **The call's shape holds** (`ExtPrepShape`): `buf` at `2 ^ 47`,
+converted, exposed and shared. -/
+theorem mBuf_shape (u₀ : Nat) : ExtPrepShape LB u₀ mBuf bufTys bufArgs := by
+  have hb2 : (mBuf.withAddrs (fAt Mem.addrBound)).blocks 2 = some { bufX with addr := some Mem.addrBound } := by
+    rw [mBuf_withAddrs]; rfl
+  have hE : ((mBuf.withAddrs (fAt Mem.addrBound)).update 2 bufE).blocks 2 = some bufE := by simp [Mem.update]
+  refine ⟨fAt Mem.addrBound, (mBuf.withAddrs (fAt Mem.addrBound)).update 2 bufE, [_], _, mBuf_shapeAddrs,
+    .cons (.ptr (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, hb2, bufX, blk0])
+      (.blk hb2 (by simp [bufX, blk0]) (.mk (.known hb2 rfl rfl) hb2))) .nil, rfl,
+    .step (.mk (b := 2) (blk := bufE) mBuf_reachB hE rfl (.mk (.known hE rfl rfl) hE))
+      (.done fun b blk _ hb => ?_)⟩
+  rcases b with _ | _ | _ | b <;> simp [Mem.update, Mem.withAddrs, mBuf, fillZ, fBuf, bufE, bufX, blk0] at hb <;>
+    subst hb <;> rfl
+
+/-- **No preparation at `mBuf` itself**: no address within the bound
+fits `buf`. -/
+theorem mBuf_no_prep (u₀ : Nat) : ¬ ExtPrep LB u₀ mBuf bufTys bufArgs := by
+  rintro ⟨m₁, abis, m₂, m₃, hto, -, -, -⟩
+  cases hto with
+  | cons ht _ =>
+    cases ht with
+    | ptr _ hpi =>
+      cases hpi with
+      | blk hb _ he =>
+        cases he with
+        | mk hr _ =>
+          cases hr with
+          | known hb2 _ ha => simp [mBuf] at hb2; subst hb2; simp [bufX, blk0] at ha
+          | fresh hb2 _ _ hv =>
+            simp [mBuf] at hb2; subst hb2
+            obtain ⟨-, h0, h1, hd, -⟩ := hv
+            have e0 := hd 0 fillZ 1 (by decide) rfl rfl trivial
+            have e1 := hd 1 fBuf (Mem.addrBound - 1) (by decide) rfl rfl trivial
+            simp [fillZ, fBuf, bufX, blk0, Mem.addrBound] at h1 e0 e1
+            omega
+
+/-- The call `f(buf)` is to the environment's `int f(int *)`. -/
+theorem mBuf_callOK (E : EnvSpec) (hE : (E.contract "f").type = none) (u : Nat) (hu : u = 0) :
+    ExtCallOK LB E mBuf u "f" bufFty bufTys bufArgs 0 bufFty false := by
+  subst hu
+  refine ⟨⟨by decide, rfl, by decide, ?_, ?_⟩, fun d hd => by simp [mBuf] at hd, Linked.compatBy_none (by decide),
+    fun _ => .cons (.inl (Linked.compatBy_none (by decide))) .nil⟩
+  · intro _ _ h; rw [hE] at h; cases h
+  · intro d hd
+    have : LB.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := bufFty })] := rfl
+    rw [this] at hd; simp at hd; subst hd; exact Linked.compatBy_none (by decide)
+
+/-- **`f(buf)` is undefined** (`Step.callPreCompUB`): the shape holds,
+the preparation at `mBuf` does not, and no completion at any shape
+holds a string at `buf` (`buf_no_presome`). -/
+theorem buf_call_ub (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit = 0) (stk : List Frame) :
+    Step LB strSpec log
+      (.expr (.op callB intTy [.val (.ptr (.blk 1 0)) [], .val (.ptr (.blk 2 0)) []]) c k a stk mBuf) none .wrong := by
+  refine .callPreCompUB (sym := "f") (h := 0) (t := bufFty) (knr := false) .here rfl ?_ rfl rfl rfl rfl
+    (mBuf_callOK _ rfl _ ha) rfl (by simp [ptrQ]; rfl) ?_ (mBuf_shape _) (mBuf_no_prep _)
+    (buf_no_presome log _) rfl
+  · exact noConflict_empty _ (by simp)
+  · exact fun ⟨_, ht, _⟩ => by change _ ∈ ([] : List CType) at ht; simp at ht
+
+/-- **... and not refused** (`CallStep.placeRefused` needs
+`ExtPreSome`). -/
+theorem buf_call_not_refused (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) :
+    ¬ CallStep LB strSpec log (.op callB intTy [.val (.ptr (.blk 1 0)) [], .val (.ptr (.blk 2 0)) []]) c k a stk
+      mBuf none .refused := by
+  intro h
+  cases h with
+  | placeRefused hp hv _ hn hb _ hk _ _ _ hsome _ =>
+    cases hp with
+    | here =>
+      simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+      obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
+      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      obtain ⟨rfl, -⟩ := hn
+      simp [mBuf] at hb
+      subst hb
+      simp only [fBuf, blk0, BlockKind.function.injEq, true_and] at hk
+      subst hk
+      exact buf_no_presome log _ hsome
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi => cases hi; cases hp'
+      | 1, hi => cases hi; cases hp'
+
 /-! ### The completions fill an ambiguous fragment too where another fails
 
 `mFrF` with a second shared byte, at `2 ^ 47 - 7`, a fragment of an
 ambiguous pointer (`.amb 2 4 0`) whose candidates are both live and
 unplaced: no resolution exists, for the first byte's sake, and the
-second is unresolved too (`Mem.UnresolvedAt`), so a completion gives it
-any byte (C-SEMANTICS `c17-1137-2`, #1295). -/
+second is unresolved too (`Mem.UnresolvedAt`), so it is a byte a
+completion fills (C-SEMANTICS `c17-1137-2`, #1295). The test stops
+there: no call on the fixture is shown refused. -/
 
 def fragMix : Block :=
   { ptrSh with contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else if i = 1 then .frag (.amb 2 4 0) 0 else .int 0 }
@@ -710,8 +841,8 @@ theorem mMix_no_resolve {m m' : Mem} (h : m.RevealShared m') : m = mMix → Fals
     · rw [mMix_norm] at hq; cases hq
 
 /-- **No resolution of `mMix` exists**, and the ambiguous fragment's
-byte is unresolved at the choice of no address: in the mixed case, the
-completions fill it too (#1294, round 1). -/
+byte is unresolved at the choice of no address: in the mixed case, it
+is a byte the completions fill (#1294, round 1). -/
 theorem mixed_amb_unresolved :
     (¬ ∃ m', mMix.RevealShared m') ∧ (mMix.withAddrs fun _ => none).UnresolvedAt (Mem.addrBound - 7) := by
   refine ⟨?_, ⟨1, fragMix, Mem.addrBound - 8, .amb 2 4 0, 0, ?_, ?_, ?_⟩⟩

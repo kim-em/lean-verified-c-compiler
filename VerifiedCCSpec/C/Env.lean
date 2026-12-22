@@ -589,10 +589,13 @@ as at a shape whose addresses could be a placement (`Mem.ShapeAddrs`),
 an address holds at most one shared byte, so a completion agrees with
 the view on every resolved byte and gives each unresolved one the value
 `c a`, any byte, whether or not a resolution (`Mem.RevealShared`) could
-give it. A call whose contract's precondition fails at every completion
-of every shape is undefined (`Step.callPreCompUB`); one whose
-precondition holds at some completion is refused where no resolution
-exists (`CallStep.placeRefused`). -/
+give it. Of the calls whose preparation fails at the memory itself but
+whose placement-free shape holds (`ExtPrepShape`), one whose contract's
+precondition fails at every completion of every shape is undefined
+(`Step.callPreCompUB`), and one whose precondition holds at some
+completion is refused (`CallStep.placeRefused`); a call whose
+preparation succeeds is judged at the shared view as usual
+(`Step.callPreUB`). -/
 def viewCompletion (m : Mem) (c : Nat → BitVec 8) : SharedView :=
   { m.sharedView with byte := fun a v => m.sharedView.byte a v ∨ (m.UnresolvedAt a ∧ v = c a) }
 

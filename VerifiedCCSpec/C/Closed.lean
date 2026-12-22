@@ -93,9 +93,12 @@ def mainArgs (body : FunctionBody) (args : ProgArgs) (argv : BlockId) : List Val
 (#1132, as `ExtPrepShape` for a call): the conversion of the value
 (`ToAbiRet`) and the sharing (`ExposeClosure`) with some addresses
 recorded (`Mem.withAddrs`) that could be a placement but for the bound
-(`Mem.ShapeAddrs`). A refused return without it (one refused by
-another rule, such as `Step.retOutMemMissingRefused`) is not judged at
-the completions (`CStep.mainRetCompUB`): it stays refused. -/
+(`Mem.ShapeAddrs`). It is checked after the open refusal
+(`Step.retOutRefused`, whose shape takes any addresses), which may hold
+where this fails (a block too large for the bound has addresses past it
+but no placement). A refused return without it (so refused, or one
+refused by another rule, such as `Step.retOutMemMissingRefused`) is not
+judged at the completions (`CStep.mainRetCompUB`): it stays refused. -/
 def ExitShape (L : Linked) (v : Val) (k : Cont) (a : Act) (m₀ : Mem) : Prop :=
   ∃ f m₁ r m₂, m₀.ShapeAddrs f ∧ ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m₀.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
     (m₁.freeAll k.scopes).ExposeClosure [v] m₂

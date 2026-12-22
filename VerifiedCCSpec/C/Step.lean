@@ -907,11 +907,14 @@ types `ts`, that their conversion keeps as they are (`ToAbi.agg`): the
 bytes of a laid-out type (`LaidOut`) but its padding (`PadAt`), which
 `PadStore` makes integer bytes, so that no pointer fragment there is
 exposed (C17 6.2.6.1p6, 6.5.2.2p4). A type with no layout here
-contributes none, as `Mem.argViewAt` resolves none of its bytes. -/
+contributes all its bytes, as `argFrags` does: where the padding is not
+known none is left out, so that no pointee such an argument reaches is
+kept unshared (the call is outside the domain, `CallUBGuard`, and must
+not become undefined by the exposure). -/
 noncomputable def argFragsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) :
     List CType → List Val → List AByte
   | t :: ts, .agg bs :: vs =>
-      bs.zipIdx.filterMap (fun xi => if LaidOut T cs t ∧ ¬ PadAt T cs t xi.2 then some xi.1 else none) ++
+      bs.zipIdx.filterMap (fun xi => if LaidOut T cs t ∧ PadAt T cs t xi.2 then none else some xi.1) ++
         argFragsAt T cs ts vs
   | _ :: ts, _ :: vs => argFragsAt T cs ts vs
   | _, _ => []
@@ -958,8 +961,9 @@ def ExtPrep (u₀ : Nat) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
 /-- **The placement-free shape of `ExtPrep`** (#1132): the conversion
 and the sharing at `m` with some addresses recorded (`Mem.withAddrs`),
 a choice that could be a placement but for the bound
-(`Mem.ShapeAddrs`); where it gives every block they reveal an address,
-only the operands can make them fail. Of the calls that
+(`Mem.ShapeAddrs`); where it gives every block they reveal an address
+and what they reach is finite, only the operands can make them fail. Of
+the calls that
 `CallStep.external` would otherwise make, one with no shape is
 undefined (`Step.callUB`), and one whose shape holds but whose
 preparation at `m` does not is refused where its contract's
@@ -2325,7 +2329,9 @@ inductive Step : State → Option Event → State → Prop
   conversion and the sharing at `m` with some addresses chosen,
   `Mem.withAddrs`; #1132) holds: only a placement is missing. A resource
   limit, not undefined behaviour of C17: a silent step to
-  `State.refused`, a fault. -/
+  `State.refused`, a fault. A `_Noreturn` function's return is undefined
+  in the same state regardless (`Step.retNoreturnUB`), as for the other
+  refusals of a return. -/
   | retOutRefused {v k a stk m f m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r →
       (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →

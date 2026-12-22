@@ -1902,7 +1902,9 @@ assumes of the other code in the process:
     so the mask is dropped with the event and the closed trace keeps one mask per
     `retOut`. `mainRetUB`, where the precondition fails, steps silently
     to `.wrong`. Where the return is refused for want of a placement
-    (`Step.retOutRefused` and its `retOutMem` forms) and the return has
+    (`Step.retOutRefused`, and its `retOutMem` forms in the closing
+    relation as such: `MainDef` boots an `int` result, so no initial
+    `main` returns in memory) and the return has
     a placement-free shape (`C.ExitShape`, at addresses that could be a
     placement but for the bound, `C.Mem.ShapeAddrs`), `mainRetCompUB` steps
     silently to `.wrong` if the precondition fails at every completion
