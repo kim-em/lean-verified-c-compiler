@@ -15,7 +15,7 @@ string literal, block `b` placed at `startStride * (b + 1)`
 (`gridAddr`); a symbol with external linkage has its block shared,
 exposed and revealed there (`startMem_ext`), every other block is
 private and unrevealed. An object no unit defines (glibc's `stdout`) is
-the environment's block, of zero bytes (`envBlock`). In the class no
+the environment's block, zero-filled (`envBlock`). In the class no
 exported initialiser holds a pointer and the environment's objects hold
 none, so the blocks the environment reaches at startup
 (`C.ExportReach`) are exactly those of the symbols with external

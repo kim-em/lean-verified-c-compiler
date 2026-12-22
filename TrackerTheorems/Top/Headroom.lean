@@ -12,9 +12,9 @@ import Main.PinConsistent
 `Common.Headroom` (`TrackerTheorems/Statements.lean`, section 3.5 of
 docs/design/TRACKER-THEOREMS.md) asks of a startup memory a bounded
 consistent placement that leaves a free window of `startStride` bytes,
-aligned to `startStride`. A memory of fewer than `2 ^ 26` blocks of at
-most `startStride` bytes each, placed consistently below the bound, has
-one (`headroom_of_count`): each block meets at most two of the aligned
+aligned to `startStride`. A memory whose blocks all have ids below
+some `N < 2 ^ 26` and at most `startStride` bytes each, placed
+consistently below the bound, has one (`headroom_of_count`): each block meets at most two of the aligned
 windows, so at most `2 ^ 27 - 2` of the `2 ^ 27 - 1` windows above 0
 meet a block. `StartupClass` (a conjunct of `WorldFits`) bounds the
 sizes of the startup blocks of the symbols and string literals
@@ -25,7 +25,7 @@ none. So:
 
 * every initial state of the machine-code corollary (`Main.ImageStart`)
   satisfies `StartHeadroom`, under the corollary's compile and load
-  premises: a `.wrong` start vacuously, and a waiting one with the
+  premises and `StartupClass`: a `.wrong` start vacuously, and a waiting one with the
   image's own placement (`Main.pin_placed`): `imageStart_headroom`. The
   corollary's statement needs no premise for it;
 * the witness startup of `Realizable` (`startMem`, its blocks on the
@@ -55,8 +55,9 @@ theorem window_disjoint {x n k : Nat} (hn : n ≤ startStride) (h₁ : x / start
   simp only [startStride] at *
   omega
 
-/-- **A memory of fewer than `2 ^ 26` blocks of at most `startStride`
-bytes, with a bounded consistent placement, has `Headroom`.** -/
+/-- **A memory whose blocks have ids below `N < 2 ^ 26` and at most
+`startStride` bytes, with a bounded consistent placement, has
+`Headroom`.** -/
 theorem headroom_of_count {m : Mem} {pl : BlockId → Nat} {N : Nat} (hc : Mem.Consistent m pl)
     (hb : Mem.Bounded m pl) (hN : N < 2 ^ 26) (hnone : ∀ b, N ≤ b → m.blocks b = none)
     (hsz : ∀ b blk, m.blocks b = some blk → blk.size ≤ startStride) : Headroom m := by
@@ -87,8 +88,9 @@ theorem headroom_of_count {m : Mem} {pl : BlockId → Nat} {N : Nat} (hc : Mem.C
     exact window_disjoint (hszb ▸ hsz b blk hblk) (fun h => hkh (hm _ (.inl h.symm)))
       (fun h => hkh (hm _ (.inr h.symm)))
 
-/-- **Each startup block of a link of the startup class has at most
-`startStride` bytes**: a function's one byte, an object's size (its
+/-- **Each startup block of a symbol or string literal (an id below
+`L.syms.length + L.strs.length`) of a link of the startup class has at
+most `startStride` bytes**: a function's one byte, an object's size (its
 definition's, or for the environment's object its declarations'), or a
 string literal's. -/
 theorem initMem_size_le {L : Linked} {m : Mem} (hm : InitMem L m) (hc : StartupClass L) {b : Nat} {blk : Block}

@@ -284,7 +284,8 @@ allocate after the entry (an automatic object of `main`) has no address
 until a step reveals it (its exposure at a call, `Mem.Reveal.fresh`, or a
 conversion of a pointer into it to an integer, among others), and an
 allocation of the environment's keeps a bounded placement only of the
-blocks that exist when it is made (`Mem.KeepsBound`). So an allocation
+blocks that exist when it is made, and only when they had one
+(`Mem.KeepsBound`). So an allocation
 in the call in could take the address-space interval that such a reveal
 needs later, which is then undefined (`Step.callUB` at a call of the
 environment, `Step.exprUB` at a conversion). A sample theorem whose
@@ -294,17 +295,19 @@ over startups that leave such an interval
 cannot take it.
 
 *Premise on the environment.* The startup announces no storage to the
-units before `main` (no `EnvOp.alloc` in the call in). glibc's own
-startup (`_start`, `__libc_start_main`) makes none: its allocations are
-its private state, which no operation lists, and the storage the units
-can reach at startup is in the startup memory (a library object a unit
-names, as `stdout`, `C.InitBlock.objEnv`, or the environment's other
-static storage, `C.EnvStatic`), not an allocation. Foreign code run
-before `main` that announces storage (a constructor that allocates a
+units before `main` (no `EnvOp.alloc` in the call in). This is an
+assumption about the modelled hosted startup, not a fact proved of
+glibc: the storage the units can reach at startup is taken to be the
+startup memory's (a library object a unit names, as `stdout`,
+`C.InitBlock.objEnv`, or the environment's other static storage,
+`C.EnvStatic`), and foreign code run before `main` (glibc's startup,
+or a hook) to make only responses this contract admits. Foreign code
+that announces storage before `main` (a constructor that allocates a
 buffer and stores its address in an object a unit can read) is outside
-this contract, so the guarantee ends there (the response is the
-environment's violation when its operations are admissible,
-`EnvViolation`). C17 5.1.2.2.1 says nothing of this: it is a premise on
+this contract, so the guarantee ends there: the contract rejects the
+response, which is then the environment's violation when it also has
+the shape `main`'s definition reads and admissible operations
+(`CallInShape`, `EnvViolation`, as for any caller). C17 5.1.2.2.1 says nothing of this: it is a premise on
 the supported startup, not a property of every hosted implementation. -/
 def noEntryAlloc (T : List Event → SharedView → SharedView → Event → Prop) (log : List Event)
     (V₀ V : SharedView) : Event → Prop

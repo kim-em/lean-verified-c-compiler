@@ -397,7 +397,9 @@ from every startup would be false: with `A` covering all memory,
 listsort's first `malloc` has no compliant response, since the contract
 excludes a null result (section 4.9), so no execution returns. The
 universal conjuncts keep their meaning: every behaviour from every
-startup has the fact, and a run that stops for want of memory is one the
+startup they admit (for a program that may expose a block, every
+`.wrong` startup and every waiting one with `StartHeadroom`, section
+3.5) has the fact, and a run that stops for want of memory is one the
 fact allows.
 
 With Q5's answer, the headroom premise (section 3.5), the universal
@@ -526,8 +528,10 @@ fact. Two repairs are implementable:
 - **A premise that excludes them (the headroom alternative).** This
   bullet is a labelled sketch: the exact premise and its invariant are
   settled by the PR that implements this answer to Q5, under its own
-  review. Its known costs, all but one of which that PR carries (the
-  call-in bridge extension is separate work, for the library rows):
+  review. Its known costs, as first sketched (the delivered guarantee
+  is *As implemented* below, which uses a startup witness and the
+  hosted caller only; the call-in bridge extension is separate work,
+  for the library rows):
   - **an exposure-only reservation, conditional on the allocations that
     succeed.** The premise reserves aligned intervals for the program's
     exposures (times' `row`), not for every allocation it may ask for:
@@ -616,7 +620,8 @@ witness take it, as `StartHeadroom c₀`, when the program may expose a
 block (`Common.Exposes`, `TrackerTheorems/Exposes.lean`: a
 pointer-to-integer conversion, or a pointer argument to a call whose
 callee is not a function the calling unit's linkage resolves to a
-definition in the units). The test is syntactic and errs toward
+definition in the units; a direct callee is recognised only as a
+global function-typed `var` under `functionDecay`). The test is syntactic and errs toward
 selecting: a false hit adds the premise and the caller restriction below
 where they are not needed, a narrower statement but never a false one,
 and a miss leaves them out, which can make a row's safety unprovable
@@ -639,9 +644,12 @@ them, of at most `startStride` bytes each, which meet at most
 cost bullet's machine-statement premise is not needed. The two
 assumptions differ in kind. The placement premise holds of the modeled
 image start by the counting theorem. The caller restriction is an
-assumption about the supported hosted startup (glibc, no constructors):
-that it announces no storage to the units before `main`; a constructor
-that allocates and publishes a buffer before `main` is outside it.
+assumption about the modelled hosted startup: that the storage the
+units can reach at startup is the startup memory's (`InitBlock.objEnv`,
+`EnvStatic`) and that foreign code before `main` (glibc's startup, any
+hook) announces none to the units; it is not proved of glibc, and a
+constructor that allocates and publishes a buffer before `main` is
+outside it.
 Exposure also happens inside a unit, at a pointer-to-integer conversion
 (`Mem.PtrToInt.blk`, C17 6.3.2.3p6, 7.20.1.4): arena converts its
 private static `arena_words` to `uintptr_t`, so arena depends on the
@@ -2698,9 +2706,9 @@ the strrev publication in ledger 171 (all 20 December 2026).
     that expose, the trusted `CImplementsFrom` entry-predicate extension
     in `VerifiedCCSpec/C/CallSpec.lean` (section 8.4, separate work for
     the library rows). The hosted case is implemented (section 3.5, *As
-    implemented*): the machine statement needs no premise, since every
-    image start has the headroom by counting
-    (`Top.imageStart_headroom`). Not taken: a semantics change making
+    implemented*): the machine statement needs no premise, since under
+    its compile and load premises and `StartupClass` every image start
+    has the headroom by counting (`Top.imageStart_headroom`). Not taken: a semantics change making
     such a failure a resource outcome.
 
 ## 14. Left to the implementing PRs

@@ -29,7 +29,9 @@ the fact is not vacuous (`realizable`), no undefined behaviour, the
 library calls are the world's, and every behaviour is the run attempting
 every character of `output`, in order (each call answered as the
 contract allows, `EOF` included), or one of the environment's stops,
-breaches and idles after a prefix of it (`Common.Outcome`). -/
+breaches and idles after a prefix of it (`Common.Outcome`), from every
+startup the statement admits (for a program that may expose a block,
+one with `StartHeadroom`). -/
 theorem c_run : CSpecOf units {} (Outcome {} output) := by
   intro os ho
   refine ⟨F.wf os ho, F.worldFits os ho, realizable F os ho, fun A c₀ syms hi hsy hhd => ?_⟩

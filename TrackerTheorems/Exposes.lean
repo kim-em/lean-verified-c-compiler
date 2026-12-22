@@ -18,9 +18,14 @@ units' function bodies. It holds when some body has
 * a call with an argument of pointer type that is not a direct call of a
   function the units define (`printf`, a function with external linkage
   and no definition in the units; or a call through a pointer, which may
-  reach one): at a call of the environment, the block the argument points
-  into is shared with it (`Mem.ExposeClosure`), which can reveal its
-  address. Which function a direct call names is resolved in the calling
+  reach one). A direct call is recognised syntactically: a callee that
+  is a global function-typed `var` under `functionDecay` (`calleeSym`);
+  any other callee expression (`(&putstr)(…)`, `(*fp)(…)`) counts as
+  unknown, the cheap direction. At a call of the environment, passing a
+  pointer into a block reveals and exposes that block (`Mem.PtrToInt`,
+  through the argument's conversion to the ABI), and the closure then
+  shares it and the blocks reachable from it (`Mem.ExposeClosure`),
+  which can reveal those too. Which function a direct call names is resolved in the calling
   unit (`Defines`: C17 6.2.2), so another unit's `static` function of the
   same name does not hide it.
 
@@ -28,9 +33,11 @@ The test is not the semantics' notion of exposure, and need not be: it
 only selects the statement's form, and errs toward `true`, the cheap
 direction. `Exposes S = true` adds a premise on the startup (the
 reservation, which the corollary's initial states meet,
-`Top.imageStart_headroom`) and selects the caller `Libc.noEntryAlloc`,
-which makes an allocating entry the environment's violation and under
-which `Realizable`'s witness must run: both narrow what the theorem
+`Top.imageStart_headroom`, under the corollary's compile and load
+premises and `StartupClass`) and selects the caller `Libc.noEntryAlloc`,
+which rejects an allocating entry (the environment's violation when the
+entry is otherwise well formed, `EnvViolation`) and under which
+`Realizable`'s witness must run: both narrow what the theorem
 covers, so neither makes it false. A program that exposes in a way the
 walk does not see (a structure argument holding a pointer, a pointer's
 bytes read through a character type, a file-scope initialiser, a pointer

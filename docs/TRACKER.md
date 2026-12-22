@@ -947,7 +947,10 @@ program has:
   lists, every other function unconstrained, and a hosted program's
   top-level caller that calls in only at `main`'s address,
   `Libc.hostedTopAt`, or with `fputs` `Libc.hostedTopS`, which also
-  writes no byte of `stdout`; `VerifiedCCSpec/C/Libc.lean` and
+  writes no byte of `stdout`, and for a program that may expose a block,
+  `Common.Exposes`, `Libc.noEntryAlloc` of it, whose call in allocates
+  nothing, from a startup that leaves room for the exposures,
+  `Common.StartHeadroom`; `VerifiedCCSpec/C/Libc.lean` and
   `VerifiedCCSpec/C/Libc/Stdio.lean`, trusted), no execution has undefined
   behaviour, every library call is to a function the world lists, with
   the conditions its contract cannot see (`Common.CallsOK`: argument
@@ -1018,7 +1021,9 @@ program has:
   returned; `exit`'s flush may instead block after `main` returns, and
   the trace then ends at the return with no `.exit`; whether the
   process ends, the theorems do not say), and makes only operations the environment may
-  make (`Mem.EnvOps`: it starts no thread, among others); foreign code
+  make (`Mem.EnvOps`: it starts no thread, among others), and, for a
+  program that may expose a block, announces no storage before `main`
+  (`Libc.noEntryAlloc`); foreign code
   that runs inside a call of `putchar` (a signal handler, a stream with
   user callbacks) adds no operation the model lists to the call's own
   (no access to modeled memory, no input or output), enters no unit,

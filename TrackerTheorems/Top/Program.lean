@@ -510,7 +510,8 @@ ends with the `.exit 0` response (module documentation), unless the
 environment stops it first as `Outcome` allows. The startup memory's
 recorded comparisons are `cs`, which name only the startup blocks of the
 symbols and string literals (`hcs`) and leave a placement (`hpl`);
-`main`'s block is at `syms "main"` (`hb`, `hblk`, `hadr`). -/
+`main`'s block is at `syms "main"` (`hb`, `hblk`, `hadr`); for a program
+that may expose a block, the memory has `Headroom` (`hhr`). -/
 theorem reach_init {m : Mem} (hm : InitMem (linkOf units os) m) {cs : List PlaceCon}
     (hcs : ∀ c ∈ cs, PtrBelow F.blocks c.p ∧ PtrBelow F.blocks c.q)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl)

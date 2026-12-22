@@ -20,8 +20,9 @@ world and its fact, which `scripts/tracker/theorem-proofs.py` checks: so
 these definitions, `Common`, `Text`, `Exposes` and the contracts are what
 a reader of any sample theorem trusts, with the fact the page shows. For
 a program that may expose a block (`Exposes`), the C theorem's universal
-conjuncts range over the startups that leave room for it (`Headroom`,
-section 3.5).
+conjuncts range over the waiting startups that leave room for it
+(`Headroom`, section 3.5) and over every `.wrong` one, which the
+condition does not exclude.
 
 Beside safety and the fact, the C theorem states that the link is well
 formed, that the world fits the program (`WorldFits`), that the fact is
@@ -292,10 +293,12 @@ bytes, aligned to `startStride`, at a positive address and ending at or
 below `Mem.addrBound`, that meets none of its blocks. It is a witness
 about the startup only. A block the units allocate later (an automatic
 object of `main`) has no address until a step reveals it (an exposure,
-`Mem.Reveal.fresh`, among others), and the window is where such a block
-can be placed then; that the steps before keep enough room (the
-environment's allocations keep some bounded placement, `Mem.KeepsBound`,
-not necessarily the window) is each row's proof obligation. A real
+`Mem.Reveal.fresh`, among others), and the window is room where such a
+block, if its size, alignment and recorded comparisons allow, can be
+placed then; that the steps before keep enough room (an environment's
+allocation keeps some bounded placement when there was one,
+`Mem.KeepsBound`, not necessarily the window) is each row's proof
+obligation. A real
 startup has such a placement: the modelled blocks (the program's
 objects, functions and string literals, and the library objects it
 uses) sit at their load addresses below `2 ^ 47`, and those of a link of
@@ -333,7 +336,8 @@ def Realizable (S : C.Linked) (W : World) : Prop :=
 not vacuous (`Realizable`), and for every image area `A`, from every
 initial state of the open semantics with the world's symbols at `syms`
 (`SymsAt`) and, for a program that may expose a block (`Exposes`), with
-room for its exposures (`StartHeadroom`, section 3.5), no execution has
+room for its exposures (`StartHeadroom`, section 3.5, which a `.wrong`
+start meets vacuously), no execution has
 undefined behaviour, the library calls are the world's (`CallsOK`), and
 every behaviour has the property `P`. -/
 def CSpecOf (units : List Ast.Program) (W : World) (P : Beh C.Event → Prop) : Prop :=

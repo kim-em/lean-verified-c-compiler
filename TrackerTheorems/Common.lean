@@ -21,7 +21,8 @@ program is started. `envOf W S syms A` is that environment for the linked
 program `S`: each function of `W.libc` gets its contract
 (`LibFn.contract?`), every other external function is unconstrained
 (`Contract.any`), the top-level caller is the world's (for `.main`,
-`Libc.hostedTopAt` with `main`'s address, `syms "main"`), and the image
+`Libc.hostedTopAt` with `main`'s address, `syms "main"`, under
+`Libc.noEntryAlloc` when `Exposes S`), and the image
 area is `A`. `syms` gives the addresses of the symbols the world's
 contracts recognise (`World.names`), and the statements tie it to the
 program (`SymsAt`). `WorldFits` says the world fits the program.

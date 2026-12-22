@@ -52,7 +52,9 @@ import VerifiedCC.C.SemTests
   `putstr` is not another unit's `static putstr` (`putstr_exposes`), and a
   call through a pointer object has no known callee
   (`send_exposes`); a unit that defines `putstr` and calls it is not
-  selected (`putstr_defined_not_exposes`).
+  selected (`putstr_defined_not_exposes`), nor one whose external
+  `putstr` another unit defines with external linkage
+  (`putstr_other_unit_not_exposes`).
 -/
 
 namespace TrackerTheorems.ExposesTests
@@ -181,6 +183,12 @@ theorem putstr_exposes : Exposes (link2 putstrUnit staticPutstrUnit) = true := b
 /-- A call through a pointer object is to an unknown callee, whatever
 function a unit defines under the object's name. -/
 theorem send_exposes : Exposes (link2 sendUnit staticSendUnit) = true := by decide
+
+/-- A call resolves across units too: unit 0's external `putstr` is
+unit 1's external definition, so the call is not selected (C17 6.2.2p2). -/
+theorem putstr_other_unit_not_exposes :
+    Exposes (link2 putstrUnit (unitOf [fdecl "putstr" (fnTy [charPtr]) (some (body []))])) = false := by
+  decide
 
 /-- The unit defining the function itself, the call is not selected. -/
 theorem putstr_defined_not_exposes :
