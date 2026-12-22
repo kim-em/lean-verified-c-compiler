@@ -1344,6 +1344,7 @@ theorem global_readOnly {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {g
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
+  obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   cases h; rfl
 
 theorem globalKind_writable {y : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (h : y.readOnly = false) :

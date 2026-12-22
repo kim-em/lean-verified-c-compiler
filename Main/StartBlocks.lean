@@ -80,6 +80,7 @@ theorem global_init_decl {T : Target} {cs : Array Composite} {g : GlobalVar} {y 
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
   cases h
   show (if (g.status == .declaration) = true then _ else _) = none
   rw [hd]; rfl
@@ -90,6 +91,7 @@ theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y :
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
   cases h; rfl
 
 section

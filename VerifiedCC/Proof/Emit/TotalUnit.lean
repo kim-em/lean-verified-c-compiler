@@ -609,6 +609,7 @@ theorem global_init {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
+  obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   cases h; rfl
 
 open Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty) in

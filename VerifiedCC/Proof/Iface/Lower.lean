@@ -116,6 +116,7 @@ theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Gl
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, hsz, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
   cases h
   refine ⟨rfl, liftOpt_ok hsz, rfl, ?_⟩
   cases g.status <;> simp <;> decide
@@ -127,8 +128,31 @@ theorem global_common {T : Target} {cs : Array Composite} {g : GlobalVar} {y : L
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
   cases h
   rfl
+
+/-- A lowered object passed `Lower.constCommonCheck`. -/
+theorem global_constCommon {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) : Lower.constCommonCheck T cs g = .ok () := by
+  unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨sz, -, h⟩ := bind_ok h
+  obtain ⟨_, hc, -⟩ := bind_ok h
+  exact hc
+
+/-- **A lowered common definition of a `const` type is `const` at every
+bit** (`Compile.constCovered`): `Lower.constCommonCheck` refuses the
+others. -/
+theorem global_constCovered {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) (hc : g.isCommonDef = true) (hk : C.constObj g.type = true) :
+    constCovered T cs g.type = true := by
+  have := global_constCommon h
+  unfold Lower.constCommonCheck at this
+  rw [hc, hk] at this
+  cases e : constCovered T cs g.type
+  · rw [e] at this; cases this
+  · rfl
 
 /-- A lowered object has no volatile part (milestone 4: `Lower.global`
 refuses one until volatile part (c)). -/
