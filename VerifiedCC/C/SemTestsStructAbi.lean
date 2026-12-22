@@ -496,7 +496,7 @@ theorem load_agg_bytes :
     Red X (.op (.conv .lvalue (lv ptTy) false false []) ptTy [.loc (.blk 0 0 .whole) []]) mPt
       (.val (.agg ptBytes) ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16)) mPt :=
   .loadAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl
-    (.mk (.blk rfl rfl .whole rfl (by decide) (al8 16 _ 8 (Nat.dvd_refl 8))) rfl) (fun _ _ ⟨_, hx, _⟩ => by cases hx)
+    (.mk (.blk rfl rfl rfl (by decide) (al8 16 _ 8 (Nat.dvd_refl 8))) rfl) (fun _ _ ⟨_, hx, _⟩ => by cases hx)
 
 /-- A whole read of a `struct pt` from an object of 8 bytes is undefined:
 the structure does not fit. -/
@@ -674,7 +674,7 @@ theorem assign_agg_stores :
       mPt2 (.val (.agg ones) ([] ++ [] ++ aggBitWrites 0 0 16 ++ aggTouches true 0 0 16)) m' ∧
       ∃ blk, m'.blocks 0 = some blk ∧ Mem.getBytes blk 0 16 = ones ∧ blk.contents 16 = .int 7 := by
   refine ⟨_, .assignAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl ?_ (padStore_refl (laidOut_flat rfl rfl) ones_def)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (al8 32 _ 8 (Nat.dvd_refl 8))) rfl (by writable_bytes) rfl) ?_ ?_, _, rfl, ?_, ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (al8 32 _ 8 (Nat.dvd_refl 8))) rfl (by writable_bytes) rfl) ?_ ?_, _, rfl, ?_, ?_⟩
   · intro i j f g _ hf hg
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
   · intro t _ ⟨x, hx, _⟩; simp at hx
@@ -854,10 +854,10 @@ theorem assign_agg_self :
   have hal : Mem.Aligned m7 (.blk 0 0 .whole) 8 :=
     VerifiedCC.C.SemTestsR1.aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)
   have h7 : ∀ b ∈ sevens, ∃ v, b = .int v := by intro b hb; simp [sevens, Mem.getBytes, blk0] at hb; exact ⟨7, hb.2.symm⟩
-  refine ⟨.loadAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl (.mk (.blk rfl rfl .whole rfl (by decide) hal) rfl)
+  refine ⟨.loadAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl (.mk (.blk rfl rfl rfl (by decide) hal) rfl)
     (fun _ _ ⟨_, hx, _⟩ => by cases hx),
     _, .assignAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl (VerifiedCC.C.SemTestsR1.noConflict_nil_left _)
-      (padStore_refl (laidOut_flat rfl rfl) h7) (.mk (.blk rfl rfl .whole rfl (by decide) hal) rfl (by writable_bytes) rfl) ?_
+      (padStore_refl (laidOut_flat rfl rfl) h7) (.mk (.blk rfl rfl rfl (by decide) hal) rfl (by writable_bytes) rfl) ?_
       (fun ⟨off', h, hne, _⟩ => by
         have := congrArg (·[0]?) h
         simp [aggTouches] at this
@@ -955,7 +955,7 @@ theorem assign_agg_offset_bits :
       ¬ Conflict (aggBitWrites 0 4 4) (bfFoot wBf false 0 0) := by
   refine ⟨⟨_, .assignAgg (c := 12) (n := 4) (al := 4) rfl w_novol rfl rfl rfl ?_
     (padStore_refl (laidOut_flat rfl rfl) (fun b hb => ones_def b (List.mem_of_mem_take hb)))
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 4 4 rfl (by decide) (Nat.dvd_refl 4))) rfl (by writable_bytes) rfl) ?_ ?_⟩, ?_, ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (by decide) (Nat.dvd_refl 4))) rfl (by writable_bytes) rfl) ?_ ?_⟩, ?_, ?_⟩
   · intro i j f g _ hf hg
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
   · intro t _ ⟨x, hx, _⟩; simp at hx
@@ -1293,7 +1293,7 @@ theorem toAbi_agg_ptr_ok :
   have he : Mem.ExposeFrags pteeMem [.frag (.blk 0 0 .whole) 0, .int 1]
       (pteeMem.update 0 { blk0 fxLong 8 8 (.object true) .unit (some 0x1238) false with exposed := true }) :=
     .fragLive (v := BitVec.ofNat 64 (0x1238 + 0)) (show pteeMem.isAlive 0 from by simp [Mem.isAlive, hb, blk0])
-      (.blk hb (by decide) .whole (.mk (.known hb rfl rfl) hb)) (.other (fun _ _ h => nomatch h) .nil)
+      (.blk hb (by decide) (.mk (.known hb rfl rfl) hb)) (.other (fun _ _ h => nomatch h) .nil)
   have hab : ∀ m (bs : List AByte), ∃ vs, AbiBytes m bs vs := by
     intro m bs
     induction bs with
@@ -1477,7 +1477,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
       [1] :=
     .consAgg (c := 0) (n := 4) rfl (novol_flat rfl rfl rfl rfl) rfl (by decide) ⟨_, hcons⟩
       (padStore_refl (laidOut_flat rfl rfl) (by simp))
-      (.mk (.blk rfl rfl .whole rfl (by decide) fun pl hc => by
+      (.mk (.blk rfl rfl rfl (by decide) fun pl hc => by
         have := (hc.1.1 1 _ rfl).1; simpa [Mem.locOf, Mem.alloc, gMem, mem1] using this) rfl rfl) .nil
   have huniq : ∀ u d body, CallInTarget L2u gMem 64 u d body → u = 1 ∧ d = gF ∧ body = gBody := by
     rintro u d body ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩
@@ -1726,7 +1726,7 @@ theorem consistent_alloc (n al : Nat) (ty : DeclTy) (k : BlockKind) (hal : 4096 
 parameter is allocated (block 0) and holds the argument's bytes. -/
 theorem bind_agg_param_ok : ∃ a' m', BindParams L X.act Mem.empty [ptParam] [.agg ones] a' m' [0] :=
   ⟨_, _, .consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, consistent_alloc 16 8 _ _ rfl (by decide)⟩
-    (padStore_refl (laidOut_flat rfl rfl) ones_def) (.mk (.blk rfl rfl .whole rfl (by decide) fun pl hc => by
+    (padStore_refl (laidOut_flat rfl rfl) ones_def) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => by
       have := (hc.1.1 0 _ rfl).1; simpa [Mem.locOf, Mem.alloc, Mem.empty] using this) rfl rfl) .nil⟩
 
 def vsVar : LocalVar := { name := "v", type := vsTy, align := 4, loc := default }
@@ -1783,7 +1783,7 @@ theorem init_agg_value (E : EnvSpec) (log : List Event) (k : Cont) (stk : List F
     ∃ m', Step L E log (.expr (.val (.agg ones) []) (.init 0 0 ptTy) k X.act stk (mPt (.object false)))
       none (.stmt .null k X.act stk m') :=
   ⟨_, .initAggV (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl (padStore_refl (laidOut_flat rfl rfl) ones_def)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (al8 16 _ 8 (Nat.dvd_refl 8))) rfl rfl)⟩
+    (.mk (.blk rfl rfl rfl (by decide) (al8 16 _ 8 (Nat.dvd_refl 8))) rfl rfl)⟩
 
 /-- A floating callback parameter is read from an SSE value (`OfAbi.f64`):
 a structure's bytes there are not readable. -/
@@ -1878,9 +1878,9 @@ theorem callUB_dead_callee (E : EnvSpec) (log : List Event) {e fn args fty gen t
     (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit Mem.empty args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk Mem.empty l s) (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk Mem.empty) none .wrong :=
-  .callUB hp ho (fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb)
-    ⟨Or.inr fun ⟨_, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb,
-      fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb⟩ hk hc (by simp [hrw])
+  .callUB hp ho (fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb)
+    ⟨Or.inr fun ⟨_, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb,
+      fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb⟩ hk hc (by simp [hrw])
 
 /-- So is a call to a live definition through an incompatible function
 type, `((void (*)(struct S))g)(s)` for `void g(int)` (C11 6.5.2.2p9),
@@ -1894,14 +1894,14 @@ theorem callUB_incompat (E : EnvSpec) (log : List Event) {e fn args fty gen ty k
     (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong := by
   refine .callUB hp ho ?_ ⟨Or.inr ?_, hne⟩ hk hc (by simp [hrw])
-  · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, hc', -⟩
+  · rintro ⟨p', vs', fps', b', _, blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, hc', -⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
     rw [hb] at hb'; cases hb'
     rw [hkind] at hk'; cases hk'
     rw [hd] at hd'; cases hd'
     exact hi hc'
-  rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
+  rintro ⟨p', vs', fps', b', _, blk', hv', -, hn', hb', -, -, h⟩
   rw [hv] at hv'; cases hv'
   rw [hn] at hn'; cases hn'
   rw [hb] at hb'; cases hb'
@@ -1920,13 +1920,13 @@ theorem callUB_missing_arg (E : EnvSpec) (log : List Event) {e fn args fty gen t
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hvoid : .void ∈ vs) (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong := by
   refine .callUB hp ho ?_ ⟨Or.inr ?_, ?_⟩ hk hc (by simp [hrw])
-  · rintro ⟨p', vs', fps', -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
+  · rintro ⟨p', vs', fps', -, -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
     rw [hv] at hv'; cases hv'
     exact (hpass _ hvoid).2 rfl
-  · rintro ⟨p', vs', fps', -, -, hv', -, -, -, -, hpass, -⟩
+  · rintro ⟨p', vs', fps', -, -, -, hv', -, -, -, -, hpass, -⟩
     rw [hv] at hv'; cases hv'
     exact (hpass _ hvoid).1 rfl
-  rintro ⟨p', vs', fps', -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
+  rintro ⟨p', vs', fps', -, -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
   rw [hv] at hv'; cases hv'
   exact (hpass _ hvoid).1 rfl
 
@@ -1978,7 +1978,7 @@ theorem init_agg_value_bytes (E : EnvSpec) (log : List Event) (k : Cont) (stk : 
     Mem.getBytes (Mem.setBytes (objWith 32 (.object false) (.int 7) pt2C) 0 ones) 0 24 =
       ones ++ List.replicate 8 (.int 7) :=
   ⟨.initAggV (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl (padStore_refl (laidOut_flat rfl rfl) ones_def)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (al8 32 _ 8 (Nat.dvd_refl 8))) rfl rfl), by decide⟩
+    (.mk (.blk rfl rfl rfl (by decide) (al8 32 _ 8 (Nat.dvd_refl 8))) rfl rfl), by decide⟩
 
 /-- The block of `volatile struct b o` (12 bytes, all volatile). -/
 def mVb : Mem :=
@@ -2050,7 +2050,7 @@ theorem init_agg_offset_bytes (E : EnvSpec) (log : List Event) (k : Cont) (stk :
       Mem.getBytes (objWith 24 (.object false) (.int 7) a3C) 0 8 ++ ones8 ++ List.replicate 8 (.int 7) :=
   ⟨.initAggV (c := 7) (n := 8) (al := 4) rfl a_novol rfl rfl
     (padStore_refl (laidOut_flat rfl rfl) fun b hb => by simp [ones8] at hb; exact ⟨1, hb⟩)
-    (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 8 4 rfl (by decide) (by decide))) rfl rfl), by decide⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 8 4 rfl (by decide) (by decide))) rfl rfl), by decide⟩
 
 /-! ### An internal call with a structure argument -/
 
@@ -2103,7 +2103,7 @@ theorem call_agg_internal (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
       (lh_compat (by decide)) (.cons (.inl (lh_compat (by decide))) .nil) (by simp [Passable, Val.Indet]) rfl
       (.consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) ones_def)
-        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)) rfl,
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)) rfl,
     rfl, by decide⟩
 
 /-- `int h(struct pt p, ...) { return 0; }` of unit 0: a variadic
@@ -2136,11 +2136,11 @@ theorem call_va_named_agg_out :
     · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
     · cases hb
   have h₁ := VerifiedCC.C.SemTestsR1.small_alloc hMem 16 8 (Lv.declTy 0 ptTy) hs (by decide) (by decide) (by decide)
-  refine ⟨_, _, _, 0, _, 0, "h", vgF, vgBody, rfl, VerifiedCC.C.SemTestsR1.noConflict_empty [[], [], []] (by simp),
+  refine ⟨_, _, _, 0, _, _, 0, "h", vgF, vgBody, rfl, VerifiedCC.C.SemTestsR1.noConflict_empty [[], [], []] (by simp),
     rfl, rfl, rfl, ?_, rfl, rfl, rfl, lv_compat (by decide), .cons (.inl (lv_compat (by decide))) (.extra rfl),
     ⟨_, _, _, .consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) ones_def)
-        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil⟩,
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil⟩,
     .inr (.inl (by decide))⟩
   intro v hv
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
@@ -2336,16 +2336,16 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at h
     exact ⟨h.1.1.symm, h.1.2.symm⟩
   refine .callUB (Plug.here (r' := .hole [])) ?_ ?_ ⟨.inr ?_, ?_⟩ (by simp [RExpr.done]) ?_ rfl
-  · rintro ⟨_, _, _, _, _, hv, -, -, -, -, hp, -⟩
+  · rintro ⟨_, _, _, _, _, _, hv, -, -, -, -, hp, -⟩
     obtain ⟨-, rfl⟩ := hvals hv
     exact (hp .void (by simp)).2 rfl
-  · rintro ⟨_, _, _, _, _, _, _, _, _, hv, -, -, -, -, hp, -⟩
+  · rintro ⟨_, _, _, _, _, _, _, _, _, _, hv, -, -, -, -, hp, -⟩
     obtain ⟨-, rfl⟩ := hvals hv
     exact (hp .void (by simp)).2 rfl
-  · rintro ⟨_, _, _, _, _, hv, -, -, -, -, hp, -⟩
+  · rintro ⟨_, _, _, _, _, _, hv, -, -, -, -, hp, -⟩
     obtain ⟨-, rfl⟩ := hvals hv
     exact (hp .void (by simp)).1 rfl
-  · rintro ⟨_, _, _, _, _, _, _, _, _, hv, -, -, -, -, hp, -⟩
+  · rintro ⟨_, _, _, _, _, _, _, _, _, _, hv, -, -, -, -, hp, -⟩
     obtain ⟨-, rfl⟩ := hvals hv
     exact (hp .void (by simp)).1 rfl
   · rintro ⟨l, s, h⟩
@@ -2443,7 +2443,7 @@ theorem t123_def : ∀ b ∈ t123, ∃ v, b = .int v := by
 theorem loadAgg_blk1 {m : Mem} {blk : Block} {bs : List AByte} (hb : m.blocks 1 = some blk) (ha : blk.alive = true)
     (ho : blk.isObject = true) (hs : 0 + 16 ≤ blk.size) (hal : 8 ∣ blk.align) (hbs : Mem.getBytes blk 0 16 = bs) :
     m.LoadAgg 16 8 (.blk 1 0 .whole) 1 0 (m.commit (.blk 1 0 .whole) true) bs :=
-  hbs ▸ .mk (.blk hb ha .whole ho hs (aligned_of _ _ _ 0 8 hb hal (Nat.dvd_zero 8))) hb
+  hbs ▸ .mk (.blk hb ha ho hs (aligned_of _ _ _ 0 8 hb hal (Nat.dvd_zero 8))) hb
 
 /-- `h(t)` with `t` holding `t123` enters `h` (`CallStep.internal`,
 `BindParams.consAgg`): `p` is block 1, which a whole read of `p` reads as
@@ -2465,7 +2465,7 @@ theorem call_agg_t123 (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont)
       (lh_compat (by decide)) (.cons (.inl (lh_compat (by decide))) .nil) (by simp [Passable, Val.Indet]) rfl
       (.consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) t123_def)
-        (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)) rfl,
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)) rfl,
     rfl, rfl, loadAgg_blk1 rfl rfl rfl (by decide) (by decide) (by decide)⟩
 
 /-- With distinct members, `h(t).x` reads `x`'s own bytes, 2, neither

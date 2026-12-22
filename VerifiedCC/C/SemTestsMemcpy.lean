@@ -127,12 +127,12 @@ object with no `const` part. -/
 theorem zd {m : Mem} {b off blk} (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true)
     (hs : off ≤ blk.size) (hw : blk.isWritable = true) (hc : blk.constFree = true) :
     Mem.ZeroPick m (Mem.ZeroDst m) (.blk b off .whole) b m :=
-  .blk ⟨.blk hb ha .whole ho hs, blk, hb, Block.zeroDst_of_constFree hw hc⟩
+  .blk ⟨.blk hb ha ho hs, blk, hb, Block.zeroDst_of_constFree hw hc⟩
 
 /-- An empty copy's source pick on a block pointer. -/
 theorem zs {m : Mem} {b off blk} (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true)
     (hs : off ≤ blk.size) : Mem.ZeroPick m (Mem.ZeroArg m) (.blk b off .whole) b m :=
-  .blk (.blk hb ha .whole ho hs)
+  .blk (.blk hb ha ho hs)
 
 /-- The memory after copying `n` bytes from block 0 at `os` to block 1 at `od`. -/
 def copied (m : Mem) (od os n : Nat) : Mem :=
@@ -149,8 +149,8 @@ theorem memcpy_copies :
     Red ctxA (mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 16) (mcMem) (.val (.ptr (.blk 1 0 .whole)) []) (copied mcMem 0 0 16) ∧
       ∀ j < 16, ((copied mcMem 0 0 16).blocks 1).map (·.contents j) = some (srcBytes j) := by
   refine ⟨?_, fun j hj => ?_⟩
-  · exact .memcpy noConflict_nil3 (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
+  · exact .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
   · simp [copied, mcMem, Mem.update, Mem.setBytes, Mem.getBytes, obj16, hj]
 
 /-- A partial copy at unequal offsets, `memcpy(d + 3, s + 6, 4)`: the
@@ -163,8 +163,8 @@ theorem memcpy_partial :
         some [.int 0, .int 0, .int 0, .frag (.blk 2 0 .whole) 6, .frag (.blk 2 0 .whole) 7, .undef, .int 7,
           .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0] := by
   refine ⟨?_, ?_⟩
-  · exact .memcpy noConflict_nil3 (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
+  · exact .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
   · simp [copied, mcMem, Mem.update, Mem.setBytes, Mem.getBytes, obj16, srcBytes, List.range, List.range.loop]
 
 /-- Ranges of one object that touch but do not overlap are defined, the
@@ -173,18 +173,18 @@ destination above the source, `memcpy(p + 8, p, 8)`, and below it,
 theorem memcpy_adjacent_ok :
     (∃ r m', Red ctxA (mcR (.blk 0 8 .whole) (.blk 0 0 .whole) 8) mcMem r m') ∧
       ∃ r m', Red ctxA (mcR (.blk 0 0 .whole) (.blk 0 8 .whole) 8) mcMem r m' :=
-  ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inr (.inr (by decide)))⟩,
-   ⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inr (.inl (by decide)))⟩⟩
+  ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inr (.inr (by decide)))⟩,
+   ⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inr (.inl (by decide)))⟩⟩
 
 /-- A write in the count, `memcpy(d, s, i++)` (`i` in block 3), does not
 conflict with the pointers, and is settled when the builtin returns. -/
 theorem memcpy_count_settled :
     Red ctxA (mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 4 [] [] mcN [⟨true, 3, 0, 4, false, false, false, .plain⟩]) mcMem
       (.val (.ptr (.blk 1 0 .whole)) [⟨true, 3, 0, 4, true, true, false, .plain⟩]) (copied mcMem 0 0 4) := by
-  refine .memcpy ?_ (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
+  refine .memcpy ?_ (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
   rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
 
 /-! ### The empty copy -/
@@ -562,7 +562,7 @@ theorem memcpy_zero_commit_then_free :
     simp [Mem.norm, Mem.free, Mem.update, Mem.choiceOf, Mem.aliveB, Mem.blockSize, mcMem, blk2, obj16]
   refine ⟨fun ⟨r, m', h⟩ => ?_, ⟨_, _, .memcpyZero noConflict_nil3 rfl
     (zd (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide) rfl (by decide +kernel))
-    (by rw [hF]; exact .blk (.blk (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl .whole rfl (by decide)))⟩⟩
+    (by rw [hF]; exact .blk (.blk (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide)))⟩⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ hn => simp at hn
@@ -877,7 +877,7 @@ theorem memcpy_zero_same_amb_lo :
     simp [mcMem] at hb; subst hb; simp [obj16, Block.isWritable] at hw
   refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
     (by rw [hn]; exact .lo ⟨.ambLo rfl rfl rfl, _, rfl, (by zero_dst)⟩ hno)
-    (by rw [h1]; exact .blk (.blk (blk := { obj16 (fun _ => .int 0) true with alive := true }) rfl .whole rfl rfl
+    (by rw [h1]; exact .blk (.blk (blk := { obj16 (fun _ => .int 0) true with alive := true }) rfl rfl rfl
       (by decide)))⟩, fun r m' h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -918,8 +918,8 @@ theorem memcpy_commits_amb :
     (∃ r m', Red ctxA (mcR (.amb 2 1 0 .whole) (.amb 1 0 1 .whole) 16) chainMem r m') ∧
       ∀ r m', Red ctxA (mcR (.amb 2 1 0 .whole) (.amb 1 0 1 .whole) 16) chainMem r m' →
         m'.norm (.amb 2 1 0 .whole) = .blk 1 0 .whole ∧ m'.norm (.amb 1 0 1 .whole) = .blk 0 0 .whole := by
-  refine ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.amb rfl rfl rfl .whole (by decide) (aligned_one _ _))
-    (.amb rfl rfl rfl .whole (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))⟩, fun r m' h => ?_⟩
+  refine ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.amb rfl rfl rfl (by decide) (aligned_one _ _))
+    (.amb rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))⟩, fun r m' h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy => constructor <;> rfl
@@ -1051,9 +1051,9 @@ theorem memcpy_volatile_dst_ub :
       Red ctxA (mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 16 [] [] mcVolN) (mcVolMem false) (.val (.ptr (.blk 1 0 .whole)) [])
         (copied (mcVolMem false) 0 0 16) ∧
       RedUB ctxA (mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 16 [] [] mcVolN) (mcVolMem false) :=
-  ⟨trivial, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)),
-   .volCopy (q := .blk 1 0 .whole) (by decide) (.inl ⟨rfl, rfl⟩) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl
+  ⟨trivial, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)),
+   .volCopy (q := .blk 1 0 .whole) (by decide) (.inl ⟨rfl, rfl⟩) (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
      (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))⟩
 
 /-- The call with its pointer operands evaluated and its count, the
@@ -1084,7 +1084,7 @@ theorem memcpy_volatile_dst_wrong (E : EnvSpec) (log : List Event) (c : ExprCont
 
 /-- **So is a copy from one.** -/
 theorem memcpy_volatile_src_ub : RedUB ctxA (mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 16) (mcVolMem true) :=
-  .volCopy (q := .blk 0 0 .whole) (by decide) (.inr ⟨rfl, rfl⟩) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl
+  .volCopy (q := .blk 0 0 .whole) (by decide) (.inr ⟨rfl, rfl⟩) (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
     (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
 /-- **A copy of 0 bytes accesses none**, and is not `RedUB.volCopy`. -/
@@ -1256,7 +1256,7 @@ theorem memcpy_ordinary_part_not_volCopy (h : RedUB ctxA (mcR (.blk 1 0 .whole) 
 /-- **A copy of the volatile bytes is**: 4 bytes from offset 4 of the
 same source (`RedUB.volCopy` at the offset `Mem.Resolve` gives). -/
 theorem memcpy_volatile_part_ub : RedUB ctxA (mcR (.blk 1 0 .whole) (.blk 0 4 .whole) 4) mcPartMem :=
-  .volCopy (q := .blk 0 4 .whole) (by decide) (.inr ⟨rfl, rfl⟩) (.blk rfl rfl .whole rfl (by decide) (aligned_one _ _)) rfl
+  .volCopy (q := .blk 0 4 .whole) (by decide) (.inr ⟨rfl, rfl⟩) (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
     (Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel))
 
 end VerifiedCC.C.SemTestsMemcpy

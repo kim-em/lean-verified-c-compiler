@@ -234,7 +234,7 @@ in its object or one past its end, aligned. More defined than C17
 6.5.6p8 for `int (*p)[] = &a + 1` (docs/C-SEMANTICS.md, `c17-160`). -/
 theorem one_past_incomplete_decay_ok :
     Red ctxA (.op decayInc ptrTy [.loc (.blk 0 8 .whole) []]) intObj (.val (.ptr (.blk 0 8 .whole)) []) intObj :=
-  .arrayDecay rfl (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 8 4 rfl (by decide) (by decide)))
+  .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 8 4 rfl (by decide) (by decide)))
 
 /-- 12 bytes into `a`'s 8-byte block, 4 bytes beyond one past its end,
 it still has no step: the designator is outside its object. -/
@@ -315,7 +315,7 @@ modification, so it is defined. -/
 theorem const_local_init_ok (E : EnvSpec) (k : Cont) (stk : List Frame) :
     ∃ m', Step L2 E log (.expr (.val (.int 1) []) (.init 0 0 constInt) k actA stk
       (mem1 (blk0 fxCInt 4 4 (.object false) .unit none false))) none (.stmt .null k actA stk m') :=
-  ⟨_, .initV rfl rfl (.mk (.blk rfl rfl .whole rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
+  ⟨_, .initV rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
     rfl rfl)⟩
 
 /-! ### The type of `main` at closing: `int *main(void)` -/
