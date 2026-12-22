@@ -681,7 +681,8 @@ def FVaSlotIn (rb ob : List (BitVec 8)) : C.VaPlace → List (BitVec 8) → Prop
 
 /-- **The flat variadic entry** of a function with variadic offsets `va`
 and frame layout `fl`, entered with frame base `B` and trailing
-arguments `vs`, after its named parameters are bound: nothing for a
+arguments `vs`, before its named parameters are bound (`FCallStep.internal`
+passes its memory to `bindParams`): nothing for a
 function that is not variadic; for a variadic one, the register save
 area's `C.vaRegSaveSize` bytes at `B - r` (`fl.vaOff = some r`) and the
 overflow area's `fvaSize` bytes at `B`, the caller's aligned stack

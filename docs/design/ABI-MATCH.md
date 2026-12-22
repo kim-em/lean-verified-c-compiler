@@ -1303,27 +1303,30 @@ environment to a variadic definition stays the no-target violation
   size in the caller's activation (`vaOut`), and `Act.reserved` leaves R
   and O out of the bytes it keeps the environment off (`inVa`, `inOut`;
   `FlatTests.va_ovf_env_read_unreserved`), as the C semantics lets the
-  environment read them; `callVaBad` makes a call of a variadic
-  callee wrong from a caller without a direct call through a variadic
-  prototype (`callsVa`).
+  environment read them; `callVaBad` makes a direct call (`.call`) of a
+  variadic callee wrong from a caller without a direct call through a
+  variadic prototype (`callsVa`). An indirect call (`.callInd`) needs no
+  such rule: it gives the caller an outgoing area by itself
+  (`Frame.callsOut`).
 - Emission: R is 176 bytes at a 16-aligned offset of the callee's frame
   (`Frame.vaEnd`), and the prologue spills `%rdi`..`%r9` and
   `%xmm0`..`%xmm7` there, the vector registers by `movaps`
   (`Frame.vaSpill`), after the frame grows and the callee-saved registers
   are saved. O is the caller's stack arguments, at its stack pointer, in
   its 128-byte outgoing area (§4's argument window): `callsVa` implies
-  `callsOut` (`Cfg.Func.callsVa_of_call`), and `callArgsOk`'s caps (22
+  `callsOut` (by the definitions of `Cfg.Func.callsOut` and
+  `Frame.callsOut`), and `callArgsOk`'s caps (22
   INTEGER and 8 SSE arguments) bound O by 16 eightbytes (`va_osz_le`).
   In the emission proof the source call completes after the callee's
   prologue, with R's bytes the spilled registers and O's the caller's
   stack arguments; `vaFixedOk` checks each function's recorded offsets.
 
-Tests: `va_overflow_layout`, `va_entry_example` and
+Tests: `va_overflow_layout`, `va_overflow_caps`, `va_entry_example` and
 `va_ovf_env_read_unreserved` (Bridge/FlatTests.lean),
 `callArgsOk_int_caps` (Backend/X64/EmitTests.lean), and
 `tests/intake/accept/va-overflow.c`, compared with GCC: a callee with
-named `int`, `double`, `int` parameters, called with eight more INTEGER
-arguments, four of them in O, and seven more `double`s.
+named `int`, `double`, `int` parameters, called with twelve more INTEGER
+arguments, eight of them in O, and seven more `double`s.
 
 ## 10. Migration order and PR split
 

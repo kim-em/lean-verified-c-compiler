@@ -228,10 +228,10 @@ make from `e₁`, or C's undefined call `C.Step.callUB`, is this one's;
 no read-modify-write is in progress in `e₁` (`C.RExpr.rmwOpen`, so the
 call may start); C's catch-up evaluates no operand the lowered code evaluates after the
 call); the call's type lowers to
-`sig` (`sigOf?`, so its result type to `sig.ret`), but for the C types
-of the trailing arguments `sig` records (`Sig.vaTys`, `vaTysOf`) and whether the type is
-a variadic prototype (`Sig.va`, `vaCallOf`), which the result's
-destination has (`DstTy`); a direct callee is the one its source
+`sig` (`sigOf?`, so its result type to `sig.ret`, which the result's
+destination has, `DstTy`), but for the C types of the trailing arguments
+`sig` records (`Sig.vaTys`, `vaTysOf`) and whether the type is a
+variadic prototype (`Sig.va`, `vaCallOf`); a direct callee is the one its source
 expression names (`CalleeOf`); and the expression
 suspended at the call matches the code after the instruction. At the
 flag `fl` of the lowering (`AbiTyRAt fl`, `sigOf?` at `fl`). -/

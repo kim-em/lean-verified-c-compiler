@@ -343,7 +343,11 @@ theorem ptr_main_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : Funct
     cases hdef
     cases hret
 
-/-! ### The type of `main` at closing: `int main(int, ...)` -/
+/-! ### The type of `main` at closing: a variadic `main`
+
+A synthetic declaration isolating `MainDef`'s variadic conjunct: no named
+parameters (which C17 6.7.6p1 needs before an ellipsis, so no source has
+it), returning `int`, marked variadic. -/
 
 def vaMain : FunctionDecl := { fd "main" .external .external (some mainRet0) with type := .mk intTy [] true true }
 

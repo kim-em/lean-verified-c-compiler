@@ -762,11 +762,12 @@ inductive Step : State → Option C.Event → State → Prop
   | callBad {a f args ret is t stk m u fn} :
       findDirect P a.unit f = some (u, fn) → argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (abiArgs a.regs args)) = false →
       Step (.run a (.call f args ret :: is) t stk m) none .wrong
-  /-- A direct call to a variadic function from a caller that does not
-  keep its outgoing area for such a call (`Func.callsVa`, which selection
-  sets from the calls through a variadic prototype, `Cfg.Func.callsVa`):
-  the callee's overflow area would not lie in the caller's frame. It
-  goes wrong, so a caller that makes such a call has `callsVa`. -/
+  /-- A direct call to a variadic function from a caller not marked
+  `Func.callsVa` (the mark selection sets from the direct calls through a
+  variadic prototype, `Cfg.Func.callsVa`, and which guarantees the
+  caller's outgoing area, `Frame.callsOut`): it goes wrong, so a caller
+  that makes such a call has the mark, and the callee's overflow area
+  lies in the caller's frame. -/
   | callVaBad {a f args ret is t stk m u fn} :
       findDirect P a.unit f = some (u, fn) → fn.va.isSome = true → a.fn.callsVa = false →
       Step (.run a (.call f args ret :: is) t stk m) none .wrong

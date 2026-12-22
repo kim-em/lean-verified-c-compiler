@@ -1776,9 +1776,11 @@ assumes of the other code in the process:
   definitions** (varargs-defs PR 1a, which admits variadic definitions to
   the intake) are environment violations: `CallInTarget`'s conjunct
   `d.type.variadic = false` (`VerifiedCCSpec/C/Step.lean`) makes a call in
-  to one, at any address and with any arguments, the no-target case of
+  to one, at any address and with any arguments, once the environment's
+  operations before it are admissible, the no-target case of
   `EnvViolation`'s `callIn` arm (`¬ ∃ u d body, CallInTarget L m₁ f u d
-  body`), so the theorems promise nothing of the compiled code from such a
+  body`; a first impermissible operation is the bad-operation arm
+  instead), so the theorems promise nothing of the compiled code from such a
   call on (code compiled by GCC calling a variadic function of ours, a
   callback through a pointer to one). Only the units' own calls enter a
   variadic definition (`CallStep.internalVa`), whose layout the
