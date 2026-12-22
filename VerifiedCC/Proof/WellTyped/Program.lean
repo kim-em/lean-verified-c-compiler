@@ -175,6 +175,24 @@ theorem flt_objSize {cs : Array Composite} {q : QualType} (h : (QualType.flt? q)
       by simp [C.objSize, C.scalarSize]; exact ⟨_, rfl⟩, by decide⟩
   · exact absurd rfl hk'
 
+/-- A volatile object of the slice (`Slice.volObjTy`) has a positive size. -/
+theorem volObjTy_pos {cs : Array Composite} : ∀ {q : QualType}, Slice.volObjTy q = true →
+    ∃ n, C.objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n
+  | .mk (.array e (.fixed n)) _ _, h => by
+    simp only [Slice.volObjTy, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨m, hm, hp⟩ := volObjTy_pos (cs := cs) h.2
+    obtain ⟨t, _, _⟩ := e
+    exact ⟨n * m, by simp_all [QualType.ty, C.objSize], Nat.mul_pos h.1.2 hp⟩
+  | .mk (.int k) _ _, h => by
+    simp only [Slice.volObjTy, Bool.and_eq_true] at h
+    cases k <;> simp_all [intKindOk, QualType.ty, C.objSize, C.scalarSize] <;> decide
+  | .mk (.pointer _) _ _, _ => ⟨_, by simp [QualType.ty, C.objSize, C.scalarSize]; rfl, by decide⟩
+  | .mk (.array _ .incomplete) _ _, h | .mk (.array _ (.variable _)) _ _, h
+  | .mk (.array _ .unspecified) _ _, h
+  | .mk .void _ _, h | .mk (.enum _) _ _, h | .mk (.float _) _ _, h | .mk (.complex _) _ _, h
+  | .mk (.function _) _ _, h | .mk (.composite _) _ _, h | .mk .nullptr _ _, h
+  | .mk (.atomic ..) _ _, h => by simp [Slice.volObjTy] at h
+
 /-- **An object the slice checks has a type of positive size.** -/
 theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal g true).rejections.isEmpty = true)
     (h2 : (compGlobal cs fs g).rejections.isEmpty = true) :
@@ -182,6 +200,12 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
   unfold checkGlobal at h1
   simp only [rej_append, isEmpty_append] at h1
   have hobj := h1.1.1.1.1.1
+  unfold checkObjTyV at hobj
+  split at hobj
+  · split at hobj
+    · obtain ⟨n, hn, hpos⟩ := volObjTy_pos (cs := cs) ‹_›
+      simp [hn, hpos]
+    · simp [reject_ne] at hobj
   unfold checkObjTy at hobj
   cases ho : QualType.object? g.type with
   | some tn =>
