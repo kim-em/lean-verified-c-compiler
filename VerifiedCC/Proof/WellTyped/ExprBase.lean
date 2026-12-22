@@ -1076,7 +1076,7 @@ theorem volObjTy_elemV : ∀ {q : QualType}, Slice.volObjTy q = true →
     simp [Slice.QualType.elemV?, h.1.1, h.1.2, hτ]
   | .mk (.int k) _ _, h => by
     simp only [Slice.volObjTy, Bool.and_eq_true] at h
-    exact ⟨.int k, by simp [Slice.QualType.elemV?, Slice.CType.sliceV?, Slice.volOkTy, h.1, h.2], fun _ _ h => by cases h⟩
+    exact ⟨.int k, by simp [Slice.QualType.elemV?, Slice.CType.sliceV?, Slice.volOkTy, h.1], fun _ _ h => by cases h⟩
   | .mk (.array _ .incomplete) _ _, h | .mk (.array _ (.variable _)) _ _, h
   | .mk (.array _ .unspecified) _ _, h
   | .mk .void _ _, h | .mk (.enum _) _ _, h | .mk (.float _) _ _, h | .mk (.complex _) _ _, h
@@ -1226,7 +1226,7 @@ theorem volRead {q ty : QualType} (hq : Slice.volObjTy q = true) (hv : ValTy ty)
     simp only [Slice.volObjTy, Bool.and_eq_true] at hq
     have := erase_int (k := k) (by simpa [CType.erase] using hTe)
     subst this
-    simp [Slice.QualType.slice?, Slice.QualType.sliceV?, Slice.CType.sliceV?, Slice.CType.slice?, Slice.volOkTy, htq, hq.1, hq.2]
+    simp [Slice.QualType.slice?, Slice.QualType.sliceV?, Slice.CType.sliceV?, Slice.CType.slice?, Slice.volOkTy, htq, hq.1]
   case array e n =>
     exfalso
     rcases ValTy.cases hv with h | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ | ⟨_, h, -⟩ <;>
