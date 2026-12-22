@@ -11540,6 +11540,28 @@ tentative definition of one object that meet `Linked.WF`: they are one
 zero-filled object. The intake still refuses common symbols
 (`Slice.checkGlobal`).
 
+**Binding across images** (`VerifiedCCSpec/C/LinkImages.lean`; T-S1 of
+docs/design/MUSL-SHARED.md, ledger 195). A dynamically linked program is
+several images (`Images`), each a static link of its own units. The
+dynamic loader binds each dynamic reference (`Images.dynamic`, a slot
+that a dynamic relocation names) to the first image in its lookup order
+that exports a definition (`Images.winner`), and every other reference
+to its own image's definition when the image has one. `Linked.bindImages`
+renames each image's definition of a symbol that is not the program's
+to a fresh name of its own (`Images.localName`), together with the image's
+references bound to it; resolution (`Linked.ResolvesIn`) then works on
+the renamed units. One image, with no environment image ahead of it, binds
+nothing (`resolvesIn_single`).
+<a id="c17-173"></a>*More defined than C17 (6.9p5, 7.1.3p1–p2): forbids*
+treating as undefined a program whose images each define the same
+identifier with external linkage, or one that defines an identifier the
+library reserves (an executable's `calloc` interposing on `libc.so`'s):
+each image's definition is an entity, and each reference reaches the one
+the loader binds it to (`SemTestsLinkImages.interpose_strong`,
+`bound_inside`). Nothing compiles a multi-image program under this rule
+yet: the driver links one image at a time (docs/design/MUSL-SHARED.md,
+section 7).
+
 **Visibility and interposition.** `Linked.WF` rejects symbol attributes
 (weak, alias, section, used, and the visibilities `protected` and
 `internal`) on the entries of the link's symbols (`Linked.syms`) and
@@ -13704,6 +13726,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Linkage attributes and inline definitions](#c17-158) | 6.5.3.2p4 | eliminating a path, or treating it as unreachable, solely because it evaluates the indirection `*p` of a function pointer that is null or does not point to a function, when only the designator's decay follows |
 | [Type compatibility](#c17-163) | 6.7.3p9 | treating a function declared with a qualified function type (`extern const FT f;`, the qualifier the frontend drops) as undefined: it is compiled as the unqualified function; retired once lean-c-frontend#384 is pinned and the intake refuses it |
 | [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
+| [Linking, *Binding across images*](#c17-173) | 6.9p5, 7.1.3p1–p2 | treating as undefined a program whose images each define one external identifier, or that defines a reserved library identifier: each reference reaches the definition the dynamic loader binds it to (`Linked.bindImages`) |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |

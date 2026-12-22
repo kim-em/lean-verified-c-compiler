@@ -17035,6 +17035,37 @@ MUTATIONS += [
 
 # Linkage attributes and inline-only definitions: symbol resolution
 # (docs/design/MUTATIONS.md, *Linkage attributes*).
+C_LINK_IMAGES = "VerifiedCCSpec/C/LinkImages.lean"
+C_TESTS_LI = "VerifiedCC/C/SemTestsLinkImages.lean"
+MUTATIONS += [
+    dict(id="li-winner-exports",
+         what="Images.winner: an image's definition is the program's even when the image does not export it",
+         file=C_LINK_IMAGES,
+         hunks=[("      if definesExt P s && D.exports (D.image u) s then some (D.image u) else none).min?",
+                 "      if definesExt P s then some (D.image u) else none).min?")],
+         test=(C_TESTS_LI, "unexported_skipped")),
+    dict(id="li-env-first",
+         what="Images.winner: an environment image ahead of the units' never comes first",
+         file=C_LINK_IMAGES,
+         hunks=[("  if D.envFirst s then none else", "  if false then none else")],
+         test=(C_TESTS_LI, "env_first")),
+    dict(id="li-dynamic-ignored",
+         what="Linked.refName: a dynamic reference is bound inside its image too",
+         file=C_LINK_IMAGES,
+         hunks=[("  if !D.dynamic (D.image u) s then L.defName D u s else s", "  L.defName D u s")],
+         test=(C_TESTS_LI, "interpose_strong")),
+    dict(id="li-inside-ignored",
+         what="Linked.refName: a reference is never bound inside its image",
+         file=C_LINK_IMAGES,
+         hunks=[("  if !D.dynamic (D.image u) s then L.defName D u s else s", "  s")],
+         test=(C_TESTS_LI, "bound_inside")),
+    dict(id="li-alias-target",
+         what="Linked.bindGlobal: an alias keeps its target's original name",
+         file=C_LINK_IMAGES,
+         hunks=[("  { g with symbol := sym, attrs := { g.attrs with aliasOf := g.attrs.aliasOf.map (L.defName D u) },",
+                 "  { g with symbol := sym, attrs := g.attrs,")],
+         test=(C_TESTS_LI, "alias_follows_own")),
+]
 C_LINK_ATTRS = "VerifiedCCSpec/C/LinkAttrs.lean"
 C_TESTS_LA = "VerifiedCC/C/SemTestsLinkAttrs.lean"
 C_TESTS_LA_FE = "VerifiedCC/C/SemTestsLinkAttrsFrontend.lean"
