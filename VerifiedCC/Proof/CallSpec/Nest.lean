@@ -16,9 +16,12 @@ a callback runs on top of it. `hand stk` is the number of such frames
 (internal frames, the units' own suspended callers, do not count).
 
 `Nest d s`: after a trace with `d` invocations open (`adj`: one more at
-each call in, one fewer at each return to the environment), a running
+each `callIn` label, one fewer at each `retOut` label), a running
 state has `d - 1` handoff frames, a waiting one `d`, with no internal
-frame on top (`CallerStack`). Every step keeps it (`nest_step`). So a
+frame on top (`CallerStack`). It constrains no terminated state and no
+undefined behaviour, so a `callIn` label that reaches `.wrong`
+(`callInUB`) or `.envWrong` (`envBad`) counts too. Every step keeps it
+(`nest_step`). So a
 waiting state with no invocation open has the empty stack
 (`nest_wait_zero`): a top-level invocation's matching return comes back
 to the top level.
@@ -35,7 +38,9 @@ def hand : List Frame → Nat
   | .internal .. :: s => hand s
   | _ :: s => hand s + 1
 
-/-- The number of invocations open after the event `l`, from `d`. -/
+/-- The number of invocations open after the event `l`, from `d`. It
+saturates at zero: a `retOut` at zero gives zero, where `invDepth` gives
+`none`, so the boundary is detected with `invDepth`. -/
 def adj (d : Nat) : Option Event → Nat
   | some (.callIn ..) => d + 1
   | some (.retOut ..) => d - 1
@@ -168,8 +173,11 @@ theorem adjs_of_invDepth {d k : Nat} {t : List Event} (h : invDepth d t = some k
       | (simp at h; done)
       | (rw [← ih h] <;> (congr 1; omega))
 
-/-- **The matching return**: a trace from depth `d` that leaves the
-invocations open at its start closes them at a `retOut`. -/
+/-- **The matching return**: a trace from depth `d` along which
+`invDepth` fails splits at the first `retOut` met at relative depth
+zero (after the prefix `u`, at depth `0`): earlier `retOut`s close
+invocations opened inside the trace, or among the `d` open at its
+start. -/
 theorem invDepth_none_split {d : Nat} {t : List Event} (h : invDepth d t = none) :
     ∃ u r sn w, t = u ++ .retOut r sn :: w ∧ invDepth d u = some 0 := by
   induction t generalizing d with
@@ -181,7 +189,9 @@ theorem invDepth_none_split {d : Nat} {t : List Event} (h : invDepth d t = none)
       obtain ⟨u, r, sn, w, rfl, hu⟩ := ih h
       exact ⟨_ :: u, r, sn, w, rfl, by simpa only [invDepth] using hu⟩
 
-/-- A step that returns to the environment reaches a waiting state. -/
+/-- A step labelled `retOut` from a state satisfying `Nest` reaches a
+waiting state (`Nest` makes the events a state still has to emit
+`Neutral`, so `emitCons` does not give one). -/
 theorem retOut_wait {log : List Event} {s s' : State} {r : Option AbiVal} {sn : Snapshot} {d : Nat}
     (h : Step L E log s (some (.retOut r sn)) s') (hn : Nest d s) : ∃ stk m, s' = .wait stk m := by
   cases h

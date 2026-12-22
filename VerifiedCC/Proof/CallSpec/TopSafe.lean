@@ -10,17 +10,20 @@ import VerifiedCC.Proof.CallSpec.Nest
 `top_safe`: an execution of the open semantics from a waiting state with
 the empty stack reaches no undefined behaviour if every call in that the
 contract permits at a reachable top-level waiting state (empty stack)
-has a total-correctness proof (`CallInTotal`), and no step of it is the
-environment's placement fallback (`EnvPlaceStep`).
+has a total-correctness proof (`CallInTotal`), and no step to undefined
+behaviour reachable from the start is the environment's placement
+fallback (`EnvPlaceStep`).
 
 Between calls in, a top-level waiting state steps only to a call in, to
 a terminated state or to `.envWrong` (`top_step`); undefined behaviour
 there is the environment's placement fallback (or a call in whose
 parameters cannot be placed, which `CallInTotal.safe` excludes).
-Inside a call, `CallInTotal.safe` excludes undefined behaviour up to the
-matching return (`invDepth_none_split`), and that return reaches a
-top-level waiting state again (`Nest`, `nest_wait_zero`), from which
-the argument repeats on a shorter trace.
+Inside a call, `CallInTotal.safe` classifies every step to undefined
+behaviour before the matching return (`invDepth_none_split`: the first
+`retOut` at relative depth zero) as the placement fallback, which the
+second premise excludes. The matching `retOut` itself reaches a waiting
+state (`retOut_wait`) with the empty stack (`Nest`, `nest_wait_zero`),
+from which the argument repeats on a shorter trace.
 -/
 
 namespace VerifiedCC.Proof.CallSpec
@@ -78,8 +81,9 @@ theorem star_stop {c c' : State × List Event} {t : List Event} (h : Star (openL
     rcases hc with hc | hc | hc | hc <;> (rw [hc] at h1; cases h1)
 
 /-- **The steps of a top-level waiting state**: a call in that the
-contract permits, a termination, a trap, the environment's violation,
-or its placement fallback. -/
+contract permits, a termination, the environment's violation, or its
+placement fallback. (The `.trapped` disjunct over-approximates: no step
+from `.wait []` traps.) -/
 theorem top_step {log : List Event} {m : Mem} {l : Option Event} {s' : State} (h : Step L E log (.wait [] m) l s') :
     (∃ fa args ops lo top, l = some (.callIn fa args ops lo top) ∧
       ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ [] (.callIn fa args ops lo top)) ∨
