@@ -316,7 +316,10 @@ the new one. -/
    "set VerifiedCC.IR.IntBin.add", "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
    "ret value", "end"]
 #guard bodyTags "void f(int *p) { p++; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrAdd 4", "store VerifiedCC.IR.Sty.ptr", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "ptrAdd 4", "store VerifiedCC.IR.Sty.ptr", "end"]
+#guard bodyTags "int *f(int *p) { return p += 2; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "set conv", "ptrAdd 4", "store VerifiedCC.IR.Sty.ptr",
+   "ret value", "end"]
 
 /-! ### Statements -/
 

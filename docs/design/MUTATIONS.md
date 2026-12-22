@@ -7432,6 +7432,28 @@ they follow the move and were not rerun.
 | `ix-chunkof-bits` | C/Value | chunkOf: a bit-field width type has its storage chunk, so a character read of one picks 255 at a 3-bit type | C/SemTestsIndet `bits_no_access` | not measured |
 | `ix-volrmwub-evs-orig` | C/Step | Step.volRMWUB: the read event is taken in the original memory, so c += INT_MAX may emit read 0 before wrong | C/SemTestsVolRMW `sadd_no_read0_ub` | not measured |
 
+## The pointer read-modify-write reads pick (#839, third stage)
+
+The read inside `q += n`, `q++` and their variably modified and volatile
+forms picks an indeterminate byte (`Mem.LoadV`), and `readTarget` names
+their redexes, so `RedUB.picked` judges them (docs/C-SEMANTICS.md,
+`c17-155`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ip-rmw-ptrcompound` | C/Expr | Red.ptrCompound: the read of p is a Load, so p += 1 of a pointer holding an indeterminate byte has no step | C/SemTestsPtrRMWIndet `add_steps` | not measured |
+| `ip-rmw-ptrincdec` | C/Expr | Red.ptrIncDec: the read of p is a Load, so p++ of a pointer holding an indeterminate byte has no step | C/SemTestsPtrRMWIndet `inc_steps` | not measured |
+| `ip-rmw-vmptrcompound` | C/Expr | Red.vmPtrCompound: the read of p is a Load, so the variably modified p += 1 of a pointer holding an indeterminate byte has no step | C/SemTestsPtrRMWIndet `vm_add_steps` | not measured |
+| `ip-rmw-vmptrincdec` | C/Expr | Red.vmPtrIncDec: the read of p is a Load, so the variably modified p++ of a pointer holding an indeterminate byte has no step | C/SemTestsPtrRMWIndet `vm_inc_steps` | not measured |
+| `ip-vrmw-ptrcompound` | C/VolRMW | VolRMW.ptrCompound: the read of a volatile p is a Load, so p += 1 of a pointer holding an indeterminate byte has no successful read and write events | C/SemTestsPtrRMWIndet `vol_add_events` | not measured |
+| `ip-vrmw-ptrincdec` | C/VolRMW | VolRMW.ptrIncDec: the read of a volatile p is a Load, so p++ of a pointer holding an indeterminate byte has no successful read and write events | C/SemTestsPtrRMWIndet `vol_inc_events` | not measured |
+| `ip-vrmw-vmptrcompound` | C/VolRMW | VolRMW.vmPtrCompound: the read of a volatile p is a Load, so the variably modified p += 1 of a pointer holding an indeterminate byte has no successful read and write events | C/SemTestsPtrRMWIndet `vol_vm_add_events` | not measured |
+| `ip-vrmw-vmptrincdec` | C/VolRMW | VolRMW.vmPtrIncDec: the read of a volatile p is a Load, so the variably modified p++ of a pointer holding an indeterminate byte has no successful read and write events | C/SemTestsPtrRMWIndet `vol_vm_inc_events` | not measured |
+| `ip-rt-ptrcompound` | C/Expr | readTarget: p -= 1 has no read target, so RedUB.picked does not judge its pick and an escaping completion is not undefined | C/SemTestsPtrRMWIndet `sub_ub` | not measured |
+| `ip-rt-ptrincdec` | C/Expr | readTarget: p-- has no read target, so RedUB.picked does not judge its pick and an escaping completion is not undefined | C/SemTestsPtrRMWIndet `dec_ub` | not measured |
+| `ip-rt-vmptrcompound` | C/Expr | readTarget: the variably modified p -= 1 has no read target, so an escaping completion is not undefined | C/SemTestsPtrRMWIndet `vm_sub_ub` | not measured |
+| `ip-rt-vmptrincdec` | C/Expr | readTarget: the variably modified p-- has no read target, so an escaping completion is not undefined | C/SemTestsPtrRMWIndet `vm_dec_ub` | not measured |
+
 ## Issue #244: lld's `.relro_padding`
 
 The ELF reader leaves lld's zero-filled padding at the end of

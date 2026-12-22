@@ -198,7 +198,7 @@ theorem enter_ptrCompound {fl : Bool} {lv i sz sub ty q f₁ yv f₂ n₀ a' al 
     (hns : C.NodeInSlice L.target (.ptrCompoundAssign lv i sz sub) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.int w s, ek⟩)) (hm : MemEq m mL)
     (hva : VolAccAt L a (.op (.ptrCompoundAssign lv i sz sub) ty [.loc q f₁, .val yv f₂]) m) :
-    EnterOK L a G ρ m mL fl (.load (⟨n₂⟩ : Temp .ptr) a' al .plain) n₀ (cx ++ [.instr (.store a' xr al)]) (some ⟨.ptr, xr⟩) n₃
+    EnterOK L a G ρ m mL fl (.load (⟨n₂⟩ : Temp .ptr) a' al .char) n₀ (cx ++ [.instr (.store a' xr al)]) (some ⟨.ptr, xr⟩) n₃
       (.op (.ptrCompoundAssign lv i sz sub) ty [.loc q f₁, .val yv f₂]) := by
   by_cases hyi : ∃ y, yv = .int y
   rotate_left
@@ -219,7 +219,7 @@ theorem enter_ptrCompound {fl : Bool} {lv i sz sub ty q f₁ yv f₂ n₀ a' al 
     | defer => exact hnp _ _ rfl
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
-    | ptrCompound _ _ _ hl' hpa => exact ptrAdd_none_of_not_offFits (load_pres hl' hw).1 sub hf hsz hpa
+    | ptrCompound _ _ _ hl' hpa => exact ptrAdd_none_of_not_offFits (loadV_pres hl' hw).1 sub hf hsz hpa
   obtain ⟨-, -, hxr⟩ := ptrAddR_temps hx
   have hn₃ : n₂ + 1 ≤ n₃ := (ptrAddR_temps hx).1
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
@@ -242,7 +242,7 @@ theorem enter_ptrCompound {fl : Bool} {lv i sz sub ty q f₁ yv f₂ n₀ a' al 
     | ptrCompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_load hl') (inSlice2 rfl rfl hns)) hu)⟩
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
 
 theorem enter_ptrIncDec {fl : Bool} {pre inc lv sz ty q fp n₀ a' al n₁ mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
@@ -251,7 +251,7 @@ theorem enter_ptrIncDec {fl : Bool} {pre inc lv sz ty q fp n₀ a' al n₁ mL}
     (hns : C.NodeInSlice L.target (.ptrIncDec pre inc lv sz) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL)
     (hva : VolAccAt L a (.op (.ptrIncDec pre inc lv sz) ty [.loc q fp]) m) :
-    EnterOK L a G ρ m mL fl (.load (⟨n₁⟩ : Temp .ptr) a' al .plain) n₀
+    EnterOK L a G ρ m mL fl (.load (⟨n₁⟩ : Temp .ptr) a' al .char) n₀
       [.instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
         .instr (.store a' (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]
       (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
@@ -271,7 +271,7 @@ theorem enter_ptrIncDec {fl : Bool} {pre inc lv sz ty q fp n₀ a' al n₁ mL}
     | ptrIncDec _ hacc' hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_load hl') (inSlice1 rfl hns)) hu)⟩
+        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
 
 theorem enter_fcompound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ a' al n₂ tl f fo cy cz mL}
     {er : Expr (.flt f)} (hT : L.target = Target.x86_64_linux)

@@ -42,14 +42,11 @@ where 6.5.9p6 defines the comparison (docs/C-SEMANTICS.md, `c17-155`,
   `indet_toBool`, `indet_addr_deref_no_step`, `indet_ptr_conv_no_step`,
   `indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`,
   `indet_no_toAbiList`, `indet_no_toAbiRet`;
-* `ptrCompound_no_step`, `ptrIncDec_no_step`: `q += n` and `q++` still
-  have no step, whose read (`Mem.Load .ptr`) does not pick and needs a
-  pointer. C17 defines them for another value the bytes may hold: had
-  `q` held `&a[0]` for `int a[2]` before the copy, the completion
-  restoring that byte points to `a[0]`, and `q++` then points to `a[1]`
-  (6.5.6p7-8: the operand and the result each into, or one past, the
-  same array; 6.5.2.4p2, 6.5.16.2p3). #839's S3 makes that read pick and
-  flips them.
+* `ptrCompound_no_step`, `ptrIncDec_no_step`: since #839's third stage
+  the read inside `q += n` and `q++` picks too (`Mem.LoadV`), but every
+  completion here is a bare address (`loadV_addr`), into no object, so
+  the arithmetic has no step (6.5.6p8). The witnesses of a completion
+  into an array, where the update steps, are `SemTestsPtrRMWIndet`'s.
 -/
 
 namespace VerifiedCC.C.SemTestsPtrIndet
@@ -632,39 +629,43 @@ theorem indet_no_toAbiRet {L : Linked} {cs : Array Composite} {es : Array EnumIn
   cases h with
   | val ha => exact indet_no_toAbi ha
 
-/-- **Nor `q += n`** (`Red.ptrCompound`) where every object the access
-may resolve to holds these bytes there: its read (`Mem.Load .ptr`) needs
-a pointer. C17 defines it for a value the bytes may hold that points into
-an array, with the result in it (6.5.16.2p3, 6.5.6p8). -/
+/-- **`q += n` reads by a pick too, since #839** (`Red.ptrCompound`,
+`Mem.LoadV`), but in `qMem` every completion is a bare address
+(`loadV_addr`), which points into no object, so no arithmetic on it
+steps (`Mem.PtrAdd`, C17 6.5.6p8): no step, for every completion. The
+positive witnesses, a completion into an array, are in
+`SemTestsPtrRMWIndet`. -/
 theorem ptrCompound_no_step {X : Ctx} {l : Ast.Expr} {i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType}
-    {p : Ptr} {n : Int} {f₁ f₂ : Footprint} {m : Mem}
-    (hq : HoldsQ m p) :
-    ¬ ∃ r m', Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m r m' := by
+    {n : Int} {f₁ f₂ : Footprint} :
+    ¬ ∃ r m', Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc (.blk 0 0 .whole) f₁, .val (.int n) f₂]) qMem r m' := by
   rintro ⟨r, m', h⟩
-  generalize he : RExpr.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂] = e at h
+  generalize he : RExpr.op (.ptrCompoundAssign l i sz sub) ty [.loc (.blk 0 0 .whole) f₁, .val (.int n) f₂] = e at h
+  generalize hm : qMem = m at h
   induction h with
-  | ptrCompound _ _ _ hl =>
-    cases he
-    obtain ⟨bs, hv⟩ := load_only_mixed (.inl rfl) hq hl
-    cases hv
-  | defer _ _ _ _ _ _ _ _ ih => exact ih hq he
+  | ptrCompound _ _ _ hl hpa =>
+    cases he; subst hm
+    obtain ⟨a, ha⟩ := loadV_addr hl
+    cases ha
+    cases hpa
+  | defer _ _ _ _ _ _ _ _ ih => exact ih he hm
   | pendLift _ hi => cases he; exact absurd (List.mem_of_getElem? hi) (by simp)
   | _ => first | (cases he; done) | (cases he; simp_all [RExpr.done]; done) | (simp_all; done)
 
 /-- **Nor `q++`, `++q`, `q--`, `--q`** (`Red.ptrIncDec`), likewise
 (6.5.2.4, 6.5.3.1, 6.5.6p8). -/
 theorem ptrIncDec_no_step {X : Ctx} {pre inc : Bool} {l : Ast.Expr} {sz : Nat} {ty : QualType}
-    {p : Ptr} {fp : Footprint} {m : Mem}
-    (hq : HoldsQ m p) :
-    ¬ ∃ r m', Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m r m' := by
+    {fp : Footprint} :
+    ¬ ∃ r m', Red X (.op (.ptrIncDec pre inc l sz) ty [.loc (.blk 0 0 .whole) fp]) qMem r m' := by
   rintro ⟨r, m', h⟩
-  generalize he : RExpr.op (.ptrIncDec pre inc l sz) ty [.loc p fp] = e at h
+  generalize he : RExpr.op (.ptrIncDec pre inc l sz) ty [.loc (.blk 0 0 .whole) fp] = e at h
+  generalize hm : qMem = m at h
   induction h with
-  | ptrIncDec _ _ hl =>
-    cases he
-    obtain ⟨bs, hv⟩ := load_only_mixed (.inl rfl) hq hl
-    cases hv
-  | defer _ _ _ _ _ _ _ _ ih => exact ih hq he
+  | ptrIncDec _ _ hl hpa =>
+    cases he; subst hm
+    obtain ⟨a, ha⟩ := loadV_addr hl
+    cases ha
+    cases hpa
+  | defer _ _ _ _ _ _ _ _ ih => exact ih he hm
   | pendLift _ hi => cases he; exact absurd (List.mem_of_getElem? hi) (by simp)
   | _ => first | (cases he; done) | (cases he; simp_all [RExpr.done]; done) | (simp_all; done)
 
