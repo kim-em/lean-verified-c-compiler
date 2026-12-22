@@ -1770,7 +1770,7 @@
   ]
  },
  "tests/driver/frozen-ast.sh": {
-  "digest": "66d93140377b1da7f39b73988fcf7a2f53332ae8516d0a40fa2ac7d31ff86d01",
+  "digest": "75170b6c0add14866b3ad996c4694a873a7eb744e1de9dc7f0b7411043dbef52",
   "none": [
    "# lean-cc --compile-frozen (docs/DRIVER.md, *Frozen units*;",
    "# docs/LVCC-COMPILE.md, *Frozen units*; issue #242): a program elaborated",
