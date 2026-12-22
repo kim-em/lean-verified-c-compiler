@@ -74,7 +74,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   structure or union parameters or results, no enums, floating values
   or scalar objects (without the flag),
   no function pointers but those of `Ty.fn` (fn-ptr F3a: prototyped,
-  non-variadic, with integer, pointer and function-pointer signatures, as
+  non-variadic, with integer, pointer and function-pointer signatures,
+  and since fn-ptr F3c `float` and `double` parts, which only a call at
+  the floats flag passes or returns, as
   parameters, results and members since fn-ptr F3b-i (a member reached
   through an object pointer is an F3a object load or store: by a
   first-member conversion, C17 6.7.2.1p15 (p16 for a union), held in an
@@ -351,15 +353,16 @@ inductive Ty where
   | void
   /-- A function type, as a pointer's target only (fn-ptr F3a): a
   prototyped, non-variadic function type (C17 6.7.6.3) returning `ret`
-  (`void` for none) and taking `params`, each, as the result, an integer
+  (`.void` for a `void` result) and taking `params`, each, as the result, an integer
   type or a pointer, at any depth through pointers and arrays of fixed
-  lengths (`int (*)[3]`), to an integer type, unqualified `float` or
-  `double` (`Ty.flt`, #869: `double *(*)(double *)`; a floating scalar
-  parameter or result is not one), `void`, a structure or union (fn-ptr
+  lengths (`int (*)[3]`), to an integer type, `float` or `double` with
+  the slice's pointee qualifiers (`Ty.flt`, `sliceQuals`, #869, #870: `double *(*)(double *)`), `void`, a structure or union (fn-ptr
   F3b-ii: `void (*)(struct point *)`; the unit's structure and union
   entries that a call through a converted pointer could confuse are kept
   out by `slice.fnptr-twin`, `checkD72`) or a function type of the
-  slice. The slice has no objects, values or lvalues of a
+  slice; or, since fn-ptr F3c, `float` or `double` itself (`Ty.flt`,
+  `sigPart?`: `float (*)(float)`), whose values a call through it passes
+  and returns only with the floats slice's flag (`checkCallee`). The slice has no objects, values or lvalues of a
   function type: `ptr (fn ..)` is a pointer to a function (a null one,
   6.3.2.3p3, one received as a parameter or a result, or one read from an
   object among its values), and a pointer to a named function is formed
@@ -373,9 +376,11 @@ inductive Ty where
   | arr (t : Ty) (n : Nat)
   -- `float` or `double` (#869), with the slice's qualifiers (`sliceQuals`,
   -- since #870, which it forgets): as a
-  -- pointer's target (`double *`) or an array's element (`double a[4]`,
-  -- `QualType.object?`) only, never a value's type. A floating scalar is
-  -- `QualType.flt?`'s, not a `Ty`, and `CType.slice?` never gives `flt`.
+  -- pointer's target (`double *`), an array's element (`double a[4]`,
+  -- `QualType.object?`) or, since fn-ptr F3c, a parameter or result of a
+  -- function type (`Ty.fn`, `sigPart?`) only, never a value's type. The
+  -- type of a floating scalar expression is `QualType.flt?`'s, and
+  -- `CType.slice?` never gives a bare `flt`.
   | flt (k : FloatKind)
   -- An array whose length is known only at run time (a variable length
   -- array, `[n]`, or its unspecified view, `[*]`; the bound erased, C17
@@ -460,10 +465,36 @@ semantics ignores (docs/C-SEMANTICS.md: its violations are undefined,
 6.7.3.1p4). -/
 def sliceQuals (q : Quals) : Bool := !q.volatile && q.align == 0 && !q.mayAlias
 
+/-- The floating type of the floats slice that `q` is: `float` or `double`
+with the slice's qualifiers (`sliceQuals`, since #870: `const double` is
+`double`'s kind, as `const int` is `int`'s slice type; C17 6.2.5p26, the
+same representation and alignment; a modification of a `const` object
+is undefined, 6.7.3p6, read by the semantics from the block's declared
+type, `Block.ConstAt`). Not `long double` (PLAN.md, *Not supported*), whose values
+this intake refuses (it has no slice type), though the pinned frontend
+elaborates them. -/
+def QualType.flt? : QualType → Option FloatKind
+  | .mk (.float .float) q _ => if sliceQuals q then some .float else none
+  | .mk (.float .double) q _ => if sliceQuals q then some .double else none
+  | _ => none
+
+/-- A parameter or result type of a function type of the slice
+(`Ty.fn`), as the slice type `t?` of `q` (`QualType.slice? q`) gives
+it: that type or, since fn-ptr F3c, `float` or `double` with the
+slice's qualifiers (`QualType.flt?`), as `Ty.flt`: `float (*)(float)`.
+A floating value is never a `Ty` (`QualType.slice?` has none); the
+function type records the class of what its calls pass and return,
+which a call through it checks at the floats slice's flag
+(`checkCallee`, `checkFunType`). -/
+def sigPart? (q : QualType) (t? : Option Ty) : Option Ty :=
+  match t? with
+  | some t => some t
+  | none => (QualType.flt? q).map .flt
+
 /-- The result of a function type of the slice (`Ty.fn`), of slice type
-`t?` (`QualType.slice? r`): `void`, unqualified, or a slice type (a
+`t?` (`sigPart? r (QualType.slice? r)`): `void`, unqualified, or a slice type (a
 pointer to a function included, fn-ptr F3b-i, and to a structure or
-union, F3b-ii). -/
+union, F3b-ii), or `float` or `double` (`Ty.flt`, fn-ptr F3c). -/
 def fnRet? (r : QualType) (t? : Option Ty) : Option Ty :=
   match r, t? with
   | .mk .void q _, _ => if plainQuals q then some .void else none
@@ -506,7 +537,7 @@ def CType.slice? : CType → Option Ty
   | .pointer (.mk .void q _) => if sliceQuals q then some (.ptr .void) else none
   | .pointer (.mk (.function (.mk r ps v p)) q _) =>
     if plainQuals q && p && !v then
-      match fnRet? r (QualType.slice? r), QualType.sliceParams? ps with
+      match fnRet? r (sigPart? r (QualType.slice? r)), QualType.sliceParams? ps with
       | some r', some ps' => some (.ptr (.fn r' ps'))
       | _, _ => none
     else none
@@ -519,12 +550,13 @@ def QualType.slice? : QualType → Option Ty
   | .mk t q _ => if sliceQuals q then CType.slice? t else none
 
 /-- The parameters of a function type of the slice (`Ty.fn`): slice
-types, unqualified (`plainQuals`: the qualifiers of a
+types or, since fn-ptr F3c, `float` or `double` (`sigPart?`),
+unqualified (`plainQuals`: the qualifiers of a
 parameter are no part of its function type's compatibility, C17
 6.7.6.3p15, and the slice keeps them out of the types it compares). -/
 def QualType.sliceParams? : List QualType → Option TyList
   | [] => some .nil
-  | q :: qs => match QualType.slice? q, QualType.sliceParams? qs with
+  | q :: qs => match sigPart? q (QualType.slice? q), QualType.sliceParams? qs with
     | some t, some ts => if plainQuals q.quals then some (.cons t ts) else none
     | _, _ => none
 
@@ -661,7 +693,7 @@ def CType.vmSlice? : CType → Option Ty
   -- signature has no variably modified type.
   | .pointer (.mk (.function (.mk r ps v p)) q _) =>
     if plainQuals q && p && !v then
-      match fnRet? r (QualType.slice? r), QualType.sliceParams? ps with
+      match fnRet? r (sigPart? r (QualType.slice? r)), QualType.sliceParams? ps with
       | some r', some ps' => some (.ptr (.fn r' ps'))
       | _, _ => none
     else none
@@ -756,8 +788,9 @@ S3b.
 
 Since #869 the slice also has arrays of `float` and `double`
 (`QualType.object?`) and pointers to them (`QualType.elem?`), through
-`Ty.flt`, which is only a pointer's target or an array's element, so
-that `QualType.slice?` still gives no floating type. The floating values
+`Ty.flt`, which is only a pointer's target, an array's element or
+(since fn-ptr F3c) a parameter or result of a function type, so that
+`QualType.slice?` still gives no bare floating type. The floating values
 an element access reads or writes are checked with `floats` only, as a
 scalar's (`Typed.nodeF`); without it these types are storage and
 addresses alone. Not every address: `checkExpr` checks the type of
@@ -765,19 +798,6 @@ every designator (`var`, `deref`, `member`) with `checkObjTy`, which
 refuses a floating scalar without the flag, so a floating element's
 designator is refused there even under `&` (`&a[1]`, `&*p`), while
 `a + 1` and `p` are not. -/
-
-/-- The floating type of the floats slice that `q` is: `float` or `double`
-with the slice's qualifiers (`sliceQuals`, since #870: `const double` is
-`double`'s kind, as `const int` is `int`'s slice type; C17 6.2.5p26, the
-same representation and alignment; a modification of a `const` object
-is undefined, 6.7.3p6, read by the semantics from the block's declared
-type, `Block.ConstAt`). Not `long double` (PLAN.md, *Not supported*), whose values
-this intake refuses (it has no slice type), though the pinned frontend
-elaborates them. -/
-def QualType.flt? : QualType → Option FloatKind
-  | .mk (.float .float) q _ => if sliceQuals q then some .float else none
-  | .mk (.float .double) q _ => if sliceQuals q then some .double else none
-  | _ => none
 
 /-- The alignment of a floating type on x86-64 (the frontend's
 `Target.x86_64_linux.floatLayout`, never recomputed). -/
@@ -919,7 +939,7 @@ def fnSigWhy : Nat → FunType → String
   | n + 1, .mk ret ps variadic prototyped =>
     -- The reasons `fnRet?` and `QualType.sliceParams?` refuse a part.
     let why (what : String) (param : Bool) (q : QualType) : Option String :=
-      match QualType.slice? q with
+      match sigPart? q (QualType.slice? q) with
       | some _ => if param && !plainQuals q.quals then
           some s!"its {what} has type '{QualType.show q}', which is qualified: a parameter of a function type of the slice is unqualified"
         else none
@@ -2620,14 +2640,21 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
   -- A call through a pointer to a function (fn-ptr F3a, C17 6.5.2.2p1):
   -- `fp(x)`, `ops[i](a, b)`, `(*fp)(x)`. Its type is the pointee's, which
   -- is prototyped and not variadic (`Ty.fn`), with at most `maxCallArgs`
-  -- (22) parameters; `Bounds` caps every call's type at the same 22
-  -- INTEGER parameters (`Bounds.maxParams`), and refuses 23 too.
+  -- (22) parameters in all, whatever their classes. Since fn-ptr F3c its
+  -- parameters and result may be `float` or `double` (`sigPart?`),
+  -- checked at the flag (`checkFunType`), at most `maxSseArgs` (8) of the
+  -- parameters of class SSE. `Bounds` caps every call's type at 22
+  -- INTEGER and 8 SSE parameters counted apart (`Bounds.maxParams`), so
+  -- 22 `int`s and a `double` pass `Bounds` and are refused here.
   | _ =>
     match QualType.slice? fn.ty with
     | some (.ptr (.fn _ _)) => checkFunType loc "the called function" fty floats ++
       (if fty.params.length ≤ maxCallArgs then ok else
         reject "slice.call" loc
-          s!"a call through a pointer to a function with {fty.params.length} parameters; the slice passes at most {maxCallArgs}")
+          s!"a call through a pointer to a function with {fty.params.length} parameters; the slice passes at most {maxCallArgs}") ++
+      (if sseCount fty.params ≤ maxSseArgs then ok else
+        reject "slice.call" loc
+          s!"a call through a pointer to a function with {sseCount fty.params} parameters of class SSE; the slice passes at most {maxSseArgs}")
     | _ =>
       if CType.isFnPtr fn.ty.ty then reject "slice.type" loc (fnPtrTyMsg "the called pointer" fn.ty) else
       reject "slice.expr" loc "only calls of a named function or through a pointer to a function of the slice are in the slice"
