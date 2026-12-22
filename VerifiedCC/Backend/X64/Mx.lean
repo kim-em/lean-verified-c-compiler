@@ -61,6 +61,16 @@ inductive Base where
   | slot (s : SlotId)
   /-- A symbol (RIP-relative in the non-PIC small code model). -/
   | sym (g : SymRef)
+  /-- A variadic function's register save area (varargs-defs 1b-ii): the
+  176 bytes at its frame offset (`Bridge.FrameLayout.vaOff`) where the
+  prologue spills the argument registers; `va_start` stores its address
+  in the `va_list` object. No base in a function that is not variadic. -/
+  | regSave
+  /-- The incoming argument area: the frame base, the caller's 16-byte
+  aligned stack pointer at the call, where the arguments passed on the
+  stack start (a variadic function's overflow area starts there;
+  `va_start` stores the address past the named parameters'). -/
+  | inArgs
   deriving DecidableEq, Repr
 
 /-- Scale of an index register. -/
