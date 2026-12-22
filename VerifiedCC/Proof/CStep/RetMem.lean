@@ -34,6 +34,22 @@ theorem comp_of_retInMem {T : Target} {cs : Array Composite} {t : CType} (h : re
   cases t <;> simp [retInMem] at h
   exact ⟨_, rfl⟩
 
+/-- **A result returned in memory is more than 16 bytes**: `retInMem`
+asks the structure's size to exceed 16 (psABI §3.2.3), and its object
+size is that size (`objSize`, `compSize`). -/
+theorem objSize_gt16_of_retInMem {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
+    (h : retInMem T cs t = true) (hn : objSize T cs t = some n) : 16 < n := by
+  obtain ⟨c, rfl⟩ := comp_of_retInMem h
+  simp only [objSize, compSize] at hn
+  simp only [retInMem] at h
+  cases hd : cs[c]? with
+  | none => rw [hd] at hn; cases hn
+  | some d =>
+    rw [hd] at hn h
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+    simp only [h.2.1.2, ite_true, Option.some.injEq] at hn
+    omega
+
 /-- The start of a call in without a result object is `Act.start`. -/
 @[simp] theorem Act.startIn_none {u : Nat} {d : FunctionDecl} {body : FunctionBody} :
     Act.startIn u d body none = Act.start u d body := rfl
