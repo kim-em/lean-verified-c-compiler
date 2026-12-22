@@ -19,7 +19,7 @@ lvalues (`sourceCheckAt fl · vo`). Its setting is `SettingAt fl vo`, whose
 - `total` and `lower_succeeds` hold at `vol := true` for that unit
   (`cUnit_totalV`).
 - The intake rejects a unit with a volatile global at either flag, and
-  the slice's rejection of the global (`slice.type`) is among the reasons
+  the slice's rejection of the global itself (`slice.type`) is among the reasons
   (`sUnit_refused`). The typing at `vol := true` accepts the unit's
   function (`TotalVolTests.sF_typed`). So these statements at
   `vol := true` cover no volatile access until c-2c admits volatile
@@ -55,22 +55,25 @@ theorem cUnit_refinesV (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUn
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
   correctAt cUnit_lowersV cUnit_wf (.of_initMem hm)
 
-/-- **`Lower.total` at `vol := true`** for the unit (`total` and
-`lower_succeeds` at `vo := true`, of the typing at `vol := true`). -/
+/-- The unit is typed at `vol := true`. -/
 theorem cUnit_typedV : Frontend.Typed.checkAt true cUnit false true = true := by decide +kernel
 
+/-- **`Lower.total` at `vol := true`** for the unit (`total` at
+`vo := true`). -/
 theorem cUnit_totalV : ∃ q, lowerAt true cUnit true = .ok q ∧ Lc.Ok q :=
   total cUnit_inSlice cUnit_bounds cUnit_names cUnit_typedV cUnit_scoped
 
+/-- `lower_succeeds` at `vo := true`. -/
 example : ∃ q, lowerAt true cUnit true = .ok q :=
   lower_succeeds cUnit_inSlice cUnit_bounds cUnit_names cUnit_typedV cUnit_scoped
 
 /-- The intake rejects the unit `volatile int v; void f(void) { v = 3; }`
 at either flag `vo`, among its rejections the slice's of the volatile
-global (`slice.type`). -/
+global itself (`slice.type`, on the global `v`, not on the lvalue of
+`v = 3`). -/
 theorem sUnit_refused (vo : Bool) :
     (match sourceCheckAt true TotalVolTests.sUnit vo with
-      | .error (.rejected rs) => rs.any (·.id == "slice.type")
+      | .error (.rejected rs) => rs.any (fun r => r.id == "slice.type" && r.message.startsWith "the global 'v'")
       | _ => false) = true := by
   cases vo <;> decide +kernel
 

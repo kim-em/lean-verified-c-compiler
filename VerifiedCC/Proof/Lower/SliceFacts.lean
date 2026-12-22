@@ -210,8 +210,8 @@ theorem access_sliceFn {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualTy
 
 /-- **An object `Slice.checkLocal` admits of a slice type at either flag
 `vo` is of `slice?`'s**: an integer or pointer type passes `checkObjTy`
-only through `slice?` (`QualType.object?`), so a pointer to a volatile
-object, which `sliceV?` types, is refused. -/
+only through `slice?` (`QualType.object?`), so a pointer that only
+`sliceV?` types (`volatile int *`) is refused. -/
 theorem slice_of_sliceAt_local {fl vo : Bool} {fn : String} {v : LocalVar}
     (h : (Slice.checkLocal fn v fl).rejections.isEmpty = true) {τ : Frontend.Slice.Ty}
     (hτ : Slice.QualType.sliceAt? vo v.type = some τ) : Slice.QualType.slice? v.type = some τ := by
