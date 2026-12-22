@@ -137,9 +137,9 @@ recognisable.
 
 Third-party inputs are pinned in `tests/MANIFEST` (revision, files, sha256,
 licence and its evidence). The sizes are chosen so that most workloads run
-for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine (in
-`bench/results/gcc-O1.json`, 0.17 s for `bg-fannkuchredux` to 0.67 s for
-`lua-objects`), except CoreMark, whose target-mode run takes about 13.9 s
+for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine (in its
+protocol-5 sample of 2026-12-19, 0.17 s for `bg-fannkuchredux` to 0.67 s
+for `lua-objects`), except CoreMark, whose target-mode run takes about 13.9 s
 there: its run rules require at least 10 s (*CoreMark and its run
 rules*). The library workloads (*Libraries*) run for about 0.4 s each at
 `gcc -O1`.
@@ -197,7 +197,7 @@ Notes on the selection:
   compiled. The other five are timed as they are, with no size parameter:
   they are the tracker's compiling classics whose run takes over 1 ms at
   `gcc -O1` on the tracker's host (`CLASSIC_WORKLOADS` in `bench/run.py`;
-  2 to 20 ms), where a process's start-up alone takes about 0.43 ms
+  1.3 to 20 ms), where a process's start-up alone takes about 0.43 ms
   (`hello`). The tracker's other compiling classics run for about that
   start-up, so a ratio of theirs would time the loader rather than their
   code, and they are not workloads. Recursive integer arithmetic, with a little output (`putchar`):
@@ -890,83 +890,52 @@ tree on a cache hit just as after a download.
 
 ## Sample results
 
-`bench/results/` holds results files from the pinned machine (our own
-measurements, not third-party material), taken on 2026-12-19 between
-07:45 and 08:57 AEDT under protocol version 5, from commit `a961f855e`
-(the workload table and the repository's workload sources are protocol
-4's; the recorded `tests/MANIFEST` fingerprint is that commit's whole
-manifest, which records other than the benchmark inputs have changed
-since protocol 4's measurement). They are one matched set: one protocol
-version, the same input fingerprints and the same machine
-(`tests/bench-smoke.sh` checks it; a later edit of `tests/MANIFEST`
-leaves the set matched but makes `compare.py --targets` report stale
-fingerprints, as under *Targets*). `lean-cc` is protocol 4's binary,
-built on the pinned machine from commit `946415805`, run as
-`--cc lean-cc`, from `PATH`, and re-measured so that its results are of
-this protocol version too. Every run started with every load average at
-most 0.90 and ended with every one at most 1.10:
+`bench/results/` holds one matched set of results files (our own
+measurements, not third-party material), written by `bench/run-all.sh`
+(*Re-running the results set*) on the shared development host, not the
+pinned machine. It was taken on 2026-12-22 between 12:11 and 13:14 AEDT,
+under protocol version 5, at commit `db0f5e252` (clean). The host is an
+AMD EPYC 9R14 with 192 CPUs, Amazon Linux 2023.12.20261219 and kernel
+`6.12.120-145.220`. Every run was pinned to CPU 8 under the memory cap.
+The host was shared with other work: the one-minute load average was
+between 61 and 109 at each configuration's start and end. Each file
+records the host (`host.note`), so the tracker marks every ratio from
+the set † and says where it was measured, and `compare.py --targets`
+gives no verdict on it. The numbers are indicative only: in most files
+between 6 and 22 of the 39 workloads are noisy (spread over 5%). The
+set is one protocol version, with the same input fingerprints, commit
+and machine (`tests/bench-smoke.sh` checks it; a later edit of
+`tests/MANIFEST` leaves the set matched, but makes `compare.py --targets`
+report stale fingerprints).
 
-- `gcc-O1.json`: the baseline (`gcc14-gcc -O1`), full run in target
-  mode. `compare.py --targets` of the baseline against itself gives a
-  verdict in a checkout of the measurement commit, so it is
-  protocol-grade; in a checkout whose `tests/MANIFEST` differs (any later
-  edit, also of a record that is not a benchmark input) it gives none
-  (stale fingerprints) until the baseline is re-measured.
-- `gcc-O0.json`, `gcc-O2.json`, `gcc-O3.json`: full runs, the tracker's
-  other baseline levels.
+- `gcc-O0.json` to `gcc-O3.json`: `gcc14-gcc` at each level, full runs.
+  `gcc-O1.json` is the base of the comparisons.
 - `gcc-Os-size.json`: `gcc14-gcc -Os`, sizes only (`--size-only`).
 - `clang-O0.json` to `clang-O3.json`: `clang-20 --no-default-config` at
-  each level, full runs, the tracker's clang baselines.
-- `lean-cc-O1.json`: `lean-cc -O1`, full run. It refuses every workload
-  of the targets' suite and the compile-time experiment (recorded as
-  failures), and builds, runs and checks the two classics.
+  each level, full runs.
+- `lean-cc-O1.json`: this commit's `lean-cc -O1`. It builds, runs and
+  checks 32 of the 39 workloads: `embench-md5sum` and `embench-tarfind`;
+  `bg-nbody`, `bg-mandelbrot`, `bg-fasta` and `bg-binarytrees`; the seven
+  classics; and the nineteen library workloads. It refuses the other seven
+  workloads (CoreMark, `embench-depthconv`, `bg-fannkuchredux`,
+  `bg-spectralnorm`, SQLite and the two Lua workloads) and the
+  compile-time experiment, and these are recorded as failures.
+- `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt` and
+  `lean-cc-O1-vs-gcc-O1.txt`: `compare.py` output. The last is run with
+  `--targets`, which gives no verdict, as it must for this host.
 
-The sample set predates the library workloads (*Libraries*), so its
-files have none of them; newer measurements are the nightly `pinned`
-runs' artefacts (*Nightly runs*), which the tracker shows.
-- `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`,
-  `lean-cc-O1-vs-gcc-O1.txt`: `compare.py` output (the last with
-  `--targets`, which fails, as it must while `lean-cc` refuses the
-  suite).
+Against `gcc -O1`, `lean-cc -O1`'s runtime geometric mean over the six
+target workloads it compiles is 3.92x, the worst `bg-nbody` at 9.68x. On
+the classics it runs at 1.64x (`gcdkr`) to 7.72x (`collatz`), and on the
+libraries at 2.69x (`bcon-md2`) to 20.3x (`tiny-aes`). The sanity check,
+`gcc -O0` against `gcc -O1`: every output check passes under both, the
+runtime geometric mean over the targets' suite is 1.79x (13 workloads,
+worst 3.43x), and `-O0` compiles `sqlite3.c` in 0.36x the time. `gcc -Os`
+against `gcc -O1`: total loadable size 0.92x, object `.text` 0.72x.
 
-A file with a noisy workload was re-measured, and the latest run is the
-one committed: `gcc-O1` and `gcc-O3` once (no noisy workload in either
-now), `clang-O1` once and `clang-O2` and `clang-O3` twice. Clang's
-`hanoi` is noisy in all eight of its runs at `-O1` to `-O3` (spread 16 %
-to 46 %; its samples range from 0.21 to 0.35 s), so the
-committed `clang-O1` to `-O3` files keep it, and `compare.py` marks it
-noisy; `clang-O3` also has `lua-objects` at 5.2 %. Clang is not a base
-of the targets, so none of this affects a verdict. Every other file has
-no noisy workload.
-
-`lean-cc -O1` on the classics (`fib` 1.94 s, `hanoi` 2.05 s) against
-the baselines:
-
-| | gcc -O0 | gcc -O1 | gcc -O2 | gcc -O3 | clang -O0 | clang -O1 | clang -O2 | clang -O3 |
-|---|---|---|---|---|---|---|---|---|
-| `fib` | 3.74x | 4.21x | 13.69x | 14.26x | 3.68x | 7.17x | 7.17x | 7.17x |
-| `hanoi` | 3.31x | 4.98x | 10.95x | 10.77x | 3.90x | 7.64x | 8.83x | 7.49x |
-
-Against `gcc -O1`, total loadable size 1.26x and 1.30x, object `.text`
-4.70x and 3.93x.
-
-Sanity check, `gcc -O0` against `gcc -O1`: every output check passes under
-both; the runtime geomean over the targets' suite is **1.81x** (13
-workloads, worst `embench-depthconv` 3.57x, CoreMark 3.11x in target
-mode); total loadable size 1.15x, object `.text` 1.47x; and `-O0`
-compiles `sqlite3.c` in 0.35x the time (3.22 s against 9.18 s).
-`embench-tarfind` is faster at `-O0` (0.80x), as it was with GCC 11.
-Against `gcc -O1`: `gcc -O2` and `-O3` 0.80x and 0.78x;
-`clang -O0` to `-O3` 1.94x, 0.84x, 0.79x and 0.77x; Clang compiles
-`sqlite3.c` at `-O1` in 1.39x `gcc -O1`'s time. `gcc -Os` against
-`gcc -O1`: total loadable size 0.91x, object `.text` 0.72x.
-
-Against protocol 4's GCC 11.5 baseline, `gcc -O1` (GCC 14) changes
-little at runtime: `fib` 0.460 s and `hanoi` 0.411 s, as before; it
-compiles `sqlite3.c` in 9.18 s, against GCC 11.5's 7.76 s. The two also
-differ in their default target (`-march=x86-64` against `x86-64-v2`,
-above), so this comparison cannot separate the effect of the compiler
-version from that of the default target.
+The pinned machine's protocol-5 sample of 2026-12-19 (commit
+`a961f855e`, before the library workloads) was replaced by this set. It
+remains in the repository's history.
 
 ## TODO
 

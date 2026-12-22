@@ -1108,12 +1108,6 @@ d["host"].update(cpu_model="AMD EPYC 9R14", pinned_cpu=8, online_cpus=192,
                  kernel="6.12.120-145.219.amzn2023.x86_64", libc="glibc 2.34",
                  loadavg_start=[0.1]*3, loadavg_end=[0.2]*3)
 canon = run.canonical_target()
-# The library workloads, which the checked-in sample predates: stand-ins
-# with their canonical build and arguments (outside the targets, so they
-# change no target).
-for n in canon:
-    if n not in d["workloads"]:
-        d["workloads"][n] = dict(json.loads(json.dumps(d["workloads"]["fib"])), build_id=canon[n]["build_id"])
 for n, w in d["workloads"].items():
     w["args"] = canon[n]["args"]
     if "runtime" in w: w["runtime"]["rel_spread"] = 0.01
@@ -1195,27 +1189,22 @@ no_verdict glibcrel both "C library package" "a different glibc package release"
 no_verdict otherinst both "not the dedicated pinned instance" "another instance of the same type"
 no_verdict nanload new "three finite numbers" "a NaN load average"
 no_verdict hugeload new "three finite numbers" "an out-of-range integer load average"
-# The unmodified checked-in baseline gets a verdict. Its recorded input
-# fingerprints cover all of tests/MANIFEST, so after an edit there that
-# does not touch a benchmark input the only problem may be the fingerprint
-# one (the baseline is then refreshed on the pinned machine).
+# The checked-in baseline (bench/run-all.sh's, from the shared development
+# host: docs/BENCHMARKS.md, *Sample results*) gets no verdict, and for its
+# host alone: every problem compare.py --targets names is one of the
+# host's (not the pinned instance, machine configuration, OS build or
+# CPU, not idle, noisy workloads) or stale input fingerprints (after a
+# later tests/MANIFEST edit), and "not the dedicated pinned instance" is
+# among them. Any other problem (a missing workload, the wrong compiler
+# or flags, another protocol) is a defect of the set.
 py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O1.json" --targets > "$t/cpub.txt"; rc=$?
-if [ $rc -eq 0 ] && grep -q "PASS  runtime geomean" "$t/cpub.txt"; then
-  pass "compare.py --targets: the checked-in gcc -O1 baseline, unmodified, is protocol-grade"
-elif [ $rc -eq 2 ] && py -c 'import os, re, sys
-sys.path.insert(0, os.path.join(sys.argv[2], "bench"))
-import run
-# The sample predates the library workloads (docs/BENCHMARKS.md, Sample
-# results): their absence, and stale fingerprints, are the only problems.
-lib = {w["name"] for w in run.WORKLOADS if w["suite"] == "Libraries"}
-def missing(l):
-    m = re.search(r"workloads missing: (.*\S)\s*$", l)
-    return {x.strip() for x in m.group(1).split(",")} if m else None
-ls = [l for l in open(sys.argv[1]) if l.startswith("  - ")]
-# Some problem (rc 2), each stale fingerprints or exactly the library
-# workloads missing (once the sample has them, stale fingerprints alone).
-sys.exit(0 if ls and all("input fingerprints" in l or missing(l) == lib for l in ls) else 1)' "$t/cpub.txt" "$root"; then
-  pass "compare.py --targets: the checked-in baseline is protocol-grade except for stale input fingerprints and the library workloads it predates"
+if [ $rc -eq 2 ] && py -c 'import re, sys
+ls = [l.strip() for l in open(sys.argv[1]) if l.startswith("  - ")]
+host = re.compile(r"(BASE|NEW): (not the dedicated pinned instance|host is not the pinned machine configuration"
+                  r"|OS build .* is not the pinned|host CPU .* is not the pinned|host not idle|noisy workloads:"
+                  r"|input fingerprints)")
+sys.exit(0 if ls and all(host.match(l) for l in ls) and any("not the dedicated pinned instance" in l for l in ls) else 1)' "$t/cpub.txt"; then
+  pass "compare.py --targets: the checked-in baseline gets no verdict for its host (the shared development host) alone"
 else fail "compare.py --targets on the checked-in baseline (rc=$rc): $(grep '^  - ' "$t/cpub.txt" | head -3)"; fi
 no_verdict startload base "host not idle (load average up to 1.20 at the start" "a start load above 1"
 no_verdict endload2 new "host not idle (load average up to 2.10 at the end" "an end load above 2"
@@ -1262,7 +1251,7 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
     if pr["version"] != compare.PROTOCOL_VERSION or same != first:
         bad.append(n + ": protocol version, inputs, machine, CPU, pinned CPU or commit differ")
     if h.get("note") != NOTE or not isinstance(h.get("pinned_cpu"), int) or not re.fullmatch(r"[0-9a-f]{32}", str(h.get("machine_id"))):
-        bad.append(n + ": not run-all.sh's host note, a pinned CPU and a machine")
+        bad.append(n + ": not the host note of bench/run-all.sh, a pinned CPU and a machine")
     if not re.fullmatch(r"[0-9a-f]{40}", str(src.get("commit"))) or src.get("clean") is not True:
         bad.append(n + ": not measured at a recorded commit with no local changes")
     # The configuration the file name says: compiler level, mode, sizes only or timed.
@@ -2579,9 +2568,9 @@ cp "$root/bench/run-all.sh" "$ra/bench/"
 cat > "$ra/bench/run.sh" <<'SH'
 #!/usr/bin/env bash
 # Records its arguments; writes --out; exits as RA_FAIL says for its config.
-out=; tag=
+out=; tag=; all="$*"
 while [ $# -gt 0 ]; do case $1 in --out) out=$2; shift ;; --tag) tag=$2; shift ;; esac; shift; done
-printf '%s\n' "$tag $*" >> "$RA_LOG"
+printf '%s\n' "$tag $all" >> "$RA_LOG"
 echo '{"x": 1}' > "$out"
 case " $RA_FAIL " in *" ${tag#run-all-} "*) exit "${RA_RC:-1}" ;; esac
 exit 0
