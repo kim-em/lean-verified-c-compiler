@@ -52,11 +52,15 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
 * `array_compat_designation`: `(int (*)[])&uw.a` keeps designating
   `uw.a` (compatible array types, `sameObjTy`), so a copy from it
   touches no volatile object;
-* `enum_member_designation`: for `union { enum E e; volatile long v; } u`,
+* `enum_member_designation`: for `union { enum E e; volatile long v;
+  enum E ea[2]; enum E a2[2][2]; } u`,
   `*(unsigned char *)&u.e` is a byte of `u.e` (the enumerated type,
   complete in the unit, has the size of its compatible type,
-  `typeSize`), and touches nothing; `((unsigned char *)&u.e)[5]`, past
-  `u.e`'s four bytes, is judged by the block's bits, and touches none
+  `typeSize`), and touches nothing; `VolTouch` asked directly at offset
+  5 (the expression `((unsigned char *)&u.e)[5]`, past `u.e`'s four
+  bytes and so outside the arithmetic C17 6.5.6p8 allows from `&u.e`,
+  stands only for the supplied offset) falls back to the block's bits,
+  and touches none
   (each bit of `u.v` there is also `u.ea[1]`'s); and
   `*(unsigned char *)&u.ea[1]` is a byte of element 1 of `enum E ea[2]`
   (`elemLoc` sizes the elements by `typeSize`), and
