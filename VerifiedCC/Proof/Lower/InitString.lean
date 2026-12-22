@@ -176,7 +176,7 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
           (.int (constVal false (BitVec.ofInt w.n ((C.natOfBytes (bs.take (pieceLen bs.length)) : Nat) : Int)))) b off
           (mL.update b (C.Mem.setBytes blk off ((bs.take (pieceLen bs.length)).map .int))) := by
         rw [hch]
-        exact C.Mem.Initialise.mk (.blk hbL hal .whole hob (by simp [C.Chunk.size]; omega) (fun _ _ => Nat.mod_one _)) hbL henc
+        exact C.Mem.Initialise.mk (.blk hbL hal hob (by simp [C.Chunk.size]; omega) (fun _ _ => Nat.mod_one _)) hbL henc
       have hv : (constOf w false (C.natOfBytes (bs.take (pieceLen bs.length)) : Nat)).eval G ρ₂ =
           some (.int (constVal false (BitVec.ofInt w.n ((C.natOfBytes (bs.take (pieceLen bs.length)) : Nat) : Int)))) := rfl
       refine zgood_instr rfl ⟨_, _, .init hbase hv hI hs (.of_block hbL hvb)⟩ fun ρ₃ mL₃ hst => ?_
@@ -193,7 +193,7 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
       have hsm : off < 2 ^ 63 := by have : C.Mem.addrBound = 2 ^ 47 := rfl; omega
       have hslot : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0 .whole)) := by simp [Expr.eval, hs]
       have hpa : mL.PtrAdd (mL.norm (.blk b 0 .whole)) ((off : Int) * 1) (.blk b off .whole) := by
-        have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := 0) (k := (off : Int) * 1) hbL hal hob (by omega) (by omega) (by omega)
+        have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := 0) (s := .whole) (k := (off : Int) * 1) hbL hal hob (by omega) (by omega) (by omega)
         rwa [show ((0 : Nat) + (off : Int) * 1).toNat = off by omega] at this
       refine zgood_instr rfl ⟨_, _, .ptrAdd hslot (eval_constOf_off hsm) (fun _ h => by cases h) hpa⟩ fun ρ' mL' hst => ?_
       cases hst with
