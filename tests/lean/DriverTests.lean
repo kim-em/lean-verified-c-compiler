@@ -6533,12 +6533,13 @@ designator's line; in an automatic object's initialiser, at the
 designator's line; and in a defined global's initialiser, at the
 object's line. `firstDeclaredAddr` finds a function the unit only
 declares, `firstExternalAddr` any with external linkage, and neither a
-`static` one. A PIC compile refuses any such address, and a non-PIE
-compile one of a declared-only function; with neither, nothing is
-refused. A link into a non-PIE executable refuses a declared-only
-address unless a unit of the link defines the function with external
-linkage (a `static` definition of the name is another function, C17
-6.2.2p2-3); a shared object's units refuse any such address. -/
+`static` one. A PIC compile refuses any such address; any other
+compile, a non-PIE one included, refuses none. A link into a non-PIE
+executable refuses a declared-only address unless a unit of the link
+defines the function with external linkage (a `static` definition of the
+name is another function, C17 6.2.2p2-3, and an inline definition alone,
+6.7.4p7, emits no symbol, so it defines none); a shared object's units
+refuse any such address. -/
 theorem fn_addr_scans : True := by
   run_tac do
     let some call := fnAddrUnit "int g(void);\nint f(void) { return g(); }" | throwError "call"
@@ -6547,6 +6548,7 @@ theorem fn_addr_scans : True := by
     let some stat := fnAddrUnit "static int h(void) { return 0; }\nint (*q)(void) =\n  h;" | throwError "stat"
     let some defn := fnAddrUnit "int g(void) { return 0; }\nint f(void) {\n  int (*p)(void) =\n    g;\n  return p();\n}" | throwError "defn"
     let some statDef := fnAddrUnit "static int g(void) { return 0; }\nint h(void) { return g(); }" | throwError "statDef"
+    let some inl := fnAddrUnit "inline int g(void) { return 0; }\nint (*p)(void) =\n  g;" | throwError "inl"
     let some mixed := fnAddrUnit "int g(void) { return 0; }\nint k(void);\nint (*p)(void) =\n  g;\nint (*q)(void) =\n  k;" | throwError "mixed"
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr call), fnAddrAt (FnAddr.firstExternalAddr call)) (none, none)
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr arg), fnAddrAt (FnAddr.firstExternalAddr arg)) (some ("g", 4), some ("g", 4))
@@ -6556,7 +6558,12 @@ theorem fn_addr_scans : True := by
     expectEq ((FnAddr.linkNoPieRefusal [decl]).isSome, (FnAddr.linkNoPieRefusal [decl, defn]).isSome,
       (FnAddr.linkNoPieRefusal [decl, statDef]).isSome) (true, false, true)
     expectEq ((FnAddr.picRefusal false defn).isSome, (FnAddr.picRefusal true defn).isSome, (FnAddr.picRefusal true stat).isSome) (false, true, false)
-    expectEq ((FnAddr.noPieRefusal true defn).isSome, (FnAddr.noPieRefusal true decl).isSome, (FnAddr.noPieRefusal false decl).isSome) (false, true, false)
+    expectEq ((FnAddr.addrRefusal false decl).isSome, (FnAddr.addrRefusal false defn).isSome, (FnAddr.addrRefusal true decl).isSome) (false, false, true)
+    -- An inline definition alone defines no symbol: its unit's address of
+    -- the function, and another unit's, are refused unless a unit defines
+    -- it externally.
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr inl), (FnAddr.linkNoPieRefusal [inl]).isSome,
+      (FnAddr.linkNoPieRefusal [decl, inl]).isSome, (FnAddr.linkNoPieRefusal [inl, defn]).isSome) (some ("g", 2), true, true, false)
     expectEq ((FnAddr.sharedRefusal [defn]).isSome, (FnAddr.sharedRefusal [stat, statDef]).isSome) (true, false)
     -- The first address of a declared-only function, after a defined one's.
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr mixed), fnAddrAt (FnAddr.firstExternalAddr mixed)) (some ("k", 5), some ("g", 3))
@@ -6564,7 +6571,6 @@ theorem fn_addr_scans : True := by
     expectEq ((FnAddr.linkNoPieRefusal [statDef, decl]).isSome, (FnAddr.sharedRefusal [stat, defn]).isSome) (true, true)
     -- Each refusal's code, function and line.
     expectEq (fnAddrRefusalIs (FnAddr.picRefusal true defn) "fn-addr-pic" "g" 4,
-      fnAddrRefusalIs (FnAddr.noPieRefusal true decl) "fn-addr-nopie" "g" 2,
       fnAddrRefusalIs (FnAddr.linkNoPieRefusal [statDef, decl]) "fn-addr-nopie" "g" 2,
-      fnAddrRefusalIs (FnAddr.sharedRefusal [stat, defn]) "fn-addr-pic" "g" 4) (true, true, true, true)
+      fnAddrRefusalIs (FnAddr.sharedRefusal [stat, defn]) "fn-addr-pic" "g" 4) (true, true, true)
   trivial

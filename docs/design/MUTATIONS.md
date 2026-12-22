@@ -8567,6 +8567,7 @@ change in flight there has landed. Registered and run once on the PR.
 | `drv-fnaddr-declared-only` | Driver/FnAddr | FnAddr.externalFns: a function with external linkage that the unit defines counts as one it only declares | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's are, by the body walk) | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-inline-only` | Driver/FnAddr | FnAddr.definedFns: an inline definition alone, which emits no symbol, counts as a definition | tests/lean/DriverTests `fn_addr_scans` | not measured |
 
 ## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
 

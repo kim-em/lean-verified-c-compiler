@@ -148,17 +148,20 @@ take such addresses, and four cases arise:
   library's body address, through its GOT, while our `-fno-pie` unit's
   `lea inc(%rip)` gave the stub, with `st_value` 0, so the two compared
   unequal (C17 6.5.9p6), and the check, which compares only our bytes,
-  accepted the image. So a `-fno-pie` compile refuses the address of a
-  function with external linkage the unit only declares, in a body or an
-  address word alike, and a dynamically linked `ET_EXEC` is refused by
-  the delivery link's check (of a checked link: one outside the check's
-  scope, `-static` or `-z lazy`, runs no check and so no guard; it gets
-  the unchecked note, and `-fvcc-require-image-check` refuses it) and
-  by `--check-image` when one of its C
-  units takes the address of a function no kept lean-cc C unit of the
-  link defines with external linkage (a `-fPIE` unit linked `-no-pie`; a
-  definition in another compiler's object does not count). The address
+  accepted the image. So a dynamically linked `ET_EXEC` is refused when
+  one of its kept C units takes the address, in a body or an address
+  word alike, of a function no kept lean-cc C unit of the link defines
+  with external linkage (a definition in another compiler's object does
+  not count, nor does an inline definition alone, which emits no
+  symbol): by the delivery link's check, by `--check-image`, and by the
+  driver's own `-z lazy` link, which runs no other check (a `-static`
+  link has no shared library). The refusal is the link's, whatever the
+  units' code model: a `-fno-pie` compile emits the code a `-fPIE` one
+  does (section 1) and cannot know what its link defines, so no compile
+  refuses it. The address
   of a function a kept lean-cc unit of the link defines is unaffected:
+  `ld` resolves both references to its body, with no PLT entry and no
+  dynamic relocation, and
   the executable's definition is canonical;
 * modelling it as GCC's PIE and PIC code does (`-fPIE`: `movq
   f@GOTPCREL(%rip)`), through a GOT slot holding the function's
@@ -189,7 +192,7 @@ definition of it usable by the model, and fails
 loader writes the word, a dynamic relocation (as when a direct call
 gave the function a PLT entry, `fa-dso-mixed.c`), the check refuses
 that relocation. A non-PIE build of either, and of a word with a body
-also taking the address (`fa-dso-canon.c`), is refused by the driver,
+also taking the address (`fa-dso-canon.c`), is refused by the link,
 as above: a `-no-pie` link can resolve the word to a PLT stub at link
 time, with no dynamic relocation, and the check would accept it, but
 the stub is not canonical unless `ld` made it so (tests/run.sh, the
@@ -1715,8 +1718,9 @@ PLT-specific exception.
   of a function a unit of the executable defines, the link is checked;
   of a shared library's function, the PIE link or its image check
   refuses it (section 2), until the GOT model (#859). The refusal's
-  remedy says so, and in a non-PIE build the address of a function the
-  unit only declares meets the non-PIE refusal (section 2). The refusal and
+  remedy says so, and in a non-PIE link the address of a function no
+  lean-cc unit of the link defines meets the non-PIE link's refusal
+  (section 2). The refusal and
   its tests landed with function pointers in the intake (fn-ptr F3a;
   `Driver.FnAddr`, `[driver.fn-addr-pic]`; tests/run.sh, *shared*): `=
   f` in an initialiser, an assignment, a static initialiser naming `f`

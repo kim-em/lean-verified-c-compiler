@@ -4114,8 +4114,8 @@ executable `lean-cc` produces from C is checked, or the build fails.
 
 A link outside the check's scope gets no comparison of the image with
 the units, so a disagreement only the image check finds would go
-unreported there. One such is known, and is refused at compile time instead
-(issue #984). It is a definition, not local, of a name GNU ld may assign or
+unreported there. Two such are known. The first is refused at compile time
+instead (issue #984). It is a definition, not local, of a name GNU ld may assign or
 make itself (`C.ldAssigned`). The default scripts assign `__bss_start`,
 `_edata` and `_end` over any definition. ld makes `_DYNAMIC`,
 `_GLOBAL_OFFSET_TABLE_` and `__GNU_EH_FRAME_HDR` in some links, and there
@@ -4134,6 +4134,24 @@ check. So no object or assembly that lean-cc makes now has such a
 definition. An object made before the refusal, or by another compiler,
 is not covered. The fix in the source semantics is #984's (`Linked.WF`
 refusing the definition for every link).
+
+The second is the address of a function a lean-cc unit only declares,
+taken in a dynamically linked non-PIE executable (`-no-pie`) where a
+shared library defines the function (#859). Our reference resolves to a
+PLT entry of the executable's, which is the function's address only if
+the link makes it canonical, so the library's own GOT can give the
+same function another address, and the two compare unequal (C17
+6.5.9p6). A compile cannot know what its link defines, and a non-PIE
+compile emits the code a PIE compile does, so no compile refuses it.
+The link refuses it, for the address of a function no kept lean-cc unit
+of the link defines with external linkage (`FnAddr.linkNoPieRefusal`):
+the checked link, `--check-image`, and the driver's own `-z lazy` link,
+which runs no other check (over the units compiled in the invocation
+and the recorded units whose replay succeeds). A `-static` link has no
+shared library. Not covered: a lean-cc object, compiled `-fPIE` or
+`-fno-pie`, that another driver links `-no-pie`, with no `--check-image`
+of the result; and, in the driver's `-z lazy` link, a recorded unit
+whose replay fails, which is not scanned.
 
 A recorded unit a `--gc-sections` link discarded whole is no unit of the
 checked program: once the discard is established (with a retained local

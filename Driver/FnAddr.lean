@@ -44,25 +44,33 @@ canonical entry, can instead be left to the loader, which resolves it to
 the library's own address, where the model, whose block for the
 function is at the PLT entry, has none.
 The model has no GOT to take the library's own address through (section
-2 of docs/design/CODE-MODELS.md), so the driver refuses the address of a
-function with external linkage that the unit only declares, in a non-PIE
-compile (`noPieRefusal`): body references and address words alike. A
-unit compiled as a PIE and linked with `-no-pie` is refused at a checked
-link, by the delivery link's check and `--check-image` (a link outside
-the check's scope, `-static` or `-z lazy`, `Build.uncheckedReason`, runs
-no check and so not this guard; it gets the unchecked note, and
-`-fvcc-require-image-check` refuses it), for an address of a
-function no kept lean-cc unit of the link defines with external linkage
-(`linkNoPieRefusal`; another compiler's object does not count: the check
-reads the lean-cc units' sources). `--check-image` of a shared object refuses what a
+2 of docs/design/CODE-MODELS.md), so the driver refuses, in a
+dynamically linked non-PIE executable, the address of a function with
+external linkage that a unit only declares and no kept lean-cc unit of
+the link defines with external linkage (`linkNoPieRefusal`; another
+compiler's object does not count: the check reads the lean-cc units'
+sources): body references and address words alike. The address of a
+function such a unit defines is the body's, which `ld` resolves both
+references to, with no PLT entry and no dynamic relocation, and the
+executable's definition comes first in the loader's lookup. The refusal
+is the link's, not the compile's: a non-PIE compile emits the code a
+PIE compile does (only a PIC compile's differs, `Backend.X64.hasAlias`)
+and cannot know what its link defines. It is made by the delivery
+link's check, by `--check-image`, and by the driver's own dynamically
+linked non-PIE links outside the check's scope (`-z lazy`,
+`Build.uncheckedReason`), which run no other check; a `-static` link has
+no shared library, so every function's address is its body. A lean-cc
+object linked `-no-pie` by another driver with no `--check-image` gets
+no refusal, and no guarantee (docs/TRUST.md, *The linked-image check in
+the driver*). `--check-image` of a shared object refuses what a
 PIC compile does, whatever code model its units were compiled with
 (`sharedRefusal`): a separate `-shared` link of `-fPIE` units.
 
-Five entry points apply the compile's refusals (`addrRefusal`): the driver's compile
+Four entry points apply the compile's refusal (`addrRefusal`): the driver's compile
 (`compileToAsm`), `-fsyntax-only`, `--emit-c-unit` (`CUnit.compileC`),
-the reconstruction of `--check-image --c-unit`
-(`CUnit.compileCSrc`), and `--compile-frozen` (`Frozen.compile`, never
-PIC; non-PIE under `-fno-pie`). The replay of a recorded unit
+and the reconstruction of `--check-image --c-unit`
+(`CUnit.compileCSrc`); `--compile-frozen` (`Frozen.compile`) is never
+PIC, so it applies none. The replay of a recorded unit
 (`CUnit.compileRecorded`, `AstRecord.checkSource`) does not: it
 recompiles a record an earlier compile, which applied it, made.
 
@@ -156,13 +164,19 @@ def stmtListAddrs : List Stmt → List (String × SrcPos)
   | st :: ss => stmtAddrs st ++ stmtListAddrs ss
 end
 
-/-- The symbols of the functions `P` defines (gives a body): all of them,
-or (`external`) those with external linkage alone, which another unit's
-reference can resolve to (a `static` function of the same name is
-another function, C17 6.2.2p2, p3). -/
+/-- The symbols of the functions `P` defines (gives a body that emits a
+symbol): all of them, or (`external`) those with external linkage alone,
+which another unit's reference can resolve to (a `static` function of
+the same name is another function, C17 6.2.2p2, p3). An inline
+definition alone (`FunctionDef.inlineOnly`, C17 6.7.4p7, or GNU's
+`gnu_inline`) emits no symbol, so it defines none here: a reference to
+the function resolves to an external definition elsewhere, perhaps a
+shared library's. -/
 def definedFns (P : Program) (external : Bool := false) : Std.HashSet String :=
   P.functions.foldl (init := {}) fun acc f =>
-    if f.body.isSome && (!external || f.linkage == .external) then acc.insert f.symbol else acc
+    if f.body.isSome && f.definition != .inlineOnly && (!external || f.linkage == .external) then
+      acc.insert f.symbol
+    else acc
 
 /-- The symbols of `P`'s functions with external linkage: all of them, or
 (`declaredOnly`) those `P` only declares, defining none of that symbol. -/
@@ -217,23 +231,13 @@ def picRefusal (pic : Bool) (P : Program) : Option String :=
 `s`, taken `how`. -/
 def noPieText (s how remedy : String) : String × String :=
   (s!"the address of '{s}', a function with external linkage {how}, is ",
-   s!" (if a shared library defines the function, a non-PIE link resolves our PC-relative reference to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in our data, with no canonical entry, the loader may resolve to the library's own address instead, which the model, with the function's block at the PLT entry, does not give it; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, call it directly, or {remedy}, or, if a unit of the executable defines it, compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is PIE); a PIE takes a shared library's function's address through the GOT (and an address word in our data naming one, by a loader write the model does not check yet), which lean-cc does not emit yet (#859)")
-
-/-- The refusal, in a non-PIE compile (`nonPie`), of the first address of
-a function `P` only declares (`firstDeclaredAddr`), if any: the compile
-cannot tell whether a shared library defines it. -/
-def noPieRefusal (nonPie : Bool) (P : Program) : Option String :=
-  if nonPie then (firstDeclaredAddr P).map fun (f, pos) =>
-    let (before, after) := noPieText f "this unit only declares, taken in a non-PIE compile (-fno-pie, or the host compiler's default where that is not PIE)"
-      "define it in this unit, or compile this unit with -fPIE and link it -no-pie with a lean-cc C unit that defines it with external linkage"
-    subsetRefusal .fnAddrNoPie (toString pos) before after
-  else none
+   s!" (if a shared library defines the function, a non-PIE link resolves our PC-relative reference to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in our data, with no canonical entry, the loader may resolve to the library's own address instead, which the model, with the function's block at the PLT entry, does not give it; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to link it, call it directly, or {remedy}, or, if another compiler's object of the executable defines it, link as a PIE (-pie, or the host compiler's default where that is PIE); a PIE takes a shared library's function's address through the GOT (and an address word in our data naming one, by a loader write the model does not check yet), which lean-cc does not emit yet (#859)")
 
 /-- The refusal, for the C units `ps` linked into a dynamically linked
 non-PIE executable, of the first address one of them takes of a function
-it only declares and no unit of `ps` defines, if any. It covers the units
-a non-PIE compile did not refuse (`noPieRefusal`): those compiled as PIEs
-(`-fPIE`) and linked with `-no-pie`. -/
+it only declares and no unit of `ps` defines, if any. It covers every
+code model the units were compiled with: a non-PIE compile (`-fno-pie`)
+emits the code a PIE compile does. -/
 def linkNoPieRefusal (ps : List Program) : Option String :=
   let defined : Std.HashSet String := ps.foldl (fun acc P => (definedFns P (external := true)).fold (·.insert ·) acc) {}
   ps.findSome? fun P =>
@@ -255,9 +259,10 @@ def sharedRefusal (ps : List Program) : Option String :=
       "to link it, give the function internal linkage (static), or call it directly, or, if one of these units defines it, link them into a PIE executable rather than a shared object (the unit's code model does not matter here); a shared library's function's address needs the GOT (and an address word in our data naming one, a loader write the model does not check yet), which lean-cc does not emit yet (#859)"
     subsetRefusal .fnAddrPic (toString pos) before after
 
-/-- The driver's refusals of a function's address by code model: in a PIC
-compile (`picRefusal`), and in a non-PIE one (`noPieRefusal`). -/
-def addrRefusal (pic nonPie : Bool) (P : Program) : Option String :=
-  (picRefusal pic P).orElse fun _ => noPieRefusal nonPie P
+/-- The compile's refusal of a function's address by code model: in a
+PIC compile (`picRefusal`). A non-PIE compile refuses none: its code is
+a PIE compile's, and its link decides (`linkNoPieRefusal`). -/
+def addrRefusal (pic : Bool) (P : Program) : Option String :=
+  picRefusal pic P
 
 end Driver.FnAddr

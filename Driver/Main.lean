@@ -163,9 +163,8 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let ik ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
     let p := ik.unit
     -- In a PIC compile, the address of a function with external linkage
-    -- is refused (`Driver.FnAddr`, docs/design/CODE-MODELS.md §10), and in
-    -- a non-PIE one, that of a function the unit only declares (§2).
-    if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) (CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic) p then die e
+    -- is refused (`Driver.FnAddr`, docs/design/CODE-MODELS.md §10).
+    if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) p then die e
     -- The profile with the edition of the dialect the unit was elaborated
     -- under (`Options.cProfile`), whatever `settings` says of it.
     let profile := { settings.profile with std := o.cProfile.std }
@@ -748,8 +747,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     for i in cs do
       match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroPrefixMaps o.codegen.prefixMaps)) with
       | .ok p =>
-        -- The PIC and non-PIE refusals, as at the compile (`Driver.FnAddr`).
-        if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) (CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic) p then
+        -- The PIC refusal, as at the compile (`Driver.FnAddr`).
+        if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) p then
           IO.eprintln e; failed := failed + 1
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
@@ -1010,19 +1009,23 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- is judged by every occurrence the pre-scan found.
             let own := if own.isEmpty then pre.owners.filter (·.record == r) else own
             recs := recs.push (r, own.map (·.verdict), if own.any (·.member.isSome) then unsure else none)
+          -- The sources of the units replayed, for the non-PIE guard below.
+          let replayedProgs ← IO.mkRef (#[] : Array LeanCFrontend.Ast.Program)
           let replay (r : String) : IO CheckImage.UncheckedReplay := do
             if CheckImage.frozenNote r then
               match UnitRecord.decodeFrozen r with
               | .error e => return .failed "(a frozen unit)" e
               | .ok fz =>
-                let mut found : Option Backend.X64.Obj := none
+                let mut found : Option (Backend.X64.Obj × LeanCFrontend.Ast.Program) := none
                 for f in o.frozenRecords do
                   let some text ← (try pure (some (← IO.FS.readFile f)) catch _ => pure none) | continue
                   if let .ok sc := (CheckImage.replaySidecar versionString f text).2 then
-                    if sc.note == fz then found := some sc.ob
-                return match found with
-                  | some ob => .unit (CUnit.unitOfObj s!"{fz.root}/{fz.path}" ob)
-                  | none => .failed s!"{fz.root}/{fz.path}" "no -fvcc-frozen-record= AST record replays its note"
+                    if sc.note == fz then found := some (sc.ob, sc.replay.unit)
+                match found with
+                  | some (ob, p) =>
+                    replayedProgs.modify (·.push p)
+                    return .unit (CUnit.unitOfObj s!"{fz.root}/{fz.path}" ob)
+                  | none => return .failed s!"{fz.root}/{fz.path}" "no -fvcc-frozen-record= AST record replays its note"
             match UnitRecord.decode r with
             | .error e => return .failed (UnitRecord.recordName r) e
             | .ok d =>
@@ -1032,13 +1035,28 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               -- sixth review).
               let res ← try CUnit.compileRecorded mkTempDir d
                 catch ex => pure (.error s!"its replay failed: {ex}")
-              return match res with
-                | .error e => .failed d.path e
-                | .ok (_, ob, same) =>
-                  if same then .unit (CUnit.unitOfObj d.path ob)
-                  else .failed d.path "it recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled"
+              match res with
+                | .error e => return .failed d.path e
+                | .ok (p, ob, same) =>
+                  if same then
+                    replayedProgs.modify (·.push p)
+                    return .unit (CUnit.unitOfObj d.path ob)
+                  else return .failed d.path "it recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled"
           let here' := here.map fun u => CUnit.unitOfObj u.path u.obj
           if let some e ← CheckImage.uncheckedVerdict out why here' recs.toList replay then refuse e
+          -- A dynamically linked non-PIE executable outside the check's
+          -- scope (`-z lazy`; a `-static` one has no shared library) still
+          -- gets the non-PIE guard (`FnAddr.linkNoPieRefusal`), over the
+          -- units compiled here and the recorded units whose replay
+          -- succeeded (one whose replay fails is not scanned; docs/TRUST.md,
+          -- *The linked-image check in the driver*). Every unit the
+          -- link included counts, discarded or not (the unchecked link
+          -- reads no discards), which can only refuse more.
+          if !discard && (← System.FilePath.pathExists path) then
+            let progs := here.map (·.prog) ++ (← replayedProgs.get).toList
+            if progs.any (fun P => (FnAddr.firstDeclaredAddr P).isSome) then
+              if CheckImage.dynamicNonPie (← IO.FS.readBinFile path) then
+                if let some e := FnAddr.linkNoPieRefusal progs then refuse e
           IO.eprintln (uncheckedNote out why)
           return
         -- Every input the link included (its map) keeps its records in the

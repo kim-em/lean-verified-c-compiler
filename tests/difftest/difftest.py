@@ -524,6 +524,17 @@ def cut_refused(st, err, src):
             and (any(CUT_DIAG.match(l) for l in tool_lines(text)) or compile_refusal(st, text, src)))
 
 
+def deliver_refusal(st, err):
+    """Did the compiler under test's own link refuse on purpose: exit 1,
+    no crash, and its last line the non-PIE guard's refusal
+    (harness.LINK_NOPIE), which no compile can make (a compile cannot
+    see what its link defines)?"""
+    text = plain(err.decode(errors="replace") if isinstance(err, bytes) else err)
+    lines = [l for l in text.split("\n") if l.strip()]
+    return (st == harness.REFUSAL_EXIT and not crash_in(text) and bool(lines)
+            and bool(harness.LINK_NOPIE.match(lines[-1])))
+
+
 def header_problem(obj):
     """Why obj is not, by its ELF header, an x86-64 relocatable object, or
     None: the output's own defect, whatever the reference's object."""
@@ -803,7 +814,12 @@ def classify(src, cfg, work, want=None, oracle=None):
             del_exe = os.path.join(work, "cut-delivered")
             st, _, err = harness.run(cfg.cut + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + [src] + rt_objs
                                      + cfg.link_libs() + ["-o", del_exe], timeout=max(120, cfg.timeout))
-            if st != 0 or not os.path.exists(del_exe):
+            if deliver_refusal(st, err):
+                # The non-PIE guard's refusal of the link (an address of a
+                # function no unit of the link defines; Driver/FnAddr.lean):
+                # on purpose, so no delivered program, and no failure.
+                res["cut_deliver_refused"] = harness.decode(err)
+            elif st != 0 or not os.path.exists(del_exe):
                 res["cut_deliver"] = {"status": st, "stderr": harness.decode(err)}
             else:
                 cut_del = observe(del_exe, cfg.timeout, merge=merge)

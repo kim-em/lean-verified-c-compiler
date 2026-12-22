@@ -126,8 +126,8 @@ intake (the `hiddenLibrarySymbol` refusal of a library symbol under
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 It runs in the compiles' code model (`harness.CODE_MODEL_CC`, `-fno-pie`,
 given after the file), whatever the checker's default: the verdict
-depends on it, since a non-PIE compile refuses an imported function's
-address (`[driver.fn-addr-nopie]`) and `__PIE__` selects source.
+depends on it, since a PIC compile refuses an external function's
+address (`[driver.fn-addr-pic]`) and `__PIE__` selects source.
 `harness.probe_slice` requires it to accept an in-slice probe and to
 reject an out-of-slice one (a `long double` function) with a `[slice.*]`
 diagnostic. `--slice auto` (the default) uses it when it is available and
@@ -168,10 +168,8 @@ The others are refusals of units that lean-c-frontend accepted
   `Driver.BoolInit` refuses (one that may form a pointer or convert one
   to `_Bool`, an identifier it does not admit, or any identifier or
   `__builtin_offsetof` in a unit with a scope hazard), or the address of
-  a function with external linkage in a PIC compile, or of one the unit
-  only declares in a non-PIE compile (`Driver.FnAddr`,
-  `[driver.fn-addr-pic]`, `[driver.fn-addr-nopie]`), located
-  at `FILE:L` or `FILE:L:C`.
+  a function with external linkage in a PIC compile (`Driver.FnAddr`,
+  `[driver.fn-addr-pic]`), located at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any
 `file:line:col: error:` line with exit 1 is a rejection, whoever printed
@@ -504,7 +502,11 @@ them, `sizeof`, integer suffixes).
    `--no-deliver` is given, whether or not that link succeeded, has
    the compiler under test deliver the program itself (`CC prog.c rt.o
    -o prog`, *The compiler under test*) and runs that. A failed link or
-   delivery is recorded, and classified at step 9. Runs have the
+   delivery is recorded, and classified at step 9, except a delivery
+   the non-PIE link guard refuses (exit 1, its last line the
+   `[driver.fn-addr-nopie]` refusal of the address of a function no unit
+   of the link defines, `difftest.deliver_refusal`): a refusal on
+   purpose, which leaves no delivered program and is no failure. Runs have the
    timeout `--timeout`, 10 s by default. A
    program that cannot be started at all (a launch failure, for
    instance an executable on a `noexec` file system) is

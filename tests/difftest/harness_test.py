@@ -378,8 +378,7 @@ def run(d):
       harness.slice_check([os.path.join(d, "missing")], good)[0] == "error")
     # The check runs in the compiles' code model (harness.CODE_MODEL_CC),
     # not the checker's default: a checker that defaults to PIE, and
-    # rejects only under -fno-pie (as lean-cc refuses an imported
-    # function's address there, [driver.fn-addr-nopie]), rejects.
+    # rejects only under -fno-pie, rejects.
     chk = script(d, "chk-pie-default", 'for a; do [ "$a" = -fno-pie ] && { echo "$2:1:1: error: non-PIE only '
                  '[slice.type]" >&2; exit 1; }; done\nexit 0\n')
     t("slice check: the check is in the compiles' code model, not a PIE-default checker's",
@@ -780,14 +779,12 @@ def run(d):
         t("object_problem: lean-cc's object for a unit that only declares (no symbol table) defines nothing",
           decl_st == 0 and difftest.global_defs(decl_o) == ({}, None) and difftest.object_problem(decl_o, {}) is None
           and b"SYMTAB" not in harness.run(["readelf", "-S", "-W", decl_o], timeout=60)[1])
-        # The driver's refusals of a function's address by code model
+        # The driver's refusal of a function's address by code model
         # (Driver/FnAddr.lean), and the frontend's of a hidden library
         # name, are refusals on both paths: the slice check's
         # -fsyntax-only and the corpus's -c.
         fa_src = {"fa-pic.c": ("int f(int x) { return x; }\nint (*p)(int) = f;\nint main(void) { return p(0); }\n",
                                ["-fPIC"], "[driver.fn-addr-pic]"),
-                  "fa-nopie.c": ("int f(int);\nint (*p)(int) = f;\nint main(void) { return 0; }\n",
-                                 ["-fno-pie"], "[driver.fn-addr-nopie]"),
                   "fe-hidden.c": ('int puts(const char *) __attribute__((visibility("hidden")));\n'
                                   'int main(void) { return puts("x"); }\n', [], "[driver.hidden-library]")}
         fa_ok = True
@@ -806,6 +803,19 @@ def run(d):
                          and not harness.subset_reason(line_.replace(src_ + ":", src_ + ": x:", 1), src_))
         t("slice check and corpus: the function-address and frontend hidden-library refusals are refusals, "
           "and a located one whose FILE holds ': ' is not", fa_ok)
+        # A non-PIE compile refuses no declared function's address; the
+        # delivery link refuses it when no unit of the link defines the
+        # function (the non-PIE guard), a refusal, not a delivery failure.
+        np_src = os.path.join(d, "fa-nopie.c")
+        with open(np_src, "w") as f:
+            f.write("int putchar(int);\nint (*p)(int) = putchar;\nint main(void) { return p(10) != 10; }\n")
+        np_v = harness.slice_check([lcc], np_src, model=["-fno-pie"])[0]
+        np_st, _, np_err = harness.run([lcc, "-fno-pie", "-no-pie", np_src, "-o", np_src + ".exe"], timeout=300)
+        t("delivery: a non-PIE link's refusal of a shared library's function's address is a refusal "
+          "(deliver_refusal), and its -fno-pie slice check is in",
+          np_v == "in" and difftest.deliver_refusal(np_st, np_err)
+          and not os.path.exists(np_src + ".exe")
+          and not difftest.deliver_refusal(np_st, np_err.replace(b"[driver.fn-addr-nopie]", b"[driver.x]")))
     else:
         t("object_problem: lean-cc's object for a unit that only declares (skipped: no built lean-cc)", True)
         t("slice check and corpus: the function-address and frontend hidden-library refusals (skipped: no built "
@@ -1320,20 +1330,20 @@ def run(d):
     t("slice check: a diagnostic at a #line name 'lean-cc: internal compiler error.c' is a rejection",
       harness.slice_check([chk], good)[0] == "out")
     # A driver refusal after lean-cc -v's preamble and steps (SLICE_CHECK
-    # with -v): the non-PIE guard's, a refusal, not a checker error (fn-ptr
+    # with -v): the PIC guard's, a refusal, not a checker error (fn-ptr
     # F3a's twenty-sixth review).
-    nopie_msg = (harness.FN_ADDR_BEFORE + "f" + harness.FN_ADDR_NOPIE_MID + "outside the verified subset"
-                 + harness.FN_ADDR_NOPIE_AFTER + " [driver.fn-addr-nopie]")
-    chk = script(d, "chk-verbose-nopie", "printf '%s\\n' 'lean-cc version 0.1 (lean-verified-c-compiler)' "
+    pic_msg = (harness.FN_ADDR_BEFORE + "f" + harness.FN_ADDR_PIC_MID + "outside the verified subset"
+                 + harness.FN_ADDR_PIC_AFTER + " [driver.fn-addr-pic]")
+    chk = script(d, "chk-verbose-pic", "printf '%s\\n' 'lean-cc version 0.1 (lean-verified-c-compiler)' "
                  "'Target: x86_64-pc-linux-gnu' 'Host toolchain (preprocessing, assembly and linking):' "
                  "'gcc (GCC) 11.5.0' >&2; printf ' lean-cc -cc1 %s\\n' \"$2\" >&2; "
-                 'printf \'lean-cc: %s:1:9: %s\\n\' "$2" ' + shlex.quote(nopie_msg) + ' >&2; '
+                 'printf \'lean-cc: %s:1:9: %s\\n\' "$2" ' + shlex.quote(pic_msg) + ' >&2; '
                  "echo 'lean-cc: 1 of 1 C inputs rejected' >&2; exit 1\n")
     t("slice check: a driver refusal after lean-cc -v's preamble and steps is a rejection",
       harness.slice_check([chk], good)[0] == "out")
     t("slice check: without the preamble's first line it is a checker error, not a rejection",
       harness.is_driver_refusal(1, "Target: x86_64-pc-linux-gnu\n lean-cc -cc1 x\nlean-cc: " + good + ":1:9: "
-                                + nopie_msg + "\nlean-cc: 1 of 1 C inputs rejected\n", good) is False)
+                                + pic_msg + "\nlean-cc: 1 of 1 C inputs rejected\n", good) is False)
     chk = script(d, "chk-crash-after-diag", 'case "$2" in */slice-good.c) exit 0;; esac\n'
                  'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nkill -SEGV $$\n')
     t("slice probe: a checker that crashes after a slice diagnostic is broken",

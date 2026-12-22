@@ -24145,6 +24145,12 @@ MUTATIONS += [
          file=DRV_FNADDR,
          hunks=[("decl.contains s && !defined.contains s", "decl.contains s")],
          test=(DRV_TESTS, "fn_addr_scans")),
+    dict(id="drv-fnaddr-inline-only",
+         what="FnAddr.definedFns: an inline definition alone, which emits no symbol, counts as a definition",
+         file=DRV_FNADDR,
+         hunks=[("    if f.body.isSome && f.definition != .inlineOnly && (!external || f.linkage == .external) then",
+                 "    if f.body.isSome && (!external || f.linkage == .external) then")],
+         test=(DRV_TESTS, "fn_addr_scans")),
 ]
 
 
