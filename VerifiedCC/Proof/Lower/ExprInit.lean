@@ -117,7 +117,8 @@ theorem accessOf_slice {vo : Bool} {ty : QualType} {t : Sty} {al : Nat} (hs : (S
 /-- **The C access of a subobject an initialiser's step matches**
 (`initTy`): a chunk related to its lowered type's
 (`ChunkR`): the same chunk, but for `_Bool`'s `.bool`, which
-initialises as the lowered unsigned byte (`ChunkR.init_iff`); a
+initialises as the lowered unsigned byte (`ChunkR.init_iff`), and a
+pointer to a function's `.fnPtr`, the lowered pointer's marked access; a
 floating one's is its format's (`flt_access`). -/
 theorem accessOf_initTy {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy fl ty = true)
     (ht : styOf? Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :

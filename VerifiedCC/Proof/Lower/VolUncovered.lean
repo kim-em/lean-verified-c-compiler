@@ -20,7 +20,7 @@ bit-field access (`bfAccessed_typed`), no `va_list` access
 (`vaAccessed_typed`) and is no compound literal (`not_lit_typed`). The
 runtime typing facts (`TRAt`, of a node's `SrcTAt`) carry the same: a
 node they type is no uncovered one, also as the right operand of a
-structure assignment (`AggSrcT`, an lvalue conversion;
+structure or union assignment (`AggSrcT`, an lvalue conversion;
 `srcT_not_uncovered`), so `bfAccessed_tr`, `vaAccessed_tr` and
 `not_lit_tr` hold of a redex with them. This
 is a completeness limit (extending `OrdAccess` is #1225), not a
@@ -113,7 +113,7 @@ theorem not_lit_typed (h : NodeTypedAt Y fl vla vol n ty) : ∀ x st, n ≠ .com
 /-- **A node with the runtime typing facts is no uncovered access**
 (`SrcTAt`, at any `vol`): one typed as an expression, an lvalue or a
 callee (`nodeTyped_not_uncovered`), or the right operand of a structure
-assignment (`AggSrcT`), an lvalue conversion. -/
+or union assignment (`AggSrcT`), an lvalue conversion. -/
 theorem srcT_not_uncovered {vo : Bool} (h : SrcTAt Y fl vo (.mk n ty c l)) (hu : Uncovered n) : False := by
   rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩
   · exact typed_not_uncovered h hu

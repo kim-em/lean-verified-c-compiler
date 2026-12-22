@@ -29,7 +29,8 @@ memory where the object holds 7 (`mem 8 seven vI2`):
   (`rstar_vol`), applied to that already built `VolStep`
   (`pState_rstar_vol`): C makes the step with that event, or goes wrong
   silently (`SilentBad`), the helper's two outcomes. It does not apply
-  `exprCode_volStep`; the linked simulation test (#1387) does.
+  `exprCode_volStep`: the linked fixture that does is assigned to #1387,
+  which does not have it yet.
 
 The pipeline refuses the unit until c-2c sets `vol := true` in
 `Typed.check` and admits volatile globals; the flip's test of the whole
