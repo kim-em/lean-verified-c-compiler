@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Iface.MxAt
 
 /-!
-# The units as elaborated against the units as the link resolves them
+# The units as elaborated against the units as resolution among the compiled units leaves them
 
 Theorem 1's premise is the well-formedness of `srcJ` (the units with
 each shadowed common a declaration, `Linked.dropShadowedCommons`), while
@@ -19,7 +19,8 @@ initialiser, and the units' tables (`comps_J`, `enums_J`, so
 (`Proof.Iface.EntryRw`). So:
 * each declaration of `srcOf` is one of `srcJ`, rewritten
   (`objDecls_S_J`), and each of `srcJ` one of `srcOf`'s (`objDecls_J_S`);
-  the functions are the same (`funDecls_S_J`), and so are the symbols in
+  the functions are the same (`funDecls_J`; `funDecls_S_J` for
+  membership), and so are the symbols in
   the direction the proofs need (`syms_S_J`);
 * a definition of `srcOf` that is not common is one of `srcJ`
   (`objDefs_S_J`).
@@ -162,9 +163,10 @@ theorem alignDef_S {s : C.Sym} (hs : s ∈ (srcOf Target.x86_64_linux units).sym
   simpa only [(entryRw_rewriteCommon _).align] using h
 
 /-- A declaration of an external entry that is no common definition
-(`isCommonDef`) is not common: a common entry of `srcJ` is a tentative
-definition with no initialiser (`WF.commons`), which with external
-linkage is a common definition, and such an entry `srcJ` keeps. -/
+(`isCommonDef`) is not common: being no common definition, the entry is
+in `srcJ` unchanged, and were it common, `WF.commons` would make it a
+tentative definition with no initialiser, which with external linkage
+is a common definition. -/
 theorem common_false {s : C.Sym} (hs : s ∈ (srcOf Target.x86_64_linux units).syms) {u : Nat} {g : GlobalVar}
     (hd : (u, g) ∈ (srcOf Target.x86_64_linux units).objDecls s) (hc : g.isCommonDef = false)
     (hl : g.linkage = .external) : g.common = false := by
@@ -230,7 +232,7 @@ theorem funDecls_J (s : C.Sym) : (srcJ Target.x86_64_linux units).funDecls s =
   rw [unitsOf_J, List.flatMap_map]
   rfl
 
-/-- At a symbol of internal linkage, `srcJ`'s declarations are `srcOf`'s:
+/-- At a symbol of internal or no linkage, `srcJ`'s declarations are `srcOf`'s:
 a common definition has external linkage. -/
 theorem objDecls_J_int {s : C.Sym} {u : Nat} (hu : s.unit = some u) :
     (srcJ Target.x86_64_linux units).objDecls s = (srcOf Target.x86_64_linux units).objDecls s := by
@@ -278,9 +280,10 @@ theorem strs_J : (srcJ Target.x86_64_linux units).strs = (srcOf Target.x86_64_li
     List.zipIdx_map, List.flatMap_map]
   rfl
 
-/-- **A name a unit uses that `srcJ` resolves `srcOf` resolves**: the
-units' declarations and literals are the same, and a used name's
-declaration is a symbol of `srcOf`. -/
+/-- **A name a unit uses that `srcJ` resolves `srcOf` resolves**, to
+some block: name lookup gives the same linkage (`declLinkage_progRw`),
+the literals are the same (`strs_J`), and a used name's declaration is
+a symbol of `srcOf`. -/
 theorem resolve_S_of_J {u : Nat} {P : Ast.Program} (hP : (units.map (·.2))[u]? = some P) {n : String}
     (hused : (C.usedSyms P).contains n = true) {b : C.BlockId}
     (h : (srcJ Target.x86_64_linux units).resolve u n = some b) :

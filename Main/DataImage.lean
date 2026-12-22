@@ -345,7 +345,7 @@ section
 variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {opt : List Rules.Rule} {O : Nat → List Rules.Rule}
   {o : Opts}
 
-/-- A symbol of internal linkage of unit `u` is defined there
+/-- A symbol of internal or no linkage of unit `u` is defined there
 (`C.Linked.WF.localDef`), by an object or a function of that name. -/
 theorem localDef_of {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) (hwf : ∀ s ∈ (srcL ps).syms, s.unit.isSome → ((srcL ps).objDefs s).length + ((srcL ps).funDefs s).length = 1) {sym : String}
     (hs : (⟨some u, sym⟩ : C.Sym) ∈ (srcL ps).syms) :
@@ -395,7 +395,7 @@ theorem decl_named {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (hU 
 theorem refOf_internal (s : String) (l : Linkage) : (Lower.refOf s l).internal = (l != .external) := rfl
 
 /-- **The name an initialiser refers to is internal exactly when the C
-semantics resolves it to a symbol of internal linkage** (`refInternal`
+semantics resolves it to a symbol of internal or no linkage** (`refInternal`
 against `C.declLinkage`). -/
 theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
     (ht : Frontend.Typed P) (hwf : ∀ s ∈ (srcL ps).syms, s.unit.isSome → ((srcL ps).objDefs s).length + ((srcL ps).funDefs s).length = 1) {sym : String} (hused : (C.usedSyms P).contains sym = true)
@@ -491,7 +491,7 @@ theorem symOfRef_refOf' (u : Nat) (s : String) (l : Linkage) :
   unfold Cfg.symOfRef Lower.refOf C.symOf
   cases l <;> rfl
 
-/-- A symbol of internal linkage of unit `u` is defined by the unit's
+/-- A symbol of internal or no linkage of unit `u` is defined by the unit's
 selected lowering (`Proof.Emit.DefIn`). -/
 theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
     (hwf : ∀ s ∈ (srcL ps).syms, s.unit.isSome → ((srcL ps).objDefs s).length + ((srcL ps).funDefs s).length = 1) {sym : String} {l : Linkage} (hl : l ≠ .external)
@@ -504,7 +504,9 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
   · obtain ⟨y, hy, hgy⟩ := mem_of_global hU' hg (by simp only [kept, status_ne hst, Bool.true_or])
     obtain ⟨hn, -, -, hi⟩ := global_ok hgy
     obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 (hi.2 hst)
-    exact .inr ⟨y, globals_ms_mem hy, items, (stored_of_lower hU hy).trans hitems, by rw [hn, hgs, hr _ hgl]⟩
+    have hint : y.name.internal = true := by rw [hn, refOf_internal]; revert hgl; cases g.linkage <;> decide
+    exact .inr ⟨y, globals_ms_mem hy, items, (stored_of_not_comm (by simp [isComm, hint])).trans hitems,
+      by rw [hn, hgs, hr _ hgl]⟩
   · obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (unit_funcs hU') f hf b hb
     refine .inl ⟨prepareFunc (Select.selFunc opt (postFunc o U fn)), ?_, ?_⟩
     · rw [(unit_select_middleAt o U).2.2]; exact List.mem_map_of_mem hfn

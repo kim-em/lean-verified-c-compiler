@@ -46,8 +46,10 @@ The work is `Setting.oursOk`, `LinkOk.OursOk` of the compiled objects
   `data_ref`, `writable_ok`): the names the units define are the
   objects' definitions, a name they refer to is a symbol of the linked
   units (`C.Linked.syms`) or one of their own labels, and a writable
-  object is defined writable (`sameObjType`, `constObj_of_decls`) or
-  one the foreign components must define so (`writableNames`);
+  object is defined writable (`sameObjType`, `constObj_of_decls`), is
+  one the foreign components must define so (`writableNames`), or is
+  a common our components request with no regular definition of
+  theirs, which the source needs as modifiable storage (`writable_comm`);
 * `Setting.label_in`: every label the units emit is in the compiler's
   namespace (`Reserved`) or a name they define; `At.label_in_reg`: or
   names a regular definition of its own component.
@@ -845,8 +847,9 @@ structure Setting (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (obj
   pipe : Pipeline units lcs objs
   tags : ∀ u ∈ units, u.1.TagOk
   nodup : (units.map (·.1.unitTag)).Nodup
-  /-- The units as the link resolves them are well-formed (Theorem 1's
-  premise): `srcJ`, each shadowed common a declaration. -/
+  /-- The units as resolution among the compiled units leaves them are
+  well-formed (Theorem 1's premise): `srcJ`, each shadowed common a
+  declaration. A foreign regular provider rewrites more (`srcAt`). -/
   wf : (srcJ LeanCFrontend.Target.x86_64_linux units).WF
   blen : bases.length = objs.length
   bs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length
@@ -1054,7 +1057,8 @@ theorem Setting.defined_of_ext (hS : Setting units lcs objs bases) {i o P U obj 
 
 /-- **A name the units define is defined by a compiled unit.** -/
 theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} (hn : n ∈ definedNames units) :
-    ∃ i o P U obj b, At units lcs objs bases i o P U obj b ∧ ExtSym (mOf o U) n := by
+    ∃ i o P U obj b, At units lcs objs bases i o P U obj b ∧
+      (ExtSym (mOf o U) n ∨ ∃ y ∈ (mOf o U).globals, isComm y = true ∧ y.name.name = n) := by
   obtain ⟨s, hs, hu, rfl, hd⟩ := LinkOk.mem_definedNames.mp hn
   obtain ⟨su, sn⟩ := s
   simp only at hu; subst hu
@@ -1067,10 +1071,14 @@ theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} 
     obtain ⟨y, hy, hgy⟩ := mem_of_global hA.lowU hg (kept_of_def hst)
     obtain ⟨hyn, -, -, hyi⟩ := global_ok hgy
     obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.mp (hyi.mpr hst)
-    refine ⟨i, o, P, U, obj, b, hA, .inr ⟨_, mem_uDefined (m := mOf o U) (by rw [mOf_globals]; exact hy)
-      ((stored_of_lower hA.low hy).trans hitems), ?_, ?_⟩⟩
-    · show y.name.internal = false; rw [hyn]; exact refOf_internal.mpr hext
-    · show sn = y.name.name; rw [hyn]; exact hsn.symm
+    have hy' : y ∈ (mOf o U).globals := by rw [mOf_globals]; exact hy
+    have hyx : y.name.internal = false := by rw [hyn]; exact refOf_internal.mpr hext
+    have hyn' : y.name.name = sn := by rw [hyn]; exact hsn
+    cases hcm : isComm y with
+    | true => exact ⟨i, o, P, U, obj, b, hA, .inr ⟨y, hy', hcm, hyn'⟩⟩
+    | false =>
+      exact ⟨i, o, P, U, obj, b, hA, .inl (.inr ⟨_, mem_uDefined hy' ((stored_of_not_comm hcm).trans hitems),
+        hyx, hyn'.symm⟩)⟩
   · obtain ⟨⟨i, f, bd⟩, hx⟩ := List.exists_mem_of_ne_nil _ hd
     obtain ⟨hdec, hb⟩ := funDefs_inv hx
     obtain ⟨P, hP, hf, hsym⟩ := funDecls_inv hdec
@@ -1078,7 +1086,7 @@ theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} 
     obtain ⟨o, U, obj, b, hA⟩ := hS.at_of_ps hP
     obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hA.lowU) f hf bd hb
     have hname : fn.name = Lower.refOf f.symbol f.linkage := Proof.Lower.func_name hffn
-    refine ⟨i, o, P, U, obj, b, hA, .inl ⟨prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn)), ?_, ?_, ?_⟩⟩
+    refine ⟨i, o, P, U, obj, b, hA, .inl (.inl ⟨prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn)), ?_, ?_, ?_⟩)⟩
     · rw [mOf_funcs]; exact List.mem_map_of_mem hfn
     · rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact refOf_internal.mpr hext
     · rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact hsn.symm
@@ -1394,9 +1402,9 @@ theorem foldl_max_self (v : Nat) :
   have h2 := (le_foldl_max' id l acc).2 v hv
   exact Nat.le_antisymm h1 h2
 
-/-- **What the source asks of a declared object**: storage of the
-declarations' size, at their largest alignment, modifiable when one is
-not `const`. -/
+/-- **What the source asks of a declared object**: storage of the size
+its sized declarations agree on, at the largest alignment of all its
+declarations, modifiable when one of them is not `const`. -/
 theorem Setting.need_decl (hS : Setting units lcs objs bases) {s : String} {i : Nat} {g : Ast.GlobalVar} {n : Nat}
     (hdec : (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, s⟩) (hsyms : (⟨none, s⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms)
     (hsz : C.objSize (srcOf LeanCFrontend.Target.x86_64_linux units).target ((srcOf LeanCFrontend.Target.x86_64_linux units).comps i) g.type.ty = some n) :
@@ -1446,8 +1454,8 @@ theorem Setting.obj_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
   exact ⟨g, objDefs_of hdec hst' hcm, hdec, hs, hgy, hcm⟩
 
 /-- **What the source asks of a defined object of a compiled unit**:
-storage of its size, at an alignment dividing its own, that no unit
-modifies when it is read-only. -/
+storage of its size, at an alignment dividing its own, and no
+writable storage when it is read-only. -/
 theorem Setting.need_obj (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
     {y : DTriple} (hy : y ∈ uDefined (mOf o U)) (hi : y.1.name.internal = false) :
     ∃ al w, need units y.1.name.name = some (.storage y.1.size al w) ∧ al ∣ y.1.align ∧
@@ -1537,8 +1545,9 @@ theorem Setting.comm_defined (hS : Setting units lcs objs bases) {i o P U obj b}
 
 /-- **A writable common global of a compiled unit** is labelled in a
 `.data` or `.bss` piece of a compiled unit that defines it regularly
-(the declarations agree on `const`, `WF.sameObjType`), or it is a
-request of ours only, which the source needs as modifiable storage. -/
+(the declarations agree on `const`, `WF.sameObjType`), or our
+components contribute a common request of it and no regular definition,
+and the source needs modifiable storage of it. -/
 theorem Setting.writable_comm (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
     {y : Lc.Global} (hy : y ∈ (mOf o U).globals) (hc : isComm y = true) (hro : y.readOnly = false) :
     (∃ c' ∈ placedComps (objs.map Obj.toObject) bases, ∃ p ∈ c'.pieces, (p.kind = .data ∨ p.kind = .bss) ∧ symLabel o y.name ∈ p.labels) ∨
@@ -1583,8 +1592,10 @@ theorem Setting.writable_comm (hS : Setting units lcs objs bases) {i o P U obj b
     rw [hn, hw hro]
 
 /-- **A writable entry of a compiled unit** is the label of an object
-defined in a `.data` or `.bss` piece of a compiled unit, or one the
-foreign components must define writable (`writableNames`). -/
+defined in a `.data` or `.bss` piece of a compiled unit, one the
+foreign components must define writable (`writableNames`), or a common
+our components request with no regular definition of theirs, which the
+source needs as modifiable storage (`writable_comm`). -/
 theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Component}
     (hc : c ∈ placedComps (objs.map Obj.toObject) bases) {x : String × Nat} (hx : x ∈ c.writable) :
     (∃ c' ∈ placedComps (objs.map Obj.toObject) bases, ∃ p ∈ c'.pieces, (p.kind = .data ∨ p.kind = .bss) ∧
@@ -1632,8 +1643,7 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
       rw [hlab]
       by_cases hdef : (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, g.name.name⟩ = [] ∧ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs ⟨none, g.name.name⟩ = []
       · exact .inr (.inl (mem_writableNames hs rfl hdef.1 hdef.2 hdec hc0))
-      · refine .inl ?_
-        have hfd : (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs ⟨none, g.name.name⟩ = [] := by
+      · have hfd : (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs ⟨none, g.name.name⟩ = [] := by
           rcases SrcJ.oneKind_S hS.wf hs with h | h
           · rw [h] at hdec; cases hdec
           · unfold C.Linked.funDefs; rw [h]; rfl
@@ -1650,12 +1660,21 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
         obtain ⟨hn1, -, -, hi1⟩ := global_ok hgy1
         obtain ⟨items1, hitems1⟩ := Option.isSome_iff_exists.mp (hi1.mpr hst1)
         have hro1 : y1.readOnly = false := by rw [global_readOnly hgy1, hc1]; rfl
-        have hyd := mem_uDefined (m := mOf o1 U1) (by rw [mOf_globals]; exact hy1) ((stored_of_lower hA1.low hy1).trans hitems1)
-        obtain ⟨p, hp, hk, hl⟩ := comp_global_piece hA1.emit hA1.len hyd
-        refine ⟨_, mem_placedComps hA1.hobj hA1.base, p, hp, hk ▸ globalKind_writable hro1, ?_⟩
         have e : symLabel o1 y1.name = g.name.name := by
           rw [hn1, hext1]; exact hsn1
-        exact e ▸ hl
+        have hy1' : y1 ∈ (mOf o1 U1).globals := by rw [mOf_globals]; exact hy1
+        cases hcm1 : isComm y1 with
+        | true =>
+          -- The definition is a common: as for a common of ours (`writable_comm`).
+          have := hS.writable_comm hA1 hy1' hcm1 hro1
+          rw [e] at this
+          exact this
+        | false =>
+          refine .inl ?_
+          have hyd := mem_uDefined hy1' ((stored_of_not_comm hcm1).trans hitems1)
+          obtain ⟨p, hp, hk, hl⟩ := comp_global_piece hA1.emit hA1.len hyd
+          refine ⟨_, mem_placedComps hA1.hobj hA1.base, p, hp, hk ▸ globalKind_writable hro1, ?_⟩
+          exact e ▸ hl
     · exfalso
       obtain ⟨y', hy', hn, hi⟩ := hS.ifaceJ.objLocalDef i (mOf o U) g hA.ms_get hg hint
       have hd := hA.names.distinct
@@ -1855,9 +1874,11 @@ theorem At.def_not_reserved {i o P U obj b} (hA : At units lcs objs bases i o P 
   · rw [hx] at hi; cases hi
   · rw [hx] at hi; cases hi
 
-/-- **No label of a compiled unit names a common global** (`isComm`): a
-label is in the compiler's namespace or a regular definition's, and the
-unit's definitions are named once. -/
+/-- **A compiled unit's component has no label of its own common
+globals** (`isComm`): a label is in the compiler's namespace or a
+regular definition's, and the unit's definitions are named once.
+Another unit defining the name regularly labels it in its own
+component. -/
 theorem At.comm_nolabel {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) {y : Lc.Global}
     (hy : y ∈ (mOf o U).globals) (hc : isComm y = true) : y.name.name ∉ (obj.toObject.component b).labels := by
   intro hl
@@ -2096,9 +2117,10 @@ theorem Setting.oursOk (hS : Setting units lcs objs bases) :
   definedHas n hn := by
     obtain ⟨i, o, P, U, obj, b, hA, hx⟩ := hS.ext_of_defined hn
     refine ⟨_, mem_placedComps hA.hobj hA.base, ?_⟩
-    rcases hx with ⟨f, hf, hi, rfl⟩ | ⟨y, hy, hi, rfl⟩
+    rcases hx with (⟨f, hf, hi, rfl⟩ | ⟨y, hy, hi, rfl⟩) | ⟨y, hy, hc, rfl⟩
     · exact comp_def_func hA.emit hf hi
     · exact comp_def_obj hA.emit hy hi
+    · exact ⟨_, comp_def_comm hA.emit hy hc, rfl⟩
   labelsNodup := by
     refine nodup_flatMap_idx (fun c hc => ?_) (fun i j c c' hij hc hc' x hx hx' => ?_)
     · obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
