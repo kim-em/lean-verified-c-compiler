@@ -240,11 +240,25 @@ theorem paramMove_q {c : FCtx} (hc : HomesOk c) (q : (Bits × Mx.VReg) × ArgSrc
   | gpr r => exact movReg_q (by decide) _
   | xmm r => q_ok
 
+/-- A `movaps` store of an `%xmm` register to the frame writes no `%rsp`. -/
+theorem stRspX_q (n : Nat) (x : RegMm) : QCode (stRspX n x) := by
+  unfold stRspX; split
+  · simp only [QCode_cons, QCode_nil, and_true]; q_ok
+  · simp only [QCode_append, QCode_cons, QCode_nil, and_true]
+    exact ⟨ldImm_q (by decide) _, by q_ok⟩
+
+/-- The register save area's spill writes no `%rsp`. -/
+theorem vaSpill_q (c : FCtx) : QCode (vaSpill c) := by
+  unfold vaSpill; split
+  · exact QCode_nil
+  · exact QCode_append.mpr ⟨QCode_flatMap fun _ _ => stRsp_q _ _, QCode_flatMap fun _ _ => stRspX_q _ _⟩
+
 theorem prologue_probed {c : FCtx} (hc : HomesOk c) (ps : List (Bits × Mx.VReg)) (fl : List Bool) :
     StackProbed (prologue c ps fl) := by
   unfold prologue
-  exact stackProbed_append (stackProbed_append (stackProbed_append (grow_probed _) (QCode.stackProbed
-    (QCode_flatMap fun _ _ => stRsp_q _ _))) (QCode.stackProbed (QCode_flatMap fun _ _ => paramMove_q hc _)))
+  exact stackProbed_append (stackProbed_append (stackProbed_append (stackProbed_append (grow_probed _)
+    (QCode.stackProbed (QCode_flatMap fun _ _ => stRsp_q _ _))) (QCode.stackProbed (vaSpill_q c)))
+    (QCode.stackProbed (QCode_flatMap fun _ _ => paramMove_q hc _)))
     (QCode.stackProbed (QCode_flatMap fun _ _ => stackParamMove_q hc _ _ _))
 
 theorem ret_safe : RspSafe (.regular .W64 .W64 .ret false) := trivial

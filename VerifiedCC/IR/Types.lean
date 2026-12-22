@@ -210,6 +210,12 @@ structure Sig where
   (`C.VaArg.ty`, `IR.VaEntry`). Empty for every other signature, a
   definition's or a declaration's included. -/
   vaTys : List LeanCFrontend.Ast.CType := []
+  /-- The call is through a variadic prototype (Lower's `vaCallOf`), even
+  one passing no trailing argument (`vaTys = []`): its caller keeps the
+  outgoing argument area, where a variadic definition of the units it
+  enters has its overflow area (`Cfg.Func.callsOut`). `false` for every
+  other signature, a definition's or a declaration's included. -/
+  va : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- How a `load` reads (`Instr.load`, `LoadAt`): `plain` at its type's

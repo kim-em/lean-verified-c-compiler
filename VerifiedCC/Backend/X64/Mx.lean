@@ -252,6 +252,16 @@ structure Func where
   rows before the first positioned code, the prologue). No semantics
   reads it. -/
   declPos : Option LinePos := none
+  /-- For a variadic function, the initial `gp_offset`, `fp_offset` and
+  overflow offset past its named parameters (`Cfg.Func.va`, copied by
+  selection): its entry installs the trailing arguments in its register
+  save area and the caller's overflow area (`Mx.Step.callInt`). -/
+  va : Option (Nat × Nat × Nat) := none
+  /-- The function has a direct call through a variadic prototype
+  (`Cfg.Func.callsVa`, set by selection): it keeps the outgoing argument
+  area (`Frame.callsOut`), where a variadic callee of the units has its
+  overflow area. -/
+  callsVa : Bool := false
   deriving DecidableEq, Repr
 
 /-- The label of the first entry of `pos`, in table order, that is not

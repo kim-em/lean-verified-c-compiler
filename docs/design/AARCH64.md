@@ -330,8 +330,9 @@ construct must be refused on AArch64:
   return without `va_end`, `va_end` in another function, a repeated
   `va_start` or `va_copy`; docs/C-SEMANTICS.md, *Model choices*;
   section 4's F3). This is phase F's (F3), not S1's. Until
-  then the AArch64 intake refuses variadic definitions, as the x86-64
-  intake does today (`checkFunction`).
+  then the AArch64 intake refuses variadic definitions, which the
+  x86-64 intake admits since varargs-defs PR 1a with the varargs
+  builtins still refused (`slice.expr`).
 - **Complex division** (`C/Complex.lean`, `CplxOpOk`). A quotient
   whose arithmetic kind is `double _Complex` and whose right operand is
   complex is outside the slice unless `T.arch = "x86_64"`: the AArch64
@@ -481,7 +482,7 @@ floating row); the `CplxOpOk` cases are F2's tests.
 | floating objects, values, named-parameter signatures and operations, as the integer slice (`checkAt false`) refuses them (not `sizeof` of a floating type, not a floating member that only occupies storage, as in `struct S { double x; } g; int main(void) { return sizeof g; }`, which the x86-64 intake accepts and is a parity fixture, and, since #869, not arrays of `float` and `double` and pointers to them, which `checkAt false` admits as storage and addresses, though no floating value: their element reads and writes need the flag, and a floating element's designator is refused even under `&`, so `&a[1]` and `&*p` are refused there while `a + 1` and `p` are not) | accepted since #692's S3b (`Slice.check` is `checkAt true`), and since #869 arrays of floating types, their element accesses and pointers to them too (`long double` values and standalone objects and qualified floating types stay refused), so the AArch64 refusal is by target | F1 | Kraken has no FP model on AArch64 |
 | unnamed `double` arguments of a variadic call, a promoted `float` included (`sink(0, x)` with `float x`) | accepted since #868 (`x` promoted to `double`, `checkVaArgs`, `checkVaArgTy`), so the AArch64 refusal is by target (a `long double` one stays refused on both, by the slice's policy) | F3 | AAPCS64 variadic passing of the promoted `double` in the FP bank; its fixture observes the `double` there |
 | complex objects and arithmetic | refused by the intake, by type and node | F2 | the intake's refusal; once F2 admits complex types, `CplxOpOk`'s guarded quotient is either given an AArch64 rule or kept refused (section 2.1) |
-| variadic definitions | refused (`checkFunction`) | F3 | AAPCS64 `va_list` rules (section 2.1) |
+| variadic definitions | accepted since varargs-defs PR 1a, with a prototype (`checkFunction`); `va_start`, `va_arg`, `va_copy` and `va_end` refused | F3 | AAPCS64 `va_list` rules (section 2.1) |
 | composite parameters and results | refused (not representable in the IR's signatures) | F2, fixed: phase B never admits them, even if x86-64 does first | AAPCS64 aggregate rules (section 4): the classifier's composite stages, the ABI relation's aggregate cases, their proofs and F2's tests; until then this row keeps AArch64 refusing them |
 | VLAs, `alloca` (a VLA is refused first by the driver's frontend profile, during elaboration, so the intake's refusal is tested on a permissively elaborated AST and the driver's on ordinary source; phase X's profile change, C17 6.7.6.2p5, 6.10.8.3p1) | refused | the phase that has asm milestone 21's dynamic stack, or B if x86-64 admits them first and B takes the prerequisite | dynamic stack frames and probes |
 | retained `_Atomic` objects, atomic operations and frontend-generated helper calls (`.call … true`) in the AST; an ordinary call to a declared `__atomic_*` function is an ordinary external call | refused | *(pending Q4)* | no Kraken instructions; memory model. The source-profile refusal during elaboration is the driver's, and is listed separately below |
