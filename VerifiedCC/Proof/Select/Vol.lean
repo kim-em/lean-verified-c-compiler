@@ -30,11 +30,6 @@ namespace VerifiedCC.Backend.X64.Select
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 open VerifiedCC.Backend.X64.Rules
 
-/-- A pointer's `?a` hole is tiled as `selAddr` tiles it. -/
-theorem tileHole_addr (T : ETiler) (p : Expr .ptr) (k : Nat) :
-    tileHole T (.addr p) k = ((selAddr T p k).1, .addr (selAddr T p k).2.1, (selAddr T p k).2.2) := by
-  cases p <;> rfl
-
 theorem tileHoles_vload (T : ETiler) (p : Expr .ptr) (k : Nat) :
     tileHoles T [.addr p] k = ((selAddr T p k).1 ++ [], [.addr (selAddr T p k).2.1], (selAddr T p k).2.2) := by
   simp only [tileHoles, tileHolesR]
@@ -68,7 +63,7 @@ so it runs whatever the reserved bytes `R'` of its ordinary steps; a
 whatever the reserved bytes `Ro` of its ordinary read. -/
 theorem selVol_flat {R' Ro : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr) {ev : C.Event} {temps : FTemps}
     {m' : FMem} (hi : fa.vinstr FL R (fun x => !writable P FL a.heap x) m i = some (ev, temps, m')) (k : Nat) :
-    ∃ pre vi ρs ρ', (selInstr opt i k).1 = pre ++ [vi] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
+    ∃ pre vi ρs ρ', (selInstr opt fa.fn.va i k).1 = pre ++ [vi] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
       vexec P FL R Ro { a with regs := ρs } m vi = .ok (ev, ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
   cases i with
   | @vload t x p al q =>
@@ -149,7 +144,7 @@ holding every one the access mentions. -/
 theorem selVol_on {R' Ro : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) (i : IR.Instr)
     (hS : ∀ p ∈ i.temps, p ∈ S) {ev : C.Event} {temps : FTemps} {m' : FMem}
     (hi : fa.vinstr FL R (fun x => !writable P FL a.heap x) m i = some (ev, temps, m')) (k : Nat) :
-    ∃ pre vi ρs ρ', (selInstr opt i k).1 = pre ++ [vi] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
+    ∃ pre vi ρs ρ', (selInstr opt fa.fn.va i k).1 = pre ++ [vi] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
       vexec P FL R Ro { a with regs := ρs } m vi = .ok (ev, ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
   obtain ⟨temps', hi', hA⟩ := vinstr_congr (mergeT_agree S fa.temps a.regs) hS hi
   obtain ⟨pre, vi, ρs, ρ', hc, he, hv, hh⟩ := selVol_flat (R' := R') (Ro := Ro) (opt := opt) h.merged i hi' k
@@ -200,9 +195,10 @@ theorem item_vol {a : Act} {code : List Mx.Instr} {term : Mx.Term}
   have hfi' : fa.vinstr FL (vrsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (ev, temps, m') := by
     rw [vrsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨pre, vi, ρs, ρ', hc, he, hvx, hρ⟩ := selVol_on (R' := rsv FL a stk) (Ro := rsv FL a stk) (opt := opt) hB.act.on i hS hfi' k
-  have hstut : stut opt k (.op i :: b) fterm = pre := by
-    rw [stut_op (by rintro p n rfl; simp [Cfg.isVol] at hv)]; simp only [hc, List.dropLast_concat]
-  refine .inr ⟨ρs, m, vi :: selRest opt (selInstr opt i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
+  have hstut : stut opt fa.fn.va k (.op i :: b) fterm = pre := by
+    rw [stut_op _ _ _ _ _ (fun p h => by subst h; simp [Cfg.isVol] at hv) (by rintro p n rfl; simp [Cfg.isVol] at hv), hc,
+      List.dropLast_concat]
+  refine .inr ⟨ρs, m, vi :: selRest opt fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
   · rw [hB.code, hstut]
     simp only [selRest, selBody_cons, selInst, hc]
     simp
@@ -210,7 +206,7 @@ theorem item_vol {a : Act} {code : List Mx.Instr} {term : Mx.Term}
   · intro l' t' hs
     obtain ⟨rfl, rfl⟩ := step_vol_det hvx hs
     exact ⟨_, _, Plus.single' (Cfg.FStep.vol hv hfi), R.bnd (a := { a with regs := ρ' })
-      (k := (selInstr opt i k).2)
+      (k := (selInstr opt fa.fn.va i k).2)
       { code := rfl, term := by rw [hB.term]; rfl, act := hB.act.update hρ, body := hB.body.tail, srel := hB.srel,
         sinv := hB.sinv, ainv := hB.ainv, out := hB.out, mem := hB.mem.dom (vinstr_dom hfi) } |>.rs⟩
 

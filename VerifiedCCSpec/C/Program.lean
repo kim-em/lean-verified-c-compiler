@@ -37,8 +37,10 @@ structure Linked where
   units : List Program
   /-- The profile of unit `u` (`Profile`, docs/C-SEMANTICS.md,
   *Linking*, *The profile of each unit*): the choices its options select (GCC's flags
-  are per translation unit, and one link may mix them). No rule reads it
-  yet: each field of `Profile` has one value. -/
+  are per translation unit, and one link may mix them, but for the
+  trailing-array level, `Linked.WF.flexLevel`). The library contracts
+  read its edition and `Linked.WF.flexLevel` its trailing-array level;
+  no other rule reads it yet. -/
   profile : Nat → Profile
   /-- **The loader's data objects** (ledger 195 T a; docs/C-SEMANTICS.md,
   *Linking*): the external symbols of the units' objects that a dynamic
@@ -712,6 +714,12 @@ structure Linked.WF (L : Linked) : Prop where
   /-- An external symbol that a unit declares `_Noreturn` has one C name
   in the units (`Linked.noreturnNamesOK`). -/
   noreturnNames : L.noreturnNamesOK = true
+  /-- Every unit has one trailing-array level (`Profile.flexArrays`):
+  a link of units compiled at different `-fstrict-flex-arrays` levels is
+  refused, a completeness limit (docs/C-SEMANTICS.md, *Linking*;
+  docs/design/SUBOBJECT-PTR.md, section 3.8, *One declared view*). -/
+  flexLevel : ∀ u < L.units.length, ∀ u' < L.units.length,
+    (L.profile u).flexArrays = (L.profile u').flexArrays
 
 @[simp] theorem keepFirstCommon_nil : keepFirstCommon [] = [] := rfl
 

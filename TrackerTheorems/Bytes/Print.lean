@@ -261,7 +261,7 @@ theorem ph_spec (hL : PhLink L E u bp bc bh) {P : List Event → Prop} {W Q : St
     obtain ⟨-, hpc, htab⟩ := hblk.of_old hok.fresh fun b hb => hi.old he hb
     exact ⟨hi.ok, hi.ext, hi.ci, hi.cv he, hpc, htab⟩
   rw [show log = log ++ ([] : List Event) from (List.append_nil _).symm]
-  refine hexLoop_spec hH hW rfl (hexVars_ph u m.next) (n := 8) (v := v) (by decide) (PhInv L E u m v) hfacts
+  refine hexLoop_spec hH hW rfl rfl (hexVars_ph u m.next) (n := 8) (v := v) (by decide) (PhInv L E u m v) hfacts
     (fun j M hh t knr y hj hi hx => hi.step he hx hj) log (pre := []) (rest := [])
     (fun p hp => hP p (by rw [← hex8_text]; exact hp)) (fun evs M hw hi => ?_) 8 0 rfl _ []
     hi₀ (by simpa [hexPreN] using Writes.nil)

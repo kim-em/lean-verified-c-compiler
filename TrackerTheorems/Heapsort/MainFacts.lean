@@ -53,6 +53,8 @@ structure MA (u : Nat) (b : BlockId) (A : Act) : Prop where
   body : A.body = mainBody
   /-- `main` is called for no result (what `MainSpec`'s continuation asks). -/
   resDest : A.resDest = none
+  /-- No call out of it has a pending result temporary (`Act.outDest`). -/
+  outDest : A.outDest = none
   seed : A.locals "seed" = some b
   serials : A.locals "serials" = some (b + 1)
   sum : A.locals "sum" = some (b + 2)
@@ -103,6 +105,7 @@ theorem mA_start : MA u b (mA u b) where
   fn := rfl
   body := rfl
   resDest := rfl
+  outDest := rfl
   seed := mA_seed u b
   serials := mA_serials u b
   sum := mA_sum u b
@@ -114,6 +117,7 @@ theorem MA.bindT {A : Act} (hA : MA u b A) (c : BlockId) : MA u b (A.bind "t" c)
   fn := hA.fn
   body := hA.body
   resDest := hA.resDest
+  outDest := hA.outDest
   seed := by simp [Act.bind, hA.seed]
   serials := by simp [Act.bind, hA.serials]
   sum := by simp [Act.bind, hA.sum]

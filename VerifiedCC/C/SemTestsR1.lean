@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR1Base
 import VerifiedCC.C.InitOrderFacts
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Regression tests of the C semantics: the first review of PR 10
@@ -215,7 +216,7 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
     intro u P hP g hg i hi
     rcases u with _ | u <;> simp [LU] at hP
     subst hP; simp [unitU] at hg; subst hg; simp [gv] at hi
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩⟩
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => rfl⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -296,7 +297,8 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
       rename_i i _ _
       match i, hi with
       | 0, hi => cases hi; cases hp'
-  | external hp hv _ hn hb _ hk hdecl =>
+  | external hp hv _ hn hb _ hk hdecl | placeRefused hp hv _ hn hb _ hk hdecl
+  | externalMem hp hv _ hn hb _ hk hdecl | placeMemRefused hp hv _ hn hb _ hk hdecl =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -527,7 +529,8 @@ theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk :
       rename_i i _ _
       match i, hi with
       | 0, hi | 1, hi | 2, hi => cases hi; cases hp'
-  | external hp hv _ hn hb _ hk =>
+  | external hp hv _ hn hb _ hk | placeRefused hp hv _ hn hb _ hk | externalMem hp hv _ hn hb _ hk
+  | placeMemRefused hp hv _ hn hb _ hk =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -889,6 +892,7 @@ theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2
     ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] { Mem.empty with handoffViews := Mem.empty.sharedView :: Mem.empty.sharedView :: Mem.empty.handoffViews.tail }) log) :=
   ⟨.mainRet (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    (.done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb) (by first | exact hpre | trivial),
     fun h => h⟩
 

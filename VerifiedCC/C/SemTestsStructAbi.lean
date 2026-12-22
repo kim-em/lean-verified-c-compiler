@@ -269,10 +269,10 @@ def leafTy : CType → Bool
   | _ => true
 
 /-- A structure or union whose members are all sized leaves is laid out. -/
-theorem laidOut_flat {cs' : Array Composite} {c : CompositeId} {d : Composite} (hd : cs'[c]? = some d)
-    (h : d.members.toList.all (fun mb => (layoutSize T cs' #[] mb.type.ty).isSome && leafTy mb.type.ty) = true) :
-    LaidOut T cs' #[] (.composite c) := by
-  have hm : ∀ mb ∈ d.members, (layoutSize T cs' #[] mb.type.ty).isSome = true ∧ leafTy mb.type.ty = true := fun mb hmb => by
+theorem laidOut_flat {cs' : Array Composite} {es' : Array EnumInfo} {c : CompositeId} {d : Composite} (hd : cs'[c]? = some d)
+    (h : d.members.toList.all (fun mb => (layoutSize T cs' es' mb.type.ty).isSome && leafTy mb.type.ty) = true) :
+    LaidOut T cs' es' (.composite c) := by
+  have hm : ∀ mb ∈ d.members, (layoutSize T cs' es' mb.type.ty).isSome = true ∧ leafTy mb.type.ty = true := fun mb hmb => by
     have := List.all_eq_true.mp h mb (Array.mem_toList_iff.mpr hmb)
     simpa only [Bool.and_eq_true] using this
   refine .comp hd (fun mb hmb _ _ => (hm mb hmb).1) fun mb hmb _ => ?_
@@ -462,20 +462,20 @@ theorem union_pad_covered :
     · exact absurd hp hn
 
 /-- Bytes with no indeterminate one are stored as they are. -/
-theorem padStore_refl {cs' : Array Composite} {t : CType} {bs : List AByte} (hl : LaidOut T cs' #[] t)
-    (h : ∀ b ∈ bs, ∃ v, b = .int v) : PadStore T cs' #[] t bs bs :=
+theorem padStore_refl {cs' : Array Composite} {es' : Array EnumInfo} {t : CType} {bs : List AByte} (hl : LaidOut T cs' es' t)
+    (h : ∀ b ∈ bs, ∃ v, b = .int v) : PadStore T cs' es' t bs bs :=
   ⟨hl, rfl, fun _ b b' h1 h2 => .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm,
     fun _ => h b (List.mem_of_getElem? h1)⟩⟩
 
 /-- So are any bytes of a type without padding. -/
-theorem padStore_noPad {cs' : Array Composite} {t : CType} {bs : List AByte} (hl : LaidOut T cs' #[] t)
-    (hn : ∀ i, ¬ PadAt T cs' #[] t i) : PadStore T cs' #[] t bs bs :=
+theorem padStore_noPad {cs' : Array Composite} {es' : Array EnumInfo} {t : CType} {bs : List AByte} (hl : LaidOut T cs' es' t)
+    (hn : ∀ i, ¬ PadAt T cs' es' t i) : PadStore T cs' es' t bs bs :=
   ⟨hl, rfl, fun i b b' h1 h2 => .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm,
     fun h => absurd h (hn i)⟩⟩
 
 /-- And only as they are. -/
-theorem padStore_noPad_eq {cs' : Array Composite} {t : CType} {bs bs' : List AByte}
-    (hn : ∀ i, ¬ PadAt T cs' #[] t i) (h : PadStore T cs' #[] t bs bs') : bs' = bs := by
+theorem padStore_noPad_eq {cs' : Array Composite} {es' : Array EnumInfo} {t : CType} {bs bs' : List AByte}
+    (hn : ∀ i, ¬ PadAt T cs' es' t i) (h : PadStore T cs' es' t bs bs') : bs' = bs := by
   obtain ⟨-, hl, h⟩ := h
   refine List.ext_getElem? fun i => ?_
   cases h1 : bs[i]? with
@@ -1227,7 +1227,7 @@ theorem agg_node_volatile_member {kids : List RExpr} :
 /-! ### The boundary -/
 
 /-- `struct bc { _Bool b; char c; }` has no padding. -/
-theorem bc_noPad : ∀ i, ¬ PadAt T cs2 #[] (.composite 4) i := by
+theorem bc_noPad {es' : Array EnumInfo} : ∀ i, ¬ PadAt T cs2 es' (.composite 4) i := by
   intro i h
   cases h with
   | comp hd hlt _ hp =>
@@ -1235,15 +1235,15 @@ theorem bc_noPad : ∀ i, ¬ PadAt T cs2 #[] (.composite 4) i := by
     rcases i with _ | _ | i
     · have := hp { name := some "b", type := boolTy, offset := 0, align := 1 } (by simp [bcComp])
         ⟨Nat.le_refl _, fun s hs => by
-          rw [show layoutSize T cs2 #[] boolTy.ty = some 1 from rfl] at hs; cases hs; decide⟩
+          rw [show layoutSize T cs2 es' boolTy.ty = some 1 from rfl] at hs; cases hs; decide⟩
       cases this
     · have := hp { name := some "c", type := charTy, offset := 1, align := 1 } (by simp [bcComp])
         ⟨Nat.le_refl _, fun s hs => by
-          rw [show layoutSize T cs2 #[] charTy.ty = some 1 from rfl] at hs; cases hs; decide⟩
+          rw [show layoutSize T cs2 es' charTy.ty = some 1 from rfl] at hs; cases hs; decide⟩
       cases this
     · have : bcComp.size = 2 := rfl; omega
 
-theorem laidOut_bc : LaidOut T cs2 #[] (.composite 4) := laidOut_flat rfl rfl
+theorem laidOut_bc {es' : Array EnumInfo} : LaidOut T cs2 es' (.composite 4) := laidOut_flat rfl rfl
 
 /-- An indeterminate byte of a structure passed to the environment is any
 byte. -/
@@ -1425,7 +1425,8 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
   have hv : OfAbiRet L2u (L2u.comps a.unit) (L2u.enums a.unit) m₁ (.composite 0) (some (.agg (List.replicate 4 0))) m₁
       (.agg ((List.replicate 4 0).map .int)) := by rw [ha]; exact .val (.agg rfl)
   refine ⟨fun h => ?_, ?_, hv⟩
-  · have h₁ : tyShape L2u.target (L2u.comps a.unit) (L2u.enums a.unit) (.composite 0) = some (.agg 16) := h.1
+  · have h₁ : (if retInMem L2u.target (L2u.comps a.unit) (L2u.enums a.unit) (.composite 0) then some (.int 64)
+        else tyShape L2u.target (L2u.comps a.unit) (L2u.enums a.unit) (.composite 0)) = some (.agg 16) := h.1
     rw [ha] at h₁
     exact absurd h₁ (by decide)
   · rintro ⟨-, hbad | ⟨m₂, hops₂, hnp | hnc | ⟨_, _, _, _, _, _, _, _, _, hst, hnr⟩ | hr⟩⟩
@@ -1433,7 +1434,7 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
     · exact hnp _ _ _ _ _ _ _ _ _ rfl
     · exact hnc hal
     · cases hst
-      exact hnr ⟨_, _, by rw [ha]; exact .val (.agg rfl)⟩
+      exact hnr ⟨_, _, by unfold ExtRetVal; rw [ha, if_neg (by decide)]; exact .val (.agg rfl)⟩
     · exact hbr _ hops₂ hr
 
 /-- The successful step reads with the unit's table too: an external
@@ -1445,8 +1446,8 @@ theorem extRet_agg_step (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops} {f
     (hp : PlugRet e (.hole fp) (.val (.agg ((List.replicate 4 0).map .int)) fp.settleCall) e')
     (hbr : ¬ RetBreach log m₁) :
     Step L2u E log (.wait (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m)
-      (some (.extRet (some (.agg (List.replicate 4 0))) ops)) (.expr e' c k a stk m₁.popView) :=
-  .extRet hal hops (by rw [ha]; exact .val (.agg rfl)) hp hbr
+      (some (.extRet (some (.agg (List.replicate 4 0))) ops)) (.expr e' c k { a with outDest := none } stk m₁.popView) :=
+  .extRet hal hops (by unfold ExtRetVal; rw [ha, if_neg (by decide)]; exact .val (.agg rfl)) hp hbr
 
 /-- The callback is reachable: `g` is shared at 64, and its parameter `s`
 could be bound to 4 bytes (a new block 1 holding them). But `g` takes a
@@ -1532,7 +1533,7 @@ theorem toAbiRet_missing_agg (bs : List (BitVec 8)) (h : bs.length = 16) (m' : M
 
 /-- Byte 1 of a `struct pt` (after `c`) is padding; byte 4 (`x`'s first)
 is not. -/
-theorem pad_at_padding : PadAt T cs2 #[] (.composite 0) 1 ∧ ¬ PadAt T cs2 #[] (.composite 0) 4 := by
+theorem pad_at_padding {es' : Array EnumInfo} : PadAt T cs2 es' (.composite 0) 1 ∧ ¬ PadAt T cs2 es' (.composite 0) 4 := by
   refine ⟨.comp rfl (by decide) (fun mb hmb hc => ?_) (fun mb hmb hc => ?_), fun h => ?_⟩
   · simp [cs2, cs, ptComp] at hmb
     rcases hmb with rfl | rfl | rfl <;> simp [memberCovers] at hc <;> (try have := hc _ rfl) <;> first | omega | exact absurd this (by decide)
@@ -1830,7 +1831,7 @@ theorem toAbi_agg_unit1 (m : Mem) :
 /-- An external call made from unit 1 passes the `union u` argument
 with unit 1's table (`CallStep.external`). -/
 theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : ExprCont} {k : Cont} {a : Act}
-    {stk : List Frame} {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
+    {stk : List Frame} {m m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
     {kids : List RExpr} {p : Ptr} {fps : List Footprint} {b : BlockId} {blk : Block} {sym : String} {h : Nat} {t : FunType}
     {knr : Bool} (ha : a.unit = 1) (hargs : args.toList.map (·.ty.ty) = [.composite 0])
     (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
@@ -1838,24 +1839,28 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2u E m a.unit sym fty (args.toList.map (·.ty.ty)) [.agg zeros4] h t knr)
     (hr : noAbiTy L2u.target fty.ret.ty = false) (hpar : t.params.length = 1)
-    (hpre : (E.contract sym).pre .c17 (Event.eraseLog (m₂.histView log)) [m₂.argView (.agg zeros4)] m₂.sharedView) (hcl : m.ExposeClosure [.agg zeros4] m₂) :
+    (hpre : (E.contract sym).pre .c17 (Event.eraseLog (m₃.histView log))
+      (m₃.argViewsAt L2u.target (L2u.comps 1) (L2u.enums 1) [.composite 0] [.agg zeros4]) m₃.sharedView)
+    (hcl : m.ExposeClosure [.agg zeros4] m₂) (hrs : m₂.RevealShared m₃)
+    (hrm : retInMem L2u.target (L2u.comps a.unit) (L2u.enums a.unit) fty.ret.ty = false) :
     CallStep L2u E log e c k a stk m (some (.extCall sym [.agg (List.replicate 4 0)] 0))
-      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr).pushView) :=
-  .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) hpre (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl
+      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView) :=
+  .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) (by rw [ha, hargs]; exact hpre)
+    (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl hrs hrm
 
 /-- A function of unit 1 returning a `union u` to the environment, from
 a return state given as a premise, returns its four bytes with unit 1's
 table (`Step.retOut`). The state is synthetic: no call in reaches it,
 since `DefCovered` refuses a definition with a union result; it has no
 result object (`hd`), as `retInMem` puts no union in memory. -/
-theorem retOut_agg_step (E : EnvSpec) (log : List Event) {k : Cont} {a : Act} {stk : List Frame} {m m₃ : Mem}
+theorem retOut_agg_step (E : EnvSpec) (log : List Event) {k : Cont} {a : Act} {stk : List Frame} {m m₃ m₄ : Mem}
     {sn : Snapshot}
     (ha : a.unit = 1) (hrt : a.fn.type.ret.ty = .composite 0)
     (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hd : a.resDest = none)
-    (hcl : (m.freeAll k.scopes).ExposeClosure [.agg zeros4] m₃) (hsn : m₃.SnapOK sn) :
+    (hcl : (m.freeAll k.scopes).ExposeClosure [.agg zeros4] m₃) (hrs : m₃.RevealShared m₄) (hsn : m₄.SnapOK sn) :
     Step L2u E log (.ret (.agg zeros4) k a stk m) (some (.retOut (some (.agg (List.replicate 4 0))) sn))
-      (.wait (recordEv stk (.retOut (some (.agg (List.replicate 4 0))) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) :=
-  .retOut hn hd (by rw [ha, hrt]; exact .val (toAbi_u1 m)) hcl hsn
+      (.wait (recordEv stk (.retOut (some (.agg (List.replicate 4 0))) (Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet) :=
+  .retOut hn hd (by rw [ha, hrt]; exact .val (toAbi_u1 m)) hcl hrs hsn
 
 /-! ### Unknown layouts are outside the domain, not undefined -/
 
@@ -2375,7 +2380,8 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
       | kid hi hp' =>
         rename_i i _ _
         rcases i with _ | _ | _ | i <;> simp at hi <;> subst hi <;> cases hp'
-    | external hp hv _ hn hb _ hk =>
+    | external hp hv _ hn hb _ hk | placeRefused hp hv _ hn hb _ hk | externalMem hp hv _ hn hb _ hk
+    | placeMemRefused hp hv _ hn hb _ hk =>
       cases hp with
       | here =>
         obtain ⟨rfl, -⟩ := hvals hv

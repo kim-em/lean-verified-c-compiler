@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanCFrontend.Ast.Program
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.StmtExpr
+import VerifiedCCSpec.Frontend.MemberRoots
 
 /-!
 # Frontend intake: the first slice
@@ -354,7 +355,16 @@ inductive Ty where
   /-- A function type, as a pointer's target only (fn-ptr F3a): a
   prototyped function type (C17 6.7.6.3; since fn-ptr F3d a variadic one
   too, its `params` ending in `TyList.va`) returning `ret`
-  (`.void` for a `void` result) and taking `params`, each, as the result, an integer
+  (`.void` for a `void` result) and taking `params`, or, since fn-ptr
+  F3e, a function type without a prototype (6.7.6.3p14, `T ()`, which
+  lists no parameter types) returning `ret`, as `fn ret nil`: the slice
+  type forgets whether a function type has a prototype, as it forgets
+  qualifiers (`void (*)()` and `void (*)(void)` are compatible,
+  6.7.6.3p15, and converting one to the other changes no value); a call
+  is checked for compatibility (C17 6.5.2.2p9) at the frontend's
+  function type `fty`, and its argument list typed and lowered at
+  `callType fty args` (for a type without a prototype, the arguments'
+  types), never at its `Ty`. Each parameter, as the result, is an integer
   type or a pointer, at any depth through pointers and arrays of fixed
   lengths (`int (*)[3]`), to an integer type, `float` or `double` with
   the slice's pointee qualifiers (`Ty.flt`, `sliceQuals`, #869, #870: `double *(*)(double *)`), `void`, a structure or union (fn-ptr
@@ -549,8 +559,12 @@ def CType.slice? : CType → Option Ty
   | .int k => if intKindOk k then some (.int k) else none
   | .pointer (.mk (.composite c) q _) => if sliceQuals q then some (.ptr (.comp c)) else none
   | .pointer (.mk .void q _) => if sliceQuals q then some (.ptr .void) else none
+  -- A pointer to a function type of `Ty.fn`: prototyped (since fn-ptr
+  -- F3d variadic or not), or without a prototype (fn-ptr F3e: `void
+  -- (*)()`, which lists no parameters and is not variadic, as `fn ret
+  -- nil`).
   | .pointer (.mk (.function (.mk r ps v p)) q _) =>
-    if plainQuals q && p then
+    if plainQuals q && (p || (ps.isEmpty && !v)) then
       match fnRet? r (sigPart? r (QualType.slice? r)), QualType.sliceParams? ps with
       | some r', some ps' => some (.ptr (.fn r' (if v then ps'.vaEnd else ps')))
       | _, _ => none
@@ -706,7 +720,7 @@ def CType.vmSlice? : CType → Option Ty
   -- A pointer to a function, as `CType.slice?` (fn-ptr F3a): its
   -- signature has no variably modified type.
   | .pointer (.mk (.function (.mk r ps v p)) q _) =>
-    if plainQuals q && p then
+    if plainQuals q && (p || (ps.isEmpty && !v)) then
       match fnRet? r (sigPart? r (QualType.slice? r)), QualType.sliceParams? ps with
       | some r', some ps' => some (.ptr (.fn r' (if v then ps'.vaEnd else ps')))
       | _, _ => none
@@ -866,10 +880,12 @@ def CType.fnPtrHeld : CType → Bool
   | _ => false
 
 /-- The type holds a pointer to a function type outside the slice (one
-an unqualified pointer to which has no slice type, `CType.slice?`: an
-unprototyped one, or a qualified one, C17 6.7.3p9, or one with a
-parameter or result outside the slice, such as `int (*)(int, long
-double)`, a nested pointer to such a function type among them),
+an unqualified pointer to which has no slice type, `CType.slice?`: a
+qualified one, C17 6.7.3p9, one without a prototype that lists
+parameter types or is variadic (a synthetic form the frontend does not
+produce), or one with a parameter or result outside the slice, such as
+`int (*)(int, long double)`, a nested pointer to such a function type
+among them),
 through pointers and arrays, at any depth; whatever the qualifiers,
 alignment and shape of the objects that hold it, which have their own
 reasons (for the messages). -/
@@ -939,7 +955,8 @@ def CType.arrHeld : CType → Bool
   | _ => false
 
 /-- Why the function type `f` is outside `Ty.fn`'s, for the messages
-(fn-ptr F3a): unprototyped (the functions entry's), or a parameter or result
+(fn-ptr F3a): without a prototype but listing parameter types or
+variadic (which `Ty.fn` does not take, fn-ptr F3e), or a parameter or result
 outside the slice: a qualified parameter, or one holding a pointer to a
 function type outside the slice, which is followed into that type's signature (to depth `n`), so the
 message names the leaf reason and its quoted type. Each parameter or
@@ -947,10 +964,11 @@ result outside names its reason, so that independent blockers are all
 named. -/
 def fnSigWhy : Nat → FunType → String
   -- Past the depth the message follows, the generic reason (which the
-  -- tracker credits to fn-ptr, as every nested signature's leaf reason
-  -- but the functions entry's unprototyped one is).
+  -- tracker credits to fn-ptr, as a fallback when the detailed reason is
+  -- not given; a detailed leaf reason may be another's, a qualified
+  -- function type gnu-ext's, an array shape aggregates').
   | 0, _ => "its signature nests function types deeper than this message follows, and the function's signature holds a type outside the slice"
-  | n + 1, .mk ret ps _ prototyped =>
+  | n + 1, .mk ret ps variadic prototyped =>
     -- The reasons `fnRet?` and `QualType.sliceParams?` refuse a part.
     let why (what : String) (param : Bool) (q : QualType) : Option String :=
       match sigPart? q (QualType.slice? q) with
@@ -973,7 +991,10 @@ def fnSigWhy : Nat → FunType → String
             else some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
     let ws := (why "result" false ret).toList ++ ps.zipIdx.filterMap (fun (p, i) => why s!"parameter {i + 1}" true p)
     let rest := if ws.isEmpty then "" else "; and " ++ String.intercalate "; and " ws
-    if !prototyped then "it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)" ++ rest
+    -- A type without a prototype lists no parameter types (6.7.6.3p14;
+    -- the frontend gives it none, docs/AST.md), which `Ty.fn` asks of it
+    -- (fn-ptr F3e).
+    if !prototyped && (!ps.isEmpty || variadic) then "it points to a function type without a prototype that lists parameter types (C17 6.7.6.3p14), outside the slice" ++ rest
     else if ws.isEmpty then "outside the slice, though its function type is the slice's"
     else String.intercalate "; and " ws
 
@@ -1070,6 +1091,71 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
     | false => typeReject loc what q
       "(only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
 
+
+/-! ### Volatile objects (volatile part (c), c-2c's first flip)
+
+The objects with a volatile part the slice admits, and the one pointer
+value to one it admits: a volatile array's decay, for indexing or as a
+whole statement-level expression (an expression statement, a `for`'s
+third expression, a statement's controlling expression; not the operand
+of a cast to `void` or of a comma, which a parent refuses). Every other
+pointer to an object with a volatile part stays refused (#1190
+(a), a completeness limit): as an object, a parameter or a result
+(`checkObjTy`, `checkTy`: `CType.slice?` admits no volatile pointee), as
+an address (`&`) and as a conversion's operand (`ExprNode.volForbidden?`). -/
+
+/-- **A volatile object type of the slice** (c-2c): an integer type of the
+slice (`intKindOk`) other than `_Bool`, or an array of a fixed, positive
+length of such types, to any depth. Each level has the slice's
+qualifiers with `volatile` admitted (`sliceQualsAt true`). No pointer and
+no `_Bool` (completeness limits: a volatile pointer object assigned a
+dangling pointer or read after its pointee died, and a volatile `_Bool`
+assigned an indeterminate `_Bool` read through an address, would have no
+volatile access in the semantics, `VolAbi`, where C17 allows an execution
+that completes it, the value being possibly an unspecified valid one;
+docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 2), no
+structure or union, and no enumerated, floating, complex or atomic type. Whether the type has a
+volatile part is `C.hasVolatile`'s, asked separately (`checkObjTyV`). -/
+def volObjTy : QualType → Bool
+  | .mk (.array e (.fixed n)) q _ => sliceQualsAt true q && decide (0 < n) && volObjTy e
+  | .mk (.int k) q _ => sliceQualsAt true q && intKindOk k && k != .bool
+  | _ => false
+
+/-- A type with `volatile` dropped from its qualifiers and its array
+elements' (to any depth), for `checkAlign`: a volatile object of the
+slice (`volObjTy`) is then an object type of the slice
+(`QualType.object?`). -/
+def QualType.unVol : QualType → QualType
+  | .mk (.array e n) q w => .mk (.array (QualType.unVol e) n) { q with volatile := false } w
+  | .mk t q w => .mk t { q with volatile := false } w
+
+/-- `q` is a pointer to a type with a volatile part (`C.hasVolatile`: a
+volatile object, structure or union, or an array of them). -/
+def volPointee : QualType → Bool
+  | .mk (.pointer p) _ _ => VerifiedCC.C.hasVolatile p
+  | _ => false
+
+/-- The diagnostics `checkObjTy` gives `q` with its volatile qualifiers
+removed (`QualType.unVol`), where that leaves no volatile part: appended
+to a `slice.volatile` refusal, so that a reason of the type's own (a
+`long double`, an enumerated or atomic type, a variadic function's
+pointer) is reported as well (the tracker credits it, Codex #1387 round
+4). It only adds diagnostics to a refusal. -/
+def volRestTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
+  let r := QualType.unVol q
+  if VerifiedCC.C.hasVolatile r then ok else checkObjTy loc what r floats
+
+/-- The object types of globals and designators: `checkObjTy`'s, and
+the volatile objects of the slice (`volObjTy`, with a volatile part). A
+type with a volatile part outside them is refused with `slice.volatile`,
+and with `volRestTy`'s diagnostics. -/
+def checkObjTyV (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
+  if VerifiedCC.C.hasVolatile q then
+    if volObjTy q then ok else
+      reject "slice.volatile" loc
+        s!"{what} has type '{QualType.show q}', outside the slice's volatile objects (only volatile integer types other than _Bool, __int128 and the enumerated types, not realigned by a GNU aligned attribute, and arrays of fixed, positive lengths of them)"
+      ++ volRestTy loc what q floats
+  else checkObjTy loc what q floats
 
 /-- A parameter or argument type of a function without a prototype (a
 K&R definition's parameters, an unprototyped call's arguments): a slice
@@ -1469,8 +1555,9 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
     match CType.isFnPtr src.ty, CType.isFnPtr dst.ty with
     | true, true =>
       -- Defined by C17 (6.3.2.3p8), but one of the two function types is
-      -- outside the slice (an unprototyped or qualified one, or one
-      -- whose signature holds a type outside it).
+      -- outside the slice (`CType.fnTyOut`: a qualified one, one without a
+      -- prototype that lists parameter types, or one whose signature
+      -- holds a type outside it).
       let side (what : String) (q : QualType) : Option String :=
         if CType.fnTyOut q.ty then some s!"the {what} type: {fnHeldWhy "it" q.ty}" else none
       let ws := (side "source" src).toList ++ (side "target" dst).toList
@@ -1491,7 +1578,18 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
     | _, _ =>
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
+  -- The decay of a volatile array of the slice (`volObjTy`; c-2c), to a
+  -- pointer to its element, `volatile` kept (C17 6.3.2.1p3): only for
+  -- indexing, or as a whole statement-level expression (`volDecay`,
+  -- `ExprNode.volForbidden?`).
   | .arrayDecay =>
+    if VerifiedCC.C.hasVolatile src then
+      match src with
+      | .mk (.array e (.fixed _)) _ _ =>
+        if volObjTy src && (QualType.elemV? e).isSome && QualType.sliceV? dst == (QualType.elemV? e).map .ptr then ok
+        else reject "slice.conv" loc s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
+      | _ => reject "slice.conv" loc s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
+    else
     -- The operand is a designator of array type (`checkExpr` checks it),
     -- and the result a pointer to its element: a slice type, or since
     -- aggregates PR C an array of them (`QualType.elem?`: `int a[2][3]`
@@ -1731,6 +1829,65 @@ def vlaExitRetStmtExpr : Stmt → Bool
   | .vlaExit _ (.ret (some e)) => Expr.anyNode ExprNode.isStmtExpr e
   | _ => false
 
+/-- The operands of a node (`C.kidsOf`'s, then a sequenced operator's
+others: `&&`'s and `||`'s right operand, `?:`'s arms, `,`'s right
+operand, and every argument of a builtin, evaluated or not), for
+`ExprNode.volForbidden?`. -/
+def ExprNode.volOperands (n : ExprNode) : List Expr :=
+  (VerifiedCC.C.kidsOf n).getD [] ++ match n with
+    | .logAnd _ b | .logOr _ b | .comma _ b => [b]
+    | .cond _ t e => [t, e]
+    | .builtin _ args _ _ => args.toList
+    | _ => []
+
+/-- An operand that is neither a designator with a volatile part nor a
+pointer to an object with one. -/
+def volFreeOperand (e : Expr) : Bool := !VerifiedCC.C.hasVolatile e.ty && !volPointee e.ty
+
+/-- The volatile operations outside c-2c's first flip (completeness
+limits): a compound assignment, `++` or `--` of a volatile lvalue
+(`C.VolRMW`; `Typed.node'` refuses it too), the address of an object
+with a volatile part, and any other use of an operand with a volatile
+part or of a pointer to one (#1190 (a): pointers to volatile objects
+stay refused). Only these are admitted: a designator with a volatile
+part read (`ConvKind.lvalue`), decayed (`arrayDecay`) or assigned to (the
+left operand of `assign`), and a pointer to a volatile object (a
+volatile array's decay, `volDecay`) indexed: the operand of `*` and the
+pointer operand of pointer arithmetic. A decay with no parent (an
+expression statement, a `for`'s third expression, a statement's
+controlling expression) meets no operand check; one under a cast to
+`void` or a comma is refused as their operand. -/
+def ExprNode.volForbidden? (n : ExprNode) : Option (String × String) :=
+  let use (ok : Bool) : Option (String × String) := if ok then none else
+    some ("slice.volatile", "an operand with a volatile part, or a pointer to an object with one, is outside the slice here (a volatile object is only read, assigned to or decayed, and a volatile array's decay only indexed, or used as an expression statement, a 'for' statement's third expression or a statement's controlling expression)")
+  match n with
+  | .compoundAssign _ _ l .. | .ptrCompoundAssign l .. | .incDec _ _ l .. | .ptrIncDec _ _ l _ =>
+    if l.ty.quals.volatile then
+      some ("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the slice (a volatile read-modify-write)")
+    else use ((ExprNode.volOperands n).all volFreeOperand)
+  | .addrOf e =>
+    if VerifiedCC.C.hasVolatile e.ty then
+      some ("slice.volatile", "the address of an object with a volatile part is outside the slice (pointers to volatile objects)")
+    else use (!volPointee e.ty)
+  | .conv .lvalue e .. | .conv .arrayDecay e .. => use (!volPointee e.ty)
+  | .deref p _ => use (!VerifiedCC.C.hasVolatile p.ty)
+  | .ptrAdd p i _ _ => use (!VerifiedCC.C.hasVolatile p.ty && volFreeOperand i)
+  | .assign l r => use (!volPointee l.ty && volFreeOperand r)
+  | _ => use ((ExprNode.volOperands n).all volFreeOperand)
+
+/-- **A volatile array's decay** (C17 6.3.2.1p3), or pointer arithmetic
+on one, of type `ty`: a pointer to a volatile object of the slice
+(`volObjTy`), the node through which `a[i]` and `*(a + i)` designate a
+volatile element. It is admitted for indexing (and as an expression
+statement, a `for`'s third expression or a statement's controlling
+expression, where no parent checks it) only: no object, parameter
+or result has its type (`checkObjTy`, `checkTy`), and every other use of
+it as an operand is refused (`ExprNode.volForbidden?`). -/
+def volDecay : ExprNode → QualType → Bool
+  | .conv .arrayDecay .., .mk (.pointer pq) q _ | .ptrAdd .., .mk (.pointer pq) q _ =>
+    sliceQuals q && VerifiedCC.C.hasVolatile pq && volObjTy pq
+  | _, _ => false
+
 /-- The expression forms outside the slice whatever their operands, with
 the identifier and the reason. -/
 def ExprNode.forbidden? : ExprNode → Option (String × String)
@@ -1742,10 +1899,12 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin .complex .. => some ("slice.complex", "__builtin_complex is outside the slice")
   | n@(.ptrDiff _ _ _) => if ExprNode.vmPtrDiffFixed n then
       some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
-    else none
+    else ExprNode.volForbidden? n
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
-  | .builtin .vaStart .. | .builtin .vaEnd .. | .builtin .vaCopy .. =>
-    some ("slice.expr", "the varargs builtins are outside the slice")
+  -- `va_start` and `va_end` are in the slice (varargs-defs PR 1b), on the
+  -- objects `checkVaUses` allows; `va_copy` is not (docs/C-SEMANTICS.md,
+  -- c17-167).
+  | .builtin .vaCopy .. => some ("slice.expr", "va_copy is outside the slice")
   | .builtin .vaArgPack .. | .builtin .vaArgPackLen .. =>
     some ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice")
   | .builtin .fabs .. | .builtin .sqrt .. => some ("slice.expr", "the floating builtins are outside the slice")
@@ -1805,7 +1964,7 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
     some ("slice.label-address", "the address of a label ('&&label', a GNU extension) is outside the slice")
   | n => if ExprNode.fenvAccess n then
       some ("slice.fenv", "a floating-point operation in the scope of #pragma STDC FENV_ACCESS ON is outside the slice")
-    else none
+    else ExprNode.volForbidden? n
 
 /-- The expression nodes of variable length arrays and variably modified
 types (`vlaSizeof`, `vlaBoundExpr`, the four `vmPtr*` nodes): refused
@@ -1852,7 +2011,7 @@ def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
     reject "slice.expr" loc "arithmetic on a 'void *' (a GNU extension) is outside the slice"
   | some (.ptr (.fn _ _)) =>
     reject "slice.expr" loc "arithmetic on a pointer to a function (a GNU extension) is outside the slice"
-  -- A pointer to a function type outside `Ty.fn` (unprototyped, say):
+  -- A pointer to a function type outside `Ty.fn` (variadic, say):
   -- the same extension, whatever else refuses its type.
   | _ => if CType.isFnPtr p.ty.ty then
       reject "slice.expr" loc "arithmetic on a pointer to a function (a GNU extension) is outside the slice"
@@ -2317,7 +2476,7 @@ def checkExpr (es : Array EnumInfo) : Expr → (discarded : Bool := false) → (
       match node with
       -- A string literal designates its array object (`C.Red.stringLit`;
       -- the unit's literals are checked by `checkStrings`).
-      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode es loc ty node
+      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTyV loc (ExprNode.what node) ty ++ checkNode es loc ty node
       -- Its value (the destination, a `void *`) is admitted only where it is
       -- discarded: an intake policy (the lowering gives it, as `Red.memcpy`
       -- does), kept from before `void *` was a slice type.
@@ -2326,7 +2485,7 @@ def checkExpr (es : Array EnumInfo) : Expr → (discarded : Bool := false) → (
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.slice? ty).isSome then checkNode es loc ty node
+        if isVoidTy ty || (QualType.slice? ty).isSome || volDecay node ty then checkNode es loc ty node
         -- A structure assignment, only where its value is discarded; its
         -- operands are `checkNode`'s.
         else if isAggAssign ty node then
@@ -2343,13 +2502,13 @@ def checkExpr (es : Array EnumInfo) : Expr → (discarded : Bool := false) → (
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ | .stringLit _ =>
-        checkObjTy loc (ExprNode.what node) ty true ++ checkNode es loc ty node true
+        checkObjTyV loc (ExprNode.what node) ty true ++ checkNode es loc ty node true
       | .builtin .memcpy .. =>
         if discarded then checkNode es loc ty node true else
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.slice? ty).isSome || (QualType.flt? ty).isSome then checkNode es loc ty node true
+        if isVoidTy ty || (QualType.slice? ty).isSome || (QualType.flt? ty).isSome || volDecay node ty then checkNode es loc ty node true
         else if isAggAssign ty node then
           (if discarded then checkNode es loc ty node true else reject "slice.expr" loc aggValueMsg)
         else checkTy loc (ExprNode.what node) ty true ++ refusedOpWhy loc ty node
@@ -2555,6 +2714,10 @@ def checkMemcpyPtr (es : Array EnumInfo) (loc : SrcPos) : Expr → (floats : Boo
   | .mk (.conv .pointerToPointer e cast _ _) ty _ _, fl =>
     if (QualType.slice? e.ty).any Ty.isFnPtr || CType.isFnPtr e.ty.ty then
       reject "slice.conv" loc s!"a __builtin_memcpy operand converted from a pointer to a function to '{QualType.show ty}' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4{if cast then "" else "; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1"}; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
+    -- Not of or to a pointer to a volatile object (#1190 (a), c-2c;
+    -- `Typed.node'`'s `pointerToPointer` arm).
+    else if volPointee e.ty || volPointee ty then
+      reject "slice.volatile" loc "a __builtin_memcpy operand that is, or is converted to, a pointer to a volatile object is outside the slice (pointers to volatile objects)"
     else if isVoidPtrTy ty then checkExpr es e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
@@ -2661,7 +2824,8 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
     reject "slice.asm-shared" loc s!"a call through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   -- A call through a pointer to a function (fn-ptr F3a, C17 6.5.2.2p1):
   -- `fp(x)`, `ops[i](a, b)`, `(*fp)(x)`. Its type is the pointee's, which
-  -- is prototyped (`Ty.fn`), with at most `maxCallArgs` (22) named
+  -- is prototyped, or since fn-ptr F3e without a prototype (`Ty.fn`), with
+  -- at most `maxCallArgs` (22) named
   -- parameters in all, whatever their classes. Since fn-ptr F3c its
   -- parameters and result may be `float` or `double` (`sigPart?`),
   -- checked at the flag (`checkFunType`), at most `maxSseArgs` (8) of the
@@ -2671,7 +2835,10 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
   -- fn-ptr F3d the type may be variadic: its trailing arguments are
   -- checked as a direct variadic call's, at most `maxCallArgs` INTEGER
   -- and `maxSseArgs` SSE arguments of the call type counted apart
-  -- (`checkVaArgs`, which names "a pointer to a variadic function").
+  -- (`checkVaArgs`, which names "a pointer to a variadic function"). A
+  -- type without a prototype (fn-ptr F3e, `pp->procedure(pp->arg)`
+  -- through `void (*)()`) lists no parameters; its arguments are
+  -- `unprotoCallOk`'s.
   | _ =>
     match QualType.slice? fn.ty with
     | some (.ptr (.fn _ _)) => checkFunType loc "the called function" fty floats ++
@@ -3559,8 +3726,15 @@ at least 16 bytes, 16 (which GCC gives such arrays, and so does the
 frontend, System V AMD64 ABI §3.1.2): no `_Alignas` or `aligned` beyond
 it. A structure or union, or an array of them, has an alignment of at
 most 16 (its table entry's, or an `_Alignas` up to 16: the alignment of
-the stack frame, which the lowering's slots keep). -/
+the stack frame, which the lowering's slots keep). A type with a
+volatile part is checked with `volatile` dropped (`QualType.unVol`), so
+a volatile object of the slice (`volObjTy`) is checked as the object
+type it then is: a GNU `aligned` below its element's alignment removes
+the alignment `C.accessOf` needs, so its accesses can be misaligned in
+the semantics, where GCC honours it; one above what the slice allows
+(`_Alignas(32)`, C17 6.7.5p6) is refused as for an ordinary object. -/
 def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) (floats : Bool := false) : Result :=
+  let q := if VerifiedCC.C.hasVolatile q then QualType.unVol q else q
   match QualType.object? q with
   | some (t, n) =>
     if align == t.size || (n > 1 && t.size * n ≥ 16 && align == 16) then ok else
@@ -3731,7 +3905,7 @@ end
 
 def checkGlobal (es : Array EnumInfo) (g : GlobalVar) (floats : Bool := false) : Result :=
   let what := s!"the global '{g.name}'"
-  checkObjTy g.loc what g.type floats ++ checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
+  checkObjTyV g.loc what g.type floats ++ checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
   (if g.threadLocal then
     reject "slice.global" g.loc s!"{what} is thread-local; thread-local storage is a later slice" else ok) ++
   -- A common symbol (GCC's `common` attribute): the semantics merges the
@@ -3804,7 +3978,13 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   (match v.asmRegister with
     | some r => reject "slice.asm" v.loc s!"{what} is an explicit register variable (register {r}), outside the slice"
     | none => ok) ++
-  checkObjTy v.loc what v.type floats ++ checkAlign v.loc what v.type v.align floats
+  -- An automatic object or parameter with a volatile part: a completeness
+  -- limit of c-2c's first flip (volatile part (c); a static local is a
+  -- global, `checkGlobal`).
+  (if VerifiedCC.C.hasVolatile v.type then
+    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show v.type}', with a volatile part: automatic volatile objects and volatile parameters are outside the slice (only an object of static storage duration with a volatile part can be in it, subject to the checks of its type, alignment and declaration)"
+    ++ volRestTy v.loc what v.type floats
+   else checkObjTy v.loc what v.type floats) ++ checkAlign v.loc what v.type v.align floats
 
 /-- **`_Noreturn` functions** (C17 6.7.4p8; GNU's `noreturn` attribute,
 which the frontend merges into `FunctionDecl.noreturn` over a unit's
@@ -3844,7 +4024,7 @@ def checkNoreturn (p : Program) (f : FunctionDecl) : Result :=
 the unit does not define (`T f();`, C17 6.7.6.3p14): no parameter list
 and not variadic, of a result type the slice takes (`checkFunType`) that
 is an integer or real floating type, or `void`. `unprotoCallOk` asks
-its calls to be direct and to pass no argument, so the call is lowered
+a direct call by its name to pass no argument, so the call is lowered
 at `T (void)`, the signature of its call type (`callType`). For such a
 call, C17 6.5.2.2p6 asks the definition, in another unit or the
 environment, to have no parameter and no ellipsis (a prototype ending
@@ -3853,10 +4033,11 @@ the call's; C checks both (`C.CallStep.internal`'s `C.ArgsOK` and
 `Linked.CompatTy`, `C.ExtTypeOK`). No exception of 6.5.2.2p6 applies to
 a call with no argument. The result names no structure or union, so no
 call reads one through another unit's tables (docs/C-SEMANTICS.md, *The
-home of an external definition is a unit of the program*). An evaluated
-expression that keeps the function's address, as a pointer to its type
-without a prototype, is refused by the pointer-type checks
-(`slice.type`, tests/intake/reject/unproto-addr.c). -/
+home of an external definition is a unit of the program*). Its address,
+taken anywhere but as a direct callee, is refused (`unprotoDeclAddr`,
+`slice.function`, tests/intake/reject/unproto-addr.c): a pointer to its
+type without a prototype is a slice type since fn-ptr F3e, but the
+declaration gives no parameter information for a call through it. -/
 def unprotoDeclOk (t : FunType) : Bool :=
   t.params.isEmpty && !t.variadic &&
     match t.ret.ty with
@@ -4321,16 +4502,53 @@ def checkCompObj (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (wh
       s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
+/-- An argument type a call without a prototype through a pointer to a
+function passes (fn-ptr F3e, `unprotoIndirectOk`): a pointer to an
+object type or to `void`, not to a function. -/
+def unprotoPtrArg (q : QualType) : Bool :=
+  match q.ty with
+  | .pointer (.mk (.function _) _ _) => false
+  | .pointer _ => true
+  | _ => false
+
+/-- **A call without a prototype through a pointer to a function**
+(fn-ptr F3e): through a type that is not variadic and lists no
+parameters (C17 6.7.6.3p14), with at most `maxCallArgs` arguments, each
+a pointer to an object type or to `void` (`unprotoPtrArg`; their types
+need no promotion, 6.5.2.2p6). C makes the call undefined unless it
+reaches a definition, or the environment's function, whose type is
+compatible with the call's (6.5.2.2p9) and whose parameters the
+arguments agree with (6.5.2.2p6, `C.ArgsOK`): as many of them, each of a
+compatible type, or, for a definition whose type has no prototype
+(C17's rule: its type after composition with a visible declaration,
+6.2.7p3-p4), a pointer to a character type or `void` for another
+(`C.ArgExc`). The model applies the exception by its `knr` flag: for a
+definition of a unit, an old-style body (the intake refuses a K&R
+definition whose merged type has a prototype, so the two agree on what
+it admits); for the environment's, `C.ExtCallOK` applies it when the
+contract gives the type and says the definition is old-style, and
+whenever the contract gives no type, whatever `knr` the first call
+recorded (docs/C-SEMANTICS.md c17-46). Each such parameter
+is a pointer to an object type or to `void`, so the call's signature
+(`callType`, the arguments' types) is the definition's. An integer
+argument is refused (a completeness limit): for an old-style
+definition 6.5.2.2p6 also defines an `int` argument for an `unsigned
+int` parameter, and the reverse, at a value both represent, which the
+lowered signatures, which record signedness, would tell apart. -/
+def unprotoIndirectOk (fty : FunType) (args : Array Expr) : Bool :=
+  !fty.variadic && fty.params.isEmpty && decide (args.size ≤ maxCallArgs) && args.all (fun a => unprotoPtrArg a.ty)
+
 /-- **A call without a prototype** (C17 6.5.2.2p6, for a call whose
 expression type has none): a call through a function type that is not
 prototyped, or of a function whose type is not (a K&R definition, or
 `T f() { ... }`). The two are different conditions: a call through a
 prototype, `int (*)(int)` pointing to `int f(x) int x;`, converts its
 arguments by the prototype (6.5.2.2p7) and must be compatible with the
-definition (p9); this check refuses it when the caller's unit has the
-unprototyped declaration or pointer type (a caller whose unit declares
-`int f(int);` may call another unit's `int f(x) int x;` through a
-pointer, `call_sig_old`). A call without a prototype must be direct:
+definition (p9); this check does not ask anything of it (a call
+through `int (*)(int)` pointing to the unit's own `int f(x) int x;`
+passes, and so does one in another unit declaring `int f(int);`,
+`call_sig_old`). A call without a prototype is either direct or
+through a pointer. A direct call, by the function's C name, is
 of a function the unit only declares, without a prototype
 (`unprotoDeclOk`, which `checkFunction` asks of such a declaration),
 passing no argument, through a type without one, lowered at `T
@@ -4362,12 +4580,14 @@ only by an exception of 6.5.2.2p6 (a signed argument for the
 corresponding unsigned parameter, or the reverse, its value
 representable in both; two pointers, each to a character type or to
 `void`, qualified or not, as `char *` for `unsigned char *` or for
-`void *`) is refused, and so is such a call that is not direct
-(`Typed.calleeCompat` asks every call of the slice to be). The call's
-type is also compatible with the callee's declared type (`C.funCompat`,
-as `Typed.calleeCompat` asks), and, without a prototype, has no
-parameter list (as the frontend gives it, docs/AST.md). A call through
-a prototype of a function declared with one is not checked here.
+`void *`) is refused. A direct call's type is also compatible with
+the callee's declared type (`C.funCompat`, as `Typed.calleeCompat`
+asks), and, without a prototype, has no parameter list (as the frontend
+gives it, docs/AST.md). A call through a pointer to a function type
+without a prototype, which is not direct, is checked by
+`unprotoIndirectOk` instead, with no reference to the unit's functions
+(fn-ptr F3e). A call through a prototype of a function declared with one is
+not checked here.
 -/
 def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : Array Expr) : Bool :=
   match fn with
@@ -4380,19 +4600,27 @@ def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : 
       | some b => C.funCompat (defType d b) (callType fty args)
       | none => !fty.prototyped && args.isEmpty
     | none => fty.prototyped
-  | _ => fty.prototyped
+  | _ => fty.prototyped || unprotoIndirectOk fty args
 
 /-- The refusal of `checkUnprotoCall` for a call without a prototype
 whose callee is not a named function (through a pointer to a function
-type without one): `checkCallee` refuses every such call too, as not
-direct, so the software tracker credits it to calls through function
-pointers, not to the unprototyped functions. -/
+type without one, fn-ptr F3e) that `unprotoIndirectOk` does not take:
+the tracker credits it to function pointers. -/
 def unprotoIndirectMsg : String :=
-  "a call without a prototype through a pointer to a function type (not a direct call of a named function) is outside the slice"
+  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void: an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
 
-/-- The general refusal of `checkUnprotoCall`. -/
+/-- The refusal of a call without a prototype through a pointer that
+`unprotoIndirectOk` takes but for its number of arguments: the bound on
+the arguments a call passes, which `Bounds` refuses too (`bounds.params`),
+not fn-ptr F3e's restriction on their types. -/
+def unprotoIndirectCountMsg (n : Nat) : String :=
+  s!"a call without a prototype through a pointer to a function type that passes {n} arguments, more than the {maxCallArgs} a call passes (6 in registers, up to 16 on the stack), is outside the slice"
+
+/-- The refusal of `checkUnprotoCall` for a direct call: the call names
+the function, so the rules for a call through a pointer
+(`unprotoIndirectMsg`) do not apply to it. -/
 def unprotoMsg : String :=
-  "a call without a prototype (of a function declared without one, or through a type without one) is outside the slice unless it is a direct call, by the function's own C name, either of a definition of the unit whose parameters its arguments match in number and type, or with no arguments of a function the unit only declares"
+  "this direct call without a prototype is outside the slice: a direct call without a prototype, by the function's own C name, is in the slice only of a definition of the unit whose parameters its arguments match in number and type, or with no arguments of a function the unit only declares"
 
 /-- The refusal of a call without a prototype that `unprotoCallOk`
 does not take, naming the merged-prototype restriction when that is the
@@ -4413,7 +4641,10 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
       -- A call through another C name of an `__asm__`-labelled symbol
       -- (`checkCallee`'s `slice.asm-shared`) is still direct.
       | .mk (.conv .functionDecay (.mk (.var (.global _ (some _))) _ _ _) _ _ _) _ _ _ => unprotoMsg
-      | _ => unprotoIndirectMsg)
+      | _ =>
+        if !fty.variadic && fty.params.isEmpty && args.all (fun a => unprotoPtrArg a.ty) then
+          unprotoIndirectCountMsg args.size
+        else unprotoIndirectMsg)
 
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
 `p += i`): if it points to a structure or union, the structure or union
@@ -4441,6 +4672,30 @@ source of equal alignment. Through `void *` (unchecked, `fromVoidPtr`)
 a member access checks only the member's alignment (`c17-4`), so that
 spelling is more defined. -/
 
+/-- **The address of a function the unit only declares without a
+prototype** (`T f();`, `unprotoDeclOk`, #1349), taken anywhere but as
+the callee of a direct call (`compNode`): refused. Its type gives no
+parameter information (C17 6.7.6.3p14), and a call through the address
+may pass arguments (fn-ptr F3e admits `T (*)()`), which the image
+check's contract for the declaration (`ImageCheck.protosOf`, arity 0)
+and the binding of the environment's definition at a first call
+(`C.ExtDefAgrees`) do not follow: with only `void ping();` declared,
+`void (*gp)() = ping; gp(&x)` is defined for a foreign `void ping(int *)`.
+A completeness limit; declare a prototype to take the address. -/
+def unprotoDeclAddr (fs : Array FunctionDecl) (loc : SrcPos) (f : String) : Result :=
+  match fs.toList.find? (·.symbol == f) with
+  | some d =>
+    if !d.type.prototyped && d.body.isNone then
+      reject "slice.function" loc
+        s!"the address of '{d.name}', a function the unit declares without a prototype and does not define, is outside the slice: such a declaration is in the slice only for direct calls with no arguments; declare a prototype to take its address"
+    else ok
+  | none => ok
+
+/-- The function a decay or `&` names, as `unprotoDeclAddr` checks it. -/
+def fnAddrName? : Expr → Option String
+  | .mk (.var (.global f none)) _ _ _ => some f
+  | _ => none
+
 mutual
 /-- The composite-layout checks of an expression: its member accesses
 (`checkMember`) and its pointer arithmetic on structures and unions
@@ -4454,7 +4709,11 @@ def compNode (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDe
   | .member e c i => checkMember cs es loc c i ++ compExpr cs es fs e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. => ok
-  | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .bitField e _ _
+  -- The address of a function declared without a prototype and not
+  -- defined (`unprotoDeclAddr`), by decay or `&`, outside a direct call.
+  | .conv .functionDecay e _ _ _ | .addrOf e =>
+      (match fnAddrName? e with | some f => unprotoDeclAddr fs loc f | none => ok) ++ compExpr cs es fs e
+  | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .bitField e _ _
   | .incDec _ _ e _ _ _ | .vaArg e => compExpr cs es fs e
   | .ptrIncDec _ _ e _ => checkPtrComp cs es loc e ++ compExpr cs es fs e
   | .ptrAdd a b _ _ | .ptrDiff a b _ | .ptrCompoundAssign a b _ _ =>
@@ -4464,7 +4723,10 @@ def compNode (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDe
       compExpr cs es fs a ++ compExpr cs es fs b
   | .assign a b => checkAggAssign cs es loc a ++ compExpr cs es fs a ++ compExpr cs es fs b
   | .cond c a b => compExpr cs es fs c ++ compExpr cs es fs a ++ compExpr cs es fs b
-  | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++ compExpr cs es fs fn ++ compArgs cs es fs args
+  -- A direct call's callee is a decay of the named function, not its
+  -- address taken (`unprotoDeclAddr`).
+  | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++
+      (if calleeDirect fn then ok else compExpr cs es fs fn) ++ compArgs cs es fs args
   | .builtin _ args _ _ => compArgs cs es fs args
   -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands,
   -- a bound, a canonical size, a stride, which only they may reach.
@@ -4552,7 +4814,7 @@ asks see its branch below (`C.subobject`, `initFits`, `rowsOnPath`,
 branch, `checkObjTy` and `checkCompObj`). `rowsOnPath` is a restriction of the intake that
 `Typed.initStep` does not ask. For typing see `Typed.initStep` (for the
 zero case's volatility check, with `C.hasVolatile`). -/
-def compInitStep (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
+def compInitStepNV (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   | .store path v, fl =>
     (if rowsOnPath cs ty path.toList then
       reject "slice.init" v.loc "an initialiser of an array of arrays is outside the slice" else
@@ -4578,6 +4840,31 @@ def compInitStep (cs : Array Composite) (es : Array EnumInfo) (fs : Array Functi
         else if initFits cs es ty off sty && strArrOk cs ty path sty units count then ok else
         reject "slice.init" loc (strWhy cs es ty path off sty units count)
     | none => reject "slice.init" loc "an initialiser of this subobject is outside the slice"
+
+
+/-- An initialisation step of a local of type `ty`: `compInitStepNV`, or
+the refusal of an initialiser of an object with a volatile part. -/
+def compInitStep (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
+  -- The initialisation of an automatic object with a volatile part, any
+  -- step, is refused here as well as by `checkLocal` (a completeness limit
+  -- of c-2c's first flip). For a volatile scalar or array of scalars, the
+  -- profile makes its initialisation's stores volatile accesses (what an
+  -- access is is implementation-defined, C17 6.7.3p8, N1570's p7); a
+  -- structure or union's members do not inherit the qualifier in the
+  -- model yet (C-SEMANTICS, the inherited-qualifier entry), and are
+  -- refused here all the same. So `compInitStepNV`'s `.store` exemption is only for a type
+  -- with no volatile part that `checkObjTy` refuses: the one caller,
+  -- `compStmt`'s `.init`, initialises a local, whose type `checkLocal`
+  -- checks.
+  | st, fl =>
+    if VerifiedCC.C.hasVolatile ty then
+      reject "slice.volatile" (match st with | .store _ v => v.loc | _ => loc)
+        s!"an initialiser of an automatic object of type '{QualType.show ty}' (with a volatile part) is outside the slice"
+      -- The step's diagnostics for the type without its volatile
+      -- qualifiers, as `volRestTy`'s: only added to the refusal.
+      ++ (let r := QualType.unVol ty
+          if VerifiedCC.C.hasVolatile r then ok else compInitStepNV cs es fs loc r st fl)
+    else compInitStepNV cs es fs loc ty st fl
 
 mutual
 /-- The member accesses and initialisations of a statement of a function
@@ -6005,18 +6292,39 @@ def compDesc (cs : Array Composite) (c : Nat) : String :=
     name ++ at_
   | none => "a structure or union"
 
+/-- The function type a call through a pointer to a function type
+without a prototype is made at (`callType`: its arguments' types), when
+it names an entry satisfying `bad`, as the type of a pointer to it, with
+the call's position. The callee's type has no parameter types to
+inspect, and without this the definition the call reaches, entered at
+its own parameter types (`defType`), with which C's check makes the
+arguments agree (`C.ArgsOK`), could be one naming an entry's twin, as
+for a call through a converted pointer. A direct call is
+checked at the callee's declaration (`twinHits`, `calleeDirect`). -/
+def callTwin? (bad : Nat → Bool) (loc : SrcPos) : ExprNode → Option (SrcPos × String × QualType)
+  | .call f args fty _ =>
+    if fty.prototyped || calleeDirect f then none else
+    let q : QualType := .mk (.pointer (.mk (.function (callType fty args)) {} none)) {} none
+    (QualType.fnTwin? bad false q).map fun _ =>
+      (loc, "the function type that a call through a pointer to a function type without a prototype is checked at, from its arguments' types, taken as a pointer,", q)
+  | _ => none
+
 mutual
 /-- The first subexpression whose type holds a function type naming an
-entry satisfying `bad` (`QualType.fnTwin?`), with its position and type;
-not a direct call's callee (`calleeDirect`), whose type is the
-declaration's. Compound literals and statement expressions are refused
-by `checkExpr`. -/
-def Expr.twin? (bad : Nat → Bool) : Expr → Option (SrcPos × QualType)
+entry satisfying `bad` (`QualType.fnTwin?`), with its position and type,
+or, for a call through a pointer to a function type without a
+prototype, whose arguments' types name one (`callTwin?`); not a direct
+call's callee (`calleeDirect`), whose type is the declaration's.
+Compound literals, and statement expressions in expression position, are
+refused by `checkExpr`; a statement expression in statement position
+(`Stmt.voidStmtExpr?`), which `checkStmt` admits, is not walked by
+`twinStmt` (issue #1383). -/
+def Expr.twin? (bad : Nat → Bool) : Expr → Option (SrcPos × String × QualType)
   | .mk n ty _ loc =>
-    ((QualType.fnTwin? bad false ty).map fun _ => (loc, ty)) <|> ExprNode.twin? bad n
+    ((QualType.fnTwin? bad false ty).map fun _ => (loc, "an expression", ty)) <|> callTwin? bad loc n <|> ExprNode.twin? bad n
   termination_by structural x => x
 
-def ExprNode.twin? (bad : Nat → Bool) : ExprNode → Option (SrcPos × QualType)
+def ExprNode.twin? (bad : Nat → Bool) : ExprNode → Option (SrcPos × String × QualType)
   | .call f args _ _ => (if calleeDirect f then none else Expr.twin? bad f) <|> Expr.listTwin? bad args.toList
   | .builtin _ args _ _ => Expr.listTwin? bad args.toList
   | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
@@ -6035,7 +6343,7 @@ def ExprNode.twin? (bad : Nat → Bool) : ExprNode → Option (SrcPos × QualTyp
   | .labelAddr .. => none
   termination_by structural x => x
 
-def Expr.listTwin? (bad : Nat → Bool) : List Expr → Option (SrcPos × QualType)
+def Expr.listTwin? (bad : Nat → Bool) : List Expr → Option (SrcPos × String × QualType)
   | [] => none
   | e :: es => Expr.twin? bad e <|> Expr.listTwin? bad es
   termination_by structural x => x
@@ -6060,7 +6368,7 @@ def siteHit (bad : Nat → Bool) (loc : SrcPos) (what : String) (q : QualType) :
 subexpression. -/
 def twinFull (bad : Nat → Bool) (e : Expr) : Array TwinHit :=
   match Expr.twin? bad e with
-  | some (loc, q) => siteHit bad loc "an expression" q
+  | some (loc, what, q) => siteHit bad loc what q
   | none => #[]
 
 mutual
@@ -6132,7 +6440,7 @@ def twinReject (cs : Array Composite) (h : TwinHit) : Result :=
     | some (_, j) => compDesc cs j
     | none => "another entry"
   reject "slice.fnptr-twin" h.loc
-    s!"{h.what} has type '{QualType.show h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names, offsets and bit-field layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
+    s!"{h.what} has type '{QualType.show h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names, offsets and bit-field layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two, or a call without a prototype passing an argument whose type names one to a definition taking the other (C17 6.5.2.2p6), may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
 
 /-- **The twin refusal of a unit** (`slice.fnptr-twin`, in `checkD72`):
 each site naming a twinned entry (`twinHits`, `twinned`), refused.
@@ -6143,11 +6451,69 @@ def checkTwins (p : Program) (used : String → Bool) : Result :=
   if !tw.any id then ok else
   (twinHits (tw.getD · false) p used).foldl (fun acc h => acc ++ twinReject cs h) ok
 
+mutual
+/-- Whether each function type a type holds has a prototype, in order,
+through pointers, arrays, atomic types and signatures (not through
+structure or union members): two compatible types (C17 6.7.6.3p15) have
+the same list exactly when they agree, at every nested function type, in
+having a prototype. -/
+def CType.protoShape : CType → List Bool
+  | .pointer q | .array q _ => QualType.protoShape q
+  | .atomic b _ _ => CType.protoShape b
+  | .function f => FunType.protoShape f
+  | _ => []
+  termination_by structural t => t
+
+def QualType.protoShape : QualType → List Bool
+  | .mk t _ _ => CType.protoShape t
+  termination_by structural q => q
+
+def FunType.protoShape : FunType → List Bool
+  | .mk r ps _ p => p :: (QualType.protoShape r ++ paramsProtoShape ps)
+  termination_by structural f => f
+
+def paramsProtoShape : List QualType → List Bool
+  | [] => []
+  | q :: qs => QualType.protoShape q ++ paramsProtoShape qs
+  termination_by structural qs => qs
+end
+
+/-- **A definition whose type may differ from its composite type**
+(decision 72, fn-ptr F3e): the semantics checks a call (C17 6.5.2.2p9)
+against the function's type as the frontend merges it over all its
+declarations, while C checks it against the type the function is defined
+with, the composite of the declarations visible there (6.2.7p3-p4).
+Compatibility is not transitive across a function type without a
+prototype (`void (**)()` is compatible with `void (**)(void)` and with
+`void (**)(int)`, which are not compatible with each other), so a call
+through `void (*)(void (**)(int))` to `static void f(void (**p)()) { }`,
+later declared `static void f(void (**p)(void));`, is defined in C and
+goes wrong in the semantics. Refused as a conservative test: a
+prototyped definition whose parameter's declared type differs from the
+merged type's parameter in having a prototype at a nested function type
+(`protoShape`), and a definition with another declaration whose result
+holds a pointer to a function (the result as defined is not recorded). -/
+def checkRedeclShape (f : FunctionDecl) : Result :=
+  match f.body with
+  | none => ok
+  | some b =>
+    (if f.type.prototyped && !(b.params.toList.zip f.type.params).all (fun (pa, q) =>
+        QualType.protoShape pa.var.type == QualType.protoShape q) then
+      reject "slice.function" f.loc
+        s!"a parameter of the function '{f.name}' is declared with a type whose nested function types differ in having a prototype from those of the function's composite type (C17 6.2.7p3): a call compatible with the type the function is defined with (6.5.2.2p9) may be incompatible with the composite of its other declarations, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, fn-ptr F3e)"
+     else ok) ++
+    (if CType.fnPtrHeld f.type.ret.ty && f.declLocs.size > 1 then
+      reject "slice.function" f.loc
+        s!"the function '{f.name}' returns a type holding a pointer to a function and has a declaration besides its definition: the type it is defined with may differ from its composite type in having a prototype at a nested function type (C17 6.2.7p3-p4), and a call compatible with the former (6.5.2.2p9) may be incompatible with the latter, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, fn-ptr F3e)"
+     else ok)
+
 /-- **The decision-72 refusals** of a unit (`checkD72` in `check`): those
 of the function definitions' bodies (`d72Stmt`), and of the address
 constants of the static initialisers of the objects the unit defines, or
 declares and uses (`d72Expr`: `unsigned char *q = &g.b[0];` at file
-scope), and the twin refusal (`checkTwins`, `slice.fnptr-twin`). -/
+scope), the refusal of a definition whose type may differ from its
+composite type (`checkRedeclShape`), and the twin refusal (`checkTwins`,
+`slice.fnptr-twin`). -/
 def checkD72 (p : Program) (used : String → Bool) : Result :=
   p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
@@ -6159,6 +6525,7 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     match f.body with
     | some b => acc ++ d72Stmt p.composites p.enums (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok ++
+  p.functions.toList.foldl (fun acc f => acc ++ checkRedeclShape f) ok ++
   checkTwins p used
 
 /-- **No incomplete entry with members**: in the table the frontend saves
@@ -6313,6 +6680,29 @@ def fenvPragmas : Bool → Program → Result
           "#pragma STDC FENV_ACCESS with floating types is outside the slice"
       else acc) ok
 
+/-- **A prototyped definition's parameters have its type's slice types**
+(fn-ptr F3e): each parameter's declared type has the slice type, and the
+floating type, of the corresponding parameter of the function's type
+(the composite of its declarations, C17 6.2.7p3), as the definition is
+typed (`Typed.func`, at `defType`). The two are compatible (6.7.6.3p15),
+and compatible types of the slice's signatures agree on their slice
+types but for a function type without a prototype against one with
+(`void g(void (*)(int)); void g(void (*cb)()) { ... }`), whose slice
+types differ: such a definition is refused (a completeness limit). A
+parameter whose declared type is neither a slice type nor a floating one
+(`volatile int`, an over-aligned typedef) is refused for that type by the
+parameter's own checks, and not here as well; so is one whose function
+type's parameter is neither (`void f(A *); void f(int *p) { }` with `A`
+an over-aligned `int`), by the function type's checks. -/
+def checkProtoParams (f : FunctionDecl) (b : FunctionBody) : Result :=
+  if !f.type.prototyped then ok
+  else if (b.params.toList.zip f.type.params).all (fun (pa, q) =>
+      (QualType.slice? pa.var.type == QualType.slice? q && decide (QualType.flt? pa.var.type = QualType.flt? q)) ||
+        ((QualType.slice? pa.var.type).isNone && (QualType.flt? pa.var.type).isNone) ||
+        ((QualType.slice? q).isNone && (QualType.flt? q).isNone)) then ok
+  else reject "slice.function" f.loc
+    s!"a parameter of the function '{f.name}' is declared with a type whose function types differ in having a prototype from those of the function's type (compatible, C17 6.7.6.3p15, but with different slice types), outside the slice (fn-ptr F3e)"
+
 /-- **A definition outside the ABI relation's domain** (decision 50,
 docs/design/ABI-MATCH.md, section 4): a function the unit defines whose
 type or parameters `C.DefCovered` does not cover. The environment may
@@ -6339,14 +6729,196 @@ the no-target violation, and only the units' calls (`C.CallStep.internalVa`)
 enter it; its named parameters must still be covered, as a covered
 definition's are (varargs-defs PR 1a). -/
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
+  (match f.body with | some b => checkProtoParams f b | none => ok) ++
   match f.body with
   | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums (namedType f.type) b then ok else
       reject "slice.abi" f.loc
         s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice"
   | none => ok
 
+/-! ### The objects `va_start` and `va_end` name (varargs-defs PR 1b)
+
+Both checks are on the elaborated tree, not the source syntax. In it,
+`va_start(ap, parmN)` and `va_end(ap)` are in the slice when the builtin
+is the whole expression of an expression statement, not inside a
+statement expression or compound literal, and its one operand (the
+frontend drops `parmN`) is the decay of an automatic `va_list` object of
+the function itself, neither `const` nor `volatile`, named directly. So
+source forms that elaborate to that are admitted: a `va_start` in a
+`for` initialiser, GNU `return va_end(ap);` in a `void` function, and a
+`_Generic` selection's chosen association (C17 6.5.1.1p3). Both are
+completeness limits. The semantics and the IR take the builtins on any
+pointer to a `va_list` structure (`Red.vaStart`, `Red.vaEnd`), but the
+compiler admits only this form, so `va_end(ap + 0)` is refused here.
+The object is otherwise used as any object is. Its cursor state is its
+24 bytes, which `va_end` keeps (docs/C-SEMANTICS.md, anchor
+`c17-1378-1`); `va_start` and `va_copy` also set the mark
+`Mem.vaLive`, which only `va_end` reads, so two lists with the same
+bytes can differ in whether `va_end` steps. -/
+
+/-- A `va_start` or `va_end` node. -/
+def ExprNode.isVaSE : ExprNode → Bool
+  | .builtin .vaStart .. | .builtin .vaEnd .. => true
+  | _ => false
+
+/-- The expression is a `va_start` or `va_end`. -/
+def Expr.isVaSE : Expr → Bool
+  | .mk n _ _ _ => ExprNode.isVaSE n
+
+/-- The type of an object `va_start` and `va_end` may name: the built-in
+`__builtin_va_list`, an array of one `__va_list_tag` (composite 0,
+`C.isVaListParam`), neither `const` nor `volatile` (a qualifier of the
+array is its element's, C17 6.7.3p10; both places are asked). -/
+def vaListObjTy (cs : Array Composite) : QualType → Bool
+  | .mk (.array el (.fixed 1)) q _ => !q.const && !q.volatile && !el.quals.const && !el.quals.volatile &&
+      C.isVaListParam cs (.pointer el)
+  | _ => false
+
+/-- The operand names the automatic `va_list` object `x`
+(`vaListObjTy`), decayed: the form of `va_start`'s and `va_end`'s `ap`. -/
+def Expr.vaObj? (cs : Array Composite) : Expr → Option String
+  | .mk (.conv .arrayDecay (.mk (.var (.local x)) q _ _) _ _ _) _ _ _ => if vaListObjTy cs q then some x else none
+  | _ => none
+
+/-- The node is a `va_start` or `va_end` with other than one operand
+naming an object of the restricted form (`Expr.vaObj?`). -/
+def ExprNode.vaBadOperand (cs : Array Composite) (n : ExprNode) : Bool :=
+  ExprNode.isVaSE n && !(match n with
+    | .builtin _ ⟨[e]⟩ _ _ => (Expr.vaObj? cs e).isSome
+    | _ => false)
+
+/-- `Slice.checkVaUses`'s placement message. -/
+def vaPlaceMsg : String :=
+  "a va_start or va_end other than as an expression statement of its own is outside the slice"
+
+/-- `Slice.checkVaUses`'s operand message. -/
+def vaOperandMsg : String :=
+  "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice"
+
+mutual
+/-- The restriction on `va_start` and `va_end` over an expression
+(`root`: the whole of an expression statement), one diagnostic per
+offending builtin, at the builtin's location: one other than at the
+root is misplaced, and otherwise one whose operand is not of the
+restricted form (`ExprNode.vaBadOperand`) is refused for it. Every
+builtin inside a statement expression or a compound literal's
+initialiser is misplaced, the statement expression's own statements
+included (`vaStmt`); any refusal of the enclosing construct itself is
+another check's, at its location. -/
+def vaExpr (cs : Array Composite) (root : Bool) : Expr → Result
+  | .mk node _ _ loc => vaNode cs root loc node
+
+def vaNode (cs : Array Composite) (root : Bool) (loc : SrcPos) : ExprNode → Result
+  | .builtin b args nm fe =>
+      (if ExprNode.isVaSE (.builtin b args nm fe) && !root then reject "slice.expr" loc vaPlaceMsg
+       else if ExprNode.vaBadOperand cs (.builtin b args nm fe) then reject "slice.expr" loc vaOperandMsg
+       else ok) ++
+      vaArgs cs args
+  | .stmtExpr _ body v => vaStmts cs body ++ vaOpt cs v
+  | .compoundLit _ steps => vaSteps cs steps
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => ok
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ _ => vaExpr cs false e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b => vaExpr cs false a ++ vaExpr cs false b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ => vaExpr cs false a ++ vaExpr cs false b ++ vaExpr cs false c
+  | .call f args _ _ => vaExpr cs false f ++ vaArgs cs args
+
+def vaArgs (cs : Array Composite) : Array Expr → Result
+  | ⟨es⟩ => vaList cs es
+
+def vaList (cs : Array Composite) : List Expr → Result
+  | [] => ok
+  | e :: es => vaExpr cs false e ++ vaList cs es
+
+def vaOpt (cs : Array Composite) : Option Expr → Result
+  | none => ok
+  | some e => vaExpr cs false e
+
+def vaSteps (cs : Array Composite) : Array InitStep → Result
+  | ⟨st⟩ => vaStepList cs st
+
+def vaStepList (cs : Array Composite) : List InitStep → Result
+  | [] => ok
+  | .store _ e :: st => vaExpr cs false e ++ vaStepList cs st
+  | _ :: st => vaStepList cs st
+
+/-- `vaExpr` on every expression of a statement of a statement
+expression, none of them at the root. -/
+def vaStmt (cs : Array Composite) : Stmt → Result
+  | .expr e => vaExpr cs false e
+  | .init _ steps => vaSteps cs steps
+  | .block _ body => vaStmts cs body
+  | .ite c t e => vaExpr cs false c ++ vaStmt cs t ++ vaStmt cs e
+  | .while c b | .switch c b => vaExpr cs false c ++ vaStmt cs b
+  | .doWhile b c => vaStmt cs b ++ vaExpr cs false c
+  | .for c st b _ => vaOpt cs c ++ vaOpt cs st ++ vaStmt cs b
+  | .case _ _ b | .default b | .label _ b => vaStmt cs b
+  | .ret e => vaOpt cs e
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => vaExpr cs false e
+  | .vlaExit _ j => vaStmt cs j
+  | .asm _ outs ins => vaArgs cs outs ++ vaArgs cs ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => ok
+
+def vaStmts (cs : Array Composite) : Array Stmt → Result
+  | ⟨ss⟩ => vaStmtList cs ss
+
+def vaStmtList (cs : Array Composite) : List Stmt → Result
+  | [] => ok
+  | st :: ss => vaStmt cs st ++ vaStmtList cs ss
+end
+
+/-- The restriction on one full expression (`stmt`: an expression
+statement's), `vaExpr`. -/
+def checkVaFull (cs : Array Composite) (stmt : Bool) (e : Expr) : Result :=
+  vaExpr cs stmt e
+
+mutual
+/-- `g` on every full expression of the statement, told whether it is an
+expression statement's (the expressions of statement expressions are
+`g`'s to look into). -/
+def Stmt.foldFull (g : Bool → Expr → Result) : Stmt → Result
+  | .expr e => g true e
+  | .init _ steps => steps.foldl (fun acc st => acc ++ match st with
+      | .store _ v => g false v
+      | _ => ok) ok
+  | .block _ body => Stmt.arrFoldFull g body
+  | .ite c t e => g false c ++ Stmt.foldFull g t ++ Stmt.foldFull g e
+  | .while c b | .switch c b => g false c ++ Stmt.foldFull g b
+  | .doWhile b c => Stmt.foldFull g b ++ g false c
+  | .for c st b _ => (match c with | some e => g false e | none => ok) ++
+      (match st with | some e => g false e | none => ok) ++ Stmt.foldFull g b
+  | .case _ _ b | .default b | .label _ b | .vlaExit _ b => Stmt.foldFull g b
+  | .ret e => match e with | some e => g false e | none => ok
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => g false e
+  | .asm _ outs ins => outs.foldl (fun acc e => acc ++ g false e) ok ++ ins.foldl (fun acc e => acc ++ g false e) ok
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => ok
+  termination_by structural x => x
+
+def Stmt.arrFoldFull (g : Bool → Expr → Result) : Array Stmt → Result
+  | ⟨ss⟩ => Stmt.listFoldFull g ss
+  termination_by structural x => x
+
+def Stmt.listFoldFull (g : Bool → Expr → Result) : List Stmt → Result
+  | [] => ok
+  | st :: ss => Stmt.foldFull g st ++ Stmt.listFoldFull g ss
+  termination_by structural x => x
+end
+
+/-- The restriction on `va_start` and `va_end`, over a definition's body
+(`checkVaFull`). -/
+def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
+  match f.body with
+  | some b => Stmt.foldFull (checkVaFull p.composites) b.body
+  | none => ok
+
 /-- The checks of the definitions of a unit (`checkGlobal`,
-`checkFunction`, `checkCovered`), and of the declarations of functions
+`checkFunction`, `checkCovered`, `checkVaUses`), and of the declarations of functions
 with internal linkage that it uses (`C.usedSyms`, or a reference the
 slice records, as of a retained static initialiser), which must be
 defined (`checkStaticDecl`). Its `refs` are the symbols the unit refers
@@ -6356,7 +6928,7 @@ def defsCheck (floats : Bool) (p : Program) : Result :=
   let defs₀ : Result :=
     p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal es g floats) ok ++
     p.functions.toList.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction es f floats ++ checkCovered p f else acc) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction es f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
   -- A function with internal linkage is used by the definitions' code
   -- and flattened initialisers (`C.usedSyms`), and by what the slice
   -- refers to besides: a function designator a retained typed
@@ -6364,6 +6936,31 @@ def defsCheck (floats : Bool) (p : Program) : Result :=
   -- = missing ? impl : 0;`, C17 6.9p3, fn-ptr F3a's seventeenth review).
   let usedAll := C.usedSyms p ++ defs₀.refs.toList
   defs₀ ++ p.functions.toList.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok
+
+/-- A member access of a definition's body whose operand is rooted
+(`rootL`) at a global whose declaration in the unit has a volatile part
+(c-2c, a completeness limit). A volatile object of the slice has no
+member (`volObjTy`), and the conversions that would reach one through
+another type are refused (`ExprNode.volForbidden?`), so no well-typed
+admitted program has one; the refusal states it for the proofs'
+`MemberTyped`. -/
+def volMemberRoot (p : Program) (e : Expr) : Result :=
+  match rootL e with
+  | some (.global s _) =>
+    match p.globals.toList.find? (·.symbol == s) with
+    | some g =>
+      if VerifiedCC.C.hasVolatile g.type then
+        reject "slice.volatile" e.loc s!"a member access of an object rooted at the global '{g.name}', which has a volatile part, is outside the slice"
+      else ok
+    | none => ok
+  | _ => ok
+
+/-- `volMemberRoot` at every member access of every definition's body
+(`stmtMems`). -/
+def checkVolMembers (p : Program) : Result :=
+  p.functions.toList.foldl (fun acc f => match f.body with
+    | some b => (stmtMems b.body).foldl (fun acc e => acc ++ volMemberRoot p e) acc
+    | none => acc) ok
 
 /-- Every reason the translation unit is outside the slice: those of
 the unit's globals and functions in their order, after those of its
@@ -6420,7 +7017,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections) ++
-    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections
+    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections ++ (checkVolMembers p).rejections
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` with the floats slice. This is the one place the slice's

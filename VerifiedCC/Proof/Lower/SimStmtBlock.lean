@@ -33,7 +33,7 @@ theorem _root_.VerifiedCC.C.AllocLocals.ext {L : C.Linked} {a a' : C.Act} {m m�
   | cons hlv hsz hpl _ ih => exact .cons hlv hsz hpl ih
 
 /-- **Entering a block.** -/
-theorem block_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl ps us) {log i S K a' stk' m' xs body k a stk m l t' P X n₀ ss sts n₁ L B}
+theorem block_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl vo ps us) {log i S K a' stk' m' xs body k a stk m l t' P X n₀ ss sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hxs : xs.toList.map X.E.slotOf = ss.map some) (hb : LowSLAt fl X body.toList n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (.scope ss (seqList sts) :: L, B)) (hm : MemEq m m')

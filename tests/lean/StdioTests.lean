@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Libc.Glibc
 import TrackerTheorems.Stdio
 import TrackerTheorems.Statements
+import TrackerTheorems.Top.Transfer
 
 /-!
 # Tests of the stdio contracts (docs/design/TRACKER-THEOREMS.md sections 4.1 to 4.5)
@@ -62,6 +63,10 @@ import TrackerTheorems.Statements
   so is `stdout = stdout;`'s store of fragments over integer bytes of
   the same address; a store of another address, and a step that changes
   a byte of `stdout`, are refused;
+* `CallsOK` judges every external call, a call whose result is returned
+  in memory (`CallStep.externalMem`) too: from a state that makes one,
+  the call's function must be listed, so with no library function listed
+  `CallsOK` fails (`not_callsOK_unlisted`);
 * (the startup of a link with an object no unit defines, as glibc's
   `stdout`, is `TrackerTheorems/Top/StartupClassTest.lean`'s).
 -/
@@ -1064,5 +1069,53 @@ example (X : Ctx) (m : Mem) (p : Ptr) :
   simp [StrNonVol, VolTouch]
 
 end World
+
+/-! ### `CallsOK` and the external calls -/
+
+section CallsOK
+
+open TrackerTheorems.Common
+
+/-- **With no library function listed, an external call breaks
+`CallsOK`**, its result in registers (`CallStep.external`) or returned
+in memory (`CallStep.externalMem`): every such step is an `ExtCallAt`
+(`ExtCallAt.of_step`), whose function `CallsOK` asks to be listed. -/
+theorem not_callsOK_unlisted {S : Linked} {W : World} {syms : String → Nat} {A : Nat → Prop} {e : RExpr}
+    {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {log : List Event} {sym : String}
+    {abis : List AbiVal} {sp : Nat} {s : State} (hW : W.libc = []) (hc : ¬ ExprConflict e) (hrmw : e.rmwOpen = false)
+    (hcs : CallStep S (envOf W S syms A) log e c k a stk m (some (.extCall sym abis sp)) s) :
+    ¬ CallsOK S W syms A (.expr e c k a stk m, log) := by
+  intro h
+  obtain ⟨cs, hcs', -⟩ := TrackerTheorems.Top.ExtCallAt.of_step (c' := (s, log ++ [.extCall sym abis sp]))
+    ⟨.call hc hcs hrmw, rfl⟩
+  obtain ⟨fn, hfn, -⟩ := (h [] _ (.refl _)).1 cs hcs'
+  rw [hW] at hfn; cases hfn
+
+/-- **In particular a call whose result is returned in memory**: with no
+library function listed, a `CallStep.externalMem` step breaks
+`CallsOK`. -/
+theorem not_callsOK_unlisted_mem {S : Linked} {W : World} {syms : String → Nat} {A : Nat → Prop} {e : RExpr}
+    {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {log : List Event}
+    {fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt m₄ r₀ m₅}
+    (hW : W.libc = []) (hc : ¬ ExprConflict e) (hrmw : e.rmwOpen = false)
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
+    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0 sb) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
+    (hx : ExtCallOK S (envOf W S syms A) m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr)
+    (hna : noAbiTy S.target fty.ret.ty = false) (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)))
+    (hpre : ((envOf W S syms A).contract sym).pre (S.profile a.unit).std (Event.eraseLog (m₃.histView log))
+      (m₃.argViewsAt S.target (S.comps a.unit) (S.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView)
+    (hta : ToAbiList S.target (S.comps a.unit) (S.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis)
+    (hl : abis.length = vs.length) (hcl : m₁.ExposeClosure vs m₂) (hrs : m₂.RevealShared m₃)
+    (hrm : retInMem S.target (S.comps a.unit) (S.enums a.unit) fty.ret.ty = true)
+    (hsz : objSize S.target (S.comps a.unit) (S.enums a.unit) fty.ret.ty = some n) (hag : objAlign S.target (S.comps a.unit) (S.enums a.unit) fty.ret.ty = some al)
+    (hal' : m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt))
+    (hto : ToAbi S.target (S.comps a.unit) (S.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀)
+    (hcl' : m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅) :
+    ¬ CallsOK S W syms A (.expr e c k a stk m, log) :=
+  not_callsOK_unlisted (sp := 0) hW hc hrmw
+    (.externalMem hp hv hnc hn hb hal hk hx hna hva hpre hta hl hcl hrs hrm hsz hag hal' hto hcl')
+
+end CallsOK
 
 end VerifiedCC.StdioTests

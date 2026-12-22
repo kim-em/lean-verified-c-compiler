@@ -68,7 +68,7 @@ theorem checkNode_of {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty 
            · simp_all
            · rename_i hc _ _ _
              simp only [Bool.or_eq_true, not_or] at hc
-             split at h <;> simp [hc.2, reject_ne] at h)
+             split at h <;> simp [hc.1.2, reject_ne] at h)
 
 /-- A conversion the slice admits is not an integer conversion kind of a
 pointer. -/
@@ -136,8 +136,10 @@ theorem memcpyPtr_form {es : Array LeanCFrontend.Ast.EnumInfo} {loc : SrcPos} {a
   · split at h
     · simp [reject_ne] at h
     · split at h
-      · exact ⟨_, _, _, _, _, _, _, rfl, h⟩
       · simp [reject_ne] at h
+      · split at h
+        · exact ⟨_, _, _, _, _, _, _, rfl, h⟩
+        · simp [reject_ne] at h
   · simp [reject_ne] at h
 
 /-- `scN` of a builtin the slice checks, from `scE` of its operands and

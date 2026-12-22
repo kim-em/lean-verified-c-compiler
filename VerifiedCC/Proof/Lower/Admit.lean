@@ -31,9 +31,10 @@ objects of static storage duration:
   a used global with a volatile part has an operand of a structure or
   union type (`paths`, `MemberTyped`; c-2a-ii settled item 26).
 
-Today's intake refuses every volatile global, so `admit_of_intake` gives
-each one the first case, and `paths` holds as no used global has a
-volatile part.
+Since c-2c the intake admits volatile globals of integer types and
+arrays of them, which `admit_of_intake` gives the second case, and
+refuses every member access rooted at a global with a volatile part
+(`Slice.checkVolMembers`), so `paths` holds.
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -63,13 +64,12 @@ open VolFree in
 `Admit`. -/
 theorem admit_of_intake {fl : Bool} {p : Program} (h : Frontend.Slice.InSliceAt fl p) : Admit p where
   objs _ hd _ hb v hv := noVolTy_good (def_vars_good h hd hb v hv)
-  globals _ hg hk := .inl (global_good h hg hk)
+  globals _ hg hk := global_good h hg hk
   inc := SliceCheck.check_incompleteAt h
-  paths L u hL _ _ _ _ _ _ s _ P g _ hP hu hg hv := by
+  paths L u hL _ hd _ hb _ he s _ P g hr hP _ hg hv := by
     rw [hL] at hP; cases hP
-    have hs : (g.symbol == s) = true := List.find?_some (p := fun x : GlobalVar => x.symbol == s) hg
-    have hm := List.mem_of_find?_eq_some hg
-    have := (global_good h hm (by simp_all)).1
-    rw [this] at hv; cases hv
+    have hc := SliceCheck.check_volMembersAt h hd hb he
+    simp only [Frontend.Slice.volMemberRoot, hr, hg, hv, ↓reduceIte] at hc
+    exact absurd hc (by simp [SliceCheck.reject_ne])
 
 end VerifiedCC.Proof.Lower

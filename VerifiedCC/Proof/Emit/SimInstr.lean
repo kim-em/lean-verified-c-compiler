@@ -645,6 +645,8 @@ theorem allI_addr (c : SCtx) (a : Mx.Addr) : AllI (c.addr a) := by
     · exact allI_ldV _ _ _
     · exact allI_leaRsp _ _
     · exact AllI.one _
+    · exact allI_leaRsp _ _
+    · exact allI_leaRsp _ _
   · split
     · exact (allI_ldV _ _ _).append (AllI.one _)
     · exact AllI.nil
@@ -984,6 +986,40 @@ theorem addrVal_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Ac
         BitVec.ofNat 64 ((Frame.ofFunc a.fn (E.al a.fn)).rspOff
           (((Frame.ofFunc a.fn (E.al a.fn)).slots.lookup sl).getD 0))
       rw [hlk, Option.getD_some, Frame.rspOff]
+      have hrsp : s.data.regs.get64 .rsp = BitVec.ofNat 64 a.sp := by
+        rw [← hbody.2.1, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+      rw [hrsp, ← BitVec.ofNat_add]
+      congr 1
+      unfold Mx.Act.sp; have := hin.2.1; omega
+    | regSave =>
+      rw [hx] at hbv
+      simp only [Mx.baseVal] at hbv
+      obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hbv
+      have hok := hbody.2.2.2.frameOK
+      rw [hok.2.1] at hr
+      have hr' : (Frame.ofFunc a.fn (E.al a.fn)).va = some r := hr
+      have hle : r ≤ Frame.saveBase a.fn := (va_at hr').2.2.1
+      have hsb : Frame.saveBase a.fn ≤ (Frame.ofFunc a.fn (E.al a.fn)).size := by
+        have L := ofFunc_layout a.fn (E.al a.fn)
+        have := L.spillBase; have := L.edgeBase; have := L.edgeEnd; omega
+      have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+      show BitVec.ofNat 64 (a.base - r) = s.data.regs.get64 .rsp +
+        BitVec.ofNat 64 ((Frame.ofFunc a.fn (E.al a.fn)).rspOff ((Frame.ofFunc a.fn (E.al a.fn)).va.getD 0))
+      rw [hr', Option.getD_some, Frame.rspOff]
+      have hrsp : s.data.regs.get64 .rsp = BitVec.ofNat 64 a.sp := by
+        rw [← hbody.2.1, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+      rw [hrsp, ← BitVec.ofNat_add]
+      congr 1
+      unfold Mx.Act.sp; have := hin.2.1; omega
+    | inArgs =>
+      rw [hx] at hbv
+      simp only [Mx.baseVal, Option.some.injEq] at hbv
+      subst hbv
+      have hok := hbody.2.2.2.frameOK
+      have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+      show BitVec.ofNat 64 a.base = s.data.regs.get64 .rsp +
+        BitVec.ofNat 64 ((Frame.ofFunc a.fn (E.al a.fn)).rspOff 0)
+      rw [Frame.rspOff]
       have hrsp : s.data.regs.get64 .rsp = BitVec.ofNat 64 a.sp := by
         rw [← hbody.2.1, BitVec.ofNat_toNat, BitVec.setWidth_eq]
       rw [hrsp, ← BitVec.ofNat_add]

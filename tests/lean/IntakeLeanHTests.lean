@@ -72,6 +72,7 @@ def checkD72Arr (p : Program) (used : String → Bool) : Result :=
     match f.body with
     | some b => acc ++ d72Stmt p.composites p.enums (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok ++
+  p.functions.foldl (fun acc f => acc ++ checkRedeclShape f) ok ++
   checkTwins p used
 
 /-- `Slice.checkComps` over the arrays. -/
@@ -97,7 +98,7 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
   let defs₀ : Result :=
     p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g floats) ok ++
     p.functions.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction p.enums f floats ++ checkCovered p f else acc) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction p.enums f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
   let usedAll : List String := C.usedSyms p ++ defs₀.refs.toList
   let defs : Result := defs₀ ++
     p.functions.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok
@@ -113,7 +114,7 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkCompsArr p used floats).rejections ++ (strs ++ (checkD72Arr p used).rejections) ++
-    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections
+    (checkIncomplete p).rejections ++ (checkMayAlias p).rejections ++ (checkVolMembers p).rejections
 
 /-- `Slice.prune` over the arrays. -/
 def pruneArr (sys : String → Bool) (p : Program) : Program :=
