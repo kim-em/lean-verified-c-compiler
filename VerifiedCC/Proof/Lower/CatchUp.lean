@@ -496,6 +496,14 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
   | alignofType => simp [C.kidsOf] at hk
   | node hk' hn hes hseq => rw [hk] at hk'; cases hk'; exact ⟨hn, hes, hseq⟩
 
+/-- The operands of a volatile access a source node unfolds to are of
+its shape (`GE.node`, `VolKids`). -/
+theorem ge_node_vol {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd = some es) :
+    VolOK L.target nd ty → VolKids nd (es.map .src) := by
+  cases hg with
+  | node hk' _ _ _ hv => rw [hk] at hk'; cases hk'; exact hv
+  | _ => simp [C.kidsOf] at hk
+
 theorem nodeOK_slice {T : Target} {cs : Array Ast.Composite} {n ty} (h : NodeOK T cs n ty)
     (hn : ∀ f args fty gen, n ≠ .call f args fty gen) (ht : ∀ nm fe, n ≠ .builtin .trap ⟨[]⟩ nm fe)
     (hag : ¬ AggOK T cs n ty := by simp [AggOK]) :
