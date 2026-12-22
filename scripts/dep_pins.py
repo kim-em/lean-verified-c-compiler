@@ -5,7 +5,7 @@ Threat model: accidental staleness only, meaning a checkout left at an old
 revision, an uncommitted edit, or a wrong remote. Nobody is crafting a
 hostile .lake/packages or git config.
 
-Usage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.7 or later)
+Usage: python3 -I scripts/dep_pins.py [--strict] [--root DIR]      (Python 3.8 or later)
        python3 -I scripts/dep_pins.py --selftest
 
 Run it after `lake build`: Lake moves each checkout of the dependency
@@ -18,9 +18,27 @@ packagesDir (which Lake writes there; this check needs it):
 3. origin's configured URL (before any insteadOf rewrite) is the
    manifest's url;
 4. `git status --porcelain` is empty, ignoring the package's .lake/build;
+   no index entry is marked assume-unchanged or skip-worktree and the
+   checkout is not sparse (either would hide a file's state from status);
+   and each tracked regular file's bytes, as they are (`git hash-object
+   --no-filters`), are its blob at HEAD (status compares them after git's
+   conversions, such as core.autocrlf, which can make changed bytes read
+   as clean);
 5. each requirement of the package's own configuration (the manifest's
    configFile) is a package of the manifest. Skipped, with a note, when
    that configuration is Lean or Python is older than 3.11 (tomllib).
+Git runs without replacement objects (GIT_NO_REPLACE_OBJECTS), so each
+commit and tree is the original one, and a checkout or the workspace's
+repository with replacement refs (refs/replace/) fails: Lake and git's
+other users would see the replacement. Executable bits are compared
+whatever the checkout's core.fileMode says.
+With --strict (the merge gate's check, tests/run.sh --gate --check-env),
+also: no ignored file in a checkout but its .lake/, and the packages
+directory and each checkout a real directory, not a symbolic link.
+And the workspace has no Lake package overrides file
+(DIR/.lake/package-overrides.json): Lake gives its entries precedence
+over lake-manifest.json, so it would build another checkout than the one
+checked here.
 
 Its inputs are this repository's lake-manifest.json as Lake writes it
 here, and it runs with a plain git environment: a manifest shape this
@@ -35,13 +53,17 @@ when one fails, 2 for a usage error or a lake-manifest.json that cannot
 be read.
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
 import re
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
+import zlib
 
 try:
     import tomllib
@@ -62,6 +84,8 @@ def git(path, *args):
     only the record terminator removed from stdout (paths keep their
     bytes, as surrogate escapes)."""
     env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    env["GIT_NO_LAZY_FETCH"] = "1"  # a missing object is reported, not fetched (git 2.45 or later; see partial_clone)
     try:
         r = subprocess.run(["git", "-C", path, *args], capture_output=True, env=env)
     except (OSError, ValueError) as e:  # no git to run, or a path git cannot take (a NUL)
@@ -135,11 +159,208 @@ def requirements(d, cfg):
     return [r["name"] for r in reqs], None
 
 
-def check(root):
+def hidden_state(d, strict=False):
+    """What git status cannot see in the checkout at D: marked index
+    entries, a sparse checkout, and tracked files whose bytes are not
+    their blobs at HEAD; with STRICT, also HEAD's commit, trees and blobs
+    not readable whole from the local object store. Problem strings
+    (none: none found). Without STRICT, entries under .lake/build are
+    left out here as from the ordinary status (Lake's outputs)."""
+    out = []
+
+    def outputs(path):
+        return not strict and (path == ".lake/build" or path.startswith(".lake/build/"))
+    rc, flags, err = git(d, "ls-files", "-v", "-z")
+    if rc != 0:
+        return [f"git ls-files failed in the checkout ({err})"]
+    marked = [e[2:] for e in flags.split("\0") if e and (e[0].islower() or e[0] == "S") and not outputs(e[2:])]
+    if marked:
+        out.append(f"an index entry is marked assume-unchanged or skip-worktree (first: {marked[0]!r}): git status cannot see its changes")
+    rc, sparse, err = git(d, "config", "--bool", "core.sparseCheckout")
+    if rc not in (0, 1):
+        out.append(f"git config failed in the checkout ({err})")
+    elif sparse == "true":
+        out.append("the checkout is sparse (core.sparseCheckout): git status cannot see the files it omits")
+    rc, tree, err = git(d, "ls-tree", "-r", "-t", "-z", "--full-tree", "HEAD")
+    if rc != 0:
+        return out + [f"git ls-tree failed in the checkout ({err})"]
+    blobs, paths, every = [], [], []
+    for e in tree.split("\0"):
+        meta, _, path = e.partition("\t")
+        f = meta.split(" ")
+        if len(f) == 3 and f[1] in ("blob", "tree"):
+            every.append((f[1], f[2]))
+        if len(f) == 3 and f[0] in ("100644", "100755") and f[1] == "blob" and not outputs(path):
+            if "\n" in path or path.endswith("\r"):
+                return out + [f"a tracked path holds a newline or ends in a carriage return ({path!r}): its bytes cannot be compared"]
+            blobs.append(f[2])
+            paths.append(path)
+    if paths:
+        env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
+        env["GIT_NO_REPLACE_OBJECTS"] = "1"
+        try:
+            r = subprocess.run(["git", "-C", d, "hash-object", "--no-filters", "--stdin-paths"], capture_output=True, env=env,
+                               input=os.fsencode("\n".join("./" + p for p in paths) + "\n"))
+        except (OSError, ValueError) as e:
+            return out + [f"git hash-object could not run ({e})"]
+        got = os.fsdecode(r.stdout).split()
+        if r.returncode != 0 or len(got) != len(blobs):
+            out.append(f"git hash-object failed in the checkout ({os.fsdecode(r.stderr).strip()})")
+        else:
+            diff = [pth for pth, a, b in zip(paths, got, blobs) if a != b]
+            if diff:
+                out.append(f"a tracked file's bytes are not its blob at HEAD (first: {diff[0]!r}), though git status may call it clean")
+    # (strict) HEAD's commit, its tree, every tree below and every blob,
+    # read whole from the object store without fetching, and hashed: git
+    # does not check a loose object's bytes against its name, so a damaged
+    # tree could select other intact blobs, and readers of the pinned
+    # objects (scripts/mutation_check.py) need them intact.
+    if strict:
+        rc, fmt, err = git(d, "rev-parse", "--show-object-format")
+        if rc != 0 or fmt not in ("sha1", "sha256"):
+            return out + [f"git rev-parse --show-object-format failed in the checkout ({err or fmt})"]
+        rc, c, err = git(d, "rev-parse", "--verify", "HEAD^{commit}")
+        rc2, root, err2 = git(d, "rev-parse", "--verify", "HEAD^{tree}")
+        if rc or rc2:
+            return out + [f"git rev-parse failed in the checkout ({err or err2})"]
+        every = [("commit", c), ("tree", root)] + every
+        objs = [o for _, o in every]
+        env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
+        env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
+        try:
+            r = subprocess.run(["git", "-C", d, "cat-file", "--batch"], capture_output=True, env=env,
+                               input=("\n".join(objs) + "\n").encode())
+        except (OSError, ValueError) as e:
+            return out + [f"git cat-file could not run ({e})"]
+        bad, pos, data = None, 0, r.stdout
+        for kind, oid in every:
+            nl = data.find(b"\n", pos)
+            head = data[pos:nl].decode("ascii", "replace").split() if nl >= 0 else []
+            if len(head) != 3 or head[0] != oid or head[1] != kind or not head[2].isdigit():
+                bad = oid
+                break
+            n = int(head[2])
+            body = data[nl + 1:nl + 1 + n]
+            if len(body) != n or data[nl + 1 + n:nl + 2 + n] != b"\n" or \
+                    hashlib.new(fmt, kind.encode() + b" %d\0" % n + body).hexdigest() != oid or \
+                    (kind == "commit" and not body.startswith(b"tree " + root.encode() + b"\n")):
+                bad = oid
+                break
+            pos = nl + 2 + n
+        if bad is not None or pos != len(data):
+            out.append(f"an object of HEAD (its commit, a tree or a blob) cannot be read whole from the checkout's object store "
+                       f"(first: {bad}; {os.fsdecode(r.stderr).strip()}): git's readers of the pinned objects cannot read it")
+        elif r.returncode != 0:
+            out.append(f"git cat-file failed in the checkout ({os.fsdecode(r.stderr).strip()})")
+    return out
+
+
+def partial_clone(d):
+    """A problem string if the checkout at D is a partial clone (an
+    extensions.partialClone, or a remote.*.promisor true) and git is
+    older than 2.45, which does not honour GIT_NO_LAZY_FETCH and may
+    fetch a missing object from the promisor rather than report it;
+    else None. Lake's checkouts are partial clones."""
+    rc, ext, err = git(d, "config", "--get", "extensions.partialclone")
+    if rc not in (0, 1):
+        return f"git config failed in the checkout ({err})"
+    on = rc == 0 and bool(ext)
+    rc, keys, err = git(d, "config", "--name-only", "--get-regexp", r"^remote\..*\.promisor$")
+    if rc not in (0, 1):
+        return f"git config failed in the checkout ({err})"
+    for k in (keys.splitlines() if rc == 0 else []):
+        # Every value, not the last: git registers the promisor on any true
+        # (a later false does not undo it).
+        rc, v, err = git(d, "config", "--bool", "--get-all", k)
+        if rc not in (0, 1):
+            return f"git config failed in the checkout ({err})"
+        on = on or "true" in v.splitlines()
+    if on and not no_lazy_fetch(d):
+        return "the checkout is a partial clone and git is older than 2.45: it may fetch the pinned objects rather than read them"
+    return None
+
+
+def no_lazy_fetch(d):
+    """Git honours GIT_NO_LAZY_FETCH (2.45 or later)."""
+    rc, v, _ = git(d, "version")
+    m = re.match(r"git version (\d+)\.(\d+)", v)
+    return rc == 0 and m is not None and (int(m.group(1)), int(m.group(2))) >= (2, 45)
+
+
+def special_entries(d):
+    """The first entry under the checkout D (not .git or .lake) that is
+    neither a regular file, a directory nor a symbolic link (a FIFO,
+    socket or device, which status does not report and a reader can
+    block on), or None. A directory that cannot be listed is reported too
+    (as '<name> (unreadable)')."""
+    def stop(e):
+        raise e
+    try:
+        for top, dirs, files in os.walk(d, onerror=stop):
+            if top == d:
+                dirs[:] = [x for x in dirs if x not in (".git", ".lake")]
+            for n in files + dirs:
+                p = os.path.join(top, n)
+                try:
+                    m = os.lstat(p).st_mode
+                except OSError:
+                    return f"{os.path.relpath(p, d)} (unreadable)"
+                if not (stat.S_ISREG(m) or stat.S_ISDIR(m) or stat.S_ISLNK(m)):
+                    return os.path.relpath(p, d)
+    except OSError as e:
+        return f"{os.path.relpath(e.filename or d, d)} (unreadable)"
+    return None
+
+
+def replace_refs(d):
+    """A problem string if the repository at D has replacement refs, else None."""
+    rc, refs, err = git(d, "for-each-ref", "--format=%(refname)", "refs/replace/")
+    if rc != 0:
+        return f"git for-each-ref failed ({err})"
+    if refs:
+        return (f"the repository has replacement refs (first: {refs.splitlines()[0]!r}): git's other users see "
+                "the replacement, not the commit checked here")
+    return None
+
+
+def check(root, strict=False):
     """(problems, notes) for the workspace ROOT."""
     pkgs, pkgs_dir = load(root)
     known = {plain(p["name"]) for p in pkgs}
     problems, notes = [], []
+    ov = os.path.join(".lake", "package-overrides.json")
+    if os.path.lexists(os.path.join(root, ov)):
+        problems.append(f"{ov} exists: Lake takes its package entries over lake-manifest.json's, so the checkouts checked "
+                        "here need not be the ones Lake builds (remove it)")
+    if os.path.isdir(os.path.join(root, ".git")) or os.path.isfile(os.path.join(root, ".git")):
+        why = replace_refs(root)
+        if why:
+            problems.append(f"the workspace: {why}")
+    if strict:
+        # The packages directory inside the workspace (the store the gate's
+        # freshness check inspects, of this worktree alone): relative, no ..
+        # component, and its physical path under the workspace's.
+        # (A link on the way is reported below, by name.)
+        if os.path.isabs(pkgs_dir) or ".." in pkgs_dir.split("/"):
+            problems.append(f"{pkgs_dir}: the packages directory is not inside the workspace (--strict: the dependency "
+                            "checkouts must be this worktree's own)")
+            return problems, notes
+        cur = root
+        for part in pkgs_dir.split("/"):
+            cur = os.path.join(cur, part)
+            if os.path.islink(cur):
+                problems.append(f"{pkgs_dir}: {os.path.relpath(cur, root)} is a symbolic link (--strict: a real directory)")
+                return problems, notes  # not followed into the store it names
+        if not os.path.realpath(os.path.join(root, pkgs_dir)).startswith(os.path.realpath(root) + os.sep):
+            problems.append(f"{pkgs_dir}: the packages directory is not inside the workspace (--strict: the dependency "
+                            "checkouts must be this worktree's own)")
+            return problems, notes
+        # The store itself a real directory, whatever the manifest lists
+        # (an empty one included).
+        if not os.path.isdir(os.path.join(root, pkgs_dir)):
+            what = "does not exist" if not os.path.lexists(os.path.join(root, pkgs_dir)) else "is not a directory"
+            problems.append(f"{pkgs_dir}: the packages directory {what} (--strict)")
+            return problems, notes
     rebuild = ("(save any local work first, then run lake build: moving the checkout to the pin, it stops at a conflicting "
                "tracked edit, and its git clean -xf can delete untracked and ignored files)")
     for p in pkgs:
@@ -152,6 +373,9 @@ def check(root):
         if not os.path.isdir(d):
             problems.append(f"{name}: {rel} is not a directory")
             continue
+        if strict and os.path.islink(d):
+            problems.append(f"{name}: {rel} is a symbolic link (--strict: a real directory)")
+            continue
         rc, top, err = git(d, "rev-parse", "--show-toplevel")
         if rc != 0:
             problems.append(f"{name}: git cannot read {rel}: {err}")
@@ -159,7 +383,13 @@ def check(root):
         if os.path.realpath(top) != os.path.realpath(d):
             problems.append(f"{name}: {rel} is not a git checkout of its own (git finds {top!r})")
             continue
+        if strict:  # before any command that reads its objects
+            why = partial_clone(d)
+            if why:
+                problems.append(f"{name}: {why}")
+                continue
         rc, head, err = git(d, "rev-parse", "--verify", "--end-of-options", "HEAD")
+        head_rc = rc
         if rc != 0:
             problems.append(f"{name}: the checkout has no HEAD commit ({err})")
         elif head != p.get("rev"):
@@ -172,12 +402,33 @@ def check(root):
             problems.append(f"{name}: the checkout has no origin remote" + (f" ({err})" if err else ""))
         elif urls[0] != p["url"]:
             problems.append(f"{name}: the checkout's origin is configured as {redact(urls[0])}, lake-manifest.json's url is {redact(p['url'])}")
-        rc, status, err = git(d, "status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).lake/build")
+        if strict:
+            # The whole checkout (.lake/build too), NUL-delimited records (a
+            # path is never quoted); only an ignored entry under its own
+            # .lake/ (Lake's outputs) is allowed: an untracked or tracked one
+            # there still counts.
+            rc, status, err = git(d, "-c", "core.fileMode=true", "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                                  "--ignored", "--", ".")
+        else:
+            rc, status, err = git(d, "-c", "core.fileMode=true", "status", "--porcelain", "--untracked-files=all",
+                                  "--", ".", ":(exclude).lake/build")
+        if rc == 0 and strict and err:  # a warning (a directory it could not open): the listing is partial
+            rc = 1
+        if rc == 0 and strict:
+            status = "\n".join(repr(x)[1:-1] for x in status.split("\0") if x and not (x.startswith("!! ") and x[3:].startswith(".lake/")))
+            sp = special_entries(d)
+            if sp is not None:
+                problems.append(f"{name}: {sp!r} is not a regular file, directory or link (--strict)")
         if rc != 0:
             problems.append(f"{name}: git status failed in the checkout ({err})")
         elif status:
             problems.append(f"{name}: the checkout has local changes or untracked files (first: {status.splitlines()[0]!r}); "
                             "save any work, then remove the directory and run lake build")
+        elif head_rc == 0:  # clean by status, at a commit: what status cannot see
+            problems.extend(f"{name}: {x}" for x in hidden_state(d, strict))
+            why = replace_refs(d)
+            if why:
+                problems.append(f"{name}: {why}")
         reqs, why = requirements(d, p["configFile"])
         if why and why.startswith("!"):
             problems.append(f"{name}: {why[1:]}")
@@ -193,8 +444,11 @@ def check(root):
 def main(argv):
     if argv == ["--selftest"]:
         return selftest()
+    strict = bool(argv) and argv[0] == "--strict"
+    if strict:
+        argv = argv[1:]
     if argv and not (len(argv) == 2 and argv[0] == "--root" and argv[1]):
-        print("usage: dep_pins.py [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
+        print("usage: dep_pins.py [--strict] [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
         return 2
     root = argv[1] if argv else "."
     # Characters the output's encoding lacks are escaped, not fatal.
@@ -202,7 +456,7 @@ def main(argv):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
     try:
-        problems, notes = check(root)
+        problems, notes = check(root, strict) if strict else check(root)
     except Unreadable as e:
         print(f"dep-pins: {one_line(str(e))}", file=sys.stderr)
         return 2
@@ -371,6 +625,208 @@ def selftest_cases():
         put(pkg, {"B.lean": "def b := 1\n"})
         expect("an untracked file fails", root, "(first: '?? B.lean')")
         os.remove(os.path.join(pkg, "B.lean"))
+        g("update-index", "--assume-unchanged", "A.lean")
+        expect("an assume-unchanged entry fails", root, "is marked assume-unchanged or skip-worktree (first: 'A.lean')")
+        g("update-index", "--no-assume-unchanged", "A.lean")
+        g("update-index", "--skip-worktree", "A.lean")
+        expect("a skip-worktree entry fails", root, "is marked assume-unchanged or skip-worktree (first: 'A.lean')")
+        g("update-index", "--no-skip-worktree", "A.lean")
+        g("config", "core.sparseCheckout", "true")
+        expect("a sparse checkout fails", root, "the checkout is sparse")
+        g("config", "--unset", "core.sparseCheckout")
+        # CRLF under core.autocrlf=input, added: the same blob, status clean.
+        g("config", "core.autocrlf", "input")
+        with open(os.path.join(pkg, "A.lean"), "w", newline="") as fh:
+            fh.write("def a := 2\r\n")
+        g("add", "A.lean")
+        st = g("status", "--porcelain")
+        expect("bytes git's conversion calls clean fail (status: %r)" % st, root, "a tracked file's bytes are not its blob at HEAD (first: 'A.lean')")
+        g("config", "--unset", "core.autocrlf")
+        put(pkg, {"A.lean": "def a := 2\n"})  # the bytes back (reset --hard may keep a file its index calls current)
+        g("add", "A.lean")
+        g("reset", "-q", "--hard", new)
+        expect("the restored checkout passes", root)
+        put(root, {".lake/package-overrides.json": '{"version": "1.1.0", "packages": []}\n'})
+        expect("a Lake package overrides file in the workspace fails, the pinned checkout clean", root,
+               ".lake/package-overrides.json exists: Lake takes its package entries over lake-manifest.json's")
+        os.remove(os.path.join(root, ".lake", "package-overrides.json"))
+        expect("without it, passes again", root)
+        # Replacement refs: the pinned commit replaced by another.
+        g("replace", new, old)
+        expect("a replacement ref in a checkout fails", root, "Dep: the repository has replacement refs (first: 'refs/replace/")
+        g("replace", "-d", new)
+        # An executable bit changed under core.fileMode=false.
+        commit({"run.sh": "#!/bin/sh\n"}, "a script")
+        os.chmod(os.path.join(pkg, "run.sh"), 0o755)
+        g("add", "run.sh")
+        g("commit", "-qm", "executable")
+        exe = g("rev-parse", "HEAD")
+        write(rev=exe)
+        expect("the pinned checkout with an executable passes", root)
+        # A tracked name ending in a carriage return: git hash-object
+        # --stdin-paths would strip it and hash a sibling's bytes.
+        write(rev=commit({"B.lean\r": "x\n", "B.lean": "y\n"}, "a name ending in CR"))
+        expect("a tracked name ending in a carriage return fails (its bytes cannot be compared)", root,
+               "a tracked path holds a newline or ends in a carriage return ('B.lean\\r')")
+        os.remove(os.path.join(pkg, "B.lean\r"))
+        os.remove(os.path.join(pkg, "B.lean"))
+        g("add", "-A")
+        g("commit", "-qm", "no CR name")
+        write(rev=g("rev-parse", "HEAD"))
+        expect("without it, passes again", root)
+        g("config", "core.fileMode", "false")
+        os.chmod(os.path.join(pkg, "run.sh"), 0o644)
+        expect("a lost executable bit fails, whatever core.fileMode says", root, "has local changes or untracked files (first: ' M run.sh')")
+        os.chmod(os.path.join(pkg, "run.sh"), 0o755)
+        g("config", "--unset", "core.fileMode")
+        # --strict: ignored files, and links.
+        put(pkg, {"x.tmp": "scratch"})
+        got, _ = check(root)
+        report("an ignored file passes without --strict", got == [], got)
+        def expect_s(desc, *want):
+            got = check(root, True)[0]  # once: the report shows the result judged
+            report(desc, len(got) == len(want) and all(w in x for w, x in zip(want, got)), got)
+        expect_s("an ignored file fails with --strict", "(first: '!! x.tmp')")
+        os.remove(os.path.join(pkg, "x.tmp"))
+        os.mkfifo(os.path.join(pkg, "scratch.lean"))
+        g("config", "core.excludesFile", os.devnull)
+        os.makedirs(os.path.join(pkg, ".git", "info"), exist_ok=True)
+        with open(os.path.join(pkg, ".git", "info", "exclude"), "a") as fh:
+            fh.write("scratch.lean\n")
+        expect_s("a FIFO in a checkout (which git status does not list, ignored or not) fails with --strict",
+                 "Dep: 'scratch.lean' is not a regular file, directory or link")
+        os.remove(os.path.join(pkg, "scratch.lean"))
+        sk = socket.socket(socket.AF_UNIX)
+        here = os.getcwd()
+        try:
+            os.chdir(pkg)  # bound by a relative name: a long TMPDIR would pass the socket path limit
+            sk.bind("scratch.lean")
+        finally:
+            os.chdir(here)
+            sk.close()
+        expect_s("a socket in a checkout fails with --strict", "Dep: 'scratch.lean' is not a regular file, directory or link")
+        os.remove(os.path.join(pkg, "scratch.lean"))
+        if os.geteuid() != 0:  # the mode binds
+            os.makedirs(os.path.join(pkg, "sub"))
+            put(pkg, {"sub/x.lean": "x"})
+            os.chmod(os.path.join(pkg, "sub"), 0o311)
+            got = check(root, True)[0]
+            report("a directory that cannot be listed fails with --strict", len(got) >= 1 and any("sub" in x for x in got), got)
+            os.chmod(os.path.join(pkg, "sub"), 0o755)
+            subprocess.run(["rm", "-rf", os.path.join(pkg, "sub")], check=True)
+        else:
+            report("a directory that cannot be listed (skipped: root)", True, [])
+        # (--strict) HEAD's objects read whole and hashed: a blob gone, a
+        # blob's body damaged under an intact header, and a tree damaged to
+        # name another intact blob; without --strict, not read.
+        blob = g("rev-parse", "HEAD:A.lean")
+        obj = os.path.join(pkg, ".git", "objects", blob[:2], blob[2:])
+        os.rename(obj, obj + ".away")
+        unread = "an object of HEAD (its commit, a tree or a blob) cannot be read whole from the checkout's object store (first: "
+        expect_s("a blob of HEAD missing from the object store fails with --strict", "Dep: " + unread + blob)
+        with open(obj + ".away", "rb") as fh:
+            raw = zlib.decompress(fh.read())
+        hdr, _, body = raw.partition(b"\0")
+        with open(obj, "wb") as fh:
+            fh.write(zlib.compress(hdr + b"\0" + bytes(len(body))))
+        expect_s("a blob of HEAD whose body is damaged fails with --strict", "Dep: " + unread + blob)
+        expect("without --strict, a damaged stored blob whose working-tree bytes match the tree entry passes (blobs are not read from the store)", root)
+        os.remove(obj)
+        os.rename(obj + ".away", obj)
+        expect_s("the blob back, passes again")
+        other = g("rev-parse", old + ":A.lean")
+        tree = g("rev-parse", "HEAD^{tree}")
+        tobj = os.path.join(pkg, ".git", "objects", tree[:2], tree[2:])
+        os.rename(tobj, tobj + ".away")
+        with open(tobj + ".away", "rb") as fh:
+            raw = zlib.decompress(fh.read())
+        with open(tobj, "wb") as fh:
+            fh.write(zlib.compress(raw.replace(bytes.fromhex(blob), bytes.fromhex(other))))
+        got = check(root, True)[0]  # (git itself may refuse the tree first: newer gits hash a tree they parse)
+        report("a tree of HEAD damaged to name another intact blob fails with --strict",
+               len(got) == 1 and (unread + tree in got[0] or "hash mismatch" in got[0]), got)
+        os.remove(tobj)
+        os.rename(tobj + ".away", tobj)
+        expect_s("the tree back, passes again")
+        real_nlf = no_lazy_fetch
+        globals()["no_lazy_fetch"] = lambda d: False  # as git older than 2.45
+        try:
+            g("config", "remote.origin.promisor", "false")
+            expect_s("a promisor setting false is no partial clone, whatever git's version")
+            g("config", "--add", "remote.origin.promisor", "true")
+            g("config", "--add", "remote.origin.promisor", "false")
+            expect_s("a promisor true followed by false is a partial clone (git registers it on the true)",
+                     "Dep: the checkout is a partial clone")
+            g("config", "--unset-all", "remote.origin.promisor")
+            g("config", "remote.origin.promisor", "true")
+            expect_s("a partial clone fails with --strict and a git older than 2.45 (it may fetch from its promisor)",
+                     "Dep: the checkout is a partial clone")
+            expect("without --strict, a partial clone passes whatever git's version (CI's 2.43)", root)
+        finally:
+            globals()["no_lazy_fetch"] = real_nlf
+        if no_lazy_fetch(pkg):
+            expect_s("a partial clone passes with --strict and a git that honours GIT_NO_LAZY_FETCH")
+        g("config", "--unset", "remote.origin.promisor")
+        put(pkg, {".lake/build/A.olean": "x"})
+        put(pkg, {".lake/build/scratch": "x"})
+        got, _ = check(root)
+        report("without --strict, an untracked, unignored file under .lake/build passes (excluded)", got == [], got)
+        expect_s("with --strict, an untracked, unignored file under .lake/build fails (only ignored ones are Lake's outputs)",
+                 "(first: '?? .lake/build/scratch')")
+        os.remove(os.path.join(pkg, ".lake", "build", "scratch"))
+        with open(os.path.join(pkg, ".git", "info", "exclude"), "a") as fh:
+            fh.write(".lake/\n")
+        expect_s("with --strict, the checkout's own .lake, ignored, passes")
+        olean = os.path.join(pkg, ".lake", "build", "A.olean")
+        os.chmod(olean, 0o755)
+        expect_s("with --strict, a mode change on a tracked file under an ignored .lake/build fails",
+                 "(first: ' M .lake/build/A.olean')")
+        os.chmod(olean, 0o644)
+        for how, edit, code in (("edited", lambda: put(pkg, {".lake/build/A.olean": "y"}), "M"), ("removed", lambda: os.remove(olean), "D")):
+            edit()
+            got, _ = check(root)
+            report(f"without --strict, a tracked file under .lake/build {how} passes (excluded from the status, index and byte checks alike)", got == [], got)
+            expect_s(f"with --strict, a tracked file under .lake/build {how} fails", f"(first: ' {code} .lake/build/A.olean')")
+            put(pkg, {".lake/build/A.olean": "x"})
+        g("update-index", "--assume-unchanged", ".lake/build/A.olean")
+        got, _ = check(root)
+        report("without --strict, a marked index entry under .lake/build passes (excluded from the index check too)", got == [], got)
+        expect_s("with --strict, a marked index entry under .lake/build fails", "an index entry is marked assume-unchanged or skip-worktree (first: '.lake/build/A.olean')")
+        g("update-index", "--no-assume-unchanged", ".lake/build/A.olean")
+        put(pkg, {".lake/build.log": "x", ".lake/compiler trace \u00e9.log": "x"})
+        expect_s("with --strict, ignored files under its .lake/ outside .lake/build pass (also one whose name git quotes)")
+        os.remove(os.path.join(pkg, ".lake", "build.log"))
+        os.remove(os.path.join(pkg, ".lake", "compiler trace \u00e9.log"))
+        real = os.path.join(tmp, "real-dep")
+        os.rename(pkg, real)
+        os.symlink(real, pkg)
+        got, _ = check(root)
+        report("a checkout that is a link passes without --strict", got == [], got)
+        expect_s("a checkout that is a link fails with --strict", "Dep: .lake/packages/Dep is a symbolic link")
+        os.remove(pkg)
+        os.rename(real, pkg)
+        pdir = os.path.join(root, ".lake", "packages")
+        os.rename(pdir, os.path.join(tmp, "real-packages"))
+        os.symlink(os.path.join(tmp, "real-packages"), pdir)
+        expect_s("a packages directory that is a link fails with --strict", ".lake/packages: .lake/packages is a symbolic link")
+        for odd in ("../shared-packages", os.path.join(root, ".lake", "packages")):
+            write(pkgs_dir=odd)
+            expect_s(f"packagesDir {odd!r} (outside, or absolute) fails with --strict", f"{odd}: the packages directory is not inside the workspace")
+        # A manifest with no packages: the store itself must still be a real
+        # directory under --strict (absent, or a regular file, fails).
+        with open(os.path.join(root, "store-file"), "w") as fh:
+            fh.write("x\n")
+        for store, what in (("no-store", "does not exist"), ("store-file", "is not a directory")):
+            with open(os.path.join(root, "lake-manifest.json"), "w") as f:
+                json.dump({"version": "1.3.0", "packagesDir": store, "packages": []}, f)
+            expect_s(f"--strict with no packages and a packagesDir that {what} fails", f"{store}: the packages directory {what} (--strict)")
+        os.remove(os.path.join(root, "store-file"))
+        write()
+        os.remove(pdir)
+        os.rename(os.path.join(tmp, "real-packages"), pdir)
+        subprocess.run(["rm", "-rf", os.path.join(pkg, ".lake")], check=True)
+        g("reset", "-q", "--hard", new)
+        write()
         # Credentials in a URL are not printed.
         g("config", "--replace-all", "remote.origin.url", "https://u:s3cret@github.com/t/dep")
         got, _ = check(root)

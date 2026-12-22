@@ -33,13 +33,38 @@ Protocol changes:
   release, glibc, binutils and the system `gcc` are as before, so the
   machine's other pins stand. Every sample result was re-measured, and
   clang's were measured for the first time.
+- **2026-12-21, no version change** (the benchmark-coverage rulings: the
+  measurement rules are unchanged): nineteen library workloads (suite
+  `Libraries`, see *Libraries*), outside the targets' suite like the
+  classics; five more classics as workloads, unsized (`collatz`,
+  `isqrt`, `gcdkr`, `listsort`, `bytes`; *Classics*); `bench/run-all.sh`,
+  which measures the whole committed set on the shared development host
+  (*Re-running the results set*; ledger 198: a one-off run there, no
+  recurring one), each file recording that host (`host.note`); and the
+  matched-set test of the committed results (`tests/bench-smoke.sh`)
+  checks one machine among the files, the host note, and every workload
+  of the table, rather than the pinned machine's identity and its quiet
+  host. The tracker compares a workload's
+  files on the repository inputs that workload reads (its own sources,
+  arguments and headers): both files must fingerprint each of them, and
+  the fingerprints must agree; the fingerprints of other repository
+  inputs are not compared, and a file whose flags add an include or
+  library search path (`-I`, `-L`, `-l`, ...) is not compared at all,
+  as the files those select are not recorded. What a workload reads is taken from the current
+  `bench/run.py` table and its `REPO_INPUTS` (a Lua script's siblings
+  included, which it may load); a repository file that neither names is
+  not fingerprinted at all, and `run.sh` refuses to run when a header
+  (`.h`) or a subdirectory that is not one of `REPO_INPUTS` sits beside a
+  repository source, where a quoted `#include` searches first. It marks a runtime ratio that is not
+  protocol-grade (a host that was not quiet, or a noisy runtime of any
+  workload in the file).
 
 The scripts are:
 
 | Script | Does |
 |---|---|
 | `bench/fetch.sh` | fetches every benchmark input (the records of `kind: bench`) listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git); records of `kind: tool` (Cerberus's licence files, verified by the nightly `cerberus` job) only when named, as in `bench/fetch.sh cerberus`; `--kind=bench` (or `tool`) refuses a named record of the other kind ("kind mismatch"), and `--kind=tool` with no records named is refused; it verifies every sha256 and refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and compares the cached unpacked tree with that extraction: with `--verify-only` a tree that differs or is missing is refused, and otherwise it is replaced by the fresh extraction of the verified archives, so every extracted file a build uses is verified, not only the files with a recorded checksum; a fetch that may write holds a lock per record (`$BENCH_CACHE/.lock.<record>`), so fetches sharing a cache do not replace a record's files at once (the cache must be on a local file system with hard links: the lock is taken through a read-only descriptor, which NFS refuses, and a lock file is published with `ln`); and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one); and refuses a record directory (`$BENCH_CACHE/<record>`) that is a symlink, since that scan does not follow a symlinked record root (twenty-third review; `$BENCH_CACHE` itself may be a symlink). With `GITHUB_TOKEN` set (the tracker and nightly workflows set it on the fetch steps that fetch such files), a file pinned at a commit on raw.githubusercontent.com (a 40-digit lowercase hex commit, and owner, repository and path names of letters, digits, `_`, `.` and `-`, none `.` or `..`: every pin in `tests/MANIFEST`) is fetched through the GitHub API's contents endpoint, authenticated, as raw's unauthenticated rate limit failed the tracker's fetch; any other URL is fetched as it is, unauthenticated. The Authorization header goes to curl on its standard input (`curl -q`, so no curl configuration file is read), never in its arguments; curl runs without the token in its environment, and shell tracing is off while it is handled. Retries: a file fetched as it is is retried by curl `--retry` (exponential backoff, honouring Retry-After) on what that curl counts as transient (HTTP 408, 429, 500, 502, 503 and 504, more in newer versions, and timeouts); through the API, fetch.sh reads each response first: a 403 or 429 that GitHub marks as a rate limit waits for the latest of 60 s, its Retry-After and (no requests remaining) its x-ratelimit-reset, other HTTP 408, 429, 500, 502, 503 and 504 responses, timeouts and failed connections back off from 1 s to 120 s, and anything else fails at once. Each attempt gives up if it cannot connect within 30 s or stalls (under 1 KB/s for 60 s), and no new attempt starts more than 15 minutes after a file's first |
-| `bench/run.sh --cc <cc> <flags...>` | builds, runs and checks every workload with one compiler and one set of flags; writes a JSON results file. Before building anything it verifies exactly the `tests/MANIFEST` records whose cached files the run uses (each workload's `record`, and `[sqlite]` for the compile-time experiment), with `bench/fetch.sh --verify-only --kind=bench <records>`, and refuses (exit 1, no results file) unless each is of `kind: bench` and verifies, so a cached input cannot bypass its checksums by being in a record of another kind. `run.py` also checks that every cached path a workload uses lies in its own record's directory, so these records cover every cached input. It removes from its environment, before any compiler runs, the variables that change a compiler's options behind its command line (Clang's `CCC_OVERRIDE_OPTIONS`, and `CL` and `_CL_`, which Clang reads in its CL mode as `clang-cl`), and records them as `protocol.unset_env`. It probes the compiler's version (`cc_version`) with the run's `--no-default-config`, if it has one, since a Clang 16 or later loads its default configuration file for `--version` too. `--help` and `--list` need no inputs |
+| `bench/run.sh --cc <cc> <flags...>` | builds, runs and checks every workload with one compiler and one set of flags; writes a JSON results file. Before building anything it verifies exactly the `tests/MANIFEST` records whose cached files the run uses (each workload's `record`, and `[sqlite]` for the compile-time experiment), with `bench/fetch.sh --verify-only --kind=bench <records>`, and refuses (exit 1, no results file) unless each is of `kind: bench` and verifies, so a cached input cannot bypass its checksums by being in a record of another kind. `run.py` also checks that every cached path a workload uses lies in its own record's directory, so these records cover every cached input. It removes from its environment, before any compiler runs, the variables that change a compiler's options behind its command line (Clang's `CCC_OVERRIDE_OPTIONS`, and `CL` and `_CL_`, which Clang reads in its CL mode as `clang-cl`), the variables that name startup code of a workload's run (Lua's `LUA_INIT` and `LUA_INIT_5_4`), and GCC's variables that add to its search paths or make it write dependency files (`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `LIBRARY_PATH`, `GCC_EXEC_PREFIX`, `COMPILER_PATH`, `DEPENDENCIES_OUTPUT`, `SUNPRO_DEPENDENCIES`), and records them as `protocol.unset_env`; the tracker marks † a runtime or size ratio from a file that does not record the last group removed. It also refuses to run when a repository source's `#include "..."` names a repository file beside it (relative to the including file) that the tracker does not compare that workload on (`compared_inputs`). It probes the compiler's version (`cc_version`) with the run's `--no-default-config`, if it has one, since a Clang 16 or later loads its default configuration file for `--version` too. `--help` and `--list` need no inputs |
 | `bench/compare.py BASE NEW` | per-workload ratios and geometric means between two results files; `--targets` evaluates the thresholds below, for protocol-grade inputs only |
 
 Python is always run as `python3 -I` (isolated mode), so no file in the
@@ -112,11 +137,12 @@ recognisable.
 
 Third-party inputs are pinned in `tests/MANIFEST` (revision, files, sha256,
 licence and its evidence). The sizes are chosen so that most workloads run
-for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine (in
-`bench/results/gcc-O1.json`, 0.17 s for `bg-fannkuchredux` to 0.67 s for
-`lua-objects`), except CoreMark, whose target-mode run takes about 13.9 s
+for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine (in its
+protocol-5 sample of 2026-12-19, 0.17 s for `bg-fannkuchredux` to 0.67 s
+for `lua-objects`), except CoreMark, whose target-mode run takes about 13.9 s
 there: its run rules require at least 10 s (*CoreMark and its run
-rules*).
+rules*). The library workloads (*Libraries*) run for about 0.4 s each at
+`gcc -O1`.
 
 | Workload | Source (pinned in `tests/MANIFEST`, except the classics: repository files, fingerprinted) | Licence | Build | Run | Output check |
 |---|---|---|---|---|---|
@@ -165,29 +191,83 @@ Notes on the selection:
   result, which is the correctness check.
 - **Lua:** the scripts are this repository's own (Apache-2.0). Their output does
   not depend on `pairs` order or addresses.
-- **Classics** (`fib`, `hanoi`; suite `Classics`): two of the software
-  tracker's small programs (docs/TRACKER.md), and the only workloads
-  `lean-cc` compiles today. Recursive integer arithmetic, with a little output (`putchar`):
+- **Classics** (`fib`, `hanoi`, `collatz`, `isqrt`, `gcdkr`, `listsort`,
+  `bytes`; suite `Classics`): software tracker's small programs
+  (docs/TRACKER.md); `fib` and `hanoi` were the first workloads `lean-cc`
+  compiled. The other five are timed as they are, with no size parameter:
+  they are the tracker's compiling classics whose run takes over 1 ms at
+  `gcc -O1` on the tracker's host (`CLASSIC_WORKLOADS` in `bench/run.py`;
+  1.3 to 20 ms), where a process's start-up alone takes about 0.43 ms
+  (`hello`). The tracker's other compiling classics run for about that
+  start-up, so a ratio of theirs would time the loader rather than their
+  code, and they are not workloads. Recursive integer arithmetic, with a little output (`putchar`):
   they say nothing about the suite's mix, so they are **not in the
   targets' suite** (`targets=False` in `bench/run.py`): `compare.py`
   reports their ratios but leaves them out of the geometric means, the
-  worst ratio and the exclusions that the targets count. Their sizes
-  (`FIB_MAX`, `DISCS`) are also what the tracker builds, since the
-  tracker takes their build from `bench/run.py`. They belong to no
-  `tests/MANIFEST` record (`record` is `repo`), so nothing is fetched or
-  verified for them; their two sources are fingerprinted in
+  worst ratio and the exclusions that the targets count. Their builds
+  (`fib`'s and `hanoi`'s sizes, `FIB_MAX` and `DISCS`) are also what the
+  tracker builds, since the tracker takes their build from
+  `bench/run.py`. They belong to no `tests/MANIFEST` record (`record` is
+  `repo`), so nothing is fetched or verified for them; their sources are
+  fingerprinted in
   `protocol.inputs`, like the other repository inputs.
+
+### Libraries
+
+Nineteen workloads (suite `Libraries`) time the tracker's library rows
+(docs/TRACKER.md, *Packages*) that `lean-cc` compiles, each named after
+its row and built from that row's library sources (pinned in
+`tests/MANIFEST`, `kind: bench`) and a driver of ours,
+`bench/libs/<workload>.c` (Apache-2.0, written from the libraries'
+headers and published test vectors; `bench/libs/bench_lib.h` is what the
+drivers share). Like the classics they are **not in the targets' suite**
+(`targets=False`): the PLAN's suite is CoreMark, Embench-IoT, the
+Benchmarks Game, SQLite and Lua.
+
+Each driver first checks its library against published known answers
+(the digests of the empty message and of "abc" for the hashes, FIPS-197
+and NIST SP 800-38A examples for AES, Eric Young's vectors for Blowfish,
+the common RC4 examples, RFC 4648's nonempty examples for Base64, and so
+on), and against consistency checks of its own (a 1000-byte message
+hashed a byte at a time and at once, a decryption or inverse giving the
+input back); each driver's header lists its own. It exits 1 if one
+differs, or if a library call reports failure. It then runs the library
+`BENCH_PASSES` times (a define, the workload's size, at least 1) over one
+64 KiB buffer filled from a linear congruential generator (the UTF-8
+decoder over a text of about 54 KB generated from it), each pass's
+input written from the previous pass's output (a digest, a ciphertext
+block or a checksum folded into the buffer; for RC4, into the next key;
+for the UTF-8 decoder, a character of its text replaced), and prints the
+verdict, the pass count, the final value and a hash of the buffer. That
+dependency is in the source; it does not by itself stop a compiler that
+sees the whole program from computing the same output another way, and
+the expected values check only the output. The output check is that whole
+output (`LIB_OUTPUT` in `bench/run.py`) and its sha256 (*Expected values*).
+The passes give about 0.4 s at `gcc -O1` (measured with `gcc14-gcc -O1`
+on a shared host with the pinned machine's CPU model).
+
+| Workload | Library (record) | Sources | `BENCH_PASSES` |
+|---|---|---|---|
+| `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | Brad Conte's crypto-algorithms (`[b-con-crypto]`) | `md5.c`, `sha1.c`, `sha256.c`, `md2.c` | 3000, 1700, 1400, 60 |
+| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | the same | `arcfour.c`, `base64.c`, `rot-13.c` | 2000, 650, 2000 |
+| `bcon-aes`, `bcon-blowfish` | the same | `aes.c`, `blowfish.c` | 320, 850 |
+| `wjcrypt-aes`, `wjcrypt-aes-modes` | WjCryptLib (`[wjcryptlib]`) | `WjCryptLib_Aes.c`; that and `WjCryptLib_AesCbc.c`, `WjCryptLib_AesCtr.c`, `WjCryptLib_AesOfb.c` | 1800, 600 |
+| `wjcrypt-md5`, `wjcrypt-rc4`, `wjcrypt-sha256`, `wjcrypt-sha512` | the same | `WjCryptLib_Md5.c`, `WjCryptLib_Rc4.c`, `WjCryptLib_Sha256.c`, `WjCryptLib_Sha512.c` | 4000, 2000, 1500, 2500 |
+| `tiny-aes` | tiny-AES-c (`[tiny-aes]`), its default configuration (AES-128; ECB, CBC, CTR) | `aes.c` | 150 |
+| `amosnier-sha256` | sha-2 (`[sha-2]`) | `sha-256.c` | 1500 |
+| `branchless-utf8` | branchless-utf8 (`[branchless-utf8]`), header only | (the driver only) | 3000 |
+| `zlib-adler32` | zlib 1.3.1 (`[zlib]`), `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1` | `adler32.c` | 21000 |
 
 ### Expected values
 
 `bench/expected.tsv` holds the value each timed run's output must
 reproduce: a sha256 of stdout, or the string a check regex extracts. The
-values were recorded with GCC 11.5 at `-O0` (`run.sh --update-expected`),
+values of the workloads before the library workloads were recorded with GCC 11.5 at `-O0` (`run.sh --update-expected`),
 before protocol 5, and its `-O1` run reproduced each of them;
 `coremark@target` (the target-mode CoreMark run, whose `crcfinal` depends
 on the iteration count) was recorded with GCC 11.5 at `-O1` and
 reproduced at `-O0`. Every protocol-5 baseline run (GCC 14 and Clang 20,
-`-O0` to `-O3`, all in target mode) reproduces every one of them that
+`-O0` to `-O3`, all in target mode, before the library workloads) reproduces every one of them that
 target mode checks (`coremark@target`, not smoke mode's `coremark`). Independently of GCC, the Benchmarks
 Game programs are also checked at small sizes against upstream's reference
 outputs, CoreMark validates its own CRCs for known seeds, Embench workloads
@@ -195,6 +275,16 @@ check their own results, and speedtest1 and the Lua scripts are checked for
 internal consistency (`--verify`; an assertion). A wrong output fails the
 workload, and a failed workload cannot drop out of a comparison silently
 (see *Ratios*).
+
+The library workloads' values (*Libraries*) were recorded with GCC 14
+(`gcc14-gcc`) at `-O0` on 2026-12-21, after their drivers' known-answer
+checks passed, and reproduced at `-O1` and by `lean-cc -O1`. Each value
+is the sha256 of a whole output, pass count and known-answer count
+included, so the values of two libraries of one algorithm need not
+agree. The values of the five classics timed as they are were recorded
+the same way on 2026-12-22, and reproduced at `-O1` and by `lean-cc -O1`;
+those of `isqrt`, `gcdkr` and `bytes` are also the sha256 of the
+tracker's expected outputs (`scripts/tracker/classics/*.expected`).
 
 ## Running
 
@@ -236,6 +326,50 @@ record changed to `kind: tool` is refused (kind mismatch), a checksum
 mismatch in a used record is refused before any build, and the same
 mismatch in a record the run does not use is not.
 
+### Re-running the results set
+
+`bench/run-all.sh` measures the whole set the tracker reads
+(`bench/results/`, *Sample results*) on the host it runs on, in one
+command, from a checkout with no local changes (each file records its
+commit and whether the tree was clean):
+
+```
+bench/fetch.sh
+bench/run-all.sh
+git add bench/results && git commit
+```
+
+Run it one at a time (the configurations' build directories in
+`BENCH_CACHE` are named after them). It refuses to start unless the
+checkout has no local changes and `gcc14-gcc` and `clang-20
+--no-default-config` print exactly the pinned version banners
+(`compare.py` `PINNED_GCC` and `PINNED_CLANG`). It builds this checkout's `lean-cc` (`lake build lean-cc`,
+`LEAN_NUM_THREADS` 16 unless set), then runs `run.sh` once per
+configuration, one after another: `gcc14-gcc` and `clang-20
+--no-default-config` at `-O0` to `-O3`, `lean-cc -O1` (its refusals
+recorded as failures) and `gcc14-gcc -Os --size-only`. Each `run.sh`
+runs in target mode with its defaults, under a memory cap (`systemd-run
+--user --scope -p MemoryMax=32G -p MemorySwapMax=0`), pinned to one CPU
+(`--cpu N`, default 8), with `--host-note` recording that the host is the
+shared development host, not the pinned machine, which the tracker shows
+and marks every ratio of with † (docs/TRACKER.md, *Benchmark results*).
+The files are written to a staging directory inside the output
+directory (`bench/results`, or `--out DIR`) and checked: every file
+records the commit the run started at with no local changes, and the
+host note; no baseline records a failure; `lean-cc`'s failures are
+compile refusals only (`compile failed (1)`), never a failed run, output
+check or link. Then the
+three `compare.py` reports are written (the informal two must succeed;
+the `--targets` one must give a verdict or, on this host, none), and the
+staged set replaces every `.json` and `.txt` file of the output
+directory (other files, such as `codegen-baseline.tsv`, stay); an
+interrupted or failed replacement is undone from git (`git checkout --
+bench/results`). The baselines must be the pinned versions: on the development
+host, Amazon Linux 2023, `gcc14-gcc` is from the package `gcc14`
+(`gcc14-14.2.1-7.amzn2023.0.3`), and `clang-20` from the package
+`clang20-20.1.8-4.amzn2023.0.1`, installed there on 2026-12-22 for the
+first run. A run takes about an hour.
+
 ### Repetitions and statistics
 
 - **Pinning.** The runner sets its own CPU affinity to one CPU (default
@@ -267,21 +401,22 @@ mismatch in a record the run does not use is not.
 For each workload, `ratio = median(new) / median(base)`; above 1 means the
 compiler under test is slower. The suite summary is the geometric mean
 `exp(mean(ln ratio))` over the workloads of the targets' suite (all but
-the classics) whose output was checked in both files. Every workload of the targets' suite counts once: the suite is not weighted by suite or
+the classics and the library workloads) whose output was checked in both files. Every workload of the targets' suite counts once: the suite is not weighted by suite or
 by runtime. A workload that failed to build, run or check in either file
 is listed as excluded, and with `--targets` any exclusion from the
-targets' suite is a failure (a classic's is listed, and fails nothing).
+targets' suite is a failure (a classic's or a library workload's is
+listed, and fails nothing).
 
 ## Targets
 
 From PLAN.md, *Testing* item 9. The base is `gcc -O1`. The targets are
 over the PLAN's suite: CoreMark, Embench-IoT, the Benchmarks Game,
-SQLite and Lua. The classics (`fib`, `hanoi`) are not in it; their
-ratios are reported beside it, and a classic recorded as failed in one
-file is listed (`excluded_reported`) without failing "no excluded
-workloads". A classic missing from a file altogether (neither measured
-nor recorded as failed) still means no verdict, like any missing
-workload (below).
+SQLite and Lua. The classics (`fib`, `hanoi`) and the library workloads
+(*Libraries*) are not in it; their ratios are reported beside it, and
+one of them recorded as failed in one file is listed
+(`excluded_reported`) without failing "no excluded workloads". One
+missing from a file altogether (neither measured nor recorded as failed)
+still means no verdict, like any missing workload (below).
 
 - **Runtime:** geometric mean of the ratios **at most 1.15**, and **no
   single workload above 2.0**. Per-workload ratios are always reported.
@@ -299,15 +434,16 @@ only when both results files were measured under this protocol:
 
 - protocol version 5, `--mode target`, 5 timed runs after 1 warm-up, and
   the pinned compile-time experiment (`sqlite3.c`, 3 times);
-- every workload of the table, the classics too, accounted for
-  (measured, or recorded as a failure, which then fails the "no excluded
-  workloads" target unless it is a classic), no
+- every workload of the table, the classics and the library workloads
+  too, accounted for (measured, or recorded as a failure, which then
+  fails the "no excluded workloads" target unless it is outside the
+  targets' suite), no
   unknown workload, and every measured workload run with the canonical
   target-mode arguments and build (for CoreMark, 400000 iterations);
 - the same input fingerprints as the checkout running `compare.py`: the
   sha256 of `tests/MANIFEST` (which pins every fetched file) and of each
   repository-owned workload input (`bench/embench/*`, `bench/lua/*.lua`,
-  `scripts/tracker/classics/fib.c` and `hanoi.c`),
+  `bench/libs/*`, and the classics' sources in `scripts/tracker/classics/`),
   recorded by `run.py` as `protocol.inputs`;
 - the compiler command (`--cc`) a single program, with every flag in the
   checked flag list; BASE the pinned GCC with exactly `-O1` and no link
@@ -458,7 +594,7 @@ compiled).
 
 ## Code size and compile time on the test corpus
 
-The workloads above, apart from the classics, are outside the slices `lean-cc` compiles today, so
+Most workloads of the targets' suite are outside the slices `lean-cc` compiles today, so
 milestone 7 (docs/design/SSA.md, section 9) tracks its passes on the test corpus
 instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH]
 [--corpus DIR] [--level L] [--out FILE]` (build the compiler first with `lake build
@@ -765,79 +901,52 @@ tree on a cache hit just as after a download.
 
 ## Sample results
 
-`bench/results/` holds results files from the pinned machine (our own
-measurements, not third-party material), taken on 2026-12-19 between
-07:45 and 08:57 AEDT under protocol version 5, from commit `a961f855e`
-(the workload table and the repository's workload sources are protocol
-4's; the recorded `tests/MANIFEST` fingerprint is that commit's whole
-manifest, which records other than the benchmark inputs have changed
-since protocol 4's measurement). They are one matched set: one protocol
-version, the same input fingerprints and the same machine
-(`tests/bench-smoke.sh` checks it; a later edit of `tests/MANIFEST`
-leaves the set matched but makes `compare.py --targets` report stale
-fingerprints, as under *Targets*). `lean-cc` is protocol 4's binary,
-built on the pinned machine from commit `946415805`, run as
-`--cc lean-cc`, from `PATH`, and re-measured so that its results are of
-this protocol version too. Every run started with every load average at
-most 0.90 and ended with every one at most 1.10:
+`bench/results/` holds one matched set of results files (our own
+measurements, not third-party material), written by `bench/run-all.sh`
+(*Re-running the results set*) on the shared development host, not the
+pinned machine. It was taken on 2026-12-22 between 12:11 and 13:14 AEDT,
+under protocol version 5, at commit `db0f5e252` (clean). The host is an
+AMD EPYC 9R14 with 192 CPUs, Amazon Linux 2023.12.20261219 and kernel
+`6.12.120-145.220`. Every run was pinned to CPU 8 under the memory cap.
+The host was shared with other work: the one-minute load average was
+between 61 and 109 at each configuration's start and end. Each file
+records the host (`host.note`), so the tracker marks every ratio from
+the set † and says where it was measured, and `compare.py --targets`
+gives no verdict on it. The numbers are indicative only: in most files
+between 6 and 22 of the 39 workloads are noisy (spread over 5%). The
+set is one protocol version, with the same input fingerprints, commit
+and machine (`tests/bench-smoke.sh` checks it; a later edit of
+`tests/MANIFEST` leaves the set matched, but makes `compare.py --targets`
+report stale fingerprints).
 
-- `gcc-O1.json`: the baseline (`gcc14-gcc -O1`), full run in target
-  mode. `compare.py --targets` of the baseline against itself gives a
-  verdict in a checkout of the measurement commit, so it is
-  protocol-grade; in a checkout whose `tests/MANIFEST` differs (any later
-  edit, also of a record that is not a benchmark input) it gives none
-  (stale fingerprints) until the baseline is re-measured.
-- `gcc-O0.json`, `gcc-O2.json`, `gcc-O3.json`: full runs, the tracker's
-  other baseline levels.
+- `gcc-O0.json` to `gcc-O3.json`: `gcc14-gcc` at each level, full runs.
+  `gcc-O1.json` is the base of the comparisons.
 - `gcc-Os-size.json`: `gcc14-gcc -Os`, sizes only (`--size-only`).
 - `clang-O0.json` to `clang-O3.json`: `clang-20 --no-default-config` at
-  each level, full runs, the tracker's clang baselines.
-- `lean-cc-O1.json`: `lean-cc -O1`, full run. It refuses every workload
-  of the targets' suite and the compile-time experiment (recorded as
-  failures), and builds, runs and checks the two classics.
-- `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`,
-  `lean-cc-O1-vs-gcc-O1.txt`: `compare.py` output (the last with
-  `--targets`, which fails, as it must while `lean-cc` refuses the
-  suite).
+  each level, full runs.
+- `lean-cc-O1.json`: this commit's `lean-cc -O1`. It builds, runs and
+  checks 32 of the 39 workloads: `embench-md5sum` and `embench-tarfind`;
+  `bg-nbody`, `bg-mandelbrot`, `bg-fasta` and `bg-binarytrees`; the seven
+  classics; and the nineteen library workloads. It refuses the other seven
+  workloads (CoreMark, `embench-depthconv`, `bg-fannkuchredux`,
+  `bg-spectralnorm`, SQLite and the two Lua workloads) and the
+  compile-time experiment, and these are recorded as failures.
+- `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt` and
+  `lean-cc-O1-vs-gcc-O1.txt`: `compare.py` output. The last is run with
+  `--targets`, which gives no verdict, as it must for this host.
 
-A file with a noisy workload was re-measured, and the latest run is the
-one committed: `gcc-O1` and `gcc-O3` once (no noisy workload in either
-now), `clang-O1` once and `clang-O2` and `clang-O3` twice. Clang's
-`hanoi` is noisy in all eight of its runs at `-O1` to `-O3` (spread 16 %
-to 46 %; its samples range from 0.21 to 0.35 s), so the
-committed `clang-O1` to `-O3` files keep it, and `compare.py` marks it
-noisy; `clang-O3` also has `lua-objects` at 5.2 %. Clang is not a base
-of the targets, so none of this affects a verdict. Every other file has
-no noisy workload.
+Against `gcc -O1`, `lean-cc -O1`'s runtime geometric mean over the six
+target workloads it compiles is 3.92x, the worst `bg-nbody` at 9.68x. On
+the classics it runs at 1.64x (`gcdkr`) to 7.72x (`collatz`), and on the
+libraries at 2.69x (`bcon-md2`) to 20.3x (`tiny-aes`). The sanity check,
+`gcc -O0` against `gcc -O1`: every output check passes under both, the
+runtime geometric mean over the targets' suite is 1.79x (13 workloads,
+worst 3.43x), and `-O0` compiles `sqlite3.c` in 0.36x the time. `gcc -Os`
+against `gcc -O1`: total loadable size 0.92x, object `.text` 0.72x.
 
-`lean-cc -O1` on the classics (`fib` 1.94 s, `hanoi` 2.05 s) against
-the baselines:
-
-| | gcc -O0 | gcc -O1 | gcc -O2 | gcc -O3 | clang -O0 | clang -O1 | clang -O2 | clang -O3 |
-|---|---|---|---|---|---|---|---|---|
-| `fib` | 3.74x | 4.21x | 13.69x | 14.26x | 3.68x | 7.17x | 7.17x | 7.17x |
-| `hanoi` | 3.31x | 4.98x | 10.95x | 10.77x | 3.90x | 7.64x | 8.83x | 7.49x |
-
-Against `gcc -O1`, total loadable size 1.26x and 1.30x, object `.text`
-4.70x and 3.93x.
-
-Sanity check, `gcc -O0` against `gcc -O1`: every output check passes under
-both; the runtime geomean over the targets' suite is **1.81x** (13
-workloads, worst `embench-depthconv` 3.57x, CoreMark 3.11x in target
-mode); total loadable size 1.15x, object `.text` 1.47x; and `-O0`
-compiles `sqlite3.c` in 0.35x the time (3.22 s against 9.18 s).
-`embench-tarfind` is faster at `-O0` (0.80x), as it was with GCC 11.
-Against `gcc -O1`: `gcc -O2` and `-O3` 0.80x and 0.78x;
-`clang -O0` to `-O3` 1.94x, 0.84x, 0.79x and 0.77x; Clang compiles
-`sqlite3.c` at `-O1` in 1.39x `gcc -O1`'s time. `gcc -Os` against
-`gcc -O1`: total loadable size 0.91x, object `.text` 0.72x.
-
-Against protocol 4's GCC 11.5 baseline, `gcc -O1` (GCC 14) changes
-little at runtime: `fib` 0.460 s and `hanoi` 0.411 s, as before; it
-compiles `sqlite3.c` in 9.18 s, against GCC 11.5's 7.76 s. The two also
-differ in their default target (`-march=x86-64` against `x86-64-v2`,
-above), so this comparison cannot separate the effect of the compiler
-version from that of the default target.
+The pinned machine's protocol-5 sample of 2026-12-19 (commit
+`a961f855e`, before the library workloads) was replaced by this set. It
+remains in the repository's history.
 
 ## TODO
 
