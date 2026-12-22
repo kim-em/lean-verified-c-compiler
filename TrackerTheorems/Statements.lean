@@ -356,15 +356,18 @@ supports, `Link.Profile`), every link `L` of the units' compiled objects
 (`Main.LinkedFrom` with `Compile.compileObj`) with that profile loaded at
 `s₀`, and every image area `A` that covers the image's footprint, in the
 world's environment with the link's symbol addresses (`Open.addrNat`):
-some initial state `c₀` of the linked source the link resolves
-(`Main.srcAt`, with the common bases `commons` of `LinkedFrom`; for the
-compiled units it is `linkOf units os`, `Main.srcAt_of_linkedFrom`)
-matches the loaded image (`Main.ImageStart`), the library calls of its
-executions are the world's (`CallsOK`), and every behaviour of the
-machine is matched, through the boundary relation (`Main.abiRel`), by a
-source behaviour from `c₀` with the property `P`: the same behaviour, or
-one after a prefix of which the environment broke its contract, or a
-stack-exhaustion fault after a prefix of it. -/
+some initial state `c₀` of the linked source (`Main.srcAt`, resolved
+from the units and the foreign components' contributions; `LinkedFrom`
+places the common allocations at `commons`; for the compiled units the
+source is `linkOf units os`, `Main.srcAt_of_linkedFrom`) matches the
+loaded image (`Main.ImageStart`), the library calls of its executions
+are the world's (`CallsOK`), and every behaviour of the machine is
+matched, through the boundary relation (`Main.abiRel`), by a source
+behaviour from `c₀` with the property `P`: the machine's behaviour is
+that source behaviour, or the source behaviour is the environment's
+contract violation (`Beh.envBad`) after a trace that the machine's
+behaviour extends, or the machine's behaviour is a stack-exhaustion
+fault after a trace chopped to a prefix of the source behaviour's. -/
 def MachineSpecOf (units : List Ast.Program) (W : World) (P : Beh C.Event → Prop) : Prop :=
   ∀ (os : List Compile.Opts) (prof : Link.Profile) (bases : List (List Nat)) (commons : List (Label × Nat))
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState)

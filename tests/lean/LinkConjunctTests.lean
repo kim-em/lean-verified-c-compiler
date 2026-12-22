@@ -584,10 +584,11 @@ the source, with the earlier foreign common request kept; no metadata
 is refused, arity zero fits, arity seven is refused. The premise reads
 the source, so the discarded `(void)&f` counts as a reference. Both
 units compile (fn-ptr F3b-i, #782, admits `&f`), and the emitted
-objects differ from the source: the discarded `(void)&f` leaves no
-mention of `f` in the placed components (`Component.mentions`), the
-stored `&f` leaves one, the address word of `fp`'s initialiser
-(settled items 32, 46). -/
+objects differ from the source: `f` is not among the placed
+components' mentions (`Component.mentions`) for the discarded
+`(void)&f`, and is among them for the stored `&f` (from the address word
+of `fp`'s initialiser, which the test does not locate) (settled items
+32, 46). -/
 theorem arity_address_premise : True := by
   run_tac do
     for (s, mentioned) in [(srcVoidAddrF, false), (srcStoreAddrF, true)] do
