@@ -19,7 +19,7 @@
 #
 # regate_plan.py reads this file at each revision it is given and joins
 # the versions. Entries ([[check]] and [[area]] tables; the subset of TOML
-# that scripts/tracker/tomlsubset.py reads, so Python 3.7 to 3.10 work too):
+# that scripts/tracker/tomlsubset.py reads, so Python 3.8 to 3.10 work too):
 #   name      the check's name, or the area's name in run.sh's area_list
 #             (at each revision named that has this file, every area there
 #             has exactly one entry here and there is no other, and no area
@@ -57,22 +57,33 @@
 #   lean_paths
 #             globs of .lean files that are inputs even outside the closure;
 #   lakefile_parsed
-#             true: the entry reads lakefile.toml only through a TOML
-#             parser (Lake, tomllib), so in `plan` a side's change to it
-#             that reads as the base's is not an input when the merge's
-#             file is a tip's and reads as the other tip's
-#             (scripts/regate_plan.py, lake_null). Unlike the other keys,
-#             it is read from the merge's version of this file alone (or
-#             a --manifest override), not joined: it is a claim about the
-#             scripts the merge runs. Every entry here has
-#             it: on 22 Dec 2026 every reader of the repository's
-#             lakefile.toml under scripts/, tests/ and bench/ parsed it
-#             (Lake; tomllib in audit.sh, check-axioms.sh, exe-imports.sh,
-#             intake-lean-h.py, mutation_check.py and its test, and
-#             regate_plan.py); its bytes are read only by the workflows'
-#             cache keys and daily-main.sh's seeding check, which no entry
-#             runs, and by scratch copies. An entry whose script reads the
-#             file's text must not have it;
+#             true: the entry's result depends on lakefile.toml only
+#             through its parse, and not on the order of a library's
+#             `roots` (Lake's build takes them as a set). Then, in `plan`,
+#             a side's change to the file that reads so as the base's is
+#             not an input of the entry, provided the merge's file reads
+#             so as the other tip's and is one tip's very bytes, the
+#             four revisions have it as a regular file with one mode,
+#             UTF-8 and readable by tomllib, and no .gitattributes
+#             changed (scripts/regate_plan.py, lake_canon and lake_null;
+#             a symbolic link anywhere still makes every path count).
+#             `changed` compares the bytes. Unlike the other keys, it is
+#             read from the merge's version of this file alone (or a
+#             --manifest override), not joined: it is a claim about the
+#             scripts the merge runs. An entry whose scripts read the
+#             file's text, or the order of a library's roots (a check
+#             that they stay sorted, say), or run `lake lint` or
+#             `lake shake` (which take that order), must not have it.
+#             Audit, 22 Dec 2026: the readers of the repository's
+#             lakefile.toml that the checks and areas run are Lake's
+#             build and tomllib (audit.sh, check-axioms.sh,
+#             exe-imports.sh, intake-lean-h.py, mutation_check.py and its
+#             test: executables' roots, requirements, libraries' roots as
+#             prefixes), none order-sensitive. Its text is read by the
+#             planner's own self-test in the scripts area (which so has
+#             no flag), by tests/run.sh's preflight (the checkout against
+#             its own commit, not across revisions), and outside every
+#             entry by the workflows' cache keys and daily-main.sh;
 # An area's skip is sound only in the gate's fixed environment
 # (scripts/regate_plan.py's docstring, "The environment contract"):
 # `env -i` with PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
@@ -250,10 +261,11 @@ closure_auto = true
 # The scripts area runs the mutation harness's unit tests (which read
 # every .lean file raw), the census of docs/COMPLETENESS.md, the
 # documents' anchor check on the real tree, run.sh's own checks of its
-# text, and more: every file.
+# text, and more: every file. Not lakefile_parsed: the planner's own
+# self-test reads the real tree's files raw (its inventory of trigger
+# words, and the digests tests/area-lines.json lists).
 [[area]]
 name = "scripts"
-lakefile_parsed = true
 paths = ["**"]
 
 # tests/tracker_test.py reads Slice.lean's source, the tracker's tables,
