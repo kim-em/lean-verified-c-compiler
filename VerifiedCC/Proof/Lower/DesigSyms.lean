@@ -135,14 +135,19 @@ theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
     | fnEnv _ _ _ _ _ _ hty => unfold C.Block.VolatileAt at hv; rw [hty] at hv; exact hv.elim
     | @objUnit u g n bs _ _ hn _ hsz _ _ _ _ hty =>
       exact ⟨_, hty, n, CStep.typedSize_of_objSize _ hn, Nat.le_of_eq hsz⟩
-    | @objEnv u g _ hd0 _ hsz _ _ _ _ _ hdt =>
+    | @objEnv u g _ hd0 _ hsz _ _ _ _ _ _ hdt =>
       obtain ⟨d, hd, hdty, hts⟩ := hdt
-      obtain ⟨t, ht⟩ := Option.isSome_iff_exists.1 hts
-      refine ⟨_, hdty, t, ht, ?_⟩
       have hvd : hasVolatile d.2.type = true := by
         rcases hD b blk _ hb hdty with h | h
         · exact absurd hv (h j k)
         · exact h
+      -- A used array of unknown length has no volatile part (`volSized`).
+      have hts : (C.typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome := by
+        rcases hts with hts | ⟨hu, hi, -⟩
+        · exact hts
+        · rw [hwf.volSized _ hsym d hd hu hi] at hvd; cases hvd
+      obtain ⟨t, ht⟩ := Option.isSome_iff_exists.1 hts
+      refine ⟨_, hdty, t, ht, ?_⟩
       obtain ⟨d₀, hd₀, P₀, hP₀, -, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
       have hu : L.DeclUsed d₀ := by
         simp only [Bool.or_eq_true, List.contains_iff_mem] at hk₀

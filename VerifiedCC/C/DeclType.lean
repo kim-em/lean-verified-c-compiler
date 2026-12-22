@@ -9,7 +9,7 @@ import VerifiedCCSpec.C.Program
 
 A used declaration has a size (`objSize`) or is an array of unknown
 length of elements with a positive size (`incElemSize`). These lemmas
-give `Linked.WF`'s clauses for incomplete arrays (`elemDiv`, `envSized`)
+give `Linked.WF`'s clauses for incomplete arrays (`elemDiv`, `volSized`)
 of a link in which every used declaration has a size, as every link
 without a used declaration of an array of unknown length has.
 -/

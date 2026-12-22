@@ -630,7 +630,7 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
         have : WellTyped.Good (L.comps u) g.type := by rw [CStep.comps_of_unit hP]; exact hgood
         exact noVolTy_good this _ _ _
       · exact .inr hv
-    | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
+    | @objEnv u g _ hd0 _ _ _ _ _ _ _ _ hdt =>
       obtain ⟨d, hd, hdty, -⟩ := hdt
       rw [hdty] at hO; cases hO
       cases hvd : hasVolatile d.2.type with

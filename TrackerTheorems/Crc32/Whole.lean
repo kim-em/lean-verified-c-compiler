@@ -289,11 +289,6 @@ theorem linked_wf : (linked o).WF where
     obtain ⟨name, hn, rfl, rfl⟩ := objDecls_cases o hs hd
     obtain ⟨n, hsz, -⟩ := objSize_statics o hn
     rw [hsz]; rfl
-  envSized := by
-    intro s hs _ d hd _
-    obtain ⟨name, hn, rfl, rfl⟩ := objDecls_cases o hs hd
-    obtain ⟨n, hsz, -⟩ := objSize_statics o hn
-    rw [hsz]; rfl
   volSized := by
     intro s hs d hd _ he
     refine absurd he (VerifiedCC.C.not_incElem ?_)
