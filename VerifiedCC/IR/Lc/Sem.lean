@@ -409,6 +409,15 @@ inductive Step : State → Option Event → State → Prop
   is undefined (see each `InstrStep` rule). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
+  /-- A `va_arg` with no step once some addresses not yet revealed are
+  fixed (`Mem.RevealMore`) is undefined, as the C semantics' `RedUB.placed`
+  makes it: reading `gp_offset` (or `fp_offset`, or a pointer member that is
+  not one pointer's fragments) from a pointer's bytes reveals its block, and
+  the placement is the implementation's choice, so the read must be defined
+  for every placement, not for some. -/
+  | vaArgPlacedUB {i k a stk m m₁} : i.isVaArg = true → Mem.RevealMore m m₁ →
+      (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m₁ ρ' m') →
+      Step (.stmt (.instr i) k a stk m) none .wrong
   /-- A volatile access (`IR.VolInstrStep`), with its event, appended to
   the innermost pending external call's history (`recordEv`), which the
   frame carries for the correspondence with `C.Step.vol`. -/
