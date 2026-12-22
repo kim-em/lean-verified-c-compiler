@@ -115,8 +115,8 @@ theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Gl
       (y.init.isSome = true ↔ g.status ≠ .declaration) := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨sz, hsz, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨sz, hsz, h⟩ := bind_ok h
   cases h
   refine ⟨rfl, liftOpt_ok hsz, rfl, ?_⟩
   cases g.status <;> simp <;> decide
@@ -136,8 +136,6 @@ theorem global_common {T : Target} {cs : Array Composite} {g : GlobalVar} {y : L
 theorem global_constCommon {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
     (h : Lower.global T cs g = .ok y) : Lower.constCommonCheck g = .ok () := by
   unfold Lower.global at h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨sz, -, h⟩ := bind_ok h
   obtain ⟨_, hc, -⟩ := bind_ok h
   exact hc
 
@@ -157,6 +155,7 @@ refuses one until volatile part (c)). -/
 theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
     (h : Lower.global T cs g = .ok y) : C.hasVolatile g.type = false := by
   unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, hv, -⟩ := bind_ok h
   have := liftOpt_ok hv
   cases hc : C.hasVolatile g.type

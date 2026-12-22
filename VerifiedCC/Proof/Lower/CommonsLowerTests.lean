@@ -38,8 +38,8 @@ read-only flag, initialiser and `common` mark.
   The first rewrite retains `z` in A; overriding `x` and `k` then
   retains them in A too, after `z`, and nothing in B (`two_retained`).
   Each unit lowers, with its retained list, to the two rewrites of its
-  lowering (`two_commute_*`), and the rewritten `k` keeps its read-only
-  flag (`two_k`). As a `const int` common, `k` is refused by the
+  lowering (`two_commute_*`), and the rewritten `int k` stays writable,
+  loses its initialiser and its common mark (`two_k`). As a `const int` common, `k` is refused by the
   lowering (`two_constK_refused`, `lower.const-common`).
 * **A function reading the rewritten common**: `int read_x(void) { return x; }`
   beside A's common `x`. The rewrite keeps the unit's view, so the
@@ -171,7 +171,10 @@ theorem two_syms : (symNames (lowAt L2o 0), symNames (lowAt L2o 1)) = (some ["z"
   decide +kernel
 theorem two_k_before : globalOf "k" (Lower.unit Tg A2) = some [(some [.zeros 4], false, true)] := by decide +kernel
 theorem two_k : globalOf "k" (lowAt L2o 0) = some [(none, false, false)] := by decide +kernel
-theorem two_constK_refused : (Lower.unit Tg (unitOf #[gz, gx, gkc] #[])).toOption.isNone = true := by decide +kernel
+theorem two_constK_refused :
+    (match Lower.unit Tg (unitOf #[gz, gx, gkc] #[]) with
+      | .error (.rejected rs) => (rs.map (·.id)).toList
+      | _ => []) = ["lower.const-common"] := by decide +kernel
 
 /-! ### A function reading the rewritten common -/
 

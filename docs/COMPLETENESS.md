@@ -396,13 +396,17 @@ would lift the limit.
 `slice.const-common`). `Slice.checkGlobal` refuses a common definition
 (a tentative definition under `-fcommon` or the `common` attribute,
 `GlobalVar.isCommonDef`) whose type is `const`, as
-`const int x __attribute__((common));`. Its lowered read-only flag
-would be a declaration's (the object may be a foreign read-only
-definition's), while the symbol's startup block, its own or another
-unit's definition's, may have bits C lets a store change. The lowering
-keeps the same refusal (`Lower.constCommonCheck`, `lower.const-common`)
-as a guard. GCC's default is `-fno-common` (since GCC 10). Test:
-`tests/intake/reject/const-common.c`.
+`const int x __attribute__((common));`. Its lowered read-only flag is a
+declaration's (the object may be a foreign read-only definition's), while
+the symbol's startup block, its own or another unit's definition's, may
+have bits the startup-block model (`C.Block.WritableAt`) lets a store
+change (a type `constCovered` does not accept in the defining unit, which
+may differ from the common's unit). In C such a store, through a
+non-`const` lvalue, is undefined (C17 6.7.3p6); the model's type walk
+cannot establish the full `const` coverage that would say so. The
+lowering keeps the same refusal (`Lower.constCommonCheck`,
+`lower.const-common`) as a guard. GCC's default is `-fno-common` (since
+GCC 10). Test: `tests/intake/reject/const-common.c`.
 
 **Refused by the linked-image check: a foreign override of a common of
 ours** (#1077, `ImageCommons.overrideProblems`, reported as

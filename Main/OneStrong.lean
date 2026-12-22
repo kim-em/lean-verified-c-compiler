@@ -16,19 +16,22 @@ reads that check at the source's contributions
 
 * **`oneStrong_of_link`**: each name has at most one strong contribution
   (`Proof.Iface.OneStrong`). A strong contribution of a unit is a strong
-  regular row of its compiled component (`src_strong_row`), a unit
+  regular row of its compiled component (`src_row`: the row's contribution
+  equals the unit's, so it keeps the strong form), a unit
   contributes at most one row of each name (`Setting.src_nodup`'s
-  argument), and the foreign rows are the link's own
-  (`foreign_filter`).
+  argument), and the foreign rows are the link's own (`link_contribs`,
+  which identifies the foreign suffix before filtering).
 * **`commonStorage_of_link`**: a common definition `srcAt` keeps
   resolves, in the link, to the commons' storage: the source's
   resolution is (`Proof.Iface.commonStorage_at`), so the name has no
   strong contribution; a strong row of a compiled unit would be one
-  (`row_src_strong`), and the foreign rows are the source's. The unit's
+  (`row_src`, which carries the row's contribution back to the unit), and
+  the foreign rows are the source's. The unit's
   common request (`comp_def_comm`) then makes the storage the commons'.
 
-Both are what `Chain.links` asks (`Main/Compose.lean`), which the
-startup memory (`StartPremises`) and the emission's `CommEnv` read.
+Both are what `Chain.links` asks (`Main/Compose.lean`). `StartPremises`
+carries both link facts: the emission's `CommEnv` uses `OneStrong`, and
+the data-image proof consumes `CommonsStored`.
 -/
 
 namespace VerifiedCC.Main.OneStrong
