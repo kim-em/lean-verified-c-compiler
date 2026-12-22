@@ -9,7 +9,8 @@ import TrackerTheorems.Common
 
 `Realizable` (`TrackerTheorems/Statements.lean`) asks for an initial
 state of the open semantics, so for a startup memory (`C.InitMem`). For a
-well-formed link of `Common.StartupClass`, `startMem L` is one
+well-formed link of `Common.StartupClass` that lists no loader data
+objects (`Linked.loaderObjs = []`), `startMem L` is one
 (`startMem_init`, `exists_initMem`): one block per symbol, then one per
 string literal, block `b` placed at `startStride * (b + 1)`
 (`gridAddr`); a symbol with external linkage has its block shared,
@@ -405,7 +406,8 @@ theorem exportReach_ext {b : Nat} (h : ExportReach L (startMem L) b) : ∃ s, L.
 theorem exportReach_iff {b : Nat} : ExportReach L (startMem L) b ↔ ∃ s, L.syms[b]? = some s ∧ s.unit = none :=
   ⟨exportReach_ext hwf hc, fun ⟨_, hs, hu⟩ => .sym hs hu⟩
 
-/-- **`startMem L` is a startup memory of `L`.** -/
+/-- **`startMem L` is a startup memory of `L`**, when `L` lists no loader
+data objects (`hlo`; `InitMem.loaderData`, `InitMem.loaderOn`). -/
 theorem startMem_init (hlo : L.loaderObjs = [] := by rfl) : InitMem L (startMem L) := by
   have hlen := hc.2.2.2.2
   refine ⟨Nat.le_refl _, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,

@@ -8,9 +8,9 @@ import VerifiedCC.C.SemTests
 /-!
 # Regression tests of the C semantics: the loader's writes (ledger 195 T a)
 
-A dynamic loader that runs before the program writes the units' hidden
-data objects that `Linked.loaderObjs` lists (`EnvOp.loaderWrite`,
-`Block.loaderData`) until it hands control to the program
+A dynamic loader that runs before the program may write the units' data
+objects that `Linked.loaderObjs` lists, a conservative list of candidates
+(`EnvOp.loaderWrite`, `Block.loaderData`), until it hands control to the program
 (`EnvOp.handoff`, `Mem.handedOff`; docs/C-SEMANTICS.md, *Linking*).
 Tests of the definitions only; `scripts/mutation_check.py` checks that
 they reject their mutations.
@@ -23,8 +23,8 @@ they reject their mutations.
 * a write of an object the loader does not list is not permitted, and is
   a violation (`loader_write_unlisted`);
 * a startup memory of a link with no list (every existing link) permits no
-  handoff, which is the environment's violation, so the traces of those
-  links are unchanged (`handoff_bad_of_loaderObjs_nil`,
+  handoff, which is the environment's violation, so those links permit
+  the executions they did (`handoff_bad_of_loaderObjs_nil`,
   `no_handoff_of_loaderObjs_nil`, `handoff_without_list_bad`).
 -/
 

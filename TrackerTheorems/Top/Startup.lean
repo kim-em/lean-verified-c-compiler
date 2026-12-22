@@ -14,7 +14,8 @@ memory (`C.InitMem`) with recorded comparisons `cs`, which read nothing
 (`Libc.NoReads`, as `Libc.hostedTop` asks). What `main`'s proof assumes
 of the memory they leave, for any link: a block they keep (`keep_after`:
 one not writable, such as a function's or a read-only object's, or not
-shared, such as a private static, and not on the environment's heap) is
+shared, such as a private static, and no loader data object, and not on
+the environment's heap) is
 as at startup; a symbol with no object declaration has a function's
 block (`init_fn`), kept (`fnBlock_after`), for a definition
 (`defBlock_after`) or an external function (`extBlock_after`); no

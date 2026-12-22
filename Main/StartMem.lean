@@ -230,7 +230,9 @@ structure BlockFacts (S : Linked) : Prop where
   pow2 : ∀ s ∈ S.syms, ∀ d ∈ S.objDecls s, Pow2 d.2.align
   complete : ∀ s ∈ S.syms, S.objDecls s ≠ [] → ∃ d ∈ S.objDecls s, ∃ n,
     C.objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n
-  /-- No loader writes the units' objects (`Linked.loaderObjs`). -/
+  /-- The link lists no loader data objects (`Linked.loaderObjs`), so the
+  environment performs neither loader operation (`EnvOp.loaderWrite`,
+  `EnvOp.handoff`); its ordinary writes keep their own rules. -/
   noLoader : S.loaderObjs = []
 
 theorem findSome_spec {α β : Type} {f : α → Option β} : ∀ {l : List α} {b : β}, l.findSome? f = some b →

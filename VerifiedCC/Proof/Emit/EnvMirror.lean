@@ -42,7 +42,10 @@ What it assumes (`EnvAgree`):
   bytes below the stack, the units' functions to lie in the code, and
   every object the units declare to lie in `Image.visible` with at least
   its declared size (a foreign object with a smaller `.size` in the
-  symbol table than the units' declaration is not covered).
+  symbol table than the units' declaration is not covered);
+* the image lists no loader data objects (`noLoader`,
+  `Open.Image.loaderObjs = []`), so the target performs neither loader
+  operation, and `ops_mirror`'s handoff and loader-write cases are empty.
 
 And of the state (premises): the reserved bytes lie at or above the
 guard's bottom
@@ -60,8 +63,10 @@ structure EnvAgree (E : ECtx) : Prop where
   stackLo : E.FL.stackLo = E.I.base.stackLo
   top : E.FL.top = E.I.base.top
   priv : ∀ h x, Open.Private E.I h x → E.FL.Private (Mx.symsOf E.P) h x
-  /-- No loader runs before the program (`Open.Image.loaderObjs`, ledger
-  195 T a): the target's environment makes no loader write. -/
+  /-- The image lists no loader data objects (`Open.Image.loaderObjs`,
+  ledger 195 T a), so the target's environment performs neither loader
+  operation (`Open.Ops.loaderWrite`, `Open.Ops.handoff`); its ordinary
+  writes keep their own rules. -/
   noLoader : E.I.loaderObjs = []
 
 /-! ## The source's environment keeps its stack mapped -/

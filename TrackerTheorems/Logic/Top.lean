@@ -46,7 +46,8 @@ theorem not_envPlaceFail {A : Nat → Prop} {m : Mem} {ops : List EnvOp} (hr : L
 
 /-- **The environment's operations that read nothing keep the units'
 blocks** that are not writable (the functions' blocks) or not shared (a
-unit's private statics), and not on its heap, the next block id or a later one, and the definitions external
+unit's private statics) and no loader data object (`Block.loaderData`,
+which a loader write may change), and not on its heap, the next block id or a later one, and the definitions external
 calls fixed. -/
 theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.EnvOps A ops m')
     (hr : Libc.NoReads ops) (hw : MInv m) :

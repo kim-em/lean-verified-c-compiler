@@ -11174,36 +11174,56 @@ intake refuses the declaration after that pin.
 
 **The loader's writes** (ledger 195 T a; `Linked.loaderObjs`,
 `Block.loaderData`, `EnvOp.loaderWrite`, `EnvOp.handoff`,
-`Mem.handedOff`, `Mem.loaderOn`). When the units are a C library that a dynamic loader
-runs before the program (musl 1.2.5's `libc.so`: `ldso/dynlink.c` sets
-`__malloc_replaced` and the other objects its inventory lists as
-`loader_data_objects`), the loader writes some of the units' objects
-with external linkage that the units never shared. `Linked.loaderObjs`
-lists them, by symbol, and `InitMem` marks each one's startup block
-(`Block.loaderData`); the list is empty by default, so no other link
-changes. The environment's `.loaderWrite s off v` writes the integer
+`Mem.handedOff`, `Mem.loaderOn`). When the units are a C library that a
+dynamic loader runs before the program (musl 1.2.5's `libc.so`), the
+loader may write some of the units' objects with external linkage.
+`Linked.loaderObjs` lists the candidates, by symbol: for musl its
+inventory's `loader_data_objects`, a conservative list
+(docs/design/MUSL-SHARED.md), of which the pinned `ldso/dynlink.c`
+writes `__environ` in every run that reaches the store,
+`__malloc_replaced` only when lookup binds a replacement `malloc`, and
+only reads `__libc_version`, which is `const`. `InitMem` marks each
+listed one's startup block (`Block.loaderData`); the list is empty by
+default. The environment's `.loaderWrite s off v` writes the integer
 byte `v` at offset `off` of the live, modifiable block marked `s`
-(`Mem.EnvOps.loaderWrite`). It needs no `SharedAt`, and it reveals,
-exposes and shares nothing: a pointer the loader stores is integer bytes,
-as every byte the environment writes is, with that integer's provenance
-when a unit reads it back (TS 6010). The loader's `.handoff`, once and
-before its transfer to the executable's entry, sets `Mem.handedOff`
-(`false` at startup, `InitMem.handedOff`). From then on a loader write is
-the environment's violation (`Mem.EnvBadOps.loaderWriteBad`), and so is
-a second handoff (`Mem.EnvBadOps.handoffBad`), a write to an object the
-list does not name, and a write to a `const` one (musl's
-`__libc_version`). A handoff is permitted only in a link whose list is
-nonempty (`Mem.loaderOn`, set at startup exactly then, `InitMem.loaderOn`);
-in any other link it is the environment's violation too, so the traces
-of a link with no list are unchanged. The mechanism takes effect only
+(`Mem.EnvOps.loaderWrite`). It names the object by symbol, so it needs
+no earlier reveal of the object's address and no `SharedAt`, and it
+leaves the block's address, exposure and sharing as they were. A
+pointer the loader stores is so integer bytes, as every byte the
+environment writes is. A unit that reads them back decodes them as any
+integer bytes (`Mem.IntToPtr`, the model's rule after TS 6010; C17
+6.3.2.3p5 leaves the conversion implementation-defined): to a pointer
+into a block live and exposed at the read, which a listed object may be
+from startup, or to one with empty provenance. The loader's `.handoff`
+sets `Mem.handedOff` (`false` at startup, `InitMem.handedOff`); by the
+loader premise it comes once, before the transfer to the executable's
+entry (docs/TRUST.md, *The dynamic loader*). From then on a loader write
+is the environment's violation (`Mem.EnvBadOps.loaderWriteBad`), and so
+is a second handoff (`Mem.EnvBadOps.handoffBad`). A write to an object
+the list does not name, or to a `const` one (`__libc_version`, C17
+6.7.3p6), is a violation at any time. A handoff is permitted only in a
+link whose list is nonempty: `InitMem.loaderOn` sets `Mem.loaderOn` at
+startup exactly then, a startup invariant apart from the check of each
+write's block mark. In any other link a handoff is the environment's
+violation too (`handoffBad`). So a link with no list permits the
+executions it did, and its target traces are unchanged; a step whose
+environment response carries a loader operation is there the
+environment's violation (`Step.envBad`). The mechanism takes effect only
 once hidden-visibility objects are private at startup (#1304): today
 every startup object with external linkage, every listed one included,
-is shared (`ExportReach.sym`). No C17 row: the loader runs outside the C program,
-before it starts, and the units' meaning of each listed object starts
-from the bytes the loader leaves, so no program becomes more defined.
-The target's `Open.Ops` has one entry for each of the two operations
-(`Image.loaderObjs`), so the source and target runs agree on when the
-handoff happens (docs/TRUST.md, *The dynamic loader*).
+is shared (`ExportReach.sym`). No C17 row: the loader interface belongs
+to the implementation, outside what C17 5.1.2p1 (static initialization)
+and 5.1.2.2.1p1 (hosted startup) describe. The library's code starts
+from its objects' initialized values (`InitMem`) and, in musl's
+bootstrap, runs interleaved with the loader's writes (a successful
+bootstrap `calloc` reads `__malloc_replaced` before the loader may set
+it), so it sees each write when it is made, all before the executable's
+entry; it is given no value the bytes do not hold, so no program becomes
+more defined. The target's `Open.Ops` has one entry for each of the two
+operations (`Image.loaderObjs`), the handoff a marker that changes no
+memory or heap, so corresponding source and target responses can carry
+the same marker; that they do for a nonempty list is the joint theorem's
+obligation (docs/TRUST.md, *The dynamic loader*).
 
 ### Type compatibility (`tyCompat`, `qtCompat`, `funCompat`, `Linked.CompatTy`)
 

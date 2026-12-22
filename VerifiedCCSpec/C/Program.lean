@@ -42,11 +42,18 @@ structure Linked where
   profile : Nat → Profile
   /-- **The loader's data objects** (ledger 195 T a; docs/C-SEMANTICS.md,
   *Linking*): the external symbols of the units' objects that a dynamic
-  loader running before the program writes (`EnvOp.loaderWrite`,
-  `Block.loaderData`), for musl 1.2.5's `libc.so` its inventory's
-  `loader_data_objects`. Empty by default, and then the environment
-  performs no loader operation (`EnvOp.loaderWrite`, `EnvOp.handoff`;
-  `Mem.loaderOn`): every link without a list keeps its traces. -/
+  loader running before the program may write (`EnvOp.loaderWrite`,
+  `Block.loaderData`). A conservative list of candidates: for musl
+  1.2.5's `libc.so` its inventory's `loader_data_objects`, of which the
+  pinned loader writes some in every run (`__environ`), some only in some
+  runs (`__malloc_replaced`, when lookup binds a replacement `malloc`),
+  and only reads one (`__libc_version`, `const`, so not modifiable, C17
+  6.7.3p6). Empty by default, and then the environment performs neither
+  loader operation (`EnvOp.loaderWrite`, `EnvOp.handoff`; `Mem.loaderOn`);
+  its other operations keep their own rules. A link without a list so
+  permits the executions it did, and its target traces are unchanged; a
+  response with a loader operation is there the environment's violation
+  (`Mem.EnvBadOps`). -/
   loaderObjs : List String := []
 
 /-- The composite table of unit `u` (its structures and unions, which
@@ -880,8 +887,11 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   loaderData : ∀ b blk, m.blocks b = some blk → blk.loaderData = L.loaderDataOf b
   /-- The loader has not handed control to the program yet (`EnvOp.handoff`). -/
   handedOff : m.handedOff = false
-  /-- The loader's operations are on exactly when the link lists a loader
-  data object (`Linked.loaderObjs`). -/
+  /-- The handoff's gate (`Mem.loaderOn`) is on exactly when the link
+  lists a loader data object (`Linked.loaderObjs`). A startup invariant,
+  apart from the checks of each operation: a handoff needs the gate
+  (`Mem.EnvOps.handoff`), a loader write instead its block's mark
+  (`loaderData` above, `Mem.EnvOps.loaderWrite`). -/
   loaderOn : m.loaderOn = !L.loaderObjs.isEmpty
 
 /-- Every address in the units' flattened static initialisers is within

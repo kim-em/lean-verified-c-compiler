@@ -48,20 +48,22 @@ inductive EnvOp where
   /-- **The dynamic loader stores the byte `v` at offset `off` of the
   object `sym`** (ledger 195 T a; docs/C-SEMANTICS.md, *Linking*): a
   loader that runs before the program (musl's `ldso/dynlink.c`, outside
-  the guarantee) writes hidden objects of the units that their code
-  reads (`__malloc_replaced = 1`, dynlink.c:2055). The object is named
-  by its external symbol, not by an address: the units never revealed
-  its address, and the write reveals none (`Mem.EnvOps.loaderWrite`).
-  Only a listed object, and only before the handoff (`Block.loaderData`,
-  `Mem.handedOff`). -/
+  the guarantee) writes objects of the units that their code reads
+  (`__malloc_replaced = 1`, dynlink.c:2055, when lookup binds a
+  replacement `malloc`). The object is named by its external symbol, not
+  by an address: the operation needs no earlier reveal of the address,
+  and leaves the block's address, exposure and sharing as they were
+  (`Mem.EnvOps.loaderWrite`). Only a listed object, and only before the
+  handoff (`Block.loaderData`, `Mem.handedOff`). -/
   | loaderWrite (sym : String) (off : Nat) (v : BitVec 8)
-  /-- **The handoff** (ledger 195 T a): the marker that the dynamic
-  loader is about to transfer control to the executable's entry. Only
-  in a link that lists loader data objects (`Mem.loaderOn`,
-  `Linked.loaderObjs`); no loader write follows it
-  (`Mem.handedOff`, `Mem.EnvOps.handoff`), and a second one, or one
-  in a link with no list, breaks the environment's contract
-  (`Mem.EnvBadOps.handoffBad`). -/
+  /-- **The handoff** (ledger 195 T a): a marker in the environment's
+  operations, which by the loader premise (docs/TRUST.md, *The dynamic
+  loader*) the dynamic loader performs once, before it transfers control
+  to the executable's entry. Permitted only in a link that lists loader
+  data objects (`Mem.loaderOn`, `Linked.loaderObjs`), and only once; no
+  loader write follows it (`Mem.handedOff`, `Mem.EnvOps.handoff`). One in
+  a link with no list, and a second one, break the environment's
+  contract (`Mem.EnvBadOps.handoffBad`). -/
   | handoff
   -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
   /-- The environment starts a thread of execution (C11 5.1.2.4p1):
@@ -330,16 +332,20 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   (`Mem.handedOff`), an integer byte into a live block that is the
   loader's data object `s` (`Block.loaderData`), inside it and
   modifiable. Unlike `write`, the block need not be shared with the
-  environment (no `SharedAt`), and the write reveals, exposes and shares
-  nothing. A pointer the loader stores is so its integer bytes, as every
-  byte the environment writes: one read back from them has the
-  provenance of the integer (TS 6010), which names no block whose
-  address the units have not exposed. -/
+  environment (no `SharedAt`), and the write leaves the block's address,
+  exposure and sharing as they were. A pointer the loader stores is so
+  integer bytes, as every byte the environment writes is: a unit's read
+  of them decodes as any integer bytes do (`Mem.IntToPtr`, the model's rule
+  after TS 6010; C17 6.3.2.3p5 leaves the conversion
+  implementation-defined), to a pointer into a block live and exposed at
+  the read (a listed object may be from startup), or one with empty
+  provenance. -/
   | loaderWrite {m m' s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →
       blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →
       EnvOps A (m.update b (setBytes blk off [.int v])) ops m' → EnvOps A m (.loaderWrite s off v :: ops) m'
-  /-- The handoff (`EnvOp.handoff`), the first one: it sets the flag
-  and changes nothing else. -/
+  /-- The handoff (`EnvOp.handoff`), the first one, in a link that lists
+  loader data objects (`Mem.loaderOn`): it sets the flag and changes
+  nothing else. -/
   | handoff {m m' ops} : m.loaderOn = true → m.handedOff = false → EnvOps A { m with handedOff := true } ops m' →
       EnvOps A m (.handoff :: ops) m'
 
@@ -381,7 +387,8 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | loaderWrite {m s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →
       blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →
       EnvBadOps A (m.update b (setBytes blk off [.int v])) ops → EnvBadOps A m (.loaderWrite s off v :: ops)
-  /-- A second handoff (`EnvOp.handoff`). -/
+  /-- A handoff (`EnvOp.handoff`) in a link that lists no loader data
+  object (`Mem.loaderOn`), or a second one (`Mem.handedOff`). -/
   | handoffBad {m ops} : m.loaderOn = false ∨ m.handedOff = true → EnvBadOps A m (.handoff :: ops)
   | handoff {m ops} : m.loaderOn = true → m.handedOff = false → EnvBadOps A { m with handedOff := true } ops →
       EnvBadOps A m (.handoff :: ops)
