@@ -932,18 +932,27 @@ program has:
   name);
 * **its statements** (`Spec.lean`): the C theorem, that for every choice
   of options of the units (`Common.UnitOpts`: C17, distinct unit tags) the
-  link is well formed, the world fits it (`Common.WorldFits`: `putchar`
-  only, no `stdin`, `int main(void)` defined once, and a link whose
-  startup the proofs construct, `Common.StartupClass`), the fact is not
+  link is well formed, the world fits it (`Common.WorldFits`: the
+  output functions `putchar`, `printf`, `puts` and `fputs` only, with
+  glibc's types, `Common.LibFits`, and in a world with `fputs` glibc's
+  object `stdout`, which the units declare and do not define; no
+  `stdin`, `int main(void)` defined once, and a link whose startup the
+  proofs construct, `Common.StartupClass`, an object no unit defines
+  being the environment's), the fact is not
   vacuous (`Common.Realizable`: some execution calls `main` in and
   returns with no failed output call), and in the open semantics of the
   units (`C.openLTS`), from every initial state whose symbol addresses
   `syms` are the startup memory's (`Common.SymsAt`), in the world's
-  environment (`Common.envOf`: `putchar`'s contract, every other function
-  unconstrained, and a hosted program's top-level caller that calls in
-  only at `main`'s address, `Libc.hostedTopAt`;
-  `VerifiedCCSpec/C/Libc.lean`, trusted), no execution has undefined
-  behaviour, every library call is to `putchar` (`Common.CallsOK`), and
+  environment (`Common.envOf`: the contracts of the functions the world
+  lists, every other function unconstrained, and a hosted program's
+  top-level caller that calls in only at `main`'s address,
+  `Libc.hostedTopAt`, or with `fputs` `Libc.hostedTopS`, which also
+  writes no byte of `stdout`; `VerifiedCCSpec/C/Libc.lean` and
+  `VerifiedCCSpec/C/Libc/Stdio.lean`, trusted), no execution has undefined
+  behaviour, every library call is to a function the world lists, with
+  the conditions its contract cannot see (`Common.CallsOK`: argument
+  types compatible with glibc's, `printf`'s promoted to its conversions',
+  no volatile string, a rendering of at most `INT_MAX` bytes), and
   every behaviour `Common.Says` the fact: the bytes the responses of the
   output calls wrote to `stdout` (`Common.written`, cut at the first
   response that reports an error, `Common.OutFailed`) have the property
@@ -1025,7 +1034,21 @@ program has:
   startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
-  in at `main`'s address, which `SymsAt` ties to `main`'s block;
+  in at `main`'s address, which `SymsAt` ties to `main`'s block. The
+  stdio contracts (`printf` with the formats of `Libc.Fmt.parse`: the
+  conversions `%d %ld %u %lu %s %c` with an optional width and `%%`,
+  literal ASCII otherwise; `puts`; `fputs` to `stdout`) inherit these
+  premises, and add: each call returns, after at most finitely many
+  partial responses (`envStep`s), each writing at least one byte, and
+  the reads a call makes are reported with its next output or with its
+  return; the strings a call reads are bounded by the block its pointer
+  designates, not the member; a format outside the subset, a `%s`
+  string not designated by its pointer, or an `fputs` stream other than
+  `stdout`'s value is a call the theorem shows the program does not
+  make; and in a world with `fputs`, the units may read the object
+  `stdout`, which then holds the library's own open stream of byte or no
+  orientation, whose control object the units do not use, and whose
+  buffer is not modeled memory;
 * **its proofs**: the full description first, `Common.Outcome {}` of the
   program's whole output (fib's `c_run` and `machine_run`: the run, the
   call in, a segment of calls of `putchar` whose pieces are the output's
@@ -1148,12 +1171,18 @@ trigger. A failed or cancelled CI run triggers no build; a tracker run
 for an earlier, successful CI run may still publish its own revision
 afterwards. A run publishes only its own revision, and only if its final
 check passes: the `newer` check. Main need not still be at the revision.
-Hosted CI on `main` takes longer (30 to 75 minutes) than the usual gap
-between merges, so the earlier rule, which published only `main`'s
-current head, published nothing for a day (2026-12-17 to 18): every CI
-run finished after the next merge. The page usually lags `main` by about
-one CI run (more after a cold build, or when a pending deploy job is
-replaced; below).
+Hosted CI on `main` took longer (30 to 75 minutes in December 2026) than
+the usual gap between merges, so the earlier rule, which published only
+`main`'s current head, published nothing for a day (2026-12-17 to 18):
+every CI run finished after the next merge. Since ledger 200 CI should
+take about ten minutes; a tracker build takes about an hour, and builds
+run one at a time (below). So a revision may wait for the rest of the
+running build, then take about an hour to build, then wait to deploy:
+roughly one to two hours behind `main` (an estimate), more after a cold
+build. When a pending build is replaced by an older revision's and no
+further CI run passes, the page stays at that revision until the next
+green CI run or a manual run, whichever revisions the remaining `newer`
+checks let publish.
 
 The `newer` check reads, through the API (`gh api`), validating in jq,
 before the shell sees them, the answers that decide its verdict (a
@@ -1209,9 +1238,18 @@ raw JSON through jq, as `gh --jq` does, and logs the endpoints called):
 in a first job, so that a run for a revision not on `main` builds
 nothing; after generating, before the upload; in a `ready` job after the
 upload, outside the deploy group (below); and last inside the deploy job,
-immediately before `deploy-pages`. Builds are grouped by revision: a
-newer run of the same revision cancels an older one, and no run cancels
-another revision's build.
+immediately before `deploy-pages`. Builds run one at a time, in one
+concurrency group whatever the revision (`cancel-in-progress: false`): the
+group never cancels a running build (a manual cancellation or the build's
+240-minute timeout still can), and GitHub keeps one pending build, the
+one that entered the group last (usually, not always, the latest revision
+CI passed: a delayed run of an older revision can replace a newer one),
+cancelling the one it replaces. A cancelled pending build has passed only
+the first `newer` check (job `current`) and never reaches the later ones;
+those decide which of the builds that run may publish. So the builds that follow a series of green CI runs do not
+pile up side by side on the shared runners. The group applies to runs of
+this version of the workflow; a build already running under the earlier
+per-revision groups finishes beside it.
 
 Why the page can only move forward. Deploy jobs are serialised: all of
 them are in one concurrency group (`pages`, `cancel-in-progress: false`),
@@ -1273,8 +1311,10 @@ this runner installs elan itself), under CI's key, which names the pinned
 container image (`docs/TOOLCHAIN.md`). Lake links lean-cc against the
 pinned Lean release's own glibc (its `lib/glibc`), not the image's, so the
 cached lean-cc needs no newer glibc at run time than the runner's. When CI
-has saved the cache for that commit (after a successful CI run), `lake
-build lean-cc` rebuilds nothing. Otherwise (a manual run on a
+has saved a cache under that key (CI saves it straight after its build,
+and a CI-triggered tracker run follows a successful CI run), `lake build lean-cc`
+usually rebuilds nothing; Lake rebuilds whatever is out of date, for
+example after a change to a C input the key does not hash. Otherwise (a manual run on a
 commit CI has not built, or after the cache was evicted) it restores the
 newest cache of the same image, toolchain and manifest, or none, and
 builds what that lacks on the hosted runner, up to the whole compiler; the

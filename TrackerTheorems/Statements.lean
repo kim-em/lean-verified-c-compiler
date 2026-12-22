@@ -55,14 +55,22 @@ abbrev linkOf (units : List Ast.Program) (os : List Compile.Opts) : C.Linked :=
 /-! ### The library calls -/
 
 /-- **An external call, at the state that makes it**: the call's unit
-`u`, the external function's name `sym`, the call's function type `fty`,
-the argument expressions' types (converted to the parameter types, or
-promoted for a call without a prototype), the argument values with
-their provenance, the units' memory and the trace before the call. -/
+`u` and activation `act`, the external function's name `sym`, the
+call's function type `fty`, the argument expressions `exprs`, their
+types (converted to the parameter types, or promoted for a call without
+a prototype and for the arguments past a prototype's `...`, C17
+6.5.2.2p6, p7), the argument values with
+their provenance, the units' memory as the call hands it to the library
+(after the arguments' exposure, `Mem.ExposeClosure`, and the
+resolution of the shared bytes' fragments, `Mem.RevealShared`: the
+memory whose shared view the contract's precondition judges, and from
+which the call continues) and the trace before the call. -/
 structure CallSite where
   u : Nat
+  act : Act
   sym : String
   fty : Ast.FunType
+  exprs : List Ast.Expr
   argTys : List Ast.CType
   args : List Val
   mem : Mem
@@ -83,22 +91,182 @@ inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSit
         (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
       abis.length = vs.length → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
-      ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, sym, fty, args.toList.map (·.ty.ty), vs, m, log⟩
+      ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, a, sym, fty, args.toList, args.toList.map (·.ty.ty), vs, m₃, log⟩
 
-/-- The conditions on a call of the library function `fn` that its
-contract cannot see (section 4.10): its type against the library's
-definition, `printf`'s argument types, the volatile objects and pointer
-fragments in what it reads. No function of this revision's worlds has
-one (`putchar`'s argument is a value its contract checks). -/
-def LibFn.callClause (_fn : LibFn) (_W : World) (_S : C.Linked) (_syms : String → Nat) (_cs : CallSite) : Prop :=
-  True
+/-! ### What the contracts cannot see (section 4.10) -/
 
-/-- The condition on each step of the units that the contracts cannot
-see: in a world with `fputs`, that it stores to no byte of `stdout`
-(section 4.10). No world of this revision has `fputs`. -/
-def StepClause (_W : World) (_S : C.Linked) (_syms : String → Nat) (_c : State × List Event) (_l : Option Event)
-    (_c' : State × List Event) : Prop :=
-  True
+/-- **The string `s` and its terminator at the pointer `p` in the units'
+memory `m`**, in the block `b` (`blk`) from the offset `o`: `p`, as
+memory resolves it (`Mem.norm`; an ambiguous pointer at the start of its
+second candidate), points into the live block `b`, which holds the
+bytes of `s`, each non-zero, and then a 0 byte, from `o` on, inside the
+block (the semantics' block bound, section 4.1, rule 4). -/
+def StrIn (m : Mem) (p : Ptr) (s : List (BitVec 8)) (b : BlockId) (blk : Block) (o : Nat) : Prop :=
+  (m.norm p = .blk b o ∨ ∃ b₁ i, m.norm p = .amb b₁ b i ∧ o = 0) ∧ m.blocks b = some blk ∧ blk.alive = true ∧
+    o + s.length < blk.size ∧ (∀ i (h : i < s.length), s[i] ≠ 0 ∧ Mem.intByte m (blk.contents (o + i)) = some s[i]) ∧
+    Mem.intByte m (blk.contents (o + s.length)) = some 0
+
+/-- **The string a stdio call reads at `p`, passed as the argument
+expression `e`, is no volatile object**: the read of the bytes a string
+found there occupies, its terminator included (an empty string's call
+still reads the null byte), touches no object defined `volatile`, judged
+as the builtins judge their operands (`VolTouch` of the object the
+argument expression points to, `addrObj`, as `RedUB.volCopy` does for
+`memcpy`): by designation where the expression names the object, so
+that `(const char *)u.v` of the volatile member `v` of `union { volatile
+char v[2]; char s[2]; } u` is volatile though `s` covers its bytes, and
+by the bytes of the range otherwise (`Block.VolBits`). An object the
+source semantics represents with no volatile ranges (an `EnvOp.alloc`
+block, an `EnvStatic` object with no linked symbol) is not volatile
+here, as for the builtins (docs/C-SEMANTICS.md, c17-60). -/
+def StrNonVol (X : Ctx) (m : Mem) (p : Ptr) (e : Option Ast.Expr) : Prop :=
+  ∀ s b blk o, StrIn m p s b blk o → ¬ VolTouch X (e.bind addrObj) blk o (s.length + 1) (fun _ => 255)
+
+/-- **The promoted type of the argument of the conversion `k`** is the
+conversion's (C17 7.21.6.1p8-9): `int` for `%d` and `%c`, `unsigned
+int` for `%u`, `long` for `%ld`, `unsigned long` for `%lu`, and for `%s`
+a pointer to a character type (`char`, `signed char` or `unsigned
+char`) that is not `volatile`-qualified, a condition of the sample
+theorems where it points at a non-volatile array (section 4.10). The
+latitude of 7.16.1.1p2 is `va_arg`'s, not `printf`'s, so
+`printf("%u", (int)7)` fails. -/
+def ConvTy : Libc.Fmt.Conv → Ast.CType → Prop
+  | .d, t => t = .int .int
+  | .c, t => t = .int .int
+  | .u, t => t = .int .uint
+  | .ld, t => t = .int .long
+  | .lu, t => t = .int .ulong
+  | .s, t => ∃ k qs w, t = .pointer (.mk (.int k) qs w) ∧ (k = .char ∨ k = .schar ∨ k = .uchar) ∧ qs.volatile = false
+
+/-- The width at which a conversion reads an integer argument. -/
+def convWidth : Libc.Fmt.Conv → Nat
+  | .ld | .lu => 64
+  | _ => 32
+
+/-- **The conversions' arguments, from the units' values** `vs` (after
+the format): an integer's value at the conversion's width, and for `%s`
+the string at the pointer (`StrIn`); values beyond the conversions are
+ignored. -/
+def ValArgs (m : Mem) : List Libc.Fmt.Conv → List Val → List Libc.Fmt.Arg → Prop
+  | [], _, as => as = []
+  | .s :: cs, .ptr p :: vs, a :: as => (∃ s b blk o, StrIn m p s b blk o ∧ a = .str s) ∧ ValArgs m cs vs as
+  | k :: cs, .int v :: vs, a :: as => k ≠ .s ∧ a = .int (.mk (convWidth k) (BitVec.ofInt _ v)) ∧ ValArgs m cs vs as
+  | _, _, _ => False
+
+/-- **A `printf` call meets what its contract cannot see** (section
+4.10), for each format string found at its first argument and in the
+subset: the format is no volatile object (`StrNonVol`, judged through
+the first argument expression), each
+conversion's argument has the conversion's promoted type (`ConvTy`), each
+`%s` string is no volatile object (through its own argument
+expression), and the rendering of the arguments
+at those types is at most `INT_MAX` bytes (stricter than C17, whose J.2
+makes undefined only a call that transmits more; section 4.3). -/
+def PrintfOK (S : C.Linked) (cs : CallSite) : Prop :=
+  ∀ p vs, cs.args = .ptr p :: vs → StrNonVol ⟨S, cs.act⟩ cs.mem p cs.exprs[0]? ∧
+    ∀ f b blk o ps, StrIn cs.mem p f b blk o → Libc.Fmt.parse f = some ps →
+      (∀ (i : Nat) k, (Libc.Fmt.convs ps)[i]? = some k → ∃ t, cs.argTys[i + 1]? = some t ∧ ConvTy k t) ∧
+      (∀ (i : Nat) q, (Libc.Fmt.convs ps)[i]? = some Libc.Fmt.Conv.s → vs[i]? = some (Val.ptr q) →
+        StrNonVol ⟨S, cs.act⟩ cs.mem q cs.exprs[i + 1]?) ∧
+      ∀ as text, ValArgs cs.mem (Libc.Fmt.convs ps) vs as → Libc.Fmt.render ps as = some text →
+        text.length ≤ 2 ^ 31 - 1
+
+/-- glibc's type of the library function `fn`, in the library's table,
+for the functions this revision gives contracts. -/
+def LibFn.libTy : LibFn → Option Ast.FunType
+  | .putchar => some Libc.putcharTy
+  | .printf => some Libc.printfTy
+  | .puts => some Libc.putsTy
+  | .fputs => some Libc.Glibc.fputsTy
+  | _ => none
+
+/-- **The call's argument types agree with the library's own
+definition** (section 4.10): each parameter of glibc's type
+(`LibFn.libTy`, in the library's table) has an argument whose type, as
+the call converted or promoted it, is compatible with it across the
+library's and the calling unit's tables (C17 6.5.2.2p6, 6.2.7p1). For
+a call through a prototype this is the prototype's agreement; for one
+through a declaration without one it is the promoted types': a unit
+that completes `struct _IO_FILE` with other members and calls
+`int fputs();` (a declaration with no prototype) with its own `struct _IO_FILE *` fails, though
+its declaration is compatible with glibc's and the installed home type
+accepts the argument. It is asked of `fputs` only: the other output
+functions' types name no structure type, so their installed type is the
+library's own, against which the semantics already checks each call
+(`ExtCallOK`). -/
+def ArgTysAgree (S : C.Linked) (fn : LibFn) (cs : CallSite) : Prop :=
+  ∀ t, fn.libTy = some t → ∀ (i : Nat) (q : Ast.QualType), t.params[i]? = some q → ∃ a, cs.argTys[i]? = some a ∧
+    Libc.compatB (S.withLib Libc.Glibc.lib) S.units.length cs.u
+      (Libc.Glibc.lib.pairsIn S { sym := fn.name, ty := t, contract := {} } cs.u) q.ty a = true
+
+/-- **The conditions on a call of the library function `fn` that its
+contract cannot see** (section 4.10): for `printf`, `PrintfOK`; for
+`puts`, that the string is no volatile object (`StrNonVol`); for
+`fputs`, that too, and its argument types against the library's
+definition (`ArgTysAgree`). `putchar`'s argument is a value its
+contract checks. -/
+def LibFn.callClause (fn : LibFn) (_W : World) (S : C.Linked) (_syms : String → Nat) (cs : CallSite) : Prop :=
+  match fn with
+  | .printf => PrintfOK S cs
+  | .puts => ∀ p rest, cs.args = .ptr p :: rest → StrNonVol ⟨S, cs.act⟩ cs.mem p cs.exprs[0]?
+  | .fputs => ArgTysAgree S .fputs cs ∧ ∀ p rest, cs.args = .ptr p :: rest → StrNonVol ⟨S, cs.act⟩ cs.mem p cs.exprs[0]?
+  | _ => True
+
+/-- **The memory of a state**, for `StepClause`: every constructor of
+`C.State` is matched. The four that carry memory (`stmt`, `expr`, `ret`,
+`wait`) give it, and `emit` gives its state's. The other five carry none,
+and no step leaves them: `wrong` (undefined behaviour), `envWrong` (the
+environment broke its contract), `halted` (the process ended, at `exit`
+or `abort`), `trapped` (`__builtin_trap()`) and `refused` (the units
+refuse to go on for want of a placement, a fault) are final in the open
+semantics. A step into one of them ends the execution, so the memory it
+leaves is never seen again, by the units or by the library: no later
+call reads `stdout`. A store in the step itself is not observable
+either: a step to `wrong`, `trapped` or `refused` has no defined effect, and the
+steps to `halted` are the environment's `.exit` and `.abort` responses,
+whose operations no stdio contract or `Libc.hostedTopS` lets write
+`stdout`. -/
+def stateMem : State → Option Mem
+  | .stmt _ _ _ _ m => some m
+  | .expr _ _ _ _ _ m => some m
+  | .ret _ _ _ _ m => some m
+  | .wait _ m => some m
+  | .emit _ s => stateMem s
+  | .wrong => none
+  | .envWrong => none
+  | .halted => none
+  | .trapped => none
+  | .refused => none
+
+/-- **The step from `m` to `m'` keeps `stdout`** at `so`: each block of
+`m` at that address keeps each of its first eight bytes (`stdout`'s, a
+`FILE *`), either as the same abstract byte (provenance and pointer
+fragments included) or as the same byte value, defined in both memories
+(`Mem.intByte`: the byte the library reads at that address). The second
+admits `stdout = stdout;` when `stdout` holds integer bytes (as the
+environment may start it, `C.EnvBytes`): the load gives a pointer of
+that address and the store writes its fragments, the same value
+(C17 6.5.16.1p2) in another representation. -/
+def StdoutKept (so : Nat) (m m' : Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → blk.addr = some so → ∀ blk', m'.blocks b = some blk' →
+    ∀ i, i < 8 → blk'.contents i = blk.contents i ∨
+      ∃ v, Mem.intByte m (blk.contents i) = some v ∧ Mem.intByte m' (blk'.contents i) = some v
+
+/-- **The condition on each step that the contracts cannot see**
+(section 4.10): in a world with `fputs`, the step leaves the bytes of
+`stdout` as they were (`StdoutKept`, between the memories of the states
+before and after it). It compares memory, not the step's stores: a
+store and a later restoring store change the state in between, so they
+are excluded, and a single step that stores the value already there
+(`stdout = stdout;`) leaves `stdout`'s value as it was (its abstract
+bytes, or, from integer bytes, the same byte values as fragments), which
+the library cannot observe; that step is accepted (a deviation from the design
+note's wording, recorded in section 4.10). The environment's own
+responses are bound by their contracts too (no stdio contract writes
+memory, and `Libc.hostedTopS` writes no byte of `stdout`). -/
+def StepClause (W : World) (_S : C.Linked) (syms : String → Nat) (c : State × List Event) (_l : Option Event)
+    (c' : State × List Event) : Prop :=
+  LibFn.fputs ∈ W.libc → ∀ m m', stateMem c.1 = some m → stateMem c'.1 = some m' → StdoutKept (syms "stdout") m m'
 
 /-- **The library calls of every execution from `c₀` are the world's**
 (section 4.10): at every state an execution reaches, every external call

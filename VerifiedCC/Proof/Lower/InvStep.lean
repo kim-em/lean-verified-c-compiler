@@ -245,8 +245,9 @@ theorem noVolMem_vaInstall {m : C.Mem} (hp : NoVolMem m) (R O : C.BlockId) (lay 
 
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem objPos_step (hO : ObjsPos ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
   intro m' hm'
@@ -349,138 +350,17 @@ theorem objPos_step (hO : ObjsPos ps)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
-theorem ObjsNoVol.locals {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
-    ∀ x lv, a.localVar x = some lv → C.TyNoVol ((srcL ps).comps a.unit) lv.type := by
-  intro x lv hlv
-  obtain ⟨sym, hd⟩ := ha
-  exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
-
-theorem ObjsNoVol.params {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {u sym d body}
-    (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∀ p ∈ body.params.toList, C.TyNoVol ((srcL ps).comps u) p.var.type :=
-  fun p hp => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
-
-/-- **Every step of the C semantics keeps every block free of volatile
-bits** (`NoVolMem`), given declared types with none for the objects of
-the units' definitions (`ObjsNoVol`): the other operations keep each
-block's declared type and size, or allocate blocks with none. Its scope:
-a state of the full invariant (`InvAt`: `acts` identifies each
-activation's function and body with a linked definition, whose
-declaration allocation uses; `novol` gives the incoming memory; `sinv`
-excludes cases such as an atomic redex) (`noVolMem_red`,
-`noVolMem_envOps`, …); a variadic entry's two areas have none. -/
-theorem noVolMem_step (hV : ObjsNoVol ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
-    ∀ m, memOf s' = some m → NoVolMem m := by
-  have hp : ∀ m, memOf s = some m → NoVolMem m := hinv.novol
-  intro m' hm'
-  cases h with
-  | nullEnd => cases hm'; exact noVolMem_freeAll _ (hp _ rfl)
-  | block hal => cases hm'; exact noVolMem_allocLocals hal (hV.locals hinv.acts.1) (hp _ rfl)
-  | initZero _ _ _ hb => cases hm'; exact noVolMem_setBytes (hp _ rfl) hb _ _
-  | initString _ _ _ _ _ _ _ hb => cases hm'; exact noVolMem_setBytes (hp _ rfl) hb _ _
-  | initZeroBF _ _ hw => cases hm'; exact noVolMem_bfWrite hw (hp _ rfl)
-  | initBFV _ _ hw => cases hm'; exact noVolMem_bfWrite hw (hp _ rfl)
-  | initBFIndet _ _ _ hw => cases hm'; exact noVolMem_bfWrite hw (hp _ rfl)
-  | initZeroVol _ _ _ _ hb _ _ _ hr => cases hm'; exact noVolMem_reveal hr (noVolMem_setBytes (hp _ rfl) hb _ _)
-  | initAgg _ _ _ _ _ hb => cases hm'; exact noVolMem_setBytes (hp _ rfl) hb _ _
-  | breakS => cases hm'; exact noVolMem_freeAll _ (hp _ rfl)
-  | continueS => cases hm'; exact noVolMem_freeAll _ (hp _ rfl)
-  | exprStep _ _ hr => cases hm'; exact noVolMem_red hr (hp _ rfl)
-  | vol _ hpl hv =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
-    · exact ((sePre_pos hp hpl).no_vol hv).elim
-  | volRMW _ hpl hv =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
-    · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
-  | atomic _ hpl _ ha =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomic ha).elim
-  | atomicVol _ hpl hv =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
-  | call _ hc =>
-    cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
-      cases hm'; exact noVolMem_bindParams hb (hV.params hdef) (hp _ rfl)
-    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
-      cases hm'
-      exact noVolMem_vaInstall (noVolMem_alloc (noVolMem_alloc (noVolMem_bindParams hb (hV.params hdef) (hp _ rfl))
-        (t := .untyped) trivial) (t := .untyped) trivial) _ _ _
-    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
-      cases hm'
-      have h₁ := noVolMem_revealShared hrs (noVolMem_exposeClosure hx (noVolMem_toAbiList ht (hp _ rfl))); exact h₁
-    | placeRefused => cases hm'
-  | initV _ _ hi => cases hm'; exact noVolMem_initialise hi (hp _ rfl)
-  | initNullptr _ _ _ hi => cases hm'; exact noVolMem_initialise hi (hp _ rfl)
-  | initIndet _ _ _ hb => cases hm'; exact noVolMem_setBytes (hp _ rfl) hb _ _
-  | initAggV _ _ _ _ _ hi => cases hm'; exact noVolMem_initAgg hi (hp _ rfl)
-  | initVol _ hv =>
-    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
-    rw [hc.2] at hv; cases hv
-  | retInternal => cases hm'; exact noVolMem_freeAll _ (hp _ rfl)
-  | retOutMem _ h | retOutMemMissing _ h | retOutMemRefused _ h | retOutMemMissingRefused _ h =>
-    exact nomatch hinv.1.2.2.2.symm.trans h
-  | retOut _ _ hr hx hrs =>
-    cases hm'
-    have h₁ := noVolMem_revealShared hrs (noVolMem_exposeClosure hx (noVolMem_freeAll _ (noVolMem_toAbiRet hr (hp _ rfl))))
-    exact h₁
-  | retOutRefused => cases hm'
-  | extRet _ hops hv _ => cases hm'; have h₁ := noVolMem_ofAbiRet hv (noVolMem_envOps hops (hp _ rfl)); exact h₁
-  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
-    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
-    cases hm'; exact noVolMem_bindParams hb (hV.params hdef) (noVolMem_inArgs hv (noVolMem_envOps hops (hp _ rfl)))
-  | envStep _ hops => cases hm'; exact noVolMem_envOps hops (hp _ rfl)
-  | emitCons | emitNil => exact hp _ hm'
-  | gotoLeave => cases hm'; exact noVolMem_freeAll _ (hp _ rfl)
-  | vlaFreeS =>
-    obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
-    simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
-  | vlaBoundV | vlaAllocV =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
-    exact hc.elim
-  | alloca _ hb _ hpl =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
-    · exact absurd rfl (plugRet_pos (fun h => sePre_pos hp h) hpl).not_builtinOp
-  | gotoS _ _ _ hen =>
-    cases hm'
-    exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ NoVolMem m)
-      (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, noVolMem_allocLocals hal (hV.locals ha) hpm⟩) hen
-      ⟨hinv.acts.1, hp _ rfl⟩).2
-  | switchV _ hen =>
-    cases hm'
-    exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ NoVolMem m)
-      (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, noVolMem_allocLocals hal (hV.locals ha) hpm⟩) hen
-      ⟨hinv.acts.1, hp _ rfl⟩).2
-  | stmtExprS _ _ hal => cases hm'; exact noVolMem_allocLocals hal (hV.locals hinv.acts.1) (hp _ rfl)
-  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave => cases hm'; exact noVolMem_freeAll _ (hp _ rfl)
-  | gotoInS _ _ _ hen =>
-    cases hm'
-    exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ NoVolMem m)
-      (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, noVolMem_allocLocals hal (hV.locals ha) hpm⟩) hen
-      ⟨hinv.acts.1, hp _ rfl⟩).2
-  | asmEnter | asmS0 | asmRet | asmStep =>
-    have hs := hinv.sinv
-    first
-      | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
-      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
-      | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
-  | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
-
 /-- **The invariants along every C step.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl ps s) : InvAt fl ps s' :=
-  InvAt.step hU h hinv (objPos_step hO h hinv) (noVolMem_step hV h hinv)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl false ps s) : InvAt fl false ps s' :=
+  InvAt.step hU hV h hinv (objPos_step hO h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State × List C.Event} {tr}
-    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl ps s.1) : InvAt fl ps s'.1 := by
+    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl false ps s.1) : InvAt fl false ps s'.1 := by
   induction h with
   | refl => exact hinv
   | step hs _ ih => exact ih (InvAt.cstep hU hO hV hs.1 hinv)
