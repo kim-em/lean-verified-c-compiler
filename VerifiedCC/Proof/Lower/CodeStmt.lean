@@ -198,7 +198,7 @@ inductive LowSAt (fl : Bool) : SCtx → Ast.Stmt → Nat → St → Nat → Prop
   exposure of the stored fragments and the return of the object's
   address (`Lower.resTemp`). -/
   | retMem {X v xt xc xl fc fe rp ty c l k n code a n₁ m} : ty.ty = .composite k →
-      (ty.quals.volatile || xt.quals.volatile) = false → C.objSize X.E.T X.E.P.composites ty.ty = some m →
+      xt.quals.volatile = false → C.objSize X.E.T X.E.P.composites ty.ty = some m →
       LowLAt X.E fl (.mk (.var (.local v)) xt xc xl) n code a n₁ →
       LowSAt fl X (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l))) n
         (.seq (seqList code) (.seq (.instr (.copy (.temp resTemp) a m (aggPad X.E.T X.E.P.composites k m)))

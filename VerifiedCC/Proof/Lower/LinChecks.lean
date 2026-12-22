@@ -1360,7 +1360,6 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
     exact Proof.Iface.global_noVol hgy)
     (fun d hd b hb r hr =>
       SliceCheck.checkFunction_paramsErase hb (SliceCheck.check_functionAt hc hd (by simp [hb])) r hr)
-    (SliceCheck.noSret_of_check hc)
   rw [hu] at hq'; cases hq'; exact hok
 
 /-- The lowering makes no dynamic statement (milestone 9's interim:

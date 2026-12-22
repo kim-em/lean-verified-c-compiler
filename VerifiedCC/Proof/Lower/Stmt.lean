@@ -402,6 +402,18 @@ def RetOk (vo fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
     (fl = true → ∀ k, Slice.QualType.flt? ret = some k → sret = some (.flt (fmtOf k))) ∧
     ∀ k, ret.ty ≠ .composite k
 
+/-- The return facts of a definition whose result is returned in memory
+(`C.retInMem`, `Lower.funcMem`): its lowered result is the pointer to the
+result object (`Lower.entryType`), and its result type has a size, the
+bytes `Lower.retMem` copies. -/
+def RetMemOk (Y : Typed.Ctx) (ret : QualType) (sret : Option Sty) : Prop :=
+  C.retInMem Y.T Y.P.composites ret.ty = true ∧ (C.objSize Y.T Y.P.composites ret.ty).isSome ∧ sret = some .ptr
+
+/-- The return facts of either lowering of a definition: `RetOk` for
+`Lower.funcScalar`, `RetMemOk` for `Lower.funcMem`. -/
+def RetKind (Y : Typed.Ctx) (vo fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
+  RetOk vo fl ret sret ∨ RetMemOk Y ret sret
+
 /-- The `exit`s of `break` and `continue` in the context `X` leave only
 enclosing `block`s, `loop`s and `switch`es at depth `d`. -/
 def DepthOk (X : SCtx) (d : Nat) : Prop := (∀ n, X.brk = some n → n < d) ∧ ∀ n, X.cont = some n → n < d
@@ -593,11 +605,42 @@ theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl
       rw [h2] at htf; revert htf; cases Slice.QualType.flt? ret <;> simp
     simp [he', hf'] at hs
 
+/-- A typed `return e;` of a function whose result is a structure or
+union returns the value of an automatic object (`Typed.retMem`): the
+other arm needs a result type of the slices. -/
+theorem typed_retMem_of_comp {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) {k : Nat} (hk : ret.ty = .composite k) :
+    Typed.retMem Y ret e = true := by
+  have h1 : Slice.QualType.sliceAt? vo ret = none := sliceAt_comp hk
+  have h2 : Slice.QualType.flt? ret = none := by
+    revert hk; obtain ⟨t, q, a⟩ := ret; intro hk; simp only [QualType.ty] at hk; subst hk; rfl
+  cases fl
+  · have : (Typed.expr Y e false false vo && (Slice.QualType.sliceAt? vo ret).isSome &&
+        Typed.tyOf e vo == Slice.QualType.sliceAt? vo ret || Typed.retMem Y ret e) = true := by
+      cases vo <;> simp only [Typed.stmt] at h <;> exact h
+    simpa [h1] using this
+  · have : (Typed.expr Y e true false vo && ((Slice.QualType.sliceAt? vo ret).isSome || (Slice.QualType.flt? ret).isSome) &&
+        Typed.sameVal e.ty ret vo || Typed.retMem Y ret e) = true := by
+      cases vo <;> simp only [Typed.stmt] at h <;> exact h
+    simpa [h1, h2] using this
+
+/-- The form `Typed.retMem` admits: the lvalue conversion of the name of
+an object of the function not declared volatile, of the result's type. -/
+theorem retMem_shape {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} (h : Typed.retMem Y ret e = true) :
+    ∃ v xt xc xl fc fe rp ty c l, e = .mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l ∧
+      (Y.varTy v).isSome = true ∧ xt.quals.volatile = false ∧ ty.ty = ret.ty := by
+  unfold Typed.retMem at h
+  split at h
+  · simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨-, hv⟩, hx⟩, -⟩, ht⟩ := h
+    exact ⟨_, _, _, _, _, _, _, _, _, _, rfl, by
+      obtain ⟨vt, hvt, -⟩ := (Option.any_eq_true _ _).1 hv; rw [hvt]; rfl, hx, ht⟩
+  · cases h
+
 mutual
-/-- **Statements**: lowering a `Typed` statement of a function whose
-result is no structure or union (`RetOk`) succeeds, with a well-formed
-result. -/
-theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk vo fl ret sret) :
+/-- **Statements**: lowering a `Typed` statement of a function of either
+kind of result (`RetKind`) succeeds, with a well-formed result. -/
+theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetKind Y vo fl ret sret) :
     ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed.stmt Y ret st fl false vo = true →
       Typed.jumps brk cont st = true → LabAt X (labs st) → (∀ x ∈ Typed.gotoNames st, (X.lab x).isSome) →
       Succ (stmt X st fl) (SOk sret X st)
@@ -802,6 +845,36 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     exact Succ.pure ⟨fun d hd => by simpa [Lc.Stmt.check] using hd.2 n hn, by simp [Typed.blockVars]; rfl,
       rfl, GotoOkL.nil, rfl, rfl⟩
   | X, .ret (some e), _, _, hc, _, h, _, hla, hgo => by
+    rcases hr with hr | ⟨hm, hsz, hsr⟩
+    rotate_left
+    · -- A result returned in memory: `return x;` (`Typed.retMem`), lowered
+      -- by `Lower.retMem`.
+      obtain ⟨k, hk⟩ : ∃ k, ret.ty = .composite k := by
+        revert hm; cases ret.ty <;> simp [C.retInMem]
+      obtain ⟨v, xt, xc, xl, fc, fe, rp, ty, c, l, rfl, hv, hxv, hty⟩ := retMem_shape (typed_retMem_of_comp h hk)
+      obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp hsz
+      obtain ⟨sl, hsl⟩ := Option.isSome_iff_exists.mp (hc.E.slot v hv)
+      have hn' : C.objSize X.E.T X.E.P.composites ty.ty = some n := by
+        rw [hc.E.T, hc.E.P, hty, ← hc.T]; exact hn
+      rw [stmt]
+      simp only [Ast.Expr.ty, hty, hk]
+      unfold retMem
+      simp only [Ast.Expr.ty, hxv, Bool.false_eq_true, ↓reduceIte, ← hty, hn']
+      refine Succ.bind (succ_sub' (P := fun b => b = .slot sl) ?_) fun ⟨s, b⟩ ⟨hb, hst⟩ =>
+        Succ.pure ⟨fun d _ => ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · simp only [lvalue, lvalueNode, hsl]; exact Succ.pure rfl
+      · simp only [Lc.Stmt.check, Bool.and_eq_true, hst.check, hsr]
+        exact ⟨trivial, rfl, rfl, rfl⟩
+      · show s.binders ++ ([] ++ ([] ++ [])) = _
+        rw [hst.2.1]; simp [Typed.blockVars]
+      · show s.labels ++ ([] ++ ([] ++ [])) = _
+        rw [jumpFree_labels hst.2.2.1]; rfl
+      · show GotoOkL X.lab _ (gotoTargets s ++ ([] ++ ([] ++ [])))
+        rw [gotoTargets_jf hst.2.2.1]; exact GotoOkL.nil
+      · show caseRangesLc s ++ ([] ++ ([] ++ [])) = _
+        rw [jumpFree_caseRanges hst.2.2.1]; rfl
+      · show (s.isStatic && (true && (true && true))) = true
+        rw [hst.2.2.2]; rfl
     -- The value has the lowered result type: of a slice type, or, with the
     -- flag, of a floating type.
     have hsucc : Succ (rvalue X.E e fl) (fun r => ∃ v', r = some v' ∧ some v'.1 = sret) := by
@@ -852,8 +925,12 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
   | X, .ret none, _, _, _, _, h, _, hla, hgo => by
     simp only [Typed.stmt] at h
     rw [stmt]
-    exact Succ.pure ⟨fun d _ => by show (none == sret) = true; rw [hr.2.1 h]; rfl, by simp [Typed.blockVars]; rfl,
-      rfl, GotoOkL.nil, rfl, rfl⟩
+    rcases hr with hr | ⟨hm, -, -⟩
+    · exact Succ.pure ⟨fun d _ => by show (none == sret) = true; rw [hr.2.1 h]; rfl, by simp [Typed.blockVars]; rfl,
+        rfl, GotoOkL.nil, rfl, rfl⟩
+    · -- `void` is no structure returned in memory.
+      revert h hm; obtain ⟨t, q, a⟩ := ret
+      cases t <;> simp [Slice.isVoidTy, C.retInMem, QualType.ty]
   | X, .null, _, _, _, _, _, _, hla, hgo => by
     rw [stmt]; exact Succ.pure ⟨fun _ _ => rfl, by simp [Typed.blockVars]; rfl, rfl, GotoOkL.nil, rfl, rfl⟩
   | X, .switch e b, brk, cont, hc, hl, h, hj, hla, hgo => by
@@ -951,7 +1028,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
   termination_by _ st _ _ _ _ _ _ _ _ => sizeOf st
   decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf ‹_› | decreasing_tactic
 
-theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk vo fl ret sret) :
+theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetKind Y vo fl ret sret) :
     ∀ (X : SCtx) (ss : Array Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
       Typed.stmts Y ret ss fl false vo = true → Typed.jumpsArr brk cont ss = true → LabAt X (labsArr ss) →
       (∀ x ∈ Typed.gotoNamesArr ss, (X.lab x).isSome) →
@@ -976,7 +1053,7 @@ theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bo
     · rw [seqList_isStatic]; exact List.all_eq_true.2 hl.2.2.2.2.2
   termination_by _ ss _ _ _ _ _ _ _ _ => sizeOf ss
 
-theorem stmtList_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk vo fl ret sret) :
+theorem stmtList_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetKind Y vo fl ret sret) :
     ∀ (X : SCtx) (ss : List Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
       Typed.stmtList Y ret ss fl false vo = true → Typed.jumpsList brk cont ss = true → LabAt X (labsList ss) →
       (∀ x ∈ Typed.gotoNamesList ss, (X.lab x).isSome) →

@@ -1315,11 +1315,14 @@ structure assignment), the pointer fragments among the stored bytes
 exposed (`Instr.exposeFrags`, as `retOutMem`'s `ExposeFrags`), and the
 object's address returned. The operand is the lvalue conversion of an
 automatic object's name (`return x;`, the only form the intake of
-C1b-ii-b's last PR will admit, #1359); any other operand is refused. -/
+C1b-ii-b's last PR will admit, #1359), of an object not declared
+volatile (`C.Red.loadAgg` reads through a non-volatile lvalue; the
+conversion's own type is the unqualified one, C17 6.3.2.1p2, which
+`Typed.retMem` does not constrain); any other operand is refused. -/
 def retMem (X : ECtx) (e : Ast.Expr) (k : Nat) (floats : Bool := false) : LM Lc.Stmt :=
   match e with
   | .mk (.conv .lvalue x@(.mk (.var (.local _)) _ _ _) _ _ _) _ _ _ => do
-    if e.ty.quals.volatile || x.ty.quals.volatile then fail "a volatile structure or union result" else
+    if x.ty.quals.volatile then fail "a volatile structure or union result" else
     match C.objSize X.T X.P.composites e.ty.ty with
     | some n =>
       let (s, b) ← sub (lvalue X x floats)
