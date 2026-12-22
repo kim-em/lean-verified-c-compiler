@@ -765,9 +765,10 @@ inductive Step : State → Option C.Event → State → Prop
   /-- A direct call to a variadic function from a caller not marked
   `Func.callsVa` (the mark selection sets from the direct calls through a
   variadic prototype, `Cfg.Func.callsVa`, and which guarantees the
-  caller's outgoing area, `Frame.callsOut`): it goes wrong, so a caller
-  that makes such a call has the mark, and the callee's overflow area
-  lies in the caller's frame. -/
+  caller's outgoing area, `Frame.callsOut`) may go wrong. This adds an
+  outcome and takes no premise from `callInt`, which may still apply;
+  selection rules the case out for selected code, so the emission proof
+  may choose `.wrong` where the mark is missing. -/
   | callVaBad {a f args ret is t stk m u fn} :
       findDirect P a.unit f = some (u, fn) → fn.va.isSome = true → a.fn.callsVa = false →
       Step (.run a (.call f args ret :: is) t stk m) none .wrong

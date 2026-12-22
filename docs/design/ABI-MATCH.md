@@ -1302,18 +1302,23 @@ environment to a variadic definition stays the no-target violation
   `avaSize`; `aVaEntry_abi`, `avaLayout_abi`). The call rule records O's
   size in the caller's activation (`vaOut`), and `Act.reserved` leaves R
   and O out of the bytes it keeps the environment off (`inVa`, `inOut`;
-  `FlatTests.va_ovf_env_read_unreserved`), as the C semantics lets the
-  environment read them; `callVaBad` makes a direct call (`.call`) of a
-  variadic callee wrong from a caller without a direct call through a
-  variadic prototype (`callsVa`). An indirect call (`.callInd`) needs no
+  `FlatTests.va_ovf_env_read_unreserved`), so an environment access there
+  is no flat violation; whether the C semantics allows it is a separate
+  matter (`Mem.ReadOK` asks `SharedAt`, and in PR 1a nothing, no
+  `va_start`, publishes R or O); `callVaBad` lets a direct call (`.call`) of a
+  variadic callee go wrong from a caller without a direct call through a
+  variadic prototype (`callsVa`), an added outcome (`callInt` keeps its
+  premises; selection rules the case out). An indirect call (`.callInd`) needs no
   such rule: it gives the caller an outgoing area by itself
   (`Frame.callsOut`).
 - Emission: R is 176 bytes at a 16-aligned offset of the callee's frame
   (`Frame.vaEnd`), and the prologue spills `%rdi`..`%r9` and
   `%xmm0`..`%xmm7` there, the vector registers by `movaps`
   (`Frame.vaSpill`), after the frame grows and the callee-saved registers
-  are saved. O is the caller's stack arguments, at its stack pointer, in
-  its 128-byte outgoing area (§4's argument window): `callsVa` implies
+  are saved. O spans the stack-argument area from the caller's aligned
+  stack pointer (`fvaSize` bytes, at least one even with no stack
+  arguments, as for `vone(x)` in the fixture), in its 128-byte outgoing
+  area (§4's argument window): `callsVa` implies
   `callsOut` (by the definitions of `Cfg.Func.callsOut` and
   `Frame.callsOut`), and `callArgsOk`'s caps (22
   INTEGER and 8 SSE arguments) bound O by 16 eightbytes (`va_osz_le`).
@@ -1321,9 +1326,11 @@ environment to a variadic definition stays the no-target violation
   prologue, with R's bytes the spilled registers and O's the caller's
   stack arguments; `vaFixedOk` checks each function's recorded offsets.
 
-Tests: `va_overflow_layout`, `va_overflow_caps`, `va_entry_example` and
-`va_ovf_env_read_unreserved` (Bridge/FlatTests.lean),
-`callArgsOk_int_caps` (Backend/X64/EmitTests.lean), and
+Tests: `va_overflow_layout`, `va_overflow_after_named_stack`,
+`va_overflow_caps`, `va_entry_example`, `va_entry_every`,
+`va_ovf_env_read_unreserved` and `va_ovf_env_read_run`
+(Bridge/FlatTests.lean), `callArgsOk_int_caps` and `unitChecks_vaFixed`
+(Backend/X64/EmitTests.lean), and
 `tests/intake/accept/va-overflow.c`, compared with GCC: a callee with
 named `int`, `double`, `int` parameters, called with twelve more INTEGER
 arguments, eight of them in O, and seven more `double`s.

@@ -255,7 +255,7 @@ theorem intake_refuses_variadic_main : True := by
     unless c.isEmpty do throwError m!"control: intake {c}"
     let r ← ids "int main(int argc, ...) { return argc - 1; }"
     unless r.any (fun (i, msg) => i == "slice.function" &&
-        (msg.splitOn "a form of main that C17 5.1.2.2.1p1 leaves to the implementation").length > 1) do
+        (msg.splitOn "has the C name or symbol 'main', which the slice refuses for any variadic function").length > 1) do
       throwError m!"main: intake {r}"
   trivial
 

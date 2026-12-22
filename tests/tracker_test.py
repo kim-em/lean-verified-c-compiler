@@ -614,6 +614,10 @@ def vrs_(*ds):
     return sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                    diagnostics=[dict(code=c_, message=m_, file=f_, line=l_, col=k_)
                                                 for c_, m_, f_, l_, k_ in ds]), rules))
+VM_ = ("the function '{}' is variadic and has the C name or symbol 'main', which the slice refuses for any variadic "
+       "function (a variadic main is a form C17 5.1.2.2.1p1 leaves to the implementation), outside the slice")
+check("classify: a variadic main (Slice.checkFunction, varargs-defs PR 1a) is unsupported, not functions",
+      gen.classify_all("slice.function", VM_.format("main"), rules) == ["unsupported"])
 check("reasons: an unprototyped variadic definition is functions; a slice.abi refusal, even one saying "
       "'is variadic', is abi-domain",
       vrs_(("slice.function", VF0_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))

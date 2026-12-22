@@ -1326,13 +1326,20 @@ The intake accepts direct calls of variadic functions (`printf`, `fprintf`,
 units) and, since varargs-defs PR 1a, variadic definitions (*Variadic
 definitions*, below), not definitions with a `va_list` parameter or
 the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`); a
-`va_list` object itself is accepted (the units can take its address or
-copy its bytes, but not start, read or end it). The design is ABI-MATCH.md 9: a
+`va_list` object itself is accepted, and so are ordinary accesses to
+it (reading or assigning `ap[0].gp_offset`, copying its bytes through
+the decayed pointer; `&ap`, a pointer to an array of structures, is
+refused by its type); only the cursor builtins are refused. The design is ABI-MATCH.md 9: a
 variadic call is lowered as an ordinary call at its own signature,
 `Slice.callType fty args`, the fixed parameters followed by the
 trailing arguments' types (the frontend has already promoted them,
-`defaultArgPromotion`, C17 6.5.2.2p7), marked non-variadic. The C
-semantics' `CallStep.external` emits the call's event at those types,
+`defaultArgPromotion`, C17 6.5.2.2p7), a type that is not itself
+variadic; the lowered signature still records that the call is through
+a variadic prototype (`Sig.va`, with the trailing types `Sig.vaTys`).
+A call of a variadic definition of the linked units is entered by
+`CallStep.internalVa` (*Variadic definitions*, below). For a foreign
+callee the C semantics' `CallStep.external` emits the call's event at
+those types,
 which AbiMatch's `callOut` relates to the argument registers and, from
 the seventh INTEGER argument on (and the ninth SSE one, which the slice
 never passes), to the stack (psABI 3.2.3: the emitted code
@@ -1411,7 +1418,9 @@ semantics enters it by `C.CallStep.internalVa`, which binds the named
 parameters as `C.CallStep.internal` does and lays out the trailing
 arguments in the psABI's register save area R and overflow area O
 (ABI-MATCH.md 9). The builtins stay refused (`slice.expr`), so in PR 1a
-the callee never reads R or O; the layout is what the C semantics,
+the callee's body reads no trailing argument (its prologue still loads
+any named stack parameters from the front of O's area, as any
+function's); the layout is what the C semantics,
 every IR and the emitted code agree on, for PR 1b's `va_start`.
 
 * Block and flat IR: the function records its fixed offsets,
@@ -1419,7 +1428,9 @@ every IR and the emitted code agree on, for PR 1b's `va_start`.
   `FVaEntry`, applied before `bindParams`, writes the trailing arguments
   by `fvaLayout`: INTEGER ones past the named ones to R's GP slots, then
   to O from the fixed overflow cursor `o` (past any named stack
-  parameters: `.ovf 0` with none, `.ovf 8` after one), 8 bytes each;
+  parameters: `.ovf 0` with none, `.ovf 8` after one), each advancing
+  the cursor by 8 bytes and constraining only the value's own `w / 8`
+  bytes;
   `double` ones to R's FP slots past
   the named ones (`.reg 48`, `.reg 64`, ... after none). `fvaSize` is
   O's size.
@@ -1430,8 +1441,10 @@ every IR and the emitted code agree on, for PR 1b's `va_start`.
   wrong when the caller is not marked `callsVa` (a direct call through a
   variadic prototype). The mark is one sufficient condition for the
   outgoing area O lives in (an indirect call, a call out or one passing
-  more than six arguments also gives it, `Frame.callsOut`); the rule
-  makes the mark necessary for a direct call of a variadic callee.
+  more than six arguments also gives it, `Frame.callsOut`). The rule
+  adds a `.wrong` outcome and no premise to `callInt` (ruling B):
+  selection guarantees the mark for selected direct calls, and the
+  emission proof may choose `.wrong` where it is missing.
 * Frame and emission: a variadic function's R is 176 bytes at a
   16-aligned offset of its frame (`Frame.vaEnd`); the prologue spills
   `%rdi`..`%r9` and `%xmm0`..`%xmm7` there (`Frame.vaSpill`, after the
@@ -1447,9 +1460,11 @@ every IR and the emitted code agree on, for PR 1b's `va_start`.
   (`vaFixedOk`, Backend/X64/Emit.lean, discharged in `total_intake`).
 
 Tests: `variadic_definition_accepted` (IntakeTests), the flat layout's
-`va_overflow_layout`, `va_overflow_bytes`, `va_overflow_caps`, `va_entry_example` and
-`va_ovf_env_read_unreserved`
-(Bridge/FlatTests.lean), `callArgsOk_int_caps` and `callArgsOk_sse_caps`
+`va_overflow_layout`, `va_overflow_after_named_stack`,
+`va_overflow_bytes`, `va_overflow_caps`, `va_entry_example`,
+`va_entry_every`, `va_ovf_env_read_unreserved` and
+`va_ovf_env_read_run` (Bridge/FlatTests.lean), `callArgsOk_int_caps`,
+`callArgsOk_sse_caps` and `unitChecks_vaFixed`
 (Backend/X64/EmitTests.lean), `tests/intake/accept/va-overflow.c`
 (named `int`, `double`, `int` parameters and calls passing twelve more
 INTEGER arguments, eight in O, and seven more `double`s, compared with

@@ -89,8 +89,9 @@ structure FrameLayout where
   /-- The offset below the frame base of the start of a variadic
   function's register save area `R` (`C.vaRegSaveSize`, 176 bytes,
   varargs-defs 1a-ii): `B - r` is its address, a multiple of 16, where the
-  prologue spills `%rdi`-`%r9` and `%xmm0`-`%xmm7` (`movaps`). `none` for a
-  function that is not variadic (`FrameLayout.WF.va`). -/
+  prologue spills `%rdi`-`%r9` and `%xmm0`-`%xmm7` (`movaps`). `frameOf`
+  sets it `none` for a function that is not variadic; `FrameLayout.WF.va`
+  constrains it only for a variadic one. -/
   vaOff : Option Nat := none
 
 /-- The layout of a linked program in flat memory. -/
