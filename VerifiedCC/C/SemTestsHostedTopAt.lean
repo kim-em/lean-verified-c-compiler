@@ -42,12 +42,15 @@ restriction:
   (`noEntry_ok`), and the address and the single entry are still
   `hostedTopAt`'s (`noEntry_other_entry`);
 * the restriction is the entry's only: an `.exit` whose operations
-  allocate is admitted as by `hostedTopAt` (`noEntry_exit_alloc_ok`);
+  allocate is admitted as by `hostedTopAt`, which still restricts it
+  otherwise (`noEntry_exit_alloc_ok`);
 * composed with `hostedTopS`, both restrictions hold: the entry's
   allocation is refused, and so is its write to `stdout`, while a write
   elsewhere with no allocation is admitted (`noEntryS_alloc_refused`,
   `noEntryS_stdout_refused`, `noEntryS_ok`); `hostedTopS` alone admits
-  the allocation (`hostedTopS_alloc_ok`).
+  the allocation (`hostedTopS_alloc_ok`); at the `.exit` after `main`'s
+  return, an allocation is admitted and a write to `stdout` still refused
+  (`noEntryS_exit_alloc_ok`, `noEntryS_exit_stdout_refused`).
 -/
 
 namespace VerifiedCC.C.SemTestsHostedTopAt
@@ -175,8 +178,8 @@ theorem noEntry_other_entry (V : SharedView) (sn : Snapshot) :
         (.callIn 64 [] [] 0 0) := by
   simp [Libc.noEntryAlloc, Libc.hostedTopAt, Libc.hostedTop]
 
-/-- **The `.exit` is unrestricted**: one whose operations allocate is
-admitted, as by `hostedTopAt`. -/
+/-- **`noEntryAlloc` does not restrict the `.exit`**: one whose
+operations allocate is admitted, as by `hostedTopAt`. -/
 theorem noEntry_exit_alloc_ok (sn : Snapshot) :
     Libc.noEntryAlloc (Libc.hostedTopAt 64) [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] mT.sharedView
       mT.sharedView (.exit 0 [.alloc 4096 16]) := by
@@ -202,5 +205,19 @@ theorem noEntryS_ok (V : SharedView) :
     Libc.noEntryAlloc (Libc.hostedTopS 64 200) [] V V (.callIn 64 [] [.write 300 0] 0 0) := by
   simp [Libc.noEntryAlloc, Libc.NoAllocs, Libc.hostedTopS, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads,
     Libc.StdoutRange]
+
+/-- At the `.exit` after `main`'s return, the composed caller admits an
+allocation … -/
+theorem noEntryS_exit_alloc_ok (sn : Snapshot) :
+    Libc.noEntryAlloc (Libc.hostedTopS 64 200) [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] mT.sharedView
+      mT.sharedView (.exit 0 [.alloc 4096 16]) := by
+  simp only [Libc.noEntryAlloc, Libc.hostedTopS, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+  exact ⟨⟨⟨[.callIn 64 [] [] 0 0], sn, rfl⟩, by simp⟩, by simp⟩
+
+/-- … and still refuses a write to `stdout` there. -/
+theorem noEntryS_exit_stdout_refused (sn : Snapshot) :
+    ¬ Libc.noEntryAlloc (Libc.hostedTopS 64 200) [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn]
+      mT.sharedView mT.sharedView (.exit 0 [.write 203 0]) := by
+  simp [Libc.noEntryAlloc, Libc.hostedTopS, Libc.StdoutRange]
 
 end VerifiedCC.C.SemTestsHostedTopAt

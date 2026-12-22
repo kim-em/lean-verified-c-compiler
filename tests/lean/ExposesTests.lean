@@ -42,7 +42,17 @@ import VerifiedCC.C.SemTests
   memory whose one unrevealed block of nearly `2 ^ 47` bytes has a
   consistent placement above the bound that leaves a window, but no
   bounded one that does (`headroom_unbounded_refused`: without the bound
-  clause it would); a small memory has it (`headroom_small`).
+  clause it would); a small memory has it (`headroom_small`);
+* **the window is positive and aligned**: a revealed block covering
+  `[startStride, 2 ^ 47)` leaves only the window at 0
+  (`headroom_zero_refused`), and two revealed blocks `[1, startStride + 1)`
+  and `[2 * startStride + 1, 2 ^ 47)` leave a gap of `startStride` bytes
+  that no aligned window fits (`headroom_misaligned_refused`);
+* **two units**: a call resolves in the calling unit, so an external
+  `putstr` is not another unit's `static putstr` (`putstr_exposes`), and a
+  call through a pointer object has no known callee
+  (`send_exposes`); a unit that defines `putstr` and calls it is not
+  selected (`putstr_defined_not_exposes`).
 -/
 
 namespace TrackerTheorems.ExposesTests
@@ -59,9 +69,15 @@ def e (n : ExprNode) (t : QualType) : Ast.Expr := .mk n t .rvalue default
 
 def fnTy (ps : List QualType) (v : Bool := false) : FunType := .mk intTy ps v true
 
-def fdecl (n : String) (t : FunType) (b : Option FunctionBody) : FunctionDecl :=
-  { name := n, symbol := n, type := t, linkage := .external, definition := if b.isSome then .external else .none,
+def fdecl (n : String) (t : FunType) (b : Option FunctionBody) (l : Linkage := .external) : FunctionDecl :=
+  { name := n, symbol := n, type := t, linkage := l, definition := if b.isSome then .external else .none,
     isInline := false, noreturn := false, body := b, loc := default }
+
+/-- The function designator `s` of type `t`, decayed to a pointer
+(C17 6.3.2.1p4), as the frontend gives a direct call's callee. -/
+def fnRef (s : String) (t : FunType) : Ast.Expr :=
+  e (.conv .functionDecay (.mk (.var (.global s)) (.mk (.function t) {} none) .lvalue default) false false [])
+    (.mk (.pointer (.mk (.function t) {} none)) {} none)
 
 def body (ss : List Stmt) : FunctionBody := { params := #[], locals := #[], body := .block #[] ss.toArray }
 
@@ -75,9 +91,12 @@ def unitOf (fs : List FunctionDecl) : Ast.Program where
 
 def link (u : Ast.Program) : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [u] }
 
+def link2 (u v : Ast.Program) : Linked :=
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [u, v] }
+
 /-- `putchar(65);` -/
 def putcharCall : Stmt :=
-  .expr (e (.call (e (.var (.global "putchar")) intTy) #[e (.intConst 65) intTy] (fnTy [intTy]) false) intTy)
+  .expr (e (.call (fnRef "putchar" (fnTy [intTy])) #[e (.intConst 65) intTy] (fnTy [intTy]) false) intTy)
 
 /-- arena-like: `(uintptr_t)arena_words; putchar(65);` -/
 def arenaUnit : Ast.Program :=
@@ -93,7 +112,7 @@ def fibLikeUnit : Ast.Program :=
   unitOf [fdecl "putchar" (fnTy [intTy]) none,
     fdecl "f" (fnTy [charPtr]) (some (body [])),
     fdecl "main" (fnTy []) (some (body [
-      .expr (e (.call (e (.var (.global "f")) intTy) #[e (.var (.local "p")) charPtr] (fnTy [charPtr]) false) intTy),
+      .expr (e (.call (fnRef "f" (fnTy [charPtr])) #[e (.var (.local "p")) charPtr] (fnTy [charPtr]) false) intTy),
       putcharCall]))]
 
 /-- `"..."` decayed to `char *`. -/
@@ -103,14 +122,14 @@ def litArg : Ast.Expr := e (.conv .arrayDecay (.mk (.stringLit "s0") charTy .lva
 def helloUnit : Ast.Program :=
   unitOf [fdecl "printf" (fnTy [charPtr] true) none,
     fdecl "main" (fnTy []) (some (body [
-      .expr (e (.call (e (.var (.global "printf")) intTy) #[litArg] (fnTy [charPtr] true) false) intTy)]))]
+      .expr (e (.call (fnRef "printf" (fnTy [charPtr] true)) #[litArg] (fnTy [charPtr] true) false) intTy)]))]
 
 /-- times-like: `char row[] = …; printf(row, 1);`, the format a local
 array. -/
 def timesUnit : Ast.Program :=
   unitOf [fdecl "printf" (fnTy [charPtr] true) none,
     fdecl "main" (fnTy []) (some (body [
-      .expr (e (.call (e (.var (.global "printf")) intTy)
+      .expr (e (.call (fnRef "printf" (fnTy [charPtr] true))
         #[e (.conv .arrayDecay (.mk (.var (.local "row")) charTy .lvalue default) false false []) charPtr,
           e (.intConst 1) intTy] (fnTy [charPtr] true) false) intTy)]))]
 
@@ -118,9 +137,34 @@ def timesUnit : Ast.Program :=
 def fizzUnit : Ast.Program :=
   unitOf [fdecl "putchar" (fnTy [intTy]) none, fdecl "fputs" (fnTy [charPtr, charPtr]) none,
     fdecl "main" (fnTy []) (some (body [
-      .expr (e (.call (e (.var (.global "fputs")) intTy) #[litArg, e (.var (.global "stdout")) charPtr]
+      .expr (e (.call (fnRef "fputs" (fnTy [charPtr, charPtr])) #[litArg, e (.var (.global "stdout")) charPtr]
         (fnTy [charPtr, charPtr]) false) intTy),
       putcharCall]))]
+
+/-- `putstr("...");` in unit 0, which declares `putstr` with external
+linkage and does not define it, beside a unit that defines a `static`
+function of the same name: the call is to the library's `putstr`, not
+to the other unit's. -/
+def putstrUnit : Ast.Program :=
+  unitOf [fdecl "putstr" (fnTy [charPtr]) none,
+    fdecl "main" (fnTy []) (some (body [
+      .expr (e (.call (fnRef "putstr" (fnTy [charPtr])) #[litArg] (fnTy [charPtr]) false) intTy)]))]
+
+def staticPutstrUnit : Ast.Program :=
+  unitOf [fdecl "putstr" (fnTy [charPtr]) (some (body [])) .internal]
+
+/-- `send("...");` through the file-scope pointer object `send` (its
+lvalue conversion, not a function designator), beside a unit that
+defines a `static` function `send`: the callee is unknown. -/
+def sendUnit : Ast.Program :=
+  unitOf [fdecl "main" (fnTy []) (some (body [
+      .expr (e (.call (e (.conv .lvalue (.mk (.var (.global "send"))
+          (.mk (.pointer (.mk (.function (fnTy [charPtr])) {} none)) {} none) .lvalue default) false false [])
+          (.mk (.pointer (.mk (.function (fnTy [charPtr])) {} none)) {} none))
+        #[litArg] (fnTy [charPtr]) false) intTy)]))]
+
+def staticSendUnit : Ast.Program :=
+  unitOf [fdecl "send" (fnTy [charPtr]) (some (body [])) .internal]
 
 /-! ### Selection -/
 
@@ -129,6 +173,21 @@ theorem fibLike_not_exposes : Exposes (link fibLikeUnit) = false := by decide
 theorem hello_exposes : Exposes (link helloUnit) = true := by decide
 theorem fizz_exposes : Exposes (link fizzUnit) = true := by decide
 theorem times_exposes : Exposes (link timesUnit) = true := by decide
+
+/-- A call resolves in the calling unit: another unit's `static`
+function of the same name does not make the call a defined one. -/
+theorem putstr_exposes : Exposes (link2 putstrUnit staticPutstrUnit) = true := by decide
+
+/-- A call through a pointer object is to an unknown callee, whatever
+function a unit defines under the object's name. -/
+theorem send_exposes : Exposes (link2 sendUnit staticSendUnit) = true := by decide
+
+/-- The unit defining the function itself, the call is not selected. -/
+theorem putstr_defined_not_exposes :
+    Exposes (link (unitOf [fdecl "putstr" (fnTy [charPtr]) (some (body [])),
+      fdecl "main" (fnTy []) (some (body [
+        .expr (e (.call (fnRef "putstr" (fnTy [charPtr])) #[litArg] (fnTy [charPtr]) false) intTy)]))])) = false := by
+  decide
 
 def wFizz : World := { libc := [.putchar, .fputs] }
 
@@ -240,6 +299,37 @@ theorem bigUnrev_consistent_high : Mem.Consistent (mem1 bigUnrev) (fun _ => Mem.
     · simp [mem1, h] at hb
   · have := h 0 bigUnrev rfl
     simp [bigUnrev, blk0, Mem.addrBound] at this
+
+/-- A revealed block over `[startStride, 2 ^ 47)`. -/
+def topRev : Block := blk0 .unknown (Mem.addrBound - startStride) 1 (.object true) .env (some startStride) true
+
+/-- **The window is positive**: only the window at 0 misses `topRev`. -/
+theorem headroom_zero_refused : ¬ Headroom (mem1 topRev) := by
+  rintro ⟨pl, a, hc, -, ha, hal, hle, hd⟩
+  have hp := (hc.1 0 topRev rfl).2.2.2 startStride rfl
+  have h := hd 0 topRev rfl
+  simp only [topRev, blk0, startStride, Mem.addrBound] at h hle hp hal
+  omega
+
+/-- Two blocks, revealed at `x` and `y`. -/
+def mem2 (x : Block) (y : Block) : Mem :=
+  { mem1 x with blocks := fun b => if b = 0 then some x else if b = 1 then some y else none, next := 2 }
+
+def lowRev : Block := blk0 .unknown startStride 1 (.object true) .env (some 1) true
+def highRev : Block :=
+  blk0 .unknown (Mem.addrBound - 2 * startStride - 1) 1 (.object true) .env (some (2 * startStride + 1)) true
+
+/-- **The window is aligned**: the gap `[startStride + 1,
+2 * startStride + 1)` has `startStride` bytes but holds no aligned
+window. -/
+theorem headroom_misaligned_refused : ¬ Headroom (mem2 lowRev highRev) := by
+  rintro ⟨pl, a, hc, -, ha, hal, hle, hd⟩
+  have hp₀ := (hc.1 0 lowRev rfl).2.2.2 1 rfl
+  have hp₁ := (hc.1 1 highRev rfl).2.2.2 (2 * startStride + 1) rfl
+  have h₀ := hd 0 lowRev rfl
+  have h₁ := hd 1 highRev rfl
+  simp only [lowRev, highRev, blk0, startStride, Mem.addrBound] at h₀ h₁ hle hp₀ hp₁ hal
+  omega
 
 /-- A one-block memory has it: the block at 64, the window at
 `startStride`. -/

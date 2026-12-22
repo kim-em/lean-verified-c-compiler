@@ -19,9 +19,11 @@ fail: an allocation of an automatic object, for example, is then
 undefined. Both theorems hold only under the corollary's own premises:
 the compiler `Compile.compileObj`, the target x86-64 Linux, and the link
 hypotheses (`LinkedFrom`, `C.Linked.WF`, the loader assumption
-`Open.LinkLoaded`). Under them, `pin_consistent` takes, in addition, a
+`Open.LinkLoaded`). Under them, `pin_placed` takes, in addition, a
 startup memory `m` that matches the image (`C.InitMem`, `ImageMem`)
-and gives a placement consistent with `pin`'s memory of it; and for
+and gives a placement consistent with `pin`'s memory of it and bounded
+(`C.Mem.Bounded`: every block below `Mem.addrBound`), and
+`pin_consistent` the consistency alone; and for
 every initial state that `ImageStart` admits, `imageStart_consistent`
 gives the disjunction: `.wrong`, or `.wait [] m'` with `m'` placed
 consistently. Neither is a fact about `ImageStart` alone.

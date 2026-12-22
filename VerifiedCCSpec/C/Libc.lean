@@ -280,25 +280,32 @@ the operations of a call in (`NoAllocs`); its other responses (the
 `T`'s.
 
 *Why* (docs/design/TRACKER-THEOREMS.md, section 3.5): a block the units
-allocate after the entry (an automatic object of `main`) gets an address
-only when it is exposed (`Mem.Reveal.fresh`), and an allocation of the
-environment's keeps a bounded placement only of the blocks that exist
-when it is made (`Mem.KeepsBound`). So an allocation in the call in could
-take the address-space interval that a later exposure of such a block
-needs, and the exposure is then undefined (`Step.callUB`). A sample
-theorem whose program exposes a block (`TrackerTheorems.Common.Exposes`)
-quantifies over startups that leave such an interval
+allocate after the entry (an automatic object of `main`) has no address
+until a step reveals it (its exposure at a call, `Mem.Reveal.fresh`, or a
+conversion of a pointer into it to an integer, among others), and an
+allocation of the environment's keeps a bounded placement only of the
+blocks that exist when it is made (`Mem.KeepsBound`). So an allocation
+in the call in could take the address-space interval that such a reveal
+needs later, which is then undefined (`Step.callUB` at a call of the
+environment, `Step.exprUB` at a conversion). A sample theorem whose
+program may expose a block (`TrackerTheorems.Common.Exposes`) quantifies
+over startups that leave such an interval
 (`TrackerTheorems.Common.Headroom`), with this caller, so that the call in
 cannot take it.
 
-*Premise on the environment.* glibc's startup (`_start`,
-`__libc_start_main`) announces no storage to the units before `main`: its
-own allocations are its private state, which no operation lists, and
-storage the units can reach at startup is the environment's static
-storage of the startup memory (`C.EnvStatic`), not an allocation. A
-startup that announces storage in its call in is outside this contract,
-so the guarantee ends there (the response is the environment's violation
-when its operations are admissible, `EnvViolation`). -/
+*Premise on the environment.* The startup announces no storage to the
+units before `main` (no `EnvOp.alloc` in the call in). glibc's own
+startup (`_start`, `__libc_start_main`) makes none: its allocations are
+its private state, which no operation lists, and the storage the units
+can reach at startup is in the startup memory (a library object a unit
+names, as `stdout`, `C.InitBlock.objEnv`, or the environment's other
+static storage, `C.EnvStatic`), not an allocation. Foreign code run
+before `main` that announces storage (a constructor that allocates a
+buffer and stores its address in an object a unit can read) is outside
+this contract, so the guarantee ends there (the response is the
+environment's violation when its operations are admissible,
+`EnvViolation`). C17 5.1.2.2.1 says nothing of this: it is a premise on
+the supported startup, not a property of every hosted implementation. -/
 def noEntryAlloc (T : List Event → SharedView → SharedView → Event → Prop) (log : List Event)
     (V₀ V : SharedView) : Event → Prop
   | .callIn fa args ops lo top => T log V₀ V (.callIn fa args ops lo top) ∧ NoAllocs ops

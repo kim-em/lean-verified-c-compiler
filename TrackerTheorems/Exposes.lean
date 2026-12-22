@@ -13,26 +13,32 @@ it a top-level caller that allocates nothing at the entry, when the
 program **may expose** a block: `Exposes S`, a syntactic test of the
 units' function bodies. It holds when some body has
 * a conversion of a pointer to an integer (`ConvKind.pointerToInt`, C17
-  6.3.2.3p6: `(uintptr_t)arena_words`), which reveals the pointee's
-  address (`Mem.PtrToInt`); or
-* a call with an argument of pointer type whose callee is not a function
-  the units define (a function with external linkage and no definition in
-  the units, as `printf`, or a call through a pointer): the call shares
-  the argument's pointee with the environment (`Mem.ExposeClosure`).
+  6.3.2.3p6: `(uintptr_t)arena_words`), which, for a pointer into a
+  block, can reveal the block's address (`Mem.PtrToInt`); or
+* a call with an argument of pointer type that is not a direct call of a
+  function the units define (`printf`, a function with external linkage
+  and no definition in the units; or a call through a pointer, which may
+  reach one): at a call of the environment, the block the argument points
+  into is shared with it (`Mem.ExposeClosure`), which can reveal its
+  address. Which function a direct call names is resolved in the calling
+  unit (`Defines`: C17 6.2.2), so another unit's `static` function of the
+  same name does not hide it.
 
 The test is not the semantics' notion of exposure, and need not be: it
 only selects the statement's form, and errs toward `true`, the cheap
-direction. `Exposes S = true` adds premises only (the reservation, which
-the corollary's initial states meet, `Top.imageStart_headroom`, and the
-caller's `Libc.noEntryAlloc`), so it is never unsound. A program that
-exposes in a way the walk does not see (a structure argument holding a
-pointer, a pointer's bytes read through a character type, a file-scope
-initialiser, a pointer stored in an exported object and reachable at a
-call of `putchar(int)`) gets the statement without those premises, which
-is stronger and harder to prove: its `Safe` conjunct can fail for want of
-an address, and the row's proof then fails, a completeness limit, never
-a false theorem. Where a program that
-exposes nothing is selected, its theorem quantifies over fewer startups
+direction. `Exposes S = true` adds a premise on the startup (the
+reservation, which the corollary's initial states meet,
+`Top.imageStart_headroom`) and selects the caller `Libc.noEntryAlloc`,
+which makes an allocating entry the environment's violation and under
+which `Realizable`'s witness must run: both narrow what the theorem
+covers, so neither makes it false. A program that exposes in a way the
+walk does not see (a structure argument holding a pointer, a pointer's
+bytes read through a character type, a file-scope initialiser, a pointer
+stored in an exported object and reachable at a call of `putchar(int)`)
+gets the statement without them, which is stronger and can be harder to
+prove: its `Safe` conjunct can fail for want of an address, and the row's
+proof then fails, a completeness limit, never a false theorem. A program
+selected that exposes nothing gets a theorem that covers fewer startups
 and environments than it could: weaker, not false. The published rows
 fib, hanoi, rgb and ptrdiff, which expose nothing, are not selected, and
 units shaped like hello's, times', fizzbuzz's and arena's, which do, are
@@ -101,11 +107,13 @@ def Stmt.anyNodeL (P : ExprNode → Bool) : List Stmt → Bool
   | s :: ss => Stmt.anyNode P s || Stmt.anyNodeL P ss
 end
 
-/-- The symbol a call's callee designates, through its function-to-pointer
-decay and other conversions: none for a call through a pointer object. -/
+/-- The symbol a direct call's callee designates: a function designator
+(`var` of a global of function type), through its function-to-pointer
+decay (C17 6.3.2.1p4). A call through a pointer object (the lvalue
+conversion of an object of pointer type, 6.3.2.1p2) has none. -/
 def calleeSym : Expr → Option String
-  | .mk (.var (.global s _)) _ _ _ => some s
-  | .mk (.conv _ e _ _ _) _ _ _ => calleeSym e
+  | .mk (.conv .functionDecay e _ _ _) _ _ _ => calleeSym e
+  | .mk (.var (.global s _)) (.mk (.function _) _ _) _ _ => some s
   | _ => none
 
 /-- An expression of pointer type. -/
@@ -114,25 +122,36 @@ def Expr.isPtr (e : Expr) : Bool :=
   | .mk (.pointer _) _ _ => true
   | _ => false
 
-/-- **The node exposes a block** (module documentation), where `defined s`
-says that a unit defines a function of symbol `s`: a pointer-to-integer
-conversion, or a call with a pointer argument to a callee that is not a
-defined function. -/
+/-- **The node may expose a block** (module documentation), where
+`defined s` says that the function the symbol `s` designates in the
+node's unit has a definition in the units: a pointer-to-integer
+conversion, or a call with a pointer argument whose callee is not a
+direct call of a defined function. -/
 def exposesNode (defined : String → Bool) : ExprNode → Bool
   | .conv .pointerToInt _ _ _ _ => true
   | .call f args _ _ => !((calleeSym f).map defined).getD false && args.toList.any Expr.isPtr
   | _ => false
 
-/-- Some unit of `S` defines a function of symbol `s`. -/
-def Defines (S : C.Linked) (s : String) : Bool :=
-  S.units.any fun P => P.functions.toList.any fun f => f.symbol == s && f.body.isSome
+/-- **The function `s` names in unit `u` of `S` is defined in the
+units**: by the linkage of `u`'s declaration of `s` (C17 6.2.2), its
+symbol (`symOf`: the unit's own for internal linkage, the link's for
+external) has a definition (`Linked.funDefs`). A unit's `static`
+function of the same name as another unit's external call does not
+count for that call. -/
+def Defines (S : C.Linked) (u : Nat) (s : String) : Bool :=
+  match S.units[u]? with
+  | some P => match declLinkage P s with
+    | some l => !(S.funDefs (symOf u s l)).isEmpty
+    | none => false
+  | none => false
 
 /-- **The program `S` may expose a block** (module documentation): some
-function body of its units has a node that `exposesNode` selects. -/
+function body of a unit `u` has a node that `exposesNode (Defines S u)`
+selects. -/
 def Exposes (S : C.Linked) : Bool :=
-  S.units.any fun P => P.functions.toList.any fun f =>
+  S.units.zipIdx.any fun (P, u) => P.functions.toList.any fun f =>
     match f.body with
-    | some b => Stmt.anyNode (exposesNode (Defines S)) b.body
+    | some b => Stmt.anyNode (exposesNode (Defines S u)) b.body
     | none => false
 
 end TrackerTheorems.Common

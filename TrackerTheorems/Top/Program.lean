@@ -28,7 +28,11 @@ and `machine_run : MachineSpecOf units {} (Outcome {} output)`
   name only those blocks is one the proofs start from
   (`Facts.memOK_start`), and the environment's operations before the
   call in, which read nothing, leave a memory with `main`'s precondition
-  (`Facts.start`);
+  (`Facts.start`); for a program that may expose a block
+  (`Common.Exposes`), `Facts.start` also has the startup's `Headroom`
+  and an entry that allocates nothing (`Libc.NoAllocs`, the caller
+  `Libc.noEntryAlloc` admits no other), and the machine proof gets the
+  headroom by counting (`imageStart_headroom`, `Top/Headroom.lean`);
 * `main`'s proof, in the derivations' environment `Common.env A`: from
   its entry, with that precondition, every execution reaches its
   `return 0` having made the calls of `putchar` for `output`

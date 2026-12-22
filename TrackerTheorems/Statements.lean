@@ -17,8 +17,11 @@ sample theorem's `P` is one fact about what the program writes,
 value. Each program's statements (`CSpec`, `MachineSpec` in
 `TrackerTheorems/*/Spec.lean`) are these applied to its units, its
 world and its fact, which `scripts/tracker/theorem-proofs.py` checks: so
-these definitions, `Common`, `Text` and the contracts are what a reader
-of any sample theorem trusts, with the fact the page shows.
+these definitions, `Common`, `Text`, `Exposes` and the contracts are what
+a reader of any sample theorem trusts, with the fact the page shows. For
+a program that may expose a block (`Exposes`), the C theorem's universal
+conjuncts range over the startups that leave room for it (`Headroom`,
+section 3.5).
 
 Beside safety and the fact, the C theorem states that the link is well
 formed, that the world fits the program (`WorldFits`), that the fact is
@@ -285,16 +288,21 @@ def Returns (W : World) (tr : List Event) : Prop :=
 (section 3.5): some placement of all its blocks that is consistent
 (`Mem.Consistent`, its recorded comparisons included) and below the
 address-space bound (`Mem.Bounded`) leaves a window of `startStride`
-bytes, aligned to `startStride`, positive and below `Mem.addrBound`,
-that meets none of its blocks. A block the units allocate later (an
-automatic object of `main`) has no address until it is exposed
-(`Mem.Reveal.fresh`), so the window is where such a block can still be
-placed when it is; and the bounded placement is what the blocks of the
-startup itself are placed by, which the environment's allocations keep
-(`Mem.KeepsBound`). A real startup has one: the program's and the
-library's objects sit at their load addresses below `2 ^ 47`, and only a few
-MiB of that space are mapped. For the corollary's initial states
-the machine image's own layout gives it (`Top.imageStart_headroom`). -/
+bytes, aligned to `startStride`, at a positive address and ending at or
+below `Mem.addrBound`, that meets none of its blocks. It is a witness
+about the startup only. A block the units allocate later (an automatic
+object of `main`) has no address until a step reveals it (an exposure,
+`Mem.Reveal.fresh`, among others), and the window is where such a block
+can be placed then; that the steps before keep enough room (the
+environment's allocations keep some bounded placement, `Mem.KeepsBound`,
+not necessarily the window) is each row's proof obligation. A real
+startup has such a placement: the modelled blocks (the program's
+objects, functions and string literals, and the library objects it
+uses) sit at their load addresses below `2 ^ 47`, and those of a link of
+the startup class number fewer than `2 ^ 26`, each of at most
+`startStride` bytes, which leave a free window by counting. For the
+corollary's initial states the machine image's own layout gives it
+(`Top.imageStart_headroom`). -/
 def Headroom (m : Mem) : Prop :=
   ∃ pl a, Mem.Consistent m pl ∧ Mem.Bounded m pl ∧ 0 < a ∧ a % startStride = 0 ∧ a + startStride ≤ Mem.addrBound ∧
     ∀ b blk, m.blocks b = some blk → pl b + blk.size ≤ a ∨ a + startStride ≤ pl b

@@ -17,12 +17,17 @@ most `startStride` bytes each, placed consistently below the bound, has
 one (`headroom_of_count`): each block meets at most two of the aligned
 windows, so at most `2 ^ 27 - 2` of the `2 ^ 27 - 1` windows above 0
 meet a block. `StartupClass` (a conjunct of `WorldFits`) bounds the
-startup blocks' number and sizes (`initMem_size_le`). So:
+sizes of the startup blocks of the symbols and string literals
+(`initMem_size_le`) and their number; a startup memory (`C.InitMem`) may
+have more blocks, of the environment's unnamed static storage
+(`C.EnvStatic`), but one that matches the image (`Main.ImageMem`) has
+none. So:
 
 * every initial state of the machine-code corollary (`Main.ImageStart`)
-  has it, with the image's own placement (`Main.pin_placed`):
-  `imageStart_headroom`. The corollary's statement needs no premise for
-  it;
+  satisfies `StartHeadroom`, under the corollary's compile and load
+  premises: a `.wrong` start vacuously, and a waiting one with the
+  image's own placement (`Main.pin_placed`): `imageStart_headroom`. The
+  corollary's statement needs no premise for it;
 * the witness startup of `Realizable` (`startMem`, its blocks on the
   `gridAddr` grid) has it: `startMem_headroom`.
 -/
@@ -41,9 +46,10 @@ theorem exists_not_mem_le : ∀ (n : Nat) (l : List Nat), l.length < n → ∃ k
       exact ⟨k, by omega, fun hk' => hkl ((List.mem_erase_of_ne (by omega)).2 hk')⟩
     · exact ⟨n, by omega, hn⟩
 
-/-- The windows a block at `x` of `n ≤ startStride` bytes may meet: the
-one of its first byte and the one of its last. A window `k` that is
-neither is disjoint from it. -/
+/-- The candidate windows a block at `x` of `n ≤ startStride` bytes may
+meet: `x / startStride` and `(x + n - 1) / startStride` (for `n > 0`,
+the windows of its first and last bytes). A window `k` that is neither
+is disjoint from it. -/
 theorem window_disjoint {x n k : Nat} (hn : n ≤ startStride) (h₁ : x / startStride ≠ k)
     (h₂ : (x + n - 1) / startStride ≠ k) : x + n ≤ k * startStride ∨ k * startStride + startStride ≤ x := by
   simp only [startStride] at *
@@ -111,8 +117,10 @@ open VerifiedCC.Target in
 /-- **Every initial state of the machine-code corollary leaves room for
 the exposures** (section 3.5), for a link of the startup class: the
 image's placement of the startup blocks (`Main.pin_placed`) is bounded,
-there are fewer than `2 ^ 26` of them (`ImageMem`: no block of the
-environment's static storage) and each has at most `startStride` bytes
+there are fewer than `2 ^ 26` of them (those of the symbols, the
+environment's named objects such as `stdout` included, and of the string
+literals: `ImageMem` admits no further block of the environment's
+unnamed static storage) and each has at most `startStride` bytes
 (`initMem_size_le`). So the corollary's statement takes no premise for
 the reservation. -/
 theorem imageStart_headroom {units : List (Compile.Opts × Ast.Program)} {bases : List (List Nat)}

@@ -1135,8 +1135,8 @@ row, none a FAIL, and its log must hold exactly the verdict owed to each
 (program, statement), a PASS or a SKIP. A row with no proofs named yet
 (a draft) has every check but the proofs' own: its statements, its math
 module's closure and fact, and the world's parts `WorldFits` decides
-without the unit (`putchar` the only function of its `libc`, and no
-`stdin`); whether the unit defines a fitting `main` is left to the proof.
+without the unit (its `libc` among `putchar`, `printf`, `puts` and
+`fputs`, and no `stdin`); whether the unit defines a fitting `main` is left to the proof.
 What needs no Lean (that a row with proofs names `math` and `fact`, that
 its programs.toml row is linked and run, and its `libc`) is checked
 first; the math module's closure and the statement and proof checks run

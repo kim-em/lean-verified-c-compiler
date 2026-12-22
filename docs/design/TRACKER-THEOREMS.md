@@ -348,6 +348,7 @@ def CSpecOf (units : List Ast.Program) (W : World) (P : Beh C.Event → Prop) : 
     (S os).WF ∧ WorldFits (S os) W ∧ Realizable (S os) W ∧
     ∀ (A : Nat → Prop) (c₀ : C.State × List C.Event) (syms : String → Nat),
       C.openInit (S os) c₀ → SymsAt (S os) W c₀ syms →
+      (Exposes (S os) = true → StartHeadroom c₀) →   -- section 3.5
         Safe (C.openLTS (S os) (envOf W (S os) syms A)) c₀ ∧
         CallsOK (S os) W syms A c₀ ∧
         ∀ b, Behaves (C.openLTS (S os) (envOf W (S os) syms A)) c₀ b → P b
@@ -420,7 +421,7 @@ takes the world's environment unchanged. Its premise, inside `SafeAt`,
 is `∀ c₀, ImageStart … c₀ → Safe … c₀`: the source safe from every
 `ImageStart` state; it returns a source witness
 and a matching behaviour, and the tracker proof then applies the fact
-to that behaviour (`image_outcome`, `TrackerTheorems/Top/Program.lean`). A state
+to that behaviour (`image_outcome`, `TrackerTheorems/Top/Full.lean`). A state
 reached by `ImageStart` is not an `openInit` state in general: its memory
 has the image's placements recorded (`Main.pin`).
 
@@ -525,7 +526,8 @@ fact. Two repairs are implementable:
 - **A premise that excludes them (the headroom alternative).** This
   bullet is a labelled sketch: the exact premise and its invariant are
   settled by the PR that implements this answer to Q5, under its own
-  review. Its known costs, all of which that PR carries:
+  review. Its known costs, all but one of which that PR carries (the
+  call-in bridge extension is separate work, for the library rows):
   - **an exposure-only reservation, conditional on the allocations that
     succeed.** The premise reserves aligned intervals for the program's
     exposures (times' `row`), not for every allocation it may ask for:
@@ -560,8 +562,10 @@ fact. Two repairs are implementable:
   - **a trusted extension of the call-in bridge** for the library rows:
     an entry predicate for `CImplementsFrom` apart from its handoff
     invariant, in `VerifiedCCSpec/C/CallSpec.lean` (section 8.4), its
-    own TRUSTED PR;
-  - **possibly a machine-statement premise.** Whether the machine
+    own TRUSTED PR, separate from the headroom PR, which implements
+    the hosted case only;
+  - **possibly a machine-statement premise** (resolved by the headroom
+    PR: not needed, see *As implemented* below). Whether the machine
     statement's existing premise (an image area `A` covering the
     footprint) implies the reservation is not settled: an announcement
     inside `A` already fails `EnvOps.alloc`, but whether the addresses
@@ -603,32 +607,46 @@ is recorded here as the alternative not taken.
 **As implemented** (the headroom PR). The premise is `Common.Headroom m`
 (`TrackerTheorems/Statements.lean`): some placement of all the startup
 blocks that is consistent and bounded (`Mem.Consistent`, `Mem.Bounded`)
-leaves a window of `startStride` bytes, aligned to `startStride`, below
-`Mem.addrBound`, that meets none of them. `CSpecOf`'s universal conjuncts
-and `Realizable`'s witness take it, as `StartHeadroom c₀`, when the
-program may expose a block (`Common.Exposes`, `TrackerTheorems/Exposes.lean`:
-a pointer-to-integer conversion, or a pointer argument to a function the
-units do not define; a syntactic test, whose miss makes a row unprovable
-and whose false hit makes a theorem weaker, never false). For those
-programs `envOf` installs `Libc.noEntryAlloc` over the world's caller
-(`hostedTopAt`, or `hostedTopS` with `fputs`), which refuses an
+leaves a window `[a, a + startStride)` with `0 < a`, `a` a multiple of
+`startStride` and `a + startStride ≤ Mem.addrBound`, that meets none of
+them. It is a startup witness only: what later steps need of the space
+(an allocation may take the window, or be larger than it) is the row
+proof's obligation. `CSpecOf`'s universal conjuncts and `Realizable`'s
+witness take it, as `StartHeadroom c₀`, when the program may expose a
+block (`Common.Exposes`, `TrackerTheorems/Exposes.lean`: a
+pointer-to-integer conversion, or a pointer argument to a call whose
+callee is not a function the calling unit's linkage resolves to a
+definition in the units). The test is syntactic and errs toward
+selecting: a false hit adds the premise and the caller restriction below
+where they are not needed, a narrower statement but never a false one,
+and a miss leaves them out, which can make a row's safety unprovable
+when a placement it needs is unavailable (a completeness limit). For the
+selected programs `envOf` installs `Libc.noEntryAlloc` over the world's
+caller (`hostedTopAt`, or `hostedTopS` with `fputs`), which refuses an
 `EnvOp.alloc` in the call in. Fib, hanoi, rgb and ptrdiff are not
 selected (`tests/lean/ExposesTests.lean`). The machine statement gains no
-premise: every `Main.ImageStart` state has `Headroom` by counting
-(`Top.imageStart_headroom`, `TrackerTheorems/Top/Headroom.lean`): its
-memory has no block of the environment's static storage (`ImageMem`), the
-image's placement of the startup blocks is bounded (`Main.pin_placed`),
-and `StartupClass` (in `WorldFits`) gives fewer than `2 ^ 26` blocks of
-at most `startStride` bytes, which meet at most `2 ^ 27 - 2` of the
-`2 ^ 27 - 1` aligned windows above 0. So the last cost bullet's
-machine-statement premise is not needed. A real startup satisfies the
-premise: its objects are at their load addresses below `2 ^ 47`, with
-nearly all of that space unmapped, and glibc's startup announces no
-storage to the units before `main`. Exposure also happens inside a unit, at a
-pointer-to-integer conversion (`Mem.PtrToInt.blk`, C17 6.3.2.3p6,
-7.20.1.4): arena converts its private static `arena_words` to
-`uintptr_t`, so arena depends on the answer too, though `putchar` is its
-only library call. Fib, hanoi, rgb and ptrdiff expose nothing and are not affected.
+premise: under the corollary's compile and load premises and
+`StartupClass` (in `WorldFits`), every `Main.ImageStart` state satisfies
+`StartHeadroom` (`Top.imageStart_headroom`,
+`TrackerTheorems/Top/Headroom.lean`), a `.wrong` start vacuously and a
+waiting one by counting: its memory has the blocks of the symbols (named
+environment objects such as `stdout` included) and of the string
+literals and no further block of the environment's unnamed static
+storage (`ImageMem`), the image's placement of them is bounded
+(`Main.pin_placed`), and `StartupClass` gives fewer than `2 ^ 26` of
+them, of at most `startStride` bytes each, which meet at most
+`2 ^ 27 - 2` of the `2 ^ 27 - 1` aligned windows above 0. So the last
+cost bullet's machine-statement premise is not needed. The two
+assumptions differ in kind. The placement premise holds of the modeled
+image start by the counting theorem. The caller restriction is an
+assumption about the supported hosted startup (glibc, no constructors):
+that it announces no storage to the units before `main`; a constructor
+that allocates and publishes a buffer before `main` is outside it.
+Exposure also happens inside a unit, at a pointer-to-integer conversion
+(`Mem.PtrToInt.blk`, C17 6.3.2.3p6, 7.20.1.4): arena converts its
+private static `arena_words` to `uintptr_t`, so arena depends on the
+answer too, though `putchar` is its only library call. Fib, hanoi, rgb
+and ptrdiff expose nothing and are not affected.
 
 ### 3.6 The theorems.toml row and the checks
 
@@ -2612,8 +2630,8 @@ golden only if a tracked statement's fingerprint actually changes.
 change, would have changed such constants.) The sample statements are not
 tracked there: theorem-proofs.py checks them.
 
-`Statements.lean`, `Common.lean`, `Text.lean`, `CallsOK` and the row
-checks are in `TrackerTheorems` and `scripts/tracker`. They are read as
+`Statements.lean`, `Common.lean`, `Exposes.lean`, `Text.lean`, `CallsOK`
+and the row checks are in `TrackerTheorems` and `scripts/tracker`. They are read as
 part of a sample theorem's statement, and are not trusted spec.
 
 **`Correctness.lean` statement text: none of these PRs changes it.**
@@ -2678,9 +2696,12 @@ the strrev publication in ledger 171 (all 20 December 2026).
     the headroom reservation, for exposures only and conditional on the
     allocations that succeed, with the stricter hosted caller for rows
     that expose, the trusted `CImplementsFrom` entry-predicate extension
-    in `VerifiedCCSpec/C/CallSpec.lean` (section 8.4), and possibly a
-    machine-statement premise. Not taken: a semantics change making such
-    a failure a resource outcome.
+    in `VerifiedCCSpec/C/CallSpec.lean` (section 8.4, separate work for
+    the library rows). The hosted case is implemented (section 3.5, *As
+    implemented*): the machine statement needs no premise, since every
+    image start has the headroom by counting
+    (`Top.imageStart_headroom`). Not taken: a semantics change making
+    such a failure a resource outcome.
 
 ## 14. Left to the implementing PRs
 
