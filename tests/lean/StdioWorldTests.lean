@@ -675,7 +675,9 @@ theorem printf_s_vol_refused : ¬ PrintfOK LV (printfSite fmtE (castM 0)) := fun
   exact not_strNonVol_v this
 
 -- and with `(const char *)&u.v` as the format's expression and `(const char *)&u.s` as the
--- string's, the call is accepted: neither check reads the other's expression.
+-- string's, the call is accepted: neither check reads the other's expression. (A synthetic
+-- pairing: the format's value points to block 2, which `&u.v` does not designate, so the format is
+-- judged by its bytes; it tells the format's lookup, `exprs[0]`, from the string's, `exprs[1]`.)
 theorem printf_ok_split : PrintfOK LV (printfSite (castM 0) (castM 1)) := by
   intro p vs ha
   simp only [printfSite, site, List.cons.injEq, Val.ptr.injEq] at ha
