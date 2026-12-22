@@ -132,7 +132,7 @@ theorem head_of_ready' {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s 
     · obtain ⟨-, hno⟩ := h
       cases ht : C.truth m w with
       | none => exact (hwr w fp ht).pre (hs.ctx (isCtx_one nd ty))
-      | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno
+      | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ (hno.of_not_va rfl)
 
 /-- **`!e` at its operand's truth value.** -/
 theorem head_logNot {fl : Bool} {vo : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}

@@ -10,6 +10,7 @@ import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.ScopeObjs
 import VerifiedCC.Proof.Lower.FunBlocks
+import VerifiedCC.Proof.Lower.ExpAddr
 import VerifiedCC.Proof.Lower.NoVol
 import VerifiedCC.Proof.Lower.VolAccess
 import VerifiedCC.Proof.Lower.DesigMem
@@ -212,6 +213,9 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   `VolAccAt`'s global case: the block's declared type agrees with each
   using unit's declaration (`objTypes`; c-2a-ii settled item 28, gap 2). -/
   wf : (srcL ps).WF
+  /-- Every exposed block has an address (`ExpAddr.lean`), for the placed
+  lemmas of `va_arg` (`Placed.lean`). -/
+  expAddr : ∀ m, memOf s = some m → ExpAddr m
 
 /-- `InvAt` without the floats slice, at `vol := false`. -/
 abbrev Inv := InvAt false false

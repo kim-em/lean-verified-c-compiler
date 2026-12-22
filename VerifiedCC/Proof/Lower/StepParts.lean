@@ -111,6 +111,8 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (k : C.REx
   no volatile byte where the redex is not undefined (`InvAt.volAcc`),
   for `Lc`'s accesses (`NoVolHit`). -/
   volAcc : VolAccAt L a k m
+  /-- Every exposed block has an address (`InvAt.expAddr`). -/
+  expAddr : ExpAddr m
 
 /-- The setting at the expression C's steps from the node reach. -/
 theorem NodeEnv.star {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {k k' : C.RExpr} {m : C.Mem}
