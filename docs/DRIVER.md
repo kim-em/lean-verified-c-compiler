@@ -46,8 +46,10 @@ Rejections have one of these reasons, each with its own message:
 
 The requests for what the compiler already does are accepted: for
 example `-fno-common` (the default; `-fcommon` is accepted too, and
-makes external tentative definitions common symbols, emitted as `.comm`
-requests: docs/C-SEMANTICS.md, *Common symbols*; docs/design/COMMONS.md;
+makes the eligible external tentative definitions common symbols (not
+one with `nocommon`, nor one of a `const` type, which the intake
+refuses, `slice.const-common`), each admitted common definition emitted
+as a `.comm` request: docs/C-SEMANTICS.md, *Common symbols*; docs/design/COMMONS.md;
 the last of the two given wins, and the unit record keeps it with the
 preprocessor arguments, so a replay from the records compiles each unit
 under its own, and `--check-image … --c-unit` and `--emit-c-unit` take

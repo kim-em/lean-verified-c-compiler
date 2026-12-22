@@ -314,7 +314,7 @@ plan = "the-compiler"
 milestone = ""
 prs = []
 issues = []
-note = "lean-cc refuses a common definition of an object of const-qualified type (slice.const-common, a completeness limit, docs/COMPLETENESS.md): under -fcommon or __attribute__((common)), `const int k;` is a common symbol that the linker may merge with another unit's definition, and the model cannot place it read-only while that definition's startup block may be writable (VerifiedCC/Compile/Lower.lean, constCommonCheck). Tentative definitions of other types are accepted under -fcommon since Q7 PR 5 (docs/DRIVER.md)."
+note = "lean-cc refuses a common definition of an object of const-qualified type (slice.const-common, a completeness limit, docs/COMPLETENESS.md): under -fcommon or __attribute__((common)), `const int k;` is a common symbol that the linker may merge with another unit's definition, and the model cannot place it read-only while that definition's startup block may be writable (VerifiedCC/Compile/Lower.lean, constCommonCheck). Other common definitions, accepted under -fcommon since Q7 PR 5 (docs/DRIVER.md), still meet the frontend's, the slice's and the linked-image check's other refusals."
 
 [[unblocker]]
 id = "unsupported"

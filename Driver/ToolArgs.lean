@@ -177,18 +177,26 @@ Besides the preprocessor's own options, the single-word flags of the
 catalogue (`-f…`, `-m…`, `-W…`, `-O…`, `-std=`) are judged as on the
 command line: so `-Xpreprocessor -m32` is refused like `-m32`. Anything
 else, and a response file, is refused. `src` gives, for each word, the
-argument it came from. -/
+argument it came from. A refused word is named by the argument of its
+own position, not by the first argument holding an equal word: in
+`-Wp,-MT,-fcommon -Xpreprocessor -fcommon` the refused `-fcommon` is
+the second argument's (the first's is `-MT`'s operand). -/
 def parseCppForwarded (ws : List (String × String)) : Except String (List Arg) := do
   let srcOf (w : String) := ((ws.find? (·.1 == w)).map (·.2)).getD w
+  -- The argument of the word `pre` is asked of, from the words after it.
+  let srcAt (w : String) (rest : List String) : String :=
+    match ws[ws.length - 1 - rest.length]? with
+    | some (w', src) => if w' == w then src else srcOf w
+    | none => srcOf w
   for (w, src) in ws do
     if w.startsWith "@" then
       throw (rejectMsg src "a response file forwarded to a host tool would be read after lean-cc's checks")
-  let pre (w : String) (_ : List String) : Option (Except String (Arg × Nat)) :=
+  let pre (w : String) (rest : List String) : Option (Except String (Arg × Nat)) :=
     if w.startsWith "-std=" then some (pure (.opt (.flagOf w) none [w], 1))
     else if (cppTable.any fun s => s.name == w || ((s.arity == .sepOrJoined) && w.startsWith s.name)) then none
     else match classify w with
       | .accept _ => some (pure (.opt (.flagOf w) none [w], 1))
-      | .reject msg => some (throw (msg.replace s!"'{w}'" s!"'{srcOf w}'"))
+      | .reject msg => some (throw (msg.replace s!"'{w}'" s!"'{srcAt w rest}'"))
       | .other => none
   match parseArgs (cppTable.filter (·.forward)) .refuse pre (ws.map (·.1)) with
   | .ok as => pure as

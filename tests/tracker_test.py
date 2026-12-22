@@ -1728,7 +1728,7 @@ try:
 
         strict_bad_ = []
         # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; visit, fn-ptr F3b-ii; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c")]:
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c"), ("tentative", "tentative.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1872,7 +1872,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype",
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype", "tentative",
                                       "trace-va", "trace"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
@@ -5251,8 +5251,9 @@ try:
           "generation step failed" in pcb_ and "gen-bad.sh exited with status 7" in pcb_
           and "were not fetched" not in pcb_)
 
-    # The driver's refusal of an option the build needs (-fcommon), as the
-    # unit's last line: a refusal, classified as the `common` unblocker.
+    # An older driver's refusal of an option the build needs (-fcommon), as
+    # the unit's last line: a refusal, classified as `unsupported` since
+    # Q7 PR 5 removed the `driver.option` rule that mapped it to `common`.
     # The row is compiled with the option (the refusal names one of the
     # unit's arguments).
     def wc_with_(defs_):
@@ -5268,7 +5269,7 @@ try:
     p46 = c46["programs"][0]
     ub46_, ru46_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
     check("collect: an older lean-cc's refusal of -fcommon is a refusal (driver.option), the `unsupported` unblocker "
-          "since Q7 PR 5 retired `common`",
+          "since Q7 PR 5 removed the driver.option rule for it",
           p46["results"]["lean-cc"]["-O1"]["status"] == "refused" and p46["other_errors"] == []
           and [d["code"] for d in p46["diagnostics"]] == ["driver.option"]
           and p46["diagnostics"][0]["message"].startswith("'-fcommon' is not supported: ")
@@ -7756,6 +7757,21 @@ check("programs.toml: each package row has all its units, its own files, and lin
       and "-DCONFIG_64BIT=1" in prow_["linux-lib"]["defs"]
       and all(prow_[n_]["link"] is True for n_ in ("nauty-geng", "glibc-libm", "sqlite3-shell", "linux-lib", *LEAN_ROWS))
       and prow_["sqlite3-shell"]["run"] is True)
+# view-unit.c renames all three names of view.c's incompatible
+# `extern int in_forward, in_forward2, in_back;` (C17 6.2.7p2): preprocessed
+# with a stand-in view.c holding that line (the pinned source is fetched
+# only by a collect run), none of the three names is left.
+vstub_ = os.path.join(work, "view-stub")
+os.makedirs(vstub_, exist_ok=True)
+with open(os.path.join(vstub_, "view.c"), "w", encoding="utf-8") as f:
+    f.write("extern\tint\t\t\tin_forward, in_forward2, in_back;\n")
+vpp_ = subprocess.run(["gcc", "-E", "-P", "-I", vstub_, os.path.join(ROOT, "scripts/tracker/packages/quake/view-unit.c")],
+                      capture_output=True, text=True)
+vtoks_ = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", vpp_.stdout)
+check("programs.toml: view-unit.c renames view.c's in_forward, in_forward2 and in_back",
+      vpp_.returncode == 0
+      and all(n_ not in vtoks_ for n_ in ("in_forward", "in_forward2", "in_back"))
+      and all(n_ in vtoks_ for n_ in ("tracker_view_in_forward", "tracker_view_in_forward2", "tracker_view_in_back")))
 # The Lean-emitted rows' sources are at the toolchain lean-toolchain names.
 with open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8") as f:
     ltag_ = f.read().strip().split(":", 1)[1]

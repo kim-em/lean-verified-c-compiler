@@ -113,11 +113,21 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard ((ok ["-fno-common", "x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some false
 #guard ((ok ["x.c"]).bind (frontendOptions · |>.toOption)).map (·.fcommon) == some false
 #guard (ok ["-fcommon", "x.c"]).map (·.cppArgs) == some #["-fcommon"]
+#guard (ok ["-fno-common", "x.c"]).map (·.cppArgs) == some #["-fno-common"]
+#guard (ok ["-fcommon", "-fno-common", "x.c"]).map (·.cppArgs) == some #["-fcommon", "-fno-common"]
+#guard (ok ["-fno-common", "-fcommon", "x.c"]).map (·.cppArgs) == some #["-fno-common", "-fcommon"]
 #guard rejected ["-Wp,-fcommon", "x.c"]
 #guard rejected ["-Wp,-fno-common", "x.c"]
 #guard rejected ["-Xpreprocessor", "-fcommon", "x.c"]
 #guard rejected ["-Xpreprocessor", "-fno-common", "x.c"]
 #guard (msg ["-Wp,-fno-common", "x.c"]).startsWith "lean-cc: '-Wp,-fno-common' is not supported: forwarded to the preprocessor"
+-- A refused forwarded word is named by the argument it came from at its
+-- own position: here the first `-fno-common` is `-MT`'s operand, and the
+-- refused one is the other argument's, in either order (and for any
+-- catalogue flag, `-fwrapv`).
+#guard (msg ["-Wp,-MT,-fno-common", "-Xpreprocessor", "-fno-common", "x.c"]).startsWith "lean-cc: '-Xpreprocessor -fno-common' is not supported"
+#guard (msg ["-Xpreprocessor", "-fno-common", "-Wp,-MT,-fno-common", "x.c"]).startsWith "lean-cc: '-Xpreprocessor -fno-common' is not supported"
+#guard (msg ["-Wp,-MT,-fwrapv", "-Wp,-fwrapv", "x.c"]).startsWith "lean-cc: '-Wp,-fwrapv' is not supported"
 #guard rejected ["-m32", "x.c"]
 #guard rejected ["-march=native", "x.c"]
 #guard rejected ["-mavx2", "x.c"]

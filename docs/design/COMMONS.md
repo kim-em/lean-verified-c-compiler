@@ -1348,7 +1348,7 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    `--emit-c-unit`), so a unit compiled with `-fcommon` is replayed with
    the same definition form (the explicit `--c-unit` option set applies
    to all C inputs; a link mixing `-fcommon` and `-fno-common` units is
-   replayed from per-unit recorded options); the `common` unblocker retired. Test obligations: #1055.
+   replayed from per-unit recorded options); the tracker's `driver.option` rule for `-fcommon` removed, and the `common` unblocker kept for the refusal of a `const` common definition (`slice.const-common`) alone. Test obligations: #1055.
 
 **#1054** is closed as superseded by this design; its branch `q7-comm`
 is kept at d3f6f1bd3 for PR 4 to reuse (the material carried from it,
