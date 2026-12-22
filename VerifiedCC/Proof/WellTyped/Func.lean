@@ -362,7 +362,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   have hft := funType_parts (funType_of_checkFunction hcf)
   unfold Slice.checkFunction at hcf
   simp only [rej_append, isEmpty_append, hb] at hcf
-  obtain ⟨⟨⟨⟨-, -⟩, -⟩, hinl⟩, ⟨⟨⟨⟨⟨hknr, hunp⟩, hps⟩, hls⟩, hst⟩, -⟩⟩ := hcf
+  obtain ⟨⟨⟨⟨-, -⟩, -⟩, hinl⟩, ⟨⟨⟨⟨⟨⟨hknr, -⟩, hunp⟩, hps⟩, hls⟩, hst⟩, -⟩⟩ := hcf
   have hknr := ite_not_ok hknr
   have hinl := ite_not_ok hinl
   rw [← Array.foldl_toList] at hps hls
@@ -472,9 +472,11 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       simp only [Option.any_some, decide_eq_true_eq] at hsz
       simp [hpos, hdvd, hsz]
   · first | exact hfmap | (rw [hfmap]; exact beq_self_eq_true _)
-  · simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Slice.defType_variadic,
-      Slice.defType_prototyped, Slice.defType_ret]
-    exact ⟨⟨⟨by simp [notVariadic_of_checkFunction hb hcf₀], trivial⟩, fun q hq => Bool.or_eq_true_iff.1 (hdpar q hq)⟩,
+  · refine ⟨?_, variadicProto_of_checkFunction hb hcf₀⟩
+    simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Slice.namedType_variadic,
+      Slice.namedType_prototyped, Slice.namedType_params, Slice.namedType_ret, Slice.defType_prototyped,
+      Slice.defType_ret]
+    exact ⟨⟨⟨rfl, trivial⟩, fun q hq => Bool.or_eq_true_iff.1 (hdpar q hq)⟩,
       by simpa only [Bool.or_eq_true] using hsig.2⟩
   · exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs
   · exact scoped_of b.body hFW.body ⟨fun n h => (by cases h), (by simp [Env.ofFunction, hinl])⟩

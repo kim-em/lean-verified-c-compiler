@@ -170,6 +170,7 @@ import VerifiedCC.Backend.X64.RegallocTests
 import VerifiedCC.Backend.X64.Destruct
 import VerifiedCC.Backend.X64.Prepare
 import VerifiedCC.Backend.X64.DestructTests
+import VerifiedCC.Backend.X64.EmitTests
 import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64.EmitLayout
@@ -412,7 +413,6 @@ import VerifiedCC.Proof.Lower.Progress
 import VerifiedCC.Proof.Lower.SimCallSig
 import VerifiedCC.Proof.Lower.SimCallFacts
 import VerifiedCC.Proof.Lower.SimCallVa
-import VerifiedCC.Proof.Lower.VaDepsTests
 import VerifiedCC.Proof.Lower.SimCall
 import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr

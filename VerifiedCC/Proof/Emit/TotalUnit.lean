@@ -979,7 +979,7 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
     rw [funTy_some hb]
     have htf := Proof.Lower.typed_func' ht hf hb
     simp only [Typed.func, Bool.and_eq_true] at htf
-    have hfo := htf.1.1.1.1.1.2
+    have hfo := htf.1.1.1.1.1.2.1
     simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
     exact fun q hq => (hfo.1.2 q hq).imp_left Typed.sigTyOk_slice
   | none =>
@@ -1282,13 +1282,33 @@ theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (
     dataRefs := dataRefs_of hn hs.strings hu
     dataNames := dataNames_of hn hs.strings hu }
 
+/-- **`unitChecks`: every variadic function's initial offsets are its
+named parameters'** (`vaFixedOk`), from the lowered functions' (`hvf`,
+`Main.vaFix_of_lower`): the passes and selection keep the offsets and
+the parameters (`postFunc_va`, `postFunc_params`, `Select.selFunc_va`),
+whose types are the signature's (`Cfg.FuncOk.sig`). -/
+theorem vaFixed_of (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, ∀ v, fn.va = some v → v = fvaFixed fn.params) :
+    ∀ f ∈ (selectWith opt (middleAt oa q)).funcs, vaFixedOk f = true := by
+  intro f hf
+  obtain ⟨fn, hfn, rfl⟩ := mfunc_of hf
+  have hok := (Proof.Opt.pre_middleAt oa (pre_of_lower hq)).ok _ (mem_middleAt_of hfn)
+  unfold vaFixedOk
+  cases hv : (Select.selFunc opt (postFunc oa q fn)).va with
+  | none => rfl
+  | some v =>
+    rw [show (Select.selFunc opt (postFunc oa q fn)).va = (postFunc oa q fn).va from rfl, postFunc_va] at hv
+    simp only [Option.all_some, beq_iff_eq]
+    rw [hvf fn hfn v hv, fvaFixed, ← postFunc_params oa q, hok.sig]
+    rfl
+
 /-- **`unitChecks` of the selected unit of a lowered unit**, after the
 passes of any level, given that every directive of its model is
 placeable (`Placeable.emitUnit_placeable'`). -/
-theorem unitChecks_of_lower (hq : lower p = .ok q) {secs : List ObjSection}
+theorem unitChecks_of_lower (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, ∀ v, fn.va = some v → v = fvaFixed fn.params)
+    {secs : List ObjSection}
     (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true) : unitChecks (selectWith opt (middleAt oa q)) secs = true :=
   unitChecks_intro
-    (funcsFit_of hq)
+    (funcsFit_of hq) (vaFixed_of hq hvf)
     (fun f hf lb hlb => ⟨fun i hi => callResolved_of hq ((select_good (post_good hq) hf lb hlb).1 i hi).2,
       (select_good (post_good hq) hf lb hlb).2.2⟩)
     hd

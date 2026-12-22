@@ -43,12 +43,18 @@ nor the environment may access them (`Cfg.FAct.reserved`,
 `Cfg.stackReserved`, `IR/Cfg/Flat.lean`; the spike's `StackReserved`),
 except in a pending call's argument window, which `Cfg.envReserved`
 opens to the environment and `Cfg.accReserved` to program accesses of
-the environment's buffers announced there.
+the environment's buffers announced there, and except a variadic
+activation's register save area R (`Cfg.FAct.inVa`, at `vaOff`) and,
+while a caller is suspended at a variadic call, the overflow area O at
+the bottom of its outgoing area (`Cfg.FAct.inOut`, `vaOut` bytes),
+which are the variadic entry's blocks (varargs-defs 1a-ii).
 The outgoing argument area differs from the other reserved homes on
 the target. It
 is the frame's bottom (`Backend.X64.outArea` bytes), which the back end
-gives to a function that may call out or makes a direct call of more
-than six arguments (`Backend.X64.callsOut`), and it holds only the stack
+gives to a function that may call out, makes a direct call of more
+than six arguments, or makes a direct call through a variadic prototype
+(`Backend.X64.callsOut`, `callsVa`: a caller whose only call is
+`vone(x)` to a variadic `vone` has it), and it holds only the stack
 arguments of the call being made (a call's INTEGER arguments past the
 sixth, of a call of the units' own functions too). While a call out is
 pending the target lets the environment change, unlisted, the call's
@@ -86,6 +92,13 @@ structure FrameLayout where
   end's `Frame.outAreaOf`, `outAreaFor`). A dynamic allocation reserves
   its block above a new area of this size. -/
   outArea : Nat
+  /-- The offset below the frame base of the start of a variadic
+  function's register save area `R` (`C.vaRegSaveSize`, 176 bytes,
+  varargs-defs 1a-ii): `B - r` is its address, a multiple of 16, where the
+  prologue spills `%rdi`-`%r9` and `%xmm0`-`%xmm7` (`movaps`). `frameOf`
+  sets it `none` for a function that is not variadic; `FrameLayout.WF.va`
+  constrains it only for a variadic one. -/
+  vaOff : Option Nat := none
 
 /-- The layout of a linked program in flat memory. -/
 structure FlatLayout where
@@ -165,17 +178,39 @@ def FlatLayout.Private (FL : FlatLayout) (syms : List (C.Sym × Nat)) (h : Flat.
 
 /-! ### Well-formedness -/
 
+/-- The function has a direct call through a variadic prototype
+(`Sig.va`, varargs-defs 1a-ii): the selected function records it
+(`Mx.Func.callsVa`), and both keep the outgoing argument area for it
+(`Cfg.Func.callsOut`, `Frame.callsOut`). -/
+def _root_.VerifiedCC.IR.Cfg.Func.callsVa (f : Cfg.Func) : Bool :=
+  f.blocks.any fun (_, b) => b.body.any fun
+    | .op (.call _ (.direct _) sig _) => sig.va
+    | _ => false
+
+/-- **A caller of a variadic function records it**: a function with a
+direct call through a variadic prototype has `callsVa`, so selection
+shows the machine semantics' `Mx.Step.callVaBad` (such a call from a
+caller without `callsVa` goes wrong) never fires. -/
+theorem _root_.VerifiedCC.IR.Cfg.Func.callsVa_of_call {f : Cfg.Func} {l : IR.Label} {b : Cfg.Block}
+    (hb : (l, b) ∈ f.blocks) {dst : Option ATemp} {g : SymRef} {sig : Sig} {args : List AExpr}
+    (hi : Cfg.Inst.op (.call dst (.direct g) sig args) ∈ b.body) (hv : sig.va = true) : f.callsVa = true := by
+  unfold Cfg.Func.callsVa
+  exact List.any_eq_true.2 ⟨(l, b), hb, List.any_eq_true.2 ⟨_, hi, hv⟩⟩
+
 /-- The function needs the outgoing argument area, by the back end's
 rule (`Frame.callsOut`): it may call out of the units (an indirect call,
 or a direct call of a symbol of external linkage other than itself; a
 call of another unit's function counts, as the unit cannot tell), or it
 has a direct call passing more than six arguments, whose INTEGER
-arguments past the sixth go in the area. -/
+arguments past the sixth go in the area, or a direct call through a
+variadic prototype (`Sig.va`; varargs-defs 1a-ii's option (a)): a
+variadic definition of the units it enters has its overflow area at the
+caller's stack pointer, in the area (`Cfg.FStep`'s variadic entry). -/
 def _root_.VerifiedCC.IR.Cfg.Func.callsOut (f : Cfg.Func) : Bool :=
-  f.blocks.any fun (_, b) => b.body.any fun
+  (f.blocks.any fun (_, b) => b.body.any fun
     | .op (.call _ (.direct g) _ args) => (!g.internal && g != f.name) || decide (6 < args.length)
     | .op (.call _ (.indirect _) _ _) => true
-    | _ => false
+    | _ => false) || f.callsVa
 
 /-- The outgoing argument area of a function, from whether it needs one
 (`Cfg.Func.callsOut`, the back end's `Frame.callsOut`): the argument
@@ -223,6 +258,13 @@ structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
   outCalls : f.callsOut = true → fl.outArea = Flat.argWindow
   outHeader : fl.outArea + f.headerSize ≤ fl.size
   outSlots : ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + fl.outArea ≤ fl.size
+  /-- A variadic function's register save area `R` (varargs-defs 1a-ii):
+  16-aligned from every 16-byte-aligned base (the prologue's `movaps`),
+  inside the frame below the header, above the outgoing area, and
+  disjoint from every slot. -/
+  va : f.va.isSome = true → ∃ r, fl.vaOff = some r ∧ r % 16 = 0 ∧ C.vaRegSaveSize + f.headerSize ≤ r ∧
+    r + fl.outArea ≤ fl.size ∧ ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o →
+      ¬ Meets (fl.size - r) C.vaRegSaveSize (fl.size - o) d.size
 
 /-- The frame holds its return address at `B - 8`. -/
 theorem FrameLayout.WF.retAddr {fl : FrameLayout} {f : Cfg.Func} (h : fl.WF f) : 8 ≤ fl.size := by

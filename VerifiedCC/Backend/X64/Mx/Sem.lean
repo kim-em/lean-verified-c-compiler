@@ -6,6 +6,7 @@ import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Bridge.Layout
 import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
+import VerifiedCC.IR.Cfg.Flat
 import VerifiedCCSpec.Sem.Behaviour
 
 /-!
@@ -140,6 +141,10 @@ structure Act where
   /-- The environment's live allocations (the running activation's is
   current; a suspended one's is replaced when it resumes). -/
   heap : Heap
+  /-- The size of the overflow area of the variadic call the activation
+  is suspended at, at the bottom of its outgoing area (as
+  `Cfg.FAct.vaOut`); 0 otherwise. -/
+  vaOut : Nat := 0
 
 /-- The stack pointer during the body. -/
 def Act.sp (a : Act) : Nat := a.base - a.frame.size
@@ -150,10 +155,23 @@ def Act.inSlot (a : Act) (x : Nat) : Bool :=
     | some off => decide (a.base - off ≤ x) && decide (x < a.base - off + d.size)
     | none => false
 
+/-- The byte `x` is in the register save area of a variadic activation
+(as `Cfg.FAct.inVa`). -/
+def Act.inVa (a : Act) (x : Nat) : Bool :=
+  a.fn.va.isSome && match a.frame.vaOff with
+    | some r => decide (a.base - r ≤ x ∧ x < a.base - r + C.vaRegSaveSize)
+    | none => false
+
+/-- The byte `x` is in the overflow area of the variadic call the
+activation is suspended at (as `Cfg.FAct.inOut`). -/
+def Act.inOut (a : Act) (x : Nat) : Bool := decide (frameBase a.sp ≤ x ∧ x < frameBase a.sp + a.vaOut)
+
 /-- The bytes of the activation's frame that are not slots: the code
-generator's own (return address, spill slots, saved registers). -/
+generator's own (return address, spill slots, saved registers), but for
+the register save area and the overflow area of the variadic call the
+activation is suspended at (varargs-defs 1a-ii). -/
 def Act.reserved (a : Act) (x : Nat) : Bool :=
-  decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x
+  decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x && !a.inVa x && !a.inOut x
 
 /-- A suspended activation. -/
 inductive Frame where
@@ -679,12 +697,12 @@ def EnvRespBad (stk : List Frame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C
   ∃ m₁, Scribble (FL.Private (symsOf P) h) (O.free stk sp h) m m₁ ∧
     EnvBadOps (fun x => envReserved FL stk x = true) (fun _ => False) (fun x => readOnly P FL x = true) m₁ ops
 
-/-- The shape rule for a call in (as `Cfg.FCallInShape`): where the
-units define no function, any arguments; at a function, its parameters'
-shapes. -/
+/-- The shape rule for a call in (as `Cfg.FCallInShape`): where no
+function the environment may call is (none, or a variadic one), any
+arguments; at a function, its parameters' shapes. -/
 def CallInShape (fa : Nat) (args : List C.AbiVal) : Prop :=
-  findByAddr P FL fa = none ∨
-    ∃ u fn, findByAddr P FL fa = some (u, fn) ∧ ArgsShape fn.params fn.pflt args
+  findByAddr P FL fa = none ∨ (∃ u fn, findByAddr P FL fa = some (u, fn) ∧ fn.va.isSome) ∨
+    ∃ u fn, findByAddr P FL fa = some (u, fn) ∧ fn.va = none ∧ ArgsShape fn.params fn.pflt args
 
 /-- The environment broke its contract with event `ev`, at a wait state
 with call stack `stk`, memory `m` and stack pointer `sp`: a return to a
@@ -692,12 +710,13 @@ pending external call or a call in whose first impermissible operation
 touches reserved, read-only or unmapped bytes, or a call in whose values
 of the parameters' shapes are not their values (an `unread` one), or operations during a pending external call
 (`envStep`) whose first impermissible operation does; or a call in at an
-address where the units define no function, after permitted operations (as `Cfg.EnvWrong`); or an `exit` or `abort` whose operations are impermissible. A response without the shapes of the pending call's result or the callee's parameters is none (`resultFits`, `CallInShape`). -/
+address where the units define no function or a variadic one, after permitted operations (as `Cfg.EnvWrong`); or an `exit` or `abort` whose operations are impermissible. A response without the shapes of the pending call's result is none (`resultFits`), and so is a call in without the shapes of the parameters of a function it can enter (`CallInShape`); at no function or a variadic one any shape is a call in, and a violation (a 64-bit argument for `vinc(int, ...)`'s `int`, `SemTests.callIn_va_wide_envBad`). -/
 def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet v ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ resultFits r v = true ∧
       EnvRespBad P FL O stk sp m h ops
   | .callIn fa args ops _ _ => CallInShape P FL fa args ∧ (
       EnvRespBad P FL O stk sp m h ops ∨ (∃ m', EnvResp P FL O stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨
+        (∃ u fn m', findByAddr P FL fa = some (u, fn) ∧ EnvResp P FL O stk sp m h ops m' ∧ fn.va.isSome) ∨
         ∃ u fn m', findByAddr P FL fa = some (u, fn) ∧ EnvResp P FL O stk sp m h ops m' ∧
           argsFit fn.params fn.pflt args = false)
   | .exit _ ops | .abort ops => EnvRespBad P FL O stk sp m h ops
@@ -718,21 +737,40 @@ inductive Step : State → Option C.Event → State → Prop
       Step (.run a (i :: is) t stk m) none .wrong
   /-- A call to a function of the units: the callee's frame below the
   aligned stack pointer, its parameters holding the arguments, its
-  other registers anything. -/
-  | callInt {a f args ret is t stk m u fn fr b ρ} :
+  other registers anything. For a variadic callee, its named parameters
+  hold the named arguments and its variadic entry (`Cfg.AVaEntry`) writes
+  the trailing ones in its register save area and its overflow area at
+  the aligned stack pointer, which the caller records (`Act.vaOut`). -/
+  | callInt {a f args ret is t stk m u fn fr b ρ m'} :
       findDirect P a.unit f = some (u, fn) → FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
-      fn.block fn.entry = some b → ArgsIn fn.params (abiArgs a.regs args) ρ →
+      argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (abiArgs a.regs args)) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
+      Cfg.avaSize fn.va ((abiArgs a.regs args).drop fn.params.length) ≤ Flat.argWindow →
+      Cfg.AVaEntry fr (frameBase a.sp) fn.va ((abiArgs a.regs args).drop fn.params.length) m m' →
+      fn.block fn.entry = some b → ArgsIn fn.params (namedArgs fn.va fn.params.length (abiArgs a.regs args)) ρ →
       Step (.run a (.call f args ret :: is) t stk m) none
-        (.run (enter u fn fr (frameBase a.sp) 0 ρ a.heap) b.body b.term (.internal a ret is t :: stk) m)
-  /-- The callee's frame would reach the guard: its probe faults. -/
+        (.run (enter u fn fr (frameBase a.sp) 0 ρ a.heap) b.body b.term
+          (.internal { a with vaOut := Cfg.avaSize fn.va ((abiArgs a.regs args).drop fn.params.length) } ret is t :: stk) m')
+  /-- The callee's frame would reach the guard: its probe faults; or a
+  variadic callee's overflow area would not fit in the caller's argument
+  window (as `Cfg.FCallStep.fault`). -/
   | callFault {a f args ret is t stk m u fn fr} :
       findDirect P a.unit f = some (u, fn) → FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
+      argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (abiArgs a.regs args)) = true →
+      frameBase a.sp < FL.stackLo + fr.size ∨ Flat.argWindow < Cfg.avaSize fn.va ((abiArgs a.regs args).drop fn.params.length) →
       Step (.run a (.call f args ret :: is) t stk m) none .fault
   /-- A call with arguments of other widths than the callee's parameters. -/
   | callBad {a f args ret is t stk m u fn} :
-      findDirect P a.unit f = some (u, fn) → argsFit fn.params fn.pflt (abiArgs a.regs args) = false →
+      findDirect P a.unit f = some (u, fn) → argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (abiArgs a.regs args)) = false →
+      Step (.run a (.call f args ret :: is) t stk m) none .wrong
+  /-- A direct call to a variadic function from a caller not marked
+  `Func.callsVa` (the mark selection sets from the direct calls through a
+  variadic prototype, `Cfg.Func.callsVa`, and which guarantees the
+  caller's outgoing area, `Frame.callsOut`) may go wrong. This adds an
+  outcome and takes no premise from `callInt`, which may still apply;
+  selection rules the case out for selected code, so the emission proof
+  may choose `.wrong` where the mark is missing. -/
+  | callVaBad {a f args ret is t stk m u fn} :
+      findDirect P a.unit f = some (u, fn) → fn.va.isSome = true → a.fn.callsVa = false →
       Step (.run a (.call f args ret :: is) t stk m) none .wrong
   /-- A call to a function no unit defines: an external call. -/
   | callExt {a f args ret is t stk m} : f.internal = false → findDirect P a.unit f = none →
@@ -740,21 +778,25 @@ inductive Step : State → Option C.Event → State → Prop
         (some (.extCall f.name (abiArgs a.regs args) (min (a.sp + Flat.argWindow) FL.top)))
         (.wait (.pending a ret is t :: stk) m a.sp a.heap)
   /-- An indirect call to a function of the units. -/
-  | callIndInt {a g args ret is t stk m sym u fn fr b ρ} :
+  | callIndInt {a g args ret is t stk m sym u fn fr b ρ m'} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
       FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
-      fn.block fn.entry = some b → ArgsIn fn.params (abiArgs a.regs args) ρ →
+      argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (abiArgs a.regs args)) = true → FL.stackLo + fr.size ≤ frameBase a.sp →
+      Cfg.avaSize fn.va ((abiArgs a.regs args).drop fn.params.length) ≤ Flat.argWindow →
+      Cfg.AVaEntry fr (frameBase a.sp) fn.va ((abiArgs a.regs args).drop fn.params.length) m m' →
+      fn.block fn.entry = some b → ArgsIn fn.params (namedArgs fn.va fn.params.length (abiArgs a.regs args)) ρ →
       Step (.run a (.callInd g args ret :: is) t stk m) none
-        (.run (enter u fn fr (frameBase a.sp) 0 ρ a.heap) b.body b.term (.internal a ret is t :: stk) m)
+        (.run (enter u fn fr (frameBase a.sp) 0 ρ a.heap) b.body b.term
+          (.internal { a with vaOut := Cfg.avaSize fn.va ((abiArgs a.regs args).drop fn.params.length) } ret is t :: stk) m')
   | callIndFault {a g args ret is t stk m sym u fn fr} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
       FL.frame (Cfg.symOfRef u fn.name) = some fr →
-      argsFit fn.params fn.pflt (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →
+      argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (abiArgs a.regs args)) = true →
+      frameBase a.sp < FL.stackLo + fr.size ∨ Flat.argWindow < Cfg.avaSize fn.va ((abiArgs a.regs args).drop fn.params.length) →
       Step (.run a (.callInd g args ret :: is) t stk m) none .fault
   | callIndBad {a g args ret is t stk m sym u fn} :
       symAt P FL (a.regs g).toNat = some sym → findDef P sym = some (u, fn) →
-      argsFit fn.params fn.pflt (abiArgs a.regs args) = false →
+      argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (abiArgs a.regs args)) = false →
       Step (.run a (.callInd g args ret :: is) t stk m) none .wrong
   /-- An indirect call to an external function: a function symbol with
   external linkage that no unit defines. -/
@@ -788,7 +830,7 @@ inductive Step : State → Option C.Event → State → Prop
   | retInt {a v stk m c ret is t m' ρ} : FrameMem a.sp a.base m m' →
       ResultIn c.regs ρ ret (v.map fun (w, r) => abiOf a.fn.rflt w (low w (a.regs r))) →
       Step (.run a [] (.ret v) (.internal c ret is t :: stk) m) none
-        (.run { c with regs := ρ, heap := a.heap } is t stk m')
+        (.run { c with regs := ρ, heap := a.heap, vaOut := 0 } is t stk m')
   /-- Return to the environment, with the value of the register, if
   any, ... -/
   | retOut {a v stk m m' s} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
@@ -820,7 +862,8 @@ inductive Step : State → Option C.Event → State → Prop
   environment's stack buffers below `sp'` (as `Cfg.FStep.callIn`). -/
   | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
       EnvResp P FL O stk sp m h ops m' →
-      findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
+      findByAddr P FL f = some (u, fn) → fn.va = none → argsFit fn.params fn.pflt args = true →
+      FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL O stk sp (heapAfter h ops) sp' → FL.stackLo + fr.size ≤ sp' →
       fn.block fn.entry = some b → ArgsIn fn.params args ρ →
       Step (.wait stk m sp h) (some (.callIn f args ops FL.stackLo sp'))
@@ -828,7 +871,8 @@ inductive Step : State → Option C.Event → State → Prop
   /-- A call in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h f args ops m' u fn fr sp'} :
       EnvResp P FL O stk sp m h ops m' →
-      findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
+      findByAddr P FL f = some (u, fn) → fn.va = none → argsFit fn.params fn.pflt args = true →
+      FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL O stk sp (heapAfter h ops) sp' → sp' < FL.stackLo + fr.size →
       Step (.wait stk m sp h) (some (.callIn f args ops FL.stackLo sp')) .fault
   /-- The environment terminates the process, after its operations. -/
