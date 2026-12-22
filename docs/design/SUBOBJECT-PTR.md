@@ -261,7 +261,7 @@ The three combinations the rules produce:
 | `bound` | `des` | Pointer | Made by |
 |---|---|---|---|
 | `none` | `none` | the whole block, nothing designated | an integer round trip or one through integer-valued character bytes (section 3.6), the environment, `malloc`, a static or thread-local initialiser (R5), an array of zero-size elements (section 3.8) |
-| `some r` | `some d` | an enforced range `r` and a designation `d`; when `d` is not fresh, `r` is the range of the array or object `d` gives the bound by (`PtrSub.Coherent` below), and a fresh `d` (case (b) of section 3.2) keeps its base's range | the roots, member selection and decay through a bounded base, a bounded pointer's upward conversion along 6.7.2.1p15, p16, and an exact round trip, by its identity evidence (section 3.5) |
+| `some r` | `some d` | an enforced range `r` and a designation `d`; when `d` is not fresh, `r` is the range of the array or object `d` gives the bound by (`PtrSub.Coherent` below), and a fresh `d` (case (b) of section 3.2) keeps its base's range | the roots, member selection and decay through a bounded base (except the decay of an empty flexible member, sticky and widened, and of an array of zero-size elements, `PtrSub.whole` unless sticky: section 3.8), a bounded pointer's upward conversion along 6.7.2.1p15, p16, and an exact round trip, by its identity evidence (section 3.5) |
 | `none` | `some d` | widened, designation kept | a conversion to a character type or `void *` (R1), or to another type that is not along the designation (Q1), or upward from a widened pointer or through an array's element 0, and every case 2 conversion of a widened pointer whose designation is present (section 3.5); a member selection or decay through a widened base whose designation resolves (the resolved designation is kept: ledger 188 G a); a member selection through a whole base, or a member selection or decay through a widened base whose designation does not resolve, which makes a fresh root (an *unbounded* designation, `top = none`, section 3; ruling Q-K); the decay of a whole base with no designation is case (c)'s and stays in the first row |
 
 The first two combinations have `ev = none`. A widened pointer has
@@ -1438,7 +1438,11 @@ pins `&s.x` stored at a function-pointer type, reloaded through
 `fnWhole` and converted back, asserting the intermediate function
 pointer's widened metadata with no identity evidence, and the `s.x`
 designation kept with the bound not restored, beside a named function
-pointer as the whole control):
+pointer as the whole control; and, on a constructed C and IR sequence,
+since the intake refuses the spelling by `slice.conv`, evidence
+recorded at `(void *)&s.x`, converted to a function pointer and back
+through `void *` to `int *`, asserting no evidence right after the
+function-pointer conversion and the final bound still widened):
 
 1. **To a character type** (any qualifiers; 6.3.2.3p7): `⟨none, s.des
    with chr := true, part := false, none⟩`, with no identity evidence. The bounds widen to the whole block and the
@@ -1555,10 +1559,12 @@ pointer as the whole control):
    evidence case 3 records, when the
    pointer is a bounded object pointer (`s.bound = some r`) whose
    pointee type `S` is not a character type and agrees with its
-   designation (*Identity evidence* below: compatible, qualifiers aside,
-   with the type of the object at `d`'s path, its element's under
-   `elems`, the part's for `part`, lengths compared as case 2 compares
-   them, a length open in the designation compared by its witnessed extent), and the conversion's source type is known, with `S`'s
+   designation by the one source-agreement predicate of *Identity
+   evidence* below (`Ev.agrees`: compatible, qualifiers aside, with the
+   object at `d`'s path, its element under `elems`, the part for
+   `part`; lengths as case 2 compares them, an unstated length matching
+   any, except a flexible member declared `[]` or an incomplete root
+   array, compared by its witnessed extent), and the conversion's source type is known, with `S`'s
    evaluated dimension vector, and `none` otherwise: every
    typed conversion node to a `void` pointer type that meets case 3
    records it, an explicit cast and every implicit one the frontend
@@ -1596,7 +1602,8 @@ obtained there without a reload (an assignment's stored copy has none,
 while its value keeps it). `ev` carries that knowledge:
 - *recorded* only by case 3: a conversion of a bounded object pointer
   whose pointee is not a character type to a `void` pointer type, from
-  a known source type that agrees with the designation: compatible,
+  a known source type that agrees with the designation (`Ev.agrees`,
+  the predicate the ordered equation above calls): compatible,
   qualifiers aside, with the type of the object at `d`'s path (its
   element's under `elems`, the part's for `part`), lengths compared as
   case 2 compares them, except at a position whose declared length is
@@ -1614,7 +1621,14 @@ while its value keeps it). `ev` carries that knowledge:
   constructed C state and a constructed IR input, since the source link
   excludes the route today (`Linked.WF.objTypes` rejects the used
   unsized declaration and the slice refuses its address); those source
-  refusals are pinned separately. For `union U { struct F { long n; int
+  refusals are pinned separately. Any other length the designation
+  leaves unstated matches as case 2 matches it (6.7.6.2p6 separates an
+  unstated size from unequal evaluated ones): for section 3.2's
+  constructed bounded fresh view of `int (*a[2])[n]` with `n` missing,
+  the decayed element pointer viewed by case 2 as `int (**)[m]` with
+  `m == 3` and converted through `void *` and back in one full
+  expression records and restores the inherited bound; S2b pins `ev`
+  and the restored bound on that constructed C state and IR input. For `union U { struct F { long n; int
   a[]; } f; int raw[4]; } u`, whose `u.f.a` extent holds two `int`s,
   `(void *)p` for `int (*p)[1] = &u.f.a` records nothing and for `int
   (*p)[2] = &u.f.a` records, S2b asserting `ev` right after each
@@ -1859,7 +1873,8 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   (7.16.1.1p2).
 - **Reassembly** (`wholePtr`, `Decode.ptrWhole`). The fragments of a
   pointer are compared by `Ptr.loc` and fragment index, not by the whole
-  `Ptr`. If all fragments also agree on `PtrSub`, the result has it; if
+  `Ptr`. If all fragments also agree on `PtrSub`, the result has their
+  common bound and designation, with `ev := none`; if
   their locations agree but their `PtrSub`s differ (a pointer assembled
   from the bytes of `&u.a` and `&u.b`, 6.2.6.1p4, 7.24.2.1p2), the result
   has `PtrSub.whole`, as wide as today. This applies equally to `.amb`
@@ -2048,7 +2063,9 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   read through the erasure, and the erasure commutes with the old
   `envView`, operand and history projections (an old state and its new
   counterpart give the contract equal inputs), as C17-PROFILE section
-  5.2 states for PR 4. So S2a's unchanged-definedness claim holds. S2a
+  5.2 states for PR 4. So S2a's unchanged-definedness claim holds, for
+the programs admitted both before and after S2a (section 3.8, *One
+declared view*). S2a
   pins acceptance and refusal for one contract, comparing a stored
   pointer's location with an operand's, on related old and new states.
 - When `Mem.norm` resolves an ambiguity, it gives the `.amb` value's
@@ -2068,7 +2085,10 @@ type `int`, the bound `[0, 16)` and that designation (section 3.5). The
 destination records evidence only under case 3's conditions: bounded,
 of a non-character pointee type that agrees with its designation, with
 its own bound and type. A `d` from `malloc` is whole and records none,
-and so does the decay of a nontrailing `unsigned char a[2]`. The copy reads
+and so does the decay of a nontrailing `unsigned char a[2]`; S2a
+asserts `ev = none` immediately after that bounded character decay's
+conversion to `void *`, before any store or cast back, beside the
+`int *` control that records. The copy reads
 the pointee bytes and does not use the evidence. Its result is the
 value of the destination operand (7.24.2.1p3; `Red.memcpy` and
 `Red.memcpyZero`, and the lowering's reuse of the `copy` operand), a
@@ -2273,7 +2293,11 @@ item 2, and the zero-size precedence).
     same-layout `[]` against `[1]` pair (`struct F { long n; char tag;
     char a[]; }` and `char a[1]`, both 16 bytes), which passes today's
     compatibility check and fails the new one, beside the `[1]` against
-    `[2]` control, which today's `arrayLenCompat` already refuses;
+    `[2]` control, which today's `arrayLenCompat` already refuses, and
+    the agreeing `[]` against `[]` pair, which the new check admits. All
+    three call the link check on constructed units, since source intake
+    already refuses the ISO flexible member (`compShallowOk`, pinned
+    separately);
   - a linked program whose units have different `flexArrays` levels,
     by a cross-unit equality check over the replayed units' levels at
     the link (`Linked.WF.flexLevel`), whose single level the linked C
@@ -2284,16 +2308,20 @@ item 2, and the zero-size precedence).
     asserts the link refusal, beside the mismatched-copy fixtures;
   - an `objEnv` block whose composite has a `const` or `volatile` member
     (today's `memberOk` already refuses every such member; the refusal
-    stays when the qualified-member lift lands, for `objEnv` tails).
+    stays when the qualified-member lift lands, for every `objEnv`
+    composite with a qualified member, wherever the member is).
   An `objEnv` block with unqualified members stays accepted: its
   foreign definition may still have a flexible member where the unit
   declares `[n]`, and the unit's selections follow its own declaration,
   which C17 makes the governing one for its `.` and `->` (6.7.2.1p18),
   while its qualifier witnesses are every compatible definition's
-  (section 3). So Quake's `cl` and `sv`, foreign in every unit but
-  their defining one, compile as today; S2b pins a separately compiled
-  unit reading and writing a trailing array of a foreign `extern
-  client_state_t cl`-shaped object, with its intake acceptance. The ISO
+  (section 3). So Quake's `cl` and `sv` compile as today: in a unit
+  compiled separately, whose checked link does not contain the defining
+  unit, they are `objEnv` blocks (with the defining unit in the link,
+  they are that unit's blocks, under the pairwise check above). S2b pins
+  a separately compiled unit, with no definition of the object in its
+  checked link, reading and writing a trailing array of a foreign
+  `extern client_state_t cl`-shaped object, with its intake acceptance. The ISO
   `[]` lift and the qualified-member lift each carry the obligation to
   keep these refusals; S2a pins each refusal by its named check, beside
   an agreeing two-unit control at one level.
@@ -2513,7 +2541,8 @@ designated run-time-row route, which S2b newly accepts.
     modified array too, where today it asks the run-time size *(ruling
     R4.A)*. It is named under c17-160 and c17-104 in S2c, and c17-108
     stays named;
-  - `c17-1037-1`, named by this design note (round-11 checkpoint): the
+  - `c17-1037-1`, the existing entry on main (landed with #1218; named
+    here at the round-11 checkpoint): the
     hypothetical element of an empty flexible-like array is not modelled
     (section 2.2), so accessing its bytes that the block physically has,
     and, where the block has the whole element, forming a pointer one
@@ -2560,7 +2589,10 @@ designated run-time-row route, which S2b newly accepts.
   C17 6.5.2.3p4 asks for the actual object; that rule is 182:a's model
   choice, unchanged here.
 - **Less defined than today?** Only the rows of 4.1, each a C17
-  undefined behaviour. Everything else is equally or more defined: a
+  undefined behaviour, for the programs admitted both today and after
+  S2a (S2a's *One declared view* checks refuse some links today admits,
+  a completeness limit, section 3.8). Everything else is equally or
+  more defined: a
   whole pointer, a widened one whose designation does not resolve, and
   the unbounded roots derived from them are bounded by the block, as
   today (Q5, Q-K); a byte access is a representation access where it is today or
@@ -3625,7 +3657,7 @@ Each PR that adds new undefined behaviour runs the corpus gate of section
 |---|---|---|---|---|
 | S0 | `C/Ptr.lean`: `Ptr`, `AByte`, `BlockId`, `PlaceCon` copied from the spike and used by C; spike untouched; TRUST.md | ~180 added, ~20 changed | ~50 qualification edits | S |
 | S1 | `Loc`; `PlaceCon` over `Loc`; `PtrSub` as a subsingleton; `Ptr.blk b off sub` and `Ptr.amb b₁ b₂ i sub`; every site, mechanically | ~150 | ~3,300 mechanical | M (mechanical) |
-| S2a | `Bound`, `Des` with `Des.fresh`, `Ev` and `PtrSub.ev` (recorded by case 3, kept by `void`-to-`void` conversions and the value moves of section 3.5, cleared by stores, call results, other builtin results and every other step), the `.amb` `PtrSub`, `C/PtrSub.lean`'s constructors with `PCtx`; `Profile.flexArrays`, `FlexPolicy`, `Sub`'s and `Leaf`'s policy argument and `Sub.trailElem` with the empty-policy preservation lemma, the intake refusals of section 3.8's *One declared view*, read by no check yet, so the constructors compute their final metadata and S2b need not strengthen S2a's C/IR equality lemmas; `Des.resolve` and `Linked.stepMap`; roots (the IR's `root`; unless VLA.md's PR 2 or 3 lands first, the IR's VLA allocation in VLA.md section 4.1's shape, `Inst.dynAlloc s n dims` installing C's typed `Block.ty`, ruling Q-D), narrowing, conversions, `wholePtr` by location, `envView` and `Val.erase` at every contract and asm boundary; `Red.bfMember`, which keeps the existing checks and adds no commit; no check reads `PtrSub` yet, so C's definedness does not change (the IR's changes only for dynamic slots, which now get C's typed `Block.ty`, and for a misaligned explicit conversion, which `ptrConv` now refuses as C does, section 6); IR annotations and the lowering's per-instruction lemmas; the same-location fixture | ~400 | ~2,000 (lowering, IR, bridge patterns) | L |
+| S2a | `Bound`, `Des` with `Des.fresh`, `Ev` and `PtrSub.ev` (recorded by case 3, kept by `void`-to-`void` conversions and the value moves of section 3.5, cleared by stores, call results, other builtin results and every other step), the `.amb` `PtrSub`, `C/PtrSub.lean`'s constructors with `PCtx`; `Profile.flexArrays`, `FlexPolicy`, `Sub`'s and `Leaf`'s policy argument and `Sub.trailElem` with the empty-policy preservation lemma, the intake refusals of section 3.8's *One declared view*, read by no check yet, so the constructors compute their final metadata and S2b need not strengthen S2a's C/IR equality lemmas; `Des.resolve` and `Linked.stepMap`; roots (the IR's `root`; unless VLA.md's PR 2 or 3 lands first, the IR's VLA allocation in VLA.md section 4.1's shape, `Inst.dynAlloc s n dims` installing C's typed `Block.ty`, ruling Q-D), narrowing, conversions, `wholePtr` by location, `envView` and `Val.erase` at every contract and asm boundary; `Red.bfMember`, which keeps the existing checks and adds no commit; no check reads `PtrSub` yet, so C's definedness does not change for the programs admitted both before and after (the *One declared view* checks refuse some links, a completeness limit) (the IR's changes only for dynamic slots, which now get C's typed `Block.ty`, and for a misaligned explicit conversion, which `ptrConv` now refuses as C does, section 6); IR annotations and the lowering's per-instruction lemmas; the same-location fixture | ~400 | ~2,000 (lowering, IR, bridge patterns) | L |
 | S2b | the bounds: `PtrAdd`, `Resolve`, member, decay cases (a)-(c), with their `RedUB` rules (N1-N5), now reading the policy S2a computes; the static-initialiser and union-extent entries; the acceptance change D6 (section 4.2), with its fixture beside the still-refused whole-pointer control; IR proofs; per-row tables, retirements, fixtures and mutants | ~150 | ~800 (C progress, IR, fixtures) | M |
 | S2c | the commit: `Red.arrayDecay`'s `ZeroPick` commit (no row: it makes no execution `wrong`), with the ambiguous-decay entry under c17-160; `Red.bfMember` commits nothing (ruling Q-J, #1093); separately, an acceptance change: an unresolved run-time-row decay with live candidates and too few upper bytes, refused today, now passes its zero-byte probe | ~30 | ~200 | S |
 | S3 | `TObj`, `Touch.Same` by designation, the path-carrying producers, the bit-field conflict (N10, N12, D1-D3, D5, D7); the lowering-proof audit of section 7 for the newly accepted cases; `lvRepr` and its family kept as the classifier of touches without declared paths; no IR obligation (section 7) | ~120 added, ~200 deleted | ~500 | M |
@@ -3739,7 +3771,8 @@ The interface between S2a and PR 4, in either order: a pointer fragment
 `PtrSub` included, except identity evidence: a stored fragment's
 `PtrSub` has `ev = none`, so an evidence-bearing `void *` stored before
 or after the byte redesign gives evidence-free fragments. `wholePtr` reassembles eight fragments of one
-location in index order, giving the common `PtrSub` when all agree and
+location in index order, giving the common bound and designation, with
+`ev := none`, when all agree and
 `PtrSub.whole` on mixed metadata, and every other byte mix (integer
 bytes, per-bit identities, indeterminate bytes) decodes by PR 4's rules
 for integers and pointers, unchanged. Whichever lands second carries the
@@ -4352,7 +4385,8 @@ with `int a[2]`, and its pointer-to-pointer analogue), so those round
 trips stay widened, as at the stop round (section 3.5). For the bounds
 rows, N1 to N5, the amendment only removes undefined behaviour the stop
 round had, apart from that restoring route and the refusals below (N1
-and N2 for a selection under a fixed declaration of a foreign object),
+to N4 for a selection, member selection or decay under a fixed
+declaration of a foreign object),
 each removed case now
 defined at the block's bound or at a fresh view's inherited bound where
 that is wider than the C17 member range, and disposed of in section 4.3 (c17-14's remainder and
