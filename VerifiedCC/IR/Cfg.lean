@@ -56,8 +56,10 @@ inductive Inst where
   -- section 4.2).
   /-- A new instance of the dynamic slot `s` (`Func.dyns`) of
   `vlaBytes n` bytes, as `Lc.Stmt.dynAlloc`: it becomes the slot's
-  current instance and goes at the front of the live list. -/
-  | dynAlloc (s : SlotId) (n : Expr .size)
+  current instance and goes at the front of the live list; its declared
+  type is the slot's template instantiated with the evaluated dimensions
+  `dims` (ruling Q-D). -/
+  | dynAlloc (s : SlotId) (n : Expr .size) (dims : List (Expr .size))
   /-- `x := __builtin_alloca(n)`, as `Lc.Stmt.alloca`: a new block of
   `vlaBytes n` bytes, appended at the end of the live list, after the
   parameters, so that successive `alloca` blocks die in allocation order

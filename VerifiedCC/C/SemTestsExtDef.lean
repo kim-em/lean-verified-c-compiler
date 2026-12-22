@@ -139,7 +139,8 @@ theorem ext_cross_unit_ready (log : List Event) (m : Mem) (args : Array Expr) (k
     (hm : ExtDefAgrees m "send" 0 (sendTy 0) false) :
     CallReady LS EnvSpec.any log 1 m args (sendTy 1) kids :=
   ⟨p, [.agg bs], fps, b, .whole, blk, hv, hnc, hn, hb, hal, fun v hv => by simp only [List.mem_singleton] at hv; subst hv; exact ⟨(fun h => by cases h), hpass⟩,
-    .inl ⟨"send", 0, sendTy 0, false, hk, hargs ▸ ext_send_from_1 m hm bs, fun _ _ _ _ => trivial⟩⟩
+    .inl ⟨"send", 0, sendTy 0, false, hk, hargs ▸ ext_send_from_1 m hm bs,
+      ⟨fun _ _ _ _ _ _ => trivial, fun ⟨f, m₁, m₂, h₀, h₁, h₂⟩ _ => ⟨f, m₁, m₂, fun _ => 0, fun _ _ => some 0, h₀, h₁, h₂, trivial⟩⟩⟩⟩
 
 /-- Within one unit, an entry is compatible only with itself. -/
 theorem compat_self_comp {L : Linked} {u a b : Nat} (h : L.CompatTy u u (.composite a) (.composite b)) : a = b := by
@@ -263,7 +264,7 @@ theorem ext_call_records (L : Linked) (log : List Event) (E : EnvSpec) (e : RExp
     (sp : Nat) (hs : CallStep L E log e c k a stk m (some (.extCall sym abis sp)) (.wait stk' m')) :
     ∃ fty argTys vs h t knr, ExtCallOK L E m a.unit sym fty argTys vs h t knr ∧ m'.extDefs sym = some (h, t, knr) := by
   cases hs with
-  | external _ _ _ _ _ _ _ hok => exact ⟨_, _, _, _, _, _, hok, by simp [Mem.bindExt]⟩
+  | external _ _ _ _ _ _ _ hok | externalMem _ _ _ _ _ _ _ hok => exact ⟨_, _, _, _, _, _, hok, by simp [Mem.bindExt]⟩
 
 /-- In unit 1's call, the argument `union u` (unit 1's entry 0) is not
 compatible with `int f(struct pt)` read in unit 0's table (C17 6.5.2.2p6),

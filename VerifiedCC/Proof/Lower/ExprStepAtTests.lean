@@ -81,11 +81,10 @@ example : MidEnterAt true := midEnter_holds true
 
 /-- **The expression-step theorem at the flag**, with every part and
 seam proved at `true`. -/
--- vol := false: generalised by c-2a-iii-2c
-example {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt true ps us) {E : C.EnvSpec} {log : List C.Event}
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt true ps us) {E : C.EnvSpec} {log : List C.Event}
     {i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt true false ps (.expr e c k a stk m)) (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hinv : InvAt true vo ps (.expr e c k a stk m)) (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
   exprMatch_step_all hS hms hinv hnc hst
@@ -237,10 +236,10 @@ example : C.accessOf Target.x86_64_linux dblTy = some (.flt .f64, 8) ∧
     styOf? Target.x86_64_linux dblTy.ty true = some (.flt .f64) ∧
     styOf? Target.x86_64_linux (.float .float) true = some (.flt .f32) := by decide
 
-/-- Its access is not volatile, and is its format's chunk. -/
+/-- Its access is its format's chunk. -/
 example {t : Sty} {al : Nat} (ht : styOf? Target.x86_64_linux dblTy.ty true = some t)
     (ha : C.alignOf Target.x86_64_linux dblTy.ty = some al) :
-    dblTy.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux dblTy = some (c, al) ∧ ChunkR c t :=
+    ∃ c, C.accessOf Target.x86_64_linux dblTy = some (c, al) ∧ ChunkR c t :=
   accessOf_initTy rfl ht ha
 
 /-! ### Sources with these cases -/
@@ -377,10 +376,13 @@ def ppS : Lc.Stmt → String
   | .goto l path => s!"goto {l} {path}"
   | .switch e b => s!"switch {ppE e} {br (ppS b)}"
   | .trap => "trap"
-  | .dynAlloc sl n => s!"dynAlloc {sl} {ppE n}"
+  | .dynAlloc sl n dims => s!"dynAlloc {sl} {ppE n} [{", ".intercalate (dims.map ppE)}]"
   | .dynFree ss => s!"dynFree {ss}"
   | .dynExit ss j => s!"dynExit {ss} {br (ppS j)}"
   | .alloca x n => s!"t{x.idx}:ptr := alloca {ppE n}"
+
+-- The printer keeps the dimensions, in order.
+#guard ppS (.dynAlloc 1 (.const 24) [.const 2, .const 3]) == "dynAlloc 1 24:u64 [2:u64, 3:u64]"
 
 /-- A lowered path frame, with its payload. -/
 def ppF : Lc.PathFrame → String

@@ -35,9 +35,7 @@ LAUNCH_ERROR = "launch-error"
 # objects in non-PIE executables. Every compile of the harnesses passes
 # CODE_MODEL_CC (the reference, the compiler under test, the runtime, the
 # sanitizer and init-guard builds, and the slice check, whose verdict
-# depends on it: a non-PIE compile refuses an imported function's
-# address, [driver.fn-addr-nopie], and the preprocessor's __PIE__ selects
-# the source) and every link CODE_MODEL_LD (gcc's
+# depends on it: the preprocessor's __PIE__ selects the source) and every link CODE_MODEL_LD (gcc's
 # links and the compiler under test's own), whatever the host gcc's
 # default: a PIE-default gcc would otherwise reject the valid non-PIE
 # objects of the compiler under test (R_X86_64_32). PIE and PIC are later
@@ -326,11 +324,12 @@ ALIGNOF_ASSIGN_MSG = (
     "cannot rule that out here (issue #980; "
     "refused until lean-c-frontend fixes it) [driver.alignof-assign]")
 GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG)
-# The driver's refusals, after the frontend, of a function's address by
-# code model (Driver/FnAddr.lean, picRefusal and noPieRefusal), located
-# at FILE:L or FILE:L:C, of the function N: FN_ADDR_PIC_BEFORE N
-# FN_ADDR_PIC_MID `outside the verified subset` FN_ADDR_PIC_AFTER
-# ` [driver.fn-addr-pic]`, and the same with FN_ADDR_NOPIE_*.
+# The driver's refusal, after the frontend, of a function's address by
+# code model (Driver/FnAddr.lean, picRefusal), located at FILE:L or
+# FILE:L:C, of the function N: FN_ADDR_BEFORE N FN_ADDR_PIC_MID
+# `outside the verified subset` FN_ADDR_PIC_AFTER ` [driver.fn-addr-pic]`.
+# A non-PIE compile refuses none: the non-PIE guard is the link's
+# (LINK_NOPIE).
 FN_ADDR_BEFORE = "the address of '"
 FN_ADDR_PIC_MID = "', a function with external linkage, taken in a PIC compile (-fpic or -fPIC) is "
 FN_ADDR_PIC_AFTER = (
@@ -342,28 +341,17 @@ FN_ADDR_PIC_AFTER = (
     "as a PIE (-fPIE, or the host compiler's default where that is PIE) rather than with -fpic; a shared "
     "library's function's address needs the GOT (and an address word in our data naming one, a loader "
     "write the model does not check yet), which lean-cc does not emit yet (#859)")
-FN_ADDR_NOPIE_MID = (
-    "', a function with external linkage this unit only declares, taken in a non-PIE compile "
-    "(-fno-pie, or the host compiler's default where that is not PIE), is ")
-FN_ADDR_NOPIE_AFTER = (
-    " (if a shared library defines the function, a non-PIE link resolves our PC-relative reference to a "
-    "PLT entry of the executable's, which is "
-    "the function's address only if the link makes it the canonical one; a shared library that binds "
-    "its own references locally, or whose function the link does not give a canonical entry, takes it "
-    "at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in "
-    "our data, with no canonical entry, the loader may resolve to the library's own address instead, "
-    "which the model, with the function's block at the PLT entry, does not give it; "
-    "docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, "
-    "call it directly, or define it in this unit, or compile this unit with -fPIE and link it -no-pie "
-    "with a lean-cc C unit that defines it with external linkage, or, if a unit of the executable "
-    "defines it, compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is "
-    "PIE); a PIE takes a shared library's function's address through the GOT (and an address word in "
-    "our data naming one, by a loader write the model does not check yet), which lean-cc does not "
-    "emit yet (#859)")
 FN_ADDR = [re.compile(re.escape(FN_ADDR_BEFORE) + r"[A-Za-z_$][A-Za-z0-9_$]*" + re.escape(
-    mid + "outside the verified subset" + after + f" [driver.{code}]"))
-    for mid, after, code in ((FN_ADDR_PIC_MID, FN_ADDR_PIC_AFTER, "fn-addr-pic"),
-                             (FN_ADDR_NOPIE_MID, FN_ADDR_NOPIE_AFTER, "fn-addr-nopie"))]
+    FN_ADDR_PIC_MID + "outside the verified subset" + FN_ADDR_PIC_AFTER + " [driver.fn-addr-pic]"))]
+# The non-PIE guard's refusal of a link (Driver/FnAddr.lean,
+# `linkNoPieRefusal`): one diagnostic record, which a location holding a
+# newline (a #line name, a directory's name) spreads over several
+# physical lines (difftest.deliver_refusal joins them from the last line
+# starting `lean-cc: `; scripts/tracker/collect.py has its own LINK_NOPIE
+# and record joining): the delivery link's refusal of the address of a
+# function no lean-cc unit of the link defines, a refusal, not a failure.
+LINK_NOPIE = re.compile(r"^lean-cc: .*: the address of '[A-Za-z_$][A-Za-z0-9_$]*', a function with external "
+                        r"linkage no lean-cc C unit of the link defines[^\n]*\[driver\.fn-addr-nopie\]$", re.S)
 # lean-cc's refusal of a hidden library name N, which only -c prints
 # (Driver/CUnit.lean's hiddenLibraryRefusal, for the input PATH):
 # `lean-cc: PATH: N` HIDDEN_LIB_BEFORE `outside the verified subset`
@@ -522,8 +510,8 @@ def slice_check(argv, path, timeout=120, exempt=(), model=None):
 
     The check runs in the code model of the compiles (`model`, by default
     CODE_MODEL_CC), whatever the checker's own default: the verdict
-    depends on it (a non-PIE compile refuses an imported function's
-    address, [driver.fn-addr-nopie]; `__PIE__` selects source). The flags
+    depends on it (a PIC compile refuses an external function's address,
+    [driver.fn-addr-pic]; `__PIE__` and `__PIC__` select source). The flags
     follow the path, so a configured checker's own arguments keep their
     places."""
     st, _, err = run(argv + ["-fsyntax-only", path] + (CODE_MODEL_CC if model is None else model),

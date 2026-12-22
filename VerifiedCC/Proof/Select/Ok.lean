@@ -39,7 +39,8 @@ open VerifiedCC.IR
 def instSlots : Cfg.Inst → List SlotId
   | .op i => instrSlots i
   | .alloc _ | .free _ => []
-  | .dynAlloc _ n | .alloca _ n => exprSlots n
+  | .dynAlloc _ n dims => exprSlots n ++ dims.flatMap exprSlots
+  | .alloca _ n => exprSlots n
 
 def termSlots : Cfg.Term → List SlotId
   | .jump e => argsSlots e.args
@@ -191,7 +192,7 @@ theorem selBody_slots : ∀ (is : List Cfg.Inst) (k : Nat), SlotsIn (selBody opt
     refine SlotsIn.append ?_ ((selBody_slots is _).mono sub_r)
     cases i with
     | op i => exact (selInstr_slots i k).mono sub_l
-    | alloc _ | free _ | dynAlloc _ _ | alloca _ _ => exact .nil
+    | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ => exact .nil
 
 theorem selBlock_slots (b : Cfg.Block) (k : Nat) : ∀ s ∈ (selBlock opt b k).1.slots, s ∈ blockSlots b := by
   intro s hs

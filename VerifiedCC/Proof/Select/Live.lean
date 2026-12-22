@@ -655,7 +655,8 @@ theorem StkEq.topSome {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') {r : Op
 theorem dynSize_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S fa.temps e₂) {i : Cfg.Inst}
     (hS : ∀ v ∈ i.uses, v ∈ S) : ({ fa with temps := e₂ } : FAct).dynSize FL i = fa.dynSize FL i := by
   cases i with
-  | dynAlloc s n => simp only [Cfg.FAct.dynSize, eval_live hA (e := n) hS]; rfl
+  | dynAlloc s n dims =>
+    simp only [Cfg.FAct.dynSize, eval_live hA (e := n) fun v hv => hS v (List.mem_append_left _ hv)]; rfl
   | alloca x n => simp only [Cfg.FAct.dynSize, eval_live hA (e := n) hS]
   | _ => rfl
 
@@ -677,11 +678,11 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       exact ⟨_, .freeDyn h1 h2 h3 hm, .run ⟨t, rfl, hAg.mono fun _ => slot_liveAt rfl⟩ hk⟩
-  | @dynAlloc a sl n body term stk m v hs he hdom hfit =>
+  | @dynAlloc a sl n dims body term stk m v hs he hdom hfit =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
-      exact ⟨_, .dynAlloc hs ((eval_live hAg fun x hx => uses_liveAt (i := .dynAlloc sl n) hx).trans he) hdom hfit,
+      exact ⟨_, .dynAlloc hs ((eval_live hAg fun x hx => uses_liveAt (i := .dynAlloc sl n dims) (List.mem_append_left _ hx)).trans he) hdom hfit,
         .run ⟨t, rfl, hAg.mono fun _ => slot_liveAt rfl⟩ hk⟩
   | @alloca a x n body term stk m v he hdom hfit =>
     cases hS with

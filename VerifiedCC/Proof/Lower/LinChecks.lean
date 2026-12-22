@@ -721,7 +721,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · rfl
     have := lowL_ok hl (by typed_op ht)
     simp_all [constOf]
-  | _, _, _, _, _, _, .load hl _ _, ht => by
+  | _, _, _, _, _, _, .load hl _ _ _, ht => by
     have := lowL_ok hl (by typed_op ht)
     simp_all
   | _, _, _, _, _, _, .arrayDecay hl, ht => by
@@ -847,7 +847,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .addrOf hl, ht => by
     have := lowL_ok hl (by typed_op ht)
     simp_all
-  | _, _, _, _, _, _, .assign hl hs hr _, ht => by
+  | _, _, _, _, _, _, .assign hl hs hr _ _, ht => by
     obtain ⟨h₁, h₂⟩ := expr_assignScalar ht (styOf?_noComp hs)
     have h1 := lowL_ok hl h₁
     have h2 := lowR_ok hr h₂
@@ -1324,7 +1324,7 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
     cases i with
     | op i => exact this.1.2.1 s hs
     | alloc _ | free _ => simp [instSlots] at hs
-    | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
+    | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
   · cases hb : b.term with
     | jump e =>
       rw [hb] at ht hs; simp only [TermEvery] at ht
@@ -1349,7 +1349,7 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
     obtain ⟨y, -, hgy⟩ := Proof.Iface.mem_of_global hu hg hk
     exact Proof.Iface.global_noVol hgy)
     fun d hd b hb r hr =>
-      (SliceCheck.checkFunction_paramsAt hb (SliceCheck.check_functionAt hc hd (by simp [hb])) r hr).2
+      SliceCheck.checkFunction_paramsErase hb (SliceCheck.check_functionAt hc hd (by simp [hb])) r hr
   rw [hu] at hq'; cases hq'; exact hok
 
 /-- The lowering makes no dynamic statement (milestone 9's interim:
@@ -1406,7 +1406,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       cases i with
       | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
       | alloc _ | free _ => rfl
-      | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
+      | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with
       | branch c t f =>
@@ -1430,7 +1430,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       cases i with
       | op i => exact this.2
       | alloc _ | free _ => rfl
-      | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
+      | dynAlloc _ _ _ | alloca _ _ => simp [InstEvery] at this
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with
       | ret v =>
