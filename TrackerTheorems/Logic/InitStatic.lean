@@ -283,8 +283,8 @@ theorem init_private (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {
 private static** (`envOps_keep`). -/
 theorem envOps_keep_private {A : Nat → Prop} {m₀ m' : Mem} {ops : List EnvOp} (he : m₀.EnvOps A ops m')
     (hr : Libc.NoReads ops) (hw : MInv m₀) {b : Nat} {blk : Block} (hb : m₀.blocks b = some blk)
-    (hsh : blk.shared = false) (ho : blk.owner = .unit) : m'.blocks b = some blk :=
-  (envOps_keep he hr hw).1 b blk hb (.inr hsh) (by rw [ho]; decide)
+    (hsh : blk.shared = false) (hld : blk.loaderData = none) (ho : blk.owner = .unit) : m'.blocks b = some blk :=
+  (envOps_keep he hr hw).1 b blk hb (.inr ⟨hsh, hld⟩) (by rw [ho]; decide)
 
 /-- **No startup block has died**: the symbols', the string literals'
 and the environment's own static storage. -/

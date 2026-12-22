@@ -306,10 +306,10 @@ theorem exportReach_iff {b : Nat} : ExportReach L (startMem L) b ↔ ∃ s, L.sy
   ⟨exportReach_ext hwf hc, fun ⟨_, hs, hu⟩ => .sym hs hu⟩
 
 /-- **`startMem L` is a startup memory of `L`.** -/
-theorem startMem_init : InitMem L (startMem L) := by
+theorem startMem_init (hlo : L.loaderObjs = [] := by rfl) : InitMem L (startMem L) := by
   have hlen := hc.2.2.2.2
   refine ⟨Nat.le_refl _, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
-    ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
+    ⟨_, consistent_stride _ ?_ rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, rfl⟩
   · intro b s hs
     obtain ⟨h1, h2, h3, -, -⟩ := symBlock_alive L b s
     exact ⟨_, startMem_sym hs, symBlock_init hwf hc (List.mem_of_getElem? hs), h1, h2, h3⟩
@@ -376,9 +376,15 @@ theorem startMem_init : InitMem L (startMem L) := by
     rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
     · exact (symBlock_alive L b s).2.2.2.2
     · rfl
+  · intro b blk hb
+    rw [Linked.loaderDataOf_nil hlo b]
+    rcases startMem_cases hb with ⟨s, -, rfl⟩ | ⟨x, -, -, rfl⟩
+    · unfold symBlock; split <;> rfl
+    · rfl
 
-/-- **A link of the startup class has a startup memory.** -/
-theorem exists_initMem : ∃ m, InitMem L m := ⟨_, startMem_init hwf hc⟩
+/-- **A link of the startup class, with no loader data objects
+(`Linked.loaderObjs`), has a startup memory.** -/
+theorem exists_initMem (hlo : L.loaderObjs = []) : ∃ m, InitMem L m := ⟨_, startMem_init hwf hc hlo⟩
 
 end
 
