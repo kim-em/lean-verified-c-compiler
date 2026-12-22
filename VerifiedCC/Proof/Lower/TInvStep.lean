@@ -127,6 +127,7 @@ theorem typedF_foldlRecordEv : ∀ (evs : List C.Event) {stk : List C.Frame}, (�
   | [], _, h => h
   | ev :: evs, _, h => typedF_foldlRecordEv evs (typedF_recordEv h ev)
 
+omit [Profiles ps] in
 theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedFAt ps fl vo f) (hs : ∀ g ∈ stk, TypedFAt ps fl vo g) :
     ∀ g ∈ f :: stk, TypedFAt ps fl vo g := by
   intro g hg

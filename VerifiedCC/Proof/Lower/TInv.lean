@@ -239,8 +239,9 @@ theorem tinv_entry {ps : List Program} [Profiles ps] {fl vo : Bool} (hT : ∀ P 
       cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.2
 
 /-- A function of units with `Typed` has no volatile parameter: a
-reliance at `vol := false` (`Typed.func_noVolParamAt`); at `vol := true`
-a call enters such a function by `volEntry`. -/
+reliance at `vol := false` (`Typed.func_noVolParamAt`). At `vol := true`
+a call to a function with a volatile parameter enters it by `volEntry`
+(`tinv_volEntry`). -/
 theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     C.hasVolParam body = false := by

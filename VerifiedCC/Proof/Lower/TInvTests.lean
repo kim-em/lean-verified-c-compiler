@@ -29,7 +29,11 @@ Regressions for `TInvAt` with the floats slice (`fl = true`):
 - `void f(volatile int p) { }` is typed at `vol := true` and not at
   `vol := false`, and its entry (`C.volEntry`, the parameter's
   initialisation from its binding) is typed at `vol := true`
-  (`volEntry_typed`, `tinv_volEntry`).
+  (`volEntry_typed`, `tinv_volEntry`), and every step from the waiting
+  state of its unit, the call in among them, keeps `TInvAt` at
+  `vol := true` (`TInvAt.cstep`);
+- the initialisation context of a `volatile int` object is `GoodCAt` at
+  `vol := true` and not at `vol := false`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -186,5 +190,28 @@ example {a : C.Act} (hu : a.unit = 0) (hfn : a.fn = volFn) (hb : a.body = volBod
     simp [C.Linked.funDefIn, volUnit, volFn, constFn]
   exact tinv_volEntry (ps := [volUnit]) (fun P hP => by simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1)
     hd (by decide) hu hfn hb bs
+
+/-- The unit's typing at `vol := true`, for each of its programs. -/
+theorem volUnit_typed : ∀ P ∈ [volUnit], Typed.checkAt false P false true = true := fun P hP => by
+  simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1
+
+/-- Every C step from the waiting state of `volUnit`, its call in to `f`
+(`Step.callInVol`, entering `C.volEntry`) among them, keeps the invariant
+at `vol := true` (`TInvAt.cstep`), for a source state with `SInvAt` at
+`vol := true`. -/
+example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
+    (hsi : Progress.SInvAt false true (srcL [volUnit]) (.wait [] m)) (h : C.Step (srcL [volUnit]) E log (.wait [] m) l s') :
+    TInvAt [volUnit] false true s' :=
+  TInvAt.cstep volUnit_typed h hsi fun _ h => nomatch h
+
+/-- The initialisation context of a `volatile int` object (`Step.initVol`)
+is good (`GoodCAt`) at `vol := true`, and not at `vol := false`. -/
+example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : C.Act} {B : List String}
+    {b : C.BlockId} {off : Nat} :
+    Progress.GoodCAt false true L P a B (.init b off volParam.var.type) ∧
+      ¬ Progress.GoodCAt false false L P a B (.init b off volParam.var.type) := by
+  refine ⟨⟨by rw [hT]; decide, trivial⟩, fun h => ?_⟩
+  have h2 : volParam.var.type.quals.volatile = false := h.2
+  revert h2; decide
 
 end VerifiedCC.Proof.Lower.TInvTests
