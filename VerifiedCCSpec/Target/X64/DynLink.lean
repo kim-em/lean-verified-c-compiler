@@ -15,8 +15,9 @@ of a name that an earlier image also defines *loses*: the loader's
 eligible startup lookup after final relocation binds every reference to
 the name that goes through the global lookup to the earlier one. Being
 eligible for that lookup (in `.dynsym`, exported) is not the same as
-having every reference bound through it: a protected definition is
-exported and its own image's references bind to it locally, and a
+having every reference bound through it: an exported protected
+definition can be found by other images' lookups and its own image's
+references bind to it locally, and a
 default-visibility export's references can bind locally too, under
 `-Bsymbolic-functions`. The joint theorem's admission
 of the units (`C.Linked.ImagesOK`) asks of such a name that each image
@@ -149,11 +150,14 @@ source admits only before the handoff, within the object, where it is
 writable; the target's operation (`Open.Ops.loaderWrite`) checks only
 that the label is listed and the byte mapped. A listed object is
 private unless the startup or a boundary crossing shares it
-(`C.ExportReach`); once shared, it is written as any shared object.
-`__environ`, which
-the loader also writes, is exported (with its alias `environ`) and
-reachable through `dlsym`, so it is not listed: it is an ordinary shared
-object, which the environment may write at any time. -/
+(`C.ExportReach`); once shared, an ordinary environment write
+(`C.EnvOp.write`) may modify a byte of it while the environment has
+control, where it is writable, as of any live, shared object with an
+address. Sharing does not make a byte writable: the listed `const`
+`__libc_version` is not modified by an ordinary write. `__environ`,
+which the loader also writes, is exported (with its alias `environ`)
+and reachable through `dlsym`, so it is not listed: it is an ordinary
+shared object, written under the same conditions. -/
 def loaderDataObjs : List Label :=
   ["__aligned_alloc_replaced", "__default_stacksize", "__hwcap", "__libc",
     "__libc_version", "__malloc_replaced", "__sysinfo"]

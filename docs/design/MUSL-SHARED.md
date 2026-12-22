@@ -964,20 +964,42 @@ Specification (`VerifiedCCSpec`):
   an integer byte within the object, where it is writable; the target's
   `Open.Ops.loaderWrite` checks only that the label is listed and the
   byte mapped. Ordinary shared writes are separate: once a listed object
-  is shared, the environment may write it as any shared object.
-  `__environ` is exported and not listed. The statement asks that no
+  is shared, an ordinary environment write (`C.EnvOp.write`) may modify
+  a byte of it while the environment has control, where it is writable,
+  as of any live, shared object with an address. Sharing does not make a
+  byte writable: a checked unit can share the address of the listed
+  `const` `__libc_version`, and no ordinary write modifies it.
+  `__environ` is exported and not listed. When the list is empty (a
+  `libc.so` whose units define no listed object, or export each one they
+  define; `DynLocalTests.local_crt_names` checks `dynLoaderObjs lib =
+  []`), the startup memory has `Mem.loaderOn` false, the trace has no
+  `.handoff`, and a handoff is the environment's violation
+  (`Mem.EnvBadOps.handoffBad`; the target's `Open.Ops.handoff` asks for a
+  nonempty list), as in any link with no list. The statement asks that no
   foreign component other than the loader's (`ldso`) names one of them
   directly (`OnlyLoaderNames`, reading each foreign component's
   mentions, definitions and input symbols, `Component.extSyms`, B(iv)b);
-  it does not restrict pointers. The inventory checks it, fail-closed, on
-  the `lean-cc`-built `libc.so` (MUSL-SH-6); it is pending until that
-  build exists. (v) The load interface (`Main.dynIface`) is the units'
+  it does not restrict pointers. The inventory scans, fail-closed, its
+  selected libc, CRT and archive inputs of the `lean-cc`-built `libc.so`
+  (MUSL-SH-6) against the candidate spellings; the scan is pending until
+  that build exists. It does not establish `OnlyLoaderNames` over an
+  arbitrary executable's selected foreign inputs, which the application
+  checks (the application's acceptance item below). (v) The load interface (`Main.dynIface`) is the units'
   after resolution across the images with no inline copy called, fixed
   by that construction, so a checked alias is ours and a foreign
   override is foreign. That it equals the chosen resolution's interface,
   which the run reads, follows from the premise `DynNoInlineOnly`
   (`DynIfaceAgree.dynIface_agree`), a completeness limit. (vi) A common request is refused in the joint link
-  (`Link.imageOwnOK`), a completeness limit.
+  (`Link.imageOwnOK`), a completeness limit. (vii) RELRO. With
+  per-object foreign components, a `PT_GNU_RELRO` range that spans
+  several input objects is not represented in the joint link:
+  `Link.link`'s candidates (`Linked.relroCandidates`) drop a range that
+  meets another component's piece. Theorem 2D does not need the
+  modelled RELRO. A checked store reaches only a writable object (a
+  modification of an object defined `const` is undefined, C17 6.7.3p6),
+  and the `libc.so` and executable image check's RELRO item below keeps
+  every writable checked object out of each image's `PT_GNU_RELRO`.
+  Foreign writes are the environment's.
 
 Obligations the statement leaves to other steps (from its reviews):
 
@@ -1007,6 +1029,15 @@ Obligations the statement leaves to other steps (from its reviews):
   name the link made local, and everything in an image linked without
   `--emit-relocs`. Nothing in Theorem 2D reads it. The check's run must
   cover the actual gcc-built `libc.so` and nauty objects.
+* **The `libc.so` and executable image check (MUSL-SH-5), acceptance
+  item, RELRO:** the check refuses any writable extent of a checked
+  unit, in either image, that overlaps that image's `PT_GNU_RELRO`
+  range, as rounded by musl, and the PR adds a negative test: a checked
+  writable object placed inside an image's RELRO range is refused. This
+  is code in the check, not a trusted fact. Theorem 2D does not model a
+  RELRO range that spans several input objects (T-S5 (vii)), so this
+  check is what keeps the loader's `mprotect` of RELRO away from every
+  byte a checked store may reach.
 * **The application of Theorem 2D (MUSL-SH-5, MUSL-SH-6), acceptance
   item:** the application uses the authenticated loader occurrences
   among `libc.so`'s foreign components as `ldso`, never all of
@@ -1055,7 +1086,12 @@ Trusted facts (`docs/TRUST.md`):
     in the lookup order, weak definitions included; a local symbol binds
     without a global search; a `JUMP_SLOT` needs a definition; a copy
     relocation's references bind to the copy; `dlsym` searches the
-    scope its handle gives. The admitted images have no unresolved weak
+    scope its handle gives. With `RTLD_DEFAULT` that is the same global
+    search order as the eligible startup relocations of the admitted
+    profile (`do_dlsym` calls `find_sym2(head, s, 0, 0)`), without
+    relocation's local-symbol binding, its `JUMP_SLOT` definition
+    requirement or its large-file spelling fallback; Theorem 2D promises
+    no `dlsym` result. The admitted images have no unresolved weak
     reference (which musl binds to zero, not a callable target), no
     canonical undefined entries used as definitions, and do not use the
     large-file spelling fallback; the image check refuses those shapes.

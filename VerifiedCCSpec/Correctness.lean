@@ -772,7 +772,8 @@ def SafeStatement (compile : Compiler) : Prop := SafeAt Target.x86_64_linux comp
 
 The joint statement for a dynamically linked program of two images, the
 executable and musl's `libc.so` (docs/design/MUSL-SHARED.md, section
-4.3; ledger 195, SQ2 (b)). Both images are compiled by `compile`. The
+4.3; ledger 195, SQ2 (b)). The checked units in both images are
+compiled by `compile`. The
 process the loader starts is one link of both images' components, in
 lookup order, with each image's definitions that it does not export,
 and that image's references to them, qualified by the image
@@ -785,9 +786,16 @@ exports a name that `libc.so` also exports, such as `malloc`, the
 executable's definition serves `libc.so`'s references that the loader
 binds through its global lookup after the final relocation pass (its
 eligible startup lookup). A reference that `libc.so` binds inside itself
-does not reach it, and musl's loader allocates during its bootstrap
-through its own hidden path (`__libc_calloc`), not through an interposed
-`malloc`. A program that defines `malloc` uses an extension: C17 reserves
+does not reach it. musl's loader does not allocate through an
+interposed allocator: `ldso/dynlink.c` defines `malloc`, `calloc`,
+`realloc` and `free` as the hidden internal entry points
+`__libc_malloc`, `__libc_calloc`, `__libc_realloc` and `__libc_free`
+(declared in `src/include/stdlib.h`). Its bootstrap `calloc` is
+`__libc_calloc` (`src/malloc/libc_calloc.c`, which compiles
+`src/malloc/calloc.c` under that name), which reads the replacement
+flag `__malloc_replaced`; the loader sets that flag after relocation
+when its lookup of `malloc` finds a definition outside the loader
+(`ldso/dynlink.c`). A program that defines `malloc` uses an extension: C17 reserves
 the name for use as an identifier with external linkage (7.1.3p1), and
 defining it is undefined there (7.1.3p2). musl supports replacing the
 allocation functions. The joint statement admits a replacement only
@@ -809,9 +817,9 @@ PIE too (*PIE*, below).
 For a name that the units of both images define, `libc.so`'s definition
 loses: the references that the loader binds through its global lookup
 bind to the executable's. ELF also binds some references inside their
-own image: a protected definition is in `.dynsym`, so other images'
-lookups can return it, and its own image's references bind to it
-locally; a default-visibility definition's references can bind locally
+own image: an exported protected definition is in `.dynsym`, so other
+images' lookups can return it, and its own image's references bind to
+it locally; a default-visibility definition's references can bind locally
 too, under `-Bsymbolic-functions`. The earlier-image rule is about the
 global lookups only, and `ImagesOK`'s default-visibility condition and
 the machine restriction (*The restriction*, below) exclude the local
@@ -853,11 +861,14 @@ How the statement carries these:
   demotion sees a pair. The pinned gcc-built `libc.so` exports both:
   `readelf --dyn-syms -d` on it lists `_init` and `_fini` in `.dynsym`
   as weak, default-visibility functions at `0x1c916` and `0x1d29f`, and
-  its `DT_INIT` and `DT_FINI` entries are those two addresses. Under that
-  export list both names keep their spelling, so an executable whose
-  foreign `crti.o` defines them and a `libc.so` unit that defines them
-  are refused (`ImagesOK.foreignOne`), a completeness limit
-  (`DynLocalTests.exported_init_refused`). The
+  its `DT_INIT` and `DT_FINI` entries are those two addresses. That
+  fixes the library's spelling only. The refusal needs both images to
+  keep the public spelling: when the executable also exports the names
+  that its foreign `crti.o` defines, and a `libc.so` unit defines them,
+  `ImagesOK.foreignOne` refuses the program, a completeness limit
+  (`DynLocalTests.exported_init_refused`, where both export lists have
+  `_init`). When the executable does not export them, its definitions
+  are qualified (`_init$0`) and `foreignOne` sees distinct names. The
   qualified spelling is one resolution accepts as a symbol
   (`C.ResolveOK.symSpell`), so it is not outside every name an image can
   spell: the premise `DynNamesFresh` refuses an image with a name
@@ -904,9 +915,14 @@ How the statement carries these:
   contract admits: it promises nothing about `dlsym`'s result. Any
   promise that a call returns the same winner as a relocation
   (`C.Linked.ResolvesIn`), or a pointer at all, needs a contract that
-  says so and evidence about the real loader's lookup. `RTLD_DEFAULT`
-  asks for the loader's global symbol lookup, which on the admitted runs
-  (no image loaded by `dlopen`) is the lookup relocations use.
+  says so and evidence about the real loader's lookup. With
+  `RTLD_DEFAULT` musl's `dlsym` searches from the head of the global
+  order (`do_dlsym` calls `find_sym2(head, s, 0, 0)`, `ldso/dynlink.c`).
+  On the admitted runs (no image loaded by `dlopen`) that is the same
+  global search order as the eligible startup relocations of the
+  admitted profile, not the same lookup: relocation also binds a local
+  symbol without a global search, asks a `JUMP_SLOT` for a definition
+  (`need_def`), and can use the large-file spelling fallback.
   `dlsym` with `RTLD_NEXT`, or with a handle from `dlopen`, can return a
   losing definition, which the source does not have. On x86-64 musl's
   `dlsym` is assembly (`src/ldso/x86_64/dlsym.s`) and `dlopen` is the
@@ -959,32 +975,59 @@ How the statement carries these:
   The private-object rule: the startup leaves a listed object private
   unless a block the environment reaches at startup holds a pointer to
   it or the environment owns it (`C.ExportReach`), and a checked unit's
-  pointer to it, passed to the environment, shares it, as C17 requires.
+  pointer to it, passed to the environment, shares it (the model's
+  boundary rule).
   `OnlyLoaderNames` rules out a foreign component other than the
   loader's that names a listed object directly (a mention, an external
   name or a definition); it does not rule out a pointer to the object
   reaching foreign code, at startup through a reached block, or later
   through a checked unit. Being hidden, a listed object is not in
   `libc.so`'s dynamic symbol table, so `dlsym` cannot return it.
-  Ordinary shared writes are separate: the environment may write any
-  object shared with it at any time (`C.EnvOp.write`), a listed object
-  once it is shared included. The loader also writes `__environ`, which
-  is exported: it is an ordinary shared object, which the environment may
-  write at any time. The target lists the same objects (`dynImage`).
-  `OnlyLoaderNames` is checked by the inventory script, which counts as
-  foreign every object without a valid record of a `lean-cc` compile, on
-  the `lean-cc`-built `libc.so` (MUSL-SH-6); it is pending until that
-  build exists. In plain words: before the handoff the loader may write,
-  byte by byte, the listed libc objects, which are hidden libc internals
-  that no foreign code but the loader names directly (checked on the
-  `lean-cc`-built `libc.so`, pending until it exists), and it may write
-  `__environ`, an ordinary shared object. lean-cc's guarantee covers the
-  runs in which those writes are the loader's only writes to storage
-  checked code reads. That the loader hands off once,
+  Ordinary shared writes are separate: while the environment has
+  control, an ordinary environment write (`C.EnvOp.write`) may modify a
+  byte of a live, shared object that has an address, where the object is
+  writable (`C.Mem.SharedAt`, `C.Block.WritableBytes`), a listed object
+  once it is shared included. Sharing does not make a byte writable: a
+  checked unit can share the address of the listed `const`
+  `__libc_version`, and no ordinary write modifies it. (C17 governs the
+  checked accesses: 6.5p7 for the types through which an object is
+  accessed, 6.7.3p6 for modifying a `const` object.) The loader also
+  writes `__environ`, which is exported: it is an ordinary shared object,
+  which an ordinary environment write may modify under the same
+  conditions. The target lists the same objects (`dynImage`). When the
+  list is empty (`dynLoaderObjs`), the startup memory has
+  `Mem.loaderOn` false, the trace has no `.handoff`, and a handoff is the
+  environment's violation, as in any link with no list.
+  The inventory script, which counts as foreign every object without a
+  valid record of a `lean-cc` compile, scans its selected libc, CRT and
+  archive inputs of the `lean-cc`-built `libc.so` (MUSL-SH-6) against the
+  candidate spellings; that scan is pending until the build exists. It
+  does not establish `OnlyLoaderNames` over an arbitrary executable's
+  selected foreign inputs, which the application of the theorem checks
+  (MUSL-SHARED.md, the application's acceptance item). In plain words:
+  before the handoff the loader may write, byte by byte, the listed libc
+  objects, which are hidden libc internals that no foreign code but the
+  loader names directly, and it may write `__environ`, an ordinary
+  shared object. The statement asserts refinement from the modelled
+  loaded state, for the runs in which those writes are the loader's only
+  writes to storage checked code reads. The connection from process
+  entry to that loaded state is owed by the loader's contract and the
+  image checks. That the loader hands off once,
   before it transfers to the executable's entry, writes none of the
   listed objects after it, and leaves the process as the modelled loaded
   state says on everything checked code reads before it, is the loader's
   contract, not a premise.
+* **RELRO.** With per-object foreign components (`DynImage`), a
+  `PT_GNU_RELRO` range that spans several input objects is not
+  represented in the joint link: `Link.link`'s candidates
+  (`Link.Linked.relroCandidates`) drop a range that meets another
+  component's piece. Theorem 2D does not need the modelled RELRO. A
+  checked store reaches only a writable object (a modification of an
+  object defined `const` is undefined, C17 6.7.3p6), and the image
+  check's obligation (MUSL-SH-5, MUSL-SHARED.md's obligations list)
+  refuses a writable extent of a checked unit that overlaps its image's
+  `PT_GNU_RELRO`, so every writable checked object lies outside each
+  image's RELRO. Foreign writes are the environment's.
 * **The modelled footprint and the real run.** The statement has two
   premises on the loaded state: that it is a loaded state of `P` for the
   load interface (`Open.LinkLoaded` with `dynIface`), and that its
@@ -1007,12 +1050,16 @@ How the statement carries these:
 
 /-- One image's inputs: its units with their options, the bases of their
 objects' sections (as `LinkedFrom`'s), its foreign components, and the
-names it exports (`exports`): its dynamic symbol table's definitions that
-the loader's global lookup accepts (`C.Images.exports`), which the
+names it exports (`exports`): the names of its accepted dynamic
+definitions, the definitions in its dynamic symbol table that the
+loader's global lookup accepts (`C.Images.exports`), which the
 linked-image check authenticates against the real image (MUSL-SH-5).
-For `libc.so` that is its `.dynsym`; for the executable, what `ld`
-exports into it (for a PIE, what a shared library on the link line
-refers to, and what `--dynamic-list` or `-rdynamic` asks). A name that
+Those accepted definitions are the authoritative input for both images.
+For `libc.so` they are a subset of its `.dynsym`, which also holds
+undefined entries. For the executable, `ld`'s export mechanisms (a
+shared library on the link line referring to a definition of a PIE,
+`--dynamic-list`, `-rdynamic`) export only definitions eligible for
+export, so they describe the list only through what they produce. A name that
 a unit of the image makes hidden is not exported, whatever the list says
 (`DynImage.exported`). Each foreign component is built from one input
 object of the image, the way the image check's commons evidence
@@ -1020,7 +1067,9 @@ components are, so that its external names (`Link.Component.extSyms`)
 are that object's, which the check authenticates (for `libc.so`, the
 MUSL-SH-5 check; docs/TRUST.md, *A foreign component's external
 names*). The image check's merged foreign component, whose `extSyms`
-are lossy, is not one. -/
+are lossy, is not one. A `PT_GNU_RELRO` range that spans several such
+components is not represented in the joint link (module documentation,
+*RELRO*). -/
 structure DynImage where
   units : List (Opts × Ast.Program)
   bases : List (List Nat)
@@ -1035,9 +1084,11 @@ def DynImage.defines (img : DynImage) (s : String) : Bool :=
 
 /-- Hidden or internal visibility (`STV_HIDDEN`, `STV_INTERNAL`): the
 image's static link keeps the symbol out of its dynamic symbol table.
-A protected symbol is exported: it is in `.dynsym`, and other images'
-lookups can return it, though its own image's references bind to it
-locally (gABI, *Symbol Visibility*). `C.Linked.ImagesOK.shared` refuses
+Protected visibility does not keep a symbol out: an exported protected
+definition is in `.dynsym`, and other images' lookups can return it,
+though its own image's references bind to it locally (gABI, *Symbol
+Visibility*); an export policy can still leave a protected definition
+out of `.dynsym`. `C.Linked.ImagesOK.shared` refuses
 a protected definition of a name both images define. -/
 def hiddenVis (a : Ast.SymbolAttrs) : Bool :=
   a.visibility == some .hidden || a.visibility == some .internalVis
@@ -1239,7 +1290,13 @@ name `libc.so`'s units do not define, or that it exports, is left out:
 the loader's writes to it are not modelled as loader writes. A listed
 object is private unless the startup or a boundary crossing shares it
 (`dynSrc`); `OnlyLoaderNames` asks only that no other foreign component
-name one directly. -/
+name one directly. The list can be empty: a `libc.so` whose units define
+no listed object, or export each one they define
+(`DynLocalTests.local_crt_names` checks `dynLoaderObjs lib = []` for
+one). Then `Mem.loaderOn` is false (`C.InitMem.loaderOn`), the trace has
+no `.handoff` (`C.Mem.EnvOps.handoff` and `Open.Ops.handoff` each ask
+for a nonempty list), and a handoff is the environment's violation
+(`C.Mem.EnvBadOps.handoffBad`), as in any link with no list. -/
 def dynLoaderObjs (lib : DynImage) : List Label :=
   (Link.loaderDataObjs.filter fun s => lib.units.any (fun u => C.definesExt u.2 s) && !lib.exported s).map
     (lib.ren 1)
@@ -1251,9 +1308,13 @@ source's environment operations admit only before the handoff, as an
 integer byte within the object where it is writable. The startup leaves
 a listed object private unless a block the environment reaches there
 holds a pointer to it or the environment owns it (`C.ExportReach`);
-once it is shared, at startup or by a later boundary crossing, the
-environment may also write it as any shared object
-(`C.EnvOp.write`). -/
+once it is shared, at startup or by a later boundary crossing, an
+ordinary environment write (`C.EnvOp.write`) may also modify a byte of
+it while the environment has control, where it is writable, as of any
+live, shared object with an address. With an empty list
+(`dynLoaderObjs`) the startup memory has `Mem.loaderOn` false, the
+trace has no `.handoff`, and a handoff is the environment's violation
+(`C.Mem.EnvBadOps.handoffBad`). -/
 def dynSrc (T : Target) (lib : DynImage) (R : List (Opts × Ast.Program)) : C.Linked :=
   { srcOf T R with loaderObjs := dynLoaderObjs lib }
 
@@ -1262,7 +1323,10 @@ loader's data objects (`dynLoaderObjs`), so that the target's environment
 may write them (`Open.Ops.loaderWrite`, which checks that the label is
 listed and the byte mapped) and hand off (`Open.Ops.handoff`). That a
 loader write comes before the handoff, within the object, where it is
-writable, is the source's to judge (`C.Mem.EnvOps`, `C.Mem.EnvBadOps`). -/
+writable, is the source's to judge (`C.Mem.EnvOps`, `C.Mem.EnvBadOps`).
+With an empty list (`dynLoaderObjs`) the target admits no handoff
+(`Open.Ops.handoff` asks for a nonempty list), as the source's
+`Mem.loaderOn` is then false and a handoff the environment's violation. -/
 def dynImage (lib : DynImage) (P : Link.Linked) (st : Link.Linked.Stack) (F : Open.Iface) : Open.Image :=
   { Open.image P st F with loaderObjs := dynLoaderObjs lib }
 
@@ -1298,8 +1362,12 @@ code, and the source then treats the object as shared. A component names
 `s` when a piece mentions it, when it is one of its external names
 (`Link.Component.extSyms`, its input object's undefined non-local
 symbols; a component is one input object, `DynImage`), or when it
-defines it. The inventory script checks it on the `lean-cc`-built
-`libc.so` (MUSL-SH-6), pending until that build exists. It reads the
+defines it. The inventory script scans its selected libc, CRT and
+archive inputs of the `lean-cc`-built `libc.so` (MUSL-SH-6) against the
+candidate spellings, pending until that build exists. That scan does not
+establish this premise over an arbitrary executable's selected foreign
+inputs, which the application of the theorem checks (MUSL-SHARED.md,
+the application's acceptance item). It reads the
 names as written: a mention by a component of `libc.so` is one of the
 joint name, and a mention by one of the executable's, which does not
 reach `libc.so`'s private object, is refused too. -/

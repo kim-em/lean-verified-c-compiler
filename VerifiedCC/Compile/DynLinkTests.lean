@@ -82,15 +82,29 @@ link of a separate C surrogate of the resolution (the call written to
 the target `t`): the resolved library unit keeps a bodyless entry `t`
 beside the definition, which the intake refuses as a duplicate.
 
-`refused_*`: negative controls. `PreHandoffFree` fails for an
-executable C definition of `__environ` and for a foreign executable
-definition of it; `imageOwnOK` refuses a duplicate strong definition in
-the losing image (the joint link alone accepts it: demotion makes both
-weak) and a common request (`Link.link` gives it no storage); and
-`imagesOKB` refuses, among them, a program failing each of `shared`
-(a protected `f`, `refused_imagesOK_shared`), `crossRef`, `loserOne`,
-`aliasLoser`, `envOne` and `foreignOne`: every clause but `sorted`,
-which `dynImages` meets by construction.
+`refused_*`: negative controls, of three kinds.
+
+* Aggregate checks. `refused_imagesOK_shared` evaluates `imagesOKB`
+  itself to `false` (a protected `f`, failing `shared`).
+  `refused_loser_duplicate` and `refused_common` evaluate
+  `imageOwnOK` and `dynLink` to a refusal on compiled objects (a
+  duplicate strong definition in the losing image, which the joint link
+  alone accepts since demotion makes both weak; a common request, which
+  `Link.link` gives no storage). `refused_prehandoff` decides
+  `PreHandoffFree` to `false` for an executable C definition of
+  `__environ` and for a foreign executable definition of it, on parsed
+  units.
+* Clause-level checks. `refused_imagesOK` and `refused_loser_duplicate`
+  inspect the vector of `ImagesOK`'s clauses (`clauses`) and show one
+  program failing each of `crossRef`, `loserOne`, `aliasLoser`, `envOne`
+  and `foreignOne`; `refused_imagesOK_shared` shows `shared` the same
+  way. Together with the aggregate check that is every clause but
+  `sorted`, which `dynImages` meets by construction. A `false` clause is
+  a refusal of `ImagesOK` (`DynPremiseChecks.imagesOKB_iff`).
+* Parsed-only controls. `refused_prehandoff`, `refused_imagesOK` and
+  `refused_imagesOK_shared` read units that are parsed and not compiled
+  (`unitsOnly`); `refused_loser_duplicate` and `refused_common` compile
+  theirs (`build`).
 `checks_refuse` shows `wfB` and `resolveOKB` refusing a type mismatch
 across the images and a foreign strong definition of a checked strong
 one.

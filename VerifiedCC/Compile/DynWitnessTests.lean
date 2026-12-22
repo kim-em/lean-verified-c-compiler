@@ -38,6 +38,10 @@ inhabited up to that one evaluation. Nothing here is about the
 conclusion's universal clause: not its antecedents (the environment
 conditions, `Open.LinkLoaded` and the footprint), nor what it then
 asserts (a `DynImageStart` state and the refinement, about a trace).
+
+`ldso_exempt` exercises the `ldso` exemption of `OnlyLoaderNames` on a
+variant library whose loader component names a listed object; the
+witness itself is unchanged.
 -/
 
 namespace VerifiedCC.Compile.DynWitnessTests
@@ -150,6 +154,31 @@ theorem extSyms_bounds :
     (Main.dynEnv wExe { wLib with foreign := extOnly "__start_hooks" :: wLib.foreign }).bounds "hooks" = true ∧
       (Main.dynEnv wExe wLib).bounds "hooks" = false := by
   decide +kernel
+
+/-! ## The loader's exemption -/
+
+/-- A variant of the loader component that names the listed `__libc`
+among its external names. -/
+def ldC' : Component := { ldC with extSyms := ["__libc"] }
+
+/-- The library with `ldC'` as its foreign component. -/
+def wLib' : Main.DynImage := { wLib with foreign := [ldC'] }
+
+/-- **The `ldso` exemption is what admits the loader's name**:
+`OnlyLoaderNames` holds with `ldC'` as `ldso` and fails with no `ldso`,
+since `ldC'` names `__libc` in its external names. -/
+theorem ldso_exempt : Main.OnlyLoaderNames wExe wLib' [ldC'] ∧ ¬ Main.OnlyLoaderNames wExe wLib' [] := by
+  refine ⟨?_, ?_⟩
+  · intro c hc hn s _ hm
+    simp only [wExe, wLib', List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+      or_false] at hc
+    rcases hc with rfl | rfl
+    · have : ∀ s ∈ loaderDataObjs, s ∉ stC.mentions ++ stC.extSyms ++ stC.defs.map (·.name) := by
+        decide +kernel
+      exact this s ‹_› hm
+    · exact hn (List.mem_singleton_self _)
+  · intro h
+    exact h ldC' (by simp [wLib']) (by simp) "__libc" (by decide) (by simp [ldC', ldC])
 
 /-! ## A weak tie between a foreign and a checked definition is refused -/
 

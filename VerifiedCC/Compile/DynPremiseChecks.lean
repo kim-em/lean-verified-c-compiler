@@ -33,9 +33,13 @@ evaluation to the propositions is these lemmas.
   `knrProto`'s parameters) are existential over a relation of the units'
   structure tables (`Linked.CompatBy`); `wfB` checks them with the empty
   relation (`Linked.compatBy_none`), which is sound. For declarations
-  naming a structure or union type declared in separate units it may
-  refuse a pair that C17 6.2.7p1 makes compatible, which 6.2.7p2 then
-  allows. `wfB` is not complete in general: a `false` is not a proof
+  naming a structure or union type it may refuse a pair that C17 6.2.7p1
+  makes compatible, which 6.2.7p2 then allows. The limit covers
+  declarations in separate units, two declarations in one unit, and a
+  declaration compared with itself, since the pairwise check includes
+  the self-pair: `struct S { int n; }; struct S *p;` can fail
+  `sameObjType` with one declaration in one unit, and a lone function
+  definition with a `struct S *` parameter can fail `sameFunType`. `wfB` is not complete in general: a `false` is not a proof
   that `WF` fails.
 * `resolveOKB` implies `C.Linked.ResolveOK` (`resolveOKB_sound`) given
   two facts about the link environment that no finite check gives:
@@ -272,8 +276,8 @@ end
 /-- **`C.Linked.WF`'s fields, checked**, by name. Each is the field as
 stated, decided, except: `sameObjType`, `sameFunType` and `knrProto`
 compare types with the empty relation of structure tables
-(`Linked.compatBy_none`), so a shared declaration naming a structure or
-union is refused; `objTypes` reads `DeclUsed`'s existential as the unit
+(`Linked.compatBy_none`), so a declaration naming a structure or union
+can be refused, even one compared with itself; `objTypes` reads `DeclUsed`'s existential as the unit
 at its index; `tlsNoAddr` and `tlsNoRef` ask that no object be
 thread-local at all (the slice refuses `_Thread_local`). -/
 def wfFields (L : Linked) : List (String × Bool) := [

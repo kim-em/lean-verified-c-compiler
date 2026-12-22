@@ -14,10 +14,13 @@ import VerifiedCCSpec.Correctness
 
 The joint link qualifies each image's names that it defines and does not
 export (`Link.qualName`, `Main.DynImage.ren`) on both sides: the units
-(`Main.dynUnits`) and the components (`Main.dynComps`). Three two-image
-programs, each compiled by `compileObj` (the statement's compiler) and
-checked by evaluation (`run_tac`), as `DynLinkTests` does, since the
-kernel cannot evaluate the compiler:
+(`Main.dynUnits`) and the components (`Main.dynComps`). Four two-image
+programs, checked by evaluation (`run_tac`), as `DynLinkTests` does,
+since the kernel cannot evaluate the compiler. Three are compiled by
+`compileObj` (the statement's compiler): `local_crt_names`,
+`exported_interposes` and `hidden_listed_is_local`. One,
+`exported_init_refused`, is parsed and not compiled, and checks
+`ImagesOK`'s clause vector only:
 
 * `local_crt_names`: musl's names, with stand-ins. The executable links
   a foreign `crti` component defining `_init` and `_fini`; the library
@@ -42,9 +45,10 @@ kernel cannot evaluate the compiler:
   qualified though its export list has it, so it does not meet the
   executable's exported definition of the same name.
 
-`loader_objects_own` checks which loader data objects are listed, and
-`refused_fresh` and `refused_inline` that `DynNamesFresh` and
-`DynNoInlineOnly` each fail on their own fixture.
+`loader_objects_own` checks which loader data objects are listed
+(`local_crt_names` checks the empty list), and `refused_fresh`,
+`refused_fresh_extSyms` and `refused_inline` that `DynNamesFresh` and
+`DynNoInlineOnly` each fail on their own parsed fixture.
 
 `DynLinkTests` checks the rest of the premises on its program. The
 helpers here are defined here: `dynLink` mirrors `DynLinkTests.dynLink`,
@@ -364,6 +368,20 @@ theorem refused_fresh : True := by
     -- the control: the same images without the foreign definition are fresh
     let (exe, lib) ← srcImages crtExe "int g(void) { return 3; }" [startC] [] ["main"] ["g"]
     expectEq (decide (Main.DynNamesFresh exe lib)) true
+  trivial
+
+/-- **`DynNamesFresh` fails for a `$` only in a foreign component's
+external names**: the library's foreign component references `a$b`
+(`extSyms := ["a$b"]`) and defines nothing, and no definition of either
+image holds a `$`. So `DynImage.names` reads `extSyms`. The images are
+parsed, not compiled or linked. -/
+theorem refused_fresh_extSyms : True := by
+  run_tac do
+    let extC : Component := { relro := [], foreign := true, pieces := [], defs := [], extSyms := ["a$b"] }
+    let (exe, lib) ← srcImages crtExe "int g(void) { return 3; }" [startC] [extC] ["main"] ["g"]
+    expectEq ((exe.foreign ++ lib.foreign).all fun c => c.defs.all fun d => '$' ∉ d.name.toList) true
+    expectEq (decide (Main.DynNamesFresh exe lib)) false
+    expectEq ((exe.names ++ lib.names).filter fun s => '$' ∈ s.toList).eraseDups ["a$b"]
   trivial
 
 /-- **`DynNoInlineOnly` fails for an inline-only definition** (C17
