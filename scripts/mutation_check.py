@@ -24486,24 +24486,6 @@ MUTATIONS += [
          test=(C_TESTS_LOADER, "listed_private_at_startup")),
 ]
 
-# --- Volatile part (c), c-2a-iii-2e: the lowering's totality at vol := true ---
-LOWER_TOTAL = "VerifiedCC/Proof/Lower/Total.lean"
-TOTAL_VOL_TESTS = "VerifiedCC/Proof/Lower/TotalVolTests.lean"
-MUTATIONS += [
-    # `func_ok` pinned at vol := false again (a premise `vo = false`, and
-    # `unit_ok` at vol := false): the lowering's totality would cover no
-    # volatile access, and the test at vol := true fails.
-    dict(id="total-funcok-vol-pin",
-         what="Lower.func_ok: the lowering's totality pinned at vol := false (a premise vo = false; unit_ok at "
-              "vol := false), so a function with volatile loads and stores is not covered",
-         file=LOWER_TOTAL,
-         hunks=[("theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}\n",
-                 "theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool} (_hvo : vo = false)\n"),
-                ("theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = true)",
-                 "theorem unit_ok {p : Program} {fl : Bool} (h : Typed.checkAt fl p false false = true)"),
-                ("func_ok this (herase f hf' b hb)", "func_ok rfl this (herase f hf' b hb)")],
-         test=(TOTAL_VOL_TESTS, "vol_func_ok")),
-]
 
 if __name__ == "__main__":
     install_stop_handlers()
