@@ -11,7 +11,7 @@ A startup memory `m₀` of the linked source (`C.InitMem`) of the shape
 `StartShape` is a `Bridge.StartMem` of the units after the passes
 (`middles`, whose headers, globals and declarations are the lowered
 units': `middleAt_unit`, `heads_middles`) under the
-layout: the units' symbols are the source's (`syms_eq`), and the startup
+layout: the units' symbols are the source's (`syms_at`), and the startup
 block of each symbol (`C.InitBlock`) is as `Bridge.StartBlock` describes,
 by the lowering (`Lower.unit`: a defined object is a global with an
 initialiser, a used declaration a global or a declaration, a defined

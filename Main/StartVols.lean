@@ -16,8 +16,8 @@ under the pipeline's and the loaded link's premises, distinct symbols of
 the units (`Bridge.symsOf`, at the sizes it gives them) have disjoint
 extents (`Proof.Emit.disjoint_of`), and the
 block's symbol has the block's size
-among the units' symbols (`startSize_of`; a string literal's,
-`lit_symsOf`), so the block is `g`'s object (a literal's symbol is no
+among the units' symbols (`startSize_at`; a string literal's,
+`lit_symsOf_at`), so the block is `g`'s object (a literal's symbol is no
 global's, `lit_ne_symOf`). Every byte of its startup block is then
 volatile (`volHit_initBlock`, `Block.VolBits`): the block has the type of
 a complete declaration of the symbol (the definition's, or for an object

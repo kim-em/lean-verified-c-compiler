@@ -9,14 +9,13 @@ import VerifiedCCSpec.Correctness
 
 The statements bind the interface of the linked source the link resolves
 (`Open.ifaceOf (srcAt T units foreign)`), `ifaceAt`, which the
-composition's statements (`Chain.refines'`) read. The startup memory and
-the interface facts (`Chain.bridge_init`, `iface_lower`, `vols_in`) still
-read the interface of the units as elaborated, `ifaceOfSrc` (of
-`srcOf`); for units with no common definition, which is every unit the
-compiler admits today, the two are equal (`Main.srcAt_eq_srcOf`,
-`Main.srcAt_of_pipeline`; issue #1077's stage 4c-2c removes that use).
-The names say which source each reads, so neither is mistaken for the
-other when a foreign list overrides a definition.
+composition's statements (`Chain.refines'`), the startup memory and the
+interface facts (`Chain.bridge_init`, `iface_lower`, `vols_in`) all read.
+`ifaceOfSrc` is the interface of the units as elaborated (of `srcOf`);
+for units with no common definition the two are equal
+(`Main.srcAt_eq_srcOf`). The names say which source each reads, so
+neither is mistaken for the other when a foreign list overrides a
+definition.
 -/
 
 namespace VerifiedCC.Main

@@ -486,16 +486,8 @@ theorem linkOut_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.
   Proof.Emit.linkOut_of_linkWith hl (Proof.Emit.oursStrong_compsOf (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hf)
 
 /-- **The functions' symbols of the units after the passes are distinct**
-(`Bridge.FuncSymsUnique`, from `C.Linked.WF.oneDef`:
-`Proof.Lower.funcSymsUnique`). -/
-theorem funcSymsUnique_of_pipeline {units : List (Opts × Ast.Program)} {lcs objs}
-    (hp : Pipeline units lcs objs) (hwf : (srcOf .x86_64_linux units).WF) :
-    Bridge.FuncSymsUnique (middles (units.map (·.1)) lcs) := by
-  have h : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  exact funcSymsUnique_middles (Proof.Lower.funcSymsUnique h hwf)
-
-/-- As `funcSymsUnique_of_pipeline`, from the well-formedness of the
-source the link resolves (`srcAt`): its units' function definitions are
+(`Bridge.FuncSymsUnique`), from the well-formedness of the source the
+link resolves (`srcAt`, `C.Linked.WF.oneDef`): its units' function definitions are
 the units' (the commons' rewrites change only globals,
 `Proof.Lower.defSyms_srcAt`). -/
 theorem funcSymsUnique_at {units : List (Opts × Ast.Program)} {foreign : List Link.Component} {lcs objs}
@@ -742,7 +734,7 @@ volatile part that the lowering admitted, of its type's size, which
 is the lowered global's (`Proof.Iface.volsOf_mem`), and each
 range is its extent at its label's linked address, which is the
 address the layout gives the global's symbol (`volEntry_of`).
-`vols_correspond` needs the startup blocks' sizes (`startSize_of`),
+`vols_correspond` needs the startup blocks' sizes (`startSize_at`),
 hence its later module. The lowering still
 refuses a volatile object of static storage duration
 (`Proof.Iface.global_noVol`); the gate that lifts that (volatile part
