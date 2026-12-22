@@ -469,7 +469,7 @@ theorem exec_callN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : 
       obtain ⟨-, he⟩ := hk.call_pos hv hp hd
       exact absurd he hrd
     have hpre : PreOK L E log k a m := by
-      intro _ _ _ _ _ kids _ _ _ _ _ _ _ _ _ _ hp hvs
+      intro _ _ _ _ _ kids _ _ _ _ _ _ _ _ _ _ _ hp hvs
       exact absurd (hk.call_pos hv hp (valsOf_done hvs)).2 hrd
     have hcls := fun {l s} (hs : Step L E log (.expr k c kk a stk m) l s) =>
       step_callsP hpre hx.plug hx.plugRet hnc hk.done hc hcs hs
