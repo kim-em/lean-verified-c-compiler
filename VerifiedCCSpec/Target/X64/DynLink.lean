@@ -38,6 +38,13 @@ def demoteLosers (img : Nat → Nat) (cs : List Component) : List Component :=
           { d with weak := true }
         else d }
 
+/-- **The components of loaded object `i`**: every piece of `cs` marked
+as of object `i` (`Piece.image`), so that the link checks each object's
+layout on its own (`Linked.wfErrors`, `Linked.imageErrors`) and gives
+each its own code range (`Linked.toImage`). -/
+def inImage (i : Nat) (cs : List Component) : List Component :=
+  cs.map fun c => { c with pieces := c.pieces.map fun p => { p with image := i } }
+
 /-- **One image's own link binds each name once**: among the components
 of one image, at most one strong definition of each name, and no common
 request of a name that another component of the image defines. The

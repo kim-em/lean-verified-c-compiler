@@ -886,9 +886,11 @@ compiles by `compile`; the objects are placed at their images' bases;
 each image's own components bind each name once (`Link.imageOwnOK`) and
 no common request meets a definition in the other image
 (`Link.noCommonAcross`); and the executable's objects, its foreign components, `libc.so`'s
-objects and its foreign components, in that order, with each losing
-definition demoted (`Link.demoteLosers`), link as an executable
-(`Link.link`) into `P`, the process. -/
+objects and its foreign components, in that order, each image's pieces
+marked as of its loaded object (`Link.inImage`: the executable `0`,
+`libc.so` `1`), with each losing definition demoted
+(`Link.demoteLosers`), link as an executable (`Link.link`) into `P`, the
+process. -/
 def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P : Link.Linked) : Prop :=
   ∃ objsE objsL, exe.units.mapM (fun u => compile u.1 u.2) = .ok objsE ∧
     lib.units.mapM (fun u => compile u.1 u.2) = .ok objsL ∧
@@ -899,7 +901,8 @@ def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P 
     Link.noCommonAcross (placedComps objsE exe.bases ++ exe.foreign)
       (placedComps objsL lib.bases ++ lib.foreign) = true ∧
     Link.link (Link.demoteLosers (dynCompImage exe)
-      (placedComps objsE exe.bases ++ exe.foreign ++ placedComps objsL lib.bases ++ lib.foreign)) envRet .exe = .ok P
+      (Link.inImage 0 (placedComps objsE exe.bases ++ exe.foreign) ++
+        Link.inImage 1 (placedComps objsL lib.bases ++ lib.foreign))) envRet .exe = .ok P
 
 /-- The resolved units `L'` with the options of `units`. -/
 def resUnits (units : List (Opts × Ast.Program)) (L' : C.Linked) : List (Opts × Ast.Program) :=
