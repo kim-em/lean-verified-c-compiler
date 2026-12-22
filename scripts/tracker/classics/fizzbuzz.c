@@ -10,7 +10,12 @@
  */
 #include <stdio.h>
 
-#define LIMIT 100
+/* bench/run.py's bench-sized build sets FIZZBUZZ_LIMIT (docs/BENCHMARKS.md,
+   *Classics*); without it, this is the tracker's program. */
+#ifndef FIZZBUZZ_LIMIT
+#define FIZZBUZZ_LIMIT 100
+#endif
+#define LIMIT FIZZBUZZ_LIMIT
 
 static const char *const words[] = { "FizzBuzz", "Fizz", "Buzz" };
 
