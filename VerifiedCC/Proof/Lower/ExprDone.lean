@@ -175,8 +175,8 @@ theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c
 
 /-- **A ready condition**: `if` branches as C does; the test of `while`,
 `do` or `for` branches and C waits, decided (`DecRAt`). -/
-theorem ready_step {vo : Bool} {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr (.val v fp) c k a stk m))
+theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X)
     (hns : NoStutter S K) (hr : Ready (a'.ctx us) a'.temps m v cv) (hc : CondRAt fl r n cc cv n₁) (hcond : IsCond c)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -279,8 +279,8 @@ theorem ready_step {vo : Bool} {i S K a' stk' m' v fp c k a stk m l t' P X r n c
 /-- **A decided loop condition**: when true, into the body's `block`
 (`while`, `for`) or the loop restarted (`do`, its body next); out of the loop by `exit 0`
 when false. C takes the loop's step on its value. -/
-theorem dec_step {vo : Bool} {i S K a' stk' m' v fp c k a stk m l t' P X t}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr (.val v fp) c k a stk m))
+theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X)
     (hns : NoStutter S K) (ht : C.truth m v = some t) (hd : DecRAt fl X c k t (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by

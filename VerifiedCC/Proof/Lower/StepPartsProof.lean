@@ -78,9 +78,9 @@ theorem done_step (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m l t'
 theorem stepPartsAt (fl : Bool) : StepPartsAt fl where
   done := fun hS => fun hx hinv hnc hns hmr hf hst => done_step hS hx hinv hnc hns hmr hf hst
   dec := fun _ => fun hx hinv _ hns he ht hd hst => by
-    subst he; exact .inl (dec_step hx hinv hns ht hd hst)
+    subst he; exact .inl (dec_step hx hns ht hd hst)
   ready := fun _ => fun hx hinv _ hns he hr hc hcond hf hst => by
-    subst he; exact .inl (ready_step hx hinv hns hr hc hcond hf hst)
+    subst he; exact .inl (ready_step hx hns hr hc hcond hf hst)
   cond := cond_headsAt
   ptrConv := ptrConv_headsAt
   ovf := ovf_headsAt

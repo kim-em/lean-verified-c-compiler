@@ -16,7 +16,7 @@ returned value (`RetVal`). It holds when the expression starts
 invariant (`TypedC`) while `e` is unevaluated, gives `RetR` of the
 lowered `e` and the lowered function's result type, by the result type
 of a lowered expression (`lowR_valOk`, `LowRTy.lean`) and of a lowered
-function type (`sigOf?_ret`). With the floats slice, `Typed` asks `e`
+function type (`sigOf?_retAt`). With the floats slice, `Typed` asks `e`
 for the function's slice or floating type (`sameVal`), and the result
 type is that of `lowR_valOkT` and `sigOf?_ret_of`.
 

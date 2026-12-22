@@ -50,7 +50,7 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
   - `Lower/InitString.lean`: `stmtFacts_stmt_of_call`.
   - `Lower/InitZero.lean`: `zrun_cstar`.
   - `Lower/InvStep.lean`: `objPos_step`, `InvAt.cstep`, `InvAt.star`.
-  - `Lower/LowRTy.lean`: `sigOf?_ret`, `lowR_valOk`, `lowR_valOkT`.
+  - `Lower/LowRTy.lean`: `lowR_valOk`, `lowR_valOkT`.
   - `Lower/MatchTests.lean`: 5 examples.
   - `Lower/Rel.lean`: `RelAt`, `MatchedAt`, `RelAt.step`.
   - `Lower/SimCall.lean`: `call_reach`.
@@ -58,7 +58,6 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
   - `Lower/SimRet.lean`: `retInternal_step`, `retOut_step`, `ret_step`.
   - `Lower/SimStmtCtl.lean`: `StmtIHAt`, `StmtIHAt.via`, `null_run`.
   - `Lower/SimStmtExpr.lean`: `CallHAt`, `expr_dispatch`, `start_stay`, `expr_run`, `ite_run`, `retSome_run`, `switch_run`, `while_run`, `forTest_run`, `null_ahead`.
-  - `Lower/SimStmtGoto.lean`: `goto_run`.
   - `Lower/SimStmtInit.lean`: `init_run`, `initNil_init`, `initStore_init`.
   - `Lower/SimStmtMain.lean`: `ZeroRunHAt`, `ZeroHAt`, `StmtIHAt.via_any`, `init_case`, `init_any_run`, `stmtExpr_run`, `stmtFacts_stmt`.
   - `Lower/StepParts.lean`: `HeadStepsAt`, `StepPartsAt`, `MidStepAt`.

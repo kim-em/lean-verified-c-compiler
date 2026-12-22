@@ -104,7 +104,7 @@ theorem vState_volStep_det {ev : C.Event} {r' : C.RExpr} {m' : C.Mem}
   cases h with
   | load _ hacc hlv _ hr hvv =>
     cases hacc
-    have key : ∀ {b off m₁ v}, (mem 8 seven vI2).LoadV (.int 4 true) 4 (.blk 0 4) b off m₁ v →
+    have key : ∀ {b off m₁ v}, (mem 8 seven vI2).LoadV (.int 4 true) 4 (.blk 0 4 .whole) b off m₁ v →
         b = 0 ∧ off = 4 ∧ m₁ = mem 8 seven vI2 ∧ v = .int 7 := fun hlv => by
       cases hlv with
       | wide _ hl₁ _ hp _ =>
@@ -123,7 +123,7 @@ theorem vState_volStep_det {ev : C.Event} {r' : C.RExpr} {m' : C.Mem}
           cases hres
           simp only [mem, ↓reduceIte, Option.some.injEq] at hb
           subst hb
-          have hd' : C.Mem.Decode ((mem 8 seven vI2).commit (.blk 0 4) true) (.int 4 true)
+          have hd' : C.Mem.Decode ((mem 8 seven vI2).commit (.blk 0 4 .whole) true) (.int 4 true)
               (([7, 0, 0, 0] : List (BitVec 8)).map .int) _ _ := hd
           cases hd' with
           | int he hi =>
@@ -153,7 +153,7 @@ So the step progress gives is `Step.vol`: no silent step (`Red`, or one
 to undefined behaviour) applies. -/
 
 /-- The redexes of `vload`: itself, or its operand. -/
-theorem plug_vload {r r' e' : C.RExpr} (h : C.Plug vload r r' e') : r = vload ∨ r = .loc (.blk 0 4) [] := by
+theorem plug_vload {r r' e' : C.RExpr} (h : C.Plug vload r r' e') : r = vload ∨ r = .loc (.blk 0 4 .whole) [] := by
   generalize hv : vload = e at h
   cases h with
   | here => subst hv; exact .inl rfl
@@ -175,13 +175,13 @@ theorem plug_vload_self {r' e' : C.RExpr} (h : C.Plug vload vload r' e') : e' = 
     simp only [vload, C.RExpr.op.injEq] at hv; obtain ⟨-, -, rfl⟩ := hv
     rcases i with _ | i
     · simp only [List.getElem?_cons_zero, Option.some.injEq] at hk; subst hk
-      generalize hl : C.RExpr.loc (.blk 0 4) [] = k at hp
+      generalize hl : C.RExpr.loc (.blk 0 4 .whole) [] = k at hp
       cases hp <;> cases hl
     · simp at hk
   | seqd => cases hv
   | pend => cases hv
 
-theorem plugRet_vload {r r' e' : C.RExpr} (h : C.PlugRet vload r r' e') : r = vload ∨ r = .loc (.blk 0 4) [] := by
+theorem plugRet_vload {r r' e' : C.RExpr} (h : C.PlugRet vload r r' e') : r = vload ∨ r = .loc (.blk 0 4 .whole) [] := by
   generalize hv : vload = e at h
   cases h with
   | here => subst hv; exact .inl rfl
@@ -193,7 +193,7 @@ theorem plugRet_vload {r r' e' : C.RExpr} (h : C.PlugRet vload r r' e') : r = vl
   | seqd => cases hv
   | pend => cases hv
 
-theorem plug2_vload {r a ea b eb : C.RExpr} (h : C.Plug2 vload r a ea b eb) : r = vload ∨ r = .loc (.blk 0 4) [] := by
+theorem plug2_vload {r a ea b eb : C.RExpr} (h : C.Plug2 vload r a ea b eb) : r = vload ∨ r = .loc (.blk 0 4 .whole) [] := by
   generalize hv : vload = e at h
   cases h with
   | here => subst hv; exact .inl rfl
@@ -222,11 +222,11 @@ theorem revealMore7 {m₁ : C.Mem} (h : (mem 8 seven vI2).RevealMore m₁) : m�
   | dead hr _ ih =>
     subst hm
     cases hr with
-    | @known b _ _ _ hb hal =>
+    | @known b _ _ _ _ hb hal =>
       by_cases h0 : b = 0
       · subst h0; simp [mem, blk] at hb; subst hb; cases hal
       · simp [mem, h0] at hb
-    | @fresh b _ _ _ hb hal =>
+    | @fresh b _ _ _ _ hb hal =>
       by_cases h0 : b = 0
       · subst h0; simp [mem, blk] at hb; subst hb; cases hal
       · simp [mem, h0] at hb
@@ -293,8 +293,8 @@ theorem vState_step_read (E : C.EnvSpec) (log : List C.Event) {l : Option C.Even
       | volObj ha hv _ =>
         simp only [C.accessed, vload, lv, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha
         revert hv; decide
-    · have hu := ‹C.RedUB _ (.loc (.blk 0 4) []) _›
-      generalize hl : C.RExpr.loc (.blk 0 4) [] = r at hu
+    · have hu := ‹C.RedUB _ (.loc (.blk 0 4 .whole) []) _›
+      generalize hl : C.RExpr.loc (.blk 0 4 .whole) [] = r at hu
       cases hu <;> first
         | (cases hl; done)
         | (subst hl; exact absurd ‹C.RedInSlice _ (.loc _ _)› (by simp [C.RedInSlice]))

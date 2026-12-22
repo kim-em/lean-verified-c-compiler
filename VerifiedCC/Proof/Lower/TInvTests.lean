@@ -217,4 +217,16 @@ example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : 
   have h2 : volParam.var.type.quals.volatile = false := h.2
   revert h2; decide
 
+/-- `volatile double _Complex`. -/
+def vcplxTy : QualType := .mk (.complex .double) { volatile := true } none
+
+/-- The initialisation context of a `volatile double _Complex` object is
+not good at `vol := true`, though the type has an access: the guard
+`¬ IsCplx` refuses it (no `Step.initVol` event for a complex value). -/
+example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : C.Act} {B : List String}
+    {b : C.BlockId} {off : Nat} :
+    (C.accessOf L.target vcplxTy).isSome = true ∧ ¬ Progress.GoodCAt false true L P a B (.init b off vcplxTy) := by
+  refine ⟨by rw [hT]; decide, fun h => ?_⟩
+  exact h.2 rfl (by rw [hT]; simp only [vcplxTy, QualType.ty, C.IsCplx]; decide)
+
 end VerifiedCC.Proof.Lower.TInvTests
