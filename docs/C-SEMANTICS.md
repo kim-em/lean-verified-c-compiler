@@ -215,7 +215,8 @@ predicate (`InSlice`, `VerifiedCCSpec/Frontend/Slice.lean`, part of
 for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
-initialiser), pointers to variadic or unprototyped function types, a pointer-to-integer conversion
+initialiser), pointers to unprototyped function types (to variadic ones
+until fn-ptr F3d), a pointer-to-integer conversion
 retained in a static initializer (the other conversions between object
 pointers and integers, C17 6.3.2.3p5-6, are in since #440 PR 3b, *Lifted
 by #440 PR 3b*; those of a function pointer are fn-ptr F5's) and
@@ -307,10 +308,13 @@ this implementation, not of C:
   127 arguments in one call; a foreign function with
   more than six fixed INTEGER parameters is still refused by the link's arity
   check, and one with more than eight SSE ones by the image check's
-  `sseProblems`, docs/design/ABI-MATCH.md; a direct call of a variadic function, which may pass more than its
+  `sseProblems`, docs/design/ABI-MATCH.md; a call of a variadic function, direct or, since fn-ptr F3d, through a
+  pointer, which may pass more than its
   type's parameters, is bounded to 22 INTEGER arguments, six in registers
   and 16 on the stack, and eight SSE ones, by the slice check,
-  `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or
+  `Slice.checkVaArgs`, and `Typed.callArity`; through a pointer its named
+  parameters are also bounded to 22 in all and eight SSE ones,
+  `Slice.checkCallee`, `Typed.calleeCompat`), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space
@@ -337,7 +341,8 @@ array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRU
 (`va_start`, `va_arg`, `va_copy`, `va_end`; the semantics has their
 rules: *Variadic functions*; variadic definitions are in the slice since
 varargs-defs PR 1a, and direct calls of
-variadic functions are in the slice, with at most 22 arguments of class
+variadic functions are in the slice, and since fn-ptr F3d calls through
+pointers to them, with at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart, the SSE ones named
 parameters and, since #868, `double` trailing arguments, `slice.call`,
 `Typed.callArity`), volatile objects in the intake
@@ -1705,7 +1710,9 @@ any redex of the slice with no step is (*Redex rules and undefined
 behaviour*). `__builtin_expect(e, c)` (the value of `e`, converted to
 `long`), `__builtin_constant_p(e)` and `offsetof` (`__builtin_offsetof`)
 never reach the semantics: the frontend elaborates them to a conversion
-and to constants. GCC's manual guarantees only that `__builtin_trap()`
+and to constants (or a `__builtin_expect` that keeps a side effect of
+an operand to a statement expression, which the slice refuses, #358).
+GCC's manual guarantees only that `__builtin_trap()`
 makes the program terminate abnormally (it may also call `abort`, and the
 instruction it uses is GCC's choice). The `ud2` and the resulting `SIGILL`
 are not part of that guarantee: `ud2` is lean-cc's x86-64 lowering, and
@@ -2242,9 +2249,14 @@ or from the width of its bit-field. Nothing is stored.
 **Builtins that the frontend resolves or refuses** (checked against the
 pinned frontend in `SemTestsBuiltins2.lean`, `frontend_*`):
 
-- `__builtin_expect(e, c)` is `e` converted to `long`. `e` is evaluated,
-  and the hint `c` is not part of the program. The conversion keeps no sequencing
-  boundary for `e`. *Less defined than GCC's builtins read as callees
+- `__builtin_expect(e, c)` with no side effect in `e` or `c` is `e`
+  converted to `long`. `e` is evaluated, and the hint `c` is not part of
+  the program. The conversion keeps no sequencing boundary for `e`. With
+  a side effect in an operand the call is a statement expression,
+  refused (`slice.expr`), or the frontend refuses it, unless `e` is an
+  integer constant expression, which the call then is, the hint dropped
+  as GCC drops it (*`__builtin_expect`'s erased call boundary and
+  dropped hint*). *Less defined than GCC's builtins read as callees
   (C17 6.5.2.2p10, 6.5.16p3): not yet kept out* (*The decision-72
   refusals*, *Not yet kept out*; issue #358).
 - `__builtin_constant_p(e)` is an integer constant: 1 for an operand the
@@ -2484,7 +2496,7 @@ expression or on a path from its root through successive comma
 operands and casts to `void`, as in `(0, (void)(x = y));`, where
 a comma whose right operand is a structure assignment has the structure's type (6.5.17p2) and is refused by its type, `slice.type`, so `(0, x = y);` and `(void)(0, x = y);` are refused; its
 operands holding no store, call (whatever its body does), builtin (even
-a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.aggPlaced`), of a
+a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and one with a store in its hint is a statement expression, refused, #358): `Slice.aggPlaced`), of a
 structure of the slice (`Slice.compOk`) of 1 to 4096 bytes with no
 padding byte whose members, at any depth, are only of integer, pointer,
 `float` and `double` (since #949), array (of a nonzero length) or such structure types, none a bit-field or
@@ -14670,8 +14682,9 @@ over-approximation, and refuses more than the programs it is for:
   whatever it does: `a[zero()] = a[0]` is refused too) or a `volatile`
   read (`Slice.ExprNode.noEffect`, a check on elaborated AST nodes:
   `__builtin_expect` and `__builtin_constant_p` are elaborated away
-  before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a
-  store in a dropped hint argument is lost, #358). Its whole store and read cover
+  before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and
+  one with a store in its hint is a statement expression, refused,
+  #358). Its whole store and read cover
   every byte of the structure; the semantics finds the store in
   conflict with an unsequenced access to any of them and the read with
   an unsequenced write to any of them, also through a pointer to
@@ -15856,18 +15869,31 @@ profile refusal):
   `witness_call` pin it.
 
 * *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
-  The frontend elaborates `__builtin_expect(e, c)` to `e` converted to
-  `long`, and to `e` itself when `e` is a `long`, so the sequencing
-  boundary the profile's reading of GCC's builtins as callees gives it
-  (as for `x = __builtin_popcount(x++)`, whose node survives) is erased
-  before intake. `int x = 1; int f(void) { x = __builtin_expect(x++,
-  1L); return x; }` is admitted and undefined here (the increment's
-  write is unsettled at the store, `WriteClash`), where under that
-  reading the increment precedes the builtin's result (6.5.2.2p10) and
-  the store takes the old value (6.5.16p3): GCC 11.5 returns 1. The
-  elaborated form cannot be told apart from `x = x++`, so no refusal of
-  the slice can keep it out alone; the fix is a node or a profile
-  refusal in the frontend. Of the builtins the frontend resolves itself
+  The frontend elaborates `__builtin_expect(e, c)` whose operands have
+  no side effect to `e` converted to `long`, and to `e` itself when `e`
+  is a `long`, so the sequencing boundary the profile's reading of GCC's
+  builtins as callees gives it (as for `x = __builtin_popcount(x++)`,
+  whose node survives) is erased before intake. One with a side effect
+  keeps it (lean-c-frontend#400): where GCC does not fold `e` to a
+  constant, the frontend keeps GCC's evaluation, the hint `c` (if it has
+  a side effect) and then `e`, with a call's sequence points, as a
+  statement expression, which the slice refuses (`slice.expr`;
+  tests/intake/reject/expect-sequenced.c, expect-hint.c); where GCC may
+  fold `e` and then drop a hint with a side effect, the frontend refuses
+  the call (`unsupported.builtin-expect`, expect-hint-fold.c); and it
+  drops a hint only where that loses nothing GCC keeps: one with no
+  side effect, or one beside an integer constant expression, which GCC
+  drops too. So `int x = 1; int f(void) { x =
+  __builtin_expect(x++, 1L); return x; }`, where under that reading the
+  increment precedes the builtin's result (6.5.2.2p10) and the store
+  takes the old value (6.5.16p3, GCC 11.5 returns 1), is refused, as is
+  a store in the hint (`__builtin_expect(v, (hint = 1, 1L))`), on the
+  source path and on the frozen path alike (a frozen AST produced by
+  the current pin keeps the statement expression). A frozen AST from an
+  earlier frontend revision that erased the boundary and dropped the
+  hint, which frozen intake still accepts (refusing it is #1395), stays
+  under this entry's *Not yet kept out*, as the case with no side
+  effect in either operand does. Of the builtins the frontend resolves itself
   it is the only one lowered to an evaluated operand:
   `__builtin_expect_with_probability` and `__builtin_assume_aligned`
   are rejected by the frontend (`unsupported.builtin`),
@@ -15876,60 +15902,54 @@ profile refusal):
   are refused (`slice.builtin`; one in a constant expression is folded,
   *Object sizes, overflow predicates and the checking functions*),
   `__builtin_constant_p` does not evaluate its operand, and the
-  `__builtin___*_chk` forms are calls. The lost boundary matters also
-  when neither operand has a side effect: in `x += (x = 1,
+  `__builtin___*_chk` forms are calls. What is admitted is the erased
+  boundary with neither operand having a side effect: in `x += (x = 1,
   __builtin_expect(2L, 2L))` the write `x = 1` is not settled as a
   call's preceding writes are, so it conflicts with the compound's read
   (`CompoundNoConflict`), where under that reading it precedes it (GCC
-  11.5 stores 3). And the hint is dropped: GCC evaluates `c`
-  (`__builtin_expect(v, (hint = 1, 1L))` stores to `hint`), the
-  frontend keeps only `e`, so every execution here omits that store.
-  The structure assignment placement check (`Slice.checkAggPlaced`)
-  sees the elaborated form too, so `a[__builtin_expect(i, 0)] = a[0]`
-  is admitted (the builtin's node, which it would refuse, is gone), and
-  `a[__builtin_expect(i, (hint = 1, 0L))] = a[0]` loses the store to
-  `hint` in the same way.
+  11.5 stores 3, as lean-cc's code does). The elaborated form cannot be
+  told apart from `x += (x = 1, 2L)`, so no refusal of the slice can
+  keep it out alone; the fix is a node or a profile refusal in the
+  frontend. The structure assignment placement check
+  (`Slice.checkAggPlaced`) sees the elaborated form too, so
+  `a[__builtin_expect(i, 0)] = a[0]` is admitted (the builtin's node,
+  which it would refuse, is gone); `a[__builtin_expect(i, (hint = 1,
+  0L))] = a[0]` is the statement expression's refusal.
   The pairwise `slice.call-order` check (issue #786) reaches this entry
   too: it reads the lowered expression, so the erased boundary is no
   call that may separate a pair, and a pair whose only other call
   cannot separate it passes the pairwise check (the full expression may
   still meet the cap or another refusal). With `long x = 1` and side
-  effect free `id` and `noop`, `id(x = __builtin_expect(x++, 1L))`, `x
-  = (noop(), __builtin_expect(x++, 1L))`, `id(x += (x = 1,
-  __builtin_expect(2L, 2L)))`, `x += (noop(), x = 1,
-  __builtin_expect(2L, 2L))` and, with `int a[2]`,
-  `id(a[__builtin_expect(a[0] = 1, 1L) - 1]++)` are admitted and
-  undefined here, as `x = __builtin_expect(x++, 1L)` is; and a call in
-  the dropped hint, as in `id((x = 1) + (__builtin_expect(k, (mark(),
-  1L)) && ready && x))`, is lost with it, so the pair it could separate
-  in GCC is not refused. The frontend fix covers these too.
-  Milestone 9 adds three routes into this entry (coordinator ruling, 20
-  Dec; docs/design/VLA.md section 3.4), each with a pinning test in the
-  PR that admits it. The stages below are the ordinary source path's.
-  A frozen AST from a producer run without the driver's profile leaves
-  no trace of a dropped hint, so the frozen path reaches the bound
-  setter's route already, and the `alloca` route from 7b, when the VLA
-  it sits beside is admitted; 7b pins both frozen outcomes. The fix must cover the erased boundary and the
-  dropped hint, VLA routes included.
-  - *A VLA element through the erased boundary* (7b): `int a[n]; a[0] =
-    1; a[0] = __builtin_expect(a[0]++, 1L); return a[0];` is undefined
-    here (the elaborated expression, after stripping its value
-    conversions to and from `long`, is `a[0] = a[0]++`, 6.5p2), where GCC 11.5
+  effect free `noop` and `id`, `id(x += (x = 1, __builtin_expect(2L,
+  2L)))` and `x += (noop(), x = 1, __builtin_expect(2L, 2L))` are
+  admitted and undefined here, as `x += (x = 1, __builtin_expect(2L,
+  2L))` is; the spellings with a side effect in an operand,
+  `id(x = __builtin_expect(x++, 1L))`, `x = (noop(),
+  __builtin_expect(x++, 1L))`, `id(a[__builtin_expect(a[0] = 1, 1L) -
+  1]++)` and a call in the hint, as in `id((x = 1) +
+  (__builtin_expect(k, (mark(), 1L)) && ready && x))`, are statement
+  expressions, refused. The frontend fix covers the admitted ones too.
+  Milestone 9's three routes into this entry (docs/design/VLA.md
+  section 3.4; ledger 188 E a) each have a side effect in an
+  operand, so each is refused, on the frozen path (a frozen AST
+  produced by the current pin) by `slice.expr` at the builtin
+  (tests/driver/frozen-ast.sh; the bound setter's by it alone, the other two also by `slice.vla` until 7b), and on the
+  ordinary source path by the profile's `vla` class (and `alloca`)
+  until 7b and 7c lift them, then by `slice.expr`:
+  - *A VLA element through the erased boundary*: `int a[n]; a[0] = 1;
+    a[0] = __builtin_expect(a[0]++, 1L); return a[0];`, where GCC 11.5
     returns 1 (6.5.2.2p10, 6.5.16p3).
-  - *A VLA bound setter in a dropped hint* (7b; frozen, already): in `int n = 1;
+  - *A VLA bound setter in a dropped hint*: in `int n = 1;
     (void)__builtin_expect(x, ((void)sizeof(int[n++]), 1L)); return
     n;` GCC evaluates the hint and its bound (6.5.3.4p2, 6.7.6.2p5) and
-    returns 2; here the hint and its setter are dropped, and the result
-    is 1.
-  - *An `alloca` in a dropped hint while a VLA is live* (7c; frozen,
-    7b): in
+    returns 2; the frontend keeps the hint.
+  - *An `alloca` in a dropped hint while a VLA is live*: in
     `(void)__builtin_expect(x, (use(__builtin_alloca(8)), 0L));` inside
-    a VLA's scope, GCC runs both calls; the frontend leaves no node, so
-    neither the model nor the compiled code allocates or calls `use`.
-    The model and the compiled code agree, so this is a refusal gap of
-    the mixed-lifetime rule (`slice.vla-alloca`, which works on the
-    AST), not a run-time divergence between them; the divergence from
-    GCC is this entry's dropped hint.
+    a VLA's scope GCC runs both calls; the frontend keeps the hint, and
+    its `alloca` with it, in the AST the mixed-lifetime rule
+    (`slice.vla-alloca`) reads.
+  A fix of the erased boundary must keep these refused or give them
+  GCC's results.
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
