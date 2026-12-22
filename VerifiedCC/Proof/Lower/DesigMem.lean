@@ -325,11 +325,11 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | memcpy _ _ _ _ hb =>
     exact ((commit _ _ _).trans (commit _ _ _)).trans (setBytes (by rw [commit_blocks, commit_blocks]; exact hb) _ _)
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact (loadV hl).trans ((conv hc₁).trans ((conv hc₂).trans (store hs)))
-  | ptrCompound _ _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
+  | ptrCompound _ _ _ hl _ hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans (store hs))
   | incDec _ _ _ _ _ hl _ hs _ => exact (loadV hl).trans (store hs)
-  | ptrIncDec _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
-  | vmPtrCompound _ _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
-  | vmPtrIncDec _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
+  | ptrIncDec _ _ hl _ hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans (store hs))
+  | vmPtrCompound _ _ _ hl _ hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans (store hs))
+  | vmPtrIncDec _ _ hl _ hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans (store hs))
   | vlaBoundL _ _ _ _ _ _ hi => exact initialise hi
   | litStartAgg _ _ _ _ _ _ hb => exact setBytes hb _ _
   | litZero _ _ _ _ _ _ hb => exact setBytes hb _ _
@@ -373,6 +373,20 @@ theorem rstar {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem} (h : CS
   | step hs _ ih =>
     obtain ⟨_, _, _, _, hr⟩ := hs
     exact (red hr).trans ih
+
+/-- The ABI value of a volatile access's event reveals at most a pointer's
+block (`VolAbi.ptr`). -/
+theorem volAbi {T : Target} {m m' : C.Mem} {t v av} (h : C.VolAbi T m t v m' av) : TyKeep m m' := by
+  cases h with
+  | ptr _ hr _ => exact revealPtr hr
+  | _ => exact refl _
+
+/-- A volatile load or assignment (`C.VolStep`) keeps every block's
+declared type and size. -/
+theorem volStep {L : C.Linked} {r r' : C.RExpr} {m m' : C.Mem} {ev} (h : C.VolStep L r m ev r' m') : TyKeep m m' := by
+  cases h with
+  | load _ _ hl _ hr ha => exact (loadV hl).trans ((reveal hr).trans (volAbi ha))
+  | store _ _ _ hs _ hr ha => exact (store hs).trans ((reveal hr).trans (volAbi ha))
 
 end TyKeep
 
@@ -517,6 +531,11 @@ theorem envOps_grow {A} {m m' : C.Mem} {ops} (h : EnvOps A m ops m') (hw : MInv 
     have := TyKeep.free hb
     obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.free hb h1 h2 h3 .nil) hw).1
     exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+  | @loaderWrite m _ _ off v _ b blk h0 hb hd ha ho hwb hops ih =>
+    have := TyKeep.setBytes hb off [.int v]
+    obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.loaderWrite h0 hb hd ha ho hwb .nil) hw).1
+    exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+  | handoff _ _ _ ih => exact ih ⟨hw.bounded, hw.died, hw.consistent⟩
   | output _ ih => exact ih hw
   | input _ ih => exact ih hw
 

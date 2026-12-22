@@ -142,15 +142,22 @@ theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat
   cases h with
   | mk _ _ hd => exact (commit m p true).trans (decode hd)
 
-theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem}
-    {v : Val} (h : LoadAt ch m c al p b off m' v) : KeepA m m' := by
-  cases ch
-  case plain => exact load h
-  case fnPtr => exact load h
+theorem loadV {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem}
+    {v : Val} (h : Mem.LoadV m c al p b off m' v) : KeepA m m' := by
   rcases Mem.loadV_frame h with h | ⟨m₀, v₀, blk, bs, hl, hb₀, rfl, -⟩ | ⟨_, _, _, _, _, -, hbw, -, hlw⟩
   · exact load h
   · exact (load hl).trans (update hb₀ (by rfl) (by rfl) (by rfl))
   · exact (update hbw (by rfl) (by rfl) (by rfl)).trans (load hlw)
+
+theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem}
+    {v : Val} (h : LoadAt ch m c al p b off m' v) : KeepA m m' := by
+  cases ch
+  case plain => exact load h
+  case fnPtr =>
+    rcases h.fnPtr_cases with h | h
+    · exact loadV h
+    · exact load h
+  exact loadV h
 
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     KeepA m m' := by
@@ -173,6 +180,8 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | astore _ _ hS => exact store hS
   | armw _ _ hL _ hS => exact (load hL).trans (store hS)
   | afence => exact refl _
+  | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
+  | vaEnd => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _
@@ -180,6 +189,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [OwnK.commit_blocks, OwnK.commit_blocks]; exact hbd) (by rfl) (by rfl) (by rfl)
   | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
+  | exposeFrags _ _ _ _ _ _ hE => exact ofGrow (exposeFrags_grow hE)
   | farith => exact refl _
   | fconv => exact refl _
 
@@ -203,6 +213,8 @@ theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : M
     refine KeepA.trans ?_ ih
     exact (alloc _ _ _ _ _ _).trans (update hb (by rfl) (by rfl) (by rfl))
   | free hb _ ho _ _ ih => exact (freeOther hb (by rw [ho]; decide)).trans ih
+  | loaderWrite _ hb _ _ _ _ _ ih => exact (update hb (by rfl) (by rfl) (by rfl)).trans ih
+  | @handoff m _ _ _ _ _ ih => exact (ofEq (m := m) (m' := { m with handedOff := true }) rfl rfl).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
 

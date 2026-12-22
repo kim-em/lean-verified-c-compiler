@@ -168,6 +168,8 @@ theorem EnvOps.ext {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : EnvOps A (m.
   | free h1 h2 h3 h4 _ ih => exact .free h1 h2 h3 h4 ih
   | output _ ih => exact .output ih
   | input _ ih => exact .input ih
+  | loaderWrite h0 h1 h2 h3 h4 h5 _ ih => exact .loaderWrite h0 h1 h2 h3 h4 h5 ih
+  | handoff hl h0 _ ih => exact .handoff hl h0 ih
 
 theorem EnvBadOps.ext {A} {m : Mem} {ops} (h : EnvBadOps A m ops) : EnvBadOps A (m.withExt d) ops := by
   induction h with
@@ -183,6 +185,10 @@ theorem EnvBadOps.ext {A} {m : Mem} {ops} (h : EnvBadOps A m ops) : EnvBadOps A 
   | input _ ih => exact .input ih
   | threadStart => exact .threadStart
   | threadExit => exact .threadExit
+  | loaderWriteBad h1 => exact .loaderWriteBad h1
+  | handoffBad h1 => exact .handoffBad h1
+  | loaderWrite h0 h1 h2 h3 h4 h5 _ ih => exact .loaderWrite h0 h1 h2 h3 h4 h5 ih
+  | handoff hl h0 _ ih => exact .handoff hl h0 ih
 
 theorem IntToPtr.ext {m : Mem} {v p} (h : IntToPtr m v p) : IntToPtr (m.withExt d) v p := by
   cases h with

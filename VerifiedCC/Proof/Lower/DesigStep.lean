@@ -103,7 +103,7 @@ theorem localNoVolAt_append_pair {m : C.Mem} {bs : List C.BlockId} {R O : C.Bloc
 /-- **Every step of the C semantics grows the memory by blocks with no
 volatile bit** (`TyGrow`, `NVBack`, DesigMem.lean):
 the other operations keep each block's declared type and size. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem memGrow_step (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
     ∀ m', memOf s' = some m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' := by
@@ -125,10 +125,7 @@ theorem memGrow_step (hV : ObjsNoVol ps)
   | breakS => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
   | continueS => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
   | exprStep _ _ hr => cases hm'; exact kp rfl (TyKeep.red hr)
-  | vol _ hpl hv =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
-    · exact ((sePre_pos hp hpl).no_vol hv).elim
+  | vol _ _ hv => cases hm'; exact kp rfl (TyKeep.volStep hv)
   | volRMW _ hpl hv =>
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
@@ -217,7 +214,7 @@ theorem memGrow_step (hV : ObjsNoVol ps)
     (split at hm' <;> (cases hm'; exact kp rfl (TyKeep.refl _)))
 
 /-- **D1 along every C step.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem volDeclOK_step (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s)
     (hd : ∀ m, memOf s = some m → VolDeclOK m) : ∀ m, memOf s' = some m → VolDeclOK m := fun _ hm' => by
@@ -225,7 +222,7 @@ theorem volDeclOK_step (hV : ObjsNoVol ps)
   exact (hd m hm).back hk
 
 /-- **The symbols' blocks' types along every C step.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem globalTys_step (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s)
     (hg : ∀ m, memOf s = some m → GlobalTys (srcL ps) m) : ∀ m, memOf s' = some m → GlobalTys (srcL ps) m := fun _ hm' => by
@@ -233,7 +230,7 @@ theorem globalTys_step (hV : ObjsNoVol ps)
   exact (hg m hm).grow hk
 
 /-- **`VolSyms` along every C step** (c-2a-ii settled item 30). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem volSyms_step (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s)
     (hg : ∀ m, memOf s = some m → VolSyms (srcL ps) m) : ∀ m, memOf s' = some m → VolSyms (srcL ps) m := fun _ hm' => by
@@ -328,7 +325,7 @@ step adds to the scopes, the objects being initialised or an
 activation is listed or named before it, or is one the step allocates
 with no volatile bit (`allocLocals_grow`, `bindParams_grow`,
 `enter_grow`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem stateLocals_step (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s)
     (hl : StateLocals s) : StateLocals s' := by

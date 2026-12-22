@@ -237,7 +237,7 @@ startup class (`Top.startupCheck`, decided on the link of the unit with
 any profile, which it does not read), and `int main(void)` defined once,
 external, in the ABI relation's domain. -/
 theorem worldFits : Common.WorldFits (linked o) {} := by
-  have h : Top.startupCheck ⟨Target.x86_64_linux, [program], fun _ => C.Profile.base⟩ = true := by decide
+  have h : Top.startupCheck { target := Target.x86_64_linux, units := [program], profile := fun _ => C.Profile.base } = true := by decide
   refine ⟨Common.libOK_putchar _, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
     by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params, by rfl⟩
 
@@ -278,7 +278,7 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
       rcases hpb with ⟨o', _, ho⟩ | ⟨_, _, _, _, ho, _⟩ <;> cases ho
       refine ⟨tb, htb, (hm.sharedIff _ tb htb).2 ?_⟩
       rcases hown' with ⟨s, hs, hu⟩ | ho
-      · exact .sym hs hu
+      · exact .sym hs hu (Linked.loaderDataOf_nil rfl _)
       · exact .env htb ho
 
 end

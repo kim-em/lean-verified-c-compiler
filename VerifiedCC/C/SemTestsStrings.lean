@@ -272,7 +272,7 @@ theorem mS_cases (b : BlockId) (blk : Block) (h : mS.blocks b = some blk) :
 theorem mS_unreached (b : BlockId) : ¬ ExportReach LS mS b := by
   intro h
   induction h with
-  | sym hs hu =>
+  | sym hs hu hl =>
     rename_i b s
     have : LS.syms = [⟨some 0, "p"⟩] := by decide
     rw [this] at hs
@@ -295,7 +295,11 @@ theorem str_startup_witness : InitMem LS mS := by
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
     revert hb; simp only [mS, mS₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [mS, mS₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
+    rfl, rfl⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
@@ -353,7 +357,7 @@ theorem str_exported_shared (m : Mem) (hm : InitMem LX m) :
   obtain ⟨bp, hbp, hip, -⟩ := hm.blocks 0 ⟨none, "p"⟩ (by rw [hs]; rfl)
   obtain ⟨blk, hb, -⟩ := hm.strs 0 (0, sHi) rfl
   have hr : ExportReach LX m 1 := by
-    have h0 : ExportReach LX m 0 := .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl
+    have h0 : ExportReach LX m 0 := .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _)
     cases hip with
     | fnUnit h => cases h
     | fnEnv h => exact absurd rfl h
@@ -394,7 +398,7 @@ theorem mX_cases (b : BlockId) (blk : Block) (h : mX.blocks b = some blk) :
 /-- Both blocks of `LX` are reachable by the environment: `p` by its
 external symbol, the literal through `p`'s bytes. -/
 theorem mX_reached (b : BlockId) (hb : b < 2) : ExportReach LX mX b := by
-  have h0 : ExportReach LX mX 0 := .sym (s := ⟨none, "p"⟩) (by decide) rfl
+  have h0 : ExportReach LX mX 0 := .sym (s := ⟨none, "p"⟩) (by decide) rfl (Linked.loaderDataOf_nil rfl _)
   match b, hb with
   | 0, _ => exact h0
   | 1, _ =>
@@ -418,7 +422,11 @@ theorem str_exported_witness : InitMem LX mX := by
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
     revert hb; simp only [mX, mX₀]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [mX, mX₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
+    rfl, rfl⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>

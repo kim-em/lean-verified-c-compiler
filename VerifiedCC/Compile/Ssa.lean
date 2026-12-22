@@ -119,6 +119,7 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .intToPtr x e => .intToPtr (renT d x) (renE u e)
   | .ptrTruth x p => .ptrTruth (renT d x) (renE u p)
   | .copy dd s n pad => .copy (renE u dd) (renE u s) n pad
+  | .exposeFrags p n => .exposeFrags (renE u p) n
   | .call dst f sig args => .call (dst.map fun x => ⟨x.1, ⟨d x⟩⟩) (renCallee u f) sig (args.map (renA u))
   | .farith x op a b => .farith (renT d x) op (renE u a) (renE u b)
   | .fconv x a => .fconv (renT d x) (renE u a)
@@ -130,6 +131,8 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .astore p v al o => .astore (renE u p) (renE u v) al o
   | .armw op x p v al o fn => .armw op (renT d x) (renE u p) (renE u v) al o fn
   | .afence o => .afence o
+  | .vaStart p => .vaStart (renE u p)
+  | .vaEnd p => .vaEnd (renE u p)
 
 /-! ### Versions and environments -/
 

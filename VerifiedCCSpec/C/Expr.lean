@@ -1721,7 +1721,7 @@ format has no rule). -/
   read of `l` in the conflict check as for `compound`. -/
   | ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
       ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
@@ -1800,7 +1800,7 @@ format has no rule). -/
   same check of the operand's side effects. -/
   | ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (.ptr, al) →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
       ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
@@ -2788,7 +2788,7 @@ has a volatile member. -/
   `Red.vmCompoundStride`), as `vmPtrAdd` scales. -/
   | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
       ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
@@ -2798,7 +2798,7 @@ has a volatile member. -/
   at run time (the second operand, `Red.vmIncDecStride`). -/
   | vmPtrIncDec {pre inc l e ty p sz fp f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (.ptr, al) →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
       ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.vmPtrIncDec pre inc l e) ty [.loc p fp, .val (.int sz) f₃]) m
@@ -3615,7 +3615,10 @@ def EntryRead (X : Ctx) : RExpr → Prop
 read that `Mem.LoadV` makes: a lvalue conversion (`Red.load`,
 `VolStep.load`), a compound assignment (`Red.compound`, `Red.fcompound`,
 `VolRMW.compound`), an integer `++`/`--` (`Red.incDec`,
-`VolRMW.incDec`) or `l += p` on an integer `l` (`Red.intPtrAdd`). A
+`VolRMW.incDec`), `l += p` on an integer `l` (`Red.intPtrAdd`), or,
+since #839, a pointer's `q += n`, `q -= n`, `++`/`--` (`Red.ptrCompound`,
+`Red.ptrIncDec`, `Red.vmPtrCompound`, `Red.vmPtrIncDec`, and their
+`VolRMW` forms). A
 compound with its read held (`Red.compoundHeld`) reads the bytes it
 holds, not the object's, and is not one. -/
 def readTarget : RExpr → Option (QualType × Ptr)
@@ -3623,6 +3626,10 @@ def readTarget : RExpr → Option (QualType × Ptr)
   | .op (.compoundAssign _ _ l _ _ _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
   | .op (.incDec _ _ l _ _ _) _ [.loc p _] => some (l.ty, p)
   | .op (.intPtrAddAssign l _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
+  | .op (.ptrCompoundAssign l _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
+  | .op (.ptrIncDec _ _ l _) _ [.loc p _] => some (l.ty, p)
+  | .op (.vmPtrCompoundAssign l _ _ _) _ [.loc p _, .val _ _, .val _ _] => some (l.ty, p)
+  | .op (.vmPtrIncDec _ _ l _) _ [.loc p _, .val _ _] => some (l.ty, p)
   | _ => none
 
 /-- The `n` bytes at offset `off` of block `b` are where the redex `r`'s

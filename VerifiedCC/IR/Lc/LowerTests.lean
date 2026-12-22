@@ -80,6 +80,7 @@ def Instr.tag : Instr → String
   | .intToPtr .. => "intToPtr"
   | .ptrTruth .. => "ptrTruth"
   | .copy _ _ n pad => s!"copy {n}{if pad.isEmpty then "" else s!" pad {pad}"}"
+  | .exposeFrags _ n => s!"exposeFrags {n}"
   | .call _ (.direct f) _ args => s!"call {f.name}/{args.length}"
   | .call .. => "call indirect"
   | .farith _ op _ _ => s!"farith {reprStr op}"
@@ -92,6 +93,8 @@ def Instr.tag : Instr → String
   | .astore (t := t) .. => s!"astore {reprStr t}"
   | .armw (t := t) op .. => s!"armw {reprStr op} {reprStr t}"
   | .afence o => s!"afence {reprStr o}"
+  | .vaStart _ => "vaStart"
+  | .vaEnd _ => "vaEnd"
 
 def tags : Lc.Stmt → List String
   | .skip => []
@@ -259,9 +262,9 @@ call's result is returned. -/
 for a 12-byte structure the scale is 12, and the result converts to `int`
 by a separate conversion. -/
 #guard bodyTags "long f(int *a, int *b) { return a - b; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ptrDiff 4", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "ptrDiff 4", "ret value", "end"]
 #guard bodyTags "struct t { int a, b, c; }; int f(struct t *a, struct t *b) { return b - a; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ptrDiff 12", "set conv", "ret value",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "ptrDiff 12", "set conv", "ret value",
    "end"]
 
 /- `a && b`: the second operand only if the first is true, normalised to
@@ -285,24 +288,24 @@ by a separate conversion. -/
 index to `ptrdiff_t` and scales by 4; `p - 1` negates it; comparison of
 pointers is `ptrCmp`; branching on a pointer takes its truth value. -/
 #guard bodyTags "int f(int *p) { return *p; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
    "ret value", "end"]
 #guard bodyTags "int *f(int *p) { return p + 2; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "set conv", "ptrAdd 4", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "set conv", "ptrAdd 4", "ret value", "end"]
 #guard bodyTags "int *f(int *p) { return p - 1; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "set conv", "set VerifiedCC.IR.IntUn.neg", "ptrAdd 4", "ret value",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "set conv", "set VerifiedCC.IR.IntUn.neg", "ptrAdd 4", "ret value",
    "end"]
 #guard bodyTags "int f(int *p, int *q) { return p == q; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ptrCmp VerifiedCC.IR.Cmp.eq",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "ptrCmp VerifiedCC.IR.Cmp.eq",
    "ret value", "end"]
 #guard bodyTags "int f(int *p) { if (p) return 1; return 0; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrTruth", "ite", "ret value", "else", "fi", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "ptrTruth", "ite", "ret value", "else", "fi", "ret value", "end"]
 
 /- Assignments: the address first, then the value, then the store;
 `x += y` reads `x` once; postfix `++` returns the old value and stores
 the new one. -/
 #guard bodyTags "void f(int *p, int y) { *p = y; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
    "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
 #guard bodyTags "void f(int x, int y) { x += y; }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
@@ -313,7 +316,10 @@ the new one. -/
    "set VerifiedCC.IR.IntBin.add", "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
    "ret value", "end"]
 #guard bodyTags "void f(int *p) { p++; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrAdd 4", "store VerifiedCC.IR.Sty.ptr", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "ptrAdd 4", "store VerifiedCC.IR.Sty.ptr", "end"]
+#guard bodyTags "int *f(int *p) { return p += 2; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "set conv", "ptrAdd 4", "store VerifiedCC.IR.Sty.ptr",
+   "ret value", "end"]
 
 /-! ### Statements -/
 
@@ -788,7 +794,7 @@ are rejected. -/
 -- a destination that is not converted from a pointer of the slice.
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = []
 #guard bodyTags "void f(char *p, char *q) { __builtin_memcpy(p, q, 13); }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "copy 13", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "copy 13", "end"]
 #guard (bodyTags "void f(int *p, long *q) { __builtin_memcpy(p, q, 0); __builtin_memcpy(p, q, 4096UL);
   __builtin_memcpy(q, p, sizeof *q); }" "f").filter (·.startsWith "copy") = ["copy 0", "copy 4096", "copy 8"]
 #guard rejections "void f(char *p, char *q, unsigned long n) { __builtin_memcpy(p, q, n); }" = ["slice.expr"]
@@ -1349,11 +1355,14 @@ theorem align3_rejected_not_internal :
 -- The frontend's units have power-of-two alignments.
 #guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
 
-/-! Integration J: a used foreign declaration, and a call's type of a
-foreign function, are prototyped (`Typed.check`, `Typed.funTypeOk`), for
-`Proof.Lower.decls_proto` and `Proof.Common.extSigOK_of_extCallOK`. The
-frontend's units are prototyped there; dropping the prototype by hand
-makes them not `Typed`. (A direct call without a prototype of a static
+/-! Integration J: a used foreign declaration is prototyped, or has no
+parameter list and is not variadic (`int used();`, `Typed.check`); a
+call through a source type without a prototype passes no argument
+(`Slice.unprotoCallOk`), and the call's type the lowering uses,
+`Slice.callType`, prototyped either way, is checked by `Typed.funTypeOk`; for
+`Proof.Lower.decls_proto` and `Proof.Common.extSigOK_of_extCallOK`.
+Dropping the prototype by hand from a declaration with a parameter makes
+the unit not `Typed`. (A direct call without a prototype of a static
 K&R definition of the unit is `Typed`, through `Slice.unprotoCallOk`.) -/
 
 def unproto : Ast.FunType → Ast.FunType
@@ -1371,9 +1380,42 @@ def declsUnproto (name : String) : Ast.Program :=
   { declsProg with functions := declsProg.functions.map fun f =>
       if f.name == name then { f with type := unproto f.type } else f }
 
+/-- `declsProg` with the declaration `name` given one `int` parameter
+and no prototype, as no declarator writes it (`int name(int)` without a
+prototype). -/
+def declsUnprotoParam (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := .mk intTy [intTy] false false } else f }
+
+/-- `declsProg` with the declaration `name` given an ellipsis and no
+prototype, no parameter list (a synthetic type no declarator writes). -/
+def declsUnprotoVa (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := .mk intTy [] true false } else f }
+
+/-- A used declaration is prototyped or has no parameter list and no
+ellipsis (`Typed.checkAt`): `int used();` is accepted, and the synthetic
+`int used(int)` without a prototype is not (unused, it is); the
+ellipsis case is `typed_decl_unproto_va`'s. -/
 theorem typed_decl_proto :
     (Frontend.Typed.check declsProg, Frontend.Typed.check (declsUnproto "used"),
-      Frontend.Typed.check (declsUnproto "unused")) = (true, false, true) := by
+      Frontend.Typed.check (declsUnproto "unused"), Frontend.Typed.check (declsUnprotoParam "used"),
+      Frontend.Typed.check (declsUnprotoParam "unused")) = (true, true, true, false, true) := by
+  decide +kernel
+
+/-- The lowered declaration of a used `int used();` fixes no parameter
+and is variadic (`Lower.declVariadic`: its prefix is empty), where a
+used `int used(void);` has no parameter and is not. -/
+theorem lower_decl_unproto_variadic :
+    (match Lower.unit Target.x86_64_linux (declsUnproto "used"), Lower.unit Target.x86_64_linux declsProg with
+      | .ok u, .ok u' => (u.decls.map fun d => (d.name.name, d.sig.params.isEmpty, d.variadic),
+          u'.decls.map fun d => (d.name.name, d.sig.params.isEmpty, d.variadic))
+      | _, _ => ([], [])) = ([("used", true, true)], [("used", true, false)]) := by
+  decide +kernel
+
+theorem typed_decl_unproto_va :
+    (Frontend.Typed.check (declsUnprotoVa "used"), Frontend.Typed.check (declsUnprotoVa "unused")) =
+      (false, true) := by
   decide +kernel
 
 /-- `declsProg` with the declaration `name` given one `int` parameter,
@@ -1887,21 +1929,27 @@ def typedFlags (src : String) : Option (List Bool) :=
 
 /- The flag `vol` (volatile part (c), c-2a-iii-0): a volatile scalar
 lvalue is refused at `vol := false`, the language the compiler accepts
-(`Typed.check`), and typed at `vol := true`, read, stored and
-read-modify-written; at `vla := true` the variably modified views
-(`vmSlice?`) stay strict, so it is refused there. -/
+(`Typed.check`), and typed at `vol := true`, read and stored; at `vla
+:= true` the variably modified views (`vmSlice?`) stay strict, so it is
+refused there. A volatile lvalue is not read-modify-written (a compound
+assignment, `++` or `--`) at any flag, a completeness limit of the first
+flip of `vol` (`C.NodeInSlice`'s `l.ty.quals.volatile = false`), against
+the ordinary controls. -/
 #guard typedFlags "int f(volatile int *p) { return *p; }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "void f(volatile int *p) { *p = 3; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "void f(volatile int *p) { *p += 256; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "void f(volatile int *p) { (*p)++; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "void f(volatile int *p) { --*p; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "void f(volatile int *p) { (*p)--; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(volatile int *p) { *p += 256; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile int *p) { (*p)++; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile int *p) { --*p; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile int *p) { (*p)--; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(volatile int *p) { *p = *p + 256; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(int *p) { *p += 256; (*p)++; --*p; (*p)--; }" = some [true, true, true, true, true, true, true, true]
 #guard typedFlags "_Bool f(volatile _Bool *p) { *p = 1; return *p; }" = some [false, true, false, false, false, true, false, false]
--- A refusal of `_Bool` reads a `volatile _Bool` as `_Bool` at `vol :=
--- true` (`qIsBool` at `sliceAt? vol`): its compound assignment, `++` and
--- `--` (`node'`), and a `volatile _Bool` parameter (`func`), against
--- the `volatile int` controls above and here; its floating compound
--- assignment is refused as any volatile one is (below).
+-- A `volatile _Bool`'s compound assignment, `++` and `--` are refused,
+-- as every volatile read-modify-write is (above), and `qIsBool` (at
+-- `sliceAt? vol`) refuses them besides; a `volatile _Bool` parameter is
+-- refused by `qIsBool` alone (`func`), against the `volatile int`
+-- parameter control here; its floating compound assignment is refused as
+-- any volatile one is (below).
 #guard typedFlags "void f(volatile _Bool *p) { *p += 256; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void f(volatile _Bool *p) { (*p)++; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "void f(volatile _Bool *p) { --*p; }" = some [false, false, false, false, false, false, false, false]
@@ -1921,6 +1969,12 @@ read-modify-written; at `vla := true` the variably modified views
 -- In `float` too (C17 6.3.1.8p1), against the ordinary control.
 #guard typedFlags "int main(void) { static volatile int x = 0; x += 1.0f; return 0; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int main(void) { static int x = 0; x += 1.0f; return 0; }" = some [false, false, false, false, true, true, true, true]
+-- A volatile floating `++` and `--` (`nodeF`'s `incDec`: `isFlt l` at
+-- the strict view; `Red.fincDec` is nonvolatile), against the ordinary
+-- `double` control, typed with the floats slice.
+#guard typedFlags "int main(void) { static volatile double d = 0; d++; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static volatile double d = 0; --d; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int main(void) { static double d = 0; d++; --d; return 0; }" = some [false, false, false, false, true, true, true, true]
 #guard typedFlags "void f(int *p, double d) { *p += d; }" = some [false, false, false, false, true, true, true, true]
 #guard typedFlags "double f(volatile int *p, double d) { return *p + d; }" = some [false, false, false, false, false, true, false, false]
 #guard typedFlags "int f(volatile _Bool b) { return b; }" = some [false, false, false, false, false, false, false, false]
@@ -1938,12 +1992,27 @@ def castBoolTy (src : String) : Option Ast.QualType :=
   | .error _ => none
 #guard castBoolTy "int f(int x) { return (volatile _Bool)x; }" = some (.mk (.int .bool) {} none)
 #guard castBoolTy "" = none
--- A volatile pointer object, compound-assigned and incremented; a direct
--- volatile object, incremented (C17 6.5.2.4p2, 6.5.3.1p2); and the same
--- refused at `vla := true`, where `vol` has no effect (`func`, `checkAt`),
--- in a VLA bound too.
-#guard typedFlags "void f(int *a) { int *volatile p = a; p += 1; p++; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "void f(void) { static volatile int x = 1; ++x; }" = some [false, true, false, false, false, true, false, false]
+-- A volatile pointer object, compound-assigned, incremented or
+-- decremented (`ptrCompoundAssign`, `ptrIncDec`); a direct volatile
+-- object and a volatile array element, updated (C17 6.5.16.2p3, prefix
+-- 6.5.3.1p2-3, postfix 6.5.2.4p2-3): each refused at every flag. The
+-- controls: the same objects read and stored directly (`p = p + 1`,
+-- `x = x | 2`, `a[1] = a[1] + 1`), typed at `vol := true`; a non-volatile
+-- pointer to a volatile object, incremented (its lvalue is not volatile),
+-- typed at `vol := true`; the ordinary object, typed at every flag. In a
+-- VLA bound the volatile `++` is refused, and the ordinary one is typed
+-- at `vla := true` only.
+#guard typedFlags "void f(int *a) { int *volatile p = a; p += 1; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(int *a) { int *volatile p = a; p++; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(int *a) { int *volatile p = a; --p; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(int *a) { int *volatile p = a; p = p + 1; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(volatile int *p) { p++; p += 1; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(void) { static volatile int x = 1; ++x; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { static volatile int x = 1; x |= 2; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { static volatile int x = 1; x = x | 2; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(void) { static volatile int a[2]; a[1]++; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void f(void) { static volatile int a[2]; a[1] = a[1] + 1; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void f(void) { static int x = 1; ++x; x |= 2; }" = some [true, true, true, true, true, true, true, true]
 #guard typedFlags "volatile int v = 2; void f(void) { int a[v++]; (void)sizeof a; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int v = 2; void f(void) { int a[v++]; (void)sizeof a; }" = some [false, false, true, true, false, false, true, true]
 -- `__builtin_memcpy`'s pointer operands are strict (`memcpyPtrOk`): a
@@ -1961,20 +2030,24 @@ def castBoolTy (src : String) : Option Ast.QualType :=
 #guard typedFlags "void f(int *a, int *q) { int *volatile p = a; __builtin_memcpy(p, q, 4); }" = some [false, true, false, false, false, true, false, false]
 -- A used declaration whose type points to a volatile object, with no
 -- call (`usedDeclsOk` at `vol && !vla`); a volatile `++` in a GNU
--- statement expression (its `stmts`), against the ordinary control.
+-- statement expression (its `stmts`), a store typed at `vol := true`
+-- and a `++` refused at every flag, against the ordinary control.
 #guard typedFlags "int g(volatile int *); static int (*p)(volatile int *) = g; int main(void) { return 0; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "int f(void) { static volatile int x = 1; ({ if (1) ++x; }); return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static volatile int x = 1; ({ if (1) x = x + 1; }); return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static volatile int x = 1; ({ if (1) ++x; }); return 0; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int f(void) { static int x = 1; ({ if (1) ++x; }); return 0; }" = some [true, true, true, true, true, true, true, true]
 -- A volatile read as a call's argument (`argList`), and a call whose
 -- signature has pointers to volatile (C17 6.3.2.1p2, 6.5.2.2p2, p5,
--- p7); volatile reads and updates in a `for` condition, step and body, a
--- `do` body and condition, a `switch` condition and labelled body, an `if`
--- condition and both arms, and a `while` condition and body.
+-- p7); volatile reads in a `for`, `do`, `while` and `if` condition and
+-- in a `switch` condition and labelled body, and volatile stores in a
+-- `for` step, a `do` and a `while` body and both arms of an `if`; a `--`
+-- in a `for` step is refused, at every flag.
 #guard typedFlags "int g(int); int f(void) { static volatile int v = 1; return g(v); }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "volatile int *g(volatile int *); volatile int *f(volatile int *p) { return g(p); }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "int f(void) { static volatile int v = 2; for (; v; --v) { do { --v; } while (v); } return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static volatile int v = 2; for (; v; v = v - 1) { do { v = v - 1; } while (v); } return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static volatile int v = 2; for (; v; --v) { } return 0; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int f(void) { static volatile int v = 2; switch (v) { case 2: return v; } return 0; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "int f(void) { static volatile int v = 2; if (v) { v = 1; } else { --v; } while (v) --v; return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(void) { static volatile int v = 2; if (v) { v = 1; } else { v = v - 1; } while (v) v = v - 1; return 0; }" = some [false, true, false, false, false, true, false, false]
 -- The strict sites at `vol := true`: an overflow builtin's target; a
 -- structure assignment from or to a volatile structure, or of a structure
 -- with a volatile member; a volatile array initialized in part (`.zero`)
@@ -2018,17 +2091,58 @@ def volAdd (k : IntKind) : Ast.Expr :=
   .mk (.compoundAssign .add (.signed 32) (volDeref k) (.mk (.intConst 256) intTy .rvalue pos0) intTy .usualArith .assign false)
     (.mk (.int k) {} none) .rvalue pos0
 
-/-- **The flag `vol`'s refusals of `_Bool`** (c-2a-iii-0): at `vol :=
-true`, `(*p)++` and `*p += 256` on a `volatile int` are typed and on a
-`volatile _Bool` refused (`qIsBool` reads it as `_Bool`); at `vol :=
-false` all four are refused, a volatile lvalue having no slice type. -/
-theorem typed_vol_bool_rmw :
-    (Frontend.Typed.expr (ctxVol .int) (volInc .int) false false true = true ∧
-      Frontend.Typed.expr (ctxVol .bool) (volInc .bool) false false true = false) ∧
-    (Frontend.Typed.expr (ctxVol .int) (volAdd .int) false false true = true ∧
-      Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) false false true = false) ∧
-    (Frontend.Typed.expr (ctxVol .int) (volInc .int) = false ∧ Frontend.Typed.expr (ctxVol .int) (volAdd .int) = false) ∧
-    (Frontend.Typed.expr (ctxVol .bool) (volInc .bool) = false ∧ Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) = false) := by
+/-- **A volatile compound assignment is refused at every `vol`** (the
+first flip's completeness limit, `Typed.node'`'s `!l.ty.quals.volatile`):
+`*p += 256` on a `volatile int` or a `volatile _Bool`, at `vol := true`
+and at `vol := false`; the `volatile int` designator `*p` is typed as an
+lvalue at `vol := true`, the control (its read is `return *p`'s
+`typedFlags` guard). -/
+theorem typed_vol_compound_refused :
+    Frontend.Typed.expr (ctxVol .int) (volAdd .int) false false true = false ∧
+      Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) false false true = false ∧
+      Frontend.Typed.expr (ctxVol .int) (volAdd .int) = false ∧
+      Frontend.Typed.expr (ctxVol .bool) (volAdd .bool) = false ∧
+      Frontend.Typed.lvalue (ctxVol .int) (volDeref .int) false false true = true := by
+  decide
+
+/-- **A volatile `++` is refused at every `vol`**, as
+`typed_vol_compound_refused`: `(*p)++` on a `volatile int` or a
+`volatile _Bool`. -/
+theorem typed_vol_incdec_refused :
+    Frontend.Typed.expr (ctxVol .int) (volInc .int) false false true = false ∧
+      Frontend.Typed.expr (ctxVol .bool) (volInc .bool) false false true = false ∧
+      Frontend.Typed.expr (ctxVol .int) (volInc .int) = false ∧
+      Frontend.Typed.expr (ctxVol .bool) (volInc .bool) = false ∧
+      Frontend.Typed.lvalue (ctxVol .int) (volDeref .int) false false true = true := by
+  decide
+
+/-- A pointer object `p` of type `int *` qualified by `q`, the function
+whose only object it is, and `p += 1` and `p++` on it, as the frontend
+gives them. -/
+def qIntPtrTy (q : Ast.Quals) : Ast.QualType := .mk (.pointer intTy) q none
+def ctxPtrObj (q : Ast.Quals) : Frontend.Typed.Ctx :=
+  { P := default, vars := [{ name := "p", type := qIntPtrTy q, align := 8, loc := pos0 }] }
+def ptrObj (q : Ast.Quals) : Ast.Expr := .mk (.var (.local "p")) (qIntPtrTy q) .lvalue pos0
+def ptrAddTo (q : Ast.Quals) : Ast.Expr :=
+  .mk (.ptrCompoundAssign (ptrObj q) (.mk (.intConst 1) intTy .rvalue pos0) 4 false) (qIntPtrTy {}) .rvalue pos0
+def ptrInc (q : Ast.Quals) : Ast.Expr := .mk (.ptrIncDec false true (ptrObj q) 4) (qIntPtrTy {}) .rvalue pos0
+
+/-- **A volatile pointer object's `p += 1` is refused at every `vol`**
+(`ptrCompoundAssign`), and the ordinary pointer's is typed at both. -/
+theorem typed_vol_ptrcompound_refused :
+    Frontend.Typed.expr (ctxPtrObj { volatile := true }) (ptrAddTo { volatile := true }) false false true = false ∧
+      Frontend.Typed.expr (ctxPtrObj { volatile := true }) (ptrAddTo { volatile := true }) = false ∧
+      Frontend.Typed.expr (ctxPtrObj {}) (ptrAddTo {}) false false true = true ∧
+      Frontend.Typed.expr (ctxPtrObj {}) (ptrAddTo {}) = true := by
+  decide
+
+/-- **A volatile pointer object's `p++` is refused at every `vol`**
+(`ptrIncDec`), and the ordinary pointer's is typed at both. -/
+theorem typed_vol_ptrincdec_refused :
+    Frontend.Typed.expr (ctxPtrObj { volatile := true }) (ptrInc { volatile := true }) false false true = false ∧
+      Frontend.Typed.expr (ctxPtrObj { volatile := true }) (ptrInc { volatile := true }) = false ∧
+      Frontend.Typed.expr (ctxPtrObj {}) (ptrInc {}) false false true = true ∧
+      Frontend.Typed.expr (ctxPtrObj {}) (ptrInc {}) = true := by
   decide
 
 /-- `*p += 1.0` for `p` a pointer to `q`, computed in `double`, as the
@@ -2309,11 +2423,12 @@ pointer to a function is marked in the signature (`Sig.fnParams`,
 #guard bodyTagsAny "int g(int (*q)(void)) { return q(); }" "g" =
   ["scope []", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value", "end"]
 #guard bodyTagsAny "int *g(int **q) { return *q; }" "g" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr char", "ret value", "end"]
 -- Only the immediate pointee counts (C17 6.7.6.1): a pointer to a pointer
--- to a function is read plain, the pointer it points to marked.
+-- to a function is read as an object pointer (`char`, since #839), the
+-- pointer it points to marked `fnptr`.
 #guard bodyTagsAny "typedef int (*FP)(void); FP g(FP *p) { return *p; }" "g" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr fnptr", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "load VerifiedCC.IR.Sty.ptr fnptr", "ret value", "end"]
 
 /-- The ABI types of the parameters and the result of the function
 named `f`, lowered without the source predicates. -/
@@ -2333,7 +2448,7 @@ def abiTysAny (src : String) (f : String) : Option (List AbiTy × Option AbiTy) 
 -- A member read through a typedef and a qualifier, and a parameter of
 -- function type (adjusted to a pointer, C17 6.7.6.3p8), are marked too.
 #guard bodyTagsAny "typedef int F(void); struct S { F *const cb; }; int g(struct S *s) { return s->cb(); }" "g" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrAdd 1", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr char", "ptrAdd 1", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value",
     "end"]
 #guard bodyTagsAny "typedef int F(void); int g(F cb) { return cb(); }" "g" =
   ["scope []", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value", "end"]
@@ -2387,5 +2502,19 @@ def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × Li
 #guard extSigsVa "int pick(int, ...); int g(int a) { return pick(a); }" "pick" "g" =
   let s : Sig := { params := [.cint], ret := some .cint, fnParams := [false] }
   some ([s], [s], [(true, [])])
+
+/-! ### `va_start` and `va_end` (varargs-defs PR 1b-i)
+
+The lowering emits a `vaStart` and a `vaEnd` through the pointer `ap`
+decays to (`Red.vaStart`, `Red.vaEnd`), in order: the unchecked lowering
+(`bodyTagsAny`, `Lower.unit`) emits both, and until PR 1b-ii the source
+predicates refuse each builtin at its own site (`slice.expr`, twice), so
+`Compile.lower` rejects the fixture. -/
+
+def vaSrc : String :=
+  "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return n; }"
+
+#guard (bodyTagsAny vaSrc "f").filter (fun (t : String) => t == "vaStart" || t == "vaEnd") = ["vaStart", "vaEnd"]
+#guard rejections vaSrc = ["slice.expr", "slice.expr"]
 
 end VerifiedCC.IR.Lc.LowerTests

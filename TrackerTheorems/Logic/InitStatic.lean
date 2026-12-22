@@ -182,20 +182,23 @@ theorem wholePtr_head {blk : Block} {i : Nat} {p : Ptr} (hp : Mem.wholePtr (Mem.
   have := congrArg (·[0]?) hg
   simpa [Mem.getBytes] using this
 
-/-- **A pointer stored whole in a startup block names a block the
-environment can name**, when no unit object's initialiser holds an
-address: one of a symbol the units do not keep private (`s.unit = none`)
-or one of the environment's own (`EnvBytes`). The units' objects and
+/-- **A pointer stored whole in a startup block has the provenance of
+the block of a symbol with external linkage (`s.unit = none`) or of one
+the environment owns** (`EnvBytes`; its offset may be one past the end,
+C17 6.5.6p8), when no unit object's initialiser holds an address. That is not reachability by name: a loader data object has
+external linkage and is no `ExportReach.sym` root. The units' objects and
 string literals hold integer bytes, and a function's block is too small
 to hold a pointer. -/
 theorem initMem_word (hm : InitMem L m) (hna : noInitAddrs L = true) {b' : Nat} {blk' : Block} {i : Nat} {p : Ptr}
     (hb' : m.blocks b' = some blk') (hi : i + 8 ≤ blk'.size) (hp : Mem.wholePtr (Mem.getBytes blk' i 8) = some p)
     {b₀ : BlockId} (hpb : PtrBlock p b₀) :
-    ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) := by
+    ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
+      ∃ o s, p = .blk b₀ o s := by
   have h0 := wholePtr_head hp
   -- The environment's objects: a pointer only to a block of a symbol with no unit, or to its own.
   have envCase : blk'.owner = .env → blk'.isObject = true →
-      ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) := by
+      ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
+        ∃ o s, p = .blk b₀ o s := by
     intro hown hobj
     rcases hm.envBytes b' blk' hb' hown hobj i (by omega) with ⟨v, hv⟩ |
         ⟨j, b'', off, s', tb, hj, hij, hj8, hg', htb, hown', -⟩
@@ -206,7 +209,7 @@ theorem initMem_word (hm : InitMem L m) (hna : noInitAddrs L = true) {b' : Nat} 
         simpa [show j + (i - j) = i by omega] using this
       rw [hc] at h0; injection h0 with h0; subst h0
       rcases hpb with ⟨o', _, ho'⟩ | ⟨_, _, _, _, ho', _⟩ <;> cases ho'
-      exact ⟨tb, htb, hown'⟩
+      exact ⟨tb, htb, hown', _, _, rfl⟩
   -- Integer bytes, and `.undef` past them, are no fragment.
   have intCase : ∀ bs : List AByte, (∀ x ∈ bs, ∃ v, x = .int v) → blk'.contents i = bs.getD i .undef → False := by
     intro bs hbs hc
@@ -254,9 +257,11 @@ bytes, and the environment's objects integers and whole pointers
 theorem initMem_frag (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {blk : Block} {i : Nat} {p : Ptr}
     {k : Nat} (hb : m.blocks b = some blk) (hobj : blk.isObject = true) (hi : i < blk.size)
     (hc : blk.contents i = .frag p k) {b₀ : BlockId} (hpb : PtrBlock p b₀) :
-    ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) := by
+    ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
+      ∃ j, j + 8 ≤ blk.size ∧ Mem.WordReach m (Mem.getBytes blk j 8) b₀ := by
   have envCase : blk.owner = .env →
-      ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) := by
+      ∃ tb, m.blocks b₀ = some tb ∧ ((∃ s, L.syms[b₀]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
+        ∃ j, j + 8 ≤ blk.size ∧ Mem.WordReach m (Mem.getBytes blk j 8) b₀ := by
     intro hown
     rcases hm.envBytes b blk hb hown hobj i hi with ⟨v, hv⟩ |
         ⟨j, b'', off, s', tb, hj, hij, hj8, hg', htb, hown', -⟩
@@ -267,7 +272,8 @@ theorem initMem_frag (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {
         simpa [show j + (i - j) = i by omega] using this
       rw [hc'] at hc; injection hc with hc; subst hc
       rcases hpb with ⟨o', _, ho'⟩ | ⟨_, _, _, _, ho', _⟩ <;> cases ho'
-      exact ⟨tb, htb, hown'⟩
+      exact ⟨tb, htb, hown', j, hj8, .blk b₀ off s', by rw [hg']; simp [Mem.wholePtr, List.range_succ],
+        .inl ⟨off, s', rfl⟩⟩
   have intCase : ∀ bs : List AByte, (∀ x ∈ bs, ∃ v, x = .int v) → blk.contents i = bs.getD i .undef → False := by
     intro bs hbs hc'
     rw [hc', List.getD_eq_getElem?_getD] at hc
@@ -308,12 +314,10 @@ theorem initMem_frag (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {
 /-- **A fragment byte of a startup object names a shared block with an
 address** (`initMem_frag`, `InitMem.revealed`). -/
 theorem initMem_fragsShared (hm : InitMem L m) (hna : noInitAddrs L = true) : FragsShared m := by
-  intro b blk i p k hb hobj _ hi hc b₀ hpb
-  obtain ⟨tb, htb, hn⟩ := initMem_frag hm hna hb hobj hi hc hpb
-  have hsh : tb.shared = true := (hm.sharedIff _ tb htb).2 (by
-    rcases hn with ⟨s, hs, hu⟩ | ho
-    · exact .sym hs hu
-    · exact .env htb ho)
+  intro b blk i p k hb hobj hsh₀ hi hc b₀ hpb
+  obtain ⟨tb, htb, -, j, hj8, hw⟩ := initMem_frag hm hna hb hobj hi hc hpb
+  have hsh : tb.shared = true :=
+    (hm.sharedIff _ tb htb).2 (.word ((hm.sharedIff b blk hb).1 hsh₀) hb hj8 hw)
   exact ⟨tb, htb, hsh, by rw [hm.revealed _ tb htb]; exact hsh⟩
 
 /-- **No startup block holds a pointer stored whole to the block of a
@@ -324,7 +328,7 @@ theorem no_word_into (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {
     {b' : Nat} {blk' : Block} {i : Nat} (hb' : m.blocks b' = some blk') (hi : i + 8 ≤ blk'.size)
     (hw : Mem.WordReach m (Mem.getBytes blk' i 8) b) : False := by
   obtain ⟨p, hp, hpb⟩ := hw
-  obtain ⟨tb, htb, hn⟩ := initMem_word hm hna hb' hi hp (ptrBlock_of_norm hpb)
+  obtain ⟨tb, htb, hn, -⟩ := initMem_word hm hna hb' hi hp (ptrBlock_of_norm hpb)
   rw [hb] at htb; cases htb
   rcases hn with ⟨s', hs', hu'⟩ | ho'
   · rw [hs] at hs'; cases hs'; rw [hu'] at hu; cases hu
@@ -341,7 +345,7 @@ theorem init_private (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {
     · rfl
     · exfalso
       cases (hm.sharedIff b blk hb).1 e with
-      | sym hs' hu' => rw [hs] at hs'; cases hs'; rw [hu'] at hu; cases hu
+      | sym hs' hu' _ => rw [hs] at hs'; cases hs'; rw [hu'] at hu; cases hu
       | env hb₁ ho₁ => rw [hb] at hb₁; cases hb₁; rw [ho] at ho₁; cases ho₁
       | word _ hb' hi hw => exact no_word_into hm hna hs hu hb ho hb' hi hw
   refine ⟨hsh, by rw [hm.exposedShared b blk hb, hsh], ?_⟩
@@ -350,11 +354,12 @@ theorem init_private (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {
   exact Option.not_isSome_iff_eq_none.mp (by simp [this])
 
 /-- **The environment's operations that read nothing keep a unit's
-private static** (`envOps_keep`). -/
+private static** that is no loader data object (`Block.loaderData`;
+`envOps_keep`). -/
 theorem envOps_keep_private {A : Nat → Prop} {m₀ m' : Mem} {ops : List EnvOp} (he : m₀.EnvOps A ops m')
     (hr : Libc.NoReads ops) (hw : MInv m₀) {b : Nat} {blk : Block} (hb : m₀.blocks b = some blk)
-    (hsh : blk.shared = false) (ho : blk.owner = .unit) : m'.blocks b = some blk :=
-  (envOps_keep he hr hw).1 b blk hb (.inr hsh) (by rw [ho]; decide)
+    (hsh : blk.shared = false) (hld : blk.loaderData = none) (ho : blk.owner = .unit) : m'.blocks b = some blk :=
+  (envOps_keep he hr hw).1 b blk hb (.inr ⟨hsh, hld⟩) (by rw [ho]; decide)
 
 /-- **No startup block has died**: the symbols', the string literals'
 and the environment's own static storage. -/
@@ -375,8 +380,10 @@ unit object's initialiser holds an address, with recorded comparisons
 `cs` that name only the startup blocks of the symbols and string
 literals and leave a placement (the image's placement facts,
 `Main.pin`): no block has died (`initMem_died`), every exposed block is
-shared, and a pointer stored whole in a shared block names a block the
-environment can name (`initMem_word`), so a shared one. -/
+shared, and a pointer stored whole in a shared block points to a block of
+a symbol with external linkage or of the environment (`initMem_word`),
+which is shared because `ExportReach.word` reaches it from the shared
+block holding the pointer. -/
 theorem memOK_initMem (hm : InitMem L m) (hna : noInitAddrs L = true) {cs : List PlaceCon}
     (hcs : ∀ c ∈ cs, PtrBelow (L.syms.length + L.strs.length) c.p ∧ PtrBelow (L.syms.length + L.strs.length) c.q)
     (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } := by
@@ -384,12 +391,10 @@ theorem memOK_initMem (hm : InitMem L m) (hna : noInitAddrs L = true) {cs : List
     fun b blk d hb hd => (by rw [initMem_died hm hb] at hd; cases hd),
     fun c hc => ⟨(hcs c hc).1.mono hm.next, (hcs c hc).2.mono hm.next⟩,
     fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_, ?_⟩
-  · intro b blk i p hb _ hi hp b₀ hpb
-    obtain ⟨tb, htb, hn⟩ := initMem_word hm hna hb hi hp hpb
-    refine ⟨tb, htb, (hm.sharedIff _ tb htb).2 ?_⟩
-    rcases hn with ⟨s, hs, hu⟩ | ho
-    · exact .sym hs hu
-    · exact .env htb ho
+  · intro b blk i p hb hsh hi hp b₀ hpb
+    obtain ⟨tb, htb, -, o, s, rfl⟩ := initMem_word hm hna hb hi hp hpb
+    exact ⟨tb, htb, (hm.sharedIff _ tb htb).2
+      (.word ((hm.sharedIff b blk hb).1 hsh) hb hi ⟨_, hp, .inl ⟨o, s, rfl⟩⟩)⟩
   · exact fun b blk i p k hb ho hs hi hc => initMem_fragsShared hm hna b blk i p k hb ho hs hi hc
 
 end

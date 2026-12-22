@@ -222,6 +222,10 @@ the current instance of each slot. -/
 structure Ctx where
   sym : SymRef → Option BlockId
   slot : SlotId → Option BlockId
+  /-- A variadic activation's areas and initial offsets, which
+  `va_start` reads (`Instr.vaStart`, `C.Act.va`); `none` for every
+  other. -/
+  va : Option C.VaFrame := none
 
 /-- The instruction rules shared with `Lc` (lane A): the value of a pure
 expression (`none`: undefined, for example signed overflow), and the
@@ -332,7 +336,7 @@ structure Act where
   /-- A variadic activation's areas and initial offsets (`Lc.Act.va`). -/
   va : Option C.VaFrame := none
 
-def Act.ctx (gs : List Unit) (a : Act) : Ctx := { sym := resolve gs a.unit, slot := a.slots }
+def Act.ctx (gs : List Unit) (a : Act) : Ctx := { sym := resolve gs a.unit, slot := a.slots, va := a.va }
 
 /-- Store the result of a call. -/
 def Act.setDst (a : Act) : Option ATemp → Val → Act

@@ -14,7 +14,8 @@ memory (`C.InitMem`) with recorded comparisons `cs`, which read nothing
 (`Libc.NoReads`, as `Libc.hostedTop` asks). What `main`'s proof assumes
 of the memory they leave, for any link: a block they keep (`keep_after`:
 one not writable, such as a function's or a read-only object's, or not
-shared, such as a private static, and not on the environment's heap) is
+shared, such as a private static, and no loader data object, and not on
+the environment's heap) is
 as at startup; a symbol with no object declaration has a function's
 block (`init_fn`), kept (`fnBlock_after`), for a definition
 (`defBlock_after`) or an external function (`extBlock_after`); no
@@ -49,11 +50,19 @@ theorem init_fn (hm : InitMem L m) {b : Nat} {s : Sym} (hs : L.syms[b]? = some s
   | objUnit hd' => unfold Linked.objDefs at hd'; rw [hod] at hd'; cases hd'
   | objEnv hd' => rw [hod] at hd'; cases hd'
 
+/-- A startup block of a link that lists no loader data object
+(`Linked.loaderObjs`) is no loader data object (`Block.loaderData`). -/
+theorem loaderData_none (hm : InitMem L m) {b : Nat} {blk : Block} (hb : m.blocks b = some blk)
+    (hlo : L.loaderObjs = [] := by rfl) : blk.loaderData = none :=
+  (hm.loaderData b blk hb).trans (Linked.loaderDataOf_nil hlo b)
+
 /-- **The environment's operations before the call in keep a block**
-that is not writable or not shared, and not on its heap. -/
+that is not writable, or not shared and no loader data object, and not
+on its heap. -/
 theorem keep_after (hok : MemOK { m with constraints := cs }) (he : Mem.EnvOps A { m with constraints := cs } ops m₁)
     (hr : Libc.NoReads ops) {b : Nat} {blk : Block} (hb : m.blocks b = some blk)
-    (hw : blk.isWritable = false ∨ blk.shared = false) (ho : blk.owner ≠ .envHeap) : m₁.blocks b = some blk :=
+    (hw : blk.isWritable = false ∨ (blk.shared = false ∧ blk.loaderData = none)) (ho : blk.owner ≠ .envHeap) :
+    m₁.blocks b = some blk :=
   (envOps_keep he hr hok.minv).1 b blk hb hw ho
 
 /-- A function's block at startup, kept by the environment's operations
