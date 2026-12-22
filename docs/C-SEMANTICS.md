@@ -701,17 +701,12 @@ rule*), apart from the character read below:
     6.2.6.1p2, 6.7.2.1p5) read through `BFRead`, outside the byte-chunk
     load rule: an indeterminate byte read so stays indeterminate (their
     source policy is open, #328);
-  * the read of an object pointer inside `q += n` and `q++` and their
-    forms (`Red.ptrCompound`, `Red.ptrIncDec`), which keeps `Mem.Load`
-    (`c17-155`; a multi-byte integer, floating, complex or, since #839,
-    pointer lvalue read picks, `c17-147`),
-    and any read of a `register`-like block (6.3.2.1p2).
+  * any read of a `register`-like block (6.3.2.1p2).
   An enumerated object is read by no rule (`chunkOf` gives an enumerated
   type no chunk, so `Red.load` does not apply to it);
 * any other byte-sized read (`Chunk.isByte`: `_Bool`) of an indeterminate
   byte yields `undef`; a wider read containing one yields `mixed bs`
-  where it does not pick (the pointer read of `q += n` or `q++`, or one
-  of a `register`-like block);
+  where it does not pick (a read of a `register`-like block);
 * indeterminate values may be copied: assigned (stored) into an object,
   including through an initialiser; storing `mixed bs` writes its bytes
   back unchanged, so a word-wise copy of a partly initialised object keeps
@@ -732,9 +727,10 @@ a volatile one, `VolStep.load`) at a multi-byte integer type (a chunk
 `Chunk.int n s` with `n > 1`, so a type other than a character type or
 `_Bool`), a floating type (`Chunk.flt`) or a complex type
 (`Chunk.cplx`), and, since #839, a pointer type, to an object
-(`Chunk.ptr`) or to a function (`Chunk.fnPtr`; only the lvalue read and
-a volatile one, the pointer read of `q += n` and `q++` keeping
-`Mem.Load`, `c17-155`), together `Chunk.wide`, of an object in a block that is
+(`Chunk.ptr`) or to a function (`Chunk.fnPtr`; the lvalue read, a
+volatile one, and, for an object pointer, the read of `q += n`, `q++`
+and their forms, `Red.ptrCompound`, `Red.ptrIncDec`, their variably
+modified forms and their volatile forms, `VolRMW`, `c17-155`), together `Chunk.wide`, of an object in a block that is
 not `register`-like, any of whose bytes in the range read is stored as
 `.undef`, picks a byte for each such byte, writes the picked bytes
 back, and reads the completed bytes (`Mem.LoadV.wide`, `Mem.PickAt`,
@@ -783,8 +779,7 @@ Unchanged: a wide read of a `register`-like block (C17 6.3.2.1p2; `c17-2`,
 (`Mem.Decode.indet`), and a use that needs a determinate value is
 undefined (C17 makes the lvalue conversion itself undefined; the model
 lets the value be copied or discarded). `_Bool` reads keep `Mem.Load`
-(a `_Bool` read of a `.undef` byte gives `.undef`), as does the pointer
-read of `q += n` and `q++` (it gives `mixed`, `c17-155`), and bit-field
+(a `_Bool` read of a `.undef` byte gives `.undef`), and bit-field
 reads keep `BFRead`,
 whose indeterminate result is unchanged. Aggregate copies (`Red.loadAgg`) and foreign reads
 (`Mem.ReadOK`, `Mem.SnapOK`) keep `.undef` markers (`c17-149`). A
@@ -13825,7 +13820,7 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Structures and unions (summary; the cited definitions give the exact conditions: on the `Step.initIndet` path a union's other member, or a structure's unstored member or padding, starts as `.undef`, and while it holds `.undef` a load of it follows the load rule, `Mem.LoadChar`, `Mem.Decode`: a character load can pick, and since #574 so can a plain multi-byte integer load or a floating one, `c17-147`) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`: an automatic union, or automatic object holding one by value, declared without an initialiser, unless each member of the union covers all of it, `Slice.unionFull`; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.jump-init` (a jump past a declaration with an initialiser; tests/intake/reject/goto.c), `slice.type` (a declared object) and `slice.member` (an ordinary member selection) for `_Bool` members (`Slice.memberOk`, `Slice.checkMember`), and `slice.expr` for a bit-field access, a `_Bool` one included; receiving `.undef` bytes another way (a copy, a store, allocated storage) does not itself trigger `slice.init` (`c17-147`, `c17-149`) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
-| Known imprecisions (a value that may read a subobject of the object it initialises before its store, which the zero prefill gives 0 unless another value's write changed it, or, in an array of scalars, an indeterminate value, which a read of the element picks at a chunk that picks, `Chunk.picks`, `c17-147`, lifted by #574 (an element of pointer type picks too since #839, except in `q += n` and `q++`, `c17-155`, and a use of a picked value still meets its own checks); since `Step.initEarly` also a subobject an earlier step stores) | 6.7.9p23, 6.2.6.1p5, 6.3.2.1p2 | `slice.init-order` (`Slice.compSelfUseAt?`, `Slice.selfReadAt?`; tests/lean/IntakeTests.lean, the self-read guards; tests/intake/reject/init-self-read.c) |
+| Known imprecisions (a value that may read a subobject of the object it initialises before its store, which the zero prefill gives 0 unless another value's write changed it, or, in an array of scalars, an indeterminate value, which a read of the element picks at a chunk that picks, `Chunk.picks`, `c17-147`, lifted by #574 (an element of pointer type picks too since #839, `c17-155`, and a use of a picked value still meets its own checks); since `Step.initEarly` also a subobject an earlier step stores) | 6.7.9p23, 6.2.6.1p5, 6.3.2.1p2 | `slice.init-order` (`Slice.compSelfUseAt?`, `Slice.selfReadAt?`; tests/lean/IntakeTests.lean, the self-read guards; tests/intake/reject/init-self-read.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
 | Atomics (a volatile byte exchange of an indeterminate byte, `__atomic_test_and_set`, `__atomic_exchange_n` or `__sync_lock_test_and_set`, `Step.atomicVolUB`: a GNU builtins' loss against main) | none (GNU) | `slice.atomic`, a **blocker** of lifting it for these builtins until [#387](https://github.com/kim-em/lean-verified-c-compiler/issues/387) (and #281's N1) |
@@ -13864,7 +13859,6 @@ that direction are under *Restrictions of the supported domain* and
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given, or, at the library's own body address, to a shared library's function the units refer to (the test library libgrab.so's `inc`, whose body address its `grab` stores for the units, which then call through it; that consumer is not run, a #859 regression), or, at a non-PIE GCC executable's canonical PLT address (owned by the executable), to a function a `-shared` library of the units defines (whose block is at the library's body address): restriction 4, no block at that address, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): for a function the units neither refer to nor were given, milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); for a referenced shared library's function (libgrab.so) and for a canonical PLT address of the units' own library function, the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859), which models the import at its own address and resolves the canonical address to the function's block; admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); a driver refusal of indirect calls through pointers foreign code may supply would cost, measured over the tracker's 108 programs (ledger 173, [#859's comment](https://github.com/kim-em/lean-verified-c-compiler/issues/859#issuecomment-7884138015)), 8 programs and 434 call sites (11 programs with F3b's parameters and results) where any external function may be called from foreign code, sqlite, lua, zlib, expat and nauty among them, and still 3 (zlib, expat, lua; 4 with F3b's inih) where only the foreign code actually linked counts, so it is not made; `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub`, and `no_block_addr` (a conditional decoding lemma: an address with no exposed function block decodes with empty provenance; the referenced import's body address is such an address today, reached since fn-ptr F3b-i also as a parameter or a result) |
 | [Restrictions of the supported domain](#c17-161) (two representations of one function the environment hands over, such as a non-PIE executable's canonical PLT address and `dlsym`'s address of the same library function, compare unequal) | 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859) |
 | [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's; only a byte-overwritten function pointer object reaches it, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
-| [Bytes and the uninitialised-read rule](#c17-155) (the read inside a pointer read-modify-write, `q += n`, `q -= n`, `q++`, `++q`, `q--`, `--q` (`Red.ptrCompound`, `Red.ptrIncDec`, their variably modified forms and their volatile forms' successful reads), of an object pointer object that `Mem.Decode.ptrIndet` decodes, its definition normative (a sketch: the bytes are not one whole pointer's and one has no integer value once revealed), which only these reach, never ordinary use: an automatic one declared without an initialiser that could not have been declared `register` (its address taken, or an alignment specifier, 6.7.5p2: `Step.initIndet`, 6.7.9p10), one read in its own initialiser before its first store, the unstored member of such a structure, fresh allocated storage (`EnvOps.alloc`, 7.22.3.4p2), one into which a write brought an uninitialised byte, one holding beside bytes of another value a byte with no integer value once revealed (`RevealFrags`), or a whole copy of any of these (6.7.9p11, 6.5.16.1p2), as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the read does not pick and gives `mixed`, and the form has no step, where C17 defines it for a value the bytes may hold whose operand and result each point into, or one past, the same array (had `q` held `&a[0]` for `int a[2]`, the completion restoring the byte points to `a[0]`, and `q++` then to `a[1]`); since #839's second stage the lvalue read of a pointer, object or function, in a block that is not `register`-like picks its `.undef` bytes (`Mem.LoadV.wide`, the model policy *Pointer representations* under c17-147), so where the completed bytes resolve, `q == 0`, truth tests, `_Bool` conversions, passing and returning have the value they need) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.5.2.4p2, 6.5.3.1p2, 6.5.6p7, p8, 6.5.16.2p3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A pointer holding an indeterminate byte*): #839's third stage, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839), reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsPtrIndet.ptrCompound_no_step`, `ptrIncDec_no_step`; the lifted lvalue read: `loadV_not_mixed`, `loadV_addr`, `loadV_null`, `fn_loadV_null`, `loadV_one`, `ambA_read`, `ambA_reread`, `ambA_copy`, `addr_eq_null_steps`, `addr_truth`, `addr_passable`, and the controls `regLike_loadV_mixed`, `regLike_loadV_only_mixed` |
 | [Pointers through bytes](#c17-157) (a function pointer object holding eight intact fragments of a pointer with empty or object provenance, such as a `void *` converted from the integer of an exposed function's address and copied whole: the reload keeps that provenance, `Mem.Decode.fnWhole`, so a call through it goes `wrong`, though the function is exposed at the address; only an earlier write of a function pointer's representation by bytes reaches it, a byte copy into the object or a character store into one whose value a typed copy then carries, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *An exposed function lost through a whole copy*): fn-ptr F5's exposure rule widened to the whole decode, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole`, `witness_call` |
 | [The decision-72 refusals](#c17-162) (`&*E` for a call `E` of a function that reaches its closing brace without a value, the result discarded: the model evaluates the `*`, and the call's value is `.void`, so `Red.deref` has no step and the evaluation goes `wrong`, where C17 cancels `&*`, so `(void)&*make();` is `(void)make();`, defined since the value is unused) | 6.5.3.2p3, 6.9.1p12 | kept out by the intake since fn-ptr F3b-i, for every pointer type (`slice.expr`, `Slice.derefCallCheck`; tests/intake/reject/fnptr-addr-deref-call.c and addr-deref-call-*.c; *The decision-72 refusals*, *`&*` of a call reaching its closing brace*); admitted for a pointer to an object type before it; lifted by cancelling `&*` before the dereference, [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908); `SemTestsFnPtr.void_deref_no_step` |
 
@@ -14519,8 +14513,7 @@ over-approximation, and refuses more than the programs it is for:
   `(int *)buf`), a pointer fragment copied into or still held by the
   union's bytes (`c17-143`, `c17-144`) and a copied `.undef` byte picked twice
   (`c17-149`). (An indeterminate byte under a wider read was one, `c17-147`;
-  since #574 the read picks, and since #839 a pointer's lvalue read does
-  too; the pointer read of `q += n` and `q++` still gives `mixed`,
+  since #574 the read picks, and since #839 a pointer's read does too,
   `c17-155`.) Tests: tests/intake/reject/union-addr.c,
   tests/intake/accept/union-addr-confined.c, tests/lean/StructsTests.lean
   `d72_union_addr_confined`.
@@ -14769,9 +14762,8 @@ once `Mem.RevealFrags` succeeds (it can fail for a dead block with no
 stays unresolved, such as `undef`; a dead pointer's fragment resolves,
 `Mem.intByte`), the result is a `mixed` value
 (`Mem.Decode.ptrIndet`), whose uses that need a pointer are undefined
-(where the byte is `.undef`, the lvalue read picks it first since #839,
-and only the read of `q += n` and `q++` still gives `mixed`,
-`c17-155`).
+(where the byte is `.undef`, the lvalue read and the read of `q += n`
+and `q++` pick it first since #839, `c17-155`).
 Otherwise it is the integer-to-pointer conversion of the address the
 bytes spell (`Mem.Decode.ptrInts`: `Mem.RevealFrags`, then
 `Mem.IntToPtr`), which exposes nothing and takes its provenance only
@@ -14845,30 +14837,20 @@ decides the exposure rule `Mem.IntToFunPtr` applies (#754);
 `SemTestsFnPtr.witness_load` (the witness's bytes, in a memory whose `f` is unexposed, load as `.addr` of `f`'s address), `witness_call` (the call `p(43)`, or with any argument, then goes `wrong`), `rebuilt_unexposed` and `overwrite_not_whole` pin today's
 empty provenance.
 
-<a id="c17-155"></a>*Less defined than C17 (3.19.2-3, 6.2.6.1p4-5,
-6.5.6p7-8): not yet kept out* (*The decision-72 refusals*, *Not yet kept
-out*, *A pointer holding an indeterminate byte*;
+<a id="c17-155"></a>*Lifted by #839* (formerly *less defined than C17
+(3.19.2-3, 6.2.6.1p4-5, 6.5.6p7-8): not yet kept out*;
 [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839)).
-Since #839's second stage the lvalue read of a pointer, object or
-function (`Red.load`, a volatile one's `VolStep.load`, and the failure
-path of a volatile read-modify-write, `VolRMWRead`), picks as c17-147's
-reads do (the model policy *Pointer representations* there), and what is
-left is the read inside the pointer read-modify-write forms: `q += n`,
-`q -= n` (`Red.ptrCompound`), `q++`, `++q`, `q--`, `--q`
-(`Red.ptrIncDec`), their variably modified forms (`Red.vmPtrCompound`,
-`Red.vmPtrIncDec`) and their volatile forms' successful reads
-(`VolRMW`). That read (`Mem.Load .ptr`) does not pick, so an object
-pointer object whose bytes `Mem.Decode.ptrIndet` decodes (the
-definition is normative; a sketch of its condition: the bytes are not
-one whole pointer's, `wholePtr`, and once their fragments are revealed
-one has no integer value) reads as `mixed` there, and the form has no
-step, so the evaluation goes `wrong`. C17 defines the form for a value
-the bytes may hold whose operand and result each point into, or one
-past, the same array (6.5.6p7-8; 6.5.2.4p2, 6.5.3.1p2, 6.5.16.2p3): had
-`q` held `&a[0]` for `int a[2]` before `unsigned char byte;
-__builtin_memcpy(&q, &byte, 1);`, the completion restoring the byte
-points to `a[0]`, and `q++` then points to `a[1]`. A function pointer
-has none of these forms (6.5.2.4p1, 6.5.3.1p1, 6.5.6p2, 6.5.16.2p1).
+A read of a pointer, object or function, whose bytes hold an `.undef`
+byte, in a block that is not `register`-like, picks as c17-147's reads
+do (the model policy *Pointer representations* there): since #839's
+second stage the lvalue read (`Red.load`, a volatile one's
+`VolStep.load`, and the failure path of a volatile read-modify-write,
+`VolRMWRead`), and since its third stage the read inside the pointer
+read-modify-write forms: `q += n`, `q -= n` (`Red.ptrCompound`), `q++`,
+`++q`, `q--`, `--q` (`Red.ptrIncDec`), their variably modified forms
+(`Red.vmPtrCompound`, `Red.vmPtrIncDec`) and their volatile forms
+(`VolRMW`). A function pointer has none of these forms (6.5.2.4p1,
+6.5.3.1p1, 6.5.6p2, 6.5.16.2p1).
 Examples of origins: an automatic object declared
 without an initialiser that could not have been declared `register`, so
 that 6.3.2.1p2 does not make its read undefined (its address taken, `int
@@ -14887,13 +14869,38 @@ dead block with a recorded address, or one `RevealDead.fresh` places,
 still gives its fragment an integer value), or a whole copy of any of
 these (6.7.9p11, 6.5.16.1p2). Ordinary use (initialising,
 assigning, passing, returning, comparing or incrementing a determinate
-pointer) never makes a byte indeterminate. The same bytes arrive
-through character-pointer stores and unions too, so no intake refusal
-keeps it out. In a volatile `(*pp)++`, `int * volatile *pp`, the failure
-path now reads a picked value and makes its read event, then goes
-`wrong`; before #839 the read gave `mixed`, which has no event value, so
-it made no event. `SemTestsPtrIndet.ptrCompound_no_step` and `ptrIncDec_no_step`
-pin it; #839's third stage makes the read pick, and lifts the row.
+pointer) never makes a byte indeterminate.
+
+*Lifted for the pointer read-modify-writes by #839's third stage.*
+Before it, their read (`Mem.Load .ptr`) did not pick, so an object
+pointer object whose bytes `Mem.Decode.ptrIndet` decodes (the
+definition is normative; a sketch of its condition: the bytes are not
+one whole pointer's, `wholePtr`, and once their fragments are revealed
+one has no integer value) read as `mixed` there, and the form had no
+step, so the evaluation went `wrong`, where C17 defines it for a value
+the bytes may hold whose operand and result each point into, or one
+past, the same array (6.5.6p7-8; 6.5.2.4p2, 6.5.3.1p2, 6.5.16.2p3). Now
+the read picks (`Mem.LoadV`), and `RedUB.picked` judges the update over
+every completion, as it does `i += 1` (`readTarget` names their
+redexes). In `unsigned char a[512]; unsigned char *p = &a[0]; unsigned
+char byte; __builtin_memcpy(&p, &byte, 1); p++;`, with `a` exposed at an
+address whose low byte is 0, each completion `x` of the copied byte reads
+`&a[x]`, and `p++`, `++p` and `p += 1` step for every completion, `p`
+then holding `&a[x + 1]`; `p--` and `p -= 1` are undefined, since the
+completion `0` leaves `a`. Of a volatile `p`, `p++` makes its read event
+with the completion's address and then its write event; where the
+completion leaves the array, the read event and then `wrong`, with no
+write. The compiler reads the object as it does for the lvalue read
+(`LoadKind.char`), and its bytes are such a completion.
+`SemTestsPtrRMWIndet.qm_loadV` and `qm_loadV_only` pin the read;
+`inc_steps`, `add_steps`, `inc_picked_steps`, `add_picked_steps`,
+`dec_steps`, `vm_inc_steps` and `vm_add_steps` the steps; `dec_ub`,
+`sub_ub`, `vm_dec_ub` and `vm_sub_ub` the undefined forms; `inc_defers`
+a deferred store; `vol_read_picks`, `vol_inc_events`, `vol_add_events`,
+`vol_vm_inc_events`, `vol_vm_add_events` and `vol_dec_wrong` the
+volatile forms. `SemTestsPtrIndet.ptrCompound_no_step` and
+`ptrIncDec_no_step` pin a fixture whose every completion is a bare
+address, into no object, where the forms have no step for any.
 
 *Lifted for the lvalue read by #839's second stage.* Before it, that read
 gave `mixed` (`Mem.Decode.fnIndet`, `Mem.Decode.ptrIndet`), and a use
@@ -15543,9 +15550,9 @@ profile refusal):
   applies. Since the indeterminate-read fix's C1, a character read of a
   byte stored as `.undef` outside the `register`-like case picks a
   determinate byte (`Mem.LoadChar.pick`, `c17-145`), and since #574 so does
-  a wide read (`Mem.LoadV.wide`, `c17-147`), a pointer's lvalue read
-  among them since #839, so the entry covers the other reads: `_Bool`
-  reads, the pointer read of `q += n` and `q++` (`c17-155`), bit-field
+  a wide read (`Mem.LoadV.wide`, `c17-147`), a pointer's read
+  among them since #839 (`c17-155`), so the entry covers the other reads: `_Bool`
+  reads, bit-field
   reads, and a
   `register`-like object's reads (`c17-146`). Keeping it out means refusing every read of an object that
   may be uninitialised. Separately, a return's snapshot and the shared
@@ -15695,29 +15702,6 @@ profile refusal):
   which owns the conversions between integers and function pointers,
   decides the exposure rule and lifts it (#754).
   `SemTestsFnPtr.witness_load` (the witness's bytes, in a memory whose `f` is unexposed, load as `.addr` of `f`'s address), `witness_call` (the call `p(43)`, or with any argument, then goes `wrong`), `rebuilt_unexposed` and `overwrite_not_whole` pin it.
-
-* *A pointer holding an indeterminate byte*
-  ([c17-155](#c17-155),
-  [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839)):
-  since #839's second stage the lvalue read of a pointer, object or
-  function, in a block that is not `register`-like picks its `.undef`
-  bytes (`Mem.LoadV.wide`), so where the completed bytes resolve (a
-  kept fragment of a dead pointer may still have no integer value),
-  `q == 0`, a truth test, a `_Bool` conversion, passing and returning
-  have the value they need for every completion. Only the read inside `q += n`, `q -= n`, `q++`, `++q`,
-  `q--` and `--q` (`Red.ptrCompound`, `Red.ptrIncDec` and their variably
-  modified and volatile forms) still reaches it: of an object pointer
-  object that `Mem.Decode.ptrIndet` decodes (its definition normative; a
-  sketch: the bytes are not one whole pointer's and once revealed one has
-  no integer value), that read gives `mixed`, and the form has no step,
-  where C17 defines it for a value the bytes may hold whose operand and
-  result each point into, or one past, the same array (6.5.6p7-8,
-  6.5.2.4p2, 6.5.3.1p2, 6.5.16.2p3). A function pointer has none of these
-  forms (6.5.2.4p1, 6.5.3.1p1, 6.5.6p2, 6.5.16.2p1). The origins are
-  c17-155's, never ordinary use, and the bytes arrive through
-  character-pointer stores and unions as well, so no refusal keeps it
-  out. `SemTestsPtrIndet.ptrCompound_no_step` and `ptrIncDec_no_step`
-  pin it; #839's third stage lifts it.
 
 * *An exposed function lost through a whole copy*
   ([c17-157](#c17-157),
