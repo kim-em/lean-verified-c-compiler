@@ -2168,7 +2168,10 @@ assumes of the other code in the process:
   multiple of each such element size; its size is a declaration's when
   one gives it a size (the object is then in `F.objs`; the link check
   asks that size be positive and a multiple of each used element size,
-  `C.Linked.WF.elemDiv`, C17 6.7.6.2p1, 6.2.7p2), and otherwise
+  `C.Linked.WF.elemDiv`, C17 6.7.6.2p1, 6.2.7p2, and refuses a
+  declaration only the typed layout sizes, such as an enum-typed
+  `enum E a[3];` beside a used `unsigned int a[];`, since `objSize`
+  sees no enumerated type), and otherwise
   free in the C semantics (C17 leaves the extent to the definition,
   6.7.6.2p4, 6.2.7p2), fixed by `Main.ImageMem` to the size of the
   object symbol the link selects for its label (`Open.symSize`, the

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Common
+import VerifiedCC.Proof.CStep.Sub
 
 /-!
 # A startup memory of any link of the startup class
@@ -212,7 +213,8 @@ theorem symBlock_init {b : Nat} {s : Sym} (hs : s ∈ L.syms) : InitBlock L s (s
       · simp [envBlock, hn, (hall d' hd').1 n' hn']
       · have : (envBlock L s d s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none)).size = n := by
           simp [envBlock, hn]
-        rw [this]; exact (hwf.elemDiv s hs d' hd' hu d hmem e n he hn).1
+        rw [this]; exact (hwf.elemDiv s hs d' hd' hu d hmem e n he
+          (VerifiedCC.Proof.CStep.typedSize_of_objSize _ hn)).2.1
     | none =>
       obtain ⟨hfd, hdefs, -⟩ := fn_cases hwf hs ho' hdh
       have hb : symBlock L b s = fnBlock L s s.unit.isNone (if s.unit.isNone then some (gridAddr b) else none) := by

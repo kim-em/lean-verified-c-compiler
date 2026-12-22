@@ -601,10 +601,16 @@ structure Linked.WF (L : Linked) : Prop where
   `sameSize`, stated of the sizes the units' tables give, so that the
   object's block, sized by its definition or by another unit's
   declaration, holds whole elements of every unit's element type and
-  at least one. -/
+  at least one. Every declaration of the object that the typed layout
+  sizes (`typedSize`) is also sized, the same, by `objSize`, which sees
+  no enumeration's size: a declaration sized only through an enumerated
+  type, such as `enum E a[3];` beside a used `unsigned int a[];`, is
+  refused (a model restriction, issue #1207: the environment's block of
+  an object no unit defines takes its extent from `objSize`). -/
   elemDiv : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → ∀ d' ∈ L.objDecls s, ∀ e n,
     incElemSize L.target (L.comps d.1) d.2.type.ty = some e →
-    objSize L.target (L.comps d'.1) d'.2.type.ty = some n → e ∣ n ∧ 0 < n
+    typedSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = some n →
+    objSize L.target (L.comps d'.1) d'.2.type.ty = some n ∧ e ∣ n ∧ 0 < n
   /-- A used declaration of an array of unknown length has no volatile
   part (`hasVolatile`): a non-defining `volatile uint32_t regs[];` is refused (a
   model restriction, issue #1207: the boundary's volatile ranges,

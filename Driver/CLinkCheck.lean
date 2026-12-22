@@ -891,7 +891,7 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
 /-- `C.Linked.WF.elemDiv` and `C.Linked.WF.volSized` on one symbol,
 decided: the element size of each used declaration of an array of
 unknown length divides every declared size of the object, each of
-which is positive, and no used
+which is positive and given by `objSize`, not only by `typedSize`, and no used
 declaration of an array of unknown length
 of elements of positive size has a volatile part (`C.hasVolatile`: a
 volatile qualifier on the type or its array elements, not a structure's
@@ -900,8 +900,8 @@ def incArrOKB (L : Linked) (s : Sym) : Bool :=
   (L.objDecls s).all (fun d => !declUsedB L d ||
     match incElemSize L.target (L.comps d.1) d.2.type.ty with
     | some e => (L.objDecls s).all fun d' =>
-        match objSize L.target (L.comps d'.1) d'.2.type.ty with
-        | some n => n % e == 0 && 0 < n
+        match typedSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty with
+        | some n => objSize L.target (L.comps d'.1) d'.2.type.ty == some n && n % e == 0 && 0 < n
         | none => true
     | none => true) &&
   (L.objDecls s).all fun d => !declUsedB L d || !(incElemSize L.target (L.comps d.1) d.2.type.ty).isSome ||
@@ -910,7 +910,8 @@ def incArrOKB (L : Linked) (s : Sym) : Bool :=
 theorem incArrOKB_sound {L : Linked} {s : Sym} (h : incArrOKB L s = true) :
     (∀ d ∈ L.objDecls s, L.DeclUsed d → ∀ d' ∈ L.objDecls s, ∀ e n,
       incElemSize L.target (L.comps d.1) d.2.type.ty = some e →
-      objSize L.target (L.comps d'.1) d'.2.type.ty = some n → e ∣ n ∧ 0 < n) ∧
+      typedSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = some n →
+      objSize L.target (L.comps d'.1) d'.2.type.ty = some n ∧ e ∣ n ∧ 0 < n) ∧
     (∀ d ∈ L.objDecls s, L.DeclUsed d →
       (incElemSize L.target (L.comps d.1) d.2.type.ty).isSome → hasVolatile d.2.type = false) := by
   simp only [incArrOKB, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
@@ -927,7 +928,7 @@ theorem incArrOKB_sound {L : Linked} {s : Sym} (h : incArrOKB L s = true) :
       have := (List.all_eq_true.1 h) d' hd'
       rw [hn] at this
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at this
-      exact ⟨Nat.dvd_of_mod_eq_zero this.1, this.2⟩
+      exact ⟨this.1.1, Nat.dvd_of_mod_eq_zero this.1.2, this.2⟩
 
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
 and the compiler slice's refusal of thread-local objects unless
@@ -1085,7 +1086,8 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     (∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty) ∧
     (∀ d ∈ L.objDecls s, L.DeclUsed d → ∀ d' ∈ L.objDecls s, ∀ e n,
       incElemSize L.target (L.comps d.1) d.2.type.ty = some e →
-      objSize L.target (L.comps d'.1) d'.2.type.ty = some n → e ∣ n ∧ 0 < n) ∧
+      typedSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = some n →
+      objSize L.target (L.comps d'.1) d'.2.type.ty = some n ∧ e ∣ n ∧ 0 < n) ∧
     (∀ d ∈ L.objDecls s, L.DeclUsed d →
       (incElemSize L.target (L.comps d.1) d.2.type.ty).isSome → hasVolatile d.2.type = false) ∧
     (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧
@@ -1459,12 +1461,12 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
         s!"a used declaration of '{s.name}' has a type the C semantics gives no size, and is no array of unknown size of elements of positive size (a model restriction: C.DeclTypeOK, C.Linked.WF.objTypes)"
       -- An array of unknown size with a volatile part (`volSized`), or
       -- one whose element size does not divide the object's, or an object
-      -- of size zero (`elemDiv`).
+      -- of size zero, or one sized only through an enumerated type (`elemDiv`).
       else if (L.objDecls s).any (fun d => declUsedB L d &&
           (incElemSize L.target (L.comps d.1) d.2.type.ty).isSome && hasVolatile d.2.type) then
         s!"a used declaration of '{s.name}' is an array of unknown size with a volatile part, such as a non-defining 'volatile T a[];': the boundary's volatile ranges (Open.volsOf) are sized by each used declaration's own type, which gives such an array no size, and sizing them by its definition is #1207's PR 3 (a model restriction: C.Linked.WF.volSized)"
       else if !incArrOKB L s then
-        s!"the element size of a used declaration of '{s.name}' as an array of unknown size does not divide the size of its definition or of another declaration, or one of those sizes is zero (a model restriction: C.Linked.WF.elemDiv, #1207)"
+        s!"the element size of a used declaration of '{s.name}' as an array of unknown size does not divide the size of its definition or of another declaration, or one of those sizes is zero or given only through an enumerated type (a model restriction: C.Linked.WF.elemDiv, #1207)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none =>
       match L.syms.find? (!visDefB L U ·) with

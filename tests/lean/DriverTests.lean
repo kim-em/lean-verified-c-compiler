@@ -3606,13 +3606,29 @@ theorem link_check_multidim : True := by
     -- size zero (GNU `int a[0]`; C17 6.7.6.2p1 asks a positive size), as
     -- no block of the object holds an element (`C.Linked.WF.elemDiv`).
     -- An unused one beside it is not the clause's.
-    let zeroMsg := "the element size of a used declaration of 'a' as an array of unknown size does not divide the size of its definition or of another declaration, or one of those sizes is zero (a model restriction: C.Linked.WF.elemDiv, #1207)"
+    let zeroMsg := "the element size of a used declaration of 'a' as an array of unknown size does not divide the size of its definition or of another declaration, or one of those sizes is zero or given only through an enumerated type (a model restriction: C.Linked.WF.elemDiv, #1207)"
     let incUse := declKw ++ " int a[]; int f(void) { return a[0]; }"
     expectEq (wfLinks? [declKw ++ " int a[0];", incUse]) (some (false, false))
     expectEq (([declKw ++ " int a[0];", incUse].mapM elabUnit?).map CLinkCheck.problem) (some (some zeroMsg))
     expectEq (wfLinks? ["int a[0];", incUse]) (some (false, false))
     expectEq ((["int a[0];", incUse].mapM elabUnit?).map CLinkCheck.problem) (some (some zeroMsg))
     expectEq (wfLinks? [declKw ++ " int a[2];", incUse]) (some (true, true))
+    -- Refused: a declaration only the typed layout sizes (`typedSize`,
+    -- through an enumerated type compatible with `unsigned int`, C17
+    -- 6.7.2.2p4), beside a used `unsigned int a[]` (scalars and rows),
+    -- of positive size or of size zero: `objSize` sees no enumeration,
+    -- so it would leave the environment's block unsized
+    -- (`C.Linked.WF.elemDiv`, #1207). The control: the same declaration
+    -- through `unsigned int` links.
+    let uUse := declKw ++ " unsigned int a[]; unsigned int f(void) { return a[2]; }"
+    let rowUse := declKw ++ " unsigned int a[][3]; unsigned int f(void) { return a[1][2]; }"
+    let enumMsg := "the element size of a used declaration of 'a' as an array of unknown size does not divide the size of its definition or of another declaration, or one of those sizes is zero or given only through an enumerated type (a model restriction: C.Linked.WF.elemDiv, #1207)"
+    for (decl, use) in [("enum E a[3];", uUse), ("enum E a[0];", uUse), ("enum E a[2][3];", rowUse)] do
+      let src := "enum E { E0 }; " ++ declKw ++ " " ++ decl
+      expectEq ((wfLinks? [src, use]).map (·.1)) (some false)
+      expectEq (([src, use].mapM elabUnit?).map CLinkCheck.problem) (some (some enumMsg))
+    expectEq (wfLinks? [declKw ++ " unsigned int a[3];", uUse]) (some (true, true))
+    expectEq (wfLinks? [declKw ++ " unsigned int a[2][3];", rowUse]) (some (true, true))
     -- A volatile one stays refused, beside a definition too
     -- (`C.Linked.WF.volSized`, #1207).
     let volUse := declKw ++ " volatile int a[]; int f(void) { return a[1]; }"

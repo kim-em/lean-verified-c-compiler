@@ -4975,7 +4975,7 @@ else fail "extern arrays of unknown size: env.c with gcc's envdef.o must build a
 printf 'extern int a[0];\n' > "$o/zero.c"
 if "$cc" -fvcc-require-image-check "$o/env.c" "$o/zero.c" "$o/envdef.o" -o "$o/zero" 2>"$o/zero.err"; then
   fail "extern arrays of unknown size: a used 'a' beside 'extern int a[0];' must be refused"
-elif grep -qF "or one of those sizes is zero (a model restriction: C.Linked.WF.elemDiv" "$o/zero.err" && [ ! -e "$o/zero" ]; then
+elif grep -qF "or one of those sizes is zero or given only through an enumerated type (a model restriction: C.Linked.WF.elemDiv" "$o/zero.err" && [ ! -e "$o/zero" ]; then
   pass "extern arrays of unknown size: a used 'a' beside another unit's 'extern int a[0];' is refused (C.Linked.WF.elemDiv)"
 else fail "extern arrays of unknown size: a used 'a' beside 'extern int a[0];': $(head -3 "$o/zero.err")"; fi
 # A same-unit forward declaration of an internal array of unknown size

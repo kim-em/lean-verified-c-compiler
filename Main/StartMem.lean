@@ -353,7 +353,8 @@ theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {FL : Bridge.FlatLay
           · have hsz := envSize_sized hF.wf FL hs hd₀ hn₀
             refine ⟨hsz, fun d' hd' hu' e he' => ?_, by rw [hsz d₀ hd₀ n₀ hn₀]; exact hpos⟩
             rw [hsz d₀ hd₀ n₀ hn₀]
-            exact (hF.wf.elemDiv s hs d' hd' hu' d₀ hd₀ e n₀ he' hn₀).1
+            exact (hF.wf.elemDiv s hs d' hd' hu' d₀ hd₀ e n₀ he'
+              (VerifiedCC.Proof.CStep.typedSize_of_objSize _ hn₀)).2.1
           · obtain ⟨e₀, he₀⟩ := Option.isSome_iff_exists.1 hi₀
             obtain ⟨-, hpos, hdiv⟩ := envSize_free hX hs hod0 hnone hd₀ hu₀ he₀
             refine ⟨fun d' hd' n hn => ?_, hdiv, hpos⟩
@@ -901,7 +902,8 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
               C.objSize S.target (S.comps d.1) d.2.type.ty = some n
           · obtain ⟨d', hd', n', hn'⟩ := hex
             exact .inl ⟨d', hd', n', hn',
-              (hwf.elemDiv _ hsm (u, g) (mem_objDecls hP hg) hused d' hd' e n' he' hn').2⟩
+              (hwf.elemDiv _ hsm (u, g) (mem_objDecls hP hg) hused d' hd' e n' he'
+                (VerifiedCC.Proof.CStep.typedSize_of_objSize _ hn')).2.2⟩
           · refine .inr ⟨fun d hd => ?_, (u, g), mem_objDecls hP hg, hused, by rw [he']; rfl⟩
             cases h : C.objSize S.target (S.comps d.1) d.2.type.ty with
             | none => rfl

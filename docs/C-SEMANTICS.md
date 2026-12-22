@@ -2712,7 +2712,12 @@ each used declaration's element size. When a declaration gives it a
 size (`extern int a[10];` in another unit), that is its size, which
 `Linked.WF.elemDiv` asks be positive and a multiple of each used
 declaration's element size (6.7.6.2p1, 6.2.7p2), so that the block
-exists. When none
+exists. The link check refuses a declaration that only the typed
+layout sizes (`typedSize`, not `objSize`), such as `enum E a[3];`
+with `enum E` compatible with `unsigned int`, beside a used
+`unsigned int a[];` (a model restriction, a completeness limit:
+`objSize` sees no enumerated type, so the block would be unsized).
+When none
 does (every unit declares it `T a[];`), its size is free in the
 semantics, since C17 leaves the extent to the definition (6.7.6.2p4,
 6.2.7p2), and `Main.ImageMem` fixes it to the size of the object symbol
