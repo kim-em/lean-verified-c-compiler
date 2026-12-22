@@ -225,25 +225,84 @@ theorem funDefIn_of_def (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Progra
 theorem symOf_name (u : Nat) (n : String) (l : Linkage) : (C.symOf u n l).name = n := by
   unfold C.symOf; split <;> rfl
 
+end
+
+section At
+variable {units : List (Opts × Ast.Program)} {foreign : List VerifiedCC.Target.Link.Component} {lcs : List Lc.Unit}
+  {os : List Opts}
+
+/-- The units' symbols after the passes are the static objects of `srcAt` (`lcSyms_at`). -/
+theorem syms_at (hl : (units.map (·.2)).mapM lower = .ok lcs) :
+    IR.Cfg.syms (middles os lcs) = (srcAt .x86_64_linux units foreign).statics := by
+  have hl' : units.mapM (fun u => lower u.2) = .ok lcs := by rw [← hl, List.mapM_map]; rfl
+  exact (syms_middles os lcs).trans <| (syms_middle lcs).trans ((Linearise.syms_linearise lcs).trans (lcSyms_at foreign hl'))
+
+/-- An object a unit keeps has a positive size (`Frontend.Typed`'s `globalSize`). -/
+theorem objDef_pos_at (hl : (units.map (·.2)).mapM lower = .ok lcs) {u : Nat} {P : Ast.Program}
+    (hP : (units.map (·.2))[u]? = some P) {g : GlobalVar} (hg : g ∈ P.globals.toList) (hk : kept P g = true) {n : Nat}
+    (hn : C.objSize Target.x86_64_linux P.composites g.type.ty = some n) : 0 < n := by
+  obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
+  obtain ⟨sz, hsz, hpos⟩ := Proof.Lower.option_any
+    (VerifiedCC.Frontend.TypedAt.globalSize (fl := true) (lower_ok hlow).2.1 g hg hk)
+  rw [hn] at hsz; cases hsz
+  exact of_decide_eq_true hpos
+
+/-- **The one definition of a symbol of `srcAt` is each entry of it that
+is no common definition and no declaration**: `srcAt` keeps such an entry
+(`EntryRw.not_common`); one that is not common is a definition
+(`Linked.mem_objDefs_of`), and a common one that is no common definition
+has internal linkage (`WF.commons`: tentative, with no initialiser), so is
+its own unit's entry of the symbol, the definition's. -/
+theorem def_eq_at (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcAt .x86_64_linux units foreign).WF)
+    {s : C.Sym} (hs : s ∈ (srcAt .x86_64_linux units foreign).syms) {u' : Nat} {P' : Ast.Program} {g' : GlobalVar}
+    (hP' : (units.map (·.2))[u']? = some P') (hg' : g' ∈ P'.globals.toList) (hys : C.symOf u' g'.symbol g'.linkage = s)
+    (hst : g'.status ≠ .declaration) (hnc : g'.isCommonDef = false) {u : Nat} {g : GlobalVar}
+    (hd : (srcAt .x86_64_linux units foreign).objDefs s = [(u, g)]) : (u, g) = (u', g') := by
+  have hS := Proof.Iface.linkRw_srcAt units foreign
+  have hx := hS.mem_objDecls hP' hg'
+  rw [hS.rw.not_common hnc, hys] at hx
+  cases hc : g'.common
+  · exact (List.mem_singleton.1 (hd ▸ C.Linked.mem_objDefs_of hx hst hc)).symm
+  · obtain ⟨htent, hinit, -⟩ := hwf.commons s hs _ hx hc
+    have hlk : g'.linkage ≠ .external := by
+      intro e
+      unfold GlobalVar.isCommonDef at hnc
+      simp only at htent hinit
+      rw [e, htent, hc, hinit] at hnc
+      exact absurd hnc (by decide)
+    have hsu : s = ⟨some u', g'.symbol⟩ := by
+      rw [← hys]; unfold C.symOf; simp [hlk]
+    have hdm : (u, g) ∈ (srcAt .x86_64_linux units foreign).objDefs s := by rw [hd]; exact List.mem_singleton_self _
+    obtain ⟨hdd, -⟩ := C.Linked.mem_objDefs hdm
+    obtain ⟨P₀, g₀, hP₀, hg₀, rfl, hs₀⟩ := hS.objDecls_inv hdd
+    rw [hsu] at hs₀
+    obtain ⟨-, rfl, hn₀⟩ := Proof.Iface.symOf_some hs₀
+    rw [hP'] at hP₀; cases hP₀
+    obtain ⟨U, -, hlow⟩ := lower_get_left hl hP'
+    have e := eq_of_nodup_map (nodup_of_lower hlow) hg₀ hg' hn₀
+    subst e
+    rw [hS.rw.not_common hnc]
+
 /-! ### Each startup block -/
 
 /-- **The startup block of a symbol** is as `Bridge.StartBlock` describes,
 for units that retain nothing (as the compiler lowers them). -/
-theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) (hwf : (srcL ps).WF)
-    (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
+theorem startBlock_of (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcAt .x86_64_linux units foreign).WF)
+    (hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (middles os lcs)) {FL : Bridge.FlatLayout}
     (halign : ∀ u G (y : Lc.Global), (middles os lcs)[u]? = some G → y ∈ G.globals → ∀ a,
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
-    {m₀ : C.Mem} (hm : C.InitMem (srcL ps) m₀)
-    (hrev : ∀ b s blk a, (srcL ps).syms[b]? = some s → m₀.blocks b = some blk → blk.addr = some a →
+    {m₀ : C.Mem} (hm : C.InitMem (srcAt .x86_64_linux units foreign) m₀)
+    (hrev : ∀ b s blk a, (srcAt .x86_64_linux units foreign).syms[b]? = some s → m₀.blocks b = some blk → blk.addr = some a →
       FL.symAddr s = some a)
-    {b : C.BlockId} {s : C.Sym} (hbs : (srcL ps).syms[b]? = some s) {blk : C.Block}
-    (hb : m₀.blocks b = some blk) (hib : C.InitBlock (srcL ps) s blk) (halive : blk.alive = true)
+    {b : C.BlockId} {s : C.Sym} (hbs : (srcAt .x86_64_linux units foreign).syms[b]? = some s) {blk : C.Block}
+    (hb : m₀.blocks b = some blk) (hib : C.InitBlock (srcAt .x86_64_linux units foreign) s blk) (halive : blk.alive = true)
     (hborn : blk.born = 0) (hdied : blk.died = none)
     (hvol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255)) :
     Bridge.StartBlock (middles os lcs) FL s blk := by
-  have hs : s ∈ (srcL ps).syms := List.mem_of_getElem? hbs
-  have hsize := startSize_of (os := os) hl hr hwf s hs blk hib
+  have hS := Proof.Iface.linkRw_srcAt units foreign
+  have hs : s ∈ (srcAt .x86_64_linux units foreign).syms := List.mem_of_getElem? hbs
+  have hsize := startSize_at (os := os) hl hwf s hs blk hib
   have hrevealed : ∀ a, blk.addr = some a → FL.symAddr s = some a := fun a ha => hrev b s blk a hbs hb ha
   have hexposed : blk.exposed = true → blk.addr.isSome := by
     intro he
@@ -261,31 +320,33 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps 
     rw [← hm.revealed b blk hb] at hsh
     exact Option.isSome_iff_exists.1 hsh
   -- The type of every lowered global of `s` is `const` as a declaration of `s` is.
-  have hwrite : ∀ (u' : Nat) (g : GlobalVar), (u', g) ∈ (srcL ps).objDecls s → C.constObj g.type = false →
+  have hwrite : ∀ (u' : Nat) (g : GlobalVar), (u', g) ∈ (srcAt .x86_64_linux units foreign).objDecls s → C.constObj g.type = false →
       ∀ u G (y : Lc.Global), (middles os lcs)[u]? = some G → y ∈ G.globals →
       Cfg.symOfRef u y.name = s → y.readOnly = false := by
     intro u' g hg hg0 u G y hG hy hys
     rcases global_src hl hG hy with ⟨P, g', hP, hg', hgy⟩ | ⟨P, U, d, hP, hlow, hd, rfl⟩
     rotate_left
     · exfalso
-      obtain ⟨u', P', hP', hn⟩ := sym_source hr hs
+      obtain ⟨u', P', hP', hn⟩ := sym_source_at hl hs
       rcases hn with ⟨g', hg', -, hgs⟩ | ⟨f, hf, -, hfs⟩
       · exact Proof.Iface.lit_ne_symOf hP hP' hlow hd (.inl ⟨g', hg', rfl⟩) (hys.trans hgs.symm)
       · exact Proof.Iface.lit_ne_symOf hP hP' hlow hd (.inr ⟨f, hf, rfl⟩) (hys.trans hfs.symm)
     obtain ⟨hname, -, -, -⟩ := global_ok hgy
     rw [hname, cfg_symOfRef_refOf] at hys
-    have h2 := mem_objDecls hP hg'
+    have h2 := hS.mem_objDecls hP hg'
     rw [hys] at h2
     have hc := hwf.sameObjType s hs _ hg _ h2
     obtain ⟨R, -, -, hc2⟩ := hc.2
     have he := constObj_compat hc.1 hc2
+    rw [hS.rw.type] at he
     rw [global_readOnly hgy, ← he, hg0, Bool.false_and]
   cases hib with
   | @fnUnit u f body _ hd hk ho hsz hal =>
-    obtain ⟨hfd, hfb⟩ := funDefs_inv (hd ▸ List.mem_singleton_self _)
-    obtain ⟨P, hP, hf, rfl⟩ := funDecls_inv hfd
+    obtain ⟨hfd, hfb⟩ := Proof.Iface.funDefs_inv' (hd ▸ List.mem_singleton_self _)
+    obtain ⟨P, hP, hf, rfl⟩ := hS.funDecls_inv hfd
     obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
     obtain ⟨fn, hfn, hfb'⟩ := funcsOf_mem_left (unit_funcs (lower_ok hlow).2.2) f hf body hfb
+    haveI : Profiles (units.map (·.2)) := { profile := fun _ => C.Profile.base }
     obtain ⟨P', fn', hP', hfi, hlf⟩ := Proof.Lower.funcIn_of_funDefIn hl (funDefIn_of_def hl hP hf hfb)
     rw [hP] at hP'; cases hP'
     rw [hfb'] at hlf; cases hlf
@@ -306,17 +367,17 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps 
     have hnoDef : ∀ u' F, (u', F) ∈ Bridge.funcsOf (middles os lcs) → Cfg.symOfRef u' F.name ≠ s := by
       intro u' F hF hFs
       obtain ⟨P, f, b', hP, hf, hb', hfs⟩ := funcsOf_src hl hF
-      have := mem_funDefs (mem_funDecls hP hf) hb'
+      have := mem_funDefs_of (hS.mem_funDecls hP hf) hb'
       rw [← hfs, hFs, hdefs] at this; cases this
     have hfs : Cfg.isFuncSym (middles os lcs) s = true := by
-      obtain ⟨u, P, hP, ⟨g, hg, -, hgs⟩ | ⟨f, hf, hkf, hfs⟩⟩ := sym_source hr hs
+      obtain ⟨u, P, hP, ⟨g, hg, -, hgs⟩ | ⟨f, hf, hkf, hfs⟩⟩ := sym_source_at hl hs
       · exfalso
         rcases hwf.oneKind _ hs with h | h
-        · have := mem_objDecls hP hg; rw [hgs, h] at this; cases this
+        · have := hS.mem_objDecls hP hg; rw [hgs, h] at this; cases this
         · exact hdecl h
       · cases hfb : f.body with
         | some b' =>
-          have := mem_funDefs (mem_funDecls hP hf) hfb
+          have := mem_funDefs_of (hS.mem_funDecls hP hf) hfb
           rw [hfs, hdefs] at this; cases this
         | none =>
           rw [hfb] at hkf
@@ -346,15 +407,18 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps 
         exfalso
         have hone := hwf.localDef s hs (by rw [hsu]; rfl)
         rw [hdefs, List.length_nil, Nat.add_zero] at hone
-        obtain ⟨x, hx⟩ := List.exists_mem_of_length_pos (by omega : 0 < ((srcL ps).objDefs s).length)
-        have hx' := (objDefs_mem hx).1
+        obtain ⟨x, hx⟩ := List.exists_mem_of_length_pos (by omega : 0 < ((srcAt .x86_64_linux units foreign).objDefs s).length)
+        have hx' := (C.Linked.mem_objDefs hx).1
         rcases hwf.oneKind _ hs with h | h
         · rw [h] at hx'; cases hx'
         · exact hdecl h
   | @objUnit u g n bs _ hd hsz' _ hsize' hal hk ho _ hty =>
-    have hdef : (u, g) ∈ (srcL ps).objDefs s := hd ▸ List.mem_singleton_self _
-    obtain ⟨hdecl, hst⟩ := objDefs_mem hdef
-    obtain ⟨P, hP, hg, hgs⟩ := objDecls_inv hdecl
+    have hdef : (u, g) ∈ (srcAt .x86_64_linux units foreign).objDefs s := hd ▸ List.mem_singleton_self _
+    obtain ⟨hdecl, hst⟩ := C.Linked.mem_objDefs hdef
+    obtain ⟨P, g₀, hP, hg, hgg, hgs⟩ := hS.objDecls_inv hdecl
+    have hgg' := hS.rw.status_ne (hgg ▸ hst)
+    rw [hgg'] at hgg
+    subst hgg
     obtain ⟨G, y, hG, hy, hys, hyal, hyini⟩ := global_low hl hP hg (kept_of_def hst)
     -- A block a store may write is not `const` at every bit, so the
     -- lowering did not place its definition read-only (`constCovered`).
@@ -365,9 +429,9 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps 
         simp only [Bridge.wSel, Bool.and_eq_true, Bool.not_eq_true'] at hw
         have h1 := hw.2
         rw [C.Block.allConstB, hty] at h1
-        simp only [C.Linked.declTy, Proof.CStep.comps_of_unit (L := srcL ps) hP] at h1
+        simp only [C.Linked.declTy, hS.comps hP, hS.target] at h1
         have hsz2 : C.objSize Target.x86_64_linux P.composites g.type.ty = some n := by
-          rw [← Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hsz'
+          rw [← hS.comps hP, ← hS.target]; exact hsz'
         rw [hsz2, hsize'] at h1
         simpa using h1
       rcases global_src hl hG' hy' with ⟨P', g', hP', hg', hgy⟩ | ⟨P', U, d, hP', hlow, hd', rfl⟩
@@ -377,22 +441,20 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps 
           intro he
           rw [global_init_decl hgy he] at hini; cases hini
         have hst'' : (g'.status == .declaration) = false := by revert hst'; cases g'.status <;> decide
-        obtain ⟨_, -, hlow'⟩ := lower_get_left hl hP'
-        have hdef' : (u', g') ∈ (srcL ps).objDefs s := objDefs_of (hys' ▸ mem_objDecls hP' hg') hst'
-          (noCommon_of_lower hlow' hg' hst')
-        have hnc : g'.isCommonDef = false := by
-          unfold LeanCFrontend.Ast.GlobalVar.isCommonDef; rw [noCommon_of_lower hlow' hg' hst']; simp
-        rw [hd] at hdef'
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.1 hdef')
-        rw [hP] at hP'; cases hP'
-        rw [global_readOnly hgy, hcc]
-        simp [hst'', hnc]
+        cases hnc : g'.isCommonDef
+        · -- Kept by `srcAt`, `g'` is the definition.
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (def_eq_at hl hwf hs hP' hg' hys' hst' hnc hd)
+          rw [hP] at hP'; cases hP'
+          rw [global_readOnly hgy, hcc]
+          simp [hst'', hnc]
+        · -- A common definition, of no `const` type (`global_common_notConst`).
+          rw [global_readOnly hgy, Proof.Iface.global_common_notConst hgy hnc, Bool.false_and]
       · exfalso
-        obtain ⟨u₀, P₀, hP₀, hn⟩ := sym_source hr hs
+        obtain ⟨u₀, P₀, hP₀, hn⟩ := sym_source_at hl hs
         rcases hn with ⟨g₀, hg₀, -, hgs₀⟩ | ⟨f, hf, -, hfs⟩
         · exact Proof.Iface.lit_ne_symOf hP' hP₀ hlow hd' (.inl ⟨g₀, hg₀, rfl⟩) (hys'.trans hgs₀.symm)
         · exact Proof.Iface.lit_ne_symOf hP' hP₀ hlow hd' (.inr ⟨f, hf, rfl⟩) (hys'.trans hfs.symm)
-    refine ⟨halive, hborn, hdied, hsize, (by rw [hsize']; exact Proof.Lower.objDef_pos hT hdef hsz'), ?_,
+    refine ⟨halive, hborn, hdied, hsize, (by rw [hsize']; exact objDef_pos_at hl hP hg (kept_of_def hst) (by rw [← hS.comps hP, ← hS.target]; exact hsz')), ?_,
       hrevealed, hexposed, fun _ => ho, fun _ => .inl ⟨u, G, y, hG, hy, hyini.2 hst, hys.trans hgs⟩,
       fun hw => ⟨hro hw, u, G, y, hG, hy, hys.trans hgs, hro hw u G y hG hy (hyini.2 hst) (hys.trans hgs)⟩,
       ?_, (by rw [ho]; decide), fun _ _ => ⟨u, G, y, hG, hy, hys.trans hgs⟩, hvol⟩
@@ -405,13 +467,13 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps 
     have hnoAddr : blk.addr = none → False := by
       intro hadd; obtain ⟨a, ha⟩ := henvAddr ho; rw [hadd] at ha; cases ha
     have hobj : ∃ u G y, (middles os lcs)[u]? = some G ∧ y ∈ G.globals ∧ Cfg.symOfRef u y.name = s := by
-      obtain ⟨u', P, hP, ⟨g', hg', hk', hgs⟩ | ⟨f, hf, -, hfs⟩⟩ := sym_source hr hs
+      obtain ⟨u', P, hP, ⟨g', hg', hk', hgs⟩ | ⟨f, hf, -, hfs⟩⟩ := sym_source_at hl hs
       · obtain ⟨G, y, hG, hy, hys, -, -⟩ := global_low hl hP hg' hk'
         exact ⟨u', G, y, hG, hy, hys.trans hgs⟩
       · exfalso
         rcases hwf.oneKind _ hs with h | h
         · rw [h] at hmem; cases hmem
-        · have := mem_funDecls hP hf; rw [hfs, h] at this; cases this
+        · have := hS.mem_funDecls hP hf; rw [hfs, h] at this; cases this
     -- A block a store may write has a declaration that is not `const`,
     -- so no object of the units for its symbol is read-only.
     have hro : Bridge.wSel blk = true → ∀ u G (y : Lc.Global), (middles os lcs)[u]? = some G → y ∈ G.globals →
@@ -436,17 +498,17 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps 
 /-- **The startup block of a string literal** (`C.StrBlock`) is as
 `Bridge.StartBlock` describes: a read-only object of the units, the
 literal's global (`Lower.strGlobal`), of its size and alignment. -/
-theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
+theorem startBlock_lit (hl : (units.map (·.2)).mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
     (halign : ∀ u G (y : Lc.Global), (middles os lcs)[u]? = some G → y ∈ G.globals → ∀ a,
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
-    {m₀ : C.Mem} (hm : C.InitMem (srcL ps) m₀) {b : C.BlockId} {x : Nat × StringData}
-    (hx : x ∈ (srcL ps).strs) {blk : C.Block} (hb : m₀.blocks b = some blk)
-    (hS : C.StrBlock (srcL ps).target x.2 blk) (halive : blk.alive = true) (hborn : blk.born = 0)
+    {m₀ : C.Mem} (hm : C.InitMem (srcAt .x86_64_linux units foreign) m₀) {b : C.BlockId} {x : Nat × StringData}
+    (hx : x ∈ (srcAt .x86_64_linux units foreign).strs) {blk : C.Block} (hb : m₀.blocks b = some blk)
+    (hS : C.StrBlock (srcAt .x86_64_linux units foreign).target x.2 blk) (halive : blk.alive = true) (hborn : blk.born = 0)
     (hdied : blk.died = none) (hrevealed : ∀ a, blk.addr = some a → FL.symAddr ⟨some x.1, x.2.symbol⟩ = some a)
     (hvol : ∀ a i, FL.symAddr ⟨some x.1, x.2.symbol⟩ = some a → i < blk.size → FL.volB (a + i) = true →
       blk.VolBits i 1 (fun _ => 255)) :
     Bridge.StartBlock (middles os lcs) FL ⟨some x.1, x.2.symbol⟩ blk := by
-  obtain ⟨P, hP, hd⟩ := Proof.Lower.strs_mem hx
+  obtain ⟨P, hP, hd⟩ := strs_mem_at hx
   obtain ⟨U, hU, hlow, hy⟩ := lit_global hl hP hd
   have hG := gs_get (lcs := lcs) (os := os) hU
   have hy' : Lower.strGlobal Target.x86_64_linux x.2 ∈ (middleAt (optsAt os x.1) U).globals := by
@@ -466,7 +528,7 @@ theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
     fun _ => .inl ⟨x.1, _, _, hG, hy', rfl, rfl⟩, (fun hw => by simp [Bridge.wSel, Bridge.kindWritable, hS.kind] at hw), ?_,
     (by rw [hS.owner]; decide), fun _ _ => ⟨x.1, _, _, hG, hy', rfl⟩, hvol⟩
   · rw [hS.size]
-    exact lit_symsOf hl rfl hx
+    exact lit_symsOf_at hl hx
   · intro a ha
     rw [hS.align]
     exact (halign x.1 _ _ hG hy' a ha).2
@@ -475,51 +537,51 @@ theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
 
 /-- **The startup memory** is a `Bridge.StartMem` of the units after the
 passes, for units that retain nothing (as the compiler lowers them). -/
-theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) (hwf : (srcL ps).WF)
-    (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
+theorem startMem_of (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcAt .x86_64_linux units foreign).WF)
+    (hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (middles os lcs)) {FL : Bridge.FlatLayout}
     (halign : ∀ u G (y : Lc.Global), (middles os lcs)[u]? = some G → y ∈ G.globals → ∀ a,
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
-    {m₀ : C.Mem} (hm : C.InitMem (srcL ps) m₀) (hnext : m₀.next = (srcL ps).statics.length)
-    (hrev : ∀ b s blk a, (srcL ps).statics[b]? = some s → m₀.blocks b = some blk → blk.addr = some a →
+    {m₀ : C.Mem} (hm : C.InitMem (srcAt .x86_64_linux units foreign) m₀) (hnext : m₀.next = (srcAt .x86_64_linux units foreign).statics.length)
+    (hrev : ∀ b s blk a, (srcAt .x86_64_linux units foreign).statics[b]? = some s → m₀.blocks b = some blk → blk.addr = some a →
       FL.symAddr s = some a)
-    (hvc : ∀ b s blk a i, (srcL ps).statics[b]? = some s → m₀.blocks b = some blk → FL.symAddr s = some a →
+    (hvc : ∀ b s blk a i, (srcAt .x86_64_linux units foreign).statics[b]? = some s → m₀.blocks b = some blk → FL.symAddr s = some a →
       i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255)) :
     Bridge.StartMem (middles os lcs) FL m₀ where
-  next := by rw [syms_eq hl hr]; exact hnext
+  next := by rw [syms_at hl]; exact hnext
   clock := hm.clock
   constraints c hc := by rw [hm.constraints] at hc; cases hc
   blocks b s hsb := by
     unfold Bridge.symAt at hsb
-    rw [syms_eq hl hr] at hsb
-    cases hsy : (srcL ps).syms[b]? with
+    rw [syms_at hl] at hsb
+    cases hsy : (srcAt .x86_64_linux units foreign).syms[b]? with
     | some s' =>
       rw [Proof.Lower.statics_getElem?_syms hsy] at hsb; cases hsb
       obtain ⟨blk, hb, hib, ha, hbo, hd⟩ := hm.blocks b s hsy
-      exact ⟨blk, hb, startBlock_of hl hr hwf hT hU' halign hm
+      exact ⟨blk, hb, startBlock_of hl hwf hT hU' halign hm
         (fun b s blk a hs => hrev b s blk a (Proof.Lower.statics_getElem?_syms hs)) hsy hb hib ha hbo hd
         (fun a i => hvc b s blk a i (Proof.Lower.statics_getElem?_syms hsy) hb)⟩
     | none =>
       rw [Proof.Lower.statics_lit hsy] at hsb
       obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hsb
-      have hlen : (srcL ps).syms.length ≤ b := List.getElem?_eq_none_iff.1 hsy
+      have hlen : (srcAt .x86_64_linux units foreign).syms.length ≤ b := List.getElem?_eq_none_iff.1 hsy
       obtain ⟨blk, hb, hS, ha, hbo, hd, -⟩ := hm.strs _ x hx
       rw [Nat.add_sub_cancel' hlen] at hb
       refine ⟨blk, hb, startBlock_lit hl halign hm (List.mem_of_getElem? hx) hb hS ha hbo hd
         (fun a h => hrev b _ blk a ?_ hb h) (fun a i => hvc b _ blk a i ?_ hb)⟩
       all_goals rw [Proof.Lower.statics_lit hsy, hx]; rfl
   noOther b hb := by
-    rw [syms_eq hl hr] at hb
+    rw [syms_at hl] at hb
     exact hm.noOther b (by rw [hnext]; exact hb)
 
-end
+end At
 
 /-- **Piece 2, `StartBlocksPiece`**: a startup memory of the source of the
 shape `StartShape` is a `Bridge.StartMem` of the units after the passes
 under the layout. -/
 theorem startBlocksPiece : StartBlocksPiece := by
   intro prof units lcs objs bases commons foreign envRet L st s₀ m₀ hP hm₀ hsh
-  obtain ⟨hp, hb, hbs, hal, hf, hL, hwf, hld⟩ := hP
+  obtain ⟨hp, hb, hbs, hal, hf, hL, hwf, hld, hos, -⟩ := hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
     intro P hP'
@@ -527,9 +589,10 @@ theorem startBlocksPiece : StartBlocksPiece := by
     exact hp.2.2.2.1 x hx
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
-  have hI := iface_lower units lcs objs hp hwf
-  exact startMem_of hl rfl hwf hT (funcSymsUnique_of_pipeline hp hwf)
-    (Proof.Emit.globalAlign_of he hlen hb hbs hal (linkOut_of_pipeline hp hf hL) hld hI (commEnv_lower _ _ _ hp _ _)) hm₀ hsh.next hsh.revealed
-    (vols_correspond hp hb hbs hf hL hwf hld hm₀ (volsCovered hwf))
+  have hI := iface_lower units foreign lcs objs hp hwf
+  exact startMem_of hl hwf hT (funcSymsUnique_at hp hwf)
+    (Proof.Emit.globalAlign_of he hlen hb hbs hal (linkOut_of_pipeline hp hf hL) hld hI (commEnv_lower hp hos hwf))
+    hm₀ hsh.next hsh.revealed
+    (vols_correspond hp hb hbs hf hL hwf hld hos hm₀ (volsCovered hwf))
 
 end VerifiedCC.Main

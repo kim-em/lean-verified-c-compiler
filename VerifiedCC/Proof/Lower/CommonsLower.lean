@@ -210,7 +210,7 @@ theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List S
     cases hs : C.objSize T cs g.type.ty with
     | none => simp [hv, hs, Lower.liftOpt, bind, Except.bind] at h
     | some n =>
-      cases hc : Lower.constCommonCheck T cs g with
+      cases hc : Lower.constCommonCheck g with
       | error e => simp [hv, hs, hc, Lower.liftOpt, bind, Except.bind] at h
       | ok u =>
         simp only [hv, hs, hc, Lower.liftOpt, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
@@ -230,7 +230,7 @@ theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List S
         · rw [rewriteCommon_of hr]
           have hcd := (Bool.and_eq_true_iff.mp hr).1
           have hn := (Bool.and_eq_true_iff.mp hr).2
-          have hc' : Lower.constCommonCheck T cs { g with status := .declaration, common := false } = .ok () := by
+          have hc' : Lower.constCommonCheck { g with status := .declaration, common := false } = .ok () := by
             simp [Lower.constCommonCheck, GlobalVar.isCommonDef]
           unfold Lower.global
           simp only [hv, hs, hc', Lower.liftOpt, bind, Except.bind, pure, Except.pure, Except.ok.injEq]

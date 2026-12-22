@@ -1459,21 +1459,20 @@ def func (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (f
          tables := { target := T, comps := P.composites, enums := P.enums }, params, va, body := b,
          pos := LowerPos.sitePos d body b, declPos := some d }
 
-/-- **The refusal of a `const` common definition of an uncovered type**
-(issue #1077): a common definition (`GlobalVar.isCommonDef`) whose type
-is `const` (`C.constObj`) but not one every bit of which `constCovered`
-shows `const` (an enumerated type, a union whose members are all unnamed
-bit-fields, a type nested deeper than `constCoverFuel`). Its read-only
-flag is a declaration's (`global`), so its lowered global is read-only,
-while its startup block, when it is kept, is `object true` with a bit C
-lets a store change (`C.Block.WritableAt`); placing it writable instead
-would let the lowered program store into a foreign read-only definition
-that preempts it. A completeness limit (docs/COMPLETENESS.md): the code
-`lower.const-common`. -/
-def constCommonCheck (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Unit :=
-  if g.isCommonDef && C.constObj g.type && !constCovered T cs g.type then
+/-- **The refusal of a `const` common definition** (issue #1077): a
+common definition (`GlobalVar.isCommonDef`) whose type is `const`
+(`C.constObj`). Its read-only flag is a declaration's (`global`), so its
+lowered global would be read-only, while the startup block of the
+symbol's definition, its own or another unit's, may have a bit C lets a
+store change (`C.Block.WritableAt`: a type `constCovered` does not accept
+in the defining unit); placing it writable instead would let the lowered
+program store into a foreign read-only definition that preempts it. A
+completeness limit (docs/COMPLETENESS.md), the code
+`lower.const-common`; GCC's default is `-fno-common`. -/
+def constCommonCheck (g : GlobalVar) : Except CompileError Unit :=
+  if g.isCommonDef && C.constObj g.type then
     .error (.rejected #[Frontend.Slice.Rejection.mk "lower.const-common"
-      s!"the global '{g.name}' is a common definition of a const type whose bits the compiler cannot all show const (an enumerated type, a union of unnamed bit-fields only, or a type nested deeper than {constCoverFuel}), outside the slice"
+      s!"the global '{g.name}' is a common definition (a tentative definition under -fcommon or the common attribute) of a const type, outside the slice"
       (some g.loc)])
   else .ok ()
 
@@ -1502,15 +1501,14 @@ has no storage of its own, so its read-only flag is a declaration's
 exists, ours or foreign, and the linked source then reads the common as
 a declaration (`C.Linked.rewriteCommons`); when common storage wins, the
 link allocates it writable whatever the flag says. A `const` common
-definition whose type `constCovered` does not accept is refused
-(`constCommonCheck`). -/
+definition is refused (`constCommonCheck`). -/
 def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
   -- No object with a volatile part yet (milestone 4, volatile part (c)):
   -- the intake refuses one (`Slice.checkObjTy`), and the open process's
   -- volatile ranges (`Open.volsOf`) are then empty.
   let _ ← liftOpt s!"the global '{g.name}' has a volatile part" (if C.hasVolatile g.type then none else some ())
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)
-  let _ ← constCommonCheck T cs g
+  let _ ← constCommonCheck g
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
   let readOnly := C.constObj g.type &&

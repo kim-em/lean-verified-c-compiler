@@ -433,7 +433,7 @@ theorem unit_ok {p : Program} {fl : Bool} (h : Frontend.TypedAt fl p)
       Slice.QualType.slice? q.incoming = Slice.QualType.slice? q.var.type ∧
         (fl = true → Slice.QualType.flt? q.incoming = Slice.QualType.flt? q.var.type))
     (hcc : ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
-      Lower.constCommonCheck Target.x86_64_linux p.composites g = .ok ()) :
+      Lower.constCommonCheck g = .ok ()) :
     ∃ q, Lower.unit Target.x86_64_linux p fl = .ok q ∧ Lc.Ok q := by
   have hnd := h.defsNodup
   have hg := h.globalSize

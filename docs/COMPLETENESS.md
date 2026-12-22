@@ -392,6 +392,22 @@ as two common `volatile int c;`, may satisfy it. Tests:
 `tests/lean/StructsTests.lean`. #979 records the exact comparison that
 would lift the limit.
 
+**Refused by the lowering: a `const` common definition** (#1077,
+`lower.const-common`). `Lower.constCommonCheck` refuses a common
+definition (a tentative definition under `-fcommon` or the `common`
+attribute, `GlobalVar.isCommonDef`) whose type is `const`, as
+`const int x __attribute__((common));`. Its lowered read-only flag is a
+declaration's (the object may be a foreign read-only definition's), while
+the symbol's startup block, its own or another unit's definition's, may
+have bits C lets a store change (a type `constCovered` does not accept in
+the defining unit, which may differ from the common's unit). GCC's
+default is `-fno-common` (since GCC 10). Today the slice refuses every
+common (`slice.global`), so the refusal shows once the intake admits
+commons; that lift (#1077's stage 4c-3) moves it into
+`Slice.checkGlobal`, so that `-fsyntax-only` agrees and the totality
+statement keeps holding. Pending test:
+`tests/intake/reject-pending/const-common.c`.
+
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
 `__attribute__((visibility(...)))` or C23 `[[gnu::visibility(...)]]`)
