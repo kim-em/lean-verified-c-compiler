@@ -403,14 +403,15 @@ theorem Step.unmapped {I : Image} {t : XState} {l : Option Event} {t' : XState} 
   exact Option.isNone_iff_eq_none.mp (by simpa using this)
 
 /-- No byte of the code is mapped. -/
-def CodeUnmapped (I : Image) (m : DataMem) : Prop := ∀ a, I.codeLo ≤ a → a < I.codeHi → byte m a = none
+def CodeUnmapped (I : Image) (m : DataMem) : Prop :=
+  ∀ r ∈ I.code, ∀ a, r.1 ≤ a → a < r.2 → byte m a = none
 
 /-- **Code and data stay disjoint**: a step from a state whose memory has
 no byte of the code mapped leads to one with the same property. -/
 theorem Step.code {I : Image} {t : XState} {l : Option Event} {t' : XState} (h : Step I t l t')
     {m m' : DataMem} (hm : t.dmem? = some m) (hm' : t'.dmem? = some m') (hc : CodeUnmapped I m) :
     CodeUnmapped I m' :=
-  fun a h1 h2 => h.unmapped hm hm' (hc a h1 h2)
+  fun r hr a h1 h2 => h.unmapped hm hm' (hc r hr a h1 h2)
 
 /-- A state with no data memory (`fault`, `failHw`, `unsupported`) has no
 step, so every execution from it stays there. -/
@@ -459,8 +460,8 @@ theorem Loaded.canonical_star {I : Image} {s₀ : MachineState} (hl : Loaded I s
 the code (`Boundary.inCode`; in `Target/X64/Machine.lean`), which is outside them (`Loaded.codeSep`). -/
 theorem Loaded.offStack {I : Image} {s₀ : MachineState} (h : Loaded I s₀) {pc : Int64}
     (hpc : Intercepted I pc) : ¬ (I.guardLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.top) := by
-  have := h.boundary.inCode pc hpc
-  have := h.codeSep
+  obtain ⟨r, hr, h1, h2⟩ := h.boundary.inCode pc hpc
+  have := h.codeSep r hr
   omega
 
 end VerifiedCC.Target.X64
