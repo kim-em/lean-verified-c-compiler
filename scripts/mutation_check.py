@@ -25021,6 +25021,11 @@ MUTATIONS += [
          file=TYPED,
          hunks=[("isPtr e vo && QualType.flt? ty == some .double\n", "isPtr e vo && (QualType.flt? ty).isSome\n")],
          test=(LOWER_TESTS, "va_arg_typed")),
+    dict(id="va-arg-scoped",
+         what="Scoped scN: the operand of a va_arg is not scoped",
+         file=SCOPE,
+         hunks=[("  | .ptrIncDec _ _ e _ | .vaArg e => scE B e\n", "  | .ptrIncDec _ _ e _ => scE B e\n")],
+         test=(SCOPE_TESTS, "scN_vaArg")),
 ]
 
 MUTATIONS += [
