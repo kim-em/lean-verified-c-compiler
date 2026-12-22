@@ -892,9 +892,11 @@ How the statement carries these:
   `dynIface`, the interface of the units resolved across the images
   (aliases to their targets, a checked definition a foreign one
   overrides dropped) with no inline copy called, not of the chosen
-  resolution, so the choice cannot make the load premise impossible. The
-  statement asserts no agreement between `dynIface` and the chosen
-  resolution's interface (`ifaceOf T R`, which the target image reads).
+  resolution, so the choice cannot make the load premise impossible.
+  With no inline-only definition (`DynNoInlineOnly`, a completeness
+  limit), every admitted resolution is that one, so `dynIface` is the
+  chosen resolution's interface (`ifaceOf T R`, which the target image
+  reads; `VerifiedCC.Compile.DynIfaceAgree.dynIface_agree`).
   The premise that Theorem 2 states as `(srcOf T units).WF` is here that
   some admitted resolution is well formed, and the chosen one must be
   too. The units as written need not be well formed: two images may each
@@ -1107,6 +1109,19 @@ implementation-defined character (6.4.2.1p1). -/
 def DynNamesFresh (exe lib : DynImage) : Prop :=
   ∀ s ∈ exe.names ++ lib.names, '$' ∉ s.toList
 
+/-- **No unit of either image has an inline-only definition**: a
+definition with `inline` and external linkage whose unit has no
+external definition of the function (C17 6.7.4p7), or a `gnu_inline`
+one written `extern inline` (`Ast.FunctionDef.inlineOnly`). Every
+admitted resolution of such units is then the one calling no inline
+copy, so the interface the run reads (`ifaceOf T R`) is the load
+interface the premises read (`dynIface`;
+`VerifiedCC.Compile.DynIfaceAgree.dynIface_agree`). A program with an
+inline-only definition is refused, a completeness limit; the pinned
+musl units, nauty and Quake have none. -/
+def DynNoInlineOnly (exe lib : DynImage) : Prop :=
+  ∀ u ∈ dynUnits exe lib, ∀ f ∈ u.2.functions.toList, f.definition ≠ .inlineOnly
+
 /-- The image of each component of the joint link: the executable's
 objects and foreign components first, then `libc.so`'s. -/
 def dynCompImage (exe : DynImage) (j : Nat) : Nat :=
@@ -1254,7 +1269,7 @@ footprint and the real run*). -/
 def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (exe lib : DynImage) (ldso : List Link.Component) (envRet : Label) (P : Link.Linked),
     (∀ c ∈ ldso, c ∈ lib.foreign) →
-    DynLinkedFrom compile exe lib envRet P → DynNamesFresh exe lib →
+    DynLinkedFrom compile exe lib envRet P → DynNamesFresh exe lib → DynNoInlineOnly exe lib →
     (srcOf T (dynUnits exe lib)).ImagesOK (dynImages exe lib) (dynEnv exe lib) →
     PreHandoffFree exe → OnlyLoaderNames exe lib ldso →
     (∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧ L'.WF) →

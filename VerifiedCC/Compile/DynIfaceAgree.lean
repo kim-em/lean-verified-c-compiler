@@ -107,7 +107,7 @@ theorem noInlineOnly_srcOf {T : Target} {units : List (Opts × Ast.Program)}
 /-- **Every admitted resolution is the `extChoice` one** when no unit of
 either image has an inline-only definition. -/
 theorem resolvesIn_eq_ext {T : Target} {exe lib : DynImage} {L' : C.Linked}
-    (h : ∀ u ∈ dynUnits exe lib, ∀ f ∈ u.2.functions.toList, f.definition ≠ .inlineOnly)
+    (h : DynNoInlineOnly exe lib)
     (hL : (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L') :
     L' = ((srcOf T (dynUnits exe lib)).demoteLosers (dynImages exe lib)).resolveWith (dynEnv exe lib)
       extChoice := by

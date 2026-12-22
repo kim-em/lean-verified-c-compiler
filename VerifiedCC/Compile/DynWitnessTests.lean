@@ -72,6 +72,10 @@ theorem w_ldso : ∀ c ∈ [ldC], c ∈ wLib.foreign := by
 theorem w_fresh : Main.DynNamesFresh wExe wLib := by
   unfold Main.DynNamesFresh; decide +kernel
 
+theorem w_noInline : Main.DynNoInlineOnly wExe wLib := by
+  unfold Main.DynNoInlineOnly
+  decide +kernel
+
 theorem w_prehandoff : Main.PreHandoffFree wExe := by
   unfold Main.PreHandoffFree; decide +kernel
 
@@ -92,11 +96,12 @@ process `P` that `dynLink` computes. -/
 theorem witness_premises {P : Linked} (h : dynLink wExe wLib wRet = some P) :
     (∀ c ∈ [ldC], c ∈ wLib.foreign) ∧
     Main.DynLinkedFrom compileObj wExe wLib wRet P ∧ Main.DynNamesFresh wExe wLib ∧
+    Main.DynNoInlineOnly wExe wLib ∧
     (Main.srcOf T (Main.dynUnits wExe wLib)).ImagesOK (Main.dynImages wExe wLib) (Main.dynEnv wExe wLib) ∧
     Main.PreHandoffFree wExe ∧ Main.OnlyLoaderNames wExe wLib [ldC] ∧
     (∃ L', (Main.srcOf T (Main.dynUnits wExe wLib)).ResolvesIn (Main.dynImages wExe wLib)
       (Main.dynEnv wExe wLib) L' ∧ L'.WF) :=
-  ⟨w_ldso, dynLink_sound h, w_fresh, (DynPremiseChecks.dynSrcOK_sound w_src).1, w_prehandoff, w_onlyLoader,
+  ⟨w_ldso, dynLink_sound h, w_fresh, w_noInline, (DynPremiseChecks.dynSrcOK_sound w_src).1, w_prehandoff, w_onlyLoader,
     (DynPremiseChecks.dynSrcOK_sound w_src).2⟩
 
 /-- **The program links** (`dynLink … = some P`, evaluated): the
