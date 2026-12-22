@@ -383,8 +383,8 @@ theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (e l : Kraken.L
     ({ L with relro := r, envRet := e } : Link.Linked).addr l = L.addr l := rfl
 
 /-- An object one of our units may modify lies outside the image's
-read-only data: the `.rodata` range of each loaded object
-(`Link.Linked.readOnlyObjects`, `Link.LinkError.readOnlyObject`) and
+read-only data: the `.rodata` range of each loaded object with
+`.rodata` pieces (`Link.Linked.readOnlyObjects`, `Link.LinkError.readOnlyObject`) and
 the kept `PT_GNU_RELRO` ranges (`Link.Linked.relroKept`, which drops
 every range such an object meets). -/
 theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}

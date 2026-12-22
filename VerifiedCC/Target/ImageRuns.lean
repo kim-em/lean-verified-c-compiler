@@ -12,7 +12,7 @@ B@0x2000]` has no run error in list order. A link whose pieces are all of
 one object meets it (`imageErrors_of_const`), as today's one-image
 construction does (`Link.link` of components of object `0`; `Link.link`
 itself accepts components of other objects). Such a link has one range
-per section kind (`hulls_of_const`), so its read-only-object check is the
+per section kind it has pieces of, none for the others (`hulls_of_const`), so its read-only-object check is the
 one-hull check (`Proof.Emit.readOnlyObjects_of_const`).
 -/
 

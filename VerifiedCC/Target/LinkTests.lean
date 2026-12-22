@@ -1034,10 +1034,11 @@ theorem writable_foreign_unchecked : errors (link [unitA, { libcRO with writable
 
 /-! #### Per loaded object (B(iv)a)
 
-The check reads the `.rodata` range of each loaded object
-(`Linked.readOnlyObjects`, `Linked.hulls`), not one hull over all the
-pieces: with a library mapped above the executable, the executable's
-`.data` lies between the two objects' `.rodata` and is writable. A link
+The check reads the `.rodata` range of each loaded object with `.rodata`
+pieces (`Linked.readOnlyObjects`, `Linked.hulls`), not one hull over all
+the pieces: in `twoObjCs`, where the executable and the library above it
+both have `.rodata`, the executable's `.data` lies between the two
+ranges and passes the check. A link
 of one object is checked against the one hull as before
 (`Proof.Emit.readOnlyObjects_of_const`), so the tests above, all of
 object `0`, are unchanged. -/

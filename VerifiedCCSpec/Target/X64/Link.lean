@@ -1107,12 +1107,14 @@ theorem Linked.relroKept_eq (rs : List (Nat × Nat)) (cs : List Component) (L : 
   split <;> simp_all
 
 /-- **The objects our units may modify that lie in read-only data**
-(`LinkError.readOnlyObject`): those whose extent `[a, a + n)` meets the
-`.rodata` range of a loaded object (`Linked.hulls`, one per object, as
-`Linked.toImage` maps them read-only). Not one hull over all the pieces:
-in a link of two objects the lower object's `.data` lies between the two
-objects' `.rodata`, and is writable (B(iv)a). With one loaded object the
-one range is `Linked.hull .rodata`. -/
+(`LinkError.readOnlyObject`): those with an address `a` whose extent
+`[a, a + n)` is not entirely below or entirely above some `.rodata` range
+(`Linked.hulls .rodata`: one for each loaded object with `.rodata`
+pieces, as `Linked.toImage` maps them read-only). Not one hull over all
+the pieces: when two objects both have `.rodata`, the lower object's
+`.data` lies between the two ranges, and an object there passes this
+check (B(iv)a; the kept RELRO ranges are `Linked.relroKept`'s). With one
+loaded object the one range is `Linked.hull .rodata`. -/
 def Linked.readOnlyObjects (L : Linked) (cs : List Component) : List LinkError :=
   if L.ofKind .rodata = [] then [] else
     let ro := L.hulls .rodata

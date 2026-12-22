@@ -740,11 +740,13 @@ defines or declares that are not read-only, `Obj.writable`) overlaps the
 a non-`const` object (C17 6.7.3p7 (N1570's p6); a declaration and its definition have
 one type, 6.2.7p2) must not fault, so a link where such an object's
 extent meets such a range fails (`link`'s `.rodata` check; this check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
-The ranges are those `Linked.toImage` maps read-only, one per loaded
-object (`Linked.hulls .rodata`), not one hull over all the pieces: with
-a library mapped above the executable, the executable's `.data` lies
-between the two objects' `.rodata` and is writable (B(iv)a). A link of
-one object, every link of today's components, has the one hull
+The ranges are those `Linked.toImage` maps read-only, one for each
+loaded object with `.rodata` pieces (`Linked.hulls .rodata`), not one
+hull over all the pieces: when the executable and a library mapped above
+it both have `.rodata`, the executable's `.data` lies between the two
+ranges, and the objects our units may modify there pass this check
+(B(iv)a). A link of one object, every link of today's components, is
+checked against its one `.rodata` hull, if it has `.rodata`
 (`Proof.Emit.readOnlyObjects_of_const`).
 A `PT_GNU_RELRO` range alone leaves an otherwise successful link
 successful: a candidate range meeting a byte of the resolved, nonempty

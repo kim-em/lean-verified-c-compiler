@@ -932,10 +932,10 @@ alignment specifiers across units). The premises:
   size; a restriction of the representation, `Link.opaquePiece`, that
   the proof relies on), and `writable` asks `.data` or `.bss` of a
   writable foreign object's section, where the check asks only that
-  its extent not overlap the `.rodata` range of any loaded object
-  (`Linked.readOnlyObjects`; so it takes, say, such an object in
-  `.text` before the range, and skips the check in a link with no
-  `.rodata`). And `defines` and `hasArity` read the source's
+  its whole extent lie outside every loaded object's `.rodata` range
+  (`Linked.readOnlyObjects`; so it takes, say, such an object in a
+  `.text` piece outside those ranges, and skips the check in a link
+  with no `.rodata`). And `defines` and `hasArity` read the source's
   uses (`foreignSyms`), not the objects' references, which the checks
   read: for `extern void g(void); int f(void) { return 0; g(); }` the
   object refers to no `g`, and the model links without one, but

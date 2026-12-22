@@ -287,8 +287,10 @@ theorem envErrs_rebase (cs : List Component) (envRet : Label) :
     piece_labels]
   rfl
 
-/-- **No object our units may modify moves into read-only data**: the
-`.rodata` ranges and the objects' addresses all move by `β`. -/
+/-- **The `.rodata` verdict is kept at the bias**: when no object our
+units may modify meets a `.rodata` range (`Linked.readOnlyObjects`), none
+does after the move, since the ranges and the objects' addresses all move
+by `β`. -/
 theorem readOnlyObjects_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) {cs : List Component}
     (h : L.readOnlyObjects cs = []) : (L.rebase β).readOnlyObjects (cs.map (·.rebase β)) = [] := by
   unfold Linked.readOnlyObjects at h ⊢
