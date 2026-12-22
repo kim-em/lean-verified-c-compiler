@@ -2976,4 +2976,15 @@ theorem vaStart_unmapped :
     (vaStartAt vaCallee 0x9030 (fun _ => false) (fun _ => false)).isSome = true := by
   decide
 
+/-- **A named stack parameter moves `overflow_arg_area`**: for seven
+named `int`s (`vaPs 7 0`, offsets `(48, 48, 8)`: six in registers, one
+on the stack, psABI §3.5.7), `va_start` stores `gp_offset` 48 and an
+`overflow_arg_area` 8 past the frame base, `0x1FF68`, not the base. -/
+theorem vaStart_stack_named :
+    fvaFixed (vaPs 7 0) = (48, 48, 8) ∧
+    (vaStartAt { vaCallee with fn := { vaCallee.fn with va := some (fvaFixed (vaPs 7 0)) } } 0x9030
+        (fun _ => false) (fun _ => false)).map (fun m => (List.range 24).map fun i => m (0x9030 + i)) =
+      some ((fvaListBytes 48 48 0x1FF68 0x1FEA0).map some) := by
+  decide
+
 end VerifiedCC.Bridge.FlatTests

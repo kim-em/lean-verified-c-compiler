@@ -338,7 +338,7 @@ rejected, its plain twin lowers -/
 #guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = false
 #guard (lowerSrc "int f(int *p) { return *p; }").isOk = true
 
-/-! ### Refused at `vol := true`: bit-fields, `va_list` and compound literals
+/-! ### Refused at `vol := true`: bit-fields, `va_arg`, `va_copy` and compound literals
 
 The accesses c-2a-ii's `VolAccAt` does not cover (#1225) stay refused at
 every flag (`typedFlags`: `floats`, `vla`, `vol`), `vol := true`

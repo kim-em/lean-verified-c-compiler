@@ -1695,7 +1695,7 @@ theorem va_end_keeps_bytes :
     loadPtr_of _ rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)⟩
 
 /-- **After `va_end`, `va_arg` reads the kept bytes** (a refinement:
-7.16.1.3p2 makes this undefined, GCC reads the next argument, here the
+7.16.1.1p2 makes this undefined, GCC reads the next argument, here the
 first, 5). -/
 theorem va_arg_after_end : Red X (argR intTy ap) mEnded (.val (.int 5) []) (afterReg mEnded 16) :=
   .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
@@ -1713,7 +1713,7 @@ theorem va_end_live :
   .vaEnd (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) (.inl rfl) rfl
 
 /-- **`va_copy` of an ended list copies its kept bytes** (c17-1378-1; a
-refinement, C17 7.16.1.3p2 makes it undefined): from `va_end_step`'s
+refinement, C17 7.16.1.2p2 and 7.16.1.3p2 make it undefined): from `va_end_step`'s
 result, `aq` (block 3) gets `ap`'s 24 bytes and the mark. -/
 theorem va_copy_after_end :
     Red X (copyR (.blk 3 0 .whole) ap) mEnded (.val .void [])
@@ -1809,11 +1809,12 @@ theorem va_copy_independent :
 
 /-! #### A `va_list`'s cursor state is its 24 bytes (#1378)
 
-`va_start`, `va_arg` and `va_copy` read and write a list's state only
-through its 24 bytes (`VaListGet`, `VaListGetFp`, `setAt`), and the
+The 24 bytes hold the cursor: `va_start`, `va_arg` and `va_copy` read
+and write it only through them (`VaListGet`, `VaListGetFp`, `setAt`), and the
 argument slots they reach through its pointers (`Mem.vaSlots`, the
-areas', by location, not the list's); of the four macros' rules, only
-`va_end` reads the mark `Mem.vaLive`, as one of its two ways to step
+areas', by location, not the list's). `va_start` and `va_copy` also
+set a separate mark, `Mem.vaLive`; of the four macros' rules only
+`va_end` reads it, as one of its two ways to step
 (the shared view also exposes it, `SharedView.vaLive`, and no contract
 reads it). So a copy of the bytes, in storage live and aligned for a
 `va_list` and while the argument areas it points into last, is a list

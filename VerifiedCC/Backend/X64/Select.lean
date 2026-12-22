@@ -73,8 +73,8 @@ open Rules
 /-- A function's variadic offsets, `gp_offset`, `fp_offset` and the
 overflow offset past its named parameters (`Cfg.Func.va`, `none` for a
 function that is not variadic): what `va_start`'s code stores
-(`Rules.vaStartRule`). Selection threads the function's through its
-instructions. -/
+(`Rules.vaStartRule`). Selection threads the function's offsets through
+its instructions. -/
 abbrev VaOffs := Option (Nat × Nat × Nat)
 
 /-! ### Choosing a rule -/

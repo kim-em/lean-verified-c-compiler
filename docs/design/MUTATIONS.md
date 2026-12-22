@@ -3861,7 +3861,12 @@ the flexible-array flag (*The last gaps of type compatibility*):
 `atom-vainexact-atomic`, of the same constructor, with them), and
 `ok_enum_ptr`, `ok_aligned_ptr`, `ok_struct_enum_ptr`,
 `ok_struct_aligned_member_ptr`, `ok_flexible_ptr` and
-`ok_atomic_flexible_ptr` hold by `Linked.CompatTy`.
+`ok_atomic_flexible_ptr` hold by `Linked.CompatTy`. #1378 retargeted
+`va-end-poison` (formerly `va-end-noop`) and `va-end-unlive` to
+`va_end_step` and `va_end_live` (`scripts/mutation_check.py
+va-end-poison va-end-unlive`: 2/2 killed by their named test; the
+*Also rejected by* column, not measured, is whether other tests also
+reject them).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

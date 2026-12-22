@@ -2396,8 +2396,9 @@ The lowering emits a `vaStart` and a `vaEnd` through the pointer `ap`
 decays to (`Red.vaStart`, `Red.vaEnd`), in order (`bodyTagsAny`,
 `Lower.unit`). The source predicates admit them when, in the
 elaborated tree, the builtin is the whole expression of an expression
-statement and its operand is the decay of an automatic `va_list` object
-named directly (`Slice.checkVaUses`); the object is otherwise used as
+statement, not inside a statement expression or compound literal, and
+its operand is the decay of an automatic `va_list` object named
+directly, neither `const` nor `volatile` (`Slice.checkVaUses`); the object is otherwise used as
 any object is. -/
 
 /-- The source lowers through the checked entry point (`lower`), with
@@ -2472,6 +2473,17 @@ def vaLoads (src : String) : List String :=
   [(3, vaPlaceMsg), (4, vaPlaceMsg)]
 #guard rejectionLines (vaPre ++ "int f(int n, ...) { static __builtin_va_list aq; __builtin_va_list ap;\n__builtin_va_start(ap, n);\n__builtin_va_end(aq);\n__builtin_va_end(ap);\nreturn n; }") =
   [(3, vaOperandMsg)]
+/-- The diagnostics' lines, columns and messages. -/
+def rejectionCols (src : String) : List (Nat × Nat × String) :=
+  match parse src with
+  | .error e => [(0, 0, e)]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map fun r => ((r.loc.map (·.line)).getD 0, (r.loc.map (·.col)).getD 0, r.message)).toList
+    | _ => []
+-- Two misplaced builtins on one line have their own columns, each its
+-- call's opening parenthesis (columns 21 and 44).
+#guard rejectionCols (vaPre ++ "int f(int n, ...) { __builtin_va_list ap, aq;\n__builtin_va_start(ap, n);\nn ? __builtin_va_end(ap) : __builtin_va_end(aq);\nreturn n; }") =
+  [(3, 21, vaPlaceMsg), (3, 44, vaPlaceMsg)]
 -- A builtin both misplaced and with a bad operand has one diagnostic, the
 -- placement one.
 #guard rejectionLines (vaPre ++ "void f(int n, ...) { static __builtin_va_list ap;\n(void)__builtin_va_end(ap);\n}") =

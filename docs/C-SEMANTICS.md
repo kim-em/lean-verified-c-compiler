@@ -337,8 +337,8 @@ array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRU
 (the semantics has their rules: *Variadic functions*; variadic
 definitions are in the slice since varargs-defs PR 1a, `va_start` and
 `va_end` since PR 1b, each, in the elaborated tree, the whole
-expression of an expression statement with an operand that is the
-decay of an automatic `va_list` object of the function, named directly
+expression of an expression statement, not inside a statement
+expression or compound literal, with an operand that is the decay of an automatic `va_list` object of the function, named directly
 and neither const nor volatile, `Slice.checkVaUses`, the conditions in
 *Variadic functions*, and direct calls of
 variadic functions are in the slice, with at most 22 arguments of class
@@ -7168,9 +7168,10 @@ activation has none.
     va_list` is, zero, both pointers null: `Red.vaArgReg` adds to
     `reg_save_area`, which needs provenance (`Mem.PtrAdd`), and
     `Red.vaArgOvf` asks an `overflow_arg_area` that names a block,
-    `VaCursor`; `va_end_null_no_step`) (`va_end` keeps a list's bytes, indeterminate ones included, so an
-    ended list reads as one exactly when it did before its `va_end`,
-    [*`va_end` and its read consequences*](#va-end-reads)). A valid
+    `VaCursor`; `va_end_null_no_step`) (`va_end` keeps a list's bytes, indeterminate ones included, so right
+    after it an ended list reads as one exactly when it did before; a
+    later read is of the memory then, which a store since may have
+    changed, [*`va_end` and its read consequences*](#va-end-reads)). A valid
     list may still lack the area its arguments do not use: one an
     external variadic function started, or a copy of one, may leave that
     pointer unwritten, which reads as null (`VaPtrField`), and `va_arg`
@@ -7226,10 +7227,13 @@ activation has none.
   (`Red.memcpy`, 7.24.2.1p2), a character or member read, or through an
   alias of `ap` that a function it was passed to returned or stored
   (`va_end_keeps_bytes`; tests/intake/accept/va-end-bytes.c and
-  va-echo.c, each run against gcc), and a later `va_arg`, `va_copy` or
+  va-echo.c, each run against gcc; va-poke.c, whose foreign helper
+  writes `gp_offset` between `va_start` and `va_end`, checks that the
+  read sees that write), and a later `va_arg`, `va_copy` or
   `va_end` on it, without a new `va_start` or `va_copy`, applies its own
   rule to those bytes (`va_arg_after_end`, `va_copy_after_end`, defined
-  here though undefined in C17, 7.16.1.3p2, a refinement): reading them
+  here though undefined in C17: 7.16.1.1p2 for `va_arg`, 7.16.1.2p2 and
+  7.16.1.3p2 for `va_copy`, 7.16.1.3p2 for `va_end`; a refinement): reading them
   as a list is a premise of `va_arg` and `va_copy`, not their only one,
   and one of `va_end`'s two alternatives. `va_arg` also needs a next
   argument in a unit's area (an exhausted list still reads as one and
@@ -7388,8 +7392,8 @@ the case as unreachable, and some forbid more, as said:
 * a copy of a `va_list`'s bytes by other means (`memcpy`, or assigning
   the structure, `*d = *s` with `d` and `s` of type `__va_list_tag *`,
   which `Red.assignAgg` copies byte for byte, its pointers' provenance
-  included; the compiler's intake refuses this structure assignment,
-  `Slice.copyOk`, and `va_copy`, and admits the byte copy) is
+  included; the compiler's intake admits this structure assignment,
+  `Slice.copyOk`, and the byte copy, and refuses `va_copy`) is
   a `va_list`, with the state copied, as `va_copy`'s
   is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
   `va_start` or `va_copy`): the semantics checks what the structure
@@ -13752,7 +13756,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variadic functions](#c17-51) | 7.16.1.4p3, 7.16.1.2p2 | treating a repeated `va_start` or `va_copy` as unreachable |
 | [Variadic functions](#c17-52) | 7.16.1.4p4 | treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable |
 | [Variadic functions](#c17-53) | 7.16.1.1p2, 7.16.1.3p2 | treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
-| [Variadic functions](#c17-1378-1) | 7.16.1.3p2, 6.2.6.1p4 | `va_end` changing any byte of a `va_list` object, or treating a later read of them as undefined for having followed `va_end` (`Red.vaEnd` changes no byte, as GCC's `va_end` does: right after it the object holds the bytes from before it, indeterminate ones still so, and a later read sees the bytes then there under the ordinary memory rules); `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's do, each under its own premises |
+| [Variadic functions](#c17-1378-1) | 7.16.1.3p2, 7.16.1.1p2, 7.16.1.2p2, 6.2.6.1p4 | `va_end` changing any byte of a `va_list` object, or treating a later read of them as undefined for having followed `va_end` (`Red.vaEnd` changes no byte, as GCC's `va_end` does: right after it the object holds the bytes from before it, indeterminate ones still so, and a later read sees the bytes then there under the ordinary memory rules); `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's do, each under its own premises (so neither, when otherwise valid, is treated as unreachable) |
 | [Variadic functions](#c17-54) | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
 | [Variadic functions](#c17-55) | 7.16.1.1p2 | treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |

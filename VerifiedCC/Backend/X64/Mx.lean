@@ -69,7 +69,7 @@ inductive Base where
   /-- The incoming argument area: the frame base, the caller's 16-byte
   aligned stack pointer at the call, where the arguments passed on the
   stack start (a variadic function's overflow area starts there;
-  `va_start` stores the address past the named parameters'). -/
+  `va_start` stores the address past the named stack arguments). -/
   | inArgs
   deriving DecidableEq, Repr
 
