@@ -210,8 +210,8 @@ theorem zipIdx_slotDecl {T : Target} {cs : Array Composite} {body : FunctionBody
 
 /-- **The slot declarations of a lowered function** describe the C
 function's objects. -/
-theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (h : func T P f body = .ok fn) {a : C.Act} (ha : a.body = body) :
+theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P f body fl = .ok fn) {a : C.Act} (ha : a.body = body) :
     SlotsOK T P.composites (funcCtx T P body).E.slotOf fn.slots a := by
   obtain ⟨slots, extra, hs, hsl⟩ := func_slots h
   have hp := forall₂_of_mapM hs
@@ -234,5 +234,24 @@ theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : Fu
     rw [Nat.zero_add] at hd
     refine ⟨d, ?_, hsz, hal, by rw [hr, ha], hty⟩
     rw [hsl]; unfold slotDecl at hd ⊢; rw [List.find?_append, hd]; rfl
+
+/-- The slot declaration of object `i` of a lowered function, by either
+lowering (`func_slots`: the result slot of `funcMem` comes after the
+objects'). -/
+theorem func_slotDecl_any {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fl : Bool} (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
+    ∃ d, slotDecl fn.slots i = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧
+      d.align = C.localAlign T P.composites v ∧ d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
+  obtain ⟨slots, extra, hs, hsl⟩ := func_slots h
+  obtain ⟨d, hd, hsz, hal, hr, hty⟩ := zipIdx_slotDecl (T := T) (cs := P.composites) (body := body) (fun v i d hd => by
+    simp only [bind, Except.bind] at hd
+    split at hd
+    · cases hd
+    · rename_i size hsize
+      cases hd
+      exact ⟨rfl, liftOpt_ok hsize, rfl, rfl, rfl⟩) (forall₂_of_mapM hs) hv
+  rw [Nat.zero_add] at hd
+  refine ⟨d, ?_, hsz, hal, hr, hty⟩
+  rw [hsl]; unfold slotDecl at hd ⊢; rw [List.find?_append, hd]; rfl
 
 end VerifiedCC.Proof.Lower

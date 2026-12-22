@@ -140,11 +140,12 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
 theorem def_facts {fl vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) {u sym d body}
     (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body fl = .ok fn ∧
-      DefOKAt fl P d body fn ∧ Typed.func Target.x86_64_linux P d body fl false vo = true := by
+      (C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false → DefOKAt fl P d body fn) ∧
+      Typed.func Target.x86_64_linux P d body fl false vo = true := by
   obtain ⟨P, fn, hP, hfi, hf⟩ := funcIn_of_funDefInAt hS.lower hdef
   obtain ⟨P', hP', ht⟩ := typed_funDefIn hU.typed hdef
   rw [hP] at hP'; cases hP'
-  exact ⟨P, fn, hP, hfi, hf, hS.defs u sym P d body fn hP hdef hf, ht⟩
+  exact ⟨P, fn, hP, hfi, hf, (hS.defs u sym P d body fn hP hdef hf).1, ht⟩
 
 /-- The received parameter types of the definition C calls slice as the
 declared ones, at either flag (`Slice.checkFunction`). -/
@@ -244,7 +245,9 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt 
     -- as a call's that is not variadic are, and the trailing arguments
     -- laid out alike (`IR.VaEntry.va`).
     obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hU hdef
-    have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false := C.retInMem_of_notComp hok.retNotComp
+    have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false :=
+      C.retInMem_of_notComp (Progress.def_retNotComp hU hdef (.inr hvar))
+    have hok := hok hrm
     have hdp := callTarget_va htf hvar
     have hT : (srcL ps).target = Target.x86_64_linux := hU.target
     rw [hT] at hfix hlay
@@ -272,7 +275,10 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt 
       (fun x hx => passable_not_indet (hpass x hx))
       (by rw [hva]; simp only [namedArgs, Option.isSome_some, ↓reduceIte]; rw [hpl]; exact hbl') hent⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hU hdef
-    have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false := C.retInMem_of_notComp hok.retNotComp
+    have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false :=
+      C.retInMem_of_notComp (Progress.compat_ret_notComp hcomp
+        (by rw [← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).2))
+    have hok := hok hrm
     -- The call's signature is the definition's: through compatible
     -- prototypes, at the type the definition is entered at
     -- (`Slice.CallDefOK`), or, through a prototype, at an old-style
@@ -469,7 +475,10 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progr
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hU hdef
-      have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false := C.retInMem_of_notComp hok.retNotComp
+      have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false :=
+        C.retInMem_of_notComp (Progress.compat_ret_notComp hcomp
+          (by rw [← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).2))
+      have hok := hok hrm
       rw [hfi] at hfi₀; cases hfi₀
       have hpl := (func_va_none hf).2 hvar
       rw [hpl, sigFits_none] at hsg
@@ -493,7 +502,9 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progr
       obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hU hdef
-      have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false := C.retInMem_of_notComp hok.retNotComp
+      have hrm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false :=
+        C.retInMem_of_notComp (Progress.def_retNotComp hU hdef (.inr hvar))
+      have hok := hok hrm
       rw [hfi] at hfi₀; cases hfi₀
       have hdp := callTarget_va htf hvar
       have hT : (srcL ps).target = Target.x86_64_linux := hU.target

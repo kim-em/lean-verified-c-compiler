@@ -372,6 +372,7 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
     have hbody : body = jumpBody (.block #[] #[.ret (some oneD)]) := by
       simp only [dblFn, Option.some.injEq] at hb; exact hb.symm
     subst hbody
+    refine ⟨fun _ => ?_, fun h => absurd h (by decide)⟩
     have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf (by decide)]; rfl)
     exact ⟨by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf (by decide)⟩,
       fun p hp => by simp [jumpBody] at hp, by decide,
@@ -381,7 +382,7 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
 example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
     .ok fn ∧ DefOKAt true dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) fn := by
   obtain ⟨fn, hf⟩ := dblFn_lowers
-  refine ⟨fn, hf, dblUnit_defsOKAt 0 dblFn.symbol dblUnit dblFn _ fn rfl ?_ hf⟩
+  refine ⟨fn, hf, (dblUnit_defsOKAt 0 dblFn.symbol dblUnit dblFn _ fn rfl ?_ hf).1 (by decide)⟩
   simp [C.Linked.funDefIn, dblUnit, dblFn]
 
 /-! ### A definition with a floating parameter -/
@@ -430,6 +431,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     subst hbody
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
+    refine ⟨fun _ => ?_, fun h => absurd h (by decide)⟩
     refine ⟨?_, ⟨?_, SF.func_slotsOK hf (by decide)⟩, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
