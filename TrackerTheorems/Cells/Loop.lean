@@ -95,7 +95,7 @@ theorem loop1_spec (hL : MainLink L E u bpool bs bp bc N)
       (access_tPC hT) hs₂ (ptrVal_addrE hT hpr hr hi₁.pool he₂ (by omega) l')
     refine exec_assignLStmt ha₂ (exec_nullSeqEnd (exec_nullEnd ?_))
     -- `i++`
-    generalize hM₂ : setMem M₁ bpool (16 * j + 8) (ptrFrags (.blk bpool (16 * (j + 1)))) = M₂
+    generalize hM₂ : setMem M₁ bpool (16 * j + 8) (ptrFrags (.blk bpool (16 * (j + 1)) .whole)) = M₂
     have hi₂ : CInv L E u bpool bs bp bc N b j M₂ := hM₂ ▸ hi₁.setPool _ _
     have hinc : Inc (mX L u b) M₂ (lvI ls[0]!) true (.signed 32) tI b 4 true 4 (j : Int) ((j : Int) + 1) .int :=
       ⟨⟨.local "i", tI, ls[0]!, rfl, mA_i u b, rfl, declVol_mA, access_tI' hT, rfl⟩, hi₂.ci,
@@ -188,7 +188,7 @@ theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u 
       hsi.keeps hbs hi.pool_lt hk₁
     have he : pureVal (mX L u b) M (rdI lpr[0]! lpr[1]!) = some ((k * 9 : Nat) : Int) := by
       rw [pv_rdI hT hi.ci]; congr 1; push_cast; omega
-    have hv : argVals (mX L u b) M (sumArgs lpr lpa).toList = some [.ptr (.blk bpool (16 * (k * 9)))] := by
+    have hv : argVals (mX L u b) M (sumArgs lpr lpa).toList = some [.ptr (.blk bpool (16 * (k * 9)) .whole)] := by
       have n₁ : pureVal (mX L u b) M (addrE (rdI lpr[0]! lpr[1]!) lpa) = none := by simp [pureVal]
       simp only [argVals, argVal, n₁, ptrVal_addrE hT hpr hr hi.pool he (by omega) lpa]
       rfl

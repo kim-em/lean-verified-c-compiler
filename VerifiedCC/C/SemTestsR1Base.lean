@@ -52,7 +52,7 @@ theorem noExprConflict_vals (n : ExprNode) (ty : QualType) (kids : List RExpr)
 divides, when that alignment divides the block's, is aligned in every
 consistent placement. -/
 theorem aligned_of (m : Mem) (b : BlockId) (blk : Block) (off al : Nat) (hb : m.blocks b = some blk)
-    (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : Mem.Aligned m (.blk b off) al := by
+    (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : Mem.Aligned m (.blk b off .whole) al := by
   intro pl hc
   have h := (hc.1.1 b blk hb).1
   simp only [Mem.locOf]
