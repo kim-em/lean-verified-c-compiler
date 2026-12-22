@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.VolFree
 import VerifiedCC.Proof.CStep.ConstCover
+import VerifiedCC.Frontend.IntKindFacts
 
 /-!
 # An object whose type `C.hasVolatile` is volatile throughout
@@ -25,9 +26,13 @@ ranges, which are then whole too.
 Every bit of an object of such a type is volatile in the sense of the
 typed blocks (`C.VolatileAt`) where every bit has a leaf
 (`Compile.coversB`): `volatileAt_of_coversB`, from `leaf_volatile`.
-These are facts of types only; the startup block's volatile bytes are
-its declared type's (`Block.VolatileAt`, `Main.volHit_initBlock`), which
-uses `hasVolatile_of_compat` and `volatileAt_of_coversB`.
+A declaration with a volatile part compatible with a type the lowering
+admits (`Compile.volScopeB`) is volatile throughout where it has a size,
+whatever its unit's tables (`volatileAt_of_volScope`), an enumerated
+element type included. These are facts of types only; the startup
+block's volatile bytes are its declared type's (`Block.VolatileAt`,
+`Main.volHit_initBlock`), which `Main.volsCoveredAt_of_volScope` gives
+from `hasVolatile_of_compat` and `volatileAt_of_volScope`.
 -/
 
 namespace VerifiedCC.Proof.Lower.VolWhole
@@ -188,5 +193,153 @@ theorem volatileAt_of_coversB {O : ObjType} {n j k : Nat} (hv : hasVolatile O.ty
   simp only [ObjType.size]
   rw [this]
   intro h; have := Option.some.inj h; omega
+
+/-! ### The admitted volatile objects (`Compile.volScopeB`), and declarations compatible with them
+
+A declaration of another unit compatible with a type that
+`Compile.volScopeB` accepts (C17 6.2.7p2), and that has a size in its
+unit's tables (`C.typedSize`; an array of unknown or variable length,
+compatible by 6.7.6.2p6, has none), has the same shape: arrays of the
+same fixed lengths, to the same depth, of compatible scalars. A
+compatible scalar is the same integer or a pointer type, or an
+enumerated type whose compatible integer type is the integer (C17
+6.7.2.2p4, `Linked.enumInt`), which `objSize` does not size and
+`Compile.coversB` refuses. So the declarations' coverage is proved here
+directly, every bit of each scalar being its leaf. That the leaves are
+volatile needs a volatile part of the declaration's type (`hasVolatile`:
+`volScopeB` accepts a plain `int` too), which `hasVolatile_of_compat`
+gives when the admitted declaration has one.
+
+**Interim** (the enumerated case only): once native enums land (E1b gives
+`objSize` and the size queries an `.enum` arm, E3a admits enumerated
+objects in the slice), this is to be replaced by an enum-aware
+`Compile.coversB` transported along compatibility; E3a owns that
+replacement. -/
+
+/-- The size of a declaration compatible with an admitted type
+(`Compile.volScopeB`) is the admitted type's, whatever the tables, when
+it has one (an array of unknown length has none): the same lengths, and
+compatible scalars of one size, an enumerated type that of its
+compatible integer type (`hE`). -/
+theorem typedSize_of_compat_volScope {T : Target} {cs cs' : Array Composite} {es : Array EnumInfo}
+    {R : Nat → Nat → Bool} {E : EnumCmp}
+    (hE : ∀ e k, E.right e = some k → typedSize T cs es (.enum e) = some (T.intLayout k).size) :
+    (f : Nat) → {a b : QualType} → Compile.volScopeB f a = true → tyCompatIn R E a.ty b.ty = true →
+      (typedSize T cs es b.ty).isSome = true → typedSize T cs es b.ty = objSize T cs' a.ty
+  | 0, _, _, h, _, _ => by simp [Compile.volScopeB] at h
+  | f + 1, ⟨ta, qa, wa⟩, ⟨tb, qb, wb⟩, h, hc, hs => by
+    simp only [QualType.ty] at hc hs ⊢
+    cases ta with
+    | array ea la =>
+      cases la with
+      | fixed m =>
+        simp only [Compile.volScopeB] at h
+        cases tb with
+        | array eb lb =>
+          obtain ⟨tea, qea, wea⟩ := ea
+          obtain ⟨teb, qeb, web⟩ := eb
+          simp only [tyCompatIn, qtCompatIn, Bool.and_eq_true] at hc
+          obtain ⟨⟨-, hce⟩, hl⟩ := hc
+          cases lb with
+          | fixed m' =>
+            simp only [arrayLenCompat, beq_iff_eq] at hl
+            subst hl
+            simp only [typedSize, objSize, Option.isSome_map] at hs ⊢
+            have ih := typedSize_of_compat_volScope (cs' := cs') hE f (a := ⟨tea, qea, wea⟩) (b := ⟨teb, qeb, web⟩)
+              h hce hs
+            simp only [QualType.ty] at ih
+            rw [ih]
+          | _ => simp [typedSize, layoutSize, scalarSize] at hs
+        | _ => simp [tyCompatIn] at hc
+      | _ => simp [Compile.volScopeB] at h
+    | int k =>
+      cases tb with
+      | int k' =>
+        simp only [tyCompatIn] at hc
+        obtain rfl := IntKind.eq_of_beq' hc
+        rfl
+      | enum e =>
+        simp only [tyCompatIn] at hc
+        cases hk' : E.right e with
+        | none => rw [hk'] at hc; cases hc
+        | some k' =>
+          rw [hk'] at hc
+          obtain rfl := IntKind.eq_of_beq' (by simpa using hc)
+          rw [hE e _ hk']; rfl
+      | _ => simp [tyCompatIn] at hc
+    | pointer pa =>
+      cases tb with
+      | pointer pb => rfl
+      | _ => simp [tyCompatIn] at hc
+    | _ => simp [Compile.volScopeB] at h
+
+/-- Every bit of a subobject whose type is compatible with an admitted
+type (`Compile.volScopeB`), and has a size, has a leaf: an array's bit
+is in an element, a scalar's (an integer, a pointer, an enumerated type)
+is its own leaf. -/
+theorem hasLeaf_of_compat_volScope {O : ObjType} {n : Nat} {R : Nat → Nat → Bool} {E : EnumCmp} :
+    (f : Nat) → {a b : QualType} → Compile.volScopeB f a = true → tyCompatIn R E a.ty b.ty = true →
+      {p : List SubobjectStep} → {o : Nat} → {q : Quals} → Sub O n p o b q → {s : Nat} →
+      O.size b.ty = some s → ∀ j k, o ≤ j → j < o + s → k < 8 → HasLeaf O n j k
+  | 0, _, _, h, _, _, _, _, _, _, _, _, _, _, _, _ => by simp [Compile.volScopeB] at h
+  | f + 1, ⟨ta, qa, wa⟩, ⟨tb, qb, wb⟩, h, hc, p, o, q, hs, s, hsz, j, k, hoj, hjs, hk => by
+    have hscalar : (∀ c, tb ≠ .composite c) → (∀ e l, tb ≠ .array e l) → HasLeaf O n j k := fun hnc hna =>
+      ⟨_, _, _, _, Leaf.scalar hs hnc hna hsz hoj hjs hk⟩
+    simp only [QualType.ty] at hc hsz
+    cases ta with
+    | array ea la =>
+      cases la with
+      | fixed m =>
+        simp only [Compile.volScopeB] at h
+        cases tb with
+        | array eb lb =>
+          obtain ⟨tea, qea, wea⟩ := ea
+          obtain ⟨teb, qeb, web⟩ := eb
+          simp only [tyCompatIn, qtCompatIn, Bool.and_eq_true] at hc
+          obtain ⟨⟨-, hce⟩, hl⟩ := hc
+          cases lb with
+          | fixed m' =>
+            simp only [ObjType.size, typedSize, Option.map_eq_some_iff] at hsz
+            obtain ⟨sz, hsz', rfl⟩ := hsz
+            have hsz'' : O.size teb = some sz := hsz'
+            have hpos : 0 < sz := by
+              rcases Nat.eq_zero_or_pos sz with h0 | h0
+              · subst h0; simp at hjs; omega
+              · exact h0
+            have hi : (j - o) / sz < m' := by
+              rw [Nat.div_lt_iff_lt_mul hpos]; have := Nat.mul_comm sz m'; omega
+            have hlo : (j - o) / sz * sz ≤ j - o := Nat.div_mul_le_self _ _
+            have hhi : j - o < (j - o) / sz * sz + sz := by
+              have := Nat.lt_div_mul_add (a := j - o) hpos; omega
+            exact hasLeaf_of_compat_volScope f (a := ⟨tea, qea, wea⟩) (b := ⟨teb, qeb, web⟩) h hce
+              (Sub.elem hs hi hsz'') hsz'' j k (by omega) (by omega) hk
+          | _ => simp [ObjType.size, typedSize, layoutSize, scalarSize] at hsz
+        | _ => simp [tyCompatIn] at hc
+      | _ => simp [Compile.volScopeB] at h
+    | int _ =>
+      cases tb with
+      | int _ | enum _ => exact hscalar (fun _ h => by cases h) (fun _ _ h => by cases h)
+      | _ => simp [tyCompatIn] at hc
+    | pointer _ =>
+      cases tb with
+      | pointer _ => exact hscalar (fun _ h => by cases h) (fun _ _ h => by cases h)
+      | _ => simp [tyCompatIn] at hc
+    | _ => simp [Compile.volScopeB] at h
+
+/-- **Every bit of a declaration compatible with an admitted volatile
+type is volatile** (`C.VolatileAt`): for a type `a` that
+`Compile.volScopeB` accepts and an object type `O.type` compatible with
+it (`tyCompatIn`), with a volatile part (`hasVolatile`, which
+`hasVolatile_of_compat` gives from the admitted declaration's when the
+qualifiers agree) and of `n` bytes in `O`'s tables, every bit of its
+bytes has a leaf (`hasLeaf_of_compat_volScope`), and every leaf is
+volatile (`leaf_volatile`). The enumerated case is interim: see the
+section's note. -/
+theorem volatileAt_of_volScope {O : ObjType} {R : Nat → Nat → Bool} {E : EnumCmp} {a : QualType} {n j k : Nat}
+    (ha : Compile.volScopeB Compile.constCoverFuel a = true) (hc : tyCompatIn R E a.ty O.type.ty = true)
+    (hv : hasVolatile O.type = true) (hsz : O.size O.type.ty = some n) (hj : j < n) (hk : k < 8) :
+    VolatileAt O n j k :=
+  ⟨hasLeaf_of_compat_volScope Compile.constCoverFuel ha hc Sub.self hsz j k (Nat.zero_le _) (by omega) hk,
+    fun _ _ _ _ hl => leaf_volatile hv (by rw [hsz]; intro h; cases h; omega) hl⟩
 
 end VerifiedCC.Proof.Lower.VolWhole

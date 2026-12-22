@@ -54,4 +54,34 @@ placed read-only. -/
 def constCovered (T : Target) (cs : Array Composite) (t : QualType) : Bool :=
   constObj t && coversB T cs constCoverFuel t
 
+/-- **The shape of the volatile objects the lowering may admit**
+(volatile part (c), c-2b-ii): a type whose array spine (arrays of fixed
+length, to any depth within `fuel`) ends in a scalar of an integer or a
+pointer type. It looks at the spine and the scalar's constructor only,
+not at qualifiers (it accepts a plain `int`; that the object has a
+volatile part is `C.hasVolatile`'s, asked separately) nor at a
+pointer's target. Every bit of such a type has a leaf whatever the
+composite table (`Proof.Lower.VolWhole.hasLeaf_of_compat_volScope`), and
+a declaration of another unit compatible with it that has a size has the
+same spine, its scalars the same integer or pointer type or an
+enumerated type compatible with the integer (C17 6.7.2.2p4), so the
+startup block of such an object with a volatile part is volatile
+throughout (`Main.volsCoveredAt_of_volScope`). It refuses a structure or
+union (with a volatile part or not: a volatile union whose members are
+all unnamed bit-fields has bytes with no leaf), an array of unknown or
+variable length, an enumerated, floating, complex or atomic scalar, and
+a spine too long for `fuel`, which counts each array and the scalar (at
+`constCoverFuel`, 256, at most 255 arrays). The lowering's gate on a
+global with a volatile part (`Lower.global`) still refuses every one;
+c-2c's gate is to admit one exactly when `volScopeB constCoverFuel`
+accepts its type, and `Proof.Iface.global_volScope`, which holds
+vacuously until then, is the one fact of the gate `Main.volsCovered`
+reads. -/
+def volScopeB : Nat → QualType → Bool
+  | 0, _ => false
+  | f + 1, .mk (.array e (.fixed _)) _ _ => volScopeB f e
+  | _ + 1, .mk (.int _) _ _ => true
+  | _ + 1, .mk (.pointer _) _ _ => true
+  | _ + 1, _ => false
+
 end VerifiedCC.Compile
