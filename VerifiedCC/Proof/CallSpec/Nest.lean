@@ -20,7 +20,7 @@ each `callIn` label, one fewer at each `retOut` label), a running
 state has `d - 1` handoff frames, a waiting one `d`, with no internal
 frame on top (`CallerStack`). It constrains no terminated state and no
 undefined behaviour, so a `callIn` label that reaches `.wrong`
-(`callInUB`) or `.envWrong` (`envBad`) counts too. Every step keeps it
+(`callInUB`, `envPlaceUB`) or `.envWrong` (`envBad`) counts too. Every step keeps it
 (`nest_step`). So a
 waiting state with no invocation open has the empty stack
 (`nest_wait_zero`): a top-level invocation's matching return comes back
@@ -51,7 +51,9 @@ def adjs (d : Nat) : List Event → Nat
   | [] => d
   | e :: es => adjs (adj d (some e)) es
 
-/-- An event that neither opens nor closes an invocation. -/
+/-- An event a state may still have to emit (`State.emit`): neither a
+call in (`callIn`, `callInUncovered`) nor a return to the environment
+(`retOut`). -/
 def Neutral : Event → Prop
   | .callIn .. | .retOut .. | .callInUncovered .. => False
   | _ => True

@@ -16,23 +16,25 @@ start `c₀` from which every machine behaviour is permitted
 
 For the second half, take a machine behaviour `bt` with a call in after
 `tp`, and the source behaviour `bs` that permits it. In each of the
-three ways `bs` can permit `bt` (`PermitsBy`), the call in and the
-events before it are chopped to source events `ts ++ [e]` that `bs`
-also has (`sameBy_split`, `hasPrefixBy_split`, `chop_append_inv`), or
-the source reaches an environment violation within them (case (A)). The
-machine call in matches one source event `e` (`chop_callIn`), a call in
-or an uncovered one. An execution of `bs` takes the step of `e` from a
-state `c` after `ts` (`behaves_split`), a waiting state (`Nest`:
-`callIn_wait`, `callInUncovered_wait`):
+three ways `bs` can permit `bt` (`PermitsBy`), either the source reaches
+an environment violation within the events up to the call in (case
+(A)), or those events are chopped to source events `ts ++ [e]` that
+`bs` also has (`sameBy_split`, `hasPrefixBy_split`, `chop_append_inv`).
+In the second branch, the machine call in matches the one source event
+`e` (`chop_callIn`), a call in or an uncovered one, and an execution of
+`bs` takes the step of `e` from a state `c` after `ts` (`behaves_split`),
+a waiting state (`Nest`: `callIn_wait`, `callInUncovered_wait`):
 
 * an uncovered call in is the environment's violation (case (A));
 * a call in reaches undefined behaviour (excluded by safety), the
   environment's violation (case (A)), or the entry of a permitted call
-  (`entry_at`): there `Admits` gives the precondition, the admission
-  condition, and at the empty stack a specified symbol, the progress
-  invariant `MInv`, `Nest` the caller stack and `good_star` with
-  `admissible_of_contractOK` the `EnvClosed` memory, so `CImplements`
-  gives each specification's `CallInTotal` (case (B)).
+  (`entry_at`). There `Admits` gives the precondition, the admission
+  condition, and at the empty stack a specified symbol; the progress
+  invariant gives `MInv` and `Nest` the caller stack; `good_star` with
+  `admissible_of_contractOK` gives the `EnvClosed` waiting memory, and
+  `envClosed_envOps` every outcome of the call's operations. So
+  `CImplements` gives the `CallInTotal` of each specification whose
+  symbol the call names at its address (`C.SymAddr`) (case (B)).
 -/
 
 namespace VerifiedCC.Main
@@ -132,9 +134,12 @@ theorem entry_at (hL : LinkedFrom compileObj units bases foreign envRet L prof)
   · exact .inl hw
   · exact .inr (.inl hw)
 
-/-- **The call in, once its source event is found**: `bs`'s execution
-makes the events `ts ++ [e]`, where `ts` chops `tp` and `e` matches the
-machine call in. -/
+/-- **The call in, once its source event is found**: a source behaviour
+from `c₀` that makes the events `ts ++ [e]` and then `bsr`, where `ts`
+chops `tp` and `e` matches the machine call in. Either the step of `e`
+is the environment's violation (case (A)), or it is a permitted entry
+from a waiting configuration `c` after `ts`, and the behaviour from `c`,
+`e` then `bsr`, permits the machine's from its call in (case (B)). -/
 theorem image_callIn (hL : LinkedFrom compileObj units bases foreign envRet L prof)
     (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
     (hin : ∀ u ∈ units, Intake u.2)
