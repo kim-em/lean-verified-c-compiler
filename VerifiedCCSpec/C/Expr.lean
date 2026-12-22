@@ -3693,8 +3693,12 @@ inductive VaArgLoad (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Chunk → Bl
 /-- Both pointer members of the `va_list` structure at offset `off` of
 `blk` (`overflow_arg_area`, `reg_save_area`) are pieces of pointers
 (`AByte.frag`), as `va_start` and `va_copy` write them and a byte copy
-keeps them: none is read through an integer address (`Mem.IntToPtr`),
-as an environment's list may have it written. -/
+keeps them: no member holds integer bytes, read as an integer address
+(`Mem.IntToPtr`), as an environment's list may have it written. Mixed
+pieces (of more than one pointer, or not in order), which only a
+program's writes into the list produce, are inside the guard: their
+decode (`Mem.Decode.ptrInts`) applies `Mem.IntToPtr` to the pieces'
+address bytes. -/
 def VaFragPtrs (blk : Block) (off : Nat) : Prop :=
   ∀ x ∈ Mem.getBytes blk (off + 8) 16, ∃ q i, x = .frag q i
 
