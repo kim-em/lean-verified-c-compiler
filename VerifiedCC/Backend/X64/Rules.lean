@@ -721,10 +721,11 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 /-! ### Soundness -/
 
 /-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; no
-dynamic pointer operation, which has no tile yet. -/
+dynamic pointer operation, which has no tile yet, and no `va_arg`, whose
+code selection does not yet emit (`scaleOkB` refuses it). -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
-  | .ptrAddDyn .. | .ptrDiffDyn .. => False
+  | .ptrAddDyn .. | .ptrDiffDyn .. | .vaArg .. => False
   | _ => True
 
 /-- The IR facts selection's proof assumes of an instruction

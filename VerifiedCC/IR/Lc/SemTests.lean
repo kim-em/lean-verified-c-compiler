@@ -1397,6 +1397,7 @@ theorem lc_vstore_not_wrong {a : Act} {k : Cont} {stk : List Frame} {E : EnvSpec
   intro h
   cases h with
   | instrUB _ hv _ => cases hv
+  | vaArgPlacedUB hva => cases hva
   | volUB _ hn => rw [hc, ht] at hn; exact hn ⟨_, _, _, lc_vstore_event⟩
   | call hcs => cases hcs
   | callUB hcl _ => cases hcl
