@@ -867,9 +867,11 @@ after a foreign `.rodata` piece: both premises hold, the objects link,
 and `x` is the foreign `.data` label (`realise`'s `Prov.foreign` case;
 the `.data` piece is the third case of `writable_after`). A foreign
 `.rodata` `x` and a foreign function `x` each fail `ProviderFor`, so
-`ForeignFor`, and the link refuses them. The linked-image check refuses
-every such override (`ImageCommons.overrideProblems`); this is the link
-model's side. -/
+`ForeignFor`, and the link refuses them. In the linked-image check, a
+foreign regular winner that reaches the checks after the model is
+refused as an override (`ImageCommons.overrideProblems`), while a
+function winner meets the earlier kind check and a read-only one the
+model's link; this is the link model's side. -/
 theorem foreign_data_over_common : True := by
   run_tac do
     let pa ← parseT srcComX
@@ -911,6 +913,8 @@ theorem split_allocation : True := by
     match units.mapM fun u => compileObj u.1 u.2 with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok objs =>
+      -- Our request: 4 bytes aligned to 4.
+      expectEq (objs.map fun o => (o.defs.filter (·.name == "x")).map fun d => (d.func, d.size, d.form == .common 4)) [[(false, 4, true)]]
       expectEq (decide (ForeignFor units [com16X, envC] commons "__vcc_env_ret"), decide (Placed objs (basesFor objs) commons [com16X, envC]))
         (true, true)
       match Link.linkWith commons (placedComps objs (basesFor objs) ++ [com16X, envC]) "__vcc_env_ret" with

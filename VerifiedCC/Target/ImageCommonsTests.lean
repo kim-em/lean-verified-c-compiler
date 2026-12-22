@@ -462,15 +462,16 @@ refused as an override of our common (`overrideProblems`, reported as
 `commonProvider`, 4c-3's completeness limit); an unsized one is
 refused with its own diagnostic (case 4); a function winning our object
 common is refused (`commonProviderKind`); the image symbol away from
-the placed row is refused (`commonProvider`). -/
+the placed row is refused (`commonProvider`) by the placement check,
+before the override check, its message naming both addresses. -/
 theorem regular_winner : True := by
   run_tac (expectEq (tags (run (strongWit) (f := strongFile) (R := strongRaw))) ["commonProvider"])
   run_tac (expectEq ((run (strongWit) (f := strongFile) (R := strongRaw)).map toString)
     ["common x: its regular provider: a foreign regular definition overrides a common of ours, which the check refuses (docs/COMPLETENESS.md)"])
   run_tac (expectEq (tags (run (strongWit 0) (f := strongFile 0) (R := strongRaw 0))) ["commonProviderUnsized"])
   run_tac (expectEq (tags (run (strongWit 4 2) (f := strongFile 4 2) (R := strongRaw))) ["commonProviderKind"])
-  run_tac (expectEq (tags (run (strongWit) (f := cFile { xSym with value := 0x403004, shndx := 2 }) (R := strongRaw)))
-      ["commonProvider"])
+  run_tac (expectEq ((run (strongWit) (f := cFile { xSym with value := 0x403004, shndx := 2 }) (R := strongRaw)).map toString)
+      ["common x: its regular provider: the image symbol is at 0x403004, not at the placed 0x403000"])
   trivial
 
 /-- **A final `STT_COMMON` row passes the evidence** (cases 18 and 21, P5;

@@ -678,8 +678,10 @@ else fail "commons: the twin guard on a shadowed common: exit $st, $(head -3 "$o
 # A split allocation: our 4-byte common x beside a gcc object's 16-byte
 # common request of x. Our 4 bytes load as zero, and the foreign code's
 # store to byte 4, past our request, leaves them alone (the first and
-# last bytes load as zero).
-if gcc -fcommon -O0 -c "$cm/split-foreign.c" -o "$o/split-foreign.o" 2>"$o/sf.err"; then
+# last of our 4 bytes are read before any store, and load as zero).
+# gcc's object has the 16-byte common request.
+if gcc -fcommon -O0 -c "$cm/split-foreign.c" -o "$o/split-foreign.o" 2>"$o/sf.err" \
+   && [ "$(LC_ALL=C readelf -sW "$o/split-foreign.o" | awk '$8 == "x" { print $3, $7 }')" = "16 COM" ]; then
   cm_run "our common beside a larger foreign common request (a split allocation), the image checked, run" split "$cm/split-ours.c" "$o/split-foreign.o"
 else fail "commons: gcc -c split-foreign.c (test setup): $(head -3 "$o/sf.err")"; fi
 if gcc -O0 -c "$cm/foreign-strong.c" -o "$o/foreign-strong.o" 2>"$o/fs.err"; then

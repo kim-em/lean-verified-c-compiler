@@ -1334,7 +1334,8 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    definition in a writable section) may be one the model lets a store
    change (`C.Block.WritableAt`); the intake lift
    (stage 4c-3) moved the refusal into `Slice.checkGlobal`
-   (`slice.const-common`) when it lifted `slice.global`, the lowering's
+   (`slice.const-common`) when it removed the blanket refusal of the
+   common bit (formerly under `slice.global`), the lowering's
    check kept as a guard. Stage 4c-3 also refuses, in the linked-image
    check, a foreign regular definition that wins one of our common names
    (`ImageCommons.overrideProblems`, docs/COMPLETENESS.md). Not carried: the weak-`.bss` emission,

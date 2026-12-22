@@ -1111,9 +1111,9 @@ the proof takes the units under the common rule (`Links.Setting.wf`,
 definition contributes a common request, one for one
 (`Links.Setting.contribs_perm`), which is valid (`OursOk.commonOk`) and
 of no fewer bytes than the source's storage need (`OursOk.commonNeed`);
-`ProviderFor` asks the winning request's alignment to be a multiple of
-the source's need, the model checks the common base given against the
-winning request, and the image check checks the placement in the image
+`ProviderFor` asks the merged allocation's alignment (the largest of the
+requests') to be a multiple of the source's need, the model checks the
+common base given against that merged alignment, and the image check checks the placement in the image
 (and an admissible PIE bias). The proof reads `Link.linkWith` directly, not through its
 agreement with `Link.link`. What it leaves
 out: the conjunct is about the model's linker, not the system linker
