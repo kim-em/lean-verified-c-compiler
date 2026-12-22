@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.VolChecks
+import VerifiedCC.IR.Instr.LoadV
 
 /-!
 # Semantics tests of floating compound assignment and `++`/`--`
@@ -80,6 +81,12 @@ def caN (o : ArithOp) (k : ArithKind) (lq ct : QualType) (tc : ConvKind := .usua
 /-- `++x`, `x++`, `--x`, `x--` on `x` of type `q`, in kind `k`. -/
 def idN (pre inc : Bool) (k : ArithKind) (q : QualType) : ExprNode := .incDec pre inc (lvx q) k q false
 
+/-- A determinate read at a chunk that is not a character one, as a
+`Mem.LoadV` (`Mem.LoadV.other`: no byte is picked). -/
+theorem ldv {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val} (hc : ∀ s, c ≠ .int 1 s)
+    (h : Mem.Load m c al p b off m' v) (hm : ∀ bs, v ≠ .mixed bs := by simp [fltOfBytes]) : Mem.LoadV m c al p b off m' v :=
+  Mem.LoadV.ofNonChar h hc hm
+
 /-- 8 zero bytes, aligned to 8: `+0.0` as a `double`, `0` as an `int`. -/
 def dObj : Mem := mem1 (blk0 (fixTy (.mk (.float .double) {} none)) 8 8 (.object true) .unit none false)
 
@@ -129,6 +136,14 @@ theorem load_i : dObj.Load (.int 4 true) 4 (.blk 0 0) 0 0 dObj (.int 0) :=
 theorem load_i_det {al b off m₁ x} (h : dObj.LoadV (.int 4 true) al (.blk 0 0) b off m₁ x) :
     b = 0 ∧ off = 0 ∧ m₁ = dObj ∧ x = .int 0 := by
   cases h with
+  | wide _ _ _ hp _ =>
+    cases hp with
+    | mk hb _ _ hex =>
+      obtain ⟨_, _, hu⟩ := hex
+      simp only [dObj, mem1] at hb
+      split at hb
+      · cases hb; cases hu
+      · cases hb
   | other _ h =>
   cases h with
   | mk hr hb hd =>
@@ -151,6 +166,14 @@ theorem load_i_det {al b off m₁ x} (h : dObj.LoadV (.int 4 true) al (.blk 0 0)
 theorem load_d_det {al b off m₁ x} (h : dObj.LoadV (.flt .f64) al (.blk 0 0) b off m₁ x) :
     b = 0 ∧ off = 0 ∧ m₁ = dObj ∧ x = .f64 0 := by
   cases h with
+  | wide _ _ _ hp _ =>
+    cases hp with
+    | mk hb _ _ hex =>
+      obtain ⟨_, _, hu⟩ := hex
+      simp only [dObj, mem1] at hb
+      split at hb
+      · cases hb; cases hu
+      · cases hb
   | other _ h =>
   cases h with
   | mk hr hb hd =>
@@ -192,7 +215,7 @@ theorem fcompound_double_add :
     ∃ m', Red ctxA (.op (caN .add .double dQT dQT) dQT [.loc (.blk 0 0) [], .val (.f64 onePt5d) []]) dObj
       (.val (.f64 onePt5d) ([] ++ [] ++ [⟨false, 0, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, false, .plain⟩])) m' := by
   obtain ⟨m', hs⟩ := store_d onePt5d
-  exact ⟨m', .fcompound (a := .f64 0) (z := .f64 onePt5d) rfl rfl (compoundNC_nil _ _) (.other (by simp) load_d)
+  exact ⟨m', .fcompound (a := .f64 0) (z := .f64 onePt5d) rfl rfl (compoundNC_nil _ _) (ldv (by simp) load_d)
     (.fltToFlt (.inl rfl) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) rfl (.f64 rfl (by decide +kernel))
     (.fltToFlt (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) hs (noClash _)⟩
 
@@ -207,7 +230,7 @@ theorem fcompound_after_call_ok :
   obtain ⟨m', hs⟩ := store_d onePt5d
   exact ⟨m', .fcompound (a := .f64 0) (z := .f64 onePt5d) rfl rfl
     ⟨by rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all,
-      by unfold Conflict Touch.Same; decide⟩ (.other (by simp) load_d)
+      by unfold Conflict Touch.Same; decide⟩ (ldv (by simp) load_d)
     (.fltToFlt (.inl rfl) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) rfl (.f64 rfl (by decide +kernel))
     (.fltToFlt (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) hs
     (by unfold WriteClash Touch.Same; decide)⟩
@@ -219,7 +242,7 @@ theorem fcompound_int_trunc :
     ∃ m', Red ctxA (.op (caN .add .double intTy dQT) intTy [.loc (.blk 0 0) [], .val (.f64 onePt5d) []]) dObj
       (.val (.int 1) ([] ++ [] ++ [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩])) m' ∧
       ∃ m'', m'.Load (.int 4 true) 4 (.blk 0 0) 0 0 m'' (.int 1) := by
-  refine ⟨_, .fcompound (a := .f64 0) (z := .f64 onePt5d) rfl rfl (compoundNC_nil _ _) (.other (by simp) load_i)
+  refine ⟨_, .fcompound (a := .f64 0) (z := .f64 onePt5d) rfl rfl (compoundNC_nil _ _) (ldv (by simp) load_i)
     (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
     (.mk (.blk rfl rfl rfl (by decide) al4) rfl (by writable_bytes) rfl) (noClash _), ?_⟩
@@ -265,7 +288,7 @@ theorem fcompound_float_narrow :
     ∃ m', Red ctxA (.op (caN .add .double fQT dQT) fQT [.loc (.blk 0 0) [], .val (.f64 e300d) []]) dObj
       (.val (.f32 inf32') ([] ++ [] ++ [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩])) m' := by
   obtain ⟨m', hs⟩ := store_f inf32'
-  exact ⟨m', .fcompound (a := .f64 0) (z := .f64 e300d) rfl rfl (compoundNC_nil _ _) (.other (by simp) load_f)
+  exact ⟨m', .fcompound (a := .f64 0) (z := .f64 e300d) rfl rfl (compoundNC_nil _ _) (ldv (by simp) load_f)
     (.fltToFlt (.inl rfl) rfl rfl rfl rfl (.f32f64 (by decide +kernel))) rfl (.f64 rfl (by decide +kernel))
     (.fltToFlt (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f32 (by decide +kernel))) hs (noClash _)⟩
 
@@ -276,7 +299,7 @@ theorem fcompound_float_rounds :
     ∃ m', Red ctxA (.op (caN .add .double fQT dQT) fQT [.loc (.blk 0 0) [], .val (.f64 two24p1) []]) dObj
       (.val (.f32 two24f) ([] ++ [] ++ [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩])) m' := by
   obtain ⟨m', hs⟩ := store_f two24f
-  exact ⟨m', .fcompound (a := .f64 0) (z := .f64 two24p1) rfl rfl (compoundNC_nil _ _) (.other (by simp) load_f)
+  exact ⟨m', .fcompound (a := .f64 0) (z := .f64 two24p1) rfl rfl (compoundNC_nil _ _) (ldv (by simp) load_f)
     (.fltToFlt (.inl rfl) rfl rfl rfl rfl (.f32f64 (by decide +kernel))) rfl (.f64 rfl (by decide +kernel))
     (.fltToFlt (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f32 (by decide +kernel))) hs (noClash _)⟩
 
@@ -286,7 +309,7 @@ theorem fincDec_post :
     ∃ m', Red ctxA (.op (idN false true .double dQT) dQT [.loc (.blk 0 0) []]) dObj
       (.val (.f64 0) ([] ++ [⟨false, 0, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, false, .plain⟩])) m' ∧
       ∃ m'', m'.Load (.flt .f64) 8 (.blk 0 0) 0 0 m'' (.f64 one64) := by
-  refine ⟨_, .fincDec (r := .f64 one64) rfl rfl rfl load_d (.f64 rfl (by decide +kernel))
+  refine ⟨_, .fincDec (r := .f64 one64) rfl rfl rfl (ldv (by simp) load_d) (.f64 rfl (by decide +kernel))
     (.mk (.blk rfl rfl rfl (by decide) al8) rfl (by writable_bytes) rfl) (noClash' _), ?_⟩
   exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
     (.flt (ints := [0, 0, 0, 0, 0, 0, 0xF0, 0x3F]) (exposeInts _ [0, 0, 0, 0, 0, 0, 0xF0, 0x3F]) rfl)⟩
@@ -296,14 +319,14 @@ theorem fincDec_pre_dec :
     ∃ m', Red ctxA (.op (idN true false .double dQT) dQT [.loc (.blk 0 0) []]) dObj
       (.val (.f64 negOne64') ([] ++ [⟨false, 0, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, false, .plain⟩])) m' := by
   obtain ⟨m', hs⟩ := store_d negOne64'
-  exact ⟨m', .fincDec (r := .f64 negOne64') rfl rfl rfl load_d (.f64 rfl (by decide +kernel)) hs (noClash' _)⟩
+  exact ⟨m', .fincDec (r := .f64 negOne64') rfl rfl rfl (ldv (by simp) load_d) (.f64 rfl (by decide +kernel)) hs (noClash' _)⟩
 
 /-- `++f` on a `float` at `+0.0f`: `1.0f`, in binary32. -/
 theorem fincDec_float :
     ∃ m', Red ctxA (.op (idN true true .float fQT) fQT [.loc (.blk 0 0) []]) dObj
       (.val (.f32 oneF) ([] ++ [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩])) m' := by
   obtain ⟨m', hs⟩ := store_f oneF
-  exact ⟨m', .fincDec (r := .f32 oneF) rfl rfl rfl load_f (.f32 rfl (by decide +kernel)) hs (noClash' _)⟩
+  exact ⟨m', .fincDec (r := .f32 oneF) rfl rfl rfl (ldv (by simp) load_f) (.f32 rfl (by decide +kernel)) hs (noClash' _)⟩
 
 /-! ### The slice -/
 
@@ -530,7 +553,7 @@ theorem fincDec_clash_ub (r' : RExpr) (m' : Mem) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fincDec _ hacc _ hl _ _ hcl =>
     rw [show accessOf ctxA.L.target (lvx dQT).ty = some (.flt .f64, 8) from rfl] at hacc; cases hacc
-    obtain ⟨rfl, rfl, -, -⟩ := load_d_det (.other (by simp) hl)
+    obtain ⟨rfl, rfl, -, -⟩ := load_d_det hl
     exact hcl (by unfold WriteClash Touch.Same; decide)
   | incDec _ _ _ hct => cases hct
 
@@ -599,7 +622,7 @@ theorem fcompound_input_rounds :
     ∃ m', Red ctxA (.op (caN .add .float intTy fQT) intTy [.loc (.blk 0 0) [], .val (.f32 negTwo24f) []])
       (memOf [1, 0, 0, 1]) (.val (.int 0) ([] ++ [] ++ [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩])) m' := by
   exact ⟨_, .fcompound (a := .f32 two24f') (z := .f32 0) rfl rfl (compoundNC_nil _ _)
-    (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) (alOf _ 4 (by decide))) rfl
+    (ldv (by simp) (.mk (.blk rfl rfl rfl (by decide) (alOf _ 4 (by decide))) rfl
       (.int (ints := [1, 0, 0, 1]) (exposeInts _ [1, 0, 0, 1]) rfl)))
     (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f32 rfl (by decide +kernel))
     (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
@@ -611,7 +634,7 @@ theorem fincDec_dblMax :
     ∃ m', Red ctxA (.op (idN true true .double dQT) dQT [.loc (.blk 0 0) []]) (memOf dblMaxB)
       (.val (.f64 dblMax) ([] ++ [⟨false, 0, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, false, .plain⟩])) m' :=
   ⟨_, .fincDec (c := .flt .f64) (al := 8) (f := .f64) (r := .f64 dblMax) rfl rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (alOf _ 8 (Nat.dvd_refl 8))) rfl (.flt (ints := dblMaxB) (exposeInts _ dblMaxB) rfl))
+    (ldv (by simp) (.mk (.blk rfl rfl rfl (by decide) (alOf _ 8 (Nat.dvd_refl 8))) rfl (.flt (ints := dblMaxB) (exposeInts _ dblMaxB) rfl)))
     (.f64 rfl (by decide +kernel)) (.mk (.blk rfl rfl rfl (by decide) (alOf _ 8 (Nat.dvd_refl 8))) rfl (by writable_bytes) rfl)
     (noClash' _)⟩
 
@@ -628,9 +651,9 @@ theorem fincDec_snan :
       ∃ m'', m'.Load (.flt .f64) 8 (.blk 0 0) 0 0 m'' (.f64 qnan64') := by
   have hl : (memOf snanB).Load (.flt .f64) 8 (.blk 0 0) 0 0 (memOf snanB) (.f64 snan64') :=
     .mk (.blk rfl rfl rfl (by decide) (alOf _ 8 (Nat.dvd_refl 8))) rfl (.flt (ints := snanB) (exposeInts _ snanB) rfl)
-  refine ⟨⟨_, .fincDec (r := .f64 0) rfl rfl rfl hl (.f64 rfl (by decide +kernel))
+  refine ⟨⟨_, .fincDec (r := .f64 0) rfl rfl rfl (ldv (by simp) hl) (.f64 rfl (by decide +kernel))
     (.mk (.blk rfl rfl rfl (by decide) (alOf _ 8 (Nat.dvd_refl 8))) rfl (by writable_bytes) rfl) (noClash' _), ?_⟩,
-    ⟨_, .fincDec (r := .f64 qnan64') rfl rfl rfl hl (.f64 rfl (by decide +kernel))
+    ⟨_, .fincDec (r := .f64 qnan64') rfl rfl rfl (ldv (by simp) hl) (.f64 rfl (by decide +kernel))
       (.mk (.blk rfl rfl rfl (by decide) (alOf _ 8 (Nat.dvd_refl 8))) rfl (by writable_bytes) rfl) (noClash' _), ?_⟩⟩
   · exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
       (.flt (ints := [0, 0, 0, 0, 0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0, 0, 0, 0, 0]) rfl)⟩
@@ -645,7 +668,7 @@ theorem fcompound_div :
       ∃ m'', m'.Load (.flt .f64) 8 (.blk 0 0) 0 0 m'' (.f64 inf64') := by
   refine ⟨_, .fcompound (c := .flt .f64) (al := 8) (f := .f64) (a := .f64 one64) (z := .f64 inf64') rfl rfl
     (compoundNC_nil _ _)
-    (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) (alOf _ 8 (Nat.dvd_refl 8))) rfl
+    (ldv (by simp) (.mk (.blk rfl rfl rfl (by decide) (alOf _ 8 (Nat.dvd_refl 8))) rfl
       (.flt (ints := [0, 0, 0, 0, 0, 0, 0xF0, 0x3F]) (exposeInts _ [0, 0, 0, 0, 0, 0, 0xF0, 0x3F]) rfl)))
     (.fltToFlt (.inl rfl) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) rfl (.f64 rfl (by decide +kernel))
     (.fltToFlt (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _)))
@@ -677,11 +700,11 @@ theorem fcompound_snan_ub :
       r' m') ∧
       RedUB ctxA (.op (caN .add .double intTy dQT) intTy [.loc (.blk 0 0) [], .val (.f64 snan64') []]) dObj := by
   obtain ⟨m', hs⟩ := store_i 0
-  refine ⟨⟨_, m', .fcompound (a := .f64 0) (z := .f64 0) rfl rfl (compoundNC_nil _ _) (.other (by intro _ h; cases h) load_i)
+  refine ⟨⟨_, m', .fcompound (a := .f64 0) (z := .f64 0) rfl rfl (compoundNC_nil _ _) (ldv (by intro _ h; cases h) load_i)
     (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel)) hs (noClash _)⟩, ?_⟩
   exact .fcompoundBack (a := .f64 0) (z := .f64 qnan64') ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, conv_int_dbl, conv_dbl_int⟩
-    rfl rfl (.other (by intro _ h; cases h) load_i) (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
+    rfl rfl (ldv (by intro _ h; cases h) load_i) (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (fun ⟨m₃, z', hc⟩ => qnan_no_int _ _ _ hc)
 
 theorem uchar_int64 : IsInt64 T (.int .uchar) := by unfold IsInt64; decide
@@ -724,7 +747,12 @@ theorem fcompound_back_out_no_ub :
   intro h
   cases h with
   | placed _ hin _ => exact fcompound_back_out hin.2
-  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
+  | picked hrm hc hpk =>
+    obtain ⟨_, _, _, _, ht, ha, -, -, hres⟩ := hc; cases ht; cases ha
+    have hres' : Mem.Resolve _ (.blk 0 0) _ _ _ _ := hres
+    cases hres'
+    obtain ⟨-, _, -, hu⟩ := hrm.pickAt rfl hpk
+    cases hu
   | fcompoundBack hs => exact fcompound_back_out ⟨rfl, rfl, .inr hs⟩
   | nullptrAccess h => exact h.elim
   | bitField _ hb _ => cases hb
@@ -768,6 +796,18 @@ theorem fcompound_placement_ub :
       rw [show accessOf ctxA.L.target (lvx intTy).ty = some (.int 4 true, 4) from rfl] at hacc; cases hacc
       rw [show arithFltOf ctxA.L.target .double = some .f64 from rfl] at hk; cases hk
       cases hl with
+      | wide _ hl₁ _ hp _ =>
+        cases hl₁ with
+        | mk hr _ _ =>
+          cases hr
+          cases hp with
+          | mk hb _ _ hex =>
+            obtain ⟨i, -, hu⟩ := hex
+            simp only [Mem.update] at hb
+            simp [SemTestsR3.fragMem] at hb; subst hb
+            simp only [SemTestsR3.fragBlk] at hu
+            split at hu; · cases hu
+            split at hu <;> cases hu
       | other _ hl =>
       cases hl with
       | mk hr hb hd =>
@@ -833,7 +873,7 @@ theorem fcompound_no_early_narrow :
       ∃ m'', m'.Load (.flt .f32) 4 (.blk 0 0) 0 0 m'' (.f32 negOneF) := by
   refine ⟨_, .fcompound (c := .flt .f32) (al := 4) (f := .f64) (a := .f64 0x4170000000000000) (z := .f64 negOne64')
     rfl rfl (compoundNC_nil _ _)
-    (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) (alOf _ 4 (by decide))) rfl
+    (ldv (by simp) (.mk (.blk rfl rfl rfl (by decide) (alOf _ 4 (by decide))) rfl
       (.flt (ints := [0, 0, 0x80, 0x4B]) (exposeInts _ [0, 0, 0x80, 0x4B]) rfl)))
     (.fltToFlt (.inl rfl) rfl rfl rfl rfl (.f32f64 (by decide +kernel))) rfl (.f64 rfl (by decide +kernel))
     (.fltToFlt (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f32 (by decide +kernel)))
@@ -852,7 +892,7 @@ theorem fcompound_bool_back_total
       (.op (caN .add .double bQT dQT) bQT [.loc (.blk 0 0) [], .val (.f64 snan64') []]) m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
-  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, hpc, -⟩ := hc; cases ht; cases ha; cases hpc
   | nullptrAccess h => exact h.elim
   | bitField _ hb _ => cases hb
   | volBitField ha => cases ha

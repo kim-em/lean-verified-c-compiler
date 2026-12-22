@@ -1384,7 +1384,9 @@ format has no rule). -/
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
   /-- Lvalue conversion (C11 6.3.2.1p2): read the object (`Mem.LoadV`:
   a character read of an indeterminate (`.undef`) byte of an object
-  that is not `register`-like picks the byte, `Mem.LoadChar`). Undefined if
+  that is not `register`-like picks the byte, `Mem.LoadChar`, and a wide
+  read, `Chunk.wide`, picks each such byte it reads,
+  `Mem.LoadV.wide`). Undefined if
   the access is (`Mem.Load`: dead object, out of bounds, misaligned,
   empty provenance, a `_Bool` holding neither 0 nor 1). Undefined too if
   the designator's evaluation has a side effect on the object read that
@@ -2110,12 +2112,15 @@ format has no rule). -/
   `d--` stores `INFINITY`), and there is no conversion back, so no result
   of `FltArith` is undefined (a signalling NaN may become any value,
   F.2.1); the update is undefined only through the access (an
-  indeterminate value, an unsequenced write clash). The
+  unsequenced write clash, or an indeterminate value of a `register`-like
+  object; the read, `Mem.LoadV`, picks the indeterminate bytes of any
+  other object, `Mem.LoadV.wide`, and its value is determinate when the
+  pointer fragments kept beside them resolve). The
   update is unsequenced with the side effects of the operand, as for
   `incDec`. -/
   | fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x f r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → arithFltOf X.L.target k = some f →
-      m.Load c al p b off m₁ x → FltArith f (if inc then .add else .sub) x (fltOne f) r →
+      m.LoadV c al p b off m₁ x → FltArith f (if inc then .add else .sub) x (fltOne f) r →
       m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
         (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₂
@@ -2620,12 +2625,12 @@ has a volatile member. -/
   compound steps (`compoundHeld`). The read must leave the memory as it
   is (`m₁ = m`: it exposes no object, records no dead block's address,
   `Mem.RevealDead`, commits no ambiguous pointer and picks no byte,
-  `Mem.LoadChar.pick`; the premise is on the current memory, so a read
+  `Mem.LoadChar.pick`, `Mem.LoadV.wide`; the premise is on the current memory, so a read
   that changes it now may be held later, once it no longer does); a
   read that would change it is made when the compound steps, so no
   order joins an early read's value to a late read's effects (and a
-  character read of an indeterminate (`.undef`) byte is not held as `.undef` while
-  the right operand picks it: `a[0] += a[0]` reads one byte). Bytes read as a pointer are held only
+  read of an indeterminate (`.undef`) byte is not held as indeterminate while
+  the right operand picks it: `a[0] += a[0]`, of a character array, reads one byte). Bytes read as a pointer are held only
   when they are a pointer copied whole (`heldBytes`): the conversion of
   an integer's bytes to a pointer depends on when it is made. -/
   | compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} : compoundLhs n = some l →
@@ -3615,22 +3620,26 @@ def readTarget : RExpr → Option (QualType × Ptr)
   | .op (.intPtrAddAssign l _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
   | _ => none
 
-/-- The redex `r` reads, at its own step in memory `m`, the byte at
-offset `off` of block `b` as a character (`readTarget`, a one-byte
-integer chunk, `Mem.LoadV`): the byte whose pick (`Mem.PickAt`) the
-redex's undefined behaviour is judged over (`RedUB.picked`). -/
-def RedReadsChar (T : Target) (m : Mem) (r : RExpr) (b off : Nat) : Prop :=
-  ∃ t p s al, readTarget r = some (t, p) ∧ accessOf T t = some (.int 1 s, al) ∧ m.Resolve (m.norm p) 1 al b off
+/-- The `n` bytes at offset `off` of block `b` are where the redex `r`'s
+own read would take place in memory `m`, at a chunk whose read picks
+(`readTarget`, `Chunk.picks`: a character's, or a wide one,
+`Mem.LoadV`): the bytes whose pick (`Mem.PickAt`) the redex's undefined
+behaviour is judged over (`RedUB.picked`). The read's location
+resolving does not mean the redex steps (its other checks, such as
+`WriteClash`, still apply). -/
+def RedReadsPick (T : Target) (m : Mem) (r : RExpr) (b off n : Nat) : Prop :=
+  ∃ t p c al, readTarget r = some (t, p) ∧ accessOf T t = some (c, al) ∧ c.picks = true ∧ c.size = n ∧
+    m.Resolve (m.norm p) n al b off
 
 /-- `m₁` is `m` with the implementation's choices fixed that a redex's
 undefined behaviour is judged over: more addresses revealed
-(`Mem.RevealMore`), and then, perhaps, the byte the redex `r` reads as a
-character picked (`RedReadsChar`, `Mem.PickAt`). Used where a volatile
-access is undefined (`Step.volUB`, `Step.volRMWUB`), as `RedUB.placed`
-and `RedUB.picked` have it for the ordinary access. -/
+(`Mem.RevealMore`), and then, perhaps, the bytes the redex `r` reads
+there picked (`RedReadsPick`, `Mem.PickAt`). Used where a volatile access is
+undefined (`Step.volUB`, `Step.volRMWUB`), as `RedUB.placed` and
+`RedUB.picked` have it for the ordinary access. -/
 inductive RevealPick (T : Target) (r : RExpr) (m : Mem) : Mem → Prop
   | reveal {m₁} : Mem.RevealMore m m₁ → RevealPick T r m m₁
-  | pick {m₀ b off x m₁} : Mem.RevealMore m m₀ → RedReadsChar T m₀ r b off → Mem.PickAt m₀ b off x m₁ →
+  | pick {m₀ b off xs m₁} : Mem.RevealMore m m₀ → RedReadsPick T m₀ r b off xs.length → Mem.PickAt m₀ b off xs m₁ →
       RevealPick T r m m₁
 
 /-- A redex undefined in some execution (`Step.exprUBSome`); see the
@@ -3656,19 +3665,21 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   (`ptrToIntRange` is the instance for a pointer-to-integer conversion). -/
   | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') →
       RedUB X r m
-  /-- A redex of the slice that has no step once the byte it reads as a
-  character is picked (`RedReadsChar`, `Mem.PickAt`: an indeterminate
-  (`.undef`) byte of an object that is not `register`-like, read as
-  `Mem.LoadChar.pick` reads it), in some placement (as `placed`), is
-  undefined: the byte is the implementation's choice, not the program's,
-  so a step that reads it and computes with it must be defined for every
-  byte, not for some (C17 3.19.3: an unspecified value; the choice-oracle
-  plan's §9, docs/design/CHOICE-ORACLE.md). `unsigned char c` with its
-  address taken: `c += INT_MAX` overflows for every byte but 0. Only the
-  byte the redex itself reads: a pick of another byte is not this step's
+  /-- A redex of the slice that has no step once the bytes it reads (in
+  `m₀`, after the reveal, so a location only a placement resolves counts) are picked (`RedReadsPick`, `Mem.PickAt`: the indeterminate (`.undef`)
+  bytes of an object that is not `register`-like, read as
+  `Mem.LoadChar.pick` or `Mem.LoadV.wide` reads them), in some placement
+  (as `placed`), is undefined: the bytes are the implementation's choice,
+  not the program's, so a step that reads them and computes with them
+  must be defined for every pick, not for some (C17 3.19.3: an
+  unspecified value; the choice-oracle plan's §9,
+  docs/design/CHOICE-ORACLE.md). `unsigned char c` with its address
+  taken: `c += INT_MAX` overflows for every byte but 0; `int i` with its
+  address taken: `i += 1` overflows for the pick `INT_MAX`. Only the
+  bytes the redex itself reads: a pick of another byte is not this step's
   choice (`uc = buf[0]` does not make `INT_MAX + 0` undefined). -/
-  | picked {r m m₀ b off x m₁} : Mem.RevealMore m m₀ → RedReadsChar X.L.target m₀ r b off →
-      Mem.PickAt m₀ b off x m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
+  | picked {r m m₀ b off xs m₁} : Mem.RevealMore m m₀ → RedReadsPick X.L.target m₀ r b off xs.length →
+      Mem.PickAt m₀ b off xs m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
   -- The complex slice (docs/C-SEMANTICS.md, *Complex types*).
   /-- A volatile access of a complex object has no event yet, so it is
   outside the domain (`VolRedex`), except where the access itself is
