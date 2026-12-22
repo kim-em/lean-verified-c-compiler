@@ -491,7 +491,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "a8b1fb920b1a11407fb64e0abb384e092ee3aab3da0b13bbc7534cf9cf5f2c73",
+  "digest": "fcf70c7434098ab4b2b7da7d175422bdc5b07950dd52959bce85365bc0ca8388",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -609,7 +609,7 @@
    "# run.sh: logs its arguments; writes --out as a run of the checkout would",
    "# the set matched; compare.py --targets reports stale fingerprints) of",
    "NOTE = \"the shared development host, not the pinned machine (bench/run-all.sh)\"",
-   "[ \"$pt_rc\" -eq 0 ] && [ \"$pt_n\" -eq 10 ] && pass \"tests/bench_workloads_test.py ran all 10 checks\" \\\n|| fail \"tests/bench_workloads_test.py (rc=$pt_rc, $pt_n checks): $(printf '%s\\n' \"$pt_out\" | tail -n 3)\"",
+   "[ \"$pt_rc\" -eq 0 ] && [ \"$pt_n\" -eq 13 ] && pass \"tests/bench_workloads_test.py ran all 13 checks\" \\\n|| fail \"tests/bench_workloads_test.py (rc=$pt_rc, $pt_n checks): $(printf '%s\\n' \"$pt_out\" | tail -n 3)\"",
    "[ $ok -eq 1 ] && pass \"run-all.sh: a bad --cpu or --out, or an unknown argument, is refused before anything runs\" \\\n|| fail \"run-all.sh: bad arguments\"",
    "[ $ok -eq 1 ] && pass \"run-all.sh: a failed baseline, lean-cc above exit 1 or with a failed check, another GCC or Clang, inputs other than the checkout's, or local changes change nothing (every file's bytes) and leave no scratch\" \\\n|| fail \"run-all.sh: refused runs:$why\"",
    "[ $rc -eq 0 ] && [ \"$got_cmds\" = \"$want_cmds\" ] && [ \"$n_note\" -eq 10 ] \\\n&& [ \"$(ls \"$ra/out\" | grep -c '\\.json$')\" -eq 10 ] && [ \"$(ls \"$ra/out\" | grep -c '\\.txt$')\" -eq 3 ] \\\n&& [ ! -e \"$ra/out/zz-gcc-O1.json\" ] && [ ! -e \"$ra/out/old.txt\" ] && grep -q keep \"$ra/out/codegen-baseline.tsv\" \\\n&& grep -q \"^lake build lean-cc$\" \"$ra/log\" && ! grep -q \"^manifest \" \"$ra/log\" \\\n&& [ \"$(grep -c \"^cap --user --scope -q -p MemoryMax=32G -p MemorySwapMax=0 \" \"$ra/log\")\" -eq 11 ] \\\n&& grep -q \"lean-cc-O1.json --targets\" \"$ra/out/lean-cc-O1-vs-gcc-O1.txt\" \\\n&& [ -z \"$(ls -A \"$ra/out\" | grep '^\\.')\" ] \\\n&& pass \"run-all.sh: lean-cc built, the ten configurations in order each capped and pinned with the host note and no BENCH_MANIFEST, the Clang probed without CCC_OVERRIDE_OPTIONS, three reports; the set replaces every .json and .txt (a stale one included), other files kept\" \\\n|| fail \"run-all.sh: full run (rc=$rc): $(tail -n 3 \"$ra/stderr\")\"",
@@ -3071,9 +3071,9 @@
   ]
  },
  "tests/bench_workloads_test.py": {
-  "digest": "1ce85d157dd3aa84d612105c2eb87d5da9844cf592090ba2f18a4ed8bad9a316",
+  "digest": "19786a09fbfc060c99e70add067d342500a0ea812ed226ad26f107e22542e65f",
   "none": [
-   "\"\"\"tests/bench_workloads_test.py SCRATCH: the library workloads' table\n(bench/run.py LIBRARIES), the classics timed as they are\n(CLASSIC_WORKLOADS), the include guards, and the results files' source\n(bench/run.py source_info), without a compiler or the network\n(--host-note and bench/run-all.sh are tested in tests/bench-smoke.sh). Run by\ntests/bench-smoke.sh, which turns each \"PASS: ...\" or \"FAIL: ...\" line\ninto one result.\"\"\"",
+   "\"\"\"tests/bench_workloads_test.py SCRATCH: the library workloads' table\n(bench/run.py LIBRARIES), the classics timed as they are\n(CLASSIC_WORKLOADS) and bench-sized (CLASSIC_SIZED), the include guards, and the results files' source\n(bench/run.py source_info), without a compiler or the network\n(--host-note and bench/run-all.sh are tested in tests/bench-smoke.sh). Run by\ntests/bench-smoke.sh, which turns each \"PASS: ...\" or \"FAIL: ...\" line\ninto one result.\"\"\"",
    "check(\"library workloads: nineteen, each named after its row, outside the targets, its driver bench/libs/<name>.c \"\n\"last among its sources and a repository input, with an expected value, from a record of kind bench\",\nlen(libs) == 19 == len(run.LIBRARIES)\nand all(w[\"targets\"] is False and not run.in_targets(w[\"name\"])\nand w[\"srcs\"][-1] == (\"repo\", f\"bench/libs/{w['name']}.c\")\nand f\"bench/libs/{w['name']}.c\" in run.REPO_INPUTS\nand os.path.isfile(os.path.join(ROOT, \"bench\", \"libs\", w[\"name\"] + \".c\"))\nand w[\"name\"] in exp and re.fullmatch(r\"[0-9a-f]{64}\", exp[w[\"name\"]])\nand any(d.startswith(\"-DBENCH_PASSES=\") for d in w[\"defs\"])\nand re.search(rf\"(?ms)^\\[{re.escape(w['record'])}\\]\\nkind: bench$\", manifest)\nfor w in libs)\nand \"bench/libs/bench_lib.h\" in run.REPO_INPUTS\nand sorted(os.listdir(os.path.join(ROOT, \"bench\", \"libs\")))\n== sorted([w[\"name\"] + \".c\" for w in libs] + [\"bench_lib.h\"]))",
    "check(\"run.py source: the commit, whether the tracked files were clean, and the workflow run under GitHub Actions\",\nsi == dict(commit=git_head(repo), clean=True, run=\"https://github.com/o/r/actions/runs/42\")\nand si2 == dict(commit=git_head(repo), clean=False, run=None)\nand si3 == dict(commit=None, clean=None, run=None) and si4 == dict(commit=None, clean=None, run=None))",
    "check(\"run.py: a header or directory beside a repository source that is not fingerprinted is refused (a quoted \"\n\"#include searches there first); other files there are not\",\nqs_ok and qs_ok2 and qs_hdr and qs_dir and qs_cls and qs_gch)",
@@ -3089,7 +3089,8 @@
    "manifest = open(os.path.join(ROOT, \"tests\", \"MANIFEST\"), encoding=\"utf-8\").read()",
    "programs = open(os.path.join(ROOT, \"scripts\", \"tracker\", \"programs.toml\"), encoding=\"utf-8\").read()",
    "with open(os.path.join(qs, \"bench\", \"libs\", \"bcon-aes.c\"), \"w\") as f:",
-   "with open(os.path.join(qs, \"bench\", \"libs\", \"bench_lib.h\"), \"w\") as f:"
+   "with open(os.path.join(qs, \"bench\", \"libs\", \"bench_lib.h\"), \"w\") as f:",
+   "# build left as it was (programs.toml bench_sized; docs/BENCHMARKS.md)."
   ],
   "script:bench/run.py": [
    "import run  # noqa: E402"
