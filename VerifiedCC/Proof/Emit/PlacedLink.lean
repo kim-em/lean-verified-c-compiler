@@ -284,11 +284,11 @@ abbrev compsOf (objs : List Obj) (bases : List (List Nat)) (foreign : List Link.
 
 /-- **The emitted units' components are strong** (`OursStrong`): every
 nonforeign component of a link of emitted objects with foreign ones has
-strong regular definitions, when no unit has a common global. -/
+strong definitions (`emit_defs_strong`; a common global's is a common
+request). -/
 theorem oursStrong_compsOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
-    (hl : os.length = ms.length) (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hnc : ∀ m ∈ ms, ∀ g ∈ m.globals, isComm g = false) : OursStrong (compsOf objs bases foreign) := by
+    (hl : os.length = ms.length) (hf : ∀ c ∈ foreign, c.foreign = true) : OursStrong (compsOf objs bases foreign) := by
   intro c hc hcf d hd
   rcases List.mem_append.mp hc with hc | hc
   · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.mp hc
@@ -297,7 +297,7 @@ theorem oursStrong_compsOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
     obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u ms[u] (List.getElem?_eq_getElem hum)
     rw [List.getElem?_eq_getElem hu, Option.some.injEq] at ho'
     rw [ho'] at hd
-    exact ⟨emit_defs_strong heo d hd, emit_defs_regular heo (hnc _ (List.getElem_mem hum)) d hd⟩
+    exact emit_defs_strong heo d hd
   · rw [hf c hc] at hcf; cases hcf
 
 theorem comps_get {objs : List Obj} {bases : List (List Nat)} {foreign : List Link.Component}

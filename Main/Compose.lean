@@ -464,15 +464,14 @@ theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Uni
 
 /-- **What the emission proofs read of the link** (`Proof.Emit.LinkOut`)
 of the pipeline's objects with foreign components, from `Link.linkWith`
-with any common bases: the emitted units' definitions are strong and
-regular (`Proof.Emit.oursStrong_compsOf`). -/
+with any common bases: the emitted units' definitions are strong
+(`Proof.Emit.oursStrong_compsOf`). -/
 theorem linkOut_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     {bases : List (List Nat)} {commons : List (_root_.Label × Nat)} {foreign : List Link.Component}
     {envRet : _root_.Label} {L : Link.Linked} (hp : Pipeline units lcs objs) (hf : ∀ c ∈ foreign, c.foreign = true)
     (hl : Link.linkWith commons ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L) :
     Proof.Emit.LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L :=
-  Proof.Emit.linkOut_of_linkWith hl (Proof.Emit.oursStrong_compsOf (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hf
-    (Proof.Iface.ms_noComm (by rw [List.mapM_map]; exact hp.1)))
+  Proof.Emit.linkOut_of_linkWith hl (Proof.Emit.oursStrong_compsOf (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hf)
 
 /-- **The functions' symbols of the units after the passes are distinct**
 (`Bridge.FuncSymsUnique`, from `C.Linked.WF.oneDef`:

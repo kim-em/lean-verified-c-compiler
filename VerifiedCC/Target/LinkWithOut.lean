@@ -109,11 +109,13 @@ theorem keepsLabel_of_strong (h : linkWith commons cs envRet prof = .ok L) {i : 
       rw [expectedResolution_of_strong hS]
       simp [hRD.1]
 
-/-- **A component of strong regular definitions is not erased** by a
-successful `linkWith`: each of its rows wins, so every label it defines
-is kept (`eraseWith` only sets the piece's classification). -/
+/-- **A component whose regular definitions are strong is not erased**
+by a successful `linkWith`: each of its regular rows wins, so every label
+it defines is kept (`eraseWith` only sets the piece's classification).
+Its common rows name no label (`SymDef.commonValid`), and erasure reads
+only the regular ones. -/
 theorem eraseWith_of_strong (h : linkWith commons cs envRet prof = .ok L) {i : Nat} {c : Component}
-    (hc : cs[i]? = some c) (hs : ∀ d ∈ c.defs, d.weak = false ∧ d.form = .regular) (p : Piece) :
+    (hc : cs[i]? = some c) (hs : ∀ d ∈ c.defs, d.form = .regular → d.weak = false) (p : Piece) :
     eraseWith cs i p c = { p with foreign := c.foreign } := by
   unfold eraseWith
   congr 1
@@ -126,8 +128,9 @@ theorem eraseWith_of_strong (h : linkWith commons cs envRet prof = .ok L) {i : N
       cases hany : c.defs.any (fun e => e.name == l && e.form == .regular)
       · rfl
       · obtain ⟨e, he, hn⟩ := List.any_eq_true.mp hany
-        have hn' : e.name = l := by simp only [Bool.and_eq_true, beq_iff_eq] at hn; exact hn.1
-        have := keepsLabel_of_strong h hc he (hs e he).1 (hs e he).2
+        simp only [Bool.and_eq_true, beq_iff_eq] at hn
+        obtain ⟨hn', hr⟩ := hn
+        have := keepsLabel_of_strong h hc he (hs e he hr) hr
         rw [hn'] at this; simp [this]
     rw [this]; rfl
   · rfl

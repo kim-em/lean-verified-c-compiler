@@ -15,8 +15,10 @@ piece of it is one of ours, and that no object our units may modify is
 read-only in the image. `LinkOut cs L` collects them. Both `Link.link`
 (`linkOut_of_link`) and `Link.linkWith commons` (`linkOut_of_linkWith`)
 give it, for any foreign components (commons included), when our
-components' definitions are strong and regular (`OursStrong`), as an
-emitted unit's are when it has no common global (`oursStrong_compsOf`). The proofs of `linkOut_of_linkWith` read `linkWith`
+components' definitions are strong (`OursStrong`: regular, or a common
+request), as an emitted unit's are (`oursStrong_compsOf`). A nonforeign
+piece of the link is one of ours or the linker's piece of our commons'
+storage (`LinkOut.only`). The proofs of `linkOut_of_linkWith` read `linkWith`
 directly, not through the `linkWith []` transfer.
 -/
 
@@ -131,11 +133,11 @@ theorem erase_of_strong {cs : List Link.Component} {envRet : Kraken.Label} {L : 
 
 /-! ## The predicate -/
 
-/-- The nonforeign components' definitions are strong and regular (no
-weak definition, no common request), as an emitted unit's are when it
-has no common global. -/
+/-- The nonforeign components' definitions are strong (no weak
+definition; a common request, `.comm`, is allowed), as an emitted
+unit's are. -/
 def OursStrong (cs : List Link.Component) : Prop :=
-  ∀ c ∈ cs, c.foreign = false → ∀ d ∈ c.defs, d.weak = false ∧ d.form = .regular
+  ∀ c ∈ cs, c.foreign = false → ∀ d ∈ c.defs, d.weak = false
 
 /-- The pieces of the nonforeign components of `cs`, in link order, each
 classified nonforeign. -/
@@ -144,13 +146,20 @@ def ourPieces (cs : List Link.Component) : List Link.Piece :=
 
 /-- **What the emission proofs read of a link** of components `cs` into
 `L`: it is well formed; every input occurrence of a piece of our
-components is in it unerased, with its multiplicity (`sub`); every nonforeign piece of it is one of ours (`only`); and
+components is in it unerased, with its multiplicity (`sub`); every
+nonforeign piece of it is one of ours, or the linker's piece of our
+commons' storage (`only`, `Linked.commonPieces`); and
 no byte of an object a nonforeign component may modify is read-only in
-the image (`writable`). -/
+the image (`writable`); and the linker's nonforeign common pieces are
+blank `.bss` pieces each labelled at its base (`common`). -/
 structure LinkOut (cs : List Link.Component) (L : Link.Linked) : Prop where
   wf : L.wfErrors = []
   sub : ∃ rest, L.pieces.Perm (ourPieces cs ++ rest)
-  only : ∀ q ∈ L.pieces, q.foreign = false → q ∈ ourPieces cs
+  only : ∀ q ∈ L.pieces, q.foreign = false → q ∈ ourPieces cs ∨ q ∈ L.commonPieces
+  /-- A nonforeign common piece is our extent of a common allocation: a
+  `.bss` piece labelled with the name at its base (`ourCommon_piece`). -/
+  common : ∀ q ∈ L.commonPieces, q.foreign = false → ∃ n o b, 0 < o ∧
+    q = { foreign := false, kind := .bss, base := b, dirs := [⟨.label n, 0⟩, Link.blank o] }
   writable : ∀ c ∈ cs, c.foreign = false → ∀ {l : Kraken.Label} {n : Nat}, (l, n) ∈ c.writable →
     ∀ {a : Int64}, L.addr l = some a → ∀ (st : Link.Linked.Stack) {y : Nat},
       a.toBitVec.toNat ≤ y → y < a.toBitVec.toNat + n → ¬ (L.toImage st).ReadOnlyAt y
@@ -260,7 +269,7 @@ theorem linkOut_of_link {cs : List Link.Component} {envRet : Kraken.Label} {L : 
   unfold Link.link at h'
   obtain ⟨he, hL⟩ := key _ _ _ h'
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · rw [← hL]; exact he.1.1.2
   · rw [hpieces]
     obtain ⟨rest, hr⟩ := List.Sublist.exists_perm_append (l₁ := ourPieces cs)
@@ -283,7 +292,10 @@ theorem linkOut_of_link {cs : List Link.Component} {envRet : Kraken.Label} {L : 
     have hc : cs[i]? = some c := by simpa using hci
     have hf : c.foreign = false := hqf
     rw [hstrong hc hf p]
-    exact mem_ourPieces hc hf hp
+    exact .inl (mem_ourPieces hc hf hp)
+  · intro q hq
+    subst hL
+    simp at hq
   · intro c hc hf l n hw a ha st y hy1 hy2
     subst hL
     exact writable_of_kept _ _ he.1.1.2 he.2 hc hf hw ha st hy1 hy2
@@ -293,59 +305,93 @@ where
 
 /-! ## From `Link.linkWith` -/
 
-/-- With our components' definitions all regular, our units request no
-common storage: `ourCommonSize` is `0`. -/
-theorem ourCommonSize_of_strong {cs : List Link.Component} (hs : OursStrong cs) (n : Kraken.Label) :
-    Link.ourCommonSize cs n = 0 := by
-  unfold Link.ourCommonSize
-  have : ∀ (ds : List Link.SymDef) (m : Nat), (∀ d ∈ ds, d.form = .regular) →
-      ds.foldl (fun m d => if d.name == n && d.form != .regular then max m d.size else m) m = m := by
-    intro ds
-    induction ds with
-    | nil => intro m _; rfl
-    | cons d ds ih =>
-      intro m hd
-      rw [List.foldl_cons, hd d (List.mem_cons_self ..)]
-      simp only [bne_self_eq_false, Bool.and_false, Bool.false_eq_true, ite_false]
-      exact ih m fun e he => hd e (List.mem_cons_of_mem _ he)
-  apply this
-  intro d hd
-  obtain ⟨c, hc, hd⟩ := List.mem_flatMap.mp hd
-  obtain ⟨hc, hf⟩ := List.mem_filter.mp hc
-  exact (hs c hc (by simpa using hf) d hd).2
+/-- A successful `linkWith`'s common pieces are its `commonPiecesFor`
+pieces of each allocation. -/
+theorem linkWith_commonPieces {commons : List (Kraken.Label × Nat)} {cs : List Link.Component}
+    {envRet : Kraken.Label} {L : Link.Linked} (h : Link.linkWith commons cs envRet prof = .ok L) :
+    L.commonPieces = LinkWithFacts.cpsW commons cs := by
+  obtain ⟨-, -, hL⟩ := LinkWithFacts.linkWith_ok h
+  subst hL; rfl
 
-/-- With our components' definitions all regular, every common piece is
-foreign. -/
-theorem cps_foreign {commons : List (Kraken.Label × Nat)} {cs : List Link.Component} (hs : OursStrong cs)
-    {q : Link.Piece} (hq : q ∈ LinkWithFacts.cpsW commons cs) : q.foreign = true := by
+/-- **The shape of the linker's piece of our commons**: a nonforeign
+common piece of a successful `linkWith` is the `.bss` piece of our
+extent `o = ourCommonSize cs n > 0` of the common storage of a name `n`
+(size `s`, alignment `a`), at its one base `b` in `commons`, a multiple
+of `a`, labelled `n` at `b`; when `o < s`, the foreign tail
+`[b + o, b + s)` is a common piece too. -/
+theorem ourCommon_piece {commons : List (Kraken.Label × Nat)} {cs : List Link.Component}
+    {envRet : Kraken.Label} {L : Link.Linked} (h : Link.linkWith commons cs envRet prof = .ok L)
+    {q : Link.Piece} (hq : q ∈ L.commonPieces) (hf : q.foreign = false) :
+    ∃ n s a b, (n, s, a) ∈ Link.commonResolved cs ∧ commons.filter (·.1 == n) = [(n, b)] ∧ b % a = 0 ∧
+      0 < Link.ourCommonSize cs n ∧
+      q = { foreign := false, kind := .bss, base := b, dirs := [⟨.label n, 0⟩, Link.blank (Link.ourCommonSize cs n)] } ∧
+      (Link.ourCommonSize cs n < s →
+        ({ foreign := true, kind := .bss, base := b + Link.ourCommonSize cs n,
+           dirs := [Link.blank (s - Link.ourCommonSize cs n)] } : Link.Piece) ∈ L.commonPieces) := by
+  have hcp := linkWith_commonPieces h
+  rw [hcp] at hq
   unfold LinkWithFacts.cpsW at hq
   obtain ⟨⟨n, s, o, b⟩, ha, hq⟩ := List.mem_flatMap.mp hq
-  have ho : o = 0 := by
-    unfold Link.commonAllocs at ha
-    obtain ⟨⟨n', s', a'⟩, -, he⟩ := List.mem_filterMap.mp ha
-    split at he
-    split at he
-    · simp only [Option.some.injEq, Prod.mk.injEq] at he
-      obtain ⟨rfl, -, rfl, -⟩ := he
-      exact ourCommonSize_of_strong hs _
-    · cases he
-  subst ho
+  unfold Link.commonAllocs at ha
+  obtain ⟨⟨n', s', a⟩, hr, he⟩ := List.mem_filterMap.mp ha
+  dsimp only at he
+  rcases hfl : List.filter (fun x => x.fst == n') commons with _ | ⟨⟨x, b'⟩, _ | ⟨_, _⟩⟩ <;>
+    rw [hfl] at he
+  · cases he
+  rotate_left
+  · cases he
+  simp only [Option.some.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := he
+  have hx : x = n' := by
+    have : (x, b') ∈ commons.filter (·.1 == n') := by rw [hfl]; exact List.mem_singleton_self _
+    simpa using (List.mem_filter.mp this).2
+  subst hx
+  -- the base's alignment, from `commonBaseErrors`
+  obtain ⟨-, he', -⟩ := LinkWithFacts.linkWith_ok h
+  have hbe : Link.commonBaseErrors commons cs = [] := by
+    unfold LinkWithFacts.linkWithErrs at he'
+    simp only [List.append_eq_nil_iff] at he'
+    exact he'.1.1.1.1.2
+  have hmod : b' % a = 0 := by
+    unfold Link.commonBaseErrors at hbe
+    have h1 := (List.append_eq_nil_iff.mp hbe).1
+    have := List.filterMap_eq_nil_iff.mp h1 (x, s', a) hr
+    dsimp only at this
+    rw [hfl] at this
+    simpa using this
   unfold Link.commonPiecesFor at hq
-  simp at hq
-  obtain ⟨-, rfl⟩ := hq
-  rfl
+  rw [List.mem_append] at hq
+  rcases hq with hq | hq
+  · by_cases ho : 0 < Link.ourCommonSize cs x
+    · simp only [ho, ↓reduceIte, List.mem_singleton] at hq
+      subst hq
+      refine ⟨x, s', a, b', hr, hfl, hmod, ho, rfl, fun hlt => ?_⟩
+      rw [hcp]
+      unfold LinkWithFacts.cpsW
+      refine List.mem_flatMap.mpr ⟨(x, s', Link.ourCommonSize cs x, b'), ha, ?_⟩
+      unfold Link.commonPiecesFor
+      rw [List.mem_append]
+      refine .inr ?_
+      have hne : ¬ Link.ourCommonSize cs x = 0 := by omega
+      simp only [hlt, hne, ↓reduceIte, List.mem_singleton]
+    · simp [ho] at hq
+  · split at hq
+    · rw [List.mem_singleton] at hq
+      subst hq
+      split at hf <;> cases hf
+    · cases hq
 
 /-- **`Link.linkWith commons` gives `LinkOut`** of components whose
-nonforeign ones have strong regular definitions, for any foreign
-components and common bases. -/
+nonforeign ones have strong definitions (`OursStrong`: regular rows or
+common requests), for any foreign components and common bases. -/
 theorem linkOut_of_linkWith {commons : List (Kraken.Label × Nat)} {cs : List Link.Component} {envRet : Kraken.Label}
     {L : Link.Linked} (h : Link.linkWith commons cs envRet prof = .ok L) (hs : OursStrong cs) : LinkOut cs L := by
   have hstrong : ∀ {i c}, cs[i]? = some c → c.foreign = false → ∀ p,
       Link.eraseWith cs i p c = { p with foreign := false } :=
     fun {i c} hc hf p => by
-      rw [LinkWithOut.eraseWith_of_strong h hc (fun d hd => hs c (List.mem_of_getElem? hc) hf d hd) p, hf]
+      rw [LinkWithOut.eraseWith_of_strong h hc (fun d hd _ => hs c (List.mem_of_getElem? hc) hf d hd) p, hf]
   have hpieces := LinkWithOut.linkWith_pieces h
-  refine ⟨LinkWithOut.linkWith_wf h, ?_, ?_, ?_⟩
+  refine ⟨LinkWithOut.linkWith_wf h, ?_, ?_, ?_, ?_⟩
   · rw [hpieces, LinkWithFacts.placedW]
     obtain ⟨rest, hr⟩ := List.Sublist.exists_perm_append (l₁ := ourPieces cs)
         (l₂ := (((cs.zipIdx.flatMap fun (x : Link.Component × Nat) =>
@@ -376,13 +422,17 @@ theorem linkOut_of_linkWith {commons : List (Kraken.Label × Nat)} {cs : List Li
       rw [List.mem_zipIdx_iff_getElem?] at hci
       have hc : cs[i]? = some c := by simpa using hci
       have hf : c.foreign = false := hqf
-      show Link.eraseWith cs i p c ∈ _
+      show Link.eraseWith cs i p c ∈ _ ∨ _
       rw [hstrong hc hf p]
-      exact mem_ourPieces hc hf hp
+      exact .inl (mem_ourPieces hc hf hp)
     · obtain ⟨q'', hq'', he⟩ := List.mem_map.mp hq
       cases he
-      have := cps_foreign hs hq''
-      simp_all
+      obtain ⟨-, -, hL⟩ := LinkWithFacts.linkWith_ok h
+      subst hL
+      exact .inr hq''
+  · intro q hq hf
+    obtain ⟨n, s, a, b, -, -, -, ho, rfl, -⟩ := ourCommon_piece h hq hf
+    exact ⟨n, _, b, ho, rfl⟩
   · intro c hc hf l n hw a ha st y hy1 hy2
     obtain ⟨-, he, hL⟩ := LinkWithFacts.linkWith_ok h
     subst hL

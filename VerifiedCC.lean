@@ -316,6 +316,8 @@ import VerifiedCC.Proof.Emit.LayoutWF
 import VerifiedCC.Proof.Emit.IfaceFacts
 import VerifiedCC.Proof.Emit.ForeignPlace
 import VerifiedCC.Proof.Emit.SymPlace
+import VerifiedCC.Proof.Emit.LinkCommons
+import VerifiedCC.Proof.Emit.LinkCommonsTests
 import VerifiedCC.Proof.Emit.SecAlign
 import VerifiedCC.Proof.Emit.SymFields
 import VerifiedCC.Proof.Emit.Gaps
