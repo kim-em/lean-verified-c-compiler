@@ -97,23 +97,24 @@ theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblF
   slots := fun x s hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx
   ok := ⟨fun x _ s hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx,
     fun x s _ hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx⟩
+  va := rfl
 
 /-- `return 1.0;` typed at the flag. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem ret_tinv (m : C.Mem) : TInvAt [dblUnit] true false (.expr (.src oneD) .ret .stop dblAct [] m) :=
-  ⟨.inl ⟨dblUnit, rfl, .src (.inl (by decide)), fun e₀ h => by cases h; decide +kernel, trivial⟩, fun _ h => nomatch h⟩
+theorem ret_tinv {vo : Bool} (m : C.Mem) : TInvAt [dblUnit] true vo (.expr (.src oneD) .ret .stop dblAct [] m) :=
+  ⟨.inl ⟨dblUnit, rfl, .src (.inl (by cases vo <;> decide)), fun e₀ h => by cases h; cases vo <;> decide +kernel, trivial⟩, fun _ h => nomatch h⟩
 
 /-- **`return 1.0;` starts a full expression that matches at the flag**
 (`exprMatch_start`): the code of `1.0`, then the lowered `ret`, whose
-result is of `double`'s lowered type (`retR_start`). -/
-example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn)
+result is of `double`'s lowered type (`retR_start`). Either `vo`
+supplies the invariant. -/
+example {vo : Bool} {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn)
     {us : List Lc.Unit} {ρ : Cfg.Temps} {σ : Slots} {m : C.Mem} {n code r n₁}
     (hl : LowRAt dblX.E true oneD n code r n₁) :
     FullMAt true us dblX (.src oneD) .ret .stop m (code ++ [.ret r]) .stop
       { unit := 0, fn, slots := σ, temps := ρ } ∧ r.map (·.1) = some (.flt .f64) := by
   have hA := dbl_actR h us ρ σ
-  refine ⟨exprMatch_start hA rfl (ret_tinv m) (.ret hl (.stop rfl rfl)), ?_⟩
-  have hr := retR_start hA rfl (ret_tinv m) hl
+  refine ⟨exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret hl (.stop rfl rfl)), ?_⟩
+  have hr := retR_start hA rfl (ret_tinv (vo := vo) m) hl
   have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
   have hsig := (func_inv h).2.1
   rw [this] at hsig

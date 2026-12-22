@@ -364,7 +364,7 @@ ck "19. a common-only unit under --gc-sections: kept and checked" 0 "commonStora
 # --- 20. ABI checks on the common path.
 cc get20 'int get(void) { return 1; } double g9(void) { return 0; }'
 lnk r20 start.o mainx.o a.o get20.o
-ck "20. --foreign=get:1 against the prototype get:0: refused (arity)" 1 "but our units' prototype gives get:0" \
+ck "20. --foreign=get:1 against the prototype get:0: refused (arity)" 1 "but our units' declarations give get:0" \
   $(ev r20 --unit=$A --foreign=get:1 --proto=get:0)
 ck "20. a contract with nine SSE arguments: refused" 1 "more than the" $(ev r20 --unit=$A --foreign=g9:0+9)
 

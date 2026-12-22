@@ -51,7 +51,7 @@ theorem static_after {m m₁ : Mem} {cs : List PlaceCon} {ops : List EnvOp} (hm 
     (∀ blk, m₁.blocks b = some blk → blk.shared = false) ∧ cellVal m₁ b 8 false 8 = some 0 := by
   obtain ⟨blk, hb, hst⟩ := init_static hm h2
   have hsh := (static_private hm hb h2).1
-  have hb₁ : m₁.blocks b = some blk := Top.keep_after hok he hr hb (.inr hsh) (by rw [hst.owner]; simp)
+  have hb₁ : m₁.blocks b = some blk := Top.keep_after hok he hr hb (.inr ⟨hsh, Top.loaderData_none hm hb⟩) (by rw [hst.owner]; simp)
   exact ⟨fun blk' hb' => by rw [hb₁] at hb'; cases hb'; exact hsh, hst.cellVal hb₁⟩
 
 end

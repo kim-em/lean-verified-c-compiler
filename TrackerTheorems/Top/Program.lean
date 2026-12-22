@@ -242,6 +242,19 @@ theorem envOps_fn_back {m m' : Mem} {ops : List EnvOp} (he : m.EnvOps A ops m') 
     · simpa [Mem.free, Mem.update, hne] using hb'
   | output _ ih => exact ih (fun op hop => hr op (by simp [hop])) hw hb
   | input _ ih => exact ih (fun op hop => hr op (by simp [hop])) hw hb
+  | @loaderWrite m₀ _ sy off v ops b₀ blk₀ h0 hb₀ hd hal₀ ho hwr hrest ih =>
+    have h₁ : EnvOps A m₀ [.loaderWrite sy off v] (m₀.update b₀ (setBytes blk₀ off [.int v])) :=
+      .loaderWrite h0 hb₀ hd hal₀ ho hwr .nil
+    have hb' := ih (fun op hop => hr op (by simp [hop])) (VerifiedCC.Proof.CStep.envOps_pres h₁ hw).1 hb
+    by_cases hne : b = b₀
+    · subst hne
+      simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb'
+      subst hb'
+      have hw : blk₀.isWritable = true := hwr.1
+      simp only [setBytes] at hk
+      simp [Block.isWritable, hk] at hw
+    · simpa [Mem.update, hne] using hb'
+  | handoff _ _ _ ih => exact ih (fun op hop => hr op (by simp [hop])) ⟨hw.bounded, hw.died, hw.consistent⟩ hb
 
 omit F ho in
 /-- A function block of a startup memory is a symbol's, of size 1. -/

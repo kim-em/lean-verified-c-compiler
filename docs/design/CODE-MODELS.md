@@ -1392,9 +1392,17 @@ names another, and that PR may refine, merge or replace them.
   otherwise overlap the next callback's frame. Source tests: a call in
   whose stack meets a live buffer is refused, and entered with its top
   at the buffer's start (`callIn_callable_envWrong`); a freed buffer no
-  longer meets the range (`callIn_dead_ok`); the combined
-  machine-level fixture, a callback then reuse of the same addresses,
-  is planned. A live announcement could
+  longer meets the range (`callIn_dead_ok`). For a callback followed by
+  reuse of the same addresses, #645 PR E adds separate checks over
+  synthetic states. A callback's range is in the forbidden area while
+  it runs and leaves it once it returns
+  (`C.SemTestsStackOwn.reuse_held_then_free`). A second call in over a
+  live buffer there meets it (`reuse_callIn_envBad`), and with a
+  callable target it is a violation and only that
+  (`SemTestsStackOwnCall.reuse_callable_envWrong`). On `Mx`, from a
+  given wait state, such a call in forgets the buffers below its own top
+  and keeps the rest (`Mx.SemTests.callIn_reuse_drops`). A live
+  announcement could
   also miss the return slot but overlap the frame that the first
   prologue reserves, and the call would then be stuck with no
   stack-exhaustion fault. The caller-side premise therefore excludes
@@ -1430,10 +1438,14 @@ names another, and that PR may refine, merge or replace them.
   use between calls, and the return address and the callee's frame
   take that memory. A call that breaks the
   premise is a contract violation by the environment, outside the
-  guarantee, not a stuck state of ours. A planned boundary fixture
-  (not in the tests yet) exercises
-  an overlap inside the caller's red zone, below an otherwise valid
-  return slot.
+  guarantee, not a stuck state of ours. #645 PR E checks a live buffer
+  inside the caller's red zone, below an otherwise valid return slot.
+  Under the call in's other premises the machine takes that call in, as
+  its slot placement does not consult the allocations
+  (`Target.OpenTests.callIn_redZone_taken`). At the source the buffer
+  meets the call's range, and the call in is a violation
+  (`C.SemTestsStackOwn.callIn_redZone_envBad`), and only that with a
+  callable target (`SemTestsStackOwnCall.callIn_redZone_callable_envWrong`).
 
   Returns need the same care as calls. `Open.Step.extRet` resumes a
   suspended activation of ours without a call in. During a callback, the
@@ -1464,11 +1476,27 @@ names another, and that PR may refine, merge or replace them.
   host function announce a local buffer and return, after which the
   resumed export calls deeper over the same addresses. Source tests
   cover the return's two sides (`ret_leak_only_envWrong`,
-  `ret_free_step`). A planned machine-level fixture has the host function announce bytes of the export's outgoing stack argument
-  (in `[rsp + 8, envBound)` of the pending call out), call back while
-  the announcement is live, and then end it before the return, which is
-  allowed, or leave it live at the return, which is refused: the case
-  only the window's cutoff decides. A
+  `ret_free_step`). The case that only the window's cutoff decides is a
+  host function that announces bytes in the export's outgoing argument
+  window (in `[rsp + 8, envBound)` of the pending call out, where stack
+  arguments go), calls back while the announcement is live, and then
+  either ends it by the return (allowed) or leaves it live at the return
+  (refused). #645 PR E checks its parts separately, over synthetic
+  histories whose call out passes no arguments. At the source:
+  - the window is not in the held area (`C.SemTestsStackOwn.window_not_held`);
+  - the buffer does not meet a callback's range below it (`window_callback_ok`);
+  - a return that leaves it live is `envWrong` and only that (`window_ret_only_envWrong`);
+  - a return whose own `.free` ends it resumes (`window_ret_free_step`);
+  - with only the witness moved to the return slot's end, the same
+    return resumes with the buffer live (`window_cutoff_step`).
+  The witness is the window's end (`Target.AbiTests.outWitness_stackArg_fixture`).
+  On the machine, a window byte is free stack only while no allocation
+  covers it (`Target.OpenTests.window_announced_kept`). On `Mx`, from a
+  synthetic wait state, the announcement is accepted (`envStep_alloc_window`),
+  a response with no operations may not change it while it is live
+  (`env_scribble_window_kept`), and one whose `.free` ends it may
+  (`env_scribble_window_freed`); the snapshot predicate keeps a covered
+  window byte (`snapAt_window_announced`). A
   fixture passes a buffer the caller owns to an export. A reentrant
   fixture has an export call a host function, which passes its own
   local buffer to a second export, and then checks the first export's
@@ -1480,8 +1508,10 @@ names another, and that PR may refine, merge or replace them.
   with a host-local buffer, and the host function that passes a local
   buffer and returns before deeper calls) are run tests of
   `tests/run.sh` (#806, PR D), a gcc host calling a library from the checked
-  `-shared` link: they check the outputs the machine gives. Their
-  coverage by the theorem comes with #645's PR C.
+  `-shared` link: they check the outputs the machine gives. Since #645's
+  PR C2b-ii, whose shared-object footprint leaves the stack to the
+  caller, the behaviours they exercise are within the theorem, under its
+  loader and environment premises.
   PR C2b-i proves the refinements below the C level over the
   argument windows; of the caller-side rules above it uses only the
   shipped C2a checks (`C.RetBreach`, `C.Mem.EnvMeets`, and the
@@ -1856,8 +1886,11 @@ PLT-specific exception.
   footprint are as for an executable (at PR 5; since PR C2b-ii a shared
   object's footprint drops the stack, section 10). The proofs prove both profiles, and for `exe` the
   statements are unchanged. The start's trusted premises are in
-  docs/TRUST.md, *Shared objects*. The simulation work after the start
-  is #645.
+  docs/TRUST.md, *Shared objects*. The work after the start, the
+  caller-owned stack and its simulation, is #645's PRs A, B, C1, C2a,
+  C2b-prep, C2b-i, C2b-ii, D and E (section 10, *The caller's objects on
+  the same stack*). The statements' text did not change: the layout
+  witness is a field of the events.
 * **D5. `PT_GNU_RELRO` in the model comes first** (section 8; done in
   PR 2). With `-z relro` (GNU ld's usual configured default) and `-z
   now`, a library's `.dynamic` and GOT, its PLT slots included, lie in
@@ -2300,7 +2333,10 @@ Each PR is reported before it starts.
    authenticates the initialiser and finaliser targets as GCC's CRT
    code, needs the link map and is the driver's (PR 6b).
 5. The library statement (D4), through Kim's review: start-only, PR 5
-   (#646, above); the work after the start is #645.
+   (#646, above); the work after the start is #645 (PRs A, B, C1, C2a,
+   C2b-prep, C2b-i, C2b-ii, D and E). Status: done. Unifying the executable's
+   stack with the library's is #723, and a second stack window for the
+   incoming stack arguments is #724.
 6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
    1, `-fPIC` defines them as 2, and both leave `__pie__` and `__PIE__`
    undefined. A driver fixture tells the two PIC levels apart, and both
