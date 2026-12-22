@@ -74,7 +74,7 @@ theorem funKeep_ptrToInt {m m' : Mem} {p : Ptr} {v : BitVec 64} (h : PtrToInt m 
 
 theorem funKeep_revealDead {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : FunKeep m m' := by
   cases h with
-  | @fresh b _ blk _ hb _ hn _ =>
+  | @fresh b _ _ blk _ hb _ hn _ =>
     intro b' blk' hb' _ hal hsh hr
     by_cases hbb : b' = b
     · subst hbb; rw [hb] at hb'; cases hb'; obtain ⟨_, ha⟩ := hr; rw [hn] at ha; cases ha

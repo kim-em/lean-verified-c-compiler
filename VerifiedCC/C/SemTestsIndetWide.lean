@@ -79,7 +79,7 @@ theorem u_picked_bytes (x0 x1 x2 x3 x4 x5 x6 x7 : BitVec 8) :
 
 /-- **No read of the never-written `double` `u` is indeterminate**
 (neither `.undef` nor `mixed`). -/
-theorem u_load_not_indet (m' : Mem) (v : Val) (h : Mem.LoadV uMem (.flt .f64) 8 (.blk 0 0) 0 0 m' v) :
+theorem u_load_not_indet (m' : Mem) (v : Val) (h : Mem.LoadV uMem (.flt .f64) 8 (.blk 0 0 .whole) 0 0 m' v) :
     ¬ v.Indet := by
   cases h with
   | @wide _ _ _ _ _ _ _ xs _ _ _ _ _ hx hp hl =>
@@ -136,13 +136,13 @@ theorem exposeFrags_ints (m : Mem) (l : List (BitVec 8)) : Mem.ExposeFrags m (l.
 /-- **The read of `w` picks**: for any bytes `y0` to `y3`, the read of
 `w` at `unsigned int` may give their value, written back. -/
 theorem w_read_picks (y0 y1 y2 y3 : BitVec 8) :
-    Mem.LoadV wMem (.int 4 false) 4 (.blk 0 0) 0 0 (wMemP [y0, y1, y2, y3])
+    Mem.LoadV wMem (.int 4 false) 4 (.blk 0 0 .whole) 0 0 (wMemP [y0, y1, y2, y3])
       (.int (intOfBytes false [y0, y1, y2, y3])) := by
-  have h₁ : Mem.Load wMem (.int 4 false) 4 (.blk 0 0) 0 0 wMem
+  have h₁ : Mem.Load wMem (.int 4 false) 4 (.blk 0 0 .whole) 0 0 wMem
       (.mixed ([.undef, .undef, .undef, .undef].map wMem.intAByte)) :=
     .mk (blk := wBlk) (.blk rfl rfl rfl (Nat.le_refl _) (aligned_of _ 0 wBlk 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
       rfl (.indet (by simp) (by simp) (exposeFrags_undef4 _) rfl)
-  have h₂ : Mem.Load (wMemP [y0, y1, y2, y3]) (.int 4 false) 4 (.blk 0 0) 0 0 (wMemP [y0, y1, y2, y3])
+  have h₂ : Mem.Load (wMemP [y0, y1, y2, y3]) (.int 4 false) 4 (.blk 0 0 .whole) 0 0 (wMemP [y0, y1, y2, y3])
       (.int (intOfBytes false [y0, y1, y2, y3])) :=
     .mk (.blk rfl rfl rfl (Nat.le_refl _) (aligned_of _ 0 _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
       (by change Mem.Decode _ (.int 4 false) ([y0, y1, y2, y3].map .int) _ _
@@ -159,7 +159,7 @@ def rMem : Mem :=
 
 /-- **The read of the `register`-like `r` picks nothing**: every result
 is indeterminate. -/
-theorem r_load_indet (m' : Mem) (v : Val) (h : Mem.LoadV rMem (.int 4 false) 4 (.blk 0 0) 0 0 m' v) : v.Indet := by
+theorem r_load_indet (m' : Mem) (v : Val) (h : Mem.LoadV rMem (.int 4 false) 4 (.blk 0 0 .whole) 0 0 m' v) : v.Indet := by
   cases h with
   | wide _ _ _ hp _ =>
     cases hp with
@@ -190,7 +190,7 @@ def cMemA : Mem := cMem.update 0 { cBlk with addr := some 4096 }
 /-- `c` read as an `unsigned int`. -/
 def cL : Ast.Expr := .mk (.var (.local "c")) uQT .lvalue default
 
-def loadC : RExpr := .op (.conv .lvalue cL false false []) uQT [.loc (.blk 0 0) []]
+def loadC : RExpr := .op (.conv .lvalue cL false false []) uQT [.loc (.blk 0 0 .whole) []]
 
 /-- A memory of one block of alignment 1 with no address has the
 placement putting it at any `k`. -/
@@ -215,8 +215,8 @@ so would also raise C17 6.5p7). -/
 
 /-- **The read of `c` resolves only once its address is revealed** ... -/
 theorem c_resolves_after_reveal :
-    (¬ ∃ al b off, accessOf ctxA.L.target uQT = some (.int 4 false, al) ∧ cMem.Resolve (.blk 0 0) 4 al b off) ∧
-      cMemA.Resolve (.blk 0 0) 4 4 0 0 := by
+    (¬ ∃ al b off, accessOf ctxA.L.target uQT = some (.int 4 false, al) ∧ cMem.Resolve (.blk 0 0 .whole) 4 al b off) ∧
+      cMemA.Resolve (.blk 0 0 .whole) 4 4 0 0 := by
   refine ⟨?_, .blk rfl rfl rfl (by decide) fun pl hp => ?_⟩
   · rintro ⟨al, b, off, ha, hr⟩
     rw [acc_c] at ha; cases ha
@@ -238,7 +238,7 @@ theorem pick_after_reveal (ys : List (BitVec 8)) (hy : ys.length = 4) :
     ⟨by decide, by decide, by decide, fun b' _ _ hne hb' _ _ => by simp [cMem, mem1, hne] at hb',
       _, cMem_placement 4096 (by decide) (by decide), rfl⟩
   refine .pick (b := 0) (off := 0) (.step (.fresh rfl rfl rfl hv) .refl)
-    ⟨uQT, .blk 0 0, .int 4 false, 4, rfl, acc_c, rfl, hy.symm ▸ rfl,
+    ⟨uQT, .blk 0 0 .whole, .int 4 false, 4, rfl, acc_c, rfl, hy.symm ▸ rfl,
       hy ▸ c_resolves_after_reveal.2⟩
     (.mk rfl rfl rfl ⟨0, by omega, rfl⟩)
 
@@ -263,7 +263,7 @@ def one : Ast.Expr := .mk (.intConst 1) intTy .rvalue default
 
 /-- `x += 1`. -/
 def addR : RExpr :=
-  .op (.compoundAssign .add (.signed 32) xL one intTy .usualArith .assign false) intTy [.loc (.blk 0 0) [], .val (.int 1) []]
+  .op (.compoundAssign .add (.signed 32) xL one intTy .usualArith .assign false) intTy [.loc (.blk 0 0 .whole) [], .val (.int 1) []]
 
 theorem acc_x : accessOf ctxA.L.target xL.ty = some (.int 4 true, 4) := rfl
 
@@ -279,9 +279,9 @@ theorem decode_ints {m m' : Mem} {n : Nat} {s : Bool} {l : List (BitVec 8)} {v :
 
 /-- After the pick, every successful read of `x` has the one result. -/
 theorem xP_stable {a b c d : BitVec 8} {al : Nat} {b' off : Nat} {m' : Mem} {v : Val}
-    (h : (xMemP [a, b, c, d]).LoadV (.int 4 true) al (.blk 0 0) b' off m' v) :
+    (h : (xMemP [a, b, c, d]).LoadV (.int 4 true) al (.blk 0 0 .whole) b' off m' v) :
     b' = 0 ∧ off = 0 ∧ m' = xMemP [a, b, c, d] ∧ v = .int (intOfBytes true [a, b, c, d]) := by
-  have hdet : ∀ {b' off m₁ v₁}, (xMemP [a, b, c, d]).Load (.int 4 true) al (.blk 0 0) b' off m₁ v₁ →
+  have hdet : ∀ {b' off m₁ v₁}, (xMemP [a, b, c, d]).Load (.int 4 true) al (.blk 0 0 .whole) b' off m₁ v₁ →
       b' = 0 ∧ off = 0 ∧ m₁ = xMemP [a, b, c, d] ∧ v₁ = .int (intOfBytes true [a, b, c, d]) := fun h => by
     cases h with
     | mk hres hb' hd =>
@@ -335,7 +335,7 @@ theorem addR_picked_after_reveal : RedUB ctxA addR xMem := by
   have hv : Mem.ValidAddr xMem 0 xBlk 4096 :=
     ⟨by decide, by decide, by decide, fun b' _ _ hne hb' _ _ => by simp [xMem, mem1, hne] at hb',
       _, mem1_placement xBlk rfl (by decide) rfl 4096 (by decide) (by decide), rfl⟩
-  have hres : xMemA.Resolve (.blk 0 0) 4 4 0 0 :=
+  have hres : xMemA.Resolve (.blk 0 0 .whole) 4 4 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hp => by
       have := (hp.1.1 0 _ rfl).2.2.2 4096 rfl
       simp [Mem.locOf, this]
@@ -354,7 +354,7 @@ theorem addR_pick_witness :
   have hv : Mem.ValidAddr xMem 0 xBlk 4096 :=
     ⟨by decide, by decide, by decide, fun b' _ _ hne hb' _ _ => by simp [xMem, mem1, hne] at hb',
       _, mem1_placement xBlk rfl (by decide) rfl 4096 (by decide) (by decide), rfl⟩
-  have hres : xMemA.Resolve (.blk 0 0) 4 4 0 0 :=
+  have hres : xMemA.Resolve (.blk 0 0 .whole) 4 4 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hp => by
       have := (hp.1.1 0 _ rfl).2.2.2 4096 rfl
       simp [Mem.locOf, this]
@@ -362,7 +362,7 @@ theorem addR_pick_witness :
     .mk rfl rfl rfl ⟨0, by decide, rfl⟩, addR_no_step_at_max⟩
 
 /-- **... where, before the reveal, the read of `x` resolves nowhere**. -/
-theorem x_no_resolve_before_reveal (b off : Nat) : ¬ xMem.Resolve (.blk 0 0) 4 4 b off := by
+theorem x_no_resolve_before_reveal (b off : Nat) : ¬ xMem.Resolve (.blk 0 0 .whole) 4 4 b off := by
   intro hr
   cases hr with
   | blk _ _ _ _ hal =>

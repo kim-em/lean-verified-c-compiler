@@ -224,7 +224,7 @@ theorem exec_opCallQ {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {
     rw [pureVal_alike (hRA hk')]; exact hx
   have hpy : ∀ {M}, Keeps m₀ M → pureVal ⟨L, a⟩ M q = some y := fun hk' => by
     rw [pureVal_alike (hRA hk')]; exact hy
-  have hkids : ∀ {kas : List RExpr}, ArgVals kas vs → ∀ kd ∈ RExpr.val (.ptr (.blk bg 0)) [] :: kas, kd.done.isSome := by
+  have hkids : ∀ {kas : List RExpr}, ArgVals kas vs → ∀ kd ∈ RExpr.val (.ptr (.blk bg 0 .whole)) [] :: kas, kd.done.isSome := by
     intro kas hav kd hkd; simp at hkd; rcases hkd with rfl | hkd
     · simp [RExpr.done]
     · exact hav.done kd hkd

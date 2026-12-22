@@ -166,7 +166,7 @@ variable {L : Linked} {u : Nat} {b : BlockId} {M : Mem} (hT : L.target = Target.
 include hT hC
 
 theorem memberPtr_w {i : Nat} (hi : i = 0 ∨ i = 1) (hD : CellAt M b 8 8) :
-    memberPtr ⟨L, mA u b⟩ M 10 i (.blk b 0) = some (.blk b 0) := by
+    memberPtr ⟨L, mA u b⟩ M 10 i (.blk b 0 .whole) = some (.blk b 0 .whole) := by
   obtain ⟨blk, hb, hok⟩ := hD
   have hcs : L.comps (mA u b).unit = program.composites := hC
   have hmb : ∃ mb, memberOf (L.comps (mA u b).unit) 10 i = some mb ∧ mb.offset = 0 := by
@@ -179,7 +179,7 @@ theorem memberPtr_w {i : Nat} (hi : i = 0 ∨ i = 1) (hD : CellAt M b 8 8) :
 /-- **`w.n`'s location**: the start of `w`'s block. -/
 theorem locVal_wn (hD : CellAt M b 8 8) (lw ln : SrcPos) :
     locVal ⟨L, mA u b⟩ M (.mk (.member (.mk (.var (.local "w")) tW .lvalue lw) 10 0) tUL .lvalue ln) =
-      some (.blk b 0) := by
+      some (.blk b 0 .whole) := by
   rw [locVal_member, locVal_var (b := b) (by simp [refBlock, mA_w])]
   exact memberPtr_w hT hC (.inl rfl) hD
 
@@ -193,7 +193,7 @@ theorem volFree_wn (lw ln : SrcPos) :
 
 /-- **The decay of `w.b`**: the start of `w`'s block. -/
 theorem ptrVal_wb (hD : CellAt M b 8 8) (lw lb : SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (wB lw lb) = some (.blk b 0) := by
+    ptrVal ⟨L, mA u b⟩ M (wB lw lb) = some (.blk b 0 .whole) := by
   have hmp := memberPtr_w (u := u) hT hC (.inr rfl) hD
   obtain ⟨blk, hb, hok⟩ := hD
   have hde : decayExtent L (mA u b) M (.mk (.member (.mk (.var (.local "w")) tW .lvalue lw) 10 1) tB8 .lvalue lb) =
@@ -217,7 +217,7 @@ theorem pureVal_wByte {x j : Nat} (hD : CellAt M b 8 8) (hw : WBytes M b x)
   have hpa := ptrVal_ptrAdd (sz := 1) (pt := tPUC) (cat := .rvalue) (l := lp) hpw hrk hb hok.2.1
     (by simp [Block.isObject, hok.2.2.1]) (Nat.zero_le _) (by omega) (by have := hok.2.2.2.1; omega)
   have hpa' : ptrVal ⟨L, mA u b⟩ M (.mk (.ptrAdd (wB lw lb) (rdV "k" tI lk) 1 false) tPUC .rvalue lp) =
-      some (.blk b j) := by
+      some (.blk b j .whole) := by
     rw [hpa]; congr 2; omega
   have hcs' : L.comps (Act.start u mainDecl mainBody).unit = program.composites := hC
   obtain ⟨d, hd, mb, hmb, hmt⟩ : ∃ d, program.composites[10]? = some d ∧ ∃ mb, d.members[1]? = some mb ∧
@@ -243,9 +243,9 @@ theorem pureVal_wByteI {x j : Nat} (hD : CellAt M b 8 8) (hw : WBytes M b x)
 
 /-- **The arguments of `sum_bytes(w.b, 8)`**: the start of `w`'s block and `8`. -/
 theorem argVals_sbArgs (hD : CellAt M b 8 8) (lw lb l8 : SrcPos) :
-    argVals ⟨L, mA u b⟩ M [wArg lw lb, .mk (.intConst 8) tI .rvalue l8] = some [.ptr (.blk b 0), .int 8] := by
+    argVals ⟨L, mA u b⟩ M [wArg lw lb, .mk (.intConst 8) tI .rvalue l8] = some [.ptr (.blk b 0 .whole), .int 8] := by
   have hpv : pureVal ⟨L, mA u b⟩ M (wArg lw lb) = none := by simp [pureVal, intConvKind]
-  have hpp : ptrVal ⟨L, mA u b⟩ M (wArg lw lb) = some (.blk b 0) := by
+  have hpp : ptrVal ⟨L, mA u b⟩ M (wArg lw lb) = some (.blk b 0 .whole) := by
     rw [ptrVal_pconv (ptrVal_wb hT hC hD lw lb)]
     exact castPtr_addsQuals (by decide)
   have h8 : pureVal ⟨L, mA u b⟩ M (.mk (.intConst 8) tI .rvalue l8) = some 8 := by simp [pureVal]
