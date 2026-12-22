@@ -120,7 +120,7 @@ theorem write_x (bs : List AByte) (a : Nat) (v : BitVec 8) (hl : bs.length = a -
       (mem1 xBlk).update 0 (xAfter (bs ++ [.int v])) := by
   rw [update_update, xAfter, setBytes_snoc _ _ _ _ hl]; rfl
 
-theorem cand_x : Mem.IntToPtr ((mem1 xBlk).update 0 (xAfter [.int 7, .int 0, .int 0, .int 0])) 4096 (.blk 0 0) := by
+theorem cand_x : Mem.IntToPtr ((mem1 xBlk).update 0 (xAfter [.int 7, .int 0, .int 0, .int 0])) 4096 (.blk 0 0 .whole) := by
   have hc : Mem.Cand ((mem1 xBlk).update 0 (xAfter [.int 7, .int 0, .int 0, .int 0])) 4096 0
       (xAfter [.int 7, .int 0, .int 0, .int 0]) 4096 :=
     ⟨by simp [Mem.update], rfl, rfl, rfl, rfl, by decide, by simp [xAfter, Mem.setBytes, xBlk]⟩
@@ -136,7 +136,7 @@ address designates it. -/
 theorem announce_source :
     ∃ m₁, Mem.EnvOps getSpec.imageArea Mem.empty announceOps m₁ ∧
       m₁.blocks 0 = some (xAfter [.int 7, .int 0, .int 0, .int 0]) ∧
-      Mem.IntToPtr m₁ 4096 (.blk 0 0) ∧ ∀ cs es, OfAbi T cs es m₁ ptrTy.ty (.mk 64 4096) m₁.bumpAmb (.ptr (.blk 0 0)) := by
+      Mem.IntToPtr m₁ 4096 (.blk 0 0 .whole) ∧ ∀ cs es, OfAbi T cs es m₁ ptrTy.ty (.mk 64 4096) m₁.bumpAmb (.ptr (.blk 0 0 .whole)) := by
   have hcons : Mem.Consistent (mem1 xBlk) (fun _ => 4096) :=
     consistent_one xBlk 4096 (by decide) (by decide) (by decide) (fun _ h => by cases h)
   have h0 : mA = (mem1 xBlk).update 0 (xAfter []) := by
@@ -213,7 +213,7 @@ theorem second_get_unannounced (sn : Snapshot) :
 /-- **The announced return steps on**, with the pointer to `x` as the
 call's value (`Step.extRet` decodes it after the operations). -/
 theorem announce_step : ∃ fp m₂, Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] Mem.empty)
-    (some (.extRet getRet announceOps)) (.expr (.val (.ptr (.blk 0 0)) fp) .discard .stop SemTests.actA [] m₂) := by
+    (some (.extRet getRet announceOps)) (.expr (.val (.ptr (.blk 0 0 .whole)) fp) .discard .stop SemTests.actA [] m₂) := by
   obtain ⟨m₁, hops, -, -, hofs⟩ := announce_source
   have hA : ∀ x, getSpec.area [.extCall "get" [] 0] x → getSpec.imageArea x :=
     fun _ h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls, ActiveCall.next] at hc

@@ -87,7 +87,7 @@ to `int main(void)`; to `int main(int argc, char *argv[])`, `argc`, the
 number of arguments, and `argv`, a pointer to the first element of the
 array of pointers to them (`ArgsMem`, whose block is `argv`). -/
 def mainArgs (body : FunctionBody) (args : ProgArgs) (argv : BlockId) : List Val :=
-  if body.params.isEmpty then [] else [.int args.length, .ptr (.blk argv 0)]
+  if body.params.isEmpty then [] else [.int args.length, .ptr (.blk argv 0 .whole)]
 
 /-- The steps of the closed program. -/
 inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState → Prop

@@ -27,7 +27,7 @@ def Below (m : Mem) (pl : BlockId → Nat) (X : Nat) : Prop :=
   ∀ b blk, m.blocks b = some blk → blk.died = none → pl b + blk.size ≤ X
 
 /-- The blocks a pointer names are below `N`. -/
-def PtrBelow (N : Nat) : Ptr → Prop
+def PtrBelow (N : Nat) : Loc → Prop
   | .blk b _ => b < N
   | .addr _ => True
   | .amb b₁ b₂ _ => b₁ < N ∧ b₂ < N
@@ -35,7 +35,7 @@ def PtrBelow (N : Nat) : Ptr → Prop
 /-- The recorded comparisons name only blocks below `N`. -/
 def ConsBelow (m : Mem) (N : Nat) : Prop := ∀ c ∈ m.constraints, PtrBelow N c.p ∧ PtrBelow N c.q
 
-theorem PtrBelow.mono {N N' : Nat} {p : Ptr} (h : PtrBelow N p) (hle : N ≤ N') : PtrBelow N' p := by
+theorem PtrBelow.mono {N N' : Nat} {p : Loc} (h : PtrBelow N p) (hle : N ≤ N') : PtrBelow N' p := by
   cases p with
   | blk b _ => exact Nat.lt_of_lt_of_le h hle
   | addr => trivial
@@ -44,7 +44,7 @@ theorem PtrBelow.mono {N N' : Nat} {p : Ptr} (h : PtrBelow N p) (hle : N ≤ N')
 theorem ConsBelow.mono {m : Mem} {N N' : Nat} (h : ConsBelow m N) (hle : N ≤ N') : ConsBelow m N' :=
   fun c hc => ⟨(h c hc).1.mono hle, (h c hc).2.mono hle⟩
 
-theorem locOf_upd {N nb x : Nat} {pl : BlockId → Nat} {p : Ptr} (h : PtrBelow N p) (hN : N ≤ nb) :
+theorem locOf_upd {N nb x : Nat} {pl : BlockId → Nat} {p : Loc} (h : PtrBelow N p) (hN : N ≤ nb) :
     locOf (fun b => if b = nb then x else pl b) p = locOf pl p := by
   cases p with
   | blk b off => simp only [PtrBelow] at h; simp [locOf, show b ≠ nb by bomega]

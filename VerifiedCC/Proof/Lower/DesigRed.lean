@@ -62,26 +62,26 @@ theorem isPtrTy_ty {t : QualType} (h : isPtrTy t = true) : ∃ q, t.ty = .pointe
   case pointer q => exact ⟨q, rfl⟩
   all_goals simp [isPtrTy] at h
 
-theorem ptrAdd_blk {m : C.Mem} {b o k q} (h : m.PtrAdd (.blk b o) k q) : ∃ o', q = .blk b o' := by
+theorem ptrAdd_blk {m : C.Mem} {b o k q} (h : m.PtrAdd (.blk b o .whole) k q) : ∃ o', q = .blk b o' .whole := by
   cases h; exact ⟨_, rfl⟩
 
 theorem rootAt_blk {L : C.Linked} {a : C.Act} {lv b p fp} (h : RootAt L a lv b (.loc p fp)) :
-    lv = true ∧ ∃ b' o, b = some b' ∧ p = .blk b' o := by
+    lv = true ∧ ∃ b' o, b = some b' ∧ p = .blk b' o .whole := by
   rcases p with ⟨b', o⟩ | _ | _ <;> simp_all [RootAt]
 
 theorem rootAt_ptr {L : C.Linked} {a : C.Act} {lv b p fp} (h : RootAt L a lv b (.val (.ptr p) fp)) :
-    lv = false ∧ ∃ b' o, b = some b' ∧ p = .blk b' o := by
+    lv = false ∧ ∃ b' o, b = some b' ∧ p = .blk b' o .whole := by
   rcases p with ⟨b', o⟩ | _ | _ <;> simp_all [RootAt]
 
 /-- Settled item 27: an evaluated location operand of a source with an
 lvalue root is in that root's block, which exists. -/
-theorem KidOK.loc_blk {L : C.Linked} {a : C.Act} {e r b o fp} (h : KidOK L a e (.loc (.blk b o) fp))
+theorem KidOK.loc_blk {L : C.Linked} {a : C.Act} {e r b o fp} (h : KidOK L a e (.loc (.blk b o .whole) fp))
     (hr : rootL e = some r) : varBlock L a r = some b :=
   (h true _ ⟨r, by simpa using hr, rfl⟩).2
 
 /-- Settled item 27: an evaluated pointer operand of a source with a
 pointer root is in that root's block, which exists. -/
-theorem KidOK.ptr_blk {L : C.Linked} {a : C.Act} {e r b o fp} (h : KidOK L a e (.val (.ptr (.blk b o)) fp))
+theorem KidOK.ptr_blk {L : C.Linked} {a : C.Act} {e r b o fp} (h : KidOK L a e (.val (.ptr (.blk b o .whole)) fp))
     (hr : rootP e = some r) : varBlock L a r = some b :=
   (h false _ ⟨r, by simpa using hr, rfl⟩).2
 

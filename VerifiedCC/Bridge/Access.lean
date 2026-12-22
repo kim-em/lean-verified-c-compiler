@@ -313,6 +313,21 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
       · simp only [hc, ↓reduceIte]; trivial
       · simp only [hc]; exact hmix
 
+/-- `load`, from the access's resolution and block alone. -/
+theorem load_res (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : Nat} {p : Ptr} {t : Nat}
+    (hp : PtrTgt ta m p t) {b : BlockId} {off : Nat} {blk : Block}
+    (hR : m.Resolve (m.norm p) c.size al b off) (hb : m.blocks b = some blk) :
+    ∃ ws, readBytes f t c.size = some ws ∧
+      ∃ m' v, Mem.Load m c al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧ Keeps m m' ∧
+        ValRel ta m' (8 * c.size) v (ofBytes (8 * c.size) ws) := by
+  obtain ⟨blk', a, hb', hal, ho, hta, hoff, rfl⟩ := hI.resolve hp.norm hR
+  rw [hb] at hb'; cases hb'
+  obtain ⟨ws, hread⟩ := hI.read_some hb hal ho hta hoff
+  have hIc : MemInv ta (m.commit p true) f := hI.commit p true
+  obtain ⟨m', v, hD', hI', hle, hk, hv⟩ := hIc.decode hcb (by simpa using hb) hal ho hta hoff hread
+  exact ⟨ws, hread, m', v, .mk hR hb hD', hI', (MemExt.ofBlocks (by simp)).trans hle,
+    (Keeps.ofBlocks (by simp)).trans hk, hv⟩
+
 /-- Loads: whenever the source can load, the flat machine can read the
 bytes at the pointer's target address, and the source can load a value
 related to the word they spell. -/
@@ -322,15 +337,7 @@ theorem load (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : Nat} {p 
       ∃ m' v, Mem.Load m c al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧ Keeps m m' ∧
         ValRel ta m' (8 * c.size) v (ofBytes (8 * c.size) ws) := by
   cases hL with
-  | mk hR hb _ =>
-  rename_i blk
-  obtain ⟨blk', a, hb', hal, ho, hta, hoff, rfl⟩ := hI.resolve hp.norm hR
-  rw [hb] at hb'; cases hb'
-  obtain ⟨ws, hread⟩ := hI.read_some hb hal ho hta hoff
-  have hIc : MemInv ta (m.commit p true) f := hI.commit p true
-  obtain ⟨m', v, hD', hI', hle, hk, hv⟩ := hIc.decode hcb (by simpa using hb) hal ho hta hoff hread
-  exact ⟨ws, hread, m', v, .mk hR hb hD', hI', (MemExt.ofBlocks (by simp)).trans hle,
-    (Keeps.ofBlocks (by simp)).trans hk, hv⟩
+  | mk hR hb _ => exact hI.load_res hcb hp hR hb
 
 end MemInv
 

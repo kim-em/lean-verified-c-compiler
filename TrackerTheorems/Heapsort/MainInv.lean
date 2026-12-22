@@ -151,7 +151,7 @@ theorem MInv.setHeap (h : MInv L E u bp bc bs bh b x sr sm i n a M) {off : Nat} 
 theorem MInv.setKey (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : Nat} (hc : c < 5000) {v : Nat}
     (hv : v < 2 ^ 32) :
     MInv L E u bp bc bs bh b x sr sm i n (updA a c (v, (a c).2))
-      (setMem M bh (8 * c) ((bytesOfInt 4 (v : Int)).map VerifiedCC.Spike.AByte.int)) :=
+      (setMem M bh (8 * c) ((bytesOfInt 4 (v : Int)).map VerifiedCC.C.AByte.int)) :=
   h.setHeap (h.hh.setKey hc v) fun j hj => by
     unfold updA; split
     · subst_vars; exact ⟨hv, (h.fits _ hj).2⟩
@@ -161,7 +161,7 @@ theorem MInv.setKey (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : Nat} (hc
 theorem MInv.setSerial (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : Nat} (hc : c < 5000) {v : Nat}
     (hv : v < 2 ^ 32) :
     MInv L E u bp bc bs bh b x sr sm i n (updA a c ((a c).1, v))
-      (setMem M bh (8 * c + 4) ((bytesOfInt 4 (v : Int)).map VerifiedCC.Spike.AByte.int)) :=
+      (setMem M bh (8 * c + 4) ((bytesOfInt 4 (v : Int)).map VerifiedCC.C.AByte.int)) :=
   h.setHeap (h.hh.setSerial hc v) fun j hj => by
     unfold updA; split
     · subst_vars; exact ⟨(h.fits _ hj).1, hv⟩

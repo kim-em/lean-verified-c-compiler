@@ -374,7 +374,7 @@ def initItemBytes (L : Linked) (u : Nat) : DataItem → Option (List AByte)
   | .float32 bits => some ((bytesOfInt 4 bits.toNat).map .int)
   | .float64 bits => some ((bytesOfInt 8 bits.toNat).map .int)
   | .addr sym off => match L.resolve u sym with
-    | some b => some ((List.range 8).map fun i => (.frag (.blk b off.toNat) i : AByte))
+    | some b => some ((List.range 8).map fun i => (.frag (.blk b off.toNat .whole) i : AByte))
     | none => none
   -- A label's address (GNU `&&label`) has no bytes here: outside the
   -- slice (`Slice.checkGlobal`, `slice.label-address`).
@@ -789,8 +789,8 @@ duration, so a pointer to one is admitted whatever the environment's
 own declaration of it was. -/
 def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
   ∀ i, i < blk.size → (∃ v, blk.contents i = .int v) ∨
-    ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
-      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off) k : AByte)) ∧
+    ∃ j b off s tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
+      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off s) k : AByte)) ∧
       m.blocks b = some tb ∧ ((∃ s, L.syms[b]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
       (if tb.isObject then off ≤ tb.size else off = 0) ∧
       -- Thread-local storage: no startup pointer to an instance.
@@ -846,8 +846,8 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   main instances among them, the string literals, the environment's
   static storage; a function's block is no object, and is not
   `register`-like either), and C17 6.3.2.1p2's `register` case covers
-  only objects of automatic storage duration, so a character read of a
-  byte of one stored as `.undef` picks a byte (`Mem.LoadChar.pick`; a
+  only objects of automatic storage duration, so a character or wide read of a
+  byte of one stored as `.undef` picks a byte (`Mem.LoadChar.pick`, `Mem.LoadV.wide`; a
   pointer's fragment is not `.undef`, and reads as its address byte,
   `Mem.intByte`). -/
   notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false

@@ -13,7 +13,10 @@ import VerifiedCC.Proof.CStep.SimPlug
 
 * `Red` keeps the expression invariant (`red_GR`, `red_holes`,
   `red_notLv`) and the memory invariant (`red_pres`);
-* `Plug` composes them (`plug_GR`, `plug_notLv`);
+* `Red` keeps the shape of a volatile access's operands (`red_isLv`,
+  `VolKids.set`), and a volatile access with its operands evaluated is a
+  `VolRedex` (`VolOK.volRedex`);
+* `Plug` composes them (`plug_GR`, `plug_notLv`, `plug_isLv`);
 * a full expression that is not yet a value has a redex with a `Red`
   step, a redex of the slice (undefined if it has no step), or a call
   with its operands evaluated (`decomp`), so its state has a step
@@ -60,9 +63,9 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       | floatConst => simp [kidsOf] at hk
       | sizeofType => simp [kidsOf] at hk
       | alignofType => simp [kidsOf] at hk
-      | node hk' hn hes hseq =>
+      | node hk' hn hes hseq hvk =>
         rw [hk] at hk'; cases hk'
-        refine .op hn hseq (fun k hk => ?_) fun _ _ h => ?_
+        refine .op hn hseq (fun k hk => ?_) (fun _ _ h => ?_) hvk
         · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk
           exact .src (hes e he)
         · subst h; simp [kidsOf, builtinKids] at hk; subst hk; rfl
@@ -80,7 +83,8 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
     cases hr with
     | op hn hseq hks htr =>
       have hsz : sz ∈ seqRest n := by cases n <;> simp [vmStride] at hk <;> simp [seqRest, hk]
-      refine .op hn hseq (fun k hk' => ?_) fun _ _ h => by subst h; simp [vmStride] at hk
+      refine .op hn hseq (fun k hk' => ?_) (fun _ _ h => by subst h; simp [vmStride] at hk)
+        (fun hv => by rcases volOK_cases hv with ⟨_, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [vmStride] at hk)
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hk'
       rcases hk' with rfl | rfl | rfl
       · exact hks _ (by simp)
@@ -89,7 +93,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | vmCompoundStride =>
     cases hr with
     | op hn hseq hks htr =>
-      refine .op hn hseq (fun k hk' => ?_) fun _ _ h => by cases h
+      refine .op hn hseq (fun k hk' => ?_) (fun _ _ h => by cases h) (fun hv => by simp [VolOK] at hv)
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hk'
       rcases hk' with rfl | rfl | rfl
       · exact hks _ (by simp)
@@ -98,7 +102,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | vmCompoundStrideHeld =>
     cases hr with
     | op hn hseq hks htr =>
-      refine .op hn hseq (fun k hk' => ?_) fun _ _ h => by cases h
+      refine .op hn hseq (fun k hk' => ?_) (fun _ _ h => by cases h) (fun hv => by simp [VolOK] at hv)
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hk'
       rcases hk' with rfl | rfl | rfl | rfl
       · exact .loc
@@ -108,7 +112,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | vmCompoundDrop =>
     cases hr with
     | op hn hseq hkids _ =>
-      refine .op hn hseq (fun x hx => hkids x ?_) fun _ _ h => by cases h
+      refine .op hn hseq (fun x hx => hkids x ?_) (fun _ _ h => by cases h) (fun hv => by simp [VolOK] at hv)
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
       rcases hx with h | h | h <;> simp [h]
   | vmCompoundHeld _ _ _ _ ih =>
@@ -116,11 +120,11 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
     | op hn hseq _ _ =>
       exact ih (.op hn hseq (fun x hx => by
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-        rcases hx with rfl | rfl | rfl <;> first | exact .loc | exact .val) fun _ _ h => by cases h)
+        rcases hx with rfl | rfl | rfl <;> first | exact .loc | exact .val) (fun _ _ h => by cases h) (fun hv => by simp [VolOK] at hv))
   | vmIncDecStride =>
     cases hr with
     | op hn hseq hks htr =>
-      refine .op hn hseq (fun k hk' => ?_) fun _ _ h => by cases h
+      refine .op hn hseq (fun k hk' => ?_) (fun _ _ h => by cases h) (fun hv => by simp [VolOK] at hv)
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hk'
       rcases hk' with rfl | rfl
       · exact hks _ (by simp)
@@ -170,11 +174,12 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | pendFire => cases hr with | pend h => exact h
   | pendLift _ hi =>
     cases hr with
-    | op hn hseq hkids htk =>
+    | op hn hseq hkids htk hvk =>
       have hk := hkids _ (List.mem_of_getElem? hi)
       cases hk with
       | pend hk =>
-        refine .pend (.op hn hseq (fun x hx => ?_) fun _ _ h => ?_)
+        refine .pend (.op hn hseq (fun x hx => ?_) (fun _ _ h => ?_)
+          fun hv => VolKids.set (hvk hv) hi IsLv.of_pend id)
         · rcases List.mem_or_eq_of_mem_set hx with hx | rfl
           · exact hkids x hx
           · exact hk
@@ -183,7 +188,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | compoundRead hl =>
     cases hr with
     | op hn hseq hkids _ =>
-      refine .op hn hseq (fun x hx => ?_) fun _ _ h => by subst h; simp [compoundLhs] at hl
+      refine .op hn hseq (fun x hx => ?_) (fun _ _ h => by subst h; simp [compoundLhs] at hl) (fun hv => by rcases volOK_cases hv with ⟨_, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [compoundLhs] at hl)
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
       rcases hx with rfl | rfl | rfl
       · exact .loc
@@ -192,7 +197,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | compoundDrop hl =>
     cases hr with
     | op hn hseq hkids _ =>
-      refine .op hn hseq (fun x hx => hkids x ?_) fun _ _ h => by subst h; simp [compoundLhs] at hl
+      refine .op hn hseq (fun x hx => hkids x ?_) (fun _ _ h => by subst h; simp [compoundLhs] at hl) (fun hv => by rcases volOK_cases hv with ⟨_, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [compoundLhs] at hl)
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
       rcases hx with h | h <;> simp [h]
   | compoundHeld hl _ _ _ _ ih =>
@@ -200,7 +205,8 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
     | op hn hseq _ _ =>
       exact ih (.op hn hseq (fun x hx => by
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-        rcases hx with rfl | rfl <;> first | exact .loc | exact .val) fun _ _ h => by subst h; simp [compoundLhs] at hl)
+        rcases hx with rfl | rfl <;> first | exact .loc | exact .val) (fun _ _ h => by subst h; simp [compoundLhs] at hl)
+        (fun hv => by rcases volOK_cases hv with ⟨_, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [compoundLhs] at hl))
   | convEnumFlt | convQualImplicit => exact .val
   | objectSize | overflowP | fltBuiltin => exact .val
 
@@ -337,7 +343,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
     exact (vaListGetFp_pres hg).trans ((commit_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs =>
     exact (loadV_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
-  | fincDec _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
+  | fincDec _ _ _ hl _ hs => exact (loadV_pres hl).trans (store_pres hs)
   | intPtrAdd _ _ _ hl _ hc hs =>
     exact (loadV_pres hl).trans ((commitAdd_pres _ _ _).trans ((conv_pres hc).trans (store_pres hs)))
   | loadNullptr _ _ hl => exact load_pres hl
@@ -460,51 +466,89 @@ theorem not_GR_alloca {b args nm fe ty kids} (hb : IsAlloca b) : ¬ GR L a (.op 
   cases h with
   | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ | hn <;> simp [NodeInSlice, bitWidthOk, AggOK] at hn
 
-theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L a r ∧ (GR L a r' → GR L a e') := by
-  induction h with
-  | here => exact ⟨he, id⟩
-  | kid hk _ ih =>
-    cases he with
-    | op hn hseq hkids htk =>
-      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
-      refine ⟨h₁, fun h' => .op hn hseq (fun x hx => ?_) fun _ _ h => by simp [htk _ _ h]⟩
-      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
-      · exact hkids x hx
-      · exact h₂ h'
-  | seqd _ ih =>
-    cases he with
-    | seqd hn hr =>
-      obtain ⟨h₁, h₂⟩ := ih hr
-      exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
-  | pend _ ih =>
-    cases he with
-    | pend hr =>
-      obtain ⟨h₁, h₂⟩ := ih hr
-      exact ⟨h₁, fun h' => .pend (h₂ h')⟩
+/-! ### The operands of a volatile access (`VolKids`)
 
-/-- `plug_GR` for the value of a returning call (`PlugRet`). -/
-theorem plugRet_GR {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : GR L a e) :
-    GR L a r ∧ (GR L a r' → GR L a e') := by
+A runtime expression that evaluates only to a designator (`IsLv`)
+keeps that through its steps (`red_isLv`) and the steps inside it
+(`plug_isLv`, `plugRet_isLv`), and is one once evaluated (`IsLv.done`):
+so the operands of a volatile access, once evaluated, are of the shape
+`VolStep` and `Step.volUB` ask (`VolRedex`). -/
+
+theorem plug_isLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : IsLv e) (hr : IsLv r → IsLv r') : IsLv e' := by
   induction h with
-  | here => exact ⟨he, id⟩
-  | kid hk _ ih =>
+  | here => exact hr he
+  | @kid n ty kids i k r r' k' hk _ ih =>
     cases he with
-    | op hn hseq hkids htk =>
-      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
-      refine ⟨h₁, fun h' => .op hn hseq (fun x hx => ?_) fun _ _ h => by simp [htk _ _ h]⟩
-      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
-      · exact hkids x hx
-      · exact h₂ h'
-  | seqd _ ih =>
+    | deref => exact .deref
+    | member hk₀ =>
+      cases i with
+      | zero => simp at hk; subst hk; simpa using IsLv.member (ih hk₀ hr)
+      | succ i => simp at hk
+    | complexPart hk₀ =>
+      cases i with
+      | zero => simp at hk; subst hk; simpa using IsLv.complexPart (ih hk₀ hr)
+      | succ i => simp at hk
+  | seqd _ _ => cases he
+  | pend _ ih => exact .pend (ih he.of_pend hr)
+
+theorem plugRet_isLv {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : IsLv e) (hr : IsLv r → IsLv r') :
+    IsLv e' := by
+  induction h with
+  | here => exact hr he
+  | @kid n ty kids i k r r' k' hk _ ih =>
     cases he with
-    | seqd hn hr =>
-      obtain ⟨h₁, h₂⟩ := ih hr
-      exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
-  | pend _ ih =>
-    cases he with
-    | pend hr =>
-      obtain ⟨h₁, h₂⟩ := ih hr
-      exact ⟨h₁, fun h' => .pend (h₂ h')⟩
+    | deref => exact .deref
+    | member hk₀ =>
+      cases i with
+      | zero => simp at hk; subst hk; simpa using IsLv.member (ih hk₀ hr)
+      | succ i => simp at hk
+    | complexPart hk₀ =>
+      cases i with
+      | zero => simp at hk; subst hk; simpa using IsLv.complexPart (ih hk₀ hr)
+      | succ i => simp at hk
+  | seqd _ _ => cases he
+  | pend _ ih => exact .pend (ih he.of_pend hr)
+
+theorem plugRed_isLv {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : IsLv e) (hr : IsLv r → IsLv r') :
+    IsLv e' := by
+  unfold PlugRed at h
+  split at h
+  · exact plugRet_isLv h he hr
+  · exact plug_isLv h he hr
+
+/-- **A designator's evaluation keeps it one** (`IsLv`): a variable, a
+string literal, an indirection, a member or a complex part steps to a
+designator, its node unfolded, or a pending store over it. -/
+theorem red_isLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hr : IsLv r) : IsLv r' := by
+  induction h with
+  | unfold hk =>
+    cases hr with
+    | src hs =>
+      cases hs with
+      | var => simp [kidsOf] at hk
+      | stringLit => simp [kidsOf] at hk
+      | deref => exact .deref
+      | member hs => simp [kidsOf] at hk; subst hk; exact .member (.src hs)
+      | complexPart hs => simp [kidsOf] at hk; subst hk; exact .complexPart (.src hs)
+  | @pendLift n ty kids i st k m _ hi =>
+    cases hr with
+    | deref => exact .pend .deref
+    | member hk =>
+      cases i with
+      | zero => simp at hi; subst hi; exact .pend (.member hk.of_pend)
+      | succ i => simp at hi
+    | complexPart hk =>
+      cases i with
+      | zero => simp at hi; subst hi; exact .pend (.complexPart hk.of_pend)
+      | succ i => simp at hi
+  | pendFire => exact hr.of_pend
+  | vmUnfold hk => cases hr with | src hs => cases hs <;> simp [vmKids] at hk
+  | _ =>
+    first
+      | exact .loc
+      | (rcases hr with _ | hs | _ | hk | hk | _ <;> (try cases hs) <;> (try cases hk) <;> done)
+      | (cases hr <;> simp_all [storeLhs, compoundLhs, vmStride]; done)
+      | skip
 
 theorem plugRet_notLv {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
     NotLv e' := by
@@ -522,8 +566,72 @@ theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr :
   | @seqd n => cases n <;> simp_all [NotLv]
   | pend _ ih => exact ih he hr
 
+/-- **A volatile access with its operands evaluated is a `VolRedex`**:
+its operands, of the shape `VolKids` keeps, are then a designator and,
+for an assignment, a value. -/
+theorem VolOK.volRedex {T : Target} {n : ExprNode} {ty : QualType} {kids : List RExpr} (hv : VolOK T n ty)
+    (hk : VolKids n kids) (hd : ∀ k ∈ kids, k.done.isSome) : VolRedex T (.op n ty kids) := by
+  rcases volOK_cases hv with ⟨e, cf, fe, rp, rfl⟩ | ⟨l, r, rfl⟩
+  · rcases kids with _ | ⟨k, _ | ⟨_, _⟩⟩ <;> simp only [VolKids] at hk
+    obtain ⟨p, fp, rfl⟩ := hk.done (hd _ (by simp))
+    exact ⟨hv.1, hv.2.2⟩
+  · rcases kids with _ | ⟨k, _ | ⟨k', _ | ⟨_, _⟩⟩⟩ <;> simp only [VolKids] at hk
+    obtain ⟨p, fp, rfl⟩ := hk.1.done (hd _ (by simp))
+    have hd' := hd k' (by simp)
+    cases k' <;> simp_all [RExpr.done, NotLv]
+    exact ⟨hv.1, hv.2.2⟩
+
+theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) :
+    GR L a r ∧ (GR L a r' → (IsLv r → IsLv r') → (NotLv r → NotLv r') → GR L a e') := by
+  induction h with
+  | here => exact ⟨he, fun h _ _ => h⟩
+  | kid hk hp ih =>
+    cases he with
+    | op hn hseq hkids htk hvk =>
+      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
+      refine ⟨h₁, fun h' hl hn' => .op hn hseq (fun x hx => ?_) (fun _ _ h => by simp [htk _ _ h])
+        fun hv => VolKids.set (hvk hv) hk (fun h => plug_isLv hp h hl) (fun h => plug_notLv hp h hn')⟩
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact hkids x hx
+      · exact h₂ h' hl hn'
+  | seqd _ ih =>
+    cases he with
+    | seqd hn hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' hl hn' => .seqd hn (h₂ h' hl hn')⟩
+  | pend _ ih =>
+    cases he with
+    | pend hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' hl hn' => .pend (h₂ h' hl hn')⟩
+
+/-- `plug_GR` for the value of a returning call (`PlugRet`). -/
+theorem plugRet_GR {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : GR L a e) :
+    GR L a r ∧ (GR L a r' → (IsLv r → IsLv r') → (NotLv r → NotLv r') → GR L a e') := by
+  induction h with
+  | here => exact ⟨he, fun h _ _ => h⟩
+  | kid hk hp ih =>
+    cases he with
+    | op hn hseq hkids htk hvk =>
+      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
+      refine ⟨h₁, fun h' hl hn' => .op hn hseq (fun x hx => ?_) (fun _ _ h => by simp [htk _ _ h])
+        fun hv => VolKids.set (hvk hv) hk (fun h => plugRet_isLv hp h hl) (fun h => plugRet_notLv hp h hn')⟩
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact hkids x hx
+      · exact h₂ h' hl hn'
+  | seqd _ ih =>
+    cases he with
+    | seqd hn hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' hl hn' => .seqd hn (h₂ h' hl hn')⟩
+  | pend _ ih =>
+    cases he with
+    | pend hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' hl hn' => .pend (h₂ h' hl hn')⟩
+
 theorem plugRed_GR {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : GR L a e) :
-    GR L a r ∧ (GR L a r' → GR L a e') := by
+    GR L a r ∧ (GR L a r' → (IsLv r → IsLv r') → (NotLv r → NotLv r') → GR L a e') := by
   unfold PlugRed at h
   split at h
   · exact plugRet_GR h he
@@ -545,7 +653,7 @@ def ParamsNotComp (L : Linked) : Prop :=
 
 /-- Nor a call into a function with a structure parameter (`IntVolAgg`). -/
 theorem intVolAgg_none {L : Linked} (hP : ParamsNotComp L) {m : Mem} {kids : List RExpr} : ¬ IntVolAgg L m kids :=
-  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, ⟨c, hc⟩, _⟩ => hP u sym d body hd q hq c hc
+  fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, ⟨c, hc⟩, _⟩ => hP u sym d body hd q hq c hc
 
 /-- No definition of the units has a parameter of atomic complex
 type. -/
@@ -557,7 +665,7 @@ def ParamsNotAtomicCplx (L : Linked) : Prop :=
 (`IntAtomicCplx`). -/
 theorem intAtomicCplx_none {L : Linked} (hP : ParamsNotAtomicCplx L) {m : Mem} {kids : List RExpr} :
     ¬ IntAtomicCplx L m kids :=
-  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, fk, sz, al, he⟩ => hP u sym d body hd q hq fk sz al he
+  fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, fk, sz, al, he⟩ => hP u sym d body hd q hq fk sz al he
 
 /-- No definition of the units has a parameter of enumerated type, or
 of an atomic one. -/
@@ -568,14 +676,14 @@ def ParamsNotEnum (L : Linked) : Prop :=
 /-- Nor a call into a function with an enumerated parameter (`IntEnumCall`). -/
 theorem intEnumCall_none {L : Linked} (hP : ParamsNotEnum L) {u₀ : Nat} {m : Mem} {args : Array Expr}
     {fty : FunType} {kids : List RExpr} : ¬ IntEnumCall L u₀ m args fty kids :=
-  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he⟩, _⟩ => hP u sym d body hd q hq e he
+  fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he⟩, _⟩ => hP u sym d body hd q hq e he
 
 /-- A call with no argument or result of a type without an ABI value
 (`noAbiTy`) is not outside the domain. -/
 theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat} {m : Mem}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false)
     (hr : noAbiTy L.target fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
+  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
   · rw [ha x hx] at h; cases h
   · rw [hr] at h; cases h
 
@@ -592,7 +700,7 @@ theorem not_vaCallOut {L : Linked}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr}
     (hA : ∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome = true ∧ (chunkOf L.target x.ty.ty).isSome = true) :
     ¬ VaCallOut L u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, hor⟩
+  rintro ⟨-, -, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, hor⟩
   rcases hor with ⟨c, hc⟩ | hf | ⟨t, ht, hn⟩ | hv
   · exact hR hd c hc
   · have := hF hd; rw [hf] at this; cases this
@@ -675,7 +783,7 @@ theorem varAggs_args {n : Nat} {args : Array Ast.Expr}
 
 theorem extVarAggs_args {L : Linked} {E : EnvSpec} {u₀ : Nat} {m : Mem} {args : Array Ast.Expr} {fty : FunType}
     {kids : List RExpr} (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : ¬ ExtVarAggs L E u₀ m args fty kids :=
-  fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hv⟩ => varAggs_args h hv
+  fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hv⟩ => varAggs_args h hv
 
 theorem aggsLaidOut_args {T : Target} {cs : Array Composite} {args : Array Ast.Expr}
     (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : AggsLaidOut T cs (args.toList.map (·.ty.ty)) := by
@@ -721,7 +829,7 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
   | val => cases hd
   | loc => cases hd
   | hole => simp [RExpr.holes] at hh
-  | @op n ty kids hn _ _ htk ih =>
+  | @op n ty kids hn _ _ htk _ ih =>
     have hz := holesL_zero (by simpa [RExpr.holes] using hh)
     by_cases hall : ∀ k ∈ kids, k.done.isSome
     · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩

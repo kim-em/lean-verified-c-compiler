@@ -78,8 +78,7 @@ def tinyImage : Image where
   extArity := fun _ => none
   exported := fun f => f = "main"
   envRet := Codegen.envRet
-  codeLo := 0x1000
-  codeHi := 0x2000
+  code := [(0x1000, 0x2000)]
   guardLo := 0x10000
   stackLo := 0x11000
   top := 0x20000

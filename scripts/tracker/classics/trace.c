@@ -6,10 +6,11 @@
  * checksum it would trace (software tracker, docs/TRACKER.md). It is
  * compiled alone (-c), as a library's unit is.
  *
- * The varargs-defs demo: its only construct outside lean-cc's intake is
- * the definition of a variadic function (C17 6.9.1, 6.7.6.3p9), so it
- * needs no other unblocker. It uses no va_list (a release build reads no
- * argument), which the intake refuses as a structure array.
+ * It was the varargs-defs demo, its only construct outside lean-cc's
+ * intake the definition of a variadic function (C17 6.9.1, 6.7.6.3p9).
+ * varargs-defs PR 1a admits variadic definitions, so lean-cc compiles
+ * it; trace-va.c calls such a hook with trailing arguments, and vsum.c,
+ * which reads them by va_arg, is the demo now.
  */
 void trace(const char *fmt, ...) {
   (void)fmt;

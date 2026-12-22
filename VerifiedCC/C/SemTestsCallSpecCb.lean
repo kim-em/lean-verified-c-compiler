@@ -68,7 +68,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsR2 Verif
 /-- A memory whose blocks all have addresses has its shared bytes' dead
 fragments resolved. -/
 private theorem sharedResolved_of_placed {m : Mem} (h : m.AllPlaced) : m.SharedResolved :=
-  fun _ _ b _ blk _ hb => h b blk hb
+  fun _ _ b _ _ blk _ hb => h b blk hb
 
 /-! ### Undefined behaviour at entry
 
@@ -1264,7 +1264,7 @@ def gPend : Frame := .pending "g" [] [] intTy (.hole []) .ret K0 pAct
 /-- A shared `void *` object at `2 ^ 47 - 8` whose first byte is a
 fragment of a pointer to block 2. -/
 def epFrag : Block :=
-  { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0, alive := true,
+  { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 2 0 .whole) 0 else .int 0, alive := true,
     addr := some (Mem.addrBound - 8), exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit,
     ty := fixTy (fxPtr (.mk .void {} none)) }
 
@@ -1318,7 +1318,7 @@ theorem ep_no_reveal : ¬ ∃ m' a, epMem.Reveal 2 m' a := by
     simp [blk0, epFrag, epObj, epLo, epHi, Mem.addrBound] at h1 e0 e1 e3 e4
     omega
 
-theorem ep_no_expose : ¬ ∃ m₁, Mem.ExposeFrags epMem [.frag (.blk 2 0) 0] m₁ := by
+theorem ep_no_expose : ¬ ∃ m₁, Mem.ExposeFrags epMem [.frag (.blk 2 0 .whole) 0] m₁ := by
   rintro ⟨m₁, h⟩
   cases h with
   | fragLive _ hp _ =>
@@ -1332,7 +1332,7 @@ theorem ep_shared_at : Mem.SharedAt epMem epA 1 epFrag epA :=
 
 /-- The byte may read as 0: block 2 at 256, in a placement that need not
 be disjoint (`Mem.ByteMayRead`). -/
-theorem ep_may_read : Mem.ByteMayRead epMem (.frag (.blk 2 0) 0) 0 := by
+theorem ep_may_read : Mem.ByteMayRead epMem (.frag (.blk 2 0 .whole) 0) 0 := by
   refine ⟨fun b => if b = 0 then 64 else if b = 1 then Mem.addrBound - 8 else if b = 2 then 256
       else if b = 3 then 1 else 65, fun b blk hb => ?_, fun c hc => by simp [epMem] at hc, fun b blk hb hp => ?_, ?_⟩
   · rcases b with _ | _ | _ | _ | _ | b <;> simp [epMem] at hb <;> subst hb <;>

@@ -279,7 +279,7 @@ structure's padding, which the call need not pass) has no address and
 no block in the view, while a fragment of a pointer into the shared
 block 1 has both. -/
 theorem view_frag_private_addr :
-    fragMem.argView (.agg [.frag (.blk 0 0) 0, .frag (.blk 1 2) 0]) =
+    fragMem.argView (.agg [.frag (.blk 0 0 .whole) 0, .frag (.blk 1 2 .whole) 0]) =
       .agg [.frag ⟨none, []⟩ 0, .frag ⟨some 0x6002, [⟨0x6000, 8, .object true .unit⟩]⟩ 0] := by
   simp [Mem.argView, Mem.byteView, Mem.ptrView, Mem.norm, Mem.shBlock?, mem2, blk0, Block.shKind, fxLong, fixTy] <;> decide
 
@@ -480,13 +480,13 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
     {kids : List RExpr} {p : Ptr} {fps : List Footprint} {b : BlockId} {blk : Block} {h : Nat} {t : FunType}
     {knr : Bool} {abis : List AbiVal}
     (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
-    (hv : valsOf kids = some (.ptr p :: [.ptr (.blk 7 0)], fps)) (hnc : NoConflict fps)
-    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "strlen")
-    (hx : ExtCallOK L strlenE m a.unit "strlen" fty (args.toList.map (·.ty.ty)) [.ptr (.blk 7 0)] h t knr)
+    (hv : valsOf kids = some (.ptr p :: [.ptr (.blk 7 0 .whole)], fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "strlen")
+    (hx : ExtCallOK L strlenE m a.unit "strlen" fty (args.toList.map (·.ty.ty)) [.ptr (.blk 7 0 .whole)] h t knr)
     (hr : noAbiTy L.target fty.ret.ty = false) (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)))
-    (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip [.ptr (.blk 7 0)])
+    (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip [.ptr (.blk 7 0 .whole)])
       m₁ abis)
-    (hl : abis.length = 1) (hcl : m₁.ExposeClosure [.ptr (.blk 7 0)] m₂) (hrs : m₂.RevealShared m₃)
+    (hl : abis.length = 1) (hcl : m₁.ExposeClosure [.ptr (.blk 7 0 .whole)] m₂) (hrs : m₂.RevealShared m₃)
     (h7 : m₂.blocks 7 = some strBlk) :
     CallStep L strlenE log e c k a stk m (some (.extCall "strlen" abis 0))
       (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₃.bindExt "strlen" h t knr).pushView) := by
@@ -514,14 +514,14 @@ shares it; `ExtPreOK` checks `pre` after both (`argFrags`). -/
 def aggX : Block := blk0 fxLong 8 8 (.object true) .unit none false
 abbrev aggMem : Mem := mem1 aggX
 /-- The structure argument: a pointer fragment of `x`. -/
-def aggArgs : List Val := [.agg [.frag (.blk 0 0) 0]]
+def aggArgs : List Val := [.agg [.frag (.blk 0 0 .whole) 0]]
 /-- A contract requiring some shared object in the view. -/
 def aggC : Contract := { pre := fun _ _ _ V => ∃ B, V.blocks B }
 def aggE : EnvSpec := { contract := fun _ => aggC }
 
 /-- Every exposure of the fragment leaves `x` live, exposed and
 addressed. -/
-theorem agg_frag_exposed {m₁ : Mem} (h : aggMem.ExposeFrags [.frag (.blk 0 0) 0] m₁) :
+theorem agg_frag_exposed {m₁ : Mem} (h : aggMem.ExposeFrags [.frag (.blk 0 0 .whole) 0] m₁) :
     ∃ blk a, m₁.blocks 0 = some blk ∧ blk.alive = true ∧ blk.exposed = true ∧ blk.addr = some a := by
   cases h with
   | fragLive _ hp hrest =>
@@ -1001,8 +1001,8 @@ theorem memG_memGh_view : memG.sharedView ≠ memGh.sharedView := by
 the function** (`Mem.ptrView`): its address and its block, with the
 defining unit and the name. -/
 theorem argView_fn :
-    memG.argView (.ptr (.blk 0 0)) = .ptr ⟨some 64, [⟨64, 1, .function (some 0) "g"⟩]⟩ ∧
-      memG.argView (.agg [.frag (.blk 0 0) 0]) = .agg [.frag ⟨some 64, [⟨64, 1, .function (some 0) "g"⟩]⟩ 0] := by
+    memG.argView (.ptr (.blk 0 0 .whole)) = .ptr ⟨some 64, [⟨64, 1, .function (some 0) "g"⟩]⟩ ∧
+      memG.argView (.agg [.frag (.blk 0 0 .whole) 0]) = .agg [.frag ⟨some 64, [⟨64, 1, .function (some 0) "g"⟩]⟩ 0] := by
   constructor <;> simp [Mem.argView, Mem.byteView, Mem.ptrView, Mem.norm, Mem.shBlock?, mem2, gBlk, blk0, Block.shKind, Block.viewKind]
 
 /-- **A function the call in's own operations share is named in the view
