@@ -3801,7 +3801,7 @@ def checkNoreturn (p : Program) (f : FunctionDecl) : Result :=
 the unit does not define (`T f();`, C17 6.7.6.3p14): no parameter list
 and not variadic, of a result type the slice takes (`checkFunType`) that
 is an integer or real floating type, or `void`. `unprotoCallOk` asks
-its calls to be direct and to pass no argument, so the call is lowered
+a direct call by its name to pass no argument, so the call is lowered
 at `T (void)`, the signature of its call type (`callType`). For such a
 call, C17 6.5.2.2p6 asks the definition, in another unit or the
 environment, to have no parameter and no ellipsis (a prototype ending
