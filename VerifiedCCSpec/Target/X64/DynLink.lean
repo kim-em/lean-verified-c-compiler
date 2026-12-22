@@ -18,6 +18,11 @@ inside itself, so the link only has to demote each losing definition to
 weak (`demoteLosers`). Resolution then keeps the earliest image's
 definition, as `C.Linked.demoteLosers` does on the source side.
 
+Each image's names that it does not export are its own: the joint link
+spells them image-qualified (`qualName`), in every component of that
+image (`renameComp`), so that they bind only inside it, as the loader
+binds them. Exported names keep their spelling and bind across images.
+
 `preHandoffData` lists the listed objects of musl's dynamic list that the
 loader's pre-handoff closure reads or writes through a slot
 (`scripts/musl_shared_inventory.py`, `pre_handoff.data_symbols`, on the
@@ -58,6 +63,42 @@ def imageOwnOK (cs : List Component) : Bool :=
   let ds := cs.flatMap (·.defs)
   let strong := (ds.filter fun d => !d.weak).map (·.name)
   strong.Nodup && ds.all fun d => d.form == .regular
+
+/-- **The image-qualified spelling** of image `i`'s name `s`, which `i`
+defines and does not export: `s$i`. The joint link uses it on both
+sides (the source's units, `Main.dynUnits`, and the components,
+`Main.dynComps`), so that two images' private definitions of one name
+are two names. The spelling must stay a symbol that resolution accepts
+(`C.ResolveOK.symSpell`: letters, digits, `_`, `$`, and no `.` for an
+entity with linkage), so it is spelt with `$`, not with `@` (which
+`symSpellOK` refuses, and which is GNU `as`'s symbol-version syntax). C17
+admits `$` in an identifier only as an implementation-defined character
+(6.4.2.1p1), which GCC accepts, and any assembler name may hold it, so the spelling does not keep the qualified names apart from the
+images' own: the joint theorem's premise `Main.DynNamesFresh` refuses
+an image with a name containing `$`, a completeness limit. Every label
+of the compiler's namespace (`Main.Reserved`) holds a `.`, which no
+qualified name of a C symbol does. -/
+def qualName (i : Nat) (s : Label) : Label := s ++ "$" ++ toString i
+
+/-- A directive with its labels renamed by `f`: a label it defines, and
+every name an instruction or a data word refers to
+(`X86Asm.X86.MapLabels`; `Piece.mentions` reads the same places). The
+size stays: renaming changes no encoding the model lays out. -/
+def renameDir (f : Label → Label) (d : SDir) : SDir :=
+  { d with directive := match d.directive with
+    | .instr i => .instr (X86Asm.X86.MapLabels.instr f i)
+    | .label l => .label (f l)
+    | .word n e => .word n (X86Asm.X86.MapLabels.const f e)
+    | .byteArray a => .byteArray a }
+
+/-- **A component with its names renamed by `f`**: its pieces' labels
+and mentions (`renameDir`), its definitions, and the labels of its
+writable objects and of its volatile-access table. -/
+def renameComp (f : Label → Label) (c : Component) : Component :=
+  { c with pieces := c.pieces.map fun p => { p with dirs := p.dirs.map (renameDir f) },
+           defs := c.defs.map fun d => { d with name := f d.name },
+           writable := c.writable.map fun e => (f e.1, e.2),
+           vols := c.vols.map fun e => (f e.1, e.2) }
 
 /-- The listed objects that musl 1.2.5's loader reads or writes through a
 slot before it hands control to the program. -/

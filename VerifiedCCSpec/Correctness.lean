@@ -774,21 +774,49 @@ The joint statement for a dynamically linked program of two images, the
 executable and musl's `libc.so` (docs/design/MUSL-SHARED.md, section
 4.3; ledger 195, SQ2 (b)). Both images are compiled by `compile`. The
 process the loader starts is one link of both images' components, in
-lookup order, with each losing definition demoted (`Link.demoteLosers`).
-The source is a resolution of all the units across the two images
-(`C.Linked.ResolvesIn`). That covers interposition: an executable's
+lookup order, with each image's names that it does not export qualified
+by the image (`Link.qualName`) and each losing definition demoted
+(`Link.demoteLosers`). The source is a resolution of all the units across
+the two images, with the same names qualified (`C.Linked.ResolvesIn`,
+`dynUnits`). That covers interposition: an executable's exported
 `malloc` serves `libc.so`'s calls.
 
 The executable is linked PIE; a non-PIE dynamic link is refused, so there
 are no copy relocations.
-A name that both images define loses in `libc.so` and has no local
-reference there; any other program is refused (`C.Linked.ImagesOK`).
+An exported name that both images define loses in `libc.so` and has no
+local reference there; any other program is refused (`C.Linked.ImagesOK`).
 A run that calls `dlopen` is not covered past the call.
 A run that calls `dlsym` with a handle other than `RTLD_DEFAULT` is not
 covered past the call.
 
 How the statement carries these:
 
+* **Namespaces.** Each image's non-exported names are its own; exported
+  names bind across images by interposition. A name that image `i`
+  defines (in a unit or a foreign component) and does not export
+  (`DynImage.exports`, the image's dynamic symbol table, less what a unit
+  makes hidden: `DynImage.exported`) is spelt `s$i` (`Link.qualName`,
+  `DynImage.ren`) in every unit of `i` (`renProgram`: its external
+  entries, references and alias targets) and every component of `i`
+  (`Link.renameComp`: labels, mentions, definitions; a foreign
+  component's included), on both sides, before anything else reads them.
+  So musl's executable's `_init` and `_fini` (the foreign `crti.o`'s) and
+  `libc.so`'s own weak ones (which `DT_INIT` and `DT_FINI` reach by
+  address) are four names, each bound inside its image, and neither the
+  admission (`ImagesOK.foreignOne`) nor the demotion sees a pair. The
+  qualified spelling is one resolution accepts as a symbol
+  (`C.ResolveOK.symSpell`), so it is not outside every name an image can
+  spell: the premise `DynNamesFresh` refuses an image with a name
+  containing `$`. Every use in the statement reads the qualified names
+  (`dynUnits`, `dynEnv`, `dynImages`, `dynIface`, `dynComps`, the
+  resolution and everything read from it, the loader's data objects
+  `dynLoaderObjs`, and the environment's contracts for `dlopen` and
+  `dlsym`, `dynSpellings`), but for `PreHandoffFree` and
+  `OnlyLoaderNames`, which read the names as written and are so at least
+  as strong as on the qualified ones. The alternative not taken is (ii),
+  a narrow exception for the names both images define and neither
+  exports, which leaves every other private name of one image visible to
+  the other's references.
 * **PIE.** The link model's executable profile (`Link.Profile.exe`)
   already places every section at its link address plus one load bias,
   as for a PIE. What makes the real executable a PIE (position-independent
@@ -836,7 +864,8 @@ How the statement carries these:
   libc and stores to some of libc's objects that checked code reads
   (`__malloc_replaced` is read by the bootstrap `calloc` before the loader
   may set it). The joint source lists the hidden ones it names directly
-  (`dynSrc`, `Link.loaderDataObjs`, a conservative list of candidates):
+  (`dynSrc`, `Link.loaderDataObjs`, a conservative list of candidates),
+  under their joint names (`dynLoaderObjs`: qualified, being private):
   the environment may write a listed object before the handoff, one
   integer byte per operation, within the object and only where it is
   writable (`C.EnvOp.loaderWrite`). The startup leaves a listed object
@@ -868,37 +897,160 @@ How the statement carries these:
   in musl starts none after the handoff. -/
 
 /-- One image's inputs: its units with their options, the bases of their
-objects' sections (as `LinkedFrom`'s), and its foreign components. -/
+objects' sections (as `LinkedFrom`'s), its foreign components, and the
+names it exports (`exports`): its dynamic symbol table's definitions that
+the loader's global lookup accepts (`C.Images.exports`), which the
+linked-image check authenticates against the real image (MUSL-SH-5).
+For `libc.so` that is its `.dynsym`; for the executable, what `ld`
+exports into it (for a PIE, what a shared library on the link line
+refers to, and what `--dynamic-list` or `-rdynamic` asks). A name that
+a unit of the image makes hidden is not exported, whatever the list says
+(`DynImage.exported`). -/
 structure DynImage where
   units : List (Opts × Ast.Program)
   bases : List (List Nat)
   foreign : List Link.Component
+  exports : List String
 
-/-- The units of both images, the executable's first. -/
-def dynUnits (exe lib : DynImage) : List (Opts × Ast.Program) := exe.units ++ lib.units
+/-- Image `img` defines `s`, as written: an external definition of one of
+its units (an alias included, `C.definesExt`), or a definition of one of
+its foreign components. -/
+def DynImage.defines (img : DynImage) (s : String) : Bool :=
+  img.units.any (fun u => C.definesExt u.2 s) || img.foreign.any fun c => c.defs.any (·.name == s)
 
-/-- **The images, as binding across them sees them**: unit `u` is in the
-executable (image `0`) or in `libc.so` (image `1`); a foreign component
-of image `i` defines what its definitions name. Which names each image
-exports is the linked-image check's (MUSL-SH-5): the model binds every
-name the admission allows. -/
+/-- Hidden or internal visibility (`STV_HIDDEN`, `STV_INTERNAL`): the
+image's static link keeps the symbol out of its dynamic symbol table.
+A protected symbol is exported. -/
+def hiddenVis (a : Ast.SymbolAttrs) : Bool :=
+  a.visibility == some .hidden || a.visibility == some .internalVis
+
+/-- **A unit of `img` makes `s` hidden**: an entry of the external symbol
+`s` (its own or another C name's, `sharedGlobals`, `sharedFunctions`)
+has hidden or internal visibility, in a unit that defines `s` or refers
+to it (`C.liveUsedSyms`, `C.liveTypedRefs`, as `C.Linked.visOK` counts:
+GCC emits no symbol for a declaration its unit does not use). The ELF
+linker gives the image's symbol the most constraining visibility of its
+input symbols (gABI, *Symbol Visibility*). -/
+def DynImage.hidden (img : DynImage) (s : String) : Bool :=
+  img.units.any fun u =>
+    C.declLinkage u.2 s == some .external &&
+      (C.definesExt u.2 s || (C.liveUsedSyms u.2 ++ C.liveTypedRefs u.2).contains s) &&
+      ((u.2.globals.toList ++ u.2.sharedGlobals.toList).any (fun g => g.symbol == s && hiddenVis g.attrs) ||
+        (u.2.functions.toList ++ u.2.sharedFunctions.toList).any fun f => f.symbol == s && hiddenVis f.attrs)
+
+/-- **Image `img` exports `s`**: its list has `s` and no unit makes it
+hidden. -/
+def DynImage.exported (img : DynImage) (s : String) : Bool := img.exports.contains s && !img.hidden s
+
+/-- **The joint spelling of image `i`'s name `s`**: qualified
+(`Link.qualName`) when `img` defines `s` and does not export it, so that
+it binds only inside the image; as written otherwise (exported, or not
+the image's: a reference to another image's export, or to the
+environment). -/
+def DynImage.ren (img : DynImage) (i : Nat) (s : String) : String :=
+  if img.defines s && !img.exported s then Link.qualName i s else s
+
+/-- The rewriting of unit `P`'s references by `f`: a reference to a
+symbol of external linkage in `P` is renamed, any other stays, as
+resolution reads linkage (`C.Linked.refMap`); nothing is null and no
+call is redirected (`C.RefMap`). -/
+def renRefMap (f : String → String) (P : Ast.Program) : C.RefMap :=
+  ⟨fun s => if C.declLinkage P s == some .external then f s else s, fun _ => false, fun _ _ => none⟩
+
+/-- Attributes with the alias target renamed. -/
+def renAttrs (r : C.RefMap) (a : Ast.SymbolAttrs) : Ast.SymbolAttrs := { a with aliasOf := a.aliasOf.map r.ren }
+
+/-- An object entry renamed: its symbol, alias target and initialiser
+(both forms, `C.mapInit`). -/
+def renGlobal (r : C.RefMap) (g : Ast.GlobalVar) : Ast.GlobalVar :=
+  { g with symbol := r.ren g.symbol, attrs := renAttrs r g.attrs, ownAttrs := g.ownAttrs.map (renAttrs r),
+           init := g.init.map (C.mapInit r) }
+
+/-- A function entry renamed: its symbol, alias target and body
+(`C.mapStmt`). Its C name stays. -/
+def renFun (r : C.RefMap) (f : Ast.FunctionDecl) : Ast.FunctionDecl :=
+  { f with symbol := r.ren f.symbol, attrs := renAttrs r f.attrs, ownAttrs := f.ownAttrs.map (renAttrs r),
+           body := f.body.map fun b => { b with body := C.mapStmt r b.body } }
+
+/-- **Unit `P` with its external names renamed by `f`** (`renRefMap`):
+every entry of a symbol of external linkage, the other C names'
+included, every reference to one in a body or a static initialiser, and
+every alias target. A reference through another C name of a symbol
+(`.global s (some n)`), which `C.mapExpr` keeps, is outside the slice
+(`slice.asm-shared`); an assembler template's text is not rewritten
+(resolution asks a unit with one to be plain, `C.ResolveOK.asmPlain`). -/
+def renProgram (f : String → String) (P : Ast.Program) : Ast.Program :=
+  let r := renRefMap f P
+  { P with globals := P.globals.map (renGlobal r), functions := P.functions.map (renFun r),
+           sharedGlobals := P.sharedGlobals.map (renGlobal r), sharedFunctions := P.sharedFunctions.map (renFun r) }
+
+/-- Image `img`'s units, as image `i` of the joint link: their names
+spelt jointly (`DynImage.ren`). -/
+def DynImage.qualUnits (img : DynImage) (i : Nat) : List (Opts × Ast.Program) :=
+  img.units.map fun u => (u.1, renProgram (img.ren i) u.2)
+
+/-- Image `img`'s foreign components, as image `i` of the joint link. -/
+def DynImage.qualForeign (img : DynImage) (i : Nat) : List Link.Component :=
+  img.foreign.map (Link.renameComp (img.ren i))
+
+/-- **The units of both images**, the executable's first, with each
+image's names spelt jointly (`DynImage.qualUnits`). -/
+def dynUnits (exe lib : DynImage) : List (Opts × Ast.Program) := exe.qualUnits 0 ++ lib.qualUnits 1
+
+/-- The foreign components of both images, the executable's first, with
+each image's names spelt jointly. -/
+def dynForeign (exe lib : DynImage) : List Link.Component := exe.qualForeign 0 ++ lib.qualForeign 1
+
+/-- **The spellings of the name `s`** in the joint link: in the
+executable's units and components, and in `libc.so`'s. -/
+def dynSpellings (exe lib : DynImage) (s : String) : List String := [exe.ren 0 s, lib.ren 1 s]
+
+/-- **The images, as binding across them sees them**, on the joint names:
+unit `u` is in the executable (image `0`) or in `libc.so` (image `1`);
+image `i` exports what its list has and its units do not make hidden
+(`DynImage.exported`; a qualified name is in no list, `DynNamesFresh`);
+a foreign component of image `i` defines what its definitions name. -/
 def dynImages (exe lib : DynImage) : C.Images where
   image u := if u < exe.units.length then 0 else 1
-  exports _ _ := true
-  foreign i s := ((if i = 0 then exe.foreign else if i = 1 then lib.foreign else []).any
+  exports i s := if i = 0 then exe.exported s else if i = 1 then lib.exported s else false
+  foreign i s := ((if i = 0 then exe.qualForeign 0 else if i = 1 then lib.qualForeign 1 else []).any
     fun c => c.defs.any (·.name == s))
 
 /-- **The link environment** of the units, from the foreign components of
-both images (`C.LinkEnv`): a name is undefined when neither the units
-nor a foreign component defines it; a foreign strong definition
-overrides; a foreign reference to a section bound `__start_n` or
-`__stop_n` asks for the bounds of `n`. -/
+both images (`C.LinkEnv`), on the joint names: a name is undefined when
+neither the units nor a foreign component defines it; a foreign strong
+definition overrides; a foreign reference to a section bound `__start_n`
+or `__stop_n` asks for the bounds of `n`. -/
 def dynEnv (exe lib : DynImage) : C.LinkEnv where
   undefined s := !(dynUnits exe lib).any (fun u => C.definesExt u.2 s) &&
-    !(exe.foreign ++ lib.foreign).any fun c => c.defs.any (·.name == s)
-  overrides s := (exe.foreign ++ lib.foreign).any fun c => c.defs.any fun d => d.name == s && !d.weak
-  bounds n := (exe.foreign ++ lib.foreign).any fun c =>
+    !(dynForeign exe lib).any fun c => c.defs.any (·.name == s)
+  overrides s := (dynForeign exe lib).any fun c => c.defs.any fun d => d.name == s && !d.weak
+  bounds n := (dynForeign exe lib).any fun c =>
     c.refs.contains ("__start_" ++ n) || c.refs.contains ("__stop_" ++ n)
+
+/-- **The names of image `img` as written**: its units' symbols (every
+entry's, the other C names' included), alias targets and references
+(`C.usedSyms`, and the other C names' bodies'), its foreign components'
+labels, mentions and definitions, and its export list. -/
+def DynImage.names (img : DynImage) : List String :=
+  img.units.flatMap (fun u =>
+    (u.2.globals.toList ++ u.2.sharedGlobals.toList).flatMap (fun g => g.symbol :: g.attrs.aliasOf.toList) ++
+    (u.2.functions.toList ++ u.2.sharedFunctions.toList).flatMap (fun f => f.symbol :: f.attrs.aliasOf.toList) ++
+    C.usedSyms u.2 ++ u.2.sharedFunctions.toList.flatMap C.fnRefs) ++
+  img.foreign.flatMap (fun c => c.labels ++ c.mentions ++ c.defs.map (·.name)) ++ img.exports
+
+/-- **No name of either image is spelt as a qualified one could be**: none
+holds a `$` (`Link.qualName`). So the joint spelling is one-to-one on
+the names of the two images, and a qualified name is none of theirs: no
+reference of one image reaches another's private definition through it.
+A label that the compiler makes for an object (none holds a `$`, but the
+statement does not ask) and that equals a qualified name would be a
+second label of the link, which `Link.link` refuses
+(`LinkError.duplicateLabel`). A program with such a name is refused, a
+completeness limit; C17 allows `$` in an identifier only as an
+implementation-defined character (6.4.2.1p1). -/
+def DynNamesFresh (exe lib : DynImage) : Prop :=
+  ∀ s ∈ exe.names ++ lib.names, '$' ∉ s.toList
 
 /-- The image of each component of the joint link: the executable's
 objects and foreign components first, then `libc.so`'s. -/
@@ -916,20 +1068,26 @@ def BasesFit (objs : List Backend.X64.Object) (bases : List (List Nat)) : Prop :
         base % s.align = 0
 
 /-- **The joint link's components**: the executable's objects and
-foreign components, then `libc.so`'s, each image's pieces marked as of
-its loaded object (`Link.inImage`: the executable `0`, `libc.so` `1`),
-with each losing definition demoted (`Link.demoteLosers`). -/
+foreign components, then `libc.so`'s, each image's names spelt jointly
+(`Link.renameComp` by `DynImage.ren`, as the units' are, `dynUnits`),
+each image's pieces marked as of its loaded object (`Link.inImage`: the
+executable `0`, `libc.so` `1`), with each losing definition demoted
+(`Link.demoteLosers`). The objects are those of the units as written;
+the renaming is the link's. -/
 def dynComps (exe lib : DynImage) (objsE objsL : List Backend.X64.Object) : List Link.Component :=
   Link.demoteLosers (dynCompImage exe)
-    (Link.inImage 0 (placedComps objsE exe.bases ++ exe.foreign) ++
-      Link.inImage 1 (placedComps objsL lib.bases ++ lib.foreign))
+    (Link.inImage 0 ((placedComps objsE exe.bases ++ exe.foreign).map (Link.renameComp (exe.ren 0))) ++
+      Link.inImage 1 ((placedComps objsL lib.bases ++ lib.foreign).map (Link.renameComp (lib.ren 1))))
 
 /-- **The joint link of compiled images.** Every unit of both images
 compiles by `compile`; the objects are placed at their images' bases;
 each image's own components bind each name once and request no common
-(`Link.imageOwnOK`); and the executable's objects, its foreign components, `libc.so`'s
-objects and its foreign components (`dynComps`) link as an executable
-(`Link.link`) into `P`, the process. -/
+(`Link.imageOwnOK`, on the names as written: the joint spelling is
+one-to-one on them, `DynNamesFresh`); and the executable's objects, its
+foreign components, `libc.so`'s objects and its foreign components
+(`dynComps`) link as an executable (`Link.link`) into `P`, the process.
+`envRet` is the joint link's label (for a label the executable defines
+and does not export, its qualified spelling). -/
 def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P : Link.Linked) : Prop :=
   ∃ objsE objsL, exe.units.mapM (fun u => compile u.1 u.2) = .ok objsE ∧
     lib.units.mapM (fun u => compile u.1 u.2) = .ok objsL ∧
@@ -939,36 +1097,43 @@ def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P 
     Link.imageOwnOK (placedComps objsL lib.bases ++ lib.foreign) = true ∧
     Link.link (dynComps exe lib objsE objsL) envRet .exe = .ok P
 
+/-- **The loader's data objects in the joint link**: `Link.loaderDataObjs`
+spelt as `libc.so`'s (`DynImage.ren`): qualified, since `libc.so`
+defines them and does not export them. -/
+def dynLoaderObjs (lib : DynImage) : List Label := Link.loaderDataObjs.map (lib.ren 1)
+
 /-- **The joint source** of the resolved units `R`: their link, listing
-the loader's data objects (`Link.loaderDataObjs`), so that the
+the loader's data objects (`dynLoaderObjs`), so that the
 environment may write those before the handoff (`C.EnvOp.loaderWrite`)
 and, the startup leaving them private unless the environment reaches a
 pointer to one there (`C.ExportReach`), by no other means unless a
 boundary crossing shares them. -/
-def dynSrc (T : Target) (R : List (Opts × Ast.Program)) : C.Linked :=
-  { srcOf T R with loaderObjs := Link.loaderDataObjs }
+def dynSrc (T : Target) (lib : DynImage) (R : List (Opts × Ast.Program)) : C.Linked :=
+  { srcOf T R with loaderObjs := dynLoaderObjs lib }
 
 /-- **The joint process image**: `Open.image` of `P` listing the
-loader's data objects, so that the target's environment may write them
+loader's data objects (`dynLoaderObjs`), so that the target's environment may write them
 before the handoff (`Open.Ops.loaderWrite`, `Open.Ops.handoff`). -/
-def dynImage (P : Link.Linked) (st : Link.Linked.Stack) (F : Open.Iface) : Open.Image :=
-  { Open.image P st F with loaderObjs := Link.loaderDataObjs }
+def dynImage (lib : DynImage) (P : Link.Linked) (st : Link.Linked.Stack) (F : Open.Iface) : Open.Image :=
+  { Open.image P st F with loaderObjs := dynLoaderObjs lib }
 
 /-- **An initial state of the joint statement**: `ImageStart` with the
 joint source (`dynSrc`) in place of `srcOf T R`, so that the startup
 memory marks the loader's data objects (`C.InitMem.loaderData`,
 `C.InitMem.loaderOn`). The placement (`ImageMem`, `pin`) reads the
 symbols and statics, which the list does not change. -/
-def DynImageStart (T : Target) (R : List (Opts × Ast.Program)) (P : Link.Linked) (s₀ : MachineState)
-    (c : C.State × List C.Event) : Prop :=
-  (dynSrc T R).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (dynSrc T R) m ∧ ImageMem T R P s₀ m ∧
-    ((C.StartupOK (dynSrc T R) (pin T R P m) ∧ c.1 = .wait [] (pin T R P m)) ∨
-      (¬ C.StartupOK (dynSrc T R) (pin T R P m) ∧ c.1 = .wrong))
+def DynImageStart (T : Target) (lib : DynImage) (R : List (Opts × Ast.Program)) (P : Link.Linked)
+    (s₀ : MachineState) (c : C.State × List C.Event) : Prop :=
+  (dynSrc T lib R).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (dynSrc T lib R) m ∧ ImageMem T R P s₀ m ∧
+    ((C.StartupOK (dynSrc T lib R) (pin T R P m) ∧ c.1 = .wait [] (pin T R P m)) ∨
+      (¬ C.StartupOK (dynSrc T lib R) (pin T R P m) ∧ c.1 = .wrong))
 
 /-- **No executable definition of a name the loader reaches before the
 handoff** (`Link.preHandoffData`): neither the executable's units nor
 its foreign components define one, so the loader's accesses before the
-handoff and the program's after it reach `libc.so`'s object. -/
+handoff and the program's after it reach `libc.so`'s object. It reads
+the names as written: a definition the executable does not export would
+be its own (qualified), but is refused too. -/
 def PreHandoffFree (exe : DynImage) : Prop :=
   ∀ s ∈ Link.preHandoffData, (exe.units.any fun u => C.definesExt u.2 s) = false ∧
     ∀ c ∈ exe.foreign, ∀ d ∈ c.defs, d.name ≠ s
@@ -978,7 +1143,10 @@ component of either image other than the loader's (`ldso`) names one
 (`Link.loaderDataObjs`), so that, before the handoff and after it, the
 loader is the only foreign code that can reach them. The inventory
 script checks it on the `lean-cc`-built `libc.so` (MUSL-SH-6), pending
-until that build exists. -/
+until that build exists. It reads the names as written: a mention by a
+component of `libc.so` is one of the joint name, and a mention by one of
+the executable's, which does not reach `libc.so`'s private object, is
+refused too. -/
 def OnlyLoaderNames (exe lib : DynImage) (ldso : List Link.Component) : Prop :=
   ∀ c ∈ exe.foreign ++ lib.foreign, c ∉ ldso → ∀ s ∈ Link.loaderDataObjs, s ∉ c.mentions
 
@@ -1005,7 +1173,9 @@ def dynIface (T : Target) (exe lib : DynImage) : Open.Iface :=
 
 /-- **Theorem 2D (refinement of a program with `libc.so`), for a C-level
 target.** For the executable `exe` and `libc.so`'s inputs `lib`, compiled
-by `compile` and linked into the process `P` (`DynLinkedFrom`), the
+by `compile` and linked into the process `P` (`DynLinkedFrom`), with no
+name of either image spelt with a `$` (`DynNamesFresh`, so that each
+image's private names, qualified on both sides, are apart), the
 program admitted across the images (`C.Linked.ImagesOK`), with no
 executable definition of a name the loader reaches before the handoff
 (`Link.preHandoffData`), no foreign component other than the loader's
@@ -1014,7 +1184,8 @@ executable definition of a name the loader reaches before the handoff
 formed: some resolution `L'` of the units across
 the images (the compiler's choices of inline definitions) is such that,
 for every environment under which a call of `dlopen`, and of `dlsym`
-with a handle other than `RTLD_DEFAULT`, is undefined, and for
+with a handle other than `RTLD_DEFAULT`, is undefined (by either image's
+spelling of the name, `dynSpellings`), and for
 every loaded state of `P`, the process, its environment able to write
 the loader's data objects before the handoff (`dynImage`), refines the
 open semantics of `L'` listing them (`dynSrc`), from a joint initial
@@ -1023,21 +1194,21 @@ state (`DynImageStart`), as Theorem 2 states it of one link
 def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (exe lib : DynImage) (ldso : List Link.Component) (envRet : Label) (P : Link.Linked),
     (∀ c ∈ ldso, c ∈ lib.foreign) →
-    DynLinkedFrom compile exe lib envRet P →
+    DynLinkedFrom compile exe lib envRet P → DynNamesFresh exe lib →
     (srcOf T (dynUnits exe lib)).ImagesOK (dynImages exe lib) (dynEnv exe lib) →
     PreHandoffFree exe → OnlyLoaderNames exe lib ldso →
     (∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧ L'.WF) →
     ∃ L', (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L' ∧ L'.WF ∧
       ∀ (E : C.EnvSpec) (st : Link.Linked.Stack) (s₀ : MachineState),
         let R := resUnits (dynUnits exe lib) L'
-        (∀ std log args V, ¬ (E.contract "dlopen").pre std log args V) →
-        (∀ std log args V, (E.contract "dlsym").pre std log args V →
+        (∀ n ∈ dynSpellings exe lib "dlopen", ∀ std log args V, ¬ (E.contract n).pre std log args V) →
+        (∀ n ∈ dynSpellings exe lib "dlsym", ∀ std log args V, (E.contract n).pre std log args V →
           args.head? = some (.ptr { addr := some 0, blocks := [] })) →
         Open.LinkLoaded P st (dynIface T exe lib) s₀ .exe →
         (∀ x, Open.footprint P st (dynIface T exe lib) x → E.imageArea x) →
-        ∃ c₀, DynImageStart T R P s₀ c₀ ∧
-          RefinesBy (abiRel T R P st) (Open.lts (dynImage P st (ifaceOf T R))) (Open.init s₀)
-            (C.openLTS (dynSrc T R) E) c₀
+        ∃ c₀, DynImageStart T lib R P s₀ c₀ ∧
+          RefinesBy (abiRel T R P st) (Open.lts (dynImage lib P st (ifaceOf T R))) (Open.init s₀)
+            (C.openLTS (dynSrc T lib R) E) c₀
 
 /-- **Theorem 2D, its statement for x86-64 Linux.** -/
 def RefinesDynStatement (compile : Compiler) : Prop := RefinesDynAt Target.x86_64_linux compile
