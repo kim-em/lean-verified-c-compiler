@@ -24171,7 +24171,7 @@ MUTATIONS += [
          hunks=[("  ensure (d.flexArrays == prof.flexArrays)\n", "  ensure true\n")],
          test=(DRV_TESTS, "flex_record_levels")),
     dict(id="drv-flex-profile-missing",
-         what="AstRecord.profileJson: the profile has no trailing-array member, so profileOf? reads a profile without one as level 0",
+         what="AstRecord.profileJson: the profile has no trailing-array member, so a record's profile, which has one, is no profile profileOf? reads",
          file=DRV_ASTRECORD,
          hunks=[(',\n         ("flexArrays", .num p.flexArrays.val)]', "]")],
          test=(DRV_TESTS, "flex_profile_record")),

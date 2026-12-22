@@ -4202,9 +4202,10 @@ procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
 `problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
 `ld` links, is refused. Each unit is checked at the profile it was
-compiled or replayed under (its unit record's or AST record's), so a link
-of units at different trailing-array levels (`-fstrict-flex-arrays`,
-`Linked.WF.flexLevel`) is refused too. `C.Linked.WF` compares structures member by
+compiled or replayed under (the invocation's options for a unit compiled
+in the link, its unit record's or AST record's for a replayed one), so a
+checked link or image whose kept C units are at different trailing-array
+levels (`-fstrict-flex-arrays`, `Linked.WF.flexLevel`) is refused too. `C.Linked.WF` compares structures member by
 member but not by a member's alignment specifier, which C17 6.2.7p1
 also compares: the frontend records it (`Member.alignas`, apart from
 the effective `Member.align`), but `C.memberMatch` reads neither. The

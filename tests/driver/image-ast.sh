@@ -78,7 +78,7 @@ for a in sys.argv[2:]:
     prof = r["config"]["profile"]
     if std: prof = dict(prof, std=std)
     units.append({"program": r["unit"]["document"], "profile": prof})
-open(sys.argv[1], "w").write(json.dumps({"format": "vcc-image-certificate", "version": 1, "units": units}, ensure_ascii=False) + "\n")' "$@"
+open(sys.argv[1], "w").write(json.dumps({"format": "vcc-image-certificate", "version": 2, "units": units}, ensure_ascii=False) + "\n")' "$@"
 }
 member() { py 'import json,sys; j=json.load(open(sys.argv[1]))
 for k in sys.argv[2].split("."): j=j[k]
@@ -338,6 +338,11 @@ refused "certificate: a program not in its canonical text is refused" "not the c
 tamper c.json cf4.json 'p=json.loads(r["units"][0]["program"]); p["target"]="aarch64-linux"; r["units"][0]["program"]=json.dumps(p, separators=(",",":"), ensure_ascii=False)'
 refused "certificate: a program for another target is refused" "is for the target" cf4.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=cf4.json
+# A version-1 certificate (its profiles without the trailing-array
+# level, otherwise this one) is refused by its version.
+tamper c.json cf5.json 'r["version"]=1; [u["profile"].pop("flexArrays") for u in r["units"]]'
+refused "certificate: a version-1 certificate (no trailing-array level) is refused by its version" "an image certificate of another version than this lean-cc's (2)" cf5.log \
+  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=cf5.json
 
 # A declaration-only frozen unit alone, beside host code (main, not
 # lean-cc's): nothing to compare, refused with a certificate too.

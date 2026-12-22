@@ -506,6 +506,13 @@ refused_by "a profile with no trailing-array level" "profile is not one this lea
 refused_by "a profile at trailing-array level 4" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["flexArrays"] = 4'
 refused_by "a profile at level 3 for an object at level 0" "the record's profile names trailing-array level 3 (-fstrict-flex-arrays), the object's unit record level 0" fnv1a.rec fnv1a.o 'r["config"]["profile"]["flexArrays"] = 3'
 refused_by "a profile at level 0 for an object at level 3" "the record's profile names trailing-array level 0 (-fstrict-flex-arrays), the object's unit record level 3" fnv1a3.rec fnv1a3.o 'r["config"]["profile"]["flexArrays"] = 0'
+# The level by value, as the other numeric members: 3.0 is level 3, and
+# 4.0 no level.
+if mutate fnv1a3.rec fx30.rec 'r["config"]["profile"]["flexArrays"] = 3.0' && has -F '"flexArrays":3.0}' < fx30.rec \
+   && "$cc" --check-ast-record=fx30.rec fnv1a3.o > fx30.log 2>&1 && has "matches fnv1a3.o" < fx30.log; then
+  pass "check: a level spelled 3.0 is level 3"
+else fail "check: the level spelled 3.0 ($(tail -2 fx30.log))"; fi
+refused_by "a profile at trailing-array level 4.0" "profile is not one this lean-cc compiles under" fnv1a3.rec fnv1a3.o 'r["config"]["profile"]["flexArrays"] = 4.0'
 # Each provenance field the note records, changed alone.
 for f in path canonical cwd noWarnings cppArgs cpath cIncludePath compDir; do
   case $f in noWarnings) v='True' ;; cppArgs) v='["-DX"]' ;; *) v='"/elsewhere"' ;; esac
@@ -515,14 +522,15 @@ py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
-# The numeric members by value: each spelled 7.0-style passes; a
-# fractional PIE level does not.
+# The numeric members by value: each spelled 7.0-style passes (the
+# trailing-array level too, 0.0); a fractional PIE level does not.
 if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
 import json, re
 r = json.loads(s)
 for k, v in [("\"version\":7,", "\"version\":7.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
-             ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
+             ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"]),
+             ("\"flexArrays\":0}", "\"flexArrays\":0.0}")]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
   pass "check: the numeric members spelled otherwise (7.0, 10e-1) pass"

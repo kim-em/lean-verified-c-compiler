@@ -22,7 +22,9 @@ documentation names the constructors planned for it; adding one is the
 PR that adds the rules reading the field and the driver flag that
 selects it. No rule reads the choice fields yet, since each has one
 value; the edition `std` has two (decision 70(b)). `flexArrays` has
-four, and no rule reads it yet either (slice S2a of #1037 adds them).
+four; only the link's well-formedness reads it yet (`Linked.WF.flexLevel`,
+one level per link), and the trailing-array rules come with slice S2a
+of #1037.
 -/
 
 namespace VerifiedCC.C
@@ -105,8 +107,9 @@ structure Profile where
   /-- Which trailing array members are flexible-like, GCC's
   `-fstrict-flex-arrays` levels: 0, every trailing array member; 1,
   those declared `[]`, `[0]` or `[1]`; 2, `[]` or `[0]`; 3, only `[]`.
-  The default is 0, GCC's with no flag. No rule reads it yet
-  (docs/design/SUBOBJECT-PTR.md, section 3.8; slice S2a of #1037). -/
+  The default is 0, GCC's with no flag. Only `Linked.WF.flexLevel`
+  reads it yet; the trailing-array rules come with slice S2a of #1037
+  (docs/design/SUBOBJECT-PTR.md, section 3.8). -/
   flexArrays : Fin 4
   deriving DecidableEq, Repr, Inhabited
 

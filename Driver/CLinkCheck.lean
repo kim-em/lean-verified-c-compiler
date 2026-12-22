@@ -1368,13 +1368,14 @@ by a declaration whose own unit refers to it, that no unit defines
 (`visDefB`), a symbol declared `_Noreturn` with two C names
 (`Linked.noreturnNamesOK`, naming the symbol and both names when
 `noreturnNamePair` finds them), units at different trailing-array
-levels (`flexLevelB`, naming the first unit whose level is not the
-first unit's), or the first static initialiser
+levels (`flexLevelB`, naming, by `name`, the first unit and the first
+whose level is not the first unit's), or the first static initialiser
 naming a thread-local object (`noTlsRef`, `tlsRefOf`). A thread-local
 object that only the compiler's slice refuses is reported after any
 initialiser that names it, which no compiler support would admit
 (`tlsInitProblem`). -/
-def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Option String :=
+def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked)
+    (name : Nat → String := fun u => s!"unit {u + 1}") : Option String :=
   if !L.units.all (fun P => decide (P.target = L.target.name)) then
     some s!"a unit was not elaborated for {L.target.name}"
   else
@@ -1431,7 +1432,7 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
           | none => "a function declared _Noreturn (or noreturn) has two C names for its symbol in the linked units (__asm__), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
         else if !flexLevelB L then
           some <| match (List.range L.units.length).find? (fun u => (L.profile u).flexArrays != (L.profile 0).flexArrays) with
-          | some u => s!"the units are compiled at different trailing-array levels (-fstrict-flex-arrays): unit 1 at level {(L.profile 0).flexArrays.val} and unit {u + 1} at level {(L.profile u).flexArrays.val}; a link of units at different levels is refused, a completeness limit (C.Linked.WF.flexLevel)"
+          | some u => s!"the units are compiled at different trailing-array levels (-fstrict-flex-arrays): {name 0} at level {(L.profile 0).flexArrays.val} and {name u} at level {(L.profile u).flexArrays.val}; a link of units at different levels is refused, a completeness limit (C.Linked.WF.flexLevel)"
           | none => "the units are compiled at different trailing-array levels (-fstrict-flex-arrays), which a link refuses (C.Linked.WF.flexLevel)"
         else some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
@@ -1440,10 +1441,12 @@ def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
 
 /-- The linked program of the units `units`, each a program with its
 profile, for x86-64 Linux, as `Main.srcOf` links them (a unit index
-past the list has `Profile.base`). -/
+past the list has `Profile.base`); the profiles in an array, so that a
+unit's is found without a walk of the list. -/
 def linkedOf (units : List (Profile × Program)) : Linked :=
+  let ps := (units.map (·.1)).toArray
   { target := Target.x86_64_linux, units := units.map (·.2),
-    profile := fun u => (units[u]?.map (·.1)).getD Profile.base }
+    profile := fun u => ps[u]?.getD Profile.base }
 
 /-- Why the units `units` (`linkedOf`) do
 not pass the link check (`wfCheck`), if they do not: they do not link
@@ -1451,9 +1454,10 @@ not pass the link check (`wfCheck`), if they do not: they do not link
 atomic member, outside the slice (`enumOK`); the message names the
 first symbol at fault where its check has one (a target mismatch and
 the generic fallback name none; a thread-local initialiser's names the
-initialised object and the thread-local one). It is `none`
-exactly when `wfCheck` holds (`problem_eq_none`). -/
-def problem (units : List (Profile × Program)) : Option String :=
+initialised object and the thread-local one; units at different levels
+are named by `names`, in the order of `units`, else by their position).
+It is `none` exactly when `wfCheck` holds (`problem_eq_none`). -/
+def problem (units : List (Profile × Program)) (names : List String := []) : Option String :=
   let L := linkedOf units
   -- `wfCore` once (issue #111): its result decides which diagnosis runs,
   -- so that `symOK` is not run again when only the member-type guard
@@ -1463,10 +1467,10 @@ def problem (units : List (Profile × Program)) : Option String :=
   let core := wfCoreWith U L
   if wfCheckWith core L then none
   else if core then some (if enumUnitsOK L then twinProblem L else enumProblem L)
-  else coreProblemWith U L
+  else coreProblemWith U L fun u => names[u]?.getD s!"unit {u + 1}"
 
-theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Linked) :
-    coreProblemWith U L ≠ none := by
+theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Linked)
+    (name : Nat → String) : coreProblemWith U L name ≠ none := by
   unfold coreProblemWith
   split
   · simp
@@ -1475,10 +1479,10 @@ theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Li
     split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;> simp at h
 
 theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none :=
-  coreProblemWith_ne_none _ L
+  coreProblemWith_ne_none _ L _
 
-theorem problem_eq_none (units : List (Profile × Program)) :
-    problem units = none ↔ wfCheck (linkedOf units) = true := by
+theorem problem_eq_none (units : List (Profile × Program)) (names : List String) :
+    problem units names = none ↔ wfCheck (linkedOf units) = true := by
   -- Through `wfCheckWith` unopened, so that `problem` follows any
   -- change to it.
   unfold problem

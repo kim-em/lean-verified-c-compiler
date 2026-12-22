@@ -1059,9 +1059,9 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   let mut loaderOnly := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
   let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
-  -- Their profiles, aligned with `srcs`, for the link check
+  -- Their profiles and names, aligned with `srcs`, for the link check
   -- (`CLinkCheck.problem`; `C.Linked.WF.flexLevel`).
-  let mut srcProfiles : Array VerifiedCC.C.Profile := #[]
+  let mut srcProfiles : Array (VerifiedCC.C.Profile × String) := #[]
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
@@ -1138,7 +1138,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
       match ← CUnit.compileCSrc v ov used with
       | .ok (p, ob) =>
         units := units.push (CUnit.unitOfObj v ob); replays := replays.push (.explicit ob.tag ob)
-        srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push ov.cProfile; used := used ++ [ob.tag]
+        srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push (ov.cProfile, v); used := used ++ [ob.tag]
       | .error e => return ← fail e
   for (u, t) in injected do
     units := units.push u; replays := replays.push (.asm t)
@@ -1217,7 +1217,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
           usedSidecars := usedSidecars.set! i true
           frozenOrder := frozenOrder.push s
           units := units.push (CUnit.unitOfObj s.replay.name s.ob); replays := replays.push (.record r s.ob)
-          srcs := srcs.push (s.replay.unit, s.note.tag); srcProfiles := srcProfiles.push s.replay.profile
+          srcs := srcs.push (s.replay.unit, s.note.tag); srcProfiles := srcProfiles.push (s.replay.profile, s.replay.name)
           recs := recs.push (discardedFrozenLine path fz, n)
           dbg := dbg.push none
           continue
@@ -1237,7 +1237,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
           units := units.push (CUnit.unitOfObj d.path ob); replays := replays.push (.record r ob)
-          srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push (CUnit.replayDriverOptions d).cProfile
+          srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push ((CUnit.replayDriverOptions d).cProfile, d.path)
           recs := recs.push (discardedLine path d, n)
           dbg := dbg.push (some (DebugRead.expectOf d ob.asm.files, n))
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
@@ -1375,7 +1375,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         -- `C.Linked.WF` allows. So it refuses only a conflict among the
         -- C units themselves, or a member type of their declarations
         -- that the slice refuses (`enumUnitsOK`).
-        let wf := ((CLinkCheck.problem (srcProfiles.toList.zip (srcs.toList.map (·.1)))).map (s!"the C units do not link: " ++ ·)).toList
+        let wf := ((CLinkCheck.problem ((srcProfiles.toList.map (·.1)).zip (srcs.toList.map (·.1))) (srcProfiles.toList.map (·.2))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
           (snap.map (·, scratch)) commons))

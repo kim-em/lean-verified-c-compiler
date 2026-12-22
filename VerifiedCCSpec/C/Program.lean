@@ -38,8 +38,9 @@ structure Linked where
   /-- The profile of unit `u` (`Profile`, docs/C-SEMANTICS.md,
   *Linking*, *The profile of each unit*): the choices its options select (GCC's flags
   are per translation unit, and one link may mix them, but for the
-  trailing-array level, `Linked.WF.flexLevel`). No rule reads it
-  yet. -/
+  trailing-array level, `Linked.WF.flexLevel`). The library contracts
+  read its edition and `Linked.WF.flexLevel` its trailing-array level;
+  no other rule reads it yet. -/
   profile : Nat → Profile
 
 /-- The composite table of unit `u` (its structures and unions, which

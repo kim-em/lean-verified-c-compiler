@@ -1027,6 +1027,30 @@ C
 # the frozen unit, replayed from its AST record, is at level 0, so a C
 # source compiled at level 3 beside it is refused at the link, though
 # each unit passes its own checks; at level 0 (above) the link is checked.
+# The level-3 source's own record names level 3 and checks against its
+# object (the frozen object's is checked above).
+rm -f main3.o main3.rec main0.o hlinked3 hlinked0
+"$cc" -fPIE -fstrict-flex-arrays=3 -c main.c -o main3.o -fvcc-ast-record=main3.rec > m3.log 2>&1 \
+  && [ "$(member main3.rec config.profile.flexArrays)" = 3 ] && [ "$(member main3.rec version)" = 7 ] \
+  && "$cc" --check-ast-record=main3.rec main3.o >> m3.log 2>&1 && has "matches main3.o" < m3.log \
+  && pass "link: the level-3 C source's own record names level 3 and matches its object" \
+  || fail "link: the level-3 source's record: $(tail -2 m3.log)"
+# A host link of the frozen object (level 0) with a level-3 source
+# object: the standalone --check-image with the frozen record refuses
+# it, and passes the level-0 one.
+if ! { "$cc" -fPIE -c main.c -o main0.o && gcc -pie -Wl,-z,now main3.o a.o -o hlinked3 && gcc -pie -Wl,-z,now main0.o a.o -o hlinked0; } > hl.log 2>&1; then
+  fail "check: the host links of main.c's objects with a.o: $(tail -2 hl.log)"
+else
+  "$cc" --check-image=hlinked0 --ast-record=a.o.vcc.json > hl0.log 2>&1 \
+    && pass "check: a host link of a level-0 source object and the frozen unit passes --check-image --ast-record=" \
+    || fail "check: the level-0 host link: $(tail -2 hl0.log)"
+  "$cc" --check-image=hlinked3 --ast-record=a.o.vcc.json > hl3.log 2>&1 \
+    && fail "check: a host link of a level-3 source object and the level-0 frozen unit accepted" \
+    || { has -F "the C units do not link: the units are compiled at different trailing-array levels (-fstrict-flex-arrays)" < hl3.log \
+         && has -F "(C.Linked.WF.flexLevel)" < hl3.log \
+         && pass "check: --check-image --ast-record= refuses a host link of a level-3 source object and the level-0 frozen unit" \
+         || fail "check: the mixed host link: $(tail -2 hl3.log)"; }
+fi
 "$cc" -pie -fstrict-flex-arrays=3 main.c a.o -o linked3 -fvcc-frozen-record=a.o.vcc.json > l1f.log 2>&1 \
   && fail "link: a level-3 source beside a level-0 frozen unit linked" \
   || { has "the C units do not link: the units are compiled at different trailing-array levels (-fstrict-flex-arrays)" < l1f.log \

@@ -420,6 +420,28 @@ print(v.decode())' "$2" <<< "$fs"
 }
 # note_level OBJ: its note's optimisation level (field 10).
 note_level() { note_field "$1" 10; }
+# image_levels IMG: the trailing-array level (field 7) of each unit note
+# in IMG's .note.vcc.unit, in order, space-separated.
+image_levels() {
+  python3 -I -c 'import struct, sys
+b = open(sys.argv[1], "rb").read()
+assert b[:4] == b"\x7fELF" and b[4] == 2 and b[5] == 1
+shoff, = struct.unpack_from("<Q", b, 0x28)
+shentsize, shnum, shstrndx = struct.unpack_from("<HHH", b, 0x3a)
+sh = [struct.unpack_from("<IIQQQQ", b, shoff + k * shentsize) for k in range(shnum)]
+strs = sh[shstrndx][4]
+secs = [h for h in sh if b[strs + h[0]:b.index(b"\0", strs + h[0])] == b".note.vcc.unit"]
+assert len(secs) == 1
+off, end, out = secs[0][4], secs[0][4] + secs[0][5], []
+while off < end:
+    nz, dz, ty = struct.unpack_from("<III", b, off)
+    d = off + 12 + ((nz + 3) & ~3)
+    fs = b[d:d + dz].split(b"\0")
+    assert b[off + 12:off + 12 + nz] == b"VCC\0" and ty == 1 and fs[0] == b"vcc-unit-9"
+    out.append(fs[7].decode())
+    off = d + ((dz + 3) & ~3)
+print(" ".join(out))' "$1"
+}
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
 elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
@@ -511,11 +533,11 @@ done
 # passes its own checks (its AST record against its object), but a
 # checked link of a unit at level 0 with one at level 3 is refused
 # (C.Linked.WF.flexLevel), from the replayed objects and in one
-# invocation; the agreeing links at one level are checked, and
-# --check-image --c-unit takes the flag.
+# invocation, naming the units by their sources; the agreeing links at
+# one level are checked, and --check-image --c-unit takes the flag.
 printf 'int g(void) { return 1; }\n' > "$work/fxa.c"
 printf 'int g(void);\nint main(void) { return g() - 1; }\n' > "$work/fxb.c"
-rm -f "$work/fxab" "$work/fxab3" "$work/fxab1"
+rm -f "$work/fxab" "$work/fxab3" "$work/fxab1" "$work/fxab0" "$work/fxabh" "$work/fxdab" "$work/fxa3s.o" "$work/fxas.o"
 if (cd "$work" && "$cc" -c fxa.c -o fxa.o -fvcc-ast-record=fxa.rec && "$cc" --check-ast-record=fxa.rec fxa.o \
       && "$cc" -fstrict-flex-arrays=1 -fstrict-flex-arrays -c fxb.c -o fxb.o -fvcc-ast-record=fxb.rec && "$cc" --check-ast-record=fxb.rec fxb.o \
       && "$cc" -fstrict-flex-arrays=3 -c fxa.c -o fxa3.o \
@@ -523,18 +545,50 @@ if (cd "$work" && "$cc" -c fxa.c -o fxa.o -fvcc-ast-record=fxa.rec && "$cc" --ch
       && "$cc" --check-image=fxab3 -fstrict-flex-arrays=3 --c-unit=fxa.c --c-unit=fxb.c \
       && "$cc" -fstrict-flex-arrays=2 -fvcc-require-image-check fxa.c fxb.c -o fxab1 && ./fxab1 \
       && "$cc" -S fxa.c -o fxa.s && "$cc" -fstrict-flex-arrays=3 -S fxa.c -o fxa3.s \
-      && cmp -s <(sed '/^\t\.section \.note\.vcc\.unit/,$d' fxa.s) <(sed '/^\t\.section \.note\.vcc\.unit/,$d' fxa3.s)) > "$out/fx.log" 2>&1 \
+      && cmp -s <(sed '/^\t\.section \.note\.vcc\.unit/,$d' fxa.s) <(sed '/^\t\.section \.note\.vcc\.unit/,$d' fxa3.s) \
+      && as -o fxas.o fxa.s && as -o fxa3s.o fxa3.s) > "$out/fx.log" 2>&1 \
    && [ "$(note_field "$work/fxa.o" 7 2>/dev/null)" = 0 ] && [ "$(note_field "$work/fxb.o" 7 2>/dev/null)" = 3 ] \
-   && [ "$(note_field "$work/fxa3.o" 7 2>/dev/null)" = 3 ]; then
-  pass "-fstrict-flex-arrays: the note names the level (field 7, the last spelling winning), each unit checks alone, and the agreeing links are checked"
+   && [ "$(note_field "$work/fxa3.o" 7 2>/dev/null)" = 3 ] \
+   && [ "$(note_field "$work/fxas.o" 7 2>/dev/null)" = 0 ] && [ "$(note_field "$work/fxa3s.o" 7 2>/dev/null)" = 3 ] \
+   && [ "$(image_levels "$work/fxab1" 2>/dev/null)" = "2 2" ]; then
+  pass "-fstrict-flex-arrays: the note names the level (field 7, the last spelling winning; in the -S text too, assembled), each unit checks alone, and the agreeing links are checked (the level-2 link's two notes at level 2)"
 else fail "-fstrict-flex-arrays recording and replay: $(tail -2 "$out/fx.log")"; fi
-fxmix="the C units do not link: the units are compiled at different trailing-array levels (-fstrict-flex-arrays): unit 1 at level 0 and unit 2 at level 3"
+fxmix="the C units do not link: the units are compiled at different trailing-array levels (-fstrict-flex-arrays): fxa.c at level 0 and fxb.c at level 3"
 if (cd "$work" && "$cc" -fvcc-require-image-check fxa.o fxb.o -o fxab) > "$out/fxab.log" 2>&1; then fail "-fstrict-flex-arrays: a link of separately compiled units at levels 0 and 3 accepted"
 elif grep -qF -- "$fxmix" "$out/fxab.log" && [ ! -e "$work/fxab" ]; then pass "-fstrict-flex-arrays: a link of separately compiled units at levels 0 and 3 is refused (C.Linked.WF.flexLevel)"
 else fail "-fstrict-flex-arrays: mixed separate link: $(tail -1 "$out/fxab.log")"; fi
 if (cd "$work" && "$cc" -fvcc-require-image-check fxa.c fxb.o -o fxab) > "$out/fxab2.log" 2>&1; then fail "-fstrict-flex-arrays: a level-0 source linked with a level-3 object accepted"
 elif grep -qF -- "$fxmix" "$out/fxab2.log" && [ ! -e "$work/fxab" ]; then pass "-fstrict-flex-arrays: a level-0 source linked with a level-3 object is refused"
 else fail "-fstrict-flex-arrays: mixed one-invocation link: $(tail -1 "$out/fxab2.log")"; fi
+# The units are named by their sources whatever the order of the inputs.
+if (cd "$work" && "$cc" -fvcc-require-image-check fxb.o fxa.c -o fxab) > "$out/fxab3.log" 2>&1; then fail "-fstrict-flex-arrays: a level-3 object linked with a level-0 source accepted"
+elif grep -qF -- "$fxmix" "$out/fxab3.log" && [ ! -e "$work/fxab" ]; then pass "-fstrict-flex-arrays: a level-3 object before a level-0 source is refused, the units named by their sources"
+else fail "-fstrict-flex-arrays: mixed link, object first: $(tail -1 "$out/fxab3.log")"; fi
+# A host link of the two mixed objects: the record-only --check-image
+# replays each at its note's level and refuses the pair.
+if ! (cd "$work" && gcc -Wl,-z,now fxa.o fxb.o -o fxabh) > "$out/fxabh.log" 2>&1; then fail "-fstrict-flex-arrays: the host link of fxa.o and fxb.o: $(tail -1 "$out/fxabh.log")"
+elif (cd "$work" && "$cc" --check-image=fxabh) > "$out/fxabh.log" 2>&1; then fail "-fstrict-flex-arrays: --check-image of a host-linked image of units at levels 0 and 3 accepted"
+elif grep -qF -- "$fxmix" "$out/fxabh.log"; then pass "-fstrict-flex-arrays: --check-image of a host-linked image of units at levels 0 and 3 is refused (C.Linked.WF.flexLevel)"
+else fail "-fstrict-flex-arrays: --check-image of the mixed host link: $(tail -2 "$out/fxabh.log")"; fi
+# A unit the link discards whole, at level 0, before two kept units at
+# level 3: only the kept units' levels are compared, by the checked link
+# and by the record-only --check-image.
+printf 'int dead(void) { return 7; }\n' > "$work/fxd.c"
+if (cd "$work" && "$cc" -ffunction-sections -fdata-sections -c fxd.c -o fxd.o \
+      && "$cc" -fvcc-require-image-check -Wl,--gc-sections fxd.o fxa3.o fxb.o -o fxdab && ./fxdab && "$cc" --check-image=fxdab) > "$out/fxd.log" 2>&1 \
+   && [ "$(grep -c "discarded unit fxd.c " "$out/fxd.log")" = 2 ]; then
+  pass "-fstrict-flex-arrays: a discarded level-0 unit before two kept level-3 units: the link and --check-image check the kept pair"
+else fail "-fstrict-flex-arrays: the discarded level-0 unit: $(tail -2 "$out/fxd.log")"; fi
+# --check-image --c-unit takes the bare and the negated spellings, and
+# refuses a level that is not one by the level parser.
+if (cd "$work" && "$cc" -c fxb.c -o fxb0.o && "$cc" -fvcc-require-image-check fxa.o fxb0.o -o fxab0 \
+      && "$cc" --check-image=fxab3 -fstrict-flex-arrays --c-unit=fxa.c --c-unit=fxb.c \
+      && "$cc" --check-image=fxab0 -fstrict-flex-arrays -fno-strict-flex-arrays --c-unit=fxa.c --c-unit=fxb.c) > "$out/fxcu.log" 2>&1; then
+  pass "-fstrict-flex-arrays: --check-image --c-unit takes -fstrict-flex-arrays and -fno-strict-flex-arrays"
+else fail "-fstrict-flex-arrays: --check-image --c-unit spellings: $(tail -2 "$out/fxcu.log")"; fi
+if (cd "$work" && "$cc" --check-image=fxab3 -fstrict-flex-arrays=9 --c-unit=fxa.c --c-unit=fxb.c) > "$out/fxcu9.log" 2>&1; then fail "--check-image --c-unit -fstrict-flex-arrays=9 accepted"
+elif grep -qF -- "lean-cc: invalid argument to '-fstrict-flex-arrays=9': the level of -fstrict-flex-arrays= is 0, 1, 2 or 3" "$out/fxcu9.log"; then pass "--check-image --c-unit -fstrict-flex-arrays=9 is refused by the level parser"
+else fail "--check-image --c-unit -fstrict-flex-arrays=9: $(tail -1 "$out/fxcu9.log")"; fi
 for v in 4 -1 x; do
   if (cd "$work" && "$cc" "-fstrict-flex-arrays=$v" -c fxa.c -o fxa4.o) > "$out/fx4.log" 2>&1; then fail "-fstrict-flex-arrays=$v accepted"
   elif grep -qF -- "the level of -fstrict-flex-arrays= is 0, 1, 2 or 3" "$out/fx4.log"; then pass "-fstrict-flex-arrays=$v is refused"

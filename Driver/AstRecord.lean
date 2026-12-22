@@ -57,8 +57,8 @@ the proof identity names the optimisation level too
 as provenance, and a frozen unit is compiled and replayed at it. A
 record of another version is refused (`producerOf`) before its other
 fields are read; no older version is read compatibly (greenfield), and
-version 4 also required the PIC fields, as this lean-cc's version 6 does
-(`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
+version 4 also required the PIC fields, as every later version does,
+7 too (`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
 unit's has no `source`). 5 since the debug settings are recorded
 (`config.codegen.debugLevel` and `dwarfVersion`) and the proof identity
 names `Compile.Opts.debugLines` (`identity`, D1b3a); 6 since the debug
@@ -131,14 +131,6 @@ def sameMembers (j e : Json) : Bool :=
     fs.size == gs.size && gs.all (fun (k, v) => (fs.filter (·.1 == k)).map (·.2.render) == #[v.render])
   | _, _ => false
 
-/-- The profile a record names, if it is one (`profileJson`, its members
-in any order): today `C.Profile.ofStd` of an edition at a trailing-array
-level from 0 to 3 (`flexArrays`, a member it must have, written as the
-number itself), the choice fields having one value each. -/
-def profileOf? (j : Json) : Option C.Profile :=
-  ([C.Std.c99, .c17].flatMap fun e => ([0, 1, 2, 3] : List (Fin 4)).map fun n =>
-      { C.Profile.ofStd e with flexArrays := n }).find? fun p => sameMembers j (profileJson p)
-
 def visibilityName : Visibility → String
   | .default => "default" | .hidden => "hidden" | .internal => "internal" | .protected => "protected"
 
@@ -159,6 +151,22 @@ def natOf? : Json → Option Nat
     else if (-e).toNat > (toString m.toNat).length then none
     else if m.toNat % 10 ^ (-e).toNat == 0 then some (m.toNat / 10 ^ (-e).toNat) else none
   | _ => none
+
+/-- The profile a record names, if it is one (`profileJson`, its members
+in any order, each once): today `C.Profile.ofStd` of an edition at a
+trailing-array level from 0 to 3 (`flexArrays`, a member it must have,
+read by value as the other numeric members are, `natOf?`), the choice
+fields having one value each. -/
+def profileOf? (j : Json) : Option C.Profile := do
+  let .obj fs := j | none
+  let some (_, v) := fs.find? (·.1 == "flexArrays") | none
+  let n ← natOf? v
+  if h : n < 4 then
+    -- The level spelled canonically, so that the members compare as text.
+    let canon := Json.obj (fs.map fun (k, w) => (k, if k == "flexArrays" then .num n else w))
+    ([C.Std.c99, .c17].map fun e => { C.Profile.ofStd e with flexArrays := ⟨n, h⟩ }).find?
+      fun p => sameMembers canon (profileJson p)
+  else none
 
 /-- Debug prefix maps (`Compile.Opts.debugPrefixMap`) as a record holds
 them: a list of `[OLD, NEW]` pairs, in command-line order. -/
@@ -644,7 +652,8 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
     "the record's profile names another edition of C than its dialect selects"
   -- And its trailing-array level is the object's unit record's: two
-  -- levels can give the same assembly and different bounds.
+  -- levels can give the same assembly, so this check binds the level,
+  -- which the planned rules (S2a) can give different bounds.
   ensure (d.flexArrays == prof.flexArrays)
     s!"the record's profile names trailing-array level {prof.flexArrays.val} (-fstrict-flex-arrays), the object's unit record level {d.flexArrays.val}"
   -- The tag of a C source unit: derived from its resolved path, with no

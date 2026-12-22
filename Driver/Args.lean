@@ -284,9 +284,10 @@ def Options.cProfile (o : Options) : VerifiedCC.C.Profile :=
   { o.codegen.profile with std := (editionOf o.std).getD .c17 }
 
 /-- The trailing-array level (`VerifiedCC.C.Profile.flexArrays`) that a
-spelling of GCC's `-fstrict-flex-arrays` selects: `=N` for `N` from 0 to
-3, the bare flag 3 and `-fno-strict-flex-arrays` 0, as in GCC; `none`
-for any other value. -/
+spelling of GCC's `-fstrict-flex-arrays` selects. The contract is six
+spellings: `=0`, `=1`, `=2` and `=3` exactly, the bare flag (3) and
+`-fno-strict-flex-arrays` (0); `none` for any other, even one GCC reads
+as a level (`=03`, `=0x3`), a conservative refusal. -/
 def flexArraysOf? (a : String) : Option (Fin 4) :=
   if a == "-fstrict-flex-arrays" then some 3
   else if a == "-fno-strict-flex-arrays" then some 0
@@ -574,8 +575,8 @@ where
       let s := dropS a 5
       if knownStd.contains s then next (o.withStd (some s))
       else throw s!"lean-cc: unsupported dialect '{a}'"
-    -- The trailing-array level (`Profile.flexArrays`), GCC's spellings,
-    -- the last one winning. Not forwarded to the host tools (GCC 11 has
+    -- The trailing-array level (`Profile.flexArrays`), in the six
+    -- spellings `flexArraysOf?` reads, the last one winning. Not forwarded to the host tools (GCC 11 has
     -- no such flag) nor to the frontend; a forwarded `-Wp,` word reaches
     -- `classify`, which refuses it as unknown.
     else if a == "-fstrict-flex-arrays" || a == "-fno-strict-flex-arrays"

@@ -3007,6 +3007,12 @@ theorem flex_level_link : True := by
   run_tac (expectEq (flexLink? 3 0) (some (some
     "the units are compiled at different trailing-array levels (-fstrict-flex-arrays): unit 1 at level 3 and unit 2 at level 0; a link of units at different levels is refused, a completeness limit (C.Linked.WF.flexLevel)")))
   run_tac (expectEq (flexLink? 0 0, flexLink? 3 3, (flexLink? 1 2).map Option.isSome) (some none, some none, some true))
+  -- Named by the caller's names, in the units' order (a unit past the
+  -- names by its position).
+  run_tac (expectEq ((flexUnits.mapM elabUnit?).map fun ps => CLinkCheck.problem ([flexProfile 0, flexProfile 3].zip ps) ["a.c", "b.o"]) (some (some
+    "the units are compiled at different trailing-array levels (-fstrict-flex-arrays): a.c at level 0 and b.o at level 3; a link of units at different levels is refused, a completeness limit (C.Linked.WF.flexLevel)")))
+  run_tac (expectEq ((flexUnits.mapM elabUnit?).map fun ps => CLinkCheck.problem ([flexProfile 0, flexProfile 3].zip ps) ["a.c"]) (some (some
+    "the units are compiled at different trailing-array levels (-fstrict-flex-arrays): a.c at level 0 and unit 2 at level 3; a link of units at different levels is refused, a completeness limit (C.Linked.WF.flexLevel)")))
   trivial
 
 -- `flexLevelB` decides `C.Linked.WF.flexLevel` (`flexLevelB_sound`), and
@@ -3017,6 +3023,9 @@ def flexLinked (n : Nat) : VerifiedCC.C.Linked :=
     profile := fun u => flexProfile (if u = 2 then 1 else 0) }
 #guard CLinkCheck.flexLevelB (flexLinked 3) == false
 #guard CLinkCheck.flexLevelB (flexLinked 2) == true
+-- `linkedOf` gives each unit its profile, and an index past them the base one.
+#guard (let L := CLinkCheck.linkedOf [(flexProfile 3, (elabUnit? "int x;").get!), (flexProfile 2, (elabUnit? "int y;").get!)]
+  ((L.profile 0).flexArrays, (L.profile 1).flexArrays, (L.profile 2).flexArrays)) == (3, 2, 0)
 
 /-- A list of `struct node`, returned by `head`, and a unit following its
 `next` pointer, with `struct node` at another index of its table (after
@@ -4302,14 +4311,17 @@ theorem unit_records : True := by
   -- A format word this lean-cc does not know is another lean-cc's.
   run_tac (expectEq (match UnitRecord.decode ("vcc-unit-10" ++ (sampleRecord.encode.drop "vcc-unit-9".length).toString) with | .error e => e | .ok _ => "")
     "a unit record of format 'vcc-unit-10', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives another lean-cc compiled)")
-  -- The trailing-array level (`Profile.flexArrays`, S2a): read back at 0
-  -- and 3, replayed (`replayDriverOptions`), and a record of the previous
-  -- format (`vcc-unit-8`, which has no level), one without the field and
-  -- one at level 4 are refused.
-  run_tac expectEq (([0, 3] : List (Fin 4)).map fun n =>
-    (UnitRecord.decode { sampleRecord with flexArrays := n }.encode).toOption) [some sampleRecord, some { sampleRecord with flexArrays := 3 }]
-  run_tac expectEq ((CUnit.replayDriverOptions { sampleRecord with flexArrays := 3 }).cProfile,
-    (CUnit.replayDriverOptions sampleRecord).cProfile) ({ VerifiedCC.C.Profile.ofStd .c99 with flexArrays := 3 }, VerifiedCC.C.Profile.ofStd .c99)
+  -- The trailing-array level (`Profile.flexArrays`, S2a): each of the
+  -- four read back (field 7 its digit) and replayed at itself
+  -- (`replayDriverOptions`), and a record of the previous format
+  -- (`vcc-unit-8`, which has no level), one without the field and one at
+  -- level 4 are refused.
+  run_tac (expectEq ((([0, 1, 2, 3] : List (Fin 4)).map fun n =>
+    ((UnitRecord.decode { sampleRecord with flexArrays := n }.encode).toOption.map (·.flexArrays),
+     ({ sampleRecord with flexArrays := n }.encode.splitOn "\x00")[7]?,
+     (CUnit.replayDriverOptions { sampleRecord with flexArrays := n }).cProfile)))
+    (([0, 1, 2, 3] : List (Fin 4)).map fun n => (some n, some (toString n.val), { VerifiedCC.C.Profile.ofStd .c99 with flexArrays := n })))
+  run_tac expectEq ((UnitRecord.decode sampleRecord.encode).toOption) (some sampleRecord)
   run_tac (expectEq (match UnitRecord.decode ("vcc-unit-8" ++ (("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 7)).drop "vcc-unit-9".length).toString) with
     | .error e => e | .ok _ => "")
     "a unit record of format 'vcc-unit-8', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
@@ -5401,11 +5413,23 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
     let body := "\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\",\"flexArrays\":0},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}"
     let v2 ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":5," ++ body)
     let v3 ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":7," ++ body)
-    let other ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-other\",\"version\":6," ++ body)
+    let other ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-other\",\"version\":7," ++ body)
+    let v6 ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6," ++ body)
     return ((Driver.AstRecord.identity v2).toOption.isNone, (Driver.AstRecord.sameIdentity v2 v3).toOption.isNone,
       (Driver.AstRecord.identity other).toOption.isNone, (Driver.AstRecord.identity v3).toOption.isSome,
+      (Driver.AstRecord.identity v6).toOption.isNone,
       (Driver.AstRecord.identityOfInputs v2).toOption == (Driver.AstRecord.identity v3).toOption) : Except String _).toOption
-  == some (true, true, true, true, true)
+  == some (true, true, true, true, true, true)
+-- Two records alike but for the trailing-array level, 0 and 3, have
+-- different identities, each naming its own level; `3.0` is level 3.
+#guard (do
+    let body (n : String) := "\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\",\"flexArrays\":" ++ n ++ "},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}"
+    let rec_ (n : String) := LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":7," ++ body n)
+    let i0 ← Driver.AstRecord.identity (← rec_ "0")
+    let i3 ← Driver.AstRecord.identity (← rec_ "3")
+    let i3' ← Driver.AstRecord.identity (← rec_ "3.0")
+    return (i0 != i3, i3 == i3', (i0.splitOn "\"flexArrays\":0}").length == 2, (i3.splitOn "\"flexArrays\":3}").length == 2)
+    : Except String _).toOption == some (true, true, true, true)
 #guard (match (do
     let v2 ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":2}"
     Driver.AstRecord.identity v2 : Except String String) with
@@ -6300,6 +6324,14 @@ theorem flex_profile_record : True := by
     Driver.AstRecord.profileOf? (profileWith [("flexArrays", .str "3")])) (none, none, none))
   run_tac (expectEq (Driver.AstRecord.profileOf? (profileWith [("flexArrays", .num 3)]), Driver.AstRecord.profileOf? (profileWith [("flexArrays", .num 0)]))
     (some { VerifiedCC.C.Profile.base with flexArrays := 3 }, some VerifiedCC.C.Profile.base))
+  -- By value, as the record's other numeric members (`natOf?`): `3.0`,
+  -- `30e-1` and `3e0` are level 3 and `0.0` level 0; `4.0`, `3.5` and
+  -- `-1` are no level, and a repeated level is refused.
+  run_tac (expectEq (["3.0", "30e-1", "3e0", "0.0", "4.0", "3.5", "-1"].map fun t =>
+      (LeanCFrontend.Json.parse t).toOption.bind fun v => (Driver.AstRecord.profileOf? (profileWith [("flexArrays", v)])).map (·.flexArrays.val))
+    [some 3, some 3, some 3, some 0, none, none, none])
+  run_tac (expectEq (Driver.AstRecord.profileOf? (profileWith [("flexArrays", .num 3), ("flexArrays", .num 3)]),
+    Driver.AstRecord.profileOf? (profileWith [("flexArrays", .num 3), ("flexArrays", .num 30 (-1))])) (none, none))
   trivial
 
 /-! ## The dependency file of compiled C (`Driver/DepFile.lean`, issue #540)

@@ -8570,8 +8570,13 @@ change in flight there has landed. Registered and run once on the PR.
 
 ## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
 
-Every route that rebuilds a unit's profile carries the level, and the
-copies must agree (docs/design/SUBOBJECT-PTR.md, section 3.8). The
+The routes covered: the unit record and the AST record carry the level,
+their copies must agree (`--check-ast-record`), a replayed unit is
+compiled at its unit record's level, and a checked link or image refuses
+kept C units at different levels; the explicit-source image check
+(`--c-unit=`) compiles every source at its own command line's one level,
+and the assembly-only `--emit-c-unit` has no level (it writes no note)
+(docs/design/SUBOBJECT-PTR.md, section 3.8). The
 link's level check (`CLinkCheck.flexLevelB`) is proved sound and used by
 `wfCore_sound`, so a mutation dropping it is rejected by that proof
 first; these mutate the record routes. Registered and run once on the PR.
@@ -8579,7 +8584,7 @@ first; these mutate the record routes. Registered and run once on the PR.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `drv-flex-check-source` | Driver/AstRecord | AstRecord.checkSource: the AST record's trailing-array level need not be the object's unit record's | tests/lean/DriverTests `flex_record_levels` | not measured |
-| `drv-flex-profile-missing` | Driver/AstRecord | AstRecord.profileJson: the profile has no trailing-array member, so profileOf? reads a profile without one as level 0 | tests/lean/DriverTests `flex_profile_record` | not measured |
+| `drv-flex-profile-missing` | Driver/AstRecord | AstRecord.profileJson: the profile has no trailing-array member, so a record's profile, which has one, is no profile profileOf? reads | tests/lean/DriverTests `flex_profile_record` | not measured |
 | `drv-flex-replay-level` | Driver/CUnit | CUnit.replayDriverOptions: a separately compiled unit is replayed at level 0, not at its unit record's level | tests/lean/DriverTests `unit_records` | not measured |
 
 ## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq

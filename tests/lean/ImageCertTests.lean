@@ -93,26 +93,39 @@ def refusesAnother (key : String → String) : Option Bool := do
       | .ok _ => false) == some true
 
 -- The reader: an empty certificate, and the refusals of its format.
-#guard (ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":1,\"units\":[]}").toOption.map (·.length) == some 0
-#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":2,\"units\":[]}" with
+#guard (ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":2,\"units\":[]}").toOption.map (·.length) == some 0
+#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":3,\"units\":[]}" with
   | .error e => (e.splitOn "another version").length == 2 | .ok _ => false
-#guard match ImageCert.parse "{\"version\":1,\"format\":\"vcc-image-certificate\",\"units\":[]}" with
+#guard match ImageCert.parse "{\"version\":2,\"format\":\"vcc-image-certificate\",\"units\":[]}" with
   | .error e => (e.splitOn "not exactly").length == 2 | .ok _ => false
-#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":1,\"units\":[{\"program\":\"x\",\"profile\":{}}]}" with
+#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":2,\"units\":[{\"program\":\"x\",\"profile\":{}}]}" with
   | .error e => (e.splitOn "unit 1's program does not decode").length == 2 | .ok _ => false
 -- A repeated member, and a unit's members in another order.
-#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":1,\"units\":[{\"program\":\"x\",\"profile\":{\"std\":\"c17\",\"std\":\"c17\"}}]}" with
+#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":2,\"units\":[{\"program\":\"x\",\"profile\":{\"std\":\"c17\",\"std\":\"c17\"}}]}" with
   | .error e => (e.splitOn "repeats a member name").length == 2 | .ok _ => false
-#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":1,\"units\":[{\"profile\":{},\"program\":\"x\"}]}" with
+#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":2,\"units\":[{\"profile\":{},\"program\":\"x\"}]}" with
   | .error e => (e.splitOn "unit 1 has not exactly the members").length == 2 | .ok _ => false
 -- A `format` that is not a string.
-#guard match ImageCert.parse "{\"format\":null,\"version\":1,\"units\":[]}" with
+#guard match ImageCert.parse "{\"format\":null,\"version\":2,\"units\":[]}" with
   | .error e => (e.splitOn "certificate's `format` is not a string").length == 2 | .ok _ => false
+-- A version-1 certificate (its profiles without the trailing-array
+-- level) is refused by its version, before its units are read.
+#guard (do
+    let a ← p1
+    let doc ← (Frozen.roundTrip "p" a).toOption
+    let v1 := Json.obj #[("aliasing", .str "unchecked"), ("restrict", .str "ignored"), ("fpContract", .str "off"),
+      ("loops", .str "preserved"), ("overflow", .str "undefined"), ("std", .str "c17")]
+    let text (v : Nat) (prof : Json) := (Json.obj #[("format", .str "vcc-image-certificate"), ("version", .num v),
+      ("units", .arr #[.obj #[("program", .str doc), ("profile", prof)]])]).render
+    return (match ImageCert.parse (text 1 v1) with
+      | .error e => (e.splitOn "of another version than this lean-cc's (2)").length == 2
+      | .ok _ => false) &&
+      (ImageCert.parse (text 2 (AstRecord.profileJson (C.Profile.ofStd .c17)))).toOption.map (·.length) == some 1) == some true
 -- A unit whose profile is not one lean-cc compiles under.
 #guard (do
     let a ← p1
     let doc ← (Frozen.roundTrip "p" a).toOption
-    let text := (Json.obj #[("format", .str "vcc-image-certificate"), ("version", .num 1),
+    let text := (Json.obj #[("format", .str "vcc-image-certificate"), ("version", .num 2),
       ("units", .arr #[.obj #[("program", .str doc), ("profile", .obj #[])]])]).render
     return match ImageCert.parse text with
       | .error e => (e.splitOn "unit 1's profile is not one").length == 2

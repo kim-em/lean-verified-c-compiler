@@ -1616,7 +1616,7 @@
   ]
  },
  "tests/driver/ast-record.sh": {
-  "digest": "38a8d1fc7d68d663ffd7744cf210da1ffcb0d38553ebca1cfd1a69c92b14fb3d",
+  "digest": "21c1142670f9bd217f12bef27eedb3a3a1149ac5726f4d5487aae6061e4e0a7a",
   "none": [
    "# lean-cc -c with -fvcc-ast-record= and --check-ast-record= (docs/LVCC-COMPILE.md,",
    "# Usage: tests/driver/ast-record.sh LEAN-CC OUTDIR",
@@ -1717,7 +1717,7 @@
   ]
  },
  "tests/driver/flags.sh": {
-  "digest": "5862bad13604b57870d8957dd6c96827a8a7f46a132e3d8d314d455398e3caed",
+  "digest": "a2bdae0119213b079ce0d9939b09552ce6a2f290c653cb74901dfa9ab27da124",
   "none": [
    "# (docs/DRIVER.md). This checks argument parsing and pass-through, and,",
    "# (docs/PROFILE.md, CPU features), whatever the host gcc's default -march.",
@@ -1769,7 +1769,7 @@
   ]
  },
  "tests/driver/frozen-ast.sh": {
-  "digest": "4298b6a07d2fe6145fdc07b47c4b4e68adf4f725d181a3171bf0fd10fe82dd82",
+  "digest": "bba2ed115eb7fb6ed9be316f9e451aa0283ba31a33384651d327463f10a9503f",
   "none": [
    "# lean-cc --compile-frozen (docs/DRIVER.md, *Frozen units*;",
    "# docs/LVCC-COMPILE.md, *Frozen units*; issue #242): a program elaborated",
@@ -1802,7 +1802,8 @@
    "if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinked 2>/dev/null; then",
    "# The completion trailer tests/run.sh checks (#773): each result line adds",
    "py 'import json,sys; r=json.load(open(sys.argv[1])); r[\"config\"][\"codegen\"][\"debugPrefixMap\"]=[[\"/a\",\"/b\"]]; json.dump(r,open(sys.argv[2],\"w\"))' ol1.o.vcc.json ol1m.json",
-   "python3 -I -c 'import json, sys"
+   "python3 -I -c 'import json, sys",
+   "fail \"check: the host links of main.c's objects with a.o: $(tail -2 hl.log)\""
   ],
   "target:lean-cc": [
    "case $cc in */*) ;; *) cc=$(command -v \"$cc\") || { echo \"frozen-ast.sh: no command $1\" >&2; exit 2; } ;; esac",
@@ -1817,7 +1818,9 @@
    "\"$cc\" -pie main.c a.o -o linked -fvcc-frozen-record=a.o.vcc.json -fvcc-frozen-record=ol1.o.vcc.json --time-report=tr.jsonl > l1u.log 2>&1 \\\n&& ./linked && has -F '\"compilations\":3,' < tr.jsonl \\\n&& pass \"link: an unused valid frozen record is replayed and in the time report\" \\\n|| fail \"link: unused frozen record: $(head -c 300 tr.jsonl) $(tail -1 l1u.log)\"",
    "\"$cc\" -pie main.c a.o -o linked -fvcc-frozen-record=\"$2\" --time-report=tr.jsonl > \"$2.log\" 2>&1 \\\n&& fail \"link: $4 accepted\" \\\n|| { has \"$3\" < \"$2.log\" && has -F '\"compilations\":2,' < tr.jsonl \\\n&& pass \"link: $4: refused after its compilation, and in the time report\" \\\n|| fail \"link: $4: $(head -c 300 tr.jsonl) $(tail -1 \"$2.log\")\"; }; }",
    "\"$cc\" -### -c -fno-pie main.c -o --compile-frozen > l0.log 2>&1 && has -F '\"-o\" \"--compile-frozen\"' < l0.log \\\n&& pass \"mode: --compile-frozen as an -o operand, not first, plans an ordinary compile with that output\" || fail \"mode: not first: $(tail -1 l0.log)\"",
-   "\"$cc\" -pie -fstrict-flex-arrays=3 main.c a.o -o linked3 -fvcc-frozen-record=a.o.vcc.json > l1f.log 2>&1 \\\n&& fail \"link: a level-3 source beside a level-0 frozen unit linked\" \\\n|| { has \"the C units do not link: the units are compiled at different trailing-array levels (-fstrict-flex-arrays)\" < l1f.log \\\n&& has \"(C.Linked.WF.flexLevel)\" < l1f.log && [ ! -e linked3 ] \\\n&& pass \"link: a level-3 C source beside a level-0 frozen unit (replayed from its AST record) is refused\" \\\n|| fail \"link: mixed trailing-array levels: $(tail -2 l1f.log)\"; }"
+   "\"$cc\" -pie -fstrict-flex-arrays=3 main.c a.o -o linked3 -fvcc-frozen-record=a.o.vcc.json > l1f.log 2>&1 \\\n&& fail \"link: a level-3 source beside a level-0 frozen unit linked\" \\\n|| { has \"the C units do not link: the units are compiled at different trailing-array levels (-fstrict-flex-arrays)\" < l1f.log \\\n&& has \"(C.Linked.WF.flexLevel)\" < l1f.log && [ ! -e linked3 ] \\\n&& pass \"link: a level-3 C source beside a level-0 frozen unit (replayed from its AST record) is refused\" \\\n|| fail \"link: mixed trailing-array levels: $(tail -2 l1f.log)\"; }",
+   "\"$cc\" -fPIE -fstrict-flex-arrays=3 -c main.c -o main3.o -fvcc-ast-record=main3.rec > m3.log 2>&1 \\\n&& [ \"$(member main3.rec config.profile.flexArrays)\" = 3 ] && [ \"$(member main3.rec version)\" = 7 ] \\\n&& \"$cc\" --check-ast-record=main3.rec main3.o >> m3.log 2>&1 && has \"matches main3.o\" < m3.log \\\n&& pass \"link: the level-3 C source's own record names level 3 and matches its object\" \\\n|| fail \"link: the level-3 source's record: $(tail -2 m3.log)\"",
+   "if ! { \"$cc\" -fPIE -c main.c -o main0.o && gcc -pie -Wl,-z,now main3.o a.o -o hlinked3 && gcc -pie -Wl,-z,now main0.o a.o -o hlinked0; } > hl.log 2>&1; then"
   ],
   "target:vcc-frozen-fixture": [
    "case $fx in */*) ;; *) fx=$(command -v \"$fx\") || { echo \"frozen-ast.sh: no command $2\" >&2; exit 2; } ;; esac"
@@ -1853,7 +1856,7 @@
   ]
  },
  "tests/driver/image-ast.sh": {
-  "digest": "5f70ae7e12859ec5c3adbdfe934efde9c6a528dc4febe4245ee024cadb859a9c",
+  "digest": "9ce67be518d2cd6d5e2eb26374c9612dd89b8bd588931dcfd6888f88f0ade287",
   "none": [
    "# The AST-only image check (docs/design/IMAGE-CHECK.md section 6;",
    "# docs/LVCC-COMPILE.md, *Checking an image of frozen units*): lean-cc",
