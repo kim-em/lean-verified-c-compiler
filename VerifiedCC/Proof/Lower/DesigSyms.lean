@@ -117,7 +117,7 @@ gets its extent; it takes the signature of #1207 PR 1's
 `Linked.WF.used_sized_of_volatile` (VerifiedCC/C/DeclType.lean), which
 replaces it when #1207 lands. The startup fact does not assume for ever
 that a declaration's size is its block's for an array of unknown size:
-once #1207 admits a used `extern T a[];`, such a declaration's extent
+once #1207 admits a used declaration `T a[];` of unknown size, such a declaration's extent
 comes from the linked definition, and `C.Linked.WF.volSized` (#1207)
 still refuses one with a volatile part, so this lemma, not
 `volSyms_init`, is what changes. -/

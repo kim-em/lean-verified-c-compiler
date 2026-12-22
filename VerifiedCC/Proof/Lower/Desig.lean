@@ -74,7 +74,7 @@ recorded so that they need not be derived again:
   part needs a size in every unit that uses it. No `Admit` conjunct
   says so: `Linked.WF.objTypes` (`DeclTypeOK`, checked by the driver's
   link check, `CLinkCheck.problem`) already refuses a used
-  `extern volatile T a[];` (`DriverTests`), and `InvAt.wf` carries `WF`
+  declaration `volatile T a[];` of unknown size (`DriverTests`), and `InvAt.wf` carries `WF`
   to `VolAccAt`. So there is no completeness limit to record here.
 * **26** The root-volatility lemma needs, at every `.member e c i` of a
   root path, `namedObj X e` of a structure or union type (`NInv.member`):

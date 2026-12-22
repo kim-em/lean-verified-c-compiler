@@ -3604,7 +3604,7 @@ theorem link_check_multidim : True := by
     expectEq (([declKw ++ " int a[]; int f(void) { return a[1]; }"].mapM elabUnit?).map CLinkCheck.problem) (some (some incMsg))
     expectEq ((["int a[4] = {1};", declKw ++ " int a[]; int f(void) { return a[1]; }"].mapM elabUnit?).map CLinkCheck.problem) (some (some incMsg))
     -- Refused by the same check: a used array of unknown size of
-    -- volatile elements (`extern volatile int a[];`, the MMIO idiom), so
+    -- volatile elements (a declaration `volatile int a[];`, the MMIO idiom), so
     -- no volatile global reaches `VolAccAt` without a size (c-2a-ii
     -- settled item 28, gap 2: this makes item 24's conjunct redundant).
     let volInc := declKw ++ " volatile int a[]; int f(void) { return a[1]; }"
