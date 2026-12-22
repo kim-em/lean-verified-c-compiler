@@ -990,8 +990,12 @@ The design:
   `float` one reaches the call promoted to `double`,
   `Slice.checkVaArgTy`), at most eight SSE ones in all, and its `%al`
   counts both.
-  Variadic definitions stay rejected (`Slice.checkFunction`). The C
-  semantics lays out variadic SSE arguments in a variadic definition's
+  Variadic definitions are admitted since varargs-defs PR 1a, with
+  their builtins (`va_start`, `va_arg`, `va_copy`, `va_end`) still
+  refused (`slice.expr`): a variadic function's prologue spills
+  `%xmm0`-`%xmm7` into its register save area (`Frame.vaSpill`, by
+  `movaps`), and a call passes at most eight SSE arguments, so none
+  reaches the overflow area. The C semantics lays out variadic SSE arguments in a variadic definition's
   register save area, and past the eight vector registers in its
   overflow area (named SSE parameters only set the initial cursors:
   register-passed ones advance `fp_offset` by 16 each, stack-passed ones

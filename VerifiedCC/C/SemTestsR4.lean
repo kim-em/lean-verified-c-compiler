@@ -189,7 +189,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
       obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
-      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      simp only [Mem.norm, VerifiedCC.C.Ptr.blk.injEq] at hn
       obtain ⟨rfl, -⟩ := hn
       simp only [fMem, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb

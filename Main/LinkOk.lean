@@ -1088,8 +1088,9 @@ theorem placed_labels_nodup (hO : OursOk units ours) (hF : ForeignFor units fore
         rw [hn', hres] at hres'; cases hres'
     · exact hKC.2.2 l hl l hlc rfl
 
-/-- What the `order` check of `Link.Linked.wfErrors` asks of two pieces,
-the first placed first. -/
+/-- What `Apart` asks of two pieces, the first placed first: the `order`
+check of `Link.Linked.wfErrors` with the ranks compared across loaded
+objects too, so it implies the check. -/
 def Sep (p q : Link.Piece) : Prop := p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank
 
 theorem insertBy_sep (x : Link.Piece) : ∀ ys : List Link.Piece, ys.Pairwise (fun a b => a.base ≤ b.base) →
@@ -1156,7 +1157,8 @@ theorem dups_nil {ls : List Label} (h : ls.Nodup) :
 
 /-- An address of a label directive of size zero in a `.data` or `.bss`
 piece is past every `.rodata` piece. -/
-theorem after_of_piece {L : Link.Linked} (hwf : L.wfErrors = []) {q : Link.Piece} (hq : q ∈ L.pieces)
+theorem after_of_piece {L : Link.Linked} (hwf : L.wfErrors = []) (hSA : L.pieces.Pairwise Sep)
+    {q : Link.Piece} (hq : q ∈ L.pieces)
     (hqk : q.kind = .data ∨ q.kind = .bss) {l : Label} (hdq : (⟨.label l, 0⟩ : Link.SDir) ∈ q.dirs) {a : Int64}
     (ha : L.addr l = some a) : (L.hull .rodata).2 ≤ a.toBitVec.toNat := by
   obtain ⟨pre, post, hsplit⟩ := List.append_of_mem hdq
@@ -1177,7 +1179,7 @@ theorem after_of_piece {L : Link.Linked} (hwf : L.wfErrors = []) {q : Link.Piece
     unfold Link.Linked.ofKind at hz
     obtain ⟨hzm, hzk⟩ := List.mem_filter.mp hz
     have hzk : (rs.getLast?.getD r).kind = .rodata := by simpa using hzk
-    rcases pairwise_total (wf_sorted hwf) hzm hq with he | hle | hle
+    rcases pairwise_total hSA hzm hq with he | hle | hle
     · rw [he] at hzk; rcases hqk with h | h <;> rw [h] at hzk <;> cases hzk
     · have := hle.1; omega
     · have := hle.2
@@ -1394,6 +1396,10 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign c
     {a : Int64} (ha : L.addr x.1 = some a) : (L.hull .rodata).2 ≤ a.toBitVec.toNat := by
   have hmem : ∀ {q}, q ∈ placedPiecesW commons (ours ++ foreign) → q ∈ L.pieces := fun hq => by
     rw [hp, mem_sortBy]; exact hq
+  have hSA : L.pieces.Pairwise Sep := by
+    have hap : (placedPiecesW commons (ours ++ foreign)).Pairwise Apart := by
+      rw [pairwise_apart_iff, placed_keys, ← pairwise_apart_iff]; exact hP.apart
+    exact hp ▸ sortBy_sep _ hap
   have hlab : ∀ {p : Link.Piece} {l : Label}, l ∈ p.labels → ∃ d ∈ p.dirs, d.directive = .label l := by
     intro p l h
     unfold Link.Piece.labels at h
@@ -1409,7 +1415,7 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign c
     obtain ⟨d, hd, hdl⟩ := hlab hl
     have hd0 := hO.labelSize c' hc'm p hp' d hd _ hdl
     have : d = ⟨.label x.1, 0⟩ := by cases d; simp_all
-    exact after_of_piece hwf (hmem hq) hk (q := { p with foreign := false }) (this ▸ hd) ha
+    exact after_of_piece hwf hSA (hmem hq) hk (q := { p with foreign := false }) (this ▸ hd) ha
   · have hfs := foreign_of_writable hw
     have hnd := not_defined_of_foreign hfs
     obtain ⟨c₀, hc₀, d₀, hd₀, hn₀⟩ := hF.defines _ hfs
@@ -1436,11 +1442,11 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign c
           rw [hkeep] at this; simpa using this
         unfold ErasedW at this
         rw [this]; rfl
-      exact after_of_piece hwf (hmem hq) hk hdq ha
+      exact after_of_piece hwf hSA (hmem hq) hk hdq ha
     | commonStorage s al =>
       obtain ⟨b, -, -, -, -, -, hcp⟩ := common_piece hO hF hP hr
       have hq : cpiece x.1 s b ∈ placedPiecesW commons (ours ++ foreign) := List.mem_append_right _ hcp
-      exact after_of_piece hwf (hmem hq) (.inr rfl) (by simp [cpiece]) ha
+      exact after_of_piece hwf hSA (hmem hq) (.inr rfl) (by simp [cpiece]) ha
 
 theorem dupLabels_count {ls : List Label} {l : Label} (h : l ∈ Link.dupLabels ls) : 2 ≤ ls.count l := by
   unfold Link.dupLabels at h

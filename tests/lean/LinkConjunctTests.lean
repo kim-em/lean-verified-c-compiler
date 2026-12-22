@@ -582,15 +582,14 @@ open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 (`ForeignFor.hasArity`): `f` stays a foreign symbol of the units, from
 the source, with the earlier foreign common request kept; no metadata
 is refused, arity zero fits, arity seven is refused. The premise reads
-the source, so the discarded `(void)&f` counts as a reference. Neither
-unit compiles today: `&f` has a pointer-to-function type, outside the
-slice, so `compileObj` refuses both (a `slice.type` reason, with a
-`slice.expr` one), and there is no emitted object whose mentions could
-differ from the source's. The refusal's reason ids are checked as
-listed, multiplicity included: `slice.expr` then `slice.type` for each. -/
+the source, so the discarded `(void)&f` counts as a reference. Both
+units compile (function pointers are in the slice), and the emitted
+object's mentions (`Link.Component.mentions`) can differ from the
+source's: the discarded `(void)&f` emits no reference to `f`, the stored
+`&f` does. -/
 theorem arity_address_premise : True := by
   run_tac do
-    for (s, ids) in [(srcVoidAddrF, ["slice.expr", "slice.type"]), (srcStoreAddrF, ["slice.expr", "slice.type"])] do
+    for (s, mentioned) in [(srcVoidAddrF, false), (srcStoreAddrF, true)] do
       let p ← match IR.Lc.LowerTests.parse s with
         | .ok p => pure p
         | .error e => throw (.error .missing s!"{e}")
@@ -599,11 +598,12 @@ theorem arity_address_premise : True := by
       expectEq (decide (ForeignFor units (commonThenFn none) [] "__vcc_env_ret")) false
       expectEq (decide (ForeignFor units (commonThenFn (some 7)) [] "__vcc_env_ret")) false
       expectEq (decide (ForeignFor units (commonThenFn (some 0)) [] "__vcc_env_ret")) true
-      -- Owed (settled items 32, 46): the first change to admit taking a foreign function's address (expected #859) replaces this with the emitted `Component.mentions` check (`f` absent for `(void)&f`, present for a stored `&f`).
+      -- The emitted `Component.mentions` check (settled items 32, 46).
       match compileObj opts p with
-      | .error (.rejected rs) => expectEq (rs.toList.map (·.id)) ids
-      | .error e => throw (.error .missing s!"compileObj fails otherwise: {reprStr e}")
-      | .ok _ => throw (.error .missing "compileObj accepts a unit taking a function's address")
+      | .error e => throw (.error .missing s!"compileObj refuses: {reprStr e}")
+      | .ok o =>
+        let c := o.component ((List.range o.sections.length).map fun i => 0x401000 + 0x1000 * i)
+        expectEq (decide ("f" ∈ c.mentions)) mentioned
   trivial
 
 /-! ### A losing regular row, before erasure (issue #1076) -/

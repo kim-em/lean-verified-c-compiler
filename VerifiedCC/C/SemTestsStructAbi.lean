@@ -2308,7 +2308,7 @@ theorem lv_callee {b : BlockId} {blk : Block} {u : Nat} {sym : String} {d : Func
     (hn : SemTestsVarargs.mF.norm (.blk 0 0) = .blk b 0) (hb : SemTestsVarargs.mF.blocks b = some blk)
     (hk : blk.kind = .function (some u) sym) (hd : SemTestsVarargs.LV.funDefIn u sym = some (d, body)) :
     d = SemTestsVarargs.fdV ∧ body = SemTestsVarargs.bodyV := by
-  simp only [Mem.norm, Spike.Ptr.blk.injEq] at hn
+  simp only [Mem.norm, C.Ptr.blk.injEq] at hn
   obtain ⟨rfl, -⟩ := hn
   simp only [SemTestsVarargs.mF, ite_true, Option.some.injEq] at hb
   subst hb
@@ -2373,7 +2373,7 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
       cases hp with
       | here =>
         obtain ⟨rfl, -⟩ := hvals hv
-        simp only [Mem.norm, Spike.Ptr.blk.injEq] at hn
+        simp only [Mem.norm, C.Ptr.blk.injEq] at hn
         obtain ⟨rfl, -⟩ := hn
         simp only [SemTestsVarargs.mF, ite_true, Option.some.injEq] at hb
         subst hb

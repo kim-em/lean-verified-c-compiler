@@ -62,7 +62,7 @@ theorem continue_step {X : SCtx} {k : C.Cont} {K : Lc.Cont} {d : Nat} (hd : X.co
 
 /-- The end of a block: the lowered `scope` and the C block free the
 same blocks. -/
-theorem endBlock_step {X : SCtx} {bs : List Spike.BlockId} {k : C.Cont} {K : Lc.Cont}
+theorem endBlock_step {X : SCtx} {bs : List C.BlockId} {k : C.Cont} {K : Lc.Cont}
     (hk : LowK X (.endBlock bs k) [] (.scope bs K)) {a : C.Act} {stk : List C.Frame} {a' : Lc.Act}
     {stk' : List Lc.Frame} {m : C.Mem} {l t} (h : Lc.Step us E log (.stmt .skip (.scope bs K) a' stk' m) l t) :
     l = none ∧ t = .stmt .skip K a' stk' (m.freeAll bs) ∧

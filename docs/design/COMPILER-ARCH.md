@@ -1245,10 +1245,12 @@ first PR and agreed with lane G before its proof starts.
   object, which `vstore`'s `Mem.Store` refuses, needs its own path in the
   lowering; a static one's bytes are installed at
   startup, with no event), aggregates lowered in `lower`
-  with the shared classifier, and variadic definitions (incoming stack
-  parameters are in the slice since #755, `Bounds.maxParams` 22; calls
-  of variadic functions, with outgoing stack arguments up to 22 in all,
-  since call-stack-args).
+  with the shared classifier, and the varargs builtins in variadic
+  definitions (the definitions are in the slice since varargs-defs PR
+  1a; incoming stack parameters are in the slice since #755,
+  `Bounds.maxParams` 22; calls of variadic functions since
+  call-stack-args, with at most 22 INTEGER arguments, 16 of them on the
+  stack, and 8 SSE ones, all in registers).
 
 ## 7. Work breakdown
 

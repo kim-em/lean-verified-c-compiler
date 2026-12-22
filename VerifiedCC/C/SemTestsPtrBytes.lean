@@ -338,7 +338,7 @@ theorem stored_frags (M : Mem) (X : Block) (hX : M.blocks 0 = some X) (hx : X.ad
   obtain ⟨j, -, hj⟩ := h
   by_cases h7 : 0 + j = 7
   · simp [pBlk, pStored, h7] at hj
-  · simp only [pBlk, pStored, pFrags, h7, ite_false, Spike.AByte.frag.injEq] at hj
+  · simp only [pBlk, pStored, pFrags, h7, ite_false, C.AByte.frag.injEq] at hj
     obtain ⟨rfl, -⟩ := hj
     exact ⟨0, 0, X, 0x1000, rfl, hX, hx⟩
 
@@ -539,7 +539,7 @@ theorem a_frags (p : Ptr) (i : Nat) (h : (.frag p i : AByte) ∈ Mem.getBytes (p
   obtain ⟨j, -, hj⟩ := h
   by_cases h7 : 0 + j = 7
   · simp [pBlk, aStored, h7] at hj
-  · simp only [pBlk, aStored, aFrags, h7, ite_false, Spike.AByte.frag.injEq] at hj
+  · simp only [pBlk, aStored, aFrags, h7, ite_false, C.AByte.frag.injEq] at hj
     obtain ⟨rfl, -⟩ := hj
     exact ⟨0, 4, aBlk true, 0x1000, rfl, rfl, rfl⟩
 

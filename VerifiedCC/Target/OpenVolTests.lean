@@ -293,13 +293,13 @@ theorem vol_link_load_facts :
             [.label ".Lv0", .instr LinkTests.loadI]) &&
           (LinkTests.dirsAt L.exe (Int64.ofNat 0x401005)).map (·.size) == [0, 7] &&
           L.addr "counter" == some (Int64.ofNat 0x403000) &&
-          L.hull .text == (0x401000, 0x401020)
+          L.hulls .text == [(0x401000, 0x401020)]
       | .error _ => false) = true := by
   decide +kernel
 
 theorem vol_link_load_at (L : Link.Linked) (hL : volLink = .ok L) :
     L.exe.directivesAtAddress (Int64.ofNat 0x401005) = [⟨.label ".Lv0", 0⟩, ⟨.instr LinkTests.loadI, 7⟩] ∧
-      L.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) ∧ L.hull .text = (0x401000, 0x401020) := by
+      L.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) ∧ L.hulls .text = [(0x401000, 0x401020)] := by
   have h := vol_link_load_facts
   rw [hL] at h
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
@@ -360,8 +360,7 @@ theorem linked_vol_load_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Ifa
           [.read 0x403000 8 ((List.range 8).mapM fun j => byte s.data.dmem (0x403000 + j))])) (.run s' ctl h) := by
   obtain ⟨hat, hl, hh⟩ := vol_link_load_at L hL
   have he : (image L st F).base.exe = L.exe := rfl
-  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
-    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hcode : (image L st F).base.code = [(0x401000, 0x401020)] := hh
   have hf : X64.Fetch (image L st F).base s.pc := by
     rw [hpc]
     refine ⟨⟨⟨.instr LinkTests.loadI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
@@ -379,7 +378,7 @@ theorem linked_vol_load_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Ifa
       · intro _ _ _ _; rfl
       · exact absurd rfl (hn LinkTests.loadI)
     · rw [he, hat] at hd
-      rw [hcode.1, hcode.2]
+      rw [hcode]
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
       rcases hd with rfl | rfl <;> decide
   have ho : ∃ s', OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
@@ -391,7 +390,7 @@ theorem linked_vol_load_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Ifa
     refine ⟨?s, OutA.execOk ?hx ?hk⟩
     case hx =>
       show X64.Image.canExec _ _
-      simp only [X64.Image.canExec, hcode.1, hcode.2]
+      simp only [X64.Image.canExec, hcode]
       decide
     case hk =>
       simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp,
@@ -411,8 +410,7 @@ theorem linked_vol_load_fetch (L : Link.Linked) (st : Link.Linked.Stack) (F : If
     X64.Fetch (image L st F).base (Int64.ofNat 0x401005) := by
   obtain ⟨hat, -, hh⟩ := vol_link_load_at L hL
   have he : (image L st F).base.exe = L.exe := rfl
-  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
-    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hcode : (image L st F).base.code = [(0x401000, 0x401020)] := hh
   refine ⟨⟨⟨.instr LinkTests.loadI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
   · rw [he, hat]; simp
   · exact ⟨LinkTests.loadI, rfl⟩
@@ -428,7 +426,7 @@ theorem linked_vol_load_fetch (L : Link.Linked) (st : Link.Linked.Stack) (F : If
     · intro _ _ _ _; rfl
     · exact absurd rfl (hn LinkTests.loadI)
   · rw [he, hat] at hd
-    rw [hcode.1, hcode.2]
+    rw [hcode]
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
     rcases hd with rfl | rfl <;> decide
 
@@ -441,8 +439,7 @@ theorem linked_vol_load_denied_outA (L : Link.Linked) (st : Link.Linked.Stack) (
     ∀ o accs, OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done) o accs →
       o = .fault (.noRead (sp 0x403000 0x403008)) ∧ accs = [] := by
   obtain ⟨hat, hl, hh⟩ := vol_link_load_at L hL
-  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
-    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hcode : (image L st F).base.code = [(0x401000, 0x401020)] := hh
   intro o accs ho
   have he : (image L st F).base.exe = L.exe := rfl
   rw [he] at ho
@@ -453,7 +450,7 @@ theorem linked_vol_load_denied_outA (L : Link.Linked) (st : Link.Linked.Stack) (
   | execBad hx =>
     refine absurd ?_ hx
     show X64.Image.canExec _ _
-    simp only [X64.Image.canExec, hcode.1, hcode.2]
+    simp only [X64.Image.canExec, hcode]
     decide
   | execOk _ h =>
     simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp,
@@ -536,8 +533,8 @@ theorem vol_store_facts :
             [.label ".Ls0", .instr storeI]) &&
           (LinkTests.dirsAt L.exe (Int64.ofNat 0x401005)).map (·.size) == [0, 7] &&
           L.addr "counter" == some (Int64.ofNat 0x403000) &&
-          L.hull .text == (0x401000, 0x401020) &&
-          L.hull .rodata == (0x402000, 0x402003) &&
+          L.hulls .text == [(0x401000, 0x401020)] &&
+          L.hulls .rodata == [(0x402000, 0x402003)] &&
           L.vols == [(".Ls0", ⟨true, 8⟩)] && L.addr ".Ls0" == some (Int64.ofNat 0x401005) &&
           L.relro == []
       | .error _ => false) = true := by
@@ -545,8 +542,8 @@ theorem vol_store_facts :
 
 theorem vol_store_at (L : Link.Linked) (hL : volStoreLink = .ok L) :
     L.exe.directivesAtAddress (Int64.ofNat 0x401005) = [⟨.label ".Ls0", 0⟩, ⟨.instr storeI, 7⟩] ∧
-      L.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) ∧ L.hull .text = (0x401000, 0x401020) ∧
-      L.hull .rodata = (0x402000, 0x402003) ∧ L.vols = [(".Ls0", ⟨true, 8⟩)] ∧
+      L.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) ∧ L.hulls .text = [(0x401000, 0x401020)] ∧
+      L.hulls .rodata = [(0x402000, 0x402003)] ∧ L.vols = [(".Ls0", ⟨true, 8⟩)] ∧
       L.addr ".Ls0" = some (Int64.ofNat 0x401005) ∧ L.relro = [] := by
   have h := vol_store_facts
   rw [hL] at h
@@ -580,8 +577,7 @@ theorem linked_vol_store_step (L : Link.Linked) (st : Link.Linked.Stack) (F : If
         [some 0x88, some 0x77, some 0x66, some 0x55, some 0x44, some 0x33, some 0x22, some 0x11] := by
   obtain ⟨hat, hl, hh, hr, hv, hla, hre⟩ := vol_store_at L hL
   have he : (image L st F).base.exe = L.exe := rfl
-  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
-    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hcode : (image L st F).base.code = [(0x401000, 0x401020)] := hh
   have hf : X64.Fetch (image L st F).base s.pc := by
     rw [hpc]
     refine ⟨⟨⟨.instr storeI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
@@ -599,7 +595,7 @@ theorem linked_vol_store_step (L : Link.Linked) (st : Link.Linked.Stack) (F : If
       · intro _ _ _ _; rfl
       · exact absurd rfl (hn storeI)
     · rw [he, hat] at hd
-      rw [hcode.1, hcode.2]
+      rw [hcode]
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
       rcases hd with rfl | rfl <;> decide
   have hrb : Proof.Emit.readBytes (byte s.data.dmem) 0x403000 8 = some (List.replicate 8 0) := by
@@ -609,12 +605,10 @@ theorem linked_vol_store_step (L : Link.Linked) (st : Link.Linked.Stack) (F : If
   have hw : ((image L st F).base.perms s.data.dmem).write (sp 0x403000 0x403008) := by
     refine ⟨fun a h1 h2 => by rw [hm0 a h1 h2]; rfl, fun a h1 h2 ⟨r, hr', hr1, hr2⟩ => ?_⟩
     simp only [image, Link.Linked.toImage, hh, hr, hre, List.append_nil] at hr'
-    split at hr'
-    · cases hr'
-    · simp only [List.mem_singleton] at hr'
-      subst hr'
-      simp [sp] at h1 h2 hr1 hr2
-      omega
+    simp only [List.mem_singleton] at hr'
+    subst hr'
+    simp [sp] at h1 h2 hr1 hr2
+    omega
   have ho : OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
       (.next (storeNext s)) [.write (sp 0x403000 0x403008)] := by
     rw [he]
@@ -625,7 +619,7 @@ theorem linked_vol_store_step (L : Link.Linked) (st : Link.Linked.Stack) (F : If
       ConstExpr.interp!, Kraken.Labels.label!_of_label? hl]
     refine OutA.execOk ?_ ?_
     · show X64.Image.canExec _ _
-      simp only [X64.Image.canExec, hcode.1, hcode.2]
+      simp only [X64.Image.canExec, hcode]
       decide
     rw [vol_load_addr, require_access_eq' _ _ _ (by decide)]
     refine .writeOk hw ?_
@@ -751,8 +745,8 @@ theorem xchg_run_facts :
           (LinkTests.dirsAt L.exe (Int64.ofNat 0x400f12)).map (·.size) == [7] &&
           L.addr "counter" == some (Int64.ofNat 0x403000) &&
           L.addr "msg" == some (Int64.ofNat 0x402000) &&
-          L.hull .text == (0x400f00, 0x401020) &&
-          L.hull .rodata == (0x402000, 0x402003) && (L.ofKind .rodata).isEmpty == false &&
+          L.hulls .text == [(0x400f00, 0x401020)] &&
+          L.hulls .rodata == [(0x402000, 0x402003)] && (L.ofKind .rodata).isEmpty == false &&
           L.relro == []
       | .error _ => false) = true := by
   decide +kernel
@@ -761,8 +755,8 @@ theorem xchg_run_at (L : Link.Linked) (hL : xchgLink = .ok L) :
     L.exe.directivesAtAddress (Int64.ofNat 0x400f00) = [⟨.label "main", 0⟩, ⟨.instr xchgMemI, 7⟩] ∧
       L.exe.directivesAtAddress (Int64.ofNat 0x400f12) = [⟨.instr xchgRoI, 7⟩] ∧
       L.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) ∧
-      L.exe.labels.label? "msg" = some (Int64.ofNat 0x402000) ∧ L.hull .text = (0x400f00, 0x401020) ∧
-      L.hull .rodata = (0x402000, 0x402003) ∧ L.ofKind .rodata ≠ [] ∧ L.relro = [] := by
+      L.exe.labels.label? "msg" = some (Int64.ofNat 0x402000) ∧ L.hulls .text = [(0x400f00, 0x401020)] ∧
+      L.hulls .rodata = [(0x402000, 0x402003)] ∧ L.ofKind .rodata ≠ [] ∧ L.relro = [] := by
   have h := xchg_run_facts
   have h0 := xchg_link_dirs
   rw [hL] at h h0
@@ -806,8 +800,7 @@ theorem linked_xchg_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) 
     ∃ s', Step (image L st F) (.run s ctl h) (some (.mem (xchgAt (image L st F).base s.pc) xchgAccs)) (.run s' ctl h) := by
   obtain ⟨hat, -, hl, -, hh, hr, -, hre⟩ := xchg_run_at L hL
   have he : (image L st F).base.exe = L.exe := rfl
-  have hcode : (image L st F).base.codeLo = 0x400f00 ∧ (image L st F).base.codeHi = 0x401020 := by
-    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hcode : (image L st F).base.code = [(0x400f00, 0x401020)] := hh
   have hf : X64.Fetch (image L st F).base s.pc := by
     rw [hpc]
     refine ⟨⟨⟨.instr xchgMemI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
@@ -825,7 +818,7 @@ theorem linked_xchg_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) 
       · intro _ _ _ _; rfl
       · exact absurd rfl (hn xchgMemI)
     · rw [he, hat] at hd
-      rw [hcode.1, hcode.2]
+      rw [hcode]
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
       rcases hd with rfl | rfl <;> decide
   have hrb : Proof.Emit.readBytes (byte s.data.dmem) 0x403000 8 = some (List.replicate 8 0) := by
@@ -836,12 +829,10 @@ theorem linked_xchg_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) 
   have hw : ((image L st F).base.perms s.data.dmem).write (sp 0x403000 0x403008) := by
     refine ⟨hm, fun a h1 h2 ⟨r, hr', hr1, hr2⟩ => ?_⟩
     simp only [image, Link.Linked.toImage, hh, hr, hre, List.append_nil] at hr'
-    split at hr'
-    · cases hr'
-    · simp only [List.mem_singleton] at hr'
-      subst hr'
-      simp [sp] at h1 h2 hr1 hr2
-      omega
+    simp only [List.mem_singleton] at hr'
+    subst hr'
+    simp [sp] at h1 h2 hr1 hr2
+    omega
   have ho : ∃ s', OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
       (.next s') [.read (sp 0x403000 0x403008), .write (sp 0x403000 0x403008)] ∧
       s'.data.dmem = Mem.storeInt s.data.dmem (BitVec.ofNat 64 0x403000) 8 (0x1122334455667788#64).toInt := by
@@ -852,7 +843,7 @@ theorem linked_xchg_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) 
     refine ⟨?s, OutA.execOk ?hx ?hk, ?hd⟩
     case hx =>
       show X64.Image.canExec _ _
-      simp only [X64.Image.canExec, hcode.1, hcode.2]
+      simp only [X64.Image.canExec, hcode]
       decide
     case hk =>
       simp only [Operation.interp, RegOrMem.interp, MachineData.load, MachineData.set,
@@ -929,8 +920,7 @@ theorem linked_xchg_ro_fault (L : Link.Linked) (st : Link.Linked.Stack) (F : Ifa
   have htag : xchgAt (image L st F).base s.pc = true := hpc ▸ xchg_ro_tag L hL st
   obtain ⟨-, hat, -, hl, hh, hr, hk, hre⟩ := xchg_run_at L hL
   have he : (image L st F).base.exe = L.exe := rfl
-  have hcode : (image L st F).base.codeLo = 0x400f00 ∧ (image L st F).base.codeHi = 0x401020 := by
-    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hcode : (image L st F).base.code = [(0x400f00, 0x401020)] := hh
   have hf : X64.Fetch (image L st F).base s.pc := by
     rw [hpc]
     refine ⟨⟨⟨.instr xchgRoI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
@@ -946,7 +936,7 @@ theorem linked_xchg_ro_fault (L : Link.Linked) (st : Link.Linked.Stack) (F : Ifa
       subst hd
       exact absurd rfl (hn xchgRoI)
     · rw [he, hat] at hd
-      rw [hcode.1, hcode.2]
+      rw [hcode]
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
       subst hd; decide
   have hm : X64.SpanMapped s.data.dmem (sp 0x402000 0x402001) := fun a h1 h2 => by
@@ -964,7 +954,7 @@ theorem linked_xchg_ro_fault (L : Link.Linked) (st : Link.Linked.Stack) (F : Ifa
     simp only [Directives.interp, Directive.interp, Instr.interp, xchgRoI]
     refine OutA.execOk ?_ ?_
     · show X64.Image.canExec _ _
-      simp only [X64.Image.canExec, hcode.1, hcode.2]
+      simp only [X64.Image.canExec, hcode]
       decide
     simp only [Operation.interp, RegOrMem.interp, MachineData.load, MachineData.set,
       MachineData.store, MachineData.linear, AddrExpr.interp, ConstExpr.interp!, Kraken.Labels.label!_of_label? hl]

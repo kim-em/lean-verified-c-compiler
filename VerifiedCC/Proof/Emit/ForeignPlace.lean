@@ -102,8 +102,8 @@ theorem pieces_disjoint {L : Link.Linked} (hwf : L.wfErrors = []) {p q : Link.Pi
   unfold Bridge.Meets
   rcases pairwise_total (wf_sorted hwf) hp hq with h | h | h
   · exact absurd h hne
-  · have := h.1; omega
-  · have := h.1; omega
+  · have : (_ : Nat) ≤ _ := h; omega
+  · have : (_ : Nat) ≤ _ := h; omega
 
 /-- A range inside a piece of a loaded link is positive, canonical, and
 off the stack and the 16 bytes below it. -/

@@ -548,6 +548,20 @@ def memberCandidates (ars : List (String × Bool × List UnitRecord.Member)) (s 
         out := out ++ [(a, m)]
   return out
 
+/-- The `LOAD` rows an as-needed table entry `s` with no `/` can name
+(GNU ld prints a library there by its `DT_SONAME`, `libc.so.6` for
+glibc, or with no `DT_SONAME` by the file name `-l` found, `libx.so`
+for `-lx`, or the path it was given): among `dyn`,
+the `LOAD` rows of the x86-64 `ET_DYN` files in map order, each its
+spelling and its file's real path (`IO.FS.realPath`, or the spelling
+read against the link's directory and normalised by `normPath` when
+there is none), those whose
+spelling's last path component is `s`, one per real path (GNU ld repeats
+a library it loads twice, and can spell one file two ways). -/
+def asNeededFile (dyn : List (String × String)) (s : String) : List String :=
+  let hits := dyn.filter fun (p, _) => ((normPath p).splitOn "/").getLast? == some s
+  (hits.foldl (fun acc (p, k) => if acc.any (·.2 == k) then acc else acc ++ [(p, k)]) []).map (·.1)
+
 /-- One selected input read from its bytes `b`: its sections and rows
 (`readRelObj`) and its lean-cc unit records (`UnitRecord.notesOfElf`). -/
 def inputOf (occ : Nat) (name : String) (b : ByteArray) : Except String InputObj := do
@@ -573,7 +587,18 @@ text of GNU ld's map, the directory the link ran in (`linkDir`, section
   any other ELF file, or a file that cannot be read, is an error;
 * an as-needed table entry must name a readable x86-64 `ET_DYN` file:
   the table has the archive table's shape, and an archive member printed
-  under it could not be told from one (an error, not a guess);
+  under it could not be told from one (an error, not a guess). An entry
+  whose path is a readable x86-64 `ET_DYN` file is accepted. Otherwise
+  an entry with no `/` (GNU ld prints glibc's `DT_SONAME`, `libc.so.6`)
+  is accepted when exactly one file among the `LOAD` rows' shared
+  objects (each already read as `ET_DYN`, one per real path) is named
+  by a row whose last path component it is (`asNeededFile`), and it can
+  be no archive member: it is not of the form `A(M)` (a regular
+  archive's member, nested ones included), its own path is no x86-64
+  relocatable object when the map loads a thin archive (whose members
+  are spelled by their paths), and it reads
+  as no member of a loaded archive (`memberCandidates`); anything else
+  is an error;
 * the map's rows, symbol rows, assignments and common table
   (`parseLinkMap`);
 * `needed`, the image's `DT_NEEDED` names (`imageNeeded`).
@@ -594,6 +619,7 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
     catch e => return .error s!"{p}: cannot be read ({e})"
   let mut direct : Array (String × ByteArray) := #[]
   let mut loads : Array String := #[]
+  let mut dyn : Array (String × String) := #[]
   let mut ars : Array (String × Bool × List UnitRecord.Member) := #[]
   for p in recs.loads do
     let b ← match ← read p with
@@ -603,7 +629,11 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
       unless UnitRecord.elfForTarget b do return .error (.input s!"{p}: not an x86-64 ELF file")
       match UnitRecord.elfType b with
       | some 1 => direct := direct.push (p, b)
-      | some 3 => loads := loads.push p
+      | some 3 =>
+        loads := loads.push p
+        let k ← try pure (← IO.FS.realPath (resolvePath linkDir p)).toString
+          catch _ => pure (normPath (resolvePath linkDir p))
+        dyn := dyn.push (p, k)
       | _ => return .error (.input s!"{p}: an ELF file that is neither a relocatable object nor a shared object")
     else if UnitRecord.isArchive b then
       unless ars.any (·.1 == p) do
@@ -611,11 +641,25 @@ def collectWitness (mapText : String) (linkDir : Option String) (image : Elf.Fil
         | .ok ms => ars := ars.push (p, String.fromUTF8? (b.extract 0 8) == some "!<thin>\n", ms)
         | .error e => return .error (.input s!"{p}: {e}")
   for e in recs.asNeeded do
-    let ok ← match ← read e.member with
-      | .ok b => pure (UnitRecord.elfForTarget b && UnitRecord.elfType b == some 3)
-      | .error _ => pure false
-    unless ok do
-      return .error (.input s!"{e.member}: listed as an as-needed library, but not a readable x86-64 shared object (an archive member printed after that table cannot be told from one)")
+    let s := e.member
+    let why := "an archive member printed after that table cannot be told from one"
+    let (isDyn, isRel) ← match ← read s with
+      | .ok b => pure (UnitRecord.elfForTarget b && UnitRecord.elfType b == some 3,
+                       UnitRecord.elfForTarget b && UnitRecord.elfType b == some 1)
+      | .error _ => pure (false, false)
+    unless isDyn do
+      if s.contains '/' then
+        return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object ({why})")
+      if s.endsWith ")" && s.contains '(' then
+        return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object, and it is spelled as an archive member ({why})")
+      if isRel && ars.any (·.2.1) then
+        return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is a relocatable object, which could be a member of a thin archive the map loads ({why})")
+      match asNeededFile dyn.toList s with
+      | [_] => pure ()
+      | [] => return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and no LOAD row names a shared object of that file name ({why})")
+      | ps => return .error (.input s!"{s}: listed as an as-needed library, but the file of that path is not a readable x86-64 shared object and {ps.length} LOAD rows of different real paths name shared objects of that file name ({", ".intercalate ps})")
+      unless (memberCandidates ars.toList s).isEmpty do
+        return .error (.input s!"{s}: listed as an as-needed library, and reads both as the file name of a shared object a LOAD row names and as a member of an archive the map loads ({why})")
   let mut inputs : Array InputObj := #[]
   for e in recs.archive do
     let s := e.member

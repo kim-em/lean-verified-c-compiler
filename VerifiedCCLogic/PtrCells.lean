@@ -57,7 +57,7 @@ def setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Mem :=
 
 /-- An integer store is a byte write. -/
 theorem storeMem_eq_setMem (m : Mem) (b : BlockId) (n : Nat) (v : Int) :
-    storeMem m b n v = setMem m b 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int) := rfl
+    storeMem m b n v = setMem m b 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int) := rfl
 
 section
 variable {m : Mem} {b : BlockId} {off : Nat} {bs : List AByte}
@@ -344,10 +344,10 @@ block (`cellValAt`, a `const` object's too): the wrap of the value
 theorem cellValAt_storeMem {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) (v : Int) :
     cellValAt (storeMem m b n v) b 0 n s al = some (wrapInt s n v) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-  have hok' : ReadOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) 0 n al := by
+  have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+  have hok' : ReadOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) 0 n al := by
     simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
-  have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+  have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
   rw [hl] at hg
   rw [← intOfBytes_bytesOfInt]
   simp [cellValAt, storeMem, hb, Mem.update, hok', hg, intsOf_map]

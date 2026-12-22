@@ -244,15 +244,15 @@ by its offset. -/
 
 /- `x + 1`: read `x`, add, return. -/
 #guard bodyTags "int f(int x) { return x + 1; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.add",
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set VerifiedCC.IR.IntBin.add",
    "ret value", "end"]
 
 /- A call's arguments are evaluated left to right, before the call; the
 call's result is returned. -/
 #guard bodyTags "int g(int, int); int f(int a, int b) { return g(b - a, a); }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.sub",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "call g/2", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set VerifiedCC.IR.IntBin.sub",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "call g/2", "ret value", "end"]
 
 /- `a - b` of two pointers (C17 6.5.6p9): both operands, then one
 `ptrDiff` scaled by the element size, of type `ptrdiff_t` (`Sty.offset`);
@@ -267,25 +267,25 @@ by a separate conversion. -/
 /- `a && b`: the second operand only if the first is true, normalised to
 0 or 1; `a || b` symmetrically. -/
 #guard bodyTags "int f(int a, int b) { return a && b; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.Cmp.ne", "else", "set", "fi",
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ite",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set VerifiedCC.IR.Cmp.ne", "else", "set", "fi",
    "ret value", "end"]
 #guard bodyTags "int f(int a, int b) { return a || b; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "set", "else",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.Cmp.ne", "fi",
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ite", "set", "else",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set VerifiedCC.IR.Cmp.ne", "fi",
    "ret value", "end"]
 
 /- `c ? a : b` evaluates exactly one of `a` and `b` into one temporary. -/
 #guard bodyTags "int f(int c, int a, int b) { return c ? a : b; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set", "else",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set", "fi", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ite",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set", "else",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set", "fi", "ret value", "end"]
 
 /- Pointers: `*p` loads the pointer, then the `int`; `p + 2` converts the
 index to `ptrdiff_t` and scales by 4; `p - 1` negates it; comparison of
 pointers is `ptrCmp`; branching on a pointer takes its truth value. -/
 #guard bodyTags "int f(int *p) { return *p; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
    "ret value", "end"]
 #guard bodyTags "int *f(int *p) { return p + 2; }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.ptr", "set conv", "ptrAdd 4", "ret value", "end"]
@@ -302,14 +302,14 @@ pointers is `ptrCmp`; branching on a pointer takes its truth value. -/
 `x += y` reads `x` once; postfix `++` returns the old value and stores
 the new one. -/
 #guard bodyTags "void f(int *p, int y) { *p = y; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
    "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
 #guard bodyTags "void f(int x, int y) { x += y; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv", "set VerifiedCC.IR.IntBin.add",
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set conv", "set VerifiedCC.IR.IntBin.add",
    "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
 #guard bodyTags "int f(int x) { return x++; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv",
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set conv",
    "set VerifiedCC.IR.IntBin.add", "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
    "ret value", "end"]
 #guard bodyTags "void f(int *p) { p++; }" "f" =
@@ -320,27 +320,27 @@ the new one. -/
 /- `while`: a loop whose test leaves it with `exit 0`, the body a block
 with its own scope. -/
 #guard bodyTags "void f(int n) { while (n) { int t = n; n = t - 1; } }" "f" =
-  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi",
-   "block", "scope [1]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ite", "else", "exit 0", "fi",
+   "block", "scope [1]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
    "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.sub",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set VerifiedCC.IR.IntBin.sub",
    "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end", "end", "end", "end"]
 
 /- `break` leaves the body's block and the loop (`exit 1`), `continue`
 the body's block (`exit 0`), also from inside an `if` (outside the first
 slice, but lowered). -/
 #guard bodyTagsAny "void f(int n) { while (n) { if (n) break; continue; } }" "f" =
-  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi",
-   "block", "scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "exit 1", "else", "fi",
+  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ite", "else", "exit 0", "fi",
+   "block", "scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ite", "exit 1", "else", "fi",
    "exit 0", "end", "end", "end", "end"]
 
 /- `do` tests after the body, `for` before it and steps after it. -/
 #guard bodyTagsAny "void f(int n) { do n--; while (n); }" "f" =
-  ["scope []", "loop", "block", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv",
+  ["scope []", "loop", "block", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set conv",
    "set VerifiedCC.IR.IntBin.sub", "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi", "end", "end"]
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ite", "else", "exit 0", "fi", "end", "end"]
 #guard bodyTagsAny "void g(void); void f(int n) { for (; n; n = 0) g(); }" "f" =
-  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi",
+  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ite", "else", "exit 0", "fi",
    "block", "call g/0", "end", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end", "end"]
 
 /- Initialisation of an array: the element stores in layout order (at
@@ -386,7 +386,7 @@ semantics' (`C.Block.ConstAt`), and its initialiser is an `init`
   | .error _ => []) = [[(0, true), (1, false), (2, true), (3, false), (4, true)]]
 #guard bodyTagsAny "int f(void) { const int c = 1; return c; }" "f" =
   ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ret value", "end"]
 
 /- Symbols: in the C semantics' order (globals, then functions), with
 their linkage; a tentative definition is zero-initialised; a declared
@@ -772,16 +772,16 @@ away by the frontend. The other builtins (the varargs and floating ones)
 are rejected. -/
 
 #guard bodyTags "int f(unsigned x) { return __builtin_popcount(x); }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "set conv", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false char", "set conv", "ret value", "end"]
 #guard bodyTags "void f(int x) { if (x) __builtin_unreachable(); }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "fi", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ite", "else", "fi", "end"]
 #guard rejections "unsigned long f(unsigned x, unsigned long y) { return __builtin_popcountl(y) +
   __builtin_clz(x) + __builtin_ctzll(y) + __builtin_bswap32(x) + __builtin_bswap16(x) + __builtin_bswap64(y); }" = []
 #guard rejections "int f(int x) { return __builtin_expect(x, 1) + __builtin_constant_p(x) +
   __builtin_offsetof(struct { int a; int b; }, b); }" = []
 #guard rejections "void f(void) { __builtin_trap(); }" = []
 #guard bodyTags "void f(int x) { if (x) __builtin_trap(); }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "trap", "else", "fi", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ite", "trap", "else", "fi", "end"]
 -- `__builtin_memcpy`: a literal size (`int`, converted to `size_t`), an
 -- `unsigned long` literal and `sizeof` are accepted, each lowered to one
 -- `copy`; a size that is not a constant, or above 4096, is rejected, as is
@@ -837,8 +837,8 @@ are rejected. -/
 #guard rejections "void f(char *p, char *q) { (0, __builtin_memcpy(p, q, 4)); }" = ["slice.expr"]
 #guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = []
 #guard bodyTags "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" "f" =
-  ["scope [2]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv", "set VerifiedCC.IR.IntBin.sub", "set conv",
+  ["scope [2]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set conv", "set VerifiedCC.IR.IntBin.sub", "set conv",
    "set VerifiedCC.IR.IntBin.sub", "set VerifiedCC.IR.IntBin.add", "set conv", "set VerifiedCC.IR.IntBin.add",
    "set conv", "set conv", "set VerifiedCC.IR.IntBin.sub", "set conv",
    "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv", "ret value", "end"]
@@ -1493,6 +1493,39 @@ theorem typed_fnptr_callee :
       (true, false, false, false, false, true) := by
   decide +kernel
 
+/-- The pointer to `int (void)` that `g` decays to. -/
+def fnPtrTyV : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none
+def convG (dst : Ast.QualType) : Ast.Expr := .mk (.conv .pointerToPointer calleeG false false []) dst .rvalue pos0
+def addrG (ty : Ast.QualType) : Ast.Expr :=
+  .mk (.addrOf (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none) .lvalue pos0)) ty .rvalue pos0
+
+/-- A conversion between two pointers to functions is `Typed` (fn-ptr
+F3b-i, C17 6.3.2.3p8), one to `void *` is not; `&g` at a pointer to a
+function is, at `g`'s slice type only (as `g`'s decay). `Typed` does not
+check the C type of the result exactly (its object-pointer arm takes the
+result types `qIsPtr` recognises, slice object pointers and `void *`, so
+a function-pointer result of the wrong slice type is refused, as here):
+`WellTyped` does. -/
+theorem typed_fnptr_conv_addr :
+    (Frontend.Typed.expr ctxG (convG fnPtrTyI), Frontend.Typed.expr ctxG (convG (.mk (.pointer (.mk .void {} none)) {} none)),
+      Frontend.Typed.expr ctxG (addrG fnPtrTyV), Frontend.Typed.expr ctxG (addrG fnPtrTyI)) =
+      (true, false, true, false) := by
+  decide +kernel
+
+/-- A `void *` value, the null pointer constant converted, is `Typed`;
+its conversion to a pointer to a function is not, a refusal by type
+(`Typed.node'` needs both ends to be pointers to functions), though C17
+converts this null pointer (6.3.2.3p4; of a non-null value it is no C17
+conversion, p1, p8). -/
+def nullV : Ast.Expr :=
+  .mk (.conv .nullToPointer (.mk (.intConst 0) intTy .rvalue pos0) false false [])
+    (.mk (.pointer (.mk .void {} none)) {} none) .rvalue pos0
+theorem typed_voidptr_to_fnptr :
+    (Frontend.Typed.expr ctxG nullV,
+      Frontend.Typed.expr ctxG (.mk (.conv .pointerToPointer nullV false false []) fnPtrTyV .rvalue pos0)) =
+      (true, false) := by
+  decide +kernel
+
 /-- Nor through a function type of the same arity with another parameter
 or result type (`int (long)`, `long (int)`). -/
 theorem typed_fnptr_callee_types :
@@ -1671,30 +1704,30 @@ own flag (`Lower.unit`'s default). -/
 
 /- Arithmetic is `farith`, left to right; a constant is an operand. -/
 #guard bodyTagsF "double f(double x, double y) { return x * y + 1.0; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char",
    "farith VerifiedCC.IR.FBin.mul", "farith VerifiedCC.IR.FBin.add", "ret value", "end"]
 /- Comparison is `fcmp`, at the operands' format. -/
 #guard bodyTagsF "int f(float x) { return x > 0.5f; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "set fcmp VerifiedCC.IR.Cmp.gt", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32) char", "set fcmp VerifiedCC.IR.Cmp.gt", "ret value", "end"]
 /- Conversions: between the formats `fconv`, to and from integers `ftoi`
 and `itof`. -/
 #guard bodyTagsF "float f(double x) { return (float)x; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "fconv", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "fconv", "ret value", "end"]
 #guard bodyTagsF "double f(float x) { return x; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "fconv", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32) char", "fconv", "ret value", "end"]
 #guard bodyTagsF "int f(double x) { return (int)x; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set ftoi", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "set ftoi", "ret value", "end"]
 #guard bodyTagsF "double f(long i) { return i; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b64) true", "set itof", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b64) true char", "set itof", "ret value", "end"]
 /- Truth values (`ftruth`, an operand of the branch, `!` and the
 conversion to `_Bool`), negation `fneg`. -/
 #guard bodyTagsF "int f(double x) { if (x) return 1; return !x; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ite", "ret value", "else", "fi",
-   "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set lnot", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "ite", "ret value", "else", "fi",
+   "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "set lnot", "ret value", "end"]
 #guard bodyTagsF "_Bool f(double x) { return x; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set conv", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "set conv", "ret value", "end"]
 #guard bodyTagsF "int f(double x) { return x && 1; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ite", "set VerifiedCC.IR.Cmp.ne", "else", "set",
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "ite", "set VerifiedCC.IR.Cmp.ne", "else", "set",
    "fi", "ret value", "end"]
 /- The operands: the truth value of a floating operand is `ftruth` of it
 (never an `ftoi`, which would take `0.5` to `0`), in a branch's
@@ -1706,13 +1739,13 @@ operand of `&&` and `||`. -/
 #guard bodyShapesF "int f(double x, float y) { return x || y; }" "f" = ["ite ftruth(t)", "set c", "set ftruth(t)"]
 #guard bodyShapesF "int f(void) { double h = 0.5; return !h; }" "f" = ["set lnot(ftruth(t))"]
 #guard bodyTagsF "double f(double x) { return -x; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set fneg", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "set fneg", "ret value", "end"]
 /- Compound assignment at the floating computation type, converting the
 right operand first and the result back to the object's type; postfix
 `++` adds `1.0`. -/
 #guard bodyTagsF "double f(double d) { d += 2; return d++; }" "f" =
-  ["scope []", "set itof", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "fconv", "farith VerifiedCC.IR.FBin.add",
-   "fconv", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
+  ["scope []", "set itof", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "fconv", "farith VerifiedCC.IR.FBin.add",
+   "fconv", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char",
    "farith VerifiedCC.IR.FBin.add", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ret value", "end"]
 /- A `float` lvalue computed in `double`: widened, added in binary64,
 narrowed, and the narrowed value both stored and the result
@@ -1746,7 +1779,7 @@ widened to the result's `double` (C17 6.5.15p3, p5). -/
 #guard bodyShapesF "float g(void); double h(void); double f(double c) { return c ? g() : h(); }" "f" =
   ["ite ftruth(t)", "set t", "set t"]
 #guard bodyTagsF "float g(void); double h(void); double f(double c) { return c ? g() : h(); }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ite", "call g/0", "fconv", "set", "else",
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "ite", "call g/0", "fconv", "set", "else",
    "call h/0", "set", "fi", "ret value", "end"]
 
 /- Postfix `++` returns the value loaded, prefix `++` the sum stored, of
@@ -1761,9 +1794,9 @@ integer compound assignment does (the call may store to `x`). -/
   ["t0 := call g", "t1 := load", "t2 := fconv t1", "t3 := farith add t2 t0", "t4 := fconv t3", "store t4", "t5 := load",
    "ret t5"]
 #guard bodyTagsF "int f(int i) { i *= 2.5; return i; }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set itof", "farith VerifiedCC.IR.FBin.mul",
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set itof", "farith VerifiedCC.IR.FBin.mul",
    "set ftoi", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
-   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "ret value", "end"]
 /- Division keeps its operands' order: `x / y` divides `x` by `y`. -/
 #guard bodyFlowF "float f(float x, float y) { return x / y; }" "f" =
   ["t0 := load", "t1 := load", "t2 := farith div t0 t1", "ret t2"]
@@ -1817,7 +1850,7 @@ a `switch`'s `case`. -/
 
 /- A call converts a `float` argument to the parameter's `double`. -/
 #guard bodyTagsF "double g(double); double f(float x) { return g(x); }" "f" =
-  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "fconv", "call g/1", "ret value", "end"]
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32) char", "fconv", "call g/1", "ret value", "end"]
 /- Without the flag the lowering refuses floating types; `lower`, at the
 compiler's pin (`true`, #692), accepts them. -/
 #guard bodyTagsAny "double f(double x) { return x; }" "f" =
@@ -2093,6 +2126,16 @@ def volFnPtrSrc : String :=
 #guard (match parse volFnPtrSrc with
   | .ok p => (p.globals.toList.find? (fun (g : Ast.GlobalVar) => g.symbol == "fp")).map (·.type)
   | .error _ => none) = some volFnPtrTy
+-- After fn-ptr F3b-i's merge with the flag: its arms keep the volatile
+-- object typed at `vol := true` alone, as above. `&g` stored to it (the
+-- `&f` arm), a function-pointer argument read from it (a parameter of a
+-- function pointer type), a conversion between two function pointer
+-- types of its value (the fn-to-fn `pointerToPointer` arm) and `&*fp`
+-- (the `deref` arm under `&`).
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = &g; int main(void){ fp(); fp = &g; return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; void run(void (*cb)(void)) { cb(); } int main(void){ run(fp); return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int h(int x) { return x; } int (* volatile fp)(int) = h; int main(void){ long (*q)(long) = (long (*)(long))fp; return q == 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; int main(void){ (&*fp)(); return 0; }" = some [false, true, false, false, false, true, false, false]
 
 /-- **Each access to a volatile function pointer object is a volatile
 access** (c-2a-iii-0, with fn-ptr F3a): the C semantics judges the read
@@ -2314,10 +2357,13 @@ def extSigsAny (src : String) (d f : String) : Option (List Sig × List Sig) :=
     | .error _ => none
 
 /-- `extSigsAny` with the calls' trailing argument types (`Sig.vaTys`)
-dropped, and those types' shapes apart: whether each is a pointer. -/
-def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × List (List Bool)) :=
+and variadic marks (`Sig.va`) dropped, and those apart: whether the call
+is through a variadic prototype, and whether each trailing type is a
+pointer. -/
+def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × List (Bool × List Bool)) :=
   (extSigsAny src d f).map fun (ds, cs) =>
-    (ds, cs.map ({ · with vaTys := [] }), cs.map fun s => s.vaTys.map fun | .pointer _ => true | _ => false)
+    (ds, cs.map ({ · with vaTys := [], va := false }),
+      cs.map fun s => (s.va, s.vaTys.map fun | .pointer _ => true | _ => false))
 
 -- A variadic one's: the declaration marks its named parameters, the call
 -- its arguments too, a pointer to a function passed through `...` among
@@ -2325,14 +2371,21 @@ def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × Li
 -- a pointer (`Sig.vaTys`, for `IR.VaEntry`).
 #guard extSigsVa "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
   some ([{ params := [.ptr], ret := some .ptr, fnParams := [false], fnRet := true }],
-    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }], [[true]])
+    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }], [(true, [true])])
 -- An external function's declaration and its call carry the same marks.
 #guard extSigsAny "typedef int (*FP)(void); FP pick(FP, int *); FP g(FP f, int *p) { return pick(f, p); }" "pick" "g" =
   let s : Sig := { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, false], fnRet := true }
   some ([s], [s])
--- A call through a type that is not variadic records no trailing type.
+-- A call through a type that is not variadic records no trailing type,
+-- and is not marked variadic.
 #guard extSigsVa "int pick(int, int); int g(int a) { return pick(a, a); }" "pick" "g" =
   let s : Sig := { params := [.cint, .cint], ret := some .cint, fnParams := [false, false] }
-  some ([s], [s], [[]])
+  some ([s], [s], [(false, [])])
+-- A call through a variadic prototype passing no trailing argument is
+-- marked (`Sig.va`), with no trailing type: its caller keeps the
+-- outgoing area (`Cfg.Func.callsOut`, varargs-defs 1a-ii's option (a)).
+#guard extSigsVa "int pick(int, ...); int g(int a) { return pick(a); }" "pick" "g" =
+  let s : Sig := { params := [.cint], ret := some .cint, fnParams := [false] }
+  some ([s], [s], [(true, [])])
 
 end VerifiedCC.IR.Lc.LowerTests

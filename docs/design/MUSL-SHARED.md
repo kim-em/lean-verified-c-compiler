@@ -70,11 +70,13 @@ into `LIBCC` `-lgcc -lgcc_eh`. No version script is used.
 objects (`environ`, `stdin`, `optind`, `tzname`, `__stack_chk_guard`
 and others) and the eight allocation functions (`malloc`, `calloc`,
 `realloc`, `free`, `memalign`, `posix_memalign`, `aligned_alloc`,
-`malloc_usable_size`). It is not every exported object: `in6addr_any`,
-`in6addr_loopback`, `_ns_flagdata` and `_dl_debug_addr` are defined
-dynamic objects that the list does not name, so the library's
-references to them are bound inside it. The inventory (MUSL-SH-2)
-reports the exported objects and the listed names separately.
+`malloc_usable_size`). It is not every exported object: seven defined
+dynamic objects are not listed, `in6addr_any`, `in6addr_loopback`,
+`_ns_flagdata`, `_dl_debug_addr` and `__optpos`, and the alias spellings
+`_environ` and `___environ` of the listed `__environ`, so the library's
+references to them are bound inside it. The inventory
+(`scripts/musl_shared_inventory.py`, MUSL-SH-2) reports the exported
+objects and the listed names separately.
 `configure`'s comment (`:610–614`) gives the reason for the list:
 public data must stay interposable for copy relocations, everything
 else is bound at link time, and the list is used rather than
@@ -836,20 +838,34 @@ musl never unloads a library (section 2), so the `.lib` statement's
 
 Specification (`VerifiedCCSpec`):
 
-* **T-S1. Interposition in a library link** (`VerifiedCCSpec/C/LinkAttrs.lean`).
+* **T-S1. Interposition across images** (`VerifiedCCSpec/C/LinkImages.lean`).
   `LinkEnv.overrides` lets the environment's definition prevail over a
   weak one only. Under `--dynamic-list` the program's `calloc`, `free` or
   `aligned_alloc` prevails over `libc.so`'s strong one (the stock
   `malloc` is itself weak, `weak_alias(default_malloc, malloc)`), and
-  `libc.so`'s own calls reach it. The change: a library link carries
-  its preemptible set (the dynamic list's names); the library's own
-  definition of a preemptible name is kept, and each reference to the
-  name is a separately selected edge, which the environment's definition
-  can take whatever the library definition's strength (a call of it from
-  the units is then a call out). The retained definition stays reachable
-  where musl reaches it: `dlsym` on `libc.so`'s handle and the
-  library's local aliases. Together with exported aliases of the same
-  entity for I3. Its tests cover a weak and a strong library definition.
+  `libc.so`'s own calls reach it. The change (ledger 195, SQ3 (a), with
+  the restriction ruled for the joint theorem): the units of all images
+  are resolved together in lookup order, after each definition that an
+  earlier image's definition of the same name beats is demoted to weak
+  (`Linked.demoteLosers`). The admission (`Linked.ImagesOK`) requires
+  that the units come in lookup order (each image's in its static link's
+  input order, for weak ties); that such a name be exported by every
+  image defining it, with default visibility and no common entry; that a
+  losing image have at most one strong definition of it; that a
+  reference to a name some unit defines, but no unit of its own image,
+  come from a default-visibility declaration and go to exporting images;
+  that no losing alias target exist; that a name the environment
+  overrides be defined by the units of at most one image; and that a
+  unit's definition of a name a foreign object of an image defines be in
+  that image. The resolution's own admission (`ResolveOK`) and `WF`
+  still apply. The binding is the one after the loader's final
+  relocations; the bootstrap state is T-S3's. Only relocations bind to
+  the winner. The joint theorem is to add, as premises: that the real
+  images' check establish the machine fact that a losing image binds none
+  of its references to the name inside itself; and that the run make no
+  lookup that is not a relocation (`dlsym` other than with
+  `RTLD_DEFAULT`, the `dlopen` family). A program outside this is
+  refused.
   The motivating test, `regression/flockfile-list`, defines `malloc`,
   `calloc`, `realloc`, `free` and `aligned_alloc` so that `tmpfile`'s
   `FILE` is allocated by its bump allocator and freed through its
@@ -1107,6 +1123,60 @@ several PRs).
    outputs, the launch mode, the working directory, the search paths
    and the link-map command), with a stock control, so that the checks
    of 5.1 and I11 to I14 can cite it. Depends on MUSL-3's manifest.
+   Its first part, `scripts/musl_shared_inventory.py`, reports the
+   link's objects (the link map's inputs with `--map`, else every `.lo`
+   under `obj/`, `objects_from` saying which), the `libgcc.a` members,
+   the image, the dynamic list against the exports and the loader's
+   outgoing references, and makes the pre-handoff binding check of the
+   PIE ruling (2026-12-22). That ruling's profile has no copy
+   relocations: its executable link check, still to be written, is to
+   refuse an `R_X86_64_COPY`, in a PIE too, since GCC and GNU ld can emit
+   one there (docs/design/CODE-MODELS.md); the current executable check
+   (VerifiedCC/Target/Elf.lean) admits one. The check walks a conservative
+   relocation closure from the loader's objects over the link's `.lo`
+   inputs (a relocation through a local or section symbol followed to its
+   own section, any other followed to every `.lo` definition of the name
+   it names, the runtime paths' included; 293 code symbols in the stock
+   build). The selected `libgcc.a` members are listed, not walked. It
+   fails on any relocation in the closure through a non-local symbol of a
+   listed name that the link's objects do not define only as objects:
+   such a relocation is a candidate slot. When the image makes it a
+   preemptible slot of a function, its binding changes between the
+   loader's symbolic relocation of `libc.so` in stage 2 and its final
+   symbolic relocation in stage 3 (stage 1 does the relative ones) if the
+   stage-3 winner under T-L1's lookup is an earlier image's definition. The stock build has no candidate of that
+   kind. It has data candidates of the listed `__environ` (the loader's
+   own store in `__dls3`, and `getenv`'s read), whose binding can change
+   only when an image other than `libc.so` has an eligible definition of
+   `__environ` under T-L1 (which excludes a canonical undefined symbol
+   with a nonzero value). The script
+   emits such names (`data_symbols`). By the coordinator's ruling of
+   2026-12-22, the future joint link's admission consumes them: it will
+   refuse a program in which an image other than `libc.so` defines one,
+   so a program that defines its own `__environ` is refused, a
+   completeness limit. It also emits `pre_handoff.loader_data_objects`,
+   a conservative list of candidates: each name that a relocation in a
+   loader object's sections names through a non-local symbol, that no
+   loader object defines (common requests included), and that the other
+   objects define only as objects (`STT_OBJECT` or common). On the pinned
+   build it is `__aligned_alloc_replaced`, `__default_stacksize`,
+   `__environ`, `__hwcap`, `__libc`, `__libc_version`,
+   `__malloc_replaced`, `__sysinfo`; `__libc_version` is `const` and only
+   read, and the environment's writes stay subject to the const rule
+   (C17 6.7.3p6). In the joint theorem's admitted runs (the startup
+   scope only, no `dlopen`; run-time loading writes `__libc` after the
+   handoff and is modelled separately, section 5.3) the environment may
+   write the listed objects before the handoff and not after (ruling of
+   2026-12-22 on ledger 195's T a, (b)). musl's bootstrap interleaves
+   those writes with its calls into checked code: the loader's `calloc`
+   is the hidden `__libc_calloc` (`src/malloc/libc_calloc.c`, a second
+   build of `calloc.c`), which, when the allocation succeeds, reads
+   `__malloc_replaced` during `load_deps`; the loader stores 1 to it later
+   only when lookup finds a replacement `malloc` (dynlink.c:2054). An
+   initial value chosen at the start would show the final flag too early
+   on the interposed run. The second part, with the reference runs, records
+   the link options, the loader's incoming boundary, the runs' data and
+   the stage-wise writes.
 3. **MUSL-SH-3 (M, TRUSTED): musl's loader facts** (T-L1) and the
    interpreter path (I11) in `Elf.lean`, with the run harness's
    content-hash and launch-mode checks. Goes to Kim.

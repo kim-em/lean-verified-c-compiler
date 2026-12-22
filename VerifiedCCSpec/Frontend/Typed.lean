@@ -118,11 +118,12 @@ def isInt (e : Expr) (vol : Bool := false) : Bool := tyOf e vol == some (.int .i
 
 /-- `e` has a slice pointer type to an object (to a slice type, or to a
 structure or union) or to `void`, not to a function (C17 6.3.2.3p1 keeps
-the two apart): pointer arithmetic, relational comparisons, and the
-pointer-to-pointer and pointer/integer conversions are of object pointers
-only (fn-ptr F3a). A null pointer constant converted to a function
-pointer, and a function pointer converted to `_Bool`, have their own
-rules (C17 6.3.2.3p3, 6.3.1.2p1). -/
+the two apart): pointer arithmetic, relational
+comparisons and the conversions to object pointers and integers are of
+object pointers only (fn-ptr F3a; a conversion between two function
+pointers is `isFnPtrE`'s arm, fn-ptr F3b-i). A null pointer constant
+converted to a function pointer, and a function pointer converted to
+`_Bool`, have their own rules (C17 6.3.2.3p3, 6.3.1.2p1). -/
 def isPtr (e : Expr) (vol : Bool := false) : Bool :=
   match tyOf e vol with
   | some (.ptr (.fn _ _)) => false
@@ -219,25 +220,26 @@ def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
   (toCompute == .usualArith || toCompute == .intPromotion) && fromCompute == .assign
 
 /-- A parameter or result type of a function the slice has: a slice
-type holding no pointer to a function (`Slice.checkSigTy`; those are
-fn-ptr F3b's). -/
+type (`Slice.checkTy`; a pointer to a function included, since fn-ptr
+F3b-i, whose value crosses the ABI boundary marked, `Sig.fnParams`,
+`Sig.fnRet`). -/
 def sigTyOk (q : QualType) (vol : Bool := false) : Bool :=
-  ((match vol with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)).isSome && !Slice.CType.fnPtrHeld q.ty
+  ((match vol with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)).isSome
 
 /-- A function type of `Typed`: not variadic and prototyped, its
 parameters and result slice types (or `void`; floating ones too with
 `floats`). A call is typed at `Slice.callType` (for a variadic type, its
 parameters followed by the trailing arguments' types, not variadic), so
 this, with `argList`, checks a variadic call's trailing argument types
-at the flag (`node'`); and a definition is typed at the type it is
-entered at (`func`, `Slice.defType`: its own type, or, for one without
-a prototype, its result and declared parameter types), so a variadic
-definition fails it. `Slice` checks more:
+at the flag (`node'`); and a definition is typed at the named-parameter
+type (`Slice.namedType`) of the type it is entered at (`func`,
+`Slice.defType`: its own type, or, for one without a prototype, its
+result and declared parameter types), so a variadic definition is typed
+at its named parameters. `Slice` checks more:
 `Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
 admits a floating trailing argument only as a `double` with the flag
 (`Slice.checkVaArgTy`) and bounds the
-argument count (as `callArity` here), and `Slice.checkFunction` refuses
-variadic definitions with their own message. `Slice.callType` always
+argument count (as `callArity` here). `Slice.callType` always
 has a prototype, even for a call through a type without one (whose
 `callType` lists the arguments' promoted types), so the lowered call's
 signature is always a prototype's; a call through a source type without
@@ -248,9 +250,10 @@ an external call, with its source type prototyped, C's check of it against the e
 definition gives every lowered declaration the call's signature, or, for a
 variadic declaration, a signature whose parameters are a prefix of the
 call's and whose result is the call's
-(`Proof.Common.extSigOK_of_extCallOK`, `Lc.DeclSigOK`). Variadic
-definitions have a semantics (`CallStep.internalVa`) that the progress
-proofs do not cover yet. -/
+(`Proof.Common.extSigOK_of_extCallOK`, `Lc.DeclSigOK`). A variadic
+definition is entered by `C.CallStep.internalVa`, which binds its named
+parameters as `C.CallStep.internal` binds a definition's and lays out
+the rest. -/
 def funTypeOk (f : FunType) : (floats : Bool := false) → (vol : Bool := false) → Bool
   | false, vo => !f.variadic && f.prototyped && f.params.all (sigTyOk · vo) && (sigTyOk f.ret vo || isVoidTy f.ret)
   -- With `floats`, also floating parameters and results (`flt?`).
@@ -556,7 +559,9 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- To a pointer of the slice (`void *` and `const void *` included,
   -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
   -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
-  | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo && isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty)
+  -- Or between two pointers to functions (C17 6.3.2.3p8, fn-ptr F3b-i).
+  | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo &&
+      (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty)
   | .conv .pointerToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e && (qIsVPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _ _, fl, vl, vo => expr X e fl vl vo && isScalar e vo && qIsBool ty vo
@@ -608,7 +613,15 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- comma has a `void` right operand and no value.
   | .comma a b, fl, vl, vo => expr X a fl vl vo && expr X b fl vl vo &&
       (isVoidTy ty && isVoidTy b.ty || ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty)).isSome && tyOf b vo == (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty))
-  | .addrOf e, fl, vl, vo => lvalue X e fl vl vo && qIsPtr ty vo
+  -- Or of a function designator (`&f`, `&*fp`; C17 6.5.3.2p3, fn-ptr
+  -- F3b-i), to a pointer to a function of its slice type, as its decay
+  -- is. Neither arm checks the exact C type (the first takes any result
+  -- `qIsPtr` recognises, a slice object pointer or `void *`; `Slice.Ty`
+  -- forgets pointee qualifiers): the slice check and the frontend's
+  -- typing (`WellTyped`) do. With `vla`, the object arm alone.
+  | .addrOf e, fl, false, vo => lvalue X e fl false vo &&
+      (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty))
+  | .addrOf e, fl, true, vo => lvalue X e fl true vo && qIsPtr ty vo
   -- A structure assignment (`aggAssignOk`): `r` is the lvalue conversion
   -- of a designator, typed as one, not as a value.
   | .assign l r, fl, false, vo => lvalue X l fl false vo && (isScalar l vo && expr X r fl false vo && tyOf r vo == tyOf l vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo ||
@@ -710,7 +723,8 @@ def lvalue (X : Ctx) : Expr → (floats : Bool := false) → (vla : Bool := fals
   -- declaration of the unit takes (`C.Linked.resolve`).
   | .mk (.stringLit s) _ _ _, _, _, _ => (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s)
   -- A pointer to a function designates the function (C17 6.5.3.2p4),
-  -- which only decays again (`fnDesignator`).
+  -- which decays again (`fnDesignator`) or is the operand of `&` in
+  -- `&*fp`, which suppresses the decay (6.3.2.1p4, 6.5.3.2p3).
   | .mk (.deref e _) _ _ _, fl, false, vo => expr X e fl false vo && (isPtr e vo || isFnPtrE e)
   -- With `vla`, also through a pointer to a variable length array (`*p`
   -- for `int (*p)[n]`: a row of the array, `isVPtr`).
@@ -1119,7 +1133,10 @@ parameter's type at entry (`C.entryVal`), which for `_Bool` is a
 comparison with 0 that the lowered entry, which stores the argument as
 it is, would need the argument's value to be 0 or 1 for, a fact about
 C's values of type `_Bool` that the proof does not track
-(docs/C-SEMANTICS.md, *Known restrictions*). -/
+(docs/C-SEMANTICS.md, *Known restrictions*). A variadic definition has a
+prototype (an identifier list has no ellipsis, C17 6.7.6p1), which a
+frontend type need not say, so it is asked here (`Slice.checkFunction`
+refuses the rest). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
   | false, false, vo =>
@@ -1131,7 +1148,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
       (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
     b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
-    funTypeOk (Slice.defType f b) false vo &&
+    (funTypeOk (Slice.namedType (Slice.defType f b)) false vo && (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body false false vo &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
@@ -1148,7 +1165,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome || (QualType.flt? p.var.type).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
-    funTypeOk (Slice.defType f b) true vo &&
+    (funTypeOk (Slice.namedType (Slice.defType f b)) true vo && (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body true false vo &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
@@ -1175,7 +1192,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     b.params.toList.map (fun p => Slice.QualType.vmSlice? p.var.type) ==
       (Slice.defType f b).params.map Slice.QualType.vmSlice? &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
-    funTypeOkV (Slice.defType f b) fl &&
+    (funTypeOkV (Slice.namedType (Slice.defType f b)) fl && (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ bv).Nodup &&
     stmt X f.type.ret b.body fl true &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body true &&
