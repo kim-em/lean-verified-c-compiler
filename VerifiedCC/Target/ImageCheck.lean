@@ -389,7 +389,7 @@ inductive Problem where
   them, with a function symbol, every label our pieces mention with an
   address; `Open.LinkLoaded.declsFit`). Each list is filled from its
   own clauses, independently of the others: `objs` are the objects that
-  fail (a), (b) or (d), `funs` the functions that fail (c),
+  fail (a), (b), (d) or (f), `funs` the functions that fail (c),
   `unaddressed` the labels our pieces mention that have no address, (e).
   -/
   | declsFit (objs funs unaddressed : List Label)
@@ -599,7 +599,8 @@ instance : ToString Problem where
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit os fs us =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects {os}: " ++
-        "misaligned, outside one foreign data piece, not an object, or overlapping; functions " ++
+        "misaligned, outside one foreign data piece, not an object, overlapping, or, declared only as an array of unknown size, " ++
+        "with an object symbol of size 0 or not a whole number of elements; functions " ++
         s!"{fs}: with no address, outside a foreign .text piece that labels them, or not a function symbol; labels our pieces " ++
         s!"mention with no address: {us})"
     | .pieceAtZero f hi =>
@@ -2642,9 +2643,14 @@ def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     match addr l with
     | some a => decide (a % al = 0) &&
         L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
-        L.symbols.any (fun d => d.name == l && !d.func)
+        (Open.symSize L l).isSome
     | none => false) &&
-  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+  (F.incs.all fun (l, e) => F.objs.any (·.1 == l) ||
+    match Open.symSize L l, addr l with
+    | some n, some a => decide (0 < n) && decide (e ∣ n) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi))
+    | _, _ => false) &&
+  ((Open.effObjs L F).all fun (l, n) => (Open.effObjs L F).all fun (l', n') => l == l' ||
     match addr l, addr l' with
     | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
     | _, _ => true) &&
@@ -2729,9 +2735,14 @@ def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     match addr l with
     | some a => decide (a % al = 0) &&
         L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
-        L.symbols.any (fun d => d.name == l && !d.func)
+        (Open.symSize L l).isSome
     | none => false) &&
-  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+  (F.incs.all fun (l, e) => F.objs.any (·.1 == l) ||
+    match Open.symSize L l, addr l with
+    | some n, some a => decide (0 < n) && decide (e ∣ n) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi))
+    | _, _ => false) &&
+  ((Open.effObjs L F).all fun (l, n) => (Open.effObjs L F).all fun (l', n') => l == l' ||
     match addr l, addr l' with
     | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
     | _, _ => true) &&
@@ -2768,8 +2779,7 @@ by `declsFitFast_eq`; the names only say which
 objects, functions and labels fail, each clause on its own). -/
 def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := Open.addrNat L) : List Problem :=
   (if Open.objsFit L F then [] else
-    [.objsFit ((F.objs.filter fun (l, n, _) =>
-      !(L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size))).map (·.1))]) ++
+    [.objsFit ((F.objs.filter fun (l, n, _) => !((Open.symSize L l).all fun m => decide (n ≤ m))).map (·.1))]) ++
   (if declsFitFast addr L F then [] else
     let tl := Std.HashSet.ofList (textFunLabels addr L)
     let fs := Std.HashSet.ofList ((L.symbols.filter (·.func)).map (·.name))
@@ -2782,20 +2792,27 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
       match addr x.1 with
       | some a => decide (a % x.2.2 = 0) &&
           L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + x.2.1 ≤ p.hi)) &&
-          L.symbols.any (fun d => d.name == x.1 && !d.func)
+          (Open.symSize L x.1).isSome
       | none => false)
-    -- (b): apart from every other declared object.
-    let overlaps (x : Label × Nat × Nat) : Bool := F.objs.any fun y => x.1 != y.1 &&
+    -- (f): an object every unit declares `T a[];`, by its selected symbol.
+    let incBad (x : Label × Nat) : Bool := !(F.objs.any (·.1 == x.1) ||
+      match Open.symSize L x.1, addr x.1 with
+      | some n, some a => decide (0 < n) && decide (x.2 ∣ n) &&
+          L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi))
+      | _, _ => false)
+    -- (b): apart from every other object, by its effective extent.
+    let eff := Open.effObjs L F
+    let overlaps (x : Label × Nat) : Bool := eff.any fun y => x.1 != y.1 &&
       match addr x.1, addr y.1 with
-      | some a, some a' => !(decide (a + x.2.1 ≤ a') || decide (a' + y.2.1 ≤ a))
+      | some a, some a' => !(decide (a + x.2 ≤ a') || decide (a' + y.2 ≤ a))
       | _, _ => false
     -- (d): an incomplete declaration's alignment.
     let alignBad (x : Label × Nat) : Bool := !(decide (0 < x.2) &&
       match addr x.1 with
       | some a => decide (a % x.2 = 0)
       | none => false)
-    let objs := ((F.objs.filter fun x => placedBad x || overlaps x).map (·.1) ++
-      (F.objAligns.filter alignBad).map (·.1)).eraseDups
+    let objs := ((F.objs.filter placedBad).map (·.1) ++ (F.incs.filter incBad).map (·.1) ++
+      (eff.filter overlaps).map (·.1) ++ (F.objAligns.filter alignBad).map (·.1)).eraseDups
     [.declsFit objs funs unaddressed])
 
 theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {addr : Label → Option Nat} (ha : addr = Open.addrNat L)

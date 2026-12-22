@@ -292,6 +292,11 @@ def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :
 * each byte of an object of the environment (an object the units declare
   and no unit defines) is the loaded byte at its address, as an integer
   (`C.EnvBytes` allows it).
+* Every foreign object has one effective extent. If some declaration
+  gives it a size, the extent is the first declared size (all declared
+  sizes agree, `C.Linked.WF.sameSize`). Otherwise it is the size of the
+  object symbol the link selects for its label (`Link.Linked.symbols`).
+  The link check keeps declared size ≤ symbol size.
 
 The placement of the blocks that are not revealed is fixed by the initial
 state's memory, `pin` (`ImageStart`). Nothing here asks two static objects
@@ -337,7 +342,13 @@ def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked)
     ∃ l, imageLabel units s = some l ∧ Open.addrNat L l = some a) ∧
   (∀ b s blk, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
     ∀ i, i < blk.size → ∃ l a w, imageLabel units s = some l ∧ Open.addrNat L l = some a ∧
-      X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)
+      X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w) ∧
+  (∀ b s blk, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
+    ∃ l, imageLabel units s = some l ∧
+      match ((srcOf T units).objDecls s).findSome? (fun d =>
+          C.objSize (srcOf T units).target ((srcOf T units).comps d.1) d.2.type.ty) with
+      | some n => blk.size = n
+      | none => ∃ d, L.symbols.find? (·.name == l) = some d ∧ d.func = false ∧ blk.size = d.size)
 
 /-- **The image's placement of the static objects' blocks** (PR 21's
 fourth review, issue #29; ledger decision 49:d): for each static object

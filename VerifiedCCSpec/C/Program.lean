@@ -442,10 +442,10 @@ size (`incElemSize`: non-defining `int a[];`, `int m[][3];`, C17
 no complete declaration of it (C17 6.2.7p4); the object's extent is that of the definition the link resolves
 it to (`InitBlock.objUnit`, whose size is the definition's; the
 definition's type is complete, `Linked.WF.defTypes`), and its elements
-divide it (`Linked.WF.elemDiv`). An object no unit defines needs a size
-in each of its used declarations (`Linked.WF.envSized`, issue #1207): nothing ties
-the size of the environment's block of an object no declaration sizes
-to its foreign definition yet (#1107). -/
+divide it (`Linked.WF.elemDiv`). For an object no unit defines, the
+environment's block (`InitBlock.objEnv`) holds whole elements too, and
+the statements take its extent, when no declaration gives one, from the
+object symbol the link selects (issue #1207). -/
 def DeclTypeOK (T : Target) (cs : Array Composite) (t : CType) : Prop :=
   (objSize T cs t).isSome ∨ (incElemSize T cs t).isSome
 
@@ -601,13 +601,6 @@ structure Linked.WF (L : Linked) : Prop where
   elemDiv : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → ∀ d' ∈ L.objDecls s, ∀ e n,
     incElemSize L.target (L.comps d.1) d.2.type.ty = some e →
     objSize L.target (L.comps d'.1) d'.2.type.ty = some n → e ∣ n
-  /-- A used declaration of an object no unit defines has a size
-  (`objSize`): a non-defining `T a[];` that no unit defines, completed only by
-  a foreign definition, is refused (a model restriction, issue #1207:
-  nothing ties the environment's block of an object no declaration sizes
-  to its foreign definition's size yet, #1107). -/
-  envSized : ∀ s ∈ L.syms, L.objDefs s = [] → ∀ d ∈ L.objDecls s, L.DeclUsed d →
-    (objSize L.target (L.comps d.1) d.2.type.ty).isSome
   /-- A used declaration of an array of unknown length has no volatile
   part (`hasVolatile`): a non-defining `volatile uint32_t regs[];` is refused (a
   model restriction, issue #1207: the boundary's volatile ranges,
@@ -734,13 +727,19 @@ exposure and sharing (which `InitMem` constrains):
 * an object defined by a unit: of its type's size and its alignment,
   holding its initial bytes;
 * an object no unit defines: owned by the environment, of the size of
-  every declaration of it that has one (a used declaration has one,
-  `Linked.WF.envSized`), with an alignment that every declaration's divides (C11 6.7.5p7: if
+  every declaration of it that has one, with an alignment that every declaration's divides (C11 6.7.5p7: if
   one declaration has an alignment specifier, the definition has an
   equivalent one, so a declaration of `_Alignas(32) int x` in one unit
   and of `int x` in another give a block aligned to 32), holding bytes
   the environment chose (`EnvBytes`, constrained by `InitMem`), of
-  positive size (C17 6.2.6.1p2, 6.7.6.2p1: an object has nonzero size).
+  positive size (C17 6.2.6.1p2, 6.7.6.2p1: an object has nonzero size)
+  that the element size of each used declaration of an array of unknown
+  length (`incElemSize`) divides (C17 6.2.5p20). When no declaration
+  gives it a size (every unit declares it `T a[];`, issue #1207), its
+  size is otherwise free here: C17 leaves the extent to the foreign
+  definition (6.7.6.2p4, 6.2.7p2), so the C semantics does not know
+  it, and the statements' `ImageMem` fixes it to the size of the object
+  symbol the link selects for the label.
 
 An object a unit defines has kind `object true` and its writability
 comes from the declared type (`Block.ConstAt` of `Block.ty`: C17
@@ -756,8 +755,10 @@ C17 6.2.7p2, 6.7.3p10). The block's
 declared type (`Block.ty`) is the definition's type, with its unit's
 tables; for an object no unit defines, the type of one of its
 declarations of complete type (one `typedSize` sizes, so an array of a
-complete enumerated type is complete, 6.7.2.2p4; a used declaration is
-one, `Linked.WF.envSized`; 6.2.7p2: they are compatible); a function's
+complete enumerated type is complete, 6.7.2.2p4; 6.2.7p2: they are
+compatible), or, when no declaration gives it a size, of one of its used
+declarations of an array of unknown length (whose elements are those
+that fit in the block, `Sub.famElem`); a function's
 block has none (`untyped`). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
@@ -771,10 +772,14 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       blk.ty = L.declTy u g.type → InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
       (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
+      (∀ d ∈ L.objDecls s, L.DeclUsed d → ∀ e, incElemSize L.target (L.comps d.1) d.2.type.ty = some e →
+        e ∣ blk.size) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
       blk.kind = .object ((L.objDecls s).any fun d => !constObj d.2.type) → blk.owner = .env → 0 < blk.size →
       (∃ d ∈ L.objDecls s, blk.ty = L.declTy d.1 d.2.type ∧
-        (typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome) →
+        ((typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome ∨
+          (L.DeclUsed d ∧ (incElemSize L.target (L.comps d.1) d.2.type.ty).isSome ∧
+            ∀ d' ∈ L.objDecls s, objSize L.target (L.comps d'.1) d'.2.type.ty = none))) →
       InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the

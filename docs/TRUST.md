@@ -2147,8 +2147,8 @@ assumes of the other code in the process:
   foreign object symbol at
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
-  non-`.text` piece, disjoint from the declared extents of the other
-  `F.objs` objects. `F.objAligns`
+  non-`.text` piece, disjoint from the extents of the other
+  environment objects (`Open.effObjs`, below). `F.objAligns`
   has an entry for each unit whose merged declaration of such a used,
   undefined symbol (its `GlobalVar`: `extern int a[]; extern int a[4];`
   in one unit is one sized declaration) has no size there (`C.objSize`
@@ -2156,26 +2156,32 @@ assumes of the other code in the process:
   structure or union type incomplete in that unit, C17 6.2.5p22, or a
   complete type the model gives no size, such as an enumerated type), whether or not that unit uses it and
   whether or not another unit's declaration gives the symbol a size,
-  and `declsFit` (d) checks each one's alignment. Such an entry's
-  declaration is unused in its unit: a used declaration of an object no
-  C unit defines has a size (`C.Linked.WF.envSized`, `C.DeclTypeOK`), so
-  every such object our units declare and use is in `F.objs`, and its
-  block's size (`C.InitBlock.objEnv`) is that size. A used `extern int
-  a[];` (an array of unknown size of elements of positive size, `C.incElemSize`) is
-  admitted when one of our C units defines `a`: its block is the
-  definition's (`C.InitBlock.objUnit`), of the definition's complete
-  type (C17 6.7.6.2p4, 6.2.7p2; #1207). **The semantics has no object of
-  incomplete array type that no C unit defines**, a model restriction
-  (`C.Linked.WF.envSized`; #1107, #1207): the environment's block of an
-  `extern int a[];` that no declaration completes would have no bound,
-  since `Main.ImageMem` ties a block's bytes and address to the image
-  but not its size, and a startup memory with a block shorter than the
-  foreign definition would be an `ImageStart` the statements may choose,
-  from which a defined `a[1]` is undefined. Admitting such objects first
-  requires tying that block's size to the image's symbol size in
-  `ImageMem`, a change to VerifiedCCSpec/Correctness.lean, with the
-  matching fit in `Open.LinkLoaded` (#1207's PR 2, decision 193;
-  linker-defined arrays, #1221). Every
+  and `declsFit` (d) checks each one's alignment. A used declaration
+  of an object no C unit defines has a size or is an array of unknown
+  length of elements of positive size (`C.DeclTypeOK`, `C.incElemSize`),
+  and `F.incs` has an entry for each of the latter, with its element
+  size. The object's block (`C.InitBlock.objEnv`) is positive and a
+  multiple of each such element size; its size is a declaration's when
+  one gives it a size (the object is then in `F.objs`), and otherwise
+  free in the C semantics (C17 leaves the extent to the definition,
+  6.7.6.2p4, 6.2.7p2), fixed by `Main.ImageMem` to the size of the
+  object symbol the link selects for its label (`Open.symSize`, the
+  one row `Link.Linked.symbols` has for the name). What this admits
+  (#1207's PR 2, decision 193; the link check refused both before,
+  `C.Linked.WF.envSized`, now removed) is exactly: a used `extern T
+  a[];` of an object no C unit defines beside another unit's
+  declaration that gives it a size, and a used `extern T a[];` of an
+  object no C unit defines and no declaration sizes, when the selected
+  symbol for its label is an object symbol whose size is positive and a
+  multiple of the element size of each used declaration, at an address
+  in a foreign piece that is not `.text`, with that extent inside the
+  piece (`declsFit` (f)). Such an object's extent (`Open.effObjs`) is
+  then disjoint from the other environment objects' (`declsFit` (b))
+  and from the volatile objects' (`volsFit`). An image with no symbol
+  for it, a function's symbol, a symbol of size 0 (a hand-written
+  definition with no `.size`) or of a size of no whole number of
+  elements is refused, which is sound but incomplete
+  (linker-defined arrays, #1221). Every
   declared foreign function (`F.extNames`) and every external has an
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`
