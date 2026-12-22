@@ -64,7 +64,7 @@ def CodeHead : St → Prop
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-/-- A list of statements starting with an instruction or an `ite`. -/
+/-- A list of statements starting with a non-volatile instruction or an `ite`. -/
 def HeadOf : List St → Prop
   | s :: _ => CodeHead s
   | [] => False

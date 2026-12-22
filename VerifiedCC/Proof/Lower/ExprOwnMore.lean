@@ -27,7 +27,8 @@ matches its own code) and `own_headOK`: at either flag, every head
 matched by `OwnAt` (a member designator's address is `OwnLAt`'s,
 `ownL_step`) other than a combined redex (`CombinedHead`, whose load enters the mid-stage,
 `MidHAt`) and `__builtin_trap()` (whose `trap` statement
-`exprCode_step` takes apart, `RStar.trap`) has `HeadOKAt`; the floating
+`exprCode_step` takes apart, `RStar.trap`) and a volatile access (`hvl`, whose
+`vload`/`vstore` takes a labelled step, `Lc.Step.vol`, or fails, `Lc.Step.volUB`) has `HeadOKAt`; the floating
 heads are `ExprFlt.lean`'s.
 
 Owner: lane A (`Lower.correct`).
@@ -419,7 +420,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | fcompound hl hr h₁ h₂ hb hal hk ho hy hz => simpa using MRAt.fcompound hl hr (.inl rfl) h₁ h₂ hb hal hk ho hy hz
   | fincDec hl h₁ h₂ hal hk => simpa using MRAt.fincDec hl h₁ h₂ hal hk
 
-/-! ### Every `OwnAt` head but a combined redex and `__builtin_trap()` -/
+/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()` and a volatile access -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
 forms, floating ones included): their load enters the mid-stage
