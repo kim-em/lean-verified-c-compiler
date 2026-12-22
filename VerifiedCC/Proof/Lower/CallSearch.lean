@@ -84,7 +84,8 @@ theorem slice_not_fun {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? 
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [QualType.ty]
 
-/-- At the flag too. -/
+/-- `abiTyR_sliceAt` lifted through the floats flag `fl`, the slice
+premise still at the flag `vol`. -/
 theorem abiTyRAt_of_slice {fl vo : Bool} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
     AbiTyRAt fl Target.x86_64_linux q.ty (sty τ) := by
   have h0 := abiTyR_sliceAt h

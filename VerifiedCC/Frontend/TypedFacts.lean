@@ -125,8 +125,8 @@ theorem TypedAt.funcs {fl : Bool} (h : TypedAt fl p) : ∀ f ∈ p.functions.toL
 /-- **A variadic definition `Typed.func` accepts has a prototype** (C17
 6.7.6p1: a function declarator with an identifier list has no ellipsis;
 `Typed.func` asks it). -/
-theorem Typed.func_variadicProto {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func T p d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
+theorem Typed.func_variadicProto {fl vo : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body fl false vo = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
   cases hp : d.type.prototyped
   · cases fl <;> simp [Typed.func, hv, hp] at h
   · rfl
