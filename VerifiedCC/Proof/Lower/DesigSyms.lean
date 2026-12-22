@@ -16,7 +16,8 @@ block with a volatile bit is a symbol's, of a declared type whose size
 (`ObjType.size`) is at least the block's (c-2a-ii settled item 30,
 option (B)). It is memory-level: kept backward along each step that
 adds only blocks with no volatile bit (`NVBack`, `VolSyms.back`), and
-set up by the startup memory (`volSyms_init`).
+set up by the startup memory (`volSyms_init`, for a link that retains
+nothing, `Linked.retained`).
 
 At startup, an object a unit defines has a block of its definition's
 size (`InitBlock.objUnit`). An object no unit defines has the type of
@@ -128,7 +129,8 @@ theorem _root_.VerifiedCC.C.Linked.WF.used_sized_of_volatile' {L : C.Linked} {s 
 
 open VolFree in
 /-- **`VolSyms` at startup**, for units each of which `Admit`s and that
-link (`Linked.WF`), from a valid startup memory (`InitMem`). A
+link (`Linked.WF`) and retain nothing (`Linked.retained`, as `srcOf`),
+from a valid startup memory (`InitMem`). A
 function's block, the environment's own storage and a string literal's
 block have no volatile bit; a unit's object's block is of its
 definition's size; an object no unit defines is sized by a used

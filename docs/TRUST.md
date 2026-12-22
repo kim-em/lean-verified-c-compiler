@@ -956,8 +956,10 @@ alignment specifiers across units). The premises:
   section order, all below `2 ^ 47` (`Link.Linked.wfErrors`' `layout`
   and `tooHigh`). `Apart p q` reads `p` as the piece earlier in the
   link's list, which the linker's stable sort places first at equal
-  bases, so it implies what the `layout` check asks (which compares
-  section ranks only within one loaded object, `Piece.image`).
+  bases (so input order breaks ties between equal bases), so it implies
+  what the `layout` check asks (which compares the section ranks of
+  adjacent pieces of one loaded object, equal `Piece.image`; that each
+  object's pieces form one run is `Linked.imageErrors`, in `LinkLoaded`).
 - `ForeignFor`, one field per check of `Link.linkWith` on foreign code
   (or several for one, as for `duplicateLabel`), each named in its
   docstring, and two (`providerFits`, `providersApart`) for what the

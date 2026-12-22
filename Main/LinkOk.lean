@@ -1157,7 +1157,9 @@ theorem dups_nil {ls : List Label} (h : ls.Nodup) :
 
 
 /-- An address of a label directive of size zero in a `.data` or `.bss`
-piece is past every `.rodata` piece. -/
+piece is past every `.rodata` piece, in a link whose pieces are in the
+`Sep` order across loaded objects (which `wfErrors` alone does not give:
+one object's `.data` may lie below another's `.rodata`). -/
 theorem after_of_piece {L : Link.Linked} (hwf : L.wfErrors = []) (hSA : L.pieces.Pairwise Sep)
     {q : Link.Piece} (hq : q ∈ L.pieces)
     (hqk : q.kind = .data ∨ q.kind = .bss) {l : Label} (hdq : (⟨.label l, 0⟩ : Link.SDir) ∈ q.dirs) {a : Int64}
