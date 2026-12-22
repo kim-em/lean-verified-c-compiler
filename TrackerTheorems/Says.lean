@@ -240,8 +240,8 @@ theorem flatten_map_singleton (s : List Char) : (s.map ([·])).flatten = s := by
 
 theorem CSpecOf.mono {units : List LeanCFrontend.Ast.Program} {W : World} {P Q : Beh Event → Prop}
     (hPQ : ∀ b, P b → Q b) (h : CSpecOf units W P) : CSpecOf units W Q :=
-  fun os ho => (h os ho).imp id fun h => h.imp id fun h => h.imp id fun h A c₀ syms hi hs =>
-    (h A c₀ syms hi hs).imp id fun h => h.imp id fun hb b hbs => hPQ b (hb b hbs)
+  fun os ho => (h os ho).imp id fun h => h.imp id fun h => h.imp id fun h A c₀ syms hi hs hh =>
+    (h A c₀ syms hi hs hh).imp id fun h => h.imp id fun hb b hbs => hPQ b (hb b hbs)
 
 theorem MachineSpecOf.mono {units : List LeanCFrontend.Ast.Program} {W : World} {P Q : Beh Event → Prop}
     (hPQ : ∀ b, P b → Q b) (h : MachineSpecOf units W P) : MachineSpecOf units W Q := by

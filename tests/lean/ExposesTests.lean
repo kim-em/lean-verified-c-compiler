@@ -1,0 +1,352 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Statements
+import TrackerTheorems.Fib.Program
+import TrackerTheorems.Hanoi.Program
+import TrackerTheorems.Rgb.Program
+import TrackerTheorems.Ptrdiff.Program
+import VerifiedCC.C.SemTests
+
+/-!
+# Tests of the exposure reservation (docs/design/TRACKER-THEOREMS.md, section 3.5)
+
+`TrackerTheorems/Exposes.lean`, `envOf`'s caller selection
+(`TrackerTheorems/Common.lean`) and `Headroom`
+(`TrackerTheorems/Statements.lean`). Fixtures:
+
+* **selection by exposure, not by `W.libc`**: an arena-like unit (a
+  private static array converted to an integer, `putchar` its only
+  library call) and a fib-like one (only `putchar(int)`, and a pointer
+  passed to a function the unit defines) have the same world `{}`; only
+  the arena-like one exposes (`arena_exposes`, `fibLike_not_exposes`), so
+  only its caller is `noEntryAlloc (hostedTopAt …)` (`arena_caller`,
+  `fibLike_caller`). A hello-like unit (a string literal passed to
+  `printf`) and a times-like one (a local array passed to `printf`) expose
+  too (`hello_exposes`, `times_exposes`);
+* **the restrictions compose**: a fizzbuzz-like unit (a string literal's
+  address passed to `fputs` with `stdout`), in a world with `fputs`, gets
+  `noEntryAlloc (hostedTopS …)` (`fizz_caller`), which refuses both an
+  allocation and a write to `stdout` at the entry (`fizz_alloc_refused`,
+  `fizz_stdout_refused`); the same unit in a world without `fputs` (its
+  `stdout` restriction alone off) gets `noEntryAlloc (hostedTopAt …)`
+  (`fizz_noFputs_caller`), and a non-exposing unit in a world with `fputs`
+  `hostedTopS` alone (`fibLike_fputs_caller`);
+* **the published rows that expose nothing are not selected**: fib,
+  hanoi, rgb and ptrdiff (`fib_not_exposes` …), so their statements are as
+  before;
+* **`Headroom`'s two clauses each matter**: a memory whose one revealed
+  block covers the address space but the first byte has no window
+  (`headroom_revealed_refused`: without the window clause it would), and a
+  memory whose one unrevealed block of nearly `2 ^ 47` bytes has a
+  consistent placement above the bound that leaves a window, but no
+  bounded one that does (`headroom_unbounded_refused`: without the bound
+  clause it would); a small memory has it (`headroom_small`);
+* **the window is positive and aligned**: a revealed block covering
+  `[startStride, 2 ^ 47)` leaves only the window at 0
+  (`headroom_zero_refused`), and two revealed blocks `[1, startStride + 1)`
+  and `[2 * startStride + 1, 2 ^ 47)` leave a gap of `startStride` bytes
+  that no aligned window fits (`headroom_misaligned_refused`);
+* **two units**: a call resolves in the calling unit, so an external
+  `putstr` is not another unit's `static putstr` (`putstr_exposes`), and a
+  call through a pointer object has no known callee
+  (`send_exposes`); a unit that defines `putstr` and calls it is not
+  selected (`putstr_defined_not_exposes`), nor one whose external
+  `putstr` another unit defines with external linkage
+  (`putstr_other_unit_not_exposes`).
+-/
+
+namespace TrackerTheorems.ExposesTests
+
+open VerifiedCC VerifiedCC.C LeanCFrontend LeanCFrontend.Ast TrackerTheorems.Common
+open VerifiedCC.C.SemTests (intTy ex T blk0 mem1 consistent_one)
+
+def charTy : QualType := .mk (.int .char) {} none
+def charPtr : QualType := .mk (.pointer charTy) {} none
+def ulongTy : QualType := .mk (.int .ulong) {} none
+def arrTy : QualType := .mk (.array (.mk (.int .ulong) {} none) (.fixed 512)) {} none
+
+def e (n : ExprNode) (t : QualType) : Ast.Expr := .mk n t .rvalue default
+
+def fnTy (ps : List QualType) (v : Bool := false) : FunType := .mk intTy ps v true
+
+def fdecl (n : String) (t : FunType) (b : Option FunctionBody) (l : Linkage := .external) : FunctionDecl :=
+  { name := n, symbol := n, type := t, linkage := l, definition := if b.isSome then .external else .none,
+    isInline := false, noreturn := false, body := b, loc := default }
+
+/-- The function designator `s` of type `t`, decayed to a pointer
+(C17 6.3.2.1p4), as the frontend gives a direct call's callee. -/
+def fnRef (s : String) (t : FunType) : Ast.Expr :=
+  e (.conv .functionDecay (.mk (.var (.global s)) (.mk (.function t) {} none) .lvalue default) false false [])
+    (.mk (.pointer (.mk (.function t) {} none)) {} none)
+
+def body (ss : List Stmt) : FunctionBody := { params := #[], locals := #[], body := .block #[] ss.toArray }
+
+def unitOf (fs : List FunctionDecl) : Ast.Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := fs.toArray
+
+def link (u : Ast.Program) : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [u] }
+
+def link2 (u v : Ast.Program) : Linked :=
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [u, v] }
+
+/-- `putchar(65);` -/
+def putcharCall : Stmt :=
+  .expr (e (.call (fnRef "putchar" (fnTy [intTy])) #[e (.intConst 65) intTy] (fnTy [intTy]) false) intTy)
+
+/-- arena-like: `(uintptr_t)arena_words; putchar(65);` -/
+def arenaUnit : Ast.Program :=
+  unitOf [fdecl "putchar" (fnTy [intTy]) none,
+    fdecl "main" (fnTy []) (some (body [
+      .expr (e (.conv .pointerToInt
+        (e (.conv .arrayDecay (.mk (.var (.global "arena_words")) arrTy .lvalue default) false false [])
+          (.mk (.pointer ulongTy) {} none)) true false []) ulongTy),
+      putcharCall]))]
+
+/-- fib-like: `f(p); putchar(65);` with `f` defined in the unit. -/
+def fibLikeUnit : Ast.Program :=
+  unitOf [fdecl "putchar" (fnTy [intTy]) none,
+    fdecl "f" (fnTy [charPtr]) (some (body [])),
+    fdecl "main" (fnTy []) (some (body [
+      .expr (e (.call (fnRef "f" (fnTy [charPtr])) #[e (.var (.local "p")) charPtr] (fnTy [charPtr]) false) intTy),
+      putcharCall]))]
+
+/-- `"..."` decayed to `char *`. -/
+def litArg : Ast.Expr := e (.conv .arrayDecay (.mk (.stringLit "s0") charTy .lvalue default) false false []) charPtr
+
+/-- hello-like: `printf("...");` -/
+def helloUnit : Ast.Program :=
+  unitOf [fdecl "printf" (fnTy [charPtr] true) none,
+    fdecl "main" (fnTy []) (some (body [
+      .expr (e (.call (fnRef "printf" (fnTy [charPtr] true)) #[litArg] (fnTy [charPtr] true) false) intTy)]))]
+
+/-- times-like: `char row[] = …; printf(row, 1);`, the format a local
+array. -/
+def timesUnit : Ast.Program :=
+  unitOf [fdecl "printf" (fnTy [charPtr] true) none,
+    fdecl "main" (fnTy []) (some (body [
+      .expr (e (.call (fnRef "printf" (fnTy [charPtr] true))
+        #[e (.conv .arrayDecay (.mk (.var (.local "row")) charTy .lvalue default) false false []) charPtr,
+          e (.intConst 1) intTy] (fnTy [charPtr] true) false) intTy)]))]
+
+/-- fizzbuzz-like: `fputs("...", stdout); putchar(65);` -/
+def fizzUnit : Ast.Program :=
+  unitOf [fdecl "putchar" (fnTy [intTy]) none, fdecl "fputs" (fnTy [charPtr, charPtr]) none,
+    fdecl "main" (fnTy []) (some (body [
+      .expr (e (.call (fnRef "fputs" (fnTy [charPtr, charPtr])) #[litArg, e (.var (.global "stdout")) charPtr]
+        (fnTy [charPtr, charPtr]) false) intTy),
+      putcharCall]))]
+
+/-- `putstr("...");` in unit 0, which declares `putstr` with external
+linkage and does not define it, beside a unit that defines a `static`
+function of the same name: the call is to the library's `putstr`, not
+to the other unit's. -/
+def putstrUnit : Ast.Program :=
+  unitOf [fdecl "putstr" (fnTy [charPtr]) none,
+    fdecl "main" (fnTy []) (some (body [
+      .expr (e (.call (fnRef "putstr" (fnTy [charPtr])) #[litArg] (fnTy [charPtr]) false) intTy)]))]
+
+def staticPutstrUnit : Ast.Program :=
+  unitOf [fdecl "putstr" (fnTy [charPtr]) (some (body [])) .internal]
+
+/-- `send("...");` through the file-scope pointer object `send` (its
+lvalue conversion, not a function designator), beside a unit that
+defines a `static` function `send`: the callee is unknown. -/
+def sendUnit : Ast.Program :=
+  unitOf [fdecl "main" (fnTy []) (some (body [
+      .expr (e (.call (e (.conv .lvalue (.mk (.var (.global "send"))
+          (.mk (.pointer (.mk (.function (fnTy [charPtr])) {} none)) {} none) .lvalue default) false false [])
+          (.mk (.pointer (.mk (.function (fnTy [charPtr])) {} none)) {} none))
+        #[litArg] (fnTy [charPtr]) false) intTy)]))]
+
+def staticSendUnit : Ast.Program :=
+  unitOf [fdecl "send" (fnTy [charPtr]) (some (body [])) .internal]
+
+/-! ### Selection -/
+
+theorem arena_exposes : Exposes (link arenaUnit) = true := by decide
+theorem fibLike_not_exposes : Exposes (link fibLikeUnit) = false := by decide
+theorem hello_exposes : Exposes (link helloUnit) = true := by decide
+theorem fizz_exposes : Exposes (link fizzUnit) = true := by decide
+theorem times_exposes : Exposes (link timesUnit) = true := by decide
+
+/-- A call resolves in the calling unit: another unit's `static`
+function of the same name does not make the call a defined one. -/
+theorem putstr_exposes : Exposes (link2 putstrUnit staticPutstrUnit) = true := by decide
+
+/-- A call through a pointer object is to an unknown callee, whatever
+function a unit defines under the object's name. -/
+theorem send_exposes : Exposes (link2 sendUnit staticSendUnit) = true := by decide
+
+/-- A call resolves across units too: unit 0's external `putstr` is
+unit 1's external definition, so the call is not selected (C17 6.2.2p2). -/
+theorem putstr_other_unit_not_exposes :
+    Exposes (link2 putstrUnit (unitOf [fdecl "putstr" (fnTy [charPtr]) (some (body []))])) = false := by
+  decide
+
+/-- The unit defining the function itself, the call is not selected. -/
+theorem putstr_defined_not_exposes :
+    Exposes (link (unitOf [fdecl "putstr" (fnTy [charPtr]) (some (body [])),
+      fdecl "main" (fnTy []) (some (body [
+        .expr (e (.call (fnRef "putstr" (fnTy [charPtr])) #[litArg] (fnTy [charPtr]) false) intTy)]))])) = false := by
+  decide
+
+def wFizz : World := { libc := [.putchar, .fputs] }
+
+theorem arena_caller (syms : String → Nat) (A : Nat → Prop) :
+    (envOf {} (link arenaUnit) syms A).topLevel = Libc.noEntryAlloc (Libc.hostedTopAt (syms "main")) := by
+  simp [envOf, arena_exposes]
+
+theorem fibLike_caller (syms : String → Nat) (A : Nat → Prop) :
+    (envOf {} (link fibLikeUnit) syms A).topLevel = Libc.hostedTopAt (syms "main") := by
+  simp [envOf, fibLike_not_exposes]
+
+theorem fizz_caller (syms : String → Nat) (A : Nat → Prop) :
+    (envOf wFizz (link fizzUnit) syms A).topLevel =
+      Libc.noEntryAlloc (Libc.hostedTopS (syms "main") (syms "stdout")) := by
+  simp [envOf, wFizz, fizz_exposes]
+
+theorem fizz_noFputs_caller (syms : String → Nat) (A : Nat → Prop) :
+    (envOf { libc := [.putchar] } (link fizzUnit) syms A).topLevel =
+      Libc.noEntryAlloc (Libc.hostedTopAt (syms "main")) := by
+  simp [envOf, fizz_exposes]
+
+theorem fibLike_fputs_caller (syms : String → Nat) (A : Nat → Prop) :
+    (envOf wFizz (link fibLikeUnit) syms A).topLevel = Libc.hostedTopS (syms "main") (syms "stdout") := by
+  simp [envOf, wFizz, fibLike_not_exposes]
+
+/-- The fizzbuzz-like world's caller refuses an allocation at the entry
+(`main` at 64, `stdout` at 200) … -/
+theorem fizz_alloc_refused (A : Nat → Prop) (V : SharedView) :
+    ¬ (envOf wFizz (link fizzUnit) (fun s => if s = "main" then 64 else 200) A).topLevel [] V V
+      (.callIn 64 [] [.alloc 4096 16] 0 0) := by
+  rw [fizz_caller]; simp [Libc.noEntryAlloc, Libc.NoAllocs]
+
+/-- … and a write to `stdout`, … -/
+theorem fizz_stdout_refused (A : Nat → Prop) (V : SharedView) :
+    ¬ (envOf wFizz (link fizzUnit) (fun s => if s = "main" then 64 else 200) A).topLevel [] V V
+      (.callIn 64 [] [.write 203 0] 0 0) := by
+  rw [fizz_caller]; simp [Libc.noEntryAlloc, Libc.hostedTopS, Libc.StdoutRange]
+
+/-- … and admits an entry that does neither. -/
+theorem fizz_ok (A : Nat → Prop) (V : SharedView) :
+    (envOf wFizz (link fizzUnit) (fun s => if s = "main" then 64 else 200) A).topLevel [] V V
+      (.callIn 64 [] [.write 300 0] 0 0) := by
+  rw [fizz_caller]
+  simp [Libc.noEntryAlloc, Libc.NoAllocs, Libc.hostedTopS, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads,
+    Libc.StdoutRange]
+
+/-- The arena-like world's caller refuses an allocation at the entry,
+which the fib-like world's, with the same record `{}`, admits. -/
+theorem arena_alloc_refused (A : Nat → Prop) (V : SharedView) :
+    ¬ (envOf {} (link arenaUnit) (fun _ => 64) A).topLevel [] V V (.callIn 64 [] [.alloc 4096 16] 0 0) ∧
+      (envOf {} (link fibLikeUnit) (fun _ => 64) A).topLevel [] V V (.callIn 64 [] [.alloc 4096 16] 0 0) := by
+  rw [arena_caller, fibLike_caller]
+  simp [Libc.noEntryAlloc, Libc.NoAllocs, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+
+/-! ### The published rows -/
+
+theorem fib_not_exposes (o : Compile.Opts) : Exposes (linkOf [Fib.program] [o]) = false :=
+  show Exposes (link Fib.program) = false by decide
+theorem hanoi_not_exposes (o : Compile.Opts) : Exposes (linkOf [Hanoi.program] [o]) = false :=
+  show Exposes (link Hanoi.program) = false by decide
+theorem rgb_not_exposes (o : Compile.Opts) : Exposes (linkOf [Rgb.program] [o]) = false :=
+  show Exposes (link Rgb.program) = false by decide
+theorem ptrdiff_not_exposes (o : Compile.Opts) : Exposes (linkOf [Ptrdiff.program] [o]) = false :=
+  show Exposes (link Ptrdiff.program) = false by decide
+
+/-! ### `Headroom` -/
+
+/-- A block of every byte but the first, revealed at 1. -/
+def bigRev : Block := blk0 .unknown (Mem.addrBound - 1) 1 (.object true) .env (some 1) true
+
+/-- The same, unrevealed. -/
+def bigUnrev : Block := blk0 .unknown (Mem.addrBound - 1) 1 (.object true) .unit none false
+
+/-- **No window beside a block that fills the address space**: the
+window clause refuses it. -/
+theorem headroom_revealed_refused : ¬ Headroom (mem1 bigRev) := by
+  rintro ⟨pl, a, hc, -, ha, -, hle, hd⟩
+  have hp := (hc.1 0 bigRev rfl).2.2.2 1 rfl
+  have h := hd 0 bigRev rfl
+  simp only [bigRev, blk0, startStride, Mem.addrBound] at h hle hp
+  omega
+
+/-- **An unrevealed block of nearly `2 ^ 47` bytes**: placed at
+`2 ^ 47` it is consistent and leaves the window at `startStride`, but
+that placement is not bounded, and a bounded one puts it at 1: the bound
+clause refuses it. -/
+theorem headroom_unbounded_refused : ¬ Headroom (mem1 bigUnrev) := by
+  rintro ⟨pl, a, hc, hb, ha, -, hle, hd⟩
+  have hpos := (hc.1 0 bigUnrev rfl).2.1
+  have hbd := hb 0 bigUnrev rfl
+  have h := hd 0 bigUnrev rfl
+  simp only [bigUnrev, blk0, startStride, Mem.addrBound] at h hle hbd
+  omega
+
+/-- Without the bound clause, it would have the window: a consistent
+placement at `2 ^ 47`. -/
+theorem bigUnrev_consistent_high : Mem.Consistent (mem1 bigUnrev) (fun _ => Mem.addrBound) ∧
+    ¬ Mem.Bounded (mem1 bigUnrev) (fun _ => Mem.addrBound) := by
+  refine ⟨⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mem1] at hc⟩, fun h => ?_⟩
+  · by_cases h : b = 0
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      refine ⟨by simp [bigUnrev, blk0, Nat.mod_one], by decide, ⟨by simp [bigUnrev, blk0], by simp [bigUnrev, blk0, Mem.addrBound],
+        by simp [bigUnrev, blk0]⟩, by simp [bigUnrev, blk0]⟩
+    · simp [mem1, h] at hb
+  · by_cases h : b = 0
+    · by_cases h' : b' = 0
+      · exact absurd (h.trans h'.symm) hne
+      · simp [mem1, h'] at hb'
+    · simp [mem1, h] at hb
+  · have := h 0 bigUnrev rfl
+    simp [bigUnrev, blk0, Mem.addrBound] at this
+
+/-- A revealed block over `[startStride, 2 ^ 47)`. -/
+def topRev : Block := blk0 .unknown (Mem.addrBound - startStride) 1 (.object true) .env (some startStride) true
+
+/-- **The window is positive**: only the window at 0 misses `topRev`. -/
+theorem headroom_zero_refused : ¬ Headroom (mem1 topRev) := by
+  rintro ⟨pl, a, hc, -, ha, hal, hle, hd⟩
+  have hp := (hc.1 0 topRev rfl).2.2.2 startStride rfl
+  have h := hd 0 topRev rfl
+  simp only [topRev, blk0, startStride, Mem.addrBound] at h hle hp hal
+  omega
+
+/-- Two blocks, revealed at `x` and `y`. -/
+def mem2 (x : Block) (y : Block) : Mem :=
+  { mem1 x with blocks := fun b => if b = 0 then some x else if b = 1 then some y else none, next := 2 }
+
+def lowRev : Block := blk0 .unknown startStride 1 (.object true) .env (some 1) true
+def highRev : Block :=
+  blk0 .unknown (Mem.addrBound - 2 * startStride - 1) 1 (.object true) .env (some (2 * startStride + 1)) true
+
+/-- **The window is aligned**: the gap `[startStride + 1,
+2 * startStride + 1)` has `startStride` bytes but holds no aligned
+window. -/
+theorem headroom_misaligned_refused : ¬ Headroom (mem2 lowRev highRev) := by
+  rintro ⟨pl, a, hc, -, ha, hal, hle, hd⟩
+  have hp₀ := (hc.1 0 lowRev rfl).2.2.2 1 rfl
+  have hp₁ := (hc.1 1 highRev rfl).2.2.2 (2 * startStride + 1) rfl
+  have h₀ := hd 0 lowRev rfl
+  have h₁ := hd 1 highRev rfl
+  simp only [lowRev, highRev, blk0, startStride, Mem.addrBound] at h₀ h₁ hle hp₀ hp₁ hal
+  omega
+
+/-- A one-block memory has it: the block at 64, the window at
+`startStride`. -/
+theorem headroom_small : Headroom (mem1 (blk0 .unknown 16 8 (.object true) .unit none false)) := by
+  refine ⟨fun _ => 64, startStride, consistent_one _ 64 (by decide) (by decide) (by decide) (by simp [blk0]),
+    fun b blk hb => ?_, by decide, by decide, by decide, fun b blk hb => ?_⟩ <;>
+  · by_cases h : b = 0
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp [blk0, startStride, Mem.addrBound]
+    · simp [mem1, h] at hb
+
+end TrackerTheorems.ExposesTests
