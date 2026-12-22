@@ -2448,18 +2448,34 @@ MUTATIONS += [
          file=TYPED,
          hunks=[('      (compoundConv c₁ c₂ && !qIsBool l.ty vo)', '      (!qIsBool l.ty vo)')],
          test=(LOWER_TESTS, "typed_compound_conv")),
-    # The flag `vol` (c-2a-iii-0): the refusals of `_Bool` read a
-    # `volatile _Bool` as `_Bool`.
-    dict(id="typed-vol-incdec-bool",
-         what="Typed: at vol := true, '++' or '--' may be on a volatile _Bool (qIsBool at the strict view)",
+    # The flag `vol`: a read-modify-write of a volatile lvalue is refused
+    # at every flag (c-2c's first flip, a completeness limit), one
+    # mutation per arm. (The c-2a-iii-0 mutations of `qIsBool`'s view in
+    # the compound and `++` arms are gone: a volatile `_Bool` lvalue is now
+    # refused there by this conjunct, whatever the view.)
+    dict(id="typed-vol-compound-rmw",
+         what="Typed: at vol := true, a compound assignment may be to a volatile lvalue (C.VolRMW, "
+              "outside the first flip)",
          file=TYPED,
-         hunks=[('== tyOf l vo && !qIsBool l.ty vo)', '== tyOf l vo && !qIsBool l.ty)')],
-         test=(LOWER_TESTS, "typed_vol_bool_rmw")),
-    dict(id="typed-vol-compound-bool",
-         what="Typed: at vol := true, a compound assignment may be to a volatile _Bool (qIsBool at the strict view)",
+         hunks=[('      (compoundConv c₁ c₂ && !qIsBool l.ty vo) && !l.ty.quals.volatile',
+                 '      (compoundConv c₁ c₂ && !qIsBool l.ty vo)')],
+         test=(LOWER_TESTS, "typed_vol_compound_refused")),
+    dict(id="typed-vol-ptrcompound-rmw",
+         what="Typed: at vol := true, p += i may be on a volatile pointer object (C.VolRMW, outside the first flip)",
          file=TYPED,
-         hunks=[('      (compoundConv c₁ c₂ && !qIsBool l.ty vo)', '      (compoundConv c₁ c₂ && !qIsBool l.ty)')],
-         test=(LOWER_TESTS, "typed_vol_bool_rmw")),
+         hunks=[('decide (0 < sz) && !l.ty.quals.volatile', 'decide (0 < sz)')],
+         test=(LOWER_TESTS, "typed_vol_ptrcompound_refused")),
+    dict(id="typed-vol-incdec-rmw",
+         what="Typed: at vol := true, '++' or '--' may be on a volatile integer lvalue (C.VolRMW, outside the first flip)",
+         file=TYPED,
+         hunks=[('== tyOf l vo && !qIsBool l.ty vo) && !l.ty.quals.volatile',
+                 '== tyOf l vo && !qIsBool l.ty vo)')],
+         test=(LOWER_TESTS, "typed_vol_incdec_refused")),
+    dict(id="typed-vol-ptrincdec-rmw",
+         what="Typed: at vol := true, '++' or '--' may be on a volatile pointer object (C.VolRMW, outside the first flip)",
+         file=TYPED,
+         hunks=[('== tyOf l vo &&\n      !l.ty.quals.volatile', '== tyOf l vo')],
+         test=(LOWER_TESTS, "typed_vol_ptrincdec_refused")),
     dict(id="typed-vol-fcompound-strict",
          what="Typed: at vol := true, a compound assignment computed in a floating type may be to a "
               "volatile integer object (no source step: Red.fcompound is nonvolatile, VolRMWRedex integer)",
