@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.DesigMem
+import VerifiedCC.C.DeclType
 import VerifiedCC.Frontend.IntKindFacts
 import VerifiedCC.Proof.CStep.Sub
 
@@ -23,7 +24,7 @@ size (`InitBlock.objUnit`). An object no unit defines has the type of
 one of its declarations that `typedSize` sizes, and the size of each one
 `objSize` sizes (`InitBlock.objEnv`); with a volatile bit, its type has
 a volatile part (D1), so has a used declaration of it (compatible,
-`Linked.WF.sameObjType`), which is sized (`used_sized_of_volatile'`),
+`Linked.WF.sameObjType`), which is sized (`used_sized_of_volatile`),
 and compatible types sized both ways have one size (`typedSize_compat`).
 -/
 
@@ -109,30 +110,13 @@ theorem typedSize_compat {L : C.Linked} {u u' : Nat} {R : Nat → Nat → Bool} 
       | (simp [objSize, scalarSize] at ho; done)
       | (simp [typedSize, layoutSize, scalarSize] at ht; done)
 
-/-- **A used declaration of a global with a volatile part is sized**
-(`objSize`), from `Linked.WF.objTypes`.
-
-The one place the startup fact (`volSyms_init`) reads how a declaration
-gets its extent; it takes the signature of #1207 PR 1's
-`Linked.WF.used_sized_of_volatile` (VerifiedCC/C/DeclType.lean), which
-replaces it when #1207 lands. The startup fact does not assume for ever
-that a declaration's size is its block's for an array of unknown size:
-once #1207 admits a used declaration `T a[];` of unknown size, such a declaration's extent
-comes from the linked definition, and `C.Linked.WF.volSized` (#1207)
-still refuses one with a volatile part, so this lemma, not
-`volSyms_init`, is what changes. -/
-theorem _root_.VerifiedCC.C.Linked.WF.used_sized_of_volatile' {L : C.Linked} {s : Sym}
-    {d : Nat × GlobalVar} (hwf : L.WF) (hs : s ∈ L.syms) (hd : d ∈ L.objDecls s) (hu : L.DeclUsed d)
-    (_hv : hasVolatile d.2.type = true) : ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n :=
-  Option.isSome_iff_exists.1 (hwf.objTypes s hs d hd hu)
-
 open VolFree in
 /-- **`VolSyms` at startup**, for units each of which `Admit`s and that
 link (`Linked.WF`), from a valid startup memory (`InitMem`). A
 function's block, the environment's own storage and a string literal's
 block have no volatile bit; a unit's object's block is of its
 definition's size; an object no unit defines is sized by a used
-declaration (`used_sized_of_volatile'`, the one lemma #1207 replaces),
+declaration (`C.Linked.WF.used_sized_of_volatile`, #1207: `volSized`),
 which has the volatile part its block's declared type has (D1,
 `compat_transfer`), and its declared type has that size
 (`typedSize_compat`). -/
@@ -172,7 +156,7 @@ theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
             ((hwf.sameObjType _ hsym d hd d₀ hd₀).2.choose_spec.2.2) h₀).1
           rw [hvd] at this; cases this
         · rfl
-      obtain ⟨n₀, hn₀⟩ := hwf.used_sized_of_volatile' hsym hd₀ hu hv₀
+      obtain ⟨n₀, hn₀⟩ := hwf.used_sized_of_volatile hsym hd₀ hu hv₀
       obtain ⟨-, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀
       rw [hsz d₀ hd₀ n₀ hn₀, typedSize_compat hR _ _ hty ht hn₀]
       exact Nat.le_refl _

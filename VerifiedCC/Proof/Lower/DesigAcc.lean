@@ -237,7 +237,7 @@ volatile part, sized in its unit** (task 1 of handoff 10): the block
 keeps the declared type of one of the symbol's declarations
 (`GlobalTys`), which has a volatile part (D1, `VolDeclOK`), so the
 unit's own compatible declaration has one (`Linked.WF.sameObjType`),
-and is sized, being used (`used_sized_of_volatile'`). -/
+and is sized, being used (`used_sized_of_volatile`). -/
 theorem global_root_vol {L : C.Linked} {a : C.Act} {m : C.Mem} {s : String} {b₀ : C.BlockId} {blk : C.Block}
     {T : QualType} {P : Program} {j k : Nat} (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m)
     (hb : L.resolve a.unit s = some b₀) (hblk : m.blocks b₀ = some blk) (hv : blk.VolatileAt j k)
@@ -276,7 +276,7 @@ theorem global_root_vol {L : C.Linked} {a : C.Act} {m : C.Mem} {s : String} {b�
           simpa [Quals.cvr] using congrArg Quals.volatile hcvr
         exact hasVolatile_of_compat hq hty' hvO
     refine ⟨hvT, ?_⟩
-    obtain ⟨n, hn⟩ := hwf.used_sized_of_volatile' hsym hd (.inr ⟨P, hP, hgs ▸ hu⟩) hvT
+    obtain ⟨n, hn⟩ := hwf.used_sized_of_volatile hsym hd (.inr ⟨P, hP, hgs ▸ hu⟩) hvT
     exact Option.isSome_iff_exists.2 ⟨n, nameSize_of_typeSize (typeSize_of_objSize hn)⟩
   · cases hb
 
