@@ -714,6 +714,15 @@ theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {
       obtain ⟨hpe, hR⟩ := ptr_facts hK hsq (srcT_va_ptr (.inl rfl) hs)
         ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_singleton_self _))) hqa hres
       simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hA hblk hv hpe hR)
+  | vaArg hr _ _ =>
+    -- `Typed` has no `va_arg` node yet (varargs PR 2-ii): vacuous.
+    subst hr
+    cases ht with
+    | op hns _ =>
+    obtain ⟨c, l, hs⟩ := hns
+    exfalso
+    rcases hs with h | h | h | h <;> cases fl <;>
+      simp [Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF, Typed.lvalue, Typed.callee, AggSrcT] at h
 
 /-- The full expressions of a statement expression at statement position
 (`SETAt`), along their redex steps. -/

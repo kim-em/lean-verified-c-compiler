@@ -3,7 +3,6 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.CStep.Placed
-import VerifiedCC.Proof.Lower.SimCtl
 
 /-!
 # Exposed blocks have addresses
@@ -18,10 +17,9 @@ candidates (`Mem.IntToPtr`) the same in a memory and in its address
 fill (`fillAddr`), for the placed lemmas of `va_arg`.
 -/
 
-namespace VerifiedCC.Proof.Lower
+namespace VerifiedCC.Proof.CStep
 
-open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
-open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.Mem
 
 section
 open VerifiedCC.C
@@ -414,4 +412,4 @@ theorem expAddr_allocLocals {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L
 
 end
 
-end VerifiedCC.Proof.Lower
+end VerifiedCC.Proof.CStep
