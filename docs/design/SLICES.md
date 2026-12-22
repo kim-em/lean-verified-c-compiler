@@ -1889,7 +1889,11 @@ lowered at `T (void)`, the signature of its call type, and the
 declaration as a variadic one with no fixed parameter
 (`Lower.declVariadic`), which fixes only the result, so another unit's
 prototype `T (void)` and the image check's contract (`ImageCheck.protosOf`,
-arity 0) agree with it. An evaluated expression that keeps the
+arity 0) agree with it. That contract is derived only when no unit has a
+call through a pointer that passes an argument (`ImageCheck.argCallInd`,
+#1437): such a call may reach `f` by an address foreign code gives and
+pass its definition's parameters, so then `f`'s contract must come from
+`--foreign`. An evaluated expression that keeps the
 function's address, a pointer to its type without a prototype, is
 refused by the pointer-type checks (`slice.type`, `unproto-addr.c` and,
 through unary `&`, `unproto-addr-amp.c`). A program in which one unit
