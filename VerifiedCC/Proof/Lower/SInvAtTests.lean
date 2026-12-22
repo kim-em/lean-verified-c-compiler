@@ -104,11 +104,10 @@ example (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblUnit]) m₀) 
   C.progress E _ dblUnit_unitsAt (Progress.InitMemUpTo.of_initMem h₀) tr
 
 /-- Every C step from a waiting state of `dblUnit` with `SInvAt true`, a
-call in to `f` among them, keeps `SInvAt true`. -/
--- vol := false: generalised by c-2a-iii-2b-1
-example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hs : Progress.SInvAt true false (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
-    Progress.SInvAt true false (srcL [dblUnit]) s' :=
+call in to `f` among them, keeps `SInvAt true`, at either `vol`. -/
+example {vo : Bool} {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
+    (hs : Progress.SInvAt true vo (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    Progress.SInvAt true vo (srcL [dblUnit]) s' :=
   Progress.SInvAt.step dblUnit_unitsAt h hs
 
 /-- The start of `f`'s body has the statement facts at `true`. -/
