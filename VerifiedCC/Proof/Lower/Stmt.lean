@@ -560,6 +560,26 @@ theorem seArrOk_facts {ss : Array Ast.Stmt} (h : seStmtsOk ss = true) :
   exact ⟨h₁, h₂, h₃, fun b c => h₄ b c, by simpa [Typed.blockVarsArr] using Progress.seStmtListOk_blockVars h,
     by simpa [Typed.gotoNamesArr] using Progress.seStmtListOk_gotoNames h⟩
 
+/-- A `return` the typing facts admit has an operand of a slice or
+floating type, so no structure or union (`Lower.retMem` is not taken). -/
+theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl = true) : ∀ k, e.ty.ty ≠ .composite k := by
+  intro k hk
+  have h1 : Slice.QualType.slice? e.ty = none := slice_comp hk
+  have h2 : Slice.QualType.flt? e.ty = none := by
+    revert hk; generalize e.ty = q; obtain ⟨t, q, a⟩ := q
+    intro hk; simp only [QualType.ty] at hk; subst hk; rfl
+  cases fl
+  · simp only [Typed.stmt, Typed.tyOf, h1, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨-, hs⟩, he⟩ := h
+    rw [← he] at hs; cases hs
+  · simp only [Typed.stmt, Typed.sameVal, h1, h2, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨-, hs⟩, he, hf⟩ := h
+    have he' : Slice.QualType.slice? ret = none := he.symm
+    have hf' : Slice.QualType.flt? ret = none := by
+      revert hf; cases Slice.QualType.flt? ret <;> simp
+    simp [he', hf'] at hs
+
 mutual
 /-- **Statements**: lowering a `Typed` statement succeeds, with a
 well-formed result. -/
@@ -790,7 +810,10 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
             obtain ⟨v', rfl, hv'⟩ := hv.2 k ((fltKind_beq.mp htf).trans hk)
             rw [(flt_sty ((fltKind_beq.mp htf).trans hk)).1] at hv'
             exact ⟨v', rfl, by rw [← hv', hr.2.2 rfl k hk]⟩
+    have hnc := ret_notComp_of_typed h
     rw [stmt]
+    split
+    · exact absurd ‹_› (hnc _)
     refine Succ.bind (succ_sub' hsucc) fun ⟨s, v⟩ ⟨hv, hst⟩ =>
       Succ.pure ⟨fun d _ => ?_, ?_, ?_, ?_, ?_, ?_⟩
     · obtain ⟨v', rfl, hv'⟩ := hv

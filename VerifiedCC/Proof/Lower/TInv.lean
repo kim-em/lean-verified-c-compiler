@@ -177,6 +177,30 @@ def TInvAt (ps : List Program) (fl : Bool) (vo : Bool) : C.State → Prop
   | .wrong | .envWrong | .halted | .trapped => True
   | .emit _ s => TInvAt ps fl vo s
 
+/-- A `return` the typing facts admit has an operand of a slice or
+floating type, so no structure or union: `Lower.retMem`'s lowering
+(`LowSAt.retMem`) is of no typed statement until the typing admits a
+structure result returned in memory (Quake Q5 PR C1b-ii-b). -/
+theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl vo : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo = true) : ∀ k, e.ty.ty ≠ .composite k := by
+  intro k hk
+  have h1 : Slice.QualType.sliceAt? vo e.ty = none := sliceAt_comp hk
+  have h2 : Slice.QualType.flt? e.ty = none := by
+    revert hk; generalize e.ty = q; obtain ⟨t, q, a⟩ := q
+    intro hk; simp only [QualType.ty] at hk; subst hk; rfl
+  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? e.ty | true => Slice.QualType.sliceV? e.ty) =
+      Slice.QualType.sliceAt? v e.ty := by intro v; cases v <;> rfl
+  cases fl <;> cases vl <;> cases vo <;>
+    simp only [Typed.stmt, Typed.tyOf, Typed.sameVal, hs, h1, h2, Bool.and_eq_true, Bool.or_eq_true,
+      beq_iff_eq] at h <;>
+    (obtain ⟨⟨-, hx⟩, hy⟩ := h) <;>
+    first
+    | (rw [← hy] at hx; cases hx)
+    | (obtain ⟨he, hf⟩ := hy
+       have hf' : Slice.QualType.flt? ret = none := by
+         revert hf; cases Slice.QualType.flt? ret <;> simp
+       rw [← he, hf'] at hx; simp at hx)
+
 /-- **The typing invariant** without `floats`: of the units with `Typed`, at `vol := false`. -/
 -- vol := false: generalised by c-2a-iii-2 M3
 abbrev TInv (ps : List Program) := TInvAt ps false false

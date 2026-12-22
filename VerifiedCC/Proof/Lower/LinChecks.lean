@@ -1142,7 +1142,8 @@ theorem lowS_ok {fl : Bool} {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowSA
     exact ⟨trivial, hb', lowStep_ok hN hs hh.2.1⟩
   | _, _, _, _, _, .brk _, _, _ => trivial
   | _, _, _, _, _, .cont _, _, _ => trivial
-  | _, _, _, _, _, .retSome hl, hN, ht => by
+  | _, _, _, _, _, .retMem hty _ _ _, _, ht => absurd hty (ret_notComp_of_typedAt ht _)
+  | _, _, _, _, _, .retSome _ hl, hN, ht => by
     have := lowR_ok hN hl (stmt_ret ht)
     exact ⟨every_seqList' this.1, this.2⟩
   | _, _, _, _, _, .retNone, _, _ => by simp

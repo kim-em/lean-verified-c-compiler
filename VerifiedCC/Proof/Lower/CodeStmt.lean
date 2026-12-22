@@ -184,7 +184,18 @@ inductive LowSAt (fl : Bool) : SCtx → Ast.Stmt → Nat → St → Nat → Prop
       LowStepAt fl X step n₂ st n₃ → LowSAt fl X (.for none step body fi) n (.loop (.seq .skip (.seq (.block b) st))) n₃
   | brk {X k n} : X.brk = some k → LowSAt fl X .break n (.exit k) n
   | cont {X k n} : X.cont = some k → LowSAt fl X .continue n (.exit k) n
-  | retSome {X e n code r n₁} : LowRAt X.E fl e n code r n₁ → LowSAt fl X (.ret (some e)) n (.seq (seqList code) (.ret r)) n₁
+  | retSome {X e n code r n₁} : (∀ k, e.ty.ty ≠ .composite k) → LowRAt X.E fl e n code r n₁ →
+      LowSAt fl X (.ret (some e)) n (.seq (seqList code) (.ret r)) n₁
+  /-- `return x;` of a structure returned in memory (`Lower.retMem`):
+  the address of `x`, then the copy into the result object, the
+  exposure of the stored fragments and the return of the object's
+  address (`Lower.resTemp`). -/
+  | retMem {X x fc fe rp ty c l k n code a n₁ m} : ty.ty = .composite k →
+      (ty.quals.volatile || x.ty.quals.volatile) = false → C.objSize X.E.T X.E.P.composites ty.ty = some m →
+      LowLAt X.E fl x n code a n₁ →
+      LowSAt fl X (.ret (some (.mk (.conv .lvalue x fc fe rp) ty c l))) n
+        (.seq (seqList code) (.seq (.instr (.copy (.temp resTemp) a m (aggPad X.E.T X.E.P.composites k m)))
+          (.seq (.instr (.exposeFrags (.temp resTemp) m)) (.ret (some ⟨.ptr, .temp resTemp⟩))))) n₁
   | retNone {X n} : LowSAt fl X (.ret none) n (.ret none) n
   | null {X n} : LowSAt fl X .null n .skip n
   | switch {X e body n sc v n₁ b n₂} : SwVAt fl X e n sc v n₁ → LowSAt fl X.switchBody body n₁ b n₂ →
@@ -806,12 +817,32 @@ theorem sinv_continue {X : SCtx} : SInvAt fl X .continue := by
 theorem sinv_retSome {X : SCtx} {e} : SInvAt fl X (.ret (some e)) := by
   intro s st s' h
   rw [stmt] at h
-  obtain ⟨⟨st₁, r⟩, s₁, h₁, k₁⟩ := run_bind h
-  obtain ⟨s₂, h₂, rfl, hn, ho⟩ := run_sub h₁
-  obtain ⟨rfl, rfl⟩ := run_pure k₁
-  obtain ⟨code, hem, hl⟩ := rvalue_inv _ _ _ _ h₂
-  refine ⟨?_, ho⟩
-  rw [em_nil hem, hn]; exact .retSome hl
+  split at h
+  · rename_i k hk
+    unfold retMem at h
+    split at h
+    · rename_i x fc fe rp ty c l
+      split at h
+      · exact (run_fail h).elim
+      · rename_i hv
+        split at h
+        · rename_i m hm
+          obtain ⟨⟨st₁, r⟩, s₁, h₁, k₁⟩ := run_bind h
+          obtain ⟨s₂, h₂, rfl, hn, ho⟩ := run_sub h₁
+          obtain ⟨rfl, rfl⟩ := run_pure k₁
+          obtain ⟨code, hem, hl⟩ := lvalue_inv _ _ _ _ h₂
+          refine ⟨?_, ho⟩
+          rw [em_nil hem, hn]
+          exact .retMem hk (by simpa [Ast.Expr.ty] using hv) hm hl
+        · exact (run_fail h).elim
+    · exact (run_fail h).elim
+  · rename_i hk
+    obtain ⟨⟨st₁, r⟩, s₁, h₁, k₁⟩ := run_bind h
+    obtain ⟨s₂, h₂, rfl, hn, ho⟩ := run_sub h₁
+    obtain ⟨rfl, rfl⟩ := run_pure k₁
+    obtain ⟨code, hem, hl⟩ := rvalue_inv _ _ _ _ h₂
+    refine ⟨?_, ho⟩
+    rw [em_nil hem, hn]; exact .retSome (fun k h => hk k h) hl
 
 theorem sinv_retNone {X : SCtx} : SInvAt fl X (.ret none) := by
   intro s st s' h
