@@ -872,9 +872,9 @@ hidden-bit-only lookup.
 copying from the first eligible definition its lookup finds after the
 executable, but the reader does not check that provider. This is the
 musl profile's rule (docs/design/MUSL-SHARED.md, the PIE ruling), not a
-requirement of musl: by default (without `-z nocopyreloc`) GNU ld gives
-non-PIC code that reads a library's object one, and the check refuses
-it. Lifting it is I14.
+requirement of musl: for a direct (non-GOT) reference from non-PIC code
+to a library's object, as in link-image's `muslcopy`, GNU ld makes one by
+default (without `-z nocopyreloc`), and the check refuses it. Lifting it is I14.
 
 **Refused under musl's loader: lookups the reader's walk would treat
 otherwise** (MUSL-SH-3). With `--check-image=FILE --loader=musl`, a
@@ -885,8 +885,9 @@ symbol's name, musl's lookup in that file (the name's first entry, if
 entries, or the first entry is undefined with a nonzero value
 (`Elf.File.muslLookupDiffers`; `ElfTests.dyn_musl_lookup`,
 `ElfTests.dyn_musl_hash`). Examples, each as the name's first entry in
-its hash chain: an absolute export of value 0, an indirect function or
-a local entry, or any entry musl does not accept followed by one the
+its hash chain: an absolute export of value 0, or an indirect function or
+a local entry of nonzero value (which the reader's filter takes and musl
+does not), or any entry musl does not accept followed by one the
 reader's walk takes. musl can load such files. Lifting the
 restriction is I3 and MUSL-SH-5, a model of musl's lookup.
 

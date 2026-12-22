@@ -2049,27 +2049,34 @@ theorem lookup_bloom_word : True := by
   run_tac expectEq ((gnu4 [envBloom, 0, 0, 0]).lookupStart (some (true, gnu4Sec)) "environ") none
   trivial
 
-/-- **musl's lookup against the reader's walk** (MUSL-SH-3), as
-`File.muslLookupDiffers` reports it: `pieG`'s names are found alike (the
-control), and so is a first `environ` entry both accept. A first entry
-the reader passes over and musl stops at (`st_value` 0, a section
-symbol), an absolute one of value 0 (glibc's match, not musl's), an
-indirect function (likewise) and a local one (glibc's walk takes it,
-musl's `OK_BINDS` does not) each make a difference. An undefined first
-entry of nonzero value is reported as such (`true`), even where both
-walks pass over it (a section symbol). The GNU table is the one walked
-when both are there: with `DT_GNU_HASH`'s bucket past an ineligible twin
-that `DT_HASH`'s chain reaches first, the walks agree, and without
-`DT_GNU_HASH` they differ. (`pieG` has version tables, so the verdict,
-`dynamicErrors .musl`, is `dyn_musl_lookup_verdict`'s, on `dynMusl`.) -/
 def muslUndefMsg : String :=
   "dynamic symbol environ: its first entry of that name is undefined with a nonzero value, which musl's lookup (find_sym2) accepts for some relocations when its other tests pass (the shape is refused under musl's loader until I3/MUSL-SH-5 models musl's lookup)"
 
+/-- **musl's lookup against the reader's walk** (MUSL-SH-3), as
+`File.muslLookupDiffers` reports it: `pieG`'s names are found alike (the
+control), and so is a first `environ` entry both accept (an object, a
+`STT_NOTYPE` or `STT_COMMON` entry, a `STB_GNU_UNIQUE` one). A first
+entry the reader's type-and-value filter passes over and musl's walk
+stops at in this file (`st_value` 0, a section symbol), an absolute one
+of value 0 (the filter takes it, musl's `find_sym2` does not), an
+indirect function (likewise) and a local one (the filter, which ignores
+binding, takes it; musl's `OK_BINDS` does not) each make a difference.
+An undefined first entry of nonzero value is reported as such (`true`),
+even a section symbol, at which musl's walk stops and which
+`find_sym2` rejects. The GNU table is the one walked
+when both are there: with `DT_GNU_HASH`'s bucket past an ineligible twin
+that `DT_HASH`'s chain reaches first, the walks agree, and without
+`DT_GNU_HASH` they differ; with an empty `DT_GNU_HASH` bucket (a miss,
+no retry in the SysV table) they agree too. (`pieG` has version tables, so the verdict,
+`dynamicErrors .musl`, is `dyn_musl_lookup_verdict`'s, on `dynMusl`.) -/
 theorem dyn_musl_lookup : True := by
-  -- A local first entry glibc's walk takes and musl's `OK_BINDS` does not.
+  -- A local first entry the reader's filter takes and musl's `OK_BINDS`
+  -- does not.
   run_tac expectEq (Elf.File.muslLookupDiffers { pieTwin 0x400100 1 true with dynsyms := (pieTwin 0x400100 1 true).dynsyms.map fun (d : Elf.Symbol) => if d.index == 1 then { d with bind := 0 } else d }) (some ("environ", false))
-  -- An undefined first entry of nonzero value both walks pass over (a
-  -- section symbol), with no later match: refused for its own reason.
+  -- An undefined first entry of nonzero value (a section symbol: the
+  -- reader's filter passes over it, musl's walk stops at it and
+  -- `find_sym2` rejects it), with no later match: refused for its own
+  -- reason.
   run_tac expectEq (Elf.File.muslLookupDiffers { pieTwin 0x400100 3 true with dynsyms := (pieTwin 0x400100 3 true).dynsyms.map fun (d : Elf.Symbol) => if d.index == 1 then { d with shndx := 0 } else if d.index == 2 then { d with name := "other" } else d }) (some ("environ", true))
   run_tac expectEq (pieG).muslLookupDiffers none
   run_tac expectEq (pieTwin 0x400100 1 true).muslLookupDiffers none
@@ -2085,6 +2092,13 @@ theorem dyn_musl_lookup : True := by
   -- of value 0 that the SysV chain reaches first.
   run_tac expectEq (pieTwin 0 1 false (gbucket := 2)).muslLookupDiffers none
   run_tac expectEq (pieTwin 0 1 true (gbucket := 2)).muslLookupDiffers (some ("environ", false))
+  -- A GNU miss (an empty bucket) is not retried in the SysV table.
+  run_tac expectEq (pieTwin 0 1 false (gbucket := 0)).muslLookupDiffers none
+  run_tac expectEq (pieTwin 0 1 true (gbucket := 0)).muslLookupDiffers (some ("environ", false))
+  -- Eligible first entries of the other types and bindings both accept.
+  run_tac expectEq (pieTwin 0x400100 0 true).muslLookupDiffers none
+  run_tac expectEq (pieTwin 0x400100 5 true).muslLookupDiffers none
+  run_tac expectEq (Elf.File.muslLookupDiffers { pieTwin 0x400100 1 true with dynsyms := (pieTwin 0x400100 1 true).dynsyms.map fun (d : Elf.Symbol) => if d.index == 1 then { d with bind := 10 } else d }) none
   trivial
 
 /-- `dynMusl` with `pieTwin`'s tables, whose chains reach entry 1 and
