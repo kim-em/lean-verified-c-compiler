@@ -905,6 +905,13 @@ code = "slice.expr"
 match = "\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
+# A va_arg type naming a structure or union (varargs-defs PR 2,
+# decision 72: C.CompMatch's layout against 6.2.7p1); varargs-defs' until
+# the twin-site design lands.
+[[rule]]
+code = "slice.va-arg-comp"
+unblocker = "varargs-defs"
+
 # A definition outside the ABI relation's domain (Slice.checkCovered,
 # decision 50) is abi-domain. Since varargs-defs PR 1a admits variadic
 # definitions, a variadic one is refused here only for a named parameter

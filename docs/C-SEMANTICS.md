@@ -337,9 +337,13 @@ that only occupies storage), `volatile` floating types (#1004) and the
 floating builtins stay refused, and of the trailing arguments of a
 variadic call only a `double` one is in, since #868, a `float` one
 reaching the call promoted to it (an automatic initialisation through an
-array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), `va_arg` and `va_copy` in the intake
+array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), `va_copy`, and `va_arg` beyond the operands and types PR 2 admits, in the intake
 (the semantics has their rules: *Variadic functions*; variadic
-definitions are in the slice since varargs-defs PR 1a, `va_start` and
+definitions are in the slice since varargs-defs PR 1a, `va_arg` since PR 2
+through a pointer to a `va_list` structure neither const nor volatile, at
+`int`, `long`, `long long`, their unsigned types, a pointer and `double`,
+naming no structure or union (`Slice.checkVaUses`, `slice.expr`,
+`slice.va-arg-comp`), `va_start` and
 `va_end` since PR 1b, each, in the elaborated tree, the whole
 expression of an expression statement, not inside a statement
 expression or compound literal, with an operand that is the decay of an automatic `va_list` object of the function, named directly
@@ -683,9 +687,9 @@ rule*), apart from the character read below:
     environment's argument area (`VaEnvArea`) is checked for its owner
     only, with no slot record, so a character `T` read there of an
     indeterminate byte stays indeterminate, an approximation of
-    7.16.1.1p2 recorded with the foreign varargs follow-up; `va_arg`
-    itself is outside the slice (`slice.expr`, which refuses the varargs
-    builtins, also in a function that is passed a `va_list`, 7.16p3);
+    7.16.1.1p2 recorded with the foreign varargs follow-up; the slice
+    admits `va_arg` at no character type (since varargs-defs PR 2 it reads
+    the promoted types and `double` only, `Slice.vaArgTyMsg?`, `slice.expr`);
   * a character member of an aggregate value (`f().c`, `(0, s).c`):
     the member is a value (6.5.2.3p3), of a temporary object only when
     the aggregate has an array member (6.2.4p8); `Red.memberVal` decodes the member's bytes from the aggregate value
@@ -7636,8 +7640,25 @@ initialiser, GNU `return va_end(ap);` in a `void` function and a
 `_Generic` selection's chosen association, C17 6.5.1.1p3, are
 admitted); the object is otherwise used as any
 object is, so a definition can start its list, pass it on to a function
-such as `vsprintf`, end it, and read its bytes (c17-1378-1). `va_arg` and `va_copy` stay
-refused (`Slice.checkExpr`, `slice.expr`). A call in by the environment
+such as `vsprintf`, end it, and read its bytes (c17-1378-1). Since PR 2 it admits `va_arg`,
+anywhere in an expression, when its operand is a pointer to the `va_list`
+structure (`C.isVaListParam`: the decay of a `va_list` object, or of
+`*pap` for a `va_list *pap`) neither `const` nor `volatile`
+(`Slice.vaArgOperandOk`), and its type is `int`, `unsigned int`, `long`,
+`unsigned long`, `long long`, `unsigned long long`, a pointer type of the
+slice or `double` (`Slice.vaArgTyMsg?`, `Typed`'s `vaArg` arms), naming
+no structure or union through pointers, arrays or function types
+(`CType.namesComp`, `slice.va-arg-comp`: the type check `VaArgOK`
+compares such a type with the argument's across units by `CompMatch`'s
+layout, the flexible-member compatibility entry of *Known
+imprecisions*); every other operand and type is refused, a completeness
+limit, with a message of its own (`float`, which arrives as `double`;
+`_Bool`, the character types and `short`, which arrive as `int`; types
+of more than one eightbyte; structures and unions; any other type; and
+the operand; tests/intake/reject/va-arg-*.c). The compiled `va_arg` is
+GCC's expansion (psABI §3.5.7), without the semantics' order and type
+checks, which are undefined where they fail. `va_copy` stays refused
+(`Slice.checkExpr`, `slice.expr`). A call in by the environment
 to a variadic definition stays its violation (`CallInTarget`). A direct call of a variadic function (`printf`,
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
@@ -18008,12 +18029,13 @@ refusal.
   pointer touches no pointee. No compiled program reaches it: the
   intake refuses a member access through a structure with a flexible
   array member (`tests/intake/reject/flexarray-compat.c`, the unit with
-  `char data[]` of such a pair, `slice.member`) and has no `va_arg`;
+  `char data[]` of such a pair, `slice.member`) and admits no `va_arg`
+  at a type naming a structure or union (`slice.va-arg-comp`);
   a unit that only passes or compares pointers to it is accepted, and
   the pair is then refused by the link check, as `C.Linked.WF` does not
   hold (DriverTests `link_compat_c17`). The layout requirement is to be
   revisited with the typed blocks and subobject provenance of the
-  redesign (decisions 51 and 52). *Less defined than C17 (6.2.7p1, 6.7.6.2p6): kept out by* `slice.member` for a member selection (tests/intake/reject/flexarray-compat.c) and by the varargs refusals for `va_arg` (7.16.1.1; `va_arg` itself by `slice.expr`, `ExprNode.forbidden?`, tests/intake/reject/va-arg.c, so the compiled units execute no `va_arg`); a unit that only passes pointers is accepted and the pair is unlinkable, which is no undefined behaviour (the link check, DriverTests `link_compat_c17`).
+  redesign (decisions 51 and 52). *Less defined than C17 (6.2.7p1, 6.7.6.2p6): kept out by* `slice.member` for a member selection (tests/intake/reject/flexarray-compat.c) and by the varargs refusal for `va_arg` at a type naming a structure or union (7.16.1.1; `slice.va-arg-comp`, `Slice.vaArgAt`, `CType.namesComp`, tests/intake/reject/va-arg-comp.c, so no `va_arg` the compiled units execute compares a structure or union with `VaArgOK`); a unit that only passes pointers is accepted and the pair is unlinkable, which is no undefined behaviour (the link check, DriverTests `link_compat_c17`).
 * More defined than C17 for members that differ only in an alignment
   specifier: `memberMatch` does not compare a member's recorded
   alignment, so `struct S { _Alignas(8) int x; long y; }` in an

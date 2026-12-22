@@ -1344,7 +1344,8 @@ The intake accepts direct calls of variadic functions (`printf`, `fprintf`,
 `snprintf`, and variadic functions of separately compiled foreign
 units) and, since varargs-defs PR 1a, variadic definitions (*Variadic
 definitions*, below), not definitions with a `va_list` parameter or
-the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`); a
+`va_copy` (`va_start` and `va_end` are in since PR 1b, and `va_arg`
+since PR 2, at the operands and types *`va_arg`*, below, lists); a
 `va_list` object itself is accepted, and so are ordinary accesses to
 its members and bytes (reading or assigning `ap[0].gp_offset`, copying
 its bytes through the decayed pointer, tests/intake/accept/va-list-bytes.c),
@@ -1493,9 +1494,38 @@ Tests: `variadic_definition_accepted` (IntakeTests), the flat layout's
 (Backend/X64/EmitTests.lean), `tests/intake/accept/va-overflow.c`
 (named `int`, `double`, `int` parameters and calls passing twelve more
 INTEGER arguments, eight in O, and seven more `double`s, compared with
-gcc), and `tests/intake/reject/variadic.c` and `va-end-bytes.c`,
-variadic definitions the intake admits, refused by `slice.expr` for
-their builtins.
+gcc), `tests/intake/accept/va-end-bytes.c`, and
+`tests/intake/accept/va-arg-sum.c`, a variadic definition reading its
+arguments with `va_arg` (*`va_arg`*, below).
+
+### `va_arg` (varargs-defs PR 2)
+
+`Slice.checkVaUses` admits `va_arg(ap, T)` anywhere in an expression
+when its operand is a pointer to the `va_list` structure
+(`C.isVaListParam`) neither `const` nor `volatile`
+(`Slice.vaArgOperandOk`), and `T` is `int`, `unsigned int`, `long`,
+`unsigned long`, `long long`, `unsigned long long`, a pointer type of the
+slice or `double` (`Slice.vaArgTyMsg?`), naming no structure or union
+(`CType.namesComp`, `slice.va-arg-comp`, decision 72:
+docs/C-SEMANTICS.md, the flexible-member compatibility entry).
+`Typed`'s `vaArg` arms type it (`node'` for the integer and pointer
+types, `nodeF` for `double`). Every other operand and type is a
+completeness limit with its own message (tests/intake/reject/va-arg-*.c).
+A `va_list *` cannot reach it: a pointer to an array of structures is
+outside the slice by its type, and a `va_list` parameter by `slice.abi`.
+
+The lowering emits one IR instruction, `Instr.vaArg x p fn`, whose rules
+(`InstrStep.vaArgReg` ... `vaArgSseOvf`) are the memory operations of
+the C rules without the slot record or the type and shape checks, which
+need the linked program and the activation: where those fail, C is
+undefined. The branch depends on `gp_offset` (`fp_offset` for `double`)
+as decoded, and a decode can place a block, so the IR has an undefined
+rule of its own for the case where the reads at some placement have no
+step (`vaArgPlacedUB`, as `C.RedUB.placed`). The flat step
+(`Cfg.fvaArgStep`) and the selected code follow GCC's expansion
+(psABI 3.5.7): read the offset, read at `reg_save_area + offset` and add
+8 (16) while it is at most 40 (160), else read at `overflow_arg_area` and
+add 8 to it.
 
 ## Function pointers (fn-ptr F3a, F3b-i, F3b-ii, F3c, F3d)
 
