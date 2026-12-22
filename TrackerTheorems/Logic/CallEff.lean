@@ -116,10 +116,11 @@ theorem PE.var_mem {k : RExpr} (h : PE X m (.mk (.var r) t .lvalue lv) k) : PE X
   cases h with
   | src hg =>
     refine .src (.inr (.inl ?_))
-    rcases hg with hv | h | hv | ⟨_, _, _, _, h, -⟩ | ⟨_, _, _, _, _, h, -⟩
+    rcases hg with hv | h | hv | ⟨_, _, _, _, h, -⟩ | ⟨_, _, _, _, _, h, -⟩ | ⟨_, _, _, h, -⟩
     · simp [pureVal] at hv
     · exact h
     · simp [ptrVal] at hv
+    · cases h
     · cases h
     · cases h
   | val hv => simp [pureVal] at hv
