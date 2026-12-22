@@ -2494,26 +2494,26 @@ def vfT : VaFrame := ⟨1, 2, 8, 48, 0⟩
 
 def ctxVa : Cfg.Ctx := { ctxArr with va := some vfT }
 
-abbrev ρVa : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
+abbrev ρVa : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))
 
-theorem memVaObj_aligned : Mem.Aligned memVaObj (.blk 0 0) 8 := by
+theorem memVaObj_aligned : Mem.Aligned memVaObj (.blk 0 0 .whole) 8 := by
   intro pl ⟨hc, _⟩
   have := (hc.1 0 vaObj (by simp [memVaObj])).1
   simp only [vaObj] at this
-  simp only [Mem.locOf]
+  simp only [Ptr.loc, Mem.locOf]
   omega
 
 theorem vaObj_writable : vaObj.WritableBytes 0 vaListSize := by
   refine ⟨rfl, fun j k _ _ _ h => ?_⟩
   simp [Block.ConstAt, vaObj] at h
 
-theorem memVaObj_resolve : Mem.Resolve memVaObj (memVaObj.norm (.blk 0 0)) vaListSize 8 0 0 :=
+theorem memVaObj_resolve : Mem.Resolve memVaObj (memVaObj.norm (.blk 0 0 .whole)) vaListSize 8 0 0 :=
   .blk (blk := vaObj) (by simp [memVaObj]) rfl rfl (by decide) memVaObj_aligned
 
 /-- The memory after `va_start`: the structure holds `vaListBytes`
 (`gp_offset`, `fp_offset`, then pointers to `O` and `R`), marked started. -/
 def memVaStarted : Mem :=
-  ((memVaObj.commit (.blk 0 0) true).setAt 0 0 (vaListBytes vfT)).setLive 0 0 true
+  ((memVaObj.commit (.blk 0 0 .whole) true).setAt 0 0 (vaListBytes vfT)).setLive 0 0 true
 
 /-- `va_start` in a variadic activation sets the structure and marks it
 (`InstrStep.vaStart`), and `va_end` on it then steps by the mark
@@ -2522,18 +2522,18 @@ theorem lc_vaStart_vaEnd :
     InstrStep ctxVa ρVa (.vaStart (.temp ⟨1⟩)) memVaObj ρVa memVaStarted ∧
       memVaStarted.vaLive 0 0 = true ∧
       InstrStep ctxVa ρVa (.vaEnd (.temp ⟨1⟩)) memVaStarted ρVa
-        (((memVaStarted.commit (.blk 0 0) true).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) := by
+        (((memVaStarted.commit (.blk 0 0 .whole) true).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) := by
   have hst : InstrStep ctxVa ρVa (.vaStart (.temp ⟨1⟩)) memVaObj ρVa memVaStarted :=
     .vaStart rfl (by decide) memVaObj_resolve (by simp [memVaObj]) vaObj_writable
   have hlive : memVaStarted.vaLive 0 0 = true := by simp [memVaStarted, Mem.setLive]
   refine ⟨hst, hlive, ?_⟩
   have hb : memVaStarted.blocks 0 = some (Mem.setBytes vaObj 0 (vaListBytes vfT)) := by
     simp [memVaStarted, Mem.setLive, Mem.setAt, Mem.commit, memVaObj, Mem.update]
-  have hal : Mem.Aligned memVaStarted (.blk 0 0) 8 := by
+  have hal : Mem.Aligned memVaStarted (.blk 0 0 .whole) 8 := by
     intro pl ⟨hc, _⟩
     have := (hc.1 0 _ hb).1
     simp only [Mem.setBytes, vaObj] at this
-    simp only [Mem.locOf]
+    simp only [Ptr.loc, Mem.locOf]
     omega
   refine .vaEnd (by decide) (.blk hb (by simp [Mem.setBytes, vaObj]) (by simp [Mem.setBytes, vaObj, Block.isObject])
     (by simp [Mem.setBytes, vaObj, vaListSize]) hal) hb ?_ (.inl hlive)
