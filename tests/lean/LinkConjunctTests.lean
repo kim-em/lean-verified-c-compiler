@@ -510,7 +510,7 @@ theorem pair_fit_lib : ForeignFor [] pair [] "nowhere" .lib := { pair_fit with e
 
 theorem pair_placed : Placed [] [] [] pair := by decide
 
-/-- No units and no components of ours meet `OursOk`. -/
+/-- The empty unit and component lists satisfy `OursOk`. -/
 theorem none_oursOk : LinkOk.OursOk [] [] :=
   ⟨by simp, by simp, by simp, by simp, by simp, by simp, by simp [none_defined], by simp, by simp, by simp,
     by simp, by simp, by simp, by simp, by simp, fun n => by simp [none_funs], rfl, fun i c h => by simp at h⟩
