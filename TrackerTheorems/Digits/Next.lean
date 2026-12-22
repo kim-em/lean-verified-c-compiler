@@ -218,7 +218,7 @@ theorem ndCallee (hL : DLink L E u bB bL bP bc bn bp) (ha : a.unit = u) {p : Nat
     cases hargs
     obtain ⟨⟨blk, hblk, hal, hkd⟩, -⟩ := hI
     obtain ⟨e'', hp''⟩ := VerifiedCC.Logic.Plug.any hp' (.hole ([[]] : List Footprint).flatten)
-    refine ⟨_, .internal (p := .blk bn 0) hp'' (by simp [valsOf]) (noConflict_reads (fs := [[]]) (by simp [reads_nil])) rfl hblk hal hkd hL.defNd
+    refine ⟨_, .internal (p := .blk bn 0 .whole) hp'' (by simp [valsOf]) (noConflict_reads (fs := [[]]) (by simp [reads_nil])) rfl hblk hal hkd hL.defNd
       ndDecl_variadic (by rw [ha]; exact hL.compatNd) ?_ (fun v hv => absurd hv (List.not_mem_nil)) ndBody_hasVolParam
       (by rw [ndBody_params]; exact .nil)⟩
     rw [ndBody_params]; exact .nil

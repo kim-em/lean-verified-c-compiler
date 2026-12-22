@@ -194,7 +194,7 @@ theorem decayExtent_recs (hP : L.prog u = program) (l : SrcPos) :
 /-- **`recs`, decayed**: the start of its block. -/
 theorem ptrVal_recsD (hP : L.prog u = program) (hD : CellAt M b 48 16) {f₁ f₂ : Bool} {rp} {pt : QualType}
     {cat : ValueCat} (l l' : SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "recs" tRecs l) f₁ f₂ rp) pt cat l') = some (.blk b 0) := by
+    ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "recs" tRecs l) f₁ f₂ rp) pt cat l') = some (.blk b 0 .whole) := by
   obtain ⟨blk, hb, h0, hal, hkd, -, hdv, -, -⟩ := hD
   refine ptrVal_decay rfl (mA_recs u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
@@ -204,7 +204,7 @@ theorem ptrVal_recsD (hP : L.prog u = program) (hD : CellAt M b 48 16) {f₁ f�
 /-- **`recs[i]`**, `i = j < 6`: `8 j` bytes into `recs`'s block. -/
 theorem locVal_elemR (hP : L.prog u = program) (hD : CellAt M b 48 16) {j : Nat} (hj : j < 6)
     (hi : cellVal M (b + 2) 4 true 4 = some (j : Int)) (l : List SrcPos) :
-    locVal ⟨L, mA u b⟩ M (elemR l) = some (.blk b (8 * j)) := by
+    locVal ⟨L, mA u b⟩ M (elemR l) = some (.blk b (8 * j) .whole) := by
   have hD' := hD
   obtain ⟨blk, hb, h0, hal, hkd, hsz, -, -, -⟩ := hD'
   rw [locVal_deref, ptrVal_ptrAdd (ptrVal_recsD hT hP hD _ _) (pureVal_rdI hT hi _ _) hb hal
@@ -216,7 +216,7 @@ offset `o`: `8 i' + o` bytes into `recs`'s block. -/
 theorem locVal_elemM (hP : L.prog u = program) (hC : L.comps u = program.composites) (hD : CellAt M b 48 16)
     {i : Nat} (hi6 : i < 6) (hi : cellVal M (b + 2) 4 true 4 = some (i : Int)) {j : Nat} {mb : Member}
     (hmb : memberOf program.composites 10 j = some mb) (hle : mb.offset ≤ 8) (l : List SrcPos) :
-    locVal ⟨L, mA u b⟩ M (elemM j l) = some (.blk b (8 * i + mb.offset)) := by
+    locVal ⟨L, mA u b⟩ M (elemM j l) = some (.blk b (8 * i + mb.offset) .whole) := by
   have hD' := hD
   obtain ⟨blk, hb, h0, hal, hkd, hsz, -, -, -⟩ := hD'
   have hcs : L.comps (mA u b).unit = program.composites := hC
@@ -261,7 +261,7 @@ theorem pureVal_valE {j : Nat} (hj : j < 6) (hi : cellVal M (b + 2) 4 true 4 = s
 
 /-- **`(const struct rec *)recs`**: the start of `recs`'s block. -/
 theorem ptrVal_recsArg (hP : L.prog u = program) (hD : CellAt M b 48 16) (l : List SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (recsArg l) = some (.blk b 0) := by
+    ptrVal ⟨L, mA u b⟩ M (recsArg l) = some (.blk b 0 .whole) := by
   have hD' := hD
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, -⟩ := hD'
   rw [recsArg, ptrVal_pconv (ptrVal_recsD hT hP hD l[0]! l[1]!)]
@@ -272,7 +272,7 @@ theorem ptrVal_recsArg (hP : L.prog u = program) (hD : CellAt M b 48 16) (l : Li
 /-- **The arguments of `checksum(recs, 6)`**: the start of `recs`'s block
 and `6`. -/
 theorem argVals_ckArgs (hP : L.prog u = program) (hD : CellAt M b 48 16) (l : List SrcPos) :
-    argVals ⟨L, mA u b⟩ M [recsArg l, cI 6 l[5]!] = some [.ptr (.blk b 0), .int 6] := by
+    argVals ⟨L, mA u b⟩ M [recsArg l, cI 6 l[5]!] = some [.ptr (.blk b 0 .whole), .int 6] := by
   have hpv : pureVal ⟨L, mA u b⟩ M (recsArg l) = none := by simp [pureVal, intConvKind]
   have h6 : pureVal ⟨L, mA u b⟩ M (cI 6 l[5]!) = some 6 := by simp [pureVal]
   simp only [argVals, argVal, hpv, ptrVal_recsArg hT hP hD l, h6, Option.map_some]
