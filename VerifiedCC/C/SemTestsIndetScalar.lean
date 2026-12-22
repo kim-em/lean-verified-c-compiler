@@ -9,7 +9,7 @@ import VerifiedCC.IR.Instr.LoadV
 /-!
 # Tests of the C semantics: a non-character read of a scalar with an indeterminate byte
 
-Definitions-only tests of the fix of #574 (docs/C-SEMANTICS.md, *Bytes
+Tests of the fix of #574 (docs/C-SEMANTICS.md, *Bytes
 and the uninitialised-read rule*; `c17-147`, now lifted, and `c17-145`).
 The program, a reduction of #574's:
 
@@ -288,7 +288,7 @@ theorem aligned_savedP (y : BitVec 8) : Mem.Aligned (isMemP y) (.blk 1 0) 4 :=
   aligned_of _ 1 savedBlk 0 4 rfl (by decide) (by decide)
 
 /-- **The copy**: `saved = x` with the value the read gave when it picked 0
-(as GCC's zeroed stack would) has a step, which writes `x`'s completed
+(one byte the pick may choose) has a step, which writes `x`'s completed
 bytes into `saved` (`Red.assign`, `Mem.encode`; C17 6.5.16.1p2). -/
 theorem saved_copy (a : Ast.Expr) :
     ∃ r m', Red ctxA (.op (.assign savedL a) uQT [.loc (.blk 1 0) [], .val (xValP 0) [xTouch]]) (isMemP 0) r m' ∧
@@ -326,7 +326,10 @@ block (`Block.regLike`) reads as `mixed` (`Mem.LoadV.other`; no pick,
 `Mem.PickAt` needs a block that is not `register`-like), and a use that
 needs the value goes `wrong` (docs/C-SEMANTICS.md, `c17-2`). -/
 
-/-- `x` as a `register`-like block (no address taken). -/
+/-- `x` as a `register`-like block (no address taken): a synthetic memory
+state, since the program's character writes take `x`'s address and so
+make it not `register`-like (`regLikeIn`); it isolates `LoadV`'s
+premise for the 6.3.2.1p2 case. -/
 def xBlkR : Block := { xBlk with regLike := true }
 
 /-- The memory with `register`-like `x`. -/

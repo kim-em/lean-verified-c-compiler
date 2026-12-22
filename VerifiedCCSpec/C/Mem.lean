@@ -245,8 +245,9 @@ def Chunk.isByte (c : Chunk) : Bool := c.size == 1
 
 /-- A chunk of more than one byte every bit pattern of which is a value
 of its type on the target: an integer type other than a character type
-(`.int n s` with `n > 1`, `__int128` among them, and the enumerated types
-of such a compatible type, whose chunk it is), with no padding bits and
+(`.int n s` with `n > 1`, `__int128` among them; an enumerated type has
+no chunk yet, `chunkOf`, and an access through its compatible integer
+type uses that type's), with no padding bits and
 no trap representation (C17 6.2.6.2p1, p2: two's complement, the sign
 bit and value bits only), and `float`, `double` and their complex types
 (binary32 and binary64: every pattern a value, a NaN included,
@@ -1172,11 +1173,16 @@ pointer's fragment exposed, `ExposeFrags`; the read before the pick, as
 `Load` makes it, checks the access as `LoadChar.pick`'s does): C17 6.2.6.1p5, 3.19.3, as
 `Chunk.wide` gives it (these types have no trap representation on this
 target, so the read of an object holding an indeterminate value is not
-undefined, and gives an unspecified value, of which any is possible).
+undefined, and gives an unspecified value: any completion of the
+`.undef` bytes, the bytes written being kept; determinate when the
+pointer fragments kept resolve).
 Chosen once and then kept, as for a character read: later reads of the
 bytes, of any width, agree, and a copy copies the bytes picked
-(`c17-145`, the stable choice). A `register`-like object (6.3.2.1p2,
-`Block.regLike`) reads as `mixed` (`other`), whose later use that needs
+(`c17-145`, the stable choice; a deferred read-modify-write,
+`Red.defer`, puts back the bytes before the redex over its pending
+store's range until the store fires). A wide read of a `register`-like
+object (6.3.2.1p2, `Block.regLike`) with an indeterminate byte in range
+reads as `mixed` (`other`), whose later use that needs
 a determinate value goes `wrong` (`c17-2`); so do bytes none of which is
 `.undef` that still read as `mixed` (a fragment of a pointer to no
 block, as `LoadChar.undef` has it for a character read). At a wide chunk

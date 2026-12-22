@@ -277,7 +277,7 @@ theorem decode_ints {m m' : Mem} {n : Nat} {s : Bool} {l : List (BitVec 8)} {v :
     obtain rfl := exposeFrags_ints_det he
     rw [intBytes_ints] at hi; cases hi
 
-/-- After the pick, a read of `x` has the one result. -/
+/-- After the pick, every successful read of `x` has the one result. -/
 theorem xP_stable {a b c d : BitVec 8} {al : Nat} {b' off : Nat} {m' : Mem} {v : Val}
     (h : (xMemP [a, b, c, d]).LoadV (.int 4 true) al (.blk 0 0) b' off m' v) :
     b' = 0 ∧ off = 0 ∧ m' = xMemP [a, b, c, d] ∧ v = .int (intOfBytes true [a, b, c, d]) := by

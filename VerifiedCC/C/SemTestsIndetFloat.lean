@@ -7,7 +7,7 @@ import VerifiedCC.C.SemTestsIndetScalar
 /-!
 # Regression tests of the C semantics: a floating read of an indeterminate byte
 
-Definitions-only tests of the fix of #574 (docs/C-SEMANTICS.md, *Bytes
+Tests of the fix of #574 (docs/C-SEMANTICS.md, *Bytes
 and the uninitialised-read rule*; `c17-147`, now lifted) at a floating
 type, which the intake admits for array elements since #869 (and, since
 #692's S3b, for a floating member of an addressed structure with no

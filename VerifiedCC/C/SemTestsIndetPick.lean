@@ -9,7 +9,7 @@ import VerifiedCC.C.SemTestsVolatile
 /-!
 # Tests of the C semantics: wide picks of indeterminate bytes (#574)
 
-Definitions-only tests of `Mem.LoadV.wide` (docs/C-SEMANTICS.md, *Bytes
+Tests of `Mem.LoadV.wide` (docs/C-SEMANTICS.md, *Bytes
 and the uninitialised-read rule*, `c17-145`; `c17-147` lifted) beyond
 the `unsigned` witness (`SemTestsIndetScalar`), the `int` read
 (`SemTestsIndet.int_read_picks`, `int_read_is_pick`) and the floating
@@ -96,8 +96,9 @@ theorem long_read_is_pick {b off : Nat} {m' : Mem} {v : Val}
 /-- `INT_MAX`'s bytes. -/
 def maxBytes : List (BitVec 8) := [0xff, 0xff, 0xff, 0x7f]
 
-/-- After the pick, a read of `x` has the one result: the picked bytes'
-integer, the memory unchanged (no byte is `.undef` any more). -/
+/-- After the pick, every successful read of `x` has the one result: the
+picked bytes' integer, the memory unchanged (no byte is `.undef` any
+more). -/
 theorem pick4_stable {a b c d : BitVec 8} {al : Nat} {b' off : Nat} {m' : Mem} {v : Val}
     (h : (pick4Mem [a, b, c, d]).LoadV (.int 4 true) al (.blk 0 0) b' off m' v) :
     b' = 0 ∧ off = 0 ∧ m' = pick4Mem [a, b, c, d] ∧ v = .int (intOfBytes true [a, b, c, d]) := by

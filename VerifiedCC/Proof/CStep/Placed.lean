@@ -1013,14 +1013,15 @@ theorem loadV_picked {m m₀ : Mem} {s : Bool} {al : Nat} {p : Ptr} {b off : Nat
 
 /-- The choices of a read fixed in advance (`loadV_placed`): more
 addresses revealed (`RevealMore`), or, after that, the bytes the read
-makes at a chunk that picks, as it resolves them in `m`, picked
-(`PickAt`), as `RedUB.picked` fixes them. -/
+makes at a chunk that picks, as it resolves them in the memory after
+the reveal, picked (`PickAt`), as `RedUB.picked` fixes them. -/
 def PickFix (m m₂ : Mem) (c : Chunk) (al : Nat) (p : Ptr) (b off : Nat) : Prop :=
   RevealMore m m₂ ∨ ∃ m₀ xs, RevealMore m m₀ ∧ c.picks = true ∧ c.size = xs.length ∧
     m₀.Resolve (m₀.norm p) c.size al b off ∧ PickAt m₀ b off xs m₂
 
 /-- After a pick of the bytes `[off, off + xs.length)`, none of them is
-indeterminate. -/
+`.undef` (a pointer fragment kept among them may still read
+indeterminate). -/
 theorem pickAt_filled {m m₂ : Mem} {b off : Nat} {xs : List (BitVec 8)} (h : PickAt m b off xs m₂) :
     ∃ blk, m₂.blocks b = some blk ∧ ∀ i, i < xs.length → blk.contents (off + i) ≠ .undef := by
   cases h with

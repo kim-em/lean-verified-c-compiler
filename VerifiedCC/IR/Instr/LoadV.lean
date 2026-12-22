@@ -276,8 +276,9 @@ theorem LoadV.load_of_nonPick {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b o
   · simp [Chunk.picks] at hc
   · cases c <;> simp_all [Chunk.picks, Chunk.wide]
 
-/-- A `LoadV` at a chunk other than a character's of a value that is not
-partly indeterminate, nor a wide pick's, is a `Load`. -/
+/-- A `LoadV` at a chunk that is neither a character's nor wide
+(`Chunk.wide = false`: `_Bool` and the pointer chunks) is a `Load`,
+whatever its value (`mixed` included). -/
 theorem LoadV.load_of_nonChar {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
     (h : LoadV m c al p b off m' v) (hc : ∀ s, c ≠ .int 1 s) (hw : c.wide = false) :
     Load m c al p b off m' v := by
@@ -360,8 +361,9 @@ theorem mapM_none_of_mem {α β : Type} (g : α → Option β) {a : α} (hg : g 
     · rw [hg]; rfl
     · rw [mapM_none_of_mem g hg h]; cases g x <;> rfl
 
-/-- A wide read of bytes one of which is indeterminate reads a partly
-indeterminate value. -/
+/-- A bare `Load` at a wide chunk of bytes one of which is `.undef` (the
+read before a pick; `LoadV.wide` of the same bytes may give a
+determinate value) reads a partly indeterminate value. -/
 theorem load_undef_mixed {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val} {blk : Block}
     {i : Nat} (h : m.Load c al p b off m' v) (hw : c.wide = true) (hb : m.blocks b = some blk) (hi : i < c.size)
     (hu : blk.contents (off + i) = .undef) : ∃ bs, v = .mixed bs := by

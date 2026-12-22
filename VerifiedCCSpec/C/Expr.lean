@@ -2114,7 +2114,8 @@ format has no rule). -/
   F.2.1); the update is undefined only through the access (an
   unsequenced write clash, or an indeterminate value of a `register`-like
   object; the read, `Mem.LoadV`, picks the indeterminate bytes of any
-  other object, `Mem.LoadV.wide`). The
+  other object, `Mem.LoadV.wide`, and its value is determinate when the
+  pointer fragments kept beside them resolve). The
   update is unsequenced with the side effects of the operand, as for
   `incDec`. -/
   | fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x f r m₂} : l.ty.quals.volatile = false →
@@ -2629,7 +2630,7 @@ has a volatile member. -/
   read that would change it is made when the compound steps, so no
   order joins an early read's value to a late read's effects (and a
   read of an indeterminate (`.undef`) byte is not held as indeterminate while
-  the right operand picks it: `a[0] += a[0]` reads one byte). Bytes read as a pointer are held only
+  the right operand picks it: `a[0] += a[0]`, of a character array, reads one byte). Bytes read as a pointer are held only
   when they are a pointer copied whole (`heldBytes`): the conversion of
   an integer's bytes to a pointer depends on when it is made. -/
   | compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} : compoundLhs n = some l →
@@ -3619,11 +3620,13 @@ def readTarget : RExpr → Option (QualType × Ptr)
   | .op (.intPtrAddAssign l _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
   | _ => none
 
-/-- The redex `r` reads, at its own step in memory `m`, the `n` bytes at
-offset `off` of block `b` at a chunk whose read picks (`readTarget`,
-`Chunk.picks`: a character's, or a wide one, `Mem.LoadV`): the
-bytes whose pick (`Mem.PickAt`) the redex's undefined behaviour is
-judged over (`RedUB.picked`). -/
+/-- The `n` bytes at offset `off` of block `b` are where the redex `r`'s
+own read would take place in memory `m`, at a chunk whose read picks
+(`readTarget`, `Chunk.picks`: a character's, or a wide one,
+`Mem.LoadV`): the bytes whose pick (`Mem.PickAt`) the redex's undefined
+behaviour is judged over (`RedUB.picked`). The read's location
+resolving does not mean the redex steps (its other checks, such as
+`WriteClash`, still apply). -/
 def RedReadsPick (T : Target) (m : Mem) (r : RExpr) (b off n : Nat) : Prop :=
   ∃ t p c al, readTarget r = some (t, p) ∧ accessOf T t = some (c, al) ∧ c.picks = true ∧ c.size = n ∧
     m.Resolve (m.norm p) n al b off
