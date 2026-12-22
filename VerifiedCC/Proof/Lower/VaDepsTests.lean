@@ -94,7 +94,9 @@ run_cmd do
     [``Frontend.Typed.func_variadicProto, ``Proof.Lower.memEq_vaEntry, ``Proof.Lower.callTarget_va]
   checkDeps ``Proof.Lower.lc_of_c refusal [``Proof.Lower.callTarget_va]
   checkDeps ``Proof.Lower.cstep_at refusal
-  checkDeps ``Proof.Lower.noVolMem_step refusal
+  checkDeps ``Proof.Lower.volDeclOK_step refusal
+  checkDeps ``Proof.Lower.volSyms_step refusal
+  checkDeps ``Proof.Lower.stateLocals_step refusal
   checkDeps ``Proof.Lower.objPos_step refusal
   checkDeps ``Proof.Lower.TInvAt.cstep₀ refusal
   checkDeps ``Proof.Lower.stateObjs_step refusal

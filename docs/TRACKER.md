@@ -1148,12 +1148,18 @@ trigger. A failed or cancelled CI run triggers no build; a tracker run
 for an earlier, successful CI run may still publish its own revision
 afterwards. A run publishes only its own revision, and only if its final
 check passes: the `newer` check. Main need not still be at the revision.
-Hosted CI on `main` takes longer (30 to 75 minutes) than the usual gap
-between merges, so the earlier rule, which published only `main`'s
-current head, published nothing for a day (2026-12-17 to 18): every CI
-run finished after the next merge. The page usually lags `main` by about
-one CI run (more after a cold build, or when a pending deploy job is
-replaced; below).
+Hosted CI on `main` took longer (30 to 75 minutes in December 2026) than
+the usual gap between merges, so the earlier rule, which published only
+`main`'s current head, published nothing for a day (2026-12-17 to 18):
+every CI run finished after the next merge. Since ledger 200 CI should
+take about ten minutes; a tracker build takes about an hour, and builds
+run one at a time (below). So a revision may wait for the rest of the
+running build, then take about an hour to build, then wait to deploy:
+roughly one to two hours behind `main` (an estimate), more after a cold
+build. When a pending build is replaced by an older revision's and no
+further CI run passes, the page stays at that revision until the next
+green CI run or a manual run, whichever revisions the remaining `newer`
+checks let publish.
 
 The `newer` check reads, through the API (`gh api`), validating in jq,
 before the shell sees them, the answers that decide its verdict (a
@@ -1209,9 +1215,18 @@ raw JSON through jq, as `gh --jq` does, and logs the endpoints called):
 in a first job, so that a run for a revision not on `main` builds
 nothing; after generating, before the upload; in a `ready` job after the
 upload, outside the deploy group (below); and last inside the deploy job,
-immediately before `deploy-pages`. Builds are grouped by revision: a
-newer run of the same revision cancels an older one, and no run cancels
-another revision's build.
+immediately before `deploy-pages`. Builds run one at a time, in one
+concurrency group whatever the revision (`cancel-in-progress: false`): the
+group never cancels a running build (a manual cancellation or the build's
+240-minute timeout still can), and GitHub keeps one pending build, the
+one that entered the group last (usually, not always, the latest revision
+CI passed: a delayed run of an older revision can replace a newer one),
+cancelling the one it replaces. A cancelled pending build has passed only
+the first `newer` check (job `current`) and never reaches the later ones;
+those decide which of the builds that run may publish. So the builds that follow a series of green CI runs do not
+pile up side by side on the shared runners. The group applies to runs of
+this version of the workflow; a build already running under the earlier
+per-revision groups finishes beside it.
 
 Why the page can only move forward. Deploy jobs are serialised: all of
 them are in one concurrency group (`pages`, `cancel-in-progress: false`),
@@ -1273,8 +1288,10 @@ this runner installs elan itself), under CI's key, which names the pinned
 container image (`docs/TOOLCHAIN.md`). Lake links lean-cc against the
 pinned Lean release's own glibc (its `lib/glibc`), not the image's, so the
 cached lean-cc needs no newer glibc at run time than the runner's. When CI
-has saved the cache for that commit (after a successful CI run), `lake
-build lean-cc` rebuilds nothing. Otherwise (a manual run on a
+has saved a cache under that key (CI saves it straight after its build,
+and a CI-triggered tracker run follows a successful CI run), `lake build lean-cc`
+usually rebuilds nothing; Lake rebuilds whatever is out of date, for
+example after a change to a C input the key does not hash. Otherwise (a manual run on a
 commit CI has not built, or after the cache was evicted) it restores the
 newest cache of the same image, toolchain and manifest, or none, and
 builds what that lacks on the hosted runner, up to the whole compiler; the

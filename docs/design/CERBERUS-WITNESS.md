@@ -294,7 +294,7 @@ For p15 and p17 that is the claim that the spike permits only the one
 value (Cerberus permits others, (4) and (5) below). The `some` verdict's
 `v` is a witness only: p04 lists no complete set of results.
 `VerifiedCC/Spike/WitnessCheck.lean`, imported by `VerifiedCC.lean` and so
-elaborated by `lake build`, and also built explicitly by PR CI (below),
+elaborated by `lake build`, and also built explicitly by hosted CI on `main` (below),
 has two lines per such probe:
 
 ```
@@ -339,7 +339,7 @@ case checked against `lean` on a scratch file): an earlier version
 matched the exact line anywhere, so with the import inside `/- -/` and
 p01's verdict line changed it reported `lean ok` while Lean rejected
 WitnessCheck.lean. That check alone does not make the module elaborate,
-so PR CI (`.github/workflows/ci.yml`, step *Build the witness check
+so hosted CI on `main` (`.github/workflows/ci.yml`, step *Build the witness check
 module*) also runs `lake build VerifiedCC.Spike.WitnessProbes
 VerifiedCC.Spike.WitnessCheck` after the main build, which elaborates
 both modules whatever `VerifiedCC.lean` imports. The script
@@ -362,9 +362,10 @@ it then runs `lake build VerifiedCC.Spike.WitnessProbes
 VerifiedCC.Spike.WitnessCheck` in the repository and exits 1 if it fails
 (the tail of its log on stderr), before running any probe. The nightly
 `cerberus` job installs no Lean, so there it prints `lake not on PATH`
-and skips that step; the theorems' types are then checked by PR CI (the
-explicit build above, on every change) and by `lake build` in the nightly
-`long` job, which fail on any line whose theorem does not have the line's
+and skips that step; the theorems' types are then checked by hosted CI on `main` (the
+explicit build above, on the revisions whose CI run reaches it: a push
+replaced in CI's queue is not built) and in the nightly `long` job (its
+`lake build` and the same explicit build), which fail on any line whose theorem does not have the line's
 type. For example, a scratch build
 of WitnessCheck.lean (not committed) with the p04 line changed to
 `VerdictEvery fm p04 := probe_p04_some fm` and the p03 line to
