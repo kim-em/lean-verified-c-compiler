@@ -300,11 +300,14 @@ The C semantics agrees for the slice's objects: a store needs a live
 writable block (`C.Mem.Store`), which is a slot in the stack, a
 symbol's object, or an allocation of the environment. (The environment's
 own static objects, `C.EnvStatic`, which the layout places nowhere, are
-outside the bridge's start memories, `Bridge.StartMem.noOther`.) -/
+outside the bridge's start memories, `Bridge.StartMem.noOther`.) A
+declared object's extent is the layout's (`FlatLayout.covExt`): for an
+`extern int a[];` no declaration sizes, its definition's
+(`FlatLayout.ext`, issue #1207). -/
 def writableB (gs : List Unit) (FL : FlatLayout) (h : Heap) (x : Nat) : Bool :=
   decide (FL.stackLo ≤ x ∧ x < FL.top) ||
-    (gs.zipIdx.any fun (g, u) => g.globals.any fun y => !y.readOnly && covers (FL.symAddr (symOfRef u y.name)) y.size x) ||
-    (inHeap h x && !(symsOf gs).any fun (s, n) => covers (FL.symAddr s) n x)
+    (gs.zipIdx.any fun (g, u) => g.globals.any fun y => !y.readOnly && FL.covExt (symOfRef u y.name) y.size x) ||
+    (inHeap h x && !(FL.syms gs).any fun (s, n) => covers (FL.symAddr s) n x)
 
 /-! ### Symbols and calls -/
 
@@ -639,13 +642,13 @@ stack and its private bytes, its operations, and its unlisted changes
 again, private as the operations left its allocations (`heapAfter h ops`;
 as `Target.Open.EnvMem`). -/
 def EnvResp (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) (m' : FMem) : Prop :=
-  ∃ m₁ m₂, Scribble (FL.Private (symsOf gs) h) (EnvFree FL.stackLo FL.top sp (pendSps stk) h) m m₁ ∧
+  ∃ m₁ m₂, Scribble (FL.Private (FL.syms gs) h) (EnvFree FL.stackLo FL.top sp (pendSps stk) h) m m₁ ∧
     EnvOps (fun x => envReserved FL stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) m₁ ops m₂ ∧
-    Scribble (FL.Private (symsOf gs) (heapAfter h ops)) (EnvFree FL.stackLo FL.top sp (pendSps stk) (heapAfter h ops))
+    Scribble (FL.Private (FL.syms gs) (heapAfter h ops)) (EnvFree FL.stackLo FL.top sp (pendSps stk) (heapAfter h ops))
       m₂ m'
 
 def EnvRespBad (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) : Prop :=
-  ∃ m₁, Scribble (FL.Private (symsOf gs) h) (EnvFree FL.stackLo FL.top sp (pendSps stk) h) m m₁ ∧
+  ∃ m₁, Scribble (FL.Private (FL.syms gs) h) (EnvFree FL.stackLo FL.top sp (pendSps stk) h) m m₁ ∧
     EnvBadOps (fun x => envReserved FL stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) m₁ ops
 
 /-! ### The variadic entry (varargs-defs 1a-ii) -/
