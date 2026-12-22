@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.StepCases
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # The memory bridge: lemmas for calls
@@ -484,6 +485,17 @@ theorem toAbiList_shape : ∀ {m : Mem} {tvs : List (Sty × Val)} {m' : Mem} {ab
       · have hg := toAbi_grow ha
         exact .inr (.inl ⟨h1, p, h2, by rw [← hg.norm, ← hg.livePtr_iff]; exact h3⟩)
       · exact .inr (.inr h)
+
+/-- A conversion with some addresses chosen (`Mem.withAddrs`) has the
+shape of one at the memory itself: choosing addresses resolves and
+keeps alive the same pointers. -/
+theorem toAbiList_shape_withAddrs {m : Mem} {g} {tvs : List (Sty × Val)} {m' : Mem} {abis : List AbiVal}
+    (h : ToAbiList (m.withAddrs g) tvs m' abis) : ∀ tv ∈ tvs, AbiShape m tv := by
+  intro tv htv
+  rcases toAbiList_shape h tv htv with h | ⟨h1, p, h2, h3⟩ | h
+  · exact .inl h
+  · exact .inr (.inl ⟨h1, p, h2, by simpa using h3⟩)
+  · exact .inr (.inr h)
 
 /-- The source can pass the arguments as the flat machine's ABI values. -/
 theorem toAbiList_exists {f : FMem} : ∀ {m : Mem} {tvs : List (Sty × Val)} {fvs : List FVal},

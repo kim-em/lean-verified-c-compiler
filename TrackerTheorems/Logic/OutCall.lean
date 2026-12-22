@@ -73,7 +73,8 @@ theorem reach_outWait {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q 
         (Event.eraseLog hist) m.lastView m.sharedView (.extRet r ops) →
       OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v →
       PlugRet e (.hole fp) (.val v fp.settleCall) e' →
-      Reach (openLTS L E) (fun c => P c.2) W Q (.expr e' c k a stk m₂.popView, log₀ ++ hist ++ [.extRet r ops])) :
+      Reach (openLTS L E) (fun c => P c.2) W Q (.expr e' c k a stk m₂.popView, log₀ ++ hist ++ [.extRet r ops]))
+    (hod : a.outDest = none := by rfl) :
     ∀ hist, AllSteps hist → P (log₀ ++ hist) →
       Reach (openLTS L E) (fun c => P c.2) W Q (.wait (.pending f args hist rt e c k a :: stk) m, log₀ ++ hist) := by
   intro hist
@@ -90,7 +91,16 @@ theorem reach_outWait {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q 
   · exact absurd (by simp [openLTS]) he
   · have := ih _ (hn ▸ hμ _ _ hal) (hist ++ [.envStep ops]) rfl (hst.snoc ops) (by simpa using hP _ _ hst hl hal)
     simpa using this
-  · simpa using hk _ _ _ _ _ _ _ hst hl hal hof hp
+  · -- No result temporary is pending (`hod`): the result is read as `OfAbiRet` reads it.
+    have hof' : OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v := by
+      unfold ExtRetVal at hof
+      split at hof
+      · obtain ⟨-, _, _, _, _, _, _, _, _, hp', -⟩ := hof
+        rw [hod] at hp'; cases hp'
+      · exact hof
+    have ha : { a with outDest := none } = a := by cases a; cases hod; rfl
+    rw [ha]
+    simpa using hk _ _ _ _ _ _ _ hst hl hal hof' hp
 
 /-! ### The measure: bytes left to write -/
 
@@ -149,7 +159,7 @@ theorem reach_outResp {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q 
       PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.expr e' c k a stk m₂.popView, log₀ ++ steps.map .envStep ++ [.extRet r ops]))
-    (hP₀ : P log₀) :
+    (hP₀ : P log₀) (hod : a.outDest = none := by rfl) :
     Reach (openLTS L E) (fun c => P c.2) W Q (.wait (.pending f args [] rt e c k a :: stk) m, log₀) := by
   have := reach_outWait (P := P) (W := W) (Q := Q) (R := R) (log₀ := log₀)
     (fun hist => text.length - (Libc.histOuts hist).length) hshape
@@ -159,7 +169,7 @@ theorem reach_outResp {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q 
     (fun hist ops hst hl hal => by obtain ⟨steps, rfl⟩ := hst.eq; exact hP steps ops hl (hresp _ _ _ hal))
     (fun hist r ops m₂ v fp e' hst hl hal hof hp => by
       obtain ⟨steps, rfl⟩ := hst.eq; exact hk steps r ops m₂ v fp e' hl (hresp _ _ _ hal) hof hp)
-    [] .nil (by simpa using hP₀)
+    hod [] .nil (by simpa using hP₀)
   simpa using this
 
 end VerifiedCC.Logic

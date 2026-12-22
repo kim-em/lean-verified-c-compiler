@@ -1757,19 +1757,21 @@ condition the frontend folds: `static F p = ext ? impl : 0;` and `(&ext
 is `&ext ? impl : 0`: the slice admits `&ext` in the retained condition,
 and the scan sees only `impl`) (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
 docs/COMPLETENESS.md, CODE-MODELS.md §10; and, in `--check-image` of a
-shared object, whatever the units' code model). A non-PIE build refuses
+shared object, whatever the units' code model). A non-PIE link refuses
 a declared function's address (`[driver.fn-addr-nopie]`, CODE-MODELS.md
-§2, #859) in two separate places. A `-fno-pie` compile refuses the
-address of a function with external linkage the unit only declares,
-whether or not another unit defines it (`FnAddr.noPieRefusal`). A
-dynamically linked non-PIE executable's check (the delivery link's and
-`--check-image`'s) refuses, in its kept C units, the address of a
-function no kept lean-cc unit of the link defines with external linkage
-(`FnAddr.linkNoPieRefusal`; another compiler's object does not count), which catches `-fPIE` units linked
-`-no-pie` at a checked link. A link outside the check's scope (`-static`,
-`-z lazy`: `Build.uncheckedReason`) runs no check and so not this guard.
-It gets the driver's unchecked note, and `-fvcc-require-image-check`
-refuses it.
+§2, #859): a dynamically linked non-PIE executable's check (the
+delivery link's and `--check-image`'s), and the driver's own `-z lazy`
+link, which skips the linked-image comparison (over the units compiled
+there and the recorded units it replays, a definition counting only
+from a unit known to be in the image, where the image binds the name in
+the executable), refuse, in its C units, the
+address of a function no kept lean-cc unit of the link defines with
+external linkage (`FnAddr.linkNoPieRefusal`; another compiler's object
+does not count, nor does an inline definition alone), whatever the
+units' code model. Neither a `-fno-pie` nor a `-fPIE` compile refuses
+it (the PIC refusal above is another): for the same elaborated unit a
+`-fno-pie` compile emits the code a `-fPIE` one does, and cannot know what its link defines. An
+image with no dynamic segment (a static link) is not judged.
 
 `Typed`'s `isPtr` and `qIsPtr` are object and `void` pointers only (C17 6.3.2.3p1); `isFnPtrE` and
 `qIsFnPtr` are the function-pointer predicates. The semantics is
@@ -2123,8 +2125,8 @@ refusals:
   `malloc`, `warn_unused_result`, `alloc_size`, `alloc_align`; and
   `copy`) in a piece with a `noreturn` attribute, a `_Noreturn` or the
   name of a function with the flag (which of the two GCC ignores depends
-  on their order and positions; a parameter or member of that name
-  counts too);
+  on their order and positions; a member, or a parameter of a
+  declaration that is not a definition, of that name counts too);
 * a GNU `noreturn` in a piece with `typedef` or a parenthesised pointer
   declarator, where it can be in a type position;
 * (over the elaborated unit's names) a function with the flag whose name
@@ -2154,6 +2156,21 @@ refusals:
   `__typeof__`, `__typeof__(f)`, a parenthesised declarator `(f)` and
   the name used as a value are all refused, conservatively, the scan
   not telling these forms apart;
+* in the conflict check and the bare-name check (not the built-in
+  table, which is over the elaborated unit's names), an identifier that
+  the elaborated unit resolves to a parameter or automatic object of a
+  function definition, shadowing the function (`void g(int *abort) { *abort = 1;
+  }`, as nauty's `naugroup.c` writes), is not the function's name
+  (`NoreturnAttr.blockObjectPositions`): its file and offset
+  (`SrcPos.offset`, which identify a token occurrence in the unit) are
+  those of the object's declarator or of an expression naming it, the
+  offset is not 0, and no other identifier of that spelling has them.
+  Every other identifier of the name still counts, whatever it denotes
+  (the scan classifies conservatively; it does not resolve names): a name in the specifiers before
+  the shadowing declarator (`__typeof__(abort) *abort`), one after the
+  object's scope ends, a member, a block-scope `static` or `extern`
+  declaration, a use the elaborated unit does not keep, and an
+  identifier at offset 0 (the first token of a file, `#line` included);
 * (over the built-in preprocessor's feature queries) a query whose
   answer can differ from GCC's and select a promise or a conflict GCC
   does not see the same way: every `__has_attribute`,

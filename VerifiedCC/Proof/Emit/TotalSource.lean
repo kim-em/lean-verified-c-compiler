@@ -360,13 +360,14 @@ an instruction `BI`, a dynamic allocation's size good symbols (milestone
 def InstGood (p : Ast.Program) : Cfg.Inst → Prop
   | .op i => BI p i
   | .alloc _ | .free _ => True
-  | .dynAlloc _ n | .alloca _ n => ESyms (SymGood p (C.usedSyms p)) n
+  | .dynAlloc _ n dims => ESyms (SymGood p (C.usedSyms p)) n ∧ ∀ e ∈ dims, ESyms (SymGood p (C.usedSyms p)) e
+  | .alloca _ n => ESyms (SymGood p (C.usedSyms p)) n
 
 theorem InstGood.of_every {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) : InstGood p i := by
   cases i with
   | op i => exact h
   | alloc _ | free _ => trivial
-  | dynAlloc _ _ | alloca _ _ => exact h.elim
+  | dynAlloc _ _ _ | alloca _ _ => exact h.elim
 
 /-- What every block of the middle end's output satisfies. -/
 def BlockGood (p : Ast.Program) (ret : Option Sty) (b : Cfg.Block) : Prop :=
@@ -419,7 +420,11 @@ theorem instGood_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : InstG
     obtain ⟨⟨hs, hc⟩, hk⟩ := h
     exact ⟨⟨(isyms_renI _ _ i).2 hs, callK_renI _ _ hc⟩, by rw [Proof.Ssa.sigOk_renI]; exact hk⟩
   | alloc _ | free _ => trivial
-  | dynAlloc _ e | alloca _ e => exact (esyms_renE _ e).2 h
+  | dynAlloc _ e dims =>
+    refine ⟨(esyms_renE _ e).2 h.1, fun x hx => ?_⟩
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hx
+    exact (esyms_renE _ y).2 (h.2 y hy)
+  | alloca _ e => exact (esyms_renE _ e).2 h
 
 /-- SSA renaming keeps `InstEvery` (which excludes the dynamic
 allocations), for callers that need it rather than `InstGood`. -/
@@ -430,7 +435,7 @@ theorem instEvery_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : Line
     obtain ⟨⟨hs, hc⟩, hk⟩ := h
     exact ⟨⟨(isyms_renI _ _ i).2 hs, callK_renI _ _ hc⟩, by rw [Proof.Ssa.sigOk_renI]; exact hk⟩
   | alloc _ | free _ => trivial
-  | dynAlloc _ _ | alloca _ _ => exact h.elim
+  | dynAlloc _ _ _ | alloca _ _ => exact h.elim
 
 theorem argsGood_rwEdge (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) {e : Cfg.Edge}
     (h : ArgsGood p e.args) : ArgsGood p (rwEdge N phi σ e).args := by
@@ -595,11 +600,14 @@ theorem refs_of_inst (fn : SymRef) {i : Cfg.Inst} (h : InstGood p i) :
     simp only [instRefs, List.mem_map] at hk
     obtain ⟨s, -, rfl⟩ := hk
     trivial
-  | dynAlloc s n =>
+  | dynAlloc s n dims =>
     intro k hk
     rcases List.mem_cons.1 hk with rfl | hk
     · trivial
-    · exact (esyms_iff_refs fn n).1 h k hk
+    · rcases List.mem_append.1 hk with hk | hk
+      · exact (esyms_iff_refs fn n).1 h.1 k hk
+      · obtain ⟨e, he, hk⟩ := List.mem_flatMap.1 hk
+        exact (esyms_iff_refs fn e).1 (h.2 e he) k hk
   | alloca _ n => exact (esyms_iff_refs fn n).1 h
 
 theorem inst_of_refs (fn : SymRef) {i : Cfg.Inst} (hr : ∀ k ∈ instRefs fn i, KeyGood p k)
@@ -607,7 +615,10 @@ theorem inst_of_refs (fn : SymRef) {i : Cfg.Inst} (hr : ∀ k ∈ instRefs fn i,
   cases i with
   | op i => exact bi_of_refs fn hr hc
   | alloc _ | free _ => trivial
-  | dynAlloc _ n => exact (esyms_iff_refs fn n).2 fun k hk => hr k (List.mem_cons_of_mem _ hk)
+  | dynAlloc _ n dims =>
+    exact ⟨(esyms_iff_refs fn n).2 fun k hk => hr k (List.mem_cons_of_mem _ (List.mem_append_left _ hk)),
+      fun e he => (esyms_iff_refs fn e).2 fun k hk =>
+        hr k (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨e, he, hk⟩)))⟩
   | alloca _ n => exact (esyms_iff_refs fn n).2 hr
 
 theorem refs_of_term (fn : SymRef) {ret : Option Sty} {t : Cfg.Term} (h : TermGood p ret t) :
@@ -739,7 +750,7 @@ theorem selInst_good {i : Cfg.Inst} (h : InstGood p i) (k : Nat) :
     ∀ x ∈ (selInst opt i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | op i => exact selInstr_good h k
-  | alloc _ | free _ | dynAlloc _ _ | alloca _ _ => intro x hx; exact nomatch hx
+  | alloc _ | free _ | dynAlloc _ _ _ | alloca _ _ => intro x hx; exact nomatch hx
 
 /-- An edge without arguments: no code. -/
 theorem selEdge_nil (T : Rules.ETiler) {e : Cfg.Edge} (h : e.args = []) (k : Nat) : (selEdge T e k).1 = [] := by
