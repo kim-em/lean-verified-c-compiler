@@ -1248,7 +1248,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     · exact ⟨hdl, by assumption⟩
     · cases hblk
   have hri : refInternal (mOf o U) s = (l != .external) := by
-    have h := DataImageProof.refInternal_eq (opt := rulesFor o) (o := o) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
+    have h := DataImageProof.refInternal_eq (opt := rulesFor o) (o := o) (SrcJ.linkRw_S units) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
     exact h
   have hlab : refLabel o (mOf o U) s = symLabel o (Lower.refOf s l) := by simp only [refLabel, hri]; rfl
   by_cases hext : l = .external
@@ -1261,7 +1261,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
   · refine .inl ?_
     rw [hlab]
     have hsl' : (⟨some i, s⟩ : C.Sym) ∈ (srcL (units.map (·.2))).syms := by simpa [C.symOf, hext] using hsl
-    have h := DataImageProof.defIn_of (opt := rulesFor o) (o := o) hP hA.low hwf hext hsl'
+    have h := DataImageProof.defIn_of (opt := rulesFor o) (o := o) (SrcJ.linkRw_S units) hP hA.low hwf hext hsl'
     exact defIn_uLabels h
 
 theorem quals_const {a b : LeanCFrontend.Ast.Quals} (h : (a.cvr == b.cvr) = true) : a.const = b.const := by

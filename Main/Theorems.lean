@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Main.StartMem
 import Main.StartBlocks
 import Main.DataImage
+import Main.OneStrong
 import VerifiedCC.Proof.Progress.Main
 import VerifiedCC.Proof.Lower.CommonsProgress
 import Main.Total
@@ -44,7 +45,7 @@ namespace VerifiedCC.Main
 attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 
 /-- The composition, every field proved. -/
-def chain : Chain := Chain.ofPieces StartBuild.startMemPiece startBlocksPiece dataImagePiece
+def chain : Chain := Chain.ofPieces StartBuild.startMemPiece startBlocksPiece dataImagePiece OneStrong.linksPiece
 
 /-- Lane A's source progress, as the composition states it: at the
 source the link resolves, whose units have `UnitsAt`'s facts

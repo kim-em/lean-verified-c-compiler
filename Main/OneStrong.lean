@@ -332,4 +332,11 @@ theorem commonStorage_of_link (hp : Pipeline units lcs objs) (hb : bases.length 
     rw [hrq] at this; cases this
   · exact ⟨_, _, rfl⟩
 
+/-- **The link's facts on the commons** (`LinksPiece`): from the checks
+`linkWith` runs, at most one strong definition of each name
+(`oneStrong_of_link`), and the common storage of each common definition
+(`commonStorage_of_link`). -/
+theorem linksPiece : LinksPiece := fun _ _ _ _ _ _ _ _ _ hp hb hl hwf =>
+  ⟨oneStrong_of_link hp hb hl, commonStorage_of_link hp hb hl hwf⟩
+
 end VerifiedCC.Main.OneStrong
