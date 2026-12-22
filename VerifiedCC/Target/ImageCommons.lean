@@ -1617,7 +1617,7 @@ theorem postProblems_facts {f : Elf.File} {R : RawImage} {L : Linked} {listing :
   have him' := him
   unfold imageProblems at him'
   simp only [List.append_eq_nil_iff] at him'
-  obtain ⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩ := him'
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩, -⟩ := him'
   have hent := fun (hsf : f.isShared = false) =>
     entryProblems_nil (by simpa only [entryProblemsOf, hsf, Bool.false_eq_true, ite_false] using he)
   refine ⟨⟨hc, hrel, hrb, him, hpie0.1, hwf, check_initMem L R hc, check_code_unmapped L R hc,

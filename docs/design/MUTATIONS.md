@@ -547,7 +547,7 @@ test is the only thing standing between that bug and the semantics.
 | `x64-first-unmapped` | X64 | `FirstUnmappedInGuard`: earlier bytes need not be mapped | Guard `load_below_guard_stuck` | TargetTests |
 | `x64-guard-lo` | X64 | `FirstUnmappedInGuard`: no lower bound `guardLo` | TargetTests `unmapped_below_guard` | CodegenProof/Steps |
 | `x64-fault-kind` | X64 | `GuardFault`: every fault kind | TargetTests `only_unmapped_faults` | none |
-| `x64-exec-hi` | X64 | `Image.canExec` (`Image.perms` until review 14): exec bound `codeHi` dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
+| `x64-exec-hi` | X64 | `Image.canExec` (`Image.perms` until review 14): exec upper bound (the code range's end, `codeHi` before multi-image code) dropped | TargetTests `exec_refuses_past_codeHi` | CodegenProof/Compile |
 | `x64-exec-wrap` | X64 | `Image.canExec` (`Image.perms` until review 14): exec span may wrap (`lower ≤ upper` dropped) | TargetTests `exec_refuses_wrap` | CodegenProof/Compile |
 
 Seventh review, target side (`scripts/mutation-check.sh -j 4 --full` on
@@ -1146,6 +1146,14 @@ once with `scripts/mutation_check.py -j 4`, 4/4 killed):
 | `link-env-ret-any` | Link | no profile asks for the return label | LinkTests `env_not_foreign` |
 | `link-lib-exports` | Link | `toImageAs`: a `lib` image exports the link's functions (`Boundary.envAddr` then requires a resolvable return label) | LinkTests `lib_exports_none` |
 | `link-exe-exports` | Link | `toImageAs`: no image exports anything | LinkTests `exe_exports` |
+
+Code as one range per loaded object (#1291, 2026-12-22, not in the runs
+above; each run once with `scripts/mutation_check.py -j 4`, 2/2 killed):
+
+| Mutation | File | Change | Named test |
+|---|---|---|---|
+| `link-image-runs` | Link | `imageErrors`: no run check, so a loaded object's pieces may resume after another object's | LinkTests `images_interleaved` |
+| `link-image-hull` | Link | `toImage`: one `.text` hull over every loaded object (the single code range before multi-image code), so data between two objects' code is in the code range | LinkTests `two_image_code` |
 
 ### PR 10, first review: linking
 
