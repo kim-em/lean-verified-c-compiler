@@ -614,7 +614,9 @@ expected of a `long` prototype fails it at the same width), the
 call is undefined in C (6.5.2.2p9). `C.ExtDefOK` checks
 every declaration against the environment's definition type `t`, with or
 without a contract (C17 6.2.7p2), and `ExtTypeOK` the call's type
-against `t` (6.5.2.2p9); slice 1's function types are prototyped, and
+against `t` (6.5.2.2p9); the slice's calls of an external function are
+prototyped or pass no argument through a declaration with no parameter
+list (`Slice.unprotoDeclOk`, lowered as variadic, `Lower.declVariadic`), and
 compatible prototyped types lower to one signature
 (`Proof.Common.sigOf?_compat`; at the IR, `Mx.declFits` asks the call's
 widths to be the declaration's, or, for a variadic one, to start with

@@ -100,8 +100,18 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   `retOut_heap` (the environment resumes with the live allocations), `callInt_fault` (a frame below the stack's
   lowest address faults), `edge_simultaneous` (block parameters are
   assigned simultaneously);
+* stack buffers in a pending call's argument window (#645), from a
+  synthetic wait state: the environment may announce one
+  (`envStep_alloc_window`); a response with no operations may not change
+  it unlisted while it is live (`env_scribble_window_kept`), and one whose
+  `.free` ends it may (`env_scribble_window_freed`); the snapshot
+  predicate admits a disagreement at an uncovered window byte
+  (`snapAt_window_unannounced`) and not at a covered one
+  (`snapAt_window_announced`); from a given state with three live
+  buffers, a call in forgets only the one below its top
+  (`callIn_reuse_drops`);
 * the snapshot at a return to the environment (`SnapAt`), at bytes
-  outside the argument windows (the windows are not tested here), agrees with
+  outside the argument windows (for the windows, see above), agrees with
   the memory outside the environment's stack (the free stack
   `[stackLo, sp)` and the pending calls' argument windows, outside the
   live allocations) and the reserved bytes outside a live allocation in
@@ -982,6 +992,96 @@ theorem edge_simultaneous :
 theorem U_ok : U.check = true := by
   simp only [Unit.check, Func.check, U, incF, deepF, incB, List.all_cons, List.all_nil]
   decide
+
+/-! ### Stack buffers in a pending call's argument window (#645)
+
+Checks on `Mx` for the stack-buffer boundary fixtures of
+docs/design/CODE-MODELS.md, section 10. `pendSt` is a synthetic wait
+state (`incB` makes no call out): an activation of `inc` with the frame
+`frP` waits on a call out at its stack pointer `0x368`. That call's
+argument window, `[0x360, 0x3E8)`, is the environment's while it waits.
+The suspended frame's non-slot bytes outside the window stay reserved.
+The 16-byte test buffer `[0x370, 0x380)` lies in the window. -/
+
+/-- The pending frame of `pendSt`. -/
+def pendFr : Frame := .pending (actP (regs2 0 0)) none [] (.ret none)
+
+/-- The environment may announce the test buffer `[0x370, 0x380)` in
+the window ... -/
+theorem envStep_alloc_window :
+    L.step pendSt (some (.envStep [.alloc 0x370 16])) (.wait [pendFr] mem0 0x368 [(0x370, 0x380)]) :=
+  Step.envStep ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩
+
+/-- `mem0` with the window's byte `0x370` changed. -/
+def mem370 : FMem := fun x => if x = 0x370 then some 9 else mem0 x
+
+theorem scribble_370 {Pv : Nat → Prop} {F : Nat → Prop} (hf : F 0x370) : Flat.Scribble Pv F mem0 mem370 := by
+  intro x
+  by_cases hx : x = 0x370
+  · subst hx; exact ⟨fun _ => rfl, fun h => absurd hf h⟩
+  · exact ⟨fun _ => by simp [mem370, hx], fun _ _ => by simp [mem370, hx]⟩
+
+/-- ... and while it is live, a response with no operations cannot
+change `0x370` unlisted: the free bytes leave out the live allocations
+(#736 (a)) ... -/
+theorem env_scribble_window_kept :
+    ¬ EnvResp [U] FL (.windows FL) [pendFr] 0x368 mem0 [(0x370, 0x380)] [] mem370 := by
+  rintro ⟨m₁, m₂, h1, hops, h2⟩
+  cases hops
+  have hnp : ¬ FL.Private (symsOf [U]) [(0x370, 0x380)] 0x370 :=
+    fun hp => hp.2.2.2 ⟨_, List.mem_singleton_self _, by decide, by decide⟩
+  have hnf : ¬ (EnvStack.windows FL).free [pendFr] 0x368 [(0x370, 0x380)] 0x370 := by decide
+  have a1 := (h1 0x370).2 hnf hnp
+  have a2 := (h2 0x370).2 hnf hnp
+  rw [a1] at a2
+  simp [mem370, mem0] at a2
+
+/-- ... while a response whose `.free` ends it may change the byte after
+the operations, as one may with nothing announced: the byte is free
+again in the window. -/
+theorem env_scribble_window_freed :
+    EnvResp [U] FL (.windows FL) [pendFr] 0x368 mem0 [(0x370, 0x380)] [.free 0x370] mem370 ∧
+      EnvResp [U] FL (.windows FL) [pendFr] 0x368 mem0 [] [] mem370 :=
+  ⟨⟨mem0, mem0, scr, .free .nil, scribble_370 (by decide)⟩, ⟨mem0, mem0, scr, .nil, scribble_370 (by decide)⟩⟩
+
+/-- `mem0` with another byte at the window's `0x370`. -/
+def snap370 : C.Snapshot := fun x => if x = 0x370 then some 9 else mem0 x
+
+/-- **The snapshot predicate depends on the allocations** (#736 (c)).
+`Step.retOut` and `Step.retOutMissing` pass it the returning
+activation's allocations (`a.heap`). Here it is checked directly, for a
+return to the pending call with the bound `0x368`. A snapshot may
+disagree with the memory at `0x370` when no allocation covers it, since
+the window leaves that byte to the environment ... -/
+theorem snapAt_window_unannounced : SnapAt FL (.windows FL) [pendFr] 0x368 [] mem0 snap370 := by
+  intro x hr _
+  by_cases hx : x = 0x370
+  · subst hx; exact absurd hr (by decide)
+  · simp [snap370, hx]
+
+/-- ... and not when `[0x370, 0x380)` is live. -/
+theorem snapAt_window_announced : ¬ SnapAt FL (.windows FL) [pendFr] 0x368 [(0x370, 0x380)] mem0 snap370 := by
+  intro h
+  have := h 0x370 (by decide) (by decide)
+  simp [snap370, mem0] at this
+
+/-- **A second call in over an earlier callback's bytes.** The starting
+state is given, not reached: during `pendSt`'s call out the environment
+has announced buffers at `[0x340, 0x348)` and `[0x350, 0x358)`, below
+the wait bound, and one at `[0x370, 0x380)` in the window. A call in of
+`inc` at `0x350`, below the call's aligned stack pointer `0x360`,
+forgets the buffer below its own top (`heapDrop` over `[stackLo, 0x350)`),
+where the callee's frame goes, and keeps the one that starts at that top
+and the one in the window. A drop up to `0x360` or `0x368` would have
+lost `[0x350, 0x358)` too. -/
+theorem callIn_reuse_drops :
+    L.step (.wait [pendFr] mem0 0x368 [(0x340, 0x348), (0x350, 0x358), (0x370, 0x380)])
+      (some (.callIn 0x1000 [.mk 32 5] [] 0x100 0x350))
+      (.run (enter 0 incF fr 0x350 0x368 ρin [(0x350, 0x358), (0x370, 0x380)]) [.alu .add .b32 (r 1) (r 0) (.imm 1)]
+        (.ret (some (.b32, r 1))) [pendFr] mem0) :=
+  Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x350)
+    ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
+    (show ArgsIn _ _ _ from ⟨rfl, by decide, trivial⟩)
 
 /-! ### An indirect external call fits its declarations (`declFits`, lane E6) -/
 

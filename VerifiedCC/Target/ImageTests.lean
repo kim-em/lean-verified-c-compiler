@@ -2367,9 +2367,56 @@ def mixLinked : C.Linked :=
     units := [{ scaleUnit with
       functions := #[scaleDecl "mix" mixTy none, scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some mixMain)] }] }
 
+/-- A foreign `double half();`, declared without a prototype and called
+with no arguments by `main` (`Slice.unprotoDeclOk`): its contract has no
+parameter (`half:0:sse`). `halfLinked` with a parameter list, or an
+ellipsis, on a type without a prototype is a synthetic negative control
+(the frontend gives no declaration such a type): it gives no contract. -/
+def halfTy (ps : List LeanCFrontend.Ast.QualType) (v : Bool := false) : LeanCFrontend.Ast.FunType :=
+  .mk (.ofType (.float .double)) ps v false
+
+def halfMain : LeanCFrontend.Ast.FunctionBody :=
+  let e (n : LeanCFrontend.Ast.ExprNode) (t : LeanCFrontend.Ast.CType) : LeanCFrontend.Ast.Expr :=
+    .mk n (.ofType t) .rvalue default
+  { params := #[], locals := #[],
+    body := .expr (e (.call (e (.var (.global "half")) (.pointer (.ofType (.function (halfTy [])))))
+      #[] (halfTy []) false) (.float .double)) }
+
+def halfLinked (ps : List LeanCFrontend.Ast.QualType) (v : Bool := false) : C.Linked :=
+  { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base,
+    units := [{ scaleUnit with
+      functions := #[scaleDecl "half" (halfTy ps v) none, scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some halfMain)] }] }
+
+/-- `double half();` declared and not used (`main` calls `scale`, which
+it does not declare), and `halfLinked []` with a second unit defining
+`half`: neither gives `half` a contract. -/
+def halfUnused : C.Linked :=
+  { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base,
+    units := [{ scaleUnit with
+      functions := #[scaleDecl "half" (halfTy []) none, scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some scaleMain)] }] }
+
+def halfDefined : C.Linked :=
+  { halfLinked [] with
+    units := (halfLinked []).units ++
+      [{ scaleUnit with functions := #[scaleDecl "half" (.mk (.ofType (.float .double)) [] false true) (some halfMain)] }] }
+
+/-- `static double half() { ... }`, called by `main`: an internal
+definition without a prototype gives no contract. -/
+def halfStatic : C.Linked :=
+  { halfLinked [] with
+    units := [{ scaleUnit with
+      functions := #[{ scaleDecl "half" (halfTy []) (some halfMain) with linkage := .internal },
+        scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some halfMain)] }] }
+
 theorem protos_sse_checked : True := by
   run_tac expectEq (protosOf scaleLinked) [scaleProto]
   run_tac expectEq (protosOf mixLinked) [{ name := "mix", arity := 1, sse := 1, sseRet := true }]
+  run_tac expectEq (protosOf (halfLinked [])) [{ name := "half", arity := 0, sse := 0, sseRet := true }]
+  run_tac expectEq (protosOf (halfLinked [.ofType (.int .int)])) []
+  run_tac expectEq (protosOf (halfLinked [] true)) []
+  run_tac expectEq ((protosOf halfUnused).filter (·.name == "half")) []
+  run_tac expectEq (protosOf halfDefined) []
+  run_tac expectEq (protosOf halfStatic) []
   trivial
 
 /-- `checkFile` reports the SSE bound's problems (`sseProblems`) once the

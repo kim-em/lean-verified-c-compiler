@@ -335,20 +335,11 @@ def envErrsL (L : Linked) (prof : Profile) (envRet : Label) : List LinkError :=
   if prof == .lib || L.pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
   else [LinkError.envRet envRet]
 
-def roObjErrsL (L : Linked) (cs : List Component) : List LinkError :=
-  if L.ofKind .rodata = [] then [] else
-    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
-      match L.addr l with
-      | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
-        else some (LinkError.readOnlyObject l)
-      | none => none
-
 def linkWithErrs (commons : List (Label × Nat)) (cs : List Component) (envRet : Label) (prof : Profile) :
     List LinkError :=
   let L := linkWithL0 commons cs envRet prof
   multiErrsW cs ++ undefErrsW cs ++ notLabelErrsW cs ++ twoLabelErrs cs ++ commonBaseErrors commons cs ++
-    noArityErrsW cs ++ L.wfErrors ++ envErrsL L prof envRet ++ roObjErrsL L cs
+    noArityErrsW cs ++ L.wfErrors ++ envErrsL L prof envRet ++ L.readOnlyObjects cs
 
 /-- The linked program a successful `linkWith` returns. -/
 def linkWithL (commons : List (Label × Nat)) (cs : List Component) (envRet : Label) (prof : Profile) : Linked :=
@@ -650,7 +641,7 @@ def linkErrsP (cs : List Component) (envRet : Label) (prof : Profile) : List Lin
     | some (i, d) =>
       if (cs[i]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l) else none
     | none => none
-  multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ envErrsL L prof envRet ++ roObjErrsL L cs
+  multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ envErrsL L prof envRet ++ L.readOnlyObjects cs
 
 theorem link_eqP (cs : List Component) (envRet : Label) (prof : Profile) :
     link cs envRet prof =
@@ -671,8 +662,8 @@ theorem exe_congr {L L' : Linked} (hp : L.pieces = L'.pieces) : L.exe = L'.exe :
 theorem addr_congr {L L' : Linked} (hp : L.pieces = L'.pieces) : L.addr = L'.addr := by
   funext l; unfold Linked.addr; rw [exe_congr hp]
 
-theorem roObjErrsL_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (cs : List Component) :
-    roObjErrsL L cs = roObjErrsL L' cs := by
+theorem readOnlyObjects_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (cs : List Component) :
+    L.readOnlyObjects cs = L'.readOnlyObjects cs := by
   cases L; cases L'; cases hp; rfl
 
 theorem envErrsL_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (prof : Profile) (envRet : Label) :
@@ -970,7 +961,7 @@ theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
     refine ⟨⟨⟨⟨⟨⟨⟨⟨hmultiW, hundefW⟩, hnotW⟩, htwo⟩, hbase⟩, hnoArityW⟩, ?_⟩, ?_⟩, ?_⟩
     · rw [wfErrors_congr hpieces hext]; exact hwf
     · rw [envErrsL_congr hpieces]; exact henv
-    · rw [roObjErrsL_congr hpieces]; exact hroE
+    · rw [readOnlyObjects_congr hpieces]; exact hroE
   have hok : linkWith [] cs envRet prof = .ok (linkWithL [] cs envRet prof) := by
     rw [linkWith_eq, badCommons_nil hreg, hErrs]; rfl
   refine ⟨_, hok, hpieces, hext, hexp, hsym, rfl, rfl, ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩

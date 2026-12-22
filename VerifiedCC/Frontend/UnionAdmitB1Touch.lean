@@ -209,10 +209,10 @@ theorem access_made {X : C.Ctx} {x y : C.RExpr} {m m' : C.Mem} (h : C.Red X x m 
     node_tac; amb_tac; obtain rfl := loadV_notAmb hn hlv; made_tac
     rcases ht with ht | ht <;> exact touchOk_of hacc' ht
   case ptrCompound hacc' _ hlv _ _ _ =>
-    node_tac; amb_tac; obtain rfl := load_notAmb hn hlv; made_tac
+    node_tac; amb_tac; obtain rfl := loadV_notAmb hn hlv; made_tac
     rcases ht with ht | ht <;> exact touchOk_of hacc' ht
   case ptrIncDec hacc' hlv _ _ _ =>
-    node_tac; amb_tac; obtain rfl := load_notAmb hn hlv; made_tac
+    node_tac; amb_tac; obtain rfl := loadV_notAmb hn hlv; made_tac
     rcases ht with ht | ht <;> exact touchOk_of hacc' ht
   case intPtrAdd hacc' _ hlv _ _ _ _ _ =>
     node_tac; amb_tac; obtain rfl := loadV_notAmb hn hlv; made_tac

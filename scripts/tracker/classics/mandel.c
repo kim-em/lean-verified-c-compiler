@@ -28,8 +28,18 @@
  */
 #include <stdio.h>
 
-#define WIDTH 78
-#define HEIGHT 32
+/* bench/run.py's bench-sized build sets MANDEL_WIDTH (docs/BENCHMARKS.md,
+   *Classics*); without it, this is the tracker's program. */
+#ifndef MANDEL_WIDTH
+#define MANDEL_WIDTH 78
+#endif
+#define WIDTH MANDEL_WIDTH
+/* bench/run.py's bench-sized build sets MANDEL_HEIGHT (docs/BENCHMARKS.md,
+   *Classics*); without it, this is the tracker's program. */
+#ifndef MANDEL_HEIGHT
+#define MANDEL_HEIGHT 32
+#endif
+#define HEIGHT MANDEL_HEIGHT
 #define MAX_ITER 200
 
 /* For z = z*z + c from z0 = 0, the first k below MAX_ITER with |zk|^2
