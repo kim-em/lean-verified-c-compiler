@@ -53,13 +53,16 @@ def Done (c : State × List Event) : Prop := c.1 = .halted ∧ Run {} out c.2
 /-! ### Any world -/
 
 /-- **A state waiting at the top level** in the world `W`: as `TopW`,
-after a return of `W`'s run. -/
+with the empty trace (before the call in) or after a return of `W`'s
+run. -/
 def TopAt (W : World) (c : State × List Event) : Prop :=
   (∃ m, c.1 = .wait [] m) ∧ (c.2 = [] ∨ Returned W out c.2)
 
-/-- **A state waiting in a pending call of a function of `W.libc`**,
-the trace ending inside that call (`Pending`: its `extCall` and then
-only its partial responses, `envStep`s). -/
+/-- **A state waiting in a pending call, the trace ending inside a call
+of a function of `W.libc`** (`Pending`: its `extCall` and then only its
+partial responses, `envStep`s). The frame and the trace are not tied to
+the same call here: `outcome_of_reachAt` needs only that the state
+waits and the trace is pending. -/
 def CallW (W : World) (c : State × List Event) : Prop :=
   (∃ f args hist rt e c' k a stk m, c.1 = .wait (.pending f args hist rt e c' k a :: stk) m) ∧ Pending W c.2
 
@@ -264,7 +267,7 @@ theorem putW_callW {c : State × List Event} (h : PutW c) : CallW {} c := by
 
 /-- **The behaviours of a derivation of the run** (module
 documentation): from the start, with the empty trace, no undefined
-behaviour, and every behaviour has the outcome `Outcome out`. -/
+behaviour, and every behaviour has the outcome `Outcome {} out`. -/
 theorem outcome_of_reach {c₀ : State × List Event} (hc₀ : c₀.2 = [])
     (h : Reach (openLTS L E) (fun c => RunPrefix {} out c.2) (WaitS out) (Done out) c₀) :
     Safe (openLTS L E) c₀ ∧ ∀ b, Behaves (openLTS L E) c₀ b → Outcome {} out b :=

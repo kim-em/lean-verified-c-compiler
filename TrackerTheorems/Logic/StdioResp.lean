@@ -9,13 +9,16 @@ import TrackerTheorems.Logic.Fmt
 # The responses of the stdio contracts, as output calls of one text
 
 For a call whose strings are determined by the view at the call (the
-`huniq` premises, which `TrackerTheorems.Stdio.bytesAt_unique` gives
-in a well-formed memory), each stdio contract's responses are those of
-an output call of one text (`Libc.OutResp`, the premise `hresp` of
+`huniq` premises: given a `BytesAt` witness, usually from the call's
+precondition, `TrackerTheorems.Stdio.bytesAt_unique` gives them in a
+well-formed memory), each stdio contract's responses are those of an
+output call of one text (`Libc.OutResp`, the premise `hresp` of
 `reach_outResp`):
 
 * `printf` of a format of literal bytes only, with no further argument:
-  the format itself (`printf_lits_resp`), the result its length;
+  the format itself (`printf_lits_resp`), the success result its length
+  as a 32-bit word, which is a non-negative `int` when the length is
+  below 2^31 (`printf_ok`; `PrintfOK` bounds it);
 * `puts` of a string: the string and a newline (`puts_resp`);
 * `fputs` of a string to `stdout`: the string, with the stream argument
   `stdout`'s value (`fputs_resp`).

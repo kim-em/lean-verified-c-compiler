@@ -16,29 +16,56 @@ staying pending with the response in its history, or returns
 (`step_outWait`).
 
 A response's operations are outputs and reads (`Libc.OutOps`) of the
-addresses `R` the contract admits. A read of a pointer fragment reveals
-and exposes the pointer's block, which may change the memory or have no
-placement (`Step.envPlaceUB`). The read-specific placement premise of
-docs/design/TRACKER-THEOREMS.md section 10.2 is `NoFragsAt`: no shared
-byte at an address of `R` is a fragment. With it, in a closed memory
+addresses `R` the contract admits. A read of a fragment of a live
+pointer reveals and exposes the pointer's block, and a read of a
+fragment of a dead one reveals its address (`Mem.RevealDead`), without
+exposing it; either may change the memory or have no placement
+(`Step.envPlaceUB`). The read-specific placement premise of
+docs/design/TRACKER-THEOREMS.md section 10.2 is `ReadsSettled`: every
+shared byte at an address of `R` is no fragment, or a fragment of a
+pointer whose blocks already have addresses and, if alive, are exposed
+(as `stdout`'s stream pointer may be at startup). `NoFragsAt`, no
+fragment at all, is a sufficient condition. With it, in a closed memory
 (`Mem.EnvClosed`), the operations leave the memory as it was
 (`envOps_outOps`), and no response reaches the placement fallback
 (`not_placeFail_outOps`). `Mem.EnvClosed` at the yield is not enough
-on its own (section 10.2): a fragment of a revealed pointer read as an
-integer exposes the pointer's block.
+on its own (section 10.2): a fragment of a pointer to a block not yet
+revealed, read as an integer, reveals and exposes it.
 -/
 
 namespace VerifiedCC.Logic
 
 open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
+/-- **A pointer whose blocks are settled**: each block it may designate
+(`Mem.PtrBlock`) has an address, and if alive is exposed. Exposing it
+(`Mem.PtrToInt`) or revealing it dead (`Mem.RevealDead`) then changes
+nothing. -/
+def FragSettled (m : Mem) (q : Ptr) : Prop :=
+  ∀ b blk, Mem.PtrBlock q b → m.blocks b = some blk → (∃ a, blk.addr = some a) ∧ (blk.alive = true → blk.exposed = true)
+
+/-- A byte that is no pointer fragment, or a fragment of a pointer whose
+blocks are settled (`FragSettled`). -/
+def SettledByte (m : Mem) (x : AByte) : Prop := ∀ p i, x = .frag p i → FragSettled m (m.norm p)
+
+/-- **Every shared byte at an address `R` admits is settled** in `m`
+(`SettledByte`, module documentation): the read-specific placement
+premise. A byte that is no fragment is settled (`NoFragsAt`), and so is
+a fragment of `stdout`'s stream pointer whose pointee is already placed
+and exposed. -/
+def ReadsSettled (m : Mem) (R : Nat → Prop) : Prop :=
+  ∀ a b blk base, R a → m.SharedAt a b blk base → SettledByte m (blk.contents (a - base))
+
 /-- **No shared byte at an address `R` admits is a pointer fragment**
-in `m` (module documentation). -/
+in `m`: a sufficient condition for `ReadsSettled`. -/
 def NoFragsAt (m : Mem) (R : Nat → Prop) : Prop :=
   ∀ a b blk base, R a → m.SharedAt a b blk base → ∀ p i, blk.contents (a - base) ≠ .frag p i
 
-theorem NoFragsAt.mono {m : Mem} {R R' : Nat → Prop} (h : NoFragsAt m R) (hR : ∀ x, R' x → R x) :
-    NoFragsAt m R' :=
+theorem NoFragsAt.settled {m : Mem} {R : Nat → Prop} (h : NoFragsAt m R) : ReadsSettled m R :=
+  fun a b blk base ha hs p i hx => absurd hx (h a b blk base ha hs p i)
+
+theorem ReadsSettled.mono {m : Mem} {R R' : Nat → Prop} (h : ReadsSettled m R) (hR : ∀ x, R' x → R x) :
+    ReadsSettled m R' :=
   fun a b blk base ha => h a b blk base (hR a ha)
 
 /-- In a closed memory, sharing what the environment reaches already
@@ -46,26 +73,113 @@ changes nothing. -/
 theorem exposeClosure_nil_eq {m m' : Mem} (hcl : m.EnvClosed) (h : m.ExposeClosure [] m') : m' = m :=
   exposeClosure_ints (vs := []) (by simp) hcl h
 
-/-- Exposing the fragments of a byte that is no fragment changes nothing. -/
-theorem exposeFrags_single_eq {m m₁ : Mem} {x : AByte} (hx : ∀ p i, x ≠ .frag p i) (h : m.ExposeFrags [x] m₁) :
+theorem update_same {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) : m.update b blk = m := by
+  cases m
+  simp only [Mem.update, Mem.mk.injEq, and_true]
+  funext b'
+  split <;> simp_all
+
+theorem update_exposed {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk)
+    (hx : blk.exposed = true) : m.update b { blk with exposed := true } = m := by
+  have : ({ blk with exposed := true } : Block) = blk := by cases blk; subst hx; rfl
+  rw [this]; exact update_same hb
+
+/-- Exposing a settled block changes nothing. -/
+theorem expose_settled {m m' : Mem} {b : BlockId} {a : Nat} (hs : ∀ blk, m.blocks b = some blk →
+    (∃ a, blk.addr = some a) ∧ (blk.alive = true → blk.exposed = true)) (h : m.Expose b m' a) : m' = m := by
+  cases h with
+  | mk hr hb =>
+    cases hr with
+    | known hb' hal _ =>
+      rw [hb] at hb'; cases hb'
+      exact update_exposed hb ((hs _ hb).2 hal)
+    | fresh hb' _ hna _ =>
+      obtain ⟨⟨_, ha⟩, -⟩ := hs _ hb'
+      rw [hna] at ha; cases ha
+
+/-- **Exposing the fragments of a settled byte changes nothing.** -/
+theorem exposeFrags_single_eq {m m₁ : Mem} {x : AByte} (hx : SettledByte m x) (h : m.ExposeFrags [x] m₁) :
     m₁ = m := by
   cases h with
-  | fragLive => exact absurd rfl (hx _ _)
-  | fragDead => exact absurd rfl (hx _ _)
+  | @fragLive _ _ _ p i _ v _ hpi hr =>
+    cases hr
+    have hs := hx _ _ rfl
+    generalize m.norm p = q at hs hpi
+    cases hpi with
+    | blk _ _ he => exact expose_settled (fun blk hb => hs _ blk (.inl ⟨_, rfl⟩) hb) he
+    | addr => rfl
+    | amb he => exact expose_settled (fun blk hb => hs _ blk (.inr ⟨_, _, _, rfl, .inr rfl⟩) hb) he
+  | @fragDead _ _ _ p i _ _ hrd hr =>
+    cases hr
+    have hs := hx _ _ rfl
+    generalize m.norm p = q at hs hrd
+    cases hrd with
+    | known => rfl
+    | fresh hb _ hna =>
+      obtain ⟨⟨_, ha⟩, -⟩ := hs _ _ (.inl ⟨_, rfl⟩) hb
+      rw [hna] at ha; cases ha
+    | none => rfl
+    | other => rfl
   | other _ h => cases h; rfl
 
-/-- A read at an address with no fragment, in a closed memory, leaves it
-as it was. -/
+/-- **The fragments of a settled byte can be exposed**, where a live
+one points inside its block (`Mem.FragsInBlock`, the premise of
+`EnvPlaceFail.readExpose`). -/
+theorem exposeFrags_settled_exists {m : Mem} {x : AByte} (hx : SettledByte m x) (hin : m.FragsInBlock [x]) :
+    ∃ m₁, m.ExposeFrags [x] m₁ := by
+  by_cases hf : ∃ p i, x = .frag p i
+  · obtain ⟨p, i, rfl⟩ := hf
+    have hs := hx _ _ rfl
+    by_cases hl : m.LivePtr (m.norm p)
+    · have hpi := hin p i (by simp) hl
+      obtain ⟨v, hv⟩ : ∃ v, m.PtrToInt (m.norm p) m v := by
+        generalize m.norm p = q at hs hl hpi
+        cases q with
+        | blk b off =>
+          obtain ⟨blk, hb, hal⟩ := hl
+          obtain ⟨blk', hb', hoff⟩ := hpi
+          rw [hb] at hb'; cases hb'
+          obtain ⟨⟨a, ha⟩, hx'⟩ := hs b blk (.inl ⟨_, rfl⟩) hb
+          have := Mem.PtrToInt.blk (m := m) hb hoff (.mk (.known hb hal ha) hb)
+          rw [update_exposed hb (hx' hal)] at this
+          exact ⟨_, this⟩
+        | addr a => exact ⟨_, .addr⟩
+        | amb b₁ b₂ j =>
+          obtain ⟨blk, hb, hal⟩ := hl
+          obtain ⟨⟨a, ha⟩, hx'⟩ := hs b₂ blk (.inr ⟨_, _, _, rfl, .inr rfl⟩) hb
+          have := Mem.PtrToInt.amb (m := m) (b₁ := b₁) (i := j) (.mk (.known hb hal ha) hb)
+          rw [update_exposed hb (hx' hal)] at this
+          exact ⟨_, this⟩
+      exact ⟨m, .fragLive hl hv .nil⟩
+    · have hrd : m.RevealDead (m.norm p) m := by
+        generalize m.norm p = q at hs hl
+        cases q with
+        | blk b off =>
+          cases hb : m.blocks b with
+          | none => exact .none hb
+          | some blk =>
+            have hal : blk.alive = false := by
+              cases h : blk.alive
+              · rfl
+              · exact absurd ⟨blk, hb, h⟩ hl
+            obtain ⟨⟨a, ha⟩, -⟩ := hs b blk (.inl ⟨_, rfl⟩) hb
+            exact .known hb hal ha
+        | addr a => exact .other (by simp)
+        | amb b₁ b₂ j => exact .other (by simp)
+      exact ⟨m, .fragDead hl hrd .nil⟩
+  · exact ⟨m, .other (fun p i h => hf ⟨p, i, h⟩) .nil⟩
+
+/-- A read at a settled address, in a closed memory, leaves it as it was. -/
 theorem readOK_eq {m m' : Mem} {R : Nat → Prop} {a : Nat} {v : BitVec 8} (hcl : m.EnvClosed)
-    (hnf : NoFragsAt m R) (ha : R a) (h : m.ReadOK a v m') : m' = m := by
+    (hnf : ReadsSettled m R) (ha : R a) (h : m.ReadOK a v m') : m' = m := by
   obtain ⟨b, blk, base, m₁, hsh, hf, -, hc⟩ := h
   have := exposeFrags_single_eq (hnf a b blk base ha hsh) hf; subst this
   exact exposeClosure_nil_eq hcl hc
 
 /-- **An output call's operations leave the memory as it was**, where
-no byte they may read is a fragment. -/
+every byte they may read is settled. -/
 theorem envOps_outOps {A R : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (hcl : m.EnvClosed)
-    (hnf : NoFragsAt m R) (hops : Libc.OutOps R ops) (h : m.EnvOps A ops m') : m' = m := by
+    (hnf : ReadsSettled m R) (hops : Libc.OutOps R ops) (h : m.EnvOps A ops m') : m' = m := by
   induction ops generalizing m with
   | nil => cases h; rfl
   | cons op ops ih =>
@@ -77,10 +191,10 @@ theorem envOps_outOps {A R : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (hcl 
         have := readOK_eq hcl hnf ha hr; subst this
         exact ih hcl hnf hops' h
 
-/-- **An output call's operations have a placement**, where no byte
-they may read is a fragment: they never reach `Step.envPlaceUB`. -/
+/-- **An output call's operations never reach the placement fallback**
+(`Step.envPlaceUB`), where every byte they may read is settled. -/
 theorem not_placeFail_outOps {A R : Nat → Prop} {m : Mem} {ops : List EnvOp} (hcl : m.EnvClosed)
-    (hnf : NoFragsAt m R) (hops : Libc.OutOps R ops) : ¬ m.EnvPlaceFail A ops := by
+    (hnf : ReadsSettled m R) (hops : Libc.OutOps R ops) : ¬ m.EnvPlaceFail A ops := by
   intro hf
   induction ops generalizing m with
   | nil => cases hf
@@ -89,7 +203,7 @@ theorem not_placeFail_outOps {A R : Nat → Prop} {m : Mem} {ops : List EnvOp} (
     rcases hops op List.mem_cons_self with ⟨v, rfl⟩ | ⟨a, v, rfl, ha⟩
     · cases hf with | output hf => exact ih hcl hnf hops' hf
     · cases hf with
-      | readExpose hsh _ _ hne => exact hne ⟨_, .other (hnf _ _ _ _ ha hsh) .nil⟩
+      | readExpose hsh hin _ hne => exact hne (exposeFrags_settled_exists (hnf _ _ _ _ ha hsh) hin)
       | readClosure hsh hf' _ hne =>
         have := exposeFrags_single_eq (hnf _ _ _ _ ha hsh) hf'; subst this
         exact hne ⟨_, .done hcl⟩
@@ -124,7 +238,7 @@ theorem step_outWait {L : Linked} {E : EnvSpec} {log : List Event} {f : String} 
     (hreads : ∀ ev ops, (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args
       (Event.eraseLog hist) m.lastView m.sharedView ev → envRespOps ev = some ops → Libc.OutOps R ops)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true)
-    (hcl : m.EnvClosed) (hnf : NoFragsAt m R)
+    (hcl : m.EnvClosed) (hnf : ReadsSettled m R)
     {l : Option Event} {s : State} (hs : Step L E log (.wait (.pending f args hist rt e c k a :: stk) m) l s) :
     (l = none ∧ s = .wait (.pending f args hist rt e c k a :: stk) m) ∨
       (∃ ev, l = some ev ∧ s = .envWrong) ∨

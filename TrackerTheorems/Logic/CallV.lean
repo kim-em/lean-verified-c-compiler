@@ -21,10 +21,11 @@ passed (`ToAbiList`) and what it reaches shared (`Mem.ExposeClosure`)
 continuation given for each such outcome (`reach_readyV`); a
 derivation of the wait itself is `reach_outWait`'s for an output call.
 
-Each outcome of passing the argument is a placement of its block, if
-it has no address yet (`Mem.PtrToInt`): that one exists is the call's
-exposure premise (docs/design/TRACKER-THEOREMS.md section 3.5), here
-`hex`.
+The premise `hex` is one legal outcome of the call: its definition, the
+arguments' ABI values and the sharing of what they reach. For a pointer
+argument whose block has no address yet, passing it places the block
+(`Mem.PtrToInt`), so `hex` includes the exposure premise of
+docs/design/TRACKER-THEOREMS.md section 3.5.
 -/
 
 namespace VerifiedCC.Logic
@@ -239,7 +240,7 @@ end
 arguments** (as `reach_readyV`): with its preconditions and a first
 outcome of the call, every execution makes the call and reaches the
 wait the continuation gives for every outcome, the call the whole of
-its operand (the hole). -/
+its operand: the hole, with the footprint of the evaluated arguments. -/
 theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef}
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
     {ty : QualType} {bf : BlockId} {vs : List Val} {kas : List RExpr} {c : ExprCont} {kk : Cont} {stk : List Frame}
@@ -254,14 +255,14 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
       abis.length = vs.length ∧ m₁.ExposeClosure vs m₂ ∧
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView)
     (hP : P log)
-    (hk : ∀ sp h t' knr m₁ abis m₂ e', ExtCallOK L E m a.unit sym fty (es.toList.map (·.ty.ty)) vs h t' knr →
+    (hk : ∀ fps, C.valsOf kas = some (vs, fps) → ∀ sp h t' knr m₁ abis m₂,
+      ExtCallOK L E m a.unit sym fty (es.toList.map (·.ty.ty)) vs h t' knr →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((es.toList.map (·.ty.ty)).zip vs) m₁ abis →
       m₁.ExposeClosure vs m₂ →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →
-      (∃ fp, e' = .hole fp) →
       Reach (openLTS L E) (fun c => P c.2) W Q
-        (.wait (.pending sym abis [] fty.ret e' c kk a :: stk) (m₂.bindExt sym h t' knr).pushView,
-          log ++ [.extCall sym abis sp])) :
+        (.wait (.pending sym abis [] fty.ret (.hole ([] :: fps).flatten) c kk a :: stk)
+          (m₂.bindExt sym h t' knr).pushView, log ++ [.extCall sym abis sp])) :
     Reach (openLTS L E) (fun c => P c.2) W Q (.expr (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m, log) := by
   obtain ⟨blk, hb, hal, hkd⟩ := hblk
   obtain ⟨h₀, t₀, knr₀, m₁₀, abis₀, m₂₀, hx₀, hva₀, hta₀, hlen₀, hxc₀, hpre₀⟩ := hex
@@ -279,10 +280,8 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
     callStep_readyN hav ⟨blk, hb, hkd⟩ (step_readyNP hpre hc hav ⟨_, _, hcs⟩ hs)
   rcases s with ⟨s, lg⟩
   simp only at hs1 hlog; subst hs1; subst hlog
-  have he' : ∃ fp, e' = .hole fp := by
-    rcases readyN_plug hav hpl with ⟨-, rfl⟩ | ⟨w, fp, he⟩
-    · exact ⟨_, rfl⟩
-    · cases he
-  simpa using hk sp h t' knr m₁ abis m₂ e' hx hta hxc hpr he'
+  rcases readyN_plug hav hpl with ⟨-, rfl⟩ | ⟨w, fp, he⟩
+  · simpa [hvk] using hk fps hvk sp h t' knr m₁ abis m₂ hx hta hxc hpr
+  · cases he
 
 end VerifiedCC.Logic

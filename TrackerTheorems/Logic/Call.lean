@@ -127,12 +127,14 @@ class _root_.VerifiedCC.C.EnvSpec.PreTrue (E : EnvSpec) : Prop where
 
 /-- **The precondition of every ready external call holds** (the
 obligation replacing `EnvSpec.PreTrue`, docs/design/TRACKER-THEOREMS.md
-section 12, PR 4): for every ready call redex of `r` to a function of
-the environment, at every outcome of passing and sharing its arguments
-(`ToAbiList`, `Mem.ExposeClosure`), the callee's contract's
-precondition holds of the memory the call hands over. So
-`Step.callPreUB` has no step from `r`, whichever ready call and
-placement a step would take. -/
+section 12, PR 4): for every ready call redex of `r` whose designator
+is a function block of the environment, at every outcome of passing and
+sharing its arguments (`ToAbiList`, `Mem.ExposeClosure`), the callee's
+contract's precondition holds of the memory the call hands over. It
+quantifies over more candidates than `Step.callPreUB` applies to (a
+dead block, say), and implies the precondition in each case that
+applies: so `Step.callPreUB` has no step from `r`, whichever ready call
+and placement a step would take. -/
 def PreOK (L : Linked) (E : EnvSpec) (log : List Event) (r : RExpr) (a : Act) (m : Mem) : Prop :=
   ∀ fn args fty gen ty kids e' p vs fps b blk sym m₁ abis m₂,
     Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →

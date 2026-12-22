@@ -9,9 +9,10 @@ import TrackerTheorems.Run
 # A pending output call, in the open semantics
 
 From the waiting state of a pending output call (`printf`, `puts`,
-`fputs`), every execution idles, breaks the contract, makes partial
-responses (`envStep`s), each extending the call's history, and finally
-returns, the call's value its result (`reach_outWait`). The partial
+`fputs`), each step of an execution idles, breaks the contract, makes a
+partial response (`envStep`), extending the call's history, or returns
+(`reach_outWait`): the derivation covers idling for ever and a breach,
+and gives the continuation for each return the semantics takes. The partial
 responses are finitely many: each lowers a measure of the history
 (`hμ`), as rule 8 of docs/design/TRACKER-THEOREMS.md section 4.1 gives
 for the stdio contracts (each `envStep` writes at least one byte of the
@@ -56,7 +57,7 @@ theorem reach_outWait {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q 
       (Event.eraseLog (m.histView (log₀ ++ hist))) args (Event.eraseLog hist) m.lastView m.sharedView ev →
       envRespOps ev = some ops → Libc.OutOps R ops)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true)
-    (hcl : m.EnvClosed) (hnf : NoFragsAt m R)
+    (hcl : m.EnvClosed) (hnf : ReadsSettled m R)
     (hμ : ∀ hist ops, (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView (log₀ ++ hist)))
       args (Event.eraseLog hist) m.lastView m.sharedView (.envStep ops) → μ (hist ++ [.envStep ops]) < μ hist)
     (hW : ∀ hist, AllSteps hist → P (log₀ ++ hist) → W (.wait (.pending f args hist rt e c k a :: stk) m, log₀ ++ hist))
@@ -133,7 +134,7 @@ theorem reach_outResp {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q 
     (hresp : ∀ hl hist ev, (E.contract f).allowed (L.profile a.unit).std hl args (Event.eraseLog hist) m.lastView
       m.sharedView ev → Libc.OutResp R ok bad text hist ev)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true)
-    (hcl : m.EnvClosed) (hnf : NoFragsAt m R)
+    (hcl : m.EnvClosed) (hnf : ReadsSettled m R)
     (hW : ∀ steps : List (List EnvOp), P (log₀ ++ steps.map .envStep) →
       W (.wait (.pending f args (steps.map .envStep) rt e c k a :: stk) m, log₀ ++ steps.map .envStep))
     (hP : ∀ (steps : List (List EnvOp)) ops, P (log₀ ++ steps.map .envStep) →

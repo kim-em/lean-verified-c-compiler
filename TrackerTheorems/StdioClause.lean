@@ -11,8 +11,7 @@ import TrackerTheorems.Logic.Fmt
 Lemmas for proving a stdio call's part of `CallsOK` (`LibFn.callClause`,
 docs/design/TRACKER-THEOREMS.md section 4.10) at a call site:
 
-* a string at a pointer that resolves to one block (not an ambiguous
-  one) is unique (`StrIn.unique`);
+* the string at a pointer is unique (`StrIn.unique`);
 * a `printf` of a format of literal bytes only, with no other argument,
   meets `PrintfOK` when the format is no volatile object and is at most
   `INT_MAX` bytes long (`printfOK_lits`).
@@ -22,15 +21,19 @@ namespace TrackerTheorems.Common
 
 open VerifiedCC VerifiedCC.C
 
-/-- **The string at a pointer into one block is unique**: the bytes up
-to its first null byte. -/
-theorem StrIn.unique {m : Mem} {p : Ptr} {b₀ : BlockId} {o₀ : Nat} (hn : m.norm p = .blk b₀ o₀)
+/-- **The string at a pointer is unique**: the bytes up to its first
+null byte, from the one place `StrIn` reads it (the block and offset
+`Mem.norm` resolves it to, or for an ambiguous pointer the start of its
+second candidate). -/
+theorem StrIn.unique {m : Mem} {p : Ptr}
     {s s' : List (BitVec 8)} {b b' : BlockId} {blk blk' : Block} {o o' : Nat}
     (h : StrIn m p s b blk o) (h' : StrIn m p s' b' blk' o') : s = s' := by
   obtain ⟨hp, hb, -, -, hs, ht⟩ := h
   obtain ⟨hp', hb', -, -, hs', ht'⟩ := h'
-  rcases hp with hp | ⟨_, _, hp, -⟩ <;> rw [hn] at hp <;> cases hp
-  rcases hp' with hp' | ⟨_, _, hp', -⟩ <;> rw [hn] at hp' <;> cases hp'
+  have hbo : b' = b ∧ o' = o := by
+    rcases hp with hp | ⟨b₁, i, hp, rfl⟩ <;> rcases hp' with hp' | ⟨b₁', i', hp', rfl⟩ <;>
+      rw [hp] at hp' <;> cases hp' <;> exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := hbo
   rw [hb] at hb'; cases hb'
   have hlen : s.length = s'.length := by
     rcases Nat.lt_trichotomy s.length s'.length with hlt | heq | hlt
@@ -49,10 +52,10 @@ theorem StrIn.unique {m : Mem} {p : Ptr} {b₀ : BlockId} {o₀ : Nat} (hn : m.n
   exact Option.some.inj e₂
 
 /-- **`printf` of a format of literal bytes meets `PrintfOK`**: with one
-argument, a pointer into one block, at which the string is the format
-`f`, ASCII with no `%`, no volatile object and at most `INT_MAX` bytes. -/
-theorem printfOK_lits {S : C.Linked} {cs : CallSite} {p : Ptr} {b₀ : BlockId} {o₀ : Nat} {f : List (BitVec 8)}
-    (hargs : cs.args = [.ptr p]) (hn : cs.mem.norm p = .blk b₀ o₀) (hf : ∃ b blk o, StrIn cs.mem p f b blk o)
+argument, a pointer at which the string is the format `f`, ASCII with
+no `%`, no volatile object and at most `INT_MAX` bytes. -/
+theorem printfOK_lits {S : C.Linked} {cs : CallSite} {p : Ptr} {f : List (BitVec 8)}
+    (hargs : cs.args = [.ptr p]) (hf : ∃ b blk o, StrIn cs.mem p f b blk o)
     (hlit : ∀ x ∈ f, Libc.Fmt.LitByte x) (hnv : StrNonVol ⟨S, cs.act⟩ cs.mem p cs.exprs[0]?)
     (hlen : f.length ≤ 2 ^ 31 - 1) : PrintfOK S cs := by
   intro p' vs hpv
@@ -61,7 +64,7 @@ theorem printfOK_lits {S : C.Linked} {cs : CallSite} {p : Ptr} {b₀ : BlockId} 
   obtain ⟨rfl, rfl⟩ := hpv
   obtain ⟨b, blk, o, hf⟩ := hf
   refine ⟨hnv, fun f' b' blk' o' ps hs hp => ?_⟩
-  obtain rfl := StrIn.unique hn hf hs
+  obtain rfl := StrIn.unique hf hs
   rw [Libc.Fmt.parse_lits hlit] at hp; cases hp
   rw [Libc.Fmt.convs_lits]
   refine ⟨fun i k h => by simp at h, fun i q h => by simp at h, fun as text has hr => ?_⟩

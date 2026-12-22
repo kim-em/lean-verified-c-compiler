@@ -25,8 +25,8 @@ The bytes of a Lean string of ASCII characters are `bytes`.
 
 namespace VerifiedCC.C.Libc.Fmt
 
-/-- The bytes of the characters `s` (each below 256 for the bytes to be
-the characters). -/
+/-- The low eight bits of each character's code point of `s`: the
+string's bytes when `s` is ASCII (not its UTF-8 encoding otherwise). -/
 def bytes (s : String) : List (BitVec 8) := s.toList.map b
 
 /-! ### Decimal conversions -/
@@ -115,7 +115,8 @@ theorem render_s (w : Option Nat) (s : List (BitVec 8)) (ps : List Piece) (as : 
   simp only [render, body_s]
   cases render ps as <;> rfl
 
-/-- A conversion of an integer writes its text, padded to the width. -/
+/-- A conversion whose body renders (an integer's text, or `%s`'s
+string, `body_s`) writes it padded to the width. -/
 theorem render_conv {w : Option Nat} {k : Conv} {a : Arg} {t : List (BitVec 8)} (hb : body k a = some t)
     (ps : List Piece) (as : List Arg) :
     render (.conv w k :: ps) (a :: as) = (pad w t ++ ·) <$> render ps as := by

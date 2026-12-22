@@ -10,13 +10,16 @@ import TrackerTheorems.Logic.CallV
 
 The waits of the stdio output calls, from the state the call leaves
 (`reach_readyV`, `reach_readyN`) to the call's value, an `int`, for
-every sequence of partial responses and every return the contract
-allows (`reach_printfWait` for a format of literal bytes, `reach_putsWait`,
-`reach_fputsWait`). The continuation gets the call's responses as one
-output call of its text (`Libc.OutResp`), which `Common.seg_of_outResp`
-turns into a one-call segment. The memory is the one the call handed
-over, its definition bound and its view pushed (`Mem.bindExt`,
-`Mem.pushView`): neither changes what the environment reaches.
+every sequence of partial responses and every return the semantics
+takes (`reach_printfWait` for a format of literal bytes,
+`reach_putsWait`, `reach_fputsWait`); idling for ever and a breach are
+covered by the derivation. The continuation gets the call's responses
+as one output call of its text (`Libc.OutResp`), which
+`Common.seg_of_outResp` turns into a one-call segment, after
+`printf_ok` bounds `printf`'s count. While it waits the memory `M` is
+the one the call handed over, its definition bound and its view pushed
+(`Mem.bindExt`, `Mem.pushView`: neither changes what the environment
+reaches); the call resumes in `M.popView`.
 -/
 
 namespace VerifiedCC.Logic
@@ -26,8 +29,8 @@ open VerifiedCC.C VerifiedCC.Sem TrackerTheorems.Run LeanCFrontend LeanCFrontend
 theorem envClosed_handoff {m : Mem} {sym : String} {h : Nat} {t : FunType} {knr : Bool} (hcl : m.EnvClosed) :
     ((m.bindExt sym h t knr).pushView).EnvClosed := hcl
 
-theorem noFragsAt_handoff {m : Mem} {sym : String} {h : Nat} {t : FunType} {knr : Bool} {R : Nat → Prop}
-    (hnf : NoFragsAt m R) : NoFragsAt ((m.bindExt sym h t knr).pushView) R := hnf
+theorem readsSettled_handoff {m : Mem} {sym : String} {h : Nat} {t : FunType} {knr : Bool} {R : Nat → Prop}
+    (hnf : ReadsSettled m R) : ReadsSettled ((m.bindExt sym h t knr).pushView) R := hnf
 
 @[simp] theorem lastView_handoff (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) :
     ((m.bindExt sym h t knr).pushView).lastView = m.sharedView := rfl
@@ -55,7 +58,7 @@ theorem reach_outIntWait {f : String} {args : List AbiVal} {R : Nat → Prop} {o
       M.sharedView ev → Libc.OutResp R ok bad text hist ev)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true)
     (hsg : L.target.isSigned .int = true) (hrt : rt.ty.nonAtomic = .int .int)
-    (hcl : M.EnvClosed) (hnf : NoFragsAt M R)
+    (hcl : M.EnvClosed) (hnf : ReadsSettled M R)
     (hW : ∀ steps : List (List EnvOp), P (log₀ ++ steps.map .envStep) →
       W (.wait (.pending f args (steps.map .envStep) rt (.hole fp) c k a :: stk) M, log₀ ++ steps.map .envStep))
     (hP : ∀ (steps : List (List EnvOp)) ops, P (log₀ ++ steps.map .envStep) →
@@ -76,12 +79,12 @@ theorem reach_outIntWait {f : String} {args : List AbiVal} {R : Nat → Prop} {o
   exact hk steps x ops hl hr
 
 /-- **Waiting in `printf` of a format of literal bytes** `f` (ASCII, no
-`%`) at `fp`, with no other argument. -/
+`%`) at the address `fa`, with no other argument. -/
 theorem reach_printfWait {so : Option Nat} {fa : BitVec 64} {f : List (BitVec 8)}
     (hE : E.contract "printf" = Libc.printf so) (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "printf"⟩, d.2.noreturn = true)
     (hsg : L.target.isSigned .int = true) (hrt : rt.ty.nonAtomic = .int .int)
     (huniq : ∀ f', Libc.BytesAt M.lastView fa.toNat f' → f' = f) (hlit : ∀ x ∈ f, Libc.Fmt.LitByte x)
-    (hcl : M.EnvClosed) (hnf : NoFragsAt M fun x => Libc.StrRange fa.toNat f x ∨ Libc.StdoutReads so x)
+    (hcl : M.EnvClosed) (hnf : ReadsSettled M fun x => Libc.StrRange fa.toNat f x ∨ Libc.StdoutReads so x)
     (hW : ∀ steps : List (List EnvOp), P (log₀ ++ steps.map .envStep) →
       W (.wait (.pending "printf" [.mk 64 fa] (steps.map .envStep) rt (.hole fp) c k a :: stk) M,
         log₀ ++ steps.map .envStep))
@@ -106,7 +109,7 @@ theorem reach_putsWait {so : Option Nat} {sa : BitVec 64} {s : List (BitVec 8)}
     (hE : E.contract "puts" = Libc.puts so) (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "puts"⟩, d.2.noreturn = true)
     (hsg : L.target.isSigned .int = true) (hrt : rt.ty.nonAtomic = .int .int)
     (huniq : ∀ s', Libc.BytesAt M.lastView sa.toNat s' → s' = s)
-    (hcl : M.EnvClosed) (hnf : NoFragsAt M fun x => Libc.StrRange sa.toNat s x ∨ Libc.StdoutReads so x)
+    (hcl : M.EnvClosed) (hnf : ReadsSettled M fun x => Libc.StrRange sa.toNat s x ∨ Libc.StdoutReads so x)
     (hW : ∀ steps : List (List EnvOp), P (log₀ ++ steps.map .envStep) →
       W (.wait (.pending "puts" [.mk 64 sa] (steps.map .envStep) rt (.hole fp) c k a :: stk) M,
         log₀ ++ steps.map .envStep))
@@ -127,14 +130,15 @@ theorem reach_putsWait {so : Option Nat} {sa : BitVec 64} {s : List (BitVec 8)}
     hnr hsg hrt hcl hnf hW hP hk hP₀
 
 /-- **Waiting in `fputs`** of the string `s` at `sa` to the stream `fa`
-(`stdout`'s value, which every response the contract allows sees in
-the view, `Libc.WordAt`), with the contract installed at the type `ty`. -/
+(`stdout`'s value in the handoff view `M.lastView`, `Libc.WordAt`, for
+every response the contract allows), with the contract installed at
+the home unit and type `fty`. -/
 theorem reach_fputsWait {so : Nat} {sa fa : BitVec 64} {s : List (BitVec 8)} {fty : Option (Nat × FunType)}
     (hE : E.contract "fputs" = { Libc.fputs so with type := fty })
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, "fputs"⟩, d.2.noreturn = true)
     (hsg : L.target.isSigned .int = true) (hrt : rt.ty.nonAtomic = .int .int)
     (huniq : ∀ s', Libc.BytesAt M.lastView sa.toNat s' → s' = s)
-    (hcl : M.EnvClosed) (hnf : NoFragsAt M fun x => Libc.StrRange sa.toNat s x ∨ Libc.StdoutRange so x)
+    (hcl : M.EnvClosed) (hnf : ReadsSettled M fun x => Libc.StrRange sa.toNat s x ∨ Libc.StdoutRange so x)
     (hW : ∀ steps : List (List EnvOp), P (log₀ ++ steps.map .envStep) →
       W (.wait (.pending "fputs" [.mk 64 sa, .mk 64 fa] (steps.map .envStep) rt (.hole fp) c k a :: stk) M,
         log₀ ++ steps.map .envStep))
