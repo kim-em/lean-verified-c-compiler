@@ -1108,7 +1108,10 @@ address, as C17 gives it (6.2.6.1p4, 7.24.1p3;
 `SemTestsRevealShared.bndLive_reveal_every`; a pointee already placed is
 unchanged, `placedL_reveal_every`). Where no address is valid for `x`
 (`Mem.ValidAddr`), the handover refuses, the fault of `c17-143`'s dead
-case (`State.refused`, `hugeL_return_fault`). The live step places only
+case (`State.refused`, `hugeL_return_fault`), unless the contract's
+precondition fails at every completion of the view, where it is
+undefined (`Step.callPreCompUB`, `CStep.mainRetCompUB`; *Restrictions*,
+1). The live step places only
 the block of a `.blk` pointer: a fragment of an ambiguous pointer
 (`.amb`, one past one object and at the next) whose candidates are both
 live and unchosen stays ambiguous under `Mem.norm`, is not placed,
