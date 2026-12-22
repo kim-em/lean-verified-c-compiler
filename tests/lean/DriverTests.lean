@@ -3603,6 +3603,14 @@ theorem link_check_multidim : True := by
     let incMsg := "a used declaration of 'a' has a type the C semantics gives no size, such as an array of unknown size (a model restriction, #1107: C.DeclTypeOK, C.Linked.WF.objTypes)"
     expectEq (([declKw ++ " int a[]; int f(void) { return a[1]; }"].mapM elabUnit?).map CLinkCheck.problem) (some (some incMsg))
     expectEq ((["int a[4] = {1};", declKw ++ " int a[]; int f(void) { return a[1]; }"].mapM elabUnit?).map CLinkCheck.problem) (some (some incMsg))
+    -- Refused by the same check: a used array of unknown size of
+    -- volatile elements (a declaration `volatile int a[];`, the MMIO idiom), so
+    -- no volatile global reaches `VolAccAt` without a size (c-2a-ii
+    -- settled item 28, gap 2: this makes item 24's conjunct redundant).
+    let volInc := declKw ++ " volatile int a[]; int f(void) { return a[1]; }"
+    expectEq (wfLinks? [volInc]) (some (false, false))
+    expectEq (wfLinks? ["volatile int a[4];", volInc]) (some (false, false))
+    expectEq (([volInc].mapM elabUnit?).map CLinkCheck.problem) (some (some incMsg))
     -- Row pointers in signatures (aggregates PR C): a parameter and a
     -- result `int (*)[2][3][4]` declared alike in the other unit link;
     -- with the inner lengths swapped, `int (*)[2][4][3]` (the same first
