@@ -48,7 +48,19 @@ also owns definitions no main statement mentions. One of them is the
 classification of a frozen unit's system files
 (`Frontend/SystemFiles.lean`: `SystemFiles.systemFiles`, `isSystem`, and
 `intake`, `Slice.intake` with them; *The classification of a frozen
-unit's files* below). The library imports nothing from the compiler, the proofs, the driver or the tests:
+unit's files* below). Another is the classifier of pairs of accesses
+(`Frontend/UnionAdmit.lean`: the designations of a full expression's
+accesses and their syntactic referents, the candidate pairs of accesses
+the semantics may compare, and `classify`; ledger 188 H), which the
+intake does not use yet. Its soundness (`classify_sound`, under a
+valuation satisfying `DVal.Wf`, for touches matching the designations,
+`Desig.At`, whose referents resolve) and the enumeration's coverage are
+proved in `VerifiedCC/Frontend/`: for a
+covered full expression, two touches of positive size, one a write,
+that the unsequenced-operand checks compare were made at positions the
+enumeration pairs (`CoversSib`), and an operand's write that a node's
+own-access check compares was made at a position the enumeration pairs
+with that node (`CoversOwn`), over the history of `ExprReachH`. The library imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
 checks that every module of its elaborated import closure is owned by the specification or by a declared
 dependency (an allowlist: the packages of `lake-manifest.json` and the
