@@ -2403,4 +2403,43 @@ def vaSrc : String :=
 #guard (bodyTagsAny vaSrc "f").filter (fun (t : String) => t == "vaStart" || t == "vaEnd") = ["vaStart", "vaEnd"]
 #guard rejections vaSrc = []
 
+/-- The diagnostics' messages, for pinning which `Slice.checkVaUses` check refuses. -/
+def rejectionMsgs (src : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map (·.message)).toList
+    | _ => []
+
+def vaPre : String :=
+  "int vprintf(const char*, __builtin_va_list); "
+
+/-- `Slice.checkVaUses`'s message for an object named by `va_start` or `va_end` used otherwise. -/
+def vaUseMsg (x : String) : String :=
+  s!"the va_list object '{x}', which va_start or va_end names, is used other than by va_start, va_end or as an argument for a va_list parameter, outside the slice"
+
+-- Forwarding the list to a `va_list` parameter is admitted (Quake's shape).
+#guard rejections (vaPre ++ "int f(char *fmt, ...) { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); return 0; }") = []
+-- A return of `ap`, or of a pointer derived from it, is refused.
+#guard rejectionMsgs (vaPre ++ "void *f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return ap; }") = [vaUseMsg "ap"]
+#guard rejectionMsgs (vaPre ++ "void *f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return ap + 0; }") = [vaUseMsg "ap"]
+#guard rejectionMsgs (vaPre ++ "void *f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return &ap[0]; }") = [vaUseMsg "ap"]
+-- `sizeof ap` is admitted: its operand is not evaluated (C17 6.5.3.4p2) and
+-- the frontend folds it to the constant 24, so no byte of `ap` is read.
+#guard rejections (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int k = sizeof ap; __builtin_va_end(ap); return k; }") = []
+-- `va_start` on a `va_list` local of a nested block is admitted, also in a loop body.
+#guard rejections (vaPre ++ "int f(char *fmt, ...) { { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }") = []
+#guard rejections (vaPre ++ "int f(char *fmt, ...) { for (int i = 0; i < 2; i++) { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }") = []
+-- Its use after the block's scope ends can only go through a pointer the
+-- block saved, and saving one is refused, before or after `va_start`.
+#guard rejectionMsgs (vaPre ++ "int f(char *fmt, ...) { void *p; { __builtin_va_list ap; __builtin_va_start(ap, fmt); p = ap; } vprintf(fmt, p); return 0; }") = [vaUseMsg "ap"]
+#guard rejectionMsgs (vaPre ++ "int f(char *fmt, ...) { void *p; { __builtin_va_list ap; p = ap; __builtin_va_start(ap, fmt); __builtin_va_end(ap); } return p != 0; }") = [vaUseMsg "ap"]
+-- A sibling block's unrelated `ap` is not restricted.
+#guard rejections (vaPre ++ "int f(char *fmt, ...) { { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } { int ap = 3; return ap; } }") = []
+-- Passing `ap` for a trailing argument of a variadic function, a comma
+-- operand, and a static object are refused.
+#guard rejectionMsgs (vaPre ++ "int g(int, ...); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); g(1, ap); __builtin_va_end(ap); return n; }") = [vaUseMsg "ap"]
+#guard (rejections (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n), n++; __builtin_va_end(ap); return n; }")).contains "slice.expr"
+#guard (rejections (vaPre ++ "int f(int n, ...) { static __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }")).contains "slice.expr"
+
 end VerifiedCC.IR.Lc.LowerTests
