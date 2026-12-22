@@ -36,6 +36,8 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty)
 
+variable {vo : Bool}
+
 /-! ### Monadic lists -/
 
 theorem succ_mapM {α β : Type} {f : α → LM β} :
@@ -63,7 +65,7 @@ structure SCompat (X : SCtx) (Y : Typed.Ctx) : Prop where
   vars : X.vars = Y.vars
 
 theorem succ_exprStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {e : Ast.Expr}
-    (h : Typed.expr Y e fl = true) : Succ (exprStmt X e fl) StOk := by
+    (h : Typed.expr Y e fl false vo = true) : Succ (exprStmt X e fl) StOk := by
   unfold exprStmt
   exact Succ.bind (succ_sub' (rvalue_succ hc.E e h)) fun _ hr => Succ.pure hr.2
 
@@ -71,15 +73,15 @@ theorem succ_exprStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
 6.8.5p2): of a scalar type of the slice, or, with the flag, of a
 floating type. A `switch`'s selector is an integer (6.8.4.2p1,
 `succ_switchVal`). -/
-def CondOk (Y : Typed.Ctx) (fl : Bool) (c : Ast.Expr) : Prop :=
-  Typed.expr Y c fl = true ∧ (Typed.isScalar c = true ∨ (fl = true ∧ Typed.isFlt c = true))
+def CondOk (Y : Typed.Ctx) (fl vo : Bool) (c : Ast.Expr) : Prop :=
+  Typed.expr Y c fl false vo = true ∧ (Typed.isScalar c vo = true ∨ (fl = true ∧ Typed.isFlt c = true))
 
 /-- The typing facts of an `if` or a loop with its controlling
 expression, at either flag. -/
 theorem condOk_of {Y : Typed.Ctx} {fl : Bool} {c : Ast.Expr} {P : Prop}
-    (h0 : fl = false → (Typed.expr Y c = true ∧ Typed.isScalar c = true) ∧ P)
-    (h1 : fl = true → (Typed.expr Y c true = true ∧ (Typed.isScalar c || Typed.isFlt c) = true) ∧ P) :
-    CondOk Y fl c ∧ P := by
+    (h0 : fl = false → (Typed.expr Y c false false vo = true ∧ Typed.isScalar c vo = true) ∧ P)
+    (h1 : fl = true → (Typed.expr Y c true false vo = true ∧ (Typed.isScalar c vo || Typed.isFlt c) = true) ∧ P) :
+    CondOk Y fl vo c ∧ P := by
   cases fl
   · obtain ⟨⟨h, hs⟩, hp⟩ := h0 rfl; exact ⟨⟨h, .inl hs⟩, hp⟩
   · obtain ⟨⟨h, hs⟩, hp⟩ := h1 rfl
@@ -88,11 +90,11 @@ theorem condOk_of {Y : Typed.Ctx} {fl : Bool} {c : Ast.Expr} {P : Prop}
     · exact ⟨⟨h, .inr ⟨rfl, hs⟩⟩, hp⟩
 
 theorem succ_condStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {c : Ast.Expr}
-    (h : CondOk Y fl c) : Succ (condStmt X c fl) (fun r => StOk r.1) := by
+    (h : CondOk Y fl vo c) : Succ (condStmt X c fl) (fun r => StOk r.1) := by
   obtain ⟨h, hs | ⟨rfl, hf⟩⟩ := h
-  · obtain ⟨τ, hτ⟩ := scalar_of hs
+  · obtain ⟨τ, hτ⟩ := scalarAt_of hs
     unfold condStmt
-    exact Succ.mono (succ_sub' (P := fun _ => True) (Succ.bindVal (rvalue_succ hc.E c h) hτ fun v hv =>
+    exact Succ.mono (succ_sub' (P := fun _ => True) (Succ.bindValAt (rvalue_succ hc.E c h) hτ fun v hv =>
       succ_condOf (hv ▸ sty_scalar τ))) fun _ h => h.2
   · obtain ⟨k, hk⟩ := isFlt_of hf
     unfold condStmt
@@ -100,7 +102,7 @@ theorem succ_condStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       succ_condOfT _)) fun _ h => h.2
 
 theorem succ_loopTest {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {c : Ast.Expr}
-    (h : CondOk Y fl c) :
+    (h : CondOk Y fl vo c) :
     Succ (loopTest X c fl)
       (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true ∧ r.isStatic = true) := by
   unfold loopTest
@@ -243,7 +245,7 @@ theorem initGroups_mem {T : Target} {cs : Array Composite} {ty : QualType} :
 
 /-- A store of a scalar or floating value, with the flag. -/
 theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotId} {ty : QualType} {path e}
-    (h : Typed.initStep Y ty (.store path e) true = true) : Succ (initStep X s ty (.store path e) true) StOk := by
+    (h : Typed.initStep Y ty (.store path e) true false vo = true) : Succ (initStep X s ty (.store path e) true) StOk := by
   simp only [Typed.initStep] at h
   rw [initStep, hc.E.T, hc.E.P]
   rw [hc.T] at h
@@ -255,8 +257,8 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
     dsimp only
     rcases hs with hs | hf
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-      refine Succ.bind (succ_styOf hτ) fun t ht => ?_
-      refine Succ.bind (succ_alignOfQ hτ) fun _ _ => ?_
+      refine Succ.bind (succ_styOfAt rfl hτ) fun t ht => ?_
+      refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindS (rvalue_succT hc.E e he) (hts.trans hτ) fun _ =>
         Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_emitI _)) fun _ hr => ?_
@@ -272,7 +274,7 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
   · cases h
 
 theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {s : SlotId} {ty : QualType}
-    {st : InitStep} (h : Typed.initStep Y ty st fl = true) : Succ (initStep X s ty st fl) StOk := by
+    {st : InitStep} (h : Typed.initStep Y ty st fl false vo = true) : Succ (initStep X s ty st fl) StOk := by
   cases st with
   | store path e =>
     cases fl
@@ -287,10 +289,10 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       obtain ⟨⟨⟨hs, he⟩, hte⟩, -⟩ := h
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       dsimp only
-      refine Succ.bind (succ_styOf hτ) fun t ht => ?_
-      refine Succ.bind (succ_alignOfQ hτ) fun _ _ => ?_
+      refine Succ.bind (succ_styOfAt rfl hτ) fun t ht => ?_
+      refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
       subst ht
-      refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindVal (rvalue_succ hc.E e he) (hte.trans hτ) fun v hv =>
+      refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindValAt (rvalue_succ hc.E e he) ((tyOf_eq e vo).symm.trans (hte.trans hτ)) fun v hv =>
         Succ.bind (succ_asTy hv) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_emitI _)) fun _ hr => ?_
       exact Succ.pure hr.2
     · cases h
@@ -393,8 +395,8 @@ theorem succ_mapM_filterMap {α β : Type} {f : α → LM β} {g : α → Option
 /-- The lowered result type agrees with the C one where the slice
 recognises it: a result type of the first slice (`slice?`), `void`,
 and, with the flag, a floating result type that `flt?` recognises. -/
-def RetOk (fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
-  (∀ τ, Slice.QualType.slice? ret = some τ → sret = some (sty τ)) ∧ (Slice.isVoidTy ret = true → sret = none) ∧
+def RetOk (vo fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
+  (∀ τ, Slice.QualType.sliceAt? vo ret = some τ → sret = some (sty τ)) ∧ (Slice.isVoidTy ret = true → sret = none) ∧
     (fl = true → ∀ k, Slice.QualType.flt? ret = some k → sret = some (.flt (fmtOf k)))
 
 /-- The `exit`s of `break` and `continue` in the context `X` leave only
@@ -506,11 +508,11 @@ theorem SOk.of_stOk {sret : Option Sty} {X : SCtx} {s : Ast.Stmt} {st : Lc.Stmt}
 /-- The controlling expression of a `switch` of an integer type `k` is
 lowered to code and a value of `k`'s lowered type. -/
 theorem succ_switchVal {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {e : Ast.Expr}
-    (h : Typed.expr Y e fl = true) {k : IntKind} (hk : Slice.QualType.slice? e.ty = some (.int k)) :
+    (h : Typed.expr Y e fl false vo = true) {k : IntKind} (hk : Slice.QualType.sliceAt? vo e.ty = some (.int k)) :
     Succ (switchVal X e fl) (fun r => StOk r.1 ∧ r.2.1 = kbits k ∧ r.2.2.1 = Target.x86_64_linux.isSigned k) := by
   unfold switchVal
   exact Succ.mono (succ_sub' (P := fun r => r.1 = kbits k ∧ r.2.1 = Target.x86_64_linux.isSigned k)
-    (Succ.bindVal (rvalue_succ hc.E e h) hk fun ⟨t, x⟩ hv => by
+    (Succ.bindValAt (rvalue_succ hc.E e h) hk fun ⟨t, x⟩ hv => by
       simp only [sty] at hv
       subst hv
       exact Succ.pure ⟨rfl, rfl⟩)) fun _ h => ⟨h.2, h.1⟩
@@ -563,8 +565,8 @@ theorem seArrOk_facts {ss : Array Ast.Stmt} (h : seStmtsOk ss = true) :
 mutual
 /-- **Statements**: lowering a `Typed` statement succeeds, with a
 well-formed result. -/
-theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk fl ret sret) :
-    ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed.stmt Y ret st fl = true →
+theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk vo fl ret sret) :
+    ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed.stmt Y ret st fl false vo = true →
       Typed.jumps brk cont st = true → LabAt X (labs st) → (∀ x ∈ Typed.gotoNames st, (X.lab x).isSome) →
       Succ (stmt X st fl) (SOk sret X st)
   | X, .expr e, brk, cont, hc, hl, h, _, hla, hgo => by
@@ -598,7 +600,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         split
         · rename_i hco
           have h0 := h (.zero #[]) (by simp [C.initPre, hco])
-          replace h0 : Typed.initStep Y lv.type (.zero #[]) = true := by cases fl <;> exact h0
+          replace h0 : Typed.initStep Y lv.type (.zero #[]) false false vo = true := by cases fl <;> exact h0
           exact Succ.bind (succ_initStep hc h0) fun b hb =>
             Succ.pure (by simpa using hb)
         · exact Succ.pure (by simp)
@@ -633,7 +635,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show caseRangesLc b = _
       rw [hb'.2.2.2.2.1]; obtain ⟨l⟩ := body; rfl
   | X, .ite c t e, brk, cont, hc, hl, h, hj, hla, hgo => by
-    obtain ⟨hcc, ht, he⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret t fl = true ∧ Typed.stmt Y ret e fl = true)
+    obtain ⟨hcc, ht, he⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret t fl false vo = true ∧ Typed.stmt Y ret e fl false vo = true)
       (fun h0 => by subst h0; simpa [Typed.stmt, and_assoc] using h)
       (fun h1 => by subst h1; simpa [Typed.stmt, and_assoc] using h)
     simp only [Typed.jumps, Bool.and_eq_true] at hj
@@ -663,7 +665,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show (sc.isStatic && (t'.isStatic && e'.isStatic)) = true
       rw [hsc.2.2.2, ht'.2.2.2.2.2, he'.2.2.2.2.2]; rfl
   | X, .while c b, _, _, hc, _, h, hj, hla, hgo => by
-    obtain ⟨hcc, hb⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret b fl = true)
+    obtain ⟨hcc, hb⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret b fl false vo = true)
       (fun h0 => by subst h0; simpa [Typed.stmt, and_assoc] using h)
       (fun h1 => by subst h1; simpa [Typed.stmt, and_assoc] using h)
     rw [stmt]
@@ -685,7 +687,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show (test.isStatic && b'.isStatic) = true
       rw [ht.2.2.2, hb'.2.2.2.2.2]; rfl
   | X, .doWhile b c, _, _, hc, _, h, hj, hla, hgo => by
-    obtain ⟨hcc, hb⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret b fl = true)
+    obtain ⟨hcc, hb⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret b fl false vo = true)
       (fun h0 => by subst h0; simpa [Typed.stmt, and_assoc] using h)
       (fun h1 => by subst h1; simpa [Typed.stmt, and_assoc] using h)
     simp only [Typed.jumps] at hj
@@ -706,7 +708,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show (b'.isStatic && test.isStatic) = true
       rw [ht.2.2.2, hb'.2.2.2.2.2]; rfl
   | X, .for c step b i, _, _, hc, _, h, hj, hla, hgo => by
-    have hb : Typed.stmt Y ret b fl = true := by
+    have hb : Typed.stmt Y ret b fl false vo = true := by
       cases fl <;> simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h <;> exact h.2
     simp only [Typed.jumps] at hj
     have key : ∀ (T S : LM Lc.Stmt),
@@ -741,7 +743,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true ∧
           r.isStatic = true) :=
       Succ.pure ⟨fun _ _ _ => rfl, rfl, rfl, rfl⟩
-    have hst : ∀ e, step = some e → Typed.expr Y e fl = true := by
+    have hst : ∀ e, step = some e → Typed.expr Y e fl false vo = true := by
       rintro e rfl; cases fl <;> simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h <;> exact h.1.2
     cases c with
     | some c =>
@@ -772,14 +774,19 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     -- flag, of a floating type.
     have hsucc : Succ (rvalue X.E e fl) (fun r => ∃ v', r = some v' ∧ some v'.1 = sret) := by
       cases fl
-      · simp only [Typed.stmt, Bool.and_eq_true, and_assoc, beq_iff_eq] at h
-        obtain ⟨he, hs, hte⟩ := h
+      · obtain ⟨he, hs, hte⟩ : Typed.expr Y e false false vo = true ∧
+            (Slice.QualType.sliceAt? vo ret).isSome = true ∧ Typed.tyOf e vo = Slice.QualType.sliceAt? vo ret := by
+          cases vo <;> simp only [Typed.stmt, Bool.and_eq_true, and_assoc, beq_iff_eq] at h <;> exact h
         obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
         exact Succ.mono (rvalue_succ hc.E e he) fun r hv => by
-          obtain ⟨v', rfl, hv'⟩ := hv τ (hte.trans hτ)
+          obtain ⟨v', rfl, hv'⟩ := hv τ ((tyOf_eq e vo).symm.trans (hte.trans hτ))
           exact ⟨v', rfl, by rw [hv', hr.1 τ hτ]⟩
-      · simp only [Typed.stmt, Typed.sameVal, Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h
-        obtain ⟨he, hs, hts, htf⟩ := h
+      · obtain ⟨he, hs, hts, htf⟩ : Typed.expr Y e true false vo = true ∧
+            ((Slice.QualType.sliceAt? vo ret).isSome = true ∨ (Slice.QualType.flt? ret).isSome = true) ∧
+            Slice.QualType.sliceAt? vo e.ty = Slice.QualType.sliceAt? vo ret ∧
+            (Slice.QualType.flt? e.ty == Slice.QualType.flt? ret) = true := by
+          cases vo <;> simp only [Typed.stmt, Typed.sameVal, Bool.and_eq_true, Bool.or_eq_true, and_assoc,
+            beq_iff_eq] at h <;> exact h
         rcases hs with hs | hf
         · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
           exact Succ.mono (rvalue_succ hc.E e he) fun r hv => by
@@ -817,14 +824,9 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     simp only [Typed.stmt, Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨⟨⟨he, hint⟩, hb⟩, hcases⟩ := h
     simp only [Typed.jumps] at hj
-    obtain ⟨k, hk⟩ : ∃ k, Slice.QualType.slice? e.ty = some (.int k) := by
-      simp only [Typed.isIntTy, Typed.qIsIntTy] at hint
-      split at hint
-      · exact ⟨_, by assumption⟩
-      · cases hint
+    obtain ⟨k, hk⟩ : ∃ k, Slice.QualType.sliceAt? vo e.ty = some (.int k) := intTyAt_of hint
     have hkok : Slice.intKindOk k = true := by
-      obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty hk
-      rcases ctype_slice ht with ⟨k', hk', h1, h2⟩ | ⟨_, _, _, h2⟩
+      obtain ⟨t, qs, w, -, ⟨k', hk', -, h2⟩ | ⟨_, _, _, h2⟩⟩ := sliceAt_shape hk
       · cases h2; exact hk'
       · cases h2
     rw [stmt]
@@ -841,10 +843,12 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
       have hr' := mem_cands_caseRanges hcm hcase
       rw [hb'.2.2.2.2.1] at hr'
       obtain ⟨h1, h2⟩ := hcases _ hr'
-      simp only [Typed.constOk, hk, decide_eq_true_eq] at h1 h2
-      dsimp only at hw hsg
-      subst hw; subst hsg
-      exact ⟨caseFits_of_intFits (intFits_of_inRange hkok h1), caseFits_of_intFits (intFits_of_inRange hkok h2)⟩
+      have hk0 := hk
+      cases vo <;> simp only [Slice.QualType.sliceAt?] at hk0 <;>
+        simp only [Typed.constOk, hk0, decide_eq_true_eq] at h1 h2 <;>
+      · dsimp only at hw hsg
+        subst hw; subst hsg
+        exact ⟨caseFits_of_intFits (intFits_of_inRange hkok h1), caseFits_of_intFits (intFits_of_inRange hkok h2)⟩
     · show sc.binders ++ b'.binders = _
       rw [hsc.2.1, hb'.2.1]; simp [Typed.blockVars]; rfl
     · show sc.labels ++ b'.labels = _
@@ -911,9 +915,9 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
   termination_by _ st _ _ _ _ _ _ _ _ => sizeOf st
   decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf ‹_› | decreasing_tactic
 
-theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk fl ret sret) :
+theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk vo fl ret sret) :
     ∀ (X : SCtx) (ss : Array Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
-      Typed.stmts Y ret ss fl = true → Typed.jumpsArr brk cont ss = true → LabAt X (labsArr ss) →
+      Typed.stmts Y ret ss fl false vo = true → Typed.jumpsArr brk cont ss = true → LabAt X (labsArr ss) →
       (∀ x ∈ Typed.gotoNamesArr ss, (X.lab x).isSome) →
       Succ (stmts X ss fl) (fun st => (∀ d, DepthOk X d → st.check sret d = true) ∧
         st.binders = (Typed.blockVarsArr ss).filterMap X.E.slotOf ∧
@@ -936,9 +940,9 @@ theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bo
     · rw [seqList_isStatic]; exact List.all_eq_true.2 hl.2.2.2.2.2
   termination_by _ ss _ _ _ _ _ _ _ _ => sizeOf ss
 
-theorem stmtList_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk fl ret sret) :
+theorem stmtList_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk vo fl ret sret) :
     ∀ (X : SCtx) (ss : List Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
-      Typed.stmtList Y ret ss fl = true → Typed.jumpsList brk cont ss = true → LabAt X (labsList ss) →
+      Typed.stmtList Y ret ss fl false vo = true → Typed.jumpsList brk cont ss = true → LabAt X (labsList ss) →
       (∀ x ∈ Typed.gotoNamesList ss, (X.lab x).isSome) →
       Succ (stmtList X ss fl) (fun l => (∀ st ∈ l, ∀ d, DepthOk X d → st.check sret d = true) ∧
         l.flatMap (·.binders) = (Typed.blockVarsList ss).filterMap X.E.slotOf ∧

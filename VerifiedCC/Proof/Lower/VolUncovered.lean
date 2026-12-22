@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.VolTyped
+import VerifiedCC.Proof.Lower.CatchUp
 
 /-!
 # The accesses `VolAccAt` does not cover are outside `Typed`, at every flag
@@ -21,7 +22,12 @@ compound literals, `va_arg` and `va_copy` stay refused at `vol := true`:
 `lvalue_not_uncovered`), so a redex whose nodes are typed has no
 bit-field access (`bfAccessed_typed`), no `va_list` access
 other than a `va_start` or `va_end`'s (`vaAccessed_typed`; their
-volatile access is `C.RedUB.volVa`, undefined) and is no compound literal (`not_lit_typed`). This
+volatile access is `C.RedUB.volVa`, undefined) and is no compound literal (`not_lit_typed`). The
+runtime typing facts (`TRAt`, of a node's `SrcTAt`) carry the same: a
+node they type is no uncovered one, also as the right operand of a
+structure or union assignment (`AggSrcT`, an lvalue conversion;
+`srcT_not_uncovered`), so `bfAccessed_tr`, `vaAccessed_tr` and
+`not_lit_tr` hold of a redex with them. This
 is a completeness limit (extending `OrdAccess` is #1225), not a
 volatile-specific refusal: `Typed` refuses these nodes at `vol := false`
 too.
@@ -111,6 +117,57 @@ theorem vaAccessed_typed {kids : List C.RExpr} (h : NodeTypedAt Y fl vla vol n t
 their undefinedness) at a redex whose node is typed. -/
 theorem not_lit_typed (h : NodeTypedAt Y fl vla vol n ty) : ∀ x st, n ≠ .compoundLit x st := by
   rintro x st rfl; exact nodeTyped_not_uncovered h trivial
+
+
+/-- **A node with the runtime typing facts is no uncovered access**
+(`SrcTAt`, at any `vol`): one typed as an expression, an lvalue or a
+callee (`nodeTyped_not_uncovered`), or the right operand of a structure
+or union assignment (`AggSrcT`), an lvalue conversion. -/
+theorem srcT_not_uncovered {vo : Bool} (h : SrcTAt Y fl vo (.mk n ty c l)) (hu : Uncovered n) : False := by
+  rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩
+  · exact typed_not_uncovered h hu
+  · exact lvalue_not_uncovered h hu
+  · exact callee_not_uncovered h hu
+  · simp only [Ast.Expr.mk.injEq] at he
+    rw [he.1] at hu; exact hu
+
+/-- The same of a runtime node (`TRAt`). This and its consequences
+(`bfAccessed_tr`, `vaAccessed_tr`, `not_lit_tr`) are the interface for
+the lowering invariant's consumers, which hold `TRAt`: `NodeTypedAt` and
+its `_typed` lemmas stay the interface of the source typing, without the
+`AggSrcT` arm. They have no consumer in the lowering proof yet; the
+first one wires them. -/
+theorem tr_not_uncovered {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl vo (.op n ty kids)) (hu : Uncovered n) :
+    False := by
+  cases h with
+  | op hs _ => obtain ⟨_, _, hs⟩ := hs; exact srcT_not_uncovered hs hu
+
+/-- **No bit-field access** at a redex with the runtime typing facts. -/
+theorem bfAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl vo (.op n ty kids)) :
+    C.bfAccessed (.op n ty kids) = none := by
+  rcases hb : C.bfAccessed (.op n ty kids) with _ | ⟨x, c, i, bty, p⟩
+  · rfl
+  · obtain ⟨_, _, k, ks, he, fp, rfl⟩ := bfAccessed_some hb
+    cases he
+    exact (tr_not_uncovered ((tr_op h).2 _ (List.mem_cons_self ..)) trivial).elim
+
+/-- **No `va_list` access** at a redex with the runtime typing facts,
+other than a `va_start` or `va_end`'s (as `vaAccessed_typed`). -/
+theorem vaAccessed_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl vo (.op n ty kids))
+    (hn : ∀ b args nm fe, n = .builtin b args nm fe → b ≠ .vaStart ∧ b ≠ .vaEnd) :
+    C.vaAccessed (.op n ty kids) = [] := by
+  unfold C.vaAccessed
+  split
+  all_goals first
+    | rfl
+    | (exfalso; rename_i heq; cases heq; exact (hn _ _ _ _ rfl).1 rfl)
+    | (exfalso; rename_i heq; cases heq; exact (hn _ _ _ _ rfl).2 rfl)
+    | (exfalso; rename_i heq; cases heq; exact tr_not_uncovered h (by simp [Uncovered]))
+
+/-- **No compound literal** at a redex with the runtime typing facts. -/
+theorem not_lit_tr {vo : Bool} {kids : List C.RExpr} (h : TRAt Y fl vo (.op n ty kids)) :
+    ∀ x st, n ≠ .compoundLit x st := by
+  rintro x st rfl; exact tr_not_uncovered h trivial
 
 end
 
