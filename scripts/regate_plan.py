@@ -51,12 +51,15 @@ an error. The command prints one line per step, then its evidence:
                           entries, compared parsed and typed); or
                           lakefile.toml changed and its [[require]]
                           cannot be compared (no TOML reader, not TOML,
-                          not UTF-8, not a regular file), which the
+                          not UTF-8, not a regular file, or past what
+                          the parser or the comparison takes), which the
                           evidence says as such, not as a changed pin; or
                           a pin file is a symbolic link at BASE, HEAD,
                           MAIN or the merge (its target cannot be
                           compared; the evidence says so apart from the
-                          other reasons). Every check line then says need,
+                          other reasons). A comparison with a link at
+                          either end gives only the link reason; the
+                          other revisions are still compared. Every check line then says need,
                           and areas= names every area.
   build=need|skip (...)   R2: lake build.
   ax=need|skip (...)      R2: scripts/check-axioms.sh.
@@ -245,7 +248,8 @@ What counts as a changed input of an entry:
     it is a claim about the scripts the merge runs, which are the
     relied-on tip's whenever the other side changed none of the entry's
     inputs. In `changed`, and otherwise, its bytes count. (The paths R1
-    names are candidates on both sides, subject to this rule.);
+    names are candidates on the sides R1 gives them to, subject to this
+    rule.);
   - a .gitattributes file, anywhere, for every entry (it decides the
     bytes a checkout holds: working-tree-encoding, eol, filters);
   - when the tree has a symbolic link at any revision: every path, for
@@ -1317,18 +1321,30 @@ class Side:
 
 
 def requires(repo, r):
-    """lakefile.toml's [[require]] entries at R, normalised, or a marker
-    that they cannot be compared (no TOML reader, or not TOML)."""
+    """(status, value): ("absent", None); ("ok", the [[require]] entries at
+    R, lake_canon'd with keys in any order and typed: "2026-12-22" is not
+    a date); or ("unreadable", None) when they cannot be compared (no TOML
+    reader, not TOML, not UTF-8, a gitlink or link, past lake_canon's
+    limits)."""
     s = repo.show(r, "lakefile.toml")
     if s is None:
-        return "absent"
+        return ("absent", None)
     if repo.tree(r)["lakefile.toml"][0] not in ("100644", "100755"):
-        return ("unreadable", s)  # a gitlink (or a link): its text is no configuration
+        return ("unreadable", None)  # a gitlink (or a link): its text is no configuration
     lf = lakefile(s)
-    c = None if lf is None else lake_canon(lf.get("require", []), ordered=False)  # typed: "2026-12-22" is not a date
-    if c is None:
-        return ("unreadable", s)
-    return repr(c)
+    c = None if lf is None else lake_canon(lf.get("require", []), ordered=False)
+    return ("unreadable", None) if c is None else ("ok", c)
+
+
+def requires_differ(rb, rr):
+    """Whether two requires() results differ; None when they cannot be
+    compared (either unreadable, or comparing nests past the limit)."""
+    if "unreadable" in (rb[0], rr[0]):
+        return None
+    try:
+        return rb != rr
+    except RecursionError:
+        return None
 
 
 def pins(repo, base, revs):
@@ -1347,14 +1363,15 @@ def pins(repo, base, revs):
         if t.get("lakefile.toml") != tb.get("lakefile.toml") \
                 and "120000" not in (t.get("lakefile.toml", ("",))[0], tb.get("lakefile.toml", ("",))[0]):
             # (a link at BASE or R: its pathname is no configuration, and the
-            # link reason says so; other revisions are still compared)
-            rb, rr = requires(repo, base), requires(repo, r)
-            if isinstance(rb, tuple) or isinstance(rr, tuple):
-                # No TOML reader, or not TOML: changed, its requirements not
-                # comparable (settled 6: a full gate all the same, said as
-                # such, not as a changed pin).
+            # link reason says so; other revisions are still compared. A
+            # requirement past the parser's or the comparison's limits is
+            # not comparable: requires_differ)
+            d = requires_differ(requires(repo, base), requires(repo, r))
+            if d is None:
+                # Changed, its requirements not comparable (settled 6: a full
+                # gate all the same, said as such, not as a changed pin).
                 uncompared = True
-            elif rb != rr:
+            elif d:
                 out.add("lakefile.toml ([[require]])")
     return sorted(out), uncompared, links
 
@@ -1418,7 +1435,7 @@ def lake_null(repo, lake, b, s, o, e, attrs):
         return False  # absent somewhere, not one regular file's mode, or merge bytes neither tip has
     if any(has_bad_utf8(repo.show(r, "lakefile.toml") or "") for r in (b, s, o, e)):
         return False  # not UTF-8: tomllib.load (the repository's readers) refuses it
-    if any("lakefile.lean" in repo.tree(r) for r in (b, s, o, e)):
+    if any(p == "lakefile.lean" or p.startswith("lakefile.lean/") for r in (b, s, o, e) for p in repo.tree(r)):
         return False  # Lake reads that one instead: no tip's Lake read these TOML bytes
     cs, cb, ce, co = (lake_canon(lake[r]) for r in (s, b, e, o))
     try:
@@ -1522,8 +1539,7 @@ def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout, gate_
     pin, uncompared, links = pins(repo, b, revs[1:])
     full = bool(pin or uncompared or links)
     why = ["pins changed: " + ", ".join(pin)] if pin else []
-    why += ["lakefile.toml changed and its [[require]] could not be compared (no TOML reader, or not TOML)"] \
-        if uncompared else []
+    why += ["lakefile.toml changed and its [[require]] could not be compared"] if uncompared else []
     why += ["a pin file is a symbolic link: " + ", ".join(links)] if links else []
     lake = dict(zip(revs, g.lake))
     attrs = any(posixpath.basename(f) == ".gitattributes" for f in sh.files + sm.files)
@@ -1902,6 +1918,8 @@ def selftest():
         check_reviewed(rp, hd, check, "this repository's HEAD")
         man_now = load_manifest(rp.show(hd, MANIFEST) or "", MANIFEST)
         bench_lp = man_now["area"].get("bench", {}).get("lean_paths", [])
+        check("manifest: the scripts area reads the tree raw (its planner self-test), so it has no lakefile_parsed",
+              "scripts" in man_now["area"] and not man_now["area"]["scripts"].get("lakefile_parsed"))
         check("manifest: bench's lean_paths take bench/embench's Lean entries (bench/run.py checks them)",
               any(glob_re(g).match("bench/embench/Probe.lean") for g in bench_lp))
     except (PlanError, OSError) as e:
@@ -2826,6 +2844,8 @@ def selftest_repo(scratch, check):
           and lake_canon({"a": 1, "b": 2}, ordered=False) == lake_canon({"b": 2, "a": 1}, ordered=False)
           and lake_canon({"t": datetime.datetime(2000, 1, 1, tzinfo=tz.utc)})
           != lake_canon({"t": datetime.datetime(1999, 12, 31, 19, tzinfo=tz(datetime.timedelta(hours=-5)))})
+          and lake_canon({"t": datetime.datetime(2000, 1, 1, tzinfo=tz.utc)})
+          != lake_canon({"t": datetime.datetime(2000, 1, 1, tzinfo=tz(datetime.timedelta(hours=-5)))})
           and lake_canon(functools.reduce(lambda a, _: {"k": a}, range(5000), {})) is None)
 
     class StubRepo:  # lake_null's view of four revisions: tree entries and texts
@@ -2846,20 +2866,40 @@ def selftest_repo(scratch, check):
           lake_null(StubRepo(reg, txt), lk, "b", "s", "o", "e", False)
           and not lake_null(StubRepo({r: ("160000", "o1") for r in "bsoe"}, txt), lk, "b", "s", "o", "e", False)
           and not lake_null(StubRepo(reg, dict(txt, e="a = 1 # \udcff\n")), lk, "b", "s", "o", "e", False)
-          and not lake_null(StubRepo(reg, txt), dict(lk, o=None), "b", "s", "o", "e", False)
+          and not any(lake_null(StubRepo(reg, txt), dict(lk, **{r: None}), "b", "s", "o", "e", False) for r in "bsoe")
+          and not any(lake_null(StubRepo(reg, txt, lean=r), lk, "b", "s", "o", "e", False) for r in "bsoe")
           and not lake_null(StubRepo(reg, txt), lk, "b", "s", "o", "e", True)
-          and not lake_null(StubRepo(reg, txt, lean="bsoe"), lk, "b", "s", "o", "e", False)
+          and not lake_null(type("DirLean", (StubRepo,), {"tree": lambda self, r: dict(StubRepo.tree(self, r), **{
+              "lakefile.lean/README.md": ("100644", "x")})})(reg, txt), lk, "b", "s", "o", "e", False)
           and lake_null(StubRepo({r: ("100755", "o1") for r in "bsoe"}, txt), lk, "b", "s", "o", "e", False))
-    check("requires: a gitlink is not compared (unreadable); a date where the string was is a change; the keys of "
-          "an entry in any order are not",
-          isinstance(requires(StubRepo({"r": ("160000", "x")}, {"r": ""}), "r"), tuple)
-          and requires(StubRepo({"r": reg["b"]}, {"r": '[[require]]\nname = "D"\nrev = "2026-12-22"\n'}), "r")
-          != requires(StubRepo({"r": reg["b"]}, {"r": '[[require]]\nname = "D"\nrev = 2026-12-22\n'}), "r")
-          and requires(StubRepo({"r": reg["b"]}, {"r": '[[require]]\nname = "D"\nrev = "a"\n'}), "r")
-          == requires(StubRepo({"r": reg["b"]}, {"r": '[[require]]\nrev = "a"\nname = "D"\n'}), "r"))
-    check("lakefile: not UTF-8, nested or sized past the parser's limits: unreadable (None), not an error",
-          lakefile("a = 1 # \udcff\n") is None and lakefile("x = " + "[" * 5000 + "]" * 5000) is None
-          and lakefile("x = " + "9" * 5000) is None)
+    def rq(t, ent=None):
+        return requires(StubRepo({"r": ent or reg["b"]}, {"r": t}), "r")
+    check("requires: a gitlink is not compared (unreadable)", rq("", ("160000", "x"))[0] == "unreadable")
+    try:
+        import tomllib  # noqa: F401
+        have_tl = True
+    except ImportError:
+        have_tl = False
+    if have_tl:  # the parsed comparisons need a TOML reader
+        d_str, d_date = rq('[[require]]\nname = "D"\nrev = "2026-12-22"\n'), rq('[[require]]\nname = "D"\nrev = 2026-12-22\n')
+        check("requires: a date where the string was is a change (both comparable); the keys of an entry in any "
+              "order are not", d_str[0] == d_date[0] == "ok" and requires_differ(d_str, d_date) is True
+              and requires_differ(rq('[[require]]\nname = "D"\nrev = "a"\n'), rq('[[require]]\nrev = "a"\nname = "D"\n')) is False)
+        deep = "[[require]]\nname = \"D\"\n" + ".".join(["k"] * 997) + " = 1\n"
+        big = '[[require]]\nname = "D"\nrev = 0x' + "f" * 5000 + "\n"
+        check("requires: a valid requirement too deep to compare, or an integer too long to print, is not comparable "
+              "or the same, never an error", requires_differ(rq(deep), rq(deep.replace("= 1", "= 2"))) in (None, True)
+              and requires_differ(rq(big), rq(big)) is False)
+        saved_digits = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else None
+        if saved_digits is not None:
+            sys.set_int_max_str_digits(4300)  # the default, whatever -X int_max_str_digits said
+        try:
+            check("lakefile: not UTF-8, nested or sized past the parser's limits: unreadable (None), not an error",
+                  lakefile("a = 1 # \udcff\n") is None and lakefile("x = " + "[" * 5000 + "]" * 5000) is None
+                  and lakefile("x = " + "9" * 5000) is None)
+        finally:
+            if saved_digits is not None:
+                sys.set_int_max_str_digits(saved_digits)
     if have_toml:
         lp = os.path.join(scratch, "m-lp.toml")
         with open(lp, "w", encoding="utf-8") as f:
@@ -2889,7 +2929,7 @@ def selftest_repo(scratch, check):
                            ("reorders defaultTargets", two.replace('["drv", "Alias"]', '["Alias", "drv"]')),
                            ("adds a key", two.replace('name = "Xtra"\n', 'name = "Xtra"\nx = 1\n')),
                            ("reorders a table's keys", two.replace('name = "drv"\nroot = "Drv.Main"', 'root = "Drv.Main"\nname = "drv"'))):
-            check(f"plan: main {label} (not as BASE's reads): build needs, lakefile_parsed or not",
+            check(f"plan: main {label} (not as BASE's reads): build needs, lakefile_parsed and all",
                   "build=need" in lplan(h_tl, branch("m-lx", {"lakefile.toml": txt}, c_two)))
         c_tb = branch("c-tb", {"lakefile.toml": two.replace('name = "Xtra"\n', 'name = "Xtra"\nx = true\n')}, c_two)
         m_tb = branch("m-tb", {"lakefile.toml": two.replace('name = "Xtra"\n', 'name = "Xtra"\nx = 1\n')}, c_tb)
@@ -2960,6 +3000,12 @@ def selftest_repo(scratch, check):
         check("plan: lakefile.toml made a symbolic link: the full gate, said as a link, its pathname not parsed as TOML",
               step(p, "full") == "need" and "a pin file is a symbolic link: lakefile.toml" in p["full"]
               and "could not be compared" not in p["full"])
+        h_lo = branch("h-lo", {"lakefile.toml": spread}, c_two)
+        m_lo = branch("m-lo", dict(core, **{"lakefile.toml": "# top\n" + two}), c_two)
+        rc, mg = merged(h_lo, m_lo, {"lakefile.toml": spread})
+        check("plan: head only spreads the roots, main adds a comment and changes Lean, the merge keeps head's "
+              "lakefile: build skips, which needs head's side exempt", rc == 0 and "build=skip (only main changed inputs)"
+              in lplan(h_lo, m_lo, merge=mg))
         rc, mg = merged(h_sp, m_t3, {"lakefile.toml": two.replace('["T1", "T2"]', '["T1", "T2", "T3"]')})
         pl = lplan(h_sp, m_t3, merge=mg)
         check("plan: head spreads the roots, main adds one, the merge keeps main's bytes: head's side is exempt, "

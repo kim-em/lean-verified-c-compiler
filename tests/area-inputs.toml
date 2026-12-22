@@ -75,18 +75,22 @@
 #             file's text, or the order of a library's roots (a check
 #             that they stay sorted, say), or run `lake lint` or
 #             `lake shake` (which take that order), must not have it.
-#             Audit, 22 Dec 2026: the readers of the repository's
-#             lakefile.toml that the checks and areas run are Lake
-#             loading the configuration (lake build; lake env in
-#             check-axioms.sh and exe-imports.sh; lake query in
-#             intake-lean-h.py) and tomllib (audit.sh, check-axioms.sh,
-#             exe-imports.sh, intake-lean-h.py, mutation_check.py and its
-#             test: executables' roots, requirements, libraries' roots as
+#             Audit, 22 Dec 2026. The checks and areas this plans for
+#             read the repository's lakefile.toml through Lake loading
+#             the configuration (lake build; lake env in check-axioms.sh;
+#             statement-deps.sh's lake; lake query in intake-lean-h.py,
+#             in the intake area; run.sh's lean-cc preflight, in every
+#             area) and through tomllib (check-axioms.sh,
+#             intake-lean-h.py, mutation_check.py and its test:
+#             executables' roots, requirements, libraries' roots as
 #             prefixes), none order-sensitive. Its text is read by the
-#             planner's own self-test in the scripts area (which so has
-#             no flag), by tests/run.sh's preflight (the checkout against
-#             its own commit, not across revisions), and outside every
-#             entry by the workflows' cache keys and daily-main.sh;
+#             planner's own self-test in the scripts area (its inventory
+#             of trigger words; that area so has no flag), and by
+#             run.sh's preflight, which checks the checkout against its
+#             own commit (not one revision against another). Outside
+#             every entry: audit.sh and its exe-imports.sh (standalone
+#             checks, not re-run on a merge; tomllib and lake env), the
+#             workflows' cache keys and daily-main.sh;
 # An area's skip is sound only in the gate's fixed environment
 # (scripts/regate_plan.py's docstring, "The environment contract"):
 # `env -i` with PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
@@ -266,7 +270,7 @@ closure_auto = true
 # documents' anchor check on the real tree, run.sh's own checks of its
 # text, and more: every file. Not lakefile_parsed: the planner's own
 # self-test reads the real tree's files raw (its inventory of trigger
-# words, and the digests tests/area-lines.json lists).
+# words takes lakefile.toml's text).
 [[area]]
 name = "scripts"
 paths = ["**"]
