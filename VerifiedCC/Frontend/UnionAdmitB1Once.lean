@@ -246,7 +246,7 @@ theorem new_entry {ret : Bool} {r x y r' : C.RExpr} {m m' : C.Mem} {k' : Expr} (
     (hvt : VT (X.L.comps X.act.unit) B addr (Expr.writtenLocals e) k' x)
     {q : List Nat} {t : C.Touch} {d : Desig} (hpa : PlugAt ret e r q x y r') (hm : Made x y t)
     (hpos : 0 < t.size) (hd : occDesig size addr e q = some d) :
-    (∃ n ty f ks, x = .op n ty (.loc (.blk t.blk t.off) f :: ks)) ∧ Passed y [] ∧
+    (∃ n ty f ks, x = .op n ty (.loc (.blk t.blk t.off .whole) f :: ks)) ∧ Passed y [] ∧
       ∃ σ, Fixes B σ ∧ Desig.At (X.L.comps X.act.unit) σ d t := by
   obtain ⟨k, hk, hck, hnk⟩ := plugAt_node hpa hc
   rcases k with ⟨n, ty', cat, loc⟩
@@ -309,7 +309,7 @@ theorem Inv.run {pb : String → Option (C.BlockId × Nat)} (hc : Expr.covered e
         have := plugAt_passed hpa hpass'; rw [hx] at this; exact absurd this passed_op
       · obtain ⟨⟨_, _, _, _, hx'⟩, -, -⟩ := hne hpa' hm' hpos' hd
         rw [hx] at hx'
-        simp only [C.RExpr.op.injEq, List.cons.injEq, C.RExpr.loc.injEq, C.Ptr.blk.injEq] at hx'
+        simp only [C.RExpr.op.injEq, List.cons.injEq, C.RExpr.loc.injEq, C.Ptr.blk.injEq, and_true, true_and] at hx'
         exact ⟨hx'.2.2.1.1.1.symm, hx'.2.2.1.1.2.symm⟩
   | call _ hp _ ih =>
     intro q t d hH hpos hd

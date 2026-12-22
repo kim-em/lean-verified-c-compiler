@@ -114,7 +114,7 @@ def PtrStable (addr : List String) (e : Expr) (pb : String → Option (C.BlockId
     (x y : C.RExpr) : Prop :=
   ∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
     x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
-    ptrRootOk addr (Expr.writtenLocals e) x' = true → y = .val v fp → v = .ptr (.blk b o) →
+    ptrRootOk addr (Expr.writtenLocals e) x' = true → y = .val v fp → v = .ptr (.blk b o .whole) →
     pb x' = some (b, o)
 
 /-- The condition `b1` asks of every step of the run: both debts. -/
@@ -145,14 +145,14 @@ def Fixes (B : DRoot → Option (C.BlockId × Nat)) (σ : DVal) : Prop :=
 /-- The pointer `p` is the address the root and path `rp` give under
 `σ`. -/
 def PtrAt (cs : Array Composite) (σ : DVal) (rp : DRoot × List DStep) (p : C.Ptr) : Prop :=
-  ∃ b off o k, p = .blk b off ∧ σ.base rp.1 = some (b, o) ∧ pathOff cs σ rp.2 = some k ∧
+  ∃ b off o k, p = .blk b off .whole ∧ σ.base rp.1 = some (b, o) ∧ pathOff cs σ rp.2 = some k ∧
     (off : Int) = o + k
 
 /-- Where `p` has a block, some valuation that fixes `B` decomposes it
 along `rp`. -/
 def DecOk (cs : Array Composite) (B : DRoot → Option (C.BlockId × Nat)) (rp : DRoot × List DStep)
     (p : C.Ptr) : Prop :=
-  ∀ b off, p = .blk b off → ∃ σ, Fixes B σ ∧ PtrAt cs σ rp p
+  ∀ b off, p = .blk b off .whole → ∃ σ, Fixes B σ ∧ PtrAt cs σ rp p
 
 /-- A finished state of the source node `k`: where its designator is a
 block pointer and `k` has an extracted designation path, the designator
@@ -325,7 +325,7 @@ theorem norm_notAmb {m : C.Mem} {p : C.Ptr} (h : NotAmb p) : m.norm p = p := by
 /-- A local variable's designator is its block. -/
 theorem valOk_localVar {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x : String} {b : C.BlockId}
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} {f : C.Footprint} (hx : X.act.locals x = some b) :
-    ValOk cs (rootBase X addr pb) addr ws (.mk (.var (.local x)) ty cat loc) (.loc (.blk b 0) f) := by
+    ValOk cs (rootBase X addr pb) addr ws (.mk (.var (.local x)) ty cat loc) (.loc (.blk b 0 .whole) f) := by
   intro pos rp h b' off hp
   simp only [Expr.desigPath, Option.some.injEq] at h; subst h
   cases hp
@@ -335,7 +335,7 @@ theorem valOk_localVar {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {
 theorem valOk_globalVar {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x : String} {b : C.BlockId}
     {nm : Option String} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {f : C.Footprint}
     (hx : X.L.resolve X.act.unit x = some b) :
-    ValOk cs (rootBase X addr pb) addr ws (.mk (.var (.global x nm)) ty cat loc) (.loc (.blk b 0) f) := by
+    ValOk cs (rootBase X addr pb) addr ws (.mk (.var (.global x nm)) ty cat loc) (.loc (.blk b 0 .whole) f) := by
   intro pos rp h b' off hp
   simp only [Expr.desigPath, Option.some.injEq] at h; subst h
   cases hp
@@ -409,7 +409,7 @@ from a block pointer and stays in its block. The model bounds it by the
 block, not by C17's array (6.5.6p7–8): `s.a + 2` for `struct S { int
 a[1]; int b, c; } s` is formed within `s`'s block. -/
 theorem ptrAdd_blk {m : C.Mem} {p p' : C.Ptr} {k : Int} (hn : NotAmb p) (ha : m.PtrAdd (m.norm p) k p') :
-    ∃ b off, p = .blk b off ∧ p' = .blk b ((off : Int) + k).toNat ∧ 0 ≤ (off : Int) + k := by
+    ∃ b off, p = .blk b off .whole ∧ p' = .blk b ((off : Int) + k).toNat .whole ∧ 0 ≤ (off : Int) + k := by
   rw [norm_notAmb hn] at ha
   cases ha with
   | blk _ _ _ _ h0 _ => exact ⟨_, _, rfl, rfl, h0⟩
@@ -498,7 +498,7 @@ theorem valOk_ptrAdd {m : C.Mem} {b i : Expr} {sz : Nat} {sub : Bool} {ty : Qual
 theorem valOk_load {l : Expr} {cst fe : Bool} {rp : List ConvKind} {ty : QualType} {cat : ValueCat}
     {loc : SrcPos} {v : C.Val} {f : C.Footprint} {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)}
     (hs : ∀ x lty lcat lloc b o, l = .mk (.var (.local x)) lty lcat lloc → ptrRootOk addr ws x = true →
-      v = .ptr (.blk b o) → pb x = some (b, o)) :
+      v = .ptr (.blk b o .whole) → pb x = some (b, o)) :
     ValOk cs (rootBase X addr pb) addr ws (.mk (.conv .lvalue l cst fe rp) ty cat loc) (.val v f) := by
   cases v with
   | ptr p =>
@@ -737,7 +737,7 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
       (∀ n ty ks, x = .op n ty ks → ∀ r ∈ ks, NotAmbR r) →
       (∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
         x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
-        ptrRootOk addr ws x' = true → y = .val v fp → v = .ptr (.blk b o) → pb x' = some (b, o)) →
+        ptrRootOk addr ws x' = true → y = .val v fp → v = .ptr (.blk b o .whole) → pb x' = some (b, o)) →
       VT (X.L.comps X.act.unit) (rootBase X addr pb) addr ws k x →
       VT (X.L.comps X.act.unit) (rootBase X addr pb) addr ws k y := by
   induction h

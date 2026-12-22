@@ -61,24 +61,24 @@ theorem passedL_iff {ks : List C.RExpr} {i : Nat} {q : List Nat} :
   | cons k ks ih => cases i <;> simp [PassedL, ih]
 
 theorem resolve_notAmb {m : C.Mem} {p : C.Ptr} {n al b off : Nat} (hn : NotAmb p)
-    (h : m.Resolve (m.norm p) n al b off) : p = .blk b off := by
+    (h : m.Resolve (m.norm p) n al b off) : p = .blk b off .whole := by
   rw [norm_notAmb hn] at h
   cases h with
   | blk => rfl
   | amb => exact absurd hn id
 
 theorem load_notAmb {m m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {b off : Nat} {v : C.Val}
-    (hn : NotAmb p) (h : m.Load c al p b off m' v) : p = .blk b off := by
+    (hn : NotAmb p) (h : m.Load c al p b off m' v) : p = .blk b off .whole := by
   cases h with
   | mk hr => exact resolve_notAmb hn hr
 
 theorem loadV_notAmb {m m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {b off : Nat} {v : C.Val}
-    (hn : NotAmb p) (h : m.LoadV c al p b off m' v) : p = .blk b off := by
+    (hn : NotAmb p) (h : m.LoadV c al p b off m' v) : p = .blk b off .whole := by
   obtain ⟨_, _, hl⟩ := h.toLoad
   exact load_notAmb hn hl
 
 theorem store_notAmb {m m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {v : C.Val} {b off : Nat}
-    (hn : NotAmb p) (h : m.Store c al p v b off m') : p = .blk b off := by
+    (hn : NotAmb p) (h : m.Store c al p v b off m') : p = .blk b off .whole := by
   cases h with
   | mk hr => exact resolve_notAmb hn hr
 
@@ -119,7 +119,7 @@ chunk's when `l`'s type has one, and if its `repr` flag is set then
 some `C.MemberRepr` holds of `l` (a flag that is not set says nothing).
 Matching these to a designation's path is `new_entry`'s work. -/
 def TouchOk (X : C.Ctx) (l : Expr) (x y : C.RExpr) (t : C.Touch) : Prop :=
-  (∃ n ty f ks, x = .op n ty (.loc (.blk t.blk t.off) f :: ks)) ∧ Passed y [] ∧
+  (∃ n ty f ks, x = .op n ty (.loc (.blk t.blk t.off .whole) f :: ks)) ∧ Passed y [] ∧
     (∀ c al, C.accessOf X.L.target l.ty = some (c, al) → t.size = c.size ∧ t.kind = C.touchKind c l) ∧
     (t.repr = true → ∃ m b off, C.MemberRepr m b off l = true)
 
@@ -130,7 +130,7 @@ theorem touchOk_of {X : C.Ctx} {l : Expr} {n : ExprNode} {ty : QualType} {f : C.
     {v : C.Val} {fp : C.Footprint}
     (hacc : C.accessOf X.L.target l.ty = some (cs, al₀))
     (ht : t = ⟨w, b, off, cs.size, false, false, C.MemberRepr m₀ b off l, C.touchKind cs l⟩) :
-    TouchOk X l (.op n ty (.loc (.blk b off) f :: ks)) (.val v fp) t := by
+    TouchOk X l (.op n ty (.loc (.blk b off .whole) f :: ks)) (.val v fp) t := by
   subst ht
   exact ⟨⟨_, _, _, _, rfl⟩, by simp [Passed], fun c al h => by rw [hacc] at h; cases h; exact ⟨rfl, rfl⟩,
     fun hr => ⟨_, _, _, hr⟩⟩
