@@ -64,10 +64,24 @@ inductive CodeStep (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Cfg.Temps
   | ite {w s} {c : Expr (.int w s)} {s₁ s₂ : St} {v : C.Val} {b : Bool} : c.eval G ρ = some v →
       C.truth m v = some b → CodeStep G ρ m (.ite c s₁ s₂) ρ m (if b then s₁ else s₂)
 
+/-- An instruction the target takes to `.wrong`: it has no step
+(`Lc.Step.instrUB`), or it is a `va_arg` with no step once some
+addresses not yet revealed are fixed (`Lc.Step.vaArgPlacedUB`). -/
+def InstrStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (i : Instr) (m : C.Mem) : Prop :=
+  (¬ ∃ ρ' m', InstrStep G ρ i m ρ' m') ∨
+    (i.isVaArg = true ∧ ∃ m₁, C.Mem.RevealMore m m₁ ∧ ¬ ∃ ρ' m', InstrStep G ρ i m₁ ρ' m')
+
+/-- An instruction other than a `va_arg` is stuck only with no step. -/
+theorem InstrStuck.of_not_va {G : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : C.Mem} (h : InstrStuck G ρ i m)
+    (hv : i.isVaArg = false) : ¬ ∃ ρ' m', InstrStep G ρ i m ρ' m' := by
+  rcases h with h | ⟨h, -⟩
+  · exact h
+  · rw [hv] at h; cases h
+
 /-- A statement of an operand's lowered code with no step
-(`Lc.Step.instrUB`, `Lc.Step.iteUB`). -/
+(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`). -/
 def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
-  | .instr i => Cfg.isCall i = false ∧ ¬ ∃ ρ' m', InstrStep G ρ i m ρ' m'
+  | .instr i => Cfg.isCall i = false ∧ InstrStuck G ρ i m
   | .ite c _ _ => ∀ v, c.eval G ρ = some v → C.truth m v = none
   | _ => False
 

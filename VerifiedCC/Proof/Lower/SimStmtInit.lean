@@ -165,7 +165,7 @@ theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t'
     ReachAt fl EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn (by simpa using hc)
   cases hz with
-  | step hnc hex hall =>
+  | step hnc hva hex hall =>
     cases h with
     | instr hst =>
       refine reach_stay (.stmt (i := meas .skip K) (hA.temps _) hX hV
@@ -173,6 +173,7 @@ theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t'
       have : meas .skip K < meas (.instr ins) K := by simp [meas, stSize]
       omega
     | instrUB _ _ hno => exact absurd hex hno
+    | vaArgPlacedUB hv => rw [hva] at hv; cases hv
     | call hc' => cases hc' <;> simp [Cfg.isCall] at hnc
     | callUB hc' => rw [hnc] at hc'; cases hc'
     | vol hs => obtain ⟨_, _, hs'⟩ := hex; exact absurd (VolInstrStep.isVol hs) (by rw [InstrStep.isVol hs']; decide)

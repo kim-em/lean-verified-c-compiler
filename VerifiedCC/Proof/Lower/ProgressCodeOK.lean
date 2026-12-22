@@ -388,7 +388,7 @@ theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt fl ps us P a a') {X : SCtx}
 theorem zeroRun_plain {G : Cfg.Ctx} {ρ mL rem mC} (h : ZeroRun G ρ mL rem mC) : Plain rem := by
   induction h with
   | done => exact Plain.nil
-  | step _ _ _ ih =>
+  | step _ _ _ _ ih =>
     obtain ⟨ρ', mL', hst⟩ := ‹∃ ρ' mL', _›
     exact Plain.cons trivial (ih ρ' mL' hst)
 

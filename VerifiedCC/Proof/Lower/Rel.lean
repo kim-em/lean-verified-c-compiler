@@ -89,7 +89,7 @@ is one C step and an address and a store of the lowered code
 up (`StR.zero`). -/
 inductive ZeroRun (G : Cfg.Ctx) : Cfg.Temps → C.Mem → List St → C.Mem → Prop
   | done {ρ mL mC} : MemEq mC mL → ZeroRun G ρ mL [] mC
-  | step {ρ mL i rest mC} : Cfg.isCall i = false → (∃ ρ' mL', InstrStep G ρ i mL ρ' mL') →
+  | step {ρ mL i rest mC} : Cfg.isCall i = false → i.isVaArg = false → (∃ ρ' mL', InstrStep G ρ i mL ρ' mL') →
       (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → ZeroRun G ρ' mL' rest mC) → ZeroRun G ρ mL (.instr i :: rest) mC
 
 /-- **A run of lowered code that reaches C's memory**, without C: the

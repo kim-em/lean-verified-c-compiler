@@ -107,7 +107,7 @@ theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args
     rw [hd] at hc
     simp only [Overflow.setsFrom, List.cons_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    refine ⟨fun ρ' m' s' h => ?_, fun h => absurd ⟨_, _, .set he⟩ h.2⟩
+    refine ⟨fun ρ' m' s' h => ?_, fun h => absurd ⟨_, _, .set he⟩ (h.2.of_not_va rfl)⟩
     cases h with
     | instr hi' =>
       cases hi' with
@@ -209,7 +209,7 @@ theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args
         have hacc₂ := hacc'.symm.trans hacc''
         simp only [Option.some.injEq, Prod.mk.injEq] at hacc₂
         obtain ⟨rfl, rfl⟩ := hacc₂
-        exact h.2 ⟨_, _, .store hot.vp h7 (hcr.store_iff.1 hst')
+        exact h.2.of_not_va rfl ⟨_, _, .store hot.vp h7 (hcr.store_iff.1 hst')
           (hcr.size ▸ henv.volAcc.here (.scalar (e := al₀[2]?.bind C.addrObj) (by simp [C.accessed, hk]) hvol hacc'
             (resolve_of_store hst') hin) hu)⟩
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)

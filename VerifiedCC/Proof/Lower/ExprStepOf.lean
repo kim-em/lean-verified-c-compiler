@@ -137,7 +137,13 @@ theorem codeStep_memEq {s s' : St} {ρ' : Cfg.Temps} {mC mL mL' : C.Mem} (hm : M
 theorem codeStuck_memEq {s : St} {mC mL : C.Mem} (hm : MemEq mC mL) (h : CodeStuck G ρ mL s) :
     CodeStuck G ρ mC s := by
   cases s with
-  | instr i => exact ⟨h.1, instrStuck_memEq hm h.2⟩
+  | instr i =>
+    refine ⟨h.1, ?_⟩
+    rcases h.2 with h₂ | ⟨hva, m₁, hr, hno⟩
+    · exact .inl (instrStuck_memEq hm h₂)
+    · refine .inr ⟨hva, m₁.withExt mC.extDefs, ?_, instrStuck_memEq (MemEq.of_withExt _ _ _) hno⟩
+      have := hr.ext mC.extDefs
+      rwa [← hm.eq_withExt] at this
   | ite c _ _ => exact fun v hv => by rw [← truth_memEq_lc hm]; exact h v hv
   | _ => exact h.elim
 
@@ -169,7 +175,8 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
     have hi := hnc i rfl
     cases hst with
     | instr h => exact ⟨rfl, .inl ⟨_, _, _, .instr h, rfl⟩⟩
-    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, rfl⟩⟩
+    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, .inl h₂⟩, rfl⟩⟩
+    | vaArgPlacedUB hva hr hno => exact ⟨rfl, .inr ⟨⟨hi, .inr ⟨hva, _, hr, hno⟩⟩, rfl⟩⟩
     | call h => cases h <;> simp [Cfg.isCall] at hi
     | callUB h₁ => rw [hi] at h₁; cases h₁
     | vol hv => have h' := hv.isVol; rw [show Cfg.isVol i = false from hs] at h'; cases h'
