@@ -399,28 +399,68 @@ def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Eve
 
 /-- A new block of `vlaBytes n` bytes (`C.vlaBytes`: one byte for a
 request of none) at alignment 16, indeterminate, with no volatile bytes
-and no declared type (`untyped`), of kind `kind`, and its identifier:
-the allocation of `Step.alloca` (`allocaAlign`, a writable object, with
-no declared type) and, but for the declared type, of C's `vlaAllocV`
-(at `vlaAlign`'s 16, `object true` as there; C gives the block the
-array's type with its bounds' values, `vlaTy`, which the dynamic IR
-forms do not carry yet: the VLA lowering adds it, docs/design/VLA.md).
+beyond its declared type's, of kind `kind` and declared type `ty`, and
+its identifier: the allocation of `Step.alloca` (`allocaAlign`, a
+writable object, with no declared type, `ty`'s default `untyped`) and of
+C's `vlaAllocV` (at `vlaAlign`'s 16, `object true` as there, with the
+declared type `vlaTy` instantiates; a dynamic slot's allocation passes
+`DynDecl.type` instantiated by `dynSnap`, ruling Q-D, which is that
+type where the tables and unit are the C unit's and the dimensions the
+saved bound of every traversed hole, `DynDecl`).
 Milestone 9 (docs/design/VLA.md sections 4.1 and 4.2), shared by `Lc`
 and `Cfg`. -/
-def _root_.VerifiedCC.IR.allocDyn (m : Mem) (n : Int) (kind : C.BlockKind) : Mem × BlockId :=
-  m.alloc (C.vlaBytes n) DynDecl.align .untyped kind .unit false
+def _root_.VerifiedCC.IR.allocDyn (m : Mem) (n : Int) (kind : C.BlockKind) (ty : C.DeclTy := .untyped) : Mem × BlockId :=
+  m.alloc (C.vlaBytes n) DynDecl.align ty kind .unit false
 
 /-- `allocDyn` for `alloca` is exactly C's `Step.alloca` allocation. -/
 theorem _root_.VerifiedCC.IR.allocDyn_alloca (m : Mem) (n : Int) :
     IR.allocDyn m n (.object true) = m.alloc (C.vlaBytes n) C.allocaAlign .untyped (.object true) .unit false := rfl
 
 /-- `allocDyn` for a variable length array is C's `vlaAllocV`
-allocation, for its alignment (`vlaAlign`) of 16 and no volatile
-bytes, but with no declared type (C's is `vlaTy`'s instance, which the
-VLA lowering will carry). -/
-theorem _root_.VerifiedCC.IR.allocDyn_vla (m : Mem) (n : Int) (al : Nat) (h : C.vlaAlign al = 16) (w : Bool) :
-    IR.allocDyn m n (.object w) = m.alloc (C.vlaBytes n) (C.vlaAlign al) .untyped (.object w) .unit false := by
-  rw [h]; rfl
+allocation, for its alignment (`vlaAlign`) of 16 and no volatile bytes
+beyond its type's, declared type included: a dynamic slot's allocation
+installs the template's instance (`dynSnap`) with its function's tables
+(`ObjTables.declTy`), so where the instance is C's `vlaTy` of the
+declaration (`ht`: the tables and unit the C unit's, the dimensions the
+saved bound of every hole `dynInstLens` traverses, `DynDecl`; C's
+`VlaSizeOk` alone fixes only the size-relevant bounds) and C's
+alignment is V10's 16 (`h`; an `_Alignas(32)` array's is 32), the two
+blocks are equal, `Block.ty` included (ruling Q-D). -/
+theorem _root_.VerifiedCC.IR.allocDyn_vla (m : Mem) (n : Int) (al : Nat) (h : C.vlaAlign al = 16) (w : Bool)
+    {tb : ObjTables} {u : Nat} {t : LeanCFrontend.Ast.QualType} {ty : C.DeclTy} (ht : tb.declTy u t = ty) :
+    IR.allocDyn m n (.object w) (tb.declTy u t) = m.alloc (C.vlaBytes n) (C.vlaAlign al) ty (.object w) .unit false := by
+  rw [h, ← ht]; rfl
+
+/-- The evaluated dimensions of a dynamic allocation: each operand's
+integer value under `ev`, or none if one is not an integer. -/
+def _root_.VerifiedCC.IR.evalDims {E : Type} (ev : E → Option Val) : List E → Option (List Int)
+  | [] => some []
+  | e :: es =>
+    match ev e, evalDims ev es with
+    | some (.int v), some vs => some (v :: vs)
+    | _, _ => none
+
+/-- `evalDims` of mapped operands, where each mapped operand evaluates
+as the original. -/
+theorem _root_.VerifiedCC.IR.evalDims_map {E E' : Type} {ev : E → Option Val} {ev' : E' → Option Val}
+    {f : E → E'} : ∀ {dims : List E}, (∀ e ∈ dims, ev' (f e) = ev e) → evalDims ev' (dims.map f) = evalDims ev dims
+  | [], _ => rfl
+  | e :: es, h => by
+    simp only [List.map_cons, evalDims, h e (List.mem_cons_self ..),
+      evalDims_map (fun x hx => h x (List.mem_cons_of_mem _ hx))]
+
+/-- `evalDims` under two evaluations that agree on the operands. -/
+theorem _root_.VerifiedCC.IR.evalDims_congr {E : Type} {ev ev' : E → Option Val} {dims : List E}
+    (h : ∀ e ∈ dims, ev' e = ev e) : evalDims ev' dims = evalDims ev dims := by
+  simpa using evalDims_map (f := id) h
+
+/-- `evalDims` fails where an operand evaluates to nothing. -/
+theorem _root_.VerifiedCC.IR.evalDims_none {E : Type} {ev : E → Option Val} :
+    ∀ {dims : List E} {e : E}, e ∈ dims → ev e = none → evalDims ev dims = none
+  | x :: es, e, he, hn => by
+    rcases List.mem_cons.1 he with rfl | he
+    · simp only [evalDims, hn]
+    · simp only [evalDims, evalDims_none he hn]; split <;> simp_all
 
 /-- Allocate new instances of the slots `ss` of `f`, in order (as
 `C.AllocLocals`, `object true` with the slot's declared type):
@@ -634,20 +674,29 @@ inductive Step : State → Option Event → State → Prop
   to (`allocDyn`, as C's `vlaAllocV`), the slot's current instance, at
   the front of the live list (milestone 9, docs/design/VLA.md section
   4.2). -/
-  | dynAlloc {s n body term a stk m sz d} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
-      a.fn.dynDecl s = some d → (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
-      Step (.run (.dynAlloc s n :: body) term a stk m) none
+  | dynAlloc {s n dims body term a stk m sz d ds t} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
+      a.fn.dynDecl s = some d → evalDims (R.eval (a.ctx gs) a.temps) dims = some ds →
+      dynSnap a.fn.tables d.type ds sz = some t →
+      (∃ pl, Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl) →
+      Step (.run (.dynAlloc s n dims :: body) term a stk m) none
         (.run body term
-          { a with slots := setSlot a.slots s (allocDyn m sz (.object true)).2, live := (allocDyn m sz (.object true)).2 :: a.live }
-          stk (allocDyn m sz (.object true)).1)
-  /-- A dynamic allocation of a declared slot whose size is not an
-  integer, or whose block no placement can hold, is undefined (as C's
-  `vlaAllocUB`). An undeclared slot (`Func.dynDecl` none) has neither
-  this step nor `dynAlloc`: it is stuck, whatever the size. -/
-  | dynAllocUB {s n body term a stk m d} : a.fn.dynDecl s = some d →
-      (¬ ∃ sz, R.eval (a.ctx gs) a.temps n = some (.int sz) ∧
-        ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
-      Step (.run (.dynAlloc s n :: body) term a stk m) none .wrong
+          { a with slots := setSlot a.slots s (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2,
+                   live := (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 :: a.live }
+          stk (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1)
+  /-- A dynamic allocation of a declared slot is undefined where its size
+  or a dimension evaluates to no value (`none`) or to one that is not an
+  integer (an indeterminate `.undef`, say), where its dimensions do not
+  instantiate the template to a type of exactly that size (`dynSnap`),
+  or where no placement can hold its block. This is the IR's own check:
+  C's `vlaAllocUB` asks `VlaSizeKnown`, so where C's exact size is
+  unknown its allocation is stuck, not undefined. An undeclared slot
+  (`Func.dynDecl` none) has neither this step nor `dynAlloc`: it is
+  stuck, whatever the size. -/
+  | dynAllocUB {s n dims body term a stk m d} : a.fn.dynDecl s = some d →
+      (¬ ∃ sz ds t, R.eval (a.ctx gs) a.temps n = some (.int sz) ∧
+        evalDims (R.eval (a.ctx gs) a.temps) dims = some ds ∧ dynSnap a.fn.tables d.type ds sz = some t ∧
+        ∃ pl, Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl) →
+      Step (.run (.dynAlloc s n dims :: body) term a stk m) none .wrong
   /-- `x := __builtin_alloca(n)` (as C's `Step.alloca`): a new writable
   block of the size `n` evaluates to, its pointer in `x`, appended at the
   end of the live list (as `Cont.addBase` puts it in C): no `free` names

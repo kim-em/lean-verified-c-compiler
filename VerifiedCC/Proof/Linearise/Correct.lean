@@ -174,16 +174,18 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
         simp only [cact, Cfg.Func.slotDecl, Option.isSome_iff_exists]
         exact List.find?_isSome.2 ⟨d, hd, by simp⟩ |> Option.isSome_iff_exists.1
     | free ss => exact ⟨none, _, .free⟩
-    | dynAlloc s n =>
-      have hs := hF.dynAllocs lb blk (lookup_mem hb) (.dynAlloc s n) (by rw [hbody]; simp) s
+    | dynAlloc s n dims =>
+      have hs := hF.dynAllocs lb blk (lookup_mem hb) (.dynAlloc s n dims) (by rw [hbody]; simp) s
         (by simp [Cfg.Inst.dynSlots])
       obtain ⟨d, hd⟩ : ∃ d, (cact a live).fn.dynDecl s = some d := by
         simp only [Cfg.Func.dynIds, List.mem_map] at hs
         obtain ⟨d, hd, rfl⟩ := hs
         exact Option.isSome_iff_exists.1 (List.find?_isSome.2 ⟨d, hd, by simp⟩)
-      by_cases h : ∃ sz, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧
-          ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl
-      · obtain ⟨sz, h1, h2⟩ := h; exact ⟨none, _, .dynAlloc h1 hd h2⟩
+      by_cases h : ∃ sz ds t, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧
+          evalDims (instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps) dims = some ds ∧
+          dynSnap (cact a live).fn.tables d.type ds sz = some t ∧
+          ∃ pl, Mem.Consistent (allocDyn m sz (.object true) ((cact a live).fn.tables.declTy (cact a live).unit t)).1 pl
+      · obtain ⟨sz, ds, t, h1, h2, h3, h4⟩ := h; exact ⟨none, _, .dynAlloc h1 hd h2 h3 h4⟩
       · exact ⟨none, _, .dynAllocUB hd h⟩
     | alloca x n =>
       by_cases h : ∃ sz, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧

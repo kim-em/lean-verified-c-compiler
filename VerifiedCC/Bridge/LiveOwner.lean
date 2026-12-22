@@ -391,9 +391,9 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
     rw [List.append_assoc]
     exact hg.append (h.mono hk)
   | allocUB => exact good_nil _
-  | @dynAlloc s n body term a stk m sz d _ _ _ =>
+  | @dynAlloc s n dims body term a stk m sz d ds t _ _ _ _ _ =>
     show Good _ ([_] ++ (a.live ++ stkLive stk))
-    exact (good_alloc m (C.vlaBytes sz) DynDecl.align .untyped (.object true)).append
+    exact (good_alloc m (C.vlaBytes sz) DynDecl.align _ (.object true)).append
       (h.mono (OwnK.alloc _ _ _ _ _ _))
   | dynAllocUB => exact good_nil _
   | @alloca x n body term a stk m sz _ _ =>

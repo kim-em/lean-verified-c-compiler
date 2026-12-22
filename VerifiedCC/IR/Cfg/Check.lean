@@ -61,7 +61,7 @@ def Inst.allocSlots : Inst → List SlotId
 /-- The dynamic slot a `dynAlloc` allocates (none for the other
 instructions). -/
 def Inst.dynSlots : Inst → List SlotId
-  | .dynAlloc s _ => [s]
+  | .dynAlloc s _ _ => [s]
   | _ => []
 
 /-- The declared slot identifiers. -/
@@ -195,7 +195,7 @@ identifiers as sets: `alloc`'s slots are static, `free`'s declared,
 def instDeclOk (slots dyns : Std.HashSet SlotId) : Inst → Bool
   | .alloc ss => ss.all fun s => slots.contains s && !dyns.contains s
   | .free ss => ss.all fun s => slots.contains s || dyns.contains s
-  | .dynAlloc s _ => dyns.contains s
+  | .dynAlloc s _ _ => dyns.contains s
   | .op _ | .alloca .. => true
 
 /-- The function checker. Labels and slots are tested for repetition and
@@ -235,7 +235,7 @@ theorem instDeclOk_iff (f : Func) (i : Inst) :
   cases i with
   | op _ => simp [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots]
   | alloca => simp [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots]
-  | dynAlloc s n => simp [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots, Std.HashSet.contains_ofList]
+  | dynAlloc s n dims => simp [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots, Std.HashSet.contains_ofList]
   | alloc ss =>
     simp only [instDeclOk, Inst.slots, Inst.allocSlots, Inst.dynSlots, List.all_eq_true, Bool.and_eq_true,
       Bool.not_eq_true', Std.HashSet.contains_ofList, List.contains_eq_mem, decide_eq_false_iff_not,

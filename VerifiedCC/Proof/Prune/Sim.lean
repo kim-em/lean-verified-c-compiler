@@ -106,8 +106,8 @@ theorem CodeIn.take {term : Term} (h : CodeIn fn [] term) {e : Edge} (he : e ∈
   ⟨_, blk, h.target he, hb, rfl, List.suffix_refl _⟩
 
 /-- The dynamic slot of a `dynAlloc` the code runs keeps its declaration. -/
-theorem CodeIn.dynDecl {s : SlotId} {n : Expr _} {body : List Inst} {term : Term}
-    (h : CodeIn fn (.dynAlloc s n :: body) term) : (pruneFunc fn).dynDecl s = fn.dynDecl s := by
+theorem CodeIn.dynDecl {s : SlotId} {n : Expr _} {dims : List (Expr .size)} {body : List Inst} {term : Term}
+    (h : CodeIn fn (.dynAlloc s n dims :: body) term) : (pruneFunc fn).dynDecl s = fn.dynDecl s := by
   obtain ⟨l, b, hr, hb, hi⟩ := h.head
   exact pruneFunc_dynDecl_named hb hr hi (.inr (by simp [Inst.dynSlots]))
 
@@ -431,9 +431,18 @@ theorem step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C.
   | allocUB hs hn =>
     exact .allocUB (by rw [prAct_fn, pruneFunc_slotDecl]; exact hs) fun ⟨σ, m', bs, hA⟩ => hn ⟨σ, m', bs, allocSlots_pr.mp hA⟩
   | free => exact .free
-  | dynAlloc h1 h2 h3 =>
-    exact .dynAlloc (by rw [ctx_pr]; exact h1) (by rw [prAct_fn, hi.1.dynDecl]; exact h2) h3
-  | dynAllocUB h1 h2 => exact .dynAllocUB (by rw [prAct_fn, hi.1.dynDecl]; exact h1) (by rw [ctx_pr]; exact h2)
+  | @dynAlloc s n dims body term a stk m sz d ds t h1 h2 h3 h4 h5 =>
+    have hT : (prAct a).fn.tables = a.fn.tables := pruneFunc_tables a.fn
+    have := Step.dynAlloc (R := instrSem) (gs := gs.map prune) (E := E) (log := log) (a := prAct a)
+      (stk := stk.map prFrame) (body := body) (term := term) (m := m)
+      (by rw [ctx_pr]; exact h1) (by rw [prAct_fn, hi.1.dynDecl]; exact h2) (by rw [ctx_pr]; exact h3)
+      (by rw [hT]; exact h4) (by rw [hT]; exact h5)
+    rw [hT] at this
+    exact this
+  | dynAllocUB h1 h2 =>
+    refine .dynAllocUB (by rw [prAct_fn, hi.1.dynDecl]; exact h1) ?_
+    rw [ctx_pr, show (prAct _).fn.tables = _ from pruneFunc_tables _]
+    exact h2
   | alloca h1 h2 => exact .alloca (by rw [ctx_pr]; exact h1) h2
   | allocaUB h1 => exact .allocaUB (by rw [ctx_pr]; exact h1)
   | jump ht => exact .jump (take_fwd ht (hi.1.block (by simp [Term.edges])))
@@ -570,14 +579,15 @@ theorem step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C
         simp only [prState] at h
         cases h with
         | free => exact ⟨_, .free, rfl⟩
-      | dynAlloc s n =>
+      | dynAlloc s n dims =>
         simp only [prState] at h
         cases h with
-        | dynAlloc h1 h2 h3 =>
-          rw [ctx_pr] at h1
-          exact ⟨_, .dynAlloc h1 (pruneFunc_dynDecl_some h2) h3, rfl⟩
+        | dynAlloc h1 h2 h3 h4 h5 =>
+          rw [ctx_pr] at h1 h3
+          rw [show (prAct a).fn.tables = a.fn.tables from pruneFunc_tables _] at h4 h5 ⊢
+          exact ⟨_, .dynAlloc h1 (pruneFunc_dynDecl_some h2) h3 h4 h5, rfl⟩
         | dynAllocUB h1 h2 =>
-          rw [ctx_pr] at h2
+          rw [ctx_pr, show (prAct a).fn.tables = a.fn.tables from pruneFunc_tables _] at h2
           exact ⟨_, .dynAllocUB (pruneFunc_dynDecl_some h1) h2, rfl⟩
       | alloca x n =>
         simp only [prState] at h

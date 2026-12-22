@@ -54,6 +54,16 @@ section
 variable {R R' : InstrSem} (h : InstrSem.Refines R R')
 include h
 
+theorem evalDims_refine {c ρ} : ∀ {dims : List (Expr .size)} {ds}, evalDims (R.eval c ρ) dims = some ds →
+    evalDims (R'.eval c ρ) dims = some ds
+  | [], _, hd => hd
+  | e :: es, ds, hd => by
+    simp only [evalDims] at hd ⊢
+    split at hd
+    · rename_i v vs h1 h2
+      rw [h.eval _ _ _ _ h1, evalDims_refine h2]; exact hd
+    · cases hd
+
 theorem evalList_refine {c ρ} : ∀ {es : List AExpr} {vs}, evalList R c ρ es = some vs → evalList R' c ρ es = some vs
   | [], vs, hv => hv
   | e :: es, vs, hv => by
@@ -94,7 +104,7 @@ theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠
   | call h1 => exact .call (callStep_refine h h1)
   | alloc h1 => exact .alloc h1
   | free => exact .free
-  | dynAlloc h1 h2 h3 => exact .dynAlloc (h.eval _ _ _ _ h1) h2 h3
+  | dynAlloc h1 h2 h3 h4 h5 => exact .dynAlloc (h.eval _ _ _ _ h1) h2 (evalDims_refine h h3) h4 h5
   | alloca h1 h2 => exact .alloca (h.eval _ _ _ _ h1) h2
   | jump h1 => exact .jump (take_refine h h1)
   | branch h1 h2 h3 => exact .branch (h.eval _ _ _ _ h1) h2 (take_refine h h3)
