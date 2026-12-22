@@ -64,7 +64,7 @@ theorem ptrAdd_of_initialise {m m' : C.Mem} {c : C.Chunk} {al : Nat} {v : C.Val}
   | mk hr _ _ =>
     cases hr with
     | blk hb ha ho hs =>
-      have := C.Mem.PtrAdd.blk (k := off) hb ha ho (Nat.zero_le _) (by omega) (by omega)
+      have := C.Mem.PtrAdd.blk (k := off) (s := .whole) hb ha ho (Nat.zero_le _) (by omega) (by omega)
       simpa using this
 
 /-- Pointer arithmetic on a block pointer commits nothing. -/
