@@ -111,13 +111,20 @@ The other compiling classics (`trace-va` and 23 more) keep their own
 build, output and theorem, and name a **bench-sized** workload
 (`bench_sized` in `programs.toml`): a build of the same source with the
 defines of its size or repeat parameter (or, for `wc`, its input
-repeated), docs/BENCHMARKS.md, *Classics*. The index and the program
-page show that workload's runtime and size ratios with the row,
-labelled with what sizes it (for example `bench-sized: -DSIEVE_N=12000000`),
-since they are of that build, not of the row's; the theorem, if any, is
-the row's own build's. A `bench_sized` name that `bench/run.py` does not
-have, a workload of another source, or a row that also has `bench`, is a
-data error (`generate.py` exits 1 and writes no page).
+repeated), docs/BENCHMARKS.md, *Classics*. The index shows that
+workload's runtime ratios with the row, and the program page its runtime
+and size ratios, labelled with what sizes it (for example
+`bench-sized: -DSIEVE_N=12000000`), since they are of that build, not of
+the row's; a ratio from a file that records another build (or, for a
+runtime, other arguments or input) than the current table's is labelled
+as such, without the table's sizing. The workload is shown only with a
+collected row of its own source (the row's recorded unit). The theorem,
+if any, is the row's own build's. It is a data error (`generate.py`
+exits 1 and writes no page) when a `bench_sized` name is one
+`bench/run.py` does not have, is named twice or by two rows, is a
+workload of another source, or is the row's own build and run; or when
+the row also has the key `bench`, or its build is not its one source
+alone.
 Each of `fib` and `hanoi` rejects a value outside its range with `_Static_assert`: the override is
 macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
 constant expression in its own type (not with `#if`, whose signed and

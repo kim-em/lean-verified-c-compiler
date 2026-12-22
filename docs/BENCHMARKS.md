@@ -61,9 +61,9 @@ Protocol changes:
 - **2026-12-22, no version change** (#1266; the measurement rules are
   unchanged): 24 more classics as workloads, each a **bench-sized** build
   of the tracker's source (`CLASSIC_SIZED` in `bench/run.py`; see
-  *Classics*). Each source gained a size or repeat parameter whose
-  default, or absence, leaves the program the tracker builds and proves
-  unchanged; `bench/run.py` gives a workload's run a repository file,
+  *Classics*). 23 of the sources gained a size or repeat parameter
+  whose default, or absence, leaves the program the tracker builds and
+  proves unchanged (`wc` is sized by its input instead); `bench/run.py` gives a workload's run a repository file,
   repeated, as its standard input (`stdin`, recorded in the results), for
   `wc`.
 
@@ -232,7 +232,11 @@ Notes on the selection:
   `MANDEL_HEIGHT`, `HEAPSORT_N`, `CRC32_BYTES`, `LCG_COUNT`, `ECNT` for
   `endian`, `DIGITS_COUNT`); the others repeat the body of `main` under
   `#ifdef NAME_REPEAT` (`HELLO_REPEAT`, ...), code only the bench-sized
-  build has. Without the defines, every source preprocesses to the same
+  build has. A repetition is not a fresh run of the program: what it
+  repeats is that body, inside one process, so state the body does not
+  reset carries over (counters and checksums in `arena`, `rgb` and
+  `trace-va`, the text `strrev` and `revcast` reverse in place), and
+  what follows the repeated part (`roman`'s checksum) runs once. Without the defines, every source preprocesses to the same
   tokens as before, so the tracker's row (its build, output, `.expected`
   file and theorem) is unchanged; only source positions moved, and the
   twelve theorems' generated `TrackerTheorems/*/Program.lean` were

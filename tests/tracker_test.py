@@ -6298,6 +6298,105 @@ try:
           and "Theorem" in bs_page_
           and "bench-measured-rgb" in bs_index_
           and "bench-sized: -DRGB_REPEAT=33000" not in bs_index0_ and "bench-measured-rgb" not in bs_index0_)
+    # The loader's other data errors (each refused row as its own file).
+    bs_two_ = ('[[program]]\nname = "rgb2"\ntitle = "t"\nkind = "classic"\nrecord = "repo"\n'
+               'root = "scripts/tracker/classics"\nsrcs = ["rgb.c"]\nlink = true\nrun = true\n'
+               'bench_sized = ["rgb"]\n')
+    bs_plain_ = dict(bs_wl_, name="rgb-plain", defs=[])
+    gen.bench_run().WORKLOADS.append(bs_plain_)
+    try:
+        bs_err2_ = {k_: bs_load_(v_) for k_, v_ in (
+            ("twice", 'bench_sized = ["rgb", "rgb"]\n'), ("bench empty", 'bench_sized = ["rgb"]\nbench = []\n'),
+            ("defs", 'bench_sized = ["rgb"]\ndefs = ["-DX=1"]\n'),
+            ("repo_srcs", 'bench_sized = ["rgb"]\nrepo_srcs = ["scripts/tracker/classics/words.c"]\n'),
+            ("own build", 'bench_sized = ["rgb-plain"]\n'), ("two owners", 'bench_sized = ["rgb"]\n' + bs_two_))}
+    finally:
+        gen.bench_run().WORKLOADS.remove(bs_plain_)
+    check("bench_sized: a workload named twice or by two rows, a row with the key bench (even empty) or a "
+          "build other than its one source, and a workload that is the row's own build and run, are data errors",
+          "names a workload twice" in bs_err2_["twice"]
+          and "has both bench and bench_sized" in bs_err2_["bench empty"]
+          and "its build is not its one source alone (defs)" in bs_err2_["defs"]
+          and "its build is not its one source alone (repo_srcs)" in bs_err2_["repo_srcs"]
+          and "is the row's own build and run" in bs_err2_["own build"]
+          and "bench_sized workload rgb is also rgb's" in bs_err2_["two owners"])
+    # Attached only to a collected row of the workload's own source.
+    check("bench_sized: a collected row whose recorded unit is another source, or that has a workload of its "
+          "own, gets no bench-sized workload",
+          gen.sized_row(bs_p_, {"rgb": ["rgb"]})
+          and not gen.sized_row(dict(bs_p_, units=["scripts/tracker/classics/words.c"]), {"rgb": ["rgb"]})
+          and not gen.sized_row(dict(bs_p_, units=bs_p_["units"] * 2), {"rgb": ["rgb"]})
+          and not gen.sized_row(dict(bs_p_, bench=["rgb"]), {"rgb": ["rgb"]}))
+    bs_def_ = os.path.join(work, "bs-out-default")
+    gen.generate(dict(results, programs=[bs_p_]), bs_bb_, ubs, rules, bs_def_, thms=bs_thms_)
+    with open(os.path.join(bs_def_, "index.html"), encoding="utf-8") as f:
+        bs_index_def_ = f.read()
+    bs_other_ = os.path.join(work, "bs-out-other")
+    gen.generate(dict(results, programs=[dict(bs_p_, units=["scripts/tracker/classics/words.c"])]), bs_bb_, ubs,
+                 rules, bs_other_, thms=bs_thms_, sized={"rgb": ["rgb"]})
+    with open(os.path.join(bs_other_, "index.html"), encoding="utf-8") as f:
+        bs_index_other_ = f.read()
+    check("bench_sized: without sized=, generate links programs.toml's bench-sized workloads (the index labels "
+          "the ratio, the program page shows it); a row of another recorded unit shows none",
+          "bench-sized: -DRGB_REPEAT=33000" in bs_index_def_ and "bench-measured-rgb" in bs_index_def_
+          and "2.00×" in bs_page_.split("Bench-sized workloads", 1)[-1]
+          and "bench-sized: -DRGB_REPEAT=33000" not in bs_index_other_
+          and "bench-measured-rgb" not in bs_index_other_)
+    # Files recording a build other than the current table's: the ratio is
+    # labelled as such, without the table's sizing.
+    bs_bb2_ = {k_: {kd_: [dict(f_, workloads=dict(f_["workloads"], rgb=dict(f_["workloads"]["rgb"],
+                                                                           build_id="0" * 64)))
+                          if "rgb" in (f_.get("workloads") or {}) else f_ for f_ in fs_]
+                    for kd_, fs_ in v_.items()} for k_, v_ in bs_bb_.items()}
+    check("bench_sized: a ratio from files recording another build than the table's is labelled as not the "
+          "table's sizing",
+          gen.ratio_sized_label(bs_bb_, base_key, "rgb", True) == "bench-sized: -DRGB_REPEAT=33000"
+          and gen.bench_ratio(bs_bb2_, lean_key, base_key, "rgb", True) == 2.0
+          and gen.ratio_sized_label(bs_bb2_, base_key, "rgb", True) == gen.OTHER_BUILD_LABEL
+          and gen.ratio_sized_label(bs_bb2_, base_key, "rgb", False) == gen.OTHER_BUILD_LABEL)
+    # A runtime needs the same standard input on both sides, and the table's.
+    bs_wc_ = {w_["name"]: w_ for w_ in br.WORKLOADS}["wc"]
+    bs_wcrec_ = dict(g1["workloads"]["fib"], build_id=br.build_id(bs_wc_), args=br.recorded_args(bs_wc_),
+                     stdin=gen.recipe_stdin("wc"))
+
+    def bs_wc_bb_(lean_stdin_, base_stdin_):
+        lean_ = variant(workloads={"wc": dict(bs_wcrec_, stdin=lean_stdin_)},
+                        protocol=dict(g1["protocol"], inputs=bs_inputs_))
+        bb_ = bset_of(lean_)
+        bb_[base_key] = {"runtime": [dict(g1, workloads={"wc": dict(bs_wcrec_, stdin=base_stdin_)},
+                                          protocol=dict(g1["protocol"], inputs=bs_inputs_))], "size": []}
+        return bb_
+    bs_one_ = dict(gen.recipe_stdin("wc"), repeat=1)
+    check("pair_problem: a runtime needs the same standard input on both sides, and the current table's",
+          gen.recipe_stdin("wc") == {"file": "scripts/tracker/classics/wc.input", "repeat": 90000}
+          and gen.pair_problem(bs_wc_bb_(gen.recipe_stdin("wc"), gen.recipe_stdin("wc")),
+                               lean_key, base_key, "wc", True) is None
+          and gen.pair_problem(bs_wc_bb_(bs_one_, gen.recipe_stdin("wc")), lean_key, base_key, "wc", True)
+          == "different standard input"
+          and gen.pair_problem(bs_wc_bb_(bs_one_, bs_one_), lean_key, base_key, "wc", True)
+          == "different standard input"
+          and gen.pair_problem(bs_wc_bb_(None, None), lean_key, base_key, "wc", True)
+          == "different standard input")
+    # A data error in programs.toml's bench_sized: the CLI exits 1 and
+    # writes no page.
+    bs_res_ = os.path.join(work, "bs-results.json")
+    with open(bs_res_, "w", encoding="utf-8") as f:
+        json.dump(dict(results, programs=[bs_p_]), f)
+    bs_cli_out_ = os.path.join(work, "bs-out-cli")
+    bs_saved_ = gen.load_bench_sized
+
+    def bs_bad_(path=None):
+        raise gen.DataError("programs.toml: rgb: bench_sized names no-such-workload, not a bench/run.py workload")
+    gen.load_bench_sized = bs_bad_
+    bs_cerr_ = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(bs_cerr_), contextlib.redirect_stdout(io.StringIO()):
+            bs_rc_ = gen.main(["--results", bs_res_, "--out", bs_cli_out_])
+    finally:
+        gen.load_bench_sized = bs_saved_
+    check("bench_sized: a data error in programs.toml makes generate.py exit 1, naming it, and write no page",
+          bs_rc_ == 1 and "bench_sized names no-such-workload" in bs_cerr_.getvalue()
+          and not os.path.exists(bs_cli_out_))
     bb = bset_of(variant(host=dict(libc_release=None)))
     bb[base_key] = {"runtime": [dict(g1, host=dict(g1["host"], libc_release=None))], "size": []}
     check("pair_problem: a host field recorded as null on both sides matches nothing",

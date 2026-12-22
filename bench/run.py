@@ -168,8 +168,9 @@ CLASSIC_SIZED = {
 }
 # The arguments of a bench-sized classic's run: its row's (programs.toml).
 CLASSIC_SIZED_ARGS = {"strrev": ["hello", "lean-cc"]}
-# The standard input of a bench-sized classic's run: a repository file
-# (fingerprinted in REPO_INPUTS), repeated.
+# The standard input of a bench-sized classic's runs: a repository file
+# (fingerprinted in REPO_INPUTS), repeated; the tracker labels wc's ratios
+# with it, as it labels the others' with their defines and arguments.
 CLASSIC_STDIN = {"wc": dict(file=("repo", f"{CLASSICS}/wc.input"), repeat=90000)}
 
 # The library workloads' drivers (bench/libs/, ours) and the libraries they
@@ -850,9 +851,20 @@ class Bench:
             return res
         out = os.path.join(self.outdir, name + ".out")
         err = os.path.join(bdir, "stderr.log")
+        inp = None
+        if "stdin" in w:
+            # The standard input: the file, repeated, written once before
+            # any run and read by every one (reference, validation, warm-up
+            # and timed runs alike).
+            inp = os.path.join(self.outdir, name + ".in")
+            with open(resolve(w["stdin"]["file"]), "rb") as f:
+                data = f.read()
+            with open(inp, "wb") as f:
+                f.write(data * w["stdin"]["repeat"])
+            res["stdin"] = dict(file=w["stdin"]["file"][1], repeat=w["stdin"]["repeat"])
         if "reference" in w:
             ref = w["reference"]
-            wall, _, _, rc = run_timed(self.argv(exe, ref["args"]), out, err, bdir)
+            wall, _, _, rc = run_timed(self.argv(exe, ref["args"]), out, err, bdir, inp)
             if rc != 0:
                 raise Failure(f"{name}: reference run exited {rc}\n{tail(err)}")
             with open(out, "rb") as f1, open(resolve(("cache", ref["file"])), "rb") as f2:
@@ -864,21 +876,11 @@ class Bench:
             # The validation build replaces the workload's defines (for
             # CoreMark, -DPERFORMANCE_RUN=1 becomes -DVALIDATION_RUN=1).
             vexe, vdir, _, _, _ = self.build(dict(w, defs=v["defs"]), "validate")
-            wall, _, _, rc = run_timed(self.argv(vexe, v["args"]), out, err, vdir)
+            wall, _, _, rc = run_timed(self.argv(vexe, v["args"]), out, err, vdir, inp)
             if rc != 0:
                 raise Failure(f"{name}: validation run exited {rc}\n{tail(err)}")
             self.check(w, v["check"], out, record_value=False)
             res["validation_run"] = dict(args=v["args"], status="ok")
-        inp = None
-        if "stdin" in w:
-            # The standard input: the file, repeated (written once, read by
-            # every run).
-            inp = os.path.join(self.outdir, name + ".in")
-            with open(resolve(w["stdin"]["file"]), "rb") as f:
-                data = f.read()
-            with open(inp, "wb") as f:
-                f.write(data * w["stdin"]["repeat"])
-            res["stdin"] = dict(file=w["stdin"]["file"][1], repeat=w["stdin"]["repeat"])
         walls, cpus, rsss, status = [], [], [], None
         for i in range(self.a.warmup + self.a.reps):
             wall, cpu, rss, rc = run_timed(self.argv(exe, w["args"]), out, err, bdir, inp)

@@ -97,7 +97,7 @@
   ]
  },
  "bench/run.py": {
-  "digest": "73762479ed794d4c6027bf70ddd4e23714e6d768a20df25220e0575d53612f90",
+  "digest": "39d11b89bff247df67cada18da5ec75e65a7878878413e3ec7d4dcf781f3df0f",
   "none": [
    "# bench/run.py: build and run the benchmark suite with one compiler and one",
    "# file. Run it through bench/run.sh (which runs Python with -I). The",
