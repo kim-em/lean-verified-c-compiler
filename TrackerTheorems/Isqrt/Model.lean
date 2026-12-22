@@ -2,13 +2,14 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Decimal
+import TrackerTheorems.Math.Decimal
 
 /-!
-# isqrt: the output the program is meant to write
+# isqrt: the model
 
 The specification of `isqrt.c` in Lean, with no reference to how the C
-code computes it.
+code computes it, and with no C semantics (docs/design/TRACKER-THEOREMS.md,
+section 10.1).
 
 * `isqrtN n` is the integer square root of `n` by Newton's method: for
   `n < 2` it is `n`; otherwise the estimates start at `x = n` and
@@ -22,13 +23,10 @@ code computes it.
   space otherwise; `line0 k` is the first `k` entries.
 * `sumTo k` is the sum of `isqrtN i` for `i < k`.
 * `output` is what `main` passes to `putchar`: `line0 13`, then
-  `sumTo 1000000` in decimal and a newline.
+  `sumTo 1000000` in decimal and a newline; `outputS` is it as a string.
 
-The statements state one fact about it: its piece 7, split at spaces, is
-`3162` (`output_piece7`). Its proof evaluates the first eight entries
-(`output_cons`), not the sum, whose million terms the kernel is never
-asked to compute: `output` is those entries, a space, and the rest,
-whatever the rest is.
+The statements state one fact about it, its piece 7, split at spaces
+(`output_piece7`, `TrackerTheorems/Isqrt/Math.lean`).
 -/
 
 namespace TrackerTheorems.Isqrt
@@ -143,11 +141,9 @@ theorem sumTo_lt {k : Nat} (hk : k ≤ 1000000) : sumTo k < 2 ^ 64 := by
   have h2 : k * k ≤ 1000000 * 1000000 := Nat.mul_le_mul hk hk
   omega
 
-/-! ### The fact -/
+/-! ### The prefixes of the first line -/
 
-/-- The first eight entries, the last but for its space. -/
-def first8 : List Char := "1 3 10 31 100 316 1000 3162".toList
-
+/-- The first `k` entries are a prefix of the first `n`, for `k ≤ n`. -/
 theorem line0_prefix {k n : Nat} (h : k ≤ n) : ∃ rest, line0 n = line0 k ++ rest := by
   induction n with
   | zero => obtain rfl : k = 0 := by omega
@@ -158,38 +154,10 @@ theorem line0_prefix {k n : Nat} (h : k ≤ n) : ∃ rest, line0 n = line0 k ++ 
     · obtain ⟨rest, hr⟩ := ih (by omega)
       exact ⟨rest ++ entry n, by rw [line0, hr, List.append_assoc]⟩
 
-/-- `output` from its first eight entries: `first8`, a space, and the
-rest. -/
-theorem output_cons : ∃ rest, output = first8 ++ ' ' :: rest := by
-  obtain ⟨rest, hr⟩ := line0_prefix (show 8 ≤ 13 by omega)
-  have h8 : line0 8 = first8 ++ [' '] := by decide +kernel
-  refine ⟨rest ++ (decimal (sumTo 1000000) ++ ['\n']), ?_⟩
-  rw [output, hr, h8]
-  simp only [List.append_assoc, List.cons_append, List.nil_append]
+/-- `output` as a string, the form the full description takes. -/
+def outputS : String := String.ofList output
 
-/-- **Piece 7 of `output`, split at spaces, is `3162`**: the integer
-square root of `10 ^ 7`. -/
-theorem output_piece7 : Piece ' ' 7 "3162" output := by
-  obtain ⟨rest, h⟩ := output_cons
-  unfold Piece
-  rw [h, List.splitOn_append_cons_self, List.getElem?_append_left (by decide)]
-  decide
-
-/-! ### Bytes -/
-
-
-theorem bytes_decimal_nl (n : Nat) : Bytes (decimal n ++ ['\n']) :=
-  Bytes.append (decimal_bytes n) (by intro ch h; simp at h; subst h; decide)
-
-theorem entry_bytes (k : Nat) : Bytes (entry k) :=
-  Bytes.append (decimal_bytes _) (by intro ch h; simp at h; subst h; split <;> decide)
-
-theorem line0_bytes (k : Nat) : Bytes (line0 k) := by
-  induction k with
-  | zero => intro ch h; simp [line0] at h
-  | succ k ih => exact Bytes.append ih (entry_bytes _)
-
-/-- `output`'s characters are bytes. -/
-theorem output_bytes : Bytes output := Bytes.append (line0_bytes _) (bytes_decimal_nl _)
+/-- `outputS`'s characters are `output`'s. -/
+theorem outputS_toList : outputS.toList = output := String.toList_ofList
 
 end TrackerTheorems.Isqrt
