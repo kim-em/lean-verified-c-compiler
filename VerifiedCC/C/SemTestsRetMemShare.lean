@@ -14,26 +14,33 @@ import VerifiedCC.C.SemTestsStructAbi
 object (`Mem.StoreAgg`), exposes the stored pointer fragments
 (`Mem.ExposeFrags`), converts the object's address (`ToAbi`) and shares
 what the environment can reach (`Mem.ExposeClosure`). Its fallback
-`Step.retOutMemShareUB` is undefined where no exposure leads to a
-conversion and a closure, or where some exposure leads to none
-(restriction 1 (b), issue #309; docs/C-SEMANTICS.md, `c17-1445-1`).
+`Step.retOutMemShareUB` is undefined where no exposure has a
+continuation that both converts the address and completes the sharing,
+or where some exposure has none (restriction 1 (b), issue #309;
+docs/C-SEMANTICS.md, `c17-1445-1`).
 
-* **The fallback needs the address space to have run out**
-  (`shareUB_needs_exhaustion`): while the memory after the store has a
+* **The fallback's second case needs the address space to have run
+  out** (`shareUB_needs_exhaustion`): while the memory after the store has a
   bounded consistent placement (`Mem.Consistent`, `Mem.Bounded`), every
   exposure of the stored bytes leads to a conversion of the address and
   a sharing closure, whatever the roots and the distinct live blocks
   freed (`LiveDistinct`), given the invariant `MInv` before the store
-  and a nonempty result. Each fresh
-  reveal takes its block's position in that placement, and keeps it;
-  the conversion exposes the result object; freeing only ends
-  lifetimes; and the closure shares one more of the finitely many
-  blocks at each step. So, when some exposure exists, neither disjunct
-  of the fallback's premise holds (`shareUB_premise_false`).
+  and a nonempty result. In two stages: each fresh reveal of the
+  exposure takes its address from a placement that counts, which is
+  bounded since a bounded one exists, and keeps that placement (not
+  necessarily the one given before the exposure); then the conversion
+  and the closure follow the placement the exposure kept: the
+  conversion exposes the result object, freeing only ends lifetimes, and
+  the closure shares one more of the finitely many blocks at each step.
+  So, when some exposure exists, neither disjunct of the fallback's
+  premise holds (`shareUB_premise_false`); with none, the first holds.
 * **A return with room takes `Step.retOutMem`, and is not undefined**
-  (`retOutMem_room`): `s` of `SemTestsRetMem` returning 24 zero bytes
-  into the environment's object at 4096 stores them, converts the
-  address, shares and steps; no rule takes it to `.wrong`, since the
+  (`retOutMem_room`): a hand-built return of `s` of `SemTestsRetMem`,
+  24 zero bytes into the environment's object at 4096, already shared
+  and exposed, stores them, converts the address (setting an exposure
+  flag already set) and completes an already-satisfied closure
+  (`ExposeClosure.done`); no return rule takes it to `.wrong`, with any
+  label, since the
   fallback's premise fails for every padding choice (`PadStore`) and
   store, by the placement of `s` at 64 and the object at 4096
   (`plGood`). With integer bytes and no fragments, the exposure is the
@@ -508,7 +515,8 @@ theorem store_zeros : mGood.StoreAgg 24 8 pRes zeros 1 0 mSt :=
   .mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl
     (by writable_bytes) rfl
 
-/-- The object after the conversion of its address, which exposes it. -/
+/-- The object after the conversion of its address, which sets its
+exposure flag (already set in the fixture). -/
 def cvBlk : Block := { Mem.setBytes bufBlk 0 zeros with exposed := true }
 def mCv : Mem := mSt.update 1 cvBlk
 
@@ -565,19 +573,20 @@ theorem cv_snap : mCv.SnapOK fun _ => some 0 := by
     · cases hb
 
 /-- **A return with room takes `Step.retOutMem`, and is not undefined.**
-`s` returning `zeros` into the environment's object at 4096 stores the
-bytes, converts the object's address and shares (`Step.retOutMem`).
-And no rule makes the return `.wrong`: in particular the premise of
+`s` returning `zeros` into the environment's object at 4096, already
+shared and exposed, stores the bytes, converts the object's address and
+completes an already-satisfied closure (`Step.retOutMem`). And no rule
+makes the return `.wrong`, with any label: in particular the premise of
 `Step.retOutMemShareUB` fails for every padding choice and store
 (`shareUB_premise_false`, from the bounded placement `plGood` kept by
 the store), the result object is there (`retOutMemGone` is not `.wrong`
 either), and `s` is not `_Noreturn`. -/
 theorem retOutMem_room (E : EnvSpec) :
     (∃ r s st, Step LS E log (.ret (.agg zeros) .stop aS [] mGood) (some (.retOut (some r) s)) st) ∧
-      ¬ Step LS E log (.ret (.agg zeros) .stop aS [] mGood) none .wrong := by
+      ∀ l, ¬ Step LS E log (.ret (.agg zeros) .stop aS [] mGood) l .wrong := by
   refine ⟨⟨_, _, _, .retOutMem (fun _ _ _ _ _ h => nomatch h) rfl rfl sz_t al_t pad_zeros store_zeros
     (exposeFrags_ints fun x hx => ⟨0, List.eq_of_mem_replicate hx⟩) toAbi_res cv_closure cv_snap⟩, ?_⟩
-  intro h
+  intro l h
   cases h with
   | retOutUB _ hd => cases hd
   | retOutShareUB _ hd => cases hd

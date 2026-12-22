@@ -2264,7 +2264,8 @@ inductive Step : State → Option Event → State → Prop
   pointer fragments, conversion of the address and sharing closure, as
   `retOutShareUB` (explicit restriction:
   docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309): no exposure
-  leads to a conversion and a closure, or some exposure leads to none
+  has a continuation that both converts the address and completes the
+  sharing, or some exposure has none
   (docs/C-SEMANTICS.md, `c17-1445-1`). -/
   | retOutMemShareUB {v k a stk m p bs bs' n al b off m₁} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →

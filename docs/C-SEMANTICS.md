@@ -459,7 +459,10 @@ reason for `KeepsBound` is decision 72. For the bridge, see
 **Resource fallbacks:** see *Restrictions*, 1 (b), and each constructor.
 A fallback that fired on a bad
 choice while a good one exists would make undefined a program that need
-not be (decision 72). What a step computes from the addresses it picks
+not be (decision 72). The one exception is `Step.retOutMemShareUB`
+(`c17-1445-1`), which also fires on an exposure with no continuation
+where another exposure has one; it can do so only once the memory has
+no bounded consistent placement. What a step computes from the addresses it picks
 is not angelic, below. The legacy per-placement rules are not changed
 for exhaustion: that is #375.
 
@@ -3101,26 +3104,29 @@ destination's padding through a character type is defined. Indeterminate member 
   result, exposes the stored pointer fragments (`Mem.ExposeFrags`),
   converts the result object's address (`ToAbi`) and shares what the
   environment can reach (`Mem.ExposeClosure`), in one step. Its fallback
-  is undefined where no exposure leads to a conversion and a closure,
-  and also where some exposure leads to none. The second case is for the
-  lowering, which exposes the fragments in a step of its own
-  (`Instr.exposeFrags`) before the return converts and shares, so that
-  every exposure it may take is one the source semantics has an outcome
-  for. Both cases are restriction 1 (b) only: while the memory after the
-  store has a bounded consistent placement (`Mem.Consistent`,
-  `Mem.Bounded`), every exposure leads to a conversion and a closure
-  (given `MInv` and the freed scopes' blocks live and distinct, which
-  the progress invariant gives, `Progress.SInvAt` through
-  `Progress.MemOKAt`'s `MInv` and `Progress.ScopesOK`; and a result of
-  positive size, which the progress proof establishes (Quake Q5 PR
-  C1b-ii-b 2c-ii-b) from `retInMem`'s `16 < d.size`),
-  since each reveal can take its block's address in that placement and
-  keeps it, so the fallback does not apply
-  (`SemTestsRetMemShare.shareUB_needs_exhaustion`); a return with room
-  still takes `Step.retOutMem` (`SemTestsRetMemShare.retOutMem_room`).
-  Nothing becomes less defined while a bounded placement exists. Not
-  less defined than C17: the standard does not specify a program whose
-  data exceeds the capacity of the system (1p2).
+  is undefined where no exposure has a continuation that both converts
+  the address and completes the sharing, and also where some exposure
+  has none. The second case is for the lowering, which exposes the
+  fragments in a step of its own (`Instr.exposeFrags`) before the return
+  converts and shares, so that every exposure it may take is one the
+  source semantics has an outcome for. The second case adds undefined
+  behaviour only once the address space has run out (restriction 1 (b)).
+  At a return the progress invariant covers (`Progress.SInvAt`:
+  `Progress.MemOKAt`'s `MInv`; `Progress.ScopesOK`, for the freed
+  scopes' blocks live and distinct; a result of more than 16 bytes, by
+  `Progress.RetMemOK`, `retInMem` and `objSize`, which read the same
+  composite entry), if the memory after the store has a bounded
+  consistent placement (`Mem.Consistent`, `Mem.Bounded`), every exposure
+  has such a continuation (`SemTestsRetMemShare.shareUB_needs_exhaustion`):
+  each reveal of the exposure takes its address from a bounded placement
+  and keeps that placement, which the conversion and the sharing then
+  follow. Given an exposure, neither case applies there
+  (`SemTestsRetMemShare.shareUB_premise_false`). A return with room still
+  takes `Step.retOutMem`, and no return rule takes it to `.wrong`
+  (`SemTestsRetMemShare.retOutMem_room`). So nothing becomes less defined
+  while a bounded placement exists. Running out of addresses is the
+  model's restriction 1 (b); C17 leaves an implementation's capacity
+  limits unspecified (1p2; 5.2.4.1p1 for the minimum capabilities).
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).
