@@ -26,12 +26,12 @@ judges a volatile touch (`C.VolTouch`) nor how a block records its
 volatile bytes (only `LocalNoVol` reads that), so that the sites survive
 a change of either.
 
-Today both facts come from `InvAt.novol` (no block has a volatile byte),
-by `InvAt.volAcc` and the `LocalNoVol` lemmas `InvAt.scopeNoVol`,
-`InvAt.initRestNoVol`, `InvAt.initNoVol` (Rel.lean), so they hold
-vacuously. Those lemmas are the one place the lowering's proof still
-assumes it at an access (volatile part (c), c-2a-ii, replaces
-`InvAt.novol` with a designation invariant, see `OrdAccess`). Besides, the
+The first comes from the designation invariant (`InvAt.volAcc`, by
+`volAccAt_of`, DesigAcc.lean; volatile part (c), c-2a-ii, which replaced
+`InvAt.novol`, see `OrdAccess`), the second from the activations' and
+scopes' blocks having no volatile bit (`InvAt.locals`: the `LocalNoVol`
+lemmas `InvAt.scopeNoVol`, `InvAt.initRestNoVol`, `InvAt.initNoVol`,
+Rel.lean). Besides, the
 steps of an access between its read and its write keep each block's
 volatile bytes (`VolKeep`).
 -/

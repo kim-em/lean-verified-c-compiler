@@ -263,7 +263,7 @@ def run(d):
     # because its deliberately bad program fails.
     trap = [("trap-asan-ubsan", ["gcc", "-O0", "-fsanitize=signed-integer-overflow",
                                  "-fsanitize-undefined-trap-on-error"])]
-    # Without $DIFFTEST_SANITIZERS (hosted CI sets it), which would drop
+    # Without $DIFFTEST_SANITIZERS (nightly.yml's long job sets it), which would drop
     # the synthetic candidate before its probe.
     saved = os.environ.pop("DIFFTEST_SANITIZERS", None)
     try:

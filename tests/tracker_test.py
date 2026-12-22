@@ -7118,11 +7118,10 @@ try:
               and "curl" not in script_ and "wget" not in script_ and script_.count("gh api") == 4)
 finally:
     shutil.rmtree(nb, ignore_errors=True)
-check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
-      "revision's); deployments one at a time (group `pages`), never cancelled",
+check("tracker.yml: no workflow-level concurrency; builds one at a time in one group, whatever the "
+      "revision, a running build never cancelled; deployments one at a time (group `pages`), never cancelled",
       not re.search(r"(?m)^concurrency:", wf)
-      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-build-\$\{\{ "
-                    r"github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}\n\s+cancel-in-progress: true",
+      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-build\n\s+cancel-in-progress: false\n",
                     job_text["build"])
       and re.search(r"(?m)^    concurrency:\n      group: pages\n      cancel-in-progress: false\n    (?! )",
                     job_text.get("deploy", "")))
