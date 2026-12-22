@@ -780,6 +780,8 @@ theorem external_flt_no_call (L : Linked) (E : EnvSpec) (log : List Event) {e c 
   cases h with
   | external hp _ _ _ _ _ _ _ hr =>
     rw [hall _ _ _ _ _ _ _ _ hp] at hr; cases hr
+  | externalMem hp _ _ _ _ _ _ _ hr =>
+    rw [hall _ _ _ _ _ _ _ _ hp] at hr; cases hr
 
 /-- **No undefined behaviour returning a `long double` to the
 environment**: a passable value of that result type, returned to the
@@ -1028,10 +1030,11 @@ theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
     (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty))) (hpre : (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
       (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView)
     (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis) (hl : abis.length = vs.length)
-    (hcl : m₁.ExposeClosure vs m₂) (hrs : m₂.RevealShared m₃) :
+    (hcl : m₁.ExposeClosure vs m₂) (hrs : m₂.RevealShared m₃)
+    (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false) :
     CallStep L E log e c k a stk m (some (.extCall sym abis 0))
       (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView) :=
-  .external hp hv hnc hn hb ha hkd hx hr hva hpre hta hl hcl hrs
+  .external hp hv hnc hn hb ha hkd hx hr hva hpre hta hl hcl hrs hrm
 
 /-- `Step.retOutUB` makes a return to the environment undefined when the
 function's result is not a `long double` (`noAbiTy`, a floating-only
@@ -1147,7 +1150,7 @@ theorem external_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List 
       (.wait (.pending sym [.sse 64 x] [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView) := by
   refine .external hp hv hnc hn hb ha hkd hx (by rw [hr, hT]; decide)
     (by rw [hargs]; rintro ⟨_, h, _, rfl⟩; have := List.mem_of_mem_drop h; simp at this) (by rw [hargs]; exact hpre) ?_
-    (abis := [.sse 64 x]) rfl hcl hrs
+    (abis := [.sse 64 x]) rfl hcl hrs (by rw [hr]; rfl)
   rw [hargs]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 
@@ -1171,9 +1174,10 @@ theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
     (hops : m.EnvOps (E.area log) ops m₁) (hr : rt.ty = .float .double)
     (hp : PlugRet e (.hole fp) (.val (.f64 x) fp.settleCall) e') (hbr : ¬ RetBreach log m₁) :
     Step L E log (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet (some (.sse 64 x)) ops))
-      (.expr e' c k a stk m₁.popView) := by
+      (.expr e' c k { a with outDest := none } stk m₁.popView) := by
   refine .extRet hal hops ?_ hp hbr
-  rw [hr]
+  unfold ExtRetVal
+  simp only [hr, retInMem, Bool.false_eq_true, ↓reduceIte]
   exact .val (.f64 (by rw [hT]; rfl))
 
 /-- **A callback into `int g(double)` with an SSE argument is made**

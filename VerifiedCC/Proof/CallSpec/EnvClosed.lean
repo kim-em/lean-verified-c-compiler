@@ -392,7 +392,9 @@ variable {L : Linked} {E : EnvSpec}
 theorem good_callStep {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
     {m : Mem} {l : Option Event} {s : State} (h : CallStep L E log e c k a stk m l s) : Good s := by
   cases h <;> simp only [Good]
-  exact fun _ => (envClosed_bindExt (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption)))).pushView
+  all_goals first
+    | exact fun _ => (envClosed_bindExt (envClosed_of_exposeClosure (by assumption))).pushView
+    | exact fun _ => (envClosed_bindExt (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption)))).pushView
 
 /-- **Every step keeps `Good`.** -/
 theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hg : Good s) :

@@ -379,7 +379,7 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   fallback (`EnvPlaceStep`). The step from `c₀` with label `l` is the
   call's: its trace after the entry, `t'`, is inside the call. The units'
   placement refusal at a handover (`State.refused`: `Step.retOutRefused`,
-  `CallStep.placeRefused`) is admitted: a fault, neither undefined
+  `CallStep.placeRefused`, `CallStep.placeMemRefused`) is admitted: a fault, neither undefined
   behaviour nor stuck (`Sem.LTS.Stuck`), so neither this field nor
   `noStuck` rules it out. -/
   safe : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) t c₀ → (openLTS L E).step c₀ l c →

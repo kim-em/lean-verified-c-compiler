@@ -99,12 +99,14 @@ theorem step_of_readyV {l : Option Event} {s : State}
   .call readyV_nc hcs (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
 
 /-- **A call of a function of the environment**, ready with the argument
-`x`: its call steps are `CallStep.external`'s, the event `extCall`, and
+`x`, whose result is not returned in memory (`hrm`): its call steps are
+`CallStep.external`'s, the event `extCall`, and
 then the environment waits in the call, in the memory after the
 argument was passed, what it reaches shared and its fragments
 resolved, its definition bound; or `CallStep.placeRefused`'s, where the
 call has no preparation (`ExtPrep`). -/
 theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.kind = .function none sym)
+    (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false)
     {l : Option Event} {s : State} (hs : CallStep L E log (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m l s) :
     (l = none ∧ s = .refused ∧ ¬ ExtPrep L a.unit m [e.ty.ty] [x]) ∨
     ∃ sp h t' knr m₁ abis m₂ m₃, l = some (.extCall sym abis sp) ∧
@@ -135,6 +137,9 @@ theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk �
       simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
       exact .inr ⟨_, _, _, _, _, _, _, _, rfl, hx, by simpa using hta, hxc, hrs, by simpa using hpre, rfl⟩
     · cases he
+  | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
+    rw [hrm] at hr; cases hr
   | placeRefused hp hv _ hn hb' _ hk _ _ _ _ hno =>
     rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩
     · cases he
@@ -145,7 +150,9 @@ theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk �
 end
 
 /-- **A call of a function of the environment, ready with the argument
-`x`** (module documentation): with its preconditions (`hpre`) and a
+`x`** (module documentation), whose result is not returned in memory
+(`hrm`; the witness `hex` alone does not give a call whose result is):
+with its preconditions (`hpre`) and a
 first outcome of the call (`hex`, a witness of a legal call of the
 environment, with the argument's ABI conversion and sharing, and a
 placement where the argument needs one), every execution makes the call and reaches the wait
@@ -156,7 +163,7 @@ theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
     {sym : String} {P : List Event → Prop} {W Q : State × List Event → Prop}
     (hc : NotAsm c)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none sym)
-    (hna : noAbiTy L.target fty.ret.ty = false)
+    (hna : noAbiTy L.target fty.ret.ty = false) (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false)
     (hpre : PreOK L E log (readyV r t lv pT lf e fty gen ty bf x fpa) a m)
     (hex : ∃ h t' knr m₁ abis m₂ m₃, ExtCallOK L E m a.unit sym fty [e.ty.ty] [x] h t' knr ∧
       ¬ VarAggs t'.params.length [e.ty.ty] ∧
@@ -181,11 +188,11 @@ theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
       (.wait (.pending sym abis₀ [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
         (m₃₀.bindExt sym h₀ t₀ knr₀).pushView) :=
     .external .here rfl noConflict_nil_pair (by simp [Mem.norm]; rfl) hb hal hkd hx₀ hna (by simpa using hva₀)
-      (by simpa using hpre₀) (by simpa using hta₀) (by simpa using hlen₀) hxc₀ hrs₀ (sp := 0)
+      (by simpa using hpre₀) (by simpa using hta₀) (by simpa using hlen₀) hxc₀ hrs₀ hrm (sp := 0)
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
     (by simp [openLTS]) ⟨_, (_, _), step_of_readyV hcs, rfl⟩ fun l s hs => ?_
   obtain ⟨hs, hlog⟩ := hs
-  rcases callStep_readyV ⟨blk, hb, hkd⟩ (step_readyV hpre hc ⟨_, _, hcs⟩ hs) with
+  rcases callStep_readyV ⟨blk, hb, hkd⟩ hrm (step_readyV hpre hc ⟨_, _, hcs⟩ hs) with
     ⟨-, -, hno⟩ | ⟨sp, h, t', knr, m₁, abis, m₂, m₃, rfl, hx, hta, hxc, hrs, hpr, hs1⟩
   · exact absurd ⟨_, _, _, _, by simpa using hta₀, by simpa using hlen₀, hxc₀, hrs₀⟩ hno
   rcases s with ⟨s, lg⟩
@@ -220,10 +227,11 @@ theorem step_of_readyNP (hav : ArgVals kas vs) {l : Option Event} {s : State}
   .call (not_exprConflict_of_reads (readyN_reads hav)) hcs (readyN_rmwOpen hav)
 
 /-- **A call of a function of the environment, ready with pure
-arguments**: its call steps are `CallStep.external`'s and
-`CallStep.placeRefused`'s. -/
+arguments**, whose result is not returned in memory (`hrm`): its call
+steps are `CallStep.external`'s and `CallStep.placeRefused`'s. -/
 theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.kind = .function none sym)
+    (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false)
     {l : Option Event} {s : State} (hs : CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m l s) :
     (l = none ∧ s = .refused ∧ ¬ ExtPrep L a.unit m (es.toList.map (·.ty.ty)) vs) ∨
     ∃ sp h t' knr m₁ abis m₂ m₃ e', l = some (.extCall sym abis sp) ∧
@@ -257,6 +265,9 @@ theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
       simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
       exact .inr ⟨_, _, _, _, _, _, _, _, _, rfl, by simpa [hvk] using hp, hx, hta, hxc, hrs, hpre, rfl⟩
     · cases he
+  | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
+    rw [hrm] at hr; cases hr
   | placeRefused hp hv _ hn hb' _ hk _ _ _ _ hno =>
     rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩
     · cases he
@@ -267,7 +278,8 @@ theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
 end
 
 /-- **A call of a function of the environment, ready with pure
-arguments** (as `reach_readyV`): with its preconditions and a first
+arguments** (as `reach_readyV`, whose result is not returned in memory,
+`hrm`): with its preconditions and a first
 outcome of the call, every execution makes the call and reaches the
 wait the continuation gives for every outcome, the call the whole of
 its operand: the hole, with the footprint of the evaluated arguments. -/
@@ -277,7 +289,7 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
     {sym : String} {P : List Event → Prop} {W Q : State × List Event → Prop}
     (hc : NotAsm c) (hav : ArgVals kas vs)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none sym)
-    (hna : noAbiTy L.target fty.ret.ty = false)
+    (hna : noAbiTy L.target fty.ret.ty = false) (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false)
     (hpre : PreOK L E log (readyN r t lv pT lf es fty gen ty bf kas) a m)
     (hex : ∃ h t' knr m₁ abis m₂ m₃, ExtCallOK L E m a.unit sym fty (es.toList.map (·.ty.ty)) vs h t' knr ∧
       ¬ VarAggs t'.params.length (es.toList.map (·.ty.ty)) ∧
@@ -304,11 +316,11 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
       (.wait (.pending sym abis₀ [] fty.ret (.hole ([] :: fps).flatten) c kk a :: stk)
         (m₃₀.bindExt sym h₀ t₀ knr₀).pushView) :=
     .external (p := .blk bf 0 .whole) (vs := vs) (fps := [] :: fps) .here (by simp [valsOf, hvk]) (noConflict_reads (by simpa [reads_nil] using hrd))
-      (by simp [Mem.norm]; rfl) hb hal hkd hx₀ hna hva₀ hpre₀ hta₀ hlen₀ hxc₀ hrs₀ (sp := 0)
+      (by simp [Mem.norm]; rfl) hb hal hkd hx₀ hna hva₀ hpre₀ hta₀ hlen₀ hxc₀ hrs₀ hrm (sp := 0)
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
     (by simp [openLTS]) ⟨_, (_, _), step_of_readyNP hav hcs, rfl⟩ fun l s hs => ?_
   obtain ⟨hs, hlog⟩ := hs
-  rcases callStep_readyN hav ⟨blk, hb, hkd⟩ (step_readyNP hpre hc hav ⟨_, _, hcs⟩ hs) with
+  rcases callStep_readyN hav ⟨blk, hb, hkd⟩ hrm (step_readyNP hpre hc hav ⟨_, _, hcs⟩ hs) with
     ⟨-, -, hno⟩ | ⟨sp, h, t', knr, m₁, abis, m₂, m₃, e', rfl, hpl, hx, hta, hxc, hrs, hpr, hs1⟩
   · exact absurd ⟨_, _, _, _, hta₀, hlen₀, hxc₀, hrs₀⟩ hno
   rcases s with ⟨s, lg⟩

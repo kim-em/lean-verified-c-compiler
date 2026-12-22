@@ -2278,6 +2278,7 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
                                                     [VerifiedCC.C.AbiVal.mk 32 (BitVec.ofInt 32 v)] sp,
                                                   VerifiedCC.C.Event.extRet (Option.some (VerifiedCC.C.AbiVal.mk 32 rv))
                                                     ops])) →
+                                    VerifiedCC.C.Act.outDest a = Option.none →
                                     TrackerTheorems.Run.Reach (VerifiedCC.C.openLTS L E)
                                       (fun (c : VerifiedCC.C.State × List VerifiedCC.C.Event) => P (Prod.snd c)) W Q
                                       (VerifiedCC.C.State.expr (VerifiedCC.Logic.ready1 r t lv pT lf e fty gen ty bf v fpa)

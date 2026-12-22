@@ -1419,7 +1419,8 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
   have hv : OfAbiRet L2u (L2u.comps a.unit) (L2u.enums a.unit) m₁ (.composite 0) (some (.agg (List.replicate 4 0))) m₁
       (.agg ((List.replicate 4 0).map .int)) := by rw [ha]; exact .val (.agg rfl)
   refine ⟨fun h => ?_, ?_, hv⟩
-  · have h₁ : tyShape L2u.target (L2u.comps a.unit) (L2u.enums a.unit) (.composite 0) = some (.agg 16) := h.1
+  · have h₁ : (if retInMem L2u.target (L2u.comps a.unit) (.composite 0) then some (.int 64)
+        else tyShape L2u.target (L2u.comps a.unit) (L2u.enums a.unit) (.composite 0)) = some (.agg 16) := h.1
     rw [ha] at h₁
     exact absurd h₁ (by decide)
   · rintro ⟨-, hbad | ⟨m₂, hops₂, hnp | hnc | ⟨_, _, _, _, _, _, _, _, _, hst, hnr⟩ | hr⟩⟩
@@ -1427,7 +1428,7 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
     · exact hnp _ _ _ _ _ _ _ _ _ rfl
     · exact hnc hal
     · cases hst
-      exact hnr ⟨_, _, by rw [ha]; exact .val (.agg rfl)⟩
+      exact hnr ⟨_, _, by unfold ExtRetVal; rw [ha, if_neg (by decide)]; exact .val (.agg rfl)⟩
     · exact hbr _ hops₂ hr
 
 /-- The successful step reads with the unit's table too: an external
@@ -1439,8 +1440,8 @@ theorem extRet_agg_step (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops} {f
     (hp : PlugRet e (.hole fp) (.val (.agg ((List.replicate 4 0).map .int)) fp.settleCall) e')
     (hbr : ¬ RetBreach log m₁) :
     Step L2u E log (.wait (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m)
-      (some (.extRet (some (.agg (List.replicate 4 0))) ops)) (.expr e' c k a stk m₁.popView) :=
-  .extRet hal hops (by rw [ha]; exact .val (.agg rfl)) hp hbr
+      (some (.extRet (some (.agg (List.replicate 4 0))) ops)) (.expr e' c k { a with outDest := none } stk m₁.popView) :=
+  .extRet hal hops (by unfold ExtRetVal; rw [ha, if_neg (by decide)]; exact .val (.agg rfl)) hp hbr
 
 /-- The callback is reachable: `g` is shared at 64, and its parameter `s`
 could be bound to 4 bytes (a new block 1 holding them). But `g` takes a
@@ -1834,11 +1835,12 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
     (hr : noAbiTy L2u.target fty.ret.ty = false) (hpar : t.params.length = 1)
     (hpre : (E.contract sym).pre .c17 (Event.eraseLog (m₃.histView log))
       (m₃.argViewsAt L2u.target (L2u.comps 1) [.composite 0] [.agg zeros4]) m₃.sharedView)
-    (hcl : m.ExposeClosure [.agg zeros4] m₂) (hrs : m₂.RevealShared m₃) :
+    (hcl : m.ExposeClosure [.agg zeros4] m₂) (hrs : m₂.RevealShared m₃)
+    (hrm : retInMem L2u.target (L2u.comps a.unit) fty.ret.ty = false) :
     CallStep L2u E log e c k a stk m (some (.extCall sym [.agg (List.replicate 4 0)] 0))
       (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) (by rw [ha, hargs]; exact hpre)
-    (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl hrs
+    (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl hrs hrm
 
 /-- A function of unit 1 returning a `union u` to the environment, from
 a return state given as a premise, returns its four bytes with unit 1's
@@ -2372,7 +2374,8 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
       | kid hi hp' =>
         rename_i i _ _
         rcases i with _ | _ | _ | i <;> simp at hi <;> subst hi <;> cases hp'
-    | external hp hv _ hn hb _ hk | placeRefused hp hv _ hn hb _ hk =>
+    | external hp hv _ hn hb _ hk | placeRefused hp hv _ hn hb _ hk | externalMem hp hv _ hn hb _ hk
+    | placeMemRefused hp hv _ hn hb _ hk =>
       cases hp with
       | here =>
         obtain ⟨rfl, -⟩ := hvals hv

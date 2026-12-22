@@ -61,6 +61,7 @@ theorem act_ok : Progress.ActOK LD dblAct (mem 8 seven vI2) where
   defn := ⟨dblFn.symbol, by simp [C.Linked.funDefIn, dblUnit, dblFn, dblAct]⟩
   inj _ _ _ h := by cases h
   resDest := rfl
+  outDest := rfl
   vaLive b hb := by simp [Progress.vaBlocks, dblAct] at hb
   vaLocal _ _ h := by cases h
 

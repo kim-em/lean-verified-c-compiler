@@ -149,8 +149,10 @@ theorem step_extCall_zero {s s' : State} {f : String} {abis : List AbiVal} {sp :
   cases h with
   | call hc hcs hr =>
     cases hcs with
-    | external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅ =>
-      exact .call hc (.external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅) hr
+    | external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅ h₁₆ =>
+      exact .call hc (.external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅ h₁₆) hr
+    | externalMem h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅ h₁₆ h₁₇ h₁₈ h₁₉ h₂₀ h₂₁ =>
+      exact .call hc (.externalMem h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅ h₁₆ h₁₇ h₁₈ h₁₉ h₂₀ h₂₁) hr
   | vol _ _ hv => exact absurd rfl ((volStep_plain hv).2 _ _ _)
   | atomicVol _ _ hv => exact absurd rfl ((atomicVolStep_plain hv).2 _ _ _)
   | emitCons => exact absurd rfl (hne _ _)
@@ -214,9 +216,10 @@ theorem putW_good {L : Linked} {syms : String → Nat} {A : Nat → Prop} {c : S
   simp only at hs hp; subst hs; subst hp
   have hsp : sp = 0 := hg.1.2 _ _ _ (List.mem_append_right _ (List.mem_singleton_self _))
   subst hsp
-  obtain ⟨v, hof⟩ : ∃ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic
-      (some (.mk 32 ((cv.truncate 8).zeroExtend 32))) m v :=
-    ⟨_, by rw [hrt]; exact .val (OfAbi.int (n := 4) (by decide) rfl hsz)⟩
+  have hrm : retInMem L.target (L.comps a.unit) rt.ty = false := by
+    revert hrt; cases rt.ty <;> simp [retInMem, CType.nonAtomic]
+  obtain ⟨v, hof⟩ : ∃ v, ExtRetVal L m a rt (some (.mk 32 ((cv.truncate 8).zeroExtend 32))) m v :=
+    ⟨_, by unfold ExtRetVal; rw [if_neg (by rw [hrm]; decide), hrt]; exact .val (OfAbi.int (n := 4) (by decide) rfl hsz)⟩
   have hbr : ¬ RetBreach (p ++ [.extCall "putchar" [.mk 32 cv'] 0]) m := by
     unfold RetBreach activeCalls
     rw [List.foldl_append]

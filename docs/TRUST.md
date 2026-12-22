@@ -1762,6 +1762,29 @@ assumes of the other code in the process:
   constrains no execution of the current units. On AArch64, AAPCS64
   passes the address of an indirect result in `x8`, no argument
   register: a later branch (docs/design/AARCH64.md).
+- **A call out whose result is returned in memory (psABI §3.2.3; Quake
+  Q5 PR C1a-ii).** Sketch; the definitions are normative:
+  `C.CallStep.externalMem`, `C.ExtRetVal`, `C.RetShape` and
+  `C.Step.extRet` in `VerifiedCCSpec/C/Step.lean`; `C.SigCovered` in
+  `VerifiedCCSpec/C/AbiDomain.lean`. A call to the environment whose
+  result `C.retInMem` puts in memory allocates a temporary of the
+  caller's after the arguments are shared, storage with no declared type
+  that the callee may write in full, a `const` or `volatile` member's
+  bytes too, shares it, and passes its
+  address as the first, INTEGER, argument; the pending activation keeps
+  it (`Act.outDest`). The return is INTEGER 64 bits, and `C.Step.extRet`
+  reads the result from the temporary, frees it, and resumes with none.
+  The relation is unchanged (`Abi.AbiMatch`). The environment cannot free
+  the temporary (`Mem.EnvOps.free` frees only its own blocks). The premise
+  also has what the semantics does not check: the callee returns the
+  temporary's address (psABI §3.2.3), and the semantics reads the
+  temporary whatever bits it returns, so a caller may use either.
+  Where the temporary cannot be placed, the call is refused
+  (`C.CallStep.placeMemRefused`, to `State.refused`, a fault, as PR C2b's
+  `C.CallStep.placeRefused`), after its precondition is judged. The
+  slice admits no call
+  with such a result yet, so the premise constrains no execution of the
+  current units.
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
   an aggregate size) differ from the definition's incoming list (its

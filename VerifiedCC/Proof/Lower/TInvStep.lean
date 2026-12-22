@@ -632,7 +632,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB | callPreCompUB => trivial
   | call _ hc =>
     cases hc with
-    | placeRefused => trivial
+    | placeRefused | placeMemRefused => trivial
     | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ hv hb =>
       -- A function with volatile parameters is entered by `volEntry` (`tinv_volEntry`).
       refine ⟨ActT.congr (tinv_volEntry hT hdef hv rfl rfl rfl _) (bindParams_same hb), typedF_cons ?_ hs.2⟩
@@ -647,6 +647,8 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
     | external hp =>
       exact typedF_cons (ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)) hs.2
+    | externalMem hp =>
+      exact typedF_cons (ActT.congr (ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)) ⟨rfl, rfl, rfl⟩) hs.2
   | discardV | discardL => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨typed_null, h⟩, hs.2⟩
   | @iteV v fp t e =>
     exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨by split <;> first | exact hc.1 | exact hc.2, h⟩, hs.2⟩
@@ -680,7 +682,8 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     | retOutMemShareUB | retOutMemMissingShareUB | retOutMemGone => trivial
   | retOut | retOutMem | retOutMemMissing => exact typedF_recordEv hs _
   | extRet _ _ _ hp =>
-    exact ⟨ExprT.plugRet (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
+    exact ⟨ActT.congr (ExprT.plugRet (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val)
+        (fun _ h => nomatch h)) ⟨rfl, rfl, rfl⟩,
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
   | callInVol _ ht _ _ _ hv hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht

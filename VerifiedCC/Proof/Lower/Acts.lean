@@ -95,7 +95,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | block hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
   | call _ hc =>
     cases hc with
-    | placeRefused => trivial
+    | placeRefused | placeMemRefused => trivial
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       refine ⟨(actIn_start hdef).bindParams hb, fun f hf => ?_⟩
       simp only [List.mem_cons] at hf
@@ -109,7 +109,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
       rcases hf with rfl | hf
       · exact hs.1
       · exact hs.2 f hf
-    | external =>
+    | external | externalMem =>
       intro f hf
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf

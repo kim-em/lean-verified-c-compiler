@@ -284,7 +284,7 @@ theorem weak_null_call_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk
   intro h
   cases h with
   | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn
-    | placeRefused hp hv _ hn =>
+    | placeRefused hp hv _ hn | externalMem hp hv _ hn | placeMemRefused hp hv _ hn =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -302,7 +302,7 @@ theorem null_callee_no_call (fn : Ast.Expr) (L : Linked) (E : EnvSpec) (c : Expr
   intro h
   cases h with
   | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn
-    | placeRefused hp hv _ hn =>
+    | placeRefused hp hv _ hn | externalMem hp hv _ hn | placeMemRefused hp hv _ hn =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv

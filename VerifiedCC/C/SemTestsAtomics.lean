@@ -268,7 +268,7 @@ theorem noreturn_atomic_ext_ret_ub (log : List Event) (m : Mem) (hbr : ¬ RetBre
     Step SemTestsSmallGaps.LStop EnvSpec.any log
       (.wait [.pending "stop" [] [] aIntTy (.hole []) .discard .stop actA] m) (some (.extRet (some (.mk 32 0)) []))
       .wrong :=
-  .extRetNoreturnUB trivial .nil (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr
+  .extRetNoreturnUB trivial .nil (OfAbiRet.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr
 
 /-- An implicit zero of a `volatile _Atomic double` element
 (`Step.initZeroVol`: the scalar size's bits, all zero) is the same event
@@ -2505,8 +2505,11 @@ declared `_Atomic int`) returns a 32-bit `int` (`Step.extRet`, through
 `OfAbiRet` of `CType.nonAtomic`). -/
 theorem ext_atomic_ret (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LG {} log (.wait [.pending "g" [] [] aIntTy (.hole []) c k a] m) (some (.extRet (some (.mk 32 7)) []))
-      (.expr (.val (.int 7) []) c k a [] m.popView) :=
-  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
+      (.expr (.val (.int 7) []) c k { a with outDest := none } [] m.popView) :=
+  .extRet trivial .nil (by
+    unfold ExtRetVal
+    rw [if_neg (by rw [show retInMem LG.target (LG.comps a.unit) aIntTy.ty = false from rfl]; decide)]
+    exact .val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
 
 /-- ... and so is a result returned to the environment: a function
 `_Atomic int k(void)` returns 7 as a 32-bit `int` (`Step.retOut`,

@@ -14111,7 +14111,10 @@ justified*):
    `Step.retOutRefused`, `Step.retOutMemRefused`,
    `Step.retOutMemMissingRefused`; #1132; a `_Noreturn` function's
    return is undefined in the same state regardless, `Step.retNoreturnUB`,
-   which the refusal does not displace). The preparation converts the
+   which the refusal does not displace). So do they where a call out's
+   temporary for a result returned in memory cannot be given an address
+   (`CallStep.placeMemRefused`; its precondition is judged first, so this
+   hides no undefined call). The preparation converts the
    arguments or the result (`ToAbiList`, `ToAbiRet`, which expose the
    blocks pointers to integers name; a result returned in memory is
    stored at the caller's object instead, the stored bytes' fragments

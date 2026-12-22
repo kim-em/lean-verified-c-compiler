@@ -65,6 +65,9 @@ theorem external_pushes {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k
   cases h with
   | external _ _ _ _ _ _ _ _ _ _ _ hta _ hcl hrs =>
     simp [hv_revealShared hrs, hv_exposeClosure hcl, hv_toAbiList hta]
+  | externalMem _ _ _ _ _ _ _ _ _ _ _ hta _ hcl hrs _ _ _ hal hto hcl' =>
+    simp [hv_exposeClosure hcl', hv_toAbi hto, hv_allocEq hal, hv_revealShared hrs, hv_exposeClosure hcl,
+      hv_toAbiList hta]
 
 /-- **The external call's return pops the view its call pushed.** -/
 theorem extRet_pops {L : Linked} {E : EnvSpec} {f : String} {args : List AbiVal} {hist : List Event}
@@ -74,7 +77,7 @@ theorem extRet_pops {L : Linked} {E : EnvSpec} {f : String} {args : List AbiVal}
       (.expr e' c' k' a' stk' m')) :
     m'.handoffViews = m.handoffViews.tail := by
   cases h with
-  | extRet _ hops hr _ => simp [hv_ofAbiRet hr, hv_envOps hops]
+  | extRet _ hops hr _ => simp [hv_extRetVal hr, hv_envOps hops]
 
 /-- No call step is an `asm` block's start. -/
 theorem callStep_not_asm {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}

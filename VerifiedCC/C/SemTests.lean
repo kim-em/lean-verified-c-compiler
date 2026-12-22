@@ -359,7 +359,8 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
     | internalVol => rfl
     | internalVa => rfl
     | placeRefused => rfl
-    | external hp hv _ hn hb' _ hk' =>
+    | placeMemRefused => rfl
+    | external hp hv _ hn hb' _ hk' | externalMem hp hv _ hn hb' _ hk' =>
       cases hp with
       | here =>
         simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv

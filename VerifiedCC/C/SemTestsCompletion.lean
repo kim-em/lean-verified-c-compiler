@@ -267,6 +267,13 @@ theorem call_completion_not_refused (c : ExprCont) (k : Cont) (a : Act) (stk : L
     ¬ CallStep LO maskSpec log (.op callF intTy [.val (.ptr (.blk 3 0 .whole)) []]) c k a stk mFrF none .refused := by
   intro h
   cases h with
+  | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    cases hp with
+    | here => cases hr
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi => cases hi; cases hp'
   | placeRefused hp hv _ hn hb _ hk _ _ _ hsome _ =>
     cases hp with
     | here =>
@@ -300,6 +307,13 @@ theorem call_noshape_not_refused (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Ac
     ¬ CallStep LO E log (.op callF intTy [.val (.ptr (.blk 0 0 .whole)) []]) c k a stk mInfF none .refused := by
   intro h
   cases h with
+  | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    cases hp with
+    | here => cases hr
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi => cases hi; cases hp'
   | placeRefused hp hv _ _ _ _ _ _ _ _ hsome _ =>
     cases hp with
     | here =>
@@ -765,6 +779,14 @@ theorem buf_call_not_refused (c : ExprCont) (k : Cont) (a : Act) (stk : List Fra
       mBuf none .refused := by
   intro h
   cases h with
+  | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    cases hp with
+    | here => cases hr
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi => cases hi; cases hp'
+      | 1, hi => cases hi; cases hp'
   | placeRefused hp hv _ hn hb _ hk _ _ _ hsome _ =>
     cases hp with
     | here =>

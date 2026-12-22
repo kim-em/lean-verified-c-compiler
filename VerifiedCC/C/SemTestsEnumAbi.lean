@@ -331,12 +331,13 @@ theorem extRet_noreturn_enum (m : Mem) (hbr : ¬ RetBreach log m) :
         generalize hav : AbiVal.mk 8 7 = av at h
         cases h with
         | int _ _ hn => cases hn; cases hav
-  refine ⟨.extRetNoreturnUB trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
+  refine ⟨.extRetNoreturnUB trivial .nil (OfAbiRet.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
       ⟨(1, stopDecl), by rw [show L2e.funDecls ⟨none, "stop"⟩ = [(1, stopDecl)] from rfl]; simp, rfl⟩ hbr,
     fun h => absurd (show tyShape L2e.target (L2e.comps 1) (L2e.enums 1) (.enum 0) = some (.int 8) from h.1)
       (by decide), fun h => ?_⟩
   cases h with
-  | extRetNoreturnUB _ hops hv _ => cases hops; exact hno _ _ hv
+  | extRetNoreturnUB _ hops hv _ =>
+    cases hops; exact hno _ _ hv
   | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
 
 /-- **A function of unit 1 returning its enum 0 to the environment returns
@@ -388,11 +389,12 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hr : noAbiTy L2e.target fty.ret.ty = false)
     (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog (m₃.histView log))
       (m₃.argViewsAt L2e.target (L2e.comps act1.unit) [.enum 0] [.int 7]) m₃.sharedView)
-    (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃) :
+    (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
+    (hrm : retInMem L2e.target (L2e.comps act1.unit) fty.ret.ty = false) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
       (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₃.bindExt sym h t knr).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) (by rw [hargs]; exact hpre)
-    (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl hrs
+    (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl hrs hrm
 
 /-- **The environment's `void take(enum u)` matches unit 1's declaration**
 (`ExtCallOK`: its definition read in unit 1's table, the call
@@ -426,7 +428,7 @@ theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Fram
     CallStep L2e EnvSpec.any log e c k act1 stk m (some (.extCall "take" [.mk 32 7] 0))
       (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₃.bindExt "take" 1 cbTy false).pushView) :=
   extCall_enum_step log EnvSpec.any hargs hp hv hnc hn hb hal hk (by rw [hargs]; exact take_ext_call_ok m hm) rfl
-    trivial hcl hrs
+    trivial hcl hrs rfl
 
 /-- **`take(get())` passes on the bits `get` returned** (`void take(enum
 u)`, `enum u get(void)`, unit 1's `enum u` of compatible type `unsigned
@@ -474,7 +476,7 @@ theorem get_call_step {m m₂ m₃ : Mem} {fn fnG : Ast.Expr} {args : Array Ast.
     intro i j f g hij hf hg _
     rcases i with _ | i <;> rcases j with _ | j <;> simp at hf hg hij
   exact .external (fps := [[]]) (Plug.kid (i := 1) rfl .here) rfl hnc hn hb hal hk (get_ext_call_ok m hm) rfl
-    (by rintro ⟨_, h, _⟩; simp at h) trivial .nil rfl hcl hrs
+    (by rintro ⟨_, h, _⟩; simp at h) trivial .nil rfl hcl hrs rfl
 
 /-- **The trace of `take(get())` from unit 1**: with `get()` pending
 inside the call of `take` (its hole the second operand), `get`'s return

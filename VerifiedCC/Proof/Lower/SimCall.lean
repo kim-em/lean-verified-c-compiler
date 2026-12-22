@@ -114,9 +114,13 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
     (huniq : ∀ fn' cargs' fty' gen' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty' gen') ty' kids') x e'' →
       (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ gen' = gen ∧ ty' = ty ∧ kids' = kids)
     (hv : C.valsOf kids = some (vp :: vs, fps))
+    (hrm : C.retInMem L.target (L.comps a.unit) fty.ret.ty = false)
     (h : C.CallStep L E log e₁ c k a stk m l s) :
     CInt L a m cargs fty vp vs fps ∨ CIntVa L a m cargs fty vp vs fps ∨ CExt L E log a m cargs fty vp vs fps := by
   cases h with
+  | externalMem hp hv' _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp hv' _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
+    rw [hrm] at hr; cases hr
   | internalVa hp hv' hnc hn hb hal hk hdef hvar _ hcomp hargs hpass hbind hfix hlay hcons _ =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
@@ -467,7 +471,9 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progr
       (valsOf_done_kids hvals) hC hrmw,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
-  have hinfo := cstep_at huniq hvals hcs
+  have hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) fty.ret.ty = false :=
+    C.retInMem_call_false (Frontend.Slice.callType_ret fty cargs ▸ (Progress.funType_noAbiAt hft).2)
+  have hinfo := cstep_at huniq hvals hrm hcs
   cases h with
   | instr hi => cases hi
   | instrUB hc _ _ => simp [Cfg.isCall] at hc
@@ -579,7 +585,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progr
         (sp := wL) hpe' hvals hncf hn hbk hal' hk hext
         (by rw [hU.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
         (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
-        hlen (hx.ext m₁.extDefs) hrs) hrmw
+        hlen (hx.ext m₁.extDefs) hrs hrm) hrmw
       have hab : sig.abiRet = sig.ret.map (abiOf (Frontend.Slice.callType fty cargs).ret.ty) :=
         sigOf?_abiRet (s := { sig with vaTys := [], va := false }) hsig
       exact .inr ⟨i, (_, log ++ [.extCall _ _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait

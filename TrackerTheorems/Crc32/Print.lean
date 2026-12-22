@@ -179,7 +179,7 @@ theorem ph_spec (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × L
       exact ⟨blk, by rw [storeMem_blocks_ne (by bomega), holdR _ hbc, hb], hr⟩
     · exact htb.of_blocks (by rw [storeMem_blocks_ne (by bomega), holdR _ hbh])
   rw [show log = log ++ ([] : List Event) from (List.append_nil _).symm]
-  refine hexLoop_spec hL.hex hW rfl phA_vars (n := 8) (v := v) (by decide) (PhInv L E u I m v)
+  refine hexLoop_spec hL.hex hW rfl rfl phA_vars (n := 8) (v := v) (by decide) (PhInv L E u I m v)
     (fun j M hi => ⟨hi.ok, hi.ext, hi.ck, hi.cv, hi.pc, hi.table⟩)
     (fun j M hh t knr y hj hi hx => ?_)
     log (pre := []) (rest := ['\n']) (fun p hp => hP p (by rw [← phText_eq]; exact hp))

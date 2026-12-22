@@ -487,10 +487,11 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
     (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip [.ptr (.blk 7 0 .whole)])
       m₁ abis)
     (hl : abis.length = 1) (hcl : m₁.ExposeClosure [.ptr (.blk 7 0 .whole)] m₂) (hrs : m₂.RevealShared m₃)
-    (h7 : m₂.blocks 7 = some strBlk) :
+    (h7 : m₂.blocks 7 = some strBlk)
+    (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false) :
     CallStep L strlenE log e c k a stk m (some (.extCall "strlen" abis 0))
       (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₃.bindExt "strlen" h t knr).pushView) := by
-  refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl hrs
+  refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl hrs hrm
   have h7 : m₃.blocks 7 = some strBlk := hrs.blocks_live h7 rfl rfl
   obtain ⟨t', ts, hts⟩ : ∃ t' ts, args.toList.map (·.ty.ty) = t' :: ts := by
     cases hts : args.toList.map (·.ty.ty) with

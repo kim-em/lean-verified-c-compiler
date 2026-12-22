@@ -220,7 +220,7 @@ theorem reach_putc (hH : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : 
     (hk : ∀ evs' hh t' knr, Writes (done ++ [ch]) evs' →
       ExtCallOK L E M u "putchar" hxPcFty [.int .int] [.int x] hh t' knr →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K a stk (M.bindExt "putchar" hh t' knr), log ++ evs'))
-    {gnT gT : QualType} {d e f : SrcPos} :
+    {gnT gT : QualType} {d e f : SrcPos} (hod : a.outDest = none := by rfl) :
     Reach (openLTS L E) (fun c => P c.2) W Q
       (.stmt (.expr (call1E (.global "putchar" none) gnT d gT e (.mk nd hxI .rvalue lx) hxPcFty false hxI .rvalue f))
         K a stk M, log ++ evs) := by
@@ -235,7 +235,7 @@ theorem reach_putc (hH : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : 
     hH.resolvePc) hv _ .src) hP₀ ?_
   rintro _ ⟨fpa, -, rfl⟩
   refine reach_putchar hW hH.contract hH.noret notAsm_discard hpc rfl
-    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hok.sharedResolved hP₀ ?_ ?_
+    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hok.sharedResolved hP₀ ?_ ?_ hod
   · intro sp
     rw [List.append_assoc, ← hx]
     exact hP _ (by rw [hout']; exact (WritesPre.call hw).append _)

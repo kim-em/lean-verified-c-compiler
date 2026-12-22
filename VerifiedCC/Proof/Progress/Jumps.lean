@@ -385,7 +385,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | atomicUB | atomicVolUB | atomicUBSome => trivial
   | call _ hc =>
     cases hc with
-    | placeRefused => trivial
+    | placeRefused | placeMemRefused => trivial
     -- vol := false: generalised by c-2a-iii-2d
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
     -- vol := false: generalised by c-2a-iii-2d
@@ -400,7 +400,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
         rcases List.mem_cons.1 hf with rfl | hf
         · exact ⟨hj.1, hj.2.1⟩
         · exact hj.2.2 f hf⟩
-    | external =>
+    | external | externalMem =>
       intro f hf
       rcases List.mem_cons.1 hf with rfl | hf
       · exact ⟨hj.1, hj.2.1⟩
