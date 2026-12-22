@@ -10,22 +10,27 @@ import VerifiedCC.Compile.OpenLoadedTests
 The kernel side of `DynLinkTests`: a hand-built linked program of two
 loaded objects (`Piece.image`), the executable (object `0`: `f: ret` in
 `.text` at `0x401000`, a byte `x` in `.data` at `0x402000`) and a library
-(object `1`: `g: ret` in `.text` at `0x404000`, a byte `y` in `.data` at
-`0x405000`), with the stack `ldSt`. Its objects do not interleave
-(`dyn_images`), its code is two ranges (`dyn_code`), and it inhabits
-`Open.LinkLoaded` (`dyn_loaded`): both code ranges unmapped as data, both
-data bytes mapped and holding their directives' bytes. A call in at the
-library's `g` returns (`dyn_call_return`): the fetch and the execute
-permission come from the second code range.
+(object `1`: `g: ret` in `.text` at `0x7f0000000000`, a byte `y` in
+`.data` at `0x7f0000001000`, the library bases of `DynLinkTests`), with
+the stack `ldSt`. Its objects do not interleave (`dyn_images`), its code
+is two ranges (`dyn_code`), and it inhabits `Open.LinkLoaded`
+(`dyn_loaded`) for an empty interface: both code ranges unmapped as
+data, both data bytes mapped and holding their directives' bytes. A call
+in at the library's `g` returns (`dyn_call_return`): the fetch and the
+execute permission come from the second code range.
 
-The addresses are low (the library a few pages above the executable,
-not at `0x7f0000000000` as in `DynLinkTests`): the executable the link
-builds pads each gap between pieces with a byte array, which the kernel
-decides on directive by directive, so the gaps are kept under a page.
+The executable the link builds (`Linked.exe`) fills each gap between two
+pieces with one sized directive, an empty byte array claiming the gap's
+bytes (`Link.blank`), so the distance between the images costs the
+kernel nothing: with the library a few pages above the executable
+instead, the module checks in the same time (about 2.5 s each, measured
+on this fixture).
 
 Not shown: a call from the executable's code into the library's, which
 needs an executable `call` across the two objects (a relocation the link
 model resolves at link time); `g` is called in from the environment.
+Nor does this program meet `DynLinkTests`'s: it is not compiled, has no
+interface, no loader operation and no source.
 -/
 
 namespace VerifiedCC.Compile.DynLoadedTests
@@ -40,8 +45,8 @@ def dynL : Linked where
   pieces := [
     { foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "f", 0⟩, ⟨.instr retI, 1⟩] },
     { foreign := false, kind := .data, base := 0x402000, dirs := [⟨.label "x", 0⟩, ⟨.byteArray ⟨#[0]⟩, 1⟩] },
-    { foreign := false, kind := .text, base := 0x404000, dirs := [⟨.label "g", 0⟩, ⟨.instr retI, 1⟩], image := 1 },
-    { foreign := false, kind := .data, base := 0x405000, dirs := [⟨.label "y", 0⟩, ⟨.byteArray ⟨#[0]⟩, 1⟩], image := 1 }]
+    { foreign := false, kind := .text, base := 0x7f0000000000, dirs := [⟨.label "g", 0⟩, ⟨.instr retI, 1⟩], image := 1 },
+    { foreign := false, kind := .data, base := 0x7f0000001000, dirs := [⟨.label "y", 0⟩, ⟨.byteArray ⟨#[0]⟩, 1⟩], image := 1 }]
   externs := []
   exported := []
   envRet := envRetL
@@ -52,14 +57,14 @@ def dynF : Open.Iface := { extNames := [], objs := [], objAligns := [], vols := 
 /-- The initial memory: the stack `[0x11000, 0x11010)` and the two data
 bytes, all zero. -/
 def dynMem : DataMem :=
-  fill (fun _ => 0) (fill (fun _ => 0) (fill (fun _ => 0) ∅ 0x11000 16) 0x402000 1) 0x405000 1
+  fill (fun _ => 0) (fill (fun _ => 0) (fill (fun _ => 0) ∅ 0x11000 16) 0x402000 1) 0x7f0000001000 1
 
 def dynState : MachineState := ⟨{ dmem := dynMem }, 0⟩
 
 abbrev dynI : Image := dynL.toImageAs .exe ldSt
 
 /-- The mapped bytes. -/
-def InMem (a : Nat) : Prop := (0x11000 ≤ a ∧ a < 0x11010) ∨ a = 0x402000 ∨ a = 0x405000
+def InMem (a : Nat) : Prop := (0x11000 ≤ a ∧ a < 0x11010) ∨ a = 0x402000 ∨ a = 0x7f0000001000
 
 instance (a : Nat) : Decidable (InMem a) := by unfold InMem; infer_instance
 
@@ -68,7 +73,7 @@ theorem byte_dynMem (a : Nat) : byte dynMem a = if InMem a then some 0 else none
   rw [byte_fill _ _ _ _ (by omega), byte_fill _ _ _ _ (by omega), byte_fill _ _ _ _ (by omega)]
   have he : byte (∅ : DataMem) a = none := by unfold byte; split <;> simp
   rw [he]
-  by_cases h1 : 0x405000 ≤ a ∧ a < 0x405000 + 1
+  by_cases h1 : 0x7f0000001000 ≤ a ∧ a < 0x7f0000001000 + 1
   · rw [ite_eq_left h1, ite_eq_left (by omega)]
   · rw [ite_eq_right h1]
     by_cases h2 : 0x402000 ≤ a ∧ a < 0x402000 + 1
@@ -82,7 +87,7 @@ theorem dynMem_none (a : Nat) (h : ¬ InMem a) : byte dynMem a = none := by
   rw [byte_dynMem, ite_eq_right h]
 
 /-- **Two code ranges, one per object**, and no read-only range. -/
-theorem dyn_code : dynI.code = [(0x401000, 0x401001), (0x404000, 0x404001)] ∧ dynI.readOnly = [] := by
+theorem dyn_code : dynI.code = [(0x401000, 0x401001), (0x7f0000000000, 0x7f0000000001)] ∧ dynI.readOnly = [] := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
 /-- **The objects do not interleave**, and the link is well formed. -/
@@ -93,15 +98,15 @@ theorem dyn_addr_env : dynL.addr envRetL = none := by decide +kernel
 
 theorem dyn_addr (l : Label) : dynI.addr l = dynL.addr l := dynL.addr_eq l
 
-theorem dyn_dirs : (dirsAt dynL.exe (Int64.ofNat 0x404000)).map (·.directive) = [.label "g", .instr retI] ∧
-    (dirsAt dynL.exe (Int64.ofNat 0x404000)).map (·.size) = [0, 1] := by
+theorem dyn_dirs : (dirsAt dynL.exe (Int64.ofNat 0x7f0000000000)).map (·.directive) = [.label "g", .instr retI] ∧
+    (dirsAt dynL.exe (Int64.ofNat 0x7f0000000000)).map (·.size) = [0, 1] := by
   decide +kernel
 
-theorem dyn_at : dynL.exe.directivesAtAddress (Int64.ofNat 0x404000) = [⟨.label "g", 0⟩, ⟨.instr retI, 1⟩] := by
+theorem dyn_at : dynL.exe.directivesAtAddress (Int64.ofNat 0x7f0000000000) = [⟨.label "g", 0⟩, ⟨.instr retI, 1⟩] := by
   rw [dirsAt_eq, sized_eta (dirsAt dynL.exe _), dyn_dirs.1, dyn_dirs.2]; rfl
 
 /-- **`g` may be fetched**: its directives lie in the second code range. -/
-theorem dyn_fetch : Fetch dynI (Int64.ofNat 0x404000) := by
+theorem dyn_fetch : Fetch dynI (Int64.ofNat 0x7f0000000000) := by
   have he : dynI.exe = dynL.exe := rfl
   refine ⟨⟨⟨.instr retI, 1⟩, ?_, ⟨_, rfl⟩, by decide⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
   · rw [he, dyn_at]; simp
@@ -214,7 +219,7 @@ theorem dyn_loaded : Open.LinkLoaded dynL ldSt dynF dynState where
 holding `0`, an address of the environment's code. -/
 def d1 : MachineData := { regs := { rsp := 0x11008, rdi := 5, rax := 7 }, dmem := dynMem }
 
-def s1 : MachineState := ⟨d1, Int64.ofNat 0x404000⟩
+def s1 : MachineState := ⟨d1, Int64.ofNat 0x7f0000000000⟩
 
 def sv1 : Saved := { Saved.of d1.regs with rsp := d1.regs.rsp + 8 }
 
@@ -257,7 +262,7 @@ theorem oi_good : ExeGood OI.base where
 theorem ret_out : Out (OI.base.perms d1.dmem) (Executable.step OI.base.exe s1 .done) (.next s2) := by
   have hc : OI.base.exe.program[7]? = some ⟨.instr retI, 1⟩ := rfl
   have hpc : s1.pc = OI.base.exe.addrOf 7 := by decide +kernel
-  have h2 : OI.base.exe.addrOf 8 = Int64.ofNat 0x404001 := by decide +kernel
+  have h2 : OI.base.exe.addrOf 8 = Int64.ofNat 0x7f0000000001 := by decide +kernel
   rw [step_at oi_good hc (by decide) s1 hpc]
   have hcan : OI.base.canExec ⟨s1.pc, OI.base.exe.addrOf (7 + 1)⟩ := by
     rw [show 7 + 1 = 8 from rfl, h2]
@@ -276,15 +281,15 @@ theorem ret_out : Out (OI.base.perms d1.dmem) (Executable.step OI.base.exe s1 .d
 
 /-- **A call in at the library's `g` returns** (as
 `OpenLoadedTests.id_call_return` at `f`): the environment calls in at
-`0x404000`, in the second code range; `g`'s `ret` reads the return slot
+`0x7f0000000000`, in the second code range; `g`'s `ret` reads the return slot
 and returns to the environment's return address, a final state. -/
 theorem dyn_call_return :
     ∃ t accs, Star (Open.lts OI) (Open.init dynState)
-      (.callIn 0x404000 d1 OI.base.stackLo 0x11010 [] :: ((Open.memLabel OI s1 (some d2.dmem) accs).toList ++ [.retOut d2])) t ∧
+      (.callIn 0x7f0000000000 d1 OI.base.stackLo 0x11010 [] :: ((Open.memLabel OI s1 (some d2.dmem) accs).toList ++ [.retOut d2])) t ∧
         (Open.lts OI).final t := by
-  have h1 : Open.Step OI (Open.init dynState) (some (.callIn 0x404000 d1 OI.base.stackLo 0x11010 []))
+  have h1 : Open.Step OI (Open.init dynState) (some (.callIn 0x7f0000000000 d1 OI.base.stackLo 0x11010 []))
       (.run s1 [.env sv1 0] []) :=
-    Open.Step.callIn (pc := Int64.ofNat 0x404000) (d' := d1) (ra := 0)
+    Open.Step.callIn (pc := Int64.ofNat 0x7f0000000000) (d' := d1) (ra := 0)
       (by unfold Open.OurCode Open.InRanges; decide +kernel)
       ⟨dynMem, dynMem, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
       (by decide) (by decide) (by decide) ra0_foreign dynMem_slot rfl rfl
