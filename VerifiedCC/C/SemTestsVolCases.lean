@@ -1410,7 +1410,7 @@ theorem va_vol_long_double_not_ub :
   cases h with
   | placed _ hs => cases hs.2.2.1
   | volVa _ _ _ _ hs => cases hs.2.2.1
-  | volVaArg _ _ _ hs => cases hs.2.2.1
+  | volVaArg _ _ _ _ hs => cases hs.2.2.1
   | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | _ => (try cases ‹BFRedex _ _›) <;>
     simp_all [NullptrRedex, accessed, bfAccessed, SemTestsVarargs.argR]
@@ -1456,13 +1456,13 @@ theorem va_arg_vol_arg_ub :
   constructor
   · obtain ⟨blk, hb, hv⟩ := vg_vol 0 1 (.inl rfl)
     obtain ⟨v, hl⟩ := vg_load.1
-    refine .volVaArg (.reg (w := 1) (v := v) rfl rfl
+    refine .volVaArg .refl (.reg (w := 1) (v := v) rfl rfl
       (SemTestsVarargs.get_ap 0 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
       (by decide) (SemTestsVarargs.ptrAdd_of 0 rfl ⟨rfl, rfl⟩ (by decide)) ?_) hb hv (by vinslice)
     rw [SemTestsVarargs.commitAdd_blk]; exact hl
   · obtain ⟨blk, hb, hv⟩ := vg_vol 48 2 (.inr rfl)
     obtain ⟨v, hl⟩ := vg_load.2
-    exact .volVaArg (.ovf (w := 1) (v := v) rfl rfl
+    exact .volVaArg .refl (.ovf (w := 1) (v := v) rfl rfl
       (SemTestsVarargs.get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
       (by decide) (.blk rfl) rfl (by simp) rfl hl) hb hv (by vinslice)
 
@@ -1480,6 +1480,18 @@ theorem vaArgLoad_of_red {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp
   | vaArgSse h1 h2 h3 h4 h5 h6 => exact ⟨_, _, _, _, _, .sse h1 h2 h3 h4 h5 h6, rfl, _, _, _, rfl⟩
   | vaArgSseOvf h1 h2 h3 h4 h5 h6 => exact ⟨_, _, _, _, _, .sseOvf h1 h2 h3 h4 h5 h6, rfl, _, _, _, rfl⟩
   | @pendLift _ _ _ i _ _ _ _ hk => rcases i with _ | _ <;> cases hk
+
+/-- **A `va_arg` step whose argument read touches a volatile object is
+undefined at its own placement** (`RedUB.volVaArg` at `Mem.RevealMore.refl`,
+through `vaArgLoad_of_red`). -/
+theorem volVaArg_of_red {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m r m'}
+    (h : Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m r m')
+    (hv : ∀ c bq oq m₂, VaArgLoad X m p ty c bq oq m₂ → ∃ blk, m₂.blocks bq = some blk ∧ VolTouch X none blk oq c.size (fun _ => 255))
+    (hs : RedInSlice X.L.target (.op (.vaArg ap) ty [.val (.ptr p) fp])) :
+    RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m := by
+  obtain ⟨c, bq, oq, m₂, _, hl, -⟩ := vaArgLoad_of_red h
+  obtain ⟨blk, hb, ht⟩ := hv c bq oq m₂ hl
+  exact .volVaArg .refl hl hb ht hs
 
 /-! ### Whole structures and unions -/
 
