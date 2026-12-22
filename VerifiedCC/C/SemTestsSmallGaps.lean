@@ -791,10 +791,12 @@ theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
 
 /-! ### The kind of a read-modify-write's accesses
 
-The scalar access rules take the kind of their touches from
-`touchKind`: the loads and stores, and so `Red.intPtrAdd`, and the
-pointer read-modify-writes `Red.ptrCompound` and `Red.ptrIncDec` (with
-their variable-length forms and the `VolRMW` ones). In frontend output
+The rules that access an object through a chunk (`accessOf`: the
+scalar loads, stores and read-modify-writes, not the bit-field rules,
+whose touches are `bfTouch`'s) take the kind of their touches from
+`touchKind`: among them `Red.intPtrAdd`, and the pointer
+read-modify-writes `Red.ptrCompound` and `Red.ptrIncDec` (with their
+variable-length forms and the `VolRMW` ones). In frontend output
 their lvalue is never a part of a complex object (a part has a floating
 type, and these rules read an integer or a pointer), so these are
 constructed ASTs: a part lvalue annotated with an integer type. -/

@@ -1240,7 +1240,7 @@ MUTATIONS += [
     dict(id="c-r1-ptrincdec-clash",
          what="Red.ptrIncDec: the update is not checked against side effects in the operand",
          file=C_EXPR,
-         hunks=[("      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ →\n", "      True →\n")],
+         hunks=[("      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →\n", "      True →\n")],
          test=(C_TESTS_R1, "ptr_incdec_clash_ub")),
     dict(id="c-r1-compat-quals",
          what="qtCompat: qualifiers are ignored (const int is compatible with int)",
@@ -1493,7 +1493,7 @@ MUTATIONS += [
     dict(id="c-r2-ptrcompound-read",
          what="Red.ptrCompound: the read of the left operand is not in the conflict check",
          file=C_EXPR,
-         hunks=[("| ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →\n      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →", "| ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →\n      accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁, f₂] →")],
+         hunks=[("| ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →\n      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →", "| ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →\n      accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁, f₂] →")],
          test=("VerifiedCC/C/SemTestsCompoundCall.lean", "ptr_comma_compound_ub")),
     dict(id="c-r2-callin-ub-event",
          what="Step.callInUB: a callback whose parameters cannot be placed is undefined before its event",
@@ -11027,8 +11027,8 @@ MUTATIONS += [
     dict(id="me-rmw-ptrcompound-value",
          what="VolRMW.ptrCompound: the value is the pointer read, not the one stored",
          file=C_VOLRMW,
-         hunks=[("        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₅",
-                 "        (.val (.ptr q) (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₅")],
+         hunks=[("        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₅",
+                 "        (.val (.ptr q) (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₅")],
          test=(C_TESTS_RMW, "vol_ptr_add_events")),
     dict(id="me-redex-int-rhs",
          what="VolRMWRedex: only an integer right operand (an indeterminate one is stuck, not undefined)",
@@ -12089,8 +12089,8 @@ MUTATIONS += [
     dict(id="cc-ptrcompound-call-read",
          what="Red.ptrCompound: the read of the left operand conflicts with a write a call settled",
          file=C_EXPR,
-         hunks=[("| ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →\n      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →",
-                 "| ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →\n      accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩], f₂] →")],
+         hunks=[("| ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →\n      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →",
+                 "| ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →\n      accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩], f₂] →")],
          test=(C_TESTS_CC, "ptr_call_compound_ok")),
     dict(id="cc-volrmw-compound-call-read",
          what="VolRMW.compound: the read of the volatile left operand conflicts with a write a call settled",
@@ -12101,8 +12101,8 @@ MUTATIONS += [
     dict(id="cc-volrmw-ptrcompound-call-read",
          what="VolRMW.ptrCompound: the read of the volatile left operand conflicts with a write a call settled",
          file=C_VOLRMW,
-         hunks=[("{sz : Nat} :\n      l.ty.quals.volatile = true → accessOf T l.ty = some (.ptr, al) →\n      CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →",
-                 "{sz : Nat} :\n      l.ty.quals.volatile = true → accessOf T l.ty = some (.ptr, al) →\n      NoConflict [f₁ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩], f₂] →")],
+         hunks=[("{sz : Nat} :\n      l.ty.quals.volatile = true → accessOf T l.ty = some (.ptr, al) →\n      CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →",
+                 "{sz : Nat} :\n      l.ty.quals.volatile = true → accessOf T l.ty = some (.ptr, al) →\n      NoConflict [f₁ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩], f₂] →")],
          test=(C_TESTS_RMW, "vol_ptr_add_after_call_ok")),
     dict(id="cc-fcompound-call-read",
          what="Red.fcompound: the read of the left operand conflicts with a write a call settled "
@@ -12120,7 +12120,7 @@ MUTATIONS += [
     dict(id="cc-volrmw-ptrcompound-read",
          what="VolRMW.ptrCompound: the read of the volatile left operand is not in the conflict check",
          file=C_VOLRMW,
-         hunks=[("{sz : Nat} :\n      l.ty.quals.volatile = true → accessOf T l.ty = some (.ptr, al) →\n      CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →", "{sz : Nat} :\n      l.ty.quals.volatile = true → accessOf T l.ty = some (.ptr, al) →\n      NoConflict [f₁, f₂] →")],
+         hunks=[("{sz : Nat} :\n      l.ty.quals.volatile = true → accessOf T l.ty = some (.ptr, al) →\n      CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →", "{sz : Nat} :\n      l.ty.quals.volatile = true → accessOf T l.ty = some (.ptr, al) →\n      NoConflict [f₁, f₂] →")],
          test=(C_TESTS_RMW, "vol_ptr_add_comma_ub")),
     dict(id="cc-nc-filter",
          what="CompoundNoConflict: the read is checked against the accesses a call settled too",
@@ -12379,8 +12379,8 @@ MUTATIONS += [
     dict(id="sg-intptradd-noconv",
          what="Red.intPtrAdd: the pointer is stored without its conversion back to the integer's type",
          file=C_EXPR,
-         hunks=[("      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩ →\n      (∀ q₀ f,",
-                 "      m₂.Store c al p (.ptr q') b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩ →\n      (∀ q₀ f,")],
+         hunks=[("      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →\n      (∀ q₀ f,",
+                 "      m₂.Store c al p (.ptr q') b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →\n      (∀ q₀ f,")],
          test=(C_TESTS_SG, "intPtrAdd_step")),
     dict(id="sg-slice-intptradd",
          what="NodeInSlice: GNU i += p into a _Bool is outside the slice",
@@ -12485,7 +12485,7 @@ MUTATIONS += [
     dict(id="sg-intptradd-read",
          what="Red.intPtrAdd: the read of l is not in the conflict check (i += (i = 0, p) is defined)",
          file=C_EXPR,
-         hunks=[("accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩ f₂ →\n"
+         hunks=[("accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ f₂ →\n"
                  "      m.LoadV c al p b off m₁ (.int x)",
                  "accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] →\n"
                  "      m.LoadV c al p b off m₁ (.int x)")],
@@ -12493,11 +12493,17 @@ MUTATIONS += [
     dict(id="sg-intptradd-call",
          what="Red.intPtrAdd: the read of l conflicts with a write a call settled (i += g(i = 1) is undefined)",
          file=C_EXPR,
-         hunks=[("accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩ f₂ →\n"
+         hunks=[("accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ f₂ →\n"
                  "      m.LoadV c al p b off m₁ (.int x)",
-                 "accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩], f₂] →\n"
+                 "accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩], f₂] →\n"
                  "      m.LoadV c al p b off m₁ (.int x)")],
          test=(C_TESTS_SG, "intPtrAdd_after_call")),
+    dict(id="sg-intptradd-part-kind",
+         what="Red.intPtrAdd: the read and write of a part lvalue are plain touches, not part ones",
+         file=C_EXPR,
+         hunks=[("        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₃",
+                 "        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩])) m₃")],
+         test=(C_TESTS_SG, "intPtrAdd_part_conflict_ub")),
 ]
 
 # A load against an unsettled write in its designator (C17 6.5p2;
@@ -12513,7 +12519,7 @@ MUTATIONS += [
     dict(id="lc-nullptr-load-clash",
          what="Red.loadNullptr: the read is not checked against side effects in the designator",
          file=C_EXPR,
-         hunks=[("      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, .plain⟩ →\n", "      True →\n")],
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKind (.int X.L.target.pointer.size false) e⟩ →\n", "      True →\n")],
          test=(C_TESTS_LC, "nullptr_load_clash_ub")),
     dict(id="lc-vol-load-clash",
          what="VolStep.load: the read is not checked against side effects in the designator",
@@ -13630,7 +13636,7 @@ MUTATIONS += [
          what="Red.vmPtrCompound: the read of the pointer need not be unsequenced-conflict-free with the index",
          file=C_EXPR,
          hunks=[("  | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →\n"
-                 "      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →\n",
+                 "      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →\n",
                  "  | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →\n"
                  "      accessOf X.L.target l.ty = some (.ptr, al) →\n")],
          test=(C_TESTS_RMW, "vm_ptr_add_conflict")),
