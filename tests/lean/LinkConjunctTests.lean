@@ -40,8 +40,8 @@ import Driver.CLinkCheck
 * `arity_address_premise` (issue #1076): the same, for an `f` the unit
   refers to only by address, by a discarded `(void)&f` (C17 6.3.2.2p1,
   6.8.3p2; 6.9p5) or by a stored `&f`: `f` stays a foreign symbol of the
-  units, and no metadata is refused; the compiler refuses both units
-  (`slice.type`: a pointer to a function is outside the slice).
+  units, and no metadata is refused; both compile, and only the stored
+  `&f` leaves a mention of `f` in the emitted components.
 * `loser_labels_premise` (issue #1076): `ForeignFor.defLabels` reads the
   regular rows before erasure: a losing weak `x` with no label of its own
   is refused beside a labelled strong winner, and fits with its label.
@@ -583,10 +583,11 @@ open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 the source, with the earlier foreign common request kept; no metadata
 is refused, arity zero fits, arity seven is refused. The premise reads
 the source, so the discarded `(void)&f` counts as a reference. Both
-units compile (function pointers are in the slice), and the emitted
-object's mentions (`Link.Component.mentions`) can differ from the
-source's: the discarded `(void)&f` emits no reference to `f`, the stored
-`&f` does. -/
+units compile (fn-ptr F3b-i, #782, admits `&f`), and the emitted
+objects differ from the source: the discarded `(void)&f` leaves no
+mention of `f` in the placed components (`Component.mentions`), the
+stored `&f` leaves one, the address word of `fp`'s initialiser
+(settled items 32, 46). -/
 theorem arity_address_premise : True := by
   run_tac do
     for (s, mentioned) in [(srcVoidAddrF, false), (srcStoreAddrF, true)] do
@@ -598,12 +599,12 @@ theorem arity_address_premise : True := by
       expectEq (decide (ForeignFor units (commonThenFn none) [] "__vcc_env_ret")) false
       expectEq (decide (ForeignFor units (commonThenFn (some 7)) [] "__vcc_env_ret")) false
       expectEq (decide (ForeignFor units (commonThenFn (some 0)) [] "__vcc_env_ret")) true
-      -- The emitted `Component.mentions` check (settled items 32, 46).
+      -- The emitted check owed by settled items 32 and 46, now that #782 admits `&f`.
       match compileObj opts p with
-      | .error e => throw (.error .missing s!"compileObj refuses: {reprStr e}")
+      | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
       | .ok o =>
-        let c := o.component ((List.range o.sections.length).map fun i => 0x401000 + 0x1000 * i)
-        expectEq (decide ("f" ∈ c.mentions)) mentioned
+        let ms := (placedComps [o] (basesFor [o])).flatMap Link.Component.mentions
+        expectEq (ms.contains "f") mentioned
   trivial
 
 /-! ### A losing regular row, before erasure (issue #1076) -/
