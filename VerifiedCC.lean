@@ -471,6 +471,7 @@ import VerifiedCC.Proof.CallSpec.EnvClosed
 import VerifiedCC.Proof.CallSpec.TopLevel
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
+import VerifiedCC.Proof.Progress.VolKidsTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.Stmt
