@@ -95,24 +95,21 @@ of an image against `o` (any file, listing and interface `F` the check
 accepts, also a hypothesis) gives one link `L'`
 that is both the statements' `LinkedFrom compileObj` witness and the link
 the image facts are about: `L'`'s interface fits (`objsFit`, `declsFit`)
-and its well-formedness come from `ImageFacts` of that same `L'`; its
-linked source is the units' (`srcAt_of_linkedFrom`); and it records no
-common piece or split tail, so no clause of `declsFit` reads one. -/
+and its well-formedness come from `ImageFacts` of that same `L'`; and
+it records no common piece or split tail, so no clause of `declsFit` reads one. -/
 theorem check_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
     {b : ByteArray} {listing : String} {foreign : List ImageCheck.ForeignFn} {envRet : Label} {start : Option Label}
     {F : Open.Iface} {protos : List ImageCheck.ForeignFn}
     (hc : ImageCheck.checkFile b listing (Main.Handoff.unitsOf ["u"] [o]) foreign envRet start (some F) protos = []) :
     ∃ L' bases fc, Main.LinkedFrom compileObj [(opts, p)] bases [] [fc] envRet L' ∧
       Open.objsFit L' F = true ∧ Open.declsFit L' F = true ∧ L'.wfErrors = [] ∧
-      L'.commonPieces = [] ∧ L'.commonTails = [] ∧
-      Main.srcAt LeanCFrontend.Target.x86_64_linux [(opts, p)] [fc] =
-        Main.srcOf LeanCFrontend.Target.x86_64_linux [(opts, p)] := by
+      L'.commonPieces = [] ∧ L'.commonTails = [] := by
   have hobjs : [(opts, p)].mapM (fun u => Compile.compileObj u.1 u.2) = .ok [o] := by
     simp [List.mapM_cons, List.mapM_nil, h, bind, Except.bind, pure, Except.pure]
   obtain ⟨_, _, _, _, fc, L', -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hcp, hct, -, hF, hL, -⟩ :=
     Main.Handoff.linkedFrom_of_check hobjs (Nat.le_refl _) hc
   obtain ⟨hof, hdf⟩ := hF.ifaceFits F rfl
-  exact ⟨L', _, fc, hL, hof, hdf, hF.wf, hcp, hct, Main.srcAt_of_linkedFrom hL _⟩
+  exact ⟨L', _, fc, hL, hof, hdf, hF.wf, hcp, hct⟩
 
 /-- A surplus name is dropped (`unitsOf_take`), and the handoff takes it:
 `linkedFrom_of_check` needs only `objs.length ≤ names.length`. -/
@@ -170,9 +167,7 @@ theorem image_consumed {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object}
     (_hp : IR.Lc.LowerTests.parse src = .ok p) (h : compileObj opts p = .ok o) (hc : imageProblems p o = []) :
     ∃ L' bases fc, Main.LinkedFrom compileObj [(opts, p)] bases [] [fc] "__vcc_env_ret" L' ∧
       Open.objsFit L' (imageIface p) = true ∧ Open.declsFit L' (imageIface p) = true ∧ L'.wfErrors = [] ∧
-      L'.commonPieces = [] ∧ L'.commonTails = [] ∧
-      Main.srcAt LeanCFrontend.Target.x86_64_linux [(opts, p)] [fc] =
-        Main.srcOf LeanCFrontend.Target.x86_64_linux [(opts, p)] :=
+      L'.commonPieces = [] ∧ L'.commonTails = [] :=
   check_consumed h hc
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in

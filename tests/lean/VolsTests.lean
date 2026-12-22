@@ -133,7 +133,8 @@ def emptiness : List Name := [``Proof.Iface.vols_of]
 
 /-- Names the coverage lemma and the gate's fact, but proves `VolsCovered`
 from the lowering's refusal of every volatile global. -/
-theorem volsCoveredViaNoVol {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} : Main.VolsCovered units :=
+theorem volsCoveredViaNoVol {units : List (Compile.Opts × LeanCFrontend.Ast.Program)}
+    {foreign : List Target.Link.Component} : Main.VolsCovered units foreign :=
   let _a := @Main.volsCoveredAt_of_volScope
   let _b := @Proof.Iface.global_volScope
   fun _ _ _ _ _ _ _ hgy hv _ => absurd hv (by rw [Proof.Iface.global_noVol hgy]; decide)
@@ -149,7 +150,7 @@ theorem viaOpaque : hidesVolsOf = hidesVolsOf := rfl
 
 run_cmd do
   checkDeps ``Main.volEntry_of (``Proof.Iface.global_noVol :: emptiness)
-  checkDeps ``Main.vols_in (``Proof.Iface.global_noVol :: emptiness) [``Main.volEntry_of, ``Proof.Iface.volsOf_mem]
+  checkDeps ``Main.vols_in (``Proof.Iface.global_noVol :: emptiness) [``Main.volEntry_of, ``Main.volsOf_mem_at]
   checkDeps ``Main.vols_correspond (``Proof.Iface.global_noVol :: emptiness) [``Main.volHit_initBlock]
   checkDeps ``Main.volHit_initBlock (``Proof.Iface.global_noVol :: emptiness)
   -- The coverage of the admitted volatile objects comes from their shape
