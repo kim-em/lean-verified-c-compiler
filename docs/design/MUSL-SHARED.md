@@ -983,6 +983,16 @@ Obligations the statement leaves to other steps (from its reviews):
   source, shared at startup, and the image check confirms that the tag
   reaches the same resolved function; otherwise the loader's call in is
   the environment's violation.
+* **The `libc.so` check (MUSL-SH-5), acceptance item:** each foreign
+  component of either image is built from one input object, the way the
+  commons check builds its evidence components, so that its `extSyms`
+  are that object's external names, which the check authenticates.
+  `OnlyLoaderNames` and `dynEnv.bounds` read `extSyms` only of such
+  components. The image check's merged foreign component has lossy
+  `extSyms`: it misses a reference between two foreign objects, a hidden
+  name the link made local, and everything in an image linked without
+  `--emit-relocs`. Nothing in Theorem 2D reads it. The check's run must
+  cover the actual gcc-built `libc.so` and nauty objects.
 
 Trusted tooling:
 
