@@ -355,9 +355,17 @@ slice, not volatile-specific refusals; a volatile scalar is typed at
 #guard typedFlags "struct b { unsigned x : 3; }; int f(volatile struct b *p) { return p->x; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "struct b { unsigned x : 3; }; void f(volatile struct b *p) { p->x = 1; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "struct b { unsigned x : 3; }; int f(struct b *p) { return p->x; }" = some [false, false, false, false, false, false, false, false]
--- A volatile `va_list`; the plain one.
-#guard typedFlags "int f(int n, ...) { volatile __builtin_va_list ap; __builtin_va_start(ap, n); int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x; }" = some [false, false, false, false, false, false, false, false]
-#guard typedFlags "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x; }" = some [false, false, false, false, false, false, false, false]
+-- `va_list`. A volatile `va_list` object is refused at every flag by its
+-- declaration alone (its initialisation: the zero of an object with
+-- volatile parts), so no typed program has one. Each operation is
+-- refused on its own, at `vol := true` too, beside a volatile array that
+-- the control types there.
+#guard typedFlags "int f(int n, ...) { volatile __builtin_va_list ap; return n; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; return k[0]; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; __builtin_va_start(ap, n); return k[0]; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; return k[0] + __builtin_va_arg(ap, int); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; __builtin_va_end(ap); return k[0]; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; __builtin_va_copy(aq, ap); return k[0]; }" = some [false, false, false, false, false, false, false, false]
 -- Compound literals: volatile, of a structure with a volatile member, and
 -- plain.
 #guard typedFlags "int f(void) { return (volatile int){1}; }" = some [false, false, false, false, false, false, false, false]

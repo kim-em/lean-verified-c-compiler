@@ -94,4 +94,13 @@ theorem deref_unfold (m : Mem) :
 no `VolKids`. -/
 theorem not_kids_val : ¬ VolKids load [.val (.int 5) []] := nofun
 
+/-- A designator on the right is not of the shape: an assignment whose
+right operand is a designator has no `VolKids`. -/
+theorem not_kids_loc_right : ¬ VolKids store [.loc (.blk 0 0) [], .loc (.blk 0 0) []] := fun h => h.2
+
+/-- The shape fixes the operand count: one operand for a load, two for an
+assignment. -/
+theorem not_kids_count : ¬ VolKids load [] ∧ ¬ VolKids load [.loc (.blk 0 0) [], .loc (.blk 0 0) []] ∧
+    ¬ VolKids store [.loc (.blk 0 0) []] := ⟨nofun, nofun, nofun⟩
+
 end VerifiedCC.Proof.Progress.VolKidsTests
