@@ -194,7 +194,11 @@ made through a base whose designation did not resolve, or resolved but
 whose member step could not be translated into the designation's unit
 (section 3.2), not an object, so no bound is computed from it:
 every bound derived from it is `top` (section 3, *Positive
-witnesses*). -/
+witnesses*). `flex`: the positions on `path` whose array is
+flexible-like, each decided by the unit that appended the step
+(section 3, *The bound of a resolved object*; ruling on #1254). The
+positional constructors below write the other fields; `flex` is the
+appended steps' records, and the kept steps' records unchanged. -/
 structure Des where
   at : Nat
   lim : Nat
@@ -206,6 +210,7 @@ structure Des where
   top : Option Bound
   part : Bool
   fresh : Bool
+  flex : List Nat
 
 /-- Identity evidence (section 3.5, *Identity evidence*): what a
 pointer was just before a conversion to a `void` pointer type widened
@@ -359,9 +364,10 @@ element's path, and one past the end designates no object.
   `ty`) and `n = lim - at`. C17-PROFILE's `Sub`, `Leaf`, `famElem` and
   `famElemIn` apply to the view, and S2a adds one rule for the elements
   of a flexible-like trailing array beyond its declared length (section
-  3.8). Where a non-fresh designation supplies the bound, the bound,
-  the layout witness and the qualifier checks use one extent for a
-  flexible-like array (`Des.boundOf`, section 3). A fresh root can give
+  3.8). Where a non-fresh designation supplies the bound, the bound and
+  the layout witness use one extent for a flexible-like array
+  (`Des.boundOf`, section 3), and so do the qualifier checks, except
+  where section 5.2 drops an `objEnv` block's uncertain witnesses. A fresh root can give
   `trailElem` witnesses while keeping its base's range, and a widened
   pointer keeps the same witnesses with the block's range.
 
@@ -373,8 +379,13 @@ element's path, and one past the end designates no object.
   `lim`. 6.7.2.1p18 leaves "the object being accessed" open there
   *(ruling R2.4)*. For `union Outer { union Inner { struct F { int n;
   int a[]; } f; int cap[2]; } in; int cap[8]; } u`, `u.in.f.a` ranges to
-  the end of `u.in`, not of `u`. S2b names this as a more-defined case,
-  and pins the nested union.
+  the end of `u.in`, not of `u`. That is the layout endpoint; it is an
+  enforced range only through a bounded, non-fresh base, and S2b's
+  planned extent entry names that enforcement and pins the nested union.
+  Through a widened base (`void *v = &u; union Outer *r = v;`, then
+  `r->in.f.a`) the same layout witnesses hold and the access past the
+  extent is K4b's later-lift obligation (section 4.3), with #1227's
+  endpoint question left open.
 
   `famElemIn` itself is not changed. The extra elements come from the
   policy-gated rule of section 3.8 (`Sub.trailElem`, whose `FlexPolicy`
@@ -532,8 +543,10 @@ they judge a pointer by a bound a witness gave. Every execution these
 rules leave broader than a reading of C17 that would make it undefined
 is disposed of in section 4.3: under c17-14's remainder, c17-17 or
 c17-104 by the evidence case table's rows (K1c and K1d under c17-14 as
-widened by ledger 194), pending ledger 197 (K1e, under c17-35), or as an obligation on an
-intake lift (K3, K4b, K5).
+widened by ledger 194, K2v under c17-1084-1, K4a, k4g included, under
+c17-98 and c17-14), pending ledger 197 (K1e, under c17-35), or as an
+obligation on an intake lift (K3, K4b, K5); section 4.3's case table is
+the complete list.
 
 **The bound of a resolved object.** Otherwise, when `R` is the root
 view itself (`R.path = []`, in object mode), `Des.boundOf d R` is
@@ -562,17 +575,34 @@ root view that contains it, if there is one, otherwise `d.lim` (clipped
 to `d.lim` in either case). This one path-sensitive endpoint is used for
 object resolution, member bounds, decay and the `trailElem` witnesses
 alike (section 3.8). An array is flexible-like by the declaration of
-the unit making the selection: `d`'s root type, in `d.unit` (for a
-fresh root, the acting unit's type), and never by the block's declared
-type *(ruling on #1254, option b)*. 6.7.2.1p18 governs a `.` or `->`
+the unit making the selection, never by the block's declared type
+*(ruling on #1254, option b)*. 6.7.2.1p18 governs a `.` or `->`
 selection of a flexible member, and a selection designates the member
 as its unit declares it; a definition's own accesses happen in its own
-unit, under its own declaration. So for `struct F { long n; char tag;
-char data[1]; }` declared in unit A and `struct F { long n; char tag;
-char data[]; }` in unit B, which defines `g` (`CompMatch` accepts the
-pair, 6.2.7p1, 6.7.6.2p6), `g.data[3]` in A is undefined (N2,
-6.5.6p8 past `data[1]`), while B's `g.data[3]` within the flexible
-extent is defined; S2b pins the pair, and A's refusal again for an
+unit, under its own declaration. So the policy is recorded with the
+designation, step by step: `Des.flex`, the set of positions on `path`
+whose array is flexible-like, is decided when a constructor appends a
+step (a member selection, a decay, or a resolution's rebase or fresh
+root) by the acting unit's declaration of the step's base type at the
+acting unit's level (`flexOf u`), and every constructor that keeps or
+truncates a path keeps the records of the steps it keeps (a reload, an
+argument, a conversion case 2, an upward rebase's prefix). The root,
+its `path`, `d.unit` and the translation (`stepMap`) are unchanged, so
+every unit computing a bound for one designation computes the same one.
+So for `struct F { long n; char tag; char data[1]; }` declared in unit
+A and `struct F { long n; char tag; char data[]; }` in unit B, which
+defines `g` (`CompMatch` accepts the pair, 6.2.7p1, 6.7.6.2p6), at
+level 3 with byte 10 inside the block: in A, `g.data + 1` is formed and
+`g.data[1]` is undefined (N2, 6.5.6p8 at one past `data[1]`), and `g.data
++ 3` is undefined (N1); in B, `g.data[3]` within the flexible extent is
+defined. The carried forms follow the selection, not the root: `&g`
+passed from A to a prototyped `int rd(struct F *p) { return
+((struct F *)(void *)p)->data[3]; }` in B, after B's `g.data[3] = 7`,
+reads 7, since `->data` is B's selection, also through a stored and
+reloaded `struct F *`; and `&g.data[0]` formed in A and passed to B
+keeps A's `[1]` record, so B's `p[1]` through it is N2. S2b pins the
+direct and carried forms in both directions, with a reload, asserting
+the bounds in C and on constructed IR, and A's refusals again for an
 `objEnv` `g` (no unit defines it, `owner = .env`). For `extern struct S {
 int n; int a[1]; } g[2]` at level 3 with `g[1].n` initialised to 7,
 main forms `g[0].a + 1` and `g[0].a[1]` reads 7 from the next structure
@@ -718,11 +748,12 @@ instruction fill in alike:
   the lookup has the declared unit's tables whichever unit acts. S2a
   pins a declared object defined in such a unit;
 - the per-unit profile lookup, `flexOf u = (Linked.profile u).flexArrays`
-  for every unit `u`, not one level: a constructor reads it at the root
-  of the designation it produces, after choosing that root. A kept root
-  uses its own unit's level, and a fresh root formed in the acting unit
+  for every unit `u`, not one level: a constructor reads the acting
+  unit's level for the steps it appends (`Des.flex`, section 3), after
+  choosing the root. The steps a kept root's designation already has
+  keep their records, and a fresh root formed in the acting unit
   (member selection or decay through a designation that does not
-  resolve) uses the acting unit's. So with the incoming root in a level-3
+  resolve) has only the acting unit's. So with the incoming root in a level-3
   unit, a bounded unresolved base selecting a trailing `int a[1]` with
   room for a second element in the base's bound gets a fresh root whose
   layout witnesses (`Sub.trailElem`, for `Touch` and the qualifier
@@ -961,7 +992,7 @@ event, and the right-operand-first order emits the event and exits.
 `RedUB.bitFieldAt` also applies to the reduced designator, with the
 same premises, so a base that is live at the designator and freed by
 the right operand can still be refused right after the free, as on
-main, before a later observable call; S2a pins that interleaving too. So a bit-field designator through `&s.a[N]` for a member array of N
+main, before a later observable call; S2a pins that interleaving too. So a non-volatile bit-field designator (the volatile one is the timing control above) through `&s.a[N]` for a member array of N
 structures becomes undefined in S2b, like any member selection one past
 (N3; 6.5.2.3p3, p4, 6.5.6p8). So does `&__real__ *p` through a one-past
 pointer to a complex array element. The rule for that is GNU's
@@ -1515,8 +1546,12 @@ pointer as the whole control):
 
    `ev'`, the evidence case 3 records, is `⟨S, dims, r, s.des⟩` when the
    pointer is a bounded object pointer (`s.bound = some r`) whose
-   pointee type `S` is not a character type, and the conversion's
-   source type is known, with `S`'s evaluated dimension vector: every
+   pointee type `S` is not a character type and agrees with its
+   designation (*Identity evidence* below: compatible, qualifiers aside,
+   with the type of the object at `d`'s path, its element's under
+   `elems`, the part's for `part`, lengths compared as case 2 compares
+   them), and the conversion's source type is known, with `S`'s
+   evaluated dimension vector, and `none` otherwise: every
    typed conversion node to a `void` pointer type that meets case 3
    records it, an explicit cast and every implicit one the frontend
    inserts (an assignment's, an argument's by its prototype, a return's,
@@ -1617,7 +1652,8 @@ while its value keeps it). `ev` carries that knowledge:
   conversion to or from a function pointer type, an integer or byte
   round trip, and the environment.
 
-So the round trips that restore a bound are exactly `S *` to a `void`
+So the round trips that restore a bound are exactly `S *`, for an `S`
+that agrees with the pointer's designation, to a `void`
 pointer type (any qualifiers, through any number of `void` pointer
 types) and back to a type matching `S`, within one full expression and
 using the expression's own value, not one read back from storage. For a part pointer (`&__imag__ z`), the
@@ -2115,12 +2151,15 @@ item 2, and the zero-size precedence).
   was accepted after round 4.
 
   Every designation query passes the policy computed for the
-  designation: the root unit's level, together with the defining
-  declaration's flexible members through `stepMap` (section 3). These
-  are `Des.boundOf`, `Des.extentOf`, `Des.resolve`, `Des.holder`,
-  `Des.flexEnd`, `Des.declPath`, member selection, decay and S4's
-  designated check, which queries `Block.ty`'s view with the same policy
-  translated into the block's unit. So for `union U { struct F { int n;
+  designation: its recorded `Des.flex` for the steps it has, and the
+  acting unit's declaration and level for the steps the query appends
+  (section 3; the defining declaration never enters, ruling on #1254).
+  These are `Des.boundOf`, `Des.extentOf`, `Des.resolve`, `Des.holder`,
+  `Des.flexEnd`, `Des.declPath`, member selection and decay. S4's
+  designated check queries `Block.ty`'s view with that policy
+  translated into the block's unit, plus, for an `objEnv` block, the
+  possibly flexible arrays of section 3, whose witnesses section 5.2
+  drops; S3's owner test reads the declared view (section 2.2). So for `union U { struct F { int n;
   struct E { unsigned f : 1; } a[1]; } s; unsigned cap[8]; } u` at level
   0, `p = &u.s.a[1]` is both bounded and witnessed through
   `Sub.trailElem`, and S3 translates both the owner and the field path
@@ -2132,10 +2171,10 @@ item 2, and the zero-size precedence).
   under the empty policy, the new `Sub` and `Leaf` coincide with the old
   ones.
 
-  The level is the root unit's (`Linked.profile d.unit`), so
-  that every unit computing a bound for one designation computes the same
-  one; for a declared designation, the defining unit's declaration also
-  makes an array flexible-like (section 3). S2b pins the levels with a
+  The level of each step is that of the unit that appended it, recorded
+  in `Des.flex`, so that every unit computing a bound for one
+  designation computes the same one; the defining unit's declaration
+  does not make an array flexible-like (section 3, ruling on #1254). S2b pins the levels with a
   table-driven fixture: trailing `[]`, `[0]`, `[1]` and `[2]` under each
   level, checking formation, one past, and a nonempty access separately,
   plus a trailing array inside an array element.
@@ -2220,7 +2259,7 @@ restores it is section 3.5's).
 | N2 | an access at one past, or beyond, a member array, a row or a non-array member, the pointer's formation being defined | `*(s.a + 2)` for `int a[2]` followed by `int b`; `*(a[0] + 3)` with `a[1][0]` initialised (main reads it; the fixture asserts the old value and that the new failure is the bound's, as for every N1-N5 load example, N5's `s.b[4]` included); `(&s.x)[1]` for `struct { int x; int y; } s` with `y` initialised, where the block-only rule reads `y` and `&s.x + 1` stays formable | 6.5.6p8 (no `*` of one past), J.2 | c17-14, c17-17, c17-98, c17-104 | S2b |
 | N3 | member selection, including a non-volatile bit-field designator (`BFAt`'s composite resolution; a volatile field's designator reduces unchecked, section 3.2), through a pointer one past its array, or with the structure overrunning its bound; and, separately, a complex part formed through a one-past pointer to a complex element (`Red.complexPartLoc`'s probe) | `(&arr[3])->m` and `(&arr[3])->f` for `struct S arr[3]` as a member followed by a member at least `sizeof(struct S)` long, so that main's composite probe succeeds for both the ordinary and the bit-field designator (asserted); `&__real__ *(z + 2)` for a member `double _Complex z[2]` followed by a full `double _Complex` | 6.5.2.3p3, p4, 6.5.6p8 for member and bit-field selection one past; for the overrun arm, 6.3.2.1p1 (an lvalue that does not designate an object) with 6.5.3.2p4 and 6.5.2.3p3, p4 for `->`; for the complex part, GNU's `__real__`/`__imag__` extension read with 6.5.6p8 | member and bit-field selection: c17-35, under ledger 197 (section 4.3, K1e: extended c17-35 or a new row, landing on main when Kim rules); S2b narrows it by the enforced-fit condition and appends that caveat. The complex part's probe (`Red.complexPartLoc`) is not 197's: the intake refuses parts (`slice.complex`), and the PR that lifts it carries its row with K3's | S2b |
 | N4 | decay of an array designator one past its bounded array, or overrunning its bound | `*(&s.a2[2])`, that is `s.a2[2]` decayed, for a member `int a2[2][3]` followed by enough members that the block has the bytes | 6.5.6p8, 6.5.3.2p4, 6.3.2.1p3 | c17-104 (decay), c17-160 for bounded pointers in N4 | S2b |
-| N5 | an exact round trip gives back the bound the pointer had: a bounded pointer of non-character pointee type converted to a `void` pointer type (through any `void` pointer types) and back to a type matching its own, within one full expression, using the expression's own value, not one read back from storage (its identity evidence; section 3.5, case 4's first branch gives the precedence and the length rule) | `((int *)(void *)&s.a[1])[5]` for `struct { int a[2]; int b[8]; } s`; `(struct S *)(void *)&t.a[1] - 2` for `struct S { int i, j; }` and `struct { long pad[4]; struct S a[2]; } t`, whose `pad` keeps the old `- 2` within the block (both stay inside the block, so today's rule accepts them); the controls `((int *)(unsigned int *)&s.a[1])[5]`, a non-`void` intermediate, and `void *v = &s.a[1]; ((int *)v)[5]`, stored, stay defined | 6.3.2.3p1, p7, read as giving back the original pointer, not only an equal one (section 3.5, *Identity evidence*); 6.5.6p8; for a part pointer's round trip, 6.2.5p13 for the part's representation and alignment, with the GNU part rule's arithmetic range | by operation: the access `((int *)(void *)&s.a[1])[5]`, c17-14 (its alias clause, for that pointer); the formation `(struct S *)(void *)&t.a[1] - 2`, before the first element, c17-14's formation clause as widened by ledger 194 (section 4.3, K1c) | S2b |
+| N5 | an exact round trip gives back the bound the pointer had: a bounded pointer of non-character pointee type that agrees with its designation converted to a `void` pointer type (through any `void` pointer types) and back to a type matching its own, within one full expression, using the expression's own value, not one read back from storage (its identity evidence; section 3.5, case 4's first branch gives the precedence and the length rule) | `((int *)(void *)&s.a[1])[5]` for `struct { int a[2]; int b[8]; } s`; `(struct S *)(void *)&t.a[1] - 2` for `struct S { int i, j; }` and `struct { long pad[4]; struct S a[2]; } t`, whose `pad` keeps the old `- 2` within the block (both stay inside the block, so today's rule accepts them); the controls `((int *)(unsigned int *)&s.a[1])[5]`, a non-`void` intermediate, and `void *v = &s.a[1]; ((int *)v)[5]`, stored, stay defined | 6.3.2.3p1, p7, read as giving back the original pointer, not only an equal one (section 3.5, *Identity evidence*); 6.5.6p8; for a part pointer's round trip, 6.2.5p13 for the part's representation and alignment, with the GNU part rule's arithmetic range | by operation: the access `((int *)(void *)&s.a[1])[5]`, c17-14 (its alias clause, for that pointer); the formation `(struct S *)(void *)&t.a[1] - 2`, before the first element, c17-14's formation clause as widened by ledger 194 (section 4.3, K1c) | S2b |
 | N7 | modifying a `const` member through a designation that keeps it, by an ordinary store (scalar, character or typed aggregate; a builtin copy keeps 3c's result, section 5.2) | `*(int *)&u.x = 1` for `union { const int x; int y; }`; `*(struct S *)&u.c = src` for `union { const struct S c; struct S w; }` (the table in section 5.2 gives each case) | 6.7.3p6 | c17-15 (designated cases); c17-6, a copy's case, stays named; c17-7 not retired *(ruling R3)* | S4 |
 | N8 | an access through a non-volatile lvalue of the program to a volatile object whose designation was kept (ordinary accesses only: every builtin consumer keeps 3d's result, section 5.2) | `int *p = (int *)&u.v; *p` | 6.7.3p6 | the anchor 3d adds for its candidate rule (C17-PROFILE 4.3's "designation lost" case); if 3d adds none, S4 first adds the case to c17-6's body and summary row | S4 |
 | N10 | a known representation byte access unsequenced with a bit-field access whose bits that byte holds, one of them a write *(ruling Q9)* | `(s.f = 1) + *(unsigned char *)&s` | 6.5p2, with the reading of `(x = 1) + *(unsigned char *)&x` | c17-29, c17-34 (its dependent form `((unsigned char *)&s)[s.a++ - 1]`), c17-114; #217's interim rule | S3 |
@@ -2331,8 +2370,9 @@ designated run-time-row route, which S2b newly accepts.
     decay, which narrow nothing below their base's bound. S2b names
     each under the row whose full trigger it meets, sorted by the kind
     of bound as the case table below sorts the evidence routes (c17-14
-    for members, c17-17 and c17-104 for rows; K1c to K1e, K3, K4b and K5 as
-    that table says); and c17-14's and c17-17's subtraction
+    for members, c17-17 and c17-104 for rows, c17-1084-1 for K2v, c17-98
+    for K4a; K1c to K1e, K3, K4b and K5 as that table says, the table
+    being the complete list); and c17-14's and c17-17's subtraction
     and relational comparison between distinct members or rows stay
     block-level for every pointer, designated or not *(ruling Q4)*;
   - **The cases identity evidence leaves block-defined** *(round-36
@@ -2341,7 +2381,10 @@ designated run-time-row route, which S2b newly accepts.
     bound. The routes are a round trip through one non-`void` type
     whose conversion widened the pointer (`(S *)(U *)p` for an
     incompatible `U`, not a case 2 qualifier step), and a `void *` round trip whose value is stored
-    (a variable, `memcpy`, an atomic's old value), passed (an argument,
+    (a variable, the stored fragments a `memcpy` copies, which carry
+    none, while the builtin's result keeps its destination operand's
+    evidence by section 3.5's builtin-result rule, an atomic's old
+    value), passed (an argument,
     K&R entry, `va_arg`) or returned before the conversion back. They
     differ from a restored bound only where that bound is narrower than
     the block. By the kind of the bound, each case joins a row only if
@@ -2356,11 +2399,11 @@ designated run-time-row route, which S2b newly accepts.
     | K1b | a scalar member | `void *v = &s.x; ((int *)v)[1]` for `struct { int x; int y; } s` | c17-14: its alias clause, with its lead-in "not by the member" (6.5.6p7 makes `x` an array of one); baseline 6.5.6p8; boundary the block | today | S2b's c17-14 update names it |
     | K1c | formation before a member array's first element, or before a member | `void *v = &t.a[1]; struct S *q = (struct S *)v - 2;`, for `struct S { int i, j; }` and `struct { struct S pad[2]; struct S a[2]; } t` with `pad` initialised | c17-14, as widened by ledger 194 (a): its formation clause names "the evaluation, without an access, of pointer arithmetic from a member array or from a member (an array of one element, 6.5.6p7) that produces a pointer before its first element or beyond its one-past position, provided the result remains in the same live object block or exactly one past that block", with `t.a - 1` among its examples; baseline 6.5.6p8, J.2; boundary the block. The access `q->i`, reading the `int` `t.pad[1].i`, meets its alias clause. S2b's c17-14 update adds that this holds only for pointers the model keeps at the block's bound, which the design reads as including a fresh view's inherited bound wider than the C17 member range (a fresh `int[2]` view at byte 8 inside an inherited `[0, 16)` of a 24-byte block forms `p - 1` at byte 4, before the view's first element, and refuses `p - 3`) | today (main's intake admits both the stored `void *` route and `t.a - 1`) | the widened clause lands on main with ledger 194's docs PR; S2b's c17-14 update names the route and the fresh-view reading |
     | K1d | formation beyond the one-past position of a member treated as an array of one (6.5.6p7), scalar or aggregate (`void *v = &t.first; (void)((struct E *)v + 2);` too) | `void *v = &u.x; (void)((int *)v + 2);` for `struct { int x, y, z; } u`, with `(int *)v + 1` as the defined control | c17-14, as widened by ledger 194 (a), whose formation clause names a member taken as an array of one, with the `&u.x + 2` example (K1c above); the discarded pointer makes no access. Main already admits the plain `&u.x + 2` | today | as K1c: the clause lands with ledger 194's docs PR, and S2b's c17-14 update names the route |
-    | K1e | a member designation by `.` or `->`, evaluated, including as the operand of `&`, whose base designates no object of the base type: one past, before the first element of, or beyond a member array, or a non-array member taken as an array of one (6.5.6p7) (N3's case), no access following | `&(s.a + 2)->x` for `struct E { int x; }; struct S { struct E a[2]; struct E tail; } s` (n3a); `&(&s.a + 1)->x` for a non-array `struct E a`, also through a stored `void *`; `&(s.a - 1)->x` with storage before the member and `&(s.a + 3)->x` with storage after it; the widened union selection `void *v = &u; union Outer *r = v; struct F *p = (struct F *)(union Inner *)r; return &p->a[1].x;` (k4d) | **pending ledger 197**. The matching row is c17-35 (6.5.2.3p4: a member designation through a pointer to an aggregate that is not there), not c17-14, which shares only the block boundary; C17 makes it undefined by 6.5.2.3p4 and 6.3.2.1p1 (an evaluated lvalue designating no object; `&` cancels only `*` and `[]`, 6.5.3.2p3). Main defines it: `Red.member` steps at the member's offset from the base type's layout, provided the whole base structure or union fits from that address in the same live block. Option (a), recommended, extends c17-35 under the designation reading: "a member designation by `.` or `->`, evaluated, including as the operand of `&`, whose base designates no object of the base type (one past, before the first element of, or beyond, a member array, or a non-array member taken as an array of one, 6.5.6p7; or a pointer converted to an aggregate type not there). The step is defined provided the whole base structure or union fits from that address within the same live object block and the other member-selection premises hold. The selected member's offset comes from the base type's layout. Reads and writes through the resulting designator have their own premises", with the n3a and k4d examples in the row and summary table. Option (b) puts the same text in a new row cross-referenced from c17-35, which keeps the layout reading; option (c) makes it undefined now. The formations `s.a - 1` and `s.a + 3` are ledger 194's | today (main admits n3a, k4d and the three related spellings) | the text lands on main when Kim rules on ledger 197. S2b then appends the enforced-fit caveat: "Since S2b, the whole base composite must also fit within the bound enforced at that selection, where the selection is checked (a volatile bit-field's designator reduces unchecked); a pointer without a carried bound is checked against the block (widened selections, whole pointers, static initialisers, flexible-like trailing arrays)", which leaves defined the selections whose pointers carry no bound (widened selections, whole pointers, every static initialiser, R5) and, separately, those that pass the enforced bound itself: `&f.a[1].x` for `struct E { unsigned char x; }; struct F { long n; struct E a[1]; } f` at `flexArrays = 0` starts from a bounded root, and the trailing array's witnessed extent includes `f`'s tail padding, so the composite fits the enforced bound. The volatile bit-field designator keeps section 3.2's timing control: for `p->f = stop()` with a volatile `f` and `p` one past a bounded member array, the designator-first order reaches `stop()`'s event |
+    | K1e | a member designation by `.` or `->`, evaluated, including as the operand of `&`, whose base designates no object of the base type: one past, before the first element of, or beyond a member array, or a non-array member taken as an array of one (6.5.6p7) (N3's case), no access following | `&(s.a + 2)->x` for `struct E { int x; }; struct S { struct E a[2]; struct E tail; } s` (n3a); `&(&s.a + 1)->x` for a non-array `struct E a`, also through a stored `void *`; `&(s.a - 1)->x` with storage before the member and `&(s.a + 3)->x` with storage after it; the widened union selection `void *v = &u; union Outer *r = v; struct F *p = (struct F *)(union Inner *)r; return &p->a[1].x;` (k4d) | **pending ledger 197**. The matching row is c17-35 (6.5.2.3p4: a member designation through a pointer to an aggregate that is not there), not c17-14, which shares only the block boundary; C17 makes it undefined by 6.5.2.3p4 and 6.3.2.1p1 (an evaluated lvalue designating no object; `&` cancels only `*` and `[]`, 6.5.3.2p3). Main defines it: `Red.member` steps at the member's offset from the base type's layout, provided the whole base structure or union fits from that address in the same live block. Option (a), recommended, extends c17-35 under the designation reading: "a member designation by `.` or `->`, evaluated, including as the operand of `&`, whose base designates no object of the base type (one past, before the first element of, or beyond, a member array, or a non-array member taken as an array of one, 6.5.6p7; or a pointer converted to an aggregate type not there). The step is defined provided the whole base structure or union fits from that address within the same live object block and the other member-selection premises hold. The selected member's offset comes from the base type's layout. Reads and writes through the resulting designator have their own premises", with the n3a and k4d examples in the row and summary table. Option (b) puts the same text in a new row cross-referenced from c17-35, which keeps the layout reading; option (c) makes it undefined now. The formations themselves are c17-14's: `s.a + 3` by its forward member-array clause, `s.a - 1` as K1c, by the clause as widened by ledger 194; the address-only selection after them is ledger 197's | today (main admits n3a, k4d and the three related spellings) | the text lands on main when Kim rules on ledger 197. S2b then appends the enforced-fit caveat: "Since S2b, the whole base composite must also fit within the bound enforced at that selection, where the selection is checked (a volatile bit-field's designator reduces unchecked); a pointer without a carried bound is checked against the block (widened selections, whole pointers, static initialisers, flexible-like trailing arrays)", which leaves defined the selections whose pointers carry no bound (widened selections, whole pointers, every static initialiser, R5) and, separately, those that pass the enforced bound itself: `&f.a[1].x` for `struct E { unsigned char x; }; struct F { long n; struct E a[1]; } f` at `flexArrays = 0` starts from a bounded root, and the trailing array's witnessed extent includes `f`'s tail padding, so the composite fits the enforced bound. The volatile bit-field designator keeps section 3.2's timing control: for `p->f = stop()` with a volatile `f` and `p` one past a bounded member array, the designator-first order reaches `stop()`'s event |
     | K2 | a row of a multidimensional array, whole or a member | `int a[2][3]; void *v = &a[0][1]; ((int *)v)[3]`; `(int *)(int (*)[3])&s.a[0][0] + 4` for `struct { int a[2][3]; int tail; } s` | c17-17: "assuming that an index ... stays within one row"; baseline 6.5.6p8 for the row; boundary the block; c17-104 for a decay one past a row | today | S2b's c17-17 and c17-104 updates name it |
     | K2v | a row reached through an evaluated VLA view | `sizeof *p` for `int a[2][2][n]; void *v = a[0] + 2; int (*p)[n] = v;`, whose operand is evaluated (6.5.3.4p2) and whose frontend-modelled decay fits the next row | c17-1084-1's baseline (6.5.3.4p2, 6.3.2.1p3, 6.5.6p8) | no: `slice.vla` | the VLA lift carries the fixture and cites c17-1084-1 |
     | K3 | a complex part (`&__imag__ z`) | `void *v = &__imag__ s.z; (double *)v + 2` with aligned storage after `z` | none: C17 does not define `__imag__`, and main's *Parts* text gives no row with this trigger | no: `slice.complex` refuses `__real__` and `__imag__` (tests/lean/IntakeTests.lean, the `slice.complex` guards) and `slice.type` refuses a complex member (`CType.unmodelled`) | the PR that lifts `slice.complex` for parts carries the row text, and the row goes to Kim before it merges |
-    | K4a | a fixed trailing array, flexible-like at the default `flexArrays` level, of a structure that is a union member, bounded to the innermost union's storage (section 3.8) | `static int read_next(int *p) { return p[1]; }` called as `read_next((int *)(unsigned int *)u.in.f.a)` for `union Outer { union Inner { struct F { int n; int a[1]; } f; int inner[2]; } in; int outer[8]; } u` with `u.outer[2]` initialised: the non-`void` intermediate loses the inner union's extent and the read reaches `u.outer[2]` | c17-98: field-sensitive alias analysis across a member array's end (6.5.6p8, `a`'s declared length 1), with c17-14's alias clause; baseline 6.5.6p8; boundary the block | today: the decision-72 confined-argument exemption admits a union member's decay passed directly to a confined parameter (probes k4b.c, k4e.c, k4f.c), though `void *v = u.in.f.a` is refused by `slice.union-addr` (k4a.c). An `objEnv` object is K4a's too, whatever its foreign definition states: `u.in.f.a` selects the member as the compiled unit declares it, `int a[1]`, and 6.7.2.1p18 governs only a selection of a flexible member, so `read_next((int *)(unsigned int *)u.in.f.a)` with `p[3]` for `extern union Outer { union Inner { struct F { long n; int tag; int a[1]; } f; int room[6]; } in; int outer[12]; } u` is 6.5.6p8 past `a[1]` (probe k4g.c, c17-98's witness for the confined-helper spelling, #1254), and stays block-defined after S2b like K4a's first example, since the non-`void` intermediate widens; S2b pins it beside the direct-syntax negative control `u.in.f.a[3]`, out of bounds by 6.5.6p8 under the fixed declaration and refused (N2: a selection follows its unit's declaration, section 3), and the in-bounds positive control `p[0]`, with `u.in.f.a[0]` initialised in the environment's definition | S2b's c17-98 update names it |
+    | K4a | a fixed trailing array, flexible-like at the default `flexArrays` level, of a structure that is a union member, bounded to the innermost union's storage (section 3.8) | `static int read_next(int *p) { return p[1]; }` called as `read_next((int *)(unsigned int *)u.in.f.a)` for `union Outer { union Inner { struct F { int n; int a[1]; } f; int inner[2]; } in; int outer[8]; } u` with `u.outer[2]` initialised: the non-`void` intermediate loses the inner union's extent and the read reaches `u.outer[2]` | c17-98: field-sensitive alias analysis across a member array's end (6.5.6p8, `a`'s declared length 1), with c17-14's alias clause; baseline 6.5.6p8; boundary the block | today: the decision-72 confined-argument exemption admits a union member's decay passed directly to a confined parameter (probes k4b.c, k4e.c, k4f.c), though `void *v = u.in.f.a` is refused by `slice.union-addr` (k4a.c). An `objEnv` object is K4a's too, whatever its foreign definition states: `u.in.f.a` selects the member as the compiled unit declares it, `int a[1]`, and 6.7.2.1p18 governs only a selection of a flexible member, so `read_next((int *)(unsigned int *)u.in.f.a)` with `p[3]` for `extern union Outer { union Inner { struct F { long n; int tag; int a[1]; } f; int room[6]; } in; int outer[12]; } u` is 6.5.6p8 past `a[1]` (probe k4g.c, c17-98's witness for the confined-helper spelling, #1254), and stays block-defined after S2b like K4a's first example, since the non-`void` intermediate widens; S2b pins it beside the direct-syntax negative controls, each by the compiled unit's own declaration (section 3): at the default level, where `a[1]` is flexible-like up to the end of `Inner`, `u.in.f.a + 3` is formed (one past that extent) and `u.in.f.a[3]` is refused (N2); at level 3, `u.in.f.a + 1` is formed, `u.in.f.a[1]` is refused (N2) and `u.in.f.a + 3` is refused (N1); and the in-bounds positive control `p[0]`, with `u.in.f.a[0]` initialised in the environment's definition | S2b's c17-98 update names it |
     | K4b | an ISO flexible array member `a[]` of a structure that is a union member, bounded to the innermost union's storage | the same routes with `int a[]`, only where the expression selects a flexible member | none: the baseline is 6.7.2.1p18, not 6.5.6p8; the planned S2b entry for that extent names only the bounded case. A selection through a widened base that designates the member (`void *v = &u; union Outer *r = v;`, then `r->in.f.a`) stays K4b's, for the access past the flexible extent; it is K1e's only where the selection's base designates no object | no: `compShallowOk` refuses ISO flexible array members (tests/intake/reject/flexarray.c, `slice.type`) | L3 (#1067's flexible-array-structures lift) carries the row text, and the row goes to Kim before it merges |
     | K5 | a GNU zero-length array that is not flexible (`[lo, lo]`, section 3.2 item 4) | `void *v = s.z; ((int *)v)[0]` for `struct { int n; int z[0]; int m; } s` | none: outside C17 (6.7.6.2p1) | no: its decay and `&s.z` are refused (`slice.conv`, `slice.type`: `QualType.elem?` and its siblings ask a positive length); S2b adds an IntakeTests guard for both | any PR that admits a zero-length array's decay carries the row text, and the row goes to Kim before it merges |
 
@@ -3553,6 +3596,10 @@ pre-read) pass to the PR that lowers each route. The index:
 | `&*` on an evidence-bearing `void *`, `((int *)&*(void *)&s.x)[1]` with an initialised `int y` after `x` | section 3.5 | the `void` designator refusal (`VoidPtrTests`); the C verdict (restored, refused) and `ev` after `Red.deref` and `Red.addrOf` at the C boundary; in the IR, where lowering reuses the operand for `&*p`, the reused operand's `ev` asserted at the following `ptrConv` |
 | the lock-free atomic `void *` assignment `((int *)(av = (void *)&s.a[1]))[5]` and the exchange `atomic_exchange(&av, (void *)&s.a[1])`, for `_Atomic(void *) av` | section 3.5 | `slice.atomic`; the C verdicts (the assignment's new value restores, the exchange's old value, a load, does not) and constructed IR `astore` and `armw.xchg` checks |
 | the part pointer's `void *` round trip, `(double *)(void *)&__imag__ s.z + 2` | section 3.5 | `slice.complex`, with an IntakeTests guard for the exact `__imag__` spelling beside the existing `__real__` one; the C verdict, and constructed IR composing the part formation and the two conversions, asserting `+ 2` crosses the restored bound inside the block |
+| the `int (*)[]` recording controls, `(int (*)[3])(void *)(q = p) + 1` for `int (*p)[] = &s.a` and its pointer-to-pointer analogue | section 3.5 | `slice.type` (the incomplete-array pointer); the C verdicts (widened), and constructed IR |
+| the evaluated VLA casts of the `Ev.dims` fixtures (`int (*)[n]` and `int (*)[n][m]` round trips) | section 3.5 | `slice.vla`; the C verdicts, and constructed IR asserting the restoration right after the cast |
+| the exact GNU `void * + 0` on an evidence-bearing value | section 3.3 | the documented `slice.expr` guard; the C verdict (`ev` cleared) |
+| the value-producing GNU statement expression `((int *)({ (void *)&s.x; }))[1]` | section 3.5 | `slice.expr`; the C verdict (widened) only, as there is no IR operation for it |
 | D1, D2, D3, D5 and D7 | section 4.2 | `slice.union-addr`, `slice.union-unseq` |
 
 ## 9. The items this replaces
@@ -3560,7 +3607,7 @@ pre-read) pass to the PR that lowers each route. The index:
 | Item | Lands in | How |
 |---|---|---|
 | subobject-ptr-bounds (#192) | S2b | N1, N2: bounds by the array (sections 3.3, 3.4); c17-14, c17-17 and c17-98 partly retired |
-| fam-ptr-decay (#157, #300) | S2b | the decay resolves the member by designation (case (a)), and a whole pointer asks no bytes for an array that is not a run-time array (`runtimeArray`, case (c)), as #885 already does; the variably modified row routes through a block pointer stay under #885's VLA entry |
+| fam-ptr-decay (#157, #300) | S2b | the decay resolves the member by designation (case (a)), and a whole pointer asks no bytes for an array that is not a run-time array (`runtimeArray`, case (c)), as #885 already does; the variably modified row routes through a block pointer stay under #885's VLA entry. For a run-time view, a widened `.blk` whose designation has `d.top.isSome` takes case (a)'s zero-byte probe (D6, section 4.2), while a whole pointer and an unbounded fresh designation keep the legacy request |
 | fam-decay (#173, #300) | S2b | the member's decay asks nothing beyond the designation in case (a), which bypasses `decayExtent`, and case (a′) asks case (c)'s request (0 bytes for a fixed row, the run-time size for a run-time row); its syntactic `.member` case stays for case (b) (section 3.2's table), and case (c) uses #885's rule, merged before S2b (Q-M) |
 | char-member-followups (#192) | S3, #1067 | the enclosing-union back-cast (section 3.5, D2); members through loaded pointers (c17-100 stays named: without declared paths they are classified as today); the repr tests for VolRMW's pointer variants, rewritten against `TObj`; the compound and postfix whole-expression traces, as S3's fixtures |
 | designator-commit (#154) | S2a, #1093 | `Red.bfMember` is added in S2a, with no commit; the commit of an ambiguous base, with its consumers and the dead-fragment read repair it needs first, is #1093's (ruling Q-J; c17-112 stays named) |
@@ -3949,7 +3996,9 @@ Ruled after review round 2:
 - R2.4. A flexible member of a structure that is a union member ranges
   to the end of the innermost enclosing union's storage (section 3.8), named as a more-defined entry in
   S2b. After round 4 this goes through `trailElem`, with `famElemIn`
-  unchanged (sections 2.2, 3.8).
+  unchanged (sections 2.2, 3.8). Since G a, S2b's entry covers the
+  enforcement through a bounded, non-fresh base; a widened ISO `[]`
+  access is K4b's (section 4.3).
 
 Ruled after review round 3:
 
@@ -4202,8 +4251,9 @@ decision 72 (ruling on #1254, option b): a selection's flexible-like
 arrays follow the selecting unit's declaration, so the stop round's
 widening of an `objEnv` block's possibly flexible arrays to the block,
 and of a defined object's arrays to its definition's flexible member,
-is gone. A unit declaring `a[1]` that reads `a[3]` is now refused (N2),
-as C17 makes it undefined (6.5.6p8 past the declared member), where the
-stop round defined it; the defining unit's own selections keep the
+is gone. At level 3, a unit declaring `a[1]` that reads `a[1]` is now
+refused (N2), and one that forms `a + 3` (N1), as C17 makes them
+undefined (6.5.6p8 at and past the declared member's one-past
+position), where the stop round defined them; the defining unit's own selections keep the
 flexible extent (section 3, *The bound of a resolved object*). The
 qualifier witnesses still follow the definition (section 5.2).
