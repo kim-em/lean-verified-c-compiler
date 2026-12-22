@@ -27,7 +27,7 @@ area_list=(
   "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
-  "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported"
+  "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -7624,7 +7624,7 @@ write("otherworld", ow, [x for r in ow for x in
 # contract in this revision (WorldFits), refused before any Lean.
 lc = [dict(r, world="TrackerTheorems/Text.lean", libc=["putchar", "memset"]) for r in proved][:1]
 write("libc", lc, [x for r in lc for x in fails(r, lambda i: "the row's libc lists memset, with no contract in this"
-                                                 " revision (WorldFits: putchar only)")])
+                                                 " revision (WorldFits: putchar, printf, puts, fputs only)")])
 # The first proved row with one proof broken, the other kept: the C
 # statement's proof the machine one (a FAIL), the machine statement's its
 # own (a PASS); then the reverse. One failing proof does not fail its
@@ -7914,6 +7914,32 @@ else
   done
 fi
 rm -r "$lscr"
+# printf's rendering in the stdio contracts (Libc.Fmt.render,
+# VerifiedCCSpec/C/Libc/Stdio.lean) against gcc and glibc: the C program
+# tests/lean/StdioRender.lean generates (its #guard checks the committed
+# copy) writes what the Lean renderer's committed record says, byte for byte
+# (the record is in hexadecimal, one case to a line; the output is put in
+# hexadecimal to compare).
+# The Lean side first: StdioRenderFixtureTests, whose trace has both
+# fixtures (lakefile.toml), is up to date with them, so its #guards ran on
+# these bytes.
+if ! (cd "$root" && lake --no-build build StdioRenderFixtureTests > "$out/stdio-render-lake.log" 2>&1); then
+  fail "libc: StdioRenderFixtureTests is not built on the current fixtures (lake --no-build build StdioRenderFixtureTests fails); run lake build"
+elif ! gcc -O0 -w -o "$out/stdio-render" "$root/tests/lean/stdio-render.c" > "$out/stdio-render-cc.log" 2>&1; then
+  fail "libc: tests/lean/stdio-render.c does not build with gcc: $(tail -3 "$out/stdio-render-cc.log")"
+elif ! "$out/stdio-render" > "$out/stdio-render.bin" 2> "$out/stdio-render.err"; then
+  fail "libc: the stdio-render program exits with a failure: $(tail -3 "$out/stdio-render.err")"
+elif ! { od -An -v -tx1 "$out/stdio-render.bin" | tr -d ' \n' > "$out/stdio-render.hex"; } \
+     || ! tr -d '\n' < "$root/tests/lean/stdio-render.out" > "$out/stdio-render.want"; then
+  fail "libc: cannot put the stdio-render output or tests/lean/stdio-render.out in hexadecimal to compare"
+else
+  cmp -s "$out/stdio-render.hex" "$out/stdio-render.want"; crc=$?
+  if [ "$crc" -eq 0 ]; then
+    pass "libc: printf's rendering (Libc.Fmt.render) is glibc's on tests/lean/StdioRender.lean's cases"
+  elif [ "$crc" -eq 1 ]; then
+    fail "libc: printf's rendering differs from glibc's: $(cmp "$out/stdio-render.hex" "$out/stdio-render.want" 2>&1 | head -1)"
+  else fail "libc: cannot compare the stdio-render output with tests/lean/stdio-render.out (cmp exit $crc)"; fi
+fi
 fi # libc
 
 if area link-image; then
