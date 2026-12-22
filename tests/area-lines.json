@@ -1851,7 +1851,7 @@
   ]
  },
  "tests/driver/image-ast.sh": {
-  "digest": "e0f2cec13db10ca43ba18079e7dc5b6398f0d714224d0fed6ac46a0e48b1e8b2",
+  "digest": "7669dc12a0288d0c70a51469663d0c05032456358926d7dc8e9867296d0bb726",
   "none": [
    "# The AST-only image check (docs/design/IMAGE-CHECK.md section 6;",
    "# docs/LVCC-COMPILE.md, *Checking an image of frozen units*): lean-cc",
@@ -2021,7 +2021,7 @@
   ]
  },
  "tests/link-image.sh": {
-  "digest": "01734ff057a51bde36c37bfc8fb540e4fa9d0c8a23a4a9e0592a6e5f2871595a",
+  "digest": "3059d4db8164a6be2a937b05f99a914462e6550eb041906501874c3089bdcbdc",
   "none": [
    "# The linked-image check end to end (PLAN.md, *Testing*, item 6):",
    "# registered units (VerifiedCC/Target/ImageUnits.lean) printed by",
@@ -2250,7 +2250,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "07fa7ddabb2e48dfb5048e8f3b6a4cea2934f4dcfd8caa7a675888f1516f9dbc",
+  "digest": "69d378eaf7c5c285fe4b76bfbf7618a043ba083a7771fd23c205debe63686124",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2757,7 +2757,7 @@
    "\"$cc\" -Wl,-z,lazy -Wl,--dependency-file=\"$r11/pie.d\" \"$fx/a.c\" \"$fx/b.c\" -o \"$r11/pie\" 2>\"$r11/err\" \\\n&& grep -q \"the linked-image check was not run: -z lazy\" \"$r11/err\" && grep -q \"^$r11/pie:\" \"$r11/pie.d\" \\\n&& check_run \"delivery: an unchecked -z lazy link with -Wl,--dependency-file links (not staged), with its note\" \"$r11/pie\" \\\n|| fail \"delivery: -z lazy with --dependency-file: $(head -3 \"$r11/err\")\"",
    "\"$cc\" -fvcc-require-image-check -Wl,-z,lazy -Wl,--dependency-file=\"$r11/pie2.d\" \"$fx/a.c\" \"$fx/b.c\" -o \"$r11/pie2\" 2>\"$r11/err\" \\\n&& fail \"delivery: -fvcc-require-image-check must still refuse the -z lazy link\" \\\n|| { grep -q \"fvcc-require-image-check: -z lazy\" \"$r11/err\" && [ ! -e \"$r11/pie2\" ] && [ ! -e \"$r11/pie2.d\" ] \\\n&& pass \"delivery: -fvcc-require-image-check refuses the unchecked -z lazy link before anything runs\" \\\n|| fail \"delivery: -fvcc-require-image-check -z lazy --dependency-file: $(head -3 \"$r11/err\")\"; }",
    "\"$cc\" -nostdlib -fvcc-require-image-check \"$fx/a.c\" \"$fx/b.c\" \"$out/putchar.o\" -o \"$r11/free\" 2>\"$r11/err\" \\\n&& \"$cc\" --check-image=\"$r11/free\" --c-unit=\"$fx/a.c\" --c-unit=\"$fx/b.c\" 2>\"$r11/err\" \\\n&& pass \"--check-image --c-unit: the foreign putchar's arity is derived from its prototype (no --foreign)\" \\\n|| fail \"--check-image without --foreign: $(head -3 \"$r11/err\")\"",
-   "\"$cc\" --check-image=\"$r11/free\" --c-unit=\"$fx/a.c\" --c-unit=\"$fx/b.c\" --foreign=putchar:2 2>\"$r11/err\" \\\n&& fail \"--check-image --foreign=putchar:2 must be refused (the prototype has 1)\" \\\n|| { grep -q \"foreign function putchar is declared as putchar:2 (--foreign), but our units' declarations give putchar:1\" \"$r11/err\" \\\n&& pass \"--check-image: an explicit arity disagreeing with the prototype is still refused\" \\\n|| fail \"--check-image --foreign=putchar:2: $(head -3 \"$r11/err\")\"; }",
+   "\"$cc\" --check-image=\"$r11/free\" --c-unit=\"$fx/a.c\" --c-unit=\"$fx/b.c\" --foreign=putchar:2 2>\"$r11/err\" \\\n&& fail \"--check-image --foreign=putchar:2 must be refused (the prototype has 1)\" \\\n|| { grep -q \"foreign function putchar is declared as putchar:2 (--foreign, or one of our units' declarations), but our units' declarations give putchar:1\" \"$r11/err\" \\\n&& pass \"--check-image: an explicit arity disagreeing with the prototype is still refused\" \\\n|| fail \"--check-image --foreign=putchar:2: $(head -3 \"$r11/err\")\"; }",
    "if \"$cc\" --emit-unit=demo > \"$r11/eu.stdout\" && \"$cc\" --emit-unit=demo -o \"$r11/eu.s\" && [ -s \"$r11/eu.s\" ] && cmp -s \"$r11/eu.stdout\" \"$r11/eu.s\" \\\n&& \"$cc\" --emit-c-unit=\"$fx/a.c\" > \"$r11/ecu.stdout\" && \"$cc\" --emit-c-unit=\"$fx/a.c\" -o \"$r11/ecu.s\" && [ -s \"$r11/ecu.s\" ] && cmp -s \"$r11/ecu.stdout\" \"$r11/ecu.s\"; then",
    "if env \"$v=$r11/env.d\" \"$cc\" --check-image=\"$r11/free\" --c-unit=\"$fx/a.c\" --c-unit=\"$fx/b.c\" 2>\"$r11/err\"; then",
    "if env \"$v=$r11/env.d\" \"$cc\" --emit-c-unit=\"$fx/a.c\" -o \"$r11/env.s\" 2>\"$r11/err\"; then",

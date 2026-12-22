@@ -201,7 +201,8 @@ through a type `fty` compatible with `d`'s declared type
 (`C.funCompat d.type fty`) and with `Slice.CallDefOK` (both prototyped,
 `d` a definition whose entry type, `Slice.defType`, is compatible
 with the call's, `Slice.callType`, or `d` a declaration without a
-prototype called with no argument), two separate conditions, with the widths of the signature of its call type
+prototype called with no argument through an `fty` without one and with
+no parameter list), two separate conditions, with the widths of the signature of its call type
 (`Slice.callType fty args`: `fty`'s for a prototyped non-variadic `fty`,
 else its parameters followed by the trailing arguments' types, all of
 them for a type without a prototype), with at most `Slice.maxCallArgs` arguments if
@@ -249,7 +250,8 @@ of a function `d` the unit declares, through a function type `fty`
 compatible with `d`'s declared type (`C.funCompat d.type fty`) and with
 `Slice.CallDefOK` (both prototyped, `d` a definition whose entry type
 is compatible with the call's, or `d` a declaration without a prototype
-called with no argument), two separate conditions, at the signature of
+called with no argument through an `fty` without one and with no
+parameter list), two separate conditions, at the signature of
 `Slice.callType fty args` (for a variadic `fty` or one without a
 prototype, its parameters followed by the trailing arguments' types),
 its trailing arguments' C types aside (`Sig.vaTys`), with

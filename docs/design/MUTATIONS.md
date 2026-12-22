@@ -8158,7 +8158,7 @@ weekly on the hosted runner, never on the merge path).
 | `tc-unproto-variadic-in` | C/Value | funCompatIn: a type without a prototype is compatible with another unit's variadic prototype (the link check admits `int f();` against `int f(int, ...)`) | tests/lean/DriverTests `link_compat_c17` | not measured |
 | `unproto-decl-args` | Frontend/Slice | unprotoCallOk: a call through a declaration without a prototype may pass arguments | tests/lean/IntakeTests `unproto_call_checked` | not measured |
 | `unproto-decl-proto-call` | Frontend/Slice | unprotoCallOk: a declaration without a prototype may be called through a prototype | tests/lean/IntakeTests `unproto_call_checked` | not measured |
-| `unproto-extern-refused` | Frontend/Slice | checkFunction: a definition without a prototype must be static again | tests/lean/IntakeTests `unproto_decl_result_checked` | not measured |
+| `unproto-extern-refused` | Frontend/Slice | checkFunction: a definition without a prototype must be static again (`unprotoDeclOk` kept for declarations only) | tests/lean/IntakeTests `unproto_function_checked` | not measured |
 | `unproto-indirect-msg` | Frontend/Slice | checkUnprotoCall: a call without a prototype through a pointer gets the general message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `unproto-asm-msg` | Frontend/Slice | checkUnprotoCall: a direct call through an `__asm__`-labelled name gets the indirect message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `knr-proto-accepted` | Frontend/Slice | checkFunction: a K&R definition of a function with a prototype is accepted | tests/lean/IntakeTests `unproto_function_checked` | not measured |

@@ -3716,7 +3716,7 @@ rm -f "$r11/pie2" "$r11/pie2.d"
   || fail "--check-image without --foreign: $(head -3 "$r11/err")"
 "$cc" --check-image="$r11/free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" --foreign=putchar:2 2>"$r11/err" \
   && fail "--check-image --foreign=putchar:2 must be refused (the prototype has 1)" \
-  || { grep -q "foreign function putchar is declared as putchar:2 (--foreign), but our units' declarations give putchar:1" "$r11/err" \
+  || { grep -q "foreign function putchar is declared as putchar:2 (--foreign, or one of our units' declarations), but our units' declarations give putchar:1" "$r11/err" \
        && pass "--check-image: an explicit arity disagreeing with the prototype is still refused" \
        || fail "--check-image --foreign=putchar:2: $(head -3 "$r11/err")"; }
 #     An output the file system refuses (/dev/full) is an error, not a
@@ -4136,20 +4136,20 @@ if [ -x "$o/dyn" ]; then
     || fail "accept-libc printf: replay: $(head -3 "$o/replay.err")"
   "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:2 2>"$o/replay2.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused (the prototype has 1 fixed parameter)" \
-    || { grep -q "foreign function printf is declared as printf:2 (--foreign), but our units' declarations give printf:1" "$o/replay2.err" \
+    || { grep -q "foreign function printf is declared as printf:2 (--foreign, or one of our units' declarations), but our units' declarations give printf:1" "$o/replay2.err" \
          && pass "accept-libc printf: the replay refuses printf:2" \
          || fail "accept-libc printf: --foreign=printf:2: $(head -3 "$o/replay2.err")"; }
   for t in fprintf:1:2 snprintf:2:3; do
     fn=${t%%:*}; r=${t#*:}; bad=${r%%:*}; good=${r#*:}
     "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign="$fn:$bad" 2>"$o/replay-$fn.err" \
       && fail "accept-libc printf: --foreign=$fn:$bad must be refused (the prototype has $good)" \
-      || { grep -q "foreign function $fn is declared as $fn:$bad (--foreign), but our units' declarations give $fn:$good" "$o/replay-$fn.err" \
+      || { grep -q "foreign function $fn is declared as $fn:$bad (--foreign, or one of our units' declarations), but our units' declarations give $fn:$good" "$o/replay-$fn.err" \
            && pass "accept-libc printf: the replay refuses $fn:$bad ($good fixed parameters)" \
            || fail "accept-libc printf: --foreign=$fn:$bad: $(head -3 "$o/replay-$fn.err")"; }
   done
   "$cc" --check-image="$o/dyn" --foreign=printf:2 2>"$o/replay3.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused from the image's records too" \
-    || { grep -qF -e "foreign function printf is declared as printf:2 (--foreign), but our units' declarations give printf:1" \
+    || { grep -qF -e "foreign function printf is declared as printf:2 (--foreign, or one of our units' declarations), but our units' declarations give printf:1" \
            -e "foreign function printf is declared with conflicting contracts printf:2 and printf:1" \
            -e "foreign function printf is declared with conflicting contracts printf:1 and printf:2" "$o/replay3.err" \
          && pass "accept-libc printf: the replay from the image's records refuses printf:2" \
@@ -4168,7 +4168,7 @@ if [ -x "$o/dyn" ]; then
         alt2="foreign function printf is declared with conflicting contracts printf:1 and printf:$c"; fi
       "$cc" --check-image="$o/dyn" "$@" --foreign="printf:$c" 2>"$o/replay-f.err" \
         && fail "accept-libc printf: --foreign=printf:$c ($mode) must be refused" \
-        || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign), but our units' declarations give printf:1" \
+        || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign, or one of our units' declarations), but our units' declarations give printf:1" \
                ${alt1:+-e "$alt1"} ${alt2:+-e "$alt2"} "$o/replay-f.err" \
              && pass "accept-libc printf: the replay ($mode) refuses printf:$c" \
              || fail "accept-libc printf: --foreign=printf:$c ($mode): $(head -3 "$o/replay-f.err")"; }

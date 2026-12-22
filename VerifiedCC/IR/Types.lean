@@ -200,12 +200,15 @@ without a prototype, from C's argument check `ArgsOK` and
 `call_sig_old` for a prototyped call from another unit, and from `ArgsOK`
 and `call_sig_noArg` for a call with no argument through `T f();` of
 another unit's definition), so a call C17 accepts as
-compatible passes it: the signature check is never why such a call
-steps to `wrong`. A C17-compatible pair
-the IR would tell apart, such as an unprototyped `int pick();` against
-`int pick(int (*)(void))`, never meets at a defined call: the intake
-admits a call through `int pick();` only with no argument, which C makes
-undefined against that definition (6.5.2.2p6). -/
+compatible passes it, when C has a step for it: the signature check is
+never why such a call steps to `wrong`. Source compatibility alone does
+not fix the number of arguments (6.5.2.2p6): through `int pick();`,
+compatible with another unit's `int pick(int (*)(void))` (6.7.6.3p15),
+the intake admits only a call with no argument, whose empty signature
+differs from the definition's; C has no step for that call (`ArgsOK`)
+and it is undefined. The lowered `int pick();` declaration is a
+result-only prefix (`Lower.declVariadic`), which another unit's
+prototyped call agrees with. -/
 structure Sig where
   params : List Sty
   ret : Option Sty

@@ -29,10 +29,12 @@ by `SimCall.call_reach` and `lc_of_c`), not from `CallDefOK`, and so
 does the agreement of a prototyped call with another unit's old-style
 definition (`C.ArgsOK`, 6.5.2.2p9 and 6.7.6.3p15, against its
 parameters' passed types; `SimCall.lc_of_c`). A call
-reaching the environment is through a prototype: `callTarget` gives
-that an environment block means the declaration has no body, and
+reaching the environment is through a prototype or passes no argument
+through a type without one and with no parameter list: `callTarget`
+gives that an environment block means the declaration has no body, and
 `SimCall.call_reach` combines that with `CallDefOK` to get
-`fty.prototyped = true`.
+`fty.prototyped = true ∨ (fty.prototyped = false ∧ fty.params = [] ∧
+args = #[])`.
 -/
 
 namespace VerifiedCC.Proof.Lower

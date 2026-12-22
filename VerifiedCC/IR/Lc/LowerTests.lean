@@ -1396,6 +1396,16 @@ theorem typed_decl_proto :
       Frontend.Typed.check (declsUnprotoParam "unused")) = (true, true, true, false, true) := by
   decide +kernel
 
+/-- The lowered declaration of a used `int used();` fixes no parameter
+and is variadic (`Lower.declVariadic`: its prefix is empty), where a
+used `int used(void);` has no parameter and is not. -/
+theorem lower_decl_unproto_variadic :
+    (match Lower.unit Target.x86_64_linux (declsUnproto "used"), Lower.unit Target.x86_64_linux declsProg with
+      | .ok u, .ok u' => (u.decls.map fun d => (d.name.name, d.sig.params.isEmpty, d.variadic),
+          u'.decls.map fun d => (d.name.name, d.sig.params.isEmpty, d.variadic))
+      | _, _ => ([], [])) = ([("used", true, true)], [("used", true, false)]) := by
+  decide +kernel
+
 theorem typed_decl_unproto_va :
     (Frontend.Typed.check (declsUnprotoVa "used"), Frontend.Typed.check (declsUnprotoVa "unused")) =
       (false, true) := by

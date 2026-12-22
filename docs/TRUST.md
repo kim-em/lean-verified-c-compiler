@@ -1111,7 +1111,8 @@ nothing of alignments), is now `Bounds`'s (`bounds.align`). The parts
 (issue #28): `WellTyped ∧ InSlice → Typed`
 (`Proof.WellTyped.typed_of`). The conjuncts of `Typed` about the unit as
 a whole (`typed_of_funcs`: distinct symbols, positive sizes of the
-objects it defines or uses, the prototypes and slice signatures of the
+objects it defines or uses, the prototypes, or for `T f();` the absence
+of a parameter list and an ellipsis, and slice signatures of the
 declarations it uses) come from `WellTyped` and `InSlice`; the facts of
 each function definition (`Typed.func`, `func_of`) from its
 `FunctionBodyWT` and the slice's checks of it: the objects' types, sizes

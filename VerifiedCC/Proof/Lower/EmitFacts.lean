@@ -125,7 +125,8 @@ of that symbol), used by the unit's definitions (`S`), through a type
 `fty` compatible with `d`'s declared type (`C.funCompat d.type fty`) and
 with `Slice.CallDefOK` (both prototyped, `d` a definition whose entry
 type, `Slice.defType`, is compatible with the call's, or `d` a
-declaration without a prototype called with no argument), two separate
+declaration without a prototype called with no argument through an
+`fty` without one and with no parameter list), two separate
 conditions, at the signature of the type
 it passes its arguments `args` as (`Slice.callType`: `fty`'s, or for a
 variadic `fty` or one without a prototype, extended by the trailing

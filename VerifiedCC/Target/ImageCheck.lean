@@ -606,7 +606,7 @@ instance : ToString Problem where
       s!"a {if f then "foreign" else "compiled"} piece of the program starts at address 0 (ending at {Elf.hex hi}): " ++
         "the loader maps nothing there"
     | .arity n d p =>
-      s!"foreign function {n} is declared as {n}:{d.sig} (--foreign), but our units' declarations give {n}:{p.sig}"
+      s!"foreign function {n} is declared as {n}:{d.sig} (--foreign, or one of our units' declarations), but our units' declarations give {n}:{p.sig}"
     | .sseArity n k =>
       s!"foreign function {n} is declared with {k} SSE arguments (--foreign), more than the {maxSse} registers %xmm0-%xmm7"
     | .commonNoMap => "our units contribute a common symbol, and the check has no link map (--link-map): the link's resolution of it cannot be established"
@@ -2584,10 +2584,12 @@ def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunTy
 /-- The foreign functions linked C units declare with a prototype, or
 without one and with no parameter list (`T f();`, which the intake
 admits only called with no arguments, `Slice.unprotoDeclOk`,
-`Slice.unprotoCallOk`: its contract has no parameter, as its calls pass
-none), with external linkage and no unit defining them, each
-declaration counted only when its own unit uses the symbol (as
-`Open.extNamesOf`), with their prototypes' contracts (`protoOf`; of a
+`Slice.unprotoCallOk`), with external linkage and no unit defining
+them, each declaration counted only when its own unit uses the symbol
+(as `Open.extNamesOf`). A contract comes from a prototype (`protoOf`),
+or, for `T f();`, which says nothing of the parameters (C17 6.7.6.3p14),
+from the admitted call form: arity zero, as its calls pass no argument,
+with its result's class (`protoOf` of the empty list). Of a
 variadic one, `printf`, its fixed parameters' (those the prototype specifies): a call passes them and
 its trailing arguments, `Slice.callType`; the open semantics' event is
 the machine state at the call, which `Abi.AbiMatch` relates to the
