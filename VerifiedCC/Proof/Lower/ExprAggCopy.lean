@@ -164,16 +164,17 @@ theorem not_aggSrcOverlap_read {f : C.Footprint} {bs : C.BlockId} {os : Nat} {bd
 
 /-! ### The head -/
 
-/-- A node of `NodeOK` that is not of `NodeInSlice`, a call or
-`__builtin_trap()` is a structure or union node (`AggOK`). -/
+/-- A node of `NodeOK` that is not of `NodeInSlice`, a call,
+`__builtin_trap()` or a volatile access (`VolOK`) is a structure or union node (`AggOK`). -/
 theorem aggOK_of_noSlice {T : Target} {cs : Array Composite} {nd : ExprNode} {ty : QualType} (h : NodeOK T cs nd ty)
     (hn : ¬ C.NodeInSlice T nd ty) (hc : ∀ f args fty gen, nd ≠ .call f args fty gen)
-    (ht : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe) : AggOK T cs nd ty := by
-  rcases h with h | ⟨f, args, fty, gen, rfl, -⟩ | ⟨nm, fe, rfl⟩ | h
+    (ht : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe) (hv : ¬ VolOK T nd ty) : AggOK T cs nd ty := by
+  rcases h with h | ⟨f, args, fty, gen, rfl, -⟩ | ⟨nm, fe, rfl⟩ | h | h
   · exact absurd h hn
   · exact absurd rfl (hc f args fty gen)
   · exact absurd rfl (ht nm fe)
   · exact h
+  · exact absurd h hv
 
 theorem accessOf_comp {T : Target} {q : QualType} {k : Nat} (h : q.ty = .composite k) : C.accessOf T q = none := by
   simp [C.accessOf, C.chunkOf, h]
@@ -321,10 +322,10 @@ theorem copy_aggSteps {fl : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : Q
       rw [hk] at hk'; cases hk'; exact he'
   have hagl : AggOK L.target (L.comps a.unit) (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty :=
     aggOK_of_noSlice (gr_op hg).1 (fun h => by simp [C.NodeInSlice, accessOf_comp hk] at h)
-      (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+      (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) (fun h => by simp [VolOK, accessOf_comp hk] at h)
   have hage : AggOK L.target (L.comps a.unit) (.conv .lvalue e cf fe rp) rty :=
     aggOK_of_noSlice (gr_op hgc).1 (fun h => by simp [C.NodeInSlice, accessOf_comp hek] at h)
-      (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+      (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) (fun h => by simp [VolOK, accessOf_comp hek] at h)
   have hok : Slice.copyOk (L.comps a.unit) k = true := by rw [henv.comps]; exact hz.1
   obtain ⟨n₀, -, hn₀, h0, -, -, -, hpad, -⟩ := copyOk_facts hok hk hagl.2.2.1
   have hsz : C.objSize L.target (L.comps a.unit) (.composite k) = some sz := by

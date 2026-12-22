@@ -436,11 +436,7 @@ theorem funBlocks_step
   | breakS => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
   | continueS => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
   | exprStep _ _ hr => cases hm'; exact funBlocks_red hr (hp _ rfl)
-  | vol _ hpl hv =>
-    -- No volatile access in the slice (`GR.not_volStep`).
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
-    · have := (Progress.SEPre.ok hse).plug hpl; cases hv <;> cases this
+  | vol _ _ hv => cases hm'; exact funBlocks_volStep hv (hp _ rfl)
   | volRMW _ hpl hv =>
     -- Nor a volatile read-modify-write (`GR.not_volRMW`).
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv

@@ -125,10 +125,7 @@ theorem memGrow_step (hV : ObjsNoVol ps)
   | breakS => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
   | continueS => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
   | exprStep _ _ hr => cases hm'; exact kp rfl (TyKeep.red hr)
-  | vol _ hpl hv =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
-    · exact ((sePre_pos hp hpl).no_vol hv).elim
+  | vol _ _ hv => cases hm'; exact kp rfl (TyKeep.volStep hv)
   | volRMW _ hpl hv =>
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim

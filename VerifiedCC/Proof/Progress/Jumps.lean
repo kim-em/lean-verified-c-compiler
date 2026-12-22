@@ -371,9 +371,7 @@ theorem JInv.step_gr (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : 
   | switchEnterUB | switchUB => trivial
   | exprStep => exact hj
   | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB => trivial
-  | vol _ hp hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hs
-    exact ((plug_GR hp he).1.not_volStep hv).elim
+  | vol => exact ⟨hj.1, hj.2.1, JF.recordEv hj.2.2 _⟩
   | volUB => trivial
   | volRMW _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs

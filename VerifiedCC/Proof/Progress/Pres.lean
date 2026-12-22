@@ -788,9 +788,20 @@ theorem SInvGR.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     rcases hl with hl | hl
     · exact .inl hl
     · exact .inr (plugRed_notLv hp hl (red_notLv hred))
-  | vol _ hp hv =>
-    obtain ⟨-, -, -, -, -, he, -⟩ := hs
-    exact ((plug_GR hp he).1.not_volStep hv).elim
+  | @vol _ _ _ _ _ _ _ _ _ _ ev _ hp hv =>
+    -- A volatile load or assignment (`VolOK`): its value, the memory
+    -- kept (`volStep_pres`), the event recorded in the frames.
+    obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
+    obtain ⟨hm', hkp⟩ := (hm.recordEv ev).pres (volStep_pres hv)
+    obtain ⟨-, hr'⟩ := plug_GR hp he
+    have hnl := volStep_not_isLv hv
+    obtain ⟨v, fp, rfl⟩ := volStep_val hv
+    have h₁ := hp.holes
+    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, .inl (hr' .val (fun h => (hnl h).elim) fun _ => trivial),
+      by simp [RExpr.holes] at h₁; omega, ?_, hc, hk⟩
+    rcases hl with hl | hl
+    · exact .inl hl
+    · exact .inr (plug_notLv hp hl fun _ => trivial)
   | volUB => trivial
   | volRMW _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs

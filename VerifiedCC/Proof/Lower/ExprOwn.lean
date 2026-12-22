@@ -55,8 +55,9 @@ theorem HeadOKAt.instr {fl : Bool} {k : C.RExpr} {n n' : Nat} {i : Instr} {r : O
 
 theorem nis_of_gr {nd ty ks} (hg : GR L a (.op nd ty ks)) (hnc : ∀ f args fty gen, nd ≠ .call f args fty gen)
     (htr : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe)
-    (hag : ¬ AggOK L.target (L.comps a.unit) nd ty := by simp [AggOK]) : C.NodeInSlice L.target nd ty :=
-  nodeOK_slice (gr_op hg).1 hnc htr hag
+    (hag : ¬ AggOK L.target (L.comps a.unit) nd ty := by simp [AggOK])
+    (hvo : ¬ VolOK L.target nd ty := by simp [VolOK]) : C.NodeInSlice L.target nd ty :=
+  nodeOK_slice (gr_op hg).1 hnc htr hag hvo
 
 theorem rb_temp {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp ⟨x⟩⟩) :=
   fun _ hv => by cases hv; exact ReadsBelow.temp h
@@ -194,7 +195,7 @@ theorem head_convInt {fl cf fe : Bool} {rp} {ck e ty k n w s v n₁ w' s'} (hT :
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
   have hnl : ck ≠ .lvalue := by rcases hck with rfl | rfl | rfl | rfl | rfl <;> decide
-  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) (not_aggOK_conv hnl)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) (not_aggOK_conv hnl) (not_volOK_conv hnl)
   have hs := styOf?_unflag hs (fun _ h => by cases h)
   obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs
   rw [hk₂] at hs
@@ -459,8 +460,9 @@ theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀)
     · simp only [Typed.node', Bool.and_eq_true, Typed.isScalar, Typed.tyOf] at hty
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hty.1.2
       exact styOf?_noComp (styOf?_slice hτ)
+  -- vol := false: generalised by c-2a-iii-2c
   obtain ⟨hv, hacc⟩ := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
-    (fun ⟨_, _, ⟨c, hc⟩, _⟩ => hne c hc)
+    (fun ⟨_, _, ⟨c, hc⟩, _⟩ => hne c hc) (tr_not_volOK ht fun _ _ _ _ _ => styOf?_noComp hs)
   rw [hT] at hs hal
   have hfin : ∃ c, C.accessOf L.target e.ty = some (c, al) ∧ ChunkR c t := by
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) hna with ⟨-, -, hty⟩ | hty
@@ -500,8 +502,9 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
   have hcl := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcr := MRAt.catchUp (m := m) hA hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have bl := MLAt.bounds hl; have br := MRAt.bounds hr
+  -- vol := false: generalised by c-2a-iii-2c
   obtain ⟨hv, hacc⟩ := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
-    (fun ⟨⟨c, hc⟩, _⟩ => styOf?_noComp hs c hc)
+    (fun ⟨⟨c, hc⟩, _⟩ => styOf?_noComp hs c hc) (tr_not_volOK ht)
   have hnc := styOf?_noComp hs
   rw [hT] at hs hal
   have hfin : ∃ c, C.accessOf L.target lv.ty = some (c, al) ∧ ChunkR c t := by

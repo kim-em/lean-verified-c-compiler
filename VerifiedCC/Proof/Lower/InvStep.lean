@@ -133,6 +133,18 @@ theorem objPos_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {
   cases h with
   | mk _ _ h₁ h₂ h₃ => exact objPos_vaPtrField h₃ (objPos_vaPtrField h₂ (objPos_decode h₁ (objPos_commit hp _ _)))
 
+/-- A volatile load or assignment (`VolStep`) keeps live objects of
+positive size. -/
+theorem objPos_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m')
+    (hp : ObjPos m) : ObjPos m' := by
+  have hab : ∀ {T t v m₁ m₂ av}, VolAbi T m₁ t v m₂ av → ObjPos m₁ → ObjPos m₂ := fun ha hp => by
+    cases ha with
+    | ptr _ hr _ => exact objPos_revealPtr hr hp
+    | _ => exact hp
+  cases h with
+  | load _ _ hl _ hr ha => exact hab ha (objPos_reveal hr (objPos_loadV hl hp))
+  | store _ _ _ hs _ hr ha => exact hab ha (objPos_reveal hr (objPos_store hs hp))
+
 /-- **The redex steps** keep live objects of positive size. -/
 theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : ObjPos m) : ObjPos m' := by
   induction h with
@@ -264,11 +276,7 @@ theorem objPos_step (hO : ObjsPos ps)
   | breakS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | continueS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | exprStep _ _ hr => cases hm'; exact objPos_red hr (hp _ rfl)
-  | vol _ hpl hv =>
-    -- No volatile access in the slice (`GR.not_volStep`).
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
-    · exact ((sePre_pos hp hpl).no_vol hv).elim
+  | vol _ _ hv => cases hm'; exact objPos_volStep hv (hp _ rfl)
   | volRMW _ hpl hv =>
     -- Nor a volatile read-modify-write (`GR.not_volRMW`).
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv

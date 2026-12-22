@@ -506,10 +506,15 @@ theorem ge_node_vol {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf 
 
 theorem nodeOK_slice {T : Target} {cs : Array Ast.Composite} {n ty} (h : NodeOK T cs n ty)
     (hn : ∀ f args fty gen, n ≠ .call f args fty gen) (ht : ∀ nm fe, n ≠ .builtin .trap ⟨[]⟩ nm fe)
-    (hag : ¬ AggOK T cs n ty := by simp [AggOK]) :
+    (hag : ¬ AggOK T cs n ty := by simp [AggOK]) (hvo : ¬ VolOK T n ty := by simp [VolOK]) :
     C.NodeInSlice T n ty :=
   h.resolve_right fun h' => h'.elim (fun ⟨f, args, fty, g, he, _⟩ => hn f args fty g he) fun h' =>
-    h'.elim (fun ⟨nm, fe, he⟩ => ht nm fe he) hag
+    h'.elim (fun ⟨nm, fe, he⟩ => ht nm fe he) fun h' => h'.elim hag hvo
+
+/-- Only an lvalue conversion or an assignment is a volatile access
+(`VolOK`). -/
+theorem not_volOK_conv {T : Target} {ck e cf fe rp ty} (h : ck ≠ .lvalue) : ¬ VolOK T (.conv ck e cf fe rp) ty := by
+  cases ck <;> simp_all [VolOK]
 
 /-- Only an lvalue conversion or an assignment is a structure or union
 node (`AggOK`). -/
@@ -714,6 +719,7 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     have hn' := nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
       (not_aggOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
+      (not_volOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
     have hs := styOf?_unflag hs (fun _ h => by cases h)
     obtain rfl := convPtr_cast hck hn' hs
     exact unfold_cu hk (cu_castPtr hn' (ptr_of_styOf hs) (LowRAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
@@ -765,7 +771,7 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
     · have hk : C.kidsOf (.conv k (.mk (.intConst v) ity ic il) cf fe []) = some [.mk (.intConst v) ity ic il] := rfl
       obtain ⟨hn, -, -⟩ := ge_node hg hk
       refine unfold_cu hk (CU.node1 (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
-          (not_aggOK_conv (by rcases hkk with rfl | rfl <;> simp)))
+          (not_aggOK_conv (by rcases hkk with rfl | rfl <;> simp)) (not_volOK_conv (by rcases hkk with rfl | rfl <;> simp)))
         (.inl ⟨_, _, .single (RStep.red C.Red.intConst), hvr⟩) fun w fp r' m' hw hr => ?_)
       obtain rfl : w = .int v := Option.some.inj (hw.1.symm.trans hvr.1)
       obtain ⟨t, qs, wr, rfl, -, hct⟩ := slice_ty hsl
@@ -883,6 +889,7 @@ theorem MRAt.catchUp (hA : AtomR X G L a) :
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
     have hn' := nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
       (not_aggOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
+      (not_volOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
     have hs := styOf?_unflag hs (fun _ h => by cases h)
     obtain rfl := convPtr_cast hck hn' hs
     exact cu_castPtr hn' (ptr_of_styOf hs) (MRAt.catchUp hA h hc hg' ht')

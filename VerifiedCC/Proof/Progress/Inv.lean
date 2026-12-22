@@ -22,10 +22,10 @@ first slice (`SInv`), from which `C.progress` follows:
   expression whose value is used, not discarded, is not a designator
   (`NotLv`); the operands of a volatile access (`VolOK`) evaluate to a
   designator and, for an assignment, a value (`VolKids`: `IsLv`,
-  `NotLv`), the shape `VolStep` and `Step.volUB` ask. `NodeOK` does not
-  admit volatile accesses yet (iii-2b), so that premise constrains no
-  reachable state until then; its preservation (`red_isLv`,
-  `plug_GR`) is proved for any volatile access;
+  `NotLv`), the shape `VolStep` and `Step.volUB` ask; `NodeOK` admits
+  volatile scalar loads and assignments (`VolOK`), whose steps are
+  `Step.vol` and `Step.volUB`, but not volatile read-modify-writes
+  (iii-2b-1);
 * **statements** (`GoodS`), **continuations** (`GoodK`) and **expression
   contexts** (`GoodC`): the typing facts of `Typed`, scoping (`scS`)
   with the names in scope `B`, block names fresh for `B`, and the globals
@@ -86,6 +86,25 @@ theorem aggOK_in {T : Target} {cs : Array Composite} {n : ExprNode} {ty : QualTy
   · exact ⟨h.1, h.2.1, .inl h.2.2⟩
   · exact h.elim
 
+/-- A volatile access of a scalar: the lvalue conversion of a
+volatile-qualified lvalue, or a simple assignment to one, of the
+lvalue's type, at a type with an access (`accessOf`) that is not complex
+(`VolRedex`). -/
+def VolOK (T : Target) : ExprNode → QualType → Prop
+  | .conv .lvalue e _ _ _, ty =>
+      e.ty.quals.volatile = true ∧ ty.ty = e.ty.ty ∧ (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
+  | .assign l _, ty =>
+      l.ty.quals.volatile = true ∧ ty.ty = l.ty.ty ∧ (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
+  | _, _ => False
+
+theorem volOK_cases {T : Target} {n : ExprNode} {ty : QualType} (h : VolOK T n ty) :
+    (∃ e cf fe rp, n = .conv .lvalue e cf fe rp) ∨ ∃ l r, n = .assign l r := by
+  unfold VolOK at h
+  split at h
+  · exact .inl ⟨_, _, _, _, rfl⟩
+  · exact .inr ⟨_, _, rfl⟩
+  · exact h.elim
+
 /-- A node the semantics has a rule for, or undefinedness for: one of the
 slice (`NodeInSlice`, whose redexes are then `RedInSlice`), a call with
 no argument or result of a type without an ABI value (`noAbiTy`: a
@@ -93,14 +112,16 @@ complex type, or a floating one of no ABI format; whose rules are
 `CallStep` and `Step.callUB`, `FltCallOut` being out of the domain)
 and with a `va_list` class and chunk for each argument (`vaClass`,
 `chunkOf`: so a call to a variadic definition is not `VaCallOut` for its
-trailing arguments' types), `__builtin_trap()` (`Step.trap`), or a structure or union node of the
-unit's table `cs` (`AggOK`, `Step.exprAggUB`). -/
+trailing arguments' types), `__builtin_trap()` (`Step.trap`), a structure or union node of the
+unit's table `cs` (`AggOK`, `Step.exprAggUB`), or a volatile scalar load
+or assignment (`VolOK`, `Step.vol` and `Step.volUB`, once its operands
+have the shape `VolKids` keeps). -/
 def NodeOK (T : Target) (cs : Array Composite) (n : ExprNode) (ty : QualType) : Prop :=
   NodeInSlice T n ty ∨
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
       ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T x.ty.ty).isSome) ∨
-    (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs n ty
+    (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs n ty ∨ VolOK T n ty
 
 /-- The operands a sequenced operator may evaluate after its first: for
 pointer arithmetic on a pointer to a variable length array, the element
@@ -147,25 +168,6 @@ shape has no rule. `GE` and `GR` therefore ask of a volatile access
 (`VolOK`) that its lvalue operand evaluates only to a designator
 (`IsLv`) and an assignment's right operand never to one (`NotLv`):
 `VolKids`. -/
-
-/-- A volatile access of a scalar: the lvalue conversion of a
-volatile-qualified lvalue, or a simple assignment to one, of the
-lvalue's type, at a type with an access (`accessOf`) that is not complex
-(`VolRedex`). -/
-def VolOK (T : Target) : ExprNode → QualType → Prop
-  | .conv .lvalue e _ _ _, ty =>
-      e.ty.quals.volatile = true ∧ ty.ty = e.ty.ty ∧ (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
-  | .assign l _, ty =>
-      l.ty.quals.volatile = true ∧ ty.ty = l.ty.ty ∧ (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
-  | _, _ => False
-
-theorem volOK_cases {T : Target} {n : ExprNode} {ty : QualType} (h : VolOK T n ty) :
-    (∃ e cf fe rp, n = .conv .lvalue e cf fe rp) ∨ ∃ l r, n = .assign l r := by
-  unfold VolOK at h
-  split at h
-  · exact .inl ⟨_, _, _, _, rfl⟩
-  · exact .inr ⟨_, _, rfl⟩
-  · exact h.elim
 
 /-- A source expression that evaluates only to a designator, or goes
 wrong: a variable, a string literal, an indirection, or a member or
@@ -235,23 +237,14 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
   | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
       (∀ e ∈ seqRest n, GE L a e) → (VolOK L.target n ty → VolKids n (es.map .src)) → GE L a (.mk n ty cat loc)
 
-/-- No node of `NodeOK` is a volatile access (`VolOK`), until iii-2b
-admits them (and removes this lemma): the static facts (`Static.lean`)
-build `GE.node` at `NodeOK` nodes with it. -/
-theorem nodeOK_not_volOK {T : Target} {cs : Array Composite} {n : ExprNode} {ty : QualType} (hn : NodeOK T cs n ty) :
-    ¬ VolOK T n ty := by
-  intro hv
-  have hvol := hv
-  rcases volOK_cases hv with ⟨e, cf, fe, rp, rfl⟩ | ⟨l, r, rfl⟩ <;>
-    rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩ | hn <;>
-    simp_all [VolOK, NodeInSlice, AggOK]
-
-/-- `GE.node` at a node of `NodeOK`, not a volatile access
-(`nodeOK_not_volOK`). -/
+/-- `GE.node` at a node that is not a volatile access (`VolOK` is
+`False` there, by its definition), or with the operand shape `hv` of
+one, which the static facts (`Static.lean`) take from the typing. -/
 theorem GE.node' {L : Linked} {a : Act} {n ty cat loc es} (hk : kidsOf n = some es)
-    (hn : NodeOK L.target (L.comps a.unit) n ty) (hes : ∀ e ∈ es, GE L a e) (hseq : ∀ e ∈ seqRest n, GE L a e) :
+    (hn : NodeOK L.target (L.comps a.unit) n ty) (hes : ∀ e ∈ es, GE L a e) (hseq : ∀ e ∈ seqRest n, GE L a e)
+    (hv : VolOK L.target n ty → VolKids n (es.map .src) := by intro hv; simp [VolOK] at hv) :
     GE L a (.mk n ty cat loc) :=
-  .node hk hn hes hseq fun hv => (nodeOK_not_volOK hn hv).elim
+  .node hk hn hes hseq hv
 
 /-- A runtime expression every part of which has a rule. -/
 inductive GR (L : Linked) (a : Act) : RExpr → Prop

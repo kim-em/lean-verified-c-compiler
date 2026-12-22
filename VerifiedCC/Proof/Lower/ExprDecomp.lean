@@ -1129,6 +1129,48 @@ theorem LowArgs.toM {fl : Bool} {ρ' : Cfg.Temps} {m' : C.Mem} :
 theorem all_src (es : List Ast.Expr) : ∀ k ∈ es.map C.RExpr.src, IsSrc k := fun k hk => by
   obtain ⟨e, -, rfl⟩ := List.mem_map.1 hk; exact ⟨e, rfl⟩
 
+/-- At `vol := false`, a typed source expression is not a volatile load
+(`typed_not_volNode`), a designator or a callee (whose nodes are not
+lvalue conversions), or a structure's right operand (its type is not a
+value's, `hc`). The pin of `LowRAt.decomp`'s `vload` arm, which iii-2c
+replaces by the `OwnAt.vload` head. -/
+-- vol := false: generalised by c-2a-iii-2c
+theorem srcT_not_vload {Y : Typed.Ctx} {fl : Bool} {e : Ast.Expr} {cf fe rp ty c l}
+    (ht : SrcTAt Y fl false (.mk (.conv .lvalue e cf fe rp) ty c l)) (hc : ∀ k, ty.ty ≠ .composite k)
+    (hv : e.ty.quals.volatile = true) : False := by
+  rcases ht with ht | ht | ht | ⟨_, _, _, _, _, _, _, k, he, hk, -⟩
+  · exact typed_not_volNode ht hv
+  · cases fl <;> simp [Typed.lvalue] at ht
+  · simp [Typed.callee] at ht
+  · simp only [Ast.Expr.mk.injEq] at he
+    exact hc k (he.2.1 ▸ hk)
+
+/-- The same for a volatile assignment: the pin of `LowRAt.decomp`'s
+`vassign` arm, which iii-2c replaces by the `OwnAt.vstore` head. -/
+-- vol := false: generalised by c-2a-iii-2c
+theorem srcT_not_vassign {Y : Typed.Ctx} {fl : Bool} {lv rv : Ast.Expr} {ty c l}
+    (ht : SrcTAt Y fl false (.mk (.assign lv rv) ty c l)) (hv : lv.ty.quals.volatile = true) : False := by
+  rcases ht with ht | ht | ht | ⟨_, _, _, _, _, _, _, _, he, -⟩
+  · exact typed_not_volNode ht hv
+  · cases fl <;> simp [Typed.lvalue] at ht
+  · simp [Typed.callee] at ht
+  · simp at he
+
+/-- At `vol := false`, a typed node is not a volatile load or
+assignment (`VolOK`): the pin of the ordinary load and store heads, which
+iii-2c replaces by the `OwnAt.vload`/`vstore` heads. -/
+-- vol := false: generalised by c-2a-iii-2c
+theorem tr_not_volOK {T : Target} {Y : Typed.Ctx} {fl : Bool} {nd ty ks} (ht : TRAt Y fl false (.op nd ty ks))
+    (hc : ∀ e cf fe rp, nd = .conv .lvalue e cf fe rp → ∀ k, ty.ty ≠ .composite k := by
+      intro _ _ _ _ h; cases h) : ¬ VolOK T nd ty := by
+  intro hv
+  cases ht with
+  | op hst _ =>
+    obtain ⟨c, l, hst⟩ := hst
+    rcases volOK_cases hv with ⟨e, cf, fe, rp, rfl⟩ | ⟨lv, rv, rfl⟩
+    · exact srcT_not_vload hst (hc _ _ _ _ rfl) hv.1
+    · exact srcT_not_vassign hst hv.1
+
 /-! ### Source operands -/
 
 section
@@ -1144,10 +1186,13 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
     DecompAt L a X G Y ρ m fl (.src e) n code (MRPAt X G fl n r n')
   | _, _, _, _, _, _, .intConst _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .sizeofType _, hc, _, _ | _, _, _, _, _, _, .alignofType _, hc, _, _ => absurd rfl hc
-  | _, _, _, _, _, _, .vload _ _ _ hw _, _, hg, _ | _, _, _, _, _, _, .vassign _ _ _ _ hw _, _, hg, _
+  -- vol := false: generalised by c-2a-iii-2c
+  | _, _, _, _, _, _, .vload _ hs _ hw _, _, _, ht => (srcT_not_vload ht (styOf?_noComp hs) hw).elim
+  -- vol := false: generalised by c-2a-iii-2c
+  | _, _, _, _, _, _, .vassign _ _ _ _ hw _, _, _, ht => (srcT_not_vassign ht hw).elim
   | _, _, _, _, _, _, .vcompound _ _ _ _ _ _ _ hw, _, hg, _ | _, _, _, _, _, _, .vptrCompound _ _ _ _ hw _, _, hg, _
   | _, _, _, _, _, _, .vincDec _ _ _ _ _ hw, _, hg, _ | _, _, _, _, _, _, .vptrIncDec _ _ hw _, _, hg, _ =>
-    (ge_not_volNode hg hw).elim
+    (ge_not_volRMWNode hg hw).elim
   | _, _, _, _, _, _, .load hl hs hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_load (.src hl) hs hal (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .arrayDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>

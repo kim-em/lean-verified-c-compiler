@@ -527,6 +527,7 @@ theorem head_fltConv {cf fe : Bool} {rp} {ck e ty k n v n₁ t st}
   have hb := MRAt.bounds h
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     (not_aggOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> decide))
+    (not_volOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> decide))
   have hs' : styOf? L.target ty.ty true = some t := by rw [hA.LT, ← hA.T]; exact hs
   cases hst with
   | itof =>

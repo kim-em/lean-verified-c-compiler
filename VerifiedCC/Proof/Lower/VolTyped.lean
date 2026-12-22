@@ -13,9 +13,9 @@ volatile-qualified lvalue a volatile access (`LowRAt.vload`, `vassign`,
 `vcompound`, `vptrCompound`, `vincDec`, `vptrIncDec`). `Typed` types
 every value through `Slice.QualType.slice?` or `Slice.QualType.flt?`,
 whose qualifiers (`Slice.sliceQuals`) are never `volatile`, so a typed
-expression has none of those nodes (`typed_not_volNode`): the proofs
-that take `Typed` dismiss those constructors with it until `Typed`
-admits volatile lvalues behind a flag (c-2a-iii's PR iii-0).
+expression has none of those nodes at `vol := false`
+(`typed_not_volNode`). `GE` has no volatile read-modify-write
+(`ge_not_volRMWNode`) until iii-2b-1.
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -136,21 +136,32 @@ theorem typed_not_volNode {Y : Typed.Ctx} {fl : Bool} {n : ExprNode} {ty : QualT
     · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte] at h; exact hn h
   | _ => simp only [VolNode] at hv
 
-/-- **Nor does an expression every part of which has a rule** (`GE`:
-`C.NodeInSlice` and `AggOK` ask a non-volatile lvalue of each). -/
-theorem ge_not_volNode {L : C.Linked} {a : C.Act} {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos}
-    (h : Progress.GE L a (.mk n ty c l)) (hv : VolNode n) : False := by
+/-- A node that reads and writes an object through a volatile lvalue: its
+compound assignment or `++`/`--` (`C.VolRMW`). -/
+def VolRMWNode : ExprNode → Prop
+  | .compoundAssign _ _ l .. | .incDec _ _ l .. | .ptrCompoundAssign l .. | .ptrIncDec _ _ l _ =>
+      l.ty.quals.volatile = true
+  | _ => False
+
+/-- **Nor is a volatile read-modify-write a node of an expression every
+part of which has a rule** (`GE`: `C.NodeInSlice` asks a non-volatile
+lvalue of each, and `NodeOK`'s `VolOK` is a load or an assignment). A
+volatile load or assignment is one (iii-2b); a read-modify-write is
+admitted by iii-2b-1. -/
+theorem ge_not_volRMWNode {L : C.Linked} {a : C.Act} {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos}
+    (h : Progress.GE L a (.mk n ty c l)) (hv : VolRMWNode n) : False := by
   cases h with
   | node _ hn _ _ =>
-    unfold VolNode at hv
+    unfold VolRMWNode at hv
     split at hv
     all_goals first
       | exact hv.elim
-      | rcases hn with hn | ⟨_, _, _, _, h, -⟩ | ⟨_, _, h⟩ | hn
+      | rcases hn with hn | ⟨_, _, _, _, h, -⟩ | ⟨_, _, h⟩ | hn | hn
         · simp only [C.NodeInSlice, hv] at hn; exact Bool.noConfusion hn.1
         · cases h
         · cases h
         · simp [Progress.AggOK, hv] at hn
-  | _ => simp [VolNode] at hv
+        · simp [Progress.VolOK] at hn
+  | _ => simp [VolRMWNode] at hv
 
 end VerifiedCC.Proof.Lower
