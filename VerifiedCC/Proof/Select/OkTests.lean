@@ -243,7 +243,7 @@ theorem dyn_forms_not_progOk :
       ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [{ id := 1 }] }] ∧
       Bridge.StaticFn ptrAddDynOnly ∧ Bridge.StaticFn ptrDiffDynOnly := by
   refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_, ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.flatRefused, IR.Instr.isVa, dynAllocOnly, allocaOnly,
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.isVa, dynAllocOnly, allocaOnly,
       ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1, ret7]
 
 /-! ### The selection boundary's inexact negative distance
@@ -275,7 +275,7 @@ def selAct (p q : BitVec 64) : Mx.Act :=
 `Mx` machine; its result read from `t3`'s register. -/
 def selDiff (p q : BitVec 64) : Option (BitVec 64) :=
   match Mx.execs [] selFL (fun _ => false) (selAct p q) (fun _ => some 0)
-      (selInstr [] (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) 10).1 with
+      (selInstr [] none (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) 10).1 with
   | .ok (ρ, _) => some (ρ (tempReg (⟨3⟩ : Temp .offset)))
   | _ => none
 
@@ -315,27 +315,28 @@ theorem atomic_not_progOk :
       ¬ Bridge.ProgOk [unitOf armwOnly] ∧ ¬ Bridge.ProgOk [unitOf afenceOnly] ∧
       Bridge.StaticFn plainLoadOnly := by
   refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, IR.Instr.isAtomic, IR.Instr.flatRefused, IR.Instr.isVa, aloadOnly,
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, IR.Instr.isAtomic, IR.Instr.isVa, aloadOnly,
       astoreOnly, armwOnly, afenceOnly, plainLoadOnly, fn1, ret7]
 
-/-! ### The varargs builtins (interim, varargs-defs PR 1b-i)
+/-! ### The varargs builtins (varargs PR 1b-ii)
 
-Until PR 1b-ii selection refuses `vaStart` and `vaEnd` (`scaleOkB`), and
-the bridge's premise excludes them (`StaticInst`, `Instr.flatRefused`);
-a plain load through the same pointer is accepted by both
-(`plainLoadOnly`). -/
+Selection lowers `vaStart` and `vaEnd` by their fixed rules
+(`Rules.vaStartRule`, `vaEndRule`; `Mx/SelectTests.lean` shows the code),
+so its premise accepts both, as it accepts a plain load through the same
+pointer (`plainLoadOnly`); the bridge's premise accepts all three
+(`StaticInst` reads only `Instr.isAtomic`). -/
 
 def vaStartOnly : Cfg.Func := fn1 [.op (.vaStart (.slot 0))] ret7
 def vaEndOnly : Cfg.Func := fn1 [.op (.vaEnd (.slot 0))] ret7
 
-theorem va_refused :
-    ShapeExtra.check (unitOf vaStartOnly) = false ∧ ShapeExtra.check (unitOf vaEndOnly) = false ∧
+theorem va_accepted :
+    ShapeExtra.check (unitOf vaStartOnly) = true ∧ ShapeExtra.check (unitOf vaEndOnly) = true ∧
       ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
 
-theorem va_not_progOk :
-    ¬ Bridge.ProgOk [unitOf vaStartOnly] ∧ ¬ Bridge.ProgOk [unitOf vaEndOnly] ∧ Bridge.StaticFn plainLoadOnly := by
-  refine ⟨not_progOk ?_, not_progOk ?_, ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.flatRefused, IR.Instr.isVa,
+theorem va_static :
+    Bridge.StaticFn vaStartOnly ∧ Bridge.StaticFn vaEndOnly ∧ Bridge.StaticFn plainLoadOnly := by
+  refine ⟨?_, ?_, ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic,
       vaStartOnly, vaEndOnly, plainLoadOnly, fn1, ret7]
 
 /-! ### Volatile accesses (volatile part (c))

@@ -3866,7 +3866,12 @@ the flexible-array flag (*The last gaps of type compatibility*):
 `atom-vainexact-atomic`, of the same constructor, with them), and
 `ok_enum_ptr`, `ok_aligned_ptr`, `ok_struct_enum_ptr`,
 `ok_struct_aligned_member_ptr`, `ok_flexible_ptr` and
-`ok_atomic_flexible_ptr` hold by `Linked.CompatTy`.
+`ok_atomic_flexible_ptr` hold by `Linked.CompatTy`. #1378 retargeted
+`va-end-poison` (formerly `va-end-noop`) and `va-end-unlive` to
+`va_end_step` and `va_end_live` (`scripts/mutation_check.py
+va-end-poison va-end-unlive`: 2/2 killed by their named test; the
+*Also rejected by* column, not measured, is whether other tests also
+reject them).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3879,7 +3884,7 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-exc-qual` | C/Varargs | isCharPtr: a pointer to a qualified character type counts (C23) | C/SemTestsVarargs `not_ok_cchar_void` | not measured |
 | `va-exc-align` | C/Varargs | isCharPtr, isVoidPtr: an aligned typedef's alignment counts as a qualifier | C/SemTestsVarargs `ok_aligned_char_void` | not measured |
 | `va-start-frame` | C/Expr | Red.vaStart: steps outside a variadic function | C/SemTestsVarargs `va_start_nonvariadic_no_step` | not measured |
-| `va-end-noop` | C/Expr | Red.vaEnd: the `va_list` stays usable | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-end-poison` | C/Expr | Red.vaEnd: the `va_list`'s bytes become indeterminate instead of kept (c17-1378-1) | C/SemTestsVarargs `va_end_step` | not measured |
 | `va-copy-bytes` | C/Expr | Red.vaCopy: `dest` becomes indeterminate instead of a copy | C/SemTestsVarargs `va_copy_same` | not measured |
 | `va-arg-reg-slot` | C/Expr | Red.vaArgReg: a register slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
 | `va-arg-reg-type` | C/Expr | Red.vaArgReg: no type check | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
@@ -3913,7 +3918,7 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-end-started` | C/Expr | Red.vaEnd: a never-started list (two null pointers) may be ended | C/SemTestsVarargs `va_end_null_no_step` | not measured |
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
 | `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
-| `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_end_live` | not measured |
 | `va-start-live` | C/Expr | Red.vaStart: the va_list is not recorded as initialised | C/SemTestsVarargs `va_start_sets` | not measured |
 | `va-copy-live` | C/Expr | Red.vaCopy: dest is not recorded as initialised | C/SemTestsVarargs `va_copy_same` | not measured |
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |

@@ -2262,7 +2262,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "89db9f1b6e3e28240deb4b9df1ba2711ac5a9edf92199d6916280fd3ef02e9b9",
+  "digest": "7adb721f77ba8a2d9339bbe6563a3686a71871d6c3373a5948769df26953e14c",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2658,11 +2658,6 @@
    "sed -e \"$edit\" \"$root/.github/workflows/nightly.yml\" > \"$out/nightly-edited.yml\"",
    "wf_rc=0; wf_out=$(python3 -I \"$out/same-setup.py\" \"$root/.github/workflows/ci.yml\" \"$root/.github/workflows/nightly.yml\" \"$lb\" \"$le\" 2>&1) || wf_rc=$?",
    "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc\"",
-   "# (its byte copy and member read are admitted: accept/va-list-bytes.c).",
-   "# The keep-outs of c17-167 and of va_end's bytes (docs/C-SEMANTICS.md,",
-   "# builtin's site, not only by the file's slice.expr: va-copy-env.c's",
-   "# va_copy (line 13, beside its va_end on line 14), and va-end-bytes.c's",
-   "for c in \"va-copy-env.c|13 14\" \"va-end-bytes.c|23 24\"; do",
    "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and",
    "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,",
    "elif ! python3 -I -c 'import sys; b = open(sys.argv[1], \"rb\").read(); fs = b[b.index(b\"vcc-unit-9\\x00\"):].split(b\"\\x00\"); sys.exit(0 if fs[9] == b\"pic2\" and fs[11] == b\"hidden\" else 1)' \"$fxo\" \\\n|| ! LC_ALL=C readelf -sW \"$fxo\" > \"$lk/fx.syms\" \\\n|| ! awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/fx.syms\" | sort > \"$lk/fx.vis\" \\\n|| [ \"$(cat \"$lk/fx.vis\")\" != \"$(printf 'vcc_lake_add GLOBAL HIDDEN\\nvcc_lake_dot GLOBAL HIDDEN')\" ]; then"

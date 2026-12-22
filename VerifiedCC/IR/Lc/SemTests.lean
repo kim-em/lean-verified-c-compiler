@@ -75,7 +75,7 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
 * the varargs builtins (varargs-defs PR 1b-i): `lc_vaStart_vaEnd`
   (`InstrStep.vaStart` sets the structure from the frame, `InstrStep.vaEnd`
   steps by the mark), `lc_vaStart_needs_frame`, `lc_vaEnd_unstarted` (no
-  step), `lc_va_isVa` (`Instr.isVa`, `Instr.flatRefused`);
+  step), `lc_va_isVa` (`Instr.isVa`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
@@ -2631,8 +2631,8 @@ theorem lc_armw_xchg_fnPtr {X ρ} {x : Temp .ptr} {p e : Expr .ptr} {al o m ρ' 
 theorem lc_afence : InstrStep ctxArr ρ₁ (.afence .seqCst) memArr ρ₁ memArr := .afence
 
 /-- The atomic operations are told apart from the ordinary ones
-(`Instr.isAtomic`), which the bridge's `StaticInst` reads, through
-`Instr.flatRefused`, to refuse them; selection's `scaleOkB` matches the constructors itself, and an
+(`Instr.isAtomic`), which the bridge's `StaticInst` reads to refuse
+them; selection's `scaleOkB` matches the constructors itself, and an
 instruction it accepts is not atomic (`isAtomic_of_scaleOkB`); until PRs
 A2 and A4
 (docs/design/ATOMICS.md; the flat refusal is `Bridge.FlatTests.atomic_wrong`). -/
@@ -2685,14 +2685,17 @@ def memVaStarted : Mem :=
 
 /-- `va_start` in a variadic activation sets the structure and marks it
 (`InstrStep.vaStart`), and `va_end` on it then steps by the mark
-(`Mem.vaLive`), leaving its bytes indeterminate and the mark cleared. -/
+(`Mem.vaLive`), keeping its bytes and clearing the mark. -/
 theorem lc_vaStart_vaEnd :
     InstrStep ctxVa ρVa (.vaStart (.temp ⟨1⟩)) memVaObj ρVa memVaStarted ∧
       memVaStarted.vaLive 0 0 = true ∧
       InstrStep ctxVa ρVa (.vaEnd (.temp ⟨1⟩)) memVaStarted ρVa
-        (((memVaStarted.commit (.blk 0 0 .whole) true).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) := by
+        ((memVaStarted.commit (.blk 0 0 .whole) true).setLive 0 0 false) := by
   have hst : InstrStep ctxVa ρVa (.vaStart (.temp ⟨1⟩)) memVaObj ρVa memVaStarted :=
     .vaStart rfl (by decide) memVaObj_resolve (by simp [memVaObj]) vaObj_writable
+      (NoVolHit.of_none fun blk h j k hv => by
+        simp only [memVaObj, ↓reduceIte, Option.some.injEq] at h; subst h
+        simp [Block.VolatileAt, vaObj] at hv)
   have hlive : memVaStarted.vaLive 0 0 = true := by simp [memVaStarted, Mem.setLive]
   refine ⟨hst, hlive, ?_⟩
   have hb : memVaStarted.blocks 0 = some (Mem.setBytes vaObj 0 (vaListBytes vfT)) := by
@@ -2734,17 +2737,17 @@ theorem lc_vaEnd_unstarted :
         cases hR
         cases hd <;> simp_all [Mem.getBytes, vaObj, Mem.intBytes, Mem.intByte, List.range_succ]
 
-/-- The varargs builtins are told apart (`Instr.isVa`), which the bridge's
-`StaticInst` reads, through `Instr.flatRefused`, to refuse them until
-varargs-defs PR 1b-ii (the flat refusal is `Bridge.FlatTests.va_wrong`;
-selection's is `Proof.Select.OkTests.va_refused`). -/
+/-- The varargs builtins are told apart (`Instr.isVa`) from the
+instructions tiled as ordinary ones (`Select.selInstr` dispatches on
+their constructors to their own rules); they are not atomic, so the
+bridge's `StaticInst` accepts them, `scaleOkB` accepts them by its own
+match (`Proof.Select.OkTests.va_accepted`), and the flat semantics runs
+them (`Bridge.FlatTests.vaStart_writes`, `Bridge.FlatTests.vaEnd_noop`). -/
 theorem lc_va_isVa :
     (Instr.vaStart (.temp ⟨1⟩)).isVa = true ∧ (Instr.vaStart (.temp ⟨1⟩)).isAtomic = false ∧
-    (Instr.vaStart (.temp ⟨1⟩)).flatRefused = true ∧
     (Instr.vaEnd (.temp ⟨1⟩)).isVa = true ∧ (Instr.vaEnd (.temp ⟨1⟩)).isAtomic = false ∧
-    (Instr.vaEnd (.temp ⟨1⟩)).flatRefused = true ∧
     (Instr.afence .relaxed).isVa = false ∧
-    (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).flatRefused = false :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).isVa = false :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.Lc.SemTests

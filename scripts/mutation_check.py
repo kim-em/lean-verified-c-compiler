@@ -8496,11 +8496,11 @@ def env_recheck(scratch, m, reps):
 # syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
-    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 978, "#eval show CoreM _root_.Unit from do"):
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 1013, "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 102, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 97, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 101, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 345, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
@@ -9019,12 +9019,12 @@ MUTATIONS += [
          hunks=[("  | vaStart {args nm fe ty p fp m vf b off blk} : X.act.va = some vf →",
                  "  | vaStart {args nm fe ty p fp m vf b off blk} : (X.act.va = some vf ∨ True) →")],
          test=(VA_TESTS, "va_start_nonvariadic_no_step")),
-    dict(id="va-end-noop",
-         what="Red.vaEnd: va_end leaves the va_list usable",
+    dict(id="va-end-poison",
+         what="Red.vaEnd: va_end makes the va_list's bytes indeterminate instead of keeping them (c17-1378-1)",
          file=C_EXPR,
-         hunks=[("(((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)",
-                 "((m.commit p true).setLive b off false)")],
-         test=(VA_TESTS, "va_arg_after_end_no_step")),
+         hunks=[("        ((m.commit p true).setLive b off false)",
+                 "        (((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)")],
+         test=(VA_TESTS, "va_end_step")),
     dict(id="va-copy-bytes",
          what="Red.vaCopy: va_copy makes dest indeterminate instead of copying src",
          file=C_EXPR,
@@ -9231,8 +9231,8 @@ MUTATIONS += [
     dict(id="va-end-unlive",
          what="Red.vaEnd: va_end leaves the va_list recorded as initialised",
          file=C_EXPR,
-         hunks=[("(List.replicate vaListSize .undef)).setLive b off false)", "(List.replicate vaListSize .undef)).setLive b off true)")],
-         test=(VA_TESTS, "va_arg_after_end_no_step")),
+         hunks=[("        ((m.commit p true).setLive b off false)", "        ((m.commit p true).setLive b off true)")],
+         test=(VA_TESTS, "va_end_live")),
     dict(id="va-start-live",
          what="Red.vaStart: va_start does not record the va_list as initialised",
          file=C_EXPR,
@@ -20314,7 +20314,7 @@ MUTATIONS += [
     dict(id="c1-slice-abi-unchecked",
          what="Slice.checkAt: definitions are not checked against DefCovered",
          file=SLICE,
-         hunks=[("acc ++ checkFunction f floats ++ checkCovered p f else acc) ok\n", "acc ++ checkFunction f floats else acc) ok\n")],
+         hunks=[("acc ++ checkFunction f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok\n", "acc ++ checkFunction f floats ++ checkVaUses p f else acc) ok\n")],
          test=(INTAKE_TESTS, "valist_param_check")),
     # Codex's first review of PR #284: only a call in's arguments may be
     # unread; the uncovered call in's and the return's other arms.

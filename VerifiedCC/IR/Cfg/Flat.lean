@@ -465,6 +465,13 @@ def zeroBytes (R W : Nat → Bool) (d : BitVec 64) : List Nat → FMem → Optio
       let m' ← storeBytes R W m (d + BitVec.ofNat 64 o).toNat [0]
       zeroBytes R W d os m'
 
+/-- The 24 bytes of a `va_list` object (psABI §3.5.7) with offsets `gp`
+and `fp`, overflow area address `O` and register save area address
+`R`: as `C.vaListBytes` spells them. -/
+def fvaListBytes (gp fp O R : Nat) : List (BitVec 8) :=
+  bytesOf (BitVec.ofNat 32 gp) 4 ++ bytesOf (BitVec.ofNat 32 fp) 4 ++ bytesOf (BitVec.ofNat 64 O) 8 ++
+    bytesOf (BitVec.ofNat 64 R) 8
+
 /-- One instruction other than a call or a volatile access (those are
 `FAct.vinstr`'s), with reserved bytes `R` and
 bytes `W` a store may not write: the new temporaries and memory, or `none` if it is
@@ -563,10 +570,29 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   until PR A2, so they step to `.wrong` (`FStep.instrWrong`).
   `Bridge.ProgOk.static` excludes them until then. -/
   | .aload .. | .astore .. | .armw .. | .afence _ => none
-  /- The varargs builtins (varargs-defs PR 1b): refused until PR 1b-ii,
-  so they step to `.wrong` (`FStep.instrWrong`). `Bridge.ProgOk.static`
-  excludes them until then. -/
-  | .vaStart _ | .vaEnd _ => none
+  /- `va_start` (varargs-defs PR 1b-ii): a program store of the
+  `va_list` object's 24 bytes at `p` (`fvaListBytes`): `gp_offset` and
+  `fp_offset`, the function's variadic offsets (`Func.va`), the
+  overflow area's address at the offset `o` past the named parameters
+  passed on the stack (the area starts at the frame base, `FVaEntry`),
+  and the register save area's address (`FrameLayout.vaOff`). Undefined
+  in a function that is not variadic, and where the 24 bytes run past
+  `2 ^ 64`: selection stores the four fields separately, each at its
+  address modulo `2 ^ 64` (`Rules.vaStartCode`), which is the same
+  bytes only where the object does not wrap (no object of the source
+  does, `C.Mem.addrBound`). -/
+  | .vaStart p => do
+      let (gp, fp, o) ← a.fn.va
+      let r ← a.fl.vaOff
+      let addr ← a.eval FL p
+      if addr.toNat + 24 ≤ 2 ^ 64 then
+        let m' ← storeBytes R W m addr.toNat (fvaListBytes gp fp (a.base + o) (a.base - r))
+        pure (a.temps, m')
+      else none
+  /- `va_end`: nothing. The block rule keeps the object's bytes, clears
+  the mark and commits the pointer's resolution (`IR.InstrStep.vaEnd`,
+  `MemInv.vaEnd`), so the flat bytes stay related to them. -/
+  | .vaEnd _ => pure (a.temps, m)
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or
@@ -911,7 +937,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
   undefined integer operation, an access to reserved, volatile
   (`ordReserved`) or unmapped bytes, a store to a byte not known to be
   writable, `writableB`), or one it refuses for now (the atomic
-  operations and the varargs builtins, `Instr.flatRefused`). -/
+  operations, `Instr.isAtomic`). -/
   | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) → isVol i = false →
       a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
       FStep (.run a (.op i :: body) term stk m) none .wrong

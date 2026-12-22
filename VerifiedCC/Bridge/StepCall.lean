@@ -636,10 +636,12 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
           exact ⟨blk, hold₂ _ _ hblk, fun _ => List.mem_append_left _ hb⟩
       va := fun vf h => by
         cases h
-        refine ⟨r, _, _, by rw [hvo]; rfl, hr, hRb, rfl, rfl, rfl, hRta, hOb, rfl, rfl, ?_, hOta,
+        refine ⟨r, _, _, hvo, hr, hRb, rfl, rfl, rfl, hRta, hOb, rfl, rfl, ?_, hOta,
           Nat.ne_of_lt (Nat.lt_succ_self _), List.mem_append_right _ List.mem_cons_self,
           List.mem_append_right _ (List.mem_cons_of_mem _ List.mem_cons_self), fun s h => ?_, fun s h => ?_⟩
-        · show max osz 1 ≤ argWindow; omega
+        · have := fvaLayout_mono gp fp o (fvs.drop fn.params.length)
+          rw [hosz] at this
+          show o ≤ max osz 1 ∧ max osz 1 ≤ argWindow; omega
         · have := hσN s _ h; exact Nat.lt_irrefl _ this
         · have := hσN s _ h; exact Nat.lt_irrefl _ (Nat.lt_of_succ_lt this) }
   -- The caller records the overflow area (`FAct.vaOut`).
