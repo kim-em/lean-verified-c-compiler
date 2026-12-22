@@ -8,7 +8,7 @@ import Driver.Build
 
 /-!
 The two generation steps of the Handoff commons image fixture
-(`tests/fixtures/handoff-commons-image/regen.sh`, issue #1167), done by
+(`tests/handoff-fixtures/handoff-commons-image/regen.sh`, issue #1167), done by
 `main`; not a module of the build (a script, as `scripts/` holds them),
 and it evaluates nothing when elaborated: `regen.sh` runs `main`.
 `$HANDOFF_COMMONS_STAGE` selects one:

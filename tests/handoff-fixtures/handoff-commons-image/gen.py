@@ -75,12 +75,12 @@ import VerifiedCC.Target.ImageCommons
 /-!
 # The Handoff commons image fixture (generated; do not edit)
 
-Written by `tests/fixtures/handoff-commons-image/regen.sh` (`gen.py`;
+Written by `tests/handoff-fixtures/handoff-commons-image/regen.sh` (`gen.py`;
 `regen.sh --check` regenerates it and compares, byte for byte): the
 bytes of a static executable that GNU ld linked, with a link map, from
 the compiled unit of `CompiledLoadedTests` (`void g(void); void f(void)
 {{ g(); }}`, unit tag `u`) and the foreign startup code
-`tests/fixtures/handoff-image/start.s`, with `objdump`'s listing of it;
+`tests/handoff-fixtures/handoff-image/start.s`, with `objdump`'s listing of it;
 the map and the two input objects; the unit's assembly as the driver
 writes it, with its lean-cc unit note (`UnitRecord.noteAsm`,
 `scripts/HandoffCommonsImageEmit.lean`); and the driver's evidence of the
@@ -93,7 +93,7 @@ can be met, not a common (issue #1167; a real common's fixture is
 #1077's). Nothing runs the image. `HandoffCommonsTests` checks it, by
 evaluation.
 
-The tools (`tests/fixtures/handoff-commons-image/versions.txt`):
+The tools (`tests/handoff-fixtures/handoff-commons-image/versions.txt`):
 
 ```
 {toolv}

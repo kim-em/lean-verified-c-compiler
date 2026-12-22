@@ -25,8 +25,8 @@ esac
 export LC_ALL=C LANG=C
 unset GNUTARGET LDEMULATION
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
-here="$root/tests/fixtures/handoff-commons-image"
-start="$root/tests/fixtures/handoff-image/start.s"
+here="$root/tests/handoff-fixtures/handoff-commons-image"
+start="$root/tests/handoff-fixtures/handoff-image/start.s"
 work=$(mktemp -d -p /var/tmp handoff-commons-image.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/link" "$work/tmp"
