@@ -9,13 +9,16 @@ import VerifiedCCSpec.C.Libc.Stdio
 
 `cases` are formats of the subset with arguments. Their rendering by
 `Libc.Fmt.render`, each followed by byte 1, the count as `printf` returns
-it, and byte 2, is `expected`; `cSource` is the C program that makes
-the same calls with gcc and glibc and writes the same record of each.
-Both are committed beside this file (`stdio-render.out`,
-`stdio-render.c`), and the `#guard`s below check that they are these
-definitions' text, so the cases have one source. The `libc` area of
-`tests/run.sh` compiles `stdio-render.c` with gcc, runs it, and checks
-its output is `stdio-render.out` byte for byte.
+it, and byte 2, written in hexadecimal one case to a line, is
+`expected`; `cSource` is the C program that makes the same calls with
+gcc and glibc and writes the same record of each, as bytes. Both are
+committed beside this file (`stdio-render.out`, `stdio-render.c`), and
+the `#guard`s below check that they are these definitions' text, so the
+cases have one source. The `libc` area of `tests/run.sh` compiles
+`stdio-render.c` with gcc, runs it, writes its output in hexadecimal,
+and checks that it is `stdio-render.out`'s, its line breaks aside: every
+byte compared, high ones (`%c` of 255, a `%s` of bytes over 127)
+included.
 
 Each argument is given as the C expression of its promoted type and as
 the contract's argument (`Fmt.Arg`): the bits of an integer at its
@@ -35,7 +38,19 @@ def i32 (v : Int) : A := { c := s!"(int)({v})", arg := .int (.mk 32 (BitVec.ofIn
 def u32 (v : Nat) : A := { c := s!"(unsigned)({v}u)", arg := .int (.mk 32 (BitVec.ofNat 32 v)) }
 def i64 (v : Int) : A := { c := s!"(long)({v}L)", arg := .int (.mk 64 (BitVec.ofInt 64 v)) }
 def u64 (v : Nat) : A := { c := s!"(unsigned long)({v}uL)", arg := .int (.mk 64 (BitVec.ofNat 64 v)) }
-def str (s : String) : A := { c := s!"\"{s}\"", arg := .str (s.toList.map (Fmt.b ·)) }
+/-- A byte as it is written in a C string literal: itself if it is
+printable ASCII other than `"`, `\\` and `?` (no trigraph), otherwise a
+three-digit octal escape (which, unlike a hexadecimal one, ends after
+its digits, C17 6.4.4.4p7). -/
+def cByte (x : Nat) : String :=
+  if 0x20 ≤ x ∧ x < 0x7f ∧ x ≠ 0x22 ∧ x ≠ 0x5c ∧ x ≠ 0x3f then String.singleton (Char.ofNat x)
+  else "\\" ++ String.ofList [Char.ofNat (0x30 + x / 64 % 8), Char.ofNat (0x30 + x / 8 % 8), Char.ofNat (0x30 + x % 8)]
+
+/-- A string argument of the bytes `bs` (none 0): the C literal and the
+contract's bytes are made from the same list. -/
+def strB (bs : List Nat) : A :=
+  { c := "\"" ++ String.join (bs.map cByte) ++ "\"", arg := .str (bs.map fun x => BitVec.ofNat 8 x) }
+def str (s : String) : A := strB (s.toList.map Char.toNat)
 
 /-- The minimum `int` and `long`, written as C expressions with no
 overflow. -/
@@ -43,8 +58,8 @@ def intMin : A := { c := "(int)(-2147483647-1)", arg := .int (.mk 32 (BitVec.ofI
 def longMin : A :=
   { c := "(long)(-9223372036854775807L-1)", arg := .int (.mk 64 (BitVec.ofInt 64 (-9223372036854775808))) }
 
-/-- The cases: a format (ASCII printable, no `"` or `\`) and its
-arguments. -/
+/-- The cases: a format (printable ASCII and newline, no `"`, `\` or
+`?`) and its arguments. -/
 def cases : List (String × List A) :=
   [("hello, world\n", []),
    ("%d|%d|%d|%d", [i32 0, i32 7, i32 (-7), i32 2147483647]),
@@ -59,11 +74,21 @@ def cases : List (String × List A) :=
    ("100%%|%%%d%%", [i32 5]),
    ("%2d|%3d|%2d|%3d|%6lu|%4d|%lu", [i32 1, i32 12, i32 123, i32 (-5), u64 27, i32 111, u64 9232]),
    ("[%10d][%12ld][%3u][%4c]", [i32 (-42), i64 (-42), u32 42, i32 66]),
-   ("%d %d", [i32 1, i32 2, i32 3])]
+   ("%d %d", [i32 1, i32 2, i32 3]),
+   ("%c|%c", [i32 255, i32 128]),
+   ("%s|%3s", [strB [0xff, 0x80, 0x41], strB [0xe9]]),
+   ("%s", [strB [0x22, 0x5c, 0x3f, 0x3f, 0x3d, 0x0a, 0x09]])]
 
-/-- The record of a rendering: its bytes, byte 1, the count, byte 2. -/
+/-- Two lowercase hexadecimal digits of a byte. -/
+def hex2 (x : Nat) : String :=
+  let d (k : Nat) : Char := if k < 10 then Char.ofNat (0x30 + k) else Char.ofNat (0x57 + k)
+  String.ofList [d (x / 16 % 16), d (x % 16)]
+
+/-- The record of a rendering, in hexadecimal (so that every byte is
+compared as itself, a high one too), one line: its bytes, byte 1, the
+count's digits, byte 2. -/
 def record (t : List (BitVec 8)) : String :=
-  String.ofList (t.map fun x => Char.ofNat x.toNat) ++ "\x01" ++ toString t.length ++ "\x02"
+  String.join ((t.map BitVec.toNat ++ [1] ++ (toString t.length).toList.map Char.toNat ++ [2]).map hex2) ++ "\n"
 
 /-- The rendering of each case, recorded; `?` for a case outside the
 subset or with arguments that do not fit (none is). -/
@@ -79,7 +104,7 @@ def cSource : String :=
   "#include <stdio.h>\n\nint main(void) {\n  int r;\n" ++
   String.join (cases.map fun (f, as) =>
     let f' := f.replace "\n" "\\n"
-    s!"  r = printf(\"{f'}\"{String.join (as.map (", " ++ ·.c))});\n  printf(\"\\x01%d\\x02\", r);\n") ++
+    s!"  r = printf(\"{f'}\"{String.join (as.map (", " ++ ·.c))});\n  printf(\"\\001%d\\002\", r);\n") ++
   "  return 0;\n}\n"
 
 #guard expected = include_str "stdio-render.out"

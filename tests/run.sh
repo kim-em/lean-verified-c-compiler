@@ -7855,17 +7855,21 @@ rm -r "$lscr"
 # printf's rendering in the stdio contracts (Libc.Fmt.render,
 # VerifiedCCSpec/C/Libc/Stdio.lean) against gcc and glibc: the C program
 # tests/lean/StdioRender.lean generates (its #guard checks the committed
-# copy) writes what the Lean renderer's committed record says, byte for byte.
+# copy) writes what the Lean renderer's committed record says, byte for byte
+# (the record is in hexadecimal, one case to a line; the output is put in
+# hexadecimal to compare).
 # The Lean side first: StdioRenderFixtureTests, whose trace has both
 # fixtures (lakefile.toml), is up to date with them, so its #guards ran on
 # these bytes.
 if ! (cd "$root" && lake --no-build build StdioRenderFixtureTests > "$out/stdio-render-lake.log" 2>&1); then
   fail "libc: StdioRenderFixtureTests is not built on the current fixtures (lake --no-build build StdioRenderFixtureTests fails); run lake build"
 elif gcc -O0 -w -o "$out/stdio-render" "$root/tests/lean/stdio-render.c" > "$out/stdio-render-cc.log" 2>&1 \
-   && "$out/stdio-render" > "$out/stdio-render.out" 2> "$out/stdio-render.err" \
-   && cmp -s "$out/stdio-render.out" "$root/tests/lean/stdio-render.out"; then
+   && "$out/stdio-render" > "$out/stdio-render.bin" 2> "$out/stdio-render.err" \
+   && od -An -v -tx1 "$out/stdio-render.bin" | tr -d ' \n' > "$out/stdio-render.hex" \
+   && tr -d '\n' < "$root/tests/lean/stdio-render.out" > "$out/stdio-render.want" \
+   && cmp -s "$out/stdio-render.hex" "$out/stdio-render.want"; then
   pass "libc: printf's rendering (Libc.Fmt.render) is glibc's on tests/lean/StdioRender.lean's cases"
-else fail "libc: printf's rendering differs from glibc's, or the program did not build or run: $(tail -3 "$out/stdio-render-cc.log") $(cmp "$out/stdio-render.out" "$root/tests/lean/stdio-render.out" 2>&1 | head -1)"; fi
+else fail "libc: printf's rendering differs from glibc's, or the program did not build or run: $(tail -3 "$out/stdio-render-cc.log") $(cmp "$out/stdio-render.hex" "$out/stdio-render.want" 2>&1 | head -1)"; fi
 fi # libc
 
 if area link-image; then

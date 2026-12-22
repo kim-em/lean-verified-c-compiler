@@ -218,9 +218,11 @@ and the unit's tables (`Library.declsAgree`; for `stdout`, `FILE *`): a
 unit whose `FILE` is another structure type, or which completes
 `struct _IO_FILE` with other members, is refused, in either link
 order. `stdout` is glibc's object (`extern FILE *stdout;`, C17
-7.21.1p3 and glibc's `<stdio.h>`): the units declare it as an object,
+7.21.1p3 and glibc's `<stdio.h>`): a symbol of the link (a unit uses
+it, so it has a block at startup, as `World.names` needs), which the
+units declare as an object,
 with no qualifier and not `_Thread_local` (C17 6.2.7p2, 6.7.3p10,
-6.7.1p2: glibc's declaration has neither), and neither define it nor
+6.7.1p3: glibc's declaration has neither), and neither define it nor
 declare a function of that name, so its block is the environment's
 (`StartupClass`). The other output functions' types name no structure type, and
 `ExtDefOK` checks every unit's declaration of them against the installed
@@ -229,7 +231,7 @@ def LibFits (S : C.Linked) (W : World) : Prop :=
   LibFn.fputs ∈ W.libc →
     (Libc.Glibc.lib.rebase S Libc.Glibc.fputsEntry).isSome ∧
     Libc.Glibc.lib.declsAgree S Libc.Glibc.fputsEntry = true ∧
-    S.objDecls ⟨none, "stdout"⟩ ≠ [] ∧ S.funDecls ⟨none, "stdout"⟩ = [] ∧ S.objDefs ⟨none, "stdout"⟩ = [] ∧
+    (⟨none, "stdout"⟩ : Sym) ∈ S.syms ∧ S.objDecls ⟨none, "stdout"⟩ ≠ [] ∧ S.funDecls ⟨none, "stdout"⟩ = [] ∧ S.objDefs ⟨none, "stdout"⟩ = [] ∧
     ∀ d ∈ S.objDecls ⟨none, "stdout"⟩, d.2.type.quals.cvr = {} ∧ d.2.threadLocal = false ∧
       Libc.compatB (S.withLib Libc.Glibc.lib) S.units.length d.1 (Libc.Glibc.lib.pairsIn S Libc.Glibc.fputsEntry d.1)
         Libc.Glibc.stdoutTy d.2.type.ty = true
