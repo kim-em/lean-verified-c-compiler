@@ -91,8 +91,10 @@ theorem callStep_refine {gs log a dst f sig args body term stk m l s}
   cases hc with
   | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 =>
     exact .internal (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
-  | external h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
-    exact .external (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10
+  | external h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
+    exact .external (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11
+  | placeRefused h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 =>
+    exact .placeRefused (calleeVal_refine h h1) (evalList_refine h h2) h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
 
 /-- A step at `R` that does not go to `.wrong` is a step at `R'`. -/
 theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠ .wrong) : Step R' gs E log s l s' := by
@@ -107,7 +109,8 @@ theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠
   | jump h1 => exact .jump (take_refine h h1)
   | branch h1 h2 h3 => exact .branch (h.eval _ _ _ _ h1) h2 (take_refine h h3)
   | retInternal h1 h2 => exact .retInternal (retVal_refine h h1) h2
-  | retOut h1 h2 h3 h4 h5 => exact .retOut h1 (retVal_refine h h2) h3 h4 h5
+  | retOut h1 h2 h3 h4 h5 h6 => exact .retOut h1 (retVal_refine h h2) h3 h4 h5 h6
+  | retOutRefused h1 h2 h3 h4 h5 => exact .retOutRefused h1 (retVal_refine h h2) h3 h4 h5
   | trap => exact .trap
   | extRet h1 h2 h3 => exact .extRet h1 h2 h3
   | callIn h1 h2 h3 h4 h5 h6 h7 => exact .callIn h1 h2 h3 h4 h5 h6 h7

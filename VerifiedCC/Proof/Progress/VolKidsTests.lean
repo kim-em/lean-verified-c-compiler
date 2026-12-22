@@ -41,9 +41,9 @@ def load : ExprNode := .conv .lvalue xv false false []
 /-- `x = 5`. -/
 def store : ExprNode := .assign xv five
 
-theorem load_volOK : VolOK T load intTy := ⟨rfl, rfl, rfl, fun h => h.elim⟩
+theorem load_volOK : VolOK T load intTy := ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩
 
-theorem store_volOK : VolOK T store intTy := ⟨rfl, rfl, rfl, fun h => h.elim⟩
+theorem store_volOK : VolOK T store intTy := ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩
 
 theorem xv_red (m : Mem) : Red X (.src xv) m (.loc (.blk 0 0 .whole) []) m := .localVar rfl
 
@@ -138,11 +138,44 @@ def nullp : Ast.Expr := .mk (.intConst 0) (.mk (.pointer intTy) {} none) .rvalue
 theorem ptr_load_redex :
     VolRedex T (.op (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) [.loc (.blk 0 0 .whole) []]) :=
   (show VolOK T (.conv .lvalue qv false false []) (.mk (.pointer intTy) {} none) from
-    ⟨rfl, rfl, rfl, fun h => h.elim⟩).volRedex (IsLv.loc) (by simp [RExpr.done])
+    ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩).volRedex (IsLv.loc) (by simp [RExpr.done])
 
 theorem ptr_store_redex :
     VolRedex T (.op (.assign qv nullp) vptrTy [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 0 .whole)) []]) :=
-  (show VolOK T (.assign qv nullp) vptrTy from ⟨rfl, rfl, rfl, fun h => h.elim⟩).volRedex
+  (show VolOK T (.assign qv nullp) vptrTy from ⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩).volRedex
     ⟨IsLv.loc, trivial⟩ (by simp [RExpr.done])
+
+/-! ### A pointee with a typedef spelling
+
+`VolOK` asks the node's type and the lvalue's for one slice type
+(`sliceV?`), as `Typed` does at `vol := true`: the load of a volatile
+pointer declared `myint *volatile` (`typedef int myint;`), whose
+result type is written `int *`, is a volatile access, and so is an
+assignment to it, though the two `CType`s differ in the pointee's
+spelling. A volatile `float` load at a `double` result, neither of a
+slice type, is not one. -/
+
+/-- `int`, written `myint`. -/
+def myintTy : QualType := .mk (.int .int) {} (some "myint")
+/-- `myint *volatile`, and the local `x` at that type. -/
+def qvN : Ast.Expr := .mk (.var (.local "x")) (.mk (.pointer myintTy) { volatile := true } none) .lvalue default
+
+theorem named_load_volOK :
+    VolOK T (.conv .lvalue qvN false false []) (.mk (.pointer intTy) {} none) ∧
+      (QualType.mk (.pointer intTy) {} none).ty ≠ qvN.ty.ty :=
+  ⟨⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩, by decide⟩
+
+theorem named_store_volOK :
+    VolOK T (.assign qvN nullp) (.mk (.pointer intTy) {} none) ∧
+      (QualType.mk (.pointer intTy) {} none).ty ≠ qvN.ty.ty :=
+  ⟨⟨rfl, ⟨_, rfl, rfl⟩, rfl, fun h => h.elim⟩, by decide⟩
+
+/-- A `volatile float`, and the local `y` at that type. -/
+def qvF : Ast.Expr := .mk (.var (.local "y")) (.mk (.float .float) { volatile := true } none) .lvalue default
+
+theorem float_double_not_volOK :
+    ¬ VolOK T (.conv .lvalue qvF false false []) (.mk (.float .double) {} none) := by
+  rintro ⟨-, ⟨τ, h, -⟩, -⟩
+  simp [VerifiedCC.Frontend.Slice.QualType.sliceV?, VerifiedCC.Frontend.Slice.CType.sliceV?] at h
 
 end VerifiedCC.Proof.Progress.VolKidsTests

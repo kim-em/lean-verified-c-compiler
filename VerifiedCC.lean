@@ -37,6 +37,7 @@ import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsDeep
+import VerifiedCC.C.SemTestsCompletion
 import VerifiedCC.C.SemTestsPlacement
 import VerifiedCC.C.SemTestsRestriction1
 import VerifiedCC.C.SemTestsRecursion
@@ -397,6 +398,7 @@ import VerifiedCC.Proof.Lower.ExprStepAtTests
 import VerifiedCC.Proof.Lower.StmtAt
 import VerifiedCC.Proof.Lower.StmtAtTests
 import VerifiedCC.Proof.Lower.ClosedAtTests
+import VerifiedCC.Proof.Lower.TotalVolTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -471,12 +473,16 @@ import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.AbiEvents
 import VerifiedCC.Proof.CStep.CallInMono
 import VerifiedCC.Proof.CStep.RetAligned
+import VerifiedCC.C.RevealSharedFacts
+import VerifiedCC.C.SemTestsRevealShared
+import VerifiedCC.C.SemTestsRetMemRefused
 import VerifiedCC.Proof.CStep.HandoffFrame
 import VerifiedCC.Proof.CStep.HandoffAligned
 import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.C.SemTestsRetMem
+import VerifiedCC.C.SemTestsCallOutMem
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
 import VerifiedCC.Proof.CallSpec.EnvClosed
@@ -569,6 +575,7 @@ import VerifiedCC.C.SemTestsTls
 import VerifiedCC.C.SemTestsRebuiltNull
 import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
+import VerifiedCC.Sem.Split
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsCommon
@@ -585,6 +592,7 @@ import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Emit.QuietVolDepsTests
 import VerifiedCC.Proof.Lower.VolWholeTests
 import VerifiedCC.Proof.Lower.VolProgressTests
+import VerifiedCC.Proof.Lower.VolCStepTests
 import VerifiedCC.Proof.Lower.Admit
 import VerifiedCC.Proof.Lower.PathTyped
 import VerifiedCC.Proof.Lower.PathTypedState
