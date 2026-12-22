@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.ExprIte
 import VerifiedCC.Proof.Lower.ExprPtrConv
 import VerifiedCC.Proof.Lower.ExprOverflow
 import VerifiedCC.Proof.Lower.ExprMemcpy
+import VerifiedCC.Proof.Lower.ExprVa
 import VerifiedCC.Proof.Lower.ExprInit
 import VerifiedCC.Proof.Lower.ExprRet
 import VerifiedCC.Proof.Lower.ExprStuck
@@ -85,6 +86,7 @@ theorem stepPartsAt (fl : Bool) : StepPartsAt fl where
   ptrConv := ptrConv_headsAt
   ovf := ovf_headsAt
   copy := copy_headsAt
+  va := va_headsAt
   loadStuck := step_load_stuck
   unaryStuck := by
     intro L a G ρ m op ak e ty k w s v n₁ hn hka hk h

@@ -96,7 +96,7 @@ theorem typed_not_volNode {Y : Typed.Ctx} {fl : Bool} {n : ExprNode} {ty : QualT
     simp only [VolNode] at hv
     have hn : ∀ {fl'}, Typed.node' Y ty (.compoundAssign op k lv rv ct c₁ c₂ fe) fl' = true → False := fun h => by
       simp only [Typed.node', Bool.and_eq_true] at h
-      rw [intTy_nonvol h.1.1.1.1.1.2] at hv; cases hv
+      rw [intTy_nonvol h.1.1.1.1.1.1.2] at hv; cases hv
     cases fl
     · exact hn h
     · simp only [Typed.expr] at h
@@ -110,7 +110,7 @@ theorem typed_not_volNode {Y : Typed.Ctx} {fl : Bool} {n : ExprNode} {ty : QualT
     simp only [VolNode] at hv
     have hn : ∀ {fl'}, Typed.node' Y ty (.incDec pre inc lv k ct fe) fl' = true → False := fun h => by
       simp only [Typed.node', Bool.and_eq_true] at h
-      rw [intTy_nonvol h.1.1.2] at hv; cases hv
+      rw [intTy_nonvol h.1.1.1.2] at hv; cases hv
     cases fl
     · exact hn h
     · simp only [Typed.expr] at h
@@ -122,7 +122,7 @@ theorem typed_not_volNode {Y : Typed.Ctx} {fl : Bool} {n : ExprNode} {ty : QualT
     simp only [VolNode] at hv
     have hn : ∀ {fl'}, Typed.node' Y ty (.ptrCompoundAssign lv i sz sub) fl' = true → False := fun h => by
       simp only [Typed.node', Bool.and_eq_true] at h
-      rw [ptr_nonvol h.1.1.1.1.2] at hv; cases hv
+      rw [ptr_nonvol h.1.1.1.1.1.2] at hv; cases hv
     cases fl
     · exact hn h
     · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte] at h; exact hn h
@@ -130,7 +130,7 @@ theorem typed_not_volNode {Y : Typed.Ctx} {fl : Bool} {n : ExprNode} {ty : QualT
     simp only [VolNode] at hv
     have hn : ∀ {fl'}, Typed.node' Y ty (.ptrIncDec pre inc lv sz) fl' = true → False := fun h => by
       simp only [Typed.node', Bool.and_eq_true] at h
-      rw [ptr_nonvol h.1.2] at hv; cases hv
+      rw [ptr_nonvol h.1.1.2] at hv; cases hv
     cases fl
     · exact hn h
     · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte] at h; exact hn h

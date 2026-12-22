@@ -83,11 +83,11 @@ structure CallSite where
 step from it, with all of that rule's premises (`VerifiedCCSpec/C/Step.lean`),
 and the step's own (`Step.call`). -/
 inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSite → Prop
-  | mk {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂ log} :
+  | mk {e c k a stk m fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ log} :
       ¬ ExprConflict e → e.rmwOpen = false →
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
-      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      m.norm p = .blk b 0 sb → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →
@@ -104,7 +104,7 @@ second candidate), points into the live block `b`, which holds the
 bytes of `s`, each non-zero, and then a 0 byte, from `o` on, inside the
 block (the semantics' block bound, section 4.1, rule 4). -/
 def StrIn (m : Mem) (p : Ptr) (s : List (BitVec 8)) (b : BlockId) (blk : Block) (o : Nat) : Prop :=
-  (m.norm p = .blk b o ∨ ∃ b₁ i, m.norm p = .amb b₁ b i ∧ o = 0) ∧ m.blocks b = some blk ∧ blk.alive = true ∧
+  ((∃ sb, m.norm p = .blk b o sb) ∨ ∃ b₁ i sb, m.norm p = .amb b₁ b i sb ∧ o = 0) ∧ m.blocks b = some blk ∧ blk.alive = true ∧
     o + s.length < blk.size ∧ (∀ i (h : i < s.length), s[i] ≠ 0 ∧ Mem.intByte m (blk.contents (o + i)) = some s[i]) ∧
     Mem.intByte m (blk.contents (o + s.length)) = some 0
 
@@ -114,10 +114,16 @@ found there occupies, its terminator included (an empty string's call
 still reads the null byte), touches no object defined `volatile`, judged
 as the builtins judge their operands (`VolTouch` of the object the
 argument expression points to, `addrObj`, as `RedUB.volCopy` does for
-`memcpy`): by designation where the expression names the object, so
-that `(const char *)u.v` of the volatile member `v` of `union { volatile
-char v[2]; char s[2]; } u` is volatile though `s` covers its bytes, and
-by the bytes of the range otherwise (`Block.VolBits`). An object the
+`__builtin_memcpy`): by designation where the expression names an
+object that has a layout and holds the whole read, terminator included,
+and by the bytes of the range otherwise (`Block.VolBits`). An array
+named whole carries no volatility of its own (`namedObj`), unless an
+object containing it is volatile, so a named volatile array counts only
+where its volatile ranges hold bits the block's declared type makes
+volatile: `(const char *)s.v` of `struct { volatile char v[2]; char t;
+} s` is volatile, but `(const char *)u.v` of `union { volatile char
+v[2]; char s[2]; } u` is not, since `s` covers its bytes (more defined
+than C17, docs/C-SEMANTICS.md, c17-1296-1). An object the
 source semantics represents with no volatile ranges (an `EnvOp.alloc`
 block, an `EnvStatic` object with no linked symbol) is not volatile
 here, as for the builtins (docs/C-SEMANTICS.md, c17-60). -/
