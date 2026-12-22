@@ -716,8 +716,8 @@ theorem symsInFootprint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).m
     refine .inr (.inr ⟨(pc.toBitVec.toNat, pc.toBitVec.toNat + d.size), List.mem_append_right _ ?_, by omega, by omega⟩)
     exact List.mem_filterMap.mpr ⟨d, hd, by simp [hdf, hdn, hpc]⟩
   · obtain ⟨q, hq, -, hqk, h3, h4⟩ := fun_bounds hld.declsFit hm hsa
-    obtain ⟨h5, h6⟩ := text_hull hwf hq hqk
-    exact .inr (.inl ⟨by omega, by omega⟩)
+    obtain ⟨r, hr, h5, h6⟩ := text_hull hwf hq hqk
+    exact .inr (.inl ⟨r, hr, by omega, by omega⟩)
 
 end footprint
 
