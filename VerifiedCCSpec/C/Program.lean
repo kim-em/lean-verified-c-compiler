@@ -64,9 +64,7 @@ def Linked.declTy (L : Linked) (u : Nat) (t : QualType) : DeclTy :=
 (C17 6.7.2.2p4, `EnumInfo.compatible`, GCC's choice), if the entry is
 complete: an incomplete one (a GNU forward reference) has none yet. -/
 def Linked.enumInt (L : Linked) (u : Nat) (e : Nat) : Option IntKind :=
-  match (L.enums u)[e]? with
-  | some i => if i.complete then some i.compatible else none
-  | none => none
+  enumKind (L.enums u) e
 
 /-- The enumerated types of unit `u₁` and unit `u₂` as `tyCompatIn`
 compares them (`EnumCmp`). Compatible entries (C11 6.2.7p1): within one

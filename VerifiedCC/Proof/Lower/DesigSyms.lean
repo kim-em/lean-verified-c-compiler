@@ -78,7 +78,7 @@ theorem typedSize_compat {L : C.Linked} {u u' : Nat} {R : Nat → Nat → Bool} 
       simp only [tyCompatIn, Option.any_eq_true] at hc
       obtain ⟨k', hk', hkk⟩ := hc
       obtain rfl := IntKind.eq_of_beq' hkk
-      simp only [Linked.enumRel, Linked.enumInt] at hk'
+      simp only [Linked.enumRel, Linked.enumInt, enumKind] at hk'
       simp only [typedSize, objSize, scalarSize] at ht ho
       revert hk' ht; cases (L.enums u)[a]? <;> simp
       intro _ hm _ hk; subst hm hk; cases ho; rfl

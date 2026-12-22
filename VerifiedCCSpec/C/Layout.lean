@@ -76,6 +76,26 @@ def atomicScalarOk (T : Target) : CType → Nat → Bool
   | .float k, sz => (fltFmt T k).isSome && (T.floatLayout k).size == sz
   | _, _ => false
 
+/-! ### Enumerated types -/
+
+/-- The compatible integer type of entry `e` of the enum table `es` (C17
+6.7.2.2p4; `EnumInfo.compatible`, GCC's choice, or a C23 fixed
+underlying type), if the entry is complete. An incomplete one (a GNU
+forward declaration `enum e;` never completed, which ISO C rules out,
+6.7.2.3p3) has none: its compatible type is not yet known. -/
+def enumKind (es : Array EnumInfo) (e : EnumId) : Option IntKind :=
+  match es[e]? with
+  | some i => if i.complete then some i.compatible else none
+  | none => none
+
+/-- The integer kind of an integer type, or of a complete enumerated type
+of the table `es` its compatible integer type (`enumKind`); none for any
+other type. -/
+def intKindIn (es : Array EnumInfo) : CType → Option IntKind
+  | .int k => some k
+  | .enum e => enumKind es e
+  | _ => none
+
 /-- The size in bytes of a scalar type of the slice. -/
 def scalarSize (T : Target) (es : Array EnumInfo) : CType → Option Nat
   | .int k => some (T.intLayout k).size

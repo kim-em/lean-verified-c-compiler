@@ -554,11 +554,11 @@ theorem enum_compat_ty :
   refine ⟨Linked.compatTy_none (by decide), Linked.compatTy_none (by decide),
     Linked.compatTy_none (by decide), ?_, ?_, ?_, ?_⟩
   · rintro ⟨R, -, -, h⟩
-    simp [tyCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
+    simp [tyCompatIn, Linked.enumRel, Linked.enumInt, enumKind] at h; exact absurd h (by decide)
   · rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
   · rintro ⟨R, -, -, h⟩; simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel] at h
   · rintro ⟨R, -, -, h⟩
-    simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
+    simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt, enumKind] at h; exact absurd h (by decide)
 
 /-- Function types against `cb`'s `void (enum u)`: `void (unsigned)` is
 compatible with it (`Linked.CompatTy`, so pointers to them are too,

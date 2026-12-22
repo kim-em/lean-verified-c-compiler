@@ -46,7 +46,7 @@ theorem prog (h : AgreeAt L L' u) : L'.prog u = L.prog u := by
   simp only [Linked.prog, h.units]
 
 theorem enumInt (h : AgreeAt L L' u) : L'.enumInt u = L.enumInt u :=
-  funext fun e => by simp only [Linked.enumInt, h.enums]
+  funext fun e => by simp only [Linked.enumInt, enumKind, h.enums]
 
 theorem declTy (h : AgreeAt L L' u) (t : QualType) : L'.declTy u t = L.declTy u t := by
   simp only [Linked.declTy, h.target, h.comps, h.enums]
@@ -204,7 +204,7 @@ theorem compatTy_ge {L L' : Linked} {u₁ u₂ : Nat} (h₁ : L.units[u₁]? = n
   · intro a b
     simp [Linked.enumRel, hne, Linked.enums, h₁]
   · intro a
-    simp [Linked.enumRel, Linked.enumInt, Linked.enums, h₁]
+    simp [Linked.enumRel, Linked.enumInt, enumKind, Linked.enums, h₁]
   · simp only [Linked.enumRel, h₂.enumInt]
 
 theorem vaArgOK_ext {E : EnvSpec} {L L' : Linked} (hx : Extends E L L') {u u' : Nat} (hu' : u' < L.units.length)
