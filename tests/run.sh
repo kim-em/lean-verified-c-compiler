@@ -741,8 +741,8 @@ if "$cc" -fcommon -c "$cm/tent-a.c" -o "$o/tent-a.o" 2>"$o/ta.err" && "$cc" -fco
   else fail "commons: gcc's link of the -fcommon units (test setup): $(head -3 "$o/tent-g.err")"; fi
 else fail "commons: lean-cc -c of the -fcommon fixtures: $(head -3 "$o/ta.err" "$o/tb.err" "$o/ts.err" 2>/dev/null)"; fi
 # Forwarded to the preprocessor, -fcommon and -fno-common are refused (a
-# completeness limit, docs/DRIVER.md): GCC's cc1 would act on them and
-# lean-cc's frontend would not see them.
+# completeness limit, in the driver's table of rejection reasons): GCC's
+# cc1 would act on them and lean-cc's frontend would not see them.
 for fw in "-Wp,-fcommon" "-Wp,-fno-common" "-Xpreprocessor -fcommon" "-Xpreprocessor -fno-common"; do
   # shellcheck disable=SC2086
   "$cc" $fw -c "$cm/tent-a.c" -o "$o/fw.o" 2>"$o/fw.err"; st=$?
