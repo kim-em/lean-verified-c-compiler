@@ -489,6 +489,10 @@ inductive Problem where
   | commonInputForm (input : String) (name : Label) (why : String)
   /-- Unit `unit`'s input cannot be shown to be its object (`why`). -/
   | commonUnitInput (unit : String) (why : String)
+  /-- The foreign component of the input `input` lists the external names
+`got` (`Component.extSyms`), not the input's own, `want`
+(`ImageCommons.inputExtSyms`). -/
+  | foreignExtSyms (input : String) (got want : List Label)
   /-- The section of a regular row of `name` in `input` is not placed
   once, at its size (`why`). -/
   | commonInputSection (input : String) (name : Label) (why : String)
@@ -549,7 +553,7 @@ instance : ToString Problem where
       s!"our code branches to {", ".intercalate ns} (at {Elf.hex a}, reaching {(d.map Elf.hex).getD "no address"}), " ++
         "which is neither a declared foreign function's address nor the start of an instruction of ours"
     | .weakTie n => s!"our weak definition of {n} lost to a weak foreign one: the winner depends on the link order (our units must come first)"
-    | .foreignConflict n a b => s!"foreign function {n} is declared with conflicting contracts {n}:{a.sig} and {n}:{b.sig} (--foreign)"
+    | .foreignConflict n a b => s!"foreign function {n} is declared with conflicting contracts {n}:{a.sig} and {n}:{b.sig} (--foreign, or our units' declarations)"
     | .notFetchable n => s!"exported function {n}: no instruction of ours to fetch at its address"
     | .foreignMissing n => s!"declared foreign function {n} is not a function defined outside our units"
     | .boundary n w => s!"declared foreign function {n}: {w}"
@@ -609,7 +613,7 @@ instance : ToString Problem where
       s!"a {if f then "foreign" else "compiled"} piece of the program starts at address 0 (ending at {Elf.hex hi}): " ++
         "the loader maps nothing there"
     | .arity n d p =>
-      s!"foreign function {n} is declared as {n}:{d.sig} (--foreign), but our units' prototype gives {n}:{p.sig}"
+      s!"foreign function {n} is declared as {n}:{d.sig} (--foreign, or one of our units' declarations), but our units' declarations give {n}:{p.sig}"
     | .sseArity n k =>
       s!"foreign function {n} is declared with {k} SSE arguments (--foreign), more than the {maxSse} registers %xmm0-%xmm7"
     | .commonNoMap => "our units contribute a common symbol, and the check has no link map (--link-map): the link's resolution of it cannot be established"
@@ -621,6 +625,8 @@ instance : ToString Problem where
     | .commonOrderUnknown w => s!"link with our commons: the input order cannot be identified: {w}"
     | .commonInputForm i n w => s!"common {n}: the input {i} has a row of it the check does not admit: {w}"
     | .commonUnitInput u w => s!"unit {u}: its input in the link cannot be shown to be its object: {w}"
+    | .foreignExtSyms i g w =>
+      s!"the foreign component of the input {i} lists the external names {g}, and its symbol table names {w}"
     | .commonInputSection i n w => s!"common {n}: the section of its row in {i}: {w}"
     | .commonAllocation n w => s!"common {n}: its allocation is not witnessed: {w}"
     | .commonAssigned n => s!"common {n}: a script assignment of the link sets it"
@@ -1254,6 +1260,63 @@ def relroRanges (f : Elf.File) : List (Nat × Nat) :=
     let hi := (g.vaddr + g.memsz) / 4096 * 4096
     (lo, hi)
 
+/-- The ranges `[base, hi)` of the pieces `ps` that are nonempty, sorted
+by start and merged where they meet or overlap: disjoint and increasing,
+for `inRanges`. -/
+def rangesOf (ps : List Piece) : Array (Nat × Nat) :=
+  (sortByFast (·.1) ((ps.map fun p => (p.base, p.hi)).filter fun (b, h) => b < h)).foldl
+    (fun acc (b, h) =>
+      match acc.back? with
+      | some (b', h') => if b ≤ h' then acc.pop.push (b', max h h') else acc.push (b, h)
+      | none => acc.push (b, h)) #[]
+
+/-- The last range of `a` starting at or below `v`, by bisection: of the
+indices `[lo, hi)` still open, every one below `lo` starts at or below
+`v` and every one from `hi` above it; each step closes at least one, so
+`fuel` at least `hi - lo` suffices. -/
+def lastAtOrBelow (a : Array (Nat × Nat)) (v : Nat) : Nat → Nat → Nat → Option (Nat × Nat)
+  | 0, lo, _ => if lo = 0 then none else a[lo - 1]?
+  | fuel + 1, lo, hi =>
+    if lo < hi then
+      let mid := (lo + hi) / 2
+      match a[mid]? with
+      | some (b, _) => if b ≤ v then lastAtOrBelow a v fuel (mid + 1) hi else lastAtOrBelow a v fuel lo mid
+      | none => lastAtOrBelow a v fuel lo mid
+    else if lo = 0 then none else a[lo - 1]?
+
+/-- `v` lies in one of the ranges `a` (as `rangesOf` makes them): in the
+last one starting at or below it, the only one that can hold it. -/
+def inRanges (a : Array (Nat × Nat)) (v : Nat) : Bool :=
+  match lastAtOrBelow a v a.size 0 a.size with
+  | some (b, h) => b ≤ v && v < h
+  | none => false
+
+/-- **The external names of an image's foreign part** (`Component.extSyms`
+of the foreign component `modelWith` builds, and of the opaque component of
+`ImageCommons.modelCommons`): the names of the non-local symbols (not
+`STB_LOCAL`, not entry 0, not unnamed) of the image's `.symtab` that a
+retained relocation (`ld --emit-relocs`) of an allocated section names at
+an address outside the ranges `excl` (our pieces; for the opaque component
+also the evidence pieces and the common allocations, whose components are
+built from their inputs), less the names `own` (the component's
+definitions); each once, in the order the file lists the relocations.
+Debug and other unallocated sections' relocations are left out: they are
+no reference the program makes. A symbol whose binding the link made
+`STB_LOCAL` (as GNU ld may do for a hidden definition) is not listed, and an
+image linked without `--emit-relocs` has no retained relocation, so none
+is. No current theorem reads it. -/
+def imageExtSyms (f : Elf.File) (excl : Array (Nat × Nat)) (own : List Label) : List Label :=
+  let syms : Std.HashMap Nat Elf.Symbol := f.symbols.foldl (fun m s => m.insert s.index s) {}
+  let ownSet : Std.HashSet Label := Std.HashSet.ofList own
+  let ext (s : Elf.Symbol) : Bool :=
+    s.index != 0 && s.bind != Elf.STB_LOCAL && s.name != "" && !ownSet.contains s.name
+  let allocRel (rs : Elf.RelocSection) : Bool := (f.sections[rs.target]?).any (·.alloc)
+  let targets := ((f.relocs.filter allocRel).flatMap (·.relocs)).filterMap fun r =>
+    if inRanges excl r.offset then none
+    else (syms[r.sym]?).bind fun s => if ext s then some s.name else none
+  (targets.foldl (fun (p : Std.HashSet Label × List Label) n =>
+    if p.1.contains n then p else (p.1.insert n, n :: p.2)) ({}, [])).2.reverse
+
 /-- `model` with the foreign pieces built by `fp` (`foreignPieces`, or
 `foreignPiecesFast`, equal to it), linked by `lk` (`Link.link`; the
 tests also run it with `linkWith []` on the same components, the
@@ -1315,7 +1378,8 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
     | _ => throw [Problem.envRetMissing envRet]
   let fc : Component :=
     { foreign := true, pieces := fp R ourPieces (fsyms.map (fun s => (s.name, s.value)) ++ envLabel),
-      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }
+      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi,
+      extSyms := imageExtSyms f (rangesOf ourPieces) (fdefs.map (·.name)) }
   let missing := foreign.filter (fun g => !fdefs.any fun d => d.name == g.name && d.func)
     |>.map (Problem.foreignMissing ·.name)
   -- Every foreign label in code our units refer to (a call's or jump's
@@ -2584,9 +2648,15 @@ def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunTy
   { name := g, arity := (ft.params.filter fun q => !sseTy T q.ty).length,
     sse := (ft.params.filter fun q => sseTy T q.ty).length, sseRet := sseTy T ft.ret.ty }
 
-/-- The foreign functions linked C units declare with a prototype, with
-external linkage, no unit defining them and some unit using them (as
-`Open.extNamesOf`), with their prototypes' contracts (`protoOf`; of a
+/-- The foreign functions linked C units declare with a prototype, or
+without one and with no parameter list (`T f();`, which the intake
+admits only called with no arguments, `Slice.unprotoDeclOk`,
+`Slice.unprotoCallOk`), with external linkage and no unit defining
+them, each declaration counted only when its own unit uses the symbol
+(as `Open.extNamesOf`). A contract comes from a prototype (`protoOf`),
+or, for `T f();`, which says nothing of the parameters (C17 6.7.6.3p14),
+from the admitted call form: arity zero, as its calls pass no argument,
+with its result's class (`protoOf` of the empty list). Of a
 variadic one, `printf`, its fixed parameters' (those the prototype specifies): a call passes them and
 its trailing arguments, `Slice.callType`; the open semantics' event is
 the machine state at the call, which `Abi.AbiMatch` relates to the
@@ -2597,7 +2667,8 @@ PR C3 (docs/design/ABI-MATCH.md, section 10) removes the link model's
 arity gates, not this comparison or its inputs. -/
 def protosOf (S : C.Linked) : List ForeignFn :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+    if f.linkage == .external && (f.type.prototyped || f.type.params.isEmpty && !f.type.variadic) &&
+        (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
       some (protoOf S.target f.symbol f.type)
     else none
@@ -2868,37 +2939,6 @@ theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {addr : Label → Option
     cases h' : declsFitFast (Open.addrNat L) L F
     · rw [h'] at h2; simp at h2
     · rfl
-
-/-- The ranges `[base, hi)` of the pieces `ps` that are nonempty, sorted
-by start and merged where they meet or overlap: disjoint and increasing,
-for `inRanges`. -/
-def rangesOf (ps : List Piece) : Array (Nat × Nat) :=
-  (sortByFast (·.1) ((ps.map fun p => (p.base, p.hi)).filter fun (b, h) => b < h)).foldl
-    (fun acc (b, h) =>
-      match acc.back? with
-      | some (b', h') => if b ≤ h' then acc.pop.push (b', max h h') else acc.push (b, h)
-      | none => acc.push (b, h)) #[]
-
-/-- The last range of `a` starting at or below `v`, by bisection: of the
-indices `[lo, hi)` still open, every one below `lo` starts at or below
-`v` and every one from `hi` above it; each step closes at least one, so
-`fuel` at least `hi - lo` suffices. -/
-def lastAtOrBelow (a : Array (Nat × Nat)) (v : Nat) : Nat → Nat → Nat → Option (Nat × Nat)
-  | 0, lo, _ => if lo = 0 then none else a[lo - 1]?
-  | fuel + 1, lo, hi =>
-    if lo < hi then
-      let mid := (lo + hi) / 2
-      match a[mid]? with
-      | some (b, _) => if b ≤ v then lastAtOrBelow a v fuel (mid + 1) hi else lastAtOrBelow a v fuel lo mid
-      | none => lastAtOrBelow a v fuel lo mid
-    else if lo = 0 then none else a[lo - 1]?
-
-/-- `v` lies in one of the ranges `a` (as `rangesOf` makes them): in the
-last one starting at or below it, the only one that can hold it. -/
-def inRanges (a : Array (Nat × Nat)) (v : Nat) : Bool :=
-  match lastAtOrBelow a v a.size 0 a.size with
-  | some (b, h) => b ≤ v && v < h
-  | none => false
 
 /-- **A shared object's exports** (docs/design/CODE-MODELS.md, section
 10; none for an executable). Each dynamic symbol (`.dynsym`, not entry

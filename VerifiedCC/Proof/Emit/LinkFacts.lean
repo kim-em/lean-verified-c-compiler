@@ -363,6 +363,19 @@ theorem stackRW_of_loaded {I : X64.Image} {s₀ : MachineState} (hld : X64.Loade
   have := hld.order
   omega
 
+/-- **With one loaded object the per-object read-only check is the
+one-hull check** (`Link.Linked.readOnlyObjects`, `ImageRuns.readOnlyObjectsOneHull`):
+every link of today's components, all of object `0`, is checked as
+before B(iv)a. (Here, out of `LinkTests`' imports, so that a mutant of
+the check fails in its named test, not in this proof.) -/
+theorem readOnlyObjects_of_const {L : Link.Linked} {n : Nat} (h : ∀ p ∈ L.pieces, p.image = n)
+    (cs : List Link.Component) : L.readOnlyObjects cs = ImageRuns.readOnlyObjectsOneHull L cs := by
+  unfold Link.Linked.readOnlyObjects ImageRuns.readOnlyObjectsOneHull
+  by_cases hk : L.ofKind .rodata = []
+  · simp only [hk, ↓reduceIte]
+  · simp only [hk, ↓reduceIte, ImageRuns.hulls_of_const h, List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq]
+    congr 1
+
 theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.writable = (emitUnit o u alloc).writable := by
   unfold emit at h

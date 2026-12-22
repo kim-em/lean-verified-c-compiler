@@ -31,7 +31,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
 /-- The step lemma of a call instruction ready in C (the calls of `stmtAt_reach`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 def CallHAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log i dst f sig args K a' stk' m' e c k a stk m l t'},
     MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
@@ -44,7 +44,7 @@ abbrev CallH := CallHAt false
 
 /-- **The target's step from a state matched to a C expression**: the
 expression match's, then the statements' after a hand-off. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem expr_dispatch (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl false ps (.expr e c k a stk m))
@@ -69,7 +69,7 @@ theorem expr_dispatch (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : Ca
 /-- **C starts a full expression, the target stays**: C's silent step to
 the expression state, which matches the target's code; then the target's
 step from there. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem start_stay (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' s₀ e c k a stk m l t' P X}
     (hst : C.Step (srcL ps) E log s₀ none (.expr (.src e) c k a stk m)) (hA : ActRAt fl ps us P a a')
@@ -87,7 +87,7 @@ theorem cfg_eq_parts {S K} {L : List St} {B : Lc.Cont} (h : cfg S K = (L, B)) : 
   rw [h]; exact ⟨rfl, rfl⟩
 
 /-- **An expression statement.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem expr_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' ex k a stk m l t' P X n₀ code r n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
@@ -104,7 +104,7 @@ theorem expr_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt
   simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega
 
 /-- **The condition of `if`.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem ite_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' cnd t e k a stk m l t' P X n₀ sc cv n₁ st n₂ se n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
@@ -122,7 +122,7 @@ theorem ite_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt 
   simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega
 
 /-- **The value of `return`.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem retSome_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' ex k a stk m l t' P X n₀ code r n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
@@ -140,7 +140,7 @@ theorem retSome_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : Call
 
 /-- **`switch`**: C starts the controlling expression, whose lowered
 code is followed by the lowered `switch`. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem switch_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' ex body k a stk m l t' P X n₀ sc v n₁ b n₂ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
@@ -193,7 +193,7 @@ theorem retNone_run {EM : EMatch} {log i S K a' stk' m' k a stk m l t' P X L B}
   exact reach_step .retNone (.ret (i := 0) hA hsc (retVal_void _) hstk hd hm)
 
 /-- **`while`**: the target enters its `loop`, C starts the condition. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem while_run (F : ExprFactsAt fl) (hS : SettingAt fl ps us) {log i S K a' stk' m' cnd body k a stk m l t' P X n₀ test n₁ b n₂ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
@@ -234,7 +234,7 @@ theorem doWhile_run {EM : EMatch} {log i S K a' stk' m' body cnd k a stk m l t' 
 
 /-- **`for` with a condition**: the target enters its `loop`, C starts
 the condition. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem forTest_run {fi : ForInit} (F : ExprFactsAt fl) (hS : SettingAt fl ps us)
     {log i S K a' stk' m' cnd step body k a stk m l t' P X n₀ test n₁ b n₂ st n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
@@ -330,7 +330,7 @@ around it** (`StRAt.ahead`): the next iteration of a `while` (the target's
 `skipLoop`, C's `nullWhile`) or of a `for` without a step (`nullFor`),
 or the condition of a `do` (`nullDo`) or the step of a `for`
 (`nullForStep`), which C starts while the target stays. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem null_ahead (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt fl (F.EM ps us) ps us E n) {log i S K a' stk' m' k a stk m l t' P X K₀}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)

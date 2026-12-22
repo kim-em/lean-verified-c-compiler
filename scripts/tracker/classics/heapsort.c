@@ -16,7 +16,12 @@ struct rec {
   unsigned serial;
 };
 
-#define N 5000
+/* bench/run.py's bench-sized build sets HEAPSORT_N (docs/BENCHMARKS.md,
+   *Classics*); without it, this is the tracker's program. */
+#ifndef HEAPSORT_N
+#define HEAPSORT_N 5000
+#endif
+#define N HEAPSORT_N
 static struct rec heap[N];
 
 static void sift(int i, int n) {

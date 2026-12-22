@@ -158,7 +158,7 @@ theorem subobject_pathType {P : Program} :
       · cases h
     all_goals simp [C.subobject] at h
 
-variable {Γ : Env} {X : Typed.Ctx}
+variable {Γ : Env} {X : Typed.Ctx} {vo : Bool}
 
 /-- **A floating object's only subobject is itself.** -/
 theorem subobject_flt {T : Target} {cs : Array Composite} {ty sty : QualType} {k : FloatKind}
@@ -182,7 +182,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
     (hobj : ObjTy ty)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep loc st true).rejections.isEmpty = true)
     (hm : (Slice.compInitStep X.P.composites X.P.functions loc' ty st true).rejections.isEmpty = true)
-    (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true = true := by
+    (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true false vo = true := by
   cases st with
   | store path v =>
     simp only [Slice.compInitStep, rej_append, isEmpty_append] at hm
@@ -225,7 +225,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           rw [hS.prog] at hpt
           have hS' := subobject_pathType path.toList ty hsub hpt
           subst hS'
-          obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨hc.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
+          obtain ⟨hve, hvv⟩ := (res_exprS hS v hv ⟨hc.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
           have hpv : ValTy sty := by
             rcases hcond.1 with h | h
             · exact .inr (.inl h)
@@ -234,7 +234,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           have hsv : Typed.sameVal v.ty sty = true := by
             simp only [Typed.sameVal, slice_eq_of_erase hvv.quals hpv.quals hte, flt_eq_of_erase hvv.fltTy hpv.fltTy hte,
               beq_self_eq_true, Bool.and_self]
-          simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.or_eq_true]
+          vo_simp [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.or_eq_true]
           exact ⟨⟨⟨hcond.1, hve⟩, hsv⟩, fits_of hT hcond.2⟩
   | zero path =>
     simp only [Slice.compInitStep] at hm
@@ -251,7 +251,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       simp only at hm
       have hf := ite_ok hm
       have hgs := subobject_good path.toList ty hg hsub
-      simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.not_eq_true']
+      vo_simp [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.not_eq_true']
       exact ⟨fits_of hT hf, hgs.1⟩
   | string path units count =>
     simp only [Slice.compInitStep] at hm
@@ -265,7 +265,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       · rw [h] at hm; simp only [Bool.false_eq_true, ↓reduceIte] at hm
         have hf := ite_ok hm
         simp only [Bool.and_eq_true] at hf
-        simp only [Typed.initStep, hT, hsub, Bool.and_eq_true]
+        vo_simp [Typed.initStep, hT, hsub, Bool.and_eq_true]
         exact ⟨fits_of hT hf.1, hf.2⟩
       · rw [h] at hm; simp [reject_ne] at hm
 
