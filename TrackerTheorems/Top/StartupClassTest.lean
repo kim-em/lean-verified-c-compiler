@@ -15,7 +15,8 @@ none defines, the environment's (`env_object_admitted`, its block
 `env_incomplete_check`). The environment's block is placed at its
 symbol's index (`env_object_index`). At the stride, an environment
 object of exactly `startStride` bytes is admitted and one byte more is
-refused (`env_at_stride_admitted`, `env_over_stride_refused`). With two
+refused (`env_at_stride_admitted`, `env_over_stride_refused`, and the
+decision procedure, `env_over_stride_check`). With two
 declarations of it, a second whose alignment divides the first's is
 admitted (`env_two_decls_admitted`, `env_two_decls_same_admitted`) and
 one that asks for more is refused
@@ -134,7 +135,10 @@ theorem env_over_stride_refused : ¬ StartupClass (LEnvArr (startStride + 1)) :=
   cases hn
   exact absurd hle (by decide)
 
-/-- `_Alignas(al) int counter;`, declared with external linkage and no definition. -/
+theorem env_over_stride_check : startupCheck (LEnvArr (startStride + 1)) = false := by decide
+
+/-- `int counter;` with the alignment `al`, declared with external linkage and no definition:
+`_Alignas(al) int counter;` for an `al` above `int`'s 4 (C17 6.7.5p5), `int`'s own for 4. -/
 def envAl (al : Nat) : GlobalVar := { gv "counter" .external .declaration with align := al }
 
 /-- Two declarations of the environment's `counter`: unit 0's (which uses it) with alignment `a`,
@@ -143,12 +147,14 @@ def LTwo (a b : Nat) : Linked :=
   LOf [{ unitA with globals := #[envAl a, gv "s" .internal .tentative] }, unitOf #[envAl b] #[]]
 
 /-- Both declarations count. A later one whose alignment divides the first's is admitted: the
-block takes the first's alignment. -/
-theorem env_two_decls_admitted : StartupClass (LTwo 4 2) := startupClass_of_check (by decide)
+block takes the first's alignment (a `_Alignas(8)` declaration, then a plain one; a definition
+aligned to 8 meets both, 6.7.5p8). -/
+theorem env_two_decls_admitted : StartupClass (LTwo 8 4) := startupClass_of_check (by decide)
 theorem env_two_decls_same_admitted : StartupClass (LTwo 4 4) := startupClass_of_check (by decide)
 
-/-- A complete first declaration followed by one that asks for more alignment is refused: the
-block, aligned as the first asks, need not meet the second's alignment. -/
+/-- A complete first declaration followed by one that asks for more alignment (a plain one, then
+`_Alignas(8)`) is refused: the block, aligned as the first asks, need not meet the second's
+alignment. -/
 theorem env_two_decls_more_aligned_refused : ¬ StartupClass (LTwo 4 8) := fun h => by
   obtain ⟨-, d, hd, n, -, -, -, -, -, hall⟩ := h.1 ⟨none, "counter"⟩ (by decide) (by decide) (by decide)
   have he : ((LTwo 4 8).objDecls ⟨none, "counter"⟩).head? = some (0, envAl 4) := rfl

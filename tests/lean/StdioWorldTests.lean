@@ -13,18 +13,21 @@ import TrackerTheorems.Stdio
 
 `TrackerTheorems/Common.lean` and `TrackerTheorems/Statements.lean`, on
 concrete links (#1260). Fixtures:
-* the selectors (`LibFn.contract?`): `printf` with `stdout` reads in a
-  world with `fputs` and without them in one without; `fputs` installed
-  with its type rebased into a unit whose `struct _IO_FILE` is not
-  glibc's index, at the first unit that hosts it, and no contract when
-  no unit does;
+* the selectors (`LibFn.contract?`): `printf` and `puts`, when listed,
+  with `stdout` reads in a world with `fputs` and without them in one
+  without; `fputs` installed with its type rebased into a unit whose
+  `struct _IO_FILE` is not glibc's index, at the first unit that hosts
+  it (of one or of two that do), and no contract when no unit does;
 * `LibFits`, decided: an opaque `FILE` at another index (accepted), and
-  one condition changed at a time (refused): `stdout` defined, unused (no
-  symbol), `const`, `volatile`, `_Thread_local`, of another type, a
-  function of that name, no `struct _IO_FILE` anywhere, and an
-  incompatible completed `struct _IO_FILE` in either link order;
+  refusals: `stdout` defined, unused (no symbol), `const`, `volatile`,
+  `restrict`, `_Thread_local`, of another type, a function named
+  `stdout` in another unit beside the accepted object, and no `struct
+  _IO_FILE` (each one condition changed); an incompatible completed
+  `struct _IO_FILE` in either link order, in a unit declaring both
+  `fputs` and `stdout`, only `stdout`, or only `fputs`;
 * `ArgTysAgree`: a stream argument of a unit's own completed `struct
-  _IO_FILE *` (refused) and of an opaque one (accepted);
+  _IO_FILE *` (refused) and of an opaque one (accepted), on call sites
+  (a world in which the first passes `LibFits` waits on #1283);
 * `ConvTy` and `PrintfOK`: same-width and signedness mismatches, the
   character pointers `%s` accepts and the volatile one it refuses, the
   `INT_MAX` bound of the rendering exactly at and just above it
@@ -39,9 +42,12 @@ concrete links (#1260). Fixtures:
   expression (`exprs[0]` and `exprs[i + 1]`);
 * today's judgement of a volatile array member of a union that a
   non-volatile member overlaps (not volatile; pinned for #1296);
-* `StepClause`: a step keeping memory, and `stdout = stdout;`'s store
-  of fragments over integer bytes, accepted in a world with `fputs`; a
-  step changing `stdout`'s byte accepted in a world without `fputs`;
+* the call clauses' dispatch: `printf`'s is `PrintfOK`, `fputs`'s asks
+  `ArgTysAgree`;
+* `StepClause`, at a step's endpoints: memory kept, and `stdout =
+  stdout;`'s fragments over integer bytes, accepted in a world with
+  `fputs`; a change and its restoring store, each refused there; a step
+  changing `stdout`'s byte accepted in a world without `fputs`;
 * `CallsOK`: an external call of `puts`, unlisted, at a reachable state
   breaks it.
 -/
@@ -77,7 +83,7 @@ def decl (name : String) (t : FunType) : FunctionDecl :=
   { name := name, symbol := name, type := t, linkage := .external, definition := .none,
     isInline := false, noreturn := false, loc := pos }
 
-/-- `FILE *stdout;`, declared with external linkage and no definition. -/
+/-- `FILE *stdout;`, declared with external linkage and no definition (glibc's object). -/
 def stdoutG (c : Nat) : GlobalVar :=
   { name := "stdout", symbol := "stdout", type := fileP c, linkage := .external, status := .declaration,
     threadLocal := false, align := 8, readOnly := false, loc := pos }
@@ -112,7 +118,7 @@ def wF : World := { libc := [.putchar, .fputs] }
 
 /-! ### The selectors -/
 
--- `printf` and `puts` admit reads of `stdout` exactly in a world with `fputs`.
+-- `printf` and `puts`, when listed, admit reads of `stdout` exactly in a world with `fputs`.
 example (S : C.Linked) (syms : String → Nat) :
     LibFn.printf.contract? { libc := [.printf, .fputs] } S syms = some (Libc.printf (some (syms "stdout"))) := by
   simp [LibFn.contract?, World.so?]
@@ -124,6 +130,11 @@ example (S : C.Linked) (syms : String → Nat) :
 theorem rebase_uFile : Glibc.lib.rebase (link [uFile]) Glibc.fputsEntry = some (0, fputsAt 1) := by decide
 -- The home is the first unit that hosts the type: unit 1 when unit 0 has no `struct _IO_FILE`.
 theorem rebase_second : Glibc.lib.rebase (link [uNone, uFile]) Glibc.fputsEntry = some (1, fputsAt 1) := by decide
+-- Two units that host it, with `struct _IO_FILE` at 1 and at 0: the first is the home, in
+-- either order.
+def uFile0 : Ast.Program := prog #[compInc "_IO_FILE"] #[] #[]
+theorem rebase_first : Glibc.lib.rebase (link [uFile, uFile0]) Glibc.fputsEntry = some (0, fputsAt 1) := by decide
+theorem rebase_first' : Glibc.lib.rebase (link [uFile0, uFile]) Glibc.fputsEntry = some (0, fputsAt 0) := by decide
 -- No unit hosts it: no home.
 theorem rebase_none : Glibc.lib.rebase (link [uNone]) Glibc.fputsEntry = none := by decide
 
@@ -163,16 +174,24 @@ def uStdout (f : GlobalVar → GlobalVar) : Ast.Program :=
 example : ¬ LibFits (link [uStdout fun g => { g with status := .definition }]) wF := by decide
 -- declared but unused, so no symbol of the link;
 example : ¬ LibFits (link [{ uFile with functions := #[decl "fputs" (fputsAt 1), mainNoUse] }]) wF := by decide
--- `const` or `volatile`;
+-- `const`, `volatile` or `restrict`;
 example : ¬ LibFits (link [uStdout fun g => { g with type := .mk (fileP 1).ty { const := true } none }]) wF := by decide
 example : ¬ LibFits (link [uStdout fun g => { g with type := .mk (fileP 1).ty { volatile := true } none }]) wF := by decide
+example : ¬ LibFits (link [uStdout fun g => { g with type := .mk (fileP 1).ty { restrict := true } none }]) wF := by
+  decide
 -- `_Thread_local`;
 example : ¬ LibFits (link [uStdout fun g => { g with threadLocal := true }]) wF := by decide
 -- of another type (`int *`, and a pointer to another structure);
 example : ¬ LibFits (link [uStdout fun g => { g with type := .mk (.pointer intT) {} none }]) wF := by decide
 example : ¬ LibFits (link [uStdout fun g => { g with type := fileP 0 }]) wF := by decide
--- no unit hosts `fputs`'s type (no `struct _IO_FILE`; `stdout` then has no compatible type either).
-example : ¬ LibFits (link [{ uFile with composites := #[compInt "Q"] }]) wF := by decide
+-- no unit hosts `fputs`'s type: the unit's `FILE` is an opaque `struct OTHER` (entry 1), with no
+-- `struct _IO_FILE` (`stdout` then has no compatible type either).
+def uOther : Ast.Program := { uFile with composites := #[compInt "Q", compInc "OTHER"] }
+example : Glibc.lib.rebase (link [uOther]) Glibc.fputsEntry = none := by decide
+example : ¬ LibFits (link [uOther]) wF := by decide
+-- a function named `stdout`, declared in another unit beside the accepted object.
+def uStdoutFn : Ast.Program := prog #[] #[] #[decl "stdout" mainTy]
+example : ¬ LibFits (link [uFile, uStdoutFn]) wF := by decide
 -- An incompatible completed `struct _IO_FILE`, in either link order.
 example : ¬ LibFits (link [uFile, uBad]) wF := by decide
 example : ¬ LibFits (link [uBad, uFile]) wF := by decide
@@ -220,7 +239,7 @@ example (act : Act) (m : Mem) : ¬ ArgTysAgree (link [uFile, uBadFn]) .fputs (ca
 -- The same call from the unit with the opaque one: accepted.
 example (act : Act) (m : Mem) : ArgTysAgree (link [uFile, uBadFn]) .fputs (callSite 0 act m [ccharP.ty, (fileP 1).ty]) :=
   argTysAgree_of (by dsimp only [callSite]; decide)
--- A missing argument (a call through `int fputs();` with one argument): refused.
+-- A missing argument (the call site's types have no second entry): refused.
 example (act : Act) (m : Mem) : ¬ ArgTysAgree (link [uFile]) .fputs (callSite 0 act m [ccharP.ty]) := by
   intro h
   obtain ⟨a, ha, -⟩ := h _ rfl 1 _ rfl
@@ -273,7 +292,8 @@ theorem printfOK_ty_refused {S : C.Linked} {cs : CallSite} {p : Ptr} {vs : List 
   obtain ⟨t, h1, h2⟩ := ((h p vs ha).2 f b blk o ps hf hp).1 i k hk
   exact ht t h1 h2
 
--- `printf("%ld", (long long)x)` and `printf("%u", (int)x)`: refused, whatever the call's memory.
+-- `printf("%ld", (long long)x)`, `printf("x=%u", (int)x)` and `printf("%d", (unsigned)x)`: refused,
+-- whatever the call's memory.
 example (S : C.Linked) (cs : CallSite) (p : Ptr) (vs : List Val) (b blk o) (ha : cs.args = .ptr p :: vs)
     (hf : StrIn cs.mem p (bs "%ld") b blk o) (ht : cs.argTys = [charPtr .char { const := true }, .int .llong]) :
     ¬ PrintfOK S cs :=
@@ -282,6 +302,10 @@ example (S : C.Linked) (cs : CallSite) (p : Ptr) (vs : List Val) (b blk o) (ha :
     (hf : StrIn cs.mem p (bs "x=%u") b blk o) (ht : cs.argTys = [charPtr .char { const := true }, .int .int]) :
     ¬ PrintfOK S cs :=
   printfOK_ty_refused (ps := [.lit (Fmt.b 'x'), .lit (Fmt.b '='), .conv none .u]) ha hf (by decide) 0 (k := .u) (by decide) (by rw [ht]; simp [ConvTy])
+example (S : C.Linked) (cs : CallSite) (p : Ptr) (vs : List Val) (b blk o) (ha : cs.args = .ptr p :: vs)
+    (hf : StrIn cs.mem p (bs "%d") b blk o) (ht : cs.argTys = [charPtr .char { const := true }, .int .uint]) :
+    ¬ PrintfOK S cs :=
+  printfOK_ty_refused (ps := [.conv none .d]) ha hf (by decide) 0 (k := .d) (by decide) (by rw [ht]; simp [ConvTy])
 -- The second conversion's type is the third argument's: `printf("%d%s", 1, (volatile char *)s)`.
 example (S : C.Linked) (cs : CallSite) (p : Ptr) (vs : List Val) (b blk o) (ha : cs.args = .ptr p :: vs)
     (hf : StrIn cs.mem p (bs "%d%s") b blk o)
@@ -300,10 +324,6 @@ example (S : C.Linked) (cs : CallSite) (p : Ptr) (b blk o) (ha : cs.args = [.ptr
 theorem render_width_empty (w : Nat) :
     (render [.conv (some w) .s] [.str []]).map List.length = some w := by
   simp [render, body, pad]
-
-/-- The format `%Ns` parses to that one conversion (`N` with no leading 0). -/
-theorem parse_width (w : Nat) (hf : parse (bs s!"%{w}s") = some [.conv (some w) .s]) :
-    parse (bs s!"%{w}s") = some [.conv (some w) .s] := hf
 
 /-- **`PrintfOK`'s bound on the rendering** (`INT_MAX`, 2^31 - 1 bytes), for `"%Ns"` and an empty
 string at the `%s` argument `q` (the only string there). -/
@@ -348,6 +368,16 @@ example (S : C.Linked) (cs : CallSite) (p q : Ptr) (b blk o) (ha : cs.args = [.p
 
 end Printf
 
+/-! ### The call clauses' dispatch -/
+
+-- `printf`'s clause is `PrintfOK`; `fputs`'s asks `ArgTysAgree` and the string's volatility.
+example (W : World) (S : C.Linked) (syms : String → Nat) (cs : CallSite) :
+    LibFn.printf.callClause W S syms cs ↔ PrintfOK S cs := Iff.rfl
+example (W : World) (S : C.Linked) (syms : String → Nat) (act : Act) (m : Mem) :
+    ¬ LibFn.fputs.callClause W (link [uFile]) syms (callSite 0 act m [ccharP.ty]) := fun h => by
+  obtain ⟨a, ha, -⟩ := h.1 _ rfl 1 _ rfl
+  simp [callSite] at ha
+
 /-! ### `StepClause` -/
 
 /-- A memory step that changes nothing keeps `stdout`. -/
@@ -365,9 +395,9 @@ example (S : C.Linked) (syms : String → Nat) (m : Mem) (evs : List Event) (k :
 /-- The startup bytes of a `stdout` holding the address `0x1000` as integers (`C.EnvBytes`). -/
 def intWord (i : Nat) : AByte := .int ((bytesOfInt 8 0x1000).getD i 0)
 
--- `stdout = stdout;` from integer bytes, as a step between two expression states: the store writes
--- the eight fragments of a pointer to the block at `0x1000`, the same byte values, so `StepClause`
--- accepts it in the world with `fputs`.
+-- `stdout = stdout;` from integer bytes, compared at the endpoints of a step between two expression
+-- states (the step itself is not constructed): memory after holds the eight fragments of a pointer
+-- to the block at `0x1000`, the same byte values, so `StepClause` accepts it in the world with `fputs`.
 example (S : C.Linked) (syms : String → Nat) (e e' : RExpr) (c c' : ExprCont) (k : Cont)
     (a : Act) (stk : List Frame) (m m' : Mem) (blk blk' tgt : Block)
     (hm : ∀ b x, m.blocks b = some x → b = 0 ∧ x = blk) (hm' : m'.blocks 0 = some blk') (ht : m'.blocks 1 = some tgt)
@@ -382,6 +412,27 @@ example (S : C.Linked) (syms : String → Nat) (e e' : RExpr) (c c' : ExprCont) 
   refine .inr ⟨_, by rw [hc]; rfl, ?_⟩
   rw [hc']
   simp [Mem.intByte, Mem.norm, Mem.fragAddr, ht, hta]
+
+/-- Two memories whose block 0, at `stdout`'s address, differ in byte 3 (integers `x` and `y`). -/
+theorem not_kept {so : Nat} {m m' : Mem} {blk blk' : Block} {x y : BitVec 8} (hxy : x ≠ y) (h : m.blocks 0 = some blk)
+    (ha : blk.addr = some so) (h' : m'.blocks 0 = some blk') (hc : blk.contents 3 = .int x)
+    (hc' : blk'.contents 3 = .int y) : ¬ StdoutKept so m m' := fun hk => by
+  rcases hk 0 blk h ha blk' h' 3 (by decide) with h | ⟨v, h, h'⟩
+  · rw [hc, hc'] at h; cases h; exact hxy rfl
+  · rw [hc] at h; rw [hc'] at h'
+    simp only [Mem.intByte, Option.some.injEq] at h h'
+    exact hxy (h.trans h'.symm)
+
+-- A change and its restoring store, as two steps (`m₀` to `m₁` and back to `m₂`, which holds
+-- `m₀`'s bytes): in the world with `fputs`, each step is refused.
+example (S : C.Linked) (syms : String → Nat) (m₀ m₁ m₂ : Mem) (b₀ b₁ b₂ : Block) (h₀ : m₀.blocks 0 = some b₀)
+    (h₁ : m₁.blocks 0 = some b₁) (h₂ : m₂.blocks 0 = some b₂) (ha₀ : b₀.addr = some (syms "stdout"))
+    (ha₁ : b₁.addr = some (syms "stdout")) (hc₀ : b₀.contents 3 = .int 1) (hc₁ : b₁.contents 3 = .int 2)
+    (hc₂ : b₂.contents 3 = .int 1) (k : Cont) (a : Act) :
+    ¬ StepClause wF S syms (.wait [] m₀, []) none (.ret .void k a [] m₁, []) ∧
+      ¬ StepClause wF S syms (.ret .void k a [] m₁, []) none (.ret .void k a [] m₂, []) :=
+  ⟨fun h => not_kept (by decide) h₀ ha₀ h₁ hc₀ hc₁ (h (by decide) m₀ m₁ rfl rfl),
+    fun h => not_kept (by decide) h₁ ha₁ h₂ hc₁ hc₂ (h (by decide) m₁ m₂ rfl rfl)⟩
 
 -- A world without `fputs` asks nothing of a step, even one that changes a byte at `stdout`'s address.
 example (S : C.Linked) (syms : String → Nat) (m m' : Mem) (blk blk' : Block) (h : m.blocks 0 = some blk)
@@ -544,7 +595,7 @@ theorem named_s : (namedAt0 (memb 1) == some (false, true, some (0, some 1), [])
 example : ¬ blkU.VolBits 0 1 (fun _ => 255) := Block.not_volBits_of_noVolBitsB (by decide +kernel)
 
 /-- **Through `(const char *)&u.v` the empty string's terminator is a volatile object** (C17
-6.7.3p6, 5.1.2.3p6), judged by designation. -/
+6.7.3p7, 5.1.2.3p6), judged by designation. -/
 theorem volTouch_v : VolTouch XV (some (memb 0)) blkU 0 1 (fun _ => 255) := by
   obtain ⟨t, pk, loc, hn, hl, hloc, -⟩ := named_of named_v
   unfold VolTouch
@@ -693,7 +744,7 @@ def blkUA : Block := { blkT 2 uaTy (fun _ => .int 0) with ty := tyUA }
 /-- **Pins today's behaviour; see #1296.** The empty string's terminator, read through
 `(const char *)ua.v`, is judged not volatile: `namedObj` gives the array member no qualifier of its
 own (it is on the elements), its volatile range `[(0, 2)]` needs the block's bits too
-(`Block.VolBits`), and `s` covers the bytes, so the union's bytes have none. C17 6.7.3p6 arguably
+(`Block.VolBits`), and `s` covers the bytes, so the union's bytes have none. C17 6.7.3p7 arguably
 makes the access undefined; the semantics is more defined there, a row #1296 adds. -/
 theorem volTouch_array_member_today : ¬ VolTouch XVA (some membA) blkUA 0 1 (fun _ => 255) := by
   have hvb : ¬ blkUA.VolBits 0 1 (fun _ => 255) := Block.not_volBits_of_noVolBitsB (by decide +kernel)

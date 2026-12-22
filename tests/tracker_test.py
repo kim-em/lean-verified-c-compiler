@@ -2740,14 +2740,16 @@ try:
           and tpm_.runnable(dict(run=True, bench=["fib"])))
     # Each output function this revision gives a contract is registered, not
     # only absent from the refusal's wording: a draft (no proofs) listing it,
-    # with Lean's pair probe accepting the row (stubbed), is a SKIP of both
+    # with a world (as the row loader asks of a libc other than putchar's) and
+    # Lean's pair probe accepting the row (stubbed), is a SKIP of both
     # statements, where a putchar-only list would refuse it as having no
     # contract.
     saved_lo_, saved_rp_ = tpm_.lean_output, tpm_.run_probe
     tpm_.run_probe = lambda text_: ("", None)
     tpm_.lean_output = lambda text_: (0, "PROBE-PAIR-OK\n")
     try:
-        tpd_ = {f_: tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", f_]), dict(run=True, link=True))
+        tpd_ = {f_: tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", f_], world="TrackerTheorems/G/World.lean"),
+                                     dict(run=True, link=True))
                 for f_ in ("printf", "puts", "fputs")}
     finally:
         tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
