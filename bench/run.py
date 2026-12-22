@@ -146,6 +146,32 @@ CLASSICS = "scripts/tracker/classics"
 # classics run for about that start-up alone, so a ratio of theirs would
 # time the loader, not the code (docs/BENCHMARKS.md, *Classics*).
 CLASSIC_WORKLOADS = ["collatz", "isqrt", "gcdkr", "listsort", "bytes"]
+# The tracker's other compiling classics, each a bench-sized build of its
+# source: the defines that set the size or repeat parameter it has for this
+# (without them the source is the tracker's program, unchanged), chosen so
+# that a run takes 25 to 45 ms at gcc -O1 on the tracker's host (#1266;
+# docs/BENCHMARKS.md, *Classics*). wc reads standard input: its bench-sized
+# run reads its row's input repeated (CLASSIC_STDIN).
+CLASSIC_SIZED = {
+    "hello": ["-DHELLO_REPEAT=1000000"], "sieve": ["-DSIEVE_N=12000000"],
+    "wc": [], "strrev": ["-DSTRREV_REPEAT=600000"], "times": ["-DTIMES_REPEAT=10000"],
+    "fizzbuzz": ["-DFIZZBUZZ_LIMIT=1000000"], "roman": ["-DROMAN_REPEAT=550"],
+    "cells": ["-DCELLS_N=24000"], "mandel": ["-DMANDEL_WIDTH=702", "-DMANDEL_HEIGHT=288"],
+    "dsum": ["-DDSUM_REPEAT=1600000"], "dnorm": ["-DDNORM_REPEAT=1200000"],
+    "dprint": ["-DDPRINT_REPEAT=28000"], "arena": ["-DARENA_REPEAT=66000"],
+    "heapsort": ["-DHEAPSORT_N=450000"], "lcg": ["-DLCG_COUNT=20000000"],
+    "endian": ["-DECNT=5000000"], "digits": ["-DDIGITS_COUNT=120000000"],
+    "ptrdiff": ["-DPTRDIFF_REPEAT=150000"], "revcast": ["-DREVCAST_REPEAT=200000"],
+    "rgb": ["-DRGB_REPEAT=33000"], "words": ["-DWORDS_REPEAT=700000"],
+    "records": ["-DRECORDS_REPEAT=700000"], "crc32": ["-DCRC32_BYTES=12000000"],
+    "trace-va": ["-DTRACE_VA_REPEAT=250000"],
+}
+# The arguments of a bench-sized classic's run: its row's (programs.toml).
+CLASSIC_SIZED_ARGS = {"strrev": ["hello", "lean-cc"]}
+# The standard input of a bench-sized classic's runs: a repository file
+# (fingerprinted in REPO_INPUTS), repeated; the tracker labels wc's ratios
+# with it, as it labels the others' with their defines and arguments.
+CLASSIC_STDIN = {"wc": dict(file=("repo", f"{CLASSICS}/wc.input"), repeat=90000)}
 
 # The library workloads' drivers (bench/libs/, ours) and the libraries they
 # drive: (workload, record, the library's directory in the cache, its
@@ -263,6 +289,14 @@ WORKLOADS = [
          srcs=[("repo", f"{CLASSICS}/{name}.c")], args=[], check=dict(value="sha256"))
     for name in CLASSIC_WORKLOADS
 ] + [
+    # The bench-sized classics (CLASSIC_SIZED): the tracker's row links its
+    # workload as bench_sized (docs/TRACKER.md), its ratios labelled with
+    # these defines; the row's own build is the source without them.
+    dict(name=name, suite="Classics", record="repo", targets=False,
+         srcs=[("repo", f"{CLASSICS}/{name}.c")], defs=defs, args=CLASSIC_SIZED_ARGS.get(name, []),
+         check=dict(value="sha256"), **({"stdin": CLASSIC_STDIN[name]} if name in CLASSIC_STDIN else {}))
+    for name, defs in CLASSIC_SIZED.items()
+] + [
     # The library workloads (suite Libraries, docs/BENCHMARKS.md): one of
     # the tracker's library rows each, run through its driver in
     # bench/libs/ (ours), BENCH_PASSES passes over a 64 KiB buffer after
@@ -325,7 +359,9 @@ def canonical_target():
 REPO_INPUTS = ["bench/embench/harness.c", "bench/embench/support.h",
                "bench/lua/objects.lua", "bench/lua/tables.lua",
                f"{CLASSICS}/fib.c", f"{CLASSICS}/hanoi.c", f"{LIBS}/bench_lib.h"] + \
-    [f"{CLASSICS}/{c}.c" for c in CLASSIC_WORKLOADS] + [f"{LIBS}/{lib[0]}.c" for lib in LIBRARIES]
+    [f"{CLASSICS}/{c}.c" for c in CLASSIC_WORKLOADS + list(CLASSIC_SIZED)] + \
+    [v["file"][1] for v in CLASSIC_STDIN.values()] + \
+    [f"{LIBS}/{lib[0]}.c" for lib in LIBRARIES]
 
 
 def manifest_path():
@@ -514,12 +550,12 @@ def compared_inputs(w):
     """The REPO_INPUTS that workload W's build and run read, as far as this
     table says, on which the tracker compares two results files
     (scripts/tracker/generate.py workload_repo_inputs): W's repository
-    sources and arguments, the REPO_INPUTS in a repository include
+    sources, arguments and standard input, the REPO_INPUTS in a repository include
     directory of W, the headers among them beside a repository source
     (which it can include as "..."), and the REPO_INPUTS beside a
     repository argument (a Lua script may load its siblings)."""
     repo = lambda xs: [x[1] for x in xs if isinstance(x, (list, tuple)) and x[0] == "repo"]
-    used = repo(w["srcs"]) + repo(w.get("args", []))
+    used = repo(w["srcs"]) + repo(w.get("args", [])) + repo([w["stdin"]["file"]] if "stdin" in w else [])
     incs = set(repo(w.get("incs", [])))
     srcdirs = {os.path.dirname(x) for x in repo(w["srcs"])}
     argdirs = {os.path.dirname(x) for x in repo(w.get("args", []))}
@@ -681,11 +717,13 @@ class Failure(Exception):
     pass
 
 
-def run_timed(cmd, stdout_path, stderr_path, cwd):
-    """Run cmd, return (wall seconds, user+sys seconds, max RSS KiB, status)."""
-    with open(stdout_path, "wb") as out, open(stderr_path, "wb") as err:
+def run_timed(cmd, stdout_path, stderr_path, cwd, stdin_path=None):
+    """Run cmd, its standard input stdin_path (or none), return (wall
+    seconds, user+sys seconds, max RSS KiB, status)."""
+    with open(stdout_path, "wb") as out, open(stderr_path, "wb") as err, \
+            open(stdin_path or os.devnull, "rb") as inp:
         t0 = time.perf_counter_ns()
-        p = subprocess.Popen(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, cwd=cwd)
+        p = subprocess.Popen(cmd, stdout=out, stderr=err, stdin=inp, cwd=cwd)
         _, status, ru = os.wait4(p.pid, 0)
         t1 = time.perf_counter_ns()
         p.returncode = os.waitstatus_to_exitcode(status)
@@ -813,9 +851,20 @@ class Bench:
             return res
         out = os.path.join(self.outdir, name + ".out")
         err = os.path.join(bdir, "stderr.log")
+        inp = None
+        if "stdin" in w:
+            # The standard input: the file, repeated, written once before
+            # any run and read by every one (reference, validation, warm-up
+            # and timed runs alike).
+            inp = os.path.join(self.outdir, name + ".in")
+            with open(resolve(w["stdin"]["file"]), "rb") as f:
+                data = f.read()
+            with open(inp, "wb") as f:
+                f.write(data * w["stdin"]["repeat"])
+            res["stdin"] = dict(file=w["stdin"]["file"][1], repeat=w["stdin"]["repeat"])
         if "reference" in w:
             ref = w["reference"]
-            wall, _, _, rc = run_timed(self.argv(exe, ref["args"]), out, err, bdir)
+            wall, _, _, rc = run_timed(self.argv(exe, ref["args"]), out, err, bdir, inp)
             if rc != 0:
                 raise Failure(f"{name}: reference run exited {rc}\n{tail(err)}")
             with open(out, "rb") as f1, open(resolve(("cache", ref["file"])), "rb") as f2:
@@ -827,14 +876,14 @@ class Bench:
             # The validation build replaces the workload's defines (for
             # CoreMark, -DPERFORMANCE_RUN=1 becomes -DVALIDATION_RUN=1).
             vexe, vdir, _, _, _ = self.build(dict(w, defs=v["defs"]), "validate")
-            wall, _, _, rc = run_timed(self.argv(vexe, v["args"]), out, err, vdir)
+            wall, _, _, rc = run_timed(self.argv(vexe, v["args"]), out, err, vdir, inp)
             if rc != 0:
                 raise Failure(f"{name}: validation run exited {rc}\n{tail(err)}")
             self.check(w, v["check"], out, record_value=False)
             res["validation_run"] = dict(args=v["args"], status="ok")
         walls, cpus, rsss, status = [], [], [], None
         for i in range(self.a.warmup + self.a.reps):
-            wall, cpu, rss, rc = run_timed(self.argv(exe, w["args"]), out, err, bdir)
+            wall, cpu, rss, rc = run_timed(self.argv(exe, w["args"]), out, err, bdir, inp)
             if rc != 0:
                 raise Failure(f"{name}: run exited {rc}\n{tail(err)}")
             st = self.check(w, w["check"], out)

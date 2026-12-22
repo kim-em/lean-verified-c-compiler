@@ -383,7 +383,8 @@ theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (e l : Kraken.L
     ({ L with relro := r, envRet := e } : Link.Linked).addr l = L.addr l := rfl
 
 /-- An object one of our units may modify lies outside the image's
-read-only data: the `.rodata` hull (`Link.LinkError.readOnlyObject`) and
+read-only data: the `.rodata` range of each loaded object with
+`.rodata` pieces (`Link.Linked.readOnlyObjects`, `Link.LinkError.readOnlyObject`) and
 the kept `PT_GNU_RELRO` ranges (`Link.Linked.relroKept`, which drops
 every range such an object meets). -/
 theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
@@ -408,12 +409,15 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
   rw [relro_set_readOnly] at hr
   simp only [List.mem_append] at hr
   rcases hr with hr | hr
-  · obtain ⟨hne, hs1, hs2⟩ := hulls_sub_hull he.1.1.2 hr
-    simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
+  · obtain ⟨hne, -, -⟩ := hulls_sub_hull he.1.1.2 hr
+    simp only [Link.Linked.readOnlyObjects, hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
     have := hro (l, n) hmem
     simp only [ha] at this
     split at this
-    · omega
+    · rename_i hall
+      simp only [List.all_eq_true, decide_eq_true_eq] at hall
+      have := hall r hr
+      omega
     · cases this
   · -- A kept range meets no object our units may modify
     -- (`Linked.relroKept`).
@@ -425,6 +429,19 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
       (List.mem_filterMap.mpr ⟨(l, n), hmem, by rw [Option.map_eq_some_iff]; exact ⟨a, ha, rfl⟩⟩)
     simp only [Bool.or_eq_true, decide_eq_true_eq] at this
     omega
+
+/-- **With one loaded object the per-object read-only check is the
+one-hull check** (`Link.Linked.readOnlyObjects`, `ImageRuns.readOnlyObjectsOneHull`):
+every link of today's components, all of object `0`, is checked as
+before B(iv)a. (Here, out of `LinkTests`' imports, so that a mutant of
+the check fails in its named test, not in this proof.) -/
+theorem readOnlyObjects_of_const {L : Link.Linked} {n : Nat} (h : ∀ p ∈ L.pieces, p.image = n)
+    (cs : List Link.Component) : L.readOnlyObjects cs = ImageRuns.readOnlyObjectsOneHull L cs := by
+  unfold Link.Linked.readOnlyObjects ImageRuns.readOnlyObjectsOneHull
+  by_cases hk : L.ofKind .rodata = []
+  · simp only [hk, ↓reduceIte]
+  · simp only [hk, ↓reduceIte, ImageRuns.hulls_of_const h, List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq]
+    congr 1
 
 theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.writable = (emitUnit o u alloc).writable := by
