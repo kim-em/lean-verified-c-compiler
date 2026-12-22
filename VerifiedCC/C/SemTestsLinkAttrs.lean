@@ -283,7 +283,8 @@ theorem weak_null_call_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk
     ¬ CallStep LNull E [] (.op callNullNode intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
   intro h
   cases h with
-  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn =>
+  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn
+    | placeRefused hp hv _ hn | externalMem hp hv _ hn | placeMemRefused hp hv _ hn =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -300,7 +301,8 @@ theorem null_callee_no_call (fn : Ast.Expr) (L : Linked) (E : EnvSpec) (c : Expr
     ¬ CallStep L E [] (.op (.call fn #[] voidFty false) intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
   intro h
   cases h with
-  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn =>
+  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn
+    | placeRefused hp hv _ hn | externalMem hp hv _ hn | placeMemRefused hp hv _ hn =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -1638,7 +1640,7 @@ theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.r
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, (LMix.resolveWith LinkEnv.plain ch).objDefs s = [] := by
     intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide, fun _ _ _ _ => by unfold Linked.resolveWith; split <;> rfl⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1671,7 +1673,7 @@ theorem var_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LVar.r
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms, (LVar.resolveWith LinkEnv.plain ch).objDefs s = [] := by
     intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide, fun _ _ _ _ => by unfold Linked.resolveWith; split <;> rfl⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -2243,7 +2245,7 @@ takes a step (the end of a compound statement), keeping the resolution. -/
 theorem mix_closed_steps (E : EnvSpec) (ch : LinkChoice) (a : Act) (stk : List Frame) (m : Mem) :
     (closedLTSA E).step (LMix.resolveWith LinkEnv.plain ch, .run (.stmt .null (.seq [] .stop) a stk m) []) none
       (LMix.resolveWith LinkEnv.plain ch, .run (.stmt .null .stop a stk m) []) :=
-  ⟨rfl, .step .nullSeqEnd (by simp) (by simp) (by simp) (by simp)⟩
+  ⟨rfl, .step .nullSeqEnd (by simp) (by simp) (by simp) (by simp) (by simp)⟩
 
 /-- No step of either semantics changes the resolution: in particular
 none goes from the one calling the copy to the one calling the external
@@ -2419,7 +2421,7 @@ theorem noreturn_alias_links : ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolve
   have hod : ∀ s ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).syms,
       ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).objDefs s = [] := by
     intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => by unfold Linked.resolveWith; split <;> rfl⟩
   · decide
   · decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -3468,7 +3470,7 @@ theorem lp'_wf : LP'.WF := by
   have hs : LP'.syms = [⟨none, "p"⟩] := by decide
   have hfd : (LP'.funDecls ⟨none, "p"⟩).isEmpty = true := by decide
   have hfD : (LP'.funDefs ⟨none, "p"⟩).isEmpty = true := by decide
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => by unfold LP' Linked.resolveWith; split <;> rfl⟩
   · decide
   all_goals first
     | (apply tlsNoRef_of; decide)

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Isqrt.Main
 import TrackerTheorems.Isqrt.Spec
 import TrackerTheorems.Top.Startup
+import TrackerTheorems.Logic.InitStatic
 import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Says
 
@@ -223,6 +224,10 @@ theorem linked_wf : (linked o).WF where
   initOK := by intro s hs d hd; rw [objDefs_nil o hs] at hd; cases hd
   commons := by intro s hs d hd; rw [objDecls_nil o s hs] at hd; cases hd
   noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
+  flexLevel := by
+    intro u hu u' hu'
+    simp only [linked_units, List.length_singleton, Nat.lt_one_iff] at hu hu'
+    subst hu hu'; rfl
 
 end
 
@@ -262,7 +267,8 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
   refine ⟨⟨hm.noOther, fun b blk hb _ => init_died hm hb, hpl⟩,
     fun b blk d hb hd => (by rw [init_died hm hb] at hd; cases hd),
     fun c hc => ⟨(hcs c hc).1.mono h5, (hcs c hc).2.mono h5⟩,
-    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_⟩
+    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_,
+    fun b blk i p k hb ho hs hi hc => initMem_fragsShared hm (by rfl) b blk i p k hb ho hs hi hc⟩
   intro b blk i p hb hsh hi hp b₀ hpb
   rcases init_block hm hb with ⟨-, hsz, -⟩ | ⟨-, hst⟩
   · omega

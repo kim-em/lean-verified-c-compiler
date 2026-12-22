@@ -329,7 +329,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | litBFIndet _ _ _ _ _ _ _ hw => exact bfWrite_pres hw
   | litZeroBF _ _ _ _ _ hw => exact bfWrite_pres hw
   | vaStart => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
-  | vaEnd => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
+  | vaEnd => exact (commit_pres _ _ _).trans (setLive_pres _ _ _ _)
   | vaCopy _ hg =>
     exact (vaListGet_pres hg).trans (((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _))
   | vaArgReg _ _ hg _ _ hl =>
@@ -456,6 +456,19 @@ theorem not_GR_alloca {b args nm fe ty kids} (hb : IsAlloca b) : ¬ GR L a (.op 
   intro h
   cases h with
   | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ | hn | hn <;> simp [NodeInSlice, bitWidthOk, AggOK, VolOK] at hn
+
+/-- A call of the progress invariant (`GR`) returns no structure or union
+(`NodeOK`'s call clause). -/
+theorem GR.call_retNotComp {f args fty gen ty kids} (h : GR L a (.op (.call f args fty gen) ty kids)) :
+    ∀ c, fty.ret.ty ≠ .composite c := by
+  cases h with
+  | op hn =>
+    rcases hn with hn | ⟨_, _, _, _, he, -, -, -, hc, -⟩ | ⟨_, _, hn⟩ | hn | hn
+    · simp [NodeInSlice] at hn
+    · cases he; exact hc
+    · cases hn
+    · simp [AggOK] at hn
+    · simp [VolOK] at hn
 
 /-! ### The operands of a volatile access (`VolKids`)
 
@@ -825,7 +838,7 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
     have hz := holesL_zero (by simpa [RExpr.holes] using hh)
     by_cases hall : ∀ k ∈ kids, k.done.isSome
     · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩
-      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty, hva⟩ | ⟨nm, fe, rfl⟩ | hn | hn
+      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty, -, hva⟩ | ⟨nm, fe, rfl⟩ | hn | hn
       · exact .inr (.inl ⟨hall, hn⟩)
       · exact .inr (.inr (.inl ⟨f, args, fty, g, ty, kids, rfl, ha, hac, hty, hva, hall⟩))
       · exact .inr (.inr (.inr (.inl ⟨ty, nm, fe, by rw [htk _ _ rfl]⟩)))

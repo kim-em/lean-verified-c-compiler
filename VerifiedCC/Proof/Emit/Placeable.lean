@@ -458,6 +458,8 @@ theorem enc_addr (c : SCtx) (a : Mx.Addr) : Enc (c.addr a) := by
     · exact enc_ldV _ _ (by decide) _
     · exact enc_leaRsp _ _
     · exact Enc.one (encB_leaLabel _ _)
+    · exact enc_leaRsp _ _
+    · exact enc_leaRsp _ _
   · split
     · rename_i v sc _
       exact (enc_ldV _ _ (by decide) _).append (Enc.one (by cases sc <;> decide +kernel))

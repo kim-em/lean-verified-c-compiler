@@ -336,10 +336,14 @@ that only occupies storage), `volatile` floating types (#1004) and the
 floating builtins stay refused, and of the trailing arguments of a
 variadic call only a `double` one is in, since #868, a `float` one
 reaching the call promoted to it (an automatic initialisation through an
-array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), the varargs builtins in the intake
-(`va_start`, `va_arg`, `va_copy`, `va_end`; the semantics has their
-rules: *Variadic functions*; variadic definitions are in the slice since
-varargs-defs PR 1a, and direct calls of
+array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), `va_arg` and `va_copy` in the intake
+(the semantics has their rules: *Variadic functions*; variadic
+definitions are in the slice since varargs-defs PR 1a, `va_start` and
+`va_end` since PR 1b, each, in the elaborated tree, the whole
+expression of an expression statement, not inside a statement
+expression or compound literal, with an operand that is the decay of an automatic `va_list` object of the function, named directly
+and neither const nor volatile, `Slice.checkVaUses`, the conditions in
+*Variadic functions*, and direct calls of
 variadic functions are in the slice, and since fn-ptr F3d calls through
 pointers to them, with at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart, the SSE ones named
@@ -563,7 +567,7 @@ rule*), apart from the character read below:
   needs memory, such as a 24-byte structure, may still have one; the
   frontend sets no mark from the constraint alone, *Inline assembly*). Of a byte whose current
   contents are indeterminate (`.undef`: never written, or since made so
-  by a copy of an indeterminate byte, by `va_end`, by an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or by reaching the object's declaration again, `Step.initIndet`,
+  by a copy of an indeterminate byte, by an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or by reaching the object's declaration again, `Step.initIndet`,
   6.8p3, 6.7.9p10: in `int n = 0; again:; unsigned char c; if (n++)
   return c + 1; c = 7; goto again;`, the path that takes `Step.initIndet`
   reads a reset byte, which picks, the assignment taking `c` out of the
@@ -609,9 +613,9 @@ rule*), apart from the character read below:
   has died, and for a copy of such a byte made after the death (DR 451
   makes the copy indeterminate, on its proposed response): every
   successful read that resolves the fragment gives the same byte
-  (`Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`; a snapshot or shared
-  view before any reveal is `c17-143`'s interim case; *Pointers through
-  bytes*, `c17-144`; `SemTestsLostFrag.own_unplaced_stable`,
+  (`Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`; a handover resolves
+  it first for the snapshot and the shared view, `Mem.RevealShared`;
+  *Pointers through bytes*, `c17-144`; `SemTestsLostFrag.own_unplaced_stable`,
   `own_copy_dead`). It forbids, too, treating as indeterminate a
   pointer value a load reassembles from bytes that are no longer one
   whole pointer's fragments and all resolve (`Mem.Decode.ptrInts`; with
@@ -653,18 +657,7 @@ rule*), apart from the character read below:
   a volatile character object, and since #574 to a volatile wide one
   that the volatile rules give an event (`VolAbi`'s values: a volatile
   complex access has no event, `RedUB.volCplxLoad`, and the lowering
-  refuses volatile floating accesses) (`VolStep.load`, which writes the pick back; `Step.volUB` and `Step.volRMWUB`, through `RevealPick`). Picks
-  can also make an ended `va_list`'s bytes (*`va_end` and its read
-  consequences*) read as a `va_list` again: a program that reads an
-  open list's bytes as characters, ends it and reads them again may
-  then use it, when the picks of each byte of the fields the use needs
-  rebuild a usable list ([*`va_end` and its read consequences*](#va-end-reads): distinct
-  bytes, a pointer with provenance, and, for the units' argument area, a
-  valid cursor and slot; a rebuilt `reg_save_area` into an
-  environment-owned area takes `Red.vaArgReg`'s `VaEnvArea` arm, which
-  asks for neither, 7.16.1.1p2), defined
-  here though undefined in C17 (7.16.1.3p2), a
-  refinement (the varargs builtins are outside the slice).
+  refuses volatile floating accesses) (`VolStep.load`, which writes the pick back; `Step.volUB` and `Step.volRMWUB`, through `RevealPick`).
   Reads that do not pick:
   * a `_Bool` read (on this target every byte but 0 and 1 is a
     non-value representation of `_Bool`, System V AMD64 ABI §3.1.2; C17
@@ -1032,43 +1025,64 @@ rebuilds the pointer from the bytes' integer values (`Decode.ptrInts`,
 `Decode.fnInts`), whose provenance comes only from the live exposed
 candidates at the address (*Subtraction in the intake*; 6.5.6p8, p9),
 so it can lose or change the provenance of the pointer C17 keeps (it is
-kept where that pointer's block is exposed and the sole candidate). <a id="c17-143"></a>*Less defined than C17 (6.2.6.1p4,
-7.24.1p3): blocking* for the snapshot and the two views, C2's second
-PR (C2b), which must reveal the block for the snapshot and the shared
-view as `Mem.RevealDead` does, and give the aggregate argument's view
-(`byteView`) the resolved byte, for the bytes the argument must
-preserve (not padding, which `PadStore` may replace, 6.2.6.1p6), while
-keeping the dead block out of its pointer provenance, the known gap between C2's two PRs; for the reloaded pointer's provenance,
+kept where that pointer's block is exposed and the sole candidate).
+Since C2's second PR (C2b), a handover to the environment
+(`Step.retOut`, `CallStep.external`) first reveals the dead block for
+the snapshot and the shared view, as `Mem.RevealDead` does
+(`Mem.RevealShared`; where no address is allowed, the units refuse, a
+fault, *Restrictions*, 1). The external call's precondition sees an
+aggregate argument's resolved byte, with no provenance, in the bytes
+the argument must preserve (`Mem.byteViewRes`, `Mem.argViewAt`), but
+not in padding, which `PadStore` may replace (6.2.6.1p6;
+`SemTestsRevealShared`). <a id="c17-143"></a>*Less defined than C17 (6.2.6.1p4,
+7.24.1p3): blocking* for the reloaded pointer's provenance,
 [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514),
 where it is recorded. Where C17 itself makes the destination
 indeterminate (it holds a stored pointer to or just past an object
 whose lifetime has ended, 6.2.4p2), the case is `c17-144`'s. These are
 cases of the semantics whatever the intake admits. Since #870 the floating decodes include a load through a pointer to `const double` of a `double` into which a live pointer's bytes were copied (`double d; const double *p = &d;`, the copy made while the pointee lives, then `*p == *p` after it dies) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
-<a id="c17-1137-2"></a>*Less defined than C17 (6.2.6.1p4,
-7.24.1p3): blocking* [#1132](https://github.com/kim-em/lean-verified-c-compiler/issues/1132),
-the same loss while the pointee is still live. A byte copied from a live
-pointer (`int x = 0; int *p = &x; __builtin_memcpy(&saved, &p, 1);
-host(&saved);`) is a lone fragment, no whole pointer, so it makes `x`
-neither reachable nor shared (`Mem.Reachable`'s `WordReach` asks for
-eight bytes in order), and a block no read placed has no address
-(`Block.addr` is `none` at allocation). The shared view then masks
-`saved`'s byte (`SharedView.byte`), so an external precondition that asks
-for it is false and the call goes `wrong` (`Step.callPreUB`), and a
+<a id="c17-1137-2"></a>A byte copied from a live pointer into shared memory (`int x = 0;
+int *p = &x; __builtin_memcpy(&saved, &p, 1); host(&saved);`) is a lone
+fragment, no whole pointer, so it makes `x` neither reachable nor shared
+(`Mem.Reachable`'s `WordReach` asks for eight bytes in order). At each
+handover the units place `x` all the same, without exposing or sharing
+it (`Mem.RevealShared.live`, a `Mem.Reveal` step; #1132), so the shared
+view and a return's snapshot give the byte the first byte of `&x`'s
+address, as C17 gives it (6.2.6.1p4, 7.24.1p3;
+`SemTestsRevealShared.bndLive_reveal_every`; a pointee already placed is
+unchanged, `placedL_reveal_every`). Where no address is valid for `x`
+(`Mem.ValidAddr`), a return to a callback's caller refuses, the fault
+of `c17-143`'s dead case (`State.refused`, `hugeL_return_fault`); it
+judges no precondition. A call out and `main`'s return keep their
+ordinary guards (a call to an incompatible callee, or with an
+indeterminate argument, is undefined as before, `Step.callUB`), and are
+then judged by the placement-free shape (`ExtPrepShape`, `ExitShape`)
+and the precondition: with a shape, the handover is refused where the
+precondition of the callee's contract, or of `exit`'s, holds at some
+completion of the view at some shape (`CallStep.placeRefused`,
+`ExtPreSome`, `ExitPreSome`), and undefined where it fails at every one,
+a precondition that reads only the trace included (`Step.callPreCompUB`,
+`CStep.mainRetCompUB`; *Restrictions*, 1); with no shape, a call out is
+undefined where `Step.callUB`'s guards allow (a call that `FltCallOut`
+or `CallReady` exempts has no step), and a return from `main` that the
+open steps already refuse stays refused without `ExitShape`. The live step places only
+the block of a `.blk` pointer: a fragment of an ambiguous pointer
+(`.amb`, one past one object and at the next) whose candidates are both
+live and unchosen stays ambiguous under `Mem.norm` and is not placed
+by it; where its byte then still has no integer value after the
+resolution (`intByte` `none`: neither block placed by another fragment
+or by an address it already has), it stays less defined than C17
+(`c17-1137-2`): the shared view masks the byte (`SharedView.byte`), so an external precondition that requires
+a value of it is false (`Step.callPreUB`; the stdio contracts' `StrAt`),
+while one with another satisfying branch may hold (or, where another
+fragment's placement fails, the byte is unresolved, `Mem.UnresolvedAt`,
+`SemTestsCompletion.mixed_amb_unresolved`, so the completions fill it,
+`Mem.viewCompletion`, and the call is refused where the whole
+precondition holds at some completion and the call's other premises
+hold, `CallStep.placeRefused`), and a
 return's snapshot may give it any byte (`Mem.SnapOK`), while C17 gives
-it the determinate first byte of `&x`'s representation
-(`SemTestsLostFrag.live_unreachable`, `live_view_masked`,
-`live_snap_any`, over the raw predicates). An environment read
-(`Mem.ReadOK`) is not affected: its `Mem.ExposeFrags` places `x` first.
-The stdio contracts (`C/Libc/Stdio.lean`: `printf`, `puts`, `fputs`)
-read `SharedView.byte` in their preconditions (`StrAt`), so a string
-whose terminator is such a byte (`char s[2] = {'A', 0};` with byte 7 of
-`&x`, a zero, copied over the 0) makes a defined call to one of them go
-`wrong`; no other contract the repository defines (`C/Libc.lean`,
-`C/Builtins.lean`) does, and a contract the user supplies may (the
-theorems hold for every `EnvSpec`); the snapshot's byte is in the trace whatever the contract. The fix is C2b's for the dead case, extended: resolve every
-determinate fragment the snapshot and the shared view observe, live
-pointee or dead, from the placement later observations use, keeping
-address fixation apart from exposure and sharing.
+it the determinate byte of the address
+(`SemTestsRevealShared.ambM_reveal_every`, `ambM_no_live`; #1295).
 The intake refuses `&*(unsigned char *)&p` and `&((unsigned char
 *)&p)[0]` as the source (`slice.pun`), a bare `void *` destination
 and a bare `const void *` source, with no conversion to them
@@ -1131,14 +1145,11 @@ death copies the dead fragment out the same way
 `own_copy_dead`'s memory). That every read of the byte gives the same
 value, where DR 451's proposed response would let it differ, is the
 stable choice of `c17-145`, which covers these bytes too. The
-snapshot and view gap of `c17-143` applies to these bytes as
-well. <a id="c17-144"></a>*Less defined than C17 (6.2.4p2, 6.2.6.1p4,
-p5): blocking* C2's second PR (C2b), for the snapshot and the two
-views as `c17-143` gives them (`Mem.SnapOK`, `SharedView.byte`,
-`byteView`; docs/design/CHOICE-ORACLE.md, section 3 for `indet.charRead`, section 9 for the fix, section 10 for the C2a/C2b split),
-tracked by
-[#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514)
-with `c17-143`. Since #870 the class is also reached through a qualified floating load of the copied bytes (a pointer's bytes copied into `double d` after its pointee died, read through `const double *`) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept). The intake refuses the inline form, `((unsigned char
+handover resolution of `c17-143`'s paragraph applies to these bytes as
+well. <a id="c17-144"></a>*No longer less defined than C17 (6.2.4p2, 6.2.6.1p4,
+p5):* C2's second PR (C2b) closed the gap for the snapshot and the two
+views (`Mem.RevealShared`, `Mem.SnapOK`, `SharedView.byte`,
+`Mem.argViewAt`; docs/design/CHOICE-ORACLE.md, section 3 for `indet.charRead`, section 9 for the fix, section 10 for the C2a/C2b split). Since #870 the class is also reached through a qualified floating load of the copied bytes (a pointer's bytes copied into `double d` after its pointee died, read through `const double *`), which reads them as integer bytes (coordinator ruling on #1016, round 2). The intake refuses the inline form, `((unsigned char
 *)&p)[0]` (`slice.pun`; tests/lean/StructsTests.lean, the `c17-144`
 guards), and admits the read through a character pointer held in a
 variable, as `q` above (the same guards), the read through a union
@@ -2803,13 +2814,17 @@ them yet.
 | reaching the `}` of a structure function whose value the caller uses: undefined (`init_agg_missing_wrong`); returned to the environment, any bytes of the right number, or, for a result returned in memory, as `Step.retOutMemMissing` gives | 6.9.1p12 | `Step.exprAggUB`, `Step.initAggUB`, `ToAbiRet.missingAgg` |
 | an operation on structure values with its operands evaluated and no step: undefined | the rows above | `AggNodeIn`, `Step.exprAggUB` |
 
-A non-`void` function called from foreign code that reaches its `}`
-returns normally with arbitrary result bytes (`ToAbiRet.missingAgg`,
-`Step.retOut`; the scalar and floating `ToAbiRet` cases alike; for a
-structure result returned in memory, where `Step.retOutMemMissing`
-applies, the result is arbitrary INTEGER bits and the caller's object
-is left as it is; its sharing closure can still fail,
-`Step.retOutMemMissingShareUB`),
+A non-`void` function called from foreign code that reaches its `}`,
+other than a `_Noreturn` one (whose return is undefined whatever its
+caller does, `Step.retNoreturnUB`, 6.7.4p8), returns normally, where the return's preparation succeeds, with
+arbitrary result bytes (`ToAbiRet.missingAgg`, `Step.retOut`; the
+scalar and floating `ToAbiRet` cases alike; for a structure result
+returned in memory, where `Step.retOutMemMissing` applies, the result
+is arbitrary INTEGER bits and the caller's object is left as it is).
+In either case the sharing (for a result returned in memory a closure
+with no root, `ExposeClosure []`) or the resolution of the shared
+bytes' fragments after it can be refused for want of a placement
+(`Step.retOutRefused`, `Step.retOutMemMissingRefused`),
 where
 C17 makes the execution undefined if the foreign caller uses the value
 (6.9.1p12). <a id="c17-22"></a>*More defined than C17 (6.9.1p12): forbids* replacing such a return with a trap or an unreachable path on the ground that the foreign caller uses the result (the result bits themselves stay arbitrary).
@@ -6691,8 +6706,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   reads it (`frontend_stmt_expr_own_literal`, `Step.stmtExprVal`; the
   hand-built `stmt_expr_own_lvalue_stuck` keeps the stuck lvalue case).
   This is a change in the elaborated AST and the semantics only: on the
-  source path the statement expression, rvalue or not, is still refused
-  by the intake (`slice.expr`), as before.
+  source path a statement expression left in the elaborated program,
+  rvalue or not, is still refused by the intake (`slice.expr`), as
+  before, but for one at statement position with no objects and no
+  value; the frontend folds some away first (`({ x; })` with an `int x`
+  is elaborated as `x` and admitted).
   The value is that of the last item of the body that is not a null
   statement, a pragma or a static assertion (`({ x++; ; })` is `x++`'s,
   as in GCC 14, `frontend_stmt_expr_trailing_null`); when that item is not an
@@ -6704,9 +6722,12 @@ the intake and the semantics. Strict C17 rejects it at file scope
   member, `struct S { int a[1]; }; ({ (void)g(); ; })` with `struct S
   g(void)`, keeps it as the value, so that the temporary's lifetime,
   C17 6.2.4p8, ends with the statement expression). GCC 14 also skips a
-  trailing declaration that defines no object (`sizeof (({ 1L; typedef
-  int T; }))` is 8, and so with `extern int x;`, a function prototype, a
-  tag declaration or definition; `sizeof (({ 1L; int x; }))` is 1), and
+  trailing declaration that defines no object and declares no variably
+  modified type (`sizeof (({ 1L; typedef int T; }))` is 8, and so with
+  `extern int x;`, a function prototype, a tag declaration or
+  definition; `sizeof (({ 1L; int x; }))` is 1, and so is `sizeof (({
+  1L; typedef int T[n]; }))` with an `int n`, whose bound is evaluated,
+  C17 6.7.8p3, a type the intake refuses, `profile.vla`), and
   so does the frontend at the current pin `d4fe3bf7` (probed against gcc
   14 and 11, #1135): it gives such a statement expression the
   expression's type and value (`sizeof` 8, also under `__alignof__`,
@@ -6718,11 +6739,15 @@ the intake and the semantics. Strict C17 rejects it at file scope
   it is an attribute statement, not skipped, so a trailing one makes the
   statement expression `void` (`sizeof (({ 1L; typedef int T;
   __attribute__((assume(1))); }))` is 1), where GCC 11, which ignores
-  the attribute, gives 8 (#1135). The frontend
-  also takes a trailing GNU attribute statement for a null statement
-  (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8; GCC, which
-  does not skip it, gives `void`, 1): refused by the driver on the
-  source path, #997 (`driver.stmt-expr-attr`).
+  the attribute, gives 8 (#1135). A trailing `fallthrough` attribute
+  statement after an expression statement makes it `void` too, in GCC
+  14 and 11 and in the frontend at `d4fe3bf7` (probed, #1135):
+  `sizeof (({ 1L; __attribute__((fallthrough)); }))` is 1. An attribute
+  GCC ignores there (`__attribute__((unused));`, an empty
+  `__attribute__(());`) leaves a null statement, which is skipped (8
+  for both). `a467f1b8` took every attribute statement for a null
+  statement, a difference the driver refused until #1135
+  (`driver.stmt-expr-attr`, #997).
   GCC also takes the value of a last expression statement under a label
   (`({ goto L; L: 42; })` is 42), and so does the frontend since
   lean-c-frontend 9a423d8
@@ -6811,7 +6836,7 @@ A call node whose operands are all evaluated is either:
   and the arguments must agree with the parameters as the definition
   receives them (`ArgsOK`, 6.5.2.2p6: as many, of compatible types; for a
   call without a prototype to a K&R definition, also the two exceptions of
-  6.5.2.2p6). <a id="c17-170"></a>*More defined than C17 (6.5.2.2p6, 6.2.7p3–p4): forbids* treating as undefined a call without a prototype, of a K&R definition with a prototype visible at it, whose arguments meet only 6.5.2.2p6's exceptions (the definition's composite type has a prototype, so C17 gives none; the model enables them by `!fty.prototyped && body.knr`); the intake refuses both merged-prototype forms (`knr-proto.c`, `knr-later-proto.c`). Every argument must be passable (`Passable`: not
+  6.5.2.2p6). <a id="c17-170"></a>*More defined than C17 (6.5.2.2p6, 6.2.7p3–p4): forbids* treating as undefined a call without a prototype, of a K&R definition with a prototype visible at it, whose arguments meet only 6.5.2.2p6's exceptions (the definition's composite type has a prototype, so C17 gives none; the model enables them by `!fty.prototyped && body.knr`); the intake refuses both merged-prototype forms (`knr-proto.c`, `knr-later-proto.c`). The definition's type is its composite with every declaration of the unit, later ones included, while C17 checks a call against the type the function is defined with (6.5.2.2p9), which composes only the declarations before the definition (6.2.7p4): a later declaration can add a nested prototype that the definition does not have, so a call C17 defines would be incompatible with the composite. *Less defined than C17 (6.2.7p3–p4, 6.5.2.2p9): kept out by* `slice.function` (`Slice.checkRedeclShape`, since fn-ptr F3e, #1356): `static void f(void (**p)()) { ... }` called through `void (*)(void (**)(int))` before a later `static void f(void (**p)(void));` is refused, as is any definition whose parameter differs from the composite's in where it has prototypes, and any definition returning a pointer to a function that has other declarations (`tests/lean/IntakeTests.lean` `redecl_shape_checked` and the source guards after it). Every argument must be passable (`Passable`: not
   indeterminate, not a dangling pointer; restriction) and no missing
   value of a call (6.9.1p12): no parameter is bound to one (`Mem.encode`
   has no bytes for it), and as a variadic argument it has no layout
@@ -6828,7 +6853,9 @@ A call node whose operands are all evaluated is either:
   call is checked against the type `t` of the function's definition
   (`ExtCallOK`): the type its contract gives (`Contract.type`), if any,
   and otherwise some type, the environment's choice; and whether the
-  definition is old-style (`Contract.knr`, or the environment's choice):
+  definition is old-style (`Contract.knr`, or the environment's choice;
+  without a contract type a call is checked as for an old-style one
+  whatever the choice, `ExtCallOK`, c17-46 below):
   a call without a prototype to an old-style definition keeps the
   exceptions of 6.5.2.2p6, as for a K&R definition of the units, so
   `f(1u)` through `int f();` to `int f(x) int x; { ... }` is defined
@@ -6857,7 +6884,7 @@ A call node whose operands are all evaluated is either:
   then fixed for the rest of the execution (`Mem.extDefs`, recorded by
   the call, `Mem.bindExt`; `ExtDefAgrees`), since the environment defines
   the function once: with only `int f();` declared, `f()` and then
-  `f(1)` cannot both be defined (`ext_def_fixed`, `ext_call_binds`). <a id="c17-46"></a>*More defined than C17 (6.5.2.2p6, p9): forbids* treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition.
+  `f(1)` cannot both be defined (`ext_def_fixed`, `ext_call_binds`). <a id="c17-46"></a>*More defined than C17 (6.5.2.2p6, p9): forbids* treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition. It also *forbids* treating a call without a prototype as undefined when it meets 6.5.2.2p6 only by that paragraph's exceptions (a `void *` for a `char *`, a signed integer type for its unsigned type at a value both represent) and the environment's actual definition has a prototype: without a contract type a call is checked as for an old-style definition whatever the first call recorded (`ExtCallOK`, since fn-ptr F3e, #1356), so that a first call through a prototype (`ext_klen(s)` with `int ext_klen(char *);` declared) cannot fix a definition with a prototype that a later call through `int (*)()` passing a `void *`, defined for the actual old-style `int ext_klen(s) char *s;`, would contradict (`SemTestsExtDef.ext_knr_after_proto`); the call must keep the ABI of the old-style definition, which for pointer arguments is the prototyped one's. <a id="c17-1356-1"></a>*Less defined than C17 (6.5.2.2p9, 6.7.6.3p15): not yet kept out* ([#1404](https://github.com/kim-em/lean-verified-c-compiler/issues/1404); coordinator ruling on #1356, round 4): without a contract type the first call fixes the definition's type `t` for the rest of the execution, and compatibility is not transitive across what the declarations leave open, so a first call can fix in `t` more than the actual definition has: a prototype at a nested position where the definition has none, or the size of an array of unknown size (C17 6.7.6.2p6: with `void f(int (*)[]);` declared and the environment's `void f(int (*p)[]) { }`, two calls through `void (*)()` passing an `int (*)[2]` and then an `int (*)[3]` are both defined, and the first can fix `t = void (int (*)[2])`); a later call that C17 defines for that definition then goes `wrong` (`Step.callUB`). With `void f(void (*)(void));` declared and the environment's `void f(void (*p)()) { }`, `f(g)` can fix `t = void (void (*)(void))`, against which a later call through `void (*)(void (*)(int))` (a converted pointer the environment returned) is incompatible, though both are compatible with the actual definition. It needs no function type without a prototype in the units (a prototyped-only program shows it); since fn-ptr F3e the units' own `void (**)()` parameters and `void (*)()` results give it more shapes. An exact contract type avoids it. The fix is a binding that pins only what C fixes (the home, and `t` modulo what the declarations leave open), which reaches the intermediate languages' `extDefs` too.
   The environment's definition belongs to no unit, so `t`, whose
   structure, union and enumerated types are indices into a unit's
   tables, is read in the tables of a unit `h` of the linked program,
@@ -7222,7 +7249,10 @@ activation has none.
     va_list` is, zero, both pointers null: `Red.vaArgReg` adds to
     `reg_save_area`, which needs provenance (`Mem.PtrAdd`), and
     `Red.vaArgOvf` asks an `overflow_arg_area` that names a block,
-    `VaCursor`; `va_end_null_no_step`), or ended by `va_end` (while its bytes stay poisoned: character picks can rebuild it, [*`va_end` and its read consequences*](#va-end-reads)). A valid
+    `VaCursor`; `va_end_null_no_step`) (`va_end` keeps a list's bytes, indeterminate ones included, so right
+    after it an ended list reads as one exactly when it did before; a
+    later read is of the memory then, which a store since may have
+    changed, [*`va_end` and its read consequences*](#va-end-reads)). A valid
     list may still lack the area its arguments do not use: one an
     external variadic function started, or a copy of one, may leave that
     pointer unwritten, which reads as null (`VaPtrField`), and `va_arg`
@@ -7264,11 +7294,63 @@ activation has none.
   pointer that has provenance (`VaStarted`: a copy of one's bytes, the
   refinement below) will do too. Otherwise, as for one
   never initialised, indeterminate or zero, there is no step
-  (7.16.1.3p2, `va_end_null_no_step`). It makes the
-  structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
-  modify ap so that it is no longer usable"); a later `va_arg` or
-  `va_end` on it, without a new `va_start` or `va_copy`, has no step
-  while its bytes stay poisoned (`va_arg_after_end_no_step`). GCC's x86-64 lowering of `va_end` leaves the list's bytes as they were. <a id="va-end-reads"></a>After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one, outside the 6.3.2.1p2 case (a `va_list` object's address is taken by `va_start`, as an array's decay; a copy's by `__builtin_memcpy`), picks an unspecified byte and keeps it (`Mem.LoadChar.pick`, 6.2.6.1p4–5), so the value read is determinate and a use of it is checked as any determinate value's use is, while a wider load of bytes still poisoned (no character read has picked them) gives a partly indeterminate value, whose use (a branch on it, arithmetic) is undefined as a use of an indeterminate value. (In C17 such a wider load is defined only where the layout and effective type allow it; the fixture reads the member lvalue `copy[0].gp_offset`, an `unsigned int` first field in the System V x86-64 layout, psABI §3.5.7, defined in C17 on this target, whose `unsigned int` has no trap representation: 3.19.2, 3.19.3, 6.2.6.1p5, 6.5p7.) Picks can also make an ended list read as a `va_list` again (*Bytes and the uninitialised-read rule*), a refinement: character reads of each of `gp_offset`'s four distinct bytes make it determinate (rereading one byte leaves the other three poisoned), after which `va_copy` steps (it asks `gp_offset`, c17-167; an SSE `va_arg` asks `fp_offset`'s four bytes instead, `VaListGetFp`, and a usable path to its argument) (`VaListGet` takes a still-poisoned pointer field as `VaPtrField.none`, and `Red.vaCopy` asks neither pointer for provenance); `va_arg` reads again only when the picks of each byte of the fields it needs rebuild a usable list: a valid cursor, a pointer whose integer bytes decode with provenance (the area it addresses exposed before, otherwise the decoded address has none and `va_arg` has no step) and, for the units' argument area, a valid cursor and a slot it may read (7.16.1.1p2; a rebuilt `reg_save_area` into an environment-owned area takes the `VaEnvArea` arm, which asks for neither, as above). C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.expr` (`va_start`, `va_end` and the other varargs builtins are refused, `Slice.checkExpr`, so the compiled units execute no varargs builtin and these rules are unreachable from them; foreign code may still start or end a `va_list` object of theirs, through the environment, which no fixture here exercises; tests/intake/reject/va-end-bytes.c, a variadic definition, which the intake admits since varargs-defs PR 1a, is the compiled path, its only refusals `slice.expr` at its `va_start` and its `va_end`, which tests/run.sh pins by line; tests/intake/accept/va-list-bytes.c is the admitted control, the same byte copy and member reads without the builtins; va-end-builtin.c).
+  (7.16.1.3p2, `va_end_null_no_step`). Its step changes no byte of the
+  structure: it clears the mark and commits the pointer's resolution
+  (`Mem.commit`, which may record an ambiguous pointer's choice)
+  (`va_end_step`, `va_end_keeps_bytes`, `va_end_clears_mark`), as GCC's
+  x86-64 `va_end`, which emits no code, leaves them (#1378).
+  <a id="va-end-reads"></a>So the memory right after `va_end` holds the
+  bytes from before it, indeterminate ones still indeterminate, and a
+  later read sees the bytes there are then (a write since, by the
+  program or through a foreign alias, changes them; a character read may
+  pick an indeterminate byte, `Mem.LoadChar.pick`) under the ordinary
+  access rules, whether by a copy
+  (`Red.memcpy`, 7.24.2.1p2), a character or member read, or through an
+  alias of `ap` that a function it was passed to returned or stored
+  (`va_end_keeps_bytes`; tests/intake/accept/va-end-bytes.c and
+  va-echo.c, each run against gcc; va-poke.c, whose foreign helper
+  writes `gp_offset` between `va_start` and `va_end`, checks that the
+  read sees that write), and a later `va_arg`, `va_copy` or
+  `va_end` on it, without a new `va_start` or `va_copy`, applies its own
+  rule to those bytes (`va_arg_after_end`, `va_copy_after_end`, defined
+  here though undefined in C17: 7.16.1.1p2 for `va_arg`, 7.16.1.2p2 and
+  7.16.1.3p2 for `va_copy`, 7.16.1.3p2 for `va_end`; a refinement): reading them
+  as a list is a premise of `va_arg` and `va_copy`, not their only one,
+  and one of `va_end`'s two alternatives. `va_arg` also needs a next
+  argument in a unit's area (an exhausted list still reads as one and
+  has no step, 7.16.1.1p2; a slot of an environment's area may still be
+  read, `VaEnvArea`, c17-55) and the type, target, access and
+  writable-byte premises above; `va_end` asks either a set mark (as
+  after a `va_start` or `va_copy` since) or a list with a pointer that
+  has provenance (`VaStarted`, `va_end_after_end`, `va_end_clears_mark`),
+  and its object's resolution and writable bytes either way.
+  <a id="c17-1378-1"></a>*More defined than C17 (7.16.1.3p2, 6.2.6.1p4):
+  forbids* `va_end` changing any byte of a `va_list` object, or a read
+  of them being undefined for having followed `va_end`. Right after the
+  `va_end` the object holds the bytes from before it, indeterminate ones
+  still indeterminate. A later read sees the bytes then there, under the
+  ordinary memory rules: an intervening write changes them, the object's
+  lifetime bounds reading them, and following its saved pointers needs
+  the argument areas still live (6.2.4p2, 6.2.6.1p4–5). And
+  `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's
+  do, each under its own premises (`va_arg_after_end`,
+  `va_copy_after_end`; 7.16.1.3p2): C17 lets
+  `va_end` modify `ap` so that it is no longer usable as a `va_list`,
+  leaves `va_arg` and `va_copy` of it undefined, and does not say what
+  its bytes then hold; GCC's `va_end` leaves them as they were. The compiled code
+  keeps them too: `va_end` selects to no instruction at every
+  optimisation level (`Backend.X64.Select.selInstr_vaEnd`, for any list
+  of optional rules), the flat machine's `vaEnd` changes no byte
+  (`Cfg.FAct.instr`), and the bridge relates the kept bytes
+  (`Bridge.MemInv.vaEnd`), so the compiler's correctness theorem covers
+  such a read. *Lifted by #1378* (formerly *less defined than C17
+  (7.16.1.3p2, 6.2.6.1p4)*: `va_end` made the bytes indeterminate, and
+  `slice.expr` kept the difference out by refusing the varargs builtins,
+  `Slice.checkExpr`. An earlier revision of #1378 replaced that refusal
+  with a restriction on the uses of a list `va_start` or `va_end` names,
+  which an alias that foreign code returns or stores defeats; this row
+  replaces both, the restriction is gone, and
+  tests/intake/reject/va-end-bytes.c moved to tests/intake/accept).
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
   that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
   indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
@@ -7279,7 +7361,7 @@ activation has none.
   may leave `gp_offset` unwritten, as an SSE `va_arg` does not need it
   (`VaListGetFp`); `va_copy` of it then has no step, though C17 asks
   only an initialised `src` (7.16.1.2p2) and GCC's `va_copy` copies the
-  24 bytes without interpreting the fields. <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (the varargs builtins are refused; tests/intake/reject/va-copy-env.c, whose `va_copy` site tests/run.sh pins by line), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
+  24 bytes without interpreting the fields. <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (`va_copy` is refused, `Slice.checkExpr`'s "va_copy is outside the slice"; tests/intake/reject/va-copy-env.c, whose `va_copy` site tests/run.sh pins by line), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
 
 *(Sketch; the docstring/definition is normative.)* Each macro accesses
 the whole `va_list` object, all 24 bytes, whichever fields its rule
@@ -7391,8 +7473,8 @@ the case as unreachable, and some forbid more, as said:
 * a copy of a `va_list`'s bytes by other means (`memcpy`, or assigning
   the structure, `*d = *s` with `d` and `s` of type `__va_list_tag *`,
   which `Red.assignAgg` copies byte for byte, its pointers' provenance
-  included; the compiler's intake refuses this structure assignment,
-  `Slice.copyOk`, and the varargs builtins) is
+  included; the compiler's intake admits this structure assignment,
+  `Slice.copyOk`, and the byte copy, and refuses `va_copy`) is
   a `va_list`, with the state copied, as `va_copy`'s
   is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
   `va_start` or `va_copy`): the semantics checks what the structure
@@ -7515,13 +7597,22 @@ the case as unreachable, and some forbid more, as said:
   the bytes only.
 
 **The compiler** covers calls of variadic functions and, since
-varargs-defs PR 1a, variadic definitions that do not read their variadic
-arguments: the intake admits a variadic definition (`Slice.checkFunction`;
-its named parameters are typed and checked against the ABI relation at
-its named-parameter type, `Slice.namedType`, `Typed.func`,
-`Slice.checkCovered`) and still refuses the varargs builtins
-(`Slice.checkExpr`, `slice.expr`), so such a definition is entered by
-`internalVa`, whose areas it never reads. A call in by the environment
+varargs-defs PR 1a, variadic definitions: the intake admits a variadic
+definition (`Slice.checkFunction`; its named parameters are typed and
+checked against the ABI relation at its named-parameter type,
+`Slice.namedType`, `Typed.func`, `Slice.checkCovered`), entered by
+`internalVa`. Since PR 1b it admits `va_start` and `va_end` when, in
+the elaborated tree, the builtin is the whole expression of an
+expression statement, not inside a statement expression or compound
+literal, and its operand is the decay of an automatic `va_list` object
+of the function itself, neither `const` nor `volatile`, named directly
+(`Slice.checkVaUses`, `slice.expr`, completeness limits; so a `for`
+initialiser, GNU `return va_end(ap);` in a `void` function and a
+`_Generic` selection's chosen association, C17 6.5.1.1p3, are
+admitted); the object is otherwise used as any
+object is, so a definition can start its list, pass it on to a function
+such as `vsprintf`, end it, and read its bytes (c17-1378-1). `va_arg` and `va_copy` stay
+refused (`Slice.checkExpr`, `slice.expr`). A call in by the environment
 to a variadic definition stays its violation (`CallInTarget`). A direct call of a variadic function (`printf`,
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
@@ -8048,8 +8139,9 @@ statement (tests `tests/intake/reject/union-volatile-member.c`,
 `union-flex-volatile-copy.c`, `memcpy-union-whole.c`,
 `union-enum-compat-cast.c`, `union-char-cast-member.c`,
 `struct-volatile-bitfield-ptr.c`, `asm-volatile-union-output.c`). The
-compiler's proofs rely on two facts about the programs it compiles: it
-refuses volatile objects of static storage (`Proof.Iface.global_noVol`), and its
+compiler's proofs rely on two facts about the programs it compiles: a
+volatile object of static storage it lowers has a shape
+`Compile.volScopeB` accepts (`Proof.Iface.global_volScope`), and its
 automatic objects are in stack slots, of a declared type with no
 volatile bit (`FlatLayout.WF.volB_stack`). An unnamed bit-field is
 padding, not a member (6.7.2.1p12): its bits are its structure's padding
@@ -8109,10 +8201,91 @@ that adds them). The target's events for
 these accesses are the instruction's data accesses, matched to them in
 order by the boundary relation (docs/TARGET-SEMANTICS.md, *Volatile
 accesses*: `Abi.AccsMatch`, since decision 50's PR C2c; a
-read-modify-write instruction may make both events). The intake does not yet accept volatile on
-the objects and accesses it checks (an unused `extern volatile` declaration or an unused tag
-definition with a volatile member may still appear), and the compiler lists no access: the intake and the lowering come with
-part (c).
+read-modify-write instruction may make both events).
+
+<a id="volatile-intake"></a>**What the intake admits (volatile part (c), c-2c's first flip).** The
+intake admits objects with a volatile part of static storage duration
+(at file scope, `extern`, and `static` locals) of a volatile integer
+type of the slice other than `_Bool`, and arrays of fixed, positive
+length of them (`Slice.volObjTy`; the compiler lowers these shapes,
+volatile `_Bool` and volatile pointers, `Bounds.volShape`, the lowering's gate
+`Compile.volScopeB`; tests
+`tests/lean/VolFlipTests.lean`, tests/intake/accept/volatile-objects.c,
+and the two-unit tests/intake/accept/volatile-kill.c, whose flag a
+gcc-compiled unit defines, as nauty's `nauty_kill_request`). Their
+reads and simple assignments, and their elements' through the array's
+decay and pointer arithmetic on it (`Slice.volDecay`), are typed at
+`vol := true` (`Typed.check`). The rest are completeness limits of the
+first flip, each refused (decision 72: a refusal only narrows the
+domain):
+
+* a compound assignment, `++` or `--` of a volatile lvalue (`C.VolRMW`;
+  `Typed.node'` and `Slice.ExprNode.volForbidden?`, `slice.volatile`):
+  lifted by a second flip after iii-3's lowering simulation;
+* a pointer to an object with a volatile part as a value (#1190 (a),
+  composites included): no object, parameter or result has such a type
+  (`CType.slice?` admits no volatile pointee), and the address of an
+  object with a volatile part, a conversion of a pointer to one to
+  another pointer (cast or implicit, `void *` included) or to an
+  integer, and a `__builtin_memcpy` operand that is one, or is converted
+  to one, are refused
+  (`Slice.ExprNode.volForbidden?`, `Slice.checkMemcpyPtr`, and
+  `Typed.node'`'s conversions and `addrOf`), as is any other operand
+  with a volatile part or that is a pointer to an object with one: a
+  volatile object is only read, assigned to or decayed, and its decay
+  only indexed (the operand of `*`, the pointer operand of pointer
+  arithmetic), or a whole expression statement, a `for`'s third
+  expression or a statement's controlling expression (not the operand
+  of a cast to `void` or the left operand of a comma, `(void)a` and
+  `(a, 1)`, though both discard its value), never compared (`==`, `<` and the others: comparisons of a
+  volatile decay are a completeness limit), tested by `!`, `&&`, `||`
+  or `?:`, stored, passed, returned, converted or a builtin's argument
+  (`Slice.ExprNode.volForbidden?`;
+  `vol_decay_uses_refused`, `vol_decay_conv_refused`,
+  `vol_ptr_types_refused`);
+* an automatic object or a parameter with a volatile part, and an
+  initialiser of one (`Slice.checkLocal`, `Slice.compInitStep`,
+  `slice.volatile`; `vol_locals_refused`): lifted with iii-2d's
+  volatile entry and initialisation writes;
+* a volatile object of pointer type (`Slice.volObjTy`, `slice.volatile`;
+  `vol_ptr_objects_refused`, tests/intake/reject/volatile-ptr-dead-read.c
+  and volatile-ptr-dead-store.c): read after its pointee died, or
+  assigned a pointer to a dead object, its value is indeterminate
+  (6.2.4p2) but may be an unspecified value (3.19.2–3.19.3), so C17
+  completes the access, where the semantics has no volatile access of
+  such a pointer and goes `wrong` (`VolAbi`, `Step.volUB`; *Restrictions
+  of the supported domain*, 2), so it is kept out;
+* a member access whose operand is rooted at a global with a volatile
+  part (`Slice.checkVolMembers`, `slice.volatile`;
+  `vol_member_root_refused`): no well-typed admitted program has one (a
+  volatile object of the slice has no member, and the conversions that
+  would reach one through another type are refused); the refusal gives
+  the proofs' member typing (`Admit.paths`);
+* a volatile object whose GNU `aligned` attribute lowers its alignment
+  below its type's, as for an ordinary object (`Slice.checkAlign`, which
+  checks it with `volatile` dropped, `QualType.unVol`, `slice.align`;
+  `vol_align_refused`, tests/intake/reject/volatile-underaligned.c):
+  GCC honours it, and without the alignment `C.accessOf` needs its
+  accesses can be misaligned in the semantics; an over-alignment beyond
+  what the slice allows (C17 6.7.5p6) is refused as for an ordinary
+  object;
+* a volatile `_Bool` object (`Slice.volObjTy`, `slice.volatile`;
+  `vol_bool_objects_refused`). Assigned an indeterminate `_Bool` read
+  through an address (`_Bool x; _Bool *p = &x; v = *p;`, where 6.3.2.1p2
+  does not apply), it may in C17 receive an unspecified valid value
+  (6.7.9p10, 3.19.2–3.19.3, 6.5.16.1p2). The model's `_Bool` read gives
+  `.undef` instead (`Mem.LoadV` picks no `_Bool` value; *Using an
+  indeterminate value*), which no volatile store carries (`VolAbi`,
+  `Step.volUB`), so the object is kept out. The semantics of a volatile
+  `_Bool`, whose read of a byte other than 0 or 1 is undefined
+  (`Step.volUB`, `SemTestsVolatile.vol_bool_byte2_ub`, 6.2.6.1p5), is
+  unchanged;
+* a volatile structure or union, a volatile pointer to a function, an
+  array of unknown length, and a volatile enumerated, floating, complex or
+  atomic object (`slice.volatile`; `bounds.volatile` where the lowering
+  does not admit the shape; `vol_shapes_refused`).
+
+The lifting of these limits is tracked by [#1370](https://github.com/kim-em/lean-verified-c-compiler/issues/1370).
 
 ## Multi-event steps (`Step.lean`, `State.emit`)
 
@@ -8320,8 +8493,12 @@ never silent (`vol_add_not_silent`).
   frontend's nodes);
   the GNU `int += pointer` form (`intPtrAddAssign`) has a rule for a
   non-volatile integer object only (`Red.intPtrAdd`, *Small constructs*):
-  its volatile form, which would make events, has none. The intake refuses every volatile object, so the compiler and
-  its proofs are unchanged (`GR.not_volRMW`).
+  its volatile form, which would make events, has none. The intake refuses every volatile read-modify-write
+  (*What the intake admits*, above), so no accepted program has one. The
+  GNU `int += pointer` form has no lowering case; the integer and pointer
+  read-modify-writes do (their volatile instructions included), but the
+  lowering's simulation of a volatile one is not done (iii-3), and the
+  proofs rely on the refusal (`GR.not_volRMW`).
 
 ## Atomics (`Atomic.lean`, `AtomicStep`, milestone 9)
 
@@ -10064,11 +10241,61 @@ When each check sees memory:
   placements*). The calls that `CallStep.external` cannot make but that
   are outside the domain rather than undefined (`FltCallOut`,
   `CallReady`) ask for `pre` at every outcome of exposing the pointer
-  fragments in the aggregate arguments' bytes (`argFrags`, as `ToAbi.agg`
-  does, here padding included, which the conversion may discard) and then
-  sharing (`ExtPreOK`); where exposure has no outcome, that holds
-  vacuously. The `exit` call that returning from `main` is sees the
-  memory of the waiting state its `retOut` reaches;
+  fragments in the aggregate arguments' raw bytes, padding included
+  (`argFrags`), then sharing and resolving the shared bytes' fragments
+  (`ExtPreOK`'s first clause), where the conversion (`ToAbi.agg`) first
+  replaces the padding (`PadStore`) and exposes the fragments of what it
+  passes, so the two differ in padding (`c17-1302`); where no
+  outcome resolves the shared bytes' fragments but one exists with some
+  addresses chosen that could be a placement but for the bound
+  (`Mem.withAddrs`, `Mem.ShapeAddrs`), the fragments in known padding
+  left alone there, which the conversion replaces (`argFragsAt`,
+  `PadStore`; an argument whose type has no layout, `LaidOut`, has no
+  known padding and keeps all its bytes), it asks for `pre` at some
+  completion of that outcome's view instead (`Mem.viewCompletion`,
+  #1132), the aggregate arguments' indeterminate bytes and known padding
+  given some byte values there too, as the conversion may give them
+  (`Mem.argViewsFill`; `ToAbi.agg`'s `AbiBytes` and `PadStore`), and
+  each byte of an argument whose type has no layout here any value or
+  its own view (`SemTestsCompletion.e_preOK`); where
+  none exists at any such choice of addresses, it holds vacuously. Exposing the padding's fragments in the first case is
+  <a id="c17-1302"></a>*less defined than C17 (6.2.6.1p6, 6.5.2.2p4):
+  not yet kept out* (note of 2026-12-22 AEDT, #1294): a fragment in the
+  padding of a structure argument shares its pointee, so a contract that
+  requires that object to stay unshared makes such a call undefined
+  (`Step.callUB`), where C17 gives the padding unspecified values and
+  defines the call ([#1302](https://github.com/kim-em/lean-verified-c-compiler/issues/1302)).
+  The view at a resolution masks a shared indeterminate byte (`.undef`,
+  which `Mem.intByte` gives no value; `SharedView.byte`), and an
+  aggregate argument's (`Mem.argViewsAt`), which is
+  <a id="c17-1312"></a>*less defined than C17 (6.2.6.1p4-6, 6.5.2.2p4,
+  p7, 7.24.2.1p2, 7.21.7.9p2): not yet kept out* (note of 2026-12-22
+  AEDT, #1294): a precondition that requires an integer value at that
+  byte is false (`Step.callPreUB`; for a call that `FltCallOut` or
+  `CallReady` would exempt, `ExtPreOK` fails and `Step.callUB` applies;
+  the stdio contracts' `StrAt`), so `puts(s)` with `s[0]` a padding byte
+  copied by `__builtin_memcpy` and `s[1] = '\0'` is undefined, where C17
+  copies the byte's unspecified value, which a character read gives as
+  some byte, so that `s` is a string and the call defined, and so is a
+  call passing a `struct { _Bool ok; char c; }` whose `c` is
+  indeterminate to a contract that asks `c` for a value, where the
+  conversion gives `c` some byte
+  ([#1312](https://github.com/kim-em/lean-verified-c-compiler/issues/1312)).
+  The completions fill such bytes (`Mem.UnresolvedAt`,
+  `Mem.argViewsFill`), so where no resolution exists the call is
+  refused, not undefined, where the precondition holds at some
+  completion and the call's other premises hold; filling makes no
+  precondition hold that no byte values meet (`"Y"` asked of the two
+  bytes `.undef`, `'X'` fails at every completion). The address-based
+  `Libc.BytesAt` fixtures `SemTestsCompletion.undef_str_refused`,
+  `undef_str_not_wrong` and `undef_str_ld_not_wrong` show a filled shared
+  byte, and `bc_refused`, `bc_not_wrong` and `bc_ld_not_wrong` a filled
+  member of a structure argument.
+  The `exit` call that returning from `main` is sees the
+  memory of the waiting state its `retOut` reaches; where that return is
+  refused for want of a placement but has a shape (`ExitShape`), with no
+  `retOut`, it is judged at the completions of the shape's view instead
+  (`ExitPreSome`, `CStep.step`, `CStep.mainRetCompUB`; #1132);
 * `allowed`, for an `extRet` or `envStep`, and the contract that judges
   an `exit` or `abort` (`allowed` during a call, `topLevel` with nothing
   pending), see the memory just before the response: the waiting state's
@@ -11183,8 +11410,25 @@ records the unit's edition of C (`Profile.std`, `.c99` or `.c17`;
 decision 70(b)), which the library clauses of the contracts read
 (*External contracts*, *Edition-indexed library clauses*); every other
 rule is the same at both editions (*The profile and its costs*, *The
-edition and the C99 citations*). The profile is per unit,
-as GCC's flags are; `Linked.link` keeps each unit's. The main theorems
+edition and the C99 citations*). It records too which trailing array
+members are treated as flexible (`Profile.flexArrays`, GCC's
+`-fstrict-flex-arrays` levels 0 to 3; 0, GCC's default, without the
+flag), which only the link's well-formedness reads yet
+(`Linked.WF.flexLevel`, below; the trailing-array rules come with slice
+S2a of #1037, docs/design/SUBOBJECT-PTR.md, section 3.8): until they do,
+levels 1 to 3 give every admitted program the semantics level 0 gives
+it, and the level only decides which links are refused. The profile is per unit,
+as GCC's flags are; `Linked.link` keeps each unit's. One field must
+agree across a link: every unit has one trailing-array level
+(`Linked.WF.flexLevel`), so the driver refuses a checked link or image
+whose kept C units the check uses at different levels (each at its
+recorded level in a checked link and in the record-only image check; the
+explicit-source image check uses its command line's one level for every
+`--c-unit`; a partial link, a link outside the check's scope and a unit
+the link discards whole follow their own rules, docs/DRIVER.md), a
+completeness limit (decision 72: a refusal, never
+less-defined semantics; docs/design/SUBOBJECT-PTR.md, section 3.8,
+*One declared view*; *Type compatibility*, below). The main theorems
 take each unit's profile from its options (`Opts.profile`, `Main.srcOf`),
 which the driver sets from the flags and the edition from `-std=`
 (docs/DRIVER.md, *The profile*, *Dialect*).
@@ -11519,16 +11763,22 @@ would, in one unit or across two, `slice.fnptr-twin` refuses the
 function types (*The decision-72 refusals*). Decision 52's
 designation keeps one declared view of a composite's trailing arrays,
 each unit's own (docs/design/SUBOBJECT-PTR.md, section 3.8, *One
-declared view*), and its intake refuses the programs where two views
-could differ: a linked program in which two `CompMatch`-matched
-declarations state a trailing array with different lengths or
-flexibility (`char c[]` against `char c[1]`, which `compat_flexible`
-admits), one whose units have different `-fstrict-flex-arrays` levels,
-and an object the environment defines (`objEnv`) whose composite has
-a `const` or `volatile` member. These are completeness limits of the
-intake, not departures of these semantics, and no decision-72 row.
+declared view*), and the programs where two views could differ are to
+be refused: a linked program whose units have different
+`-fstrict-flex-arrays` levels, refused now at link time, after the
+units' replay and the discard of whole units (`Linked.WF.flexLevel`,
+which the link check decides, `CLinkCheck.flexLevelB`); and, as
+obligations of the later lifts below, one in which two
+`CompMatch`-matched declarations state a trailing array with different
+lengths or flexibility (`char c[]` against `char c[1]`, which
+`compat_flexible` admits), and an object the environment defines
+(`objEnv`) whose composite has a `const` or `volatile` member. These
+are admission limits, not departures of these semantics, and no
+decision-72 row.
 Today `Slice.compOk` (`hasFlexibleArray`) refuses every structure with
-a flexible array member and `Slice.memberOk` every qualified member, so
+a flexible array member and `Slice.memberOk` every member whose object
+or array elements are `const` or `volatile` (`QualType.constHeld`,
+`volatileHeld`; a `restrict`-qualified pointer member is not refused), so
 no admitted program reaches them; the lift of each (#1067's
 flexible-array lift and the qualified-member lift) carries the
 obligation to keep these refusals, while an `objEnv` composite with
@@ -13107,8 +13357,10 @@ are about the open semantics `openLTS` in an environment `E`.
   `Step.envPlaceUB`: a response whose operations need a placement and
   have no outcome, explicit restriction 1 (b): `safe` assigns the
   placement failure of a response the contract admits to the
-  environment): `safe` is stated per step, with that one exception. The units' own fallbacks (`Step.retOutShareUB`,
-  `Step.asmS0PlaceUB`) are not excused.
+  environment): `safe` is stated per step, with that one exception. The units' own fallbacks
+  (`Step.asmPlaceUB`, `Step.asmS0PlaceUB`) are not excused. A return the units cannot share
+  for want of a placement is refused (`Step.retOutRefused`, #1132), a
+  fault `safe` admits.
 * **Environment progress** (`Sem.InfExec.Progress`): no depth that the
   execution eventually never drops below has infinitely many
   environment turns at exactly that depth. A pending operation that
@@ -13166,7 +13418,7 @@ are about the open semantics `openLTS` in an environment `E`.
 * **`CImplements`** is `CImplementsFrom` with the baseline invariant
   `Mem.EnvClosed`: every block the environment can reach
   (`Mem.Reachable` with no roots) is shared. Without it a return could
-  be undefined (the units' resource fallback `Step.retOutShareUB`):
+  be refused for want of a placement (`Step.retOutRefused`, #1132):
   `retOut` converts the result (`ToAbiRet`, which exposes
   the block a pointer result points to, if any: a null pointer has
   none), frees the callee's scopes, then shares the live blocks the
@@ -13193,9 +13445,10 @@ are about the open semantics `openLTS` in an environment `E`.
 
 `SemTestsCallSpec.lean` proves `CImplements` for `int h() { return 7; }`
 (`h_seven`) and rejects a specification asking for 8 (`h_not_eight`), a
-`_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
-what the environment reaches (`h_share_ub_rejected`, by `safe`: the
-units' own fallback), a body stuck at a pragma (`q_stuck_rejected`, by
+`_Noreturn` `h` (`hN_unsafe`, by `safe`), shows a return that could
+share what the environment reaches only with a placement the memory
+lacks refused, not undefined (`h_share_refused`, `Step.retOutRefused`,
+which `safe` admits), rejects a body stuck at a pragma (`q_stuck_rejected`, by
 `noStuck`), a
 return that breaks an invariant of the user's (`h_breaks_priv`, by
 `KeepsInv.ret`), a call whose entry to an `asm` block breaks it as it
@@ -13655,7 +13908,12 @@ marked *(choice)*.
   from GCC 11.5 and 14); the name of a function with the promise not
   followed by `(` (a declaration through a typedef name or
   `__typeof__` can carry a conflict, so `typedef void Fn(void);
-  _Noreturn Fn stop;` is refused too); and a feature query whose answer
+  _Noreturn Fn stop;` is refused too; for this check and the conflict
+  check, an identifier the elaborated unit resolves to a parameter or
+  automatic object that shadows the function, `void g(int *abort) {
+  *abort = 1; }`, is not counted as the function's name when its token's
+  file and offset are unique and the offset is not 0, docs/design/SLICES.md,
+  *`_Noreturn` functions*; every other identifier of the name is); and a feature query whose answer
   can differ from GCC's (any on `noreturn`); these it refuses
   conservatively when it reads C source (`Driver.NoreturnAttr`,
   `[slice.noreturn-attribute]`; a frozen unit's AST is taken as given,
@@ -13685,12 +13943,14 @@ are named, and every other place where the semantics is more defined
 than C17 says what it forbids (*Conventions*).
 
 **Profile choices.** These are fixed today, with the cost of each. The
-profile record that names them (`C.Profile`, one per unit,
+profile record that names them (`C.Profile`, one per unit, which a
+link's units may mix but for the trailing-array level,
 `Linked.profile`; *Linking*, *The profile of each unit*) and the driver
 flags that select them (docs/DRIVER.md, *The profile*) have landed
-(#232); each choice field has one value, so no rule reads it yet (the
-profile's edition, `std`, is read by the library clauses alone: *The
-edition and the C99 citations*). The rules
+(#232); each of the five choice fields has one value, so no rule reads
+it yet (the profile's edition, `std`, is read by the library clauses
+alone: *The edition and the C99 citations*; its trailing-array level,
+`flexArrays`, by the link's well-formedness alone, `Linked.WF.flexLevel`). The rules
 that will read the fields, with their further values, come later
 (docs/design/C17-PROFILE.md, sections 3 and 8).
 
@@ -13849,7 +14109,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Compound literals](#c17-43) | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, for an omitted nested union member, leaving another member's bytes beyond the first named member unchanged (`Red.litZeroAgg` zeroes the whole union, so a previously nonzero `a[1]` of `union { unsigned char c; unsigned char a[2]; }` reads 0 after a re-evaluation, where 6.7.9p10 and p21 initialise only the first named member and padding), and, on a re-evaluation, changing the value of those bytes once they are determinate, for the bytes no step covers (a store of a different value, a fresh zero over a nonzero byte included; writing back the value a byte already holds changes nothing a read sees) |
 | [Compound literals](#c17-44) | 6.7.9p10, p23 | leaving out the start's zero write to the field bits of such a byte when an initialiser can observe it (through a pointer to an earlier instance, after a byte copy made the byte indeterminate) |
 | [Compound literals](#c17-45) | 6.5.2.5p7 | sharing storage between `const` compound literals with equal values or overlapping representations (the tail of `(const int[]){1, 2}` holding `(const int[]){2}`), and between a `const` compound literal and a string literal (6.5.2.5's EXAMPLE 6: `(const char []){"abc"} == "abc"`, which may yield 1, yields 0 here, as the two are distinct blocks); decision 49:d's mergeable storage lifts it for file-scope ones only, and whether it covers tail sharing is strings PR-A's (*Known imprecisions*) |
-| [Calls](#c17-46) | 6.5.2.2p6, p9 | treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition; likewise treating as undefined the environment's invocation of a foreign-defined callback a unit passes whose type is incompatible, even where its contract gives one (planned, docs/design/CONCURRENCY.md 2.1, 6.3.2.3p8) |
+| [Calls](#c17-46) | 6.5.2.2p6, p9 | treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition; and, without a contract type, a call without a prototype that meets 6.5.2.2p6 only by its exceptions to an actual definition with a prototype, the call being checked as for an old-style definition (`ExtCallOK`, since fn-ptr F3e); likewise treating as undefined the environment's invocation of a foreign-defined callback a unit passes whose type is incompatible, even where its contract gives one (planned, docs/design/CONCURRENCY.md 2.1, 6.3.2.3p8) |
 | [Variadic functions](#c17-47) | 7.16.1.1p2, 6.7.3p10 | treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling |
 | [Variadic functions](#c17-48) | 7.16.1.1p2, 6.5p2 | discarding an expression with two `va_arg` on the same `ap` that an implementation's unsequenced cursor updates would make undefined (`va_arg(ap, int) + va_arg(ap, int)` takes both steps: `Red.vaArgReg` updates the cursor and returns the operand's footprint unchanged) |
 | [Variadic functions](#c17-165) | 7.16.1.1p2 | treating as unreachable a `va_arg` of one class, from the registers or the overflow area, past unread arguments of the other class, when the premises of the selected rule hold (the slot's record matches the list's own bank offset and `overflow_arg_area`, the type check `VaArgOK` holds and, for an INTEGER read, `VaShape`'s saved bounds agree); the order alone does not make such a read undefined, and a translation must give each source order of such reads, in an expression with no other undefined behaviour (such as `RedUB.volVa`'s), its defined result |
@@ -13859,6 +14119,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variadic functions](#c17-51) | 7.16.1.4p3, 7.16.1.2p2 | treating a repeated `va_start` or `va_copy` as unreachable |
 | [Variadic functions](#c17-52) | 7.16.1.4p4 | treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable |
 | [Variadic functions](#c17-53) | 7.16.1.1p2, 7.16.1.3p2 | treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
+| [Variadic functions](#c17-1378-1) | 7.16.1.3p2, 7.16.1.1p2, 7.16.1.2p2, 6.2.6.1p4 | `va_end` changing any byte of a `va_list` object, or treating a later read of them as undefined for having followed `va_end` (`Red.vaEnd` changes no byte, as GCC's `va_end` does: right after it the object holds the bytes from before it, indeterminate ones still so, and a later read sees the bytes then there under the ordinary memory rules); `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's do, each under its own premises (so neither, when otherwise valid, is treated as unreachable) |
 | [Variadic functions](#c17-54) | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
 | [Variadic functions](#c17-55) | 7.16.1.1p2 | treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
@@ -13936,11 +14197,14 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Known imprecisions (TODO)](#c17-114) | 6.5p2 | treating such an unsequenced character access as undefined (or the execution as unreachable), and reordering the field's read-modify-write past the character access so that the result is none of the semantics' orders (a character store lost on the write-back) |
 | [Known imprecisions (TODO)](#c17-115) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
 | [Known imprecisions (TODO)](#c17-116) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined (retiring it lets uses differ, and makes the branch undefined only there) |
+| [Restrictions of the supported domain](#c17-1030-1) | 7.1.4p1, the function's own clause | treating an external call to a library function as undefined for a precondition of its clause that fails whatever the addresses but holds at some completion of the view, where the call's preparation (the arguments' conversion, the sharing of what they reach, or the resolution of the shared bytes' fragments) fails for want of a placement and its shape holds (`CallStep.placeRefused` faults first; unreachable in a matched run, `Bridge.MemInv.revealShared_exists`) |
+| [Restrictions of the supported domain](#c17-1030-2) | 5.1.2.2.3p1 (a precondition of the model's `exit` contract; 7.22.4.4p2's are trace-only) | treating the return from the initial call of `main` as undefined for a precondition of the implied `exit` that fails whatever the addresses but holds at some completion of the view, where the return's open preparation fails for want of a placement, so that it is refused, and `ExitShape` holds (`Step.retOutRefused` faults first; unreachable in a matched run) |
+| [Restrictions of the supported domain](#c17-1030-3) | 7.1.4p1 | treating a library call that `FltCallOut` or `CallReady` exempts from `Step.callUB` as undefined for a precondition that fails whatever the addresses but holds at some completion of the view, where no resolution exists (`ExtPreOK` holds; the call has no step; unreachable in a matched run) |
 
 **Less defined than C17**: the parts of the entries above that are
 undefined where C17 is defined, or allow an outcome C17 excludes, each
 kept out of the compiler's domain by an intake refusal, blocked on a
-named refusal PR or semantic fix (`c17-129`, `c17-143`, `c17-144`, for example: the spellings
+named refusal PR or semantic fix (`c17-129`, `c17-143`, for example: the spellings
 the intake admits stay admitted until it lands, and a new spelling of
 one is admitted only by a ruling, as #755 PR 2's direct narrowing
 conversion `(T *)q` and #755 PR 3's conversion to a structure or union
@@ -13980,7 +14244,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Intake refusals for VLAs (the evaluated `sizeof *p` operand over shorter live storage)](#c17-1084-2) | 6.3.2.1p3, 6.5.3.4p2 | `slice.vla`, which refuses every `vlaSizeof` today (tests/lean/IntakeTests.lean `vla_nodes_rejected`), one current guard (on the witnesses `Slice.check` also reports `slice.type` and `slice.conv`, and the source path has the driver's `profile.vla`); 7b, which admits the VLA types and conversions, needs a guard on the operand's extent: `char a[2]; char (*p)[n] = (void *)&a; sizeof *p;` with `n = 3` reaches `.wrong` (the decay asks the row's three bytes of the two-byte `a`; `SemTestsVla.vla_sizeof_deref_short_ub`), where, on the entry's reading of the designation, C17 exempts the operand from decay and computes the size from the type, reading no byte |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
-| [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.init` (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
+| [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.volatile`, the automatic object with a volatile part and its initialiser (`Slice.checkLocal`, `Slice.compInitStep`, since c-2c; `Slice.strArrOk`'s `slice.init` behind them; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean), for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); since c-2c it is in the slice (*Volatile accesses*, *What the intake admits*) |
 | [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: static, a standalone array (see `C.Linked.WF.defTypes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
@@ -13992,14 +14256,16 @@ that direction are under *Restrictions of the supported domain* and
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`, for a `register`-like object; tests/intake/reject/struct-uninit-reglike.c, `comp_init`'s `sRegLv` conjunct); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, since #869 `T` a floating type too (`(double *)buf`), and since #755 PR 3 the direct conversion to a structure or union pointer from a less aligned pointee, which `Slice.checkCompCast` refused, and since #361's P2 one `Slice.checkBackCast` refused, such as the bare decay `(struct S *)buf` of an `unsigned char buf[8]`, each with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism) and [#925](https://github.com/kim-em/lean-verified-c-compiler/issues/925) (choice-oracle alignment), the fix, the compiler's instance (`σ_gcc`) |
-| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` or a structure assignment (`Red.loadAgg`, `Red.assignAgg`) copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, still holding the fragment once the pointee is dead: a return's snapshot (`Mem.SnapOK`) and the shared view (`SharedView.byte`) lose its value while the dead pointee has no recorded address (`SemTestsLostFrag.snap_unplaced_any`), and an aggregate argument's view (`byteView`) loses it, recorded or not, in a byte the argument must preserve (not `PadStore`'s padding, 6.2.6.1p6); and the pointer load of a pointer object whose bytes are not one pointer's fragments in order (`Mem.wholePtr` fails) but in C17 still represent a determinate pointer rebuilds the pointer from the bytes' integer values (`Mem.Decode.ptrInts`, `Mem.Decode.fnInts`), with provenance only from the live exposed candidates at the address, which can lose or change the provenance of the pointer C17 keeps; every read that interprets such a byte as an integer byte (a scalar load at any width, `_Bool` or floating, a bit-field access, an environment read) gets the byte of the pointer's address for its decode, while a structure or union value load and its assignment (`Mem.LoadAgg`, `Red.assignAgg`) copy the representation, the fragment kept outside the destination's padding (`PadStore`, 6.2.6.1p6), as `__builtin_memcpy` does (6.2.6.1p4, 6.5.16.1p2), and a later integer read resolves it; whose type and access checks still apply (a `_Bool` byte other than 0 or 1 has no step, 6.2.6.1p5), `Mem.intByte`, `Mem.RevealDead`, `SemTestsLostFrag.lost_frag_dead`, `wide_dead`, `bool_dead`, `float_dead`, `double_dead`, `bnd_read_only`, `SemTestsLostFragAgg.agg_frag_copy`) | 6.2.6.1p4, 7.24.1p3 | blocking: C2's second PR (C2b) of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9) for the snapshot and the two views, the known gap between C2's two PRs; [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) for the reloaded pointer's provenance (*Subtraction in the intake*); for `__builtin_memcpy`, the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule for `__builtin_memcpy` is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards; a structure assignment (since the aggregates unblocker's PR B, 6.2.6.1p4, 6.5.16.1p2) is admitted by its own rules, `Slice.aggAssignShape`, `Slice.copyOk`, its value discarded (`Slice.checkExpr`) and `Slice.checkAggPlaced`, as `out = u.b` over a union's pointer member (tests/lean/StructsTests.lean `agg_frag_intake`); a structure result returned in memory to the environment (`Step.retOutMem`, since Quake Q5 PR C1a-i; its stored bytes reach the return's snapshot, `Mem.SnapOK`, where this row and `c17-144` apply to them as to any snapshot) is this row's snapshot path at the boundary, which C2b covers as any snapshot ([#555](https://github.com/kim-em/lean-verified-c-compiler/issues/555) stays open for structure parameters and results of 16 bytes or less passed by value, which stay refused), and is not reachable from source until PR C1b lifts the slice's refusal of structure results (tests/lean/StructsTests.lean `sretIntake`) |
-| [Pointers through bytes](#c17-1137-2) (a byte `__builtin_memcpy` copied from a live pointer's fragment into shared memory, the pointee still live and never placed: the lone fragment makes the pointee neither reachable nor shared (`Mem.Reachable`, `WordReach`), so the shared view masks the byte (`SharedView.byte`; an external precondition asking for it is false, `Step.callPreUB`) and a return's snapshot may give it any byte (`Mem.SnapOK`); `SemTestsLostFrag.live_unreachable`, `live_view_masked`, `live_snap_any`) | 6.2.6.1p4, 7.24.1p3 | blocking: [#1132](https://github.com/kim-em/lean-verified-c-compiler/issues/1132), C2b's resolution of observed fragments extended to a live pointee; admitted by the same intake rules as `c17-143`'s copies; the stdio contracts read `SharedView.byte` in their preconditions (`StrAt`), no other contract the repository defines does, a user's may |
-| [Pointers through bytes](#c17-144) (a byte of a pointer object, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` or a structure assignment made then, while the copy still holds the fragment: the snapshot and the two views lose its value as in `c17-143`'s row (`Mem.SnapOK`, `SharedView.byte`, `byteView`); every read that interprets the byte as an integer byte, and a pointer decode of bytes that are not one pointer's fragments in order, gets the byte of the pointer's address for its decode (`Mem.intByte`), whose checks still apply, while a load of the pointer object whose bytes are still its eight fragments in order decodes as the dangling pointer itself (`Mem.Decode.ptrWhole`), resolving no byte, and its uses that need a live pointer fail (6.2.4p2), `Mem.RevealDead`, `SemTestsLostFrag.own_bytes_dead`, `own_unplaced_every`, `own_copy_dead`, `SemTestsLostFragAgg.agg_frag_copy_dead`) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2's second PR (C2b) of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 3 for `indet.charRead`, section 9 for the fix, section 10 for the C2a/C2b split), with `c17-143`, [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)`, nor a structure assignment out of a union's structure member over the pointer member, `out = u.d` (admitted by `Slice.aggAssignShape`, `Slice.copyOk`, its value discarded and `Slice.checkAggPlaced`; tests/lean/StructsTests.lean `agg_frag_intake`) |
+| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` or a structure assignment (`Red.loadAgg`, `Red.assignAgg`) copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, still holding the fragment once the pointee is dead: the pointer load of a pointer object whose bytes are not one pointer's fragments in order (`Mem.wholePtr` fails) but in C17 still represent a determinate pointer rebuilds the pointer from the bytes' integer values (`Mem.Decode.ptrInts`, `Mem.Decode.fnInts`), with provenance only from the live exposed candidates at the address, which can lose or change the provenance of the pointer C17 keeps; every read that interprets such a byte as an integer byte (a scalar load at any width, `_Bool` or floating, a bit-field access, an environment read) gets the byte of the pointer's address for its decode, while a structure or union value load and its assignment (`Mem.LoadAgg`, `Red.assignAgg`) copy the representation, the fragment kept outside the destination's padding (`PadStore`, 6.2.6.1p6), as `__builtin_memcpy` does (6.2.6.1p4, 6.5.16.1p2), and a later integer read resolves it; whose type and access checks still apply (a `_Bool` byte other than 0 or 1 has no step, 6.2.6.1p5), `Mem.intByte`, `Mem.RevealDead`, `SemTestsLostFrag.lost_frag_dead`, `wide_dead`, `bool_dead`, `float_dead`, `double_dead`, `bnd_read_only`, `SemTestsLostFragAgg.agg_frag_copy`) | 6.2.6.1p4, 7.24.1p3 | blocking: [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) for the reloaded pointer's provenance (*Subtraction in the intake*); for `__builtin_memcpy`, the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule for `__builtin_memcpy` is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards; a structure assignment (since the aggregates unblocker's PR B, 6.2.6.1p4, 6.5.16.1p2) is admitted by its own rules, `Slice.aggAssignShape`, `Slice.copyOk`, its value discarded (`Slice.checkExpr`) and `Slice.checkAggPlaced`, as `out = u.b` over a union's pointer member (tests/lean/StructsTests.lean `agg_frag_intake`) |
+| [Pointers through bytes](#c17-1137-2) (a byte `__builtin_memcpy` copied into shared memory from a fragment of an ambiguous pointer (`.amb`, one past one object and at the next), both candidates live and unplaced and the choice not made: the handover's resolution places only a `.blk` pointer's block (`Mem.RevealShared.live`), so where neither block is placed otherwise (by another fragment, or an address it has), the byte has no integer value after the resolution and the shared view masks it (`SharedView.byte`; an external precondition requiring a value of it is false, `Step.callPreUB`, or, where another fragment's placement fails, an unresolved byte, `SemTestsCompletion.mixed_amb_unresolved`, that the completions fill, `Mem.viewCompletion`, the call refused where the whole precondition holds at some completion and the call's other premises hold) and a return's snapshot may give it any byte (`Mem.SnapOK`); `SemTestsRevealShared.ambM_reveal_every`, `ambM_no_live`) | 6.2.6.1p4, 7.24.1p3 | blocking: [#1295](https://github.com/kim-em/lean-verified-c-compiler/issues/1295), the resolution of ambiguous pointers' fragments at a handover; admitted by the same intake rules as `c17-143`'s copies; the stdio contracts read `SharedView.byte` in their preconditions (`StrAt`), no other contract the repository defines does, a user's may |
+| [External contracts](#c17-1302) (a call that `FltCallOut` or `CallReady` exempts from `Step.callUB`, with a pointer fragment in a structure argument's padding: the first clause of `ExtPreOK` exposes it and shares its pointee (`argFrags`), where the conversion replaces the padding (`PadStore`), so a contract that requires that object to stay unshared makes the call undefined, `Step.callUB`, where C17 defines it; the completions' clause leaves known padding alone, `argFragsAt`, `LaidOut`) | 6.2.6.1p6, 6.5.2.2p4 | not yet kept out (note of 2026-12-22 AEDT, #1294): blocking: [#1302](https://github.com/kim-em/lean-verified-c-compiler/issues/1302), the first clause's exposure as the conversion's |
+| [External contracts](#c17-1312) (a shared indeterminate byte, `.undef`, such as a padding byte `__builtin_memcpy` copied into a string's first byte, or an indeterminate byte of a structure argument: the view at a resolution masks it, `SharedView.byte`, `Mem.argViewsAt`, so a precondition that requires an integer value at it, the stdio contracts' `StrAt`, is false and the call undefined, `Step.callPreUB`, or, for a call that `FltCallOut` or `CallReady` would exempt, `ExtPreOK` fails and `Step.callUB` applies, where C17 gives the byte an unspecified value a character read, or the argument's conversion, gives as some byte; where no resolution exists the completions fill it, `Mem.UnresolvedAt`, `Mem.argViewsFill`, and the call is refused where the precondition holds at some completion and the call's other premises hold) | 6.2.6.1p4-6, 6.5.2.2p4, p7, 7.24.2.1p2, 7.21.7.9p2 | not yet kept out (note of 2026-12-22 AEDT, #1294): blocking: [#1312](https://github.com/kim-em/lean-verified-c-compiler/issues/1312), judging `pre` at a view in which each shared indeterminate byte reads as some byte |
 | [Foreign startup pointers](#c17-154) (a use that needs a live pointer, such as an equality comparison, a test against null or for truth, a conversion to an integer or passing or returning it, of a foreign startup pointer to or just past a foreign private object, once the block that a unit's load rebuilt it into, as normalised at the use, has died) | 6.2.4p2, 6.5.9p6, 6.2.6.1p4 | blocking: [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818) (`SemTestsRebuiltNull.rebuilt_null_after_death_stuck`); intake cannot see it (the pointer is in foreign bytes); outside the theorems by TRUST's premises for foreign startup pointers |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 | [Bytes and the uninitialised-read rule](#c17-149) (a copy of a `.undef` byte, by `__builtin_memcpy`, a structure assignment or a scalar copy of an indeterminate value, copies the marker, and the first scalar character lvalue load (`Mem.LoadV`, `Mem.LoadChar`) at each location still holding it, in a block whose `regLike` is false, picks and installs a byte (a member of a structure value, `Red.memberVal`, takes no pick), so the source and copies made before a pick (and a foreign read or snapshot, which leaves `.undef`) can read one indeterminate byte differently; `1u / (a[1] == b[1])` after two copies of a structure's padding byte may have no step, where C17 copies the unspecified value and gives 1) | 6.2.6.1p4, p6, 7.24.2.1p2 | not yet kept out (coordinator ruling on #718, option a): reached by scalars since before #440 PR 3 through character arrays and through a character pointer local loaded from a character view (their `.undef` bytes also copied into an initialised structure's padding), through the direct spellings into pointer-bearing storage since #440 PR 3, and by the padding and unstored members of structures declared without an initialiser since the aggregates unblocker's PR A, and by structure assignment of a structure any of whose member bytes holds `.undef` (unstored, or copied in by an earlier copy; `Slice.copyOk` admits no padding byte) since PR B; lifted by [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719), or CHOICE-ORACLE C2 or #574 widened to `.undef` copies |
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given, or, at the library's own body address, to a shared library's function the units refer to (the test library libgrab.so's `inc`, whose body address its `grab` stores for the units, which then call through it; that consumer is not run, a #859 regression), or, at a non-PIE GCC executable's canonical PLT address (owned by the executable), to a function a `-shared` library of the units defines (whose block is at the library's body address): restriction 4, no block at that address, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): for a function the units neither refer to nor were given, milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); for a referenced shared library's function (libgrab.so) and for a canonical PLT address of the units' own library function, the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859), which models the import at its own address and resolves the canonical address to the function's block; admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); a driver refusal of indirect calls through pointers foreign code may supply would cost, measured over the tracker's 108 programs (ledger 173, [#859's comment](https://github.com/kim-em/lean-verified-c-compiler/issues/859#issuecomment-7884138015)), 8 programs and 434 call sites (11 programs with F3b's parameters and results) where any external function may be called from foreign code, sqlite, lua, zlib, expat and nauty among them, and still 3 (zlib, expat, lua; 4 with F3b's inih) where only the foreign code actually linked counts, so it is not made; `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub`, and `no_block_addr` (a conditional decoding lemma: an address with no exposed function block decodes with empty provenance; the referenced import's body address is such an address today, reached since fn-ptr F3b-i also as a parameter or a result) |
 | [Restrictions of the supported domain](#c17-161) (two representations of one function the environment hands over, such as a non-PIE executable's canonical PLT address and `dlsym`'s address of the same library function, compare unequal) | 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859) |
+| [Calls](#c17-1356-1) (without a contract type, the first external call fixes the definition's type, including what the declarations leave open, nested prototypes or array sizes, so a later call compatible with the actual definition but not with that type goes wrong) | 6.5.2.2p9, 6.7.6.3p15, 6.7.6.2p6 | not yet kept out ([#1404](https://github.com/kim-em/lean-verified-c-compiler/issues/1404)): a binding that pins only the home and the type modulo what the declarations leave open; an exact contract type avoids it; `SemTestsExtDef.ext_bind_second_ub` shows the binding |
 | [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's; only a byte-overwritten function pointer object reaches it, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
 | [Pointers through bytes](#c17-157) (a function pointer object holding eight intact fragments of a pointer with empty or object provenance, such as a `void *` converted from the integer of an exposed function's address and copied whole: the reload keeps that provenance, `Mem.Decode.fnWhole`, so a call through it goes `wrong`, though the function is exposed at the address; only an earlier write of a function pointer's representation by bytes reaches it, a byte copy into the object or a character store into one whose value a typed copy then carries, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *An exposed function lost through a whole copy*): fn-ptr F5's exposure rule widened to the whole decode, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole`, `witness_call` |
 | [The decision-72 refusals](#c17-162) (`&*E` for a call `E` of a function that reaches its closing brace without a value, the result discarded: the model evaluates the `*`, and the call's value is `.void`, so `Red.deref` has no step and the evaluation goes `wrong`, where C17 cancels `&*`, so `(void)&*make();` is `(void)make();`, defined since the value is unused) | 6.5.3.2p3, 6.9.1p12 | kept out by the intake since fn-ptr F3b-i, for every pointer type (`slice.expr`, `Slice.derefCallCheck`; tests/intake/reject/fnptr-addr-deref-call.c and addr-deref-call-*.c; *The decision-72 refusals*, *`&*` of a call reaching its closing brace*); admitted for a pointer to an object type before it; lifted by cancelling `&*` before the dereference, [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908); `SemTestsFnPtr.void_deref_no_step` |
@@ -14030,6 +14296,183 @@ justified*):
    classifies every UB constructor; at the open startup, see also
    `openInit`.
 
+   At a handover to the environment (a call out, a return to it), where
+   the preparation fails only for want of a placement, the units refuse
+   to go on, except at a call out or at the return from the initial call
+   of `main` that has a placement-free shape (`ExtPrepShape`,
+   `ExitShape`) and whose contract's precondition fails at every
+   completion of the view, which is undefined (below; a refused return
+   from `main` without `ExitShape` stays refused, `main_noshape_refused`): a silent step to `State.refused` (`CallStep.placeRefused`,
+   `Step.retOutRefused`, `Step.retOutMemRefused`,
+   `Step.retOutMemMissingRefused`; #1132; a `_Noreturn` function's
+   return is undefined in the same state regardless, `Step.retNoreturnUB`,
+   which the refusal does not displace). So do they where a call out's
+   temporary for a result returned in memory cannot be given an address
+   (`CallStep.placeMemRefused`; its precondition is judged first, so this
+   hides no undefined call). The preparation converts the
+   arguments or the result (`ToAbiList`, `ToAbiRet`, which expose the
+   blocks pointers to integers name; a result returned in memory is
+   stored at the caller's object instead, the stored bytes' fragments
+   exposed, `Mem.ExposeFrags`, and the object's address converted,
+   `Step.retOutMem`), shares what they and the environment reach
+   (`ExposeClosure`) and resolves the shared bytes' fragments
+   (`Mem.RevealShared`); a block it reveals with no address needs one,
+   `Mem.ValidAddr` for a live block, `Mem.DeadAddr` for a dead pointee.
+   Its **placement-free shape** is the conversion and the sharing at the
+   memory with addresses recorded for blocks that have none
+   (`Mem.withAddrs`, `ExtPrepShape`). For a return's refusal
+   (`Step.retOutRefused` and the others, `main`'s return included) the
+   addresses are any; for a call, and for the judging of `exit`'s
+   precondition at `main`'s return (`ExitShape`, `ExitPreSome`, checked
+   after that refusal applies), they are addresses that could be a
+   placement but for the bound on the placement as a whole
+   (`Mem.ShapeAddrs`: a consistent placement that agrees with them, so
+   aligned, nonzero, disjoint where lifetimes overlap, agreeing with
+   every recorded address and pointer comparison, each block fitting
+   the address space on its own, `Block.Fits`). So a return may be refused while `ExitShape` fails (a
+   block too large for the bound has addresses past it but no
+   placement), and is then refused, not judged. Where every block they
+   reveal has an address there, a placement exists to start from, and
+   what the value and the environment reach is finite (as in any memory
+   the units reach), only the operands can make them fail. The refusal applies where the
+   shape holds and the preparation does not. Where the shape fails in a
+   memory with a consistent placement to start from (as any memory the
+   units reach has, `MInv`), the operands are at fault, not the
+   placement, and the handover is
+   undefined (`Step.callUB`, for a call that `CallStep.external` would
+   otherwise make, the calls that `FltCallOut` and `CallReady` exempt
+   staying exempt; `Step.retOutUB`; `Step.retOutShareUB`,
+   `Step.retOutMemShareUB` and `Step.retOutMemMissingShareUB`, whose
+   sharing fails at every choice of addresses: with every block placed
+   that needs infinitely many reachable blocks, `SemTestsDeep.ret_out_share_ub`,
+   or a pointer fragment past its block's end). A memory with no
+   consistent placement, as a block too large for the address space on
+   its own (`Block.Fits`) makes one, has no shape of a call or of
+   `main`'s return (`Mem.ShapeAddrs`), so a call out there is undefined
+   for want of a placement alone (`Step.callUB`; no memory the units
+   reach is one, `MInv`), while an open return's shape, at any
+   addresses, may still hold and the return be refused. The refused state,
+   `State.refused`, is a fault (`LTS.fault`, in `openLTS` and
+   `closedLTS`), not undefined behaviour. So a source fault licenses nothing: it is not in
+   `SilentBad` or `BadAfter`, so under `Beh.Improves` it allows only a
+   target fault, and a backward simulation must show that the source
+   resolves wherever the target goes on (the bridge's
+   `MemInv.revealShared_exists`, from the bounded placement). It is not
+   `LTS.Stuck`, and `CallInTotal` admits it. The classification of the
+   placement failure itself is not less defined than C17: it makes
+   nothing undefined that C17 defines, and 1p2 does not specify a
+   program whose data exceeds the system's capacity. What a contract
+   sees of the arguments is a separate matter, with its own entries
+   (`c17-1302`, `c17-1312`).
+
+   Where the refusal applies to a call out, or to the return from the
+   initial call of `main` (the implied `exit`), the contract's
+   precondition is judged at the completions of the view instead
+   (#1132; a return to a callback's caller consults no precondition and
+   is refused): the shared view of the
+   memory after the placement-free shape's sharing, with any byte at
+   each shared byte with no integer value (`intByte` `none`: an
+   indeterminate byte, `.undef`, or a fragment of a pointer with no
+   address, of an ambiguous pointer or into a missing block;
+   `Mem.viewCompletion`, `Mem.UnresolvedAt`). For a call out
+   (`ExtPreSome`, and `ExtPreOK`'s guarded clause), the arguments' views
+   are completed too: each indeterminate byte and each byte of known
+   padding of a structure or union argument given some value, and each
+   byte of one whose type has no layout here any value or its own view
+   (`Mem.argViewsFill`); for `main`'s return (`ExitPreSome`) the value is
+   `main`'s `int` result, seen as it is (`Mem.argView`), so only the
+   shared view is completed. Where it fails at every
+   completion of every shape, the call or the return is undefined, as at every
+   placement it could have had (`Step.callPreCompUB`; for `main`'s
+   return with a placement-free shape, `CStep.mainRetCompUB`,
+   `ExitShape` and `ExitPreSome`, one without a shape staying refused;
+   for the exempt
+   calls of the third case below, `ExtPreOK` fails and `Step.callUB`
+   applies). Where it holds at some completion, a call with a shape is
+   refused (`ExtPreSome`, a premise of `CallStep.placeRefused`) and so is
+   `main`'s return (`ExitPreSome`); for an exempt call `ExtPreOK` holds
+   and the call has no step (`c17-1030-3`; `SemTestsCompletion`: a call
+   with a shape, `call_completion_refused`, `call_completion_ub`; an
+   exempt call, `undef_str_preOK`, `undef_str_ld_not_wrong`; the guard
+   where a resolution exists, `extPreOK_of_resolved`). A completion gives
+   an unresolved byte any value, also one that no address gives it (a
+   byte of a misaligned address, or of one past the bound), so three
+   cases remain more defined than C17. It fills an indeterminate byte
+   too, which the view at a resolution masks (`c17-1312`): for a
+   precondition that requires a value of such a byte, the completions'
+   verdict is the more defined of the two (one that requires the byte to
+   stay masked may hold at the resolved view and fail at every
+   completion), and still no
+   more defined than C17, under which a character read of the byte gives
+   some byte (6.2.6.1p4-6). None is reached
+   in a matched run: there the bounded placement gives every handover a
+   resolution (`Bridge.MemInv.revealShared_exists`), so the refusal
+   never applies and the precondition is judged as usual (coordinator
+   ruling on #1030, round 1). <a id="c17-1030-1"></a>*More defined than
+   C17 (7.1.4p1 for an invalid argument to a library function; for
+   another of its requirements that reads the shared bytes, the
+   function's own clause): forbids* treating an external call
+   to a library function as undefined for such a precondition that
+   fails whatever addresses the blocks are given but holds at some
+   completion of the view, where the preparation fails for want of a
+   placement: the call takes `CallStep.placeRefused` to `State.refused`
+   (a fault), not `Step.callPreCompUB`, which needs the precondition to
+   fail at every completion, nor `Step.callPreUB`, which needs a
+   resolution (`Mem.RevealShared`). A precondition that reads neither
+   the unresolved bytes nor the addresses, such as one that depends only
+   on the trace (as 7.22.4.4p2's for a second `exit`, or for `exit`
+   with `quick_exit` also called, where the
+   environment's contract states it), fails at every completion of
+   every shape where it fails, so the call is undefined; one that reads no unresolved byte
+   and no filled argument byte but an address (an argument's alignment) is the same at the
+   completions of one shape, but may hold at another shape's, and the
+   call is then refused.
+   The same holds of any other precondition of an external function's
+   contract (`EnvSpec.contract`); one that no C17 clause states is a
+   contract of the model, whose failure is no undefined behaviour of
+   C17.
+   <a id="c17-1030-2"></a>*More defined than C17 (5.1.2.2.3p1, for a
+   precondition of `exit`'s contract that is only the model's, 7.22.4.4p2's
+   own being trace-only): forbids* treating the return from the initial call of `main` as
+   undefined for a precondition of the implied `exit` that fails
+   whatever addresses the blocks are given but holds at some completion
+   of the view, where the return's placement fails: `Step.retOutRefused`
+   gives the fault, `CStep.mainRetCompUB` needs the precondition to fail
+   at every completion (`ExitPreSome`), and `CStep.mainRetUB` needs the
+   successful `Step.retOut`. The closing judges the environment's
+   contract for `exit` (`E.contract "exit"`); a precondition of it that
+   7.22.4.4p2 states (no second call of `exit`, and none of `quick_exit`
+   besides it), where the contract
+   states it, depends only on the trace, so it fails at every completion
+   where it fails and the return is undefined where it has a shape
+   (`ExitShape`; one without stays refused). What remains is a
+   precondition of the contract that is only the model's: the
+   difference is one from the model's contract, whose failure is no
+   undefined behaviour of C17, and it is listed here only because the
+   model supplies the implicit call's contract (5.1.2.2.3p1 gives the
+   call; for the contracts the model supplies, see *External
+   contracts*).
+   <a id="c17-1030-3"></a>*More defined than C17 (7.1.4p1 for an
+   invalid argument to a library function; for another of its
+   requirements, the function's own clause): forbids* treating as
+   undefined a library call that `FltCallOut` or `CallReady` exempts
+   from `Step.callUB` (for example a `long double` or complex argument
+   or result with no ABI value, `noAbiTy`, or a fixed-parameter call
+   with an unknown aggregate layout; `CallUBGuard` gives the exact
+   guards, `ExtVarAggs` among them) for such a
+   precondition that fails whatever addresses the blocks are given but
+   holds at some completion of the view, where no resolution exists:
+   `ExtPreOK` asks for it at every resolution, and, where none exists,
+   at some completion, so it holds, and the call has no step. Where
+   exposure and sharing fail at every choice of addresses, `ExtPreOK`
+   holds vacuously too. A compatible call of that kind with no such
+   choice of addresses, whose contract has a false precondition that no
+   C17 clause states, shows the same treatment (`ExtPreOK` holds
+   vacuously), for a contract of the model, whose failure is no
+   undefined behaviour of C17; with a shape and no resolution, such a
+   precondition fails at every completion, `ExtPreOK` fails and the
+   call is undefined (`Step.callUB`).
+
    For what a matched target execution reaches, see
    `Bridge.MemInv.placement` and docs/design/RESOURCE-FAULT.md
    (follow-up: a matched resource fault, #313; the legacy per-placement
@@ -14042,7 +14485,10 @@ justified*):
    as an argument of an internal or external call, as the value
    returned into the units or to the environment, or as the value stored
    to, initialising or read from a volatile object (`VolStep`,
-   `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`), or as an
+   `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`; for
+   a dangling pointer, kept out by the intake's refusal of volatile
+   pointer objects, and for an indeterminate `_Bool`, of volatile
+   `_Bool` objects, *What the intake admits*), or as an
    input of an `asm` block or the value of a read-write register output
    (`AsmArgs`, `asm_indet_input_ub`). C passes such values
    on (6.2.4p2 makes the pointer indeterminate, not its passing
@@ -14586,7 +15032,7 @@ documented exceptions, which need not be all, are, among the entries whose basel
 an indeterminate value* among them), and the blocking entries of *The
 profile and its costs*' less-defined table, whose admitted spellings stay
 admitted until their refusal PR or semantic fix lands (`c17-129`,
-`c17-143`, `c17-144`, for example). Entries above
+`c17-143`, for example). Entries above
 and elsewhere in this document that are less defined than C17 say so in
 a sentence of the form "*Less defined than C17 (clause): kept out by*
 the refusal (its test)", "*blocking*" a named refusal PR or semantic
@@ -14887,9 +15333,10 @@ refused for its form),
 `slice.builtin-rmw` and `slice.call-order`. The integer-to-pointer
 refusal of `slice.conv` is lifted too, by #440 PR 3b (*Lifted by #440
 PR 3b*, below). The direct spellings
-reach the remaining gaps of `c17-143` and `c17-144` (the boundary
-observations until C2b and the reloaded pointer's provenance, #514;
-since C2a a scalar read of such a byte steps, `c17-145`) and the
+reach the remaining gap of `c17-143` (the reloaded pointer's
+provenance, #514; since C2a a scalar read of such a byte steps,
+`c17-145`, and since C2b a handover resolves it for the boundary
+observations) and the
 byte-value gap `c17-147` (lifted by #574) as their indirect spellings already did, and
 are recorded in those entries
 (#514's decision (b): no refusal by a pointer's origin; coordinator
@@ -15251,7 +15698,7 @@ offset*): with `n` the integer of `&p->c`, `(*(unsigned char *)n = 1) +
 *)n = 1) + (q->y = 2)` for `long` and `long long` members. Through a
 round trip it also reaches what was the byte-value gap of `c17-147`
 (`*(unsigned *)(unsigned long)&x` of an uninitialised `x`, which picks since #574), and the
-remaining boundary and provenance cases of `c17-143` and `c17-144`, as
+remaining provenance case of `c17-143`, as
 the spellings through a pointer variable do. Its copy
 `__builtin_memcpy(&c, (unsigned char *)(unsigned long)&p, 1)` copies
 the fragment without reading its value (`Red.memcpy`, 7.24.2.1p2) and
@@ -15707,13 +16154,7 @@ profile refusal):
   reads, bit-field
   reads, the reads that keep `Mem.Load` (such as an atomic load), and a
   `register`-like object's reads (`c17-146`). Keeping it out means refusing every read of an object that
-  may be uninitialised. Separately, a return's snapshot and the shared
-  view lose a dead pointer's fragment's value when the dead block still
-  has no recorded address, and an aggregate argument's view (`byteView`)
-  loses it, recorded or not, until C2's second PR
-  (`c17-143`, `c17-144`), including in an initialised object holding a copy made
-  while the pointee lived, which a refusal of uninitialised reads would
-  not keep out. Its case of a plain multi-byte integer read (not
+  may be uninitialised. Its case of a plain multi-byte integer read (not
   volatile, atomic, of a bit-field or of an enumerated type), or of a
   floating read, was
   `c17-147`, lifted by #574 (the read picks), for a scalar and, since the aggregates unblocker's
@@ -15763,6 +16204,20 @@ profile refusal):
     and main-thread exit are not in `Open.Ops`, so the `envBad`
     exception does not cover the real execution, and the theorems say
     nothing about it from that point on.
+* *What an external definition's declarations leave open, fixed at the
+  first call* ([c17-1356-1](#c17-1356-1),
+  [#1404](https://github.com/kim-em/lean-verified-c-compiler/issues/1404)):
+  without a contract type, a first call can fix a definition type with
+  more than the environment's actual definition has (a prototype at a
+  nested position where the definition has none, or the size of an array
+  of unknown size), and a later call C17 defines (compatible with the
+  actual definition, not with the fixed type) goes `wrong`. Keeping it out
+  at the intake would have to look at both the external function's
+  declared types and the call types derived from a call's arguments: a
+  call through `void (*)()` passing a `void (**)(int)` carries a nested
+  function type only in its argument. Refusing every such call to an
+  external function without a contract type is one conservative option;
+  the fix is the binding's.
 * *A call to an anonymous function of the environment* ([c17-151](#c17-151),
   restriction 4; milestone 14,
   [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236),
@@ -16310,30 +16765,46 @@ refusal.
 ## Known imprecisions (TODO)
 
 * **Known wrong values in the frontend's folding of GNU extensions.**
-  GNU `__alignof__` of a function declared `aligned(N)` folds to 1
-  (GCC: N); `__alignof__` of the pointee of a pointer assignment's
-  result folds to the outer type's alignment (`__alignof__(*(char *)(p =
-  q))` with `long *p, *q` is 1, GCC 8); and the pointer-assignment case
-  includes compound assignment (`p += 1`, `p -= i`). The semantics takes
-  the folded constants as written; the driver refuses them on the
-  source path, #980
-  (`driver.alignof-function` and `driver.alignof-assign`,
-  `Driver/GnuFold.lean`, whose docstring gives
-  the shapes the token scans refuse; docs/TRUST.md). These are wrong
+  Two families fold to wrong values at the current pin `d4fe3bf7`, and
+  the driver refuses both on the source path, #980. GNU `__alignof__` of
+  a function declared `aligned(N)` folded to 1 at the pin `a467f1b8`
+  (GCC: N); the current pin gives N for the usual placement, but it also
+  applies an `aligned` attribute inside a parenthesised declarator,
+  which GCC ignores (`void (__attribute__((aligned(32))) g)(void);` then
+  `__alignof__(g)` is 32, GCC 14 and 11 1; #1417,
+  lean-c-frontend#543): refused (`driver.alignof-function`). GNU
+  `__alignof__` of the pointee of a pointer assignment's result folded
+  to the outer type's alignment at `a467f1b8` (`__alignof__(*(char *)(p
+  = q))` with `long *p, *q` was 1, GCC 8); the current pin gives GCC's
+  value there, but still folds a compound assignment whose offset has a
+  side effect to the assigned pointer's target's alignment
+  (`__alignof__(*(char *)(p += (i = 0)))` with `long *p` is 8, GCC 14
+  1; also for `-=`; #1417, lean-c-frontend#541): refused, with the
+  other indirections through what may be a cast of an assignment's
+  result that the token scan finds (`driver.alignof-assign`). Both scans
+  are in `Driver/GnuFold.lean`, whose docstring gives the shapes they
+  refuse (docs/TRUST.md). The semantics takes the folded constants as
+  written. These are wrong
   values, not less-defined cases. A third, a statement expression whose
   body ends in a declaration that defines no object (`sizeof (({ 1L;
   typedef int T; }))` was 1, GCC 8), is folded as GCC does at the
   current pin `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its
   refusal (`driver.stmt-expr-decl`) is lifted
-  (#1135). A fourth, new at the pin `a467f1b8`
-  (GNU `__alignof__` of a comma expression folded from its right operand
-  only, `__alignof__(*(char *)(tick(), p))` is 8, GCC 1), is refused on
-  the source path by the driver (`driver.alignof-comma`,
-  docs/COMPLETENESS.md, *Refusals kept for agreement with GCC*). A
-  fifth, issue #997: a statement expression ending in a GNU attribute
-  statement after an expression statement has the expression's type
-  (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8, GCC 1),
-  refused on the source path (`driver.stmt-expr-attr`). A sixth, older
+  (#1135). A fourth, new at the pin `a467f1b8` (PR #978): GNU
+  `__alignof__` of a comma expression, which that pin folded from its
+  right operand only (`__alignof__(*(char *)(tick(), p))` was 8, GCC 1).
+  The current pin gives 1 there, but still 8 where GCC 14 gives 1 with a
+  compound literal on the left (`__alignof__(*(char *)((int){0}, p))`,
+  lean-c-frontend#542) and for a comma in a compound assignment's
+  offset, whose effects that fold skips (`p += (i++, 0)`,
+  lean-c-frontend#541; #1417). It is refused on the source path by the
+  driver (`driver.alignof-comma`, docs/COMPLETENESS.md, *Refusals kept
+  for agreement with GCC*). A fifth, issue #997, a statement expression
+  ending in a `fallthrough` attribute statement after an expression statement, which `a467f1b8` typed as the
+  expression (`sizeof (({ 1L; __attribute__((fallthrough)); }))` was 8,
+  GCC 14 1), is typed `void` as GCC 14 does at the current pin
+  `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its refusal
+  (`driver.stmt-expr-attr`) is lifted (#1135). A sixth, older
   than the pin `a467f1b8` (lean-c-frontend#462, issue #899): GNU
   `__alignof__` of an indirection through a pointer cast of a cast
   pointer offset (`__alignof__(*(char *)(long *)((char *)p + 8))` with
@@ -17387,7 +17858,7 @@ refusal.
   `volAbove`, and they have no rule. The intake refuses volatile
   structures and unions, so no compiled program has such an
   initialiser. The fix for scalar members, in PR 3, is for `initStore`
-  and `initZero` to take the inherited qualifier. *Less defined than the profile's planned inherited-qualifier rule (docs/design/C17-PROFILE.md, init-inherited-vol; C17 6.7.3p7 leaves what constitutes a volatile access implementation-defined, and docs/PROFILE.md records no event yet for a volatile structure's initialisation): kept out by* `slice.type` (tests/intake/reject/volatile.c, struct-volatile-member.c, volatile-struct-init.c; issue #289).
+  and `initZero` to take the inherited qualifier. *Less defined than the profile's planned inherited-qualifier rule (docs/design/C17-PROFILE.md, init-inherited-vol; C17 6.7.3p8, N1570's p7, leaves what constitutes a volatile access implementation-defined, and docs/PROFILE.md records no event yet for a volatile structure's initialisation): kept out by* `slice.type` and `slice.volatile` (tests/intake/reject/struct-volatile-member.c, volatile-struct-init.c; issue #289).
 * A conversion from `void *` is not checked for alignment (`c17-4`).
   A pointer to `T` not aligned for `T` (an implementation-defined
   integer conversion, bytes, the environment or an unchecked conversion
@@ -17510,7 +17981,7 @@ refusal.
   the pair is then refused by the link check, as `C.Linked.WF` does not
   hold (DriverTests `link_compat_c17`). The layout requirement is to be
   revisited with the typed blocks and subobject provenance of the
-  redesign (decisions 51 and 52). *Less defined than C17 (6.2.7p1, 6.7.6.2p6): kept out by* `slice.member` for a member selection (tests/intake/reject/flexarray-compat.c) and by the varargs refusals for `va_arg` (7.16.1.1; `va_arg` itself by `slice.expr`, `ExprNode.forbidden?`, tests/intake/reject/va-arg.c, and `va_start` by `slice.expr`, tests/intake/reject/va-end-bytes.c, so the compiled units execute no varargs builtin); a unit that only passes pointers is accepted and the pair is unlinkable, which is no undefined behaviour (the link check, DriverTests `link_compat_c17`).
+  redesign (decisions 51 and 52). *Less defined than C17 (6.2.7p1, 6.7.6.2p6): kept out by* `slice.member` for a member selection (tests/intake/reject/flexarray-compat.c) and by the varargs refusals for `va_arg` (7.16.1.1; `va_arg` itself by `slice.expr`, `ExprNode.forbidden?`, tests/intake/reject/va-arg.c, so the compiled units execute no `va_arg`); a unit that only passes pointers is accepted and the pair is unlinkable, which is no undefined behaviour (the link check, DriverTests `link_compat_c17`).
 * More defined than C17 for members that differ only in an alignment
   specifier: `memberMatch` does not compare a member's recorded
   alignment, so `struct S { _Alignas(8) int x; long y; }` in an

@@ -712,6 +712,20 @@ def compileDialect (d : Dialect) : Except String Frozen.Output :=
 #guard match compileDialect ⟨.c23, false⟩ with
   | .error e => (e.splitOn "has no edition lean-cc implements").length == 2
   | .ok _ => false
+-- The trailing-array level (S2a): a frozen unit is compiled at level 0
+-- (its manifest has no level yet, and an absent one means 0), and the
+-- replay of its record (`AstRecord.checkFrozen`) accepts that record and
+-- refuses one whose profile names level 3, by name.
+#guard ((compileDialect ⟨.c11, true⟩).toOption.map (·.opts.profile.flexArrays)) == some 0
+def frozenReplayAt (fx : Fin 4) : Except String Unit := do
+  let o ← compileDialect ⟨.c11, true⟩
+  let o := { o with opts := { o.opts with profile := { o.opts.profile with flexArrays := fx } } }
+  let j := AstRecord.frozenToJson { version := "v", executableSha256 := "", out := o, object := ByteArray.empty }
+  discard <| AstRecord.checkFrozen j o.input.manifest o.input.record o.input.program o.unit o.unitDocument none
+#guard (frozenReplayAt 0).toOption.isSome
+#guard match frozenReplayAt 3 with
+  | .error e => e == "the record's profile names trailing-array level 3 (-fstrict-flex-arrays), but a frozen unit is compiled at level 0: its manifest has no trailing-array field yet, and an absent one means 0"
+  | .ok _ => false
 -- A manifest target with the supported name but other facts is refused.
 #guard match compileSrc "c17" "int f(int x) { return x; }\n" { Target.x86_64_linux with charSigned := false } with
   | .error e => (e.splitOn "must be for the target").length == 2

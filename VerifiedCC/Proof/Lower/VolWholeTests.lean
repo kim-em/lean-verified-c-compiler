@@ -82,10 +82,4 @@ theorem compat_vInc : tyCompatIn (fun _ _ => true) anyE vArr.ty vInc.ty = true â
 /-- `int[3]` is not compatible with `volatile int[3]`. -/
 theorem compat_pArr : tyCompatIn (fun _ _ => true) anyE vArr.ty pArr.ty = false := by decide
 
-/-- A fixture of `tests/lean/VolsTests.lean`'s dependency check: a
-declaration of an imported module that uses `Proof.Iface.vols_of` in an
-`opaque` body only, so that the check's walk is shown to read the bodies
-of imported opaque declarations. -/
-opaque hidesVolsOf : Nat := let _h := @Proof.Iface.vols_of; 0
-
 end VerifiedCC.Proof.Lower.VolWholeTests

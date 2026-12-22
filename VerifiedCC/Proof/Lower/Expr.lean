@@ -496,6 +496,15 @@ theorem slice_void {q : QualType} (h : Slice.isVoidTy q = true) : Slice.QualType
   obtain ⟨t, qs, w⟩ := q
   cases t <;> simp_all [Slice.isVoidTy, Slice.QualType.slice?, Slice.CType.slice?]
 
+/-- `Typed`'s arm for a one-operand builtin other than `va_start` and
+`va_end` (varargs-defs PR 1b): a byte swap or bit count
+(`Typed.bitBuiltinOk`). -/
+theorem node'_bit {X : Typed.Ctx} {ty : QualType} {b : Builtin} {e : Ast.Expr} {nm : String} {fe fl vla vo : Bool}
+    (hb : b ≠ .vaStart ∧ b ≠ .vaEnd) :
+    Typed.node' X ty (.builtin b ⟨[e]⟩ nm fe) fl vla vo = (Typed.expr X e fl vla vo &&
+      Typed.bitBuiltinOk b (Typed.tyOf e vo) (match vo with | false => Slice.QualType.slice? ty | true => Slice.QualType.sliceV? ty)) := by
+  cases b <;> first | exact absurd rfl hb.1 | exact absurd rfl hb.2 | (simp only [Typed.node']; done) | rfl
+
 /-- The value of a lowered expression of type `ty`: if `ty` is a slice
 type, a value of its lowered type. -/
 def ValOk (ty : QualType) (r : Option AExpr) : Prop :=

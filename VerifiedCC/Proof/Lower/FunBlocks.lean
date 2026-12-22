@@ -120,6 +120,12 @@ theorem funBlocks_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp 
   | @fresh _ _ _ blk _ hb => exact funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk
   | _ => exact hp
 
+theorem funBlocks_revealShared {m m' : Mem} (h : RevealShared m m') (hp : FunBlocks L m) : FunBlocks L m' := by
+  induction h with
+  | done => exact hp
+  | step _ hd _ ih => exact ih (funBlocks_revealDead hd hp)
+  | live _ _ hr _ ih => exact ih (funBlocks_reveal hr hp)
+
 theorem funBlocks_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : FunBlocks L m) : FunBlocks L m' := by
   induction h with
   | nil => exact hp
@@ -348,7 +354,7 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
   | litBFIndet _ _ _ _ _ _ _ hw => exact funBlocks_bfWrite hw hp
   | litZeroBF _ _ _ _ _ hw => exact funBlocks_bfWrite hw hp
   | vaStart => exact funBlocks_of_blocks rfl (funBlocks_setAt (funBlocks_commit hp _ _) _ _ _)
-  | vaEnd => exact funBlocks_of_blocks rfl (funBlocks_setAt (funBlocks_commit hp _ _) _ _ _)
+  | vaEnd => exact funBlocks_of_blocks rfl (funBlocks_commit hp _ _)
   | vaCopy _ hg => exact funBlocks_of_blocks rfl (funBlocks_setAt (funBlocks_commit (funBlocks_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commitAdd (funBlocks_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGet hg hp) _ _)) _ _ _

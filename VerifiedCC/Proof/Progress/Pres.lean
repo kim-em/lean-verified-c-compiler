@@ -295,7 +295,7 @@ theorem enter_fun (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionD
   have hfn : a'.fn = d := af.fn
   have hunit : a'.unit = u := af.unit
   refine ⟨hm', ⟨?_, af.boundOK (fun _ _ h => by cases h), ⟨sym, by rw [hunit, hfn, hbody]; exact hdef⟩,
-    af.inj (fun _ _ _ h => by cases h) (fun _ _ h => by cases h), af.resDest,
+    af.inj (fun _ _ _ h => by cases h) (fun _ _ h => by cases h), af.resDest, af.outDest,
     fun b hb => by simp [vaBlocks, af.va, Act.start] at hb, fun _ b _ hb => by simp [vaBlocks, af.va, Act.start] at hb⟩,
     P, pnames body,
     by rw [hunit]; exact hP, ?_, .inl ?_⟩
@@ -352,7 +352,7 @@ theorem enter_funVa (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Functio
     · exact hO
     · exact keep_alive_unit hk'' (hal b (List.mem_append_right _ hb))
   · have ha := hact.sk (Keep.sizeKeep hk'')
-    refine ⟨ha.sizes, ha.bound, ha.defn, ha.inj, ha.resDest, fun b hb => ?_, fun x b hx hb => ?_⟩
+    refine ⟨ha.sizes, ha.bound, ha.defn, ha.inj, ha.resDest, ha.outDest, fun b hb => ?_, fun x b hx hb => ?_⟩
     · simp only [vaBlocks, List.mem_cons, List.not_mem_nil, or_false] at hb
       rcases hb with rfl | rfl
       · obtain ⟨blk, h, -⟩ := hR; exact ⟨blk, h⟩
@@ -559,7 +559,7 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
     have hm' := hm.enter af.minv af.keep af.nodup af.fresh af.live
     refine ⟨hm', ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK (hact.bound),
       by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1),
-      af.resDest.trans hact.resDest, (hact.va_af hm.1 af).1, (hact.va_af hm.1 af).2⟩, P, xs.toList ++ B,
+      af.resDest.trans hact.resDest, af.outDest.trans hact.outDest, (hact.va_af hm.1 af).1, (hact.va_af hm.1 af).2⟩, P, xs.toList ++ B,
       by rw [af.unit]; exact hP, goodS_null, .inl ⟨fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
       af.bound, .inr (hk.congr af.body af.fn af.va fun x hx => af.other x fun h => hfresh x h hx)⟩⟩
   | blockUB => trivial
@@ -868,7 +868,8 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
   | exprUBSome => trivial
   | exprConflictUB => trivial
   | callUB => trivial
-  | callPreUB => trivial
+  | callPreUB | callPreCompUB => trivial
+
   | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
@@ -894,9 +895,13 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
             · exact hsusp
             · exact hm.2.2 f hf⟩
       exact enter_fun hU hdef hm₁ hbind
-    | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl =>
+    | placeRefused => trivial
+    | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      exact absurd hr (by rw [retInMem_call_false (plug_GR hp he).1.call_retNotComp]; decide)
+    | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl hrs =>
       have hsusp := suspend hp hP hact he hh hl hgc hk nofun
-      obtain ⟨hm', hkp⟩ := hm.pres ((((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _ _)).trans (pushView_pres _))
+      obtain ⟨hm', hkp⟩ := hm.pres (((((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans
+        (revealShared_pres hrs)).trans (bindExt_pres _ _ _ _ _)).trans (pushView_pres _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
         fun f hf => by
           rcases List.mem_cons.1 hf with rfl | hf
@@ -983,33 +988,37 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
     exact ⟨hm', hact.sk hsk, P, B, hP, .inl rest.1, rest.2⟩
   | retIndetUB => trivial
-  | retOut _ _ hto hcl =>
+  | retOut _ _ hto hcl hrs =>
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
-    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    obtain ⟨hm₃, -⟩ := hm₂.pres ((exposeClosure_pres hcl).trans (revealShared_pres hrs))
     exact (hm₃.recordEv _).recordRet
+  | retOutRefused => trivial
   | retOutUB => trivial
   | retOutShareUB => trivial
-  | retOutMem _ _ _ _ _ _ hst hf hto hcl =>
+  | retOutMem _ _ _ _ _ _ hst hf hto hcl hrs =>
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (((storeAgg_pres hst).trans (exposeFrags_pres hf)).trans (toAbi_pres hto))
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
-    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    obtain ⟨hm₃, -⟩ := hm₂.pres ((exposeClosure_pres hcl).trans (revealShared_pres hrs))
     exact (hm₃.recordEv _).recordRet
-  | retOutMemMissing _ _ hcl =>
+  | retOutMemMissing _ _ hcl hrs =>
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hs.1)
-    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    obtain ⟨hm₃, -⟩ := hm₂.pres ((exposeClosure_pres hcl).trans (revealShared_pres hrs))
     exact (hm₃.recordEv _).recordRet
+  | retOutMemRefused | retOutMemMissingRefused => trivial
   | retOutMemShareUB | retOutMemMissingShareUB => trivial
   | retOutMemGone => trivial
   | trap => trivial
   -- The environment.
-  | extRet _ hops hof hp =>
+  | extRet _ hops hof' hp =>
     obtain ⟨hw, hsc, hfr⟩ := hs
     have hframe := hfr _ (List.mem_cons_self ..)
     have hm₁ : MemOKAt fl vo L _ _ _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
       fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
-    obtain ⟨hm', hkp⟩ := hm₁.pres (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _))
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
+    have hof := hof'.ofAbiRet_of_outDest hact.outDest
+    rw [Act.outDest_none_eq hact.outDest]
+    obtain ⟨hm', hkp⟩ := hm₁.pres (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _))
     exact ⟨hm', hact.sk (Keep.sizeKeep (by
       obtain ⟨-, hk⟩ := (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _)) hw; exact hk)), P, B, hP, .inl rest.1, rest.2⟩
   -- vol := false: generalised by c-2a-iii-2d
