@@ -930,17 +930,21 @@ Specification (`VerifiedCCSpec`):
   (`VerifiedCCSpec/Correctness.lean`, *Theorem 2D*;
   `VerifiedCCSpec/Target/X64/DynLink.lean`). (i) Each image is a loaded
   object of its own: `DynLinkedFrom` marks the executable's pieces as of
-  object `0` and `libc.so`'s as of object `1` (`Link.inImage`). The link
-  then checks section rank between consecutive pieces of one object
-  (`Linked.wfErrors`) and overlap across all of them; the loader
-  assumption asks each object's pieces to form one run
-  (`Link.LinkLoaded.images`, `Linked.imageErrors`), after which rank holds
-  throughout each object's run; and the machine has one code range per
-  object (`Image.code`, #1291). (ii) Theorem 2's placement premise
-  (`Main.Placed`, `Main.Apart`, one global section order) stays as it is:
-  Theorem 2D does not use it. Its placement is `BasesFit` (one aligned
-  base per section) and the link's own checks, which together differ from
-  `Placed` by being per object. (iii) A read-only object's range
+  object `0` and `libc.so`'s as of object `1` (`Link.inImage`). The
+  checks then run in stages. `Link.link` (`Linked.wfErrors`) checks, in
+  address order, that no two consecutive pieces overlap, over all
+  objects, and section rank only between consecutive pieces of one
+  object. The loader assumption, not the link, asks each object's pieces
+  to form one run (`Link.LinkLoaded.images`, `Linked.imageErrors`), after
+  which rank holds throughout each object's run. The machine has one code
+  range per object (`Image.code`, #1291). (ii) Theorem 2's placement
+  premise (`Main.Placed`, `Main.Apart`, one global section order) stays
+  as it is: Theorem 2D does not use it. Its placement is `BasesFit` (one
+  aligned base per section, supplied independently), the link's checks
+  and the loader assumption's run check. Combined, they still differ from
+  `Placed`: non-overlap is global, section order holds only within each
+  object, and each object's pieces form one run, which `Placed` does not
+  ask. (iii) A read-only object's range
   (`roObj` in `Link.link` and `linkWith`) is checked per loaded object
   (B(iv)a), since on one hull over both images the lower image's `.data`
   lies within the `.rodata` hull and every ordinary two-image layout

@@ -778,16 +778,40 @@ lookup order, with each image's names that it does not export qualified
 by the image (`Link.qualName`) and each losing definition demoted
 (`Link.demoteLosers`). The source is a resolution of all the units across
 the two images, with the same names qualified (`C.Linked.ResolvesIn`,
-`dynUnits`). That covers interposition: an executable's exported
-`malloc` serves `libc.so`'s calls.
+`dynUnits`). That covers interposition, within these limits. Both images
+hold checked units and foreign code. When the executable defines and
+exports a name that `libc.so` also exports, such as `malloc`, the
+executable's definition serves `libc.so`'s references that the loader
+binds through its global lookup after the final relocation pass (its
+eligible startup lookup). A reference that `libc.so` binds inside itself
+does not reach it, and musl's loader allocates during its bootstrap
+through its own hidden path (`__libc_calloc`), not through an interposed
+`malloc`. A program that defines `malloc` uses an extension: C17 reserves
+the name for use as an identifier with external linkage (7.1.3p1), and
+defining it is undefined there (7.1.3p2). musl supports replacing the
+allocation functions, and the joint statement admits it.
 
-The executable is linked PIE; a non-PIE dynamic link is refused, so there
-are no copy relocations.
-An exported name that both images define loses in `libc.so` and has no
-local reference there; any other program is refused (`C.Linked.ImagesOK`).
-A run that calls `dlopen` is not covered past the call.
-A run that calls `dlsym` with a handle other than `RTLD_DEFAULT` is not
-covered past the call.
+The driver requires the executable to be a PIE and refuses a non-PIE
+dynamic link. The profile has no copy relocations, and that is a
+separate check: being a PIE does not ensure it, since GNU ld can emit an
+`R_X86_64_COPY` in a PIE too (*PIE*, below).
+For a name that the units of both images define, `libc.so`'s definition
+loses. `C.Linked.ImagesOK` admits such a name only when each image
+exports it (`DynImage.exported`: the image's export list has it and no
+unit makes it hidden) and every entry of it has default visibility and
+none is common. Its other clauses ask lookup order, cross-image
+references through default-visibility declarations to an exporting
+image, at most one strong definition of a losing name in the losing
+image, no alias to a losing target, a name that the environment
+overrides defined by the units of one image only, and a name that a
+foreign object of one image defines defined by no unit of another. A
+program that fails one is refused. `ImagesOK` does not
+check that `libc.so` binds none of its references to a losing name inside
+itself: that is a fact about the machine code (*The restriction*,
+below).
+A run in which a call reaches the environment's `dlopen` entry is not
+covered past that call. Nor is a run in which a call reaches the
+environment's `dlsym` entry with a handle other than `RTLD_DEFAULT`.
 
 How the statement carries these:
 
@@ -817,50 +841,69 @@ How the statement carries these:
   a narrow exception for the names both images define and neither
   exports, which leaves every other private name of one image visible to
   the other's references.
-* **PIE.** The link model's executable profile (`Link.Profile.exe`)
-  already places every section at its link address plus one load bias,
-  as for a PIE. What makes the real executable a PIE (position-independent
-  code, no copy relocation) is the driver's link mode and the
-  linked-image check, which tie the real images to `P`; the model has
-  nothing more to say about it.
+* **PIE.** The link model has no PIE mode and adds no load bias: the
+  executable profile (`Link.Profile.exe`) is for a PIE or not, and each
+  section is placed at the base it is given, which `BasesFit` asks only
+  to be aligned, one base per section, supplied independently. For the
+  real images those bases are each image's link-time addresses plus that
+  image's own load bias, which the linked-image check ties to `P`. Three
+  separate things make the real executable fit: the driver's link mode
+  requires a PIE; the compiler's position-independent code; and the
+  executable link check, which is to reject an `R_X86_64_COPY` in a PIE
+  too (MUSL-SHARED.md, section 7, MUSL-SH-2; the current executable
+  check, `VerifiedCC/Target/Elf.lean`, admits one).
 * **The restriction** is the one premise `C.Linked.ImagesOK` on the
   units. Its machine counterpart, that a losing image binds none of its
   references to the name inside itself, is a fact about the compiler's
   position-independent code and the real images, which the proof and the
   linked-image check owe; it is not a premise.
 * **`dlopen`** (musl loads images at run time only through `dlopen`;
-  `dlsym` loads nothing, and musl has no `dlmopen`): the environment's
-  contract makes every call of `dlopen` undefined in the source, however
-  the call reaches it, so the refinement says nothing past it.
-* **`dlsym`**: only relocations bind a name to its winner
-  (`C.Linked.ResolvesIn`); `dlsym` with `RTLD_NEXT`, or with a handle
-  from `dlopen`, can return a losing definition, which the source does
-  not have. The environment's contract makes a call of `dlsym` undefined
-  unless its handle is `RTLD_DEFAULT`, the null pointer in musl's
-  `<dlfcn.h>`. On x86-64 musl's `dlsym` is assembly
-  (`src/ldso/x86_64/dlsym.s`) and `dlopen` is the loader's
-  (`ldso/dynlink.c`), both foreign, so a call of either, direct or
-  through a pointer, is a call of the environment's function.
-* **The resolution.** Theorem 2's units have no linkage attributes, so
-  its source is one link and `C.openLTS (srcOf T units) E` has no choice
-  to make. These units have them (`libc.so`'s weak definitions and
-  aliases), and resolution chooses, at each call of an inline-only
-  function, between its inline and its external definition (C17
-  6.7.4p7). That choice is the compiler's, so the resolution is chosen
-  first and the refinement is about it. The load premise and the
-  footprint read `dynIface`, the interface of the units resolved across
-  the images (aliases to their targets, a checked definition a foreign one
+  `dlsym` loads nothing, and musl has no `dlmopen`): the premise on the
+  environment gives its contract for `dlopen`, under either image's
+  spelling of the name (`dynSpellings`), no precondition that holds. So a
+  call that reaches that foreign entry, directly or through a pointer, is
+  undefined in the source, and the refinement says nothing past it. The
+  condition is on calls reaching the environment's entry, not on every
+  call spelt `dlopen`. A load that foreign code starts on its own is the
+  run assumption below.
+* **`dlsym`**: the premise on the environment lets its contract for
+  `dlsym` hold only of a call whose first argument is the null pointer,
+  `RTLD_DEFAULT` in musl's `<dlfcn.h>` (`(void *)0`, a null pointer
+  constant, C17 6.3.2.3p3, which converts to a null pointer). A call that reaches the entry with another handle is
+  undefined in the source. `RTLD_DEFAULT` asks for the loader's global
+  symbol lookup, which on the admitted runs (no image loaded by `dlopen`)
+  can select the same winner as a relocation (`C.Linked.ResolvesIn`).
+  `dlsym` with `RTLD_NEXT`, or with a handle from `dlopen`, can return a
+  losing definition, which the source does not have. On x86-64 musl's
+  `dlsym` is assembly (`src/ldso/x86_64/dlsym.s`) and `dlopen` is the
+  loader's (`ldso/dynlink.c`), both foreign, so a call of either from
+  checked code, direct or through a pointer, reaches the environment's
+  entry.
+* **The resolution.** Theorem 2's well-formed units carry no symbol
+  attributes but a visibility (`default` or `hidden`, which `Linked.WF`
+  admits), so its source is one link and `C.openLTS (srcOf T units) E`
+  has no choice to make. These units also have weak definitions and
+  aliases (`libc.so`'s), so their source is a resolution. C17 leaves
+  unspecified whether a call of a function with an inline definition
+  uses it or the external definition (6.7.4p7); a resolution fixes one
+  choice for each call position of a unit (`C.LinkChoice.inlineAt`).
+  That choice is the compiler's, so the resolution is chosen first and
+  the refinement is about it. The load premise and the footprint read
+  `dynIface`, the interface of the units resolved across the images
+  (aliases to their targets, a checked definition a foreign one
   overrides dropped) with no inline copy called, not of the chosen
-  resolution, so the choice cannot make the load premise impossible; the
-  chosen resolution refers to a subset of its names (an inline copy is
-  internal), and that the process agrees with its interface is the
-  proof's. The premise that
-  Theorem 2 states as `(srcOf T units).WF` is here that some admitted
-  resolution is well formed (the units as written are not: they define
-  `f` twice), and the chosen one must be too.
-* **The loader's writes** (ledger 195 T a). The run starts at process
-  entry, and musl's loader, foreign code of `libc.so` (`ldso`), runs
-  first: before it hands control to the executable it calls into checked
+  resolution, so the choice cannot make the load premise impossible. The
+  statement asserts no agreement between `dynIface` and the chosen
+  resolution's interface (`ifaceOf T R`, which the target image reads).
+  The premise that Theorem 2 states as `(srcOf T units).WF` is here that
+  some admitted resolution is well formed, and the chosen one must be
+  too. The units as written need not be well formed: two images may each
+  define an exported name, as the two definitions of `f` in
+  `VerifiedCC/Compile/DynLinkTests.lean`'s fixture do.
+* **The loader's writes** (ledger 195 T a). The modelled run starts at
+  a loaded state of `P` (`Open.LinkLoaded`), before the loader's handoff,
+  in which musl's loader, foreign code of `libc.so` (`ldso`), runs first:
+  before it hands control to the executable it calls into checked
   libc and stores to some of libc's objects that checked code reads
   (`__malloc_replaced` is read by the bootstrap `calloc` before the loader
   may set it). The joint source lists the hidden ones it names directly
@@ -890,11 +933,23 @@ How the statement carries these:
   listed objects after it, and leaves the process as the modelled loaded
   state says on everything checked code reads before it, is the loader's
   contract (docs/TRUST.md, *The dynamic loader*), not a premise.
-* **Loading inside foreign code.** The run assumption, in plain words: no
-  foreign code loads an image at run time other than through a call of
-  `dlopen` that the units make. The environment's contracts cannot see a
-  load that foreign code starts on its own; the loader's documented job
-  in musl starts none after the handoff. -/
+* **The modelled footprint and the real run.** The statement has two
+  premises on the loaded state: that it is a loaded state of `P` for the
+  load interface (`Open.LinkLoaded` with `dynIface`), and that its
+  footprint lies within the environment's image area (`E.imageArea`), so
+  that the environment announces no allocation there. Both are about the
+  state at which the modelled run starts. The statement does not connect
+  that state to process entry: that musl's startup, from process entry
+  until the modelled run begins, leaves such a state is the missing
+  startup/run connection, to be supplied by the loader's contract and
+  the real images' checks. The loader's work before that point is not in
+  the trace.
+* **Loading inside foreign code.** A restriction on the real runs to
+  which the result applies, not a premise of the statement. In plain
+  words: no foreign code loads an image at run time other than through a
+  call of `dlopen` that the units make. The environment's contracts
+  cannot see a load that foreign code starts on its own; the loader's
+  documented job in musl starts none after the handoff. -/
 
 /-- One image's inputs: its units with their options, the bases of their
 objects' sections (as `LinkedFrom`'s), its foreign components, and the
@@ -1183,14 +1238,19 @@ executable definition of a name the loader reaches before the handoff
 (`Link.loaderDataObjs`), and some admitted resolution of its units well
 formed: some resolution `L'` of the units across
 the images (the compiler's choices of inline definitions) is such that,
-for every environment under which a call of `dlopen`, and of `dlsym`
-with a handle other than `RTLD_DEFAULT`, is undefined (by either image's
-spelling of the name, `dynSpellings`), and for
-every loaded state of `P`, the process, its environment able to write
+for every environment whose contract for `dlopen` has no precondition
+that holds and whose contract for `dlsym` holds only of a call with a
+null first argument (`RTLD_DEFAULT`), under either image's spelling of
+each name (`dynSpellings`), and for every loaded state of `P` for the
+load interface (`Open.LinkLoaded` with `dynIface`) whose footprint lies
+within the environment's image area (`E.imageArea`), the process, its
+environment able to write
 the loader's data objects before the handoff (`dynImage`), refines the
 open semantics of `L'` listing them (`dynSrc`), from a joint initial
 state (`DynImageStart`), as Theorem 2 states it of one link
-(`RefinesAt`). -/
+(`RefinesAt`). The loaded state is a premise: the statement does not
+connect it to process entry (module documentation, *The modelled
+footprint and the real run*). -/
 def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (exe lib : DynImage) (ldso : List Link.Component) (envRet : Label) (P : Link.Linked),
     (∀ c ∈ ldso, c ∈ lib.foreign) →

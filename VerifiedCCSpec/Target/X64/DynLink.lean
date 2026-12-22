@@ -11,12 +11,18 @@ The process that the dynamic loader starts is modelled as one link
 (`Link.link`) of every image's components, placed at the addresses where
 the loader maps them, in lookup order (docs/design/MUSL-SHARED.md, section
 5.4, T-S1; ledger 195, SQ2 (b) and SQ3 (a)). Between images, a definition
-of a name that an earlier image also defines *loses*: the loader binds
-every dynamic reference to the earlier one. The joint theorem admits only
-programs in which a losing image binds none of its references to the name
-inside itself, so the link only has to demote each losing definition to
-weak (`demoteLosers`). Resolution then keeps the earliest image's
-definition, as `C.Linked.demoteLosers` does on the source side.
+of a name that an earlier image also defines *loses*: the loader's
+eligible startup lookup after final relocation binds every dynamic
+reference to the name to the earlier one. The joint theorem's admission
+of the units (`C.Linked.ImagesOK`) asks of such a name that each image
+defining it exports it, with default visibility and no common entry; it
+does not check that a losing image binds none of its references to the
+name inside itself. That is a fact about the compiler's
+position-independent code and the real images, which the proof and the
+linked-image check owe. Given it, the link only has to demote each
+losing definition to weak (`demoteLosers`). Resolution then keeps the
+earliest image's definition, as `C.Linked.demoteLosers` does on the
+source side.
 
 Each image's names that it does not export are its own: the joint link
 spells them image-qualified (`qualName`), in every component of that
@@ -44,9 +50,15 @@ def demoteLosers (img : Nat → Nat) (cs : List Component) : List Component :=
         else d }
 
 /-- **The components of loaded object `i`**: every piece of `cs` marked
-as of object `i` (`Piece.image`), so that the link checks each object's
-layout on its own (`Linked.wfErrors`, `Linked.imageErrors`) and gives
-each its own code range (`Linked.toImage`). -/
+as of object `i` (`Piece.image`). The layout checks then run in stages.
+`Link.link` (`Linked.wfErrors`) checks, in address order, that no two
+consecutive pieces overlap, over all objects, and section rank
+(`SecKind.rank`) only between consecutive pieces of one object. The
+loader assumption (`LinkLoaded.images`, `Linked.imageErrors`), not the
+link, asks each object's pieces to form one run, after which rank holds
+throughout each object's run. Each object gets its own code range
+(`Linked.toImage`). Together these differ from Theorem 2's placement
+(`Main.Placed`), which asks one section order over all pieces. -/
 def inImage (i : Nat) (cs : List Component) : List Component :=
   cs.map fun c => { c with pieces := c.pieces.map fun p => { p with image := i } }
 
