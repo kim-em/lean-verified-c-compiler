@@ -820,10 +820,13 @@ How the statement carries these:
   function, between its inline and its external definition (C17
   6.7.4p7). That choice is the compiler's, so the resolution is chosen
   first and the refinement is about it. The load premise and the
-  footprint read the interface of the units as written
-  (`ifaceOf T (dynUnits exe lib)`), not of the chosen resolution, so the
-  choice cannot make the load premise impossible; that the chosen
-  resolution's interface agrees with it is the proof's. The premise that
+  footprint read `dynIface`, the interface of the units resolved across
+  the images (aliases to their targets, a checked definition a foreign one
+  overrides dropped) with no inline copy called, not of the chosen
+  resolution, so the choice cannot make the load premise impossible; the
+  chosen resolution refers to a subset of its names (an inline copy is
+  internal), and that the process agrees with its interface is the
+  proof's. The premise that
   Theorem 2 states as `(srcOf T units).WF` is here that some admitted
   resolution is well formed (the units as written are not: they define
   `f` twice), and the chosen one must be too.
@@ -919,9 +922,8 @@ def dynComps (exe lib : DynImage) (objsE objsL : List Backend.X64.Object) : List
 
 /-- **The joint link of compiled images.** Every unit of both images
 compiles by `compile`; the objects are placed at their images' bases;
-each image's own components bind each name once (`Link.imageOwnOK`) and
-no common request meets a definition in the other image
-(`Link.noCommonAcross`); and the executable's objects, its foreign components, `libc.so`'s
+each image's own components bind each name once and request no common
+(`Link.imageOwnOK`); and the executable's objects, its foreign components, `libc.so`'s
 objects and its foreign components (`dynComps`) link as an executable
 (`Link.link`) into `P`, the process. -/
 def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P : Link.Linked) : Prop :=
@@ -931,8 +933,6 @@ def DynLinkedFrom (compile : Compiler) (exe lib : DynImage) (envRet : Label) (P 
     (∀ c ∈ exe.foreign ++ lib.foreign, c.foreign = true) ∧
     Link.imageOwnOK (placedComps objsE exe.bases ++ exe.foreign) = true ∧
     Link.imageOwnOK (placedComps objsL lib.bases ++ lib.foreign) = true ∧
-    Link.noCommonAcross (placedComps objsE exe.bases ++ exe.foreign)
-      (placedComps objsL lib.bases ++ lib.foreign) = true ∧
     Link.link (dynComps exe lib objsE objsL) envRet .exe = .ok P
 
 /-- **The joint source** of the resolved units `R`: their link, listing
@@ -978,9 +978,26 @@ until that build exists. -/
 def OnlyLoaderNames (exe lib : DynImage) (ldso : List Link.Component) : Prop :=
   ∀ c ∈ exe.foreign ++ lib.foreign, c ∉ ldso → ∀ s ∈ Link.loaderDataObjs, s ∉ c.mentions
 
+/-- The choice that calls no inline copy (C17 6.7.4p7): every call of an
+inline-only function calls its external definition. -/
+def extChoice : C.LinkChoice := ⟨fun _ f => f ++ "@inline", fun _ _ => false⟩
+
 /-- The resolved units `L'` with the options of `units`. -/
 def resUnits (units : List (Opts × Ast.Program)) (L' : C.Linked) : List (Opts × Ast.Program) :=
   (units.map (·.1)).zip L'.units
+
+/-- **The load interface of the joint program**: the interface
+(`ifaceOf`) of its units after resolution across the images with every
+call of an inline-only function calling its external definition
+(`extChoice`). Resolution renames each alias reference to its target and
+drops a checked definition a foreign one overrides, so the interface
+asks for what the loaded process provides: a checked alias's address in
+our code, not a foreign piece, and a foreign winner's object with the
+units' declared size. Calling no inline copy refers to the most names,
+so the interface depends on no choice the compiler makes. -/
+def dynIface (T : Target) (exe lib : DynImage) : Open.Iface :=
+  ifaceOf T (resUnits (dynUnits exe lib)
+    (((srcOf T (dynUnits exe lib)).demoteLosers (dynImages exe lib)).resolveWith (dynEnv exe lib) extChoice))
 
 /-- **Theorem 2D (refinement of a program with `libc.so`), for a C-level
 target.** For the executable `exe` and `libc.so`'s inputs `lib`, compiled
@@ -1012,8 +1029,8 @@ def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
         (∀ std log args V, ¬ (E.contract "dlopen").pre std log args V) →
         (∀ std log args V, (E.contract "dlsym").pre std log args V →
           args.head? = some (.ptr { addr := some 0, blocks := [] })) →
-        Open.LinkLoaded P st (ifaceOf T (dynUnits exe lib)) s₀ .exe →
-        (∀ x, Open.footprint P st (ifaceOf T (dynUnits exe lib)) x → E.imageArea x) →
+        Open.LinkLoaded P st (dynIface T exe lib) s₀ .exe →
+        (∀ x, Open.footprint P st (dynIface T exe lib) x → E.imageArea x) →
         ∃ c₀, DynImageStart T R P s₀ c₀ ∧
           RefinesBy (abiRel T R P st) (Open.lts (dynImage P st (ifaceOf T R))) (Open.init s₀)
             (C.openLTS (dynSrc T R) E) c₀

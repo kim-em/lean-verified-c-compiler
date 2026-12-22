@@ -32,7 +32,8 @@ does, since the kernel cannot evaluate the compiler:
   `some P` and keeps `P`; `dyn_premises` also checks each clause on its
   own.
 * `P.wfErrors = []` and `P.imageErrors = []`; `Open.objsFit` and
-  `Open.declsFit` of `P` for `ifaceOf T (dynUnits exe lib)`.
+  `Open.declsFit` of `P` for the statement's load interface
+  `Main.dynIface T exe lib`.
 * The `(h)` premise on both halves, the statement's proposition decided
   (`HPremise`, the statement's `Main.PreHandoffFree`), reading
   `Link.preHandoffData`.
@@ -119,9 +120,7 @@ def dynLink (exe lib : Main.DynImage) (envRet : Label) : Option Linked :=
     if basesFitB oE exe.bases = true ∧ basesFitB oL lib.bases = true ∧
         (∀ c ∈ exe.foreign ++ lib.foreign, c.foreign = true) ∧
         imageOwnOK (Main.placedComps oE exe.bases ++ exe.foreign) = true ∧
-        imageOwnOK (Main.placedComps oL lib.bases ++ lib.foreign) = true ∧
-        noCommonAcross (Main.placedComps oE exe.bases ++ exe.foreign)
-          (Main.placedComps oL lib.bases ++ lib.foreign) = true then
+        imageOwnOK (Main.placedComps oL lib.bases ++ lib.foreign) = true then
       match link (jointComps exe lib oE oL) envRet .exe with
       | .ok P => some P
       | .error _ => none
@@ -140,8 +139,8 @@ theorem dynLink_sound {exe lib : Main.DynImage} {envRet : Label} {P : Linked}
       split at h
       · rename_i P' hP
         cases h
-        exact ⟨oE, oL, hE, hL, basesFit_of hc.1, basesFit_of hc.2.1, hc.2.2.1, hc.2.2.2.1, hc.2.2.2.2.1,
-          hc.2.2.2.2.2, hP⟩
+        exact ⟨oE, oL, hE, hL, basesFit_of hc.1, basesFit_of hc.2.1, hc.2.2.1, hc.2.2.2.1, hc.2.2.2.2,
+          hP⟩
       · cases h
     · cases h
   · cases h
@@ -232,9 +231,8 @@ theorem dyn_premises : True := by
     expectEq (basesFitB [oe] exe.bases, basesFitB [ol] lib.bases) (true, true)
     expectEq (decide (∀ c ∈ exe.foreign ++ lib.foreign, c.foreign = true)) true
     expectEq (imageOwnOK (Main.placedComps [oe] exe.bases ++ exe.foreign),
-      imageOwnOK (Main.placedComps [ol] lib.bases ++ lib.foreign),
-      noCommonAcross (Main.placedComps [oe] exe.bases ++ exe.foreign) (Main.placedComps [ol] lib.bases))
-      (true, true, true)
+      imageOwnOK (Main.placedComps [ol] lib.bases ++ lib.foreign))
+      (true, true)
     -- and as a whole, matching `some P` (`dynLink_sound`)
     let some P := dynLink exe lib envRetL | throwError "dynLink: none"
     expectEq (layout P)
@@ -247,7 +245,7 @@ theorem dyn_premises : True := by
     expectEq (dem.zipIdx.flatMap fun (c, j) => (c.defs.filter (·.name == "f")).map fun d => (j, d.weak))
       [(0, false), (2, true)]
     -- the load premise's decidable parts, for the units as written
-    let F := Main.ifaceOf T (Main.dynUnits exe lib)
+    let F := Main.dynIface T exe lib
     expectEq (Open.objsFit P F, Open.declsFit P F) (true, true)
     -- `(h)`, both halves, from `preHandoffData`
     expectEq (decide (HPremise exe)) true

@@ -45,25 +45,19 @@ each its own code range (`Linked.toImage`). -/
 def inImage (i : Nat) (cs : List Component) : List Component :=
   cs.map fun c => { c with pieces := c.pieces.map fun p => { p with image := i } }
 
-/-- **One image's own link binds each name once**: among the components
-of one image, at most one strong definition of each name, and no common
-request of a name that another component of the image defines. The
-joint link's demotion makes a losing image's definitions weak, so a
-duplicate inside that image would otherwise reach no `multiplyDefined`. -/
+/-- **One image's own link binds each name once, with no common**: among
+the components of one image, at most one strong definition of each name,
+and no common request at all. The joint link's demotion makes a losing
+image's definitions weak, so a duplicate inside that image would
+otherwise reach no `multiplyDefined`. A common request (`-fcommon`'s
+tentative definition, C17 6.9.2p2) is refused in the joint link, a
+completeness limit: `Link.link` gives a common no storage of its own
+(`LinkError.defNotLabel`), and binding across images has no rule for
+commons. -/
 def imageOwnOK (cs : List Component) : Bool :=
   let ds := cs.flatMap (·.defs)
   let strong := (ds.filter fun d => !d.weak).map (·.name)
-  strong.Nodup && ds.all fun d => d.form == .regular || (ds.filter (·.name == d.name)).length == 1
-
-/-- Two images define no common name both ways: a name that a component
-of one image requests as common has no definition in a component of the
-other (`Link.link` treats a common request as a definition, and binding
-across images has no rule for commons). -/
-def noCommonAcross (as bs : List Component) : Bool :=
-  let da := as.flatMap (·.defs)
-  let db := bs.flatMap (·.defs)
-  (da.all fun d => d.form == .regular || !db.any (·.name == d.name)) &&
-    (db.all fun d => d.form == .regular || !da.any (·.name == d.name))
+  strong.Nodup && ds.all fun d => d.form == .regular
 
 /-- The listed objects that musl 1.2.5's loader reads or writes through a
 slot before it hands control to the program. -/
