@@ -1570,8 +1570,8 @@ theorem vm_ptr_add_conflict (a : Act) (r' : RExpr) (m' : Mem) :
       cases hr with
       | blk hb₀ =>
         simp [memR] at hb; subst hb
-        exact hnc.2 ⟨_, List.mem_singleton_self _, wrP, by simp [wrP],
-          ⟨rfl, .inl ⟨rfl, rfl, by simp [wrP]⟩⟩, .inr rfl⟩
+        exact hnc.2 ⟨_, List.mem_singleton_self _, wrP, by simp [wrP, show touchKind Chunk.ptr (lv ptrTy) = .plain from rfl],
+          ⟨rfl, .inl ⟨rfl, rfl, by simp [wrP, show touchKind Chunk.ptr (lv ptrTy) = .plain from rfl]⟩⟩, .inr rfl⟩
 
 /-- Of a `volatile` pointer, `p += 3` out of `x` has no volatile step
 (`VolRMW.vmPtrCompound`, `Mem.PtrAdd`) ... -/

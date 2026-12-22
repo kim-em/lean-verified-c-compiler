@@ -789,6 +789,57 @@ theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
         simp only [lObj, mem1] at hb'; cases hb'
         exact hnc.2 (by unfold Conflict Touch.Same; decide)
 
+/-! ### The kind of a read-modify-write's accesses
+
+`Red.intPtrAdd`, `Red.ptrCompound`, `Red.ptrIncDec` (and their
+variable-length and volatile forms) take the kind of their read and
+write from `touchKind`, as every other access rule does. In frontend
+output their lvalue is never a part of a complex object (a part has a
+floating type, and these rules read an integer or a pointer), so these
+are constructed ASTs: a part lvalue annotated with an integer type. -/
+
+/-- `__real__ z`, annotated `long`: a part lvalue (`isPartLv`). -/
+def partL : Ast.Expr :=
+  .mk (.complexPart false (.mk (.var (.local "z")) (.mk (.complex .double) {} none) .lvalue default))
+    longQT .lvalue default
+
+theorem partL_part : touchKind (.int 8 true) partL = .part ∧ touchKind .ptr partL = .part := ⟨rfl, rfl⟩
+
+/-- GNU `partL += p`: every step to a value leaves its read and write of
+`partL` as `part` touches, so with an unsequenced write of the whole
+16-byte object at the same place (`(z = w) + (partL += p)`) the sum has
+no step (C17 6.5p2). -/
+theorem intPtrAdd_part_conflict_ub {q : Ptr} {m m' m₂ : Mem} {v : Val} {fp : Footprint}
+    (h : Red ctxA (.op (.intPtrAddAssign partL pE 4 .pointerToInt) longQT
+      [.loc (.blk 0 0) [], .val (.ptr q) []]) m (.val v fp) m') (a b : Ast.Expr) (w : Int) :
+    ¬ ∃ r' m'', Red ctxA (.op (.arith .add (.signed 64) a b false) longQT
+      [.val (.int w) [⟨true, 0, 0, 16, false, false, false, .whole⟩], .val v fp]) m₂ r' m'' := by
+  have hfp : ∃ r₁ r₂, fp = [⟨false, 0, 0, 8, false, false, r₁, .part⟩, ⟨true, 0, 0, 8, false, false, r₂, .part⟩] := by
+    cases h with
+    | intPtrAdd _ hacc _ hl =>
+      cases hacc
+      obtain ⟨_, _, hl⟩ := hl.toLoad
+      cases hl with
+      | mk hr =>
+        cases hr with
+        | blk => exact ⟨_, _, rfl⟩
+  obtain ⟨r₁, r₂, rfl⟩ := hfp
+  rintro ⟨r', m'', h'⟩
+  have hc : Conflict [⟨true, 0, 0, 16, false, false, false, .whole⟩]
+      [⟨false, 0, 0, 8, false, false, r₁, .part⟩, ⟨true, 0, 0, 8, false, false, r₂, .part⟩] :=
+    ⟨_, List.mem_singleton_self _, _, List.mem_cons_self, by unfold Touch.Same; simp, by simp⟩
+  cases h' with
+  | arith _ hnc => exact hnc 0 1 _ _ (by decide) rfl rfl hc
+  | farith hk => simp [arithFltOf] at hk
+  | _ => first | contradiction | (rename_i hi; exact absurd (List.mem_of_getElem? hi) (by simp)) | simp_all
+
+/-- The control: with the write of `z` sequenced before (`(z = w,
+partL += p)`), the comma steps to its value. -/
+theorem intPtrAdd_part_comma {m : Mem} {v : Val} {fp : Footprint} (a b : Ast.Expr) :
+    ∃ r', Red ctxA (.seqd (.comma a b) longQT (Footprint.settle [⟨true, 0, 0, 16, false, false, false, .whole⟩])
+      (.val v fp)) m r' m :=
+  ⟨_, .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)⟩
+
 /-- `long i = 0; i += &g;` with `g` a function: GNU arithmetic on a
 function pointer (as if of size 1), which the semantics does not model,
 so the node is outside the slice (stuck, not undefined), unlike `i += p`
