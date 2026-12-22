@@ -135,7 +135,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn ht.2 _
     | ptrPtr _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
-      rcases ptrConvTy_of ht.2 with h' | h' | h'
+      rcases ptrConvTy_of ht.1.1.2 with h' | h' | h'
       · exact valOkAt_ptr h' _
       · exact valOkAt_voidPtr h' _
       · exact valOkAt_fnPtr h' _
@@ -210,7 +210,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       · exact fun τ hτ => by rw [sliceAt_void hv.1] at hτ; cases hτ
       · exact valOkAt_congr hs.symm (lowR_valOkAt hT b hb ht.1.2)
     | addrOf _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn (addrOf_ty ht.2) _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn (addrOf_ty ht.1.2) _
     | @assign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs =>
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
       rcases ht.2 with ht | ha
@@ -595,7 +595,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        rcases ptrConvTy_of ht.2 with h' | h' | h'
+        rcases ptrConvTy_of ht.1.1.2 with h' | h' | h'
         · exact ⟨valOkAt_ptr h' _, fltOk_none (qIsPtr_flt? h')⟩
         · exact ⟨valOkAt_voidPtr h' _, fltOk_none (voidPtr_flt? h')⟩
         · exact ⟨valOkAt_fnPtr h' _, fltOk_none (qIsFnPtr_flt? h')⟩
@@ -728,7 +728,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         · exact valOkAt_congr hs.symm (lowR_valOkTAt hT _ hb ht.1.2).1
     | addrOf _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact ⟨valOkAt_ptrFn (addrOf_ty ht.2) _, fltOk_none (qIsPtrFn_flt? (addrOf_ty ht.2))⟩
+      exact ⟨valOkAt_ptrFn (addrOf_ty ht.1.2) _, fltOk_none (qIsPtrFn_flt? (addrOf_ty ht.1.2))⟩
     | assign _ hs _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, fltKind_beq, Typed.isFlt, Typed.fltOf] at ht

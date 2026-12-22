@@ -31,7 +31,7 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedC
 
 /-- The units' facts that the progress invariant needs, from `Intake`. -/
 theorem unitsAt_of_intake {units : List (Opts × Ast.Program)} (hin : ∀ u ∈ units, Intake u.2) :
-    Proof.Progress.UnitsAt true false (srcOf .x86_64_linux units) := by
+    Proof.Progress.UnitsAt true true (srcOf .x86_64_linux units) := by
   refine ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
     fun P hP d hd b hb p hp => ?_, fun P hP => ?_⟩
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
@@ -79,7 +79,7 @@ theorem image_safe {prof : Link.Profile} {E : C.EnvSpec} {units : List (Opts × 
     · exact absurd (hsd m hm hi) hnok
   obtain ⟨pl, hpl⟩ := pin_consistent hL hwf hld hm hi
   have hU := unitsAt_of_intake hin
-  have hS : Proof.Progress.SInvAt true false (srcOf .x86_64_linux units) c₀.1 := by
+  have hS : Proof.Progress.SInvAt true true (srcOf .x86_64_linux units) c₀.1 := by
     rw [h1]; exact Proof.Progress.sInv_init (initMemUpTo_pin hm hpl)
   refine safe_of_top h1 (total_of_cImplements hspecs ?_ ?_ ?_) ?_
   · rw [h1]; exact fun _ => envClosed_pin hm

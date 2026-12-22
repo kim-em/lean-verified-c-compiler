@@ -572,15 +572,20 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
   -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
   -- Or between two pointers to functions (C17 6.3.2.3p8, fn-ptr F3b-i).
+  -- Not of or to a pointer to an object with a volatile part (#1190 (a),
+  -- c-2c: a volatile array's decay is only indexed, or a whole
+  -- statement-level expression; `Slice.volPointee`).
   | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo &&
-      (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty)
+      (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty) &&
+      !Slice.volPointee e.ty && !Slice.volPointee ty
   | .conv .pointerToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e && (qIsVPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _ _, fl, vl, vo => expr X e fl vl vo && isScalar e vo && qIsBool ty vo
   -- A pointer to an object type of the slice to an integer type other
   -- than `_Bool` (C17 6.3.2.3p6), and an integer to such a pointer
   -- (6.3.2.3p5); `Slice.ptrToIntConv`, `Slice.intToPtrConv`.
-  | .conv .pointerToInt e _ _ _, fl, vl, vo => expr X e fl vl vo && isPtr e vo && (qIsIntTy ty vo && !qIsBool ty vo)
+  | .conv .pointerToInt e _ _ _, fl, vl, vo => expr X e fl vl vo && isPtr e vo && (qIsIntTy ty vo && !qIsBool ty vo) &&
+      !Slice.volPointee e.ty
   | .conv .intToPointer e _ _ _, fl, vl, vo => expr X e fl vl vo && isIntTy e vo && qIsPtr ty vo
   -- Between integer types, never to `_Bool` (whose conversion is
   -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`); or
@@ -631,9 +636,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `qIsPtr` recognises, a slice object pointer or `void *`; `Slice.Ty`
   -- forgets pointee qualifiers): the slice check and the frontend's
   -- typing (`WellTyped`) do. With `vla`, the object arm alone.
+  -- Not of an object with a volatile part (#1190 (a), c-2c).
   | .addrOf e, fl, false, vo => lvalue X e fl false vo &&
-      (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty))
-  | .addrOf e, fl, true, vo => lvalue X e fl true vo && qIsPtr ty vo
+      (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)) &&
+      !C.hasVolatile e.ty
+  | .addrOf e, fl, true, vo => lvalue X e fl true vo && qIsPtr ty vo && !C.hasVolatile e.ty
   -- A structure assignment (`aggAssignOk`): `r` is the lvalue conversion
   -- of a designator, typed as one, not as a value.
   | .assign l r, fl, false, vo => lvalue X l fl false vo && (isScalar l vo && expr X r fl false vo && tyOf r vo == tyOf l vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo ||
@@ -1292,15 +1299,33 @@ def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := f
 /-- **The typing facts of the language the compiler accepts**: `checkAt`
 with the floats slice. With `Slice.check`, the one place the floats
 flag is pinned: the compiler compiles floating code since #692's S3b
-(docs/design/FLOATS.md, section 16). `vla` and `vol` are `false`. -/
-def check (p : Program) : Bool := checkAt true p
+(docs/design/FLOATS.md, section 16). `vla` is `false`; `vol` is `true`
+(volatile part (c), c-2c's first flip): the intake admits volatile
+objects of integer types and fixed arrays of them, read, assigned and
+indexed (`Slice.volObjTy`, `Slice.ExprNode.volForbidden?`). The flip
+lands once no `generalised by c-2a-iii-2` pin is left in VerifiedCC
+other than the `generalised by c-2a-iii-2d` labels (iii-2d lifts the
+volatile-parameter and local-initialiser completeness limits, which this
+flip keeps); once c-2a-iii-2e (the lowering's totality at `vol := true`),
+c-2a-iii-2f (`vol` threaded through `lowerAt` and `sourceCheckAt`) and
+the strict function-pointer views of `Slice.QualType.sliceV?` and
+`elemV?` (#1405) are in; and once a concrete program with a volatile
+global that the flipped lowering accepts shows the volatile proofs are
+not vacuous: `SettingVolTests`' unit
+`volatile int v; int f(void) { v = 3; return v; }`, which the intake
+refuses at `vol := false`, lowers at `vol := true` to a volatile store
+and load of `v`, links, and has the whole simulation (`rUnit_refines`,
+by `correctAt`); at any state of the simulation whose redex is its read
+of `v`, the lowering's invariant puts the read in `v`'s block
+(`rRead_block`). -/
+def check (p : Program) : Bool := checkAt true p false true
 
 end VerifiedCC.Frontend.Typed
 
 namespace VerifiedCC.Frontend
 
 /-- The typing facts with or without the floats slice (`Typed.checkAt`). -/
-def TypedAt (floats : Bool) (p : LeanCFrontend.Ast.Program) : Prop := Typed.checkAt floats p = true
+def TypedAt (floats : Bool) (p : LeanCFrontend.Ast.Program) : Prop := Typed.checkAt floats p false true = true
 
 /-- **`Typed`**, decidable: the typing facts of the first slice's
 lowering (`Typed.check`), with the floats slice (`TypedAt true`):

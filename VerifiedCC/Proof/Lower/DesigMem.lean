@@ -625,8 +625,7 @@ theorem globalTys_init {L : C.Linked} {m₀ : C.Mem} (hm : C.InitMem L m₀) : G
 
 open VolFree in
 /-- **D1 at startup** (`VolDeclOK`), for units each of which `Admit`s
-and that link (`Linked.WF`), from a valid startup memory (`InitMem`), as
-`novol_init_of`: a function's block and the environment's own storage
+and that link (`Linked.WF`), from a valid startup memory (`InitMem`): a function's block and the environment's own storage
 have no declared type, a string literal's is an array of characters; a
 unit's object is a kept global (`Admit.globals`); an object no unit
 defines has the declared type of one of its declarations, compatible
