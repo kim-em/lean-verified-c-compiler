@@ -14,6 +14,13 @@ semantics can change its pointer representation without touching the
 spike (docs/design/SUBOBJECT-PTR.md, section 2.1, slice S0; #599's
 minimal separation, which C17-PROFILE's PR 4 also waits for). This
 module holds data only.
+
+A pointer value is a location (`Loc`, which has the constructors of the
+spike's pointer type `Spike.Ptr`) and, when it has provenance, the
+subobject part of its provenance (`PtrSub`). For now `PtrSub` has no
+fields, so every `Loc` is the location (`Ptr.loc`) of exactly one `Ptr`
+(SUBOBJECT-PTR section 8, *The subsingleton stage*, slice S1). Recorded
+comparisons are over locations.
 -/
 
 namespace VerifiedCC.C
@@ -21,9 +28,12 @@ namespace VerifiedCC.C
 /-- Block identifiers. Fresh identifiers are never reused. -/
 abbrev BlockId := Nat
 
-/-- Pointer values. -/
-inductive Ptr where
-  /-- Provenance `b`, byte offset `off`, with `off ≤ size b`. -/
+/-- Where a pointer is, without the subobject part of its provenance:
+what placements, recorded comparisons, the environment and the flat
+memory see. -/
+inductive Loc where
+  /-- Provenance `b`, byte offset `off`. Any offset can be represented;
+  which offsets an operation accepts is that operation's premise. -/
   | blk (b : BlockId) (off : Nat)
   /-- Empty provenance, address `a`. The null pointer is `addr 0`. -/
   | addr (a : BitVec 64)
@@ -42,6 +52,36 @@ inductive Ptr where
   | amb (b₁ b₂ : BlockId) (i : Nat)
   deriving DecidableEq, Repr, Inhabited
 
+/-- The subobject part of a pointer's provenance. It has no fields yet
+(SUBOBJECT-PTR section 8, *The subsingleton stage*); slice S2a adds the
+pointer's bound, designation and identity evidence (section 2.2). -/
+structure PtrSub where
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The subobject part of a pointer that records no subobject narrower
+than its block: its range is the whole block. Whether a use of the
+pointer is allowed is up to that use's own rule. -/
+def PtrSub.whole : PtrSub := ⟨⟩
+
+/-- Pointer values: a location (`Ptr.loc`, see `Loc`) and, for a pointer
+with provenance, the subobject part of its provenance. -/
+inductive Ptr where
+  /-- `Loc.blk b off`, with the pointer's `PtrSub`. -/
+  | blk (b : BlockId) (off : Nat) (sub : PtrSub)
+  /-- `Loc.addr a`. The null pointer is `addr 0`. -/
+  | addr (a : BitVec 64)
+  /-- `Loc.amb b₁ b₂ i`; `sub` is the pointer's `PtrSub` when it resolves
+  to the start of `b₂`, and resolving to the end of `b₁` gives
+  `PtrSub.whole` (SUBOBJECT-PTR section 3.2, *An ambiguous base*). -/
+  | amb (b₁ b₂ : BlockId) (i : Nat) (sub : PtrSub)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A pointer's location. -/
+@[simp] def Ptr.loc : Ptr → Loc
+  | .blk b off _ => .blk b off
+  | .addr a => .addr a
+  | .amb b₁ b₂ i _ => .amb b₁ b₂ i
+
 /-- Abstract bytes. -/
 inductive AByte where
   /-- An indeterminate byte. -/
@@ -52,13 +92,16 @@ inductive AByte where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A recorded pointer comparison: `p == q` had the equality bit `eq`
-(`Mem.observe`; `!=` records the equality bit too). Comparisons are
-recorded whether or not the result was determinate (C17 6.5.9p6); what
-matters is the ones whose result depends on where blocks are placed.
-Every later placement must agree with each recorded comparison. -/
+(`Mem.observe`; `!=` records the equality bit too). Which pointers
+compare equal is C17 6.5.9p6's; that the record holds only the two
+pointers' locations, not their `PtrSub`s, and that every outcome is
+recorded, determinate or not, is the model's (`Mem.PtrEq`,
+`Mem.observe`): what matters is the outcomes that depend on where
+blocks are placed. Every later placement must agree with each recorded
+comparison. -/
 structure PlaceCon where
-  p : Ptr
-  q : Ptr
+  p : Loc
+  q : Loc
   eq : Bool
 
 end VerifiedCC.C

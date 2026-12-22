@@ -143,7 +143,7 @@ def fBlk : Block :=
 pointer to `f` at stride 2 (a synthetic wait state; see `ReadOK`): no 8
 consecutive bytes are the whole pointer (see `WordReach`). -/
 def bufBlk : Block :=
-  { size := 16, align := 1, contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 0 0) (j / 2) else .int 0,
+  { size := 16, align := 1, contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 0 0 .whole) (j / 2) else .int 0,
     alive := true, addr := some 128, exposed := true, born := 0, died := none, shared := true,
     kind := .object true, owner := .unit,
     ty := .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := .mk (.array (.mk (.int .char) {} none) (.fixed 16)) {} none } }
@@ -267,14 +267,14 @@ theorem read_target {m' : Mem} (h : Mem.ReadOK m₀ 128 64 m') :
   have h1 : b = 1 := Classical.byContradiction fun h1 => by simp [m₀, mem, h0, h1] at hb
   subst h1; simp only [m₀, mem, h0, ↓reduceIte, Option.some.injEq] at hb; subst hb
   simp only [bufBlk, Option.some.injEq] at hra; subst hra
-  have hfr : bufBlk.contents (128 - 128) = .frag (.blk 0 0) 0 := rfl
+  have hfr : bufBlk.contents (128 - 128) = .frag (.blk 0 0 .whole) 0 := rfl
   rw [hfr] at hf
   -- the read exposes `f`
   have hm₁ : m₁ = m₀.update 0 { fBlk with exposed := true } := by
     cases hf with
     | fragLive _ hp hrest =>
       cases hrest
-      change Mem.PtrToInt m₀ (.blk 0 0) _ _ at hp
+      change Mem.PtrToInt m₀ (.blk 0 0 .whole) _ _ at hp
       cases hp with
       | blk _ _ hex =>
         cases hex with

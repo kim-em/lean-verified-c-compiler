@@ -181,8 +181,8 @@ def TAvoid (bx : BlockId) (r : RExpr) : Prop := ∀ t ∈ r.touched, t.blk ≠ b
 /-- Pointer `p` may designate an object of block `b`: its provenance,
 or one of the two of an ambiguous integer-to-pointer conversion. -/
 def PtrIn : Ptr → BlockId → Prop
-  | .blk b' _, b => b' = b
-  | .amb b₁ b₂ _, b => b₁ = b ∨ b₂ = b
+  | .blk b' _ _, b => b' = b
+  | .amb b₁ b₂ _ _, b => b₁ = b ∨ b₂ = b
   | .addr _, _ => False
 
 /-- No lvalue `e` converts (reads) may designate an object of block `bx`. -/
@@ -265,7 +265,7 @@ theorem plug_touched {r r₀ x r' : RExpr} (hp : Plug r r₀ x r') : ∀ t ∈ r
   | pend _ ih => intro t ht; simp only [RExpr.touched] at ht ⊢; exact ih t ht
 
 theorem loadV_blk {m m' : Mem} {c : Chunk} {al : Nat} {b off b' off' : Nat} {v : Val}
-    (h : m.LoadV c al (.blk b off) b' off' m' v) : b' = b := by
+    (h : m.LoadV c al (.blk b off .whole) b' off' m' v) : b' = b := by
   obtain ⟨_, _, h⟩ := h.toLoad
   cases h
   exact (resolve_at_inv (by simpa [Mem.norm] using ‹Mem.Resolve _ _ _ _ _ _›)).1

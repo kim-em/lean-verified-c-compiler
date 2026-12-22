@@ -78,7 +78,7 @@ eight fragments, as a store of the pointer writes them, `Mem.encode`), and
 element `argc` the null pointer (5.1.2.2.1p2: `argv[argc]` is a null
 pointer). -/
 def argvBytes (bs : List BlockId) (i : Nat) : AByte :=
-  .frag ((bs.map fun b => (.blk b 0 : Ptr)).getD (i / 8) (.addr 0)) (i % 8)
+  .frag ((bs.map fun b => (.blk b 0 .whole : Ptr)).getD (i / 8) (.addr 0)) (i % 8)
 
 /-- The objects of the argument strings `args`, allocated in order from
 `m`, each at an address the environment chooses: `m'` and their blocks. -/
