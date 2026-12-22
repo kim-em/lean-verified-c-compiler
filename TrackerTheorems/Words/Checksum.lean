@@ -35,20 +35,20 @@ section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem ckArgs_fit (bd : BlockId) : ArgsFit L.target ckBody.params.toList [.ptr (.blk bd 0), .int 8] := by
+theorem ckArgs_fit (bd : BlockId) : ArgsFit L.target ckBody.params.toList [.ptr (.blk bd 0 .whole), .int 8] := by
   obtain ⟨p₁, p₂, he, h₁, h₂⟩ := ckBody_params
   rw [he, hT]; exact .ptr h₁ (.int h₂ (by simp [Fits]) .nil)
 
 /-- The facts of the entry memory the proof uses. -/
 theorem ckEntry_facts (m : Mem) (bd : BlockId) :
     Pushed m (ckEntry L u m bd) 2 ∧ (ckEntry L u m bd).next = m.next + 2 ∧
-      ptrCellAt (ckEntry L u m bd) m.next 0 8 = some (.blk bd 0) ∧
+      ptrCellAt (ckEntry L u m bd) m.next 0 8 = some (.blk bd 0 .whole) ∧
       cellVal (ckEntry L u m bd) (m.next + 1) 4 true 4 = some 8 := by
   have hf := ckArgs_fit hT bd
   refine ⟨pushArgs_pushed hf m, pushArgs_next hf m, ?_, ?_⟩
   · simpa using (pushArgs_ptr (dt := L.declTy u) hf m 0 (by simp) rfl).1
   · obtain ⟨p₁, p₂, he, h₁, h₂⟩ := ckBody_params
-    have hf' : ArgsFit L.target [p₁, p₂] [.ptr (.blk bd 0), .int 8] := he ▸ hf
+    have hf' : ArgsFit L.target [p₁, p₂] [.ptr (.blk bd 0 .whole), .int 8] := he ▸ hf
     have h₂' : IntParam L.target p₂ 4 true := hT ▸ h₂
     have := pushArgs_cell (dt := L.declTy u) hf' m 1 (by simp) (x := 8) rfl (n := 4) (sg := true) h₂'
     simp only [ckEntry, he]
@@ -182,7 +182,7 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
       have ha1 : ptrAlign L.target (L.prog u) tcUC = 1 := by rw [hT]; rfl
       exact ⟨⟨blkB, by rw [e1 _ hbbl, hbB], haB, hkB⟩, blkD, by rw [e1 _ hbdl, hbD], hokD.2.1,
         by rw [ha1]; exact Nat.one_dvd _, by rw [ha1]; exact Nat.one_dvd _⟩
-    have hdM₁ : ptrCellAt M₁ m.next 0 8 = some (.blk bd 0) := by
+    have hdM₁ : ptrCellAt M₁ m.next 0 8 = some (.blk bd 0 .whole) := by
       rw [ptrCellAt_eqB (hold₁ _ (by bomega)), ptrCellAt_eqB (hF.entry hT (by bomega)), hEd]
     have hiM₁ : cellVal M₁ (m.next + 3) 4 true 4 = some (j : Int) := by
       rw [cellVal_eqB (hold₁ _ (by bomega)), hi]
@@ -194,24 +194,24 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
     -- `const unsigned *w = (const unsigned *)b;`
     have hold₂ : ∀ c', c' < M.next + 2 → M₂.blocks c' = M₁.blocks c' := fun c' hc' =>
       hk₂.old c' (by rw [hM₁n]; exact hc')
-    have hqb : ptrCellAt (storePtrMem M₂ M.next 0 (.blk bd (4 * j))) M.next 0 8 = some (.blk bd (4 * j)) :=
-      ptrCellAt_storePtrMem (cellAt_eqB (hold₂ _ (by bomega)) hcb₁).readAt (.blk bd (4 * j))
-    have hcw₃ : CellAt (storePtrMem M₂ M.next 0 (.blk bd (4 * j))) (M.next + 1) 8 8 :=
+    have hqb : ptrCellAt (storePtrMem M₂ M.next 0 (.blk bd (4 * j) .whole)) M.next 0 8 = some (.blk bd (4 * j) .whole) :=
+      ptrCellAt_storePtrMem (cellAt_eqB (hold₂ _ (by bomega)) hcb₁).readAt (.blk bd (4 * j) .whole)
+    have hcw₃ : CellAt (storePtrMem M₂ M.next 0 (.blk bd (4 * j) .whole)) (M.next + 1) 8 8 :=
       cellAt_eqB (by rw [setMem_blocks_ne (by bomega), hold₂ _ (by bomega)]) hcw₁
-    have hold₃ : ∀ c', c' < M.next → (storePtrMem M₂ M.next 0 (.blk bd (4 * j))).blocks c' = M.blocks c' := fun c' hc' => by
+    have hold₃ : ∀ c', c' < M.next → (storePtrMem M₂ M.next 0 (.blk bd (4 * j) .whole)).blocks c' = M.blocks c' := fun c' hc' => by
       rw [setMem_blocks_ne (by bomega), hold₂ _ (by bomega), hold₁ _ hc']
-    have hDM₃ : CellAt (storePtrMem M₂ M.next 0 (.blk bd (4 * j))) bd 32 16 :=
+    have hDM₃ : CellAt (storePtrMem M₂ M.next 0 (.blk bd (4 * j) .whole)) bd 32 16 :=
       ⟨blkD, by rw [hold₃ _ (by bomega), hF.old hT hbdl, hbD], hokD⟩
     refine exec_nullSeq (exec_initPtrVar ckIAct_w (hA'.lv_eq (by simp)) (ckLV_w_ptr hT) hcw₃
       (ptrVal_castB hT hA hqb hDM₃ lw f₁ f₂) (exec_nullSeq ?_))
     -- `s = (s << 5 | s >> 27) ^ *w;`
-    generalize hM₄ : storePtrMem (storePtrMem M₂ M.next 0 (.blk bd (4 * j))) (M.next + 1) 0
-      (.blk bd (4 * j)) = M₄
+    generalize hM₄ : storePtrMem (storePtrMem M₂ M.next 0 (.blk bd (4 * j) .whole)) (M.next + 1) 0
+      (.blk bd (4 * j) .whole) = M₄
     have hold₄ : ∀ c', c' < M.next → M₄.blocks c' = M.blocks c' := fun c' hc' => by
       rw [← hM₄, setMem_blocks_ne (by bomega), hold₃ _ hc']
     have hsM₄ : cellVal M₄ (m.next + 2) 4 false 4 = some (sumTo j : Int) := by
       rw [cellVal_eqB (hold₄ _ (by bomega)), cellVal_eqB (hF.frame hT (by bomega)), hF.cs]
-    have hwM₄ : ptrCellAt M₄ (M.next + 1) 0 8 = some (.blk bd (4 * j)) := by
+    have hwM₄ : ptrCellAt M₄ (M.next + 1) 0 8 = some (.blk bd (4 * j) .whole) := by
       rw [← hM₄]; exact ptrCellAt_storePtrMem hcw₃.readAt _
     have hvM₄ : cellValAt M₄ bd (4 * j) 4 false 4 = some (word j : Int) := by
       rw [cellValAt_eqB (hold₄ _ (by bomega)), cellValAt_eqB (hF.old hT hbdl)]; exact hwD j hj8
@@ -224,10 +224,10 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
     -- The block ends: `b` and `w` die.
     generalize hv : ((sumTo (j + 1) : Nat) : Int) = v at *
     have hPX : Pushed (storeMem M (m.next + 2) 4 v) (storeMem (storePtrMem (storePtrMem M₁ M.next 0
-        (.blk bd (4 * j))) (M.next + 1) 0 (.blk bd (4 * j))) (m.next + 2) 4 v) 2 :=
+        (.blk bd (4 * j) .whole)) (M.next + 1) 0 (.blk bd (4 * j) .whole)) (m.next + 2) 4 v) 2 :=
       Pushed.storeMem ((hp₁.setNew (Nat.le_refl _) _ _).setNew (by bomega) _ _) (by bomega) 4 v
-    have hKX : Keeps (storeMem (storePtrMem (storePtrMem M₁ M.next 0 (.blk bd (4 * j))) (M.next + 1) 0
-        (.blk bd (4 * j))) (m.next + 2) 4 v) (storeMem M₄ (m.next + 2) 4 v) := by
+    have hKX : Keeps (storeMem (storePtrMem (storePtrMem M₁ M.next 0 (.blk bd (4 * j) .whole)) (M.next + 1) 0
+        (.blk bd (4 * j) .whole)) (m.next + 2) 4 v) (storeMem M₄ (m.next + 2) 4 v) := by
       rw [← hM₄]
       exact Keeps.storeMem (Keeps.setMem (Keeps.setMem hk₂ (by bomega) _ _) (by simp; bomega) _ _) (by simp; bomega) 4 v
     have hshS : ∀ blk, M.blocks (m.next + 2) = some blk → blk.shared = false := hF.priv hT (by bomega) (by bomega)

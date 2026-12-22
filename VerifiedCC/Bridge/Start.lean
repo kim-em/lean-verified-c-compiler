@@ -211,7 +211,7 @@ theorem startMem_inv (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage
       | none => simp [startTa, h] at hta
       | some s => exact ⟨s, rfl⟩
     obtain ⟨blk, hb, -⟩ := hm.blocks b s hs
-    exact ⟨a, a, ⟨blk, a, hb, hta, Nat.zero_le _, rfl⟩, by simp [PtrTgt, Nat.mod_eq_of_lt hlt], by simp⟩
+    exact ⟨a, a, ⟨blk, a, hb, hta, Nat.zero_le _, rfl⟩, by simp [PtrTgt, Loc.toPtr, Nat.mod_eq_of_lt hlt], by simp⟩
 
 /-- **`Bridge.init`**: the startup memories are related. -/
 theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m₀ f₀)

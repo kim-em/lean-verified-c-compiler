@@ -83,7 +83,7 @@ theorem intToFunPtr_exists (hI : MemInv ta m f) (v : BitVec 64) : ∃ p, Mem.Int
     omega
   · exact ⟨_, .none fun b hc => h0 ⟨b, hc⟩⟩
 
-theorem tgt_pos (hI : MemInv ta m f) {b : BlockId} {off t : Nat} (hp : PtrTgt ta m (.blk b off) t) :
+theorem tgt_pos (hI : MemInv ta m f) {b : BlockId} {off t : Nat} (hp : PtrTgt ta m (.blk b off .whole) t) :
     0 < t := by
   obtain ⟨blk, a, hb, hta, -, rfl⟩ := hp
   obtain ⟨a', hta', -, hpos, -⟩ := hI.placed b blk hb
@@ -111,7 +111,7 @@ theorem ptrEq (hI : MemInv ta m f) {p q : Ptr} {t₁ t₂ : Nat} {r : Bool}
     (hp : PtrTgt ta m p t₁) (hq : PtrTgt ta m q t₂) (h : Mem.PtrEq m p q r) :
     Mem.PtrEq m p q (decide (t₁ = t₂)) := by
   cases h with
-  | @sameBlock b o₁ o₂ hal =>
+  | @sameBlock b o₁ o₂ _ _ hal =>
     obtain ⟨blk, a, hb, hta, -, rfl⟩ := hp
     obtain ⟨blk', a', hb', hta', -, rfl⟩ := hq
     rw [hta] at hta'; cases hta'
@@ -134,19 +134,19 @@ theorem ptrAdd_tgt (_hI : MemInv ta m f) {p p' : Ptr} {t : Nat} {k : Int}
     (hp : PtrTgt ta m p t) (h : Mem.PtrAdd m p k p') :
     ∃ t', PtrTgt ta m p' t' ∧ BitVec.ofNat 64 t + BitVec.ofInt 64 k = BitVec.ofNat 64 t' := by
   cases h with
-  | @blk b off _ blk hb _ _ _ h0 h1 =>
+  | @blk b off _ _ blk hb _ _ _ h0 h1 =>
     obtain ⟨blk', a, hb', hta, -, rfl⟩ := hp
     rw [hb] at hb'; cases hb'
     exact ⟨a + ((off : Int) + k).toNat, ⟨blk, a, hb, hta, by omega, rfl⟩, ofNat_add_ofInt a off k h0⟩
   | ambZero =>
     exact ⟨t, hp, by simp⟩
-  | @ambUp b₁ b₂ _ _ blk hb _ h0 h1 =>
+  | @ambUp b₁ b₂ _ _ _ blk hb _ h0 h1 =>
     obtain ⟨-, blk₂, -, -, hb₂, -, hta, -⟩ := hp
     rw [hb] at hb₂; cases hb₂
     refine ⟨t + k.toNat, ⟨blk, t, hb, hta, by omega, rfl⟩, ?_⟩
     have := ofNat_add_ofInt t 0 k (by omega)
     simpa using this
-  | @ambDown b₁ b₂ _ _ blk hb _ h0 h1 =>
+  | @ambDown b₁ b₂ _ _ _ blk hb _ h0 h1 =>
     obtain ⟨blk₁, -, a₁, hb₁, -, hta₁, -, rfl, -⟩ := hp
     rw [hb] at hb₁; cases hb₁
     exact ⟨a₁ + ((blk.size : Int) + k).toNat, ⟨blk, a₁, hb, hta₁, by omega, rfl⟩, ofNat_add_ofInt a₁ blk.size k h1⟩

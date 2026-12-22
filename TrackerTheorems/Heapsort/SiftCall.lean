@@ -105,8 +105,8 @@ theorem exec_siftCall (hL : SiftLink L u bs bh) [E.PreTrue] (hs : SiftSpec L E u
     simp [Mem.norm] at hnorm; subst hnorm
     rw [hblk] at hb'; cases hb'
     exact ⟨u, "sift", siftDecl, siftBody, hkd, hL.defn, siftDecl_variadic, siftBody_hasVolParam⟩
-  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk bs 0)) [] :: kas) =
-      some (.ptr (.blk bs 0) :: [.int (i : Int), .int (n : Int)], [] :: fps) := by
+  have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk bs 0 .whole)) [] :: kas) =
+      some (.ptr (.blk bs 0 .whole) :: [.int (i : Int), .int (n : Int)], [] :: fps) := by
     simp [VerifiedCC.C.valsOf, hvk]
   have hc : L.CompatTy act.unit u (.int .int) (.int .int) := by rw [hu]; exact hL.argCompat
   have hargs : ArgsOK L.target (L.CompatTy act.unit u) (!siftFty.prototyped && siftBody.knr) siftDecl.type.variadic
@@ -116,7 +116,7 @@ theorem exec_siftCall (hL : SiftLink L u bs bh) [E.PreTrue] (hs : SiftSpec L E u
   have hpass : ∀ w ∈ [Val.int (i : Int), .int (n : Int)], Passable m w := by
     intro w hw; simp at hw; rcases hw with rfl | rfl <;> simp [Passable, Val.Indet]
   refine exec_readyN_internal notAsm_discard hav hint ⟨_, .internal .here hvk'
-    (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]) hblk hal hkd hL.defn siftDecl_variadic
+    (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]; rfl) hblk hal hkd hL.defn siftDecl_variadic
     (by rw [hu, siftDecl_type]; exact hL.compat) hargs hpass siftBody_hasVolParam
     (bindParams_sift (u := u) hT hi hn hsl)⟩ ?_
   intro st hst

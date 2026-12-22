@@ -296,7 +296,7 @@ theorem callStep_blend (hL : Link L u bb N) {E : EnvSpec} {log : List Event} {a 
     (hlt : ∀ x ∈ [r1, g1, b1, r2, g2, b2, alpha], x < 2 ^ 32) {r : RExpr} {c : ExprCont} {k : Cont}
     {stk : List Frame} {fn : Ast.Expr} {args : Array Ast.Expr} {gen : Bool} {ty : QualType} {kids : List RExpr}
     {x e' : RExpr} {fps : List Footprint} (hplug : Plug r (.op (.call fn args blendFty gen) ty kids) x e')
-    (hv : valsOf kids = some (.ptr (.blk bb 0) :: (bArgs r1 g1 b1 r2 g2 b2 alpha).map Val.int, fps))
+    (hv : valsOf kids = some (.ptr (.blk bb 0 .whole) :: (bArgs r1 g1 b1 r2 g2 b2 alpha).map Val.int, fps))
     (hfps : ∀ f ∈ fps, Reads f) (hty : args.toList.map (·.ty.ty) = List.replicate 7 (.int .uint)) :
     ∃ s, CallStep L E log r c k a stk m none s := by
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hplug (.hole fps.flatten)
