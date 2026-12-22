@@ -425,7 +425,7 @@ theorem revealDead_pres {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : Pres m 
   | known => exact Pres.refl m
   | none => exact Pres.refl m
   | other => exact Pres.refl m
-  | @fresh b _ blk a hb hal hna hv =>
+  | @fresh b _ _ blk a hb hal hna hv =>
     intro hw
     obtain ⟨-, -, hlt, pl, ⟨hc, -⟩, hpl⟩ := hv
     have hS : Shape m (m.update b { blk with addr := some a }) :=
@@ -554,7 +554,7 @@ theorem storeAgg_pres {m m' : Mem} {n al : Nat} {p : Ptr} {bs : List AByte} {b :
       (pres_update (blk := blk) (blk' := setBytes blk off bs) (by rw [commit_blocks]; exact hb) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
 
 theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) {p : Ptr} {a : Nat}
-    (h : m.ptrAddr p = some a) : locOf pl p = a := by
+    (h : m.ptrAddr p = some a) : locOf pl p.loc = a := by
   cases p with
   | blk b off =>
     simp only [ptrAddr] at h
@@ -565,7 +565,7 @@ theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
         | none => rw [ha] at h; cases h
         | some a' =>
           rw [ha] at h; cases h
-          simp only [locOf]; rw [(hc.1 b blk hb).2.2.2 a' ha]
+          simp only [Ptr.loc, locOf]; rw [(hc.1 b blk hb).2.2.2 a' ha]
       · cases h
     · cases h
   | addr a' => simp only [ptrAddr, Option.some.injEq] at h; exact h
@@ -581,7 +581,7 @@ theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
 /-- In a memory with `MInv`, every pointer equality outcome (`PtrEq`)
 is that of some placement that counts. -/
 theorem ptrEq_place {m : Mem} (hw : MInv m) {p q : Ptr} {r : Bool} (h : PtrEq m p q r) :
-    ∃ pl, Placement m pl ∧ decide (locOf pl p = locOf pl q) = r := by
+    ∃ pl, Placement m pl ∧ decide (locOf pl p.loc = locOf pl q.loc) = r := by
   obtain ⟨pl, hc⟩ := placement_of_consistent hw.consistent
   cases h with
   | @sameBlock b o₁ o₂ _ =>
@@ -594,7 +594,7 @@ theorem ptrEq_place {m : Mem} (hw : MInv m) {p q : Ptr} {r : Bool} (h : PtrEq m 
     by_cases h : a₁ = a₂ <;> simp [h]
   | unknownNe _ _ _ _ hna =>
     refine ⟨pl, hc, ?_⟩
-    cases hd : decide (locOf pl p = locOf pl q)
+    cases hd : decide (locOf pl p.loc = locOf pl q.loc)
     · rfl
     · exact absurd ⟨pl, hc, hd⟩ hna
   | unknownMay _ _ _ _ _ hpw => exact hpw
