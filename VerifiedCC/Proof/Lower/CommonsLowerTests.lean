@@ -33,7 +33,8 @@ read-only flag, initialiser and `common` mark.
     (`unretained_*`).
 * **Two rewrites** (`srcAt`'s order: `dropShadowedCommons`, then
   `overrideCommons`): unit A has the commons `z`, `x` and `const int k`,
-  none referenced; unit B has `int z = 1;` and an unused `extern int x;`.
+  none referenced; unit B has `int z = 1;` and an unused declaration of `x`
+  (`gxe`).
   The first rewrite retains `z` in A; overriding `x` and `k` then
   retains them in A too, after `z`, and nothing in B (`two_retained`).
   Each unit lowers, with its retained list, to the two rewrites of its
