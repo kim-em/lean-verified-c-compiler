@@ -707,7 +707,7 @@ theorem ptrCompound_sz {vo : Bool} {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty 
   · simp [AggSrcT] at h
 
 /-- The lowered index of a typed `p += i` has the lowered type of its
-slice type (`lowR_valOk`; `lowR_valOkT` with the flag), for
+slice type (`lowR_valOkAt`; `lowR_valOkTAt` with the flag), for
 `MRAt.ptrCompound`. -/
 theorem ptrCompound_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {lv i : Ast.Expr}
     {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
