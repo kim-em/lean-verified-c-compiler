@@ -170,9 +170,8 @@ inductive CondHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → 
         (some ⟨t, .temp ⟨n₂⟩⟩) n₄
 
 /-- The index of typed pointer arithmetic is an `int` operand of `Typed`. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem ptrAdd_idx {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y fl false (.mk (.ptrAdd p i sz sub) ty c l)) : Typed.expr Y i fl = true ∧ Typed.isIntTy i = true := by
+theorem ptrAdd_idx {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcTAt Y fl vo (.mk (.ptrAdd p i sz sub) ty c l)) : Typed.expr Y i fl false vo = true ∧ Typed.isIntTy i vo = true := by
   rcases h with h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
@@ -194,18 +193,16 @@ theorem ptrAdd_sz {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz s
 /-- The lowered index of typed pointer arithmetic has the lowered type of
 its slice type (`lowR_valOk`; `lowR_valOkT` with the flag), for
 `MRAt.ptrAdd`. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {p i : Ast.Expr}
+theorem ptrAdd_idx_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {p i : Ast.Expr}
     {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
-      SrcTAt Y fl false (.mk (.ptrAdd p i sz sub) ty c l) → ValOk i.ty (some vi)
-  | false, hb, h => lowR_valOk hT i hb (ptrAdd_idx h).1
-  | true, hb, h => (lowR_valOkT hT i hb (ptrAdd_idx h).1).1
+      SrcTAt Y fl vo (.mk (.ptrAdd p i sz sub) ty c l) → ValOkAt vo i.ty (some vi)
+  | false, hb, h => lowR_valOkAt hT i hb (ptrAdd_idx h).1
+  | true, hb, h => (lowR_valOkTAt hT i hb (ptrAdd_idx h).1).1
 
 /-- The operand of a typed value conversion is typed. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem conv_kid {fl : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
+theorem conv_kid {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y fl false (.mk (.conv ck e cf fe rp) ty c l)) : Typed.expr Y e fl = true := by
+    (h : SrcTAt Y fl vo (.mk (.conv ck e cf fe rp) ty c l)) : Typed.expr Y e fl false vo = true := by
   rcases h with h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
   all_goals first
     | (simp [Typed.lvalue] at h; done)
@@ -218,12 +215,11 @@ theorem conv_kid {fl : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
 
 /-- The lowered value of a floating conversion's operand has its type's
 scalar type, or its floating type's format (`lowR_valOkT`). -/
--- vol := false: generalised by c-2a-iii-2c
-theorem fltConv_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {ck e cf fe rp ty c l n code v n'}
+theorem fltConv_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {ck e cf fe rp ty c l n code v n'}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y true false (.mk (.conv ck e cf fe rp) ty c l)) :
-    ValOk e.ty (some v) ∧ FltOk e.ty (some v) :=
-  lowR_valOkT hT e hb (conv_kid hck h)
+    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y true vo (.mk (.conv ck e cf fe rp) ty c l)) :
+    ValOkAt vo e.ty (some v) ∧ FltOk e.ty (some v) :=
+  lowR_valOkTAt hT e hb (conv_kid hck h)
 
 /-- **Pointer arithmetic at the conversion of its offset** (both
 operands' code has run, `MRAt.ptrAdd`; the conversion of the integer

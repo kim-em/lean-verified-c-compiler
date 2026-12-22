@@ -341,11 +341,11 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
 /-! ### At the head -/
 
 /-- The typing of a node of the integer slice at the flag (`node'`). -/
--- vol := false: generalised by c-2a-iii-2c
-theorem tr_nodeAt {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl false (.op nd ty ks))
-    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
+theorem tr_nodeAt {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl vo (.op nd ty ks))
+    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
     (hf : Typed.fltNode ty nd = false)
-    (ha : ∀ c l, ¬ AggSrcT Y fl false (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) : Typed.node' Y ty nd fl = true := by
+    (ha : ∀ c l, ¬ AggSrcT Y fl vo (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
+    Typed.node' Y ty nd fl false vo = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   rcases hst with h | h | h | h
   · cases fl <;> simpa [Typed.expr, hf] using h
@@ -364,9 +364,8 @@ theorem flt?_none_of_int {T : Target} {fl : Bool} {q : QualType} {w : Bits} {s :
 /-- `Typed`'s conversion kinds of a floating compound assignment
 (`nodeF`): the usual arithmetic conversions to the computation type,
 back as if by assignment. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem fcomp_kinds {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : FloatKind}
-    (h : SrcTAt Y true false (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l)) (hct : ct.ty = .float fk) :
+theorem fcomp_kinds {vo : Bool} {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : FloatKind}
+    (h : SrcTAt Y true vo (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l)) (hct : ct.ty = .float fk) :
     tc = .usualArith ∧ fc = .assign := by
   obtain ⟨t, qs, w⟩ := ct
   change t = _ at hct; subst hct
@@ -377,8 +376,8 @@ theorem fcomp_kinds {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : Float
       exact ⟨by cases tc <;> first | rfl | exact absurd h.1.2 (by decide),
         by cases fc <;> first | rfl | exact absurd h.2 (by decide)⟩
     | none =>
-      simp [Typed.expr, Typed.fltNode, hf, Typed.node', Typed.qIsIntTy, Slice.QualType.slice?,
-        Slice.CType.slice?] at h
+      cases vo <;> simp [Typed.expr, Typed.fltNode, hf, Typed.node', Typed.qIsIntTy, Slice.QualType.slice?,
+        Slice.CType.slice?, Slice.QualType.sliceV?, Slice.CType.sliceV?] at h
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
   · simp [AggSrcT] at h

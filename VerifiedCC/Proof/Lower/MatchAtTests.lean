@@ -111,8 +111,8 @@ example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.
     FullMAt true us dblX (.src oneD) .ret .stop m (code ++ [.ret r]) .stop
       { unit := 0, fn, slots := σ, temps := ρ } ∧ r.map (·.1) = some (.flt .f64) := by
   have hA := dbl_actR h us ρ σ
-  refine ⟨exprMatch_start hA rfl (ret_tinv m) (.ret hl (.stop rfl rfl)), ?_⟩
-  have hr := retR_start hA rfl (ret_tinv m) hl
+  refine ⟨exprMatch_start hA rfl (ret_tinv (vo := false) m) (.ret hl (.stop rfl rfl)), ?_⟩
+  have hr := retR_start hA rfl (ret_tinv (vo := false) m) hl
   have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
   have hsig := (func_inv h).2.1
   rw [this] at hsig
