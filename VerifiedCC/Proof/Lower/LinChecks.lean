@@ -1011,7 +1011,7 @@ end exprs
 section stmts
 variable {N : Nat} {Y : Typed.Ctx}
 
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem condS_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n sc cv n'}
     (h : CondSAt fl X c n sc cv n') (ht : Typed.expr Y c fl = true) :
     sc.Every (IOk N) (COk N) (ROk N) ∧ SlotsLt N cv.2.2 := by
@@ -1032,7 +1032,7 @@ theorem initStep_store_expr {fl : Bool} {ty path e} (h : Typed.initStep Y ty (.s
     Typed.expr Y e fl = true := by
   cases fl <;> (revert h; simp only [Typed.initStep]; split <;> simp_all)
 
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem strSt_ok {sl : SlotId} (hs : sl < N) {off bs n cs n'} (h : StrSt sl off bs n cs n') : CodeOk N cs := by
   induction h with
   | nil => simp [CodeOk]
@@ -1040,7 +1040,7 @@ theorem strSt_ok {sl : SlotId} (hs : sl < N) {off bs n cs n'} (h : StrSt sl off 
     have h3 := offR_ok (N := N) (vo := false) ho (by simpa using hs)
     simp_all [constOf]
 
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem strFill_ok {sl : SlotId} (hs : sl < N) {o w count M n cs n'} (h : StrFill sl o w count M n cs n') :
     CodeOk N cs := by
   cases h with
@@ -1050,7 +1050,7 @@ theorem strFill_ok {sl : SlotId} (hs : sl < N) {o w count M n cs n'} (h : StrFil
     have h4 := zeroL_ok (vo := false) hz h3.2
     simp_all
 
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem lowIs_ok {fl : Bool} {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl ty} (hs : sl < N) :
     ∀ {steps n sts n'}, LowIsAt fl X sl ty steps n sts n' →
       (∀ st ∈ steps, ∀ path e, st = .store path e → Typed.expr Y e fl = true) → CodeOk N sts

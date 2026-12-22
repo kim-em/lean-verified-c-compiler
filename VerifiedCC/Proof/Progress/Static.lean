@@ -507,9 +507,11 @@ structure SCtx (L : Linked) (a : Act) (P : Program) (B : List String) : Prop whe
   /-- The unit's composite table is the program's. -/
   comps : L.comps a.unit = P.composites
 
+-- vol := false: generalised by c-2a-iii-2b-1
 abbrev IHE (L : Linked) (a : Act) (P : Program) (B : List String) (fl : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr (ctxOf P a) e fl = true → scE B e = true → (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
 
+-- vol := false: generalised by c-2a-iii-2b-1
 abbrev IHL (L : Linked) (a : Act) (P : Program) (B : List String) (fl : Bool) (e : Ast.Expr) : Prop :=
   Typed.lvalue (ctxOf P a) e fl = true → scE B e = true → (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
 
@@ -587,6 +589,7 @@ theorem ge_convInt {fl cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty : Qu
     fun hv => by cases k <;> simp [VolOK, Typed.intConv] at hv hk
 
 mutual
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_expr (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHE L a P B fl e
   | false, .mk n ty c l, h₁, h₂, h₃ => ge_node hc false ty c l n (by simpa [Typed.expr] using h₁)
       (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃)
@@ -597,6 +600,7 @@ theorem ge_expr (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHE L a P 
     · exact ge_node hc true ty c l n h₁ (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃)
 
 /-- The nodes of the floats slice (`Typed.nodeF`) have rules. -/
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_nodeF (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
     Typed.nodeF (ctxOf P a) ty n = true → scN B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
       GE L a (.mk n ty c l)
@@ -767,6 +771,7 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : S
   | _, _, _, .atomicRMW .., h, _, _ | _, _, _, .atomicCompareExchange .., h, _, _
   | _, _, _, .atomicFence .., h, _, _ | _, _, _, .atomicSignalFence .., h, _, _ => by simp [Typed.nodeF] at h
 
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
     Typed.node' (ctxOf P a) ty n fl = true → scN B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
       GE L a (.mk n ty c l)
@@ -1070,6 +1075,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
   | fl, _, _, _, .atomicFence .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .atomicSignalFence .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
 
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_lvalue (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHL L a P B fl e
   | fl, .mk (.var (.local x)) _ _ _, _, h₂, _ => .localVar (hc.bound x (by simpa [scE, scN] using h₂))
   | fl, .mk (.var (.global s)) _ _ _, h₁, _, h₃ =>
@@ -1126,11 +1132,13 @@ theorem ge_lvalue (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHL L a 
   | fl, .mk (.sizeofType ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.alignofType ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
 
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_args (hc : SCtx L a P B) : ∀ (fl : Bool) (args : Array Ast.Expr) (qs : List QualType),
     Typed.argList (ctxOf P a) args.toList qs fl = true → scArgs B args = true →
       (∀ s ∈ exprArrRefs args, s ∈ usedSyms P) → ∀ e ∈ args.toList, GE L a e
   | fl, ⟨es⟩, qs, h₁, h₂, h₃ => ge_list hc fl es qs h₁ (by simpa [scArgs] using h₂) (by simpa [exprArrRefs] using h₃)
 
+-- vol := false: generalised by c-2a-iii-2b-1
 theorem ge_list (hc : SCtx L a P B) : ∀ (fl : Bool) (es : List Ast.Expr) (qs : List QualType),
     Typed.argList (ctxOf P a) es qs fl = true → scList B es = true → (∀ s ∈ exprListRefs es, s ∈ usedSyms P) →
       ∀ e ∈ es, GE L a e

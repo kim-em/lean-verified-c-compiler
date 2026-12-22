@@ -76,7 +76,7 @@ theorem sigOf?_retAt {vo : Bool} {f : FunType} {sig : Sig} {τ : Ty} (h : sigOf?
 
 /-- The lowered result type of a function type, from its slice result
 type. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem sigOf?_ret {f : FunType} {sig : Sig} {τ : Ty} (h : sigOf? Target.x86_64_linux f = some sig)
     (hτ : Slice.QualType.slice? f.ret = some τ) : sig.ret = some (sty τ) :=
   sigOf?_retAt (vo := false) h hτ
@@ -248,7 +248,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
 
 /-- **The result type of a lowered expression** of `Typed` is the
 lowered type of its slice type (`lowR_valOkAt` at `vol := false`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (e : Ast.Expr) {n code r n'}
     (h : LowR X e n code r n') (ht : Typed.expr Y e = true) : ValOk e.ty r :=
   lowR_valOkAt (vo := false) hT e h ht
@@ -834,7 +834,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
 
 /-- **The result type of a lowered expression, with the flag**
 (`lowR_valOkTAt` at `vol := false`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (e : Ast.Expr) {n code r n'}
     (h : LowRAt X true e n code r n') (ht : Typed.expr Y e true = true) : ValOk e.ty r ∧ FltOk e.ty r :=
   lowR_valOkTAt (vo := false) hT e h ht

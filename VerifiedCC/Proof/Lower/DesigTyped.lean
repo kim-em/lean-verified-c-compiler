@@ -73,7 +73,7 @@ theorem isPtrTy_of_isPtr {vo : Bool} {e : Ast.Expr} (h : Typed.isPtr e vo = true
   · next τ hτ => rw [isPtrTy_of_slice hτ]; rfl
   · cases h
 
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem isPtrTy_of_isFnPtrE {e : Ast.Expr} (h : Typed.isFnPtrE e = true) : isPtrTy e.ty = true := by
   simp only [Typed.isFnPtrE, Option.any_eq_true] at h
   obtain ⟨σ, hσ, hf⟩ := h
@@ -159,7 +159,7 @@ theorem chainP_of_srcT {vo : Bool} {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Ex
 end
 
 /-- **`PtrAt` of a typed pointer expression.** -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem ptrAt_of_srcT {fl : Bool} {Y : Typed.Ctx} : ∀ (p : Ast.Expr), SrcTAt Y fl false p → PtrAt p
   | ⟨n, ty, _, _⟩, h => by
     cases n
@@ -216,7 +216,7 @@ theorem tyOf_composite {vo : Bool} {e : Ast.Expr} {k : Nat} (h : e.ty.ty = .comp
 
 /-- **A typed structure assignment's type is laid out** (`aggAssignOk`,
 `Slice.copyOk`, `copyTyOk_laidOut`), as `RedUB.volAgg` asks. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem srcT_assign_laidOut {fl : Bool} {Y : Typed.Ctx} {l q : Ast.Expr} {ty c lc} {k : Nat}
     (h : SrcTAt Y fl false (.mk (.assign l q) ty c lc)) (hk : l.ty.ty = .composite k) :
     LaidOut Target.x86_64_linux Y.P.composites l.ty.ty := by

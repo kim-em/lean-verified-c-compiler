@@ -16,14 +16,73 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
 ## Planned
 - c-2a-iii-2b: `NodeOK`/`GR` admit volatile scalar loads and assignments (`VolOK`) at every flag; progress through `Step.vol`/`volUB`; the `Step.vol` cases of preservation made real (Pres, Jumps, and the memory facts of the lowering invariant); the fixed sites made generic where they can be; progress at a concrete volatile load redex, with the progress invariant proved (the load progress part of the cstep test). The static facts (`Progress/Static.lean`), `src_ok`, `SInvGR.step` and `SInvAt.step` stay at `vol := false` for iii-2b-1, since `Typed` at `vol := true` admits volatile read-modify-writes that `NodeOK` does not admit yet.
 - c-2a-iii-2b-1: `GR` admits volatile read-modify-writes, with their operand shapes (`VolRMWRedex`); progress through `Step.volRMW`/`volRMWUB`; the `volRMW` cases of preservation made real (Pres, Jumps, and the memory facts of the lowering invariant); the read-modify-write progress part of the cstep test; every pin naming iii-2b-1 removed.
-- c-2a-iii-2c: fully generic preservation, and volatile load and store simulation (the `OwnAt.vload`/`vstore` heads), replacing every load/store dismissal. Includes the load simulation part of the cstep test.
+  Its pins, besides the static facts of `Progress/Static.lean` (`IHE`, `IHL`, `ge_expr`, `ge_nodeF`, `ge_node`, `ge_lvalue`, `ge_args`, `ge_list`):
+  - `Lower/SInvAtTests.lean`: 1 example.
+  - `Progress/Jumps.lean`: `SJInvAt.star`.
+  - `Progress/Pres.lean`: `src_ok`, `GoodStepAt.store`, `GoodStepAt.storeOK`, `GoodStepAt.initCtx`, `SInvGR.step`, `SInvAt.step`, `SInvAt.star`.
+- c-2a-iii-2c: fully generic preservation, and volatile load and store simulation (the `OwnAt.vload`/`vstore` heads), replacing every load/store dismissal. Includes the load simulation part of the cstep test. Its pins are the lowering invariant's and simulation's sites, whose generalisation needs the volatile lowering heads, and the progress sites that need the units typed at `vol := true` (`UnitsAt` gives `TypedAt`, at `vol := false`):
+  - `Lower/Assemble.lean`: `RelAt.reach`.
+  - `Lower/CallCatchUp.lean`: `MCalleeAt.catchUp`, `MArgsAt.catchUp`.
+  - `Lower/CallSearch.lean`: `call_argList`, `callSearch`, `exprMatch_call`.
+  - `Lower/CatchUp.lean`: `intConst_valR`, `sizeofType_valR`, `alignofType_valR`, `LowRAt.catchUp`, `LowLAt.catchUp`, `MRAt.catchUp`, `MLAt.catchUp`.
+  - `Lower/DesigAcc.lean`: `node'_builtin`, `srcT_ovf_ptr`, `node'_memcpy`, `srcT_memcpy_ptr`, `ptr_facts`, `accessed_facts`, `volAcc_redex`, `volAccAt_of`.
+  - `Lower/DesigStep.lean`: `memGrow_step`, `volDeclOK_step`, `globalTys_step`, `volSyms_step`, `stateLocals_step`.
+  - `Lower/DesigTyped.lean`: `isPtrTy_of_isFnPtrE`, `ptrAt_of_srcT`, `srcT_assign_laidOut`.
+  - `Lower/EmitFacts.lean`: `strSt_good`, `strFill_good`, `lowI_good`, `lowIs_good`, `condS_good`.
+  - `Lower/ExprAggCopy.lean`: `copy_aggSteps`, `copy_aggHeadOp`, `copy_aggHead`.
+  - `Lower/ExprCall.lean`: `CallSearchAt`, `discard_handoff`, `exprMatch_call_of`.
+  - `Lower/ExprDecomp.lean`: `DecompAt`, `DecompAt.own`, `DecompAt.ownL`, `dec_load`, `dec_oneR`, `dec_oneL`, `dec_twoG`, `DRAt`, `DLAt`, `DCAt`, `dec_toVoid`, `dec_nullPtr`, `dec_ptrToInt`, `dec_intToPtr`, `dec_convInt`, `dec_unary`, `dec_builtin`, `dec_logNot`, `dec_toBool`, `dec_arith`, `dec_cmpPtr`, `dec_cmpInt`, `dec_ptrAdd`, `dec_ptrDiff`, `dec_assign`, `dec_compound`, `ptrCompound_idx`, `ptrCompound_idx_valOk`, `dec_ptrCompound`, `dec_incDec`, `dec_ptrIncDec`, `dec_logAnd`, `dec_logOr`, `dec_condVoid`, `dec_condVal`, `dec_fltConv`, `dec_fneg`, `dec_farith`, `dec_fcmp`, `dec_fcompound`, `dec_fincDec`, `dec_comma`, `dec_call`, `dec_ovf`, `dec_copy`, `dec_assignAggOp`, `assignAgg_unfold`, `dec_assignAgg`, `call_args_typed`, `srcT_not_vload`, `srcT_not_vassign`, `tr_not_volOK`, `LowRAt.decomp`, `LowLAt.decomp`, `CalleeRAt.decomp`, `LowArgsAt.decomp`, `dec_seqd`, `dec_ptrAddTail`, `MRAt.decomp`, `MLAt.decomp`, `MCalleeAt.decomp`, `MArgsAt.decomp`, 2 examples.
+  - `Lower/ExprDone.lean`: `InvAt.cu`, `InvAt.decomp`.
+  - `Lower/ExprDoneCond.lean`: `done_cuD`, `done_discard`, `done_cond`.
+  - `Lower/ExprFacts.lean`: `ExprFactsAt`.
+  - `Lower/ExprFlt.lean`: `conv_src_ty`, `itof_src`, `head_fneg`, `head_farith`, `head_fcmp`, `head_fltConv`.
+  - `Lower/ExprInit.lean`: `done_init`.
+  - `Lower/ExprInstr.lean`: `ite_condVoid`.
+  - `Lower/ExprIte.lean`: `condVoid_ready`.
+  - `Lower/ExprMatch.lean`: `exprMatch_start`.
+  - `Lower/ExprMemcpy.lean`: `copy_start`.
+  - `Lower/ExprMid.lean`: `midStep`.
+  - `Lower/ExprMidEnter.lean`: `tr_nodeAt`, `fcomp_kinds`, `own_enter`, `exprMatch_step_all`.
+  - `Lower/ExprOverflow.lean`: `ovf_node`, `ovf_start`.
+  - `Lower/ExprOwn.lean`: `srcT_expr`, `tr_node`, `tr_nodeFl`, `head_unary`, `head_builtin`, `head_arith`, `head_convInt`, `head_ptrToInt`, `head_ptrDiff`, `head_cmpPtr`, `head_cmpInt`, `head_load`, `head_assign`, `head_intToPtr`, `head_steps`, 2 examples.
+  - `Lower/ExprOwnMore.lean`: `head_logNot`, `head_toBool`, `head_condValRight`, `head_logRight`, `own_headOK`.
+  - `Lower/ExprPtrConv.lean`: `ptrConv_conv`.
+  - `Lower/ExprRet.lean`: `fullRet_step`.
+  - `Lower/ExprStepAtTests.lean`: 1 example.
+  - `Lower/ExprStepOf.lean`: `ownL_step`, `MidEnterAt`, `exprCode_step`, `exprMatch_step_of`, `exprMatch_step`.
+  - `Lower/ExprSwitch.lean`: `done_switch`.
+  - `Lower/InitString.lean`: `stmtFacts_stmt_of_call`.
+  - `Lower/InitZero.lean`: `zeroH_of_obj`, `zrun_cstar`.
+  - `Lower/InvStep.lean`: `objPos_step`, `InvAt.cstep`, `InvAt.star`.
+  - `Lower/LinChecks.lean`: `condS_ok`, `strSt_ok`, `strFill_ok`, `lowIs_ok`.
+  - `Lower/LowRTy.lean`: `sigOf?_ret`, `lowR_valOk`, `lowR_valOkT`.
+  - `Lower/MatchTests.lean`: 5 examples.
+  - `Lower/Rel.lean`: `InvAt.volAcc`, `RelAt`, `MatchedAt`, `RelAt.step`.
+  - `Lower/RetTy.lean`: `retR_start`.
+  - `Lower/SimCall.lean`: `call_reach`.
+  - `Lower/SimCallFacts.lean`: `call_typed`.
+  - `Lower/SimEnv.lean`: `funBlocks_step`, `InvAt.step`, `envIdle_step`, `envStep_step`, `exit_step`, `abort_step`, `extRet_step`, `callIn_step`, `wait_step`.
+  - `Lower/SimRet.lean`: `retInternal_step`, `retOut_step`, `ret_step`.
+  - `Lower/SimStmtCtl.lean`: `StmtIHAt`, `StmtIHAt.via`, `null_run`.
+  - `Lower/SimStmtExpr.lean`: `CallHAt`, `expr_dispatch`, `start_stay`, `expr_run`, `ite_run`, `retSome_run`, `switch_run`, `while_run`, `forTest_run`, `null_ahead`.
+  - `Lower/SimStmtGoto.lean`: `goto_run`.
+  - `Lower/SimStmtInit.lean`: `init_run`, `initNil_init`, `initStore_init`.
+  - `Lower/SimStmtMain.lean`: `ZeroSubHAt`, `ZeroAggHAt`, `ZeroRunHAt`, `StrHAt`, `StmtIHAt.via_any`, `init_case`, `init_any_run`, `stmtExpr_run`, `not_typed_of`, `stmtFacts_stmt`.
+  - `Lower/SimVoid.lean`: `condVoid_kids`, `condVoid_branch`, `commaVoid_right`.
+  - `Lower/StepParts.lean`: `HeadStepsAt`, `ptrAdd_idx`, `ptrAdd_idx_valOk`, `conv_kid`, `fltConv_valOk`, `StepPartsAt`, `MidStepAt`.
+  - `Lower/StepPartsProof.lean`: `done_forStep`, `done_step`.
+  - `Lower/StmtAt.lean`: `stmtAt_reach`, `msAt_reach`.
+  - `Lower/StmtAtTests.lean`: 6 examples.
+  - `Lower/TInvTests.lean`: 2 examples.
+  - `Progress/Goto.lean`: `body_good`, `goto_kept`.
+  - `Progress/Pres.lean`: `enter_fun`, `enter_funVa`.
 - c-2a-iii-2d: a volatile scalar automatic initialisation lowers to `vstore`; volatile parameters get their entry writes. A `const volatile` initialisation is refused.
 - c-2a-iii-3: volatile read-modify-write lowering simulation. Includes the read-modify-write simulation part of the cstep test.
 - c-2b-ii: `Main.volsCovered` proved for volatile globals rather than from `global_noVol`.
 - c-2c: set `vol := true` in `Typed.check` and admit volatile objects in `Slice.checkLocal` and the global gate, for volatile integer and pointer-object scalars and arrays of them. This one is TRUSTED.
 
 ## D1
-No proof dismisses a volatile load, store or read-modify-write site by `vol := false` typing, and no "no volatile read-modify-write" premise is ever added, not even a temporary one. A site that cannot be generalised yet is pinned at `vol := false`, with a comment naming the slice that removes the pin: `-- vol := false: generalised by c-2a-iii-2 M3`, `c-2a-iii-2b-1` or `c-2a-iii-2c`.
+No proof dismisses a volatile load, store or read-modify-write site by `vol := false` typing, and no "no volatile read-modify-write" premise is ever added, not even a temporary one. A site that cannot be generalised yet is pinned at `vol := false`, with a comment naming the slice that removes the pin: `-- vol := false: generalised by c-2a-iii-2b-1` or `c-2a-iii-2c`. iii-2b removed every `c-2a-iii-2 M3` pin, generalising the site or renaming it to the slice that can. The names of the instances at `vol := false` (`SInv`, `GoodS`, `TInv`, `Inv` and the like) are not pins: the top-level statements use them, and stay at `vol := false` until c-2c.
 
 ## Before c-2c sets `vol := true`
 1. No site is fixed at the flag off: `git grep -n 'generalised by c-2a-iii-' -- '*.lean'` finds nothing.

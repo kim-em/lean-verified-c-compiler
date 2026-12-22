@@ -257,7 +257,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
     cases vo <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsVoidPtr, hv, VerifiedCC.C.fromVoidPtr, Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, hsV, identityPtrCast_none hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
 
 /-- The operands of a typed `void` `?:` are typed `void` expressions. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem condVoid_kids {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y fl false (.mk (.cond c a b) ty cc l))
     (hv : ty.ty = .void) :
     Typed.expr Y a fl = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl = true ∧ b.ty.ty = .void := by
@@ -286,7 +286,7 @@ theorem condVoid_kids {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y 
 
 /-- **The premise of `MRAt.condVoidRight`**: the chosen operand of a typed
 `void` `?:` has no lowered result. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem condVoid_branch {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a b ty cc l}
     (h : SrcTAt Y fl false (.mk (.cond c a b) ty cc l)) (hv : ty.ty = .void) (br : Bool) {n code r n'}
     (hl : LowRAt X fl (if br then a else b) n code r n') : r = none := by
@@ -297,7 +297,7 @@ theorem condVoid_branch {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a b ty cc l}
 
 /-- The right operand of a typed `void` comma is a typed `void`
 expression, so it has no lowered result. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem commaVoid_right {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {a b ty cc l}
     (h : SrcTAt Y fl false (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
     r = none := by

@@ -27,7 +27,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
 /-- The statement step lemmas, for the C states of measure below `n`. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 def StmtIHAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (n : Nat) : Prop :=
   ∀ {log i S K a' stk' m' s k a stk m l t'}, CMeas (.stmt s k a stk m) < n →
     MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl false ps (.stmt s k a stk m) →
@@ -38,7 +38,7 @@ abbrev StmtIH := StmtIHAt false
 
 /-- C's silent step to a statement state of smaller measure that matches
 the same target state. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem StmtIHAt.via {n : Nat} (IH : StmtIHAt fl EM ps us E n) (hS : SettingAt fl ps us) {log i S K a' stk' m' s₀ s k a stk m l t'}
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
     (hms : MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : InvAt fl false ps s₀)
@@ -85,7 +85,7 @@ theorem Inv.goodK {s k a stk m} (hinv : Inv ps (.stmt s k a stk m)) :
 theorem goodK_seq {vo : Bool} {P a B rest k} (h : Progress.GoodKAt fl vo P a B (.seq rest k)) : Progress.GoodKAt fl vo P a B k := h.2
 
 /-- **The end of a statement**, related by `StRAt.run`. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem null_run (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
     {i S K a' stk' m' k a stk m log l t' P X L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)

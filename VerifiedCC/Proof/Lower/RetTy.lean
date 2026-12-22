@@ -35,7 +35,7 @@ function's result type. Without the floats slice,
 `Typed` asks the result's slice type to be the function's; with it, the
 result's slice and floating types (`sameVal`), so the lowered result is
 the scalar or floating type of the function's result (`lowR_valOkT`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.Act} {a' : Lc.Act} {X : SCtx}
     {fl : Bool} {e : Ast.Expr} {k : C.Cont} {stk : List C.Frame} {m : C.Mem} {n : Nat} {code : List St}
     {r : Option AExpr} {n₁ : Nat} (hA : ActRAt fl ps us P a a')

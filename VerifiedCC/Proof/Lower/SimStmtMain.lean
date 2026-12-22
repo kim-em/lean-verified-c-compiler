@@ -28,7 +28,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **The start of a zero initialisation**: C zero-initialises the
 subobject (`C.Step.initZero`); for the lowered code of the step and its
 run see `OffR`, `ZeroL` and `ZeroRunS`. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 def ZeroSubHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P s b ty path rest k a stk m m' off sty kk es co base n n₁ cs n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
@@ -45,7 +45,7 @@ abbrev ZeroSubH := ZeroSubHAt false
 /-- **The start of the initialisation of a structure or union**: C
 zeroes the whole object (`C.Step.initAgg`), and the lowered zeroing of it
 (`C.initPre`) runs to C's memory (`ZeroRunS`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 def ZeroAggHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P s b x lv steps k a stk m m' kk es co base n n₁ cs n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
@@ -63,7 +63,7 @@ abbrev ZeroAggH := ZeroAggHAt false
 lowered as one loop (`LowIs.zrun`): C zero-initialises each subobject of
 the run (`C.Step.initZero`, one step each), and the lowered loop runs to
 C's memory (`ZeroRunS`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 def ZeroRunHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
     {P s b ty path zs rest k a stk m m' off sty kk es K co base n n₁ cs n₂},
@@ -82,7 +82,7 @@ abbrev ZeroRunH := ZeroRunHAt false
 /-- **The start of a string step** (the strings slice): C initialises the
 array from the literal's units (`C.Step.initString`); for the lowered
 code of the step and its run see `StrSt`, `StrFill` and `ZeroRunS`. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 def StrHAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
     {P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂},
@@ -150,7 +150,7 @@ theorem Reach.prepend_plus {EM : EMatch} {i i' : Nat} {log : List C.Event} {s₀
 
 /-- C's silent step to a statement state of smaller measure that matches
 the target state with any index. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem StmtIHAt.via_any {EM : EMatch} {n : Nat} (IH : StmtIHAt fl EM ps us E n) (hS : SettingAt fl ps us)
     {log i i' S K a' stk' m' s₀ s k a stk m l t'}
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
@@ -168,7 +168,7 @@ theorem StmtIH.via_any {EM : EMatch} {n : Nat} (IH : StmtIH EM ps us E n) (hS : 
 
 /-- The remaining initialisation steps, in the slot whose instance is the
 object's block. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem init_case (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) (hZ : ZeroHAt fl ps us E)
     {n : Nat} (IH : StmtIHAt fl (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty steps k a stk m l t' P X s n₀ sts n₁ L B}
@@ -209,7 +209,7 @@ theorem init_case (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHA
 
 /-- **The declaration of an initialised object**, a structure or union
 or not (`C.Step.initAgg`, `C.Step.initS`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem init_any_run {EM : EMatch} (hS : SettingAt fl ps us) (hZ : ZeroHAt fl ps us E) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
     {log i S K a' stk' m' x steps k a stk m l t' P X n₀ s lv sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
@@ -258,7 +258,7 @@ theorem init_any_run {EM : EMatch} (hS : SettingAt fl ps us) (hZ : ZeroHAt fl ps
 (`Frontend.Stmt.voidStmtExpr?`), lowered as its statements: C starts it
 silently, with no change of memory (`sePre_run`), to its statements
 before its frame, at the same target state; or goes wrong on the way. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem stmtExpr_run {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
     {log i S K a' stk' m' e k a stk m l t' P X body n₀ sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
@@ -281,7 +281,7 @@ theorem stmtExpr_run {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : Stm
     · rw [hc, flatS_seqList]; simp [flatS]
   · exact .inl ⟨s₂, by simpa using h₀.trans h₂, hb⟩
 
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem not_typed_of {s k a stk m} (hinv : InvAt fl false ps (.stmt s k a stk m)) (hs : ∀ Y ret, Frontend.Typed.stmt Y ret s fl = false) :
     False := by
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
@@ -340,7 +340,7 @@ theorem stmt_reach (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallH
 and of the start of a zero initialisation (`ZeroHAt`):
 `stmtFacts_stmt_of_call` (InitString.lean) supplies the second, and
 `stmtAt_reach` (StmtAt.lean) the first, by `call_reach`. -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem stmtFacts_stmt (F : ExprFactsAt fl) (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E)
     (hZ : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, ZeroHAt fl ps us E) :
     ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},

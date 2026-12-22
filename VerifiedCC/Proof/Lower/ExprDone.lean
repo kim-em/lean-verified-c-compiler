@@ -41,7 +41,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 lowered code has run: by `MRAt.catchUp`, or, for the postlude of a
 statement expression at statement position, by `sePost_cu` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem InvAt.cu {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
     (hinv : InvAt fl false ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
@@ -85,7 +85,7 @@ theorem InvAt.gr_exprT {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps]
 mid-evaluation: by `MRAt.decomp`, or, for the postlude of a statement
 expression at statement position, by `sePost_decomp` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
--- vol := false: generalised by c-2a-iii-2 M3
+-- vol := false: generalised by c-2a-iii-2c
 theorem InvAt.decomp {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
     (hinv : InvAt fl false ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
