@@ -109,10 +109,11 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
 
 /-- **The start of `__builtin_memcpy`**: C catches up on the operands,
 then the `copy`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem copy_start {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
     {v : Int} (henv : NodeEnv X G L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) m)
     (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) (hv : Frontend.Slice.memcpyLen? k = some v)
+    (ht : TRAt Y fl false (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) (hv : Frontend.Slice.memcpyLen? k = some v)
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
       (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])) [] (some ⟨.ptr, pd⟩) n₁ := by

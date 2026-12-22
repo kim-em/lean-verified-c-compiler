@@ -119,11 +119,13 @@ theorem _root_.VerifiedCC.C.Mem.MemEq.freeAll {mC mL : C.Mem} (hm : MemEq mC mL)
     rw [freeAll_ext]
   exact ⟨h₁, by rw [h₁]; exact memEq_withExt _ _⟩
 
-theorem ret_objPos {v k a stk} {m : C.Mem} (hinv : InvAt fl ps (.ret v k a stk m)) : ObjPos m := hinv.2 m rfl
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem ret_objPos {v k a stk} {m : C.Mem} (hinv : InvAt fl false ps (.ret v k a stk m)) : ObjPos m := hinv.2 m rfl
 
 /-- A suspended frame of the progress invariant has its call hole. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem internal_hole {L : C.Linked} {m : C.Mem} {cur e c k a stk}
-    (h : Progress.MemOKAt fl L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
+    (h : Progress.MemOKAt fl false L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
   exact hole_plug e (by omega)
@@ -131,10 +133,11 @@ theorem internal_hole {L : C.Linked} {m : C.Mem} {cur e c k a stk}
 /-! ### The steps -/
 
 /-- **Returning into a caller of the units.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem retInternal_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesInt EM)
     {i v k a stk m K a' dst K' a'' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m))
-    (hinv : InvAt fl ps (.ret v k a stk m)) :
+    (hinv : InvAt fl false ps (.ret v k a stk m)) :
     MatchedAt EM ps us fl E log (.ret v k a stk m) none (.stmt .skip K' (a''.setDst dst v) stk' (m'.freeAll K.scopes)) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
@@ -163,8 +166,9 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     cases v <;> simp_all [C.Passable, C.Val.Indet]
 
 /-- **Returning to the environment.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ sn}
-    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
     (hsn : m₃.SnapOK sn) :
@@ -188,8 +192,9 @@ theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR
 
 /-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
 cannot either, and goes wrong. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem retOutUB_step (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
-    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hno : ¬ ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) :
     MatchedAt EM ps us fl E log (.ret v k a stk m) none .wrong := by
@@ -206,9 +211,10 @@ theorem retOutUB_step (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
 
 /-- **Returns.** Every step of a matching returning `Lc` state is
 matched. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem ret_step (hU : Progress.UnitsAt fl (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
     {i v k a stk m K a' stk' m' l t'}
-    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl false ps (.ret v k a stk m))
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') : MatchedAt EM ps us fl E log (.ret v k a stk m) l t' := by
   cases h with
   | retInternal _ => exact retInternal_step hU hV hres hms hinv

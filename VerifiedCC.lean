@@ -228,6 +228,7 @@ import VerifiedCC.Proof.WellTyped.Scoped
 import VerifiedCC.Proof.WellTyped.VmSlice
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
+import VerifiedCC.Proof.Lower.SliceV
 import VerifiedCC.Proof.Lower.RvalueAt
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total
@@ -559,6 +560,7 @@ import VerifiedCC.C.SemTestsCommon
 import VerifiedCC.C.SemTestsCommonAgree
 import VerifiedCC.C.ObjDefs
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
+import VerifiedCC.C.SemTestsLinkImages
 import VerifiedCC.C.VisErase
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
