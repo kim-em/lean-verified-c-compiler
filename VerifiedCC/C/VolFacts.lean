@@ -69,7 +69,7 @@ theorem sub_noVol {O : ObjType} (hO : O.comps = cs) (hOt : O.type = t) {n p o t'
     have hmv := hG'.2 mb hmem
     exact ⟨hmv, by simp [Quals.union, hasVolatile_quals hmv, hq],
       fun c' hc' => hG'.1 c' (List.mem_flatMap.2 ⟨mb, hmem, hc'⟩)⟩
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih | trailElem _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih | trailElem _ _ _ _ _ ih =>
     obtain ⟨hh, hq, hc⟩ := ih
     obtain ⟨-, he⟩ := hasVolatile_array hh
     exact ⟨he, by simp [Quals.union, hasVolatile_quals he, hq], fun c hc' => hc c (by simpa [topComps] using hc')⟩
@@ -141,7 +141,7 @@ theorem flat_sub (hO : O.type = .mk (.composite c) qs w) (hd : O.comps[c]? = som
       rw [hd] at hd'; cases hd'
       exact .inr ⟨i, mb, hm, by omega, rfl, by rw [hO]⟩
     · exact absurd (congrArg QualType.ty ht).symm ((hflat mb' (Array.mem_of_getElem? hm')).2.1 c')
-  | elem hs _ _ ih | famElem hs _ _ _ ih | famElemIn _ _ _ hs _ _ _ _ ih | trailElem hs _ _ _ _ ih =>
+  | elem hs _ _ _ ih | famElem hs _ _ _ ih | famElemIn _ _ _ hs _ _ _ _ ih | trailElem hs _ _ _ _ ih =>
     rcases ih with ⟨-, ht, -⟩ | ⟨i', mb', hm', -, ht, -⟩
     · rw [hO] at ht; cases ht
     · exact absurd (congrArg QualType.ty ht).symm ((hflat mb' (Array.mem_of_getElem? hm')).2.2 _ _)

@@ -4065,7 +4065,9 @@ Deferred:
 
 Precondition before any PR makes a non-`whole` `PtrSub` reachable (the
 switch-on PRs of S2a, P5 and P6; coordinator, 22 Dec): every verdict on
-`Ptr` values must be shown to depend on locations only, and every rule
+`Ptr` values must be shown to depend on locations only (with every other
+input, placement, liveness and the memory state, fixed, a change to the
+`PtrSub` alone changes no verdict), and every rule
 that moves a sub must be shown to carry, clear or reconcile it as
 intended. The location-only verdicts are `==` and `!=` (`Mem.PtrEq`,
 `Mem.observe`), relational comparison, pointer-to-integer conversion,
@@ -4083,7 +4085,9 @@ dispatches `Decode.ptrWhole`, `Decode.fnWhole`, `Decode.ptrInts` and
 `Decode.fnInts`, the function pointer's integer-byte route), and the
 reload of section 3.6, which reconciles it. The rules that bring pointers in
 from outside are part of it: the foreign startup fragments (`EnvBytes`,
-which asks for `PtrSub.whole`), the initialiser relocations, `argv`,
+which asks for `PtrSub.whole`, and `InitMem.fragsWhole`, which asks it
+of every slot of a function's block and of an environment object past
+its end: `Mem.envView` keeps them, so an `asm` contract sees them), the initialiser relocations, `argv`,
 and the ABI inputs through `Mem.IntToPtr` and `Mem.IntToFunPtr` each
 supply only `.whole` subs. In P1 every
 reachable sub is `.whole`, so `Ptr`'s equality is equality of locations

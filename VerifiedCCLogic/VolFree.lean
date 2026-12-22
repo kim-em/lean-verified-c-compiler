@@ -139,7 +139,7 @@ theorem sub_volFree (hO : objVolFree O = true) {n p o t q} (h : Sub .empty O n p
     obtain ⟨hmb, hr⟩ := member_of_compNoVol hf hd hm (.inr ‹_›)
     refine ⟨hmb, ?_, hr⟩
     simp only [Quals.union, qtNoVol_quals hmb, hq, Bool.or_self]
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     obtain ⟨he, hq, hr⟩ := ih
     simp only [qtNoVol, Bool.and_eq_true] at he
     refine ⟨he.2, ?_, hr⟩

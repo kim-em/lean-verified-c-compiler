@@ -27,7 +27,8 @@ constructors that compute them are in `C/PtrSub.lean`. Every `.blk`
 and `.amb` pointer the semantics makes has `PtrSub.whole` (an `.addr`
 has no sub), for two reasons: no rule calls those constructors yet,
 and every pointer that enters from outside is whole (a foreign startup
-fragment, `EnvBytes`; an initialiser's relocation; `argv`; a pointer
+fragment, `EnvBytes`, and any other startup slot a contract sees,
+`InitMem.fragsWhole`; an initialiser's relocation; `argv`; a pointer
 from integer bytes or an ABI value, `Mem.IntToPtr`,
 `Mem.IntToFunPtr`). The sub is still part of a pointer's structural
 equality, so `Mem.wholePtr`, `Mem.WordReach` and `heldBytes`

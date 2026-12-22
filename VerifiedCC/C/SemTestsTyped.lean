@@ -163,14 +163,15 @@ theorem typedSize_enum :
 
 /-! ### Subobjects -/
 
-/-- `p.b[1]` of `struct P` is at offset 8, a `const int` that is `const`. -/
+/-- `p.b` of `struct P` is at offset 4. -/
 theorem sub_p_b : Sub .empty OP 12 [.member 0 1] 4 pB.type {} :=
   Sub.member (O := OP) (n := 12) (p := []) (o := 0) (c := 0) (qc := {}) (w := none) (q := {}) (d := pComp)
     (i := 1) (mb := pB) Sub.self rfl rfl rfl
 
+/-- `p.b[1]` of `struct P` is at offset 8, a `const int` that is `const`. -/
 theorem sub_p_b1 : Sub .empty OP 12 [.member 0 1, .element 1] 8 cIntTy { const := true } :=
   Sub.elem (O := OP) (n := 12) (p := [.member 0 1]) (o := 4) (e := cIntTy) (k := 2) (qa := {}) (w := none)
-    (q := {}) (i := 1) (sz := 4) sub_p_b (by decide) (by decide +kernel)
+    (q := {}) (i := 1) (sz := 4) sub_p_b (by decide) (by decide +kernel) nofun
 
 /-- A member of a `const struct P` is `const` (C17 6.5.2.3p3). -/
 theorem sub_cp_a : Sub .empty (obj (.mk (.composite 0) { const := true } none)) 12 [.member 0 0] 0 intTy
@@ -185,7 +186,7 @@ theorem sub_varr1 : Sub .empty (obj (.mk (.array intTy (.fixed 2)) { volatile :=
     { volatile := true } :=
   Sub.elem (O := obj (.mk (.array intTy (.fixed 2)) { volatile := true } none)) (n := 8) (p := []) (o := 0)
     (e := intTy) (k := 2) (qa := { volatile := true }) (w := none) (q := { volatile := true }) (i := 1) (sz := 4)
-    Sub.self (by decide) (by decide +kernel)
+    Sub.self (by decide) (by decide +kernel) nofun
 
 /-- The initialisation rules' `subobject` finds `p.b[1]` at offset 8, and
 so it is a `Sub` subobject there. -/
@@ -264,7 +265,7 @@ theorem f10_fam_bound :
         · exact .inr (.inl ⟨rfl, rfl, rfl⟩)
         · exact .inr (.inr (.inl ⟨rfl, rfl, rfl⟩))
       all_goals cases ht
-    | elem _ _ _ ih =>
+    | elem _ _ _ _ ih =>
       rcases ih with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ <;> cases ht
     | @famElem p o e qa w q i sz _ hs hfit _ ih =>
       rcases ih with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨rfl, rfl, ht⟩ | ⟨-, -, ht⟩
@@ -336,7 +337,7 @@ def cdTy : QualType := .mk (.complex .double) {} none
 theorem sub_cd1 :
     Sub .empty (obj (.mk (.array cdTy (.fixed 2)) {} none)) 32 [.element 1] 16 cdTy {} :=
   Sub.elem (O := obj (.mk (.array cdTy (.fixed 2)) {} none)) (n := 32) (p := []) (o := 0) (e := cdTy) (k := 2)
-    (qa := {}) (w := none) (q := {}) (i := 1) (sz := 16) Sub.self (by decide) typedSize_cdouble
+    (qa := {}) (w := none) (q := {}) (i := 1) (sz := 16) Sub.self (by decide) typedSize_cdouble nofun
 
 /-! ### The attributes of a scalar object -/
 
@@ -348,7 +349,7 @@ theorem sub_scalar {O : ObjType} {n p o t q} (hc : ∀ c, O.type.ty ≠ .composi
   | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact ⟨rfl, rfl, rfl, rfl⟩
   | member _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (hc _)
-  | elem _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
+  | elem _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
   | famElem _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
   | famElemIn _ _ _ _ _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
 
@@ -454,7 +455,7 @@ theorem union_v_not_const : ¬ ConstAt .empty OV 4 0 0 ∧ ¬ ConstAt .empty OV 
 theorem p_b0_leaf : Leaf .empty OP 12 4 0 [.member 0 1, .element 0] 4 cIntTy { const := true } :=
   Leaf.scalar (O := OP) (n := 12) (j := 4) (k := 0) (s := 4)
     (Sub.elem (O := OP) (n := 12) (p := [.member 0 1]) (o := 4) (e := cIntTy) (k := 2) (qa := {}) (w := none)
-      (q := {}) (i := 0) (sz := 4) sub_p_b (by decide) (by decide +kernel))
+      (q := {}) (i := 0) (sz := 4) sub_p_b (by decide) (by decide +kernel) nofun)
     (by intro c h; cases h) (by intro e l h; cases h) (by decide +kernel) (by decide) (by decide) (by decide)
 
 /-- Byte 0 of `struct P`, in `p.a`, is not `const`. -/
@@ -687,7 +688,7 @@ theorem sub_u2 {p o t q} (h : Sub .empty OU2 4 p o t q) :
       · exact .inr ⟨rfl, rfl, rfl, rfl⟩
       · simp [u2Z] at hb
     · cases ht
-  | elem hs _ _ ih =>
+  | elem hs _ _ _ ih =>
     rcases ih with ⟨-, -, ht, -⟩ | ⟨-, -, ht, -⟩ <;> cases ht
   | famElem hs _ _ _ ih =>
     rcases ih with ⟨-, -, ht, -⟩ | ⟨-, -, ht, -⟩ <;> cases ht
@@ -758,7 +759,7 @@ theorem sub_w {p o t q} (h : Sub .empty OWu 16 p o t q) :
       · exact .inr (.inr (.inr (.inr (.inl ⟨rfl, rfl, rfl⟩))))
       · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)))))
     all_goals cases ht
-  | elem _ _ _ ih =>
+  | elem _ _ _ _ ih =>
     rcases ih with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ |
       ⟨_, -, -, -, ht⟩ <;> cases ht
   | famElem _ _ _ hl ih =>
@@ -893,7 +894,7 @@ theorem sub_cv0 {p o t q} (h : Sub .empty OCV0 1 p o t q) : t = OCV0.type ∨ t 
   | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact .inl rfl
   | member _ _ _ _ ih => rcases ih with h | h <;> simp [OCV0, obj, cv0Row] at h
-  | elem _ hi _ ih =>
+  | elem _ hi _ _ ih =>
     rcases ih with h | h <;> simp only [OCV0, obj, cv0Row] at h <;> cases h
     · exact .inr rfl
     · exact absurd hi (Nat.not_lt_zero _)

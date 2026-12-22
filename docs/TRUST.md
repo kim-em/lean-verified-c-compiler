@@ -47,7 +47,8 @@ metadata in `C/PtrSub.lean`: `PCtx`, `Des.resolve`, `Des.boundOf`,
 `PtrSub.conv` and `PtrSub.reload`, docs/design/SUBOBJECT-PTR.md,
 sections 2.1 and 3; every block and ambiguous pointer the semantics
 makes has `PtrSub.whole` (an address has no sub) because no rule calls them yet and the startup and ABI
-inputs, `EnvBytes`, `Mem.IntToPtr` and `Mem.IntToFunPtr`, supply only
+inputs, `EnvBytes`, `InitMem.fragsWhole` (the startup slots an `asm`
+contract sees), `Mem.IntToPtr` and `Mem.IntToFunPtr`, supply only
 whole pointers), the milestone-2 spike's memory and language
 (`Spike/Mem.lean` and `Spike/Lang.lean`, whose `Event` and `Access` are
 the events of the milestone-2 machine, `Machine.lean`'s `lts`, and of

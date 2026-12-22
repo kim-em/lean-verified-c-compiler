@@ -263,7 +263,7 @@ theorem sub_wb {n p o t q} (h : Sub .empty OWB n p o t q) :
     · cases ht
     · cases ht
     · cases ht
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     rcases ih with ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ <;> cases ht
 
 /-- **Every bit of byte 8 of a `struct WB`, `v.gp_offset`'s first, is

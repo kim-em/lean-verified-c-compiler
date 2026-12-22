@@ -148,7 +148,7 @@ private theorem sub_constFree (hO : objConstFree O = true) {n p o t q} (h : Sub 
     obtain ⟨hmb, hr⟩ := member_of_compNoConst hf hd hm
     refine ⟨hmb, ?_, hr⟩
     simp only [Quals.union, qtNoConst_quals hmb, hq, Bool.or_self]
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     obtain ⟨he, hq, hr⟩ := ih
     simp only [qtNoConst, Bool.and_eq_true] at he
     refine ⟨he.2, ?_, hr⟩

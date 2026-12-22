@@ -73,7 +73,7 @@ theorem mem_level {O : ObjType} {n : Nat} {p : List SubobjectStep} {o : Nat} {t 
     simp only [children, hd, List.mem_filterMap]
     refine ⟨mb, Array.mem_toList_iff.2 (Array.mem_of_getElem? hm), ?_⟩
     simp [hbf]
-  | @elem p o e k qa w q i sz _ hi hsz ih =>
+  | @elem p o e k qa w q i sz _ hi hsz _ ih =>
     simp only [List.length_append, List.length_singleton, level, List.mem_flatMap]
     refine ⟨_, ih, ?_⟩
     simp only [children, hsz, List.mem_map, List.mem_range]
@@ -295,7 +295,7 @@ theorem sub_of_plevel {O : ObjType} {n : Nat} :
         · rename_i sz hsz
           simp only [List.mem_map, List.mem_range] at hit
           obtain ⟨i, hi, rfl⟩ := hit
-          exact Sub.elem hs hi hsz
+          exact Sub.elem hs hi hsz nofun
         · cases hit
       | _ => simp [pchildren] at hit
     | _ => simp [pchildren] at hit
@@ -527,7 +527,7 @@ private theorem sub_volFree {O : ObjType} (hO : volFreeO O = true) {n p o t q} (
     obtain ⟨hmb, hr⟩ := member_of_noVolIn hf hd hm
     refine ⟨hmb, ?_, hr⟩
     simp only [Quals.union, quals_of_noVolDeep hmb, hq, Bool.or_self]
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     obtain ⟨he, hq, hr⟩ := ih
     simp only [noVolDeep, Bool.and_eq_true] at he
     refine ⟨he.2, ?_, hr⟩

@@ -69,7 +69,7 @@ theorem sub_of_subobject {O : ObjType} {n : Nat} :
         · rename_i sz o' t' hsz hr
           simp only [Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
-          have he := Sub.elem hs hi (typedSize_of_objSize _ hsz)
+          have he := Sub.elem hs hi (typedSize_of_objSize _ hsz) nofun
           obtain ⟨q, hq⟩ := sub_of_subobject rest he hr
           refine ⟨q, ?_⟩
           simpa [List.append_assoc, Nat.add_assoc] using hq
@@ -167,7 +167,7 @@ theorem sub_of_bfSubobject {O : ObjType} {n : Nat} :
         · rename_i sz o' bf' hsz hr
           simp only [Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
-          have he := Sub.elem hs hi.1 (typedSize_of_objSize _ hsz)
+          have he := Sub.elem hs hi.1 (typedSize_of_objSize _ hsz) nofun
           obtain ⟨p', c, i', qc, w', q, d, mb, hp, hsub, hd, hmb, hbf⟩ := sub_of_bfSubobject rest he hr
           refine ⟨p', c, i', qc, w', q, d, mb, by simpa [List.append_assoc] using hp, ?_, hd, hmb, hbf⟩
           simpa [Nat.add_assoc] using hsub

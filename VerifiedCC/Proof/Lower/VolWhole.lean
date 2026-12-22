@@ -146,7 +146,7 @@ theorem sub_volatile {O : ObjType} {n : Nat} (hv : hasVolatile O.type = true) {p
     rcases ih with h | ⟨⟨e, l, he⟩, -⟩
     · exact .inl (by simp [Quals.union, h])
     · cases he
-  | @elem p o e k qa w q i sz hs _ _ ih | @famElem p o e qa w q i sz hs _ _ _ ih
+  | @elem p o e k qa w q i sz hs _ _ _ ih | @famElem p o e qa w q i sz hs _ _ _ ih
   | @famElemIn p o e qa w q i sz p' c j o' qc w' q' d _ _ _ hs _ _ _ _ ih =>
     rcases ih with h | ⟨-, hca⟩
     · exact .inl (by simp [Quals.union, h])
@@ -315,7 +315,7 @@ theorem hasLeaf_of_compat_volScope {O : ObjType} {n : Nat} {R : Nat → Nat → 
             have hhi : j - o < (j - o) / sz * sz + sz := by
               have := Nat.lt_div_mul_add (a := j - o) hpos; omega
             exact hasLeaf_of_compat_volScope f (a := ⟨tea, qea, wea⟩) (b := ⟨teb, qeb, web⟩) h hce
-              (Sub.elem hs hi hsz'') hsz'' j k (by omega) (by omega) hk
+              (Sub.elem hs hi hsz'' nofun) hsz'' j k (by omega) (by omega) hk
           | _ => simp [ObjType.size, typedSize, layoutSize, scalarSize] at hsz
         | _ => simp [tyCompatIn] at hc
       | _ => simp [Compile.volScopeB] at h

@@ -400,7 +400,9 @@ first part of slice S2a every block and ambiguous pointer the semantics
 makes has `PtrSub.whole`, on two conditions: no rule calls those
 functions, so no rule constructs a sub, and every pointer that enters
 from outside is whole, the environment's startup fragments (`EnvBytes`
-asks for `PtrSub.whole`), an initialiser's relocations, `argv`, and a
+asks for `PtrSub.whole`, and `InitMem.fragsWhole` for every slot of a
+function's block and of an environment object past its end, which an
+`asm` contract sees through `Mem.envView`), an initialiser's relocations, `argv`, and a
 pointer from integer bytes or an ABI value (`Mem.IntToPtr`,
 `Mem.IntToFunPtr`). The existing rules only propagate a sub (arithmetic
 and normalisation keep it, or give `.whole`, as on an ambiguous

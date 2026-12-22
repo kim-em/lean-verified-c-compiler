@@ -107,7 +107,7 @@ private theorem sub_constFree (hO : O.constFree = true) {n p o t q} (h : Sub .em
     obtain ⟨hmb, hr⟩ := member_of_noConstIn hf hd hm
     refine ⟨hmb, ?_, hr⟩
     simp only [Quals.union, QualType.quals_of_noConstDeep hmb, hq, Bool.or_self]
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     obtain ⟨he, hq, hr⟩ := ih
     simp only [QualType.noConstDeep, Bool.and_eq_true] at he
     refine ⟨he.2, ?_, hr⟩
@@ -177,7 +177,7 @@ theorem sub_of_scalar (hc : ∀ c, O.type.ty ≠ .composite c) (ha : ∀ e l, O.
   | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact ⟨rfl, rfl, rfl, rfl⟩
   | member _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (hc _)
-  | elem _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
+  | elem _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
   | famElem _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
   | famElemIn _ _ _ _ _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
 
@@ -212,7 +212,7 @@ theorem sub_of_array1 (hO : O.type = .mk (.array e (.fixed m)) qa w) (hc : ∀ c
     rcases ih with ⟨ht, -⟩ | ⟨ht, -⟩
     · rw [hO] at ht; cases ht
     · exact absurd (congrArg QualType.ty ht).symm (hc _)
-  | elem _ _ _ ih =>
+  | elem _ _ _ _ ih =>
     rcases ih with ⟨ht, hq⟩ | ⟨ht, -⟩
     · rw [hO] at ht hq; cases ht; exact .inr ⟨rfl, by rw [hq]; rfl⟩
     · exact absurd (congrArg QualType.ty ht).symm (ha _ _)
@@ -234,7 +234,7 @@ theorem constAt_array1 (hO : O.type = .mk (.array e (.fixed m)) qa w) (hc : ∀ 
   have h0 : Sub .empty O n [] 0 (.mk (.array e (.fixed m)) qa w) qa := by
     have := @Sub.self .empty O n; rw [hO] at this; exact this
   have hi : j / sz < m := (Nat.div_lt_iff_lt_mul hsz).2 hj
-  refine ⟨⟨_, _, _, _, Leaf.scalar (Sub.elem h0 hi hs) hc ha hs (by simpa using Nat.div_mul_le_self j sz)
+  refine ⟨⟨_, _, _, _, Leaf.scalar (Sub.elem h0 hi hs nofun) hc ha hs (by simpa using Nat.div_mul_le_self j sz)
     (by simpa using Nat.lt_div_mul_add (a := j) hsz) hk⟩, ?_⟩
   have hu : (e.quals.union qa).const = true := by simp [Quals.union, hq]
   intro p o t q h
@@ -276,7 +276,7 @@ theorem sub_of_array2 (hO : O.type = .mk (.array r (.fixed m)) qa w) (hr : r = .
     · rw [hO] at ht; cases ht
     · rw [hr] at ht; cases ht
     · exact absurd (congrArg QualType.ty ht).symm (hc _)
-  | elem _ _ _ ih =>
+  | elem _ _ _ _ ih =>
     rcases ih with ⟨ht, hq⟩ | ⟨ht, hq⟩ | ⟨ht, -⟩
     · rw [hO] at ht hq; cases ht; exact .inr (.inl ⟨rfl, by rw [hq]; rfl⟩)
     · rw [hr] at ht; cases ht; exact .inr (.inr ⟨rfl, by rw [hq]⟩)
@@ -299,11 +299,11 @@ theorem constAt_array2 (hO : O.type = .mk (.array r (.fixed m)) qa w) (hr : r = 
   have h0 : Sub .empty O n [] 0 (.mk (.array r (.fixed m)) qa w) qa := by
     have := @Sub.self .empty O n; rw [hO] at this; exact this
   have hi1 : j / (m' * sz) < m := (Nat.div_lt_iff_lt_mul hrs0).2 hj
-  have h1 := Sub.elem h0 hi1 hrs
+  have h1 := Sub.elem h0 hi1 hrs nofun
   rw [hr] at h1
   have hmod := Nat.mod_lt j hrs0
   have hi2 : j % (m' * sz) / sz < m' := (Nat.div_lt_iff_lt_mul hsz).2 hmod
-  have h2 := Sub.elem h1 hi2 hs
+  have h2 := Sub.elem h1 hi2 hs nofun
   have hdm := Nat.div_add_mod j (m' * sz)
   have e1 := Nat.div_mul_le_self (j % (m' * sz)) sz
   have e2 := Nat.lt_div_mul_add (a := j % (m' * sz)) hsz

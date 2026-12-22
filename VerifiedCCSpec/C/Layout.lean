@@ -459,8 +459,11 @@ inductive Sub (fx : FlexPolicy) (O : ObjType) (n : Nat) : List SubobjectStep →
   | member {p o c qc w q d i mb} : Sub fx O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
       d.members[i]? = some mb → mb.bitField = none →
       Sub fx O n (p ++ [.member c i]) (o + mb.offset) mb.type (mb.type.quals.union q)
+  /-- A declared element; of an array the policy lists, of positive
+  size, only one within its flexible endpoint, as `trailElem`. -/
   | elem {p o e k qa w q i sz} : Sub fx O n p o (.mk (.array e (.fixed k)) qa w) q → i < k →
-      O.size e.ty = some sz → Sub fx O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
+      O.size e.ty = some sz → (fx.flex p = true → 0 < sz → o + (i + 1) * sz ≤ flexEndAt O n p) →
+      Sub fx O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
   | famElem {p o e qa w q i sz} : Sub fx O n p o (.mk (.array e .incomplete) qa w) q →
       O.size e.ty = some sz → o + (i + 1) * sz ≤ n → p.length ≤ 1 →
       Sub fx O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)

@@ -48,7 +48,7 @@ theorem sub_const {O : ObjType} {n : Nat} (hc : constObj O.type = true) {p : Lis
     rcases ih with h | ⟨⟨e, l, he⟩, -⟩
     · exact .inl (by simp [Quals.union, h])
     · cases he
-  | @elem p o e k qa w q i sz hs _ _ ih | @famElem p o e qa w q i sz hs _ _ _ ih
+  | @elem p o e k qa w q i sz hs _ _ _ ih | @famElem p o e qa w q i sz hs _ _ _ ih
   | @famElemIn p o e qa w q i sz p' c j o' qc w' q' d _ _ _ hs _ _ _ _ ih =>
     rcases ih with h | ⟨-, hca⟩
     · exact .inl (by simp [Quals.union, h])
@@ -191,7 +191,7 @@ theorem hasLeaf_of_coversB {O : ObjType} {n : Nat} {T : Target} {cs : Array Comp
         have hlo : (j - o) / sz * sz ≤ j - o := Nat.div_mul_le_self _ _
         have hhi : j - o < (j - o) / sz * sz + sz := by
           have := Nat.lt_div_mul_add (a := j - o) hpos; omega
-        exact hasLeaf_of_coversB hT hcs f hcov (Sub.elem hs hi (hsize hsz')) hsz' j k
+        exact hasLeaf_of_coversB hT hcs f hcov (Sub.elem hs hi (hsize hsz') nofun) hsz' j k
           (by omega) (by omega) hk
       | _ => simp [coversB] at h
     | _ =>

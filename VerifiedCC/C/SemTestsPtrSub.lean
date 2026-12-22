@@ -846,4 +846,199 @@ example : Leaf (.ofLevel 0 OGV) OGV 24 20 0 ([.member 21 1] ++ [.element 3]) (8 
   have h3 := Sub.trailElem h (by decide) rfl (by decide) (i := 3) (by decide)
   exact Leaf.scalar h3 (by intro c h; cases h) (by intro e l h; cases h) rfl (by decide) (by decide) (by decide)
 
+/-! ### Round-4 review fixtures -/
+
+/-- Unit 0's tables with three more entries: 22 `struct F0 { int a[0]; }`
+(GNU, size 0), 23 `union UF0 { struct F0 f; long space; }` and 24
+`union UFI { struct F0 f; int i; long space; }`. -/
+def comps4 : Array Composite := comps ++ #[
+  comp "F0" false 0 4 #[mem "a" (arrTy intTy (.fixed 0)) 0],
+  comp "UF0" true 8 8 #[mem "f" (compTy 22) 0, mem "space" longTy 0],
+  comp "UFI" true 8 8 #[mem "f" (compTy 22) 0, mem "i" intTy 0, mem "space" longTy 0]]
+def ctx4 (n : Nat) (lvl : Fin 4 := 0) : PCtx := { ctx n lvl with comps := fun _ => comps4 }
+
+/-! #### A trailing `[0]` that may be flexible-like is searched (P2-1) -/
+
+def dUF : Des := ⟨0, 8, 0, compTy 23, [], false, false, some ⟨0, 8⟩, false, false⟩
+def ufa0 : List SubobjectStep := [.member 23 0, .member 22 0, .element 0]
+-- Level 0: `u.f.a[0]` is at byte 0 and fits in the union, the one `int`.
+#guard dUF.objAt? (ctx4 8) ufa0 == some ⟨ufa0, 0, intTy⟩
+#guard dUF.resolve (ctx4 8) 0 intTy == some ⟨ufa0, 0, intTy⟩
+-- Level 3 lists no `[0]`: `a` has no element.
+#guard dUF.resolve (ctx4 8 3) 0 intTy == none
+-- With a direct `int` arm: two at level 0, `u.i` alone at level 3.
+def dUFI : Des := { dUF with ty := compTy 24 }
+#guard dUFI.resolve (ctx4 8) 0 intTy == none
+#guard dUFI.resolve (ctx4 8 3) 0 intTy == some ⟨[.member 24 1], 0, intTy⟩
+-- A `[0]` directly in a union is never flexible-like: the chain with
+-- `union C0 { int z[0]; long pad; }` above stays `none`, and cheap.
+
+/-! #### A declared element of a listed array keeps to the flexible endpoint (P2-2) -/
+
+def OG : ObjType := obj 4
+
+theorem sub_member1_off {fx : FlexPolicy} {O : ObjType} {n c i o t q} (h : Sub fx O n [.member c i] o t q) :
+    ∃ d mb, O.comps[c]? = some d ∧ d.members[i]? = some mb ∧ t = mb.type ∧ o = mb.offset := by
+  generalize hp : [SubobjectStep.member c i] = p at h
+  cases h with
+  | self => cases hp
+  | member hs hd hm =>
+    obtain ⟨rfl, h⟩ := List.append_eq_singleton_iff.mp hp.symm |>.resolve_right (by simp)
+    cases h
+    obtain ⟨rfl, -⟩ := sub_nil_any hs
+    exact ⟨_, _, hd, hm, rfl, by omega⟩
+  | elem => have := congrArg List.getLast? hp; simp at this
+  | famElem => have := congrArg List.getLast? hp; simp at this
+  | famElemIn => have := congrArg List.getLast? hp; simp at this
+  | trailElem => have := congrArg List.getLast? hp; simp at this
+
+/-- `struct G { long n; int a[1]; }` in 10 bytes at level 0: `a` starts
+at byte 8, so no whole `int` fits, and `a[0]` is no subobject (as
+`Des.objAt?` has it). -/
+theorem elem_clipped_flex {o t q} : ¬ Sub (.ofLevel 0 OG) OG 10 [.member 4 1, .element 0] o t q := by
+  intro h
+  generalize hp : [SubobjectStep.member 4 1, .element 0] = p at h
+  have arr : ∀ {p' : List SubobjectStep} {i o' t' q'}, p' ++ [.element i] = [.member 4 1, .element 0] →
+      Sub (.ofLevel 0 OG) OG 10 p' o' t' q' → p' = [.member 4 1] ∧ o' = 8 ∧ t' = arrTy intTy (.fixed 1) := by
+    intro p' i o' t' q' he hs
+    have h1 := congrArg List.dropLast he
+    simp at h1
+    subst h1
+    obtain ⟨d, mb, hd, hm, rfl, rfl⟩ := sub_member1_off hs
+    simp [OG, obj, comps] at hd; subst hd
+    simp [comp] at hm; subst hm
+    exact ⟨rfl, rfl, rfl⟩
+  have hsz : OG.size intTy.ty = some 4 := by decide
+  have hfe : flexEndAt OG 10 [.member 4 1] = 10 := by decide
+  have hfl : (FlexPolicy.ofLevel 0 OG).flex [.member 4 1] = true := by decide
+  cases h with
+  | self => cases hp
+  | member => have := congrArg List.getLast? hp; simp at this
+  | elem hs _ hs' hf =>
+    obtain ⟨rfl, rfl, ht⟩ := arr hp.symm hs
+    simp [arrTy] at ht
+    obtain ⟨⟨rfl, -⟩, -⟩ := ht
+    rw [hsz] at hs'; cases hs'
+    have := hf hfl (by decide)
+    rw [hfe] at this; omega
+  | famElem hs => obtain ⟨-, -, ht⟩ := arr hp.symm hs; simp [arrTy] at ht
+  | famElemIn _ _ _ hs => obtain ⟨-, -, ht⟩ := arr hp.symm hs; simp [arrTy] at ht
+  | trailElem hs _ hs' _ hle =>
+    obtain ⟨rfl, rfl, ht⟩ := arr hp.symm hs
+    simp [arrTy] at ht
+    obtain ⟨⟨rfl, -⟩, -⟩ := ht
+    rw [hsz] at hs'; cases hs'
+    rw [hfe] at hle; omega
+
+theorem subGa (n : Nat) (fx : FlexPolicy) : Sub fx OG n ([] ++ [.member 4 1]) (0 + 8) (arrTy intTy (.fixed 1))
+    ((arrTy intTy (.fixed 1)).quals.union {}) :=
+  Sub.member (d := comps[4]!) (mb := mem "a" (arrTy intTy (.fixed 1)) 8) Sub.self rfl rfl rfl
+
+-- In 12 bytes it fits; under the empty policy the declared `a[0]` is
+-- one in 10 bytes too.
+example : ∃ q, Sub (.ofLevel 0 OG) OG 12 ([] ++ [.member 4 1] ++ [.element 0]) (0 + 8 + 0 * 4) intTy q :=
+  ⟨_, Sub.elem (subGa 12 _) (by decide) rfl (fun _ _ => by decide)⟩
+example : ∃ q, Sub .empty OG 10 ([] ++ [.member 4 1] ++ [.element 0]) (0 + 8 + 0 * 4) intTy q :=
+  ⟨_, Sub.elem (subGa 10 _) (by decide) rfl nofun⟩
+
+/-! #### One span rule for lookup, ancestry and reload (P2-3) -/
+
+-- The case-(c) view `[12, 16)` that keeps `int[2]`: its array, clipped
+-- to its one element, is designated at its start, and at its end.
+#guard dV12.objAtOff? (ctx 16) 12 == some ⟨[], 12, arrTy intTy (.fixed 2)⟩
+#guard dV12.sameType (ctx 16) 12 (arrTy intTy (.fixed 2))
+#guard dV12.sameType (ctx 16) 16 (arrTy intTy (.fixed 2))
+-- `s.h.h` in a 4-byte view: `s.h` fits and is an ancestor; `s` is not,
+-- as `s` is not designated directly.
+def dShh4 : Des := { dS with lim := 4, path := shh }
+#guard dShh4.resolve (ctx 16) 0 (compTy 0) == some ⟨sh, 0, compTy 0⟩
+#guard dShh4.resolve (ctx 16) 0 (compTy 1) == none
+#guard ({ dS with lim := 4 } : Des).objAtOff? (ctx 16) 0 == none
+#guard ({ dS with path := shh } : Des).resolve (ctx 16) 0 (compTy 1) == some ⟨[], 0, compTy 1⟩
+-- An incomplete member past `lim`, and an endpoint past it.
+#guard ({ dFa with lim := 4 } : Des).objAtOff? (ctx 8) 8 == none
+#guard !({ dS with lim := 4, path := sy } : Des).sameType (ctx 16) 8 intTy
+#guard ({ dS with path := sy } : Des).sameType (ctx 16) 8 intTy
+-- A complex part only of a complex object within the view.
+def dZp : Des := { dZ with path := [.member 6 0], part := true }
+#guard dZp.objAtOff? (ctx 16) 8 == some ⟨[.member 6 0], 8, dblTy⟩
+#guard ({ dZp with lim := 8 } : Des).objAtOff? (ctx 16) 0 == none
+#guard ({ dZp with lim := 8 } : Des).objAtOff? (ctx 16) 8 == none
+#guard dZp.sameType (ctx 16) 16 dblTy
+#guard !({ dZp with lim := 8 } : Des).sameType (ctx 16) 16 dblTy
+
+/-! #### The dimension vector is positional (P3) -/
+
+-- `int[n][m]` with `n` unevaluated and `m == 0`: zero stride, `.whole`.
+#guard PtrSub.decay (ctx 16 (ds := [none, some 0])) ⟨some r16, none, none⟩ 0
+  (arrTy (arrTy intTy (.variable "m")) (.variable "n")) == .whole
+-- `n == 0` and `m` unevaluated: no stride known, the input kept.
+#guard PtrSub.decay (ctx 16 (ds := [some 0, none])) ⟨some r16, none, none⟩ 0
+  (arrTy (arrTy intTy (.variable "m")) (.variable "n")) == ⟨some r16, none, none⟩
+
+/-! #### Sticky before zero stride (P3) -/
+
+#guard PtrSub.decay (ctx 8) pFae 8 (arrTy (arrTy intTy (.fixed 0)) (.fixed 2)) == pFae
+
+/-! #### Resolution against a reference enumeration (P3) -/
+
+/-- Every object at `A`'s address below it, as `Des.downIn` reaches them
+with no prune and no cap. -/
+def allDown (ctx : PCtx) (d : Des) : Nat → DObj → List DObj
+  | 0, _ => []
+  | k + 1, A => match A.ty with
+    | .mk (.array t _) _ _ => match d.elemsOf ctx A with
+      | some (sz, n) =>
+        if 0 < sz ∧ 0 < n then
+          let E : DObj := ⟨A.path ++ [.element 0], A.off, t⟩
+          E :: allDown ctx d k E
+        else []
+      | none => []
+    | .mk (.composite c) _ _ => match (ctx.comps d.unit)[c]? with
+      | some dc => (List.range dc.members.size).flatMap fun i => match dc.members[i]? with
+        | some mb =>
+          if atAddr dc i mb then
+            let M : DObj := ⟨A.path ++ [.member c i], A.off, mb.type⟩
+            M :: allDown ctx d k M
+          else []
+        | none => []
+      | none => []
+    | _ => []
+
+/-- `B` if it matches, otherwise the one match among all its ancestors
+and descendants at its address. -/
+def refResolve (ctx : PCtx) (d : Des) (off : Nat) (m : QualType → Bool) : Option DObj := do
+  let B ← d.objAtOff? ctx off
+  if m B.ty then some B
+  else match ((d.ancestorsOf ctx B).map (·.1) ++ allDown ctx d 8 B).filter (m ·.ty) with
+    | [R] => some R
+    | _ => none
+
+def agree (c : PCtx) (d : Des) (off : Nat) (m : QualType → Bool) : Bool :=
+  d.resolveBy c off m == refResolve c d off m
+
+-- The trailing `[0]` cases, both levels.
+#guard agree (ctx4 8) dUF 0 (· == intTy) && agree (ctx4 8 3) dUF 0 (· == intTy)
+#guard agree (ctx4 8) dUFI 0 (· == intTy) && agree (ctx4 8 3) dUFI 0 (· == intTy)
+-- A matching `B` with matching descendants: `B`.
+#guard agree (ctx 16) dS 0 (fun t => t == compTy 1 || t == compTy 0 || t == intTy)
+#guard dS.resolveBy (ctx 16) 0 (fun t => t == compTy 1 || t == compTy 0 || t == intTy) == some ⟨[], 0, compTy 1⟩
+-- None, one, several.
+#guard agree (ctx 16) dS 0 (· == longTy) && dS.resolveBy (ctx 16) 0 (· == longTy) == none
+#guard agree (ctx 16) dSh' 0 (· == intTy)
+#guard agree (ctx 16) dSh' 0 (fun t => t == intTy || t == compTy 1)
+#guard agree (ctx 8) dAH 0 (· == intTy) && agree (ctx 8) dAH 0 (· == compTy 0)
+#guard agree (ctx4 8) (dCZ 1) 0 (· == longTy)
+
+/-! #### A complex part of an element (P3) -/
+
+-- `&__imag__ a[1]` for `double _Complex a[2]`: the base's bound kept,
+-- `a[1]` recorded, out of elements mode, the part at byte 24.
+def rCA : PtrSub := PtrSub.root (ctx 32) (arrTy cplxTy (.fixed 2))
+def pCAe : PtrSub := PtrSub.decay (ctx 32) rCA 0 (arrTy cplxTy (.fixed 2))
+def pCAi : PtrSub := PtrSub.complexPart (ctx 32) pCAe 16 cplxTy
+#guard pCAi.bound == pCAe.bound && pCAe.bound.isSome
+#guard pCAi.des.map (fun d => (d.path, d.elems, d.part)) == some ([.element 1], false, true)
+#guard pCAi.des.bind (·.objAtOff? (ctx 32) 24) == some ⟨[.element 1], 24, dblTy⟩
+
 end VerifiedCC.C.SemTestsPtrSub

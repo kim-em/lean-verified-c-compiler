@@ -25,6 +25,7 @@ extent cannot be computed keeps its input without evidence.
 
 No rule calls these functions yet (slice S2a's first part), and every
 pointer with a sub that enters the semantics from outside is whole (`EnvBytes`,
+`InitMem.fragsWhole` for the startup slots a contract sees past those,
 `Mem.IntToPtr`, `Mem.IntToFunPtr`): so every `.blk` and `.amb` pointer
 the semantics makes has `PtrSub.whole` (an `.addr` carries none). The existing structural checks of stored fragments
 (`Mem.wholePtr`, `Mem.WordReach`, `heldBytes`) compare whole
@@ -227,6 +228,14 @@ def Des.elemsOf (ctx : PCtx) (d : Des) (A : DObj) : Option (Nat × Nat) :=
              | _ => fit (d.memberEnd ctx A.path))
   | _ => none
 
+/-- The end of the object `A` of `d`'s root view, if within `d.lim`: an
+array's after its elements (a fresh view's clipped to its span),
+another's after its size. Lookup, ancestry and reload use it. -/
+def Des.endOf (ctx : PCtx) (d : Des) (A : DObj) : Option Nat :=
+  (match A.ty with
+   | .mk (.array _ _) _ _ => (d.elemsOf ctx A).map fun (sz, n) => A.off + n * sz
+   | _ => (ctx.size d.unit A.ty).map (A.off + ·)).filter (· ≤ d.lim)
+
 /-- The object at path `p` of `d`'s root view (the function form of
 `Sub` under `d`'s policy, which also keeps to the designation's span):
 every element step within its array's elements (`Des.elemsOf`). -/
@@ -247,8 +256,8 @@ where
 2.2, *The designated object at an offset*): in elements mode, the
 element of the array at `d.path` there; for a part pointer, the part of
 the complex object at `d.path` there; otherwise the object at `d.path`,
-if it starts at `off` and ends within `d.lim`. One past the end
-designates no object. -/
+if it starts at `off`; either only if it ends within `d.lim`
+(`Des.endOf`). One past the end designates no object. -/
 def Des.objAtOff? (ctx : PCtx) (d : Des) (off : Nat) : Option DObj := do
   let A ← d.objAt? ctx d.path
   if d.elems then
@@ -257,12 +266,13 @@ def Des.objAtOff? (ctx : PCtx) (d : Des) (off : Nat) : Option DObj := do
     if 0 < sz ∧ A.off ≤ off ∧ (off - A.off) % sz = 0 ∧ (off - A.off) / sz < n then
       some ⟨A.path ++ [.element ((off - A.off) / sz)], off, e⟩
     else none
+  else if (d.endOf ctx A).isNone then none
   else if d.part then
     let .mk (.complex k) q _ := A.ty | none
     if off = A.off ∨ off = A.off + (ctx.target.floatLayout k).size then
       some ⟨A.path, off, .mk (.float k) q none⟩
     else none
-  else if off = A.off ∧ (ctx.size d.unit A.ty).all (A.off + · ≤ d.lim) then some A else none
+  else if off = A.off then some A else none
 
 /-- The ancestors of an object at path `rev.reverse`, at offset `C.off`,
 that lie at its address, innermost first (SUBOBJECT-PTR section 3,
@@ -277,7 +287,7 @@ def Des.up (ctx : PCtx) (d : Des) : List SubobjectStep → DObj → Bool → Lis
     | none => []
     | some P =>
       let k : Option Bool :=
-        if P.off ≠ C.off then none
+        if P.off ≠ C.off ∨ (d.endOf ctx P).isNone then none
         else match s with
           | .member c i => match (ctx.comps d.unit)[c]? with
             | some dc => if dc.isUnion || initIdx dc = some i then some m else none
@@ -302,11 +312,12 @@ def atAddr (dc : Composite) (i : Nat) (mb : Member) : Bool :=
 
 /-- Whether `m` holds of `t` or of the type of an object at its address
 below it (as `Des.downIn` reaches them, element counts aside, but
-none below an array of length 0 or of elements of size 0, `sz`), with
+none below an array of elements of size 0, `sz`, or of length 0 unless `fx`, where it may be flexible-like), with
 `tab c` whether it does below an object of composite `c`. -/
-def holdsAt (m : QualType → Bool) (sz : QualType → Option Nat) (tab : Nat → Bool) : QualType → Bool
+def holdsAt (m : QualType → Bool) (sz : QualType → Option Nat) (tab : Nat → Bool) (fx : Bool) :
+    QualType → Bool
   | .mk (.array e l) q w =>
-    m (.mk (.array e l) q w) || (l != .fixed 0 && sz e != some 0 && holdsAt m sz tab e)
+    m (.mk (.array e l) q w) || ((fx || l != .fixed 0) && sz e != some 0 && holdsAt m sz tab false e)
   | .mk (.composite c) q w => m (.mk (.composite c) q w) || tab c
   | t => m t
 
@@ -322,8 +333,9 @@ def PCtx.mayHold (ctx : PCtx) (u : Nat) (m : QualType → Bool) (t : QualType) :
     | .mk (.composite c) _ _ => some c
     | _ => none
   holdsAt m (ctx.size u) (fun c => (compMemo cs (fun dc => (cands dc).filterMap base)
-    (fun dc tab => (cands dc).any (holdsAt m (ctx.size u) tab)) (fun _ => true) true (cs.size + 1) c
-    .nil).1) t
+    (fun dc tab => (cands dc).any (holdsAt m (ctx.size u) tab
+      (!dc.isUnion && flexLenAt ctx.flexArrays (.fixed 0)))) (fun _ => true) true (cs.size + 1) c
+    .nil).1) true t
 
 /-- The descendants of the object `A` of type `t` at its address
 (SUBOBJECT-PTR section 3, *Resolution*, candidates 3) of which `m`
@@ -510,9 +522,10 @@ def PtrSub.memberDes (ctx : PCtx) (s : PtrSub) (off : Nat) (st : QualType) (c : 
 /-- `PtrSub.member` (SUBOBJECT-PTR section 3.2, *Member selection*;
 C17 6.5.2.3p3, p4): the metadata of member `i` of a designator of
 structure or union type `st` at `off` with metadata `s`. A sticky
-designation is kept, with no bound; a structure of size 0 (an element
-of an array of zero-size elements) gives `PtrSub.whole` (section 3.8);
-so does a structure that does not fit within the base's bound. Otherwise
+designation is kept, with no bound; any base of size 0 gives
+`PtrSub.whole` (section 3.8's exception for zero-stride elements, applied
+to a uniquely designated base too); so does a structure that does not fit within the base's
+bound. Otherwise
 the designation is `PtrSub.memberDes`, bounded by the member
 (`Des.boundOf`) when the base is bounded (a fresh root's `top`, the
 base's bound), and widened when it is not (ledger 188 G a). -/
@@ -716,7 +729,7 @@ complex object) with `T` compatible with that object's, element's or
 part's type. In object mode the one-past position of an array is that
 of its elements (`Des.arrBound`): of an incomplete or flexible-like one
 below its flexible endpoint (section 3.8), of a fresh view's within its
-span. -/
+span; none past `d.lim` (`Des.endOf`). -/
 def Des.sameType (ctx : PCtx) (d : Des) (off : Nat) (T : QualType) : Bool :=
   let m (t : QualType) := ctx.tyMatch ctx.unit T ctx.dims d.unit t []
   ((d.objAtOff? ctx off).any fun B => m B.ty) ||
@@ -726,14 +739,10 @@ def Des.sameType (ctx : PCtx) (d : Des) (off : Nat) (T : QualType) : Bool :=
       if d.elems then match d.elemsOf ctx A, A.ty with
         | some (sz, n), .mk (.array e _) _ _ => off == A.off + n * sz && m e
         | _, _ => false
-      else if d.part then match A.ty, ctx.size d.unit A.ty with
-        | .mk (.complex k) q _, some z => off == A.off + z && m (.mk (.float k) q none)
+      else if d.part then match A.ty, d.endOf ctx A with
+        | .mk (.complex k) q _, some e => off == e && m (.mk (.float k) q none)
         | _, _ => false
-      else
-        let endAt : Option Nat := match A.ty with
-          | .mk (.array _ _) _ _ => (d.arrBound ctx A).map (·.hi)
-          | _ => (ctx.size d.unit A.ty).map (A.off + ·)
-        endAt.any fun e => off == e && m A.ty
+      else (d.endOf ctx A).any fun e => off == e && m A.ty
 
 /-- `PtrSub.reload` (SUBOBJECT-PTR section 3.6, *The reload type*; C17
 6.2.5p28, 6.2.6.1p4): the metadata of a pointer at `off` with metadata

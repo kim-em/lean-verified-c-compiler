@@ -130,6 +130,70 @@ theorem foreign_des_bytes_excluded : ¬ EnvBytes LFP (mFPS ⟨none, some default
 theorem foreign_ev_bytes_excluded : ¬ EnvBytes LFP (mFPS ⟨none, none, some default⟩) (pBlkS ⟨none, none, some default⟩) :=
   foreign_sub_bytes_excluded _ (by simp [PtrSub.whole])
 
+/-! #### Startup slots an `asm` contract sees (`InitMem.fragsWhole`)
+
+`Mem.envView` keeps every slot of every block, so an operandless `asm`
+(`Step.asmS0`, `Step.asmS0UB`) has a precondition that can read a
+function's block and an environment object's slots past its end, which
+`EnvBytes` leaves open. `preWhole b i` asks that slot `i` of block `b`
+be no fragment of a pointer with a sub. -/
+
+def preWhole (b i : Nat) : AsmContract :=
+  { pre := fun _ _ m => ∀ blk, m.blocks b = some blk → (blk.contents i).Whole }
+
+/-- Every startup memory meets `preWhole` at a function's block and at
+any slot of an object of the environment. -/
+theorem startup_preWhole {L : Linked} {m : Mem} (hm : InitMem L m) {b : Nat} {blk : Block}
+    (hb : m.blocks b = some blk) (hk : blk.owner = .env ∨ blk.isObject = false) (i : Nat) (log : List Event) :
+    (preWhole b i).pre log [] m.envView := by
+  intro blk' h
+  simp only [Mem.envView, hb, Option.map_some, Option.some.injEq] at h
+  subst h
+  exact hm.fragsWhole b blk hb hk i
+
+/-- Block 0 with slot `i` holding the first fragment of a pointer to
+block 1 with sub `s`. -/
+def slotBlk (base : Block) (i : Nat) (s : PtrSub) : Block :=
+  { base with contents := fun j => if j = i then .frag (.blk 1 0 s) 0 else .undef }
+def slotMem (blk : Block) : Mem := { mFP with blocks := fun b => if b = 0 then some blk else none }
+
+-- The three routes: a unit's function, a foreign function, and a
+-- foreign object of 8 bytes at slot 8, one past its end.
+def fnUnitBlk : Block := blk0 .untyped 1 1 (.function (some 0) "main") .unit none false
+def fnEnvBlk : Block := blk0 .untyped 1 1 (.function none "f") .env none false
+def envObjBlk : Block := blk0 .unknown 8 8 (.object true) .env none false
+
+theorem slot_pre_iff (base : Block) (i : Nat) (s : PtrSub) :
+    (preWhole 0 i).pre [] [] (slotMem (slotBlk base i s)).envView ↔ s = .whole := by
+  constructor
+  · intro h
+    have := h _ rfl
+    simpa [slotBlk, AByte.Whole] using this
+  · intro hs blk h
+    simp only [Mem.envView, slotMem, ↓reduceIte, Option.map_some, Option.some.injEq] at h
+    subst h
+    simp [slotBlk, AByte.Whole, hs]
+
+/-- A sub other than `.whole` in any of the three routes fails the
+contract, so no startup memory holds it; with `.whole` the contract
+holds (the positive control). -/
+theorem startup_slot_sub_excluded (L : Linked) (s : PtrSub) (hs : s ≠ .whole) :
+    ¬ InitMem L (slotMem (slotBlk fnUnitBlk 0 s)) ∧ ¬ InitMem L (slotMem (slotBlk fnEnvBlk 0 s)) ∧
+      ¬ InitMem L (slotMem (slotBlk envObjBlk 8 s)) :=
+  ⟨fun hm => hs ((slot_pre_iff _ _ _).1 (startup_preWhole hm rfl (.inr rfl) 0 [])),
+   fun hm => hs ((slot_pre_iff _ _ _).1 (startup_preWhole hm rfl (.inl rfl) 0 [])),
+   fun hm => hs ((slot_pre_iff _ _ _).1 (startup_preWhole hm rfl (.inl rfl) 8 []))⟩
+
+theorem startup_slot_whole_pre :
+    (preWhole 0 0).pre [] [] (slotMem (slotBlk fnUnitBlk 0 .whole)).envView ∧
+      (preWhole 0 0).pre [] [] (slotMem (slotBlk fnEnvBlk 0 .whole)).envView ∧
+      (preWhole 0 8).pre [] [] (slotMem (slotBlk envObjBlk 8 .whole)).envView :=
+  ⟨(slot_pre_iff _ _ _).2 rfl, (slot_pre_iff _ _ _).2 rfl, (slot_pre_iff _ _ _).2 rfl⟩
+
+theorem startup_slot_sub_pre_fails :
+    ¬ (preWhole 0 8).pre [] [] (slotMem (slotBlk envObjBlk 8 ⟨some ⟨0, 8⟩, none, none⟩)).envView :=
+  fun h => by simpa [PtrSub.whole] using (slot_pre_iff _ _ _).1 h
+
 /-- Integer bytes as a list of abstract bytes reveal nothing. -/
 theorem revealFrags_ints (m : Mem) : ∀ ws : List (BitVec 8), Mem.RevealFrags m (ws.map .int) m
   | [] => .nil

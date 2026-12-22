@@ -115,7 +115,7 @@ theorem sub_o2 {n p o t q} (h : Sub .empty O2 n p o t q) :
       exact .inr (.inr (.inr (.inr ⟨rfl, rfl, by simp [Quals.union, hq]⟩)))
     · cases ht
     · cases ht
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     rcases ih with ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ <;> cases ht
 
 /-- The leaf of `m.x` at byte `j < 4`. -/

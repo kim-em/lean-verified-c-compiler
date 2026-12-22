@@ -839,6 +839,12 @@ def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
       -- Thread-local storage: no startup pointer to an instance.
       (∀ s, L.syms[b]? = some s → ∀ d ∈ L.objDecls s, d.2.threadLocal = false)
 
+/-- A byte that is no fragment of a pointer with subobject metadata
+(`PtrSub.whole`; an address has none), as `EnvBytes` asks in range. -/
+def AByte.Whole : AByte → Prop
+  | .frag (.blk _ _ s) _ | .frag (.amb _ _ _ s) _ => s = .whole
+  | _ => True
+
 /-- `m` is a startup memory of `L` (docs/C-SEMANTICS.md, *Startup*): one
 live block per symbol, in `L.syms` order, born at time 0, then one per
 string literal of the units (`Linked.strs`), then any number
@@ -910,6 +916,11 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   (`Mem.EnvOps.handoff`), a loader write instead its block's mark
   (`loaderData` above, `Mem.EnvOps.loaderWrite`). -/
   loaderOn : m.loaderOn = !L.loaderObjs.isEmpty
+  /-- Every slot of a function's block and of the environment's objects,
+  past its end too, is `AByte.Whole`: a contract sees them all
+  (`Mem.envView`, `AsmContract.pre`). -/
+  fragsWhole : ∀ b blk, m.blocks b = some blk → (blk.owner = .env ∨ blk.isObject = false) →
+    ∀ i, (blk.contents i).Whole
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

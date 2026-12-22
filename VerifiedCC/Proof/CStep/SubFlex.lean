@@ -66,7 +66,7 @@ theorem sub_empty_iff {O : ObjType} {n : Nat} {p : List SubobjectStep} {o : Nat}
     induction h with
     | self => exact .self
     | member _ h1 h2 h3 ih => exact .member ih h1 h2 h3
-    | elem _ h1 h2 ih => exact .elem ih h1 h2
+    | elem _ h1 h2 _ ih => exact .elem ih h1 h2
     | famElem _ h1 h2 h3 ih => exact .famElem ih h1 h2 h3
     | famElemIn _ h1 h2 _ h4 h5 h6 ih ih' => exact .famElemIn ih h1 h2 ih' h4 h5 h6
     | trailElem _ hf => simp at hf
@@ -74,7 +74,7 @@ theorem sub_empty_iff {O : ObjType} {n : Nat} {p : List SubobjectStep} {o : Nat}
     induction h with
     | self => exact .self
     | member _ h1 h2 h3 ih => exact .member ih h1 h2 h3
-    | elem _ h1 h2 ih => exact .elem ih h1 h2
+    | elem _ h1 h2 ih => exact .elem ih h1 h2 nofun
     | famElem _ h1 h2 h3 ih => exact .famElem ih h1 h2 h3
     | famElemIn _ h1 h2 _ h4 h5 h6 ih ih' => exact .famElemIn ih h1 h2 ih' h4 h5 h6
 

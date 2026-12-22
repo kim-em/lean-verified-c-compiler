@@ -74,7 +74,7 @@ theorem sub_struct1 (hO : O.type = .mk (.composite c) qO w) (hd : O.comps[c]? = 
     · rw [hO] at ht hq; cases ht; rw [hd] at hd'; cases hd'
       exact .inr ⟨_, _, hmb, hbf, rfl, by simp, rfl, by rw [hq]; rfl⟩
     · exact absurd (congrArg QualType.ty ht).symm ((hm _ _ hmb' hbf').1 _)
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     rcases ih with ⟨-, -, ht, -⟩ | ⟨i, mb, hmb', hbf', -, -, ht, -⟩
     · rw [hO] at ht; cases ht
     · exact absurd (congrArg QualType.ty ht).symm ((hm _ _ hmb' hbf').2 _ _)
