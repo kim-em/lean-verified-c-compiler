@@ -85,7 +85,7 @@ theorem _root_.VerifiedCC.IR.LoadAt.ext {ch : LoadKind} {m m' : Mem} {c al p b o
 
 theorem PtrAdd.ext {m : Mem} {p k q} (h : PtrAdd m p k q) : PtrAdd (m.withExt d) p k q := by
   cases h with
-  | blk h1 h2 h3 h4 h5 h6 => exact .blk h1 h2 .whole h3 h4 h5 h6
+  | blk h1 h2 h3 h4 h5 h6 => exact .blk h1 h2 h3 h4 h5 h6
   | ambZero h1 => exact .ambZero h1
   | ambUp h1 h2 h3 h4 => exact .ambUp h1 h2 h3 h4
   | ambDown h1 h2 h3 h4 => exact .ambDown h1 h2 h3 h4
