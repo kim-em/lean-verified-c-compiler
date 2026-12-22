@@ -161,6 +161,15 @@ theorem load_fn_tyOK {m m' : C.Mem} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.
     | fnIndet => cases hz
     | indet _ h₂ => exact absurd rfl h₂
 
+/-- And so is one a `LoadV` reads there, a pick's included (#839). -/
+theorem loadV_fn_tyOK {m m' : C.Mem} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.Val}
+    (h : m.LoadV .fnPtr al q b off m' v) : TyOK .ptr v := by
+  rcases C.Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, _, _, x, hc, -, -, -, -, -, rfl⟩ | h
+  · exact load_fn_tyOK h
+  · cases hc
+  · obtain ⟨_, _, _, _, -, -, -, -, hl⟩ := h
+    exact load_fn_tyOK hl
+
 /-- **A load of a pointer to a function** (fn-ptr F3a): the marked
 `load` (`readKind`) reads at `IR.fnChunk`, C's `fnPtr` chunk. -/
 theorem step_loadFn {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr}
@@ -172,14 +181,14 @@ theorem step_loadFn {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RE
   cases h with
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
     rw [hrk] at hl
-    have hl : C.Mem.Load m .fnPtr al q b off _ v := hl
-    have hlv : m.LoadV .fnPtr al q b off _ v := .ofNonPick hl rfl
+    have hlv : m.LoadV .fnPtr al q b off _ v := hl
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.ptr, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
     by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.fnPtr.size, false, false, C.MemberRepr m b off e, C.touchKind .fnPtr e⟩
-    · exact CUm.loadClash hv hacc hl hc
-    · exact CUm.red (.load hv hacc hlv hc) (valR_set (load_fn_tyOK hl))
+    · obtain ⟨_, _, hl'⟩ := hlv.toLoad
+      exact CUm.loadClash hv hacc hl' hc
+    · exact CUm.red (.load hv hacc hlv hc) (valR_set (loadV_fn_tyOK hlv))
 
 /-! ### `-` and `~` -/
 
@@ -474,9 +483,8 @@ theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowRAt X fl y
 /-- **A `void` `?:` from its ready state**: C's `Red.condL`; the chosen
 operand runs (`MRAt.condVoidRight`; it has no lowered result by `Typed`,
 `condVoid_branch`). -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
-    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcTAt Y fl false (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
+theorem ite_condVoid {vo : Bool} {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
+    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcTAt Y fl vo (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
     (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowRAt X fl x n₂ ca ra n₃) (hy : LowRAt X fl y n₃ cb' rb n₄)
     (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.cond c x y) ty [.val w fp]) m (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) m ∧

@@ -52,11 +52,10 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 
 /-- A call node of a C state with the invariants has the typing facts of
 `Typed`. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem call_typed {fl : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt fl false ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
-    ∃ Y, Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl = true ∧
-      Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true := by
+theorem call_typed {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : InvAt fl vo ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+    ∃ Y, Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true ∧
+      Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl vo = true := by
   obtain ⟨ht, -⟩ := hinv.typed
   rcases ht with ⟨P, -, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
   rotate_left
@@ -81,9 +80,9 @@ theorem call_typed {fl : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr
     · simp [AggSrcT] at h
 
 /-- A definition of the units has the typing facts of `Typed.func`. -/
-theorem typed_funDefIn {fl : Bool} {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat}
-    {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl = true := by
+theorem typed_funDefIn {fl vo : Bool} {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true)
+    {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl false vo = true := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -247,29 +246,24 @@ theorem toAbiList_c {fl : Bool} {T : Target} {tb : Array Composite} {te : Array 
     cases h with
     | cons h1 h2 => exact .cons (toAbiAt_c ht h1) (toAbiList_c hts h2)
 
-/-- A slice type crosses the ABI boundary at its lowered type. -/
-theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    AbiTyR Target.x86_64_linux q.ty (sty τ) :=
-  ⟨styOf?_slice h, noAbiTy_of_styOf (styOf?_slice h)⟩
-
 /-- The call's C result type lowers to its signature's, at the flag `fl`
-(a floating one at `true`). -/
-theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty fl = true)
+(a floating one at `true`), and either flag `vol`. -/
+theorem retTyR_of_sig {fl vo : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty fl vo = true)
     (hsig : sigOf? Target.x86_64_linux fty fl = some sig) : RetTyRAt fl Target.x86_64_linux fty.ret sig.ret := by
   by_cases hv : fty.ret.ty = .void
   · exact .inl ⟨hv, sigOf?_voidTy hsig hv⟩
-  have hr : (Slice.QualType.slice? fty.ret).isSome ∨ (Slice.QualType.flt? fty.ret).isSome ∨
+  have hr : (Slice.QualType.sliceAt? vo fty.ret).isSome ∨ (Slice.QualType.flt? fty.ret).isSome ∨
       Slice.isVoidTy fty.ret = true := by
     cases fl with
     | false =>
       simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
       rcases hft.2 with h | h
-      · exact .inl (Typed.sigTyOk_slice h)
+      · exact .inl (sigTyOk_sliceAt h)
       · exact .inr (.inr h)
     | true =>
       simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
       rcases hft.2 with (h | h) | h
-      · exact .inl (Typed.sigTyOk_slice h)
+      · exact .inl (sigTyOk_sliceAt h)
       · exact .inr (.inl h)
       · exact .inr (.inr h)
   have hret : sig.ret = styOf? Target.x86_64_linux fty.ret.ty fl := by
@@ -286,7 +280,7 @@ theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTy
   | none =>
     rcases hr with hr | hr | hr
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
-      have := (abiTyR_slice hτ).1
+      have := (abiTyR_sliceAt hτ).1
       cases fl with
       | false => rw [ht] at this; cases this
       | true =>
@@ -299,7 +293,7 @@ theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTy
         exfalso
         simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
         rcases hft.2 with h | h
-        · exact absurd (Progress.slice_notFlt (Typed.sigTyOk_slice h)) (by rw [hq]; simp [C.isFltTy])
+        · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (sigTyOk_sliceAt h); exact sliceAt_not_float hτ _ hq
         · exact hv (void_of_isVoidTy h)
       | true =>
         rw [hq] at ht

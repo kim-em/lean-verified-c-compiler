@@ -55,19 +55,32 @@ still holds of deliberately unexposed memory, so a test of that repair
 needs the overwrite, or the state it reaches, in its premise.
 
 c17-155 (docs/C-SEMANTICS.md, #839), a function pointer holding an
-indeterminate byte:
+indeterminate byte. Since #839 the lvalue read of such bytes in a block
+that is not `register`-like picks (`Mem.LoadV.wide`; `Chunk.fnPtr` is
+wide) and reads a pointer value (VerifiedCC/C/SemTestsPtrIndet.lean,
+`loadV_not_mixed`), so these tests are of the raw decode and of a
+`mixed` value, which a `register`-like block's read still gives:
 
-* `indet_load`: one `undef` byte and the null pointer's fragments 1 to 7 load as `mixed`
+* `indet_load`: one `undef` byte and the null pointer's fragments 1 to 7 decode as `mixed`
   (`Mem.Decode.fnIndet`);
 * `indet_eq_no_step`: `p == 0` on that value has no step;
   `indet_addr_deref_no_step` and `indet_fnptr_conv_no_step`: nor the
-  `*p` of `&*p`, nor `(G)p` (both admitted since fn-ptr F3b-i). fn-ptr
-  F5 flips them (#839).
+  `*p` of `&*p`, nor `(G)p` (both admitted since fn-ptr F3b-i).
 
 `indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`,
 `indet_no_toAbiList` and `indet_no_toAbiRet`: nor passing or returning
 it, internally or across the ABI (fn-ptr F3b-i's parameters, results and
 variadic arguments).
+
+A call through a pointer converted from a pointer to a variadic
+definition to a non-variadic function type (fn-ptr F3d: both are types
+of the slice, and the conversion is C17's, 6.3.2.3p8), for example
+`((void (*)(char *))print)("x")` with `void print(char *, ...)`, is
+undefined (6.5.2.2p9: the types are not compatible, 6.7.6.3p15):
+it has no call step (`va_def_nonva_call_no_step`, and
+`nonva_def_va_call_no_step` the other direction, a call through a
+variadic type to a non-variadic definition); that `Step.callUB` then
+fires is #1386.
 
 c17-162 (#908), `&*` of a call reaching its closing brace:
 `void_deref_no_step`. An imported function's body address (c17-151,
@@ -104,6 +117,114 @@ theorem callKids_ptr {q : Ptr} {fp : Footprint} {rest : List (Val × Footprint)}
   obtain ⟨_, -, h⟩ := h
   simp only [Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at h
   exact h.1.1.symm
+
+/-- The callee and type of a call step's call when the redex is the call
+itself, its operands `callKids q fp rest` evaluated. -/
+theorem callKids_plug {fn fn' : Ast.Expr} {args args' : Array Ast.Expr} {fty fty' : FunType} {gen gen' : Bool}
+    {ty ty' : QualType} {q : Ptr} {fp : Footprint} {rest : List (Val × Footprint)} {kids : List RExpr}
+    {r' e' : RExpr} {p : Ptr} {vs fps}
+    (hp : Plug (.op (.call fn args fty gen) ty (callKids q fp rest)) (.op (.call fn' args' fty' gen') ty' kids) r' e')
+    (hv : valsOf kids = some (.ptr p :: vs, fps)) : p = q ∧ fty' = fty := by
+  cases hp with
+  | here => exact ⟨callKids_ptr hv, rfl⟩
+  | kid hi hk =>
+    obtain ⟨v, f, rfl⟩ := callKids_val (List.mem_of_getElem? hi)
+    cases hk
+
+/-- A function type compatible with a prototyped variadic one is
+variadic (C17 6.7.6.3p15; `funCompatIn`). -/
+theorem compat_fun_variadic {L : Linked} {u₁ u₂ : Nat} {f g : FunType}
+    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.variadic = true) (hp : f.prototyped = true) :
+    g.variadic = true := by
+  obtain ⟨R, -, -, h⟩ := h
+  simp only [tyCompatIn] at h
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', ps', v', p'⟩ := g
+  simp only [FunType.prototyped, FunType.variadic] at hf hp ⊢
+  subst hf hp
+  cases p' <;> simp only [funCompatIn, Bool.and_eq_true, Bool.true_and, Bool.and_true, ite_true,
+    Bool.false_eq_true, ite_false, Bool.not_true, beq_iff_eq] at h
+  · exact absurd h.2 (by simp)
+  · exact h.2.1.symm
+
+/-- **A call through a non-variadic function type to a variadic
+definition has no call step** (fn-ptr F3d): the callee `q` is the start
+of the block of a prototyped, variadic definition `d` of unit `u`, and
+the call's type `fty` is not variadic, as after `(void (*)(char *))print`
+for `void print(char *, ...)`. `internal` asks a non-variadic definition,
+`internalVa` a call type compatible with `d`'s, which a non-variadic one
+is not (C17 6.7.6.3p15), and `external` a block of no unit. The call
+is undefined by 6.5.2.2p9; this shows only that it has no `CallStep`
+(that `Step.callUB` then fires is #1386). -/
+theorem va_def_nonva_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
+    {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
+    {ty : QualType} {q : Ptr} {fp} {rest : List (Val × Footprint)} {b blk u sym d body sz}
+    (hq : m.norm q = .blk b 0 sz) (hb : m.blocks b = some blk) (hk : blk.kind = .function (some u) sym)
+    (hd : L.funDefIn u sym = some (d, body)) (hdv : d.type.variadic = true) (hdp : d.type.prototyped = true)
+    (hfv : fty.variadic = false) :
+    ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty (callKids q fp rest)) c k act stk m l s := by
+  rintro ⟨l, s, h⟩
+  cases h with
+  | internal hP hV _ hN hB _ hK hD hvar =>
+    obtain ⟨rfl, -⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
+    rw [hdv] at hvar; cases hvar
+  | internalVol hP hV _ hN hB _ hK hD hvar =>
+    obtain ⟨rfl, -⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
+    rw [hdv] at hvar; cases hvar
+  | internalVa hP hV _ hN hB _ hK hD _ _ hC =>
+    obtain ⟨rfl, rfl⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
+    rw [compat_fun_variadic hC hdv hdp] at hfv; cases hfv
+  | external hP hV _ hN hB _ hK =>
+    obtain ⟨rfl, -⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK
+
+/-- A prototyped function type compatible with one that is not variadic
+is not variadic (C17 6.7.6.3p15; `funCompatIn`). -/
+theorem compat_fun_not_variadic {L : Linked} {u₁ u₂ : Nat} {f g : FunType}
+    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.variadic = false) (hg : g.prototyped = true) :
+    g.variadic = false := by
+  obtain ⟨R, -, -, h⟩ := h
+  simp only [tyCompatIn] at h
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', ps', v', p'⟩ := g
+  simp only [FunType.prototyped, FunType.variadic] at hf hg ⊢
+  subst hf hg
+  cases p <;> simp_all [funCompatIn]
+
+/-- **A call through a variadic function type to a non-variadic
+definition has no call step** (fn-ptr F3d, the other direction of
+`va_def_nonva_call_no_step`): as after `(void (*)(char *, ...))f` for
+`void f(char *)`. `internal` asks a call type compatible with `d`'s,
+which a variadic prototyped one is not (C17 6.7.6.3p15), `internalVa` a
+variadic definition, and `external` a block of no unit: the call is
+undefined (6.5.2.2p9). -/
+theorem nonva_def_va_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
+    {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
+    {ty : QualType} {q : Ptr} {fp} {rest : List (Val × Footprint)} {b blk u sym d body sz}
+    (hq : m.norm q = .blk b 0 sz) (hb : m.blocks b = some blk) (hk : blk.kind = .function (some u) sym)
+    (hd : L.funDefIn u sym = some (d, body)) (hdv : d.type.variadic = false)
+    (hfv : fty.variadic = true) (hfp : fty.prototyped = true) :
+    ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty (callKids q fp rest)) c k act stk m l s := by
+  rintro ⟨l, s, h⟩
+  cases h with
+  | internal hP hV _ hN hB _ hK hD _ hC =>
+    obtain ⟨rfl, rfl⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
+    rw [compat_fun_not_variadic hC hdv hfp] at hfv; cases hfv
+  | internalVol hP hV _ hN hB _ hK hD _ hC =>
+    obtain ⟨rfl, rfl⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
+    rw [compat_fun_not_variadic hC hdv hfp] at hfv; cases hfv
+  | internalVa hP hV _ hN hB _ hK hD hvar =>
+    obtain ⟨rfl, -⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
+    rw [hdv] at hvar; cases hvar
+  | external hP hV _ hN hB _ hK =>
+    obtain ⟨rfl, -⟩ := callKids_plug hP hV
+    rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK
 
 theorem rmwOpen_vals (rest : List (Val × Footprint)) :
     rmwOpenList (rest.map fun (v, f) => RExpr.val v f) = false := by
@@ -286,11 +407,11 @@ theorem witness_call {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont
 the copy may leave `p`'s null representation (3.19.2-3, 6.2.6.1p4-5),
 where 6.5.9p6 defines the comparison. Here `p`'s bytes, one `undef` and
 the null pointer's fragments 1 to 7 (its initialiser's encoding, `.frag
-(.addr 0) i`, `iBytes_encode`), load as `mixed` (`Mem.Decode.fnIndet`,
-`indet_load`), and a
-comparison of that value has no step (`indet_eq_no_step`), so the
-evaluation goes `wrong`. A truth test and a `_Bool` conversion have no
-step either (`indet_truth`, `indet_toBool`). -/
+(.addr 0) i`, `iBytes_encode`), decode as `mixed` (`Mem.Decode.fnIndet`,
+`indet_load`); since #839 the lvalue read picks the `undef` byte instead
+(`Mem.LoadV.wide`, SemTestsPtrIndet's `loadV_not_mixed`). A comparison
+of a `mixed` value has no step (`indet_eq_no_step`), nor a truth test or
+a `_Bool` conversion (`indet_truth`, `indet_toBool`). -/
 
 /-- `p`'s bytes after the copy: the indeterminate byte, then fragments 1
 to 7 of the null pointer its initialiser stored. -/
@@ -301,7 +422,8 @@ def iBytes : List AByte := .undef :: (List.range 7).map (fun i => (.frag (.addr 
 theorem iBytes_encode : (Mem.encode .fnPtr (.ptr (.addr 0))).map (fun bs => .undef :: bs.tail) = some iBytes := by
   decide
 
-/-- **They load as `mixed`** (`Mem.Decode.fnIndet`): the null pointer's
+/-- **They decode as `mixed`** (`Mem.Decode.fnIndet`; the raw decode,
+which a `register`-like block's read still gives): the null pointer's
 fragments revealed (an address, nothing to reveal), and no integer for
 the indeterminate byte. -/
 theorem indet_load : Mem.Decode wMem .fnPtr iBytes wMem (.mixed (iBytes.map wMem.intAByte)) := by
@@ -338,7 +460,8 @@ theorem indet_eq_no_step {X : Ctx} {a b : Ast.Expr} {fe : Bool} {ty : QualType} 
 /-- **Nor `*p` in `(void)&*p`** (fn-ptr F3b-i admits `&*p`): the
 dereference needs a pointer (`Red.deref`), where C17 6.5.3.2p3 cancels
 `&` and `*`, so that `(void)&*p` is `(void)p`, which discards the value
-(c17-155; #839's choice rule must cover the cancellation). -/
+(c17-155: a control for a `mixed` value; since #839 the lvalue read of
+these bytes picks, so `&*p` meets a pointer). -/
 theorem indet_addr_deref_no_step {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {f : Footprint} {m : Mem} :
     ¬ ∃ r m', Red X (.op (.deref e sb) ty [.val (.mixed (iBytes.map wMem.intAByte)) f]) m r m' := by
   rintro ⟨r, m', h⟩
@@ -472,7 +595,9 @@ function-pointer parameters, results and variadic arguments): the
 type, so neither has a call of a foreign function (`ToAbiList`, a
 fixed or an unread variadic argument, `sink(1, p)`) nor a return to the
 environment (`ToAbiRet`). C17 passes the unspecified value, possibly the
-null pointer the bytes held (6.5.2.2p4, 6.8.6.4p3). #839 flips them. -/
+null pointer the bytes held (6.5.2.2p4, 6.8.6.4p3). These are controls
+for a `mixed` value: since #839 the lvalue read of the bytes picks and
+gives a pointer (SemTestsPtrIndet's `fn_loadV_null`). -/
 
 /-- **Not passable** (`Passable`: an indeterminate value): an internal
 call's argument or a return into the units. -/

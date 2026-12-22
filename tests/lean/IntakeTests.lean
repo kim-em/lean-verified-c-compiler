@@ -724,6 +724,7 @@ removal of unused header definitions. -/
 private def at_ (f : String) : SrcPos := { file := f, line := 1, col := 1 }
 private def intQ : QualType := .mk (.int .int) {} none
 private def dblQ : QualType := .mk (.float .double) {} none
+private def fltQ' : QualType := .mk (.float .float) {} none
 
 /-- A function definition, in file `file`, returning `int` and taking
 `params` (the body takes none of them). -/
@@ -3541,7 +3542,7 @@ theorem variadic_per_class :
 -- `double` only): 21 trailing `int`s after the fixed one and a `long double`
 -- make 23, so the count's refusal and the type's both come.
 #guard ((checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push ld0) true).rejections.toList.map
-      fun r => (r.id, decide ((r.message.splitOn "passes 23 arguments of class INTEGER").length > 1))) ==
+      fun r => (r.id, decide ((r.message.splitOn "passes 23 arguments counted as of class INTEGER").length > 1))) ==
       [("slice.call", true), ("slice.type", false)]
 
 /-- Both ceilings at once (#868): one fixed `int`, 21 trailing `int`s and
@@ -3662,16 +3663,17 @@ private def fnPtrE (f : FunType) : Expr :=
 
 private def sPtrQ : QualType := .mk (.pointer (.mk (.composite 0) {} none)) {} none
 
-/-- A pointer to a prototyped, non-variadic function of the slice's
+/-- A pointer to a prototyped function of the slice's
 parameters and result is a slice type (`Ty.fn`), also one taking or
 returning a pointer to such a function (fn-ptr F3b-i) or a pointer to an
 array of `int` or of such pointers (`Ty.arr`), and since fn-ptr F3b-ii
-one taking a pointer to a structure, also nested; a variadic, an
-unprototyped one and one with a qualified parameter (`Slice.plainQuals`: the frontend
+one taking a pointer to a structure, also nested, and since fn-ptr F3d a
+variadic one (its parameters ending in `TyList.va`); an unprototyped one
+and one with a qualified parameter (`Slice.plainQuals`: the frontend
 removes those, C17 6.7.6.3p15) are not. -/
 theorem fnptr_slice_types :
     QualType.slice? (fnPtrQ (fnTy [intQ])) = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) ∧
-      QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) = none ∧
+      QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) = some (.ptr (.fn (.int .int) (.cons (.int .int) .va))) ∧
       QualType.slice? (fnPtrQ (.mk intQ [] false false)) = none ∧
       QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) =
         some (.ptr (.fn (.int .int) (.cons (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) .nil))) ∧
@@ -3687,12 +3689,25 @@ theorem fnptr_slice_types :
         some (.ptr (.fn (.int .int) (.cons (.ptr (.arr (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) 3)) .nil))) := by
   decide +kernel
 
--- A floating scalar alone, as the result (`double (*)(int)`) or a
--- parameter (`int (*)(double)`), is not a slice type outside the
--- floating mode (F3a's round 19; F3b-i lifts function-pointer parameters
--- and results, not floating ones).
-#guard (QualType.slice? (fnPtrQ (.mk dblQ [intQ] false true))).isNone
-#guard (QualType.slice? (fnPtrQ (fnTy [dblQ]))).isNone
+-- A floating scalar as the result (`double (*)(int)`) or a parameter
+-- (`int (*)(double)`) is a part of a function type of the slice since
+-- fn-ptr F3c (`Slice.sigPart?`, as `Ty.flt`; F3a's round 19 had refused
+-- it); a call through one passes and returns its values only with the
+-- floats flag (`checkCallee`). A qualified one is not a parameter of the
+-- slice (`plainQuals`), as a qualified integer is not, and `long double`
+-- is no part at all. The qualified entries are built directly: in a
+-- declared function type a parameter's qualifier is not part of the type
+-- (C17 6.7.6.3p15), so these check the representation only.
+#guard QualType.slice? (fnPtrQ (.mk dblQ [intQ] false true)) = some (.ptr (.fn (.flt .double) (.cons (.int .int) .nil)))
+#guard QualType.slice? (fnPtrQ (fnTy [dblQ])) = some (.ptr (.fn (.int .int) (.cons (.flt .double) .nil)))
+#guard QualType.slice? (fnPtrQ (.mk (.mk (.float .float) {} none) [.mk (.float .float) {} none] false true)) =
+  some (.ptr (.fn (.flt .float) (.cons (.flt .float) .nil)))
+#guard QualType.slice? (fnPtrQ (.mk (.mk (.float .float) { const := true } none) [intQ] false true)) =
+  some (.ptr (.fn (.flt .float) (.cons (.int .int) .nil)))
+#guard (QualType.slice? (fnPtrQ (fnTy [.mk (.float .double) { const := true } none]))).isNone
+#guard (QualType.slice? (fnPtrQ (fnTy [.mk (.float .longDouble) {} none]))).isNone
+#guard (QualType.slice? (fnPtrQ (.mk (.mk (.float .longDouble) {} none) [] false true))).isNone
+#guard (QualType.slice? (fnPtrQ (fnTy [.mk (.float .double) { volatile := true } none]))).isNone
 
 -- The signature's reason names what `sliceParams?` and `fnRet?` refuse:
 -- a qualified parameter, a qualified `void` result (`fnSigWhy`).
@@ -3750,11 +3765,133 @@ theorem fnptr_callee_checked :
         (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
   decide +kernel
 
-/-- The bounds of a call through a function pointer agree: `Bounds`
-(`Bounds.maxParams`: `Bounds.checkNode` checks every call node's
-function type) and the slice's own (`maxCallArgs`) are both 22 since
-#776 (six in registers, the rest on the stack), so a seven-parameter
-call is admitted by both and a 23-parameter one refused by both. -/
+/-- A call through a pointer to a function with floating parameters
+(fn-ptr F3c) is accepted at the floats flag, at most `maxSseArgs` (8) of
+them: one with 9 is `slice.call`; and without the flag its floating
+parameter is refused (`checkFunType`). -/
+theorem fnptr_callee_sse :
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 8 dblQ))) (fnTy (List.replicate 8 dblQ))
+        (Array.replicate 8 i0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 9 dblQ))) (fnTy (List.replicate 9 dblQ))
+        (Array.replicate 9 i0) true).rejections,
+      (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy [dblQ])) (fnTy [dblQ]) #[i0]).rejections).isEmpty) =
+      ([], ["slice.call"], false) := by
+  decide +kernel
+
+/-- A floating result alone (`float (*)(void)`) is accepted at the floats
+flag and refused without it (`checkFunType`); the total stays at most
+`maxCallArgs` (22) whatever the classes: 21 `int`s and a `double` pass,
+22 and a `double` do not. -/
+theorem fnptr_callee_sse_mixed :
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (.mk fltQ' [] false true)) (.mk fltQ' [] false true) #[] true).rejections,
+      (idsOf (checkCallee (at_ "t.c") (fnPtrE (.mk fltQ' [] false true)) (.mk fltQ' [] false true) #[]).rejections).contains
+        "slice.type") = ([], true) ∧
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 21 intQ ++ [dblQ])))
+        (fnTy (List.replicate 21 intQ ++ [dblQ])) (Array.replicate 22 i0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 22 intQ ++ [dblQ])))
+        (fnTy (List.replicate 22 intQ ++ [dblQ])) (Array.replicate 23 i0) true).rejections) = ([], ["slice.call"]) := by
+  decide +kernel
+
+/-- The two bounds of a call through a function pointer are checked
+apart, each with its own diagnostic, over `float` and `double` alike:
+14 `int`s and 8 SSE arguments (4 `double`, 4 `float`) pass; 5 `int`s
+and 9 SSE (within the total) are refused once, for the SSE count; 15
+`int`s and 8 SSE (23, within the SSE count) once, for the total; 14
+`int`s and 9 SSE twice. -/
+theorem fnptr_callee_sse_total :
+    let ft (n k : Nat) := fnTy (List.replicate n intQ ++ List.replicate 4 dblQ ++ List.replicate k fltQ')
+    let ids (n k : Nat) := idsOf (checkCallee (at_ "t.c") (fnPtrE (ft n k)) (ft n k) (Array.replicate (n + 4 + k) i0) true).rejections
+    (ids 14 4, ids 5 5, ids 15 4, ids 14 5) = ([], ["slice.call"], ["slice.call"], ["slice.call", "slice.call"]) := by
+  decide +kernel
+
+private def vt : FunType := .mk intQ [intQ] true true
+private def vids (ft : FunType) (as : Array Expr) (fl : Bool) : List String :=
+  idsOf (checkCallee (at_ "t.c") (fnPtrE ft) ft as fl).rejections
+
+/-- A call through a pointer to a variadic function (fn-ptr F3d) has its
+trailing arguments checked as a direct variadic call's (`checkVaArgs`,
+for "a pointer to a variadic function"): six INTEGER arguments pass; 23
+INTEGER are `slice.call`; a trailing `double` is `slice.type` without
+the floats flag and passes with it. -/
+theorem fnptr_callee_va :
+    (vids vt #[i0, i0, l0, i0, i0, i0] false, vids vt (Array.replicate 23 i0) false, vids vt #[i0, d0] false,
+      vids vt #[i0, d0] true) = ([], ["slice.call"], ["slice.type"], []) := by
+  decide +kernel
+
+/-- Through a pointer to a variadic function (fn-ptr F3d), nine SSE
+arguments (one named `double`, eight trailing) are `slice.call`; a
+trailing structure and a trailing `long double` are `slice.type`. The
+named parameters keep the indirect call's own bound: 23 named are
+`slice.call` there, and again as 23 INTEGER arguments of the call. -/
+theorem fnptr_callee_va_more :
+    (vids (.mk intQ [dblQ] true true) (Array.replicate 9 d0) true,
+      vids vt #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")] false,
+      vids vt #[i0, ld0] true, vids (.mk intQ (List.replicate 23 intQ) true true) (Array.replicate 23 i0) false) =
+    (["slice.call"], ["slice.type"], ["slice.type"], ["slice.call", "slice.call"]) := by
+  decide +kernel
+
+/-- Through a pointer to a variadic function (fn-ptr F3d) the call's
+bounds are per class: 22 INTEGER (one named, 21 trailing) and 8 SSE
+arguments, 30 in all, pass. The indirect call's own total bounds the
+named parameters, across classes: 22 named `int`s and a named `double`
+are `slice.call`, the same `double` trailing passes. -/
+theorem fnptr_callee_va_classes :
+    (vids vt (#[i0] ++ Array.replicate 21 i0 ++ Array.replicate 8 d0) true,
+      vids (.mk intQ (List.replicate 22 intQ ++ [dblQ]) true true) (Array.replicate 22 i0 ++ #[d0]) true,
+      vids (.mk intQ (List.replicate 22 intQ) true true) (Array.replicate 22 i0 ++ #[d0]) true) =
+    ([], ["slice.call"], []) := by
+  decide +kernel
+
+/-- `CType.vmSlice?` (the variably modified view) keeps the `, ...` as
+`CType.slice?` does (fn-ptr F3d). -/
+theorem fnptr_va_vm :
+    CType.vmSlice? (fnPtrQ (.mk intQ [intQ] true true)).ty =
+        some (.ptr (.fn (.int .int) (.cons (.int .int) .va))) ∧
+      CType.vmSlice? (fnPtrQ (fnTy [intQ])).ty = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) := by
+  decide +kernel
+
+/-- The message of a trailing-argument bound through a pointer names the
+pointer, not a function. -/
+theorem fnptr_callee_va_msg :
+    ((checkCallee (at_ "t.c") (fnPtrE (.mk intQ [intQ] true true)) (.mk intQ [intQ] true true)
+        (Array.replicate 23 i0)).rejections.toList.map (·.message)) =
+      ["a call of a pointer to a variadic function passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most 22"] := by
+  decide +kernel
+
+/-- A pointer to a variadic function type is a type of the slice distinct
+from the non-variadic one with the same named parameters (C17
+6.7.6.3p15: not compatible), its parameters ending in `TyList.va`
+(`TyList.vaEnd`). -/
+theorem fnptr_va_types :
+    QualType.slice? (fnPtrQ (.mk intQ [intQ, dblQ] true true)) =
+        some (.ptr (.fn (.int .int) (.cons (.int .int) (.cons (.flt .double) .va)))) ∧
+      QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) ≠ QualType.slice? (fnPtrQ (fnTy [intQ])) ∧
+      QualType.slice? (fnPtrQ (.mk (fnPtrQ (.mk intQ [intQ] true true)) [] false true)) =
+        some (.ptr (.fn (.ptr (.fn (.int .int) (.cons (.int .int) .va))) .nil)) := by
+  decide +kernel
+
+/-- `float` and `double` are parts of a function type of the slice
+(fn-ptr F3c, `sigPart?`), as `Ty.flt`, a result or an unqualified
+parameter; a `const` parameter is not. -/
+theorem fnptr_float_parts :
+    (QualType.slice? (fnPtrQ (.mk dblQ [intQ] false true)), QualType.slice? (fnPtrQ (fnTy [dblQ])),
+      QualType.slice? (fnPtrQ (.mk fltQ' [fltQ'] false true)),
+      (QualType.slice? (fnPtrQ (fnTy [.mk (.float .double) { const := true } none]))).isNone,
+      (QualType.slice? (fnPtrQ (fnTy [.mk (.float .float) { const := true } none]))).isNone) =
+      (some (.ptr (.fn (.flt .double) (.cons (.int .int) .nil))),
+        some (.ptr (.fn (.int .int) (.cons (.flt .double) .nil))),
+        some (.ptr (.fn (.flt .float) (.cons (.flt .float) .nil))), true, true) := by
+  decide +kernel
+
+/-- The bounds of a call through a function pointer with INTEGER
+parameters only agree: `Bounds` (`Bounds.maxParams`: `Bounds.checkNode`
+checks every call node's function type) and the slice's own
+(`maxCallArgs`) are both 22 since #776 (six in registers, the rest on
+the stack), so a seven-parameter call is admitted by both and a
+23-parameter one refused by both. With SSE parameters they differ:
+`Bounds` counts each class apart, the slice's total counts all (22
+INTEGER and one SSE pass `Bounds` and not the slice,
+`fnptr_callee_sse_mixed`). -/
 theorem fnptr_call_bounds :
     (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 7 intQ))) (fnTy (List.replicate 7 intQ))
         (Array.replicate 7 i0)).rejections,
@@ -3831,19 +3968,20 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "a pointer to a function type:" == some false
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "'volatile pointer to a function type'" == some true
 #guard ids? "int (*volatile p)(int); int h(void) { return 0; }" == some ["slice.type"]
-#guard anyMsg? "int (*p)(int, ...); int h(void) { return 0; }" "points to a variadic function type" == some true
-#guard ids? "struct S { int (*f)(int, ...); const int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
-#guard ids? "struct S { int (*f)(int, ...); int n; }; int h(struct S *s) { return s->n; }" == some []
+-- A pointer to a variadic function is in the slice since fn-ptr F3d.
+#guard ids? "int (*p)(int, ...); int h(void) { return 0; }" == some []
+#guard ids? "struct S { int (*f)(int, long double); const int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard ids? "struct S { int (*f)(int, long double); int n; }; int h(struct S *s) { return s->n; }" == some []
 -- A conversion between two function pointer types one of which is outside
 -- the slice is defined by C17 (6.3.2.3p8): its message says so, not "no
 -- C17 conversion".
-#guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }"
+#guard anyMsg? "int f(int, long double); int (*g(void))(int) { return (int (*)(int))f; }"
   "between two pointers to function types, one of them a function type outside the slice" == some true
-#guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }" "no C17 conversion" == some false
+#guard anyMsg? "int f(int, long double); int (*g(void))(int) { return (int (*)(int))f; }" "no C17 conversion" == some false
 -- Members of function pointer types outside the slice, of either kind,
 -- beside one of a two-dimensional array of them of the slice (`Ty.arr`).
-#guard ids? "struct S { int (*v)(int, ...); int (*(*u)[])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
-#guard ids? "struct S { int (*v)(int, ...); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
+#guard ids? "struct S { int (*v)(int, long double); int (*(*u)[])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
+#guard ids? "struct S { int (*v)(int, long double); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
 #guard ids? "struct S { int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->u[1][0](s->n); }" == some []
 -- The address of a function-pointer member, and a call through it.
 #guard ids? "typedef int (*F)(int); struct S { F f; }; int g(int x) { return x; } int h(void) { struct S s = {0}; s.f = g; F *p = &s.f; return (*p)(1); }" == some []
@@ -3885,11 +4023,11 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "typedef int FT(int); struct S { const FT *p; int n; }; int h(struct S *s) { return s->p == 0; }"
   "it points to a qualified function type" == some true
 -- Nested in a signature, a qualified function type keeps its reason; with
--- a variadic one, both are named (`Slice.fnQualWhy`).
+-- a `long double` parameter too, both are named (`Slice.fnQualWhy`).
 #guard anyMsg? "typedef int FT(int); int (*p)(const FT *); int h(void) { return 0; }"
   "which holds a pointer to a function type outside the slice, where it points to a qualified function type" == some true
-#guard anyMsg? "typedef int FT(int, ...); const FT *p; int h(void) { return 0; }"
-  "it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined); and it points to a variadic function type" == some true
+#guard anyMsg? "typedef int FT(int, long double); const FT *p; int h(void) { return 0; }"
+  "it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined); and its parameter 2 has type 'long double'" == some true
 -- A conversion between two function pointer types, one outside the slice,
 -- names that endpoint's reason.
 #guard anyMsg? "typedef int (*F)(int); typedef int (*U)(); void h(F f) { (void)(U)f; }"
@@ -3899,11 +4037,12 @@ private def anyMsg? (src pat : String) : Option Bool :=
 -- A pointer to an array of function pointers as a member is in the slice
 -- (`Ty.arr`), and an array of them is said to hold one.
 #guard ids? "struct S { int (*(*p)[2])(int); int n; }; int h(struct S *s) { return (s + 1) == s; }" == some []
-#guard ids? "struct S { int (*p[2])(int, ...); int n; }; int h(struct S *s) { return s->n; }" == some []
-#guard anyMsg? "struct S { int (*p[2])(int, ...); int n; }; int h(struct S *s) { (void)&s->p; return s->n; }"
-  "'&' has type 'pointer to array of pointer to a function type', which holds a pointer to a function type: the pointer it holds points to a variadic" == some true
+#guard ids? "struct S { int (*p[2])(int, long double); int n; }; int h(struct S *s) { return s->n; }" == some []
+#guard anyMsg? "struct S { int (*p[2])(int, long double); int n; }; int h(struct S *s) { (void)&s->p; return s->n; }"
+  "'&' has type 'pointer to array of pointer to a function type', which holds a pointer to a function type: its parameter 2 has type 'long double'" == some true
 #guard anyMsg? "int (*p)(int (*)()); int h(void) { return 0; }" "points to a function type without a prototype" == some true
-#guard anyMsg? "int (*p)(int (*)(float)); int h(void) { return 0; }" "has type 'float'" == some true
+#guard anyMsg? "int (*p)(int (*)(long double)); int h(void) { return 0; }" "has type 'long double'" == some true
+#guard ids? "int (*p)(int (*)(float)); int h(void) { return 0; }" == some []
 -- Every parameter outside the slice is named, in either order.
 #guard anyMsg? "struct S; int (*p)(int (*)(), struct S *); int h(void) { return 0; }" "without a prototype" == some true
 #guard anyMsg? "struct S; int (*p)(struct S *, int (*)()); int h(void) { return 0; }" "without a prototype" == some true
@@ -3913,31 +4052,32 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard ids? "struct S { int (*f)(); int n; }; struct S s;" == some []
 #guard anyMsg? "struct S { int (*f)(); int n; }; int h(struct S *s) { return s->f == 0; }" "without a prototype" == some true
 -- Each use of a member of a function pointer type outside the slice (a
--- pointer to a variadic function) is refused by type, at the node using
+-- pointer to a function with a `long double` parameter) is refused by type, at the node using
 -- it (C17 6.7.2.1; F3b-i's settled item 21): a read (the lvalue
 -- conversion), a call (the called pointer), an assignment, `&s->f`, an
 -- automatic initialiser and both static initialisers (the function
 -- decay); the structure itself, assigned whole and used by pointer, is in
--- the slice.
-#guard ids? "typedef int (*V)(int, ...); struct S { V f; int n; }; int h(struct S *s) { (void)s->f; return s->n; }" == some ["slice.type"]
-#guard anyMsg? "typedef int (*V)(int, ...); struct S { V f; int n; }; int h(struct S *s) { (void)s->f; return s->n; }"
-  "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: it points to a variadic function type" == some true
-#guard ids? "typedef int (*V)(int, ...); struct S { V f; int n; }; int h(struct S *s) { return s->f(1, 2); }" == some ["slice.type", "slice.type"]
-#guard anyMsg? "typedef int (*V)(int, ...); struct S { V f; int n; }; int h(struct S *s) { return s->f(1, 2); }"
-  "the called pointer has type 'pointer to a function type', a pointer to a function type: it points to a variadic function type" == some true
-#guard ids? "typedef int (*V)(int, ...); struct S { V f; int n; }; void h(struct S *s) { s->f = 0; }" == some ["slice.type"]
-#guard anyMsg? "typedef int (*V)(int, ...); struct S { V f; int n; }; void h(struct S *s) { s->f = 0; }"
-  "an assignment has type 'pointer to a function type', a pointer to a function type: it points to a variadic function type" == some true
-#guard anyMsg? "typedef int (*V)(int, ...); struct S { V f; int n; }; int h(struct S *s) { return &s->f == 0; }"
-  "'&' has type 'pointer to pointer to a function type', which holds a pointer to a function type: the pointer it holds points to a variadic function type" == some true
-#guard ids? "typedef int (*V)(int, ...); int vinc(int, ...); struct S { V f; int n; }; int h(void) { struct S s = { vinc, 1 }; return s.n; }" == some ["slice.type", "slice.init"]
-#guard anyMsg? "typedef int (*V)(int, ...); int vinc(int, ...); struct S { V f; int n; }; int h(void) { struct S s = { vinc, 1 }; return s.n; }"
-  "the function-to-pointer decay has type 'pointer to a function type', a pointer to a function type: it points to a variadic function type" == some true
-#guard ids? "typedef int (*V)(int, ...); int vinc(int, ...); struct S { V f; int n; }; struct S g = { vinc, 1 }; int h(void) { return g.n; }" == some ["slice.type"]
-#guard anyMsg? "typedef int (*V)(int, ...); int vinc(int, ...); struct S { V f; int n; }; struct S g = { vinc, 1 }; int h(void) { return g.n; }"
-  "the function-to-pointer decay has type 'pointer to a function type', a pointer to a function type: it points to a variadic function type" == some true
-#guard ids? "typedef int (*V)(int, ...); int vinc(int, ...); struct S { V f[2]; int n; }; struct S g = { { vinc, vinc }, 1 }; int h(void) { return g.n; }" == some ["slice.type", "slice.type"]
-#guard ids? "typedef int (*V)(int, ...); struct S { V f; int n; }; struct S g; int h(struct S *s) { *s = g; return s->n + (s + 1 == s); }" == some []
+-- the slice. (The `long double` argument's conversion in the call and
+-- `vinc`'s parameter, where its declaration is used, are refused too.)
+#guard ids? "typedef int (*V)(int, long double); struct S { V f; int n; }; int h(struct S *s) { (void)s->f; return s->n; }" == some ["slice.type"]
+#guard anyMsg? "typedef int (*V)(int, long double); struct S { V f; int n; }; int h(struct S *s) { (void)s->f; return s->n; }"
+  "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 2 has type 'long double'" == some true
+#guard ids? "typedef int (*V)(int, long double); struct S { V f; int n; }; int h(struct S *s) { return s->f(1, 2); }" == some ["slice.type", "slice.type", "slice.type"]
+#guard anyMsg? "typedef int (*V)(int, long double); struct S { V f; int n; }; int h(struct S *s) { return s->f(1, 2); }"
+  "the called pointer has type 'pointer to a function type', a pointer to a function type: its parameter 2 has type 'long double'" == some true
+#guard ids? "typedef int (*V)(int, long double); struct S { V f; int n; }; void h(struct S *s) { s->f = 0; }" == some ["slice.type"]
+#guard anyMsg? "typedef int (*V)(int, long double); struct S { V f; int n; }; void h(struct S *s) { s->f = 0; }"
+  "an assignment has type 'pointer to a function type', a pointer to a function type: its parameter 2 has type 'long double'" == some true
+#guard anyMsg? "typedef int (*V)(int, long double); struct S { V f; int n; }; int h(struct S *s) { return &s->f == 0; }"
+  "'&' has type 'pointer to pointer to a function type', which holds a pointer to a function type: its parameter 2 has type 'long double'" == some true
+#guard ids? "typedef int (*V)(int, long double); int vinc(int, long double); struct S { V f; int n; }; int h(void) { struct S s = { vinc, 1 }; return s.n; }" == some ["slice.type", "slice.init"]
+#guard anyMsg? "typedef int (*V)(int, long double); int vinc(int, long double); struct S { V f; int n; }; int h(void) { struct S s = { vinc, 1 }; return s.n; }"
+  "the function-to-pointer decay has type 'pointer to a function type', a pointer to a function type: its parameter 2 has type 'long double'" == some true
+#guard ids? "typedef int (*V)(int, long double); int vinc(int, long double); struct S { V f; int n; }; struct S g = { vinc, 1 }; int h(void) { return g.n; }" == some ["slice.type", "slice.type"]
+#guard anyMsg? "typedef int (*V)(int, long double); int vinc(int, long double); struct S { V f; int n; }; struct S g = { vinc, 1 }; int h(void) { return g.n; }"
+  "the function-to-pointer decay has type 'pointer to a function type', a pointer to a function type: its parameter 2 has type 'long double'" == some true
+#guard ids? "typedef int (*V)(int, long double); int vinc(int, long double); struct S { V f[2]; int n; }; struct S g = { { vinc, vinc }, 1 }; int h(void) { return g.n; }" == some ["slice.type", "slice.type", "slice.type"]
+#guard ids? "typedef int (*V)(int, long double); struct S { V f; int n; }; struct S g; int h(struct S *s) { *s = g; return s->n + (s + 1 == s); }" == some []
 
 /-! ### Twins (fn-ptr F3b-ii, `slice.fnptr-twin`, decision 72)
 
@@ -4100,7 +4240,7 @@ constant (`nullToPointer`, C17 6.3.2.3p3). -/
 #guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return ((const void *)0) == fp; }").map
   (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
 -- An identity cast of a refused function pointer type keeps its reason.
-#guard (msgs? "typedef int (*V)(int, ...); V p; void g(void) { (void)(V)p; }").map
+#guard (msgs? "typedef int (*V)(int, long double); V p; void g(void) { (void)(V)p; }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
 -- An identity cast of a slice function pointer type, which #808 left
 -- refused, as fn-ptr F3b-i (#782) does: its message names the later
@@ -4108,7 +4248,7 @@ constant (`nullToPointer`, C17 6.3.2.3p3). -/
 #guard (msgs? "typedef int (*F)(int); static int f(int x) { return x; } F p; int main(void) { p = (F)f; return p(0); }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)")) == some true
 -- Up to typedef spelling (C17 6.7.8p3), as the frontend classifies it.
-#guard (msgs? "typedef int T; typedef int (*V)(T, ...); typedef int (*W)(int, ...); V p; void g(void) { (void)(W)p; }").map
+#guard (msgs? "typedef int T; typedef int (*V)(T, long double); typedef int (*W)(int, long double); V p; void g(void) { (void)(W)p; }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
 -- A pointer to a qualified function type says so (C17 6.7.3p9), not
 -- that its function type is the slice's.
@@ -4121,7 +4261,7 @@ constant (`nullToPointer`, C17 6.3.2.3p3). -/
 /-! A refused type does not hide its operation's reason (`refusedOpWhy`,
 `checkNoVoidArith` on the raw type), and every signature type at fault is
 named (`fnPtrTyMsg`). -/
-#guard (msgs? "int (*p)(int, ...); int main(void) { (void)(p + 1); p++; return 0; }").map
+#guard (msgs? "int (*p)(int, long double); int main(void) { (void)(p + 1); p++; return 0; }").map
   (fun ms => (ms.filter (holds · "arithmetic on a pointer to a function (a GNU extension)")).length == 2) == some true
 -- And on a pointer of an admitted function-pointer type (`Ty.fn`), each
 -- form refused alone (C17 6.5.6p2-3, 6.5.16.2p1 ask an object pointer;
@@ -4132,10 +4272,16 @@ named (`fnPtrTyMsg`). -/
     (fun ms => !ms.isEmpty && ms.all (holds · "arithmetic on a pointer to a function (a GNU extension)")) == some true
 #guard (msgs? "typedef int (*F)(int); F p; int main(void) { __int128 c = (__int128)p; return 0; }").map
   (fun ms => ms.any (holds · "until fn-ptr F5")) == some true
-#guard (msgs? "int f(int x, ...); typedef int (*V)(int, ...); int main(void) { V e = &f; return 0; }").map
-  (fun ms => (ms.filter (holds · "it points to a variadic function type")).length == 2) == some true
+-- `&f` of a variadic function, at a pointer to its type, is in the slice
+-- since fn-ptr F3d; a variadic signature's other parts are still named.
+#guard ids? "int f(int x, ...); typedef int (*V)(int, ...); int main(void) { V e = &f; return 0; }" == some []
 #guard (msgs? "double (*p)(__int128, ...); int main(void) { return 0; }").map
-  (fun ms => ms.any fun m => holds m "variadic" && holds m "its result has type 'double'" &&
+  (fun ms => ms.any fun m => !holds m "variadic" && !holds m "its result" &&
+    holds m "its parameter 1 has type '__int128'") == some true
+-- A `long double` result is still named (fn-ptr F3c admits `float` and
+-- `double` only).
+#guard (msgs? "long double (*p)(__int128, ...); int main(void) { return 0; }").map
+  (fun ms => ms.any fun m => !holds m "variadic" && holds m "its result has type 'long double'" &&
     holds m "its parameter 1 has type '__int128'") == some true
 
 /-! A call through a pointer to a function type outside `Ty.fn` reports
@@ -4185,7 +4331,7 @@ initialised, assigned, compared, as a conditional's arm and cast;
 -- At file scope, and to a function pointer type refused for another
 -- reason (`refusedOpWhy`), the same diagnostic.
 #guard ["typedef int (*F)(int); static F p = (void *)(void *)0; int main(void) { return p != 0; }",
-    "typedef int (*V)(int, ...); int main(void) { V p = (void *)(void *)0; return p != 0; }"].all
+    "typedef int (*V)(int, long double); int main(void) { V p = (void *)(void *)0; return p != 0; }"].all
   fun src => (msgs? src).map
     (fun ms => ms.any (fun m => holds m "between a pointer to a function and a pointer to an object or to void" && holds m "J.5.7")) == some true
 #guard ["F p = (void *)0;", "F p = 0;", "F p = f; if (p == (void *)0) return 1;", "F p = c ? f : (void *)0;",
@@ -4222,8 +4368,9 @@ private def knrFn (ps : List QualType) (knr : Bool := true) (linkage : Linkage :
 unit's definition `g`, with as many arguments as parameters of
 compatible types, is accepted (an `int`, a `long`, none); with another
 number of arguments, an `int` for an `unsigned int` (an exception of
-C17 6.5.2.2p6, refused), or of a function the unit only declares, it is
-not; nor is a call through a prototype `int (char)` of a `char`
+C17 6.5.2.2p6, refused), or of a function the unit only declares, with
+an argument, it is not (with none, `int g(); ... g()`, it is: the
+declaration case of `unprotoCallOk`, which asks for no argument); nor is a call through a prototype `int (char)` of a `char`
 definition without one (`C.funCompat` of the declared types: `char`
 changes under the promotions), or through a type without a prototype
 that has a parameter list (the frontend gives it none), or through a
@@ -4240,22 +4387,52 @@ theorem unproto_call_checked :
       unprotoCallOk #[] vaFn unprotoTy #[i0],
       unprotoCallOk #[knrFn [chQ']] vaFn (.mk intQ [chQ'] false true) #[i0],
       unprotoCallOk #[knrFn [intQ]] vaFn (.mk intQ [intQ] false false) #[i0],
-      unprotoCallOk #[{ knrFn [intQ] with type := .mk intQ [intQ] false true }] vaFn unprotoTy #[i0]] =
-    [true, true, true, false, false, false, false, false, false, false, false] := by
+      unprotoCallOk #[{ knrFn [intQ] with type := .mk intQ [intQ] false true }] vaFn unprotoTy #[i0],
+      unprotoCallOk #[{ knrFn [] with body := none }] vaFn unprotoTy #[],
+      unprotoCallOk #[{ knrFn [] with body := none }] vaFn (.mk intQ [] false true) #[]] =
+    [true, true, true, false, false, false, false, false, false, false, false, true, false] := by
   decide +kernel
 
-/-- **A function without a prototype is in the slice only as a
-definition of the unit** (`Slice.checkFunction`), of any linkage: a
-static and an external K&R definition are admitted, a static and an
-external declaration refused; and a K&R definition with a prototype is
-refused. -/
+/-- `R g();`, an external declaration without a prototype of result `r`. -/
+private def unprotoDecl (r : QualType) : FunctionDecl :=
+  { knrFn [] (linkage := .external) with body := none, definition := .none, type := .mk r [] false false }
+
+/-- **A function without a prototype passes `Slice.checkFunction` as a
+definition of the unit**, of any linkage, **or as a declaration with an
+integer, real floating or `void` result** (`Slice.unprotoDeclOk`; its
+calls must pass no argument, `unprotoCallOk`): a static and an external
+K&R definition pass, and so do a static and an external `int g();` (a
+unit that calls the static one without defining it still gets
+`slice.static`, C17 6.9p3); a K&R definition with a prototype does not.
+The other results are `unproto_decl_result_checked`'s. -/
 theorem unproto_function_checked :
     (idsOf (checkFunction (knrFn [intQ])).rejections,
       idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
       idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
       idsOf (checkFunction { knrFn [intQ] (linkage := .external) with body := none, definition := .none }).rejections,
       idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
-    ([], [], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+    ([], [], [], [], ["slice.function"]) := by
+  decide +kernel
+
+/-- `unproto_function_checked`'s declarations of other results: of
+`int *` and of a structure, refused (with the structure's other
+refusals, of a result outside the slice); an external K&R definition of
+an `int *` result is admitted (`unprotoDeclOk` is for declarations, a
+definition needs none of it). -/
+theorem unproto_decl_result_checked :
+    ((idsOf (checkFunction (unprotoDecl (.mk (.pointer intQ) {} none))).rejections).contains "slice.function",
+      (idsOf (checkFunction (unprotoDecl (.mk (.composite 0) {} none))).rejections).contains "slice.function",
+      idsOf (checkFunction { knrFn [intQ] (linkage := .external) with
+        type := .mk (.mk (.pointer intQ) {} none) [] false false }).rejections) =
+    (true, true, []) := by
+  decide +kernel
+
+/-- `Slice.unprotoDeclOk`'s shape: no parameter list and no ellipsis
+(synthetic types: the frontend gives no declaration without a prototype
+either), as well as the result. -/
+theorem unproto_decl_shape_checked :
+    (unprotoDeclOk (.mk intQ [] false false), unprotoDeclOk (.mk intQ [intQ] false false),
+      unprotoDeclOk (.mk intQ [] true false)) = (true, false, false) := by
   decide +kernel
 
 /-- **The refusal a call without a prototype gets** (`Slice.checkUnprotoCall`):
@@ -5507,3 +5684,23 @@ private def nnHolds (m s : String) : Bool := (m.splitOn s).length > 1
 #guard ["static char *r = (char *)((1 ? a : (void *)0) + 1);", "static int *p = (1 ? a : a) + 1;",
     "static int *p = 1 ? a : 0;", "static int *p = (void *)(void *)0;", "static int *p = 1 ? a : (void *)(void *)0;"].all
   fun b => nnMsgs? s!"int a[4]; {b}" == some []
+
+/-! ### fn-ptr F3c: `float` and `double` in a function pointer's signature
+
+A call through a pointer to a function with floating parameters and a
+floating result is in the compiled language (`check`, floats on), and
+outside the integer slice (`checkAt false`), whose calls pass and return
+no floating value (`checkCallee`, `checkFunType`). A call through such a
+pointer passes at most eight SSE arguments (`Slice.maxSseArgs`), refused
+by the call's own check as by `Bounds`. -/
+#guard ids? "float (*bf)(float); static float same(float x) { return x; } int h(void) { bf = same; return (int)bf(2.5f); }" == some []
+#guard ids? "typedef double (*F)(double, int); double h(F f) { return f(1.5, 2); }" == some []
+#guard (idsAt? false "typedef int (*F)(double); int h(F f, int x) { return f == 0 ? x : 0; }") == some []
+#guard (idsAt? false "typedef int (*F)(double); int h(F f) { return f(0); }").map (·.contains "slice.type") == some true
+-- Without the flag a floating type deeper than the immediate pointee is
+-- admitted where no call passes it: a pointer to a function taking such
+-- a pointer, called with one.
+#guard idsAt? false "typedef float (*F)(float); int run(int (*g)(F), F f) { return g(f); }" == some []
+#guard ids? "typedef double (*F8)(double, double, double, double, double, double, double, double); double h(F8 f) { return f(1, 2, 3, 4, 5, 6, 7, 8); }" == some []
+#guard anyMsg? "typedef double (*F9)(double, double, double, double, double, double, double, double, double); double h(F9 f) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }"
+  "with 9 parameters of class SSE; the slice passes at most 8" == some true

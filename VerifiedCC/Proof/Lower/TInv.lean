@@ -80,7 +80,6 @@ def TypedKAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) : C.Cont �
   | .initSlots _ ty slots k => (∀ sl ∈ slots, Typed.initStep Y ty (slotStep sl) fl false vo = true) ∧ TypedKAt Y ret fl vo k
 
 /-- `TypedKAt` without `floats`, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev TypedK (Y : Typed.Ctx) (ret : QualType) := TypedKAt Y ret false false
 
 /-- What is done with the value of the full expression `e`, with the
@@ -105,7 +104,6 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) (e : C.REx
       Typed.initStep Y ty (.store path e') fl false vo = true
 
 /-- `TypedCAt` without `floats`, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev TypedC (Y : Typed.Ctx) (ret : QualType) := TypedCAt Y ret false false
 
 /-- A property of the typing context of activation `a`, in its unit. -/
@@ -118,7 +116,6 @@ def ExprTAt (ps : List Program) (fl : Bool) (vo : Bool) (e : C.RExpr) (c : C.Exp
   ActT ps a fun Y ret => TRAt Y fl vo e ∧ TypedCAt Y ret fl vo e c ∧ TypedKAt Y ret fl vo k
 
 /-- `ExprTAt` without `floats`, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev ExprT (ps : List Program) := ExprTAt ps false false
 
 /-- The full expression of a statement expression at statement position
@@ -163,7 +160,6 @@ def TypedFAt (ps : List Program) (fl : Bool) (vo : Bool) : C.Frame → Prop
   | .asm .. => False
 
 /-- `TypedFAt` without `floats`, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev TypedF (ps : List Program) := TypedFAt ps false false
 
 /-- **The typing invariant** of a C state, at the flag `fl` (`Typed`'s
@@ -178,7 +174,6 @@ def TInvAt (ps : List Program) (fl : Bool) (vo : Bool) : C.State → Prop
   | .emit _ s => TInvAt ps fl vo s
 
 /-- **The typing invariant** without `floats`: of the units with `Typed`, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev TInv (ps : List Program) := TInvAt ps false false
 
 /-- The source part of a full expression C starts is typed. -/
@@ -308,7 +303,10 @@ theorem paramRead_typed {X : Typed.Ctx} {fl : Bool} {p : Param} {τ : Slice.Ty}
       Slice.QualType.flt? (C.paramRead p).ty = none := by
   obtain ⟨t, qs, w, hq, ht⟩ := sliceV_ty hs
   have hqs : Slice.sliceQualsAt true qs = true := by
-    have h' := hs; rw [hq] at h'; simp only [Slice.QualType.sliceV?] at h'; split at h' <;> simp_all
+    have h' := hs; rw [hq] at h'; simp only [Slice.QualType.sliceV?] at h'
+    split at h'
+    · exact sliceQualsAt_true_of ‹_›
+    · cases h'
   obtain ⟨⟨x, src, ty, rest⟩, inc⟩ := p
   simp only at hq hx; subst hq
   simp only [Slice.sliceQualsAt, Bool.true_or, Bool.true_and, Bool.and_eq_true] at hqs

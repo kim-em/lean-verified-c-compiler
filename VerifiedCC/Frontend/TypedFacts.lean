@@ -36,23 +36,23 @@ the array it initialises, of `n` elements of an integer kind `k` of the
 slice, within the object, with no volatile part and not inside a
 volatile object, and the counts `C.Step.initString` asks for. -/
 theorem Typed.strStep_facts {X : Typed.Ctx} {ty : QualType} {path : Array SubobjectStep} {units : Array Nat}
-    {count : Nat} {fl : Bool} (h : Typed.initStep X ty (.string path units count) fl = true) :
+    {count : Nat} {fl vla vo : Bool} (h : Typed.initStep X ty (.string path units count) fl vla vo = true) :
     ∃ off sty k qs a n, C.subobject X.T X.P.composites ty path.toList = some (off, sty) ∧
       sty.ty = .array (.mk (.int k) qs a) (.fixed n) ∧ Slice.intKindOk k = true ∧ C.hasVolatile sty = false ∧
       C.volAbove X.P.composites ty path.toList = false ∧ count = min n units.size ∧ units.size ≤ n + 1 ∧
       Typed.fits X ty off sty = true := by
-  cases fl <;> simp only [Typed.initStep] at h <;> split at h <;> try cases h
-  all_goals
-    rename_i off sty hsub
-    simp only [Bool.and_eq_true] at h
-    obtain ⟨hf, ha⟩ := h
-    unfold Slice.strArrOk at ha
-    split at ha
-    · rename_i k qs a n hty
-      simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at ha
-      obtain ⟨⟨⟨⟨hk, hv⟩, hva⟩, hc⟩, hn⟩ := ha
-      exact ⟨off, sty, k, qs, a, n, hsub, hty, hk, hv, hva, hc, hn, hf⟩
-    · cases ha
+  simp only [Typed.initStep] at h
+  split at h <;> try cases h
+  rename_i off sty hsub
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hf, ha⟩ := h
+  unfold Slice.strArrOk at ha
+  split at ha
+  · rename_i k qs a n hty
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at ha
+    obtain ⟨⟨⟨⟨hk, hv⟩, hva⟩, hc⟩, hn⟩ := ha
+    exact ⟨off, sty, k, qs, a, n, hsub, hty, hk, hv, hva, hc, hn, hf⟩
+  · cases ha
 
 /-- `Typed.check` is `checkAt` at `vla := false` and `vol := false`: the
 language the compiler accepts has no volatile lvalue (c-2a-iii-0; the
@@ -64,7 +64,8 @@ theorem Typed.funcsNodup (h : Typed p) : (p.functions.toList.map (·.symbol)).No
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
 theorem Typed.funcs (h : Typed p) : ∀ f ∈ p.functions.toList, (match f.body with
     | some b => Typed.func Target.x86_64_linux p f b true
-    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) = true := by
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped ||
+        f.type.params.isEmpty && !f.type.variadic) = true := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
 theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p true = true := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true] at h; exact h.2
@@ -89,26 +90,46 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
   cases hv
 /-! ### At either flag (`TypedAt`) -/
 
-theorem TypedAt.defsNodup {fl : Bool} (h : TypedAt fl p) :
+/-- The facts of `Typed.checkAt` at the flags `fl` and `vo` (not `vla`),
+of which `TypedAt`'s are the instances at `vo := false`. -/
+theorem Typed.checkAt_defsNodup {fl vo : Bool} (h : Typed.checkAt fl p false vo = true) :
     (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup := by
-  simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
-theorem TypedAt.globalSize {fl : Bool} (h : TypedAt fl p) :
+  simp only [Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
+theorem Typed.checkAt_globalSize {fl vo : Bool} (h : Typed.checkAt fl p false vo = true) :
     ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
       (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true := by
-  simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
+  simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
   exact fun g hg hk => h.1.1.2 g ⟨hg, hk⟩
-theorem TypedAt.funcsNodup {fl : Bool} (h : TypedAt fl p) : (p.functions.toList.map (·.symbol)).Nodup := by
-  simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
+theorem Typed.checkAt_funcsNodup {fl vo : Bool} (h : Typed.checkAt fl p false vo = true) :
+    (p.functions.toList.map (·.symbol)).Nodup := by
+  simp only [Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
+theorem Typed.checkAt_funcs {fl vo : Bool} (h : Typed.checkAt fl p false vo = true) :
+    ∀ f ∈ p.functions.toList, (match f.body with
+    | some b => Typed.func Target.x86_64_linux p f b fl false vo
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped ||
+        f.type.params.isEmpty && !f.type.variadic) = true := by
+  simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
+
+theorem TypedAt.defsNodup {fl : Bool} (h : TypedAt fl p) :
+    (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup :=
+  Typed.checkAt_defsNodup h
+theorem TypedAt.globalSize {fl : Bool} (h : TypedAt fl p) :
+    ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
+      (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true :=
+  Typed.checkAt_globalSize h
+theorem TypedAt.funcsNodup {fl : Bool} (h : TypedAt fl p) : (p.functions.toList.map (·.symbol)).Nodup :=
+  Typed.checkAt_funcsNodup h
 theorem TypedAt.funcs {fl : Bool} (h : TypedAt fl p) : ∀ f ∈ p.functions.toList, (match f.body with
     | some b => Typed.func Target.x86_64_linux p f b fl
-    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) = true := by
-  simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped ||
+        f.type.params.isEmpty && !f.type.variadic) = true :=
+  Typed.checkAt_funcs h
 
 /-- **A variadic definition `Typed.func` accepts has a prototype** (C17
 6.7.6p1: a function declarator with an identifier list has no ellipsis;
 `Typed.func` asks it). -/
-theorem Typed.func_variadicProto {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func T p d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
+theorem Typed.func_variadicProto {fl vo : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body fl false vo = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
   cases hp : d.type.prototyped
   · cases fl <;> simp [Typed.func, hv, hp] at h
   · rfl

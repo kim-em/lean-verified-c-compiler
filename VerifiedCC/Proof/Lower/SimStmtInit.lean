@@ -54,15 +54,14 @@ theorem comps_eq {P : Program} {X : SCtx} {a : C.Act} {a' : Lc.Act} (hA : ActRAt
 
 /-- **The declaration of an initialised object**: C finds its block, the
 target runs the steps lowered for its slot. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem init_run {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
+theorem init_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
     {log i S K a' stk' m' x steps k a stk m l t' P X n₀ s lv sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hsl : X.E.slotOf x = some s) (hlv : X.vars.find? (·.name == x) = some lv) (hco : C.holdsComp lv.type.ty = false)
     (his : LowIsAt fl X s lv.type steps.toList n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (flatS (seqList sts) ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt (.init x steps) k a stk m) ≤ n) (hinv : InvAt fl false ps (.stmt (.init x steps) k a stk m))
+    (hlt : CMeas (.stmt (.init x steps) k a stk m) ≤ n) (hinv : InvAt fl vo ps (.stmt (.init x steps) k a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.init x steps) k a stk m, log) l t' := by
   obtain ⟨-, -, P₀, B₀, -, hg, hgk⟩ := hinv.sinv
@@ -76,32 +75,37 @@ theorem init_run {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHA
     show a'.slots s = some b
     rw [hA.slots x s (by rw [← hX]; exact hsl), hb]
   rw [flatS_seqList] at hc
-  exact IH.via hS (.initS hb hlv₀ (.inl hco)) (by have := cmeas_initS x steps b lv.type k a stk m; omega)
+  exact IH.via hS hU (.initS hb hlv₀ (.inl hco)) (by have := cmeas_initS x steps b lv.type k a stk m; omega)
     (.stmt hA hX hV (.init hslot his hk hc hm) hi hstk hd) hinv h
 
 /-- **The end of the initialisation steps.** -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem initNil_init {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
+theorem initNil_init {vo : Bool} {EM : EMatch} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) {n : Nat} (IH : StmtIHAt fl EM ps us E n)
     {log i S K a' stk' m' b ty k a stk m l t' P X L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hk : LowKAt fl X k L B) (hc : cfg S K = (L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt .null (.initRest b ty [] k) a stk m) ≤ n) (hinv : InvAt fl false ps (.stmt .null (.initRest b ty [] k) a stk m))
+    (hlt : CMeas (.stmt .null (.initRest b ty [] k) a stk m) ≤ n) (hinv : InvAt fl vo ps (.stmt .null (.initRest b ty [] k) a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt .null (.initRest b ty [] k) a stk m, log) l t' :=
-  IH.via hS .initNil (by simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega)
+  IH.via hS hU .initNil (by simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega)
     (.stmt hA hX hV (.run (LowSAt.null (n := 0)) hk (by simpa [flatS] using hc) hm) hi hstk hd) hinv h
 
-/-- The subobjects the initialiser's match admits (`initTy fl`: the first
-slice's scalar types and, at `true`, unqualified `float` and `double` of
-default alignment) are not structures or unions. -/
+/-- The subobjects the initialiser's match admits (`initTy fl`: the
+slice's scalar types with `volatile` admitted and, at `true`, `float`
+and `double` with the qualifiers `flt?` admits, of default alignment) are
+not structures or unions. -/
 theorem initTy_notComp {fl : Bool} {q : QualType} (h : initTy fl q = true) : ∀ c, q.ty ≠ .composite c := by
+  have hv : (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome = true → ∀ c, q.ty ≠ .composite c := by
+    intro h c hc
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+    have hn : VerifiedCC.Frontend.Slice.QualType.sliceV? q = none := sliceAt_comp (vo := true) hc
+    rw [hn] at hτ; cases hτ
   cases fl with
-  | false => exact Progress.slice_notComp h
+  | false => exact hv h
   | true =>
     simp only [initTy, Bool.or_eq_true] at h
     rcases h with h | h
-    · exact Progress.slice_notComp h
+    · exact hv h
     · intro c hc
       obtain ⟨t, qs, w⟩ := q
       change t = _ at hc; subst hc
@@ -109,8 +113,7 @@ theorem initTy_notComp {fl : Bool} {q : QualType} (h : initTy fl q = true) : ∀
 
 /-- **An initialiser**: C starts its full expression, of the first
 remaining step. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem initStore_init (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
+theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) (hcall : CallHAt fl (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt fl (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off sty t al code v n₁ co addr n₂ sts n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
@@ -121,7 +124,7 @@ theorem initStore_init (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : C
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (.init addr v al)]) :: sts).flatMap flatS ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m) ≤ n)
-    (hinv : InvAt fl false ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
+    (hinv : InvAt fl vo ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' := by
   have hat : Atoms (code ++ co ++ [.instr (.init addr v al)]) :=
@@ -141,8 +144,11 @@ theorem initStore_init (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : C
       rw [← comps_eq hA hX, CStep.comps_of_unit hP₀]; rfl
     cases fl <;>
     · simp only [hT, ← hT', hPc, hsub, Bool.and_eq_true] at h₁
-      exact h₁.1.1.1
-  refine start_stay F hS hcall IH (.initStore hsub'
+      have h₂ := h₁.1.1.1
+      first
+        | exact sliceV_isSome_of_sliceAt (vo := vo) h₂
+        | (simp only [initTy, Bool.or_eq_true] at h₂ ⊢; exact h₂.imp_left (sliceV_isSome_of_sliceAt (vo := vo)))
+  refine start_stay F hS hU hcall IH (.initStore hsub'
     (fun c hc => absurd hc (initTy_notComp hsl c))) hA hX hV
     (by rw [h1, h2]; simpa using StartAt.init hb hsub ht hal hl ho his hk hsl) hm hi hstk hd ?_ hinv h
   simp only [CMeas, cMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega

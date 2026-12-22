@@ -7,6 +7,8 @@ import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsFnPtr
+import VerifiedCC.C.SemTestsPtrIndet
+import VerifiedCC.C.SemTestsPtrRMWIndet
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsHostedTopAt
 import VerifiedCC.C.SemTestsEnvMem
@@ -87,6 +89,7 @@ import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
 import VerifiedCC.Target.CommonEvidence
 import VerifiedCC.Target.LinkWithFast
+import VerifiedCC.Target.OpenFast
 import VerifiedCC.Target.LinkWithFastTests
 import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
@@ -399,6 +402,7 @@ import VerifiedCC.Proof.Lower.ExprStepAtTests
 import VerifiedCC.Proof.Lower.StmtAt
 import VerifiedCC.Proof.Lower.StmtAtTests
 import VerifiedCC.Proof.Lower.ClosedAtTests
+import VerifiedCC.Proof.Lower.TotalVolTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -571,11 +575,13 @@ import VerifiedCC.C.SemTestsTls
 import VerifiedCC.C.SemTestsRebuiltNull
 import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
+import VerifiedCC.Sem.Split
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsCommon
 import VerifiedCC.C.SemTestsCommonAgree
 import VerifiedCC.C.ObjDefs
+import VerifiedCC.C.SymsFast
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.C.SemTestsLinkImages
 import VerifiedCC.C.VisErase
@@ -585,6 +591,8 @@ import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Emit.QuietVolDepsTests
 import VerifiedCC.Proof.Lower.VolWholeTests
+import VerifiedCC.Proof.Lower.VolProgressTests
+import VerifiedCC.Proof.Lower.VolCStepTests
 import VerifiedCC.Proof.Lower.Admit
 import VerifiedCC.Proof.Lower.PathTyped
 import VerifiedCC.Proof.Lower.PathTypedState

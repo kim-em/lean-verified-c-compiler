@@ -58,7 +58,6 @@ def SrcTAt (Y : Typed.Ctx) (fl : Bool) (vo : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr Y e fl false vo = true ∨ Typed.lvalue Y e fl false vo = true ∨ Typed.callee Y e = true ∨ AggSrcT Y fl vo e
 
 /-- The typing facts without the flag, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev SrcT (Y : Typed.Ctx) : Ast.Expr → Prop := SrcTAt Y false false
 
 theorem argList_kids {fl vo : Bool} {Y : Typed.Ctx} :
@@ -216,7 +215,6 @@ inductive TRAt (Y : Typed.Ctx) (fl : Bool) (vo : Bool) : C.RExpr → Prop
   | pend {st r} : (∀ e₀, r ≠ .src e₀) → TRAt Y fl vo r → TRAt Y fl vo (.pend st r)
 
 /-- The typing facts without the flag, at `vol := false`. -/
--- vol := false: generalised by c-2a-iii-2 M3
 abbrev TR (Y : Typed.Ctx) : C.RExpr → Prop := TRAt Y false false
 
 /-! ### Catching up -/
@@ -237,7 +235,7 @@ structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
     G.sym ⟨s, true⟩ = L.strBlock a.unit s
 
 section
-variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {vo : Bool}
 
 /-- C reaches an undefined redex, or a stuck structure or union node
 (`AggStuck`), by redex steps. -/
@@ -508,10 +506,15 @@ theorem ge_node_vol {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf 
 
 theorem nodeOK_slice {T : Target} {cs : Array Ast.Composite} {n ty} (h : NodeOK T cs n ty)
     (hn : ∀ f args fty gen, n ≠ .call f args fty gen) (ht : ∀ nm fe, n ≠ .builtin .trap ⟨[]⟩ nm fe)
-    (hag : ¬ AggOK T cs n ty := by simp [AggOK]) :
+    (hag : ¬ AggOK T cs n ty := by simp [AggOK]) (hvo : ¬ VolOK T n ty := by simp [VolOK]) :
     C.NodeInSlice T n ty :=
   h.resolve_right fun h' => h'.elim (fun ⟨f, args, fty, g, he, _⟩ => hn f args fty g he) fun h' =>
-    h'.elim (fun ⟨nm, fe, he⟩ => ht nm fe he) hag
+    h'.elim (fun ⟨nm, fe, he⟩ => ht nm fe he) fun h' => h'.elim hag hvo
+
+/-- Only an lvalue conversion or an assignment is a volatile access
+(`VolOK`). -/
+theorem not_volOK_conv {T : Target} {ck e cf fe rp ty} (h : ck ≠ .lvalue) : ¬ VolOK T (.conv ck e cf fe rp) ty := by
+  cases ck <;> simp_all [VolOK]
 
 /-- Only an lvalue conversion or an assignment is a structure or union
 node (`AggOK`). -/
@@ -592,31 +595,32 @@ theorem fconst_cu (hT : L.target = Target.x86_64_linux) {f : C.FFmt} {T : Target
 
 /-- An integer constant of an integer type, in range: its lowered constant
 has its value. -/
--- vol := false: generalised by c-2a-iii-2 M3
 theorem intConst_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
-    (hs' : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl false (.mk (.intConst v) ty c l)) :
+    (hs' : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl vo (.mk (.intConst v) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
   have hs := styOf?_unflag hs' (fun _ h => by cases h)
-  have h : Typed.qIsIntTy ty = true ∧ Typed.constOk ty v = true := by
+  have h : Typed.qIsIntTy ty vo = true ∧ Typed.constOk ty v vo = true := by
     rcases ht with h | h | h | h <;> cases fl <;>
       simp_all [Typed.expr, Typed.fltNode, Typed.node', Typed.lvalue, Typed.callee, AggSrcT]
-  obtain ⟨k, hk⟩ := slice_intTy h.1
+  obtain ⟨k, hk⟩ := sliceAt_intTy h.1
   have hr : C.InRange Target.x86_64_linux k v := by
-    have := h.2; simp only [Typed.constOk, hk, decide_eq_true_eq] at this; exact this
-  have h2 := styOf?_slice hk
+    have := h.2; cases vo <;>
+      simp only [Typed.constOk, Slice.QualType.sliceAt?] at this hk <;> simp only [hk, decide_eq_true_eq] at this <;> exact this
+  have hok : Slice.intKindOk k = true := by
+    obtain ⟨_, _, _, -, ⟨_, hk', -, h'⟩ | ⟨_, _, -, h'⟩⟩ := sliceAt_shape hk <;> cases h'; exact hk'
+  have h2 := styOf?_sliceAt hk
   subst hT
   rw [hs] at h2
   simp only [sty, Option.some.injEq, Sty.int.injEq] at h2
   obtain ⟨rfl, rfl⟩ := h2
-  have hf := intFits_of_inRange (intKindOk_of_slice hk) hr
+  have hf := intFits_of_inRange hok hr
   refine ⟨?_, TyOK.int hf⟩
   simp only [constOf, Expr.eval, Option.some.injEq, C.Val.int.injEq]
   exact constVal_ofInt hf
 
 /-- `sizeof` of a type: an integer constant (`intConst_valR`). -/
--- vol := false: generalised by c-2a-iii-2 M3
 theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
-    (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl false (.mk (.sizeofType t v e) ty c l)) :
+    (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl vo (.mk (.sizeofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
   intConst_valR (Y := Y) (c := c) (l := l) hT hs (.inl (by
     rcases ht with h | h | h | h
@@ -629,9 +633,8 @@ theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Targe
     · simp [AggSrcT] at h))
 
 /-- `_Alignof` of a type: an integer constant (`intConst_valR`). -/
--- vol := false: generalised by c-2a-iii-2 M3
 theorem alignofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
-    (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl false (.mk (.alignofType t v e) ty c l)) :
+    (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl vo (.mk (.alignofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
   intConst_valR (Y := Y) (c := c) (l := l) hT hs (.inl (by
     rcases ht with h | h | h | h
@@ -667,9 +670,8 @@ variable {X : ECtx} {Y : Typed.Ctx}
 
 mutual
 /-- A source operand whose lowering emits no code. -/
--- vol := false: generalised by c-2a-iii-2 M3
 theorem LowRAt.catchUp (hA : AtomR X G L a) :
-    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code = [] → GE L a e → SrcTAt Y fl false e → CU L a G ρ (.src e) m r
+    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code = [] → GE L a e → SrcTAt Y fl vo e → CU L a G ρ (.src e) m r
   | _, _, _, _, _, _, .intConst hs, _, _, ht =>
     .inl ⟨_, _, .single (RStep.red C.Red.intConst), intConst_valR hA.T hs ht⟩
   | _, _, _, _, _, _, .sizeofType hs, _, _, ht =>
@@ -716,6 +718,7 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     have hn' := nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
       (not_aggOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
+      (not_volOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
     have hs := styOf?_unflag hs (fun _ h => by cases h)
     obtain rfl := convPtr_cast hck hn' hs
     exact unfold_cu hk (cu_castPtr hn' (ptr_of_styOf hs) (LowRAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
@@ -768,7 +771,7 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
     · have hk : C.kidsOf (.conv k (.mk (.intConst v) ity ic il) cf fe []) = some [.mk (.intConst v) ity ic il] := rfl
       obtain ⟨hn, -, -⟩ := ge_node hg hk
       refine unfold_cu hk (CU.node1 (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
-          (not_aggOK_conv (by rcases hkk with rfl | rfl <;> simp)))
+          (not_aggOK_conv (by rcases hkk with rfl | rfl <;> simp)) (not_volOK_conv (by rcases hkk with rfl | rfl <;> simp)))
         (.inl ⟨_, _, .single (RStep.red C.Red.intConst), hvr⟩) fun w fp r' m' hw hr => ?_)
       obtain rfl : w = .int v := Option.some.inj (hw.1.symm.trans hvr.1)
       obtain ⟨t, qs, wr, rfl, -, hct⟩ := slice_ty hsl
@@ -808,9 +811,8 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
       | _ => simp_all
 
 /-- A source designator whose lowering emits no code. -/
--- vol := false: generalised by c-2a-iii-2 M3
 theorem LowLAt.catchUp (hA : AtomR X G L a) :
-    ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code = [] → GE L a e → SrcTAt Y fl false e → CUL L a G ρ (.src e) m p
+    ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code = [] → GE L a e → SrcTAt Y fl vo e → CUL L a G ρ (.src e) m p
   | _, _, _, _, _, _, .local hs, _, hg, _ => by
     cases hg with
     | localVar hb =>
@@ -848,16 +850,14 @@ end
 section
 variable {X : ECtx} {Y : Typed.Ctx} {m₀ : C.Mem}
 
--- vol := false: generalised by c-2a-iii-2 M3
-theorem kid1 {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y fl false (.op n ty [k])) :
-    NodeOK L.target (L.comps a.unit) n ty ∧ GR L a k ∧ TRAt Y fl false k :=
+theorem kid1 {vo : Bool} {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y fl vo (.op n ty [k])) :
+    NodeOK L.target (L.comps a.unit) n ty ∧ GR L a k ∧ TRAt Y fl vo k :=
   ⟨(gr_op hg).1, (gr_op hg).2.2 k (by simp), (tr_op ht).2 k (by simp)⟩
 
 mutual
 /-- An operand whose remaining lowered code is empty: C catches up. -/
--- vol := false: generalised by c-2a-iii-2 M3
 theorem MRAt.catchUp (hA : AtomR X G L a) :
-    ∀ {fl k n code r n'}, MRAt X G ρ m₀ fl k n code r n' → code = [] → GR L a k → TRAt Y fl false k → CU L a G ρ k m r
+    ∀ {fl k n code r n'}, MRAt X G ρ m₀ fl k n code r n' → code = [] → GR L a k → TRAt Y fl vo k → CU L a G ρ k m r
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.catchUp hA h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .val hv _ _, _, _, _ => .inl ⟨_, _, .refl, hv⟩
   | _, _, _, _, _, _, .trap, hc, _, _ => by simp at hc
@@ -886,6 +886,7 @@ theorem MRAt.catchUp (hA : AtomR X G L a) :
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
     have hn' := nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
       (not_aggOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
+      (not_volOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
     have hs := styOf?_unflag hs (fun _ h => by cases h)
     obtain rfl := convPtr_cast hck hn' hs
     exact cu_castPtr hn' (ptr_of_styOf hs) (MRAt.catchUp hA h hc hg' ht')
@@ -914,6 +915,7 @@ theorem MRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .condVal .., hc, _, _ | _, _, _, _, _, _, .condValReady .., hc, _, _
   | _, _, _, _, _, _, .condValRight .., hc, _, _
   | _, _, _, _, _, _, .assign .., hc, _, _ | _, _, _, _, _, _, .compound .., hc, _, _
+  | _, _, _, _, _, _, .vload .., hc, _, _ | _, _, _, _, _, _, .vassign .., hc, _, _
   | _, _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, _, .incDec .., hc, _, _
   | _, _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, _, .callVoid .., hc, _, _
   | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _ => by simp at hc
@@ -928,9 +930,8 @@ theorem MRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .ptrAddTail _ _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc
 
 /-- A designator whose remaining lowered code is empty: C catches up. -/
--- vol := false: generalised by c-2a-iii-2 M3
 theorem MLAt.catchUp (hA : AtomR X G L a) :
-    ∀ {fl k n code p n'}, MLAt X G ρ m₀ fl k n code p n' → code = [] → GR L a k → TRAt Y fl false k → CUL L a G ρ k m p
+    ∀ {fl k n code p n'}, MLAt X G ρ m₀ fl k n code p n' → code = [] → GR L a k → TRAt Y fl vo k → CUL L a G ρ k m p
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowLAt.catchUp hA h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .loc hp _ _, _, _, _ => .inl ⟨_, _, .refl, hp⟩
   | _, _, _, _, _, _, .deref h, hc, hg, ht => by

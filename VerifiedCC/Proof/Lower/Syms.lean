@@ -110,6 +110,7 @@ one is accepted here, and by `lowerAt`. -/
 def sourceCheckAt (fl : Bool) (p : Program) : Except CompileError Unit :=
   let rs := sourceRejectionsAt fl p
   if rs.isEmpty then
+    -- vol := false: generalised by c-2a-iii-2f
     if Frontend.Typed.checkAt fl p && Proof.Progress.Scoped.check p then .ok ()
     else .error (.internal "lower" "the unit does not have the facts of Typed and Scoped")
   else .error (.rejected rs)
@@ -782,7 +783,7 @@ theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} (h : Low
     U.decls = P.functions.toList.filterMap fun f =>
       if f.body.isNone && (C.usedSyms P).contains f.symbol then
         (Lower.sigOf? T f.type fl).map fun sig =>
-          ({ name := Lower.refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl)
+          ({ name := Lower.refOf f.symbol f.linkage, sig, variadic := Lower.declVariadic f.type } : Lc.FuncDecl)
       else none := by
   unfold Lower.unit at h
   simp only [bind, Except.bind] at h
@@ -792,14 +793,16 @@ theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} (h : Low
     · cases h
     · simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
 
-/-- **Every external declaration of the lowered units is a prototyped C
-declaration of its symbol, of its signature** (the premise of
-`Proof.Common.extSigOK_of_extCallOK`): `Lower.unit` lowers the used
-declarations, which `Typed` asks to be prototyped. -/
+/-- **Every external declaration of the lowered units is a C declaration
+of its symbol, prototyped or with no parameter list, of its signature**
+(the premise of `Proof.Common.extSigOK_of_extCallOK`): `Lower.unit`
+lowers the used declarations, which `Typed` asks to be prototyped or to
+have no parameter list (`T f();`), the latter lowered as variadic
+(`Lower.declVariadic`). -/
 theorem decls_protoAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
-      ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
-        Lower.sigOf? Target.x86_64_linux x.2.type fl = some d.sig ∧ d.variadic = x.2.type.variadic := by
+      ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
+        Lower.sigOf? Target.x86_64_linux x.2.type fl = some d.sig ∧ d.variadic = Lower.declVariadic x.2.type := by
   intro ds hds d hd hn
   obtain ⟨U, hU, rfl⟩ := List.mem_map.1 hds
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hU
@@ -820,7 +823,12 @@ theorem decls_protoAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
       have hp := ht.funcs f hf
       have hb : f.body = none := Option.isNone_iff_eq_none.1 hc.1
       rw [hb, hc.2] at hp
-      refine ⟨(i, f), ?_, by simpa using hp, hsig, rfl⟩
+      refine ⟨(i, f), ?_, by
+        simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true, List.isEmpty_iff] at hp
+        rcases hp with (hp | hp) | ⟨hp, -⟩
+        · simp at hp
+        · exact .inl hp
+        · exact .inr hp, hsig, rfl⟩
       simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
       refine ⟨(i, P), ⟨(P, i), List.mk_mem_zipIdx_iff_getElem?.2 h1, rfl⟩, f, ⟨hf, ?_⟩, rfl⟩
       simp [C.symOf, hlk']
@@ -840,8 +848,8 @@ theorem funDefIn_of_funcIn {ps : List Program} [Profiles ps] {us : List Lc.Unit}
 
 theorem decls_proto {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
-      ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
-        Lower.sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = x.2.type.variadic :=
+      ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
+        Lower.sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = Lower.declVariadic x.2.type :=
   decls_protoAt (fl := true) h sym
 
 end VerifiedCC.Proof.Lower

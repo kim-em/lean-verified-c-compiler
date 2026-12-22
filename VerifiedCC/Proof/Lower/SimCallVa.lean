@@ -12,7 +12,7 @@ The facts the simulation of `C.CallStep.internalVa` by `Lc`'s
 `CallStep.internal` with a variadic entry (`IR.VaEntry.va`) needs
 (varargs-defs 1a-i-L):
 
-* `snapLens_cslice`, `snapLens_elem`, `snapLens_sliceQ`,
+* `snapLens_cslice`, `snapLens_elem`, `snapLens_sliceAtQ`,
   `snapLens_fltQ`, `argList_snap`: the types of a typed call's arguments
   have no variable length, so C's snapshot of them (`C.snapLens`) is the
   identity: the trailing types C lays out are the ones the call's
@@ -23,7 +23,7 @@ The facts the simulation of `C.CallStep.internalVa` by `Lc`'s
   compatible with a prototyped variadic one is prototyped and variadic,
   with as many parameters (`C.funCompatIn`);
 * `mapM_append_some`, `sigOf?_prefix`, `call_sigFits_va`,
-  `typed_params_length`, `callDefOK_va`, `callTarget_va`, `vaTys_eq`, `func_va_some`,
+  `typed_params_length`, `callTarget_va`, `vaTys_eq`, `func_va_some`,
   the call's signature fits the definition's lowering
   (`IR.SigFits`), its trailing types are the ones C lays out, and the
   lowering records C's offsets past the named parameters;
@@ -51,7 +51,8 @@ theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
       | void => rfl
       | function f =>
         -- A pointer to a function of the slice (fn-ptr F3a): its result
-        -- is `void` or a slice type, which has no variable length.
+        -- is `void`, a slice type or (fn-ptr F3c) `float` or `double`,
+        -- which have no variable length.
         obtain ⟨⟨r, rq, rw⟩, ps, v, pr⟩ := f
         have hr : C.snapLens a m r = r := by
           cases hrs : Slice.CType.slice? r with
@@ -59,7 +60,8 @@ theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
           | none =>
             cases r with
             | void => rfl
-            | _ => first | rfl | simp [Slice.CType.slice?, Slice.fnRet?, Slice.QualType.slice?, hrs] at h
+            | _ => first | rfl | simp [Slice.CType.slice?, Slice.fnRet?, Slice.QualType.slice?, Slice.sigPart?,
+                Slice.QualType.flt?, hrs] at h
         simp only [C.snapLens, hr]
       | _ =>
         simp only [Slice.CType.slice?] at h
@@ -107,12 +109,75 @@ theorem snapLens_elem (a : C.Act) (m : C.Mem) :
   | .mk (.atomic _ _ _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
 end
 
-/-- A slice type has no variable length. -/
-theorem snapLens_sliceQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
-    C.snapLens a m q.ty = q.ty := by
+mutual
+/-- A slice type of `sliceV?` has no variable length: C's snapshot keeps
+it (`snapLens_cslice` at `vol := true`). -/
+theorem snapLens_csliceV (a : C.Act) (m : C.Mem) :
+    ∀ (t : CType) {τ : Slice.Ty}, Slice.CType.sliceV? t = some τ → C.snapLens a m t = t
+  | .int _, _, _ => rfl
+  | .pointer (.mk t q w), τ, h => by
+    have ht : C.snapLens a m t = t := by
+      cases t with
+      | composite c => rfl
+      | void => rfl
+      | function f =>
+        have h' : Slice.CType.slice? (.pointer (.mk (.function f) q w)) = some τ := by
+          simpa [Slice.CType.sliceV?] using h
+        have := snapLens_cslice a m _ h'
+        simp only [C.snapLens, CType.pointer.injEq, QualType.mk.injEq] at this
+        exact this.1
+      | _ =>
+        simp only [Slice.CType.sliceV?] at h
+        obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
+        exact snapLens_elemV a m _ hτ'
+    simp only [C.snapLens, ht]
+  | .void, _, h => by simp [Slice.CType.sliceV?] at h
+  | .enum _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .float _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .complex _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .array _ _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .function _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .composite _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .nullptr, _, h => by simp [Slice.CType.sliceV?] at h
+  | .atomic _ _ _, _, h => by simp [Slice.CType.sliceV?] at h
+
+/-- Nor has an element type of `elemV?`. -/
+theorem snapLens_elemV (a : C.Act) (m : C.Mem) :
+    ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elemV? q = some τ → C.snapLens a m q.ty = q.ty
+  | .mk (.array e (.fixed n)) q w, τ, h => by
+    simp only [Slice.QualType.elemV?] at h
+    split at h
+    · obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
+      have he := snapLens_elemV a m e hτ'
+      obtain ⟨t, q', w'⟩ := e
+      simp only [QualType.ty] at he ⊢
+      simp only [C.snapLens, he]
+    · cases h
+  | .mk (.array _ .incomplete) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.array _ (.variable _)) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.array _ .unspecified) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.float _) _ _, _, _ => rfl
+  | .mk (.int k) q w, τ, h => rfl
+  | .mk (.pointer p) q w, τ, h => by
+    simp only [Slice.QualType.elemV?] at h
+    split at h
+    · exact snapLens_csliceV a m (.pointer p) h
+    · cases h
+  | .mk .void _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.enum _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.complex _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.function _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.composite _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk .nullptr _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.atomic _ _ _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+end
+
+/-- A slice type at the flag `vol` has no variable length. -/
+theorem snapLens_sliceAtQ (a : C.Act) (m : C.Mem) {vo : Bool} {q : QualType}
+    (h : (Slice.QualType.sliceAt? vo q).isSome = true) : C.snapLens a m q.ty = q.ty := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-  exact snapLens_cslice a m t ht
+  obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty (sliceV_of_sliceAt hτ)
+  exact snapLens_csliceV a m t ht
 
 /-- Nor has a floating type of the slice. -/
 theorem snapLens_fltQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualType.flt? q).isSome = true) :
@@ -125,15 +190,15 @@ theorem snapLens_fltQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualTyp
 either flag: C's snapshot of their types is the identity. This is the
 current slice, which has no variably modified type (`slice?` refuses
 them); a slice with them would need the snapshot in `Sig.vaTys`. -/
-theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
-    Typed.argList X es qs fl = true → ∀ x ∈ es, C.snapLens a m x.ty.ty = x.ty.ty
+theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
+    Typed.argList X es qs fl false vo = true → ∀ x ∈ es, C.snapLens a m x.ty.ty = x.ty.ty
   | _, [], [], _, x, hx => by cases hx
   | false, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
     rcases List.mem_cons.1 hx with rfl | hx
-    · have hs : (Slice.QualType.slice? x.ty).isSome = true := by
-        show (Typed.tyOf x).isSome = true; rw [h.1.1.2]; exact h.1.2
-      exact snapLens_sliceQ a m hs
+    · have hs : (Typed.tyOf x vo).isSome = true := by rw [h.1.1.2]; exact h.1.2
+      rw [tyOf_eq] at hs
+      exact snapLens_sliceAtQ a m hs
     · exact argList_snap a m h.2 x hx
   | true, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
@@ -141,7 +206,8 @@ theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} : ∀ {fl : Bool} {
     · obtain ⟨⟨⟨-, hsv⟩, hq⟩, -⟩ := h
       simp only [Typed.sameVal, Bool.and_eq_true, beq_iff_eq, Progress.optFk_beq] at hsv
       rcases hq with hq | hq
-      · exact snapLens_sliceQ a m (by rw [hsv.1]; exact hq)
+      · refine snapLens_sliceAtQ (vo := vo) a m ?_
+        have e1 := hsv.1; cases vo <;> (simp only [Slice.QualType.sliceAt?] at e1 ⊢; rw [e1]; exact hq)
       · exact snapLens_fltQ a m (by rw [hsv.2]; exact hq)
     · exact argList_snap a m h.2 x hx
   | fl, [], _ :: _, h, _, _ => by cases fl <;> simp [Typed.argList] at h
@@ -372,8 +438,8 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
 
 /-- A definition `Typed.func` accepts has as many parameters as the type
 it is entered at. -/
-theorem typed_params_length {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (ht : Typed.func Target.x86_64_linux P d body fl = true) :
+theorem typed_params_length {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (ht : Typed.func Target.x86_64_linux P d body fl false vo = true) :
     body.params.toList.length = (Frontend.Slice.defType d body).params.length := by
   cases fl with
   | false =>
@@ -383,37 +449,60 @@ theorem typed_params_length {fl : Bool} {P : Program} {d : FunctionDecl} {body :
     simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at ht
     simpa using congrArg List.length ht.1.1.1.1.1.1.1.2
 
-/-- **A direct call of a variadic definition** is into one with a
-prototype: `Slice.callType` is never variadic (`callType_variadic`), so
-the alternative of `Slice.CallDefOK` that enters the definition at it
-does not apply to a variadic one. -/
-theorem callDefOK_va {d : FunctionDecl} {fty : FunType} {cargs : Array Expr} (h : Frontend.Slice.CallDefOK d fty cargs)
-    (hv : d.type.variadic = true) : d.type.prototyped = true := by
-  rcases h with ⟨hp, -⟩ | ⟨b, -, hc⟩
-  · exact hp
-  · have := VerifiedCC.Proof.Common.funCompat_variadic hc (by simp) (by simp)
-    simp [hv] at this
+/-- **A variadic definition has a prototype**: a variadic definition
+`Typed.func` accepts has one (`Typed.func_variadicProto`), whatever call
+reaches it. -/
+theorem callTarget_va {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (htf : Typed.func T P d body fl false vo = true) (hv : d.type.variadic = true) : d.type.prototyped = true :=
+  Typed.func_variadicProto htf hv
 
-/-- **A call into a variadic definition is into one with a prototype**,
-whichever way the call reaches it (`Slice.CallDefOK`, or through a
-prototype into an old-style one): a variadic definition `Typed.func`
-accepts has one (`Typed.func_variadicProto`). -/
-theorem callTarget_va {fl : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
-    {cargs : Array Expr}
-    (h : Frontend.Slice.CallDefOK d fty cargs ∨ (d.type.prototyped = false ∧ fty.prototyped = true))
-    (htf : Typed.func T P d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
-  rcases h with h | -
-  · exact callDefOK_va h hv
-  · exact Typed.func_variadicProto htf hv
+/-- **The signature of a call with no argument through a type without a
+prototype** (`Slice.NoArgCall`: `T f();` called as `f()`, lowered at
+`T (void)`, `Slice.callType_noArg`) is the definition's it reaches, when
+C's check of the arguments (`C.ArgsOK`, C17 6.5.2.2p6) gives the
+definition no parameter: the definition is entered at a type with no
+parameter (`typed_params_length`), whose result is compatible with the
+call's (`Common.funCompatIn_retOnly`), so both are their results alone
+(`Common.retOnly`), which lower alike. -/
+theorem call_sig_noArg {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (htf : Typed.func Target.x86_64_linux P d body fl false vo = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
+    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
+    (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
+    fn.sig = sig := by
+  obtain ⟨-, hfs, -⟩ := func_inv hf
+  have hdp : (Frontend.Slice.defType d body).params = [] := by
+    have := typed_params_length htf
+    rw [hb] at this
+    exact List.eq_nil_of_length_eq_zero this.symm
+  rw [VerifiedCC.Proof.Common.sigOf?_retOnly_of_nil _ hdp] at hfs
+  have hr : VerifiedCC.Proof.Common.retOnly (Frontend.Slice.defType d body) = VerifiedCC.Proof.Common.retOnly d.type := by
+    simp only [VerifiedCC.Proof.Common.retOnly, Frontend.Slice.defType]; split <;> rfl
+  rw [hr] at hfs
+  rw [Frontend.Slice.callType_noArg hfp hfn hca] at hsig
+  obtain ⟨R, -, -, hc⟩ := hc
+  simp only [C.tyCompatIn] at hc
+  exact VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux (VerifiedCC.Proof.Common.funCompatIn_retOnly hc)
+    rfl rfl hfs hsig
+
+/-- The arguments a call passes to a definition that is not variadic
+agree with its parameters in number (`C.ArgsOK`): with no argument, it
+has none. -/
+theorem argsOK_nil_params {T : Target} {compat : CType → CType → Prop} {exc : Bool} {ps : List CType} {vs : List C.Val}
+    (h : C.ArgsOK T compat exc false [] ps vs) : ps = [] := by
+  cases h with
+  | nil => rfl
+  | extra hv => cases hv
 
 /-- **The trailing argument types** a call into a variadic definition
 records (`Sig.vaTys`, `vaTysOf`) are the ones C lays out: past the
 definition's parameters, as many as the call's prototype has, and kept by
 C's snapshot (`argList_snap`). -/
-theorem vaTys_eq {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
+theorem vaTys_eq {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
     {cargs : Array Expr} {L : C.Linked} {u₁ u₂ : Nat} {a : C.Act} {m : C.Mem}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
-    (htf : Typed.func Target.x86_64_linux P d body fl = true)
+    (htf : Typed.func Target.x86_64_linux P d body fl false vo = true)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hsnap : ∀ x ∈ cargs.toList, C.snapLens a m x.ty.ty = x.ty.ty) :
     vaTysOf fty cargs = (cargs.toList.map (C.snapLens a m ·.ty.ty)).drop body.params.size := by

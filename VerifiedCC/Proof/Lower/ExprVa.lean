@@ -40,11 +40,10 @@ theorem vaList_sysv (h : L.target = Target.x86_64_linux) : L.target.vaList = .sy
 
 /-- **The start of `va_start`**: C catches up on the operand, then the
 lowered `vaStart` is `Red.vaStart`. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem va_startHead {fl : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
+theorem va_startHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
     {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) m)
     (hg : GR L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
-    (ht : TRAt Y fl false (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
+    (ht : TRAt Y fl vo (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaStart p)) [] none n₁ := by
   have hA := henv.atom
@@ -69,11 +68,10 @@ theorem va_startHead {fl : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : 
 
 /-- **The start of `va_end`**: C catches up on the operand, then the
 lowered `vaEnd` is `Red.vaEnd`. -/
--- vol := false: generalised by c-2a-iii-2 M3
-theorem va_endHead {fl : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
+theorem va_endHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
     {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) m)
     (hg : GR L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
-    (ht : TRAt Y fl false (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
+    (ht : TRAt Y fl vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaEnd p)) [] none n₁ := by
   have hA := henv.atom
@@ -100,7 +98,7 @@ end
 
 /-- **The own code of `va_start` and `va_end`**, at either flag. -/
 theorem va_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => VaHeadAt X G ρ m fl) := by
-  intro L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start h =>

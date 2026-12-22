@@ -1761,7 +1761,7 @@ every declaration the unit uses (`check`), as `Slice.checkFunType` does;
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `typed1-decl-proto` | Frontend/Typed | check: a used declaration need not be prototyped | IR/Lc/LowerTests `typed_decl_proto` | Proof/Lower/Syms |
+| `typed1-decl-proto` | Frontend/Typed | check: a used declaration need not be prototyped or without a parameter list | IR/Lc/LowerTests `typed_decl_proto` | Proof/Lower/Syms |
 | `typed1-funtype-proto` | Frontend/Typed | funTypeOk: a function type need not be prototyped | IR/Lc/LowerTests `typed_funType_proto` | Proof/Lower/SimCall (after the E6 thread) |
 
 ### Integration round 3, the foreign definitions of the declarations
@@ -5382,6 +5382,7 @@ compiler's proofs.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `sg-enum-tag` | C/SmallGaps | enumMatch: the tags not compared | C/SemTestsSmallGaps `enum_match` | not measured |
+| `tc-unproto-variadic` | C/Value | funCompat: a type without a prototype is compatible with a variadic prototype | C/SemTestsCompat `compat_unproto_noarg` | not measured |
 | `tc-union-order` | C/Value | CompMatch: union members matched in order | C/SemTestsCompat `compat_union_any_order` | not measured |
 | `tc-union-perm` | C/Value | MembersCorrespond: any list, not a reordering of the other's members | C/SemTestsCompat `compat_union_any_order` | not measured |
 | `tc-union-onto` | C/Value | MembersCorrespond: each member of the other union's in the list, not one to one | C/SemTestsCompat `compat_union_one_to_one` | not measured |
@@ -7431,6 +7432,28 @@ they follow the move and were not rerun.
 | `ix-chunkof-bits` | C/Value | chunkOf: a bit-field width type has its storage chunk, so a character read of one picks 255 at a 3-bit type | C/SemTestsIndet `bits_no_access` | not measured |
 | `ix-volrmwub-evs-orig` | C/Step | Step.volRMWUB: the read event is taken in the original memory, so c += INT_MAX may emit read 0 before wrong | C/SemTestsVolRMW `sadd_no_read0_ub` | not measured |
 
+## The pointer read-modify-write reads pick (#839, third stage)
+
+The read inside `q += n`, `q++` and their variably modified and volatile
+forms picks an indeterminate byte (`Mem.LoadV`), and `readTarget` names
+their redexes, so `RedUB.picked` judges them (docs/C-SEMANTICS.md,
+`c17-155`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ip-rmw-ptrcompound` | C/Expr | Red.ptrCompound: the read of p is a Load, so p += 1 of a pointer holding an indeterminate byte has no step | C/SemTestsPtrRMWIndet `add_steps` | not measured |
+| `ip-rmw-ptrincdec` | C/Expr | Red.ptrIncDec: the read of p is a Load, so p++ of a pointer holding an indeterminate byte has no step | C/SemTestsPtrRMWIndet `inc_steps` | not measured |
+| `ip-rmw-vmptrcompound` | C/Expr | Red.vmPtrCompound: the read of p is a Load, so the variably modified p += 1 of a pointer holding an indeterminate byte has no step | C/SemTestsPtrRMWIndet `vm_add_steps` | not measured |
+| `ip-rmw-vmptrincdec` | C/Expr | Red.vmPtrIncDec: the read of p is a Load, so the variably modified p++ of a pointer holding an indeterminate byte has no step | C/SemTestsPtrRMWIndet `vm_inc_steps` | not measured |
+| `ip-vrmw-ptrcompound` | C/VolRMW | VolRMW.ptrCompound: the read of a volatile p is a Load, so p += 1 of a pointer holding an indeterminate byte has no successful read and write events | C/SemTestsPtrRMWIndet `vol_add_events` | not measured |
+| `ip-vrmw-ptrincdec` | C/VolRMW | VolRMW.ptrIncDec: the read of a volatile p is a Load, so p++ of a pointer holding an indeterminate byte has no successful read and write events | C/SemTestsPtrRMWIndet `vol_inc_events` | not measured |
+| `ip-vrmw-vmptrcompound` | C/VolRMW | VolRMW.vmPtrCompound: the read of a volatile p is a Load, so the variably modified p += 1 of a pointer holding an indeterminate byte has no successful read and write events | C/SemTestsPtrRMWIndet `vol_vm_add_events` | not measured |
+| `ip-vrmw-vmptrincdec` | C/VolRMW | VolRMW.vmPtrIncDec: the read of a volatile p is a Load, so the variably modified p++ of a pointer holding an indeterminate byte has no successful read and write events | C/SemTestsPtrRMWIndet `vol_vm_inc_events` | not measured |
+| `ip-rt-ptrcompound` | C/Expr | readTarget: p -= 1 has no read target, so RedUB.picked does not judge its pick and an escaping completion is not undefined | C/SemTestsPtrRMWIndet `sub_ub` | not measured |
+| `ip-rt-ptrincdec` | C/Expr | readTarget: p-- has no read target, so RedUB.picked does not judge its pick and an escaping completion is not undefined | C/SemTestsPtrRMWIndet `dec_ub` | not measured |
+| `ip-rt-vmptrcompound` | C/Expr | readTarget: the variably modified p -= 1 has no read target, so an escaping completion is not undefined | C/SemTestsPtrRMWIndet `vm_sub_ub` | not measured |
+| `ip-rt-vmptrincdec` | C/Expr | readTarget: the variably modified p-- has no read target, so an escaping completion is not undefined | C/SemTestsPtrRMWIndet `vm_dec_ub` | not measured |
+
 ## Issue #244: lld's `.relro_padding`
 
 The ELF reader leaves lld's zero-filled padding at the end of
@@ -7985,6 +8008,12 @@ mutations weekly on the hosted runner, never on the merge path).
 | `typed-isptr-fn` | Frontend/Typed | isPtr: a function pointer is an object pointer (arithmetic and relational comparison on it) | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
 | `typed-ptrptr-fn` | Frontend/Typed | node': a function pointer converts to any type (the destination unchecked, void * included) | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
 | `typed-addrof-fn` | Frontend/Typed | node': &f may be at a pointer to another function type | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
+| `fnptr-callee-sse` | Frontend/Slice | checkCallee: a call through a function pointer may pass more than 8 SSE arguments, within its 22-parameter total (fn-ptr F3c) | tests/lean/IntakeTests `fnptr_callee_sse` | not measured |
+| `fnptr-float-part` | Frontend/Slice | sigPart?: a function type of the slice has no floating parameter or result (fn-ptr F3c undone) | tests/lean/IntakeTests `fnptr_float_parts` | not measured |
+| `typed-fnptr-callee-sse` | Frontend/Typed | calleeCompat: a call through a function pointer may pass more than 8 SSE arguments, within its 22-parameter total (fn-ptr F3c) | IR/Lc/LowerTests `typed_fnptr_callee_sse` | not measured |
+| `fnptr-va-part` | Frontend/Slice | CType.slice?: a pointer to a variadic function has the type of the non-variadic one with its named parameters (fn-ptr F3d) | tests/lean/IntakeTests `fnptr_va_types` | not measured |
+| `fnptr-va-end` | Frontend/Slice | TyList.vaEnd: a variadic parameter list ends in nil, as a non-variadic one (fn-ptr F3d) | tests/lean/IntakeTests `fnptr_va_types` | not measured |
+| `fnptr-callee-va` | Frontend/Slice | checkCallee: a call through a pointer to a variadic function has its trailing arguments unchecked (fn-ptr F3d) | tests/lean/IntakeTests `fnptr_callee_va` | not measured |
 
 ## Parameters and arguments per register class (floats S2b2b, #692, F16)
 
@@ -8150,8 +8179,19 @@ weekly on the hosted runner, never on the merge path).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `unproto-decl-accepted` | Frontend/Slice | checkFunction: a function without a prototype need not be a definition of the unit | tests/lean/IntakeTests `unproto_function_checked` | not measured |
-| `unproto-extern-refused` | Frontend/Slice | checkFunction: a definition without a prototype must be static again | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `unproto-decl-accepted` | Frontend/Slice | checkFunction: a function without a prototype need not be a definition of the unit or a declaration unprotoDeclOk takes | tests/lean/IntakeTests `unproto_decl_result_checked` | not measured |
+| `unproto-decl-refused` | Frontend/Slice | checkFunction: a declaration without a prototype is refused again, whatever its result | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `unproto-decl-result` | Frontend/Slice | unprotoDeclOk: a declaration without a prototype may have any result, a pointer or a structure | tests/lean/IntakeTests `unproto_decl_result_checked` | not measured |
+| `unproto-decl-shape-params` | Frontend/Slice | unprotoDeclOk: a declaration without a prototype may record a parameter list | tests/lean/IntakeTests `unproto_decl_shape_checked` | not measured |
+| `unproto-decl-shape-va` | Frontend/Slice | unprotoDeclOk: a declaration without a prototype may have an ellipsis | tests/lean/IntakeTests `unproto_decl_shape_checked` | not measured |
+| `typed1-decl-unproto-va` | Frontend/Typed | check: a used declaration without a prototype may have an ellipsis | IR/Lc/LowerTests `typed_decl_unproto_va` | not measured |
+| `img-protos-unproto` | Target/ImageCheck | protosOf: a used foreign declaration without a prototype gives no contract | Target/ImageTests `protos_sse_checked` | not measured |
+| `img-protos-unproto-params` | Target/ImageCheck | protosOf: a foreign type without a prototype that lists parameters gives a contract | Target/ImageTests `protos_sse_checked` | not measured |
+| `img-protos-unproto-va` | Target/ImageCheck | protosOf: a foreign type without a prototype with an ellipsis gives a contract | Target/ImageTests `protos_sse_checked` | not measured |
+| `tc-unproto-variadic-in` | C/Value | funCompatIn: a type without a prototype is compatible with another unit's variadic prototype (the link check admits `int f();` against `int f(int, ...)`) | tests/lean/DriverTests `link_compat_c17` | not measured |
+| `unproto-decl-args` | Frontend/Slice | unprotoCallOk: a call through a declaration without a prototype may pass arguments | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `unproto-decl-proto-call` | Frontend/Slice | unprotoCallOk: a declaration without a prototype may be called through a prototype | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `unproto-extern-refused` | Frontend/Slice | checkFunction: a definition without a prototype must be static again (`unprotoDeclOk` kept for declarations only) | tests/lean/IntakeTests `unproto_function_checked` | not measured |
 | `unproto-indirect-msg` | Frontend/Slice | checkUnprotoCall: a call without a prototype through a pointer gets the general message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `unproto-asm-msg` | Frontend/Slice | checkUnprotoCall: a direct call through an `__asm__`-labelled name gets the indirect message | tests/lean/IntakeTests `unproto_call_message` | not measured |
 | `knr-proto-accepted` | Frontend/Slice | checkFunction: a K&R definition of a function with a prototype is accepted | tests/lean/IntakeTests `unproto_function_checked` | not measured |

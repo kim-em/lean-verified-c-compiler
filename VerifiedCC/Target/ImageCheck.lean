@@ -553,7 +553,7 @@ instance : ToString Problem where
       s!"our code branches to {", ".intercalate ns} (at {Elf.hex a}, reaching {(d.map Elf.hex).getD "no address"}), " ++
         "which is neither a declared foreign function's address nor the start of an instruction of ours"
     | .weakTie n => s!"our weak definition of {n} lost to a weak foreign one: the winner depends on the link order (our units must come first)"
-    | .foreignConflict n a b => s!"foreign function {n} is declared with conflicting contracts {n}:{a.sig} and {n}:{b.sig} (--foreign)"
+    | .foreignConflict n a b => s!"foreign function {n} is declared with conflicting contracts {n}:{a.sig} and {n}:{b.sig} (--foreign, or our units' declarations)"
     | .notFetchable n => s!"exported function {n}: no instruction of ours to fetch at its address"
     | .foreignMissing n => s!"declared foreign function {n} is not a function defined outside our units"
     | .boundary n w => s!"declared foreign function {n}: {w}"
@@ -610,7 +610,7 @@ instance : ToString Problem where
       s!"a {if f then "foreign" else "compiled"} piece of the program starts at address 0 (ending at {Elf.hex hi}): " ++
         "the loader maps nothing there"
     | .arity n d p =>
-      s!"foreign function {n} is declared as {n}:{d.sig} (--foreign), but our units' prototype gives {n}:{p.sig}"
+      s!"foreign function {n} is declared as {n}:{d.sig} (--foreign, or one of our units' declarations), but our units' declarations give {n}:{p.sig}"
     | .sseArity n k =>
       s!"foreign function {n} is declared with {k} SSE arguments (--foreign), more than the {maxSse} registers %xmm0-%xmm7"
     | .commonNoMap => "our units contribute a common symbol, and the check has no link map (--link-map): the link's resolution of it cannot be established"
@@ -2645,9 +2645,15 @@ def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunTy
   { name := g, arity := (ft.params.filter fun q => !sseTy T q.ty).length,
     sse := (ft.params.filter fun q => sseTy T q.ty).length, sseRet := sseTy T ft.ret.ty }
 
-/-- The foreign functions linked C units declare with a prototype, with
-external linkage, no unit defining them and some unit using them (as
-`Open.extNamesOf`), with their prototypes' contracts (`protoOf`; of a
+/-- The foreign functions linked C units declare with a prototype, or
+without one and with no parameter list (`T f();`, which the intake
+admits only called with no arguments, `Slice.unprotoDeclOk`,
+`Slice.unprotoCallOk`), with external linkage and no unit defining
+them, each declaration counted only when its own unit uses the symbol
+(as `Open.extNamesOf`). A contract comes from a prototype (`protoOf`),
+or, for `T f();`, which says nothing of the parameters (C17 6.7.6.3p14),
+from the admitted call form: arity zero, as its calls pass no argument,
+with its result's class (`protoOf` of the empty list). Of a
 variadic one, `printf`, its fixed parameters' (those the prototype specifies): a call passes them and
 its trailing arguments, `Slice.callType`; the open semantics' event is
 the machine state at the call, which `Abi.AbiMatch` relates to the
@@ -2658,7 +2664,8 @@ PR C3 (docs/design/ABI-MATCH.md, section 10) removes the link model's
 arity gates, not this comparison or its inputs. -/
 def protosOf (S : C.Linked) : List ForeignFn :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+    if f.linkage == .external && (f.type.prototyped || f.type.params.isEmpty && !f.type.variadic) &&
+        (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
       some (protoOf S.target f.symbol f.type)
     else none

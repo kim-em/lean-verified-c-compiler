@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.Expr
+import VerifiedCC.Proof.Lower.SliceV
 import LeanCFrontend.Check.WellTyped
 
 /-!
@@ -86,6 +86,78 @@ what the slice (with `floats`) admits as the type of a value. -/
 def ValTy (q : QualType) : Prop :=
   isVoidTy q = true ∨ (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true
 
+/-! ### The typing facts at the flag `vol`
+
+`Typed` at `vol` types values through `Slice.QualType.sliceAt? vol`
+(`slice?`, or with `vol`, `sliceV?`), written out in its definitions as
+the `match` of `Typed.tyOf`. The two views agree, as optional results,
+on a type with a slice type and on one that is neither an integer nor a
+pointer (`sliceV_eq`; both are `none` on `void`, the floating types,
+arrays and structures). Where a fact's types agree, the `match` has equal
+branches and is its branch (`tyOf_match_same`). -/
+
+/-- The `match` on the flag `vol` that `Typed`'s definitions write out
+(`Typed.tyOf`'s), with equal branches. -/
+@[simp] theorem tyOf_match_same {α : Type} (vo : Bool) (x : α) :
+    Typed.tyOf.match_1 (fun _ => α) vo (fun _ => x) (fun _ => x) = x := by
+  cases vo <;> rfl
+
+/-- `Typed.tyOf`'s `match` is `sliceAt?`. -/
+theorem tyOf_match_eq (vo : Bool) (q : QualType) :
+    Typed.tyOf.match_1 (fun _ => Option Ty) vo (fun _ => Slice.QualType.slice? q) (fun _ => Slice.QualType.sliceV? q) =
+      Slice.QualType.sliceAt? vo q := by
+  cases vo <;> rfl
+
+/-- A type with a slice type has it with `volatile` admitted too. -/
+theorem sliceV_of_isSome {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
+    Slice.QualType.sliceV? q = Slice.QualType.slice? q := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  rw [hτ, Lower.sliceV?_of_slice? hτ]
+
+/-- A type that is neither an integer nor a pointer has no slice type at
+either flag. -/
+theorem sliceAt_none_of {vo : Bool} {q : QualType} (hi : ∀ k, q.ty ≠ .int k) (hp : ∀ p, q.ty ≠ .pointer p) :
+    Slice.QualType.sliceAt? vo q = none := by
+  cases hs : Slice.QualType.sliceAt? vo q with
+  | none => rfl
+  | some τ =>
+    obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩⟩ := Lower.sliceAt_shape hs
+    · exact absurd rfl (hi k)
+    · exact absurd rfl (hp q')
+
+theorem sliceV_none_of {q : QualType} (hi : ∀ k, q.ty ≠ .int k) (hp : ∀ p, q.ty ≠ .pointer p) :
+    Slice.QualType.sliceV? q = Slice.QualType.slice? q := by
+  have h1 := sliceAt_none_of (vo := true) hi hp
+  have h2 := sliceAt_none_of (vo := false) hi hp
+  exact h1.trans h2.symm
+
+/-- **The flags agree on a type** with a slice type, or that is neither an
+integer nor a pointer. -/
+theorem sliceV_eq {q : QualType} (h : (Slice.QualType.slice? q).isSome = true ∨ ((∀ k, q.ty ≠ .int k) ∧ ∀ p, q.ty ≠ .pointer p)) :
+    Slice.QualType.sliceV? q = Slice.QualType.slice? q :=
+  h.elim sliceV_of_isSome fun h => sliceV_none_of h.1 h.2
+
+theorem sliceAt_eq {vo : Bool} {q : QualType} (h : Slice.QualType.sliceV? q = Slice.QualType.slice? q) :
+    Slice.QualType.sliceAt? vo q = Slice.QualType.slice? q := by
+  cases vo
+  · rfl
+  · exact h
+
+/-- **The two views agree on a value type of the slice**: `sliceV? q =
+slice? q`, `some` on an integer or pointer type, `none` on `void` and the
+floating types. -/
+theorem ValTy.sliceV {q : QualType} (h : ValTy q) : Slice.QualType.sliceV? q = Slice.QualType.slice? q := by
+  rcases h with h | h | h
+  · have hv := (void_quals h).2
+    exact sliceV_none_of (by rw [hv]; intro _ h; cases h) (by rw [hv]; intro _ h; cases h)
+  · exact sliceV_of_isSome h
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    have hv := (flt_parts hk).2.1
+    exact sliceV_none_of (by rw [hv]; intro _ h; cases h) (by rw [hv]; intro _ h; cases h)
+
+theorem ValTy.sliceAt {vo : Bool} {q : QualType} (h : ValTy q) :
+    Slice.QualType.sliceAt? vo q = Slice.QualType.slice? q := sliceAt_eq h.sliceV
+
 theorem ValTy.quals {q : QualType} (h : ValTy q) : Slice.sliceQuals q.quals = true :=
   h.elim (fun h => by rw [(void_quals h).1]; rfl)
     (fun h => h.elim slice_quals' flt_quals)
@@ -101,6 +173,15 @@ theorem slice_mk_of_sliceQuals {t : CType} {q : Quals} {w : Option String} (h : 
 theorem fnRet_erase (r : QualType) (t? : Option Slice.Ty) : Slice.fnRet? r.erase t? = Slice.fnRet? r t? := by
   obtain ⟨c, q, w⟩ := r
   cases c <;> cases t? <;> simp [QualType.erase, CType.erase, Slice.fnRet?]
+
+theorem sigPart_erase (r : QualType) (t? : Option Slice.Ty) : Slice.sigPart? r.erase t? = Slice.sigPart? r t? := by
+  obtain ⟨c, q, w⟩ := r
+  cases t? with
+  | some _ => rfl
+  | none =>
+    cases c with
+    | float k => cases k <;> rfl
+    | _ => simp [QualType.erase, CType.erase, Slice.sigPart?, Slice.QualType.flt?]
 
 mutual
 theorem ctype_slice_erase : ∀ t : CType, Slice.CType.slice? t.erase = Slice.CType.slice? t
@@ -131,14 +212,14 @@ theorem fn_ptr_slice_erase : ∀ (f : FunType) (q : Quals) (w : Option String),
   | .mk r ps v p, q, w => by
     have h1 := qual_slice_erase r
     have h2 := params_slice_erase ps
-    simp only [FunType.erase, Slice.CType.slice?, h1, h2, fnRet_erase]
+    simp only [FunType.erase, Slice.CType.slice?, h1, h2, fnRet_erase, sigPart_erase]
 
 theorem params_slice_erase : ∀ ps : List QualType,
     Slice.QualType.sliceParams? (QualType.eraseList ps) = Slice.QualType.sliceParams? ps
   | [] => rfl
   | .mk t q w :: qs => by
     have h := qual_slice_erase (.mk t q w)
-    simp only [QualType.eraseList, Slice.QualType.sliceParams?, h, params_slice_erase qs]
+    simp only [QualType.eraseList, Slice.QualType.sliceParams?, h, params_slice_erase qs, sigPart_erase]
     rfl
 
 theorem qual_elem_erase : ∀ q : QualType, Slice.QualType.elem? q.erase = Slice.QualType.elem? q
