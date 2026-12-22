@@ -697,8 +697,10 @@ touch of positive size that the history `H` has produced at a position
 sizes from `size`, gives one) matches that designation (`Desig.At`,
 with the composites `cs`); it says nothing of touches at positions
 without one. With `CoversSib`, `CoversOwn` and `classify_sound` (under
-its own hypotheses), it relates a compared pair of touches that are both
-in `H` to the class of a pair the enumeration lists; a node's own touch
+its own hypotheses), it relates a compared pair of touches to the class
+of a pair the enumeration lists, given producer evidence for each touch
+at its own position of the pair (`ProducedAt` there: the same touch
+value under another position, an operand's, does not count); a node's own touch
 that its step's conflict check refuses never enters `H`, so it needs
 its agreement from elsewhere. -/
 def Agrees (cs : Array Composite) (size : QualType → Option Nat) (addr : List String) (e : Expr)
