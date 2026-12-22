@@ -586,15 +586,20 @@ rule*), apart from the character read below:
   (docs/design/CHOICE-ORACLE.md, sections 3 and 9: the
   indeterminate-read fix's first PR, #267). <a id="c17-145"></a>*More
   defined than C17 (3.19.3, 6.2.6.1p4, p5, with DR 260, DR 451): forbids*
-  giving repeated character reads of one indeterminate byte, with no
-  write between, different bits (so, with the same signedness, different
-  values: a pick of `0xff` reads as 255 through `unsigned char` and as
+  giving repeated character reads, or since #574 wide scalar reads
+  (`Mem.LoadV.wide`, `c17-147`), of one indeterminate byte, with no
+  write between, different bits (so, for a character read with the same
+  signedness, different values: a pick of `0xff` reads as 255 through `unsigned char` and as
   -1 through `signed char`), or treating the value read (of a `.undef` byte of a
-  block whose `regLike` is false) as indeterminate: it is determinate, and a use of it
+  block whose `regLike` is false) as indeterminate: it is determinate
+  (for a wide read, when the pointer fragments kept beside the picked
+  bytes resolve), and a use of it
   is undefined only where the consuming operation's own checks make it
   so for the value picked (`uc += INT_MAX` below), never for its
-  indeterminacy (deleting its path, or folding `c == c` to anything but
-  1). It forbids the same for a byte of a pointer object whose pointee
+  indeterminacy (deleting its path, or folding `c == c`, `c` a character, to anything but
+  1; a floating read keeps the picked bits, so a picked NaN compares
+  unequal to itself and the two zeros compare equal, as for any value,
+  6.5.9p3-4, Annex F). It forbids the same for a byte of a pointer object whose pointee
   has died, and for a copy of such a byte made after the death (DR 451
   makes the copy indeterminate, on its proposed response): every
   successful read that resolves the fragment gives the same byte
@@ -621,20 +626,28 @@ rule*), apart from the character read below:
   C memory, so the byte stays `.undef` there and a later C read picks
   independently. Bytes the C side never wrote include padding and
   a union's bytes beyond the member stored (6.2.6.1p6, p7), which are
-  unspecified, so that their character read picks too; C3 extends that
-  to reads at any type. A compound assignment's early read
+  unspecified, so that their character read picks too, and since #574
+  so does a multi-byte integer, floating or complex read of them
+  (`Mem.LoadV.wide`, `c17-147`); C3 extends that to reads at any type. A compound assignment's early read
   (`Red.compoundRead`) is not made of a byte it would pick, so that the
   compound and a character read of the same byte in its right operand
   (`a[0] += INT_MAX - a[0]`) see one value. A redex that some choice of
   the byte it reads leaves with no step is undefined (`RedUB.picked`):
-  `uc += INT_MAX` overflows when `uc` is chosen as 1. Only the redex's
-  own character read counts: an unread indeterminate byte elsewhere
+  `uc += INT_MAX` overflows when `uc` is chosen as 1, and since #574
+  `x += 1` on an addressed, never-written `int x` when `x` is chosen as
+  `INT_MAX` (`SemTestsIndetPick.addR_picked_ub`). Only the redex's
+  own read that picks counts (`RedReadsPick`: a character read or a wide
+  one, at the location it resolves to once the addresses are revealed,
+  so one that only a placement aligns counts,
+  `SemTestsIndetWide.addR_picked_after_reveal`): an unread indeterminate byte elsewhere
   makes nothing undefined (`SemTestsIndet.sumR_not_ub`; no pick of one is
   a witness, `sumR_not_picked`, and a redex that reads a byte is judged
   over that byte alone, `caR_reads_only`), nor does a
-  non-character read of the byte (`bR_not_ub`). The same reads apply to
-  a volatile character object (`VolStep.load`, which writes the pick
-  back; `Step.volUB` and `Step.volRMWUB`, through `RevealPick`). Picks
+  `_Bool` read of the byte (`bR_not_ub`). The same reads apply to
+  a volatile character object, and since #574 to a volatile wide one
+  that the volatile rules give an event (`VolAbi`'s values: a volatile
+  complex access has no event, `RedUB.volCplxLoad`, and the lowering
+  refuses volatile floating accesses) (`VolStep.load`, which writes the pick back; `Step.volUB` and `Step.volRMWUB`, through `RevealPick`). Picks
   can also make an ended `va_list`'s bytes (*`va_end` and its read
   consequences*) read as a `va_list` again: a program that reads an
   open list's bytes as characters, ends it and reads them again may
@@ -646,7 +659,7 @@ rule*), apart from the character read below:
   asks for neither, 7.16.1.1p2), defined
   here though undefined in C17 (7.16.1.3p2), a
   refinement (variadic definitions are outside the slice).
-  Reads that are not the scalar character read:
+  Reads that do not pick:
   * a `_Bool` read (on this target every byte but 0 and 1 is a
     non-value representation of `_Bool`, System V AMD64 ABI §3.1.2; C17
     6.2.5p2 gives the values, and 6.2.6.1p5 makes reading such a
@@ -686,11 +699,15 @@ rule*), apart from the character read below:
     6.2.6.1p2, 6.7.2.1p5) read through `BFRead`, outside the byte-chunk
     load rule: an indeterminate byte read so stays indeterminate (their
     source policy is open, #328);
-  * a complex, floating or pointer read, which keeps `Mem.Load`.
+  * an object pointer or function pointer read, which keeps `Mem.Load`
+    (a multi-byte integer, floating or complex read picks, `c17-147`),
+    and any read of a `register`-like block (6.3.2.1p2).
   An enumerated object is read by no rule (`chunkOf` gives an enumerated
   type no chunk, so `Red.load` does not apply to it);
 * any other byte-sized read (`Chunk.isByte`: `_Bool`) of an indeterminate
-  byte yields `undef`; a wider read containing one yields `mixed bs`;
+  byte yields `undef`; a wider read containing one yields `mixed bs`
+  where it does not pick (a pointer read, or one of a `register`-like
+  block);
 * indeterminate values may be copied: assigned (stored) into an object,
   including through an initialiser; storing `mixed bs` writes its bytes
   back unchanged, so a word-wise copy of a partly initialised object keeps
@@ -702,166 +719,73 @@ rule*), apart from the character read below:
   (indeterminate initial values), 6.2.6.1p5, 6.3.2.1p2, J.2; this is a
   concrete choice within the latitude DR 451 leaves.
 
-<a id="c17-147"></a>*Less defined than C17 (6.2.6.1p5, 3.19.2, 3.19.3): not yet kept out* (*The decision-72
-refusals*, *Not yet kept out*, *Using an indeterminate value*;
+<a id="c17-147"></a>*Lifted by #574* (formerly *less defined than C17
+(6.2.6.1p5, 3.19.2, 3.19.3): not yet kept out*;
 [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574)).
-Since #870 the floating loads include those at the qualified spellings: an addressed automatic `const float` or `const double` declared without an initialiser, an element of an uninitialised `const` floating array, and a read through a pointer to `const float` or `const double` of a partly written object, as `p->x >= 0.0f` for `const struct S *p` of a `struct S { float x; }` whose two high bytes alone were written (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
-A plain lvalue conversion (`Red.load`: not volatile, atomic or of a
-bit-field) at an integer type other than a character type, `_Bool` or
-an enumerated type (a chunk `Chunk.int n s` with `n > 1`), or at a
-floating type (`float` or `double`, a chunk `Chunk.flt f`: binary32
-and binary64 have no non-value representation, docs/design/FLOATS.md,
-F1), of an object
-any of whose bytes is indeterminate gives `mixed` (`Mem.Decode.indet`).
-A use that needs a determinate value (arithmetic, a comparison, a
-branch, a value conversion, passing it or returning it) is then
-undefined, and so is a compound assignment, increment or decrement of
-the object, whose own load gives the same `mixed` (`Red.compound`,
-`Red.incDec`, `Red.fcompound`, `Red.fincDec`: `u.i *= 0u`,
-`u.f += 1.0f`); a copy into a non-volatile object of the same type, or
-discarding it, is not. These types have no padding bits and no trap
-representation on this target (every binary32 and binary64 pattern is a
-value, a NaN included), so where 6.3.2.1p2 does not apply C17
-gives the value read an unspecified value, and such a use is undefined
-only where its own conditions make it so for the value that execution
-reads (`1u / (x & 1u)` is undefined in an execution whose `x` is even,
-6.5.5p5, and defined in the others). No refusal keeps it out, for scalars or, since the aggregates
-unblocker's PR A, for the members of a structure without an initialiser
-(below), or, since the nauty union lift, for the members, partly written or
-never stored, of a union without an initialiser every member of which
-covers all of it (partly written through a character view, a
-`__builtin_memcpy` of determinate bytes, or the environment's
-`EnvOps.write`, as the scalar example below is)
-(`Slice.unionFull`: `union { unsigned u; float f; } b; g(&b); return b.u + 1u;`, `g` storing nothing,
-reads `mixed`; coordinator ruling on the nauty aggregates plan, under
-155:b): with `int main(void) { return (int)f(); }`, lean-cc
-accepts `unsigned f(void) { unsigned x; unsigned char *p = (unsigned
-char *)&x; p[1] = 0; p[2] = 0; p[3] = 0; unsigned saved = x; return
-saved + 1u; }`, where the read of `x` gives `mixed`, the copy into
-`saved` is defined, and `saved + 1u`, which C17 defines, has no step
-(`Step.exprUB`); `return saved` instead goes `wrong` at the return
-(`Step.retIndetUB`). On a synthetic fixture the tests pin the read
-(`SemTestsIndetScalar.x_read_mixed`), a step of the assignment `saved =
-x` that keeps the bytes (`saved_copy`), and the two uses
-(`add_saved_no_step`, `return_saved_wrong`). Since #440 PR 3 lifted
-`slice.ptr-bytes`, the copy can also go through a union holding a
-pointer, `union U { unsigned n; int *p; } u = {0}; u.n = x; return u.n
-+ 1u;`, which the intake admits (the copy into `u.n` keeps the bytes,
-and `u.n + 1u` has no step, as `saved + 1u`). Both spellings, the plain
-one and the one through a union, stay admitted until #574 lands
-(ledger 104, option a). A floating read is the same: a plain lvalue
-conversion at `float` or `double` of an object any of whose bytes is
-indeterminate gives `mixed` (`Mem.Decode.indet`), so a comparison or
-arithmetic on it has no step, where, outside 6.3.2.1p2's case (an
-automatic object that could have been declared `register`, C17's
-condition as `c17-2` gives it, whose read itself is undefined: `float
-f; return f >= 0.0f;`), C17 gives
-the value an unspecified value (every bit pattern of these formats is a
-value on this target, 6.2.6.1p5). With `struct F { float f; } in;
-unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f;`,
-whose address is taken, every completion of the low two bytes is a
-positive finite `float`, so C17 gives `in.f >= 0.0f` the value 1; on the
-`Step.initIndet` path of the declaration the semantics has no step for
-the comparison, and on the `Step.initAgg` path (the zeroing, `c17-13`)
-the bytes are those of `1.0f` and it gives 1. The intake admits it on a
-member of a structure without an initialiser, as here, on a scalar
-`float` or `double` whose address is taken (since #927, through a
-character view of it), and, since #949,
-on a member read after a structure assignment copies the indeterminate
-bytes (`out = in; return
-out.f >= 0.0f;`, the copy keeping them; tests/lean/StructsTests.lean
-`agg_indet_float_intake`); it stays admitted until #574 lands, as the
-integer spellings do. #574's own program, whose
-`p[0] += (saved = x, 0)` precedes `return saved`, reaches the return
-since the indeterminate-read fix's C1: the compound assignment's
-character read of the never-written `p[0]` (of `x`, whose address is
-taken, so not `register`-like) picks a byte (`Mem.LoadChar.pick`), so
-the compound assignment completes; its right operand's read of `x` comes
-first (`Red.compoundRead` takes no early pick, as a pick would change
-the memory) and gives `mixed`, which `saved` keeps, and `return saved`
-goes `wrong` at the return, this entry's loss.
+A scalar read (`Mem.LoadV`: the lvalue conversion `Red.load`, the reads
+of `Red.compound`, `Red.incDec`, `Red.fcompound` and `Red.fincDec`, and
+a volatile one, `VolStep.load`) at a multi-byte integer type (a chunk
+`Chunk.int n s` with `n > 1`, so a type other than a character type or
+`_Bool`), a floating type (`Chunk.flt`) or a complex type
+(`Chunk.cplx`), together `Chunk.wide`, of an object in a block that is
+not `register`-like, any of whose bytes in the range read is stored as
+`.undef`, picks a byte for each such byte, writes the picked bytes
+back, and reads the completed bytes (`Mem.LoadV.wide`, `Mem.PickAt`,
+`Mem.fillUndef`). Its determinate bytes, pointer fragments included,
+are kept, and exposed as `Mem.Load` exposes them. The value read is
+any completion of the `.undef` bytes (the bytes written constrain it: in
+the witness below, with three zero bytes written, `256u` is not
+possible), and determinate when the fragments kept resolve: an
+unspecified value, as C17 gives it, since these types
+have no padding bits and no trap representation on this target
+(6.2.6.2p1-2; every binary32 and binary64 pattern is a value, a NaN
+included, docs/design/FLOATS.md, F1; a complex value is two of them,
+6.2.5p13). It is `Mem.LoadChar.pick` widened from one byte to the
+chunk's range, and the pick is kept, as a character read's is
+(`c17-145`), except that a deferred read-modify-write (`Red.defer`)
+puts back the bytes before the redex over the pending store's range
+until the store fires (`pendFire`), as it does for a character pick. A redex that some pick leaves with no step is undefined,
+judged over every pick, not an angelic one (`RedUB.picked`,
+`RedReadsPick`, and `RevealPick` for a volatile access): `int x; g(&x);
+x += 1;`, with `g` storing nothing, is undefined because the pick
+`INT_MAX` overflows (6.5p5), as C17's use is undefined only where its
+own conditions make it so for the value read. An enumerated type has
+no load rule yet (`chunkOf`); an access through its compatible integer
+type picks the same way.
 
-The same holds for a member of an automatic structure, or of an array of
-them, declared without an initialiser (`struct S s;`), which the intake
-admits since the aggregates unblocker's PR A (`Slice.checkCompInit`)
-unless the object holds a union by value or is `register`-like, when its
-type meets the slice's other checks (no `volatile`, `const` or other
-refused member, a supported layout and alignment). On the
-path where `Step.initIndet` leaves its bytes indeterminate (`Step.initAgg`
-zeroes them, `c17-13`), a plain lvalue conversion, as above, of a
-member any of whose bytes currently holds `.undef` (never written, or
-written back as `.undef` by a copy, `c17-149`, and not yet picked by a
-character read), at one of the integer types the
-first paragraph names, gives `mixed` (`Mem.Decode.indet`) and a use that needs
-its value is undefined: `struct S { unsigned n; } s; g(&s); return s.n +
-1u;`, with `g` storing nothing and making no C character read of a byte
-of `s.n` (such a read, `Mem.LoadChar.pick`, installs the byte it picks; a
-foreign read, `Mem.ReadOK`, leaves `.undef`, `c17-149`; the load is
-determinate only once every byte of `s.n` is), has no step at the addition. C17 reads
-such a member as an unspecified value (6.2.6.1p5, 6.7.9p10, 3.19.3): for
-a type with no trap representation on x86-64 (these integer types) the
-read is not undefined, and its use is undefined only where the
-consuming operation's own conditions make it so for the value read
-(`1u / (s.n & 1u)`, as above); 6.3.2.1p2 does not apply, as the lvalue
-designates the member, which cannot be declared `register` (6.5.2.3p3,
-6.7.2.1p1), and the intake refuses the structures whose enclosing block
-the model marks `register`-like (`c17-146`). lvcc treats it as undefined, so it is less defined than
-C17. A character member read (a scalar character lvalue load, `Mem.LoadChar`) of a byte still holding `.undef` picks a byte, as C17 has it
-(`Mem.LoadChar.pick`; the object's address is taken, it is assigned or
-it has an alignment specifier, so it is not `register`-like), and a
-member of type `_Bool` is outside the slice. An object pointer member's read of
-bytes still holding `.undef` gives `mixed` too (`Mem.Decode.ptrIndet`), which no
-operation that needs a pointer takes (a compound assignment, increment or
-decrement included, `Red.ptrCompound`, `Red.ptrIncDec`; the same for a
-pointer member of a union every member of which covers all of it, `Slice.unionFull`): that is the general restriction on
-using an indeterminate value (*Not yet kept out*, *Using an
-indeterminate value*), as for a pointer scalar, not this entry. The compiler zeroes the object (`Step.initAgg`'s alternative),
-so its code reads 0 there. This extension lifts with the rest of the
-entry.
+Unchanged: a wide read of a `register`-like block (C17 6.3.2.1p2; `c17-2`,
+`c17-146`) with an indeterminate byte in range reads `mixed`
+(`Mem.Decode.indet`), and a use that needs a determinate value is
+undefined (C17 makes the lvalue conversion itself undefined; the model
+lets the value be copied or discarded). `_Bool`, object pointer and
+function pointer (`c17-155`) reads keep `Mem.Load` (a `_Bool` read of
+a `.undef` byte gives `.undef`), and bit-field reads keep `BFRead`,
+whose indeterminate result is unchanged. Aggregate copies (`Red.loadAgg`) and foreign reads
+(`Mem.ReadOK`, `Mem.SnapOK`) keep `.undef` markers (`c17-149`). A
+compound assignment's early read (`Red.compoundRead`) is not made of a
+byte it would pick.
 
-The floating loads are in the entry since the coordinator's ruling on
-#869 (Q2, option a). A floating load reads `mixed` wherever a byte of
-the object still holds `.undef` at the load. It loses C17 executions
-only outside 6.3.2.1p2's case: a never-addressed automatic scalar that
-could have been `register` (`double x; return x > 0.0;`, admitted) is
-undefined in C17 too. With no refusal, the cases that lose executions
-are reachable from source, for example:
-- since #692's S3b, through a floating member of an addressed automatic
-  structure without an initialiser on the path where `Step.initIndet`
-  leaves its bytes indeterminate (`Step.initAgg` zeroes them): `struct
-  S { double d; } s; g(&s); return s.d > 0.0;`, with `g` storing
-  nothing and making no C character read of a byte of `s.d` (such a
-  read, `Mem.LoadChar.pick`, installs the byte it picks; a foreign
-  read, `Mem.ReadOK`, leaves `.undef`, `c17-149`): the load reads
-  `mixed`, and the comparison has no step. 6.3.2.1p2 does not apply, as
-  the lvalue designates the member, which cannot be declared `register`
-  (6.5.2.3p3, 6.7.2.1p1); taking `&s` is what the intake needs (it
-  refuses the structures whose enclosing block the model marks
-  `register`-like, `c17-146`), so C17 compares an unspecified value
-  there. Also since S3b, an automatic floating scalar whose address is
-  taken only in an operand `sizeof` erases (`double x; (void)sizeof &x;
-  return x > 0.0;`: `LocalVar.notRegisterable`, above);
-- since #869, which admits `double *`, through an addressed automatic
-  floating scalar whose address is evaluated, under the same conditions
-  (`double x; g(&x); return x > 0.0;`), and through a pointer parameter (`int f(double *p) {
-  return *p > 0.0; }`) whose caller passes such an object;
-- since #869, through an element of an array of a floating type, not
-  declared `register` (an element access decays the array, C17
-  6.3.2.1p3; a `register` array's decay is `c17-19`'s): `double a[2];
-  unsigned char *p = (unsigned char *)a; for (int i = 1; i < 8; i++)
-  p[i] = 0; return a[0] > 0.0;`. Byte 0 of `a[0]` is still `.undef`,
-  so the read gives `mixed` and the comparison has no step. C17
-  compares an unspecified value with 0 there, so the comparison is
-  defined. An array never written (`double a[2]; return a[0] > 0.0;`)
-  reads `mixed` too, as does an element of an array of one of the
-  integer types the first paragraph names.
-
-`SemTestsIndetFloat.a0_read_mixed` pins the load at `double`, and
-`cmp_mixed_no_step` the use, against `cmp_control`, the same comparison
-on a determinate `double`.
-
-The lift of this entry is #574: #267's C3 widened to scalars, or a
-dedicated follow-up.
+The former entry's examples now behave as C17 has them. In #574's
+`unsigned f(void) { unsigned x, saved; unsigned char *p = (unsigned char
+*)&x; p[1] = 0; p[2] = 0; p[3] = 0; p[0] += (saved = x, 0); return
+saved; }` the read of `x` picks byte 0 and writes it back, `saved`
+copies the determinate value, the compound assignment's character read
+of `p[0]` reads the picked byte, and `return saved` returns it. The same
+holds for `saved + 1u`, for a member of a structure without an
+initialiser (`struct S { unsigned n; } s; g(&s); return s.n + 1u;`),
+for a member of a union every member of which covers all of it
+(`Slice.unionFull`), and for the floating spellings (`double a[2];
+unsigned char *p = (unsigned char *)a; for (int i = 1; i < 8; i++)
+p[i] = 0; return a[0] > 0.0;`, `struct S { double d; } s; g(&s);
+return s.d > 0.0;`, the `const` qualified ones). Tests:
+`SemTestsIndetScalar.x_read_picks`, `x_read_only_picks`, `x_reread`,
+`saved_copy`, `return_saved_steps` and `add_saved_steps`, with the
+6.3.2.1p2 control `x_read_regLike`, `return_saved_wrong` and
+`add_saved_no_step`; `SemTestsIndetFloat.a0_read_picks`,
+`a0_read_only_picks`, `cmp_picked_steps` and their `float` forms;
+`SemTestsIndet.int_read_picks` and `int_read_is_pick`; and
+`SemTestsIndetPick` (`long`, `x += 1` and `x++` at `INT_MAX`, and a
+volatile read).
 
 <a id="c17-149"></a>*Less defined than C17 (6.2.6.1p4, p6, 7.24.2.1p2): not yet kept out* (coordinator ruling on #718, round 1, option a; [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719)).
 Since #870 the copies include those of an indeterminate `const` floating object (`__builtin_memcpy(b, &x, 8)` of a `const double x;` whose address is taken, and the scalar copy `const double y = *q`) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
@@ -882,7 +806,7 @@ bytes as read and each padding byte as an integer byte, `PadStore`,
 `c17-172`) and a scalar
 copy of an indeterminate value (`mixed` or `undef`, which initialisation
 and assignment store back byte for byte, `Mem.encode`: each `.undef`
-marker and each determinate byte kept, as `c17-147` allows); a foreign read (`Mem.ReadOK`) or a return's snapshot
+marker and each determinate byte kept; since #574 a non-`register`-like read at a chunk that picks (`Chunk.picks`) picks first, `c17-147`, so the markers a scalar copy keeps are a `_Bool` read's, a pointer read's or a `register`-like one's); a foreign read (`Mem.ReadOK`) or a return's snapshot
 (`Mem.SnapOK`) reports its own byte and leaves `.undef` too, so the
 environment and a later C read can disagree. With `struct S { unsigned
 char c; unsigned n; } s; unsigned char a[8], b[8]; s.c = 1; s.n = 2;
@@ -1108,10 +1032,13 @@ it the determinate first byte of `&x`'s representation
 (`SemTestsLostFrag.live_unreachable`, `live_view_masked`,
 `live_snap_any`, over the raw predicates). An environment read
 (`Mem.ReadOK`) is not affected: its `Mem.ExposeFrags` places `x` first.
-No contract the repository defines (`C/Libc.lean`, `C/Builtins.lean`)
-reads `SharedView.byte` in its precondition, so the `wrong` call needs
-a contract the user supplies that does (the theorems hold for every
-`EnvSpec`); the snapshot's byte is in the trace whatever the contract. The fix is C2b's for the dead case, extended: resolve every
+The stdio contracts (`C/Libc/Stdio.lean`: `printf`, `puts`, `fputs`)
+read `SharedView.byte` in their preconditions (`StrAt`), so a string
+whose terminator is such a byte (`char s[2] = {'A', 0};` with byte 7 of
+`&x`, a zero, copied over the 0) makes a defined call to one of them go
+`wrong`; no other contract the repository defines (`C/Libc.lean`,
+`C/Builtins.lean`) does, and a contract the user supplies may (the
+theorems hold for every `EnvSpec`); the snapshot's byte is in the trace whatever the contract. The fix is C2b's for the dead case, extended: resolve every
 determinate fragment the snapshot and the shared view observe, live
 pointee or dead, from the placement later observations use, keeping
 address fixation apart from exposure and sharing.
@@ -1168,8 +1095,8 @@ indeterminate too, so its character read gives an unspecified byte
 read of such a copy, or of the pointer object's bytes through a union
 member (`union U { int *p; unsigned n; } u = {0};`, `u.n` after the
 pointee dies), gives the value of the bytes when every byte it reads
-resolves (a never-written sibling byte leaves the load `mixed`,
-`Decode.indet`, `c17-147`), one of the unspecified
+resolves (a never-written sibling byte is picked, `Mem.LoadV.wide`,
+`c17-147`), one of the unspecified
 values C17 allows (every `unsigned int` representation is a value on
 the pinned target, 6.2.6.2p1). A structure assignment made after the
 death copies the dead fragment out the same way
@@ -2403,7 +2330,7 @@ load can pick and install a byte (`Mem.LoadChar.pick`, whose premises
 are the conditions; later reads see the installed byte), as C17 gives
 an unspecified value (6.7.9p10, 3.19.2, 3.19.3, 6.2.6.1p4, p5 for an
 unstored member; 6.2.6.1p6 for padding); a plain multi-byte integer
-load, or a floating one, gives `mixed` (`Mem.Decode.indet`; `c17-147`, less defined, not yet kept out); a pointer load
+load, or a floating one, picks each such byte (`Mem.LoadV.wide`; `c17-147`, lifted by #574); a pointer load
 gives `mixed` (*Using an indeterminate value*). Admitted copies and
 stores, and allocated storage, can also put `.undef` bytes into an
 object (`c17-149`, `EnvOps.alloc`), so these reads are not specific to
@@ -2416,8 +2343,7 @@ non-volatile object of the same type, or a discard, is not), the
 semantics' general choice (*Bytes and the
 uninitialised-read rule*), less defined than C17 where C17 gives an
 unspecified value and defines the use, and not yet kept out (*Not yet kept out*, *Using an
-indeterminate value*; for a plain multi-byte integer read of a
-non-enumerated type, or a floating read, `c17-147`), except that a character read of one of its bytes stored as `.undef`, outside the 6.3.2.1p2 case (an `unsigned char` buffer whose address is taken, say), reads an unspecified byte, chosen and kept (`Mem.LoadChar.pick`).
+indeterminate value*), except that a multi-byte integer or floating read, outside the 6.3.2.1p2 case, picks (`Mem.LoadV.wide`, `c17-147`, lifted by #574), and that a character read of one of its bytes stored as `.undef`, outside the 6.3.2.1p2 case (an `unsigned char` buffer whose address is taken, say), reads an unspecified byte, chosen and kept (`Mem.LoadChar.pick`).
 
 **Pointer arithmetic within a structure.** As for arrays (*Pointer
 operations*), pointer arithmetic and comparisons are bounded by the
@@ -11420,7 +11346,23 @@ the model rather than of 6.2.7p1, so `struct S { char tag; char data[];
 (`compat_flexible_layout`); where no declaration links the two but a
 call through a pointer converted between function types naming them
 would, in one unit or across two, `slice.fnptr-twin` refuses the
-function types (*The decision-72 refusals*). The alignment of an aligned typedef
+function types (*The decision-72 refusals*). Decision 52's
+designation keeps one declared view of a composite's trailing arrays,
+each unit's own (docs/design/SUBOBJECT-PTR.md, section 3.8, *One
+declared view*), and its intake refuses the programs where two views
+could differ: a linked program in which two `CompMatch`-matched
+declarations state a trailing array with different lengths or
+flexibility (`char c[]` against `char c[1]`, which `compat_flexible`
+admits), one whose units have different `-fstrict-flex-arrays` levels,
+and an object the environment defines (`objEnv`) whose composite has
+a `const` or `volatile` member. These are completeness limits of the
+intake, not departures of these semantics, and no decision-72 row.
+Today `Slice.compOk` (`hasFlexibleArray`) refuses every structure with
+a flexible array member and `Slice.memberOk` every qualified member, so
+no admitted program reaches them; the lift of each (#1067's
+flexible-array lift and the qualified-member lift) carries the
+obligation to keep these refusals, while an `objEnv` composite with
+unqualified members, a trailing array included, stays admitted. The alignment of an aligned typedef
 (`typedef int AI __attribute__((aligned(8)))`, which the frontend
 records with the qualifiers, `Quals.align`) is no qualifier and takes no
 part (`qtCompatIn` and `Linked.WF.sameObjType` compare `Quals.cvr`): `AI
@@ -13677,7 +13619,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Alignment](#c17-4) | 6.3.2.3p1, p7 | inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment |
 | [Pointer operations](#c17-5) | 6.3.2.3p7, 6.5.6p8 | using the first element's representation as the bound of a character pointer derived from it (`(unsigned char *)&a[0] + 5` for `int a[2]`), to rule out its reaching the next element; the library's rule for `memcpy` covers only the library's accesses, not ordinary character-pointer arithmetic |
 | [Conversions (`Conv`)](#c17-160) | 6.5.6p8, 6.5.3.2p4 | deducing, from an evaluated `*p` of an array type with no run-time length that only decays, that `p` designates a whole array object (`a[2]` for `int a[2][3]`, `*(&a + 1)`, a row only partly in its object), which no known GCC or Clang pass does |
-| [Bytes and the uninitialised-read rule](#c17-145) | 3.19.3, 6.2.6.1p4, p5, with DR 260, DR 451 | for a C scalar character read (`Mem.LoadV`) of a byte stored as `.undef` in a block whose `regLike` is false (a foreign `.read` of the byte reports its own value and leaves it `.undef`), giving repeated character reads of one indeterminate byte, with no write between, different bits (with the same signedness, different values), or treating the value read (of a `.undef` byte of a block whose `regLike` is false) as indeterminate: a use of it is undefined only where the consuming operation's own checks make it so for the value picked, never for its indeterminacy (deleting its path, or folding `c == c` to anything but 1); for a byte of a pointer object whose own represented pointer is to a dead block (a pointer object that still represents a live pointer, one of whose bytes is an equal byte copied from a pointer to a now-dead block, is `c17-143`'s), or a copy of such a byte made after the death (DR 451's proposed response), giving repeated reads different bits, or treating a resolved character read of it as `.undef` (one read and `+ 1` is defined): every successful read that resolves the fragment gives the same determinate byte (`Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`, `SemTestsLostFrag.own_unplaced_stable`, `own_copy_dead`; the snapshot and shared view before any reveal are `c17-143`'s interim case); for a pointer load of a pointer object whose own pointee has died, from bytes that are no longer one whole pointer's fragments, treating the value as indeterminate (6.2.4p2) where the load takes `Mem.Decode.ptrInts` (a live pointer that only received an equal byte from another pointer is `c17-143`'s, not this), so deleting the branch of a truth test of it, such as `if (p)`, because the pointee died is forbidden (passing or returning it: `Passable`, `Step.retIndetUB`, `Step.retOutUB` where it happens, *Restrictions* 2) |
+| [Bytes and the uninitialised-read rule](#c17-145) | 3.19.3, 6.2.6.1p4, p5, with DR 260, DR 451 | for a C scalar character read (`Mem.LoadV`), or since #574 a wide scalar read (`Mem.LoadV.wide`), of a byte stored as `.undef` in a block whose `regLike` is false (a foreign `.read` of the byte reports its own value and leaves it `.undef`), giving repeated reads of one indeterminate byte, with no write between, different bits (for a character read with the same signedness, different values), or treating the value read (of a `.undef` byte of a block whose `regLike` is false) as indeterminate: a use of it is undefined only where the consuming operation's own checks make it so for the value picked, never for its indeterminacy (deleting its path, or folding `c == c`, `c` a character, to anything but 1); for a byte of a pointer object whose own represented pointer is to a dead block (a pointer object that still represents a live pointer, one of whose bytes is an equal byte copied from a pointer to a now-dead block, is `c17-143`'s), or a copy of such a byte made after the death (DR 451's proposed response), giving repeated reads different bits, or treating a resolved character read of it as `.undef` (one read and `+ 1` is defined): every successful read that resolves the fragment gives the same determinate byte (`Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`, `SemTestsLostFrag.own_unplaced_stable`, `own_copy_dead`; the snapshot and shared view before any reveal are `c17-143`'s interim case); for a pointer load of a pointer object whose own pointee has died, from bytes that are no longer one whole pointer's fragments, treating the value as indeterminate (6.2.4p2) where the load takes `Mem.Decode.ptrInts` (a live pointer that only received an equal byte from another pointer is `c17-143`'s, not this), so deleting the branch of a truth test of it, such as `if (p)`, because the pointee died is forbidden (passing or returning it: `Passable`, `Step.retIndetUB`, `Step.retOutUB` where it happens, *Restrictions* 2) |
 | [Integers](#c17-137) | 6.5.7p4 | taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer) |
 | [Builtins](#c17-6) | 6.7.3p6 | discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`) |
 | [Builtins](#c17-7) | 7.1.4p1, 7.24.1p2 | using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4) |
@@ -13843,9 +13785,9 @@ that direction are under *Restrictions of the supported domain* and
 | Section | C17 | Kept out by (refusal and test), or blocking follow-up |
 |---|---|---|
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
-| Structures and unions (summary; the cited definitions give the exact conditions: on the `Step.initIndet` path a union's other member, or a structure's unstored member or padding, starts as `.undef`, and while it holds `.undef` a load of it follows the load rule, `Mem.LoadChar`, `Mem.Decode`: a character load can pick, a plain multi-byte integer load, or a floating one, gives `mixed`, `c17-147`) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`: an automatic union, or automatic object holding one by value, declared without an initialiser, unless each member of the union covers all of it, `Slice.unionFull`; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.jump-init` (a jump past a declaration with an initialiser; tests/intake/reject/goto.c), `slice.type` (a declared object) and `slice.member` (an ordinary member selection) for `_Bool` members (`Slice.memberOk`, `Slice.checkMember`), and `slice.expr` for a bit-field access, a `_Bool` one included; receiving `.undef` bytes another way (a copy, a store, allocated storage) does not itself trigger `slice.init` (`c17-147`, `c17-149`) |
+| Structures and unions (summary; the cited definitions give the exact conditions: on the `Step.initIndet` path a union's other member, or a structure's unstored member or padding, starts as `.undef`, and while it holds `.undef` a load of it follows the load rule, `Mem.LoadChar`, `Mem.Decode`: a character load can pick, and since #574 so can a plain multi-byte integer load or a floating one, `c17-147`) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`: an automatic union, or automatic object holding one by value, declared without an initialiser, unless each member of the union covers all of it, `Slice.unionFull`; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.jump-init` (a jump past a declaration with an initialiser; tests/intake/reject/goto.c), `slice.type` (a declared object) and `slice.member` (an ordinary member selection) for `_Bool` members (`Slice.memberOk`, `Slice.checkMember`), and `slice.expr` for a bit-field access, a `_Bool` one included; receiving `.undef` bytes another way (a copy, a store, allocated storage) does not itself trigger `slice.init` (`c17-147`, `c17-149`) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
-| Known imprecisions (a value that may read a subobject of the object it initialises before its store, which the zero prefill gives 0 unless another value's write changed it, or, in an array of scalars, an indeterminate value, `c17-147` for a multi-byte integer element, where a character element picks a byte; since `Step.initEarly` also a subobject an earlier step stores) | 6.7.9p23, 6.2.6.1p5, 6.3.2.1p2 | `slice.init-order` (`Slice.compSelfUseAt?`, `Slice.selfReadAt?`; tests/lean/IntakeTests.lean, the self-read guards; tests/intake/reject/init-self-read.c) |
+| Known imprecisions (a value that may read a subobject of the object it initialises before its store, which the zero prefill gives 0 unless another value's write changed it, or, in an array of scalars, an indeterminate value, which a read of the element picks at a chunk that picks, `Chunk.picks`, `c17-147`, lifted by #574 (an element of pointer type still reads `mixed`, and a use of a picked value still meets its own checks); since `Step.initEarly` also a subobject an earlier step stores) | 6.7.9p23, 6.2.6.1p5, 6.3.2.1p2 | `slice.init-order` (`Slice.compSelfUseAt?`, `Slice.selfReadAt?`; tests/lean/IntakeTests.lean, the self-read guards; tests/intake/reject/init-self-read.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
 | Atomics (a volatile byte exchange of an indeterminate byte, `__atomic_test_and_set`, `__atomic_exchange_n` or `__sync_lock_test_and_set`, `Step.atomicVolUB`: a GNU builtins' loss against main) | none (GNU) | `slice.atomic`, a **blocker** of lifting it for these builtins until [#387](https://github.com/kim-em/lean-verified-c-compiler/issues/387) (and #281's N1) |
@@ -13876,11 +13818,10 @@ that direction are under *Restrictions of the supported domain* and
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`, for a `register`-like object; tests/intake/reject/struct-uninit-reglike.c, `comp_init`'s `sRegLv` conjunct); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, since #869 `T` a floating type too (`(double *)buf`), and since #755 PR 3 the direct conversion to a structure or union pointer from a less aligned pointee, which `Slice.checkCompCast` refused, and since #361's P2 one `Slice.checkBackCast` refused, such as the bare decay `(struct S *)buf` of an `unsigned char buf[8]`, each with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism) and [#925](https://github.com/kim-em/lean-verified-c-compiler/issues/925) (choice-oracle alignment), the fix, the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` or a structure assignment (`Red.loadAgg`, `Red.assignAgg`) copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, still holding the fragment once the pointee is dead: a return's snapshot (`Mem.SnapOK`) and the shared view (`SharedView.byte`) lose its value while the dead pointee has no recorded address (`SemTestsLostFrag.snap_unplaced_any`), and an aggregate argument's view (`byteView`) loses it, recorded or not, in a byte the argument must preserve (not `PadStore`'s padding, 6.2.6.1p6); and the pointer load of a pointer object whose bytes are not one pointer's fragments in order (`Mem.wholePtr` fails) but in C17 still represent a determinate pointer rebuilds the pointer from the bytes' integer values (`Mem.Decode.ptrInts`, `Mem.Decode.fnInts`), with provenance only from the live exposed candidates at the address, which can lose or change the provenance of the pointer C17 keeps; every read that interprets such a byte as an integer byte (a scalar load at any width, `_Bool` or floating, a bit-field access, an environment read) gets the byte of the pointer's address for its decode, while a structure or union value load and its assignment (`Mem.LoadAgg`, `Red.assignAgg`) copy the representation, the fragment kept outside the destination's padding (`PadStore`, 6.2.6.1p6), as `__builtin_memcpy` does (6.2.6.1p4, 6.5.16.1p2), and a later integer read resolves it; whose type and access checks still apply (a `_Bool` byte other than 0 or 1 has no step, 6.2.6.1p5), `Mem.intByte`, `Mem.RevealDead`, `SemTestsLostFrag.lost_frag_dead`, `wide_dead`, `bool_dead`, `float_dead`, `double_dead`, `bnd_read_only`, `SemTestsLostFragAgg.agg_frag_copy`) | 6.2.6.1p4, 7.24.1p3 | blocking: C2's second PR (C2b) of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9) for the snapshot and the two views, the known gap between C2's two PRs; [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) for the reloaded pointer's provenance (*Subtraction in the intake*); for `__builtin_memcpy`, the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule for `__builtin_memcpy` is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards; a structure assignment (since the aggregates unblocker's PR B, 6.2.6.1p4, 6.5.16.1p2) is admitted by its own rules, `Slice.aggAssignShape`, `Slice.copyOk`, its value discarded (`Slice.checkExpr`) and `Slice.checkAggPlaced`, as `out = u.b` over a union's pointer member (tests/lean/StructsTests.lean `agg_frag_intake`); a structure result returned in memory to the environment (`Step.retOutMem`, since Quake Q5 PR C1a-i; its stored bytes reach the return's snapshot, `Mem.SnapOK`, where this row and `c17-144` apply to them as to any snapshot) is this row's snapshot path at the boundary, which C2b covers as any snapshot ([#555](https://github.com/kim-em/lean-verified-c-compiler/issues/555) stays open for structure parameters and results of 16 bytes or less passed by value, which stay refused), and is not reachable from source until PR C1b lifts the slice's refusal of structure results (tests/lean/StructsTests.lean `sretIntake`) |
-| [Pointers through bytes](#c17-1137-2) (a byte `__builtin_memcpy` copied from a live pointer's fragment into shared memory, the pointee still live and never placed: the lone fragment makes the pointee neither reachable nor shared (`Mem.Reachable`, `WordReach`), so the shared view masks the byte (`SharedView.byte`; an external precondition asking for it is false, `Step.callPreUB`) and a return's snapshot may give it any byte (`Mem.SnapOK`); `SemTestsLostFrag.live_unreachable`, `live_view_masked`, `live_snap_any`) | 6.2.6.1p4, 7.24.1p3 | blocking: [#1132](https://github.com/kim-em/lean-verified-c-compiler/issues/1132), C2b's resolution of observed fragments extended to a live pointee; admitted by the same intake rules as `c17-143`'s copies; no contract the repository defines reads `SharedView.byte`, a user's may |
+| [Pointers through bytes](#c17-1137-2) (a byte `__builtin_memcpy` copied from a live pointer's fragment into shared memory, the pointee still live and never placed: the lone fragment makes the pointee neither reachable nor shared (`Mem.Reachable`, `WordReach`), so the shared view masks the byte (`SharedView.byte`; an external precondition asking for it is false, `Step.callPreUB`) and a return's snapshot may give it any byte (`Mem.SnapOK`); `SemTestsLostFrag.live_unreachable`, `live_view_masked`, `live_snap_any`) | 6.2.6.1p4, 7.24.1p3 | blocking: [#1132](https://github.com/kim-em/lean-verified-c-compiler/issues/1132), C2b's resolution of observed fragments extended to a live pointee; admitted by the same intake rules as `c17-143`'s copies; the stdio contracts read `SharedView.byte` in their preconditions (`StrAt`), no other contract the repository defines does, a user's may |
 | [Pointers through bytes](#c17-144) (a byte of a pointer object, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` or a structure assignment made then, while the copy still holds the fragment: the snapshot and the two views lose its value as in `c17-143`'s row (`Mem.SnapOK`, `SharedView.byte`, `byteView`); every read that interprets the byte as an integer byte, and a pointer decode of bytes that are not one pointer's fragments in order, gets the byte of the pointer's address for its decode (`Mem.intByte`), whose checks still apply, while a load of the pointer object whose bytes are still its eight fragments in order decodes as the dangling pointer itself (`Mem.Decode.ptrWhole`), resolving no byte, and its uses that need a live pointer fail (6.2.4p2), `Mem.RevealDead`, `SemTestsLostFrag.own_bytes_dead`, `own_unplaced_every`, `own_copy_dead`, `SemTestsLostFragAgg.agg_frag_copy_dead`) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2's second PR (C2b) of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 3 for `indet.charRead`, section 9 for the fix, section 10 for the C2a/C2b split), with `c17-143`, [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)`, nor a structure assignment out of a union's structure member over the pointer member, `out = u.d` (admitted by `Slice.aggAssignShape`, `Slice.copyOk`, its value discarded and `Slice.checkAggPlaced`; tests/lean/StructsTests.lean `agg_frag_intake`) |
 | [Foreign startup pointers](#c17-154) (a use that needs a live pointer, such as an equality comparison, a test against null or for truth, a conversion to an integer or passing or returning it, of a foreign startup pointer to or just past a foreign private object, once the block that a unit's load rebuilt it into, as normalised at the use, has died) | 6.2.4p2, 6.5.9p6, 6.2.6.1p4 | blocking: [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818) (`SemTestsRebuiltNull.rebuilt_null_after_death_stuck`); intake cannot see it (the pointer is in foreign bytes); outside the theorems by TRUST's premises for foreign startup pointers |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
-| [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, or at `float` or `double`, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`), and, since the aggregates unblocker's PR A, through a member with a byte holding `.undef` (never stored, or written back by a copy) of an automatic structure without an initialiser (`struct S s; g(&s); s.n + 1u`; C17: an unspecified value, not undefined for these types on x86-64 outside 6.3.2.1p2's `register`-like objects, which stay refused, `c17-146`, a use undefined only where the consuming operation's own conditions make it so; lvcc: undefined, less defined than C17; lifted when #574 lands: #267's C3 widened to scalars and members, or a dedicated follow-up); at a floating type wherever a byte of the object still holds `.undef` at the load, less defined than C17 outside 6.3.2.1p2's never-addressed `register`-like scalars (whose read C17 leaves undefined too): through a floating member of such a structure (since #692's S3b), through a floating scalar whose address is taken only under `sizeof` (since S3b), and since #869 through one whose address is evaluated (`double x; g(&x); x > 0.0`), a pointer to either, and an element of an array of `float` or `double` (`double a[2]; return a[0] > 0.0;`); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong`, and `SemTestsIndetFloat.a0_read_mixed` and `cmp_mixed_no_step` the floating load and use |
 | [Bytes and the uninitialised-read rule](#c17-149) (a copy of a `.undef` byte, by `__builtin_memcpy`, a structure assignment or a scalar copy of an indeterminate value, copies the marker, and the first scalar character lvalue load (`Mem.LoadV`, `Mem.LoadChar`) at each location still holding it, in a block whose `regLike` is false, picks and installs a byte (a member of a structure value, `Red.memberVal`, takes no pick), so the source and copies made before a pick (and a foreign read or snapshot, which leaves `.undef`) can read one indeterminate byte differently; `1u / (a[1] == b[1])` after two copies of a structure's padding byte may have no step, where C17 copies the unspecified value and gives 1) | 6.2.6.1p4, p6, 7.24.2.1p2 | not yet kept out (coordinator ruling on #718, option a): reached by scalars since before #440 PR 3 through character arrays and through a character pointer local loaded from a character view (their `.undef` bytes also copied into an initialised structure's padding), through the direct spellings into pointer-bearing storage since #440 PR 3, and by the padding and unstored members of structures declared without an initialiser since the aggregates unblocker's PR A, and by structure assignment of a structure any of whose member bytes holds `.undef` (unstored, or copied in by an earlier copy; `Slice.copyOk` admits no padding byte) since PR B; lifted by [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719), or CHOICE-ORACLE C2 or #574 widened to `.undef` copies |
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given, or, at the library's own body address, to a shared library's function the units refer to (the test library libgrab.so's `inc`, whose body address its `grab` stores for the units, which then call through it; that consumer is not run, a #859 regression), or, at a non-PIE GCC executable's canonical PLT address (owned by the executable), to a function a `-shared` library of the units defines (whose block is at the library's body address): restriction 4, no block at that address, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): for a function the units neither refer to nor were given, milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); for a referenced shared library's function (libgrab.so) and for a canonical PLT address of the units' own library function, the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859), which models the import at its own address and resolves the canonical address to the function's block; admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); a driver refusal of indirect calls through pointers foreign code may supply would cost, measured over the tracker's 108 programs (ledger 173, [#859's comment](https://github.com/kim-em/lean-verified-c-compiler/issues/859#issuecomment-7884138015)), 8 programs and 434 call sites (11 programs with F3b's parameters and results) where any external function may be called from foreign code, sqlite, lua, zlib, expat and nauty among them, and still 3 (zlib, expat, lua; 4 with F3b's inih) where only the foreign code actually linked counts, so it is not made; `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub`, and `no_block_addr` (a conditional decoding lemma: an address with no exposed function block decodes with empty provenance; the referenced import's body address is such an address today, reached since fn-ptr F3b-i also as a parameter or a result) |
 | [Restrictions of the supported domain](#c17-161) (two representations of one function the environment hands over, such as a non-PIE executable's canonical PLT address and `dlsym`'s address of the same library function, compare unequal) | 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859) |
@@ -14538,9 +14479,9 @@ over-approximation, and refuses more than the programs it is for:
   imprecisions, reachable by that spelling and others without a union:
   a pointer conversion's alignment check (`c17-129`, as for
   `(int *)buf`), a pointer fragment copied into or still held by the
-  union's bytes (`c17-143`, `c17-144`), an indeterminate byte under a
-  wider read (`c17-147`) and a copied `.undef` byte picked twice
-  (`c17-149`). Tests: tests/intake/reject/union-addr.c,
+  union's bytes (`c17-143`, `c17-144`) and a copied `.undef` byte picked twice
+  (`c17-149`). (An indeterminate byte under a wider read was one, `c17-147`;
+  since #574 the read picks.) Tests: tests/intake/reject/union-addr.c,
   tests/intake/accept/union-addr-confined.c, tests/lean/StructsTests.lean
   `d72_union_addr_confined`.
 * `[slice.union-unseq]`: a full expression with two or more member
@@ -14773,7 +14714,7 @@ PR 3b*, below). The direct spellings
 reach the remaining gaps of `c17-143` and `c17-144` (the boundary
 observations until C2b and the reloaded pointer's provenance, #514;
 since C2a a scalar read of such a byte steps, `c17-145`) and the
-byte-value gap `c17-147` as their indirect spellings already did, and
+byte-value gap `c17-147` (lifted by #574) as their indirect spellings already did, and
 are recorded in those entries
 (#514's decision (b): no refusal by a pointer's origin; coordinator
 ruling on #440 PR 3, ledger 104).
@@ -15073,8 +15014,8 @@ offset*): with `n` the integer of `&p->c`, `(*(unsigned char *)n = 1) +
 (q->i = 2)` is undefined here and defined in C17, as is `(*r = 1) +
 (q->i = 2)` with `r` holding `&p->c`, and so are the same-size `(*(long
 *)n = 1) + (q->y = 2)` for `long` and `long long` members. Through a
-round trip it also reaches the recorded byte-value gap of `c17-147`
-(`*(unsigned *)(unsigned long)&x` of an uninitialised `x`), and the
+round trip it also reaches what was the byte-value gap of `c17-147`
+(`*(unsigned *)(unsigned long)&x` of an uninitialised `x`, which picks since #574), and the
 remaining boundary and provenance cases of `c17-143` and `c17-144`, as
 the spellings through a pointer variable do. Its copy
 `__builtin_memcpy(&c, (unsigned char *)(unsigned long)&p, 1)` copies
@@ -15522,9 +15463,10 @@ profile refusal):
   `unsigned char` always) C17 gives an unspecified value unless 6.3.2.1p2
   applies. Since the indeterminate-read fix's C1, a character read of a
   byte stored as `.undef` outside the `register`-like case picks a
-  determinate byte (`Mem.LoadChar.pick`, `c17-145`), so the entry covers
-  the other reads: non-character ones, a `register`-like object's
-  character member read (`c17-146`). Keeping it out means refusing every read of an object that
+  determinate byte (`Mem.LoadChar.pick`, `c17-145`), and since #574 so does
+  a wide read (`Mem.LoadV.wide`, `c17-147`), so the entry covers the
+  other reads: `_Bool`, pointer and bit-field reads, and a
+  `register`-like object's reads (`c17-146`). Keeping it out means refusing every read of an object that
   may be uninitialised. Separately, a return's snapshot and the shared
   view lose a dead pointer's fragment's value when the dead block still
   has no recorded address, and an aggregate argument's view (`byteView`)
@@ -15533,8 +15475,8 @@ profile refusal):
   while the pointee lived, which a refusal of uninitialised reads would
   not keep out. Its case of a plain multi-byte integer read (not
   volatile, atomic, of a bit-field or of an enumerated type), or of a
-  floating read, is
-  `c17-147` (#574), for a scalar and, since the aggregates unblocker's
+  floating read, was
+  `c17-147`, lifted by #574 (the read picks), for a scalar and, since the aggregates unblocker's
   PR A, for a member of an automatic structure without an initialiser
   with a byte that holds `.undef` (a floating one since #692's S3b), and
   since #869 for an element of an array of `float` or `double`. Copies of one `.undef` byte are picked independently
@@ -16707,7 +16649,7 @@ refusal.
   other (a value with an implicit conversion as if by assignment,
   `convAtWrite`, only as the head step), so in `int a[2] = {1, a[0]};`
   `a[0]` may be read before the store of 1, an indeterminate value
-  (`c17-147`, less defined than C17, where it is unspecified); the intake
+  (since #574 a non-`register`-like read of it picks, `c17-147`; the read of a never-written `int a[2]`'s element is unspecified in C17); the intake
   refuses a value that reads the object, syntactically, in an initialiser
   it checks by subobject steps (a whole-object store, `int x = x + 1;`,
   is not checked: `Slice.selfReadAt?`, `slice.init-order`). Two cases keep a
@@ -16831,9 +16773,7 @@ refusal.
   an unspecified value; a plain multi-byte integer read (`Chunk.int n
   s` with `n > 1`, not an enumerated type), or a floating one
   (`Chunk.flt`), of a member with such a byte
-  gives `mixed`, whose use that needs a determinate value
-  is undefined (a copy into a non-volatile object of the same type, or a discard,
-  is not; `c17-147`, less defined than C17); and a structure whose enclosing
+  picks each such byte (`Mem.LoadV.wide`; `c17-147`, lifted by #574); and a structure whose enclosing
   block the model marks `register`-like, whose character member read
   would load `.undef` though the member lvalue is outside 6.3.2.1p2
   (6.5.2.3p3, 6.7.2.1p1), is refused (`c17-146`). The zeroing alternative remains, and it
@@ -16941,9 +16881,8 @@ refusal.
   is the control with a valid address, `&s.y`, written out of layout
   order). In `int a[2] = {1, a[0]};` the semantics may read `a[0]`
   before the store of 1, an indeterminate value (C17: an unspecified
-  one, the array not being `register`-like; the semantics: `mixed`,
-  which the copy into `a[1]` keeps, and a later use of `a[1]` that needs
-  a determinate value, such as returning it, is undefined, `c17-147`),
+  one, the array not being `register`-like; the semantics, since #574,
+  a picked value, `c17-147`),
   or after it, as GCC 11 at `-O0`
   does; the intake refuses such a read (below,
   tests/intake/reject/init-self-read.c). In an object with a structure

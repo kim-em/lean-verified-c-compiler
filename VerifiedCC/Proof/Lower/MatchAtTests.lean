@@ -99,7 +99,8 @@ theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblF
     fun x s _ hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx⟩
 
 /-- `return 1.0;` typed at the flag. -/
-theorem ret_tinv (m : C.Mem) : TInvAt [dblUnit] true (.expr (.src oneD) .ret .stop dblAct [] m) :=
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem ret_tinv (m : C.Mem) : TInvAt [dblUnit] true false (.expr (.src oneD) .ret .stop dblAct [] m) :=
   ⟨.inl ⟨dblUnit, rfl, .src (.inl (by decide)), fun e₀ h => by cases h; decide +kernel, trivial⟩, fun _ h => nomatch h⟩
 
 /-- **`return 1.0;` starts a full expression that matches at the flag**
@@ -127,7 +128,7 @@ result is an `int`, so the refusal is the initialiser's. -/
 #guard typedAt "int f(void) { double d = 1; return !d; }" = some (false, true)
 #guard bodyTagsF "int f(void) { double d = 1; return !d; }" "f" =
   ["scope [0]", "set itof", "init VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
-   "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set lnot", "ret value", "end"]
+   "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64) char", "set lnot", "ret value", "end"]
 #guard bodyTagsAny "int f(void) { double d = 1; return !d; }" "f" =
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a type outside the lowering's scalar types\""]
 

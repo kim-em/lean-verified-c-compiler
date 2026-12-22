@@ -230,7 +230,9 @@ theorem lost_frag_before :
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, ucQT, qElemL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩ | ⟨_, _, hw, -⟩
+    rotate_right
+    · exact absurd hw (by decide)
     rotate_left
     · exfalso
       obtain ⟨hr, -, -⟩ := hl
@@ -300,7 +302,9 @@ theorem lost_frag_live :
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, ucQT, savedL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩ | ⟨_, _, hw, -⟩
+    rotate_right
+    · exact absurd hw (by decide)
     rotate_left
     · exfalso
       obtain ⟨hr, -, -⟩ := hl
@@ -420,7 +424,9 @@ theorem lost_frag_dead :
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, ucQT, savedL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩ | ⟨_, _, hw, -⟩
+    rotate_right
+    · exact absurd hw (by decide)
     rotate_left
     · exfalso
       obtain ⟨hr, -, -⟩ := hl
@@ -674,7 +680,9 @@ theorem own_bytes_dead :
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, ucQT, qElemL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩ | ⟨_, _, hw, -⟩
+    rotate_right
+    · exact absurd hw (by decide)
     rotate_left
     · exfalso
       obtain ⟨hr, -, -⟩ := hl
@@ -785,7 +793,9 @@ theorem own_unplaced_every (r : RExpr) (m' : Mem) (h : Red ctxA beforeR ownDeadU
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, ucQT, qElemL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩ | ⟨_, _, hw, -⟩
+    rotate_right
+    · exact absurd hw (by decide)
     rotate_left
     · exfalso
       obtain ⟨hr, -, -⟩ := hl
@@ -825,7 +835,9 @@ theorem own_unplaced_stable (a : Nat) :
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, ucQT, qElemL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩ | ⟨_, _, hw, -⟩
+    rotate_right
+    · exact absurd hw (by decide)
     rotate_left
     · exfalso
       obtain ⟨hr, -, -⟩ := hl
@@ -890,7 +902,9 @@ theorem own_copy_dead :
     | load _ hc hl _ =>
       simp [accessOf, chunkOf, alignOf, ucQT, savedL] at hc
       obtain ⟨rfl, rfl⟩ := hc
-      rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+      rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩ | ⟨_, _, hw, -⟩
+      rotate_right
+      · exact absurd hw (by decide)
       rotate_left
       · exfalso
         obtain ⟨hr, -, -⟩ := hl
@@ -989,6 +1003,17 @@ theorem wide_ints : wideDead.intBytes uBytes = some [0x34, 0, 0, 0] := by
   obtain ⟨dblk, hdb, -, ha⟩ := deadMem_local (zBlk uintTy 4 4) 0
   simp [wideDead, uBytes, Mem.intBytes, Mem.intByte, Mem.norm, Mem.fragAddr, hdb, ha, bytesOfInt]
 
+/-- A scalar read at a chunk other than a character's, with no pick of
+its bytes possible, is a `Load`. -/
+theorem loadV_load {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
+    (h : Mem.LoadV m c al p b off m' v) (hc : ∀ s, c ≠ .int 1 s)
+    (hw : ∀ m₁ v₁ xs m₀, Mem.Load m c al p b off m₁ v₁ → Mem.PickAt m b off xs m₀ → False) :
+    Mem.Load m c al p b off m' v := by
+  cases h with
+  | char => exact absurd rfl (hc _)
+  | wide _ hl₁ _ hp _ => exact (hw _ _ _ _ hl₁ hp).elim
+  | other _ hl _ => exact hl
+
 /-- `u`'s value: `0x34`. -/
 theorem wide_value : intOfBytes false [0x34, 0, 0, 0] = 0x34 := by decide +kernel
 
@@ -1016,7 +1041,18 @@ theorem wide_dead :
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, uintQT, uL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    replace hl := hl.load_of_nonChar (fun _ h => by cases h)
+    replace hl := loadV_load hl (fun _ h => by cases h) (fun _ _ _ _ hl₁ hp => by
+      obtain ⟨hr, -, -⟩ := hl₁
+      obtain ⟨rfl, rfl⟩ := resolve_blk hr
+      cases hp with
+      | mk hb _ _ hex =>
+        obtain ⟨i, -, hu⟩ := hex
+        rw [hblk] at hb; cases hb
+        revert hu
+        rcases Nat.lt_or_ge i 1 with hi | hi
+        · obtain rfl : i = 0 := by omega
+          simp [zBlk, objN, pBlk, Mem.setBytes, Mem.getBytes]
+        · simp only [Mem.setBytes]; rw [if_neg (by simp [Mem.getBytes]; omega)]; simp [zBlk, objN])
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     rw [hblk] at hb; cases hb
@@ -1070,7 +1106,7 @@ theorem bool_loads (o : Nat) (ho : o < 8) (r : RExpr) (m' : Mem) (h : Red ctxA b
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, boolQT, flagL] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    replace hl := hl.load_of_nonChar (fun _ h => by cases h)
+    replace hl := hl.load_of_nonPick rfl
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     rw [hblk] at hb; cases hb
@@ -1154,14 +1190,25 @@ theorem float_dead :
       hblk (by
         show Mem.Decode wideDead (.flt .f32) (Mem.getBytes _ 0 4) _ _
         rw [wide_bytes]; exact hd)
-  refine ⟨⟨_, .load (c := .flt .f32) (al := 4) rfl rfl (.ofNonChar hl (fun _ h => by cases h)) (noClash _ _ (by simp))⟩, ?_⟩
+  refine ⟨⟨_, .load (c := .flt .f32) (al := 4) rfl rfl (.ofNonChar hl (fun _ h => by cases h) (fun _ h => by simp [fltOfBytes] at h)) (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, fltQT, fL, fltFmt] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    replace hl := hl.load_of_nonChar (fun _ h => by cases h)
+    replace hl := loadV_load hl (fun _ h => by cases h) (fun _ _ _ _ hl₁ hp => by
+      obtain ⟨hr, -, -⟩ := hl₁
+      obtain ⟨rfl, rfl⟩ := resolve_blk hr
+      cases hp with
+      | mk hb _ _ hex =>
+        obtain ⟨i, -, hu⟩ := hex
+        rw [hblk] at hb; cases hb
+        revert hu
+        rcases Nat.lt_or_ge i 1 with hi | hi
+        · obtain rfl : i = 0 := by omega
+          simp [zBlk, objN, pBlk, Mem.setBytes, Mem.getBytes]
+        · simp only [Mem.setBytes]; rw [if_neg (by simp [Mem.getBytes]; omega)]; simp [zBlk, objN])
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     rw [hblk] at hb; cases hb
@@ -1218,14 +1265,25 @@ theorem double_dead :
       hblk (by
         show Mem.Decode dblDead (.flt .f64) (Mem.getBytes _ 0 8) _ _
         rw [dbl_bytes]; exact hd)
-  refine ⟨⟨_, .load (c := .flt .f64) (al := 8) rfl rfl (.ofNonChar hl (fun _ h => by cases h)) (noClash _ _ (by simp))⟩, ?_⟩
+  refine ⟨⟨_, .load (c := .flt .f64) (al := 8) rfl rfl (.ofNonChar hl (fun _ h => by cases h) (fun _ h => by simp [fltOfBytes] at h)) (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, dblQT, dL, fltFmt] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    replace hl := hl.load_of_nonChar (fun _ h => by cases h)
+    replace hl := loadV_load hl (fun _ h => by cases h) (fun _ _ _ _ hl₁ hp => by
+      obtain ⟨hr, -, -⟩ := hl₁
+      obtain ⟨rfl, rfl⟩ := resolve_blk hr
+      cases hp with
+      | mk hb _ _ hex =>
+        obtain ⟨i, -, hu⟩ := hex
+        rw [hblk] at hb; cases hb
+        revert hu
+        rcases Nat.lt_or_ge i 1 with hi | hi
+        · obtain rfl : i = 0 := by omega
+          simp [zBlk, objN, pBlk, Mem.setBytes, Mem.getBytes]
+        · simp only [Mem.setBytes]; rw [if_neg (by simp [Mem.getBytes]; omega)]; simp [zBlk, objN])
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     rw [hblk] at hb; cases hb

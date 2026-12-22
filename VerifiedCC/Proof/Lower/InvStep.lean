@@ -76,10 +76,10 @@ theorem objPos_load {m m' : Mem} {c al p b off v} (h : m.Load c al p b off m' v)
   | mk _ _ hd => exact objPos_decode hd (objPos_commit hp _ _)
 
 theorem objPos_loadV {m m' : Mem} {c al p b off v} (h : m.LoadV c al p b off m' v) (hp : ObjPos m) : ObjPos m' := by
-  rcases loadV_cases h with ⟨h, -⟩ | ⟨_, _, _, _, rfl, hl, hb, -, hu, rfl, -⟩
+  rcases loadV_frame h with h | ⟨_, _, _, _, hl, hb₀, rfl, -⟩ | ⟨_, _, _, _, _, -, hbw, -, hlw⟩
   · exact objPos_load h hp
-  · obtain ⟨-, hb₀⟩ := pick_mem hl hb hu
-    exact objPos_setBytes (objPos_load hl hp) hb₀ _ _
+  · exact objPos_setBytes (objPos_load hl hp) hb₀ _ _
+  · exact objPos_load hlw (objPos_setBytes hp hbw _ _)
 
 theorem objPos_store {m m' : Mem} {c al p v b off} (h : m.Store c al p v b off m') (hp : ObjPos m) : ObjPos m' := by
   cases h with
@@ -179,7 +179,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | vaArgSseOvf _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commit (objPos_vaListGetFp hg hp) _ _)) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_loadV hl hp)))
-  | fincDec _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)
+  | fincDec _ _ _ hl _ hs _ => exact objPos_store hs (objPos_loadV hl hp)
   | intPtrAdd _ _ _ hl _ hc hs _ =>
     exact objPos_store hs (objPos_conv hc (objPos_commitAdd (objPos_loadV hl hp) _ _))
   | loadNullptr _ _ hl => exact objPos_load hl hp
@@ -245,8 +245,9 @@ theorem noVolMem_vaInstall {m : C.Mem} (hp : NoVolMem m) (R O : C.BlockId) (lay 
 
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem objPos_step (hO : ObjsPos ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl false ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
   intro m' hm'
@@ -348,14 +349,16 @@ theorem objPos_step (hO : ObjsPos ps)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 /-- **The invariants along every C step.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl ps s) : InvAt fl ps s' :=
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl false ps s) : InvAt fl false ps s' :=
   InvAt.step hU hV h hinv (objPos_step hO h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State × List C.Event} {tr}
-    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl ps s.1) : InvAt fl ps s'.1 := by
+    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl false ps s.1) : InvAt fl false ps s'.1 := by
   induction h with
   | refl => exact hinv
   | step hs _ ih => exact ih (InvAt.cstep hU hO hV hs.1 hinv)

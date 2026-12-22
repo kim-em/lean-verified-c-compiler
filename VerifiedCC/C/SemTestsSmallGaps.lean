@@ -622,6 +622,7 @@ theorem cpaR_no_step_at2 : ¬ ∃ r' m', Red ctxA cpaR cObj2 r' m' := by
           | other _ he => cases he; simp [Mem.intBytes, Mem.intByte] at hi
     cases hl with
     | other hc _ => exact absurd rfl (hc false)
+    | wide hw => simp [Chunk.wide] at hw
     | char hc =>
       cases hc with
       | pick hl _ _ _ => cases (hx hl).2
@@ -636,8 +637,8 @@ theorem cpaR_no_step_at2 : ¬ ∃ r' m', Red ctxA cpaR cObj2 r' m' := by
 /-- **...so the GNU `c += a` is undefined on the original memory**
 (`RedUB.picked`): the execution that picks 2 has no step. -/
 theorem intPtrAdd_char_picked_ub : RedUB ctxA cpaR cObj :=
-  .picked (x := 2) .refl ⟨_, _, false, 1, rfl, rfl, .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
-    (.mk rfl rfl rfl rfl) ⟨by simp [RExpr.done], rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
+  .picked (xs := [2]) .refl ⟨_, _, .int 1 false, 1, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
+    (.mk rfl rfl rfl ⟨0, by decide, rfl⟩) ⟨by simp [RExpr.done], rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
     cpaR_no_step_at2
 
 /-- `long i = 1; i += g(i = 1);` with `g` returning an `int *` to offset
@@ -684,6 +685,14 @@ theorem intPtrAdd_oob_ub :
   | intPtrAdd _ hacc _ hl hpa =>
     cases hacc
     cases hl with
+    | wide _ _ _ hp _ =>
+      cases hp with
+      | mk hb _ _ hex =>
+        obtain ⟨i, -, hu⟩ := hex
+        simp only [lObj, mem1] at hb
+        split at hb
+        · cases hb; simp only [lBlk] at hu; split at hu <;> cases hu
+        · cases hb
     | other _ hl =>
     cases hl with
     | mk hr hb hd =>
@@ -730,6 +739,14 @@ theorem intPtrAdd_int_high_ub :
   | intPtrAdd _ hacc _ hl hpa hc =>
     cases hacc
     cases hl with
+    | wide _ _ _ hp _ =>
+      cases hp with
+      | mk hb _ _ hex =>
+        obtain ⟨i, -, hu⟩ := hex
+        simp only [hObj, mem1] at hb
+        split at hb
+        · cases hb; simp only [hBlk] at hu; split at hu <;> cases hu
+        · cases hb
     | other _ hl =>
     cases hl with
     | mk hr hb hd =>
@@ -781,6 +798,14 @@ theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
   | intPtrAdd _ hacc hnc hl =>
     cases hacc
     cases hl with
+    | wide _ _ _ hp _ =>
+      cases hp with
+      | mk hb _ _ hex =>
+        obtain ⟨i, -, hu⟩ := hex
+        simp only [lObj, mem1] at hb
+        split at hb
+        · cases hb; simp only [lBlk] at hu; split at hu <;> cases hu
+        · cases hb
     | other _ hl =>
     cases hl with
     | mk hr =>

@@ -6,6 +6,7 @@ import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.C.VolChecks
+import VerifiedCC.IR.Instr.LoadV
 
 /-!
 # Tests: a character read of a never-written byte (the indeterminate-read fix, C1)
@@ -15,10 +16,12 @@ never-written byte of an object that is not `register`-like picks the
 byte and writes it back (`Mem.LoadChar.pick`): the read is an unspecified
 value, and later reads agree. A `register`-like object's byte stored as
 `.undef` still reads as `.undef` (C17 6.3.2.1p2), as does a `_Bool`'s and a
-fragment of a pointer into a block that does not exist; a wider read reads the partly
-indeterminate `.mixed`.
-`RedUB.picked` makes a redex undefined when some pick of the byte it reads
-leaves it no step, and only through the byte the redex reads.
+fragment of a pointer into a block that does not exist. A wider integer
+read of such an object picks its never-written bytes too (`Mem.LoadV.wide`,
+#574: `int_read_picks`, `int_read_is_pick`); of a `register`-like one it
+still reads the partly indeterminate `.mixed`.
+`RedUB.picked` makes a redex undefined when some pick of the bytes it reads
+leaves it no step, and only through the bytes the redex reads.
 -/
 
 namespace VerifiedCC.C.SemTestsIndet
@@ -94,6 +97,7 @@ theorem read_is_pick {s : Bool} {m' : Mem} {v : Val}
     (h : uMem.LoadV (.int 1 s) 1 (.blk 0 0) 0 0 m' v) : ∃ x, m' = pickMem x ∧ v = .int (intOfBytes s [x]) := by
   cases h with
   | other hc _ => exact absurd rfl (hc s)
+  | wide hw => simp [Chunk.wide] at hw
   | char h =>
     cases h with
     | load hl hv => exact absurd (uLoad_inv hl).2.2.2 hv
@@ -128,6 +132,7 @@ theorem pick_stable {s : Bool} {x : BitVec 8} {b off : Nat} {m'' : Mem} {v : Val
         | other _ he => cases he; simp [Mem.intBytes, Mem.intByte] at hi
   cases h with
   | other hc _ => exact absurd rfl (hc s)
+  | wide hw => simp [Chunk.wide] at hw
   | char h =>
     cases h with
     | load hl _ => obtain ⟨-, -, rfl, rfl⟩ := hld hl; exact ⟨rfl, rfl⟩
@@ -160,6 +165,7 @@ theorem regLike_read_only {s : Bool} {m' : Mem} {v : Val}
       | indet => simp [Chunk.isByte, Chunk.size]
   cases h with
   | other hc _ => exact absurd rfl (hc s)
+  | wide hw => simp [Chunk.wide] at hw
   | char h =>
     cases h with
     | load hl hv => exact absurd (hld hl) hv
@@ -213,6 +219,7 @@ theorem frag_read_only {s : Bool} {m' : Mem} {v : Val}
       | indet => simp [Chunk.isByte, Chunk.size]
   cases h with
   | other hc _ => exact absurd rfl (hc s)
+  | wide hw => simp [Chunk.wide] at hw
   | char h =>
     cases h with
     | load hl hv => exact absurd (hld hl) hv
@@ -220,13 +227,14 @@ theorem frag_read_only {s : Bool} {m' : Mem} {v : Val}
     | pick _ hb _ hu => simp only [fMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [fBlk, blk0] at hu
 
 /-- **A `_Bool`'s read is unchanged**: `.undef`, not a pick (`_Bool` has
-non-value representations; its read is no character read). -/
+non-value representations; its read does not pick, `Chunk.picks`). -/
 theorem bool_read_undef : uMem.LoadV .bool 1 (.blk 0 0) 0 0 uMem .undef :=
   .other (by simp) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
-    (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl))
+    (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) (fun h => by cases h)
 
 theorem bool_read_only {m' : Mem} {v : Val} (h : uMem.LoadV .bool 1 (.blk 0 0) 0 0 m' v) : v = .undef := by
   cases h with
+  | wide hw => simp [Chunk.wide] at hw
   | other _ hl =>
     cases hl with
     | mk hr hb hd =>
@@ -236,31 +244,55 @@ theorem bool_read_only {m' : Mem} {v : Val} (h : uMem.LoadV .bool 1 (.blk 0 0) 0
       | bool _ hi => simp [Mem.getBytes, uBlk, blk0, Mem.intBytes, Mem.intByte, Chunk.size] at hi
       | indet => rfl
 
-/-- **A wider read is unchanged**: an `int` of never-written bytes reads as
-the partly indeterminate value of its bytes, `.mixed`, and changes nothing. -/
-theorem int_read_mixed :
-    uMem.LoadV (.int 4 true) 1 (.blk 0 0) 0 0 uMem (.mixed [.undef, .undef, .undef, .undef]) :=
-  .other (by intro _ h; cases h) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+/-- `uMem` once the four bytes of the `int` at block 0 are picked as `xs`. -/
+def pick4Mem (xs : List (BitVec 8)) : Mem :=
+  uMem.update 0 (Mem.setBytes uBlk 0 (Mem.fillUndef (Mem.getBytes uBlk 0 4) xs))
+
+theorem pick4_bytes (a b c d : BitVec 8) :
+    Mem.getBytes (Mem.setBytes uBlk 0 (Mem.fillUndef (Mem.getBytes uBlk 0 4) [a, b, c, d])) 0 4 =
+      [.int a, .int b, .int c, .int d] := rfl
+
+/-- The `Load` of the never-written `int`: its bytes, `.mixed`. -/
+theorem int_load_mixed :
+    uMem.Load (.int 4 true) 1 (.blk 0 0) 0 0 uMem (.mixed [.undef, .undef, .undef, .undef]) :=
+  .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
     (.indet (by simp) (by simp)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
         (.other (fun _ _ h => by cases h) .nil))))
       (by simp [Mem.intBytes, Mem.intByte, Mem.getBytes, uBlk, blk0, Chunk.size,
-        show List.range 4 = [0, 1, 2, 3] from rfl])))
+        show List.range 4 = [0, 1, 2, 3] from rfl]))
 
-/-- ... and no integer. -/
-theorem int_read_not_int {m' : Mem} {v : Val} (h : uMem.LoadV (.int 4 true) 4 (.blk 0 0) 0 0 m' v) :
-    ∀ i, v ≠ .int i := by
-  intro i hv; subst hv
-  cases h with
-  | other _ hl =>
-      cases hl with
-      | mk hr hb hd =>
-        cases hr
-        simp only [uMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-        cases hd with
-        | int _ hi =>
-          simp only [Mem.getBytes, uBlk, blk0, Mem.intBytes, Chunk.size, show List.range 4 = [0, 1, 2, 3] from rfl] at hi
-          simp [Mem.intByte] at hi
+/-- **A wider read picks too** (#574, C17 6.2.6.1p5: `int` has no trap
+representation here): an `int` of never-written bytes reads as the
+integer of any four picked bytes, which are written back. -/
+theorem int_read_picks (a b c d : BitVec 8) :
+    uMem.LoadV (.int 4 true) 1 (.blk 0 0) 0 0 (pick4Mem [a, b, c, d]) (.int (intOfBytes true [a, b, c, d])) :=
+  .wide (xs := [a, b, c, d]) rfl int_load_mixed rfl (.mk rfl rfl rfl ⟨0, by simp, rfl⟩)
+    (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, uBlk, blk0, Chunk.size]) (fun _ _ => Nat.mod_one _)) rfl
+      (by show Mem.Decode _ _ (Mem.getBytes (Mem.setBytes uBlk 0 (Mem.fillUndef (Mem.getBytes uBlk 0 4) [a, b, c, d])) 0 4) _ _
+          rw [pick4_bytes]
+          exact .int (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+            (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))) rfl))
+
+/-- ... and **every read of it is a pick**: an integer, never `.mixed`. -/
+theorem int_read_is_pick {m' : Mem} {v : Val} (h : uMem.LoadV (.int 4 true) 4 (.blk 0 0) 0 0 m' v) :
+    ∃ xs, xs.length = 4 ∧ m' = pick4Mem xs ∧ v = .int (intOfBytes true xs) := by
+  obtain ⟨xs, hx, hl⟩ := h.wide_inv (blk := uBlk) (i := 0) rfl rfl rfl (by decide) rfl
+  match xs, hx with
+  | [a, b, c, d], _ =>
+    refine ⟨[a, b, c, d], rfl, ?_⟩
+    cases hl with
+    | mk hr hb hd =>
+      cases hr
+      simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      rw [show (Chunk.int 4 true).size = 4 from rfl, pick4_bytes] at hd
+      cases hd with
+      | int he hi =>
+        cases he with | other _ he => cases he with | other _ he => cases he with | other _ he =>
+        cases he with | other _ he =>
+        cases he
+        simp [Mem.intBytes, Mem.intByte] at hi; subst hi; exact ⟨rfl, rfl⟩
+      | indet _ _ _ hi => simp [Mem.intBytes, Mem.intByte] at hi
 
 /-! ### Only the redex's own read: `RedUB.picked` -/
 
@@ -297,8 +329,8 @@ theorem caR_no_step_at1 : ¬ ∃ r' m', Red ctxA caR (pickMem 1) r' m' := by
 /-- **`c += INT_MAX` on a never-written `c` is undefined** (`RedUB.picked`):
 in the execution that picks 1 the sum overflows (C17 6.5p5). -/
 theorem caR_picked_ub : RedUB ctxA caR uMem :=
-  .picked (x := 1) .refl ⟨_, _, false, 1, rfl, rfl, .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
-    (.mk rfl rfl rfl rfl) ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩ caR_no_step_at1
+  .picked (xs := [1]) .refl ⟨_, _, .int 1 false, 1, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
+    (.mk rfl rfl rfl ⟨0, by decide, rfl⟩) ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩ caR_no_step_at1
 
 theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
   intro i j f g' hij hf hg ⟨x, hx, y, hy, _⟩
@@ -326,13 +358,16 @@ theorem caR_steps_at0 : ∃ fp m', Red ctxA caR uMem (.val (.int 255) fp) m' ∧
   · simp [Mem.update, Mem.commit, Mem.setBytes, pickMem, uMem, mem1, uBlk, blk0]; decide
 
 /-- **The byte `c += INT_MAX` reads is `c`'s own**, block 0 at offset 0:
-`RedUB.picked` cannot judge it over a pick of any other byte. -/
-theorem caR_reads_only {b off : Nat} (h : RedReadsChar T uMem caR b off) : b = 0 ∧ off = 0 := by
-  obtain ⟨t, p, s, al, ht, -, hr⟩ := h
+`RedUB.picked` cannot judge it over a pick of any other byte, or of
+more than its one byte. -/
+theorem caR_reads_only {b off n : Nat} (h : RedReadsPick T uMem caR b off n) : b = 0 ∧ off = 0 ∧ n = 1 := by
+  obtain ⟨t, p, c, al, ht, ha, -, hn, hr⟩ := h
   simp only [readTarget, caR] at ht
-  obtain ⟨-, rfl⟩ := ht
+  obtain ⟨rfl, rfl⟩ := ht
+  have : accessOf T (lc ucTy).ty = some (.int 1 false, 1) := rfl
+  rw [this] at ha; cases ha
   cases hr with
-  | blk => exact ⟨rfl, rfl⟩
+  | blk => exact ⟨rfl, rfl, hn.symm⟩
 
 /-- **The early read of a compound assignment does not hold a
 never-written byte** (`Red.compoundRead` reads by `Mem.LoadV`, and a
@@ -351,6 +386,7 @@ theorem early_read_not_held (r : RExpr) (bs : List AByte) (m' : Mem) :
     rw [this] at ha; cases ha
     cases hld with
     | other hc _ => exact hc false rfl
+    | wide hw => simp [Chunk.wide] at hw
     | char hc =>
       cases hc with
       | load hl hv => exact hv (uLoad_inv hl).2.2.2
@@ -371,14 +407,15 @@ def sumR : RExpr := .op plusNode intTy [.val (.int intMax) [], .val (.int 0) []]
 
 /-- **A pick of a byte the redex does not read makes nothing undefined**
 (`uc = buf[0]; x = INT_MAX + 0;`): `RedUB.picked` asks for the redex's own
-character read, and `INT_MAX + 0` has none, whatever the memory. -/
-theorem sumR_reads_no_char (m : Mem) (b off : Nat) : ¬ RedReadsChar T m sumR b off := by
+read at a chunk that picks, and `INT_MAX + 0` reads no object, whatever the memory. -/
+theorem sumR_reads_no_char (m : Mem) (b off n : Nat) : ¬ RedReadsPick T m sumR b off n := by
   rintro ⟨_, _, _, _, ht, -⟩
   cases ht
 
 theorem sumR_not_picked (m : Mem) :
-    ¬ ∃ m₀ b off x m₁, Mem.RevealMore m m₀ ∧ RedReadsChar ctxA.L.target m₀ sumR b off ∧ Mem.PickAt m₀ b off x m₁ :=
-  fun ⟨_, _, _, _, _, _, hr, _⟩ => sumR_reads_no_char _ _ _ hr
+    ¬ ∃ m₀ b off xs m₁, Mem.RevealMore m m₀ ∧ RedReadsPick ctxA.L.target m₀ sumR b off (List.length xs) ∧
+      Mem.PickAt m₀ b off xs m₁ :=
+  fun ⟨_, _, _, _, _, _, hr, _⟩ => sumR_reads_no_char _ _ _ _ hr
 
 /-- **So `INT_MAX + 0` is defined beside a never-written character
 object**: in `uMem`, whose byte a character read would pick, no rule
@@ -434,18 +471,19 @@ def bR : RExpr := .op (.conv .lvalue (lc boolTy) false false []) boolTy [.loc (.
 theorem bR_steps (o : Option Nat) : ∃ r' m', Red ctxA bR (mem1 { uBlk with addr := o }) r' m' :=
   ⟨_, _, .load (c := .bool) (al := 1) rfl rfl
     (.other (by intro _ h; cases h) (.mk (.blk rfl rfl rfl (by simp [uBlk, blk0, Chunk.size]) (fun _ _ => Nat.mod_one _)) rfl
-      (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)))
+      (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) (fun h => by cases h))
     (by simp [WriteClash])⟩
 
 /-- **A pick is of the byte the redex reads as a character**: a `_Bool`
 read of the never-written byte is defined (it reads `.undef`), though
 the byte picked as 2 would leave it no step (no `Decode.bool` rule):
-`RedUB.picked` asks for a character read (`RedReadsChar`). -/
+`RedUB.picked` asks for a read at a chunk that picks (`RedReadsPick`,
+`Chunk.picks`), which `_Bool`'s is not. -/
 theorem bR_not_ub : ¬ RedUB ctxA bR uMem := by
   intro h
   cases h with
   | placed hm _ hn => obtain ⟨o, rfl⟩ := revealMore_one hm; exact hn (bR_steps o)
-  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht; cases ha
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, hpc, -⟩ := hc; cases ht; cases ha; cases hpc
   | volCplxLoad _ hc => cases hc
   | nullptrAccess hn => cases hn.2
   | volAgg ha _ _ hc => simp only [accessed, bR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hc
@@ -499,15 +537,18 @@ theorem ldR_not_ub : ¬ RedUB ctxA ldR uMem := by
   | placed hm _ hn =>
     obtain ⟨o, rfl⟩ := revealMore_one hm
     exact hn (ldR_steps_pick rfl rfl rfl (by simp [uBlk, blk0]) rfl rfl)
-  | picked hm hc hp _ hn =>
+  | @picked _ _ _ _ _ xs _ hm hc hp _ hn =>
     obtain ⟨o, rfl⟩ := revealMore_one hm
-    obtain ⟨_, _, _, _, ht, -, hr⟩ := hc
-    cases ht; cases hr
+    obtain ⟨_, _, _, _, ht, ha, -, hsz, hr⟩ := hc
+    cases ht; cases ha; cases hr
+    obtain ⟨y, rfl⟩ : ∃ y, xs = [y] := by
+      match xs, hsz with
+      | [y], _ => exact ⟨y, rfl⟩
     cases hp with
     | mk hb ha _ _ =>
       simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      exact hn (ldR_steps_int rfl ha rfl (by simp [Mem.setBytes, uBlk, blk0])
-        (by simp [Mem.setBytes]; rfl))
+      exact hn (ldR_steps_int (x := y) rfl ha rfl (by simp [Mem.setBytes, uBlk, blk0])
+        (by simp [Mem.setBytes, Mem.fillUndef, Mem.getBytes, uBlk, blk0]))
   | volCplxLoad _ hc => cases hc
   | nullptrAccess hn => cases hn.2
   | volAgg ha _ _ hc => simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hc
@@ -583,7 +624,7 @@ theorem regLike_ldR_not_ub : ¬ RedUB ctxA ldR cMem := by
   | placed hm _ hn => obtain ⟨o, rfl⟩ := revealMore_one hm; exact hn (ldR_steps_regLike o)
   | picked hm hc hp _ _ =>
     obtain ⟨o, rfl⟩ := revealMore_one hm
-    obtain ⟨_, _, _, _, ht, -, hr⟩ := hc
+    obtain ⟨_, _, _, _, ht, -, -, -, hr⟩ := hc
     cases ht; cases hr
     cases hp with
     | mk hb _ hr _ =>
@@ -667,6 +708,7 @@ theorem regLike_member_read_only {s : Bool} {m' : Mem} {v : Val}
       | indet => simp [Chunk.isByte, Chunk.size]
   cases h with
   | other hc _ => exact absurd rfl (hc s)
+  | wide hw => simp [Chunk.wide] at hw
   | char h =>
     cases h with
     | load hl hv => exact absurd (hld hl) hv

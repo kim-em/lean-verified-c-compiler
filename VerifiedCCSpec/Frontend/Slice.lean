@@ -2974,9 +2974,11 @@ always 0 in the semantics, though C17 also allows the unspecified value
 1 (6.2.6.1p3-p5, 6.3.2.1p2: `&s.b` takes the address), a defined
 execution. In an array of scalars, which gets no prefill
 (`Step.initS`), it holds an indeterminate value until then, whose rules
-(docs/C-SEMANTICS.md `c17-147`: a use that needs its value is undefined
-where C17 gives an unspecified value; a character read picks a byte,
-`Mem.LoadChar.pick`, whose use is defined) the intake does not rely on,
+(docs/C-SEMANTICS.md `c17-147`, lifted by #574: outside a
+`register`-like block a read at a chunk that picks, `Chunk.picks`,
+picks the indeterminate bytes, `Mem.LoadChar.pick`, `Mem.LoadV.wide`,
+and a use of the value picked meets only its own checks; a pointer
+element still reads `mixed`) the intake does not rely on,
 for any element type. So
 every value naming `x` that may read or modify an object is refused, by
 a syntactic test and conservatively, unless
@@ -4561,8 +4563,9 @@ them, declared without an initialiser (`.init x #[]`). Reaching the
 declaration either zeroes it (`C.Step.initAgg`, which the compiler
 takes) or makes every byte indeterminate (`C.Step.initIndet`, C17
 6.7.9p10). On the second path, its bytes hold `.undef` until a store
-writes them or a scalar character lvalue load picks them
-(`C.Mem.LoadChar.pick` installs the byte it picks; a member of a
+writes them or a scalar lvalue load at a chunk that picks
+(`C.Chunk.picks`) picks them (`C.Mem.LoadChar.pick` and, since #574,
+`C.Mem.LoadV.wide` install the bytes they pick; a member of a
 structure value, `C.Red.memberVal`, and a bit-field read take no pick).
 While a byte still holds `.undef`:
 * a scalar character lvalue load of it picks an unspecified one, as C17 has it (a
@@ -4571,14 +4574,12 @@ While a byte still holds `.undef`:
   enclosing object's block), whose character member read loads
   `.undef` (docs/C-SEMANTICS.md, `c17-146`): such an object is refused
   here;
-* a union's other member reads the bytes beyond the member stored that
-  still hold `.undef` as indeterminate (6.2.6.1p7 makes them
-  unspecified; bytes an earlier store wrote keep their values): a
-  multi-byte integer access (`C.Chunk.int n s` with `n > 1`; an
-  enumerated type has no load rule, `C.chunkOf`) or a pointer access
-  decodes them to `mixed`, a
-  one-byte `_Bool` one to `undef` (a character one picks,
-  `C.Mem.LoadChar`): an object that holds a union by value, at any depth
+* the bytes of a union beyond the member stored still hold `.undef`
+  (6.2.6.1p7 makes them unspecified; bytes an earlier store wrote keep
+  their values), and another member's read of them gives, by chunk: a
+  pointer access `mixed`, a one-byte `_Bool` one `undef`, a character
+  one a pick (`C.Mem.LoadChar`), and since #574 a multi-byte integer or
+  a floating one a pick (`C.Chunk.wide`, `C.Mem.LoadV.wide`): an object that holds a union by value, at any depth
   (`deepAll`), is refused here, unless every member of the union covers
   all of it (`unionFull`: then every member store writes every byte, so
   no such bytes exist, and a member read before any store is the
@@ -4586,15 +4587,13 @@ While a byte still holds `.undef`:
   for which the table lacks a by-value entry (`deepAll` fails too;
   completeness is `checkCompObj`'s);
 * a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
-  a character, `_Bool` or enumerated type), or a floating read
+  a character or `_Bool` type), or a floating read
   (`C.Chunk.flt`, since #692's S3b, of a floating member or, since #869,
   of an element of its floating array member), of a member any of whose
-  bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
-  (arithmetic, a comparison, a branch, passing or returning it) is
-  undefined where C17 gives an unspecified value (a copy into an object of
-  the same type that is not volatile, or a discard, is not): docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
-  for members as for scalars; an object pointer member's read gives
-  `mixed` too (`C.Mem.Decode.ptrIndet`), under the general restriction on
+  bytes still holds `.undef` picks those bytes (`C.Mem.LoadV.wide`;
+  docs/C-SEMANTICS.md, `c17-147`, lifted by #574), for members as for
+  scalars, as C17 gives an unspecified value; an object pointer member's read
+  does not pick and gives `mixed` (`C.Mem.Decode.ptrIndet`), under the general restriction on
   using an indeterminate value (*Not yet kept out*, *Using an
   indeterminate value*), as for a pointer scalar.
 Stores to ordinary scalar members write only their member's bytes
