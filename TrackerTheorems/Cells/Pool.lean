@@ -140,7 +140,7 @@ theorem Chain.of_blocks (h : Chain bp m) (e : m'.blocks bp = m.blocks bp) : Chai
 
 theorem Links.zero : Links bp m 0 := fun _ h => absurd h (Nat.not_lt_zero _)
 
-theorem bytesOfInt_length (n : Nat) (v : Int) : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by
+theorem bytesOfInt_length (n : Nat) (v : Int) : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by
   simp [bytesOfInt]
 
 /-- **A pass of `main`'s first loop**: `is_link` 1 stored into cell `i`,
@@ -148,11 +148,11 @@ then `&pool[i + 1]` into its `v.next`, links cell `i` on, the cells
 before it as they were. -/
 theorem Links.step {i : Nat} (h : Links bp m i) (hp : PoolBlock bp m) (hi : i < 63) :
     Links bp (VerifiedCC.Logic.setMem (VerifiedCC.Logic.setMem m bp (16 * i)
-      ((bytesOfInt 4 1).map VerifiedCC.Spike.AByte.int)) bp (16 * i + 8) (ptrFrags (.blk bp (16 * (i + 1)))))
+      ((bytesOfInt 4 1).map VerifiedCC.C.AByte.int)) bp (16 * i + 8) (ptrFrags (.blk bp (16 * (i + 1)))))
       (i + 1) := by
   intro j hj
   have hs₁ : SlotAt m bp (16 * i) 4 4 := hp.slot (by decide) (by decide) ⟨4 * i, by omega⟩ (by decide) (by omega)
-  have hs₂ : SlotAt (VerifiedCC.Logic.setMem m bp (16 * i) ((bytesOfInt 4 1).map VerifiedCC.Spike.AByte.int)) bp
+  have hs₂ : SlotAt (VerifiedCC.Logic.setMem m bp (16 * i) ((bytesOfInt 4 1).map VerifiedCC.C.AByte.int)) bp
       (16 * i + 8) 8 8 :=
     (hp.setMem _ _ _).slot (by decide) (by decide) ⟨2 * i + 1, by omega⟩ (by decide) (by omega)
   by_cases e : j = i
@@ -174,10 +174,10 @@ theorem Links.step {i : Nat} (h : Links bp m i) (hp : PoolBlock bp m) (hi : i < 
 the first loop, give the chains. -/
 theorem Chain.of_stores (h : Links bp m 63) (hp : PoolBlock bp m) :
     Chain bp (VerifiedCC.Logic.setMem (VerifiedCC.Logic.setMem m bp (16 * 63)
-      ((bytesOfInt 4 0).map VerifiedCC.Spike.AByte.int)) bp (16 * 63 + 8)
-      ((bytesOfInt 8 42).map VerifiedCC.Spike.AByte.int)) := by
+      ((bytesOfInt 4 0).map VerifiedCC.C.AByte.int)) bp (16 * 63 + 8)
+      ((bytesOfInt 8 42).map VerifiedCC.C.AByte.int)) := by
   have hs₁ : SlotAt m bp (16 * 63) 4 4 := hp.slot (by decide) (by decide) ⟨4 * 63, by omega⟩ (by decide) (by omega)
-  have hs₂ : SlotAt (VerifiedCC.Logic.setMem m bp (16 * 63) ((bytesOfInt 4 0).map VerifiedCC.Spike.AByte.int)) bp
+  have hs₂ : SlotAt (VerifiedCC.Logic.setMem m bp (16 * 63) ((bytesOfInt 4 0).map VerifiedCC.C.AByte.int)) bp
       (16 * 63 + 8) 8 8 :=
     (hp.setMem _ _ _).slot (by decide) (by decide) ⟨2 * 63 + 1, by omega⟩ (by decide) (by omega)
   refine ⟨fun j hj => ?_, ?_, ?_⟩
