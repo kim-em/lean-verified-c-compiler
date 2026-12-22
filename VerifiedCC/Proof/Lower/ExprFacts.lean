@@ -255,7 +255,7 @@ abbrev CallReady := CallReadyAt false
 def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
 
 /-- **What the assembly takes of the expression match**, of the lowering
-at the flag `fl` (`SettingAt fl`, `MSAt`, `InvAt fl`). -/
+at the flag `fl` (`SettingAt fl vo`, `MSAt`, `InvAt fl vo`, at the setting's `vo`). -/
 structure ExprFactsAt (fl : Bool) where
   /-- The expression match, for the C units `ps` and their lowerings `us`. -/
   EM : List Program → List Lc.Unit → EMatch

@@ -144,9 +144,10 @@ theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps 
     (fun m h => by cases h; exact (volSyms_init hS.wf hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
     by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf⟩
 
-/-- **The setting at the flag `fl`, from the lowering**: units that
-lower at `fl` (`lowerAt fl`) and link are `SettingAt fl`, with the
-facts of their definitions, results and objects (`sliceFacts_setting`). -/
+/-- **The setting at the flags `fl` and `vo`, from the lowering**: units
+that lower at them (`lowerAt fl · vo`) and link are `SettingAt fl vo`,
+with the facts of their definitions, results and objects
+(`sliceFacts_setting`). -/
 theorem settingAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
     (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hwf : (srcL ps).WF) : SettingAt fl vo ps us := by
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
@@ -165,7 +166,8 @@ conclusion (`Final.lean`: `lower` is `lowerAt true` since #692's S3b),
 covering the floats slice; at `false` it is the integer slice's. Both
 come with `TypedAt fl` and `Scoped` from the
 lowering itself (`SF.lowerAt_units`: `lowerAt fl` runs
-`sourceCheckAt fl`). -/
+`sourceCheckAt fl`). Either holds at every flag `vo` of volatile
+lvalues (`lowerAt fl · vo`); `lower` is the instance at `false`. -/
 theorem correctAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
     (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=

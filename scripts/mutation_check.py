@@ -24472,6 +24472,28 @@ MUTATIONS += [
          test=(TOTAL_VOL_TESTS, "vol_func_ok")),
 ]
 
+# --- Volatile part (c), c-2a-iii-2f: the setting at vol := true ---
+STMT_AT = "VerifiedCC/Proof/Lower/StmtAt.lean"
+SETTING_VOL_TESTS = "VerifiedCC/Proof/Lower/SettingVolTests.lean"
+MUTATIONS += [
+    # `settingAt` and `correctAt` pinned at vol := false again (a premise
+    # `vo = false`, discharged by `rfl` at vol := false): the setting of
+    # units that lower at vol := true is not closed, and the test at
+    # vol := true fails.
+    dict(id="setting-vol-pin",
+         what="settingAt/correctAt: the setting pinned at vol := false (a premise vo = false), so units that "
+              "lower at vol := true get no setting",
+         file=STMT_AT,
+         hunks=[("    (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hwf : (srcL ps).WF) : SettingAt fl vo ps us := by",
+                 "    (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hwf : (srcL ps).WF) (_hvo : vo = false := by rfl) :\n"
+                 "    SettingAt fl vo ps us := by"),
+                ("    (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀) :",
+                 "    (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀)\n"
+                 "    (_hvo : vo = false := by rfl) :"),
+                ("  refinesAt (settingAt hl hwf) hm", "  refinesAt (settingAt hl hwf _hvo) hm")],
+         test=(SETTING_VOL_TESTS, "cUnit_settingV")),
+]
+
 if __name__ == "__main__":
     install_stop_handlers()
     sys.exit(exit_status(main, sys.argv[1:]))
