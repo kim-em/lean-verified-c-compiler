@@ -143,6 +143,18 @@ example {ps us} [Profiles ps] (hU : Progress.UnitsAt true true (srcL ps)) (hV : 
     MatchedAt (exprMatchAt true us) ps us true true E log (.ret v k a stk m) l t' :=
   ret_step hU hV hR (exprMatch_resumesInt us) hms hinv h
 
+/-- The target's progress at `vol := true`: `rel_progress` from the
+return facts and code legality alone, with no setting (so no flags-off
+typing or lowering). -/
+example {ps us} [Profiles ps] (hR : RetsOKAt true ps)
+    (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt true ps us P a a' →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → (exprMatchAt true us).cur X e c k a m mL code B a' →
+      CodeOK a'.fn code B)
+    {E i t s} (h : RelAt (exprMatchAt true us) ps us true true E i t s) (hf : ¬ (Lc.lts us E).final t) :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
+      (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' :=
+  rel_progress hR hcode h hf
+
 /-- The environment's step at `true`, from the setting. -/
 -- vol := false: generalised by c-2a-iii-2c
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i stk m stk' m' l t'}
