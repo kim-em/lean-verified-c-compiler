@@ -432,7 +432,7 @@ theorem desig?_repr {size : QualType → Option Nat} {addr ws : List String} {po
 (`C.MemberRepr`) only where the extracted designation does: `Desig.At`'s
 `repr` condition, for the touch of a load or store of `e`. -/
 theorem desig?_memberRepr {size : QualType → Option Nat} {addr ws : List String} {pos : List Nat}
-    {e : Expr} {d : Desig} {m : C.Mem} {b : Spike.BlockId} {off : Nat}
+    {e : Expr} {d : Desig} {m : C.Mem} {b : C.BlockId} {off : Nat}
     (h : Expr.desig? size addr ws pos e = some d) (hr : C.MemberRepr m b off e = true) : d.repr = true := by
   rw [desig?_repr h]; exact MemberReprFacts.MemberRepr_le hr
 

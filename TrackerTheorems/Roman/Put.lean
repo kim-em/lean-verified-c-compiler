@@ -105,7 +105,7 @@ theorem exec_put (hL : RmLink L u bl) (hA : RmA u b A) {i : Ast.Expr} {idx : Nat
     (hag : AllSub (ValsAgree ⟨L, A⟩ (storeMem P (b + 2) 4 ((t.length : Int) + 1)) P) i)
     (hla : AllSub (LA ⟨L, A⟩ P (b + 2)) i) {lo li : List SrcPos} {a : SrcPos} {K : Cont} {stk : List Frame}
     (hk : Exec L E log Q (.stmt .null K A stk (setMem (storeMem P (b + 2) 4 ((t.length : Int) + 1)) bd t.length
-      ((bytesOfInt 1 ((letter idx).toNat : Int)).map VerifiedCC.Spike.AByte.int)))) :
+      ((bytesOfInt 1 ((letter idx).toNat : Int)).map VerifiedCC.C.AByte.int)))) :
     Exec L E log Q (.stmt (putS i lo li a) K A stk P) := by
   have hT := hL.target
   obtain ⟨hpa, hpd⟩ := ptrVal_letAdd hL hA hlet hidx hi li
@@ -135,7 +135,7 @@ theorem exec_put (hL : RmLink L u bl) (hA : RmA u b A) {i : Ast.Expr} {idx : Nat
         locP := lo[4]!, sb := true, tL := tChar, lL := lo[5]!, ty := tChar, cat := .rvalue, loc := a, bx := b + 2,
         n := 4, s := true, al := 4, x := t.length, r := (t.length : Int) + 1, kl := .int, bo := bd, o0 := 0,
         off := t.length, c := .int 1 true, alA := 1, w := .int ((letter idx).toNat : Int),
-        bs := (bytesOfInt 1 ((letter idx).toNat : Int)).map VerifiedCC.Spike.AByte.int } := {
+        bs := (bytesOfInt 1 ((letter idx).toNat : Int)).map VerifiedCC.C.AByte.int } := {
     inc := by
       dsimp only
       exact ⟨⟨.local "len", tInt, lo[2]!, rfl, by simp [refBlock, hA.len], rfl, hA.declVol (by simp [rmNames]),
@@ -273,7 +273,7 @@ theorem storeU (h : RV b bd bl P nv pl un t) {v : Int} (h0 : -2 ^ 31 ≤ v) (h1 
 letter's code at byte `len` of `buf`. -/
 theorem put (h : RV b bd bl P nv pl un t) (htl : t.length < 16) {c : Char} (hc : c.toNat < 128) :
     RV b bd bl (setMem (storeMem P (b + 2) 4 ((t.length : Int) + 1)) bd t.length
-      ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.Spike.AByte.int)) nv pl un (t ++ [c]) where
+      ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.C.AByte.int)) nv pl un (t ++ [c]) where
   n := by rw [cellVal_setMem_ne (by have := h.bdb; bomega), cellVal_storeMem_ne (by bomega)]; exact h.n
   out := by rw [ptrCellAt_setMem_ne (by have := h.bdb; bomega), ptrCellAt_storeMem_ne (by bomega)]; exact h.out
   len := by
@@ -287,7 +287,7 @@ theorem put (h : RV b bd bl P nv pl un t) (htl : t.length < 16) {c : Char} (hc :
   buf := (h.buf.of_blocks (storeMem_blocks_ne (by have := h.bdb; bomega))).wrIn (.set .refl)
   has := by
     intro i hi
-    have hbs : ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.Spike.AByte.int).length = 1 := by simp [bytesOfInt]
+    have hbs : ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.C.AByte.int).length = 1 := by simp [bytesOfInt]
     rcases Nat.lt_or_ge i t.length with hi' | hi'
     · rw [cellValAt_setMem_disjoint (by rw [hbs]; omega), cellValAt_storeMem_ne (by have := h.bdb; bomega),
         h.has i hi']

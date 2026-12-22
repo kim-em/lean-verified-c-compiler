@@ -35,7 +35,7 @@ symbol is `next.rand_seeded.0`. -/
 def staticDef (name : String) : GlobalVar := (program.globals.toList.find? (·.name == name)).get!
 
 /-- The bytes of `next` at startup: those of the `unsigned long` 1. -/
-def nextBytes : List AByte := (bytesOfInt 8 1).map VerifiedCC.Spike.AByte.int
+def nextBytes : List AByte := (bytesOfInt 8 1).map VerifiedCC.C.AByte.int
 
 section
 variable (o : Compile.Opts)
