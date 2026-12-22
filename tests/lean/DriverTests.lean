@@ -3185,7 +3185,7 @@ theorem link_twins : True := by
   -- The refusal is the twin check's, at the call; the other unit's
   -- compatible `struct S` links.
   run_tac expectEq ((["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { ({ if (1) (void)((int (*)(struct S *))get_f())(s); }); }",
-    "struct S { long b; }; struct S x = { 1 };"].mapM elabUnit?).bind CLinkCheck.problem |>.map
+    "struct S { long b; }; struct S x = { 1 };"].mapM elabUnit?).bind linkProblem |>.map
       fun m => (m.splitOn "[slice.fnptr-twin]").length > 1 && (m.splitOn "names 'struct S'").length > 1) (some true)
   run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { ({ if (1) (void)((int (*)(struct S *))get_f())(s); }); }",
     "struct S { int a; }; struct S x = { 1 };"]) (some true)
