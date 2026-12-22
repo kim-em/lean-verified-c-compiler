@@ -896,7 +896,11 @@ alignment specifiers across units). The premises:
   foreign `.text` piece (`envRet`); opaque pieces of labels and `Link.blank` bytes only
   (`notOpaque`, and so `content` and `modifier`); surviving labels of
   objects the units may modify (`writableNames`) in `.data` or `.bss`
-  (`readOnlyObject`); and two of the link model's own checks, `arity` (a
+  (`readOnlyObject`), each over the larger of its declared extent and
+  the size of the object symbol the link selects for its label
+  (`Linked.writableSize`, `Linked.objSymSize`: so a writable `T a[];`
+  whose declarations give no extent is judged over the selected
+  definition's; issue #1207); and two of the link model's own checks, `arity` (a
   foreign function that wins resolution of a name the units do not
   define has, if it has arity metadata, `SymDef.arity`, at most six; one
   without metadata is unconstrained here. For a checked image
@@ -2387,7 +2391,11 @@ assumes of the other code in the process:
   only if it meets no other component's piece and no object our units
   may modify (`Linked.relroKept`): no kept range holds a byte of another
   component's piece or of a nonempty extent of an object our units may
-  modify. The link with commons (`Link.linkWith`, docs/design/COMMONS.md;
+  modify, that extent being the larger of the declared one and the size
+  of the selected object symbol (`Linked.writableSize`; the selection
+  is `L.symbols.find?` by name, which `symbols_nodup`, in
+  `VerifiedCC/Target/LinkSymbols.lean`, makes the only symbol of that
+  name). The link with commons (`Link.linkWith`, docs/design/COMMONS.md;
   the main correctness statements still use `Link.link`) filters the
   candidates first by the placed owner (`Linked.relroCandidatesWith`): a
   nonempty candidate is dropped when it meets a nonempty piece of
@@ -3424,7 +3432,9 @@ executables*) passes the linked-image check when the reader
     under any name the object has, an alias's too) that covers a
     protected byte is read-only if the declaration is `const`
     (`C.InitBlock.objEnv`, C17 6.7.3p7 (N1570's p6)); if not, its resolved writable
-    extent (`Component.writable`) meets the range, and, when the link
+    extent (`Component.writable`, over `Linked.writableSize`, which
+    covers the block also when only the selected symbol sizes it, a
+    `T a[];` no declaration sizes) meets the range, and, when the link
     otherwise succeeds (a writable extent in `.rodata` is refused first,
     `LinkError.readOnlyObject`), the link drops the range
     (`Linked.relroKept`), which the check refuses

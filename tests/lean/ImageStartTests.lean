@@ -152,10 +152,12 @@ theorem addr_main : Target.Open.addrNat Target.LinkTests.fixtureL "main" = some 
   decide +kernel
 
 theorem mU_image (s₀ : MachineState) : Main.ImageMem .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ mU := by
-  refine ⟨by rw [statics_U]; rfl, fun b s blk a hs hb ha => ?_, fun b s blk hs hb ho _ => ?_⟩
+  refine ⟨by rw [statics_U]; rfl, fun b s blk a hs hb ha => ?_, fun b s blk hs hb ho _ => ?_,
+    fun b s blk hs hb ho _ => ?_⟩
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb
     rw [statics_U] at hs; cases hs; cases ha
     exact ⟨"main", rfl, addr_main⟩
+  · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases ho
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases ho
 
 /-- No unit defines an object, so the initialisers are defined in every
@@ -472,7 +474,8 @@ theorem foreign_bytes_checked (s₀ : MachineState)
     by_cases h0 : b = 0
     · subst h0; exact ⟨rfl, (Option.some.inj h).symm⟩
     · simp [mY, h0] at h
-  refine ⟨⟨by rw [statics_Y]; rfl, fun b s blk a _ hb' ha => ?_, fun b s blk hs hb' _ _ i hi => ?_⟩, fun h => ?_⟩
+  refine ⟨⟨by rw [statics_Y]; rfl, fun b s blk a _ hb' ha => ?_, fun b s blk hs hb' _ _ i hi => ?_,
+    fun b s blk hs hb' _ _ => ?_⟩, fun h => ?_⟩
   · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'; cases ha
   · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'
     rw [syms_Y] at hs; cases hs
@@ -482,7 +485,10 @@ theorem foreign_bytes_checked (s₀ : MachineState)
     · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.1, rfl⟩
     · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.1, rfl⟩
     · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.2, rfl⟩
-  · obtain ⟨l, a, w, hl, ha, hw, hc⟩ := h.2.2 0 ⟨none, "y"⟩ (bY 6) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
+  · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'
+    rw [syms_Y] at hs; cases hs
+    exact ⟨"y", rfl, rfl⟩
+  · obtain ⟨l, a, w, hl, ha, hw, hc⟩ := h.2.2.1 0 ⟨none, "y"⟩ (bY 6) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
     cases hl
     rw [addr_y] at ha; cases ha
     rw [hb.1] at hw; cases hw
@@ -594,7 +600,8 @@ theorem mYr_image (b0 : BitVec 8) (s₀ : MachineState)
     (hb : Target.X64.byte s₀.data.dmem 0x403100 = some b0 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
       Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0) :
     Main.ImageMem .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀ (mYr b0) := by
-  refine ⟨by rw [statics_Y]; rfl, fun b s blk a hs hb' ha => ?_, fun b s blk hs hb' ho _ i hi => ?_⟩
+  refine ⟨by rw [statics_Y]; rfl, fun b s blk a hs hb' ha => ?_, fun b s blk hs hb' ho _ i hi => ?_,
+    fun b s blk hs hb' ho _ => ?_⟩
   · rw [statics_Y] at hs
     rcases mYr_cases b0 b blk hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · cases hs; cases ha; exact ⟨"y", rfl, addr_y⟩
@@ -607,6 +614,10 @@ theorem mYr_image (b0 : BitVec 8) (s₀ : MachineState)
       · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.1, rfl⟩
       · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.1, rfl⟩
       · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.2, rfl⟩
+    · cases ho
+  · rcases mYr_cases b0 b blk hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · rw [syms_Y] at hs; cases hs
+      exact ⟨"y", rfl, rfl⟩
     · cases ho
 
 /-- **A startup witness with a foreign object revealed at its linked
@@ -629,7 +640,7 @@ theorem foreign_start_witness (s₀ s₀' : MachineState)
     · injection h with _ h; exact (congrArg Mem.blocks h).symm
     · cases h
   obtain ⟨l, a, w, hl, ha, hw, hc⟩ :=
-    hm.2.2 0 ⟨none, "y"⟩ (bYr 5) (by rw [syms_Y]; rfl) (by rw [hbl]; rfl) rfl rfl 0 (by decide)
+    hm.2.2.1 0 ⟨none, "y"⟩ (bYr 5) (by rw [syms_Y]; rfl) (by rw [hbl]; rfl) rfl rfl 0 (by decide)
   cases hl
   rw [addr_y] at ha; cases ha
   rw [hb'] at hw; cases hw
