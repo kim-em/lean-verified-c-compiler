@@ -1363,7 +1363,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- refinement theorem), checked by `CLinkCheck.wfCheck`
           -- (`wfCheck_sound`; `problem_eq_none`), which also refuses what
           -- `C.Linked.WF` cannot see (enumerated types in structures).
-          if let some e := CLinkCheck.problem (us.map (·.prog)) then
+          -- Each unit with the profile it was compiled or replayed
+          -- under (`Compiled.profile`), as `Main.srcOf` links them, so
+          -- that the check sees their trailing-array levels
+          -- (`C.Linked.WF.flexLevel`), named by their paths (and tags).
+          if let some e := CLinkCheck.problem (us.map fun u => (u.profile, u.prog)) (us.map fun u => (u.path, u.obj.tag)) then
             die s!"lean-cc: {out}: the C units do not link: {e}"
           -- A link with our commons (`ourCommonNames`): the evidence the
           -- common-aware check reads (`CheckImage.commonInputs`), from

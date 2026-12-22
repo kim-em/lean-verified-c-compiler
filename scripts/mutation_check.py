@@ -24653,6 +24653,31 @@ MUTATIONS += [
          test=(DRV_TESTS, "fn_addr_scans")),
 ]
 
+# --- The trailing-array level (`Profile.flexArrays`, S2a of #1037): every
+# route that rebuilds a unit's profile carries it, and the copies must
+# agree. The link's level check (`CLinkCheck.flexLevelB`) is proved sound
+# (`flexLevelB_sound`, used by `wfCore_sound`), so dropping it breaks the
+# proof first; these mutate the record routes instead.
+DRV_ASTRECORD = "Driver/AstRecord.lean"
+DRV_CUNIT = "Driver/CUnit.lean"
+MUTATIONS += [
+    dict(id="drv-flex-check-source",
+         what="AstRecord.checkSource: the AST record's trailing-array level need not be the object's unit record's",
+         file=DRV_ASTRECORD,
+         hunks=[("  ensure (d.flexArrays == prof.flexArrays)\n", "  ensure true\n")],
+         test=(DRV_TESTS, "flex_record_levels")),
+    dict(id="drv-flex-profile-missing",
+         what="AstRecord.profileJson: the profile has no trailing-array member, so a record's profile, which has one, is no profile profileOf? reads",
+         file=DRV_ASTRECORD,
+         hunks=[(',\n         ("flexArrays", .num p.flexArrays.val)]', "]")],
+         test=(DRV_TESTS, "flex_profile_record")),
+    dict(id="drv-flex-replay-level",
+         what="CUnit.replayDriverOptions: a separately compiled unit is replayed at level 0, not at its unit record's trailing-array level",
+         file=DRV_CUNIT,
+         hunks=[("                  profile := { VerifiedCC.C.Profile.base with flexArrays := r.flexArrays },\n", "")],
+         test=(DRV_TESTS, "unit_records")),
+]
+
 
 # --- Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
 # (VerifiedCCSpec/Frontend/UnionAdmit.lean). The classifier is proved

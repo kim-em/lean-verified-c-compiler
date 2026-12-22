@@ -11243,8 +11243,25 @@ records the unit's edition of C (`Profile.std`, `.c99` or `.c17`;
 decision 70(b)), which the library clauses of the contracts read
 (*External contracts*, *Edition-indexed library clauses*); every other
 rule is the same at both editions (*The profile and its costs*, *The
-edition and the C99 citations*). The profile is per unit,
-as GCC's flags are; `Linked.link` keeps each unit's. The main theorems
+edition and the C99 citations*). It records too which trailing array
+members are treated as flexible (`Profile.flexArrays`, GCC's
+`-fstrict-flex-arrays` levels 0 to 3; 0, GCC's default, without the
+flag), which only the link's well-formedness reads yet
+(`Linked.WF.flexLevel`, below; the trailing-array rules come with slice
+S2a of #1037, docs/design/SUBOBJECT-PTR.md, section 3.8): until they do,
+levels 1 to 3 give every admitted program the semantics level 0 gives
+it, and the level only decides which links are refused. The profile is per unit,
+as GCC's flags are; `Linked.link` keeps each unit's. One field must
+agree across a link: every unit has one trailing-array level
+(`Linked.WF.flexLevel`), so the driver refuses a checked link or image
+whose kept C units the check uses at different levels (each at its
+recorded level in a checked link and in the record-only image check; the
+explicit-source image check uses its command line's one level for every
+`--c-unit`; a partial link, a link outside the check's scope and a unit
+the link discards whole follow their own rules, docs/DRIVER.md), a
+completeness limit (decision 72: a refusal, never
+less-defined semantics; docs/design/SUBOBJECT-PTR.md, section 3.8,
+*One declared view*; *Type compatibility*, below). The main theorems
 take each unit's profile from its options (`Opts.profile`, `Main.srcOf`),
 which the driver sets from the flags and the edition from `-std=`
 (docs/DRIVER.md, *The profile*, *Dialect*).
@@ -11579,16 +11596,22 @@ would, in one unit or across two, `slice.fnptr-twin` refuses the
 function types (*The decision-72 refusals*). Decision 52's
 designation keeps one declared view of a composite's trailing arrays,
 each unit's own (docs/design/SUBOBJECT-PTR.md, section 3.8, *One
-declared view*), and its intake refuses the programs where two views
-could differ: a linked program in which two `CompMatch`-matched
-declarations state a trailing array with different lengths or
-flexibility (`char c[]` against `char c[1]`, which `compat_flexible`
-admits), one whose units have different `-fstrict-flex-arrays` levels,
-and an object the environment defines (`objEnv`) whose composite has
-a `const` or `volatile` member. These are completeness limits of the
-intake, not departures of these semantics, and no decision-72 row.
+declared view*), and the programs where two views could differ are to
+be refused: a linked program whose units have different
+`-fstrict-flex-arrays` levels, refused now at link time, after the
+units' replay and the discard of whole units (`Linked.WF.flexLevel`,
+which the link check decides, `CLinkCheck.flexLevelB`); and, as
+obligations of the later lifts below, one in which two
+`CompMatch`-matched declarations state a trailing array with different
+lengths or flexibility (`char c[]` against `char c[1]`, which
+`compat_flexible` admits), and an object the environment defines
+(`objEnv`) whose composite has a `const` or `volatile` member. These
+are admission limits, not departures of these semantics, and no
+decision-72 row.
 Today `Slice.compOk` (`hasFlexibleArray`) refuses every structure with
-a flexible array member and `Slice.memberOk` every qualified member, so
+a flexible array member and `Slice.memberOk` every member whose object
+or array elements are `const` or `volatile` (`QualType.constHeld`,
+`volatileHeld`; a `restrict`-qualified pointer member is not refused), so
 no admitted program reaches them; the lift of each (#1067's
 flexible-array lift and the qualified-member lift) carries the
 obligation to keep these refusals, while an `objEnv` composite with
@@ -13753,12 +13776,14 @@ are named, and every other place where the semantics is more defined
 than C17 says what it forbids (*Conventions*).
 
 **Profile choices.** These are fixed today, with the cost of each. The
-profile record that names them (`C.Profile`, one per unit,
+profile record that names them (`C.Profile`, one per unit, which a
+link's units may mix but for the trailing-array level,
 `Linked.profile`; *Linking*, *The profile of each unit*) and the driver
 flags that select them (docs/DRIVER.md, *The profile*) have landed
-(#232); each choice field has one value, so no rule reads it yet (the
-profile's edition, `std`, is read by the library clauses alone: *The
-edition and the C99 citations*). The rules
+(#232); each of the five choice fields has one value, so no rule reads
+it yet (the profile's edition, `std`, is read by the library clauses
+alone: *The edition and the C99 citations*; its trailing-array level,
+`flexArrays`, by the link's well-formedness alone, `Linked.WF.flexLevel`). The rules
 that will read the fields, with their further values, come later
 (docs/design/C17-PROFILE.md, sections 3 and 8).
 

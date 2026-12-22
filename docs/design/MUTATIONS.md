@@ -8693,6 +8693,26 @@ PR #1336 and run there.
 | `drv-fnaddr-inline-only` | Driver/FnAddr | FnAddr.definedFns: an inline definition alone, which emits no symbol, counts as a definition | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-unbound` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a definition the image does not bind in the executable (bound) still counts | tests/lean/DriverTests `fn_addr_scans` | not measured |
 
+## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
+
+The routes covered: the unit record and the AST record carry the level,
+their copies must agree (`--check-ast-record`), a replayed unit is
+compiled at its unit record's level, and a checked link or image refuses
+kept C units at different levels; the explicit-source image check
+(`--c-unit=`) compiles every source at its own command line's one level,
+and the assembly-only `--emit-c-unit` compiles at level 0, its assembly
+carrying no unit note
+(docs/design/SUBOBJECT-PTR.md, section 3.8). The
+link's level check (`CLinkCheck.flexLevelB`) is proved sound and used by
+`wfCore_sound`, so a mutation dropping it is rejected by that proof
+first; these mutate the record routes. Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `drv-flex-check-source` | Driver/AstRecord | AstRecord.checkSource: the AST record's trailing-array level need not be the object's unit record's | tests/lean/DriverTests `flex_record_levels` | not measured |
+| `drv-flex-profile-missing` | Driver/AstRecord | AstRecord.profileJson: the profile has no trailing-array member, so a record's profile, which has one, is no profile profileOf? reads | tests/lean/DriverTests `flex_profile_record` | not measured |
+| `drv-flex-replay-level` | Driver/CUnit | CUnit.replayDriverOptions: a separately compiled unit is replayed at level 0, not at its unit record's level | tests/lean/DriverTests `unit_records` | not measured |
+
 ## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
 
 The pair classifier of `VerifiedCCSpec/Frontend/UnionAdmit.lean`
