@@ -408,6 +408,7 @@ import VerifiedCC.Proof.Lower.StmtAt
 import VerifiedCC.Proof.Lower.StmtAtTests
 import VerifiedCC.Proof.Lower.ClosedAtTests
 import VerifiedCC.Proof.Lower.RetainedTests
+import VerifiedCC.Proof.Lower.TotalVolTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -582,6 +583,7 @@ import VerifiedCC.C.SemTestsTls
 import VerifiedCC.C.SemTestsRebuiltNull
 import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
+import VerifiedCC.Sem.Split
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsCommon
@@ -599,6 +601,7 @@ import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Emit.QuietVolDepsTests
 import VerifiedCC.Proof.Lower.VolWholeTests
 import VerifiedCC.Proof.Lower.VolProgressTests
+import VerifiedCC.Proof.Lower.VolCStepTests
 import VerifiedCC.Proof.Lower.Admit
 import VerifiedCC.Proof.Lower.PathTyped
 import VerifiedCC.Proof.Lower.PathTypedState

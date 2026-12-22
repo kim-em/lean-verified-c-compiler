@@ -336,6 +336,20 @@ theorem defIncomingFlAt {fl : Bool} {ps : List Program} {R : Nat → List String
   have := checkFunction_paramsAt hb (check_functionAt hc hd (by simp [hb])) q hq
   exact ⟨this.2.1, this.2.2⟩
 
+/-- At the flag `fl`, the received types of the parameters of a
+definition of a unit that lowers are the declared ones up to typedef
+names and qualifiers (`Slice.checkFunction`'s passing check):
+`Progress.UnitsAt.incomingTy`. -/
+theorem defIncomingTyAt {fl : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
+    (hl : LowersAt fl R ps us)
+    {P : Program} (hP : P ∈ ps) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {body : FunctionBody}
+    (hb : d.body = some body) : ∀ p ∈ body.params.toList, p.incoming.ty.erase = p.var.type.ty.erase := by
+  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
+  obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)
+  obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
+  have hc : (Slice.checkAt fl ps[u]).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
+  exact checkFunction_paramsErase hb (check_functionAt hc hd (by simp [hb]))
+
 /-- A definition of a unit that lowers, at either flag, and that is not
 variadic (`hv`), is in the ABI relation's domain (`slice.abi`). A
 variadic one is checked at its named-parameter type
