@@ -24,7 +24,7 @@ the table lacks, has none:
   with no table entry the fallback covers the eight up to the next
   member); a non-volatile `unsigned int` or member has none;
 * `enum_env_block_size` (#987, docs/C-SEMANTICS.md `c17-168`
-  withdrawn): the environment's block of `extern enum E a[4];` (placement
+  withdrawn): the environment's block of `a`, declared `enum E a[4];` with no definition (placement
   alignment 16, the AMD64 rule for array variables of 16 bytes or more,
   as the frontend records it; the type `enum E[4]` is aligned to 4) has
   exactly 16 bytes and that alignment
@@ -117,7 +117,7 @@ theorem enum_volRanges_member :
       volRanges T #[vaComp] #[] 24 (.mk (.composite 0) {} none) = [(0, 16)] := by
   decide
 
-/-- `extern enum E a[4];`, of the environment. -/
+/-- A declaration `enum E a[4];` with no definition: an object of the environment. -/
 def gA : GlobalVar :=
   { gv "a" .external .declaration with type := .mk (.array (.mk (.enum 0) {} none) (.fixed 4)) {} none, align := 16 }
 

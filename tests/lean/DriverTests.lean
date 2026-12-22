@@ -3260,7 +3260,7 @@ def wfOf? (srcs : List String) : Option Bool :=
 stage E1b): a complete enumerated type has its compatible integer type's
 size (C17 6.7.2.2p4), so an initialised `enum E e = B;` passes source link
 admission (`wfCore`: `C.Linked.WF.initOK` and `objTypes`), alone and with
-another unit's `extern enum E e;` or `extern unsigned e;` (compatible,
+another unit's declaration of `e` as `enum E` or `unsigned` (compatible,
 6.7.2.2p4); a declaration as `unsigned char` does not agree. Two common
 definitions `enum E c` and `unsigned c` agree in size and volatile bytes
 (`WF.commons`); a volatile pair is refused by the check's limit
