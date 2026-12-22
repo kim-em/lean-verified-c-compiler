@@ -89,7 +89,8 @@ theorem plugAt_passed {ret : Bool} {e : Expr} {r x y r' : C.RExpr} {P : List Nat
     simp only [Passed] at h
     exact ih h
 
-/-- A position the step finishes is passed after it. -/
+/-- Plugging a result that is passed (`Passed y []`; for a deferred
+store, a pending one) marks the position passed. -/
 theorem plugAt_passed_new {ret : Bool} {e : Expr} {r x y r' : C.RExpr} {P : List Nat}
     (hp : PlugAt ret e r P x y r') (hy : Passed y []) : Passed r' P := by
   induction hp with
@@ -232,9 +233,12 @@ variable {X : C.Ctx} {e : Expr} {size : QualType → Option Nat} {addr : List St
   {B : DRoot → Option (C.BlockId × Nat)}
 
 /-- A touch the step makes at a position with a designation: of the
-access node there, whose result is passed (for a deferred store a
-pending store, whose footprint already holds the write's touch while
-the memory write is still to come, 6.5.16p3), and matching the
+access node there, whose result is passed (for a deferred store,
+`Red.defer`, a pending store, whose footprint already holds the write's
+touch while the memory write is still to come: the update is sequenced
+after the value computation, 6.5.16p3 for assignment, 6.5.16.2p3 for
+compound assignment, 6.5.2.4p2 for `i++`, 6.5.3.1p2 for `++i`), and
+matching the
 designation under a valuation that fixes `B` (`access_made`, `ValOk`). -/
 theorem new_entry {ret : Bool} {r x y r' : C.RExpr} {m m' : C.Mem} {k' : Expr} (hc : Expr.covered e = true)
     (hsz : SizeAgrees X size) (hred : C.Red X x m y m')

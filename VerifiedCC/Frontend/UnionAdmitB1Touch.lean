@@ -14,8 +14,9 @@ has a chunk (`C.accessOf`; so not a structure or union, whose accesses
 also match `accessLv?`), makes its touches of positive size at the
 object and offset its designator gives (`access_made`): the designator
 is the node's first operand, a `.loc` of a pointer that is not
-ambiguous, and `Mem.Resolve` gives such a pointer's block and offset
-back. The size is the chunk's, the kind `C.touchKind`'s, and a touch
+ambiguous, and a successful `Mem.Resolve` of such a pointer gives its
+block and offset back (`resolve_notAmb`; a null one has no
+resolution). The size is the chunk's, the kind `C.touchKind`'s, and a touch
 with the `repr` flag has a `C.MemberRepr` witness.
 -/
 

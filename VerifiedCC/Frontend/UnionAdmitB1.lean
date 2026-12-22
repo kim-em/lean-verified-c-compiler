@@ -11,17 +11,21 @@ import VerifiedCC.Frontend.UnionAdmitB2
 B1 needs one valuation for a whole execution, so it is stated over
 `ExprRun`, which threads the memory: each step of a redex is from the
 memory the previous step left. A call's start and return may change the
-memory arbitrarily (the callee runs in between). `ExprRun` is an
-over-approximation of the covered evaluation (`Expr.covered`: no
-volatile access, whose steps are `Step.vol`'s, not `C.Red`'s): its
-states are abstract run states. It omits the guards `Step.exprStep` adds
-to a redex step (the `ExprConflict` check, 6.5p2: a run may go on where
-the semantics has only the conflict's transition), and a call's start
-asks only that the operands be values, not the call's validation (a
-callee to enter, 6.5.2.2p1) or its scheduling (6.5.2.2p10). A return
-keeps the semantics' settling of the call's footprint (`PlugRet`'s
-`fp.settleCall`). Every `ExprRun` is an `ExprReachH` (`ExprRun.reachH`),
-so B2 applies to it.
+memory arbitrarily (the callee runs in between). Its states are
+abstract run states: a covered evaluation (`Expr.covered`: no volatile
+access, whose steps are `Step.vol`'s and `Step.volRMW`'s, not
+`C.Red`'s) is an `ExprRun` when each of its red steps meets the chosen
+condition `G`, and `ExprRun` has more states than that. It omits the
+guards the semantics adds around a redex step: an `ExprConflict`
+(6.5p2) makes the state go wrong and allows no ordinary redex step or
+call start, while a run may go on there; and a call's start asks only
+that the operands be values, not the call's validation (a callee to
+enter, 6.5.2.2p1), its scheduling (6.5.2.2p10), or that no sibling has
+an open read-modify-write (`rmwOpen`, 6.5.2.4p2, 6.5.16.2p3). A return
+keeps the semantics' two settlings of footprints: the call's own
+(`fp.settleCall`) and the earlier operands of enclosing sequenced
+operators (`PlugRet.seqd`). Every `ExprRun` is an `ExprReachH`
+(`ExprRun.reachH`), so B2 applies to it.
 
 Each red step of an `ExprRun` carries a condition `G` on its redex and
 result (a call's start and return carry none). `b1` concludes `Agrees`
@@ -39,9 +43,9 @@ open LeanCFrontend LeanCFrontend.Ast
 
 /-- Abstract run states and memories of the evaluation of the full
 expression `e` in its own activation, with context `X`, and which nodes
-made each touch (as `ExprReachH`); an over-approximation of the states
-the evaluation passes through (the module docstring lists the guards it
-omits): each step of a redex is from the
+made each touch (as `ExprReachH`); a covered evaluation whose red
+steps meet `G` is one, and more states are (the module docstring lists
+the guards it omits): each step of a redex is from the
 memory the previous step left, and its redex `x` and result `y` meet
 `G x y`; a call's start and its return may leave any memory (the callee
 runs in between). -/
@@ -103,8 +107,8 @@ def NoAmb (x : C.RExpr) : Prop :=
 conversion of a `ptr` root `x'` (an automatic object that the full
 expression `e` does not write and whose address is not taken,
 `ptrRootOk`) and its result `y` is a block pointer `.blk b o`, `pb x'`
-is `(b, o)`. A read that gives any other value (a null or integer
-address) constrains nothing. Asked of every step of one run, with one
+is `(b, o)`. A read that gives any other value (a null, integer or
+ambiguous pointer, or a non-pointer) constrains nothing. Asked of every step of one run, with one
 `pb`, it says the run's block-pointer reads of each such root agree. -/
 def PtrStable (addr : List String) (e : Expr) (pb : String → Option (C.BlockId × Nat))
     (x y : C.RExpr) : Prop :=
@@ -155,7 +159,8 @@ block pointer and `k` has an extracted designation path, the designator
 decomposes along that path, for every access position; where its value
 is a block pointer, it decomposes along `k`'s path as the operand of a
 `*` (`Expr.ptrDesig`), and the pointer of an array decay along the
-array's path. A null or ambiguous pointer asks nothing (`DecOk`). -/
+array's path. A pointer that is not a block pointer (null, a nonzero
+address without provenance, or ambiguous) asks nothing (`DecOk`). -/
 def ValOk (cs : Array Composite) (B : DRoot → Option (C.BlockId × Nat)) (addr ws : List String)
     (k : Expr) : C.RExpr → Prop
   | .loc p _ => ∀ pos rp, Expr.desigPath addr ws pos k = some rp → DecOk cs B rp p
@@ -400,7 +405,9 @@ theorem ptrDesig_other {pos : List Nat} {q : Expr}
   · rfl
 
 /-- A successful `Mem.PtrAdd` on a pointer that is not ambiguous starts
-from a block pointer and stays in its block (6.5.6p7–8). -/
+from a block pointer and stays in its block. The model bounds it by the
+block, not by C17's array (6.5.6p7–8): `s.a + 2` for `struct S { int
+a[1]; int b, c; } s` is formed within `s`'s block. -/
 theorem ptrAdd_blk {m : C.Mem} {p p' : C.Ptr} {k : Int} (hn : NotAmb p) (ha : m.PtrAdd (m.norm p) k p') :
     ∃ b off, p = .blk b off ∧ p' = .blk b ((off : Int) + k).toNat ∧ 0 ≤ (off : Int) + k := by
   rw [norm_notAmb hn] at ha
@@ -422,8 +429,10 @@ theorem valOk_arrayDecay {a : Expr} {c fe : Bool} {rp : List ConvKind} {ty : Qua
     exact ha pos _ hd
 
 /-- An element: the array's designator or the `ptr` root's pointer, plus
-the subscript times the stride, the subscript's value being its slot's.
-Other pointer arithmetic gives an opaque root. -/
+the subscript times the stride, the subscript's value being its slot's
+(the offset is recorded even where the value designates no element of
+the C array, the model's pointer arithmetic being bounded by the block,
+`ptrAdd_blk`). Other pointer arithmetic gives an opaque root. -/
 theorem valOk_ptrAdd {m : C.Mem} {b i : Expr} {sz : Nat} {sub : Bool} {ty : QualType} {cat : ValueCat}
     {loc : SrcPos} {p p' : C.Ptr} {n : Int} {f₁ f : C.Footprint}
     (hb : ValOk cs B addr ws b (.val (.ptr p) f₁)) (hn : NotAmb p)
@@ -516,7 +525,10 @@ theorem valOk_load {l : Expr} {cst fe : Bool} {rp : List ConvKind} {ty : QualTyp
     · exact decOk_opaque
   | _ => trivial
 
-/-- A node off the designation spine: its finished states need nothing. -/
+/-- A node off the designation spine: its finished states need no
+decomposition along a designation path; a block-pointer value still
+needs one along `Expr.ptrDesig`'s path, which is an opaque root of the
+position, given that pointer's base. -/
 theorem valOk_plain {k : Expr} {s : C.RExpr}
     (h₁ : ∀ b i sz ty cat loc, k ≠ .mk (.ptrAdd b i sz false) ty cat loc) (h₂ : Expr.loadOf? k = none)
     (h₃ : ∀ a c fe rp ty cat loc, k ≠ .mk (.conv .arrayDecay a c fe rp) ty cat loc)
@@ -531,7 +543,9 @@ theorem valOk_plain {k : Expr} {s : C.RExpr}
     | _ => trivial
   | _ => trivial
 
-/-- A value of a node off the spine of a `*` operand needs nothing. -/
+/-- A value of a node off the spine of a `*` operand: a block pointer
+(as `f()` in `*f()`) decomposes along the position's opaque root, given
+that pointer's base. -/
 theorem valOk_plainV {k : Expr} {v : C.Val} {fp : C.Footprint}
     (h₁ : ∀ b i sz ty cat loc, k ≠ .mk (.ptrAdd b i sz false) ty cat loc) (h₂ : Expr.loadOf? k = none)
     (h₃ : ∀ a c fe rp ty cat loc, k ≠ .mk (.conv .arrayDecay a c fe rp) ty cat loc) :
