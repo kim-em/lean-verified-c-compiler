@@ -103,6 +103,7 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .aload _ p _ _ _ => ESyms G p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => ESyms G p ∧ ESyms G v
   | .afence _ => True
+  | .vaStart p | .vaEnd p => ESyms G p
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p

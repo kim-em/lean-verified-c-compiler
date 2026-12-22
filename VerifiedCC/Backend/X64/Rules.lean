@@ -572,7 +572,7 @@ def instrDst : IR.Instr → Option ATemp
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
   | .aload (t := t) x .. | .armw (t := t) _ x .. => some ⟨t, x⟩
-  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ => none
+  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -971,7 +971,7 @@ instance : HasSig IR.Instr where
     | .fconv (f := f) (f' := f') _ _ => .table (.fconv f f')
     | .vload (t := t) .. => .fixed (.vload t)
     | .vstore (t := t) .. => .fixed (.vstore t)
-    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
+    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .vaStart _ | .vaEnd _ => .fixed .dyn
 
 instance : HasSig Cfg.Inst where
   sigOf

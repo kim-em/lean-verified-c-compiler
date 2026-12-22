@@ -347,6 +347,8 @@ def ppI : Instr → String
   | .armw (t := t) op x p v al o fn =>
     s!"t{x.idx}:{tyS t} := armw{if fn then " fnptr" else ""} {ctor (reprStr op)} {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
   | .afence o => s!"afence {ctor (reprStr o)}"
+  | .vaStart p => s!"vaStart {ppE p}"
+  | .vaEnd p => s!"vaEnd {ppE p}"
 
 /-- A braced statement. -/
 def br (s : String) : String := "{" ++ s ++ "}"

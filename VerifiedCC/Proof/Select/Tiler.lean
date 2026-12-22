@@ -530,7 +530,7 @@ theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h 
 and the atomic operations, refused until docs/design/ATOMICS.md's PR
 A4: their rule emits no code). -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
-    (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.isAtomic = false) (k : Nat) :
+    (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.flatRefused = false) (k : Nat) :
     (tileInstr opt i k).1 ≠ [] := by
   unfold tileInstr
   split
@@ -545,13 +545,13 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
     all_goals first
       | exact absurd rfl (hi _ _ _ _)
       | (simp [IR.Instr.isDyn] at hd; done)
-      | (simp [IR.Instr.isAtomic] at ha; done)
+      | (simp [IR.Instr.flatRefused, IR.Instr.isAtomic, IR.Instr.isVa] at ha; done)
       | cases hv
 
 /-- The code of an instruction is never empty (but for milestone 9's
 dynamic pointer arithmetic and the atomic operations, as
 `tileInstr_ne_nil`). -/
-theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hd : i.isDyn = false) (ha : i.isAtomic = false) (k : Nat) :
+theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hd : i.isDyn = false) (ha : i.flatRefused = false) (k : Nat) :
     (selInstr opt i k).1 ≠ [] := by
   cases i with
   | call dst f sig args =>
@@ -561,7 +561,8 @@ theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hd : i.isDyn = false) 
   | vload => rw [selInstr_vload]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vstore => rw [selInstr_vstore]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | ptrAddDyn | ptrDiffDyn => simp [IR.Instr.isDyn] at hd
-  | aload | astore | armw | afence => simp [IR.Instr.isAtomic] at ha
+  | aload | astore | armw | afence => simp [IR.Instr.flatRefused, IR.Instr.isAtomic] at ha
+  | vaStart | vaEnd => simp [IR.Instr.flatRefused, IR.Instr.isAtomic, IR.Instr.isVa] at ha
   | _ => rw [selInstr_tile opt (fun _ _ _ _ h => by cases h) rfl]
          exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha k
 

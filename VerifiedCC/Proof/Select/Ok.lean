@@ -361,10 +361,11 @@ def isTempArg : AExpr → Bool
 sizes). Milestone 9's dynamic pointer arithmetic (`ptrAddDyn`,
 `ptrDiffDyn`), whose stride is a run-time value, is refused here until
 milestone 9's PR 5 selects it (interim); so are the atomic operations,
-until docs/design/ATOMICS.md's PR A4 selects them (interim). -/
+until docs/design/ATOMICS.md's PR A4 selects them (interim), and the
+varargs builtins, until varargs-defs PR 1b-ii selects them (interim). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
-  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => false
+  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .vaStart _ | .vaEnd _ => false
   | _ => true
 
 theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = false := by
@@ -372,6 +373,12 @@ theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = fal
 
 theorem isAtomic_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isAtomic = false := by
   cases i <;> simp_all [scaleOkB, IR.Instr.isAtomic]
+
+theorem isVa_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isVa = false := by
+  cases i <;> simp_all [scaleOkB, IR.Instr.isVa]
+
+theorem flatRefused_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.flatRefused = false := by
+  simp [IR.Instr.flatRefused, isAtomic_of_scaleOkB h, isVa_of_scaleOkB h]
 
 /-- What selection's correctness needs of an instruction: `ptrDiff`'s
 scale is in range, and a call agrees with its signature (`Instr.sigOk`:

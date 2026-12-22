@@ -100,7 +100,7 @@ structure Act where
   va : Option C.VaFrame := none
 
 /-- The evaluation context of an activation. -/
-def Act.ctx (us : List Unit) (a : Act) : Cfg.Ctx := { sym := resolve us a.unit, slot := a.slots }
+def Act.ctx (us : List Unit) (a : Act) : Cfg.Ctx := { sym := resolve us a.unit, slot := a.slots, va := a.va }
 
 /-- Store a call's result in its destination, if it has one. -/
 def Act.setDst (a : Act) : Option ATemp → Val → Act

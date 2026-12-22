@@ -560,6 +560,10 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   until PR A2, so they step to `.wrong` (`FStep.instrWrong`).
   `Bridge.ProgOk.static` excludes them until then. -/
   | .aload .. | .astore .. | .armw .. | .afence _ => none
+  /- The varargs builtins (varargs-defs PR 1b): refused until PR 1b-ii,
+  so they step to `.wrong` (`FStep.instrWrong`). `Bridge.ProgOk.static`
+  excludes them until then. -/
+  | .vaStart _ | .vaEnd _ => none
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or

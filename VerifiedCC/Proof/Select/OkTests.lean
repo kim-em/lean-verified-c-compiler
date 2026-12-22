@@ -243,7 +243,7 @@ theorem dyn_forms_not_progOk :
       ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1⟩] }] ∧
       Bridge.StaticFn ptrAddDynOnly ∧ Bridge.StaticFn ptrDiffDynOnly := by
   refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_, ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, dynAllocOnly, allocaOnly,
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.flatRefused, IR.Instr.isVa, dynAllocOnly, allocaOnly,
       ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1, ret7]
 
 /-! ### The selection boundary's inexact negative distance
@@ -315,7 +315,7 @@ theorem atomic_not_progOk :
       ¬ Bridge.ProgOk [unitOf armwOnly] ∧ ¬ Bridge.ProgOk [unitOf afenceOnly] ∧
       Bridge.StaticFn plainLoadOnly := by
   refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, IR.Instr.isAtomic, aloadOnly,
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, IR.Instr.isAtomic, IR.Instr.flatRefused, IR.Instr.isVa, aloadOnly,
       astoreOnly, armwOnly, afenceOnly, plainLoadOnly, fn1, ret7]
 
 /-! ### Volatile accesses (volatile part (c))

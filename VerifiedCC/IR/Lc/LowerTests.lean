@@ -92,6 +92,8 @@ def Instr.tag : Instr → String
   | .astore (t := t) .. => s!"astore {reprStr t}"
   | .armw (t := t) op .. => s!"armw {reprStr op} {reprStr t}"
   | .afence o => s!"afence {reprStr o}"
+  | .vaStart _ => "vaStart"
+  | .vaEnd _ => "vaEnd"
 
 def tags : Lc.Stmt → List String
   | .skip => []
