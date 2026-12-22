@@ -3660,6 +3660,36 @@ inductive RevealPick (T : Target) (r : RExpr) (m : Mem) : Mem → Prop
   | pick {m₀ b off xs m₁} : Mem.RevealMore m m₀ → RedReadsPick T m₀ r b off xs.length → Mem.PickAt m₀ b off xs m₁ →
       RevealPick T r m m₁
 
+/-- The argument slot `va_arg(ap, T)` reads (`Red.vaArgReg`,
+`vaArgOvf`, `vaArgSse`, `vaArgSseOvf`, up to and including their
+`Mem.Load` of the argument, without their slot, type and shape checks or
+their store of the moved cursor): the structure at `p` read, the
+register save area or the overflow area selected by the offset, and the
+argument loaded at chunk `c` from offset `oq` of block `bq`, in memory
+`m₂`. -/
+inductive VaArgLoad (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Chunk → BlockId → Nat → Mem → Prop
+  | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
+      m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
+      VaArgLoad X m p ty c bq oq m₂
+  | ovf {w c b off m₁ gp ovf reg bo oo blo o' bq oq m₂ v} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
+      VaCursor m₁ ovf bo oo → m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
+      o' = vaOvfOff blo w oo → (m₁.commit ovf true).Load c 8 (.blk bo o' .whole) bq oq m₂ v →
+      VaArgLoad X m p ty c bq oq m₂
+  | sse {c b off m₁ fo ovf reg q bq oq m₂ v} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
+      VaListGetFp m p b off m₁ fo ovf reg → fo + 16 ≤ vaFpEnd →
+      m₁.PtrAdd (m₁.norm reg) fo q → (m₁.commitAdd reg fo).Load c 8 q bq oq m₂ v →
+      VaArgLoad X m p ty c bq oq m₂
+  | sseOvf {c b off m₁ fo ovf reg bo oo bq oq m₂ v} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
+      VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
+      VaCursor m₁ ovf bo oo → (m₁.commit ovf true).Load c 8 (.blk bo oo .whole) bq oq m₂ v →
+      VaArgLoad X m p ty c bq oq m₂
+
 /-- A redex undefined in some execution (`Step.exprUBSome`); see the
 constructors. -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
@@ -3935,6 +3965,20 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | volVa {r m p a b off blk} : (p, a) ∈ vaAccessed r → m.Resolve (m.norm p) vaListSize 8 b off →
       m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize (fun _ => 255) →
       RedInSlice X.L.target r → RedUB X r m
+  /-- A `va_arg(ap, T)` whose read of the argument (`VaArgLoad`: the
+  slot the register save area or the overflow area gives, `c.size` bytes
+  at the chunk of `T`) touches an object defined `volatile` (`VolTouch`,
+  by the bytes: the slot is reached through the list's pointers, no
+  designation): `va_arg` reads the argument as a non-volatile object of
+  type `T` (C17 7.16.1.1p2), so that is an access through a non-volatile
+  lvalue (6.7.3p6), as for `volVa`'s structure: a `reg_save_area` and
+  `gp_offset` written so that their sum is the address of a `static
+  volatile long g`, then `va_arg(ap, long)`, reads `g`. Only where the
+  rules apply (`RedInSlice`). -/
+  | volVaArg {ap ty p fp m c bq oq m₂ blk} : VaArgLoad X m p ty c bq oq m₂ →
+      m₂.blocks bq = some blk → VolTouch X none blk oq c.size (fun _ => 255) →
+      RedInSlice X.L.target (.op (.vaArg ap) ty [.val (.ptr p) fp]) →
+      RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m
   /-- A whole read or store of a structure or union (`accessed`:
   `Red.loadAgg`, `Red.assignAgg`) through a non-volatile lvalue of a type
   without a volatile part (`VolIn`), of the object's bytes (`objSize`;

@@ -2776,13 +2776,19 @@ def vaRejectionLines (src : String) : List (Nat × String) :=
 #guard vaRejectionLines (vaPre ++ "int f(int n, ...) { volatile __builtin_va_list ap;\n__builtin_va_start(ap, n);\n__builtin_va_end(ap);\nreturn 0; }") =
   [(2, vaOperandMsg), (3, vaOperandMsg)]
 
-/-! ### `va_arg` (varargs-defs PR 2-i)
+/-! ### `va_arg` (varargs-defs PR 2)
 
 The lowering emits one `vaArg` through the pointer `ap` decays to, at
-`T`'s IR type, for a `T` of one eightbyte of the INTEGER class or of the
-SSE class (`Lower.vaArgTyOk`); the intake still refuses `va_arg`
-(`slice.expr`) until PR 2-ii, so the checked entry point refuses the
-source. -/
+`T`'s IR type, for a promoted `T` of one eightbyte or `double`
+(`Lower.vaArgTyOk`); the intake admits such a `va_arg` through a pointer
+to a `va_list` structure neither `const` nor `volatile`, naming no
+structure or union (`Slice.vaArgAt`, run by `Slice.checkVaUses` on every
+full expression of every definition, variadic or not, statement
+expressions included), and refuses every other one with its case's
+message. -/
+
+open VerifiedCC.Frontend.Slice (vaArgOperandMsg vaArgFloatMsg vaArgPromotedMsg vaArgWideMsg vaArgAggMsg
+  vaArgOtherMsg vaArgCompMsg)
 
 def vaArgSrc : String :=
   "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int x = __builtin_va_arg(ap, int); " ++
@@ -2790,9 +2796,107 @@ def vaArgSrc : String :=
 
 #guard (bodyTagsAny vaArgSrc "f").filter (fun (t : String) => t == "vaStart" || t == "vaArg" || t == "vaEnd") =
   ["vaStart", "vaArg", "vaArg", "vaArg", "vaEnd"]
-#guard !vaLowers vaArgSrc
-#guard (rejectionMsgs vaArgSrc).contains "va_arg is outside the slice"
+#guard vaLowers vaArgSrc
+-- `double`, `unsigned long long` and a pointer to a function: in.
+#guard vaLowers "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); double d = __builtin_va_arg(ap, double); unsigned long long u = __builtin_va_arg(ap, unsigned long long); int (*g)(int) = __builtin_va_arg(ap, int (*)(int)); __builtin_va_end(ap); return (int)d + (int)u + (g != 0); }"
 -- A 16-byte `__int128` is no one-eightbyte read: the lowering fails.
 #guard (bodyTagsAny "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __int128 x = __builtin_va_arg(ap, __int128); __builtin_va_end(ap); return (int)x; }" "f").all (· != "vaArg")
+
+/-- The `va_arg` refusals' messages among a source's. -/
+def vaArgMsgs (src : String) : List String :=
+  (rejectionMsgs src).filter fun m =>
+    [vaArgOperandMsg, vaArgFloatMsg, vaArgPromotedMsg, vaArgWideMsg, vaArgAggMsg, vaArgOtherMsg, vaArgCompMsg].contains m
+
+def vaArgOf (ty : String) : String :=
+  "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_arg(ap, " ++ ty ++ "); __builtin_va_end(ap); return n; }"
+
+-- Each refused type, with its case's message.
+#guard vaArgMsgs (vaArgOf "float") = [vaArgFloatMsg]
+#guard vaArgMsgs (vaArgOf "short") = [vaArgPromotedMsg]
+#guard vaArgMsgs (vaArgOf "_Bool") = [vaArgPromotedMsg]
+#guard vaArgMsgs (vaArgOf "unsigned char") = [vaArgPromotedMsg]
+#guard vaArgMsgs (vaArgOf "__int128") = [vaArgWideMsg]
+#guard vaArgMsgs (vaArgOf "long double") = [vaArgWideMsg]
+#guard vaArgMsgs (vaArgOf "struct P { int a; }") = [vaArgAggMsg]
+-- An enumerated type is the frontend's `.enum`, not an integer type: the
+-- catch-all.
+#guard vaArgMsgs ("enum E { A }; " ++ vaArgOf "enum E") = [vaArgOtherMsg]
+-- Naming a structure or union, through a pointer, an array's pointer or a
+-- function type (decision 72).
+#guard vaArgMsgs ("struct S { int a; }; " ++ vaArgOf "struct S *") = [vaArgCompMsg]
+#guard vaArgMsgs ("struct S { int a; }; " ++ vaArgOf "struct S (*)[2]") = [vaArgCompMsg]
+#guard vaArgMsgs ("struct S { int a; }; " ++ vaArgOf "int (*)(struct S *)") = [vaArgCompMsg]
+#guard vaArgMsgs ("union U { int a; }; " ++ vaArgOf "union U **") = [vaArgCompMsg]
+#guard vaArgMsgs (vaArgOf "void *") = []
+-- The operand: a pointer to a volatile `va_list` structure.
+#guard vaArgMsgs "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); volatile __builtin_va_list *q = (volatile __builtin_va_list *)&ap; int x = __builtin_va_arg(*q, int); __builtin_va_end(ap); return x; }" =
+  [vaArgOperandMsg]
+-- A definition that is not variadic, on a file-scope and a static list:
+-- the checks run there too (and an admitted type is not refused by them).
+#guard vaArgMsgs "__builtin_va_list g; int f(void) { return (int)__builtin_va_arg(g, float); }" = [vaArgFloatMsg]
+#guard vaArgMsgs "int f(void) { static __builtin_va_list s; return __builtin_va_arg(s, short); }" = [vaArgPromotedMsg]
+#guard vaArgMsgs "__builtin_va_list g; int f(void) { return __builtin_va_arg(g, int); }" = []
+-- Inside a statement expression (in statement position).
+#guard vaArgMsgs "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); ({ int y = __builtin_va_arg(ap, short); y; }); __builtin_va_end(ap); return n; }" =
+  [vaArgPromotedMsg]
+
+/-! The checks themselves, on built trees, for the mutation checks
+(scripts/mutation_check.py, `va-arg-*`). -/
+
+open VerifiedCC.Frontend.Slice (vaArgTyMsg? vaArgAt checkVaFull CType.namesComp) in
+/-- `vaArgTyMsg?`: each case's message, and none for the types read. -/
+theorem va_arg_ty_msgs :
+    vaArgTyMsg? (.float .float) = some vaArgFloatMsg ∧ vaArgTyMsg? (.int .short) = some vaArgPromotedMsg ∧
+    vaArgTyMsg? (.int .bool) = some vaArgPromotedMsg ∧ vaArgTyMsg? (.int .char) = some vaArgPromotedMsg ∧
+    vaArgTyMsg? (.int .int128) = some vaArgWideMsg ∧ vaArgTyMsg? (.float .longDouble) = some vaArgWideMsg ∧
+    vaArgTyMsg? (.composite 0) = some vaArgAggMsg ∧ vaArgTyMsg? .void = some vaArgOtherMsg ∧
+    vaArgTyMsg? (.int .int) = none ∧ vaArgTyMsg? (.int .ulong) = none ∧ vaArgTyMsg? (.int .ullong) = none ∧
+    vaArgTyMsg? (.float .double) = none ∧ vaArgTyMsg? intPtrTy.ty = none :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+def compQ : Ast.QualType := .mk (.composite 0) {} none
+def ptrQ (q : Ast.QualType) : Ast.QualType := .mk (.pointer q) {} none
+
+open VerifiedCC.Frontend.Slice (CType.namesComp) in
+/-- `CType.namesComp`: through pointers, arrays and function types. -/
+theorem va_arg_names_comp :
+    CType.namesComp (ptrQ compQ).ty = true ∧ CType.namesComp (ptrQ (ptrQ compQ)).ty = true ∧
+    CType.namesComp (ptrQ (.mk (.array compQ (.fixed 2)) {} none)).ty = true ∧
+    CType.namesComp (ptrQ (.mk (.function (.mk intTy [ptrQ compQ] false true)) {} none)).ty = true ∧
+    CType.namesComp (ptrQ (.mk (.function (.mk (ptrQ compQ) [] false true)) {} none)).ty = true ∧
+    CType.namesComp intPtrTy.ty = false ∧ CType.namesComp (ptrQ voidTy).ty = false := by
+  decide
+
+/-- The table of a unit with the built-in `va_list` structure as entry 0. -/
+def vaCs : Array Ast.Composite :=
+  #[{ tag := some "__va_list_tag", isUnion := false, members := #[], size := 24, align := 8, complete := true,
+      hasFlexibleArray := false, packed := false }]
+
+/-- `ap`, decayed: a pointer to the structure, qualified by `q`. -/
+def apQ (q : Ast.Quals) : Ast.Expr := .mk (.var (.local "ap")) (ptrQ (.mk (.composite 0) q none)) .rvalue pos0
+
+open VerifiedCC.Frontend.Slice (vaArgAt checkVaFull) in
+/-- `vaArgAt`, and `checkVaFull` running it: the operand's and the
+type's refusals, each under its code. -/
+theorem va_arg_at :
+    ((vaArgAt vaCs intTy pos0 (.vaArg (apQ {}))).rejections.map (·.id)).toList = [] ∧
+    ((vaArgAt vaCs (.mk (.float .float) {} none) pos0 (.vaArg (apQ {}))).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((vaArgAt vaCs (ptrQ compQ) pos0 (.vaArg (apQ {}))).rejections.map (·.id)).toList = ["slice.va-arg-comp"] ∧
+    ((vaArgAt vaCs intTy pos0 (.vaArg (apQ { volatile := true }))).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((vaArgAt vaCs intTy pos0 (.vaArg (apQ { const := true }))).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((vaArgAt vaCs intTy pos0 (.vaArg readP)).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((checkVaFull vaCs false (.mk (.vaArg (apQ {})) (.mk (.float .float) {} none) .rvalue pos0)).rejections.map (·.id)).toList =
+      ["slice.expr"] := by
+  decide +kernel
+
+/-- `Typed`'s `vaArg` arms: an integer or pointer type `Slice.vaArgTyOk`
+admits, off the floats slice; `double`, not `float`, with it. -/
+theorem va_arg_typed :
+    typed (.mk (.vaArg readP) intTy .rvalue pos0) = true ∧
+    typed (.mk (.vaArg readP) (.mk (.int .short) {} none) .rvalue pos0) = false ∧
+    typed (.mk (.vaArg readP) (.mk (.float .double) {} none) .rvalue pos0) = false ∧
+    Frontend.Typed.expr ctxPv (.mk (.vaArg readP) (.mk (.float .double) {} none) .rvalue pos0) true = true ∧
+    Frontend.Typed.expr ctxPv (.mk (.vaArg readP) (.mk (.float .float) {} none) .rvalue pos0) true = false := by
+  decide
 
 end VerifiedCC.IR.Lc.LowerTests
