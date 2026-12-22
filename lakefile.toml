@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests", "IntakeFixtureTests", "AcceptFixtureTests", "LinkImageFixtureTests", "DriverFixtureTests", "FrozenKernelFixtureTests", "CommonEvidenceFixtureTests", "TrackerTheorems"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests", "IntakeFixtureTests", "AcceptFixtureTests", "LinkImageFixtureTests", "DriverFixtureTests", "FrozenKernelFixtureTests", "CommonEvidenceFixtureTests", "StdioRenderFixtureTests", "TrackerTheorems"]
 
 [[require]]
 name = "Kraken"
@@ -114,7 +114,7 @@ root = "LineRows"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "UnionAdmitTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests", "LibcTests"]
+roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "UnionAdmitTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests", "LibcTests", "StdioTests"]
 
 # Fixture libraries (issue #1109). The test modules below read repository
 # files while they elaborate (`#eval`, `run_tac`, `include_c`). A module's
@@ -298,6 +298,23 @@ path = "tests/lean/frozen-kernel/sys/math.h"
 [[input_file]]
 name = "frozen-kernel-sys-sh-h"
 path = "tests/lean/frozen-kernel/sys/sh.h"
+
+[[input_file]]
+name = "stdio-render-c"
+path = "tests/lean/stdio-render.c"
+
+[[input_file]]
+name = "stdio-render-out"
+path = "tests/lean/stdio-render.out"
+
+# `cSource` and `expected` against `include_str`: the gcc fixture
+# tests/lean/stdio-render.c and its output tests/lean/stdio-render.out.
+# A default target, as `Tests` is.
+[[lean_lib]]
+name = "StdioRenderFixtureTests"
+srcDir = "tests/lean"
+roots = ["StdioRender"]
+needs = ["stdio-render-c", "stdio-render-out"]
 
 # `checkSlice`: tests/intake/{accept,reject}/**/*.c, and by name the
 # two of `profileOnly`.
