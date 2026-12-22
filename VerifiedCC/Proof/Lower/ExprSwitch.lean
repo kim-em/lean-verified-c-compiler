@@ -36,8 +36,8 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **`switch`, its controlling expression's code done**: the lowered
 `switch` jumps as C's does, or C goes wrong. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem done_switch (hS : SettingAt fl ps us) {i S K a' stk' m' e body k a stk m l t' P X n r n'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e (.switchCond body) k a stk m))
+theorem done_switch {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) {i S K a' stk' m' e body k a stk m l t' P X n r n'}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e (.switchCond body) k a stk m))
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X (.switchCond body) k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -52,7 +52,7 @@ theorem done_switch (hS : SettingAt fl ps us) {i S K a' stk' m' e body k a stk m
     subst hK hB
     have hk' : LowKAt fl X k (kflat K).1 (kflat K).2 := hk
     have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) X.switchBody.E.slotOf a'.fn.slots a := by
-      rw [hS.units.target, CStep.comps_of_unit hx.act.prog]; show SlotsOK _ _ X.E.slotOf _ _
+      rw [hU.target, CStep.comps_of_unit hx.act.prog]; show SlotsOK _ _ X.E.slotOf _ _
       rw [hx.ctx]; exact hx.act.ok
     have hr : SlotR X.switchBody.E.slotOf a'.slots a.locals := by
       show SlotR X.E.slotOf _ _; rw [hx.ctx]; exact hx.act.slots

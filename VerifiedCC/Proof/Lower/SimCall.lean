@@ -333,9 +333,9 @@ theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (
 
 /-- **The calls of `Lc`, from a ready call of C** (the calls of `stmtAt_reach`). -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
+theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) {i dst f sig args K a' stk' m' e c k a stk m l t'}
     (hms : MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt fl false ps (.expr e c k a stk m)) (hR : CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m)
+    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hR : CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m)
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t' := by
   rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
@@ -344,7 +344,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
-  have hinv₁ : InvAt fl false ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hst hinv
+  have hinv₁ : InvAt fl vo ps (.expr e₁ c k a stk m₁) := InvAt.star hU hS.objs (SettingAt.novol hS) hst hinv
   obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
   -- The definition C enters is the one the call is checked against
   -- (`callTarget`): through the block of the callee's symbol.
@@ -405,15 +405,15 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
   case neg =>
     exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe'
-      (Progress.not_fltCallOut (fun x hx => by rw [hS.units.target]; exact (Progress.argList_noAbiAt hal x hx).1)
-        (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1))
-      (Progress.not_vaCallOut (Progress.def_retNotCompNA hS.units) (Progress.def_vaFixed hS.units)
-        (by rw [hS.units.target]; rfl) (fun x hx => by rw [hS.units.target]; exact Progress.argList_vaAt hal x hx))
+      (Progress.not_fltCallOut (fun x hx => by rw [hU.target]; exact (Progress.argList_noAbiAt hal x hx).1)
+        (by rw [hU.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1))
+      (Progress.not_vaCallOut (Progress.def_retNotCompNA hU) (Progress.def_vaFixed hU)
+        (by rw [hU.target]; rfl) (fun x hx => by rw [hU.target]; exact Progress.argList_vaAt hal x hx))
       ⟨Or.inl ⟨Progress.aggsLaidOut_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2),
           Progress.extVarAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2),
-          Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units),
-          Progress.intAtomicCplx_none (Progress.units_paramsNotAtomicCplx hS.units)⟩,
-        Progress.intEnumCall_none (Progress.units_paramsNotEnum hS.units)⟩
+          Progress.intVolAgg_none (Progress.units_paramsNotComp hU),
+          Progress.intAtomicCplx_none (Progress.units_paramsNotAtomicCplx hU)⟩,
+        Progress.intEnumCall_none (Progress.units_paramsNotEnum hU)⟩
       (valsOf_done_kids hvals) hC hrmw,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
@@ -460,7 +460,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hdef
       rw [hfi] at hfi₀; cases hfi₀
       have hdp := callTarget_va (hcd _ _ _ _ _ _ _ rfl hn hbk hk hdef) htf hvar
-      have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
+      have hT : (srcL ps).target = Target.x86_64_linux := hU.target
       rw [hT] at hfix
       have hpl := func_va_some hf hvar hfix
       have hpn := SF.params_length hf
@@ -483,7 +483,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
         rw [hvt]; exact vaTys_eq hdp hvar htf hcomp (argList_snap a m₁ hal)
       rw [hty, hA.unit] at hlayL
       have hstC := C.Step.call hnc (C.CallStep.internalVa (L := srcL ps) (E := E) (log := log) (c := c) (k := k)
-        (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef hvar (Progress.def_retNotCompNA hS.units hdef) hcomp hargs₀
+        (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef hvar (Progress.def_retNotCompNA hU hdef) hcomp hargs₀
         hpass hbC (by rw [hT]; exact hfix) (by rw [hT]; exact hlayL) hconsL (by rw [hT]; rfl)) hrmw
       rw [Typed.func_noVolParamAt htf] at hstC
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf
@@ -516,13 +516,13 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       case neg =>
         exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callPreUB (L := srcL ps) (E := E) (log := log)
           (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
-          (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
-          (fun x hx => by rw [hS.units.target]; exact (Progress.argList_noAbiAt hal x hx).1)
+          (by rw [hU.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
+          (fun x hx => by rw [hU.target]; exact (Progress.argList_noAbiAt hal x hx).1)
           (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
           hlen (hx.ext m₁.extDefs) hrmw, by simp⟩), .inl trivial⟩
       have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk)
         (sp := wL) hpe' hvals hncf hn hbk hal' hk hext
-        (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
+        (by rw [hU.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
         (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
         hlen (hx.ext m₁.extDefs)) hrmw
       have hab : sig.abiRet = sig.ret.map (abiOf (Frontend.Slice.callType fty cargs).ret.ty) :=

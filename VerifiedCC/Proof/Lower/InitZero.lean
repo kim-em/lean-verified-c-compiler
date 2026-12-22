@@ -599,9 +599,9 @@ theorem zero_cstep {vo : Bool} (hS : SettingAt fl ps us) {log : List C.Event} {a
 /-- **C's steps of a run of zero initialisations** (`ZRun`) of adjacent
 subobjects: one each, which together zero the bytes of the run. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem zrun_cstar (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty rest k a stk}
+theorem zrun_cstar {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps)) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty rest k a stk}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) :
-    ∀ {off es zs K m blk}, ZRun X ty off es zs K → InvAt fl false ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →
+    ∀ {off es zs K m blk}, ZRun X ty off es zs K → InvAt fl vo ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →
       m.blocks b = some blk → off ≤ blk.size →
       off + K * es ≤ blk.size ∧
       Star (C.openLTS (srcL ps) E) (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m, log) []
@@ -614,10 +614,10 @@ theorem zrun_cstar (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} 
   | off, es, _, _, m, blk, @ZRun.cons _ _ _ _ path sty kk zs K hsub hz hzr, hinv, hb, _ => by
     obtain ⟨blk₀, hb₀, -, -, hle₀, hst⟩ := zero_cstep (log := log) (rest := zs ++ rest) hS hA hX hinv hsub hz
     rw [hb] at hb₀; cases hb₀
-    have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
+    have hinv₁ := InvAt.cstep hU hS.objs (SettingAt.novol hS) hst hinv
     have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).blocks b =
         some (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) := update_self _ _ _
-    obtain ⟨hle', hstar⟩ := zrun_cstar hS hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
+    obtain ⟨hle', hstar⟩ := zrun_cstar hS hU hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
     simp only [setBytes_size] at hle'
     refine ⟨by rw [Nat.add_mul]; omega, ?_⟩
     have hmem : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).update b
@@ -640,7 +640,7 @@ theorem zeroRunH (hS : SettingAt fl ps us) : ZeroRunHAt fl ps us E := by
   have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
   have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).blocks b =
       some (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) := update_self _ _ _
-  obtain ⟨hle', hstar⟩ := zrun_cstar (log := log) (rest := rest) hS hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
+  obtain ⟨hle', hstar⟩ := zrun_cstar (log := log) (rest := rest) hS hU hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
   simp only [setBytes_size] at hle'
   have hmem : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).update b
       (C.Mem.setBytes (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) (off + kk * es)

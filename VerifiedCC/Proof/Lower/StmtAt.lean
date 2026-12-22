@@ -55,12 +55,12 @@ open VerifiedCC.Sem
 target from a state matched to a C statement is matched (`ReachAt fl`).
 A call instruction ready in C steps by `call_reach`. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem stmtAt_reach {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' s k a stk m l t'}
+theorem stmtAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
-    (hinv : InvAt fl false ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hinv : InvAt fl vo ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt_of_call (exprFactsAt fl)
-    (fun hS => by intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h; exact call_reach hS hms hinv hR h)
+    (fun hS => by intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h; exact call_reach hS hU hms hinv hR h)
     hS hms hinv h
 
 /-- **The steps of a matching state at the flag `fl`**: every step of
@@ -69,9 +69,9 @@ expression, a return or the environment) is matched (`ReachAt fl`). The expressi
 at a call instruction, `exprMatch_call` then `call_reach`; the returns'
 and the environment's are `ret_step` and `wait_step`. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem msAt_reach {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
+theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
     {E : C.EnvSpec} {log i t s₁ l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl false ps s₁) (h : Lc.Step us E log t l t') :
+    (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (h : Lc.Step us E log t l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (s₁, log) l t' := by
   cases hms with
   | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS (.stmt hA hX hV hs hi hstk hd) hinv h
@@ -84,18 +84,18 @@ theorem msAt_reach {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hU hS.objs (SettingAt.novol hS) hs₂ hinv) h)
     · rcases exprMatch_call (E := E) (log := log) hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
-      · exact call_reach hS hms hinv hr h
+      · exact call_reach hS hU hms hinv hr h
       · obtain ⟨c₂, l₂⟩ := s₂
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hU hS.objs (SettingAt.novol hS) hs₂ hinv) h)
   | ret hA hk hrv hstk hd hm =>
-    exact Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm) hinv h)
+    exact Matched.reach (ret_step (i := i) hU hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm) hinv h)
   | wait hstk hd hm =>
-    exact Matched.reach (wait_step (i := i) hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
+    exact Matched.reach (wait_step (i := i) hU hS.novol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
       hinv h)
   | halted => cases h
   | trapped => cases h
@@ -120,7 +120,7 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
     obtain ⟨t₁, log₁⟩ := t'
     obtain ⟨hst, hl⟩ := hst
     dsimp only at hst hl; subst hl
-    exact RelAt.reach hS.objs hS.novol hS.units h fun s₁ hms hinv => msAt_reach hS hms hinv hst
+    exact RelAt.reach hS.objs hS.novol hS.units h fun s₁ hms hinv => msAt_reach hS hU hms hinv hst
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes

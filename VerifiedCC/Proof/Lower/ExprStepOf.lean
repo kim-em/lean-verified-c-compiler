@@ -216,8 +216,8 @@ the block, or a block too small for the aggregate (a 4-byte block as
 the base of an 8-byte structure); or C's catch-up on the operand goes
 wrong first. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
-    {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl false h) :
+theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
+    {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl vo h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
       (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
         Wrongs L a h m ∨ ∃ h', RStar L a h m h' m' ∧ MLAt X G ρ' m' fl h' n (flatS s') p n') ∧
@@ -365,9 +365,9 @@ mid-stage or C's silent failure); at a member's
 conflicting accesses, `RStar.trap`); at every other head, its `HeadOKAt`
 (`own_headOK`), lifted through the decomposition. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
+theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e c k a stk m)) (hnc : NotCall S)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
     (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -450,9 +450,9 @@ theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : Setti
 parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
 `MidEnterAt`, lane A21), at the flag `fl`. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem exprMatch_step_of (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
+theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl false ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
@@ -484,9 +484,9 @@ redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 besides the theorem's own premises (the setting, the matched state, the
 invariant, and a target step from a statement `S` with `NotCall S`). -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem exprMatch_step {fl : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
+theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl false ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=

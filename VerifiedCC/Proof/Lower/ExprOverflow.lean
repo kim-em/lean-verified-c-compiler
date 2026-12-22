@@ -218,13 +218,13 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
 /-- **The start of an overflow-checking builtin**: C catches up on the
 operands, then the tail with no `set` run. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem ovf_start {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a₂ a₃ : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat}
+theorem ovf_start {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a₂ a₃ : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat}
     {wa : Bits} {sa : Bool} {wb : Bits} {sb : Bool} {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)}
     {ep : Expr .ptr} {k : IntKind} {pq : QualType} {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr}
     {s : St} {rest : List St}
     (henv : NodeEnv X G L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks) m)
     (hg : GR L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl false (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
+    (ht : TRAt Y fl vo (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
     (hk : C.ovfTarget [a₁, a₂, a₃] = some (k, pq))
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁)
     (hs : styOf? X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T pq.ty = some al)
@@ -277,7 +277,7 @@ end
 
 /-- **The own code of the overflow-checking builtins**, at either flag. -/
 theorem ovf_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => OvfHeadAt X G ρ m fl) := by
-  intro L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start hk hargs hs hal hes => exact ovf_start henv hg ht hk hargs hs hal hes hc

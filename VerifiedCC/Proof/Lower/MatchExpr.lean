@@ -238,8 +238,8 @@ structure OvfTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (o : OverflowOp) (x y : Int) (q
 expressions: their slice types (`ValOk`), and with the flag also their
 floating types (`FltOk`). -/
 def ArgsTy : Bool → List Ast.Expr → List AExpr → Prop
-  | false, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args vs
-  | true, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v) ∧ FltOk e.ty (some v)) args vs
+  | false, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt true e.ty (some v)) args vs
+  | true, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt true e.ty (some v) ∧ FltOk e.ty (some v)) args vs
 
 section
 variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem)
@@ -321,7 +321,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MRAt fl (.op (.cmp op ck a b fe) ty [ka, kb]) n
         (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))]) (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | ptrAdd {fl p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} : MRAt fl kp n cp (some ⟨.ptr, vp⟩) n₁ →
-      MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
+      MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOkAt true i.ty (some vi) →
       MRAt fl (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (some ⟨.ptr, x⟩) n₃
   | ptrAddTail {fl p i sz sub ty q f₁ j f₂ n n₀ vp code x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ →
       ReadsBelow n₀ vp → PtrTail G ρ vp sz j sub code x → n₀ ≤ n₃ → WritesIn n₀ n₃ code → ReadsBelow n₃ x →
@@ -436,7 +436,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
         (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | ptrCompound {fl lv i sz sub ty kl ki n cl a n₁ ci vi n₂ al cx x n₃} :
       MLAt fl kl n cl a n₁ → MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cl ki → C.alignOf X.T lv.ty.ty = some al →
-      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOk i.ty (some vi) →
+      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOkAt true i.ty (some vi) →
       MRAt fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
         (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .plain)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
@@ -488,7 +488,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | fltConv {ck e ty k n code v n₁ t st cf fe rp} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MRAt true k n code (some v) n₁ → styOf? X.T ty.ty true = some t → ty.ty ≠ .int .bool →
-      FltConvR v t n₁ st → ValOk e.ty (some v) ∧ FltOk e.ty (some v) →
+      FltConvR v t n₁ st → ValOkAt true e.ty (some v) ∧ FltOk e.ty (some v) →
       MRAt true (.op (.conv ck e cf fe rp) ty [k]) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | fneg {ak e ty k n code f x n₁} : MRAt true k n code (some ⟨.flt f, x⟩) n₁ → C.arithFltOf X.T ak = some f →
       MRAt true (.op (.unary .neg ak e) ty [k]) n

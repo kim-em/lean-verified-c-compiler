@@ -136,8 +136,8 @@ theorem head_of_ready' {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s 
 
 /-- **`!e` at its operand's truth value.** -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem head_logNot {fl : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl false (.op (.logNot e) ty [k]))
+theorem head_logNot {fl : Bool} {vo : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl vo (.op (.logNot e) ty [k]))
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]) :
     HeadOKAt L a X G ρ m fl (.op (.logNot e) ty [k]) n s rest (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -189,8 +189,8 @@ theorem head_toBoolReady {fl cf fe : Bool} {rp} {e ty w fp n cv n₂} (hr : Read
 
 /-- **A conversion to `_Bool` at its operand's truth value.** -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem head_toBool {fl cf fe : Bool} {rp} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y fl false (.op (.conv .toBool e cf fe rp) ty [k]))
+theorem head_toBool {vo : Bool} {fl cf fe : Bool} {rp} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GR L a (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .toBool e cf fe rp) ty [k]))
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
     HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe rp) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -227,9 +227,9 @@ include hA
 /-- **The copy of a `?:`'s chosen operand's value** into the node's
 temporary: C's `Red.valR`. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem head_condValRight {fl : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
+theorem head_condValRight {fl : Bool} {vo : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
     (hg : GR L a (.seqd (.cond cnd x y) ty fp kb))
-    (ht : TRAt Y fl false (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
+    (ht : TRAt Y fl vo (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hmr : MRAt X G ρ m fl kb n₅ [] (some ⟨t, eb⟩) n₃) :
     HeadOKAt L a X G ρ m fl (.seqd (.cond cnd x y) ty fp kb) n (.instr (.set (⟨n₂⟩ : Temp t) eb)) []
       (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
@@ -250,8 +250,8 @@ theorem head_condValRight {fl : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n�
 /-- **The truth value of the second operand of `&&` or `||`**: C's
 `Red.logR`. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem head_logRight {fl : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb))
-    (ht : TRAt Y fl false (.seqd nd ty fp kb))
+theorem head_logRight {fl : Bool} {vo : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb))
+    (ht : TRAt Y fl vo (.seqd nd ty fp kb))
     (hnd : (∃ x y, nd = .logAnd x y) ∨ ∃ x y, nd = .logOr x y) (hn : n ≤ n₂)
     (hmr : MRAt X G ρ m fl kb (n₂ + 1) [] (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ fl vb sb) :
     HeadOKAt L a X G ρ m fl (.seqd nd ty fp kb) n sb [] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
@@ -438,8 +438,8 @@ a labelled `Lc.Step.vol` when the access succeeds, else `Lc.Step.volUB`;
 `C.Step.vol`) has `HeadOKAt`**, at either flag (a member designator's
 address is `OwnLAt`'s, `ownL_step`). -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hg : GR L a k)
-    (ht : TRAt Y fl false k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
+theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hg : GR L a k)
+    (ht : TRAt Y fl vo k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
     (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom

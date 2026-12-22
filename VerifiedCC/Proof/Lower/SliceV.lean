@@ -345,4 +345,67 @@ theorem valOkAt_voidPtr {vo : Bool} {ty : QualType} (h : Typed.qIsVoidPtr ty = t
     · simp [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty] at h
     · rfl
 
+
+/-! ### Typing predicates at the flag `vol` -/
+
+/-- `ne_bool_of` at the flag `vol`. -/
+theorem ne_bool_ofAt {vo : Bool} {q : QualType} {k : IntKind} (hi : Typed.qIsIntTy q vo = true)
+    (hb : Typed.qIsBool q vo = false) (hq : q.ty = .int k) : k ≠ .bool := by
+  rintro rfl
+  obtain ⟨k', hk'⟩ := sliceAt_intTy hi
+  obtain ⟨t, qs, w, rfl, ⟨k'', -, rfl, h⟩ | ⟨_, _, rfl, h⟩⟩ := sliceAt_shape hk'
+  · simp only [QualType.ty, CType.int.injEq] at hq; subst hq; cases h
+    have : Typed.qIsBool (QualType.mk (.int .bool) qs w) vo = true := by
+      cases vo <;> simpa [Typed.qIsBool, Slice.QualType.sliceAt?] using hk'
+    rw [this] at hb; cases hb
+  · cases hq
+
+/-- `intTy_ty` at the flag `vol`. -/
+theorem intTy_tyAt {vo : Bool} {q : QualType} (h : Typed.qIsIntTy q vo = true) : ∃ k, q.ty = .int k := by
+  obtain ⟨k, hk⟩ := sliceAt_intTy h
+  obtain ⟨t, qs, w, rfl, ⟨k', -, rfl, -⟩ | ⟨_, _, rfl, h'⟩⟩ := sliceAt_shape hk
+  · exact ⟨k', rfl⟩
+  · cases h'
+
+/-- `styOf?_slice_fl` at the flag `vol`: a slice type has the same
+lowered type with the floats flag (it is no floating type). -/
+theorem styOf?_sliceAt_fl {T : Target} {vo : Bool} {q : QualType} {τ : Ty} (fl : Bool)
+    (h : Slice.QualType.sliceAt? vo q = some τ) : styOf? T q.ty fl = styOf? T q.ty := by
+  cases fl
+  · rfl
+  · obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩⟩ := sliceAt_shape h
+    · cases k <;> rfl
+    · rfl
+
+/-- `sliceAt? vol` is a part of `sliceV?` at either flag. -/
+theorem sliceV_of_sliceAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    Slice.QualType.sliceV? q = some τ := by
+  cases vo
+  · exact sliceV?_of_slice? h
+  · exact h
+
+/-- `ValOkAt true` of a type of `sliceAt? vol`, from `ValOkAt vol`: one
+type of the slice at either flag is the one of `sliceV?`. -/
+theorem ValOkAt.toTrue {vo : Bool} {ty : QualType} {r : Option AExpr} {τ : Ty}
+    (hs : Slice.QualType.sliceAt? vo ty = some τ) (h : ValOkAt vo ty r) : ValOkAt true ty r := by
+  intro τ' hτ'
+  change Slice.QualType.sliceV? ty = some τ' at hτ'
+  rw [sliceV_of_sliceAt hs] at hτ'; cases hτ'
+  exact h τ hs
+
+/-- A floating type has no slice type of `sliceV?`. -/
+theorem sliceV_float {q : QualType} {k : FloatKind} (h : q.ty = .float k) : Slice.QualType.sliceV? q = none := by
+  obtain ⟨t, qs, w⟩ := q
+  simp only [QualType.ty] at h; subst h
+  simp only [Slice.QualType.sliceV?, Slice.CType.sliceV?]; split <;> rfl
+
+/-- `ValOkAt true` from `ValOkAt vol`, of a type of `sliceAt? vol` or a
+floating type. -/
+theorem ValOkAt.toTrue' {vo : Bool} {ty : QualType} {r : Option AExpr}
+    (h : ValOkAt vo ty r) (hs : (∃ τ, Slice.QualType.sliceAt? vo ty = some τ) ∨ ∃ k, ty.ty = .float k) :
+    ValOkAt true ty r := by
+  rcases hs with ⟨τ, hτ⟩ | ⟨k, hk⟩
+  · exact h.toTrue hτ
+  · intro τ hτ; change Slice.QualType.sliceV? ty = some τ at hτ; rw [sliceV_float hk] at hτ; cases hτ
+
 end VerifiedCC.Proof.Lower

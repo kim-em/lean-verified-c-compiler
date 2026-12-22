@@ -35,8 +35,8 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 iteration of its `loop` (`skipLoop`); C, after a successful catch-up,
 runs the `for` statement again (`forStepV`), or goes wrong. -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem done_forStep {fi : ForInit} (hS : SettingAt fl ps us) {i S K a' stk' m' e cond st body k a stk m l t' P X n r n' n₀ body' n₁ K₁}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e (.forStep cond st body fi) k a stk m))
+theorem done_forStep {vo : Bool} {fi : ForInit} (hS : SettingAt fl ps us) {i S K a' stk' m' e cond st body k a stk m l t' P X n r n' n₀ body' n₁ K₁}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e (.forStep cond st body fi) k a stk m))
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hl : LowSAt fl X (.for cond st body fi) n₀ (.loop body') n₁) (hk : LowKAt fl X k (kflat K₁).1 (kflat K₁).2)
     (hT : (cfg S K).1 = []) (hB : (cfg S K).2 = .loop body' K₁)
@@ -54,8 +54,8 @@ theorem done_forStep {fi : ForInit} (hS : SettingAt fl ps us) {i S K a' stk' m' 
 
 /-- **The expression's lowered code has run.** -/
 -- vol := false: generalised by c-2a-iii-2c
-theorem done_step (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m l t' P X n r n'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e c k a stk m)) (_hnc : NotCall S)
+theorem done_step {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m l t' P X n r n'}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (_hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -72,7 +72,7 @@ theorem done_step (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m l t'
   | forStep hl hk => exact .inl (done_forStep hS hx hinv hns hmr hl hk hT hB hst)
   | ret => exact .inl (fullRet_step hS hx hinv hns hmr hf₀ hst)
   | init hb hst' hal ho his hk hsl => exact done_init hS hx hinv hmr hb hst' hal ho his hk hsl rfl hT hB
-  | switchCond => exact .inl (done_switch hS hx hinv hns hmr hf₀ hst)
+  | switchCond => exact .inl (done_switch hS hU hx hinv hns hmr hf₀ hst)
 
 /-- **The parts of the expression-step theorem.** -/
 theorem stepPartsAt (fl : Bool) : StepPartsAt fl where
