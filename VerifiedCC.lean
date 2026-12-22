@@ -519,6 +519,8 @@ import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Common.CompatSig
 import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Iface.Mx
+import VerifiedCC.Proof.Iface.MxAt
+import VerifiedCC.Proof.Iface.MxAtTests
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsIndet
