@@ -54,7 +54,7 @@ theorem reach_phCrc (hL : CLink L E u I) (hW : ∀ c, PutW c → W c) {b : Block
     (hi : MInv L E u I b M) {bp : BlockId} {bs : List Nat} (hn : bs.length < 2 ^ 64)
     (hbs : ∀ M', Keeps M M' → Bytes1 bp bs M') {es : Array Ast.Expr}
     (hty : es.toList.map (·.ty.ty) = [tPcUC.ty, .int .ulong])
-    (hv : argVals ⟨L, mA u b⟩ M es.toList = some [.ptr (.blk bp 0), .int (bs.length : Int)])
+    (hv : argVals ⟨L, mA u b⟩ M es.toList = some [.ptr (.blk bp 0 .whole), .int (bs.length : Int)])
     {pT pP cT cP : QualType} {q₁ q₂ q₃ c₁ c₂ c₃ : SrcPos} {K : Cont} {log : List Event}
     (hP : ∀ p, WritesPre (phText (crcBytes bs)) p → P (log ++ p))
     (hk : ∀ evs M', Writes (phText (crcBytes bs)) evs → MInv L E u I b M' →
