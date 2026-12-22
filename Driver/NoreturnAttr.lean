@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.PlacementAttr
 import Driver.NoreturnBuiltins
+import LeanCFrontend.Interp.Eval
 
 /-!
 # `noreturn` promises GCC ignores
@@ -76,7 +77,22 @@ pieces do not show; so an identifier naming a function of the unit with
 the flag that is not followed by `(` is refused, wherever it is (a
 declaration through a typedef name or `__typeof__`, `__typeof__(f)`
 itself, a parenthesised declarator `(f)`, or the name used as a value),
-conservatively. -/
+conservatively. An identifier that the elaborated unit resolves to a
+parameter or automatic object of a function definition (a parameter or
+block-scope object that shadows the function, `void g(int *abort) {
+*abort = 1; }`) is not the function, and counts for neither check
+(`blockObjectPositions`): it is one whose file and offset
+(`SrcPos.offset`, which with the file identifies a token occurrence in
+the unit; the columns of the elaborated unit and of the scan's tokens
+can differ after a macro expansion) are those of the object's
+declarator or of an expression naming the object, the offset not 0
+(which a position that is not a token's has too), and no other token of
+the same spelling has them. Any other occurrence of the name counts as
+before: a parameter of a declaration that is not a definition, a
+member, a block-scope `static` or `extern` declaration, a name in a
+declaration's specifiers before the shadowing declarator
+(`__typeof__(abort) abort;`), and a use the elaborated unit does not
+keep. -/
 
 namespace Driver.NoreturnAttr
 
@@ -192,18 +208,53 @@ def typePosition (toks : Array Token) (a b : Nat) : Bool :=
     | .kw .typedef => true
     | _ => false
 
+/-- The positions, by file and offset (`SrcPos.offset`), of the
+identifiers of the names `names` that the functions `fs` resolve to one
+of their parameters or automatic objects: the declarator of each such
+object (`LocalVar.loc`), and each expression that names one
+(`ExprNode.var (.local _)`) in a body. A use the unit does not keep (one
+folded away) is not among them. -/
+def blockObjectPositions (fs : Array Ast.FunctionDecl) (names : List String) : Std.HashSet (String × Nat) :=
+  fs.foldl (init := {}) fun acc fd =>
+    match fd.body with
+    | none => acc
+    | some b =>
+      let vs := (b.params.map (·.var) ++ b.locals).filter fun v => names.contains v.source
+      let acc := vs.foldl (fun acc v => acc.insert (v.loc.file, v.loc.offset)) acc
+      let ids := vs.map (·.name)
+      (Interp.exprsOfStmt b.body #[]).foldl (init := acc) fun acc e =>
+        match e.node with
+        | .var (.local x) => if ids.contains x then acc.insert (e.loc.file, e.loc.offset) else acc
+        | _ => acc
+
 /-- The refusals of the tokens `toks`, in token order, given the C names
-of the unit's functions with the noreturn flag (`nr`): positions, and
-the reason. -/
-def scan (toks : Array Token) (nr : List String) : List (SrcPos × String) :=
+of the unit's functions with the noreturn flag (`nr`) and the positions
+of the identifiers that the unit resolves to a parameter or automatic
+object (`blockPos`, `blockObjectPositions`): positions, and the reason.
+An identifier of a name in `nr` names the function unless its position
+(by file and offset) is in `blockPos`, its offset is not 0, and no other
+identifier of that name has it. -/
+def scan (toks : Array Token) (nr : List String) (blockPos : Std.HashSet (String × Nat) := {}) :
+    List (SrcPos × String) :=
   let es := allEntries toks
+  -- How many identifiers of a name in `nr` each file and offset has.
+  let counts : Std.HashMap (String × String × Nat) Nat := toks.foldl (init := {}) fun m t =>
+    match t.kind with
+    | .ident n => if nr.contains n then m.insert (n, t.pos.file, t.pos.offset) (m.getD (n, t.pos.file, t.pos.offset) 0 + 1) else m
+    | _ => m
+  -- The identifier `toks[i]`, spelt `n`, names the function with the flag.
+  let names (i : Nat) (n : String) : Bool :=
+    nr.contains n && match toks[i]? with
+      | some t => !(t.pos.offset != 0 && blockPos.contains (t.pos.file, t.pos.offset) &&
+          counts.getD (n, t.pos.file, t.pos.offset) 0 == 1)
+      | none => true
   let hits := (pieces toks).flatMap fun (a, b) =>
     let inP (e : PlacementAttr.Entry) : Bool := a ≤ e.name && e.name < b
     let pes := es.filter inP
     let hasNr := pes.any (isNoreturnEntry toks) ||
       (List.range' a (b - a)).any fun i => match toks[i]!.kind with
         | .kw .noreturn => true
-        | .ident n => nr.contains n
+        | .ident n => names i n
         | _ => false
     let conf := if !hasNr then [] else pes.filterMap fun e =>
       match gnuName? toks e with
@@ -223,7 +274,7 @@ def scan (toks : Array Token) (nr : List String) : List (SrcPos × String) :=
   let bare := (List.range toks.size).filterMap fun i =>
     match toks[i]!.kind with
     | .ident n =>
-      if nr.contains n && kindAt toks (i + 1) != .punct .lparen then
+      if names i n && kindAt toks (i + 1) != .punct .lparen then
         some (i, s!"the function '{n}', which has a noreturn promise, is named here without a following '(': a declaration of it through a typedef name or '__typeof__' can give it an attribute that conflicts with 'noreturn' from a type the scan does not see (GCC ignores 'noreturn' then, and may compile the function's return), and the scan does not tell such a declaration from other uses of the name (a value use, as '&f', cannot add one but is refused too), so it is refused conservatively, since lean-c-frontend keeps the promise and lean-cc's semantics would make that return undefined")
       else none
     | _ => none
@@ -278,7 +329,8 @@ def queryRefused (q : String) : Option String :=
 /-- `scan` of the preprocessed `text` of `file`, as
 `PlacementAttr.placementAttrsIn` lexes it. -/
 def noreturnAttrsIn (d : Dialect) (file text : String) (nr : List String)
-    (prov? : Option InternalCpp.Provenance := none) : List (SrcPos × String) :=
-  scan (Syntax.liftPragmas (lexPreprocessed d file text prov?).1).1 nr
+    (prov? : Option InternalCpp.Provenance := none) (blockPos : Std.HashSet (String × Nat) := {}) :
+    List (SrcPos × String) :=
+  scan (Syntax.liftPragmas (lexPreprocessed d file text prov?).1).1 nr blockPos
 
 end Driver.NoreturnAttr

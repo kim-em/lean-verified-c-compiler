@@ -1458,6 +1458,35 @@ int orig(void);
 __typeof__(orig) *p;" ["f"]) []
   trivial
 
+/-- The lines of the `noreturn` refusals of `src`, as `noreturnLines`,
+with `blockPos` the offsets (in `test.c`) of the identifiers the unit
+resolves to a parameter or automatic object. -/
+def noreturnLinesShadowed (src : String) (nr : List String) (blockPos : List Nat) : List Nat :=
+  (NoreturnAttr.noreturnAttrsIn .default "test.c" src nr (blockPos := Std.HashSet.ofList (blockPos.map ("test.c", ·)))).map
+    (·.1.line)
+
+/-- An identifier of a function with the flag that the unit resolves to
+a parameter or automatic object (by its file and offset) is not the
+function, for the bare-name check and the conflict check; the other
+occurrences of the name are, as is one at offset 0 (which a position that
+is not a token's has too). -/
+theorem noreturn_shadowed : True := by
+  -- The parameter and its use (offsets 12 and 22) are not `abort`; the
+  -- address at offset 45 is.
+  run_tac expectEq (noreturnLinesShadowed "void g(int *abort) { *abort = 1; }
+int *q = &abort;" ["abort"] [12, 22]) [2]
+  run_tac expectEq (noreturnLinesShadowed "void g(int *abort) { *abort = 1; }
+int *q = &abort;" ["abort"] []) [1, 1, 2]
+  -- Only the occurrences listed: the use at 22 still counts.
+  run_tac expectEq (noreturnLinesShadowed "void g(int *abort) { *abort = 1; }" ["abort"] [12]) [1]
+  -- The conflict check: a parameter named so does not make the
+  -- declaration one of the function.
+  run_tac expectEq (noreturnLinesShadowed "__attribute__((pure)) int g(int abort) { return abort; }" ["abort"] [32, 48]) []
+  run_tac expectEq (noreturnLinesShadowed "__attribute__((pure)) int g(int abort) { return abort; }" ["abort"] []) [1, 1, 1]
+  -- Offset 0 is never taken as resolved.
+  run_tac expectEq (noreturnLinesShadowed "abort;" ["abort"] [0]) [1]
+  trivial
+
 /-- The queries of `noreturn_queries`. -/
 def noreturnQueries : List String :=
   ["__has_attribute(pure)", "__has_attribute(__pure__)", "__has_c_attribute(gnu::pure)",

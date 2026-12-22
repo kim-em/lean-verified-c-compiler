@@ -13636,7 +13636,9 @@ marked *(choice)*.
   from GCC 11.5 and 14); the name of a function with the promise not
   followed by `(` (a declaration through a typedef name or
   `__typeof__` can carry a conflict, so `typedef void Fn(void);
-  _Noreturn Fn stop;` is refused too); and a feature query whose answer
+  _Noreturn Fn stop;` is refused too; an identifier the elaborated unit
+  resolves to a parameter or automatic object that shadows the function,
+  `void g(int *abort) { *abort = 1; }`, is not the function's name); and a feature query whose answer
   can differ from GCC's (any on `noreturn`); these it refuses
   conservatively when it reads C source (`Driver.NoreturnAttr`,
   `[slice.noreturn-attribute]`; a frozen unit's AST is taken as given,
