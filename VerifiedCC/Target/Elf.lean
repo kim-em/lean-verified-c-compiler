@@ -727,7 +727,10 @@ libraries outside the image and applies the dynamic relocations
 (docs/TRUST.md, *The dynamic loader*). The reader checks that the file
 asks the loader for no more than that (`dynamicErrors`):
 
-* one `PT_INTERP`, naming the psABI's interpreter (the same bytes mapped,
+* one `PT_INTERP`, naming the loader's interpreter (`Loader.interp`: the
+  psABI's for glibc, the default; `/lib/ld-musl-x86_64.so.1` under
+  `--loader=musl`, where version tables are refused too, docs/TRUST.md,
+  *musl's dynamic loader*) (the same bytes mapped,
   readable, at its `p_vaddr`, where the loader reads the name; PR 21's
   ninth review), and one `PT_DYNAMIC`, the dynamic section
   (`SHT_DYNAMIC`), with one dynamic symbol table;

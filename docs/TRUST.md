@@ -4110,16 +4110,19 @@ future musl joint theorem*). They also cover the musl profile's dynamic
 runs (docs/design/MUSL-SHARED.md, T-L1 and I11). Some of them are checked
 already: the reader's checks of `PT_INTERP`, `PT_PHDR` and `DT_DEBUG`
 (*The dynamic loader* above) and the musl inventory's pre-handoff binding
-check (MUSL-SH-2). No image is yet accepted as musl-loaded. The follow-up
-PR of MUSL-SH-3 adds the reader's musl mode and the run harness's
-identity guard, and each other check named below is named with the later
-step that owns it.
+check (MUSL-SH-2). MUSL-SH-3 adds the reader's musl mode (the
+interpreter path and the refusal of version tables, below) and the run
+harness's identity guard (`scripts/musl_run_guard.py`). Each other check
+named below is named with the later step that owns it. Until those land,
+no image's full musl profile is checked.
 
-That PR is also where the driver will choose the reader's loader by its
-mode (`--check-image --loader=musl`), never by the file. Each image is
-then under exactly one of two sections: this one, or the glibc lane
-above (*The dynamic loader*, *Position-independent executables*,
-*Shared objects*). Neither relies on the other's facts.
+The driver chooses the reader's loader by its mode (`lean-cc
+--check-image --loader=musl`, `Elf.Loader`), never by the file. Each
+image is therefore under exactly one of two sections: this one, or the
+glibc lane above (*The dynamic loader*, *Position-independent
+executables*, *Shared objects*). Neither relies on the other's facts.
+The image check's verdict theorems (`ImageCheck.checkFile_nil`,
+`ImageCommons.checkFileCommons_nil`) hold for either loader.
 
 The loader is musl 1.2.5's (`ldso/dlstart.c` and `ldso/dynlink.c` of the
 pinned sources; a line number `:N` below is `dynlink.c`'s). In musl the
@@ -4157,7 +4160,8 @@ they extend this section when they do. Theorem 2D keeps its two images.
   `PT_PHDR` being the program-header table at the address `AT_PHDR`
   gives.
   - The name must be the musl profile's fixed path
-    `/lib/ld-musl-x86_64.so.1`. That is musl's `LDSO_PATHNAME` (`Makefile`,
+    `/lib/ld-musl-x86_64.so.1` (`Elf.Loader.interp`), which the reader
+    requires under `--loader=musl`. That is musl's `LDSO_PATHNAME` (`Makefile`,
     `syslibdir = /lib`), the name `musl-gcc.specs` writes, and the one
     the profile passes to the linker (`-Wl,-dynamic-linker`).
   - It is not the psABI's interpreter: the x86-64 psABI, section 5.2.1,
@@ -4170,13 +4174,13 @@ they extend this section when they do. Theorem 2D keeps its two images.
     both loaders find it by walking the table.
 - **Identity.** The file the kernel maps at the `PT_INTERP` path is the
   checked `libc.so`, and its bytes do not change while the run uses them.
-  - The run harness's guard will establish the path's contents
-    (MUSL-SH-3's follow-up, I11). It runs the executable in an
+  - The run harness's guard (`scripts/musl_run_guard.py`, I11)
+    establishes the path's contents. It runs the executable in an
     unprivileged user and mount namespace of its own, in which an overlay
     places the checked `libc.so` at `/lib/ld-musl-x86_64.so.1`. It hashes
-    the file visible at that path inside the namespace before the launch,
-    tears the namespace down itself afterwards, and never modifies the
-    host's `/lib`.
+    `libc.so`, its private copy and the file visible at that path inside
+    the namespace before the launch, ends the namespace with the run, and
+    never modifies the host's `/lib` (`tests/musl_run_guard_test.py`).
   - What is trusted is that no process writes the overlay's backing file
     between the hash and the end of the run, an in-place rewrite
     included. The guard gives the run a backing file of its own, outside
@@ -4199,8 +4203,8 @@ they extend this section when they do. Theorem 2D keeps its two images.
     So the search paths select nothing. These are `DT_RPATH`,
     `DT_RUNPATH`, `$ORIGIN`, `LD_LIBRARY_PATH`, and the path file
     `<prefix>/etc/ld-musl-x86_64.path`, which musl locates relative to
-    its own name (`:1127–1156`). The guard will require every `DT_NEEDED`
-    name to be a reserved name.
+    its own name (`:1127–1156`). The guard requires the `DT_NEEDED` list to
+    name `libc.so` and only reserved names.
   - A run that starts the loader as a command (`ld-musl-x86_64.so.1
     ./t.exe`, the reference runs of MUSL-SHARED.md section 2) is outside
     this section. In that branch (`:1862–1912`):
@@ -4295,10 +4299,10 @@ they extend this section when they do. Theorem 2D keeps its two images.
     check: no losing image binds its own references to the name inside
     itself.
   - Version names play no part. musl reads the version table only for
-    the hidden bit, so in the follow-up PR the reader will refuse version
-    tables in an image it checks for musl rather than model that lookup.
-    That is a completeness restriction, to be recorded in
-    `docs/COMPLETENESS.md`, *Current behaviour*. The admitted images are
+    the hidden bit, so the reader refuses version tables in an image it
+    checks for musl rather than model that lookup (`Elf.File.dynamicErrors`).
+    That is a completeness restriction, recorded in `docs/COMPLETENESS.md`,
+    *Current behaviour*. The admitted images are
     therefore unversioned, and every entry passes the version test.
   - A lookup that finds nothing tries musl's fixed large-file alias list
     next (`get_lfs64`, `:348–380`, tried at `:435`), which maps a `…64` spelling

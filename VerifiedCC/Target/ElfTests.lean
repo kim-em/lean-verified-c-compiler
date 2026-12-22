@@ -54,7 +54,10 @@ section-name table, a symbol table with a local and two global symbols.
 * PR 18's fifth review: `reloc_overlap` (relocation tables overlapping in
   the file are refused before they are decoded).
 * Lane D, dynamically linked executables (`dynF`): `dyn_ok`, `dyn_lazy`
-  (eager binding required), `dyn_interp`, `dyn_tables` (the dynamic
+  (eager binding required), `dyn_interp`, `dyn_interp_loader` (the
+  loader is the mode's: glibc's or musl's interpreter, each refusing the
+  other's), `dyn_musl_versions` (version tables refused under musl's
+  loader), `dyn_tables` (the dynamic
   section's tables are the reader's), `dyn_relocs`, `plt_symbols` and
   `plt_got` (the PLT entries as the library's functions, the GOT's lazy
   stubs), `dyn_meta`, and `dyn_problems` (`ImageCheck.dynamicProblems`).
