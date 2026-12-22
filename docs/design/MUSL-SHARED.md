@@ -70,11 +70,13 @@ into `LIBCC` `-lgcc -lgcc_eh`. No version script is used.
 objects (`environ`, `stdin`, `optind`, `tzname`, `__stack_chk_guard`
 and others) and the eight allocation functions (`malloc`, `calloc`,
 `realloc`, `free`, `memalign`, `posix_memalign`, `aligned_alloc`,
-`malloc_usable_size`). It is not every exported object: `in6addr_any`,
-`in6addr_loopback`, `_ns_flagdata` and `_dl_debug_addr` are defined
-dynamic objects that the list does not name, so the library's
-references to them are bound inside it. The inventory (MUSL-SH-2)
-reports the exported objects and the listed names separately.
+`malloc_usable_size`). It is not every exported object: seven defined
+dynamic objects are not listed, `in6addr_any`, `in6addr_loopback`,
+`_ns_flagdata`, `_dl_debug_addr` and `__optpos`, and the alias spellings
+`_environ` and `___environ` of the listed `__environ`, so the library's
+references to them are bound inside it. The inventory
+(`scripts/musl_shared_inventory.py`, MUSL-SH-2) reports the exported
+objects and the listed names separately.
 `configure`'s comment (`:610–614`) gives the reason for the list:
 public data must stay interposable for copy relocations, everything
 else is bound at link time, and the list is used rather than
@@ -1107,6 +1109,17 @@ several PRs).
    outputs, the launch mode, the working directory, the search paths
    and the link-map command), with a stock control, so that the checks
    of 5.1 and I11 to I14 can cite it. Depends on MUSL-3's manifest.
+   Its first part, `scripts/musl_shared_inventory.py`, reports the
+   image and the loader's boundary and makes the pre-handoff binding
+   check of the PIE ruling (2026-12-22): the functions the loader's
+   objects reach before the program's entry (153 in the stock build) may
+   use no slot of a listed function, whose binding changes between the
+   loader's first relocation of `libc.so` and its last when an earlier
+   image defines it. The stock build has none; it has data slots of the
+   listed `__environ` (the loader's own store in `__dls3`, and
+   `getenv`'s read), whose binding stays the same unless the executable
+   defines the object, which the executable's check refuses. The
+   reference runs' data and the stage-wise writes are its second part.
 3. **MUSL-SH-3 (M, TRUSTED): musl's loader facts** (T-L1) and the
    interpreter path (I11) in `Elf.lean`, with the run harness's
    content-hash and launch-mode checks. Goes to Kim.
