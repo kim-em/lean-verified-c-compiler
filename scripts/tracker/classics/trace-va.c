@@ -34,10 +34,17 @@ static unsigned checksum(const unsigned char *p, unsigned long n) {
 }
 
 int main(void) {
+#ifdef TRACE_VA_REPEAT
+  /* bench/run.py's bench-sized build: TRACE_VA_REPEAT repetitions. */
+  for (long rep = 0; rep < TRACE_VA_REPEAT; rep++) {
+#endif
   static const unsigned char msg[] = "variadic";
   unsigned s = checksum(msg, sizeof msg - 1);
   trace("%d %d %d %d %d %d %d %f %f\n", 1, 2, 3, 4, 5, 6, 7, 0.5, 1.5);
   trace("done");
   printf("checksum %u, %d trace calls\n", s, traced);
+#ifdef TRACE_VA_REPEAT
+  }
+#endif
   return 0;
 }

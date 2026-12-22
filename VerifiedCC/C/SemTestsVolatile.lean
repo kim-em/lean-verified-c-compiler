@@ -387,7 +387,17 @@ theorem vol_ptr_load_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep L
   | load _ hacc hl _ hr hv =>
     cases hacc
     cases hl with
-    | wide hw => cases hw
+    | wide _ _ _ hpk =>
+      -- No byte of `memP` is indeterminate, so there is nothing to pick.
+      cases hpk with
+      | mk hb _ _ hex =>
+        obtain ⟨i, -, hu⟩ := hex
+        simp only [memP] at hb
+        split at hb
+        · cases hb; simp [blkP] at hu
+        · split at hb
+          · cases hb; simp [blkX, zeros] at hu
+          · cases hb
     | other _ hl => exact private_volAbi (private_reveal (private_load_ptr memP_private hl) hr) hv
 
 def pstore : RExpr := .op (.assign (lv vptrTy) (rv ptrTy)) ptrTy [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 1 0 .whole)) []]

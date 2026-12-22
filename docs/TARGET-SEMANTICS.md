@@ -689,7 +689,14 @@ intercepts it. Well-formedness enforces it (`notOpaque`, PR 10's first
 review): a foreign piece holding anything but labels and empty
 `byteArray`s does not link, so no foreign instruction, which the
 linked-image check never compares with the image, can be fetched
-(`foreign_instr`).
+(`foreign_instr`). Since a foreign piece holds no reference, a foreign
+component's `mentions` and `refs` are empty; metadata on the non-local
+names its objects name and do not define is kept apart, in
+`Component.extSyms` (default `[]`), filled by the rule of the reader that
+built the component (docs/TRUST.md, *A foreign component's external
+names*). No step reads it, and no current correctness statement uses a
+foreign component's value: it is for the planned joint statement of an
+executable with `libc.so`.
 
 **One base per section** (lane E6). `Obj.component o bases` places the
 `i`-th section of a compiled unit at `bases[i]` and drops the sections
@@ -735,10 +742,19 @@ every name a unit mentions counts, its own weak functions included,
 since a foreign definition may win: PR 18's third review); no
 object one of our units may modify (`Component.writable`: those it
 defines or declares that are not read-only, `Obj.writable`) overlaps the
-`.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
+`.rodata` range of a loaded object (`readOnlyObject`, lane E6;
+`Linked.readOnlyObjects`): a store the source permits to
 a non-`const` object (C17 6.7.3p7 (N1570's p6); a declaration and its definition have
 one type, 6.2.7p2) must not fault, so a link where such an object's
-extent meets the hull fails (`link`'s `.rodata` check; this check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
+extent meets such a range fails (`link`'s `.rodata` check; this check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
+The ranges are those `Linked.toImage` maps read-only, one for each
+loaded object with `.rodata` pieces (`Linked.hulls .rodata`), not one
+hull over all the pieces: when the executable and a library mapped above
+it both have `.rodata`, the executable's `.data` lies between the two
+ranges, and the objects our units may modify there pass this check
+(B(iv)a). A link of one object, every link of today's components, is
+checked against its one `.rodata` hull, if it has `.rodata`
+(`Proof.Emit.readOnlyObjects_of_const`).
 A `PT_GNU_RELRO` range alone leaves an otherwise successful link
 successful: a candidate range meeting a byte of the resolved, nonempty
 extent of such a declaration is dropped (`Linked.relroKept`,
@@ -747,8 +763,9 @@ the file (`Problem.relroDropped`). A `const`
 declaration is no entry (lowering marks it read-only, Integration A), so
 it links against foreign `.rodata`. Tests: `Target/LinkTests.lean`
 (`writable_outside_rodata`, `writable_in_rodata_rejected`,
-`writable_foreign_rodata_rejected`, `writable_foreign_unchecked`);
-mutation `link-e6-readonly-object`. The result is a `Linked` program: the
+`writable_foreign_rodata_rejected`, `writable_foreign_unchecked`,
+`two_object_writable_links`, `two_object_own_rodata_rejected`);
+mutations `link-e6-readonly-object` and `link-roobj-one-hull`. The result is a `Linked` program: the
 pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).
@@ -916,7 +933,12 @@ it grants no execute, and each after being read as any section
 pieces placed at their anchor labels' addresses in the symbol table, every
 other part of an allocated section an opaque foreign piece labelled with
 the image's global and weak symbols in it, the declared foreign functions'
-arities, linked by `link` (well formed: no relocation modifier, an arity
+arities, and as its external names (`Component.extSyms`, whose value
+for this merged component no correctness statement uses, now or in the
+planned joint statement with `libc.so`; docs/TRUST.md, *A foreign
+component's external names*) the non-local
+symbols the image's retained relocations of allocated sections name
+outside our pieces, less its own definitions, linked by `link` (well formed: no relocation modifier, an arity
 for every foreign function our units refer to); plus every retained
 relocation in our pieces a static kind, and every one of our instructions
 read back from the image by the asm library's decoder and by `objdump`

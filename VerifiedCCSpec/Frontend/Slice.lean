@@ -3786,22 +3786,45 @@ def checkNoreturn (p : Program) (f : FunctionDecl) : Result :=
       s!"{what} is _Noreturn and its symbol '{f.symbol}' is not its C name or is shared with another C name (__asm__), outside the slice"
   else ok
 
+/-- **A declaration without a prototype** the slice takes for a function
+the unit does not define (`T f();`, C17 6.7.6.3p14): no parameter list
+and not variadic, of a result type the slice takes (`checkFunType`) that
+is an integer or real floating type, or `void`. `unprotoCallOk` asks
+its calls to be direct and to pass no argument, so the call is lowered
+at `T (void)`, the signature of its call type (`callType`). For such a
+call, C17 6.5.2.2p6 asks the definition, in another unit or the
+environment, to have no parameter and no ellipsis (a prototype ending
+in one makes it undefined), and p9 asks its type to be compatible with
+the call's; C checks both (`C.CallStep.internal`'s `C.ArgsOK` and
+`Linked.CompatTy`, `C.ExtTypeOK`). No exception of 6.5.2.2p6 applies to
+a call with no argument. The result names no structure or union, so no
+call reads one through another unit's tables (docs/C-SEMANTICS.md, *The
+home of an external definition is a unit of the program*). An evaluated
+expression that keeps the function's address, as a pointer to its type
+without a prototype, is refused by the pointer-type checks
+(`slice.type`, tests/intake/reject/unproto-addr.c). -/
+def unprotoDeclOk (t : FunType) : Bool :=
+  t.params.isEmpty && !t.variadic &&
+    match t.ret.ty with
+    | .void | .int _ | .float _ => true
+    | _ => false
+
 def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
   checkFunType f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
-  -- A function without a prototype (C17 6.7.6.3p14, 6.9.1p7): only one
-  -- the unit defines, of any linkage. The unit's own calls without a
-  -- prototype are checked against the definition (`checkUnprotoCall`);
-  -- another unit calls an external one through a prototype, which C
-  -- checks against the definition's parameters (`C.ArgsOK`) and the
-  -- link check against its promoted parameter types
-  -- (`Linked.WF.knrProto`, C17 6.7.6.3p15). One the unit only declares
-  -- needs the prototype the slice lowers its calls by: its definition,
-  -- in another unit or the environment (an external one), is not
-  -- checked here.
-  (if f.type.prototyped || f.body.isSome then ok else
+  -- A function without a prototype (C17 6.7.6.3p14, 6.9.1p7): one the
+  -- unit defines, of any linkage, or one it only declares
+  -- (`unprotoDeclOk`). The unit's own calls without a prototype are
+  -- checked against the definition, or, for a declaration, asked to pass
+  -- no argument (`checkUnprotoCall`). Another unit calls an external
+  -- definition through a prototype, which C checks against the
+  -- definition's parameters (`C.ArgsOK`) and the link check against its
+  -- promoted parameter types (`Linked.WF.knrProto`, C17 6.7.6.3p15), or
+  -- with no argument through its own `T f();`, which C checks by
+  -- `C.ArgsOK` too.
+  (if f.type.prototyped || f.body.isSome || unprotoDeclOk f.type then ok else
     reject "slice.function" f.loc
-      s!"function '{f.name}' has no prototype; the slice needs prototypes, except for functions the unit defines") ++
+      s!"function '{f.name}' has no prototype; the slice needs prototypes, except for functions the unit defines and declarations of a function with an integer, floating or void result, called with no arguments") ++
   -- A variadic definition is in the slice (varargs-defs PR 1a): its
   -- named parameters are bound as a non-variadic definition's, and its
   -- variadic arguments laid out as `C.CallStep.internalVa` lays them out;
@@ -4250,12 +4273,19 @@ prototyped, or of a function whose type is not (a K&R definition, or
 `T f() { ... }`). The two are different conditions: a call through a
 prototype, `int (*)(int)` pointing to `int f(x) int x;`, converts its
 arguments by the prototype (6.5.2.2p7) and must be compatible with the
-definition (p9); the slice refuses that indirect call. Such a call must be direct, of a
+definition (p9); this check refuses it when the caller's unit has the
+unprototyped declaration or pointer type (a caller whose unit declares
+`int f(int);` may call another unit's `int f(x) int x;` through a
+pointer, `call_sig_old`). A call without a prototype must be direct:
+of a function the unit only declares, without a prototype
+(`unprotoDeclOk`, which `checkFunction` asks of such a declaration),
+passing no argument, through a type without one, lowered at `T
+(void)`; or of a
 function the unit defines without a prototype (`fs`, its functions,
 whose merged type `d.type` is not prototyped; the slice keeps an
-unprototyped function to a definition of the unit, of any linkage,
-`checkFunction`; a call through `int f();` of a later `int f(int x)
-{ ... }`, which C17 defines, is refused, a slice restriction), and the
+unprototyped definition, of any linkage, `checkFunction`; a call `f(1)`
+through `int f();` of a later `int f(int x) { ... }`, which C17 defines,
+is refused, a slice restriction), and the
 type it passes its arguments as (`callType`: for a type without a
 prototype, the arguments' types, which the frontend has given the
 default argument promotions) must be compatible (`C.funCompat`) with the
@@ -4294,7 +4324,7 @@ def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : 
       (fty.prototyped || fty.params.isEmpty) && !d.type.prototyped && C.funCompat d.type fty &&
       match d.body with
       | some b => C.funCompat (defType d b) (callType fty args)
-      | none => false
+      | none => !fty.prototyped && args.isEmpty
     | none => fty.prototyped
   | _ => fty.prototyped
 
@@ -4308,7 +4338,7 @@ def unprotoIndirectMsg : String :=
 
 /-- The general refusal of `checkUnprotoCall`. -/
 def unprotoMsg : String :=
-  "a call without a prototype (of a function declared without one, or through a type without one) that is not a direct call of a definition of the unit whose parameters its arguments match in number and type is outside the slice"
+  "a call without a prototype (of a function declared without one, or through a type without one) is outside the slice unless it is a direct call, by the function's own C name, either of a definition of the unit whose parameters its arguments match in number and type, or with no arguments of a function the unit only declares"
 
 /-- The refusal of a call without a prototype that `unprotoCallOk`
 does not take, naming the merged-prototype restriction when that is the
@@ -4322,7 +4352,7 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
         | some d =>
           if d.type.prototyped && !fty.prototyped then
             let knr := match d.body with | some b => b.knr | none => false
-            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to definitions of the unit without one; to bring the call in, declare a prototype compatible with the definition before the call, under which each argument converts to its parameter's type as by assignment (C17 6.5.2.2p2 and p7), so an argument C17 6.5.2.2p6 admits only by an exception needs a cast where that assignment is not allowed (a 'char *' for an 'unsigned char *'; an 'int' for an 'unsigned int', or a 'char *' for a 'void *', converts implicitly)" ++
+            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to definitions of the unit without one, and calls with no arguments through a declaration without one of a function the unit does not define, the merged type having none; to bring the call in, declare a prototype compatible with the definition before the call, under which each argument converts to its parameter's type as by assignment (C17 6.5.2.2p2 and p7), so an argument C17 6.5.2.2p6 admits only by an exception needs a cast where that assignment is not allowed (a 'char *' for an 'unsigned char *'; an 'int' for an 'unsigned int', or a 'char *' for a 'void *', converts implicitly)" ++
               (if knr then ", and write the K&R definition in prototype form too, its parameters at their promoted types and each converted to its declared type in the body, as on entry (C17 6.9.1p10; the slice refuses a K&R definition of a function with a prototype)" else "")
           else unprotoMsg
         | none => unprotoMsg
