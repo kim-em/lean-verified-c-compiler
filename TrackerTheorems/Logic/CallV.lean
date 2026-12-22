@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Logic.Call1
 import TrackerTheorems.Logic.OutCall
+import TrackerTheorems.Logic.Internal
 
 /-!
 # A call of the environment with one argument of any value
@@ -168,5 +169,120 @@ theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
   rcases s with ⟨s, lg⟩
   simp only at hs1 hlog; subst hs1; subst hlog
   simpa using hk sp h t' knr m₁ abis m₂ hx hta hxc hpr
+
+/-! ### Several pure arguments -/
+
+section
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef} {t : QualType}
+  {lv : SrcPos} {pT : QualType} {lf : SrcPos} {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
+  {bf : BlockId} {vs : List Val} {kas : List RExpr} {c : ExprCont} {kk : Cont} {stk : List Frame}
+
+/-- `step_readyN` with the preconditions proved (`PreOK`). -/
+theorem step_readyNP (hpre : PreOK L E log (readyN r t lv pT lf es fty gen ty bf kas) a m) (hc : NotAsm c)
+    (hav : ArgVals kas vs)
+    (hcs : ∃ l s, CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m l s)
+    {l : Option Event} {s : State} (hs : Step L E log (.expr (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m) l s) :
+    CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m l s := by
+  have hx := readyN_redexes (L := L) (a := a) (m := m) (r := r) (t := t) (lv := lv) (pT := pT) (lf := lf) (es := es)
+    (fty := fty) (gen := gen) (ty := ty) (bf := bf) hav
+  rcases step_callsP hpre hx.plug hx.plugRet (not_exprConflict_of_reads (readyN_reads hav)) rfl hc
+      (fun _ _ _ _ _ _ _ _ _ _ _ => hcs) hs with ⟨-, r₀, x, r', m', hp, hi, hr, -⟩ | h
+  · rcases readyN_plug hav hp with ⟨rfl, -⟩ | ⟨w, fp, rfl⟩
+    · exact absurd rfl (hi.notCall _ _ _ _ _ _)
+    · cases hr
+  · exact h
+
+theorem step_of_readyNP (hav : ArgVals kas vs) {l : Option Event} {s : State}
+    (hcs : CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m l s) :
+    Step L E log (.expr (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m) l s :=
+  .call (not_exprConflict_of_reads (readyN_reads hav)) hcs (readyN_rmwOpen hav)
+
+/-- **A call of a function of the environment, ready with pure
+arguments**: its call steps are `CallStep.external`'s. -/
+theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
+    (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.kind = .function none sym)
+    {l : Option Event} {s : State} (hs : CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m l s) :
+    ∃ sp h t' knr m₁ abis m₂ e', l = some (.extCall sym abis sp) ∧
+      Plug (readyN r t lv pT lf es fty gen ty bf kas) (.op (.call (decayE r t lv pT lf) es fty gen) ty
+        (.val (.ptr (.blk bf 0)) [] :: kas)) (.hole ([] :: (C.valsOf kas).elim [] (·.2)).flatten) e' ∧
+      ExtCallOK L E m a.unit sym fty (es.toList.map (·.ty.ty)) vs h t' knr ∧
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((es.toList.map (·.ty.ty)).zip vs) m₁ abis ∧
+      m₁.ExposeClosure vs m₂ ∧
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView ∧
+      s = .wait (.pending sym abis [] fty.ret e' c kk a :: stk) (m₂.bindExt sym h t' knr).pushView := by
+  obtain ⟨blk, hb, hkd⟩ := hblk
+  obtain ⟨fps, hvk, -⟩ := hav.valsOf
+  cases hs with
+  | internal hp hv _ hn hb' _ hk =>
+    rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
+    simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+  | internalVol hp hv _ hn hb' _ hk =>
+    rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
+    simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+  | internalVa hp hv _ hn hb' _ hk =>
+    rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
+    simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+  | external hp hv _ hn hb' _ hk hx _ _ hpre hta _ hxc =>
+    rcases readyN_plug hav hp with ⟨he, rfl⟩ | ⟨w, fp, he⟩
+    · cases he
+      simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
+      simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+      exact ⟨_, _, _, _, _, _, _, _, rfl, by simpa [hvk] using hp, hx, hta, hxc, hpre, rfl⟩
+    · cases he
+
+end
+
+/-- **A call of a function of the environment, ready with pure
+arguments** (as `reach_readyV`): with its preconditions and a first
+outcome of the call, every execution makes the call and reaches the
+wait the continuation gives for every outcome, the call the whole of
+its operand (the hole). -/
+theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef}
+    {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
+    {ty : QualType} {bf : BlockId} {vs : List Val} {kas : List RExpr} {c : ExprCont} {kk : Cont} {stk : List Frame}
+    {sym : String} {P : List Event → Prop} {W Q : State × List Event → Prop}
+    (hc : NotAsm c) (hav : ArgVals kas vs)
+    (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none sym)
+    (hna : noAbiTy L.target fty.ret.ty = false)
+    (hpre : PreOK L E log (readyN r t lv pT lf es fty gen ty bf kas) a m)
+    (hex : ∃ h t' knr m₁ abis m₂, ExtCallOK L E m a.unit sym fty (es.toList.map (·.ty.ty)) vs h t' knr ∧
+      ¬ VarAggs t'.params.length (es.toList.map (·.ty.ty)) ∧
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((es.toList.map (·.ty.ty)).zip vs) m₁ abis ∧
+      abis.length = vs.length ∧ m₁.ExposeClosure vs m₂ ∧
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView)
+    (hP : P log)
+    (hk : ∀ sp h t' knr m₁ abis m₂ e', ExtCallOK L E m a.unit sym fty (es.toList.map (·.ty.ty)) vs h t' knr →
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((es.toList.map (·.ty.ty)).zip vs) m₁ abis →
+      m₁.ExposeClosure vs m₂ →
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →
+      (∃ fp, e' = .hole fp) →
+      Reach (openLTS L E) (fun c => P c.2) W Q
+        (.wait (.pending sym abis [] fty.ret e' c kk a :: stk) (m₂.bindExt sym h t' knr).pushView,
+          log ++ [.extCall sym abis sp])) :
+    Reach (openLTS L E) (fun c => P c.2) W Q (.expr (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m, log) := by
+  obtain ⟨blk, hb, hal, hkd⟩ := hblk
+  obtain ⟨h₀, t₀, knr₀, m₁₀, abis₀, m₂₀, hx₀, hva₀, hta₀, hlen₀, hxc₀, hpre₀⟩ := hex
+  obtain ⟨fps, hvk, hrd⟩ := hav.valsOf
+  have hcs : CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m
+      (some (.extCall sym abis₀ 0))
+      (.wait (.pending sym abis₀ [] fty.ret (.hole ([] :: fps).flatten) c kk a :: stk)
+        (m₂₀.bindExt sym h₀ t₀ knr₀).pushView) :=
+    .external (p := .blk bf 0) (vs := vs) (fps := [] :: fps) .here (by simp [valsOf, hvk]) (noConflict_reads (by simpa [reads_nil] using hrd))
+      (by simp [Mem.norm]) hb hal hkd hx₀ hna hva₀ hpre₀ hta₀ hlen₀ hxc₀ (sp := 0)
+  refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
+    (by simp [openLTS]) ⟨_, (_, _), step_of_readyNP hav hcs, rfl⟩ fun l s hs => ?_
+  obtain ⟨hs, hlog⟩ := hs
+  obtain ⟨sp, h, t', knr, m₁, abis, m₂, e', rfl, hpl, hx, hta, hxc, hpr, hs1⟩ :=
+    callStep_readyN hav ⟨blk, hb, hkd⟩ (step_readyNP hpre hc hav ⟨_, _, hcs⟩ hs)
+  rcases s with ⟨s, lg⟩
+  simp only at hs1 hlog; subst hs1; subst hlog
+  have he' : ∃ fp, e' = .hole fp := by
+    rcases readyN_plug hav hpl with ⟨-, rfl⟩ | ⟨w, fp, he⟩
+    · exact ⟨_, rfl⟩
+    · cases he
+  simpa using hk sp h t' knr m₁ abis m₂ e' hx hta hxc hpr he'
 
 end VerifiedCC.Logic
