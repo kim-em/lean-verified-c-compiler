@@ -3035,10 +3035,10 @@ def vaDecay (e : Ast.Expr) : Ast.Expr :=
     .rvalue default
 
 def vaEndOf (e : Ast.Expr) : RExpr :=
-  .op (.builtin .vaEnd ⟨[e]⟩ "" false) (.mk .void {} none) [.val (.ptr (.blk 0 0)) []]
+  .op (.builtin .vaEnd ⟨[e]⟩ "" false) (.mk .void {} none) [.val (.ptr (.blk 0 0 .whole)) []]
 
 theorem va_union_vol_va_list_member :
-    vaAccessed (vaEndOf (vaDecay uvaV)) = [(.blk 0 0, some (vaDecay uvaV))] ∧
+    vaAccessed (vaEndOf (vaDecay uvaV)) = [(.blk 0 0 .whole, some (vaDecay uvaV))] ∧
       ¬ VolTouch XU ((some (vaDecay uvaV)).bind addrObj) (uB 32 uvaQT) 0 vaListSize (fun _ => 255) ∧
       VolTouch XU ((some (vaDecay svlV)).bind addrObj) (uB 32 svlQT) 0 vaListSize (fun _ => 255) := by
   refine ⟨rfl, fun h => ?_,
