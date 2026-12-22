@@ -290,6 +290,10 @@ theorem linked_wf : (linked o).WF where
     have : (staticDef name).common = false := by rcases hn with rfl | rfl <;> rfl
     rw [this] at hc; cases hc
   noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
+  flexLevel := by
+    intro u hu u' hu'
+    simp only [linked_units, List.length_singleton, Nat.lt_one_iff] at hu hu'
+    subst hu hu'; rfl
 
 /-- **The world `{}` fits the link**: `putchar` only, no `stdin`, the
 startup class (`Top.startupCheck`, decided on the link of the unit with

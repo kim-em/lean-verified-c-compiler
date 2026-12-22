@@ -204,7 +204,7 @@ theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List S
   cases hr : Rewritten names g
   · rw [rewriteCommon_of_not hr]
     unfold Lower.global
-    cases hv : (if C.hasVolatile g.type then none else some ()) with
+    cases hv : (if C.hasVolatile g.type && !volScopeB constCoverFuel g.type then none else some ()) with
     | none => simp [Lower.liftOpt, bind, Except.bind, Except.map]
     | some _ =>
       cases hs : C.objSize T cs g.type.ty with
@@ -223,7 +223,7 @@ theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List S
     have hcd := (Bool.and_eq_true_iff.mp hr).1
     have hn := (Bool.and_eq_true_iff.mp hr).2
     unfold Lower.global
-    cases hv : (if C.hasVolatile g.type then none else some ()) with
+    cases hv : (if C.hasVolatile g.type && !volScopeB constCoverFuel g.type then none else some ()) with
     | none => simp [Lower.liftOpt, bind, Except.bind, Except.map]
     | some _ =>
       cases hs : C.objSize T cs g.type.ty with
