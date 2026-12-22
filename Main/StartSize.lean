@@ -212,6 +212,24 @@ theorem nodup_of_lower {P : Ast.Program} {U : Lc.Unit} (h : lower P = .ok U) :
     (P.globals.toList.map (·.symbol)).Nodup :=
   Proof.Lower.globals_nodup_of_lowerKAt (fl := true) (k := []) h
 
+/-- A string literal of `srcAt` is one of its unit's: the rewrites change
+only globals. -/
+theorem strs_mem_at {x : Nat × StringData} (hx : x ∈ (srcAt .x86_64_linux units foreign).strs) :
+    ∃ P, (units.map (·.2))[x.1]? = some P ∧ x.2 ∈ P.strings.toList := by
+  obtain ⟨P', hP', hd⟩ := Proof.Lower.strs_mem hx
+  rw [(Proof.Iface.linkRw_srcAt units foreign).get] at hP'
+  obtain ⟨P, hP, rfl⟩ := Option.map_eq_some_iff.1 hP'
+  exact ⟨P, hP, hd⟩
+
+/-- `lit_symsOf` at `srcAt`. -/
+theorem lit_symsOf_at (hl : (units.map (·.2)).mapM lower = .ok lcs) {x : Nat × StringData}
+    (hx : x ∈ (srcAt .x86_64_linux units foreign).strs) :
+    ((⟨some x.1, x.2.symbol⟩ : C.Sym), x.2.units.size * C.unitSize Target.x86_64_linux x.2.elem) ∈
+      Bridge.symsOf (middles os lcs) := by
+  obtain ⟨P, hP, hd⟩ := strs_mem_at hx
+  obtain ⟨U, hU, -, hy⟩ := lit_global hl hP hd
+  exact Bridge.global_mem_symsOf (gs := middles os lcs) (gs_get hU) ((middleAt_globals _ U).symm ▸ hy)
+
 /-- **Where a symbol of `srcAt` comes from**: a kept object (`kept_at`),
 or a defined or used function, of some unit. -/
 theorem sym_source_at (hl : (units.map (·.2)).mapM lower = .ok lcs) {s : C.Sym}
