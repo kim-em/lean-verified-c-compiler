@@ -528,7 +528,7 @@ def unitAI : Program where
   globals := #[gAI]
   functions := #[]
 
-/-- **An array of unknown length of sized elements is a declared type of
+/-- **An array of unknown length of elements of positive size is a declared type of
 the semantics** (`DeclTypeOK`, `incElemSize`; C17 6.7.6.2p4, #1207): its
 extent is its definition's (`InitBlock.objUnit`). -/
 theorem extern_array_declType : DeclTypeOK T #[] gAI.type.ty := by

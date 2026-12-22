@@ -1437,7 +1437,8 @@ def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileE
   -- A declaration of an array of unknown length (a non-defining `int a[];`,
   -- `C.incElemSize`, #1207) has size 0 here: its extent is its
   -- definition's, in another unit, whose global carries it (the layout's
-  -- symbol extents keep only positive sizes, `Bridge.unitSymSizes`).
+  -- symbol extents keep only entries with an initializer or a positive
+  -- size, `Bridge.unitSymSizes`).
   let size ← liftOpt s!"the global '{g.name}' has a type of no size"
     ((C.objSize T cs g.type.ty).or
       (if g.status == .declaration && (C.incElemSize T cs g.type.ty).isSome then some 0 else none))

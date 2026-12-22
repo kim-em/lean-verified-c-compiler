@@ -442,8 +442,8 @@ size (`incElemSize`: non-defining `int a[];`, `int m[][3];`, C17
 no complete declaration of it (C17 6.2.7p4); the object's extent is that of the definition the link resolves
 it to (`InitBlock.objUnit`, whose size is the definition's; the
 definition's type is complete, `Linked.WF.defTypes`), and its elements
-divide it (`Linked.WF.elemDiv`). An object no unit defines still needs
-a sized declaration (`Linked.WF.envSized`, issue #1207): nothing ties
+divide it (`Linked.WF.elemDiv`). An object no unit defines needs a size
+in each of its used declarations (`Linked.WF.envSized`, issue #1207): nothing ties
 the size of the environment's block of an object no declaration sizes
 to its foreign definition yet (#1107). -/
 def DeclTypeOK (T : Target) (cs : Array Composite) (t : CType) : Prop :=
@@ -610,9 +610,10 @@ structure Linked.WF (L : Linked) : Prop where
     (objSize L.target (L.comps d.1) d.2.type.ty).isSome
   /-- A used declaration of an array of unknown length has no volatile
   part (`hasVolatile`): a non-defining `volatile uint32_t regs[];` is refused (a
-  model restriction, issue #1207: the volatile bytes of such an object,
-  and the boundary's volatile ranges, are not yet taken from its
-  definition's extent). -/
+  model restriction, issue #1207: the boundary's volatile ranges,
+  `Open.volsOf`, are sized by each used declaration's own type, which
+  gives such a declaration no size; sizing them by the definition's
+  extent is PR 3). -/
   volSized : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d →
     (incElemSize L.target (L.comps d.1) d.2.type.ty).isSome → hasVolatile d.2.type = false
   defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome

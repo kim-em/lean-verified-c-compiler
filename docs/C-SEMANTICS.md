@@ -2764,7 +2764,7 @@ is not an object type of the slice as an object's own type
 (`Slice.QualType.object?`; as a member, see above), nor is a pointer to
 an array of them a slice type (`Slice.QualType.elem?`).
 **Objects of incomplete array type** (#1207). A declaration of an array
-of unknown length whose elements have a size (`extern int a[];`,
+of unknown length whose elements have a positive size (`extern int a[];`,
 `extern int m[][3];`; `incElemSize`) is a declared type of the
 semantics (`DeclTypeOK`; `SemTestsR2.extern_array_declType`). Its type
 stays incomplete in the declaring unit (C17 6.2.5p22); the object is
@@ -2792,9 +2792,10 @@ restrictions remain, each a refusal, not a meaning:
   of the object, which gives the size;
 - a used one with a volatile part (`extern volatile int v[];`), also
   beside a definition (`Linked.WF.volSized`; the intake refuses volatile
-  objects too, milestone 4): a unit's volatile bytes
-  come from its own declarations' types, and taking such an array's
-  from its definition is #1207's PR 3;
+  objects too, milestone 4): the boundary's volatile ranges
+  (`Open.volsOf`) are sized by each used declaration's own type, which
+  gives such an array no size, and sizing them by its definition is
+  #1207's PR 3;
 - the address of the whole array (`&a`, of type `int (*)[]`), which
   the intake refuses (tests/intake/reject/extern-incomplete-array-addr.c,
   #1220); its decay (`a`, `a[i]`) is in the slice. The intake admits
@@ -11199,7 +11200,7 @@ symbol in the program (6.9p5), as `Linked.objDefs` counts them
 both; all declarations of a symbol have compatible types (6.2.7p2), with
 identical qualifiers for objects (6.7.3p10); objects are declared with a
 type of the slice, with a size or as an array of unknown length of
-elements with one that a C unit defines (*Objects of incomplete array
+elements of positive size that a C unit defines (*Objects of incomplete array
 type*), except a declaration its unit does
 not use (`Linked.DeclUsed`), which may have any type, `struct s;
 extern struct s g;` included (6.7.2.3p8), as long as it is compatible

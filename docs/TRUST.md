@@ -1988,8 +1988,8 @@ assumes of the other code in the process:
   range is its object's C size (`volRangesOf`): a used declaration of
   an array of unknown size with a volatile part (`extern volatile int
   v[];`) is refused, a model restriction (`C.Linked.WF.volSized`, #1207:
-  taking such an array's volatile bytes from its definition is that
-  issue's PR 3), so every volatile object the units define, or declare
+  sizing such an array's range by its definition is that issue's
+  PR 3), so every volatile object the units define, or declare
   and use, has one.
   (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
   guarantee for an unshared static volatile object was per address, not
@@ -2121,7 +2121,7 @@ assumes of the other code in the process:
   C unit defines has a size (`C.Linked.WF.envSized`, `C.DeclTypeOK`), so
   every such object our units declare and use is in `F.objs`, and its
   block's size (`C.InitBlock.objEnv`) is that size. A used `extern int
-  a[];` (an array of unknown size of sized elements, `C.incElemSize`) is
+  a[];` (an array of unknown size of elements of positive size, `C.incElemSize`) is
   admitted when one of our C units defines `a`: its block is the
   definition's (`C.InitBlock.objUnit`), of the definition's complete
   type (C17 6.7.6.2p4, 6.2.7p2; #1207). **The semantics has no object of
