@@ -11,7 +11,12 @@ and proved in `Main/Theorems.lean` for the compiler `Compile.compileObj`
 (`compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`,
 `compile_total_wt`; `scripts/main-proved.txt`). The hardening guarantees
 are milestone 11's, stated in `VerifiedCCSpec/Hardening.lean` and proved
-in `Main/Hardening.lean` (`compile_stackFrontier`, section 5). `TotalStatement` is the
+in `Main/Hardening.lean` (`compile_stackFrontier`, section 5). The image
+guarantee of a function specification (#240, *The image guarantee of a
+function specification* below) is stated in
+`VerifiedCCSpec/ImageGuarantee.lean` (`ToImageStatement`,
+`ToImageFromStatement`), not yet proved, and listed in
+`scripts/main-unproved.txt` until it is. `TotalStatement` is the
 totality schema, a property of a compiler over an acceptance predicate
 `Accepted`, not a claim for every `Accepted` (`fun _ => True` would take
 in the units outside the slice the compiler refuses): it is listed in
@@ -45,8 +50,9 @@ predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 `Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
 `ObjSection`, `Object.component`, and `Object.Models`, which relates an
 object's model to its asm program; `Compile/Error.lean`: `Opts`,
-`CompileError`) and the statements (`Correctness.lean`, and
-`Hardening.lean` for the hardening guarantees). The library
+`CompileError`) and the statements (`Correctness.lean`,
+`Hardening.lean` for the hardening guarantees, and `ImageGuarantee.lean`
+for the image guarantee). The library
 also owns definitions no main statement mentions. One of them is the
 classification of a frozen unit's system files
 (`Frontend/SystemFiles.lean`: `SystemFiles.systemFiles`, `isSystem`, and
@@ -4670,6 +4676,53 @@ relocations against `.text`. These unwind tables are
   `-fexceptions` (carried out), and `-fno-unwind-tables` with
   `-fno-asynchronous-unwind-tables`, under which the tables are emitted
   all the same (docs/DRIVER.md).
+
+### The image guarantee of a function specification (#240)
+
+`VerifiedCCSpec/ImageGuarantee.lean` states what a proof `C.CImplements`
+(or `C.CImplementsFrom`) of a C function, about the units in the C
+semantics, gives for the linked, loaded image: `ImageGuarantee`, under the
+premises of `ToImageStatement` (or `ToImageFromStatement`). The
+statement is trusted, as `Correctness.lean`'s are; it leaves
+`Correctness.lean` unchanged. Of its premises, the link premises are the
+safe-program corollary's (above), and the following are the consumer's
+obligations, which nothing in the compiler or its checks establishes:
+
+- **The proofs and the environment's admission.** The specifications'
+  proofs, that static initialisers are defined under the image's
+  placement, and that the environment calls in only as the
+  specifications allow: every call in its contract permits names a
+  symbol whose specification's precondition and scalar admission
+  condition hold there, and every call in from the top level names a
+  symbol with a specification (`Admits`). The invariant-relative form
+  also asks that the environment keeps the invariant between the units'
+  yields and their next entry (`EnvKeeps`).
+- **The environment never takes the placement fallback** (`NoEnvPlaceUB`).
+  When a response the environment's contract permits has operations that
+  cannot be placed in memory (for example, a read that would reveal a
+  block at an address no consistent placement allows), the C semantics
+  makes that step undefined behaviour (`C.Step.envPlaceUB`; restriction
+  1 (b), docs/C-SEMANTICS.md). A function specification excuses it, as
+  the environment's fault, but the safe-program corollary does not. So
+  the consumer must show that no execution of the source, from a start
+  that matches the image, reaches such a response. In plain words: the
+  environment only does things that fit in memory alongside the
+  program's own objects.
+- **Nothing is claimed about the environment's activity after its last
+  return** (restriction 10, docs/C-SEMANTICS.md; *What the traces
+  cover*, `Correctness.lean`). A trace event records the environment's
+  memory operations only when it next calls in, exits or aborts. What
+  the environment reads or writes after the units last return to it,
+  with no later call in, `exit` or `abort`, appears in no trace, and the
+  guarantee says nothing about it. In plain words: a consumer that relies
+  on what foreign code does with shared memory after the final return
+  must establish it separately, outside this guarantee.
+
+The guarantee itself (`ImageGuarantee`, its module documentation) says
+nothing once the environment has broken its contract (case (A)),
+including where a response is permitted in one outcome of its
+operations and forbidden in another; nor about a machine call in whose
+source entry names no symbol with a specification.
 
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 

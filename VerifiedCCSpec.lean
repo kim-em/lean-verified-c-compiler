@@ -60,6 +60,7 @@ import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Correctness
 import VerifiedCCSpec.Target.X64.StackFrontier
 import VerifiedCCSpec.Hardening
+import VerifiedCCSpec.ImageGuarantee
 
 /-!
 # The specification

@@ -263,6 +263,25 @@ has two parts:
 
 Machine-stack headroom is a separate condition (above).
 
+*Dated note, 22 Dec 2026 (#240, coordinator ruling on its design):*
+the call-local refinement theorem below and PR 3 are dropped. This
+changes the proof route, not the guarantee. `ImageGuarantee`
+(`VerifiedCCSpec/ImageGuarantee.lean`) is derived from the whole-image
+safe-program corollary (`compile_safe`), as the tracker theorems'
+machine corollaries are (`TrackerTheorems/Top/Full.lean`,
+`image_outcome`). The reason: `compile_safe` relates each machine
+behaviour to a source behaviour from one matching start, and that
+source execution passes through a waiting configuration just before
+the call in related to the machine's (or shows the environment's
+violation no later than it). `C.CImplements` holds at every
+configuration, so it applies at that witness's own entry, whatever its
+private state, and gives the entry, result and return memory of one
+source witness, as this section asks. Entry coverage follows from the
+same case split. The premises are as this section states them, with the
+placement-fallback premise (#240) and the invariant-relative form's
+preservation premise (`EnvKeeps`) explicit; docs/TRUST.md lists the
+consumer's obligations.
+
 **The call-local refinement theorem** is a new obligation (#240).
 `compile_safe` and `compile_refines` match whole-image behaviours from
 startup, not continuations from a particular call-entry pair, and two
@@ -869,9 +888,14 @@ for Kim's review.
    landed); statement only, after (or with) PR 1.
 3. **The call-local refinement theorem** (#240, part 1), with its
    continuation invariant, the entry-memory correspondence included,
-   established from `ImageStart`.
+   established from `ImageStart`. *Dropped, 22 Dec 2026* (the dated note
+   in section 4): `toImage` is derived from `compile_safe`.
 4. **`CImplements.toImage`** (#240), both forms; standard axioms and the
-   independent-kernel check.
+   independent-kernel check. Since 22 Dec 2026 in stages: the trusted
+   statements (`VerifiedCCSpec/ImageGuarantee.lean`, with non-vacuity
+   tests, `tests/lean/ImageGuaranteeTests.lean`), the C-level safety and
+   entry lemmas with the composition with `compile_safe`, then the
+   invariant-relative form.
 5. **The frozen-AST compile API** (#242): the library entry and
    `lean-cc` mode, emitting the same `vcc-ast-record` format as #290's
    interim CLI (a second producer, `"frozen-ast"`, which replaces the CLI
