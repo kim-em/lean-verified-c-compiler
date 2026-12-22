@@ -262,11 +262,11 @@ structure ExprFactsAt (fl : Bool) where
   resumesExt : ∀ ps us, ResumesExt (EM ps us)
   resumesInt : ∀ ps us, ResumesInt (EM ps us)
   /-- A full expression C starts matches its lowered code. -/
-  start : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {vo : Bool} {P X e c k code B a a' stk m mL}, ActRAt fl ps us P a a' →
+  start : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {P X e c k code B a a' stk m mL}, ActRAt fl ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → InvAt fl vo ps (.expr (.src e) c k a stk m) →
     StartAt fl (a'.ctx us) X e c k code B → MemEq m mL → (EM ps us).cur X (.src e) c k a m mL code B a'
   /-- **The expression-step theorem.** -/
-  step : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {vo : Bool} {E log i S K a' stk' m' e c k a stk m l t'},
+  step : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
     MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvAt fl vo ps (.expr e c k a stk m) →
     NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     ReachAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
@@ -275,11 +275,11 @@ structure ExprFactsAt (fl : Bool) where
   any, is `StOK` (`CodeOK`: an `exit` leaves an enclosing construct, a
   `scope`'s slots are declared), for the target's progress
   (`rel_progress`). -/
-  codeOK : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
+  codeOK : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C, or the call is the
   continuation's and C hands off to the statements. -/
-  call : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {vo : Bool} {E log i dst f sig args K a' stk' m' e c k a stk m},
+  call : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MSAt (EM ps us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
     InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')

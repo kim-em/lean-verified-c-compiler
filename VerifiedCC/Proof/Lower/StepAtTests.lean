@@ -134,9 +134,10 @@ def many22Src : String :=
   | .ok p => some (let ids := (sourceRejectionsAt false p).map (·.id); !ids.isEmpty && ids.all (· == "slice.type"))
   | .error _ => none) = some true
 
-/-- **The setting at the flag lowers at the flag** (`SettingAt.lower`,
-`lowerAt true`). -/
-example {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true ps us) : ps.mapM (lowerAt true) = .ok us :=
+/-- **The setting at the flags lowers at the flags** (`SettingAt.lower`,
+`lowerAt true · vo`). -/
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true vo ps us) :
+    ps.mapM (lowerAt true · vo) = .ok us :=
   h.lower
 
 /-- **The start of `f`'s body is matched at the flag**: the lowered body,
