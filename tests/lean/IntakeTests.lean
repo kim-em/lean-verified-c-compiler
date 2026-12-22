@@ -4167,6 +4167,13 @@ theorem fnptr_twin_expr :
 -- A cast to a function type naming a block-scope twin (fncast-blockstruct.c),
 -- with other members too.
 #guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ((void (*)(struct S *))f)(&t); }" == some ["slice.fnptr-twin"]
+-- The same call in a GNU statement expression at statement position
+-- whose value is void, which `checkStmt` admits (`Stmt.voidStmtExpr?`),
+-- nested too, and a control without the call: the twin
+-- walk goes through its body's statements (`Slice.twinStmt`, #1383).
+#guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ({ if (1) ((void (*)(struct S *))f)(&t); }); }" == some ["slice.fnptr-twin"]
+#guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ({ if (1) ({ if (1) ((void (*)(struct S *))f)(&t); }); }); }" == some ["slice.fnptr-twin"]
+#guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ({ if (1) (void)t.b; }); }" == some []
 -- Untagged twins: the converted pointer's type, an object's type.
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int use(B *b) { return ((int (*)(B *))get)(b); }" == some ["slice.fnptr-twin"]
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int use(B *b) { int (*g)(B *) = 0; (void)g; return 0; }" == some ["slice.fnptr-twin", "slice.fnptr-twin", "slice.fnptr-twin"]
