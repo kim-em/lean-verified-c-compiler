@@ -55,17 +55,21 @@ abbrev linkOf (units : List Ast.Program) (os : List Compile.Opts) : C.Linked :=
 /-! ### The library calls -/
 
 /-- **An external call, at the state that makes it**: the call's unit
-`u`, the external function's name `sym`, the call's function type `fty`,
-the argument expressions' types (converted to the parameter types, or
-promoted for a call without a prototype), the argument values with
+`u` and activation `act`, the external function's name `sym`, the
+call's function type `fty`, the argument expressions `exprs`, their
+types (converted to the parameter types, or promoted for a call without
+a prototype and for the arguments past a prototype's `...`, C17
+6.5.2.2p6, p7), the argument values with
 their provenance, the units' memory as the call hands it to the library
 (after the arguments' exposure, `Mem.ExposeClosure`: the memory whose
 shared view the contract's precondition judges) and the trace before
 the call. -/
 structure CallSite where
   u : Nat
+  act : Act
   sym : String
   fty : Ast.FunType
+  exprs : List Ast.Expr
   argTys : List Ast.CType
   args : List Val
   mem : Mem
@@ -85,7 +89,7 @@ inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSit
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
       abis.length = vs.length → m₁.ExposeClosure vs m₂ →
-      ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, sym, fty, args.toList.map (·.ty.ty), vs, m₂, log⟩
+      ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, a, sym, fty, args.toList, args.toList.map (·.ty.ty), vs, m₂, log⟩
 
 /-! ### What the contracts cannot see (section 4.10) -/
 
@@ -100,16 +104,21 @@ def StrIn (m : Mem) (p : Ptr) (s : List (BitVec 8)) (b : BlockId) (blk : Block) 
     o + s.length < blk.size ∧ (∀ i (h : i < s.length), s[i] ≠ 0 ∧ Mem.intByte m (blk.contents (o + i)) = some s[i]) ∧
     Mem.intByte m (blk.contents (o + s.length)) = some 0
 
-/-- **The string a stdio call reads at `p` is no volatile object**: of
-the bytes a string found there occupies, its terminator included (an
-empty string's call still reads the null byte), none is volatile
-(`Block.VolBits`: the bytes of the range, since the semantics records no
-designated subobject of a string argument). An object the source
-semantics represents with no volatile ranges (an `EnvOp.alloc` block,
-an `EnvStatic` object with no linked symbol) is not volatile here, as
-for the builtins (docs/C-SEMANTICS.md, c17-60). -/
-def StrNonVol (m : Mem) (p : Ptr) : Prop :=
-  ∀ s b blk o, StrIn m p s b blk o → ¬ blk.VolBits o (s.length + 1) (fun _ => -1)
+/-- **The string a stdio call reads at `p`, passed as the argument
+expression `e`, is no volatile object**: the read of the bytes a string
+found there occupies, its terminator included (an empty string's call
+still reads the null byte), touches no object defined `volatile`, judged
+as the builtins judge their operands (`VolTouch` of the object the
+argument expression points to, `addrObj`, as `RedUB.volCopy` does for
+`memcpy`): by designation where the expression names the object, so
+that `(const char *)u.v` of the volatile member `v` of `union { volatile
+char v[2]; char s[2]; } u` is volatile though `s` covers its bytes, and
+by the bytes of the range otherwise (`Block.VolBits`). An object the
+source semantics represents with no volatile ranges (an `EnvOp.alloc`
+block, an `EnvStatic` object with no linked symbol) is not volatile
+here, as for the builtins (docs/C-SEMANTICS.md, c17-60). -/
+def StrNonVol (X : Ctx) (m : Mem) (p : Ptr) (e : Option Ast.Expr) : Prop :=
+  ∀ s b blk o, StrIn m p s b blk o → ¬ VolTouch X (e.bind addrObj) blk o (s.length + 1) (fun _ => 255)
 
 /-- **The promoted type of the argument of the conversion `k`** is the
 conversion's (C17 7.21.6.1p8-9): `int` for `%d` and `%c`, `unsigned
@@ -144,16 +153,19 @@ def ValArgs (m : Mem) : List Libc.Fmt.Conv → List Val → List Libc.Fmt.Arg �
 
 /-- **A `printf` call meets what its contract cannot see** (section
 4.10), for each format string found at its first argument and in the
-subset: the format is no volatile object (`StrNonVol`), each
+subset: the format is no volatile object (`StrNonVol`, judged through
+the first argument expression), each
 conversion's argument has the conversion's promoted type (`ConvTy`), each
-`%s` string is no volatile object, and the rendering of the arguments
+`%s` string is no volatile object (through its own argument
+expression), and the rendering of the arguments
 at those types is at most `INT_MAX` bytes (stricter than C17, whose J.2
 makes undefined only a call that transmits more; section 4.3). -/
-def PrintfOK (cs : CallSite) : Prop :=
-  ∀ p vs, cs.args = .ptr p :: vs → StrNonVol cs.mem p ∧
+def PrintfOK (S : C.Linked) (cs : CallSite) : Prop :=
+  ∀ p vs, cs.args = .ptr p :: vs → StrNonVol ⟨S, cs.act⟩ cs.mem p cs.exprs[0]? ∧
     ∀ f b blk o ps, StrIn cs.mem p f b blk o → Libc.Fmt.parse f = some ps →
       (∀ (i : Nat) k, (Libc.Fmt.convs ps)[i]? = some k → ∃ t, cs.argTys[i + 1]? = some t ∧ ConvTy k t) ∧
-      (∀ (i : Nat) q, (Libc.Fmt.convs ps)[i]? = some Libc.Fmt.Conv.s → vs[i]? = some (Val.ptr q) → StrNonVol cs.mem q) ∧
+      (∀ (i : Nat) q, (Libc.Fmt.convs ps)[i]? = some Libc.Fmt.Conv.s → vs[i]? = some (Val.ptr q) →
+        StrNonVol ⟨S, cs.act⟩ cs.mem q cs.exprs[i + 1]?) ∧
       ∀ as text, ValArgs cs.mem (Libc.Fmt.convs ps) vs as → Libc.Fmt.render ps as = some text →
         text.length ≤ 2 ^ 31 - 1
 
@@ -193,9 +205,9 @@ definition (`ArgTysAgree`). `putchar`'s argument is a value its
 contract checks. -/
 def LibFn.callClause (fn : LibFn) (_W : World) (S : C.Linked) (_syms : String → Nat) (cs : CallSite) : Prop :=
   match fn with
-  | .printf => PrintfOK cs
-  | .puts => ∀ p rest, cs.args = .ptr p :: rest → StrNonVol cs.mem p
-  | .fputs => ArgTysAgree S .fputs cs ∧ ∀ p rest, cs.args = .ptr p :: rest → StrNonVol cs.mem p
+  | .printf => PrintfOK S cs
+  | .puts => ∀ p rest, cs.args = .ptr p :: rest → StrNonVol ⟨S, cs.act⟩ cs.mem p cs.exprs[0]?
+  | .fputs => ArgTysAgree S .fputs cs ∧ ∀ p rest, cs.args = .ptr p :: rest → StrNonVol ⟨S, cs.act⟩ cs.mem p cs.exprs[0]?
   | _ => True
 
 /-- **The memory of a state**, for `StepClause`: every constructor of

@@ -224,7 +224,11 @@ units declare as an object,
 with no qualifier and not `_Thread_local` (C17 6.2.7p2, 6.7.3p10,
 6.7.1p3: glibc's declaration has neither), and neither define it nor
 declare a function of that name, so its block is the environment's
-(`StartupClass`). The other output functions' types name no structure type, and
+(`StartupClass`). The compatibility checks relate the units' tags to
+the library's by their file-scope entries (`Library.pairsIn`), so a
+declaration whose `struct _IO_FILE` is a tag of block scope, compatible
+across units (C17 6.2.7p1), is refused: a restriction of the class of
+programs, not of what the theorem says of one in it. The other output functions' types name no structure type, and
 `ExtDefOK` checks every unit's declaration of them against the installed
 type. -/
 def LibFits (S : C.Linked) (W : World) : Prop :=

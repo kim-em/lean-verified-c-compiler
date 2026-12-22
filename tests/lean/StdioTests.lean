@@ -417,6 +417,11 @@ example (syms : String → Nat) (hso : syms "stdout" = 200) (m m' : Mem) (blk bl
     simp only [Mem.intByte, Option.some.injEq] at h h'
     subst h; revert h'; decide
 
+-- With no argument expression naming an object, the strings' volatility is judged by the bytes.
+example (X : Ctx) (m : Mem) (p : Ptr) :
+    StrNonVol X m p none ↔ ∀ s b blk o, StrIn m p s b blk o → ¬ blk.VolBits o (s.length + 1) (fun _ => 255) := by
+  simp [StrNonVol, VolTouch]
+
 end World
 
 end VerifiedCC.StdioTests
