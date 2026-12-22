@@ -42,8 +42,8 @@ theorem extTarget_of {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface}
     simp only at hr1 hr2
     rcases pairwise_total (wf_sorted hwf) hp hq with rfl | hpq | hqp
     · rw [hpf] at hqf; cases hqf
-    · have := hpq.1; omega
-    · have := hqp.1
+    · have : (_ : Nat) ≤ _ := hpq; omega
+    · have : (_ : Nat) ≤ _ := hqp
       have : q.base ≤ q.hi := Nat.le_add_right _ _
       omega
   · subst heq
