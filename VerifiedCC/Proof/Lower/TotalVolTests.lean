@@ -87,8 +87,8 @@ theorem vol_func_ok (fl : Bool) :
 -- value (`acc`, `LowerTestsVolatile`).
 #guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux vUnit vF vBody fl with
   | .ok fn => acc fn.body | .error _ => []) =
-  List.replicate 2 ["scope []", "vstore i32 @&v 3:i32 al4", "t0 := load ptr @&slot0 al8", "t1 := vload i32 @&v al4 char",
-    "vstore i32 @t0 t1 al4", "t2 := load ptr @&slot0 al8", "t3 := vload i32 @t2 al4 char", "ret t3", "end"]
+  List.replicate 2 ["scope []", "vstore i32 @&v 3:i32 al4", "t0 := load ptr @&slot0 al8 char",
+    "t1 := vload i32 @&v al4 char", "vstore i32 @t0 t1 al4", "t2 := load ptr @&slot0 al8 char", "t3 := vload i32 @t2 al4 char", "ret t3", "end"]
 
 /-! ### A store alone
 
