@@ -330,30 +330,11 @@ theorem isFnPtr_inv {t : CType} (h : IsFnPtr t) : ∃ f qs w, t = .pointer (.mk 
   match t, h with
   | .pointer ⟨.function f, qs, w⟩, _ => exact ⟨f, qs, w, rfl⟩
 
-/-- An access of a slice type, as the lowering's chunk and alignment. -/
-theorem slice_access {T : Target} {q : QualType} {τ : Slice.Ty} {t : Sty} {al : Nat} (hT : T = Target.x86_64_linux)
-    (h : Slice.QualType.slice? q = some τ) (hs : styOf? T q.ty = some t) (hal : C.alignOf T q.ty = some al)
-    (ha : (C.accessOf T q).isSome) : ∃ c, C.accessOf T q = some (c, al) ∧ ChunkR c t := by
-  obtain ⟨⟨c, al'⟩, hacc⟩ := Option.isSome_iff_exists.mp ha
-  by_cases hb : q.ty = .int .bool
-  · obtain ⟨rfl, hal'⟩ := chunk_of_bool hb hacc
-    rw [hal] at hal'; cases hal'
-    subst hT; rw [hb, styOf_bool] at hs; cases hs
-    exact ⟨_, hacc, .inr (.inl ⟨rfl, rfl⟩)⟩
-  · by_cases hf : IsFnPtr q.ty
-    · -- A pointer to a function (fn-ptr F3a): C's `fnPtr` chunk, the
-      -- lowered pointer's marked read.
-      obtain ⟨f, qs, w, hq⟩ := isFnPtr_inv hf
-      rw [hq] at hs; simp only [styOf?, Option.some.injEq] at hs; subst hs
-      have hc : C.chunkOf T q.ty = some .fnPtr := by rw [hq]; rfl
-      unfold C.accessOf at hacc ⊢; rw [hc, hal] at hacc ⊢
-      exact ⟨_, rfl, .inr (.inr ⟨rfl, rfl⟩)⟩
-    · obtain ⟨rfl, hal'⟩ := chunk_of_sty hs hf hb hacc
-      rw [hal] at hal'; cases hal'; exact ⟨_, hacc, .refl _⟩
-
-/-- `slice_access` at the flag `vol`. -/
-theorem slice_accessAt {vo : Bool} {T : Target} {q : QualType} {τ : Slice.Ty} {t : Sty} {al : Nat} (hT : T = Target.x86_64_linux)
-    (_h : Slice.QualType.sliceAt? vo q = some τ) (hs : styOf? T q.ty = some t) (hal : C.alignOf T q.ty = some al)
+/-- An access of a type the lowering types (`styOf?`), as the lowering's
+chunk and alignment: the same chunk, but `.bool` for `_Bool` and
+`.fnPtr` for a pointer to a function (`ChunkR`). -/
+theorem access_chunkR {T : Target} {q : QualType} {t : Sty} {al : Nat} (hT : T = Target.x86_64_linux)
+    (hs : styOf? T q.ty = some t) (hal : C.alignOf T q.ty = some al)
     (ha : (C.accessOf T q).isSome) : ∃ c, C.accessOf T q = some (c, al) ∧ ChunkR c t := by
   obtain ⟨⟨c, al'⟩, hacc⟩ := Option.isSome_iff_exists.mp ha
   by_cases hb : q.ty = .int .bool
@@ -508,7 +489,7 @@ theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀)
       have hs' : styOf? L.target e.ty.ty = some t := by
         rw [hT'] at hs ⊢; rw [styOf?_sliceAt (vo := vo) (q := e.ty) hτ]
         rw [styOf?_sliceAt (vo := vo) (q := ty) (heq.trans hτ)] at hs; exact hs
-      exact slice_accessAt (vo := vo) hT' hτ hs' hal hacc
+      exact access_chunkR hT' hs' hal hacc
   obtain ⟨c, hacc', hcr⟩ := hfin
   rw [hT]
   rcases hcr with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
@@ -545,7 +526,7 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
       simp only [Typed.isScalar, Typed.tyOf] at hsc
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hsc
       rw [styOf?_sliceAt_fl (vo := vo) (q := lv.ty) fl hτ] at hs
-      exact slice_accessAt (vo := vo) hT' hτ hs hal hacc
+      exact access_chunkR hT' hs hal hacc
   obtain ⟨c, hacc', hch⟩ := hfin
   exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       have h2 := step_assign (rv := rv) (ty := ty) hv hacc' hch hcl hcr hi; rw [h2.1]; exact h2.2) br.2.2 (by omega)

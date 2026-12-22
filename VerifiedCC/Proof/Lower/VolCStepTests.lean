@@ -10,9 +10,9 @@ import VerifiedCC.Proof.Lower.ExprStepOf
 # The typing invariant over a volatile load, at `vol := true`
 
 The load simulation part of the cstep test (docs/design/VOLATILE.md,
-c-2a-iii-2c). The state evaluates the volatile read `*p` of
-`volatile int v; int f(void) { v; }` (`pUnit`), its designator
-evaluated to the `volatile int` object of `C.SemTestsVolatile`, revealed
+c-2a-iii-2c). The state evaluates the lvalue conversion of the global
+`v` (a volatile read) in `volatile int v; int f(void) { v; }` (`pUnit`),
+with a synthetic designator, already evaluated to the `volatile int` object of `C.SemTestsVolatile`, revealed
 at 16, discarded, over the
 memory where the object holds 7 (`mem 8 seven vI2`):
 
@@ -26,8 +26,9 @@ memory where the object holds 7 (`mem 8 seven vI2`):
   `TInvAt.cstep` with the progress invariant `hsi` the proved one, not
   assumed;
 - and the C side of the lowering's simulation of the read
-  (`rstar_vol`, `exprCode_step`'s volatile arm) makes that step with that
-  event (`pState_rstar_vol`).
+  (`rstar_vol`, `exprCode_volStep`) applied to that step
+  (`pState_rstar_vol`): C makes the step with that event, or goes wrong
+  silently (`SilentBad`), the helper's two outcomes.
 
 The pipeline refuses the unit until c-2c sets `vol := true` in
 `Typed.check` and admits volatile globals; the flip's test of the whole
@@ -145,7 +146,7 @@ theorem pNext_tInv (E : C.EnvSpec) (log : List C.Event) : TInvAt [pUnit] true tr
   TInvAt.cstep pUnit_typed (pState_step_vol E log) pState_sInv pState_tInv
 
 /-- **The C side of the read's simulation** (`rstar_vol`, as
-`exprCode_step` takes it at the read's `vload`), at the state: C makes
+`exprCode_volStep` takes it at the read's `vload`), at the state: C makes
 the read, with its event, to `pNext`, or silently goes wrong on
 conflicting accesses. -/
 theorem pState_rstar_vol (E : C.EnvSpec) (log : List C.Event) :

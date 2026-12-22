@@ -246,16 +246,6 @@ theorem toAbiList_c {fl : Bool} {T : Target} {tb : Array Composite} {te : Array 
     cases h with
     | cons h1 h2 => exact .cons (toAbiAt_c ht h1) (toAbiList_c hts h2)
 
-/-- A slice type crosses the ABI boundary at its lowered type. -/
-theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    AbiTyR Target.x86_64_linux q.ty (sty τ) :=
-  ⟨styOf?_slice h, noAbiTy_of_styOf (styOf?_slice h)⟩
-
-/-- `abiTyR_slice`, at either flag `vol`. -/
-theorem abiTyR_sliceAt {vo : Bool} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
-    AbiTyR Target.x86_64_linux q.ty (sty τ) :=
-  ⟨styOf?_sliceAt h, noAbiTy_of_styOf (styOf?_sliceAt h)⟩
-
 /-- The call's C result type lowers to its signature's, at the flag `fl`
 (a floating one at `true`), and either flag `vol`. -/
 theorem retTyR_of_sig {fl vo : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty fl vo = true)

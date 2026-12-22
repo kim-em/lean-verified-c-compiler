@@ -450,23 +450,6 @@ theorem elemV_ne_fn {q : QualType} {r : Slice.Ty} {ps : Slice.TyList} : Slice.Qu
     · rcases ctype_sliceV h with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
     · cases h
 
-theorem isFnPtr_ctypeSlice {t : CType} {τ : Slice.Ty} (ht : Slice.CType.slice? t = some τ) :
-    isFnPtr t = τ.isFnPtr := by
-  rcases ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
-  · rfl
-  · rcases ptr_slice ht with ⟨c, qs', w', rfl, h'⟩ | ⟨qs', w', rfl, h'⟩ | ⟨τ'', h1, h'⟩ | ⟨f, qs', w', r, ps, rfl, h'⟩
-    · cases h'; rfl
-    · cases h'; rfl
-    · cases h'
-      obtain ⟨t'', qs'', w''⟩ := q'
-      have hnf : ∀ f, t'' ≠ .function f := by
-        rintro f rfl; simp [Slice.QualType.elem?, Slice.CType.slice?] at h1
-      cases τ' with
-      | fn r ps => exact absurd h1 elem_ne_fn
-      | _ =>
-        cases t'' <;> first | rfl | exact absurd rfl (hnf _)
-    · cases h'; rfl
-
 theorem isFnPtr_sliceV {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceV? q = some τ) :
     isFnPtr q.ty = τ.isFnPtr := by
   obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty h

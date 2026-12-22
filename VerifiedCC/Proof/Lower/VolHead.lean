@@ -12,13 +12,16 @@ import VerifiedCC.Proof.Lower.ExprOwn
 Volatile part (c), c-2a-iii-2c: a volatile load or simple assignment
 admitted by the progress invariant (`Progress.VolOK`) asks only that the
 node's type and the lvalue's have one slice type (`sliceV?`), not that
-they are equal. The lowering types the access by the node's type
-(`OwnAt.vload`, `vstore`: `styOf?` of `ty`), while C's `VolStep` accesses
-at the lvalue's type. They agree: one slice type is one integer kind, so
+they are equal. The lowering types a load by the conversion's result type
+(`OwnAt.vload`: `styOf?` of the node's `ty`, C17 6.3.2.1p2) and a store
+by the left operand's type (`OwnAt.vstore`: `styOf?` of `lv.ty`, C17
+6.5.16p3), while C's `VolStep` accesses at the lvalue's type. For the
+load they agree: one slice type is one integer kind, so
 one type, or two pointer types, which lower alike (`styOf?` of a pointer
 does not depend on its pointee). So the lvalue's type lowers to the same
-`Sty`, and its access is the lowered chunk (`volOK_access`), C's `_Bool`
-chunk for a `_Bool` read.
+`Sty`, and its access is the lowered chunk (`volOK_access`), or C's
+`_Bool` access chunk `.bool` for a `_Bool`, which the load
+(`vload_bool_sim`) and the store (`ChunkR.store_iff`) both use.
 
 Owner: the volatile lane (c-2a-iii-2c).
 -/
@@ -47,7 +50,8 @@ theorem styOf?_sliceV_eq {T : Target} {fl : Bool} {q q' : QualType} {τ : Ty}
 
 /-- **The access of a volatile head at the lvalue's type**: the lvalue's
 type `q` has the node type's lowered type `t`, and C's access through it
-is the lowered chunk at the node's alignment, or a `_Bool` read's. -/
+is the lowered chunk at the node's alignment, or C's `_Bool` access
+chunk (for a load or a store). -/
 theorem volOK_access {T : Target} {fl : Bool} {q ty : QualType} {t : Sty} {al : Nat}
     (hτ : ∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? q = some τ)
     (hacc : (C.accessOf T q).isSome) (hs : styOf? T ty.ty fl = some t) (hal : C.alignOf T q.ty = some al)

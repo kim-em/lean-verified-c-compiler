@@ -129,10 +129,12 @@ inductive LowIsAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : List Ini
 abbrev LowIs := LowIsAt false
 
 /-- The subobject types the match of an initialiser's value asks for
-(`StartAt.init`, `FullRAt.init`), as `Typed.initStep` does at either
-flag `vol`: the slice's scalar types with `volatile` admitted
-(`sliceV?`, of which `slice?` is a part), and with the floats slice
-also its unqualified floating types. The lowering itself
+(`StartAt.init`, `FullRAt.init`): a guard common to both flags `vol`,
+wider than `Typed.initStep` at `vol := false` (which asks `slice?`);
+`initStore_init` gives it from the flag's typing. It admits the slice's
+scalar types with `volatile` admitted (`sliceV?`, of which `slice?` is a
+part), and with the floats slice also `float` and `double` with the
+qualifiers `flt?` admits. The lowering itself
 (`LowIAt.store`) has no such guard. The object initialised is not
 volatile, from the intake's `AutoNoVol`, not from this type
 (`done_init`). -/
