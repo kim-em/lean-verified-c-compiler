@@ -34,7 +34,8 @@ file instantiates `Lower.correct` there:
   does not read (`lts_rewriteCommons`).
 
 So `chain_form_at`: the lowered units the compiler emits refine
-`srcAt`, for any foreign components. None of it reads that the intake
+`srcAt`, for any foreign components, when `srcAt` links (`WF`) and from
+a memory that is its startup memory (`InitMemUpTo`). None of it reads that the intake
 refuses common definitions: each step holds for any names.
 -/
 
@@ -171,8 +172,10 @@ theorem typed_srcAt {lcs : List Lc.Unit} (hl : units.mapM (fun u => lower u.2) =
   obtain ⟨U, hU⟩ := VolFree.unit_lowers (lowersAt_srcAt (foreign := foreign) hl) (List.getElem?_eq_getElem hi)
   exact ⟨(lowerAt_ok hU).2.1, lowerAt_scoped hU⟩
 
-/-- An entry of a rewritten unit whose symbol the rewrite retains was a
-common definition of the unit. -/
+/-- An entry of a unit `P`, as given to the rewrite, whose symbol the
+rewrite retains is a common definition, when `P` has one entry per
+symbol (otherwise another entry of the symbol, not common, would
+match too). -/
 theorem retained_common {N : List String} {P : Ast.Program} (hn : (P.globals.toList.map (·.symbol)).Nodup)
     {g : GlobalVar} (hg : g ∈ P.globals.toList) (hs : (C.commonsOf N P).contains g.symbol = true) :
     g.isCommonDef = true := by

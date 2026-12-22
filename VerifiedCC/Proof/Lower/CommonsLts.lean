@@ -9,8 +9,11 @@ import VerifiedCC.Proof.Lower.CommonsLower
 
 `Lc.lts` reads the lowered units through their symbols, string literals,
 functions and function declarations (`Lc.syms`, `Lc.resolve`,
-`Lc.funcIn`, `Act.ctx`, `ExtSigOK`), not their globals, whose
-initialisers are the startup memory's record (`C.InitMem`). So the
+`Lc.funcIn`, `Act.ctx`, `ExtSigOK`), not their globals: it starts from
+the memory it is given, which the refinement statements constrain from
+the linked C source (`C.InitMem`, `InitMemUpTo`), not from the lowered
+globals (a common a foreign definition provides lives in the
+environment's block). So the
 commons' rewrite of the lowered units (`Lc.Unit.rewriteCommons`, which
 changes only globals) leaves the semantics as it is
 (`lts_rewriteCommons`), and `Lower.correct` of the rewritten units is a

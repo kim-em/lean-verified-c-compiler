@@ -19,16 +19,23 @@ the intake accepts has no common, and the theorem's rewrite of it is the
 identity. The tests therefore check the parts that do not wait for the
 lift, on a used common the rewrite changes:
 
-* **The refusal** (`uA`: the common `int x;`, unused, and `int a;`;
-  `uU`: the same, with `int read_x(void) { return x; }`). The slice's
-  only refusal of either unit is `slice.global` (`uA_slice`, `uU_slice`).
+* **The refusal** (`uA`: `x` with the common bit set, as
+  `int x __attribute__((common));` under `-fno-common`, unused, and
+  `int a;`, not common; `uU`: the same, with
+  `int read_x(void) { return x; }`). The slice's only refusal of either
+  unit is `slice.global`'s common-symbol refusal of `x`
+  (`uA_slice`, `uU_slice`).
 * **The rest of the intake, by the theorems.** The bounds, names, typing
   and scoping checks accept `uU` (`uU_rest`), and so accept its rewrite,
   in which the used `x` is a declaration (`uU_changed`), by
   `bounds_rewriteProg`, `names_check_rewriteProg`, `typed_rewriteProg`
   and `scoped_rewriteProg` (`uU_rw_rest`).
 * **The rewritten unit** passes the whole intake (`uU_rw_intake`) and
-  lowers retaining `x` (`uU_rw_lowers`).
+  lowers with the retention `["x"]` (`uU_rw_lowers`). There `read_x`
+  keeps `x` by itself, so the retention shows on the rewrite of the
+  unused `uA`: lowered with `["x"]` it has `x` among its symbols and
+  globals, not common, and lowered without, it has only `a`
+  (`uA_rw_kept`, `uA_rw_unkept`).
 * **`srcAt`'s retention** (`unitsS`: unit 0 is `uA`, unit 1 defines
   `int x = 7;`): `srcAt` retains `x` in unit 0, nothing in unit 1
   (`s_retained`), and its unit 0 has `x` a declaration (`s_unit0`).
@@ -53,8 +60,12 @@ def ga : GlobalVar := gv "a" .external .tentative
 def uA : Ast.Program := unitOf #[gx, ga] #[]
 def uU : Ast.Program := unitOf #[gx, ga] #[readX]
 
-theorem uA_slice : (Frontend.Slice.checkAt true uA).toList.map (·.id) = ["slice.global"] := by decide +kernel
-theorem uU_slice : (Frontend.Slice.checkAt true uU).toList.map (·.id) = ["slice.global"] := by decide +kernel
+/-- The common-symbol refusal of `x` (not, say, a thread-local one). -/
+def commonRefusal (r : Frontend.Slice.Rejection) : Bool :=
+  r.id == "slice.global" && r.message == "the global 'x' is a common symbol (the common attribute), outside the slice"
+
+theorem uA_slice : (Frontend.Slice.checkAt true uA).toList.map commonRefusal = [true] := by decide +kernel
+theorem uU_slice : (Frontend.Slice.checkAt true uU).toList.map commonRefusal = [true] := by decide +kernel
 
 /-! ### The rest of the intake, by the theorems -/
 
@@ -78,6 +89,16 @@ theorem uU_rw_intake : sourceCheckAt true (rewriteProg ["x"] uU) = .ok () :=
   ok_of_isOk (by decide +kernel)
 
 theorem uU_rw_lowers : (lowerKAt true ["x"] (rewriteProg ["x"] uU)).isOk = true := by decide +kernel
+
+/-- A lowered unit's symbols, and its globals' names and `common` marks. -/
+def keptSumm (r : Except CompileError Lc.Unit) : Option (List String × List (String × Bool)) :=
+  r.toOption.map fun U => (U.syms.map (·.name), U.globals.map fun g => (g.name.name, g.common))
+
+theorem uA_rw_kept : keptSumm (lowerKAt true ["x"] (rewriteProg ["x"] uA)) =
+    some (["x", "a"], [("x", false), ("a", false)]) := by decide +kernel
+
+theorem uA_rw_unkept : keptSumm (lowerKAt true [] (rewriteProg ["x"] uA)) = some (["a"], [("a", false)]) := by
+  decide +kernel
 
 /-! ### `srcAt`'s retention -/
 

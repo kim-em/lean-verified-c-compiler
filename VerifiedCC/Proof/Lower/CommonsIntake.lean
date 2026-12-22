@@ -17,10 +17,11 @@ units that pass the intake (`LowersAt`, through `sourceCheckAt`) and are
 whenever the units as elaborated do (`sourceCheckAt_rewriteProg`), for
 any names: the argument does not use that the intake refuses commons.
 
-The rewrite changes one entry `g` of a unit's globals, a common
+The rewrite changes each entry `g` of a unit's globals that is a common
 definition (`GlobalVar.isCommonDef`: external, tentative, `common`, no
-initialiser), into `{ g with status := .declaration, common := false }`,
-and keeps every other field, every other entry and the rest of the unit.
+initialiser) of one of the names into
+`{ g with status := .declaration, common := false }`, and keeps every
+other field, every other entry and the rest of the unit.
 Each check of the intake is monotone under it:
 
 * the checks over the kept globals (defined, or declared and used:
@@ -32,8 +33,9 @@ Each check of the intake is monotone under it:
   `Slice.checkGlobal` checks as it checks the definition, with one
   refusal fewer (`common`);
 * the references the slice records (`Result.refs`, its `used`) come from
-  the kept entries' initialisers, so a rewritten entry adds none: the
-  rewritten unit's references are a sublist of the unit's, and the
+  the checked definitions, the function bodies and the kept globals'
+  initialisers, so a rewritten entry, which has no initialiser, adds
+  none: each reference of the rewritten unit is one of the unit's, and the
   checks that read them (`checkStaticDecl`'s undefined internal
   functions, the used declarations, the twins, `checkLinkReach`'s roots)
   refuse no more;
@@ -221,8 +223,9 @@ end Res
 the types of the kept globals and functions (`reachAll`); the rewritten
 unit's roots are among the unit's, so its walk succeeds when the unit's
 does. `SliceWalk` reads the walk as a property of the entries
-reachable from the roots: the walk visits each once, and its fuel covers
-every visit. -/
+reachable from the roots: the walk expands each entry at most once, and
+its fuel covers every occurrence it pops (each root and each successor
+of an expanded entry) and the final check of the empty worklist. -/
 
 namespace SliceWalk
 open VerifiedCC.Frontend.Slice
