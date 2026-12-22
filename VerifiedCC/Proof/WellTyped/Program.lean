@@ -12,8 +12,9 @@ import LeanCFrontend.Check.WellTyped
 
 Issue #28: totality against the frontend's judgement
 (`TotalWTStatement`) owes `WellTyped ∧ InSlice ∧ Bounds ∧ Names → Typed ∧
-Scoped`. This file proves the conjuncts of `Typed.check` about the unit
-as a whole (`typed_of_funcs`), leaving the facts of each function
+Scoped`. This file proves the conjuncts of `Typed.checkAt true p false
+vo` about the unit as a whole, at either flag `vol` (`typedAt_of_funcs`;
+`typed_of_funcs` at `vol := false`), leaving the facts of each function
 definition (`Typed.func`, which `func_of` proves) as the premise:
 
 * the functions have distinct symbols (`WellTyped.symbolsUnique`);
@@ -270,9 +271,28 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
     · rename_i hv; exact Or.inr hv
     · exact Or.inl (checkTy_sigF hr)
 
+/-- A signature type of the slice is one at either flag `vol`. -/
+theorem sigTyOk_at {vo : Bool} {q : QualType} (h : Typed.sigTyOk q = true) : Typed.sigTyOk q vo = true := by
+  cases vo
+  · exact h
+  · simp only [Typed.sigTyOk, sliceV_of_isSome (Typed.sigTyOk_slice h)] at h ⊢; exact h
+
+/-- A signature of the slice is one at either flag `vol`. -/
+theorem sliceSig_at {vo : Bool} {f : FunType} (h : Typed.sliceSig f true = true) : Typed.sliceSig f true vo = true := by
+  have hq : ∀ q, (Typed.sigTyOk q || (QualType.flt? q).isSome) = true →
+      (Typed.sigTyOk q vo || (QualType.flt? q).isSome) = true := fun q h => by
+    rcases Bool.or_eq_true_iff.1 h with h | h
+    · rw [sigTyOk_at h, Bool.true_or]
+    · rw [h, Bool.or_true]
+  simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at h ⊢
+  refine ⟨fun q hq' => hq q (h.1 q hq'), ?_⟩
+  rcases Bool.or_eq_true_iff.1 h.2 with h' | h'
+  · rw [hq _ h', Bool.true_or]
+  · rw [h', Bool.or_true]
+
 /-- **Every function the unit uses and does not define has a signature of
-the slice** (`Typed.usedDeclsOk`). -/
-theorem usedDeclsOk {p : Program} (h : InSlice p) : Typed.usedDeclsOk p true = true := by
+the slice** (`Typed.usedDeclsOk`), at either flag `vol`. -/
+theorem usedDeclsOk {vo : Bool} {p : Program} (h : InSlice p) : Typed.usedDeclsOk p true vo = true := by
   simp only [Typed.usedDeclsOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true']
   intro f hf
   by_cases hb : f.body.isSome = true
@@ -282,20 +302,21 @@ theorem usedDeclsOk {p : Program} (h : InSlice p) : Typed.usedDeclsOk p true = t
     have hc := used_decl_checked (fl := true) h hf (List.contains_iff_mem.1 hu)
     unfold checkFunction at hc
     simp only [rej_append, isEmpty_append] at hc
-    exact checkFunType_sliceSig hc.1.1.1.1.1.1
+    exact sliceSig_at (checkFunType_sliceSig hc.1.1.1.1.1.1)
   · exact Or.inl (Or.inr (by simpa using hu))
 
 /-! ### The unit -/
 
 /-- **`Typed` from `WellTyped` and the slice, but for each definition's
-facts**: a well-typed unit of the slice whose function definitions each
-have the facts of `Typed.func` is `Typed`. -/
-theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : InSlice p)
-    (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b true = true) :
-    Typed p := by
+facts**, at either flag `vol` (`Typed.checkAt true p false vo`): a
+well-typed unit of the slice whose function definitions each have the
+facts of `Typed.func` at `vo` has `Typed`'s facts at `vo`. -/
+theorem typedAt_of_funcs {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : InSlice p)
+    (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b true false vo = true) :
+    Typed.checkAt true p false vo = true := by
   have hnd := fun_symbols_nodup hw
-  unfold Typed Typed.check Typed.checkAt
-  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
+  unfold Typed.checkAt
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_false, Bool.and_true]
   refine ⟨⟨⟨⟨(filterMap_symbol_sublist _).nodup hnd, hnd⟩, ?_⟩, ?_⟩, usedDeclsOk hs⟩
   · intro g hg
     obtain ⟨hg, hc⟩ := List.mem_filter.1 hg
@@ -312,5 +333,11 @@ theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p
         · simp [hn, hv]
       · have hu' : ¬ f.symbol ∈ C.usedSyms p := by simpa using hu
         simp [hu']
+
+/-- `typedAt_of_funcs` at `vol := false`: `Typed`. -/
+theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : InSlice p)
+    (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b true = true) :
+    Typed p :=
+  typedAt_of_funcs hw hs hf
 
 end VerifiedCC.Proof.WellTyped
