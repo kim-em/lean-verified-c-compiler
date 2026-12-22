@@ -2772,6 +2772,31 @@ def protosOf (S : C.Linked) : List ForeignFn :=
       some (protoOf S.target f.symbol f.type)
     else none
 
+/-- **The functions whose contract `protosOf` withholds** (issue #1437):
+each used, undefined external `T f();` of a unit when some unit has a
+call through a pointer that passes an argument (`argCallInd`). Each needs
+a contract from elsewhere, another unit's prototype or the foreign
+metadata, whether or not the lowered code mentions it: the link model asks
+a contract only of the names our code mentions (`contractProblems`,
+`LinkError.noArity`), and lowering removes a direct reference that
+cannot run (`goto l; f(); l:`), while the call through the pointer still
+reaches `f` (`unprotoProblems`). -/
+def unprotoNeed (S : C.Linked) : List Label :=
+  if argCallInd S then
+    (S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
+      if f.linkage == .external && !f.type.prototyped && f.type.params.isEmpty && !f.type.variadic &&
+          (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+          (C.usedSyms P).contains f.symbol then
+        some f.symbol
+      else none).eraseDups
+  else []
+
+/-- The names of `need` (`unprotoNeed`) that no contract of `foreign` (the
+contracts the check declares) names, each refused as the link model
+refuses a mentioned one with none (`LinkError.noArity`). -/
+def unprotoProblems (need : List Label) (foreign : List ForeignFn) : List Problem :=
+  (need.filter fun n => !foreign.any (·.name == n)).map fun n => .link (.noArity n)
+
 /-- **The declared contracts agree with the units' prototypes** (PR 21's
 third review): every foreign function of the units' prototypes (`protos`,
 `protosOf`, each with its prototype's contract) that is declared

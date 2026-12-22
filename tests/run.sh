@@ -2197,10 +2197,12 @@ if area separate-link; then
 #     build refuses the reference, and the image check, of the unit
 #     compiled by lean-cc and linked by gcc, takes the truthful
 #     `--foreign=ping:1`, needs one, and refuses `ping:7` by the
-#     six-INTEGER gate.
+#     six-INTEGER gate. goto.c is seven.c with the direct call jumped
+#     over, so the code does not mention ping: refused all the same.
 fu="$root/tests/fixtures/foreign-unproto"; mkdir -p "$out/fu"
-for n in one seven; do
-  if gcc -std=gnu17 -c "$fu/env-$n.c" -o "$out/fu/env-$n.o" 2>"$out/fu/err" && "$cc" -c "$fu/$n.c" -o "$out/fu/$n.o" 2>>"$out/fu/err" \
+for n in one seven goto; do
+  e=$n; [ "$n" = goto ] && e=seven
+  if gcc -std=gnu17 -c "$fu/env-$e.c" -o "$out/fu/env-$n.o" 2>"$out/fu/err" && "$cc" -c "$fu/$n.c" -o "$out/fu/$n.o" 2>>"$out/fu/err" \
      && gcc -Wl,-z,now "$out/fu/$n.o" "$out/fu/env-$n.o" -o "$out/fu/$n" 2>>"$out/fu/err" && "$out/fu/$n"; then
     pass "foreign-unproto: $n.c, compiled by lean-cc and linked by gcc with its foreign object, exits 0"
   else fail "foreign-unproto: $n.c: $(head -3 "$out/fu/err")"; continue; fi
@@ -2223,6 +2225,11 @@ if "$cc" --check-image="$out/fu/seven" --c-unit="$fu/seven.c" --foreign=ping:7 2
 elif has -F 'LinkError.arity "ping"' < "$out/fu/c.err"; then
   pass "foreign-unproto: --check-image of seven refuses ping:7 by the six-INTEGER gate"
 else fail "foreign-unproto: --check-image of seven: wrong refusal: $(head -3 "$out/fu/c.err")"; fi
+if "$cc" --check-image="$out/fu/goto" --c-unit="$fu/goto.c" --foreign=ping:7 2>"$out/fu/c.err"; then
+  fail "foreign-unproto: --check-image of goto with --foreign=ping:7 must refuse (six INTEGER arguments at most)"
+elif has -F 'LinkError.arity "ping"' < "$out/fu/c.err"; then
+  pass "foreign-unproto: --check-image of goto refuses ping:7 by the six-INTEGER gate, unmentioned as ping is"
+else fail "foreign-unproto: --check-image of goto: wrong refusal: $(head -3 "$out/fu/c.err")"; fi
 # --- A freestanding image that does not match the compiled program makes
 #     lean-cc fail: a linker wrapper corrupts one byte of main's code after
 #     linking. gcc runs the linker it finds on PATH (gcc -print-prog-name=ld

@@ -1368,7 +1368,12 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         -- C units themselves, or a member type of their declarations
         -- that the slice refuses (`enumUnitsOK`).
         let wf := ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
-        pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
+        let fs := replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits
+        -- A function the C units declare `T f();` whose contract is
+        -- withheld and that no declared contract names (issue #1437,
+        -- `CUnit.unprotoMissing`), mentioned by the code or not.
+        let need := CUnit.unprotoMissing (srcs.toList.map (·.1)) fs
+        pure (wf ++ need ++ (← checkPath path units.toList fs
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
           (snap.map (·, scratch)) commons))
     if ps.isEmpty then return 0

@@ -801,4 +801,13 @@ or the contract rule. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
   (Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).eraseDups
 
+/-- The functions of the C units `ps` whose contract `foreignOf` withholds
+(`ImageCheck.unprotoNeed`, issue #1437) and that no contract of `foreign`
+names, as problems (`ImageCheck.unprotoProblems`): the driver's check
+after a link and `--check-image` refuse the image with any, whether or not
+the lowered code mentions the function. -/
+def unprotoMissing (ps : List LeanCFrontend.Ast.Program) (foreign : List Target.ImageCheck.ForeignFn) : List String :=
+  (Target.ImageCheck.unprotoProblems (Target.ImageCheck.unprotoNeed
+    { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }) foreign).map toString
+
 end Driver.CUnit

@@ -1346,6 +1346,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             if let some b := bytes? then
               if CheckImage.dynamicNonPie b then
                 if let some e := FnAddr.linkNoPieRefusal (us.map (·.prog)) then die e
+          -- A function the units declare `T f();` whose contract
+          -- `foreignOf` withholds and no prototype gives (issue #1437,
+          -- `CUnit.unprotoMissing`), mentioned by the code or not.
+          let miss := CUnit.unprotoMissing (us.map (·.prog)) (CUnit.foreignOf (us.map (·.prog)))
+          unless miss.isEmpty do
+            die (String.intercalate "\n" (s!"lean-cc: {out}: the linked image does not match the model ({miss.length} problems):" :: miss.map fun p => s!"  {p}"))
           -- The environment's return label: `__vcc_env_ret` (the driver's
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
           let accepted ← timed ref "check-image" (CheckImage.postLink path
