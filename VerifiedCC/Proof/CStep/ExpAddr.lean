@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.CStep.Placed
+import VerifiedCC.Proof.CStep.VaEntry
 
 /-!
 # Exposed blocks have addresses
@@ -409,6 +410,13 @@ theorem expAddr_allocLocals {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L
   induction h with
   | nil => exact hp
   | cons _ _ _ _ ih => exact ih (expAddr_alloc hp)
+
+/-- Installing a variadic layout keeps every block's address and exposure. -/
+theorem expAddr_vaInstall {m : Mem} (hp : ExpAddr m) (R O : BlockId) (lay : List VaSlot) :
+    ExpAddr (m.vaInstall R O lay) := by
+  intro b blk hb
+  obtain ⟨blk₀, hb₀, e⟩ := vaInstall_blocks R O lay m b blk hb
+  rw [e]; exact hp b blk₀ hb₀
 
 end
 

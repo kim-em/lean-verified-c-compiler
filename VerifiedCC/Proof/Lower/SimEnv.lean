@@ -540,13 +540,6 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
-/-- Installing a variadic layout keeps every block's address and exposure. -/
-theorem expAddr_vaInstall {m : C.Mem} (hp : ExpAddr m) (R O : C.BlockId) (lay : List C.VaSlot) :
-    ExpAddr (m.vaInstall R O lay) := by
-  intro b blk hb
-  obtain ⟨blk₀, hb₀, e⟩ := CStep.vaInstall_blocks R O lay m b blk hb
-  rw [e]; exact hp b blk₀ hb₀
-
 /-- **Every step of the C semantics keeps `ExpAddr`**, from a state
 satisfying the slice's invariant. -/
 theorem expAddr_step (hV : ObjsNoVol ps)
