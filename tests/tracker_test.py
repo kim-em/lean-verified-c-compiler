@@ -1195,6 +1195,12 @@ try:
               {k_: v_ for k_, v_ in r_.items() if k_ != "title"} == want_)
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
+    # trace, the former varargs-defs demo, stays a library row: compiled
+    # alone, neither linked nor run, with no witness (vsum.c is the demo).
+    check("demos: trace is a library row of trace.c alone, not linked or run, with no witness",
+          {k_: v_ for k_, v_ in rows_by_name_.get("trace", {}).items() if k_ != "title"}
+          == dict(name="trace", kind="classic", record="repo", root="scripts/tracker/classics", srcs=["trace.c"],
+                  link=False, run=False))
     for name_, (src_, wit_) in DEMOS.items():
         with open(os.path.join(demo_dir_, src_), encoding="utf-8") as f:
             head_m_ = re.match(r"\s*/\*(.*?)\*/", f.read(), re.S)
@@ -1824,7 +1830,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype",
-                                      "trace-va"]:
+                                      "trace-va", "trace"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True

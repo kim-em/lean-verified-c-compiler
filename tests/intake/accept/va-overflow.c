@@ -15,6 +15,17 @@ long vfix(int a, double d, int b, ...) {
   return 1000L * a + (long)(d * 4.0) + b;
 }
 
+/* A static variadic definition and a caller whose only call is to it,
+   with no trailing argument: the caller keeps its outgoing area for the
+   overflow area all the same (callsVa), with no other call to need it. */
+static int vone(int a, ...) {
+  return a + 1;
+}
+
+static int only_va(int x) {
+  return vone(x) * 2;
+}
+
 static void put_long(long v) {
   char buf[24];
   int n = 0;
@@ -42,5 +53,6 @@ int main(void) {
   r = vfix(5, 1.0, 6);
   put_long(r);
   put_long(keep);
+  put_long(only_va(20));
   return 0;
 }

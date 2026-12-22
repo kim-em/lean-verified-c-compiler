@@ -602,6 +602,58 @@ theorem callIn_unknown_impossible :
     · cases hf
     · cases hf
 
+/-- `vinc(int, ...)`, a variadic function of the units at `0x1100`
+(varargs-defs 1a-ii), beside `inc`. -/
+def vincF : Func := { incF with name := { name := "vinc" }, va := some (8, 48, 0) }
+
+def UVa : Unit := { U with funcs := [incF, deepF, vincF] }
+
+def FLVa : FlatLayout :=
+  { FL with symAddr := fun s => if s = ⟨none, "vinc"⟩ then some 0x1100 else FL.symAddr s }
+
+def LVa := lts [UVa] FLVa (.windows FLVa)
+
+/-- **A call in to a variadic function is a contract violation**, after
+permitted operations (`EnvWrong`'s variadic arm; the C semantics'
+`CallInTarget`, which refuses a variadic definition): `vinc` at
+`0x1100`, called in with the shape of its named parameter, and with a
+64-bit argument for it, a shape no non-variadic function's parameter
+check would let through (`CallInShape`'s variadic arm asks none). -/
+theorem callIn_va_envBad : LVa.step (init FLVa mem0) (some (.callIn 0x1100 [.mk 32 5] [] 0x100 0x400)) .envWrong :=
+  Step.envBad ⟨.inr (.inl ⟨0, vincF, rfl, rfl⟩),
+    Or.inr (Or.inr (Or.inl ⟨0, vincF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))⟩
+
+theorem callIn_va_wide_envBad : LVa.step (init FLVa mem0) (some (.callIn 0x1100 [.mk 64 5] [] 0x100 0x400)) .envWrong :=
+  Step.envBad ⟨.inr (.inl ⟨0, vincF, rfl, rfl⟩),
+    Or.inr (Or.inr (Or.inl ⟨0, vincF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))⟩
+
+/-- With operations that are neither permitted nor rejected (a read of
+`k`'s first byte, which holds `0x10`, seeing 0), a call in to `vinc` is
+no violation: the response is impossible (as for an unknown address). -/
+theorem callIn_va_impossible :
+    ¬ LVa.step (init FLVa mem0) (some (.callIn 0x1100 [.mk 32 5] [.read 0x2000 0] 0x100 0x400)) .envWrong := by
+  intro h
+  cases h with
+  | envBad hw =>
+    have hk : (⟨none, "k"⟩, 8) ∈ symsOf [UVa] := by simp [symsOf, UVa, U, kG, Cfg.symOfRef]
+    have hm : ∀ m₁, Flat.Scribble (FLVa.Private (symsOf [UVa]) []) ((EnvStack.windows FLVa).free [] FLVa.top []) mem0 m₁ →
+        m₁ 0x2000 = some 0x10 :=
+      fun m₁ he => ((he 0x2000).2 (by simp [FLVa, FL, Flat.EnvFree, Flat.inWindows, pendSps]) (fun hp => hp.2.2.1
+        ⟨_, 8, 0x2000, hk, by simp [FLVa, FL], by omega, by omega⟩)).trans (by simp [mem0])
+    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', -, ⟨mh, m₂, he, ho, -⟩, -⟩ |
+      ⟨u, fn, m', -, ⟨mh, m₂, he, ho, -⟩, -⟩⟩ := hw
+    · cases hb with
+      | readBad h => rcases h with h | h
+                     · simp [envReserved, stkReserved] at h
+                     · rw [hm mh he] at h; cases h
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+
 /-- The state during an external call of `inc`'s activation, at its
 stack pointer `0x368`, below its outgoing area's 128 bytes. -/
 def pendSt : State := .wait [.pending (actP (regs2 0 0)) none [] (.ret none)] mem0 0x368 []
