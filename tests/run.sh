@@ -654,7 +654,7 @@ done
 # Common definitions (tests/commons, #1077): linked by the driver under
 # -fvcc-require-image-check, and run. One unit's commons; a common beside
 # a strong definition of ours (the strong one wins); three commons of one
-# name. A foreign strong definition overriding a common of ours is refused
+# name; ours beside a larger foreign common request. A foreign strong definition overriding a common of ours is refused
 # by the check (docs/COMPLETENESS.md).
 cm="$root/tests/commons"; o="$out/commons"; mkdir -p "$o"
 cm_run() { # label exe-name sources...
@@ -666,6 +666,12 @@ cm_run() { # label exe-name sources...
 cm_run "one unit's two commons, the image checked, run" one "$cm/one.c"
 cm_run "a common and a strong definition of ours, the image checked, run (the strong one wins)" strong "$cm/common-get.c" "$cm/strong-main.c"
 cm_run "three commons of one name, the image checked, run" three "$cm/common-get.c" "$cm/common-set.c" "$cm/common-main.c"
+# A split allocation: our 4-byte common x beside a gcc object's 16-byte
+# common request of x. Our 4 bytes load as zero, and the foreign code's
+# store to byte 4, past our request, leaves them alone.
+if gcc -fcommon -O0 -c "$cm/split-foreign.c" -o "$o/split-foreign.o" 2>"$o/sf.err"; then
+  cm_run "our common beside a larger foreign common request (a split allocation), the image checked, run" split "$cm/split-ours.c" "$o/split-foreign.o"
+else fail "commons: gcc -c split-foreign.c (test setup): $(head -3 "$o/sf.err")"; fi
 if gcc -O0 -c "$cm/foreign-strong.c" -o "$o/foreign-strong.o" 2>"$o/fs.err"; then
   if "$cc" -fvcc-require-image-check "$cm/common-get.c" "$cm/main.c" "$o/foreign-strong.o" -o "$o/override" 2>"$o/override.err"; then
     fail "commons: a foreign strong definition overriding a common of ours must be refused"
