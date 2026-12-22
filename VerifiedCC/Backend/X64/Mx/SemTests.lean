@@ -542,7 +542,7 @@ theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [] 
   have h1 : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] [] 0x100 0x400))
       (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) := by
     exact Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x400)
-      ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
+      ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
       (show ArgsIn _ _ _ from ⟨rfl, by decide, trivial⟩)
   have h2 : L.step (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) none
       (.run { enter 0 incF fr 0x400 0x400 ρin [] with regs := ρin.setW .b32 (r 1) 6 } [] (.ret (some (.b32, r 1))) []
@@ -561,14 +561,17 @@ theorem callIn_wrong_width_impossible : ¬ L.step (init FL mem0) (some (.callIn 
   intro h
   cases h with
   | envBad hw =>
-    rcases hw.1 with hn | ⟨u, fn, hf, hs⟩
+    have : findByAddr [U] FL 0x1000 = some (0, incF) := rfl
+    rcases hw.1 with hn | ⟨u, fn, hf, hv⟩ | ⟨u, fn, hf, -, hs⟩
     · cases hn.symm.trans rfl
-    · have : findByAddr [U] FL 0x1000 = some (0, incF) := rfl
-      rw [this] at hf; cases hf
+    · rw [this] at hf; cases hf
+      cases hv
+    · rw [this] at hf; cases hf
       cases hs
 
 theorem callIn_unread_envBad : L.step (init FL mem0) (some (.callIn 0x1000 [.unread false 32] [] 0x100 0x400)) .envWrong :=
-  Step.envBad ⟨.inr ⟨0, incF, rfl, rfl⟩, Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
+  Step.envBad ⟨.inr (.inr ⟨0, incF, rfl, rfl, rfl⟩),
+    Or.inr (Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))⟩
 
 /-- A call in at an address where no unit defines a function is a contract violation, after
 permitted operations; with operations that are neither permitted nor
@@ -588,7 +591,7 @@ theorem callIn_unknown_impossible :
         m₁ 0x2000 = some 0x10 :=
       fun m₁ he => ((he 0x2000).2 (by simp [FL, Flat.EnvFree, Flat.inWindows, pendSps]) (fun hp => hp.2.2.1 ⟨_, 8, 0x2000, hk, by simp [FL], by omega,
         by omega⟩)).trans (by simp [mem0])
-    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
+    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
     · cases hb with
       | readBad h => rcases h with h | h
                      · simp [envReserved, stkReserved] at h
@@ -597,6 +600,112 @@ theorem callIn_unknown_impossible :
     · cases ho with
       | read _ h => rw [hm mh he] at h; cases h
     · cases hf
+    · cases hf
+
+/-- `vinc(int, ...)`, a variadic function of the units at `0x1100`
+(varargs-defs 1a-ii), beside `inc`. -/
+def vincF : Func := { incF with name := { name := "vinc" }, va := some (8, 48, 0) }
+
+def UVa : Unit := { U with funcs := [incF, deepF, vincF] }
+
+def FLVa : FlatLayout :=
+  { FL with symAddr := fun s => if s = ⟨none, "vinc"⟩ then some 0x1100 else FL.symAddr s }
+
+def LVa := lts [UVa] FLVa (.windows FLVa)
+
+/-- **A call in to a variadic function is a contract violation**, after
+permitted operations (`EnvWrong`'s variadic arm; the C semantics'
+`CallInTarget`, which refuses a variadic definition): `vinc` at
+`0x1100`, called in with the shape of its named parameter, and with a
+64-bit argument for it, a shape no non-variadic function's parameter
+check would let through (`CallInShape`'s variadic arm asks none). -/
+theorem callIn_va_envBad : LVa.step (init FLVa mem0) (some (.callIn 0x1100 [.mk 32 5] [] 0x100 0x400)) .envWrong :=
+  Step.envBad ⟨.inr (.inl ⟨0, vincF, rfl, rfl⟩),
+    Or.inr (Or.inr (Or.inl ⟨0, vincF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))⟩
+
+theorem callIn_va_wide_envBad : LVa.step (init FLVa mem0) (some (.callIn 0x1100 [.mk 64 5] [] 0x100 0x400)) .envWrong :=
+  Step.envBad ⟨.inr (.inl ⟨0, vincF, rfl, rfl⟩),
+    Or.inr (Or.inr (Or.inl ⟨0, vincF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))⟩
+
+/-- With operations that are neither permitted nor rejected (a read of
+`k`'s first byte, which holds `0x10`, seeing 0), a call in to `vinc` is
+no violation: the response is impossible (as for an unknown address). -/
+theorem callIn_va_impossible :
+    ¬ LVa.step (init FLVa mem0) (some (.callIn 0x1100 [.mk 32 5] [.read 0x2000 0] 0x100 0x400)) .envWrong := by
+  intro h
+  cases h with
+  | envBad hw =>
+    have hk : (⟨none, "k"⟩, 8) ∈ symsOf [UVa] := by simp [symsOf, UVa, U, kG, Cfg.symOfRef]
+    have hm : ∀ m₁, Flat.Scribble (FLVa.Private (symsOf [UVa]) []) ((EnvStack.windows FLVa).free [] FLVa.top []) mem0 m₁ →
+        m₁ 0x2000 = some 0x10 :=
+      fun m₁ he => ((he 0x2000).2 (by simp [FLVa, FL, Flat.EnvFree, Flat.inWindows, pendSps]) (fun hp => hp.2.2.1
+        ⟨_, 8, 0x2000, hk, by simp [FLVa, FL], by omega, by omega⟩)).trans (by simp [mem0])
+    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', -, ⟨mh, m₂, he, ho, -⟩, -⟩ |
+      ⟨u, fn, m', -, ⟨mh, m₂, he, ho, -⟩, -⟩⟩ := hw
+    · cases hb with
+      | readBad h => rcases h with h | h
+                     · simp [envReserved, stkReserved] at h
+                     · rw [hm mh he] at h; cases h
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+
+/-- `vinc` with a frame (`inc`'s), so that only its being variadic keeps
+a call in from entering it or faulting in its prologue. -/
+def FLVaF : FlatLayout :=
+  { FLVa with frame := fun s => if s = ⟨none, "vinc"⟩ then some fr else FL.frame s }
+
+def LVaF := lts [UVa] FLVaF (.windows FLVaF)
+
+/-- `n` `int` arguments in registers `0..n-1`, each holding its index. -/
+def intArgsN (n : Nat) : List Arg := (List.range n).map fun i => ⟨.b32, true, r i, false⟩
+
+/-- A caller of `vinc` at frame base `0x400` with a 24-byte frame: its
+aligned stack pointer `0x3E0` leaves `vinc`'s 24-byte frame far above
+the guard `0x100`. -/
+def vaCaller : Act :=
+  { unit := 0, fn := deepF, base := 0x400, frame := fr, outSP := 0x400, regs := fun i => BitVec.ofNat 64 i.1, heap := [] }
+
+/-- **A variadic call whose overflow area exceeds the argument window
+faults, with ample stack** (`callFault`'s second disjunct, as the flat
+`FCallStep.fault`): `vinc(0, 1, ..., 22)`, 22 trailing INTEGER
+arguments, five in the register save area and 17 in an overflow area
+of 136 bytes, over `Flat.argWindow`'s 128; at 21 trailing ones the area
+is exactly 128 bytes and neither disjunct holds. -/
+theorem callInt_window_fault :
+    LVaF.step (.run vaCaller [.call { name := "vinc" } (intArgsN 23) none] (.ret none) [] mem0) none .fault ∧
+      FLVaF.stackLo + fr.size ≤ Flat.frameBase vaCaller.sp ∧
+      ¬ (Flat.frameBase vaCaller.sp < FLVaF.stackLo + fr.size ∨
+        Flat.argWindow < Cfg.avaSize vincF.va ((abiArgs vaCaller.regs (intArgsN 22)).drop vincF.params.length)) :=
+  ⟨Step.callFault (u := 0) (fn := vincF) (fr := fr) rfl rfl (by decide) (Or.inr (by decide)), by decide, by decide⟩
+
+/-- **A call in to a variadic function neither enters it nor faults**
+(`callIn` and `callInFault` ask `fn.va = none`): with `vinc` given a
+frame, a shape-correct call in with permitted operations has the
+violation as its only outcome, at every stack pointer, `0x400`, which
+leaves room for the frame, and `0x110`, which does not, among them; the
+same calls to `inc` at those two enter it (`callIn_drops_stack_buffers`)
+and fault (`callIn_inc_fault`). -/
+theorem callIn_va_only_envBad (sp' : Nat) (s : State)
+    (h : LVaF.step (init FLVaF mem0) (some (.callIn 0x1100 [.mk 32 5] [] 0x100 sp')) s) : s = .envWrong := by
+  cases h with
+  | callIn _ hf hva => rw [show findByAddr [UVa] FLVaF 0x1100 = some (0, vincF) from rfl] at hf; cases hf; cases hva
+  | callInFault _ hf hva => rw [show findByAddr [UVa] FLVaF 0x1100 = some (0, vincF) from rfl] at hf; cases hf; cases hva
+  | envBad => rfl
+
+theorem callIn_va_framed_envBad : LVaF.step (init FLVaF mem0) (some (.callIn 0x1100 [.mk 32 5] [] 0x100 0x400)) .envWrong :=
+  Step.envBad ⟨.inr (.inl ⟨0, vincF, rfl, rfl⟩),
+    Or.inr (Or.inr (Or.inl ⟨0, vincF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))⟩
+
+/-- The control: `inc(5)` called in at `0x110`, below `0x100` plus its
+24-byte frame, faults in its prologue. -/
+theorem callIn_inc_fault : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] [] 0x100 0x110)) .fault :=
+  Step.callInFault (u := 0) (fn := incF) (fr := fr) ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl rfl
+    (by unfold EnvSP; decide) (by decide)
 
 /-- The state during an external call of `inc`'s activation, at its
 stack pointer `0x368`, below its outgoing area's 128 bytes. -/
@@ -630,7 +739,7 @@ theorem callIn_drops_stack_buffers :
     L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] [.alloc 0x380 8] 0x100 0x400))
       (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) :=
   Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x400)
-    ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
+    ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩ rfl rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
     (show ArgsIn _ _ _ from ⟨rfl, by decide, trivial⟩)
 
 /-- A discarded `int` result still has the call's width: a 32-bit result
