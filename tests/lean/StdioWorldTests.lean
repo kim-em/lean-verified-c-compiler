@@ -418,7 +418,7 @@ def intWord (i : Nat) : AByte := .int ((bytesOfInt 8 0x1000).getD i 0)
 example (S : C.Linked) (syms : String → Nat) (e e' : RExpr) (c c' : ExprCont) (k : Cont)
     (a : Act) (stk : List Frame) (m m' : Mem) (blk blk' tgt : Block)
     (hm : ∀ b x, m.blocks b = some x → b = 0 ∧ x = blk) (hm' : m'.blocks 0 = some blk') (ht : m'.blocks 1 = some tgt)
-    (hta : tgt.addr = some 0x1000) (hc : ∀ i, blk.contents i = intWord i) (hc' : ∀ i, blk'.contents i = .frag (.blk 1 0) i) :
+    (hta : tgt.addr = some 0x1000) (hc : ∀ i, blk.contents i = intWord i) (hc' : ∀ i, blk'.contents i = .frag (.blk 1 0 .whole) i) :
     StepClause wF S syms (.expr e c k a stk m, []) none (.expr e' c' k a stk m', []) := by
   intro _ m₁ m₂ h₁ h₂
   simp only [stateMem, Option.some.injEq] at h₁ h₂
@@ -541,10 +541,10 @@ def memV : Mem :=
   { Mem.empty with blocks := fun b => if b = 0 then some blkU else if b = 1 then some blkVT
       else if b = 2 then some blkFmt else none, next := 3 }
 
-theorem strIn_u : StrIn memV (.blk 0 0) [] 0 blkU 0 := ⟨.inl rfl, rfl, rfl, by decide, fun _ h => absurd h (by simp), rfl⟩
-theorem strIn_t : StrIn memV (.blk 1 0) [] 1 blkVT 0 := ⟨.inl rfl, rfl, rfl, by decide, fun _ h => absurd h (by simp), rfl⟩
-theorem strIn_fmt : StrIn memV (.blk 2 0) [Fmt.b '%', Fmt.b 's'] 2 blkFmt 0 :=
-  ⟨.inl rfl, rfl, rfl, by decide, fun i hi => by
+theorem strIn_u : StrIn memV (.blk 0 0 .whole) [] 0 blkU 0 := ⟨.inl ⟨_, rfl⟩, rfl, rfl, by decide, fun _ h => absurd h (by simp), rfl⟩
+theorem strIn_t : StrIn memV (.blk 1 0 .whole) [] 1 blkVT 0 := ⟨.inl ⟨_, rfl⟩, rfl, rfl, by decide, fun _ h => absurd h (by simp), rfl⟩
+theorem strIn_fmt : StrIn memV (.blk 2 0 .whole) [Fmt.b '%', Fmt.b 's'] 2 blkFmt 0 :=
+  ⟨.inl ⟨_, rfl⟩, rfl, rfl, by decide, fun i hi => by
     match i, hi with
     | 0, _ => exact ⟨by simp [Fmt.b], rfl⟩
     | 1, _ => exact ⟨by simp [Fmt.b], rfl⟩, rfl⟩
@@ -563,7 +563,7 @@ theorem strIn_unique {m : Mem} {p : Ptr} {s t : List (BitVec 8)} {b blk o b' blk
   obtain ⟨hn, hb, -, -, hsb, hse⟩ := hs
   obtain ⟨hn', hb', -, -, htb, hte⟩ := ht
   have hbo : b = b' ∧ o = o' := by
-    rcases hn with hn | ⟨b₁, i, hn, rfl⟩ <;> rcases hn' with hn' | ⟨b₁', i', hn', rfl⟩ <;> rw [hn] at hn' <;>
+    rcases hn with ⟨_, hn⟩ | ⟨b₁, i, _, hn, rfl⟩ <;> rcases hn' with ⟨_, hn'⟩ | ⟨b₁', i', _, hn', rfl⟩ <;> rw [hn] at hn' <;>
       simp_all
   obtain ⟨rfl, rfl⟩ := hbo
   rw [hb] at hb'; cases hb'
@@ -571,9 +571,9 @@ theorem strIn_unique {m : Mem} {p : Ptr} {s t : List (BitVec 8)} {b blk o b' blk
     ⟨hsb, hse⟩ ⟨htb, hte⟩
 
 /-- A string found in a block of `memV` from a pointer to its start: that block, at offset 0. -/
-theorem strIn_memV {b₀ : BlockId} {s : List (BitVec 8)} {b blk o} (h : StrIn memV (.blk b₀ 0) s b blk o) :
+theorem strIn_memV {b₀ : BlockId} {s : List (BitVec 8)} {b blk o} (h : StrIn memV (.blk b₀ 0 .whole) s b blk o) :
     b = b₀ ∧ memV.blocks b₀ = some blk ∧ o = 0 ∧ s.length < blk.size := by
-  obtain ⟨hn | ⟨_, _, hn, -⟩, hb, -, hl, -⟩ := h
+  obtain ⟨⟨_, hn⟩ | ⟨_, _, _, hn, -⟩, hb, -, hl, -⟩ := h
   · simp only [Mem.norm] at hn
     cases hn
     exact ⟨rfl, hb, rfl, by omega⟩
@@ -621,10 +621,10 @@ theorem volTouch_v : VolTouch XV (some (memb 0)) blkU 0 1 (fun _ => 255) := by
   · exact .inl ⟨trivial, 0, 0, by decide, by decide, by decide⟩
   · rename_i hc; exact absurd ⟨Nat.le_refl 0, by decide, trivial⟩ hc
 
-theorem not_strNonVol_v : ¬ StrNonVol XV memV (.blk 0 0) (some (castM 0)) := fun h => h _ _ _ _ strIn_u volTouch_v
+theorem not_strNonVol_v : ¬ StrNonVol XV memV (.blk 0 0 .whole) (some (castM 0)) := fun h => h _ _ _ _ strIn_u volTouch_v
 
 /-- **Through `(const char *)&u.s` it is not**, though the byte is the same. -/
-theorem strNonVol_s : StrNonVol XV memV (.blk 0 0) (some (castM 1)) := by
+theorem strNonVol_s : StrNonVol XV memV (.blk 0 0 .whole) (some (castM 1)) := by
   intro s b blk o hs
   obtain rfl := strIn_unique hs strIn_u
   obtain ⟨rfl, hb, rfl, -⟩ := strIn_memV hs
@@ -642,7 +642,7 @@ theorem strNonVol_s : StrNonVol XV memV (.blk 0 0) (some (castM 1)) := by
 
 -- With no argument expression naming an object, the bytes judge: the terminator of the empty
 -- string in `volatile char t` is a volatile object's.
-example : ¬ StrNonVol XV memV (.blk 1 0) none := fun h =>
+example : ¬ StrNonVol XV memV (.blk 1 0 .whole) none := fun h =>
   h _ _ _ _ strIn_t (Block.volBits_255 0 (Nat.le_refl 0) (by decide) (by decide +kernel))
 
 /-- A synthetic call record of `fn` from unit 0 with the arguments `args` and their expressions
@@ -652,10 +652,10 @@ def site (fn : String) (exprs : List Ast.Expr) (args : List Val) : CallSite :=
 
 -- `puts((const char *)&u.v)` is refused; `puts((const char *)&u.s)` is accepted.
 example (W : World) (syms : String → Nat) :
-    ¬ LibFn.puts.callClause W LV syms (site "puts" [castM 0] [.ptr (.blk 0 0)]) :=
+    ¬ LibFn.puts.callClause W LV syms (site "puts" [castM 0] [.ptr (.blk 0 0 .whole)]) :=
   fun h => not_strNonVol_v (h _ _ rfl)
 example (W : World) (syms : String → Nat) :
-    LibFn.puts.callClause W LV syms (site "puts" [castM 1] [.ptr (.blk 0 0)]) := by
+    LibFn.puts.callClause W LV syms (site "puts" [castM 1] [.ptr (.blk 0 0 .whole)]) := by
   intro p rest h
   simp only [site, List.cons.injEq, Val.ptr.injEq] at h
   obtain ⟨rfl, -⟩ := h
@@ -666,7 +666,7 @@ def fmtE : Ast.Expr := .mk (.var (.local "f")) ccharP .lvalue default
 
 /-- The format through `(const char *)&u.v`: judged by the bytes, since its three bytes are not in
 `u`'s instance (one byte), and its block has no known type. -/
-theorem strNonVol_fmt : StrNonVol XV memV (.blk 2 0) (some (castM 0)) := by
+theorem strNonVol_fmt : StrNonVol XV memV (.blk 2 0 .whole) (some (castM 0)) := by
   intro s b blk o hs
   obtain rfl := strIn_unique hs strIn_fmt
   obtain ⟨rfl, hb, rfl, -⟩ := strIn_memV hs
@@ -683,13 +683,13 @@ theorem strNonVol_fmt : StrNonVol XV memV (.blk 2 0) (some (castM 0)) := by
 
 /-- **`printf("%s", s)` with the `%s` string's expression `e`**: the format's expression is the
 first, the string's the second. -/
-def printfSite (ef es : Ast.Expr) : CallSite := site "printf" [ef, es] [.ptr (.blk 2 0), .ptr (.blk 0 0)]
+def printfSite (ef es : Ast.Expr) : CallSite := site "printf" [ef, es] [.ptr (.blk 2 0 .whole), .ptr (.blk 0 0 .whole)]
 
 theorem parse_fmt : Libc.Fmt.parse [Fmt.b '%', Fmt.b 's'] = some [.conv none .s] := by decide
 
 -- The `%s` check is through the `%s` argument's own expression: `(const char *)&u.v` there is refused,
 theorem printf_s_vol_refused : ¬ PrintfOK LV (printfSite fmtE (castM 0)) := fun h => by
-  have := (((h _ _ rfl).2 _ _ _ _ _ strIn_fmt parse_fmt).2.1 0 (.blk 0 0) rfl rfl)
+  have := (((h _ _ rfl).2 _ _ _ _ _ strIn_fmt parse_fmt).2.1 0 (.blk 0 0 .whole) rfl rfl)
   exact not_strNonVol_v this
 
 -- and with `(const char *)&u.v` as the format's expression and `(const char *)&u.s` as the
@@ -723,7 +723,7 @@ theorem printf_ok_split : PrintfOK LV (printfSite (castM 0) (castM 1)) := by
 
 -- The format's own check is through the first expression: `printf((const char *)&u.v)` with the
 -- empty format in `u` is refused.
-example : ¬ PrintfOK LV (site "printf" [castM 0] [.ptr (.blk 0 0)]) := fun h =>
+example : ¬ PrintfOK LV (site "printf" [castM 0] [.ptr (.blk 0 0 .whole)]) := fun h =>
   not_strNonVol_v (h _ _ rfl).1
 
 /-! #### A volatile array member of a union (#1296) -/
