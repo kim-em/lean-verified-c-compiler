@@ -2658,8 +2658,9 @@ hand-built `const` entries with the bit set that are not common
 definitions (an initialised definition, a declaration, an internal
 tentative definition) are not refused by it. These are the slice's and
 the lowering's behaviour on raw entries the frontend does not produce
-(its `WellTyped` check clears the bit on them); the C link gate still
-reads the raw bit. The declaration is given
+(its elaboration sets the bit only on eligible entries, and its
+`WellTyped` check refuses these); the C link gate still reads the raw
+bit. The declaration is given
 to `checkGlobal` itself: in a unit, an unused declaration is not
 checked. -/
 theorem const_common_bit_only :
