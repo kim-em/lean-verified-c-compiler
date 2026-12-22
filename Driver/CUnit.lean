@@ -9,6 +9,8 @@ import Std.Async.System
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Target.ImageCheck
 import VerifiedCCSpec.Target.X64.Open
+-- Proved `@[csimp]` lemmas: the compiled `Open.ifaceOf` below runs `OpenFast.ifaceOfFast`.
+import VerifiedCC.Target.OpenFast
 
 /-!
 # A C file through the verified pipeline
@@ -739,8 +741,11 @@ resolved interface has the retained `x` and this one does not. -/
 def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.Open.Iface :=
   Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
 
-/-- The prototypes of the foreign functions the C units `srcs` refer to
-(`ImageCheck.protosOf`, which takes a unit's prototype only when that
+/-- The prototypes of the foreign functions the C units `srcs` refer to,
+and, for their declarations `T f();` without one and with no parameter
+list (which C17 6.7.6.3p14 says nothing about the parameters of), the
+contract of arity zero the admitted call form, with no argument, gives
+(`ImageCheck.protosOf`, which takes a unit's declaration only when that
 unit itself refers to the function, `C.usedSyms`), for the prototype comparison
 (`ImageCheck.arityProblems`). PR C3 removes the link model's arity gates
 (`LinkError.arity`, `noArity`), not this comparison or its inputs: after
@@ -782,8 +787,11 @@ def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
   us.any fun u => u.pieces.any (fun p => p.dirs.any (·.size > 0)) || u.defs.any (·.form != .regular)
 
 /-- The foreign functions the units `ps` refer to, with their contracts:
-the prototyped declarations of external functions no unit defines, each
-in a unit that refers to the function (`ImageCheck.protosOf`), each with its prototype's contract
+the prototyped declarations of external functions no unit defines, and
+those without a prototype and with no parameter list (`T f();`), each
+in a unit that refers to the function (`ImageCheck.protosOf`), each with
+its prototype's contract, or for `T f();` the contract of arity zero its
+admitted calls, which pass no argument, give
 (`ImageCheck.protoOf`: its numbers of INTEGER-class parameters, pointers
 included, and of SSE-class ones, `float` and `double`, and its result's
 class; of a variadic one, its fixed parameters' (those the prototype specifies)). The floats
