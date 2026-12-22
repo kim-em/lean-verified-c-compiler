@@ -1715,12 +1715,12 @@ format has no rule). -/
   /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8), with the
   read of `l` in the conflict check as for `compound`. -/
   | ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →
+      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
   /-- `++`/`--` on an integer lvalue (C11 6.5.2.4, 6.5.3.1): computed in
   `k` on the promoted value and converted back; a prefix operator's
   value is the new value, a postfix one's the old (6.5.2.4p2). The update
@@ -1797,9 +1797,9 @@ format has no rule). -/
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ →
+      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
   /- Compound literals (C17 6.5.2.5; docs/C-SEMANTICS.md, *Compound literals*)
 
   A block-scope compound literal is the automatic object `x` that the
@@ -2152,13 +2152,13 @@ format has no rule). -/
   for `compound` (`CompoundNoConflict`: a write in `p` that a call
   settled comes before the read, `i += g(i = 1)`). -/
   | intPtrAdd {l r} {sz : Nat} {fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩ f₂ →
+      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ f₂ →
       m.LoadV c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
       Conv X.L.target (X.L.prog X.act.unit) (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
-      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩ →
+      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
       (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
       Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
-        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, .plain⟩])) m₃
+        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₃
   /-- The lvalue conversion of a non-volatile `nullptr_t` object (C23
   6.3.2.1p2): its value is `nullptr`, the type's only value (C23 6.2.5p23;
   `.int 0`, as the constant has it, `NullVal`). The object is read as an
@@ -2175,9 +2175,9 @@ format has no rule). -/
   as for `Red.load` (`WriteClash`, C17 6.5p2). -/
   | loadNullptr {e cst fe ty p fp m b off m' rp} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
       m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0) →
-      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, .plain⟩ →
+      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKind (.int X.L.target.pointer.size false) e⟩ →
       Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
-        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, .plain⟩])) m'
+        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKind (.int X.L.target.pointer.size false) e⟩])) m'
   /-- Simple assignment to a non-volatile `nullptr_t` object (C23
   6.5.16.1p2): the stored representation is that of a null pointer (C23
   7.21.2), stored as `Red.assign` stores a pointer (`Mem.Store`: dead, out
@@ -2186,9 +2186,9 @@ format has no rule). -/
   `nullptr`. -/
   | assignNullptr {l r ty p v f₁ f₂ m b off m'} : l.ty.quals.volatile = false → l.ty.ty = .nullptr →
       NullVal v → NoConflict [f₁, f₂] → m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, .plain⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
-        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, .plain⟩])) m'
+        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m'
   /-- `==` and `!=` of two `nullptr_t` operands (C23 6.5.9p2, p7): both are
   `nullptr`, so `==` is 1 and `!=` is 0. (A `nullptr_t` operand compared
   with a pointer is converted to the pointer's type, `nullToPointer`, and
@@ -2782,12 +2782,12 @@ has a volatile member. -/
   scaled by the element size computed at run time (the third operand,
   `Red.vmCompoundStride`), as `vmPtrAdd` scales. -/
   | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ f₂ →
+      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ →
+      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
   /-- `++`/`--` on a pointer to a variable length array (C11 6.5.2.4,
   6.5.3.1, 6.5.6p8): as `ptrIncDec`, scaled by the element size computed
   at run time (the second operand, `Red.vmIncDecStride`). -/
@@ -2795,9 +2795,9 @@ has a volatile member. -/
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩ →
+      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
       Red X (.op (.vmPtrIncDec pre inc l e) ty [.loc p fp, .val (.int sz) f₃]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, .plain⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, .plain⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
 
 /-- A bit-field access with its operands evaluated, of a non-volatile
 bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
