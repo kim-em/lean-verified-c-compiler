@@ -51,6 +51,21 @@ structure Linked where
   no unit names (a foreign `int *p = &x;` read through by our code) keeps
   its block. None for the units as elaborated (`srcOf`). -/
   retained : Nat → List String := fun _ => []
+  /-- **The loader's data objects** (ledger 195 T a; docs/C-SEMANTICS.md,
+  *Linking*): the external symbols of the units' objects that a dynamic
+  loader running before the program may write (`EnvOp.loaderWrite`,
+  `Block.loaderData`). A conservative list of candidates: for musl
+  1.2.5's `libc.so` its inventory's `loader_data_objects`, of which the
+  pinned loader writes some in every run (`__environ`), some only in some
+  runs (`__malloc_replaced`, when lookup binds a replacement `malloc`),
+  and only reads one (`__libc_version`, `const`, so not modifiable, C17
+  6.7.3p6). Empty by default, and then the environment performs neither
+  loader operation (`EnvOp.loaderWrite`, `EnvOp.handoff`; `Mem.loaderOn`);
+  its other operations keep their own rules. A link without a list so
+  permits the executions it did, and its target traces are unchanged; a
+  response with a loader operation is there the environment's violation
+  (`Mem.EnvBadOps`). -/
+  loaderObjs : List String := []
 
 /-- The composite table of unit `u` (its structures and unions, which
 its types name by index). -/
@@ -261,6 +276,17 @@ by some unit, or retained, `Linked.retained`), once each, in order of
 first included occurrence (an entry `unitSyms` filters out does not
 count). Block `i` of the startup memory is symbol `i`. -/
 def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P, u) => unitSyms u P (L.retained u))
+
+/-- The loader's data object that the startup block `b` is
+(`Linked.loaderObjs`, `Block.loaderData`): the name of the external
+symbol `L.syms[b]`, if it is listed. -/
+def Linked.loaderDataOf (L : Linked) (b : Nat) : Option String :=
+  match L.syms[b]? with
+  | some ⟨none, s⟩ => if s ∈ L.loaderObjs then some s else none
+  | _ => none
+
+theorem Linked.loaderDataOf_nil {L : Linked} (h : L.loaderObjs = []) (b : Nat) : L.loaderDataOf b = none := by
+  unfold Linked.loaderDataOf; split <;> simp_all
 
 /-- The block of a symbol. -/
 def Linked.blockOf (L : Linked) (s : Sym) : Option BlockId :=
@@ -879,6 +905,18 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   representation only, set by no rule; a declared object's effective type
   is its declared type, C17 6.5p6, which `Block.ty` records). -/
   noEff : ∀ b blk, m.blocks b = some blk → blk.eff = fun _ => none
+  /-- The loader's data objects (`Linked.loaderObjs`): the block of each
+  listed external symbol is marked with its name (`Block.loaderData`),
+  and no other block is. -/
+  loaderData : ∀ b blk, m.blocks b = some blk → blk.loaderData = L.loaderDataOf b
+  /-- The loader has not handed control to the program yet (`EnvOp.handoff`). -/
+  handedOff : m.handedOff = false
+  /-- The handoff's gate (`Mem.loaderOn`) is on exactly when the link
+  lists a loader data object (`Linked.loaderObjs`). A startup invariant,
+  apart from the checks of each operation: a handoff needs the gate
+  (`Mem.EnvOps.handoff`), a loader write instead its block's mark
+  (`loaderData` above, `Mem.EnvOps.loaderWrite`). -/
+  loaderOn : m.loaderOn = !L.loaderObjs.isEmpty
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant
