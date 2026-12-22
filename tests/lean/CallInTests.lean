@@ -315,7 +315,7 @@ theorem consistent :
 /-- The binding of `x` to 0. -/
 theorem bind : ∃ a' m₃ bs, BindParams LX (Act.start 0 xF xBody) m0 xBody.params.toList [.int 0] a' m₃ bs :=
   ⟨_, _, _, .cons (v := .int 0) rfl rfl ⟨_, consistent⟩
-    (.mk (.blk rfl rfl .whole rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
 
 theorem admits : CallAdmits LX EnvSpec.any m0 64 [.mk 64 0] [] := by
   intro u d body m₁ m₂ vs dest ht _ hops ha
