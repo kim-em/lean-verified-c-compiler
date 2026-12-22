@@ -12,8 +12,8 @@
    tested here),
    and the foreign function calling it back; a pointer received back as a
    result and called; the address of a foreign function, received from
-   the foreign side (the unit taking it itself is refused in a non-PIE
-   compile, [driver.fn-addr-nopie], fn-ptr F3a), passed out and called
+   the foreign side (the unit taking it itself is refused in a dynamic
+   non-PIE link, [driver.fn-addr-nopie], fn-ptr F3a), passed out and called
    through (the unit also calls it directly, so the linked model has its
    block, C17 6.5.2.2p9); and a function of the unit
    taking a pointer to a function, called back by the foreign side with

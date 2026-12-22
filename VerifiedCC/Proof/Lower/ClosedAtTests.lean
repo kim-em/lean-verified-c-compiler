@@ -141,7 +141,10 @@ theorem cUnit_wf : (srcL [cUnit]).WF := by
   have hff : (srcL [cUnit]).funDecls ⟨none, "f"⟩ = [(0, cF)] := rfl
   have hfdg : (srcL [cUnit]).funDefs ⟨none, "g"⟩ = [] := rfl
   have hfdf : (srcL [cUnit]).funDefs ⟨none, "f"⟩ = [(0, cF, cBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun u hu u' hu' => by
+    obtain rfl : u = 0 := by simpa using hu
+    obtain rfl : u' = 0 := by simpa using hu'
+    rfl⟩
   case tlsNoRef =>
     intro u P hP g hg
     rcases u with _ | u <;> simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,
@@ -159,7 +162,7 @@ theorem cUnit_wf : (srcL [cUnit]).WF := by
     (intro h; simp [cF, cG] at h)
 
 /-- **The setting at `true`, closed**, for the unit. -/
-theorem cUnit_setting : SettingAt true [cUnit] cLcs := settingAt (lowersAt_iff_mapM.2 cUnit_lowers) cUnit_wf
+theorem cUnit_setting : SettingAt true false [cUnit] cLcs := settingAt (lowersAt_iff_mapM.2 cUnit_lowers) cUnit_wf
 
 /-- **The closed refinement at `true`**: from any startup memory of the C
 unit, in any environment, the lowered unit refines it. -/
@@ -291,12 +294,13 @@ theorem cUnit_notInSlice : ¬ Frontend.Slice.InSliceAt false cUnit := by
 theorem cUnit_bounds : Frontend.Bounds cUnit := by decide +kernel
 theorem cUnit_names : Frontend.Names cUnit := by decide +kernel
 theorem cUnit_typed : Frontend.TypedAt true cUnit := by
-  show Frontend.Typed.checkAt true cUnit = true; decide +kernel
+  show Frontend.Typed.checkAt true cUnit false true = true; decide +kernel
+theorem cUnit_typed0 : Frontend.Typed.checkAt true cUnit false false = true := by decide +kernel
 theorem cUnit_scoped : Proof.Progress.Scoped cUnit := by decide +kernel
 
 /-- `Lower.total` at `true` for the unit. -/
 theorem cUnit_total : ∃ q, lowerAt true cUnit = .ok q ∧ Lc.Ok q :=
-  total cUnit_inSlice cUnit_bounds cUnit_names cUnit_typed cUnit_scoped
+  total cUnit_inSlice cUnit_bounds cUnit_names cUnit_typed0 cUnit_scoped
 
 /-- The unit that `total` gives is the one the closed setting uses. -/
 example : ∃ q, cLcs = [q] ∧ Lc.Ok q := by
@@ -311,7 +315,7 @@ S3b): its flag-indexed premises are `InSlice` and `Typed` (with `Bounds`,
 `Names` and `Scoped`), and its lowering is `lower` (`lowerAt_true`). -/
 example {p : Program} (h1 : Frontend.Slice.InSlice p) (h2 : Frontend.Bounds p) (hn : Frontend.Names p)
     (h3 : Frontend.Typed p) (h4 : Proof.Progress.Scoped p) : ∃ q, lower p = .ok q ∧ Lc.Ok q := by
-  rw [← lowerAt_true]; exact total (fl := true) h1 h2 hn h3 h4
+  rw [← lowerAt_true]; exact total (fl := true) (vo := true) h1 h2 hn h3 h4
 
 /-- The lowering, the compiler's, accepts the unit of the floats slice. -/
 theorem cUnit_lower : (lower cUnit).isOk = true := by decide +kernel

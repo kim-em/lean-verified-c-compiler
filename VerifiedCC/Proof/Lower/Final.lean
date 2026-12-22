@@ -37,6 +37,6 @@ open VerifiedCC.Sem
 `lowerAt_true`). -/
 theorem correct : CorrectStatement := by
   intro ps _ lcs E m₀ hl hr _ hwf hm
-  exact correctAt (fl := true) hl hr hwf hm
+  exact correctAt (fl := true) (vo := true) hl hr hwf hm
 
 end VerifiedCC.Proof.Lower

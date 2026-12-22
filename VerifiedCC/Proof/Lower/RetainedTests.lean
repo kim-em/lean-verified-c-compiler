@@ -61,7 +61,7 @@ theorem low_ok (k : List String) (p : Program) (h : (lowerKAt true k p).isOk = t
 def lows (R : Nat → List String) : List Lc.Unit := [low (R 0) U0, low (R 1) U1]
 
 theorem lowers (R : Nat → List String) (h0 : (lowerKAt true (R 0) U0).isOk = true)
-    (h1 : (lowerKAt true (R 1) U1).isOk = true) : LowersAt true R [U0, U1] (lows R) :=
+    (h1 : (lowerKAt true (R 1) U1).isOk = true) : LowersAt true false R [U0, U1] (lows R) :=
   .cons (low_ok _ _ h0) (.cons (low_ok _ _ h1) .nil)
 
 /-! ### Unit 1 retains `x` -/
@@ -70,7 +70,7 @@ def R1 : Nat → List String := fun u => if u = 1 then ["x"] else []
 
 instance P1 : Profiles [U0, U1] := { profile := fun _ => C.Profile.base, retained := R1 }
 
-theorem one_lowers : LowersAt true (Profiles.retained [U0, U1]) [U0, U1] (lows R1) :=
+theorem one_lowers : LowersAt true false (Profiles.retained [U0, U1]) [U0, U1] (lows R1) :=
   lowers R1 (by decide +kernel) (by decide +kernel)
 
 theorem one_statics : (srcL [U0, U1]).statics = [⟨none, "a"⟩, ⟨none, "x"⟩, ⟨none, "b"⟩] := by decide +kernel

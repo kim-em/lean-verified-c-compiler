@@ -117,7 +117,30 @@ theorem ExtCallAt.step {L : Linked} {E : EnvSpec} {c : State × List Event} {cs 
     (h : ExtCallAt L E c cs) :
     ∃ abis stk m, (openLTS L E).step c (some (.extCall cs.sym abis 0)) (.wait stk m, c.2 ++ [.extCall cs.sym abis 0]) := by
   cases h with
-  | mk hconf hrmw hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc =>
-    exact ⟨_, _, _, .call hconf (.external hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc (sp := 0)) hrmw, rfl⟩
+  | mk hconf hrmw hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs hrm =>
+    exact ⟨_, _, _, .call hconf (.external hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs hrm (sp := 0)) hrmw, rfl⟩
+  | mem hconf hrmw hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs hrm hsz hal' hta' hto hxc' =>
+    exact ⟨_, _, _, .call hconf (.externalMem hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs hrm hsz hal' hta'
+      hto hxc' (sp := 0)) hrmw, rfl⟩
+
+/-- **Every external call is an `ExtCallAt`**: a step of the open
+semantics from an expression state, labelled with an external call of
+`sym`, with its result in registers or in memory, is from a state that
+makes a call of `sym` (`CallsOK` judges it). -/
+theorem ExtCallAt.of_step {L : Linked} {E : EnvSpec} {e : RExpr} {ec : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} {log : List Event} {c' : State × List Event} {sym : String}
+    {abis : List AbiVal} {sp : Nat} (h : (openLTS L E).step (.expr e ec k a stk m, log) (some (.extCall sym abis sp)) c') :
+    ∃ cs, ExtCallAt L E (.expr e ec k a stk m, log) cs ∧ cs.sym = sym := by
+  rcases c' with ⟨s', log'⟩
+  obtain ⟨hs, -⟩ := h
+  cases hs with
+  | call hconf hcs hrmw =>
+    cases hcs with
+    | external hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs hrm =>
+      exact ⟨_, .mk hconf hrmw hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs hrm, rfl⟩
+    | externalMem hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs hrm hsz hal' hta' hto hxc' =>
+      exact ⟨_, .mem hconf hrmw hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs hrm hsz hal' hta' hto hxc', rfl⟩
+  | vol _ _ hv => cases hv
+  | atomicVol _ _ hv => cases hv
 
 end TrackerTheorems.Top

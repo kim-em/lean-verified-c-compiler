@@ -172,10 +172,13 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
       exact (sliceAt_voidTy_ne (vo := vo) hv (h.2.trans hτ)).elim
     · obtain ⟨_, _, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec h
       rw [hv] at hty; cases hty
-  | _, _, _, _, _, _, .builtin (b := b) .., ht, hv => by
+  | _, _, _, _, _, _, .builtin (b := b) _ hr, ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
-    simp only [Typed.node', Bool.and_eq_true] at ht
+    have hnv : b ≠ .vaStart ∧ b ≠ .vaEnd := by
+      constructor <;> rintro rfl <;> simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hr
+    rw [node'_bit hnv] at ht
+    simp only [Bool.and_eq_true] at ht
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (bitBuiltin_res ht.2)
     exact (sliceAt_voidTy_ne (vo := vo) hv hτ).elim
   | _, _, _, _, _, _, .overflow .., ht, hv => by

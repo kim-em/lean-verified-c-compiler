@@ -118,7 +118,7 @@ theorem blockSlots_map (hS : ∀ t (e : Expr t), exprSlots (k t e) = exprSlots e
       | _ => simp [mapInst, mapInstr, instSlots, instrSlots, hS]
     · rfl
     · rfl
-    · simp [mapInst, instSlots, hS]
+    · simp [mapInst, instSlots, hS, List.flatMap_map]
     · simp [mapInst, instSlots, hS]
   have ht : ∀ t : Cfg.Term, termSlots (mapTerm k t) = termSlots t := by
     intro t

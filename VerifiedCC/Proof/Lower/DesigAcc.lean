@@ -540,6 +540,23 @@ theorem srcT_memcpy_ptr {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c
   | [_, _], h', _ => simp [Typed.node'] at h'
   | _ :: _ :: _ :: _ :: _, h', _ => simp [Typed.node'] at h'
 
+/-- `va_start`'s and `va_end`'s operand is a pointer. -/
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem srcT_va_ptr {vo fl : Bool} {Y : Typed.Ctx} {b nm fe ty c l} {e : Ast.Expr} (hb : b = .vaStart ∨ b = .vaEnd)
+    (h : SrcTAt Y fl vo (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l)) : isPtrTy e.ty = true := by
+  have h' : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo = true := by
+    rcases h with h | h | h | h
+    · cases fl
+      · simpa [Typed.expr] using h
+      · simp only [Typed.expr] at h; split at h
+        · rcases hb with rfl | rfl <;> simp [Typed.nodeF] at h
+        · exact h
+    · rcases hb with rfl | rfl <;> simp [Typed.lvalue] at h
+    · rcases hb with rfl | rfl <;> simp [Typed.callee] at h
+    · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
+  rcases hb with rfl | rfl <;>
+  · simp only [Typed.node', Bool.and_eq_true] at h'
+    exact isPtrTy_of_isPtr h'.1.2
 
 theorem srcT_vmKids {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y fl vo (.mk n ty c l))
     (hk : C.vmKids n = some es) : False := by
@@ -674,6 +691,29 @@ theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {
     rcases hq with rfl | rfl
     · exact .volCopy hn' (.inl ⟨rfl, rfl⟩) hres hblk (hT 0 _ _ (by decide) rfl hres)
     · exact .volCopy hn' (.inr ⟨rfl, rfl⟩) hres hblk (hT 1 _ _ (by decide) rfl hres)
+  | @va args nm fe ty q fq _ _ hr hres hin =>
+    subst hr
+    obtain ⟨as⟩ := args
+    cases ht with
+    | op hns _ =>
+    obtain ⟨c, l, hs⟩ := hns
+    -- No operand: the touch is the bytes'. `Typed` gives the node at most one.
+    rcases as with _ | ⟨qa, _ | ⟨_, _⟩⟩
+    · exact .volVa (a := none) (by simp [C.vaAccessed]) hres hblk
+        (volTouch_of_hit hv (by intro _ _ _ _ _ _ h; cases h)) hin
+    rotate_left
+    · rcases hs with h | h | h | h <;> cases fl <;>
+        simp [Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF, Typed.lvalue, Typed.callee, AggSrcT] at h
+    have hk : C.kidsOf (.builtin .vaStart ⟨[qa]⟩ nm fe) = some [qa] := rfl
+    refine .volVa (a := some qa) (by simp [C.vaAccessed]) hres hblk ?_ hin
+    cases hqa : addrObj qa with
+    | none => simpa [hqa] using volTouch_of_hit hv (X := ⟨srcL ps, a⟩) (e := none) (by intro _ _ _ _ _ _ h; cases h)
+    | some e =>
+      have hK : KidOK (srcL ps) a qa (.val (.ptr q) fq) := hd.1 _ (.inl hk) 0 qa _ rfl rfl
+      have hsq := srcT_kids hs hk qa (List.mem_singleton_self _)
+      obtain ⟨hpe, hR⟩ := ptr_facts hK hsq (srcT_va_ptr (.inl rfl) hs)
+        ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_singleton_self _))) hqa hres
+      simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hA hblk hv hpe hR)
 
 /-- The full expressions of a statement expression at statement position
 (`SETAt`), along their redex steps. -/
