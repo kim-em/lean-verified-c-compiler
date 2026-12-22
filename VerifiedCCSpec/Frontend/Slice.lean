@@ -5978,11 +5978,11 @@ def compDesc (cs : Array Composite) (c : Nat) : String :=
 /-- The function type a call through a pointer to a function type
 without a prototype is made at (`callType`: its arguments' types), when
 it names an entry satisfying `bad`, as the type of a pointer to it, with
-the call's position. The callee's type has no parameter list, so it
-names none of the entries the arguments' types name through it, and
-without this the definition the call reaches, entered at its
-own parameter types (`unprotoCallOk`), could be one naming an entry's
-twin, as for a call through a converted pointer. A direct call is
+the call's position. The callee's type has no parameter types to
+inspect, and without this the definition the call reaches, entered at
+its own parameter types (`defType`), with which C's check makes the
+arguments agree (`C.ArgsOK`), could be one naming an entry's twin, as
+for a call through a converted pointer. A direct call is
 checked at the callee's declaration (`twinHits`, `calleeDirect`). -/
 def callTwin? (bad : Nat → Bool) (loc : SrcPos) : ExprNode → Option (SrcPos × String × QualType)
   | .call f args fty _ =>
@@ -6134,11 +6134,69 @@ def checkTwins (p : Program) (used : String → Bool) : Result :=
   if !tw.any id then ok else
   (twinHits (tw.getD · false) p used).foldl (fun acc h => acc ++ twinReject cs h) ok
 
+mutual
+/-- Whether each function type a type holds has a prototype, in order,
+through pointers, arrays, atomic types and signatures (not through
+structure or union members): two compatible types (C17 6.7.6.3p15) have
+the same list exactly when they agree, at every nested function type, in
+having a prototype. -/
+def CType.protoShape : CType → List Bool
+  | .pointer q | .array q _ => QualType.protoShape q
+  | .atomic b _ _ => CType.protoShape b
+  | .function f => FunType.protoShape f
+  | _ => []
+  termination_by structural t => t
+
+def QualType.protoShape : QualType → List Bool
+  | .mk t _ _ => CType.protoShape t
+  termination_by structural q => q
+
+def FunType.protoShape : FunType → List Bool
+  | .mk r ps _ p => p :: (QualType.protoShape r ++ paramsProtoShape ps)
+  termination_by structural f => f
+
+def paramsProtoShape : List QualType → List Bool
+  | [] => []
+  | q :: qs => QualType.protoShape q ++ paramsProtoShape qs
+  termination_by structural qs => qs
+end
+
+/-- **A definition whose type may differ from its composite type**
+(decision 72, fn-ptr F3e): the semantics checks a call (C17 6.5.2.2p9)
+against the function's type as the frontend merges it over all its
+declarations, while C checks it against the type the function is defined
+with, the composite of the declarations visible there (6.2.7p3-p4).
+Compatibility is not transitive across a function type without a
+prototype (`void (**)()` is compatible with `void (**)(void)` and with
+`void (**)(int)`, which are not compatible with each other), so a call
+through `void (*)(void (**)(int))` to `static void f(void (**p)()) { }`,
+later declared `static void f(void (**p)(void));`, is defined in C and
+goes wrong in the semantics. Refused as a conservative test: a
+prototyped definition whose parameter's declared type differs from the
+merged type's parameter in having a prototype at a nested function type
+(`protoShape`), and a definition with another declaration whose result
+holds a pointer to a function (the result as defined is not recorded). -/
+def checkRedeclShape (f : FunctionDecl) : Result :=
+  match f.body with
+  | none => ok
+  | some b =>
+    (if f.type.prototyped && !(b.params.toList.zip f.type.params).all (fun (pa, q) =>
+        QualType.protoShape pa.var.type == QualType.protoShape q) then
+      reject "slice.function" f.loc
+        s!"a parameter of the function '{f.name}' is declared with a type whose nested function types differ in having a prototype from those of the function's composite type (C17 6.2.7p3): a call compatible with the type the function is defined with (6.5.2.2p9) may be incompatible with the composite of its other declarations, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, fn-ptr F3e)"
+     else ok) ++
+    (if CType.fnPtrHeld f.type.ret.ty && f.declLocs.size > 1 then
+      reject "slice.function" f.loc
+        s!"the function '{f.name}' returns a type holding a pointer to a function and has a declaration besides its definition: the type it is defined with may differ from its composite type in having a prototype at a nested function type (C17 6.2.7p3-p4), and a call compatible with the former (6.5.2.2p9) may be incompatible with the latter, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, fn-ptr F3e)"
+     else ok)
+
 /-- **The decision-72 refusals** of a unit (`checkD72` in `check`): those
 of the function definitions' bodies (`d72Stmt`), and of the address
 constants of the static initialisers of the objects the unit defines, or
 declares and uses (`d72Expr`: `unsigned char *q = &g.b[0];` at file
-scope), and the twin refusal (`checkTwins`, `slice.fnptr-twin`). -/
+scope), the refusal of a definition whose type may differ from its
+composite type (`checkRedeclShape`), and the twin refusal (`checkTwins`,
+`slice.fnptr-twin`). -/
 def checkD72 (p : Program) (used : String → Bool) : Result :=
   p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
@@ -6150,6 +6208,7 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     match f.body with
     | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok ++
+  p.functions.toList.foldl (fun acc f => acc ++ checkRedeclShape f) ok ++
   checkTwins p used
 
 /-- **No incomplete entry with members**: in the table the frontend saves

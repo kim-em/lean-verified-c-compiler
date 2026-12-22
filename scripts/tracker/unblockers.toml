@@ -407,7 +407,9 @@ alone = true
 # A pointer to a function type without a prototype, as the only reason
 # (Slice.fnSigWhy names every parameter or result outside the slice, and
 # Slice.fnPtrTyMsg the type of a node using a member of such a type):
-# fn-ptr's alone, ahead of fn-ptr's other rules. Since fn-ptr F3e `T (*)()`
+# fn-ptr's primary attribution, ahead of fn-ptr's other rules (secondary
+# rules may add another owner, as volatile for a volatile pointer, or
+# fn-ptr again, deduplicated, for a variadic reason). Since fn-ptr F3e `T (*)()`
 # is in the slice, and only a function type without a prototype whose
 # FunType.params is not empty is refused: a synthetic form, which the
 # frontend does not produce. With another reason (a variadic signature, a
@@ -641,6 +643,14 @@ unblocker = "unclassified"
 code = "slice.function"
 match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'|is a variadic definition with the C name or symbol 'main', which the slice refuses for any variadic definition"
 unblocker = "unsupported"
+
+# A definition whose type may differ from its composite type in having a
+# prototype at a nested function type (Slice.checkRedeclShape, decision
+# 72): fn-ptr F3e's conservative refusal.
+[[rule]]
+code = "slice.function"
+match = "refused as a conservative test for that possible mismatch \\(decision 72, fn-ptr F3e\\)"
+unblocker = "fn-ptr"
 
 # A prototyped definition whose parameter's declared type differs from
 # its function type's in a nested function type's prototype

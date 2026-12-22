@@ -1750,18 +1750,34 @@ signature check holds (`Proof.Lower.call_sig_ptr`,
 for twins (`slice.fnptr-twin`, decision 72) at the function type its
 arguments' types give it (`Slice.callTwin?`), by the intake and by the
 link check across units (`Driver.CLinkCheck.twinUnitsOK`), since the
-callee's type, with no parameter list, names none of their entries. Two completeness limits apply:
+callee's type has no parameter types to inspect. Two completeness limits apply:
 
 * integer, floating and function pointer arguments are refused. C17
   6.5.2.2p6 defines a call that passes an `int` for an old-style
   definition's `unsigned int`, and the reverse, when the value is
   representable in both types, and the IR's signatures record
   signedness, so lifting this means relaxing that comparison (#1341);
-* a prototyped definition whose parameter's declared type differs from
-  its function type's in a nested function type's prototype (`void
-  g(void (*)(int)); void g(void (*cb)()) { }`, compatible but of
-  different slice types) is refused (`Slice.checkProtoParams`,
-  `slice.function`).
+* a prototyped definition whose parameter's declared type has another
+  slice type than its function type's, from a nested function type's
+  prototype (`void g(void (*)(int)); void g(void (*cb)()) { }`,
+  compatible but of different slice types), is refused
+  (`Slice.checkProtoParams`, `slice.function`); `void g(void (*)(void));
+  void g(void (*cb)()) { }`, of one slice type, passes this check (and is
+  refused by the next one).
+
+A definition whose type may differ from its composite type is also
+refused, by decision 72 (`Slice.checkRedeclShape`, `slice.function`).
+The semantics checks a call (6.5.2.2p9) against the function's type
+merged over all its declarations, while C checks it against the type the
+function is defined with (the composite of the declarations visible
+there, 6.2.7p3-p4). Compatibility is not transitive across a type
+without a prototype: a call through `void (*)(void (**)(int))` to `static
+void f(void (**p)()) { }` is defined, and stays so in C after a later
+`static void f(void (**p)(void));`, but not against the merged type. The
+check refuses a prototyped definition whose parameter's declared type
+differs from the merged parameter in having a prototype at a nested
+function type, and a definition with another declaration whose result
+holds a pointer to a function (the defined result is not recorded).
 
 Quake's net_main.c keeps its poll procedures as `void (*procedure)()`.
 Its call `pp->procedure(pp->arg)` to a procedure defined `(void)` is
@@ -1770,8 +1786,8 @@ undefined (6.5.2.2p6): C's argument check refuses it
 goes `wrong` (`Step.callUB`). Fixtures:
 `tests/intake/accept/fnptr-unproto.c` (with its foreign component) and
 `tests/intake/reject/fnptr-unproto-*.c`; IntakeTests
-`unproto_indirect_checked`, `unproto_ptr_slice` and
-`unproto_param_merge_checked`.
+`unproto_indirect_checked`, `unproto_ptr_slice`,
+`unproto_param_merge_checked` and `redecl_shape_checked`.
 
 ## Functions without a prototype (the `functions` unblocker, PR B and its successor)
 

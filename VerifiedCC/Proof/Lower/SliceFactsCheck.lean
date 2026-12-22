@@ -198,8 +198,10 @@ theorem check_coveredAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = 
   · exact absurd h₂ (by simp [reject_ne])
 
 /-- A prototyped definition of a unit the slice accepts at the flag `fl`
-has its type's parameter slice and floating types (`checkProtoParams`,
-fn-ptr F3e). -/
+(`checkProtoParams`, fn-ptr F3e): each parameter's declared type has its
+type's parameter's slice and floating types, or the declared type, or
+the type's parameter, has neither a slice nor a floating type
+(`WellTyped.func_of` rules the last two out from its typing facts). -/
 theorem check_protoParamsAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) (hp : f.type.prototyped = true) :
     ∀ x ∈ b.params.toList.zip f.type.params, (QualType.slice? x.1.var.type = QualType.slice? x.2 ∧

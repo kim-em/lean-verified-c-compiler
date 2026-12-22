@@ -2984,6 +2984,12 @@ or `none` if one does not elaborate. -/
 def links? (srcs : List String) : Option Bool :=
   (srcs.mapM elabUnit?).map fun ps => (CLinkCheck.problem ps).isNone
 
+/-- Whether the units are refused at the link with a problem naming `pat`. -/
+def linkMsg? (srcs : List String) (pat : String) : Option Bool :=
+  (srcs.mapM elabUnit?).map fun ps => match CLinkCheck.problem ps with
+    | some m => (m.splitOn pat).length > 1
+    | none => false
+
 /-- A list of `struct node`, returned by `head`, and a unit following its
 `next` pointer, with `struct node` at another index of its table (after
 `struct other`), the member named `m`. -/
@@ -3067,11 +3073,18 @@ theorem link_twins : True := by
   -- A call through a pointer to a function type without a prototype
   -- (fn-ptr F3e), whose arguments' types (`Slice.callType`) name the
   -- unit's twin while the callee's type names none: refused; the same
-  -- call with twin-get.c's own `struct S`, linked.
+  -- call with twin-get.c's own `struct S`, linked. With twin-plain-a.c,
+  -- whose `struct S` no function type names, the call is the only site:
+  -- refused there (`linkMsg?`), and linked without the argument.
   run_tac do expectEq (links? [← linkUnit "twin-get",
     "struct S { long b; }; int (*get_f(void))(void); int g(void) { struct S s = { 0 }; return ((int (*)())get_f())(&s); }"]) (some false)
   run_tac do expectEq (links? [← linkUnit "twin-get",
     "struct S { int a; }; int (*get_f(void))(void); int g(void) { struct S s = { 0 }; return ((int (*)())get_f())(&s); }"]) (some true)
+  run_tac do expectEq (linkMsg? [← linkUnit "twin-plain-a",
+    "struct S { long b; }; int g(int (*p)()) { struct S s = { 0 }; return p(&s); }"]
+    "the function type that a call through a pointer to a function type without a prototype is checked at") (some true)
+  run_tac do expectEq (links? [← linkUnit "twin-plain-a",
+    "struct S { long b; }; int g(int (*p)()) { struct S s = { 0 }; return p() + (int)s.b; }"]) (some true)
   run_tac expectEq (links? ["typedef struct { int n; char d[]; } A; A *pa; int ga(void) { return pa != 0; }",
     "typedef struct { int n; char d[8]; } B; B b = { 1 }; int ga(void); int gb(void) { return b.n + ga(); }"]) (some true)
   -- Untagged twins of other member types (`ldiv_t`- and `lldiv_t`-shaped);

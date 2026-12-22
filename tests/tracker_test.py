@@ -765,6 +765,18 @@ check("classify: a prototyped definition's parameter differing in having a proto
           "slice types), outside the slice (fn-ptr F3e)") == ["fn-ptr"]
       and ca_("slice.function", "function 'f' has no prototype; the slice needs prototypes, except for functions the "
               "unit defines") == ["functions"])
+check("classify: a definition whose type may differ from its composite type (Slice.checkRedeclShape, decision 72) "
+      "is fn-ptr's",
+      ca_("slice.function", "a parameter of the function 'f' is declared with a type whose nested function types differ "
+          "in having a prototype from those of the function's composite type (C17 6.2.7p3): a call compatible with the "
+          "type the function is defined with (6.5.2.2p9) may be incompatible with the composite of its other "
+          "declarations, which the semantics checks it against; refused as a conservative test for that possible "
+          "mismatch (decision 72, fn-ptr F3e)") == ["fn-ptr"]
+      and ca_("slice.function", "the function 'f' returns a type holding a pointer to a function and has a declaration "
+              "besides its definition: the type it is defined with may differ from its composite type in having a "
+              "prototype at a nested function type (C17 6.2.7p3-p4), and a call compatible with the former (6.5.2.2p9) "
+              "may be incompatible with the latter, which the semantics checks it against; refused as a conservative "
+              "test for that possible mismatch (decision 72, fn-ptr F3e)") == ["fn-ptr"])
 check("classify: an unprototyped indirect call refused only for its number of arguments is unclassified, as the "
       "bounds.params refusal of the same call is",
       ca_("slice.call", "a call without a prototype through a pointer to a function type that passes 23 arguments, "
@@ -907,6 +919,11 @@ check("classify: a function pointer refused for a qualifier or an array of array
               "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the "
               "slice, where " + _unp + "; and its parameter 2 has type 'pointer to a function type', which "
               "holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice") == ["fn-ptr"]
+      and ca_("slice.type", "the global '…' has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the "
+              "slice, where " + _unp + "; and its parameter 2 has type 'pointer to const a function type', which "
+              "holds a pointer to a function type outside the slice, where it points to a qualified function type, "
+              "outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ["fn-ptr", "gnu-ext"]
       and ca_("slice.type", "the lvalue conversion has type 'pointer to a function type', a pointer to a function "
               "type: " + _unp) == ["fn-ptr"])
 check("classify: va_arg and the varargs builtins are varargs-defs",
@@ -6731,10 +6748,12 @@ else:
                 fr_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "tests", "intake", "reject", fx_ + ".c")],
                                      capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=ltmp_))
                 fd_ = [d_ for d_ in collect.parse_diagnostics(fr_.stderr, lean=True)[0] if code_ is None or d_["code"] == code_]
-                check(f"demos through lean-cc: {fx_}.c's refusals, as lean-cc prints them, are classified {want_}"
+                codes_ = sorted(d_["code"] for d_ in fd_)
+                check(f"demos through lean-cc: {fx_}.c's refusals, as lean-cc prints them, are each classified {want_}"
                       + ("" if fd_ else f": {fr_.stderr[-300:]!r}"),
                       fr_.returncode == 1 and bool(fd_)
-                      and sorted({u_ for d_ in fd_ for u_ in gen.classify_all(d_["code"], d_["message"], rules_d_)}) == want_)
+                      and (code_ is not None or codes_ == ["bounds.params", "slice.call"])
+                      and all(gen.classify_all(d_["code"], d_["message"], rules_d_) == want_ for d_ in fd_))
             nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])
             check("demos through lean-cc: every unblocker but those with no_demo is some program's only blocker"
                   + ("" if not nowit_ else f" (none for: {nowit_})"), not nowit_)

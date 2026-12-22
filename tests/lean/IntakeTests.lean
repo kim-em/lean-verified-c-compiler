@@ -4370,29 +4370,64 @@ private def mergedFn (q : QualType) : FunctionDecl :=
 private def vfpQ : QualType :=
   .mk (.pointer (.mk (.function (.mk (.mk .void {} none) [] false false)) {} none)) {} none
 
-/-- **A definition whose parameter's type differs in having a prototype
-from its function type's** (`void g(void (*)(int)); void g(void (*cb)())
-{ }`: compatible, C17 6.7.6.3p15, with different slice types) is refused
-(`Slice.checkProtoParams`); with the same parameter type it is not. -/
+/-- **A definition whose parameter's type has another slice type than
+its function type's**, from a nested prototype (`void g(void (*)(int));
+void g(void (*cb)()) { }`: compatible, C17 6.7.6.3p15, with different
+slice types), is refused (`Slice.checkProtoParams`); with the same
+parameter type it is not. -/
 theorem unproto_param_merge_checked :
     (idsOf (checkProtoParams (mergedFn vfpQ) ((mergedFn vfpQ).body.getD default)).rejections,
       idsOf (checkProtoParams (mergedFn (mergedFn fpQ).type.params.head!) ((mergedFn (mergedFn fpQ).type.params.head!).body.getD default)).rejections) =
     (["slice.function"], []) := by
   decide +kernel
 
+/-- A declaration of `g` at `t.c`, as `DeclLoc`s count them. -/
+private def dl : DeclLoc := { loc := at_ "t.c", scope := .file, status := .declaration, storage := .none }
+
+/-- **A definition whose type may differ from its composite type**
+(`Slice.checkRedeclShape`, decision 72): a parameter declared `void
+(*)()` where the merged type has `void (*)(int)` is refused (and, with
+`void (**)()` against `void (**)(void)`, of one slice type, which
+`checkProtoParams` takes, too: the source guards below); with the merged
+type's own parameter type it is not; a definition returning
+`int (*)()` is refused with another declaration and not without. -/
+theorem redecl_shape_checked :
+    (idsOf (checkRedeclShape (mergedFn vfpQ)).rejections,
+      idsOf (checkRedeclShape (mergedFn (mergedFn fpQ).type.params.head!)).rejections,
+      idsOf (checkRedeclShape { mergedFn (mergedFn fpQ).type.params.head! with
+        type := .mk fpQ [(mergedFn fpQ).type.params.head!] false true, declLocs := #[dl, dl] }).rejections,
+      idsOf (checkRedeclShape { mergedFn (mergedFn fpQ).type.params.head! with
+        type := .mk fpQ [(mergedFn fpQ).type.params.head!] false true, declLocs := #[dl] }).rejections) =
+    (["slice.function"], [], ["slice.function"], []) := by
+  decide +kernel
+
+-- The two shapes Codex round 3 on #1356 found, refused; without the later
+-- declaration, admitted; a prototype before the definition with the same
+-- nested prototypes, admitted.
+#guard ids? "static void f(void (**p)()) { (void)p; } int main(void) { void (*q)(void (**)(int)) = f; void (*x)(int) = 0; q(&x); return 0; } static void f(void (**p)(void));" == some ["slice.function"]
+#guard ids? "static void f(void (**p)()) { (void)p; } int main(void) { void (*q)(void (**)(int)) = f; void (*x)(int) = 0; q(&x); return 0; }" == some []
+#guard ids? "typedef int (*U)(); typedef int (*Z)(void); typedef int (*I)(int); static U f(void) { return 0; } int main(void) { I (*p)() = f; p(); return 0; } static Z f(void);" == some ["slice.function"]
+#guard ids? "typedef int (*U)(); typedef int (*I)(int); static U f(void) { return 0; } int main(void) { I (*p)() = f; p(); return 0; }" == some []
+#guard ids? "static void f(void (*cb)(int)); static void f(void (*cb)(int)) { (void)cb; } int main(void) { f(0); return 0; }" == some []
+
 -- A parameter declared with a type outside the slice for another reason
 -- (a qualifier, an attribute) is refused by its own checks, not as
 -- differing in having a prototype (`checkProtoParams`).
 #guard anyMsg? "void f(volatile int p) { (void)p; }" "differ in having a prototype" == some false
+#guard (ids? "void f(volatile int p) { (void)p; }").map (·.contains "slice.type") == some true
 #guard anyMsg? "void f(volatile double p) { (void)p; }" "differ in having a prototype" == some false
+#guard (ids? "void f(volatile double p) { (void)p; }").map (·.contains "slice.type") == some true
 #guard anyMsg? "typedef int A __attribute__((aligned(8))); void f(A p) { (void)p; }" "differ in having a prototype" == some false
+#guard (ids? "typedef int A __attribute__((aligned(8))); void f(A p) { (void)p; }").map (·.contains "slice.type") == some true
 #guard anyMsg? "void g(void (*)(int)); void g(void (*cb)()) { (void)cb; }" "differ in having a prototype" == some true
 -- The same with the type outside the slice on the function type's side
 -- (an over-aligned pointee on the prior declaration, kept in the
 -- composite type; Codex round 2 on #1356), alone and inside a callback
 -- whose prototypes agree.
 #guard anyMsg? "typedef int A __attribute__((aligned(8))); void f(A *p); void f(int *p) { (void)p; }" "differ in having a prototype" == some false
+#guard (ids? "typedef int A __attribute__((aligned(8))); void f(A *p); void f(int *p) { (void)p; }").map (·.contains "slice.type") == some true
 #guard anyMsg? "typedef int A __attribute__((aligned(8))); void f(void (*cb)(A *)); void f(void (*cb)(int *)) { (void)cb; }" "differ in having a prototype" == some false
+#guard (ids? "typedef int A __attribute__((aligned(8))); void f(void (*cb)(A *)); void f(void (*cb)(int *)) { (void)cb; }").map (·.contains "slice.type") == some true
 
 /-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/
 private def knrFltFn : FunctionDecl :=
