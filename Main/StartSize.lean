@@ -35,10 +35,10 @@ section
 variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {os : List Opts}
 
 /-- A function type with a signature of the slice has a lowered signature. -/
-theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f true = true) :
+theorem sigOf?_of_sliceSig {f : FunType} {vo : Bool} (h : Frontend.Typed.sliceSig f true vo = true) :
     (sigOf? Target.x86_64_linux f true).isSome = true := by
   obtain ⟨r, ps, v, pr⟩ := f
-  obtain ⟨sig, hs⟩ := Proof.Lower.sigOf?_okAt (f := .mk r ps false true) (fl := true) (by
+  obtain ⟨sig, hs⟩ := Proof.Lower.sigOf?_okAt (f := .mk r ps false true) (fl := true) (vo := vo) (by
     simpa [Frontend.Typed.funTypeOk, Frontend.Typed.sliceSig, FunType.prototyped, FunType.params, FunType.ret,
       FunType.variadic] using h)
   exact Option.isSome_iff_exists.2 ⟨sig, hs⟩
@@ -89,9 +89,9 @@ theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
     (C.symOf u f.symbol f.linkage, 1) ∈ Bridge.symsOf (middles os lcs) := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨-, ht, hunit⟩ := lower_ok hlow
-  have hok : Frontend.Typed.usedDeclsOk P true = true := by
+  have hok : Frontend.Typed.usedDeclsOk P true true = true := by
     exact ht.usedDecls
-  have hft : Frontend.Typed.sliceSig f.type true = true := by
+  have hft : Frontend.Typed.sliceSig f.type true true = true := by
     have := List.all_eq_true.1 hok f hf
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
     exact this

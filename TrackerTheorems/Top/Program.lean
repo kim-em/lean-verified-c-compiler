@@ -7,6 +7,7 @@ import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.Transfer
 import TrackerTheorems.Says
 import Main.PinConsistent
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # The full description of a whole program, from its facts
@@ -471,13 +472,13 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event
   obtain ⟨sn, hsn⟩ := VerifiedCC.Proof.CStep.snapOK_exists hok'.minv
   refine .step ((runPrefix_of F (.done hw))) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
     (by simp [openLTS]) (by simp [openLTS])
-    ⟨_, (_, _), .retOut (fun _ _ _ _ _ h => nomatch h) hd hta hxc hsn, rfl⟩ fun l c' hs => ?_
+    ⟨_, (_, _), .retOut (fun _ _ _ _ _ h => nomatch h) hd hta hxc (.done hok'.sharedResolved) hsn, rfl⟩ fun l c' hs => ?_
   obtain ⟨hs, hlog⟩ := hs
   rcases c' with ⟨s', lg⟩
   simp only at hs hlog
   subst hlog
   cases hs with
-  | @retOut _ _ _ _ _ _ _ _ sn' _ _ hta' hxc' _ =>
+  | @retOut _ _ _ _ _ _ _ _ _ sn' _ _ hta' hxc' hrs _ =>
     rw [hty] at hta'
     cases hta' with
     | val ha =>
@@ -486,11 +487,13 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event
         rw [show scalarSize (linkOf units os).target (.int .int) = some 4 from rfl] at hsz
         cases hsz
         obtain rfl := exposeClosure_ints (by simp) hok'.envClosed hxc'
+        obtain rfl := hrs.eq_of_resolved hok'.sharedResolved
         simpa [recordEv] using reach_returned F ho (fa := fa) (ops := ops) (lo := lo) (top := top) (sn := sn')
           (m := (m.freeAll k.scopes).recordRet) hw
-  | retOutUB _ _ _ _ hno => exact absurd ⟨_, _, hta⟩ hno
-  | retOutShareUB _ _ _ _ hno => exact absurd ⟨_, _, _, hta, hxc⟩ hno
-  | retOutMem _ h | retOutMemShareUB _ h | retOutMemGone _ h => exact nomatch hd.symm.trans h
+  | retOutRefused _ _ _ _ hno => exact absurd ⟨_, _, _, _, hta, hxc, .done hok'.sharedResolved⟩ hno
+  | retOutUB _ _ _ _ hno => exact absurd ⟨_, _, _, hta.withAddrs_none⟩ hno
+  | retOutShareUB _ _ _ _ hno => exact absurd ⟨_, _, _, _, hta.withAddrs_none, hxc⟩ hno
+  | retOutMem _ h | retOutMemShareUB _ h | retOutMemGone _ h | retOutMemRefused _ h => exact nomatch hd.symm.trans h
   | retNoreturnUB h => exact absurd (ha ▸ h) (F.noreturn os ho)
 
 /-- The states at `main`'s return, after the trace `log₀ ++ evs` of a

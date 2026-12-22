@@ -73,11 +73,10 @@ all unnamed bit-fields has bytes with no leaf), an array of unknown or
 variable length, an enumerated, floating, complex or atomic scalar, and
 a spine too long for `fuel`, which counts each array and the scalar (at
 `constCoverFuel`, 256, at most 255 arrays). The lowering's gate on a
-global with a volatile part (`Lower.global`) still refuses every one;
-c-2c's gate is to admit one exactly when `volScopeB constCoverFuel`
-accepts its type, and `Proof.Iface.global_volScope`, which holds
-vacuously until then, is the one fact of the gate `Main.volsCovered`
-reads. -/
+global with a volatile part (`Lower.global`) admits one exactly when
+`volScopeB constCoverFuel` accepts its type (since c-2c: a `volatile
+int` definition passes it), and `Proof.Iface.global_volScope` is the one
+fact of the gate `Main.volsCovered` reads. -/
 def volScopeB : Nat → QualType → Bool
   | 0, _ => false
   | f + 1, .mk (.array e (.fixed _)) _ _ => volScopeB f e

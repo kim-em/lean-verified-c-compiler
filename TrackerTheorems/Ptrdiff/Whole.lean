@@ -283,6 +283,10 @@ theorem linked_wf : (linked o).WF where
     have : (staticDef "table").common = false := by rfl
     rw [this] at hc; cases hc
   noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
+  flexLevel := by
+    intro u hu u' hu'
+    simp only [linked_units, List.length_singleton, Nat.lt_one_iff] at hu hu'
+    subst hu hu'; rfl
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 5 := by rw [linked_syms, linked_strs]; rfl
 
