@@ -425,6 +425,8 @@ import VerifiedCC.Proof.Lower.InvStep
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.LowRTy
 import VerifiedCC.Proof.Lower.VolTyped
+import VerifiedCC.Proof.Lower.VolUncovered
+import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
@@ -475,6 +477,7 @@ import VerifiedCC.Proof.CallSpec.EnvClosed
 import VerifiedCC.Proof.CallSpec.TopLevel
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
+import VerifiedCC.Proof.Progress.VolKidsTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.Stmt
