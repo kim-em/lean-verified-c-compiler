@@ -378,7 +378,10 @@ mutants: no step of either has the event with another value; an
 indeterminate value stored gives the lowered store any bits, and C's
 store is undefined (`vstore_sim`'s `VolUBAt`); a never-written object
 read picks its bytes, in the lowered read as in C's (`Mem.LoadV.wide`),
-so for any bytes picked both have the same step, with the same event. -/
+so for any bytes picked both have the same step, with the same event;
+an unsettled write of the bytes pending in the designator's footprint
+makes C's read undefined though the lowered read steps (`vload_sim`'s
+`VolUBAt`), and a pending read does not. -/
 
 #guard accBoth "int f(volatile int *p) { *p = 7; return *p; }" =
   ["scope []", "t0 := load ptr @&slot0 al8", "vstore i32 @t0 7:i32 al4", "t1 := load ptr @&slot0 al8",
