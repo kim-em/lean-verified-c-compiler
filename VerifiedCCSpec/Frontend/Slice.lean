@@ -1699,8 +1699,10 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
       some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
     else none
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
-  | .builtin .vaStart .. | .builtin .vaEnd .. | .builtin .vaCopy .. =>
-    some ("slice.expr", "the varargs builtins are outside the slice")
+  -- `va_start` and `va_end` are in the slice (varargs-defs PR 1b), on the
+  -- objects `checkVaUses` allows; `va_copy` is not (docs/C-SEMANTICS.md,
+  -- c17-167).
+  | .builtin .vaCopy .. => some ("slice.expr", "va_copy is outside the slice")
   | .builtin .vaArgPack .. | .builtin .vaArgPackLen .. =>
     some ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice")
   | .builtin .fabs .. | .builtin .sqrt .. => some ("slice.expr", "the floating builtins are outside the slice")
@@ -6250,8 +6252,138 @@ def checkCovered (p : Program) (f : FunctionDecl) : Result :=
         s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice"
   | none => ok
 
+/-! ### The objects `va_start` and `va_end` name (varargs-defs PR 1b)
+
+`va_start(ap, parmN)` and `va_end(ap)` are in the slice on an `ap` of a
+restricted form: an automatic `va_list` object of the function itself,
+neither `const` nor `volatile`, named directly (the frontend gives the
+builtin the one operand `ap` decayed, dropping `parmN`), in an expression
+statement of its own. Such an object is used otherwise only as an
+argument for a fixed parameter of type `va_list` of a prototyped call
+(`C.isVaListParam`; forwarding to `vsprintf`, say), never read or
+written by the program's own code: after `va_end` the semantics makes
+its bytes indeterminate where GCC's `va_end` leaves them as they were
+(docs/C-SEMANTICS.md, *`va_end` and its read consequences*), and this
+keeps the difference out. Other `va_list` objects are not restricted. -/
+
+/-- A `va_start` or `va_end` node. -/
+def ExprNode.isVaSE : ExprNode → Bool
+  | .builtin .vaStart .. | .builtin .vaEnd .. => true
+  | _ => false
+
+/-- The expression is a `va_start` or `va_end`. -/
+def Expr.isVaSE : Expr → Bool
+  | .mk n _ _ _ => ExprNode.isVaSE n
+
+/-- The type of an object `va_start` and `va_end` may name: the built-in
+`__builtin_va_list`, an array of one `__va_list_tag` (composite 0,
+`C.isVaListParam`), neither `const` nor `volatile` (a qualifier of the
+array is its element's, C17 6.7.3p10; both places are asked). -/
+def vaListObjTy (cs : Array Composite) : QualType → Bool
+  | .mk (.array el (.fixed 1)) q _ => !q.const && !q.volatile && !el.quals.const && !el.quals.volatile &&
+      C.isVaListParam cs (.pointer el)
+  | _ => false
+
+/-- The operand names the automatic `va_list` object `x`
+(`vaListObjTy`), decayed: the form of `va_start`'s and `va_end`'s `ap`. -/
+def Expr.vaObj? (cs : Array Composite) : Expr → Option String
+  | .mk (.conv .arrayDecay (.mk (.var (.local x)) q _ _) _ _ _) _ _ _ => if vaListObjTy cs q then some x else none
+  | _ => none
+
+/-- The expression is the automatic object `x` or its decay. -/
+def Expr.isVaUse (x : String) : Expr → Bool
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ => Expr.isLocal x e
+  | e => Expr.isLocal x e
+
+/-- The node is a `va_start` or `va_end` naming the object `x`. -/
+def ExprNode.vaNames (x : String) : ExprNode → Bool
+  | .builtin .vaStart args _ _ | .builtin .vaEnd args _ _ => args.any (Expr.isVaUse x)
+  | _ => false
+
+/-- At this node, a `va_start` or `va_end` has other than one operand
+naming an object of the restricted form (`Expr.vaObj?`), or a `va_start`
+or `va_end` is an operand (its value is used). -/
+def ExprNode.vaBad (cs : Array Composite) (n : ExprNode) : Bool :=
+  (ExprNode.isVaSE n && !(match n with
+    | .builtin _ ⟨[e]⟩ _ _ => (Expr.vaObj? cs e).isSome
+    | _ => false)) ||
+  ExprNode.anyOperand Expr.isVaSE n
+
+/-- At this node, the object `x` is used other than as the operand of a
+`va_start` or `va_end` or as an argument for a fixed parameter of type
+`va_list` of a prototyped call (`C.isVaListParam`), both as its decay:
+`x` is an operand other than of its decay, or its decay is an operand of
+another node (an access, `&`, a conversion, `va_copy`, a variadic
+argument). -/
+def ExprNode.vaLeaks (cs : Array Composite) (x : String) : ExprNode → Bool
+  | .conv .arrayDecay _ _ _ _ => false
+  | .builtin .vaStart args _ _ | .builtin .vaEnd args _ _ => args.any (Expr.isLocal x)
+  | .call f args fty _ => Expr.isVaUse x f ||
+      args.toList.zipIdx.any fun (e, i) => Expr.isLocal x e ||
+        (Expr.isVaUse x e && !(fty.prototyped && match fty.params[i]? with
+          | some q => C.isVaListParam cs q.ty
+          | none => false))
+  | n => ExprNode.anyOperand (Expr.isVaUse x) n
+
+/-- The restriction on one full expression (`stmt`: an expression
+statement's), for the objects `xs` that a `va_start` or `va_end` of the
+function names. -/
+def checkVaFull (cs : Array Composite) (xs : List String) (stmt : Bool) (e : Expr) : Result :=
+  let loc := match e with | .mk _ _ _ l => l
+  (if stmt || !Expr.isVaSE e then ok else
+    reject "slice.expr" loc "a va_start or va_end other than as an expression statement of its own is outside the slice") ++
+  (if Expr.anyNode (ExprNode.vaBad cs) e then
+    reject "slice.expr" loc "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, or whose value is used, is outside the slice"
+   else ok) ++
+  xs.foldl (fun acc x => acc ++
+    if Expr.isVaUse x e || Expr.anyNode (ExprNode.vaLeaks cs x) e then
+      reject "slice.expr" loc s!"the va_list object '{x}', which va_start or va_end names, is used other than by va_start, va_end or as an argument for a va_list parameter, outside the slice"
+    else ok) ok
+
+mutual
+/-- `g` on every full expression of the statement, told whether it is an
+expression statement's (the expressions of statement expressions are
+`g`'s to look into). -/
+def Stmt.foldFull (g : Bool → Expr → Result) : Stmt → Result
+  | .expr e => g true e
+  | .init _ steps => steps.foldl (fun acc st => acc ++ match st with
+      | .store _ v => g false v
+      | _ => ok) ok
+  | .block _ body => Stmt.arrFoldFull g body
+  | .ite c t e => g false c ++ Stmt.foldFull g t ++ Stmt.foldFull g e
+  | .while c b | .switch c b => g false c ++ Stmt.foldFull g b
+  | .doWhile b c => Stmt.foldFull g b ++ g false c
+  | .for c st b _ => (match c with | some e => g false e | none => ok) ++
+      (match st with | some e => g false e | none => ok) ++ Stmt.foldFull g b
+  | .case _ _ b | .default b | .label _ b | .vlaExit _ b => Stmt.foldFull g b
+  | .ret e => match e with | some e => g false e | none => ok
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => g false e
+  | .asm _ outs ins => outs.foldl (fun acc e => acc ++ g false e) ok ++ ins.foldl (fun acc e => acc ++ g false e) ok
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => ok
+  termination_by structural x => x
+
+def Stmt.arrFoldFull (g : Bool → Expr → Result) : Array Stmt → Result
+  | ⟨ss⟩ => Stmt.listFoldFull g ss
+  termination_by structural x => x
+
+def Stmt.listFoldFull (g : Bool → Expr → Result) : List Stmt → Result
+  | [] => ok
+  | st :: ss => Stmt.foldFull g st ++ Stmt.listFoldFull g ss
+  termination_by structural x => x
+end
+
+/-- The restriction on `va_start` and `va_end` and the objects they name,
+over a definition's body (`checkVaFull`). -/
+def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
+  match f.body with
+  | some b =>
+    let xs := b.locals.toList.filterMap fun v =>
+      if Stmt.anyNode (ExprNode.vaNames v.name) b.body then some v.name else none
+    Stmt.foldFull (checkVaFull p.composites xs) b.body
+  | none => ok
+
 /-- The checks of the definitions of a unit (`checkGlobal`,
-`checkFunction`, `checkCovered`), and of the declarations of functions
+`checkFunction`, `checkCovered`, `checkVaUses`), and of the declarations of functions
 with internal linkage that it uses (`C.usedSyms`, or a reference the
 slice records, as of a retained static initialiser), which must be
 defined (`checkStaticDecl`). Its `refs` are the symbols the unit refers
@@ -6260,7 +6392,7 @@ def defsCheck (floats : Bool) (p : Program) : Result :=
   let defs₀ : Result :=
     p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
     p.functions.toList.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
   -- A function with internal linkage is used by the definitions' code
   -- and flattened initialisers (`C.usedSyms`), and by what the slice
   -- refers to besides: a function designator a retained typed

@@ -136,8 +136,13 @@ theorem node'_kids {fl vo : Bool} {Y : Typed.Ctx} {n ty es} (h : Typed.node' Y t
       rcases args with ⟨_ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩⟩ <;> simp_all [Typed.node', Typed.bitBuiltinOk, C.builtinKids]
     rcases args with ⟨_ | ⟨e, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩
     · simp
-    · simp only [Typed.node', Bool.and_eq_true] at h
-      intro x hx; simp at hx; subst hx; exact .inl h.1
+    · by_cases hva : b = .vaStart ∨ b = .vaEnd
+      · rcases hva with rfl | rfl <;>
+        · simp only [Typed.node', Bool.and_eq_true] at h
+          intro x hx; simp at hx; subst hx; exact .inl h.1.1
+      · rw [node'_bit (not_or.1 hva)] at h
+        simp only [Bool.and_eq_true] at h
+        intro x hx; simp at hx; subst hx; exact .inl h.1
     · simp [Typed.node'] at h
     · cases b
       case overflow =>

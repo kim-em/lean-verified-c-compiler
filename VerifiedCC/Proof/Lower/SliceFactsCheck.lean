@@ -178,8 +178,10 @@ theorem check_functionAt' {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty 
   simp only [checkAt, defsCheck, rej_append, isEmpty_append] at h
   obtain ⟨⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
-    (checkFunction f fl ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
-  simpa only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] using h₁
+    (checkFunction f fl ++ checkCovered p f ++ checkVaUses p f).rejections else #[])
+    (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
+  simp only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] at h₁
+  exact ⟨h₁.1.1, h₁.1.2⟩
 
 /-- `check_function` at the flag `fl` of the floats slice. -/
 theorem check_functionAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}

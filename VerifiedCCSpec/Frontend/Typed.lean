@@ -649,6 +649,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .call fn args fty _, fl, true, vo => callee X fn && funTypeOkV (callType fty args) fl && retMatches fty ty fl vo &&
       callArity fty args && argList X args.toList (callType fty args).params fl true vo &&
       (calleeCompat X fty fn && Slice.unprotoCallOk X.P.functions fn fty args)
+  -- `va_start(ap, parmN)` and `va_end(ap)` (`C.Red.vaStart`,
+  -- `C.Red.vaEnd`), of type `void`: the one operand `ap` decayed, a
+  -- pointer of the slice (`Slice.checkVaUses` restricts its form).
+  | .builtin .vaStart ⟨[e]⟩ _ _, fl, vl, vo | .builtin .vaEnd ⟨[e]⟩ _ _, fl, vl, vo =>
+      expr X e fl vl vo && isPtr e vo && isVoidTy ty
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ _ _, fl, vl, vo => expr X e fl vl vo && bitBuiltinOk b (tyOf e vo) ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty))

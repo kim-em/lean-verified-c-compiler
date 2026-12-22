@@ -948,8 +948,19 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
   | fl, _, _, _, .deref _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .member _ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .bitField _ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, _, _, _, .builtin b ⟨[e]⟩ nm fe, h₁, h₂, h₃ => by
-    simp only [Typed.node', Bool.and_eq_true] at h₁
+  | fl, ty, _, _, .builtin b ⟨[e]⟩ nm fe, h₁, h₂, h₃ => by
+    by_cases hva : b = .vaStart ∨ b = .vaEnd
+    · -- `va_start` and `va_end` (varargs-defs PR 1b).
+      simp only [scN, scArgs, scList, Bool.and_true] at h₂
+      rcases hva with rfl | rfl <;>
+      · simp only [Typed.node', Bool.and_eq_true] at h₁
+        exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; rfl)) rfl
+          (ge_expr hc fl e h₁.1.1 h₂ (by simpa [nodeRefs, exprArrRefs, exprListRefs] using h₃))
+    have hT : Typed.node' (ctxOf P a) ty (.builtin b ⟨[e]⟩ nm fe) fl =
+        (Typed.expr (ctxOf P a) e fl false false && Typed.bitBuiltinOk b (Typed.tyOf e false) (Slice.QualType.slice? ty)) := by
+      cases b <;> simp_all [Typed.node']
+    rw [hT] at h₁
+    simp only [Bool.and_eq_true] at h₁
     simp only [scN, scArgs, scList, Bool.and_true] at h₂
     have hk : kidsOf (.builtin b ⟨[e]⟩ nm fe) = some [e] := by
       cases b <;> simp_all [kidsOf, builtinKids, Typed.bitBuiltinOk, bitWidthOk]

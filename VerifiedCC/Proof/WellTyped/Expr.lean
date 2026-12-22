@@ -2838,6 +2838,25 @@ theorem checkNode_builtin {loc : SrcPos} {ty : QualType} {b : Builtin} {args : A
     checkNode loc ty (.builtin b args nm fe) true = Slice.checkBuiltinTy loc b args ty ++ Slice.checkArgs args true := by
   cases b <;> first | rfl | exact absurd rfl hb
 
+/-- The operand of `va_start` and `va_end` (`Check.isVaPtr`, a pointer
+to `__va_list_tag`) is a pointer of the slice. -/
+theorem isPtr_of_vaPtr {x : Expr} (h : ValTy x.ty) (hp : Check.isVaPtr x = true) : Typed.isPtr x = true := by
+  obtain ⟨n, ⟨t, qs, w⟩, c, l⟩ := x
+  simp only [Check.isVaPtr, Bool.and_eq_true] at hp
+  obtain ⟨-, hp⟩ := hp
+  cases t with
+  | pointer q =>
+    obtain ⟨qt, qq, qw⟩ := q
+    simp only [Expr.ty, QualType.ty] at hp
+    have hq : qt = .composite 0 := of_decide_eq_true hp
+    subst hq
+    exact isPtr_of h rfl (fun r ps hf => by
+      simp only [Slice.QualType.slice?, Expr.ty] at hf
+      split at hf
+      · simp [Slice.CType.slice?] at hf
+      · cases hf)
+  | _ => simp [Expr.ty, QualType.ty] at hp
+
 theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name : String} {fe : Bool}
     {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.builtin b args name fe) ty c loc)) (hs : SOk X (.mk (.builtin b args name fe) ty c loc))
@@ -2877,6 +2896,14 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
         | exact hm.elim
         | (simp [Slice.ExprNode.forbidden?] at hf; done)
         | skip
+      case vaStart =>
+        obtain ⟨-, hp, hT⟩ := hm
+        simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
+        exact ⟨⟨hxe, isPtr_of_vaPtr hxv hp⟩, hv.void hT⟩
+      case vaEnd =>
+        obtain ⟨hp, hT⟩ := hm
+        simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
+        exact ⟨⟨hxe, isPtr_of_vaPtr hxv hp⟩, hv.void hT⟩
       case bswap w =>
         obtain ⟨hw, hx, -⟩ := hm
         have hty : Slice.QualType.slice? x.ty = Slice.QualType.slice? ty := by

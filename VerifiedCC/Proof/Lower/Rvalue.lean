@@ -277,9 +277,27 @@ theorem bitBuiltinOk_spec {b : Builtin} {k : IntKind} {res : Option Ty}
     · intro τ hτ; rw [hr] at hτ; cases hτ; rfl
   | _ => simp [Typed.bitBuiltinOk] at h
 
+/-- `va_start(ap, parmN)` and `va_end(ap)` (varargs-defs PR 1b): the
+pointer, then the instruction; no value. -/
+theorem node_va {nm : String} {fe : Bool} {ty : QualType} {b e} (ih : IH X Y e fl) (hb : b = .vaStart ∨ b = .vaEnd)
+    (h : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl = true) : Succ (rvalueNode X ty (.builtin b ⟨[e]⟩ nm fe) fl) (ValOk ty) := by
+  rcases hb with rfl | rfl <;>
+  · simp only [Typed.node', Bool.and_eq_true] at h
+    obtain ⟨⟨he, hp⟩, hv⟩ := h
+    obtain ⟨τ, hτ⟩ := ptr_of hp
+    rw [rvalueNode]
+    exact Succ.bindVal (ih he) hτ fun v hv' => Succ.bind (succ_asTy hv') fun _ _ =>
+      Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_none (slice_void hv))
+
 theorem node_builtin {nm : String} {fe : Bool} {ty : QualType} {b e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl = true) : Succ (rvalueNode X ty (.builtin b ⟨[e]⟩ nm fe) fl) (ValOk ty) := by
-  simp only [Typed.node', Bool.and_eq_true] at h
+  by_cases hva : b = .vaStart ∨ b = .vaEnd
+  · exact node_va ih hva h
+  have hT : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl =
+      (Typed.expr Y e fl false false && Typed.bitBuiltinOk b (Typed.tyOf e false) (Slice.QualType.slice? ty)) := by
+    cases b <;> simp_all [Typed.node']
+  rw [hT] at h
+  simp only [Bool.and_eq_true] at h
   obtain ⟨he, hb⟩ := h
   obtain ⟨k, hke⟩ := bitBuiltin_arg hb
   rw [hke] at hb
