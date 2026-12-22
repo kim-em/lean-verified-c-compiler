@@ -8,6 +8,7 @@ import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsVolatileTactics
 import VerifiedCC.C.InitOrderFacts
 import VerifiedCC.C.VolChecks
+import VerifiedCC.IR.Instr.LoadV
 
 /-!
 # Semantics tests of volatile accesses (milestone 4)
@@ -130,6 +131,16 @@ theorem vol_read_only_stored (ev : Event) (v : Val) (fp : Footprint) (m' : Mem)
   | load _ hacc hl =>
     cases hacc
     cases hl with
+    | wide _ hl₁ _ hp _ =>
+      cases hl₁ with
+      | mk hr _ _ =>
+        cases hr
+        cases hp with
+        | mk hb _ _ hex =>
+          obtain ⟨i, -, hu⟩ := hex
+          simp only [mem, ↓reduceIte, Option.some.injEq] at hb
+          subst hb
+          simp only [blk, seven] at hu; split at hu <;> cases hu
     | other _ hl =>
     cases hl with
     | mk hr hb hd =>
@@ -376,6 +387,7 @@ theorem vol_ptr_load_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep L
   | load _ hacc hl _ hr hv =>
     cases hacc
     cases hl with
+    | wide hw => cases hw
     | other _ hl => exact private_volAbi (private_reveal (private_load_ptr memP_private hl) hr) hv
 
 def pstore : RExpr := .op (.assign (lv vptrTy) (rv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.ptr (.blk 1 0)) []]
@@ -1532,7 +1544,12 @@ theorem entry_read_not_volObj (h : RedUB ⟨L, actV⟩ entryRd (mem 8 seven vI2)
     ∃ m₁, Mem.RevealMore (mem 8 seven vI2) m₁ ∧ ¬ ∃ r' m', Red ⟨L, actV⟩ entryRd m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
-  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht; cases ha
+  | picked hrm hc hpk =>
+    obtain ⟨_, _, _, _, ht, ha, -, -, hres⟩ := hc; cases ht; cases ha
+    have hres' : Mem.Resolve _ (.blk 0 0) _ _ _ _ := hres
+    cases hres'
+    obtain ⟨-, i, -, hu⟩ := hrm.pickAt rfl hpk
+    simp only [blk, seven] at hu; split at hu <;> cases hu
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
   | volCplxLoad _ hc => exact hc.elim
@@ -1721,7 +1738,12 @@ theorem other_member_read_not_volObj (a : Act) (h : RedUB ⟨L, a⟩ aload memS)
     ∃ m₁, Mem.RevealMore memS m₁ ∧ ¬ ∃ r' m', Red ⟨L, a⟩ aload m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
-  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht; cases ha
+  | picked hrm hc hpk =>
+    obtain ⟨_, _, _, _, ht, ha, -, -, hres⟩ := hc; cases ht; cases ha
+    have hres' : Mem.Resolve _ (.blk 0 0) _ _ _ _ := hres
+    cases hres'
+    obtain ⟨-, i, -, hu⟩ := hrm.pickAt rfl hpk
+    simp only [svBlk, blk, seven] at hu; split at hu <;> cases hu
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
   | volCplxLoad _ hc => exact hc.elim
@@ -1744,7 +1766,12 @@ theorem nonvol_read_not_volObj (a : Act) (h : RedUB ⟨L, a⟩ nload memN) :
     ∃ m₁, Mem.RevealMore memN m₁ ∧ ¬ ∃ r' m', Red ⟨L, a⟩ nload m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
-  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht; cases ha
+  | picked hrm hc hpk =>
+    obtain ⟨_, _, _, _, ht, ha, -, -, hres⟩ := hc; cases ht; cases ha
+    have hres' : Mem.Resolve _ (.blk 0 4) _ _ _ _ := hres
+    cases hres'
+    obtain ⟨-, i, -, hu⟩ := hrm.pickAt rfl hpk
+    simp only [blk, seven] at hu; split at hu <;> cases hu
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
   | volCplxLoad _ hc => exact hc.elim
