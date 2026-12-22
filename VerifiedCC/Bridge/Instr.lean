@@ -23,6 +23,15 @@ A pointer-to-integer conversion is defined only if every address the
 conversion may give is representable (`InstrStep.ptrToInt`), so the flat
 placement's address is too.
 
+`va_end` leaves the flat memory unchanged; the source's indeterminate
+bytes refine it (`MemInv.vaEnd`). `va_start` is a store of the
+`va_list` bytes: the source's (`C.vaListBytes`) and the flat ones
+(`Cfg.fvaListBytes`) are related (`vaListBytes_rel`) through what the
+activation relation gives of the variadic frame (`VaTgts`, from
+`VaAt`), and the source's memory after it keeps the invariant
+(`MemInv.vaSet`); `instr_sim` still excludes it, as the flat store
+refuses volatile bytes where the block rule does not (`hvs`).
+
 Owner: lane C.
 -/
 
@@ -721,6 +730,143 @@ theorem copyBytes_spec {R W : Nat → Bool} {d s n : Nat} {f : FMem} (hd : d + n
       · rw [ite_eq_left h2, ite_eq_left (by omega)]
       · rw [ite_eq_right h2, ite_eq_right (by omega)]
 
+/-! ### `va_list` structures (varargs-defs 1b-ii) -/
+
+/-- Marking a `va_list` structure started or ended (`Mem.setLive`) keeps
+`MemInv`: the mark is source bookkeeping the flat memory does not hold. -/
+theorem MemInv.setLive (hI : MemInv ta m f) (b : BlockId) (off : Nat) (x : Bool) :
+    MemInv ta (m.setLive b off x) f := by
+  cases hI; constructor <;> assumption
+
+/-- Related bytes, appended. -/
+theorem byteRel_append {xs ys : List AByte} {ws vs : List (BitVec 8)} (h₁ : ws.length = xs.length)
+    (h₂ : vs.length = ys.length) (r₁ : ∀ i (h : i < xs.length), ByteRel ta m xs[i] (ws[i]'(h₁ ▸ h)))
+    (r₂ : ∀ i (h : i < ys.length), ByteRel ta m ys[i] (vs[i]'(h₂ ▸ h))) :
+    ∃ hl : (ws ++ vs).length = (xs ++ ys).length,
+      ∀ i (h : i < (xs ++ ys).length), ByteRel ta m (xs ++ ys)[i] ((ws ++ vs)[i]'(hl ▸ h)) := by
+  refine ⟨by simp [h₁, h₂], fun i h => ?_⟩
+  by_cases hi : i < xs.length
+  · rw [List.getElem_append_left hi, List.getElem_append_left (h₁ ▸ hi)]; exact r₁ i hi
+  · have hi' : ws.length ≤ i := by omega
+    rw [List.getElem_append_right (by omega), List.getElem_append_right hi']
+    have := r₂ (i - xs.length) (by simp at h; omega)
+    simp only [h₁]; exact this
+
+/-- The four bytes of a 32-bit offset, as `C.vaListBytes` and
+`Cfg.fvaListBytes` spell them. -/
+theorem byteRel_int4 (n : Nat) :
+    ∀ i (h : i < ((C.bytesOfInt 4 n).map AByte.int).length),
+      ByteRel ta m ((C.bytesOfInt 4 n).map AByte.int)[i]
+        ((bytesOf (BitVec.ofNat 32 n) 4)[i]'(by simp [C.bytesOfInt, length_bytesOf] at h ⊢; omega)) := by
+  intro i h
+  have e : C.bytesOfInt 4 (n : Int) = bytesOf (BitVec.ofNat 32 n) 4 := by
+    rw [bytesOfInt_eq]; exact congrArg (bytesOf · 4) (BitVec.ofInt_natCast _ _)
+  simp only [List.getElem_map, ByteRel]
+  exact List.getElem_of_eq e.symm _
+
+/-- A pointer's eight fragments and the bytes of its target address. -/
+theorem byteRel_frags {p : Ptr} {t : Nat} (hp : PtrTgt ta m p t) :
+    ∀ i (h : i < (ptrFrags p).length),
+      ByteRel ta m (ptrFrags p)[i] ((bytesOf (BitVec.ofNat 64 t) 8)[i]'(by
+        simp [ptrFrags, length_bytesOf] at h ⊢; omega)) := by
+  intro i h
+  simp only [ptrFrags, List.getElem_map, List.getElem_range, ByteRel]
+  refine ⟨by simpa [ptrFrags] using h, t, hp, ?_⟩
+  unfold addrByte; simp
+
+/-- **The `va_list` bytes.** `va_start`'s bytes (`C.vaListBytes`) and the
+flat ones (`Cfg.fvaListBytes`) are related, given the target addresses
+of the two areas' pointers. -/
+theorem vaListBytes_rel {vf : VaFrame} {O R : Nat} (hO : PtrTgt ta m (.blk vf.ovf vf.ovfOff .whole) O)
+    (hR : PtrTgt ta m (.blk vf.reg 0 .whole) R) :
+    ∃ hl : (Cfg.fvaListBytes vf.gp vf.fp O R).length = (C.vaListBytes vf).length,
+      ∀ i (h : i < (C.vaListBytes vf).length),
+        ByteRel ta m (C.vaListBytes vf)[i] ((Cfg.fvaListBytes vf.gp vf.fp O R)[i]'(hl ▸ h)) := by
+  have l4 : ∀ n : Nat, (bytesOf (BitVec.ofNat 32 n) 4).length = ((C.bytesOfInt 4 n).map AByte.int).length := by
+    intro n; simp [C.bytesOfInt, length_bytesOf]
+  have l8 : ∀ (p : Ptr) (t : Nat), (bytesOf (BitVec.ofNat 64 t) 8).length = (ptrFrags p).length := by
+    intro p t; simp [ptrFrags, length_bytesOf]
+  obtain ⟨h1, r1⟩ := byteRel_append (l4 vf.gp) (l4 vf.fp) (byteRel_int4 vf.gp) (byteRel_int4 vf.fp)
+  obtain ⟨h2, r2⟩ := byteRel_append h1 (l8 _ O) r1 (byteRel_frags hO)
+  obtain ⟨h3, r3⟩ := byteRel_append h2 (l8 _ R) r2 (byteRel_frags hR)
+  exact ⟨h3, r3⟩
+
+/-- The block of a `va_list` structure (`Mem.Resolve`, as a store's). -/
+theorem MemInv.va_loc (hI : MemInv ta m f) {q : Ptr} {t : Nat} {b : BlockId} {off : Nat} {blk : Block}
+    (hp : PtrTgt ta m q t) (hres : m.Resolve (m.norm q) C.vaListSize 8 b off) (hb : m.blocks b = some blk) :
+    ∃ a, blk.alive = true ∧ blk.isObject = true ∧ ta b = some a ∧ off + C.vaListSize ≤ blk.size ∧ t = a + off := by
+  obtain ⟨blk', a, hb', hal, ho, hta, hoff, rfl⟩ := hI.resolve hp.norm hres
+  rw [hb] at hb'; cases hb'
+  exact ⟨a, hal, ho, hta, hoff, rfl⟩
+
+/-- A `va_list` structure's bytes in the flat memory are mapped. -/
+theorem MemInv.va_write (hI : MemInv ta m f) {b : BlockId} {blk : Block} {a off : Nat}
+    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true) (hta : ta b = some a)
+    (hoff : off + C.vaListSize ≤ blk.size) {ws : List (BitVec 8)} (hl : ws.length = C.vaListSize) :
+    ∃ f', writeBytes f (a + off) ws = some f' := by
+  refine writeBytes_some fun i hi => ?_
+  obtain ⟨x, hx, -⟩ := hI.contents b blk a (off + i) hb hal ho hta (by omega)
+  rw [← Nat.add_assoc] at hx; rw [hx]; rfl
+
+/-- The source memory after a `va_list` write (`va_start`'s, `va_end`'s):
+the commit, the bytes, the mark. -/
+theorem vaSet_eq {q : Ptr} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (off : Nat)
+    (bs : List AByte) (x : Bool) :
+    ((m.commit q true).setAt b off bs).setLive b off x =
+      ((m.commit q true).update b (Mem.setBytes blk off bs)).setLive b off x := by
+  have hbc : (m.commit q true).blocks b = some blk := by simpa using hb
+  unfold Mem.setAt; rw [hbc]
+
+/-- **`va_start`'s and `va_end`'s memory.** Writing bytes related to the
+flat ones to a `va_list` structure of a live object, and marking it,
+keeps the invariant. -/
+theorem MemInv.vaSet (hI : MemInv ta m f) {q : Ptr} {b : BlockId} {blk : Block} {a off : Nat}
+    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true) (hta : ta b = some a)
+    {bs : List AByte} {ws : List (BitVec 8)} (hlen : ws.length = bs.length) (hoff : off + bs.length ≤ blk.size)
+    (hrel : ∀ i (h : i < bs.length), ByteRel ta m bs[i] (ws[i]'(hlen ▸ h))) (x : Bool)
+    {f' : FMem} (hf' : ∀ j, f' j = if a + off ≤ j ∧ j < a + off + ws.length then ws[j - (a + off)]? else f j) :
+    MemInv ta (((m.commit q true).setAt b off bs).setLive b off x) f' ∧
+      MemExt ta ta m (((m.commit q true).setAt b off bs).setLive b off x) ∧
+      Keeps m (((m.commit q true).setAt b off bs).setLive b off x) := by
+  rw [vaSet_eq hb]
+  have hIc : MemInv ta (m.commit q true) f := hI.commit q true
+  have hbc : (m.commit q true).blocks b = some blk := by simpa using hb
+  have hlec : MemExt ta ta m (m.commit q true) := MemExt.ofBlocks (by simp)
+  have hu : MemExt ta ta (m.commit q true) ((m.commit q true).update b (Mem.setBytes blk off bs)) :=
+    ⟨fun _ _ => rfl, fun b' blk' h => by
+      by_cases hbb : b' = b
+      · subst hbb; rw [hbc] at h; cases h; exact ⟨Mem.setBytes blk off bs, by simp, rfl, id⟩
+      · exact ⟨blk', by simp [hbb, h], rfl, id⟩⟩
+  refine ⟨(hIc.setBytes hbc hal ho hta hlen hoff (fun i hi => hlec.byteRel (hrel i hi)) hf').setLive b off x,
+    (hlec.trans hu).trans (MemExt.ofBlocks rfl),
+    ((Keeps.ofBlocks (by simp)).trans (Keeps.setBytes hbc off bs)).trans (Keeps.ofBlocks rfl)⟩
+
+/-- `va_end`'s memory: indeterminate bytes in the source, the flat memory
+unchanged. -/
+theorem MemInv.vaEnd (hI : MemInv ta m f) {q : Ptr} {b : BlockId} {blk : Block} {a off : Nat}
+    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true) (hta : ta b = some a)
+    (hoff : off + C.vaListSize ≤ blk.size) :
+    MemInv ta (((m.commit q true).setAt b off (List.replicate C.vaListSize .undef)).setLive b off false) f ∧
+      MemExt ta ta m (((m.commit q true).setAt b off (List.replicate C.vaListSize .undef)).setLive b off false) ∧
+      Keeps m (((m.commit q true).setAt b off (List.replicate C.vaListSize .undef)).setLive b off false) := by
+  obtain ⟨ws, hread⟩ := hI.read_some hb hal ho hta hoff
+  obtain ⟨hl, hall⟩ := readBytes_spec hread
+  refine hI.vaSet hb hal ho hta (by simpa using hl) (by simpa using hoff) (fun i hi => by simp [ByteRel]) false
+    fun j => ?_
+  split
+  · rename_i hj
+    have := hall (j - (a + off)) (by omega)
+    rw [show a + off + (j - (a + off)) = j by omega] at this
+    rw [this, List.getElem?_eq_getElem]
+  · rfl
+
+/-- What `va_start` reads of a variadic activation (`VaAt`): the
+function's variadic offsets are the frame's, and the two areas'
+pointers target the flat frame's (`FrameLayout.vaOff`, the base). -/
+def VaTgts (ta : TA) (m : Mem) (X : Cfg.Ctx) (a : Cfg.FAct) : Prop :=
+  ∀ vf, X.va = some vf → ∃ r, a.fn.va = some (vf.gp, vf.fp, vf.ovfOff) ∧ a.fl.vaOff = some r ∧
+    PtrTgt ta m (.blk vf.ovf vf.ovfOff .whole) (a.base + vf.ovfOff) ∧ PtrTgt ta m (.blk vf.reg 0 .whole) (a.base - r)
+
 /-! ### Instructions -/
 
 /-! ### Floating operations
@@ -761,7 +907,8 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
-    {i : Instr} (hat : i.flatRefused = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    (hva : VaTgts ta m X a) {i : Instr} (hat : i.isAtomic = false) (hvs : ∀ p, i ≠ .vaStart p)
+    {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
@@ -1090,10 +1237,18 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     rfl
   -- The atomic operations: excluded (`hat`, from `ProgOk.static`) until
   -- docs/design/ATOMICS.md's PR A2.
-  | aload | astore | armw | afence => simp [Instr.flatRefused, Instr.isAtomic] at hat
-  -- The varargs builtins: excluded (`hat`, from `ProgOk.static`) until
-  -- varargs-defs PR 1b-ii.
-  | vaStart | vaEnd => simp [Instr.flatRefused, Instr.isAtomic, Instr.isVa] at hat
+  | aload | astore | armw | afence => simp [Instr.isAtomic] at hat
+  -- `va_start`: excluded (`hvs`, from `ProgOk.static`). The flat store
+  -- refuses the layout's volatile bytes (`Cfg.ordReserved`), and the block
+  -- rule has no `NoVolHit` premise for it (`IR.InstrStep.vaStart`).
+  | vaStart => exact absurd rfl (hvs _)
+  -- `va_end`: indeterminate bytes in the source, nothing in the flat memory.
+  | @vaEnd p _ q b off blk hp hres hb hwr hlive =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    obtain ⟨a₀, hal, ho, hta, hoff, rfl⟩ := hI.va_loc htt hres hb
+    obtain ⟨hI', hext, hk⟩ := hI.vaEnd (q := q) hb hal ho hta hoff
+    exact ⟨ρ, _, a.temps, f, rfl, .vaEnd hp hres hb hwr hlive, hI', hext, hk, hρ.ext hext⟩
 
 /-! ### Volatile accesses (volatile part (c)) -/
 

@@ -2463,8 +2463,8 @@ theorem lc_armw_xchg_fnPtr {X ρ} {x : Temp .ptr} {p e : Expr .ptr} {al o m ρ' 
 theorem lc_afence : InstrStep ctxArr ρ₁ (.afence .seqCst) memArr ρ₁ memArr := .afence
 
 /-- The atomic operations are told apart from the ordinary ones
-(`Instr.isAtomic`), which the bridge's `StaticInst` reads, through
-`Instr.flatRefused`, to refuse them; selection's `scaleOkB` matches the constructors itself, and an
+(`Instr.isAtomic`), which the bridge's `StaticInst` reads to refuse
+them; selection's `scaleOkB` matches the constructors itself, and an
 instruction it accepts is not atomic (`isAtomic_of_scaleOkB`); until PRs
 A2 and A4
 (docs/design/ATOMICS.md; the flat refusal is `Bridge.FlatTests.atomic_wrong`). -/
@@ -2566,10 +2566,11 @@ theorem lc_vaEnd_unstarted :
         cases hR
         cases hd <;> simp_all [Mem.getBytes, vaObj, Mem.intBytes, Mem.intByte, List.range_succ]
 
-/-- The varargs builtins are told apart (`Instr.isVa`), which the bridge's
-`StaticInst` reads, through `Instr.flatRefused`, to refuse them until
-varargs-defs PR 1b-ii (the flat refusal is `Bridge.FlatTests.va_wrong`;
-selection's is `Proof.Select.OkTests.va_refused`). -/
+/-- The varargs builtins are told apart (`Instr.isVa`), which selection
+reads, through `Instr.flatRefused`, to refuse them until varargs-defs
+PR 1b-ii (`Proof.Select.OkTests.va_refused`); the flat semantics runs
+them (`Bridge.FlatTests.vaStart_writes`, `Bridge.FlatTests.vaEnd_noop`),
+and the bridge's `StaticInst` excludes `vaStart` only. -/
 theorem lc_va_isVa :
     (Instr.vaStart (.temp ⟨1⟩)).isVa = true ∧ (Instr.vaStart (.temp ⟨1⟩)).isAtomic = false ∧
     (Instr.vaStart (.temp ⟨1⟩)).flatRefused = true ∧

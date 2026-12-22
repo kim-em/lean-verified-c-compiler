@@ -925,7 +925,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
   undefined integer operation, an access to reserved, volatile
   (`ordReserved`) or unmapped bytes, a store to a byte not known to be
   writable, `writableB`), or one it refuses for now (the atomic
-  operations and the varargs builtins, `Instr.flatRefused`). -/
+  operations, `Instr.isAtomic`). -/
   | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) → isVol i = false →
       a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
       FStep (.run a (.op i :: body) term stk m) none .wrong
