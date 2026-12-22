@@ -15,7 +15,7 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
 
 ## Planned
 - c-2a-iii-2b: `NodeOK`/`GR` admit volatile scalar loads and assignments (`VolOK`) at every flag; progress through `Step.vol`/`volUB`; the `Step.vol` cases of preservation made real (Pres, Jumps, and the memory facts of the lowering invariant); the fixed sites made generic where they can be; progress at a concrete volatile load redex, with the progress invariant proved (the load progress part of the cstep test). The static facts (`Progress/Static.lean`), `src_ok`, `SInvGR.step` and `SInvAt.step` stay at `vol := false` for iii-2b-1, since `Typed` at `vol := true` admits volatile read-modify-writes that `NodeOK` does not admit yet.
-- c-2a-iii-2b-1: `UnitsAt` gives the units' typing at `vol` (today `TypedAt`, at `vol := false`), which entering a function and a `goto` need (`enter_fun`, `enter_funVa`, `body_good`, `goto_kept`); every pin naming iii-2b-1 removed. It un-pins the static facts, `src_ok`, `SInvGR.step` and `SInvAt.step` through the refusal of volatile read-modify-writes at `vol := true` (a small TRUSTED PR, which lands first), so `NodeOK` need not admit them.
+- c-2a-iii-2b-1: `UnitsAt` gives the units' typing at `vol` (today `TypedAt`, at `vol := false`), which entering a function and a `goto` need (`enter_fun`, `enter_funVa`, `body_good`, `goto_kept`); every pin naming iii-2b-1 removed. It un-pins the static facts, `src_ok`, `SInvGR.step` and `SInvAt.step` through the refusal of volatile read-modify-writes at `vol := true` (a small TRUSTED PR, which lands first), so `NodeOK` need not admit them. It keeps three dismissals of volatile entry and initialisation, since the first flip refuses volatile parameters and volatile local initialisers: `internalVol` and `callInVol` (through `def_noVolParam`, in `SInvGR.step` and `JInv.step_gr`) and `initVol` (in `SInvGR.step`). Each is derived from an intake refusal that holds at `vol := true`, never from `vol := false` typing, and is labelled `-- generalised by c-2a-iii-2d`; iii-2d makes them real.
   Its pins:
   - `Lower/SInvAtTests.lean`: 1 example.
   - `Progress/Goto.lean`: `body_good`, `goto_kept`.
@@ -74,8 +74,8 @@ The compiler accepts no `volatile` object today. The checker `Typed` has a `vol`
 No proof dismisses a volatile load, store or read-modify-write site by `vol := false` typing, and no "no volatile read-modify-write" premise is ever added, not even a temporary one. A site that cannot be generalised yet is pinned at `vol := false`, with a comment naming the slice that removes the pin: `-- vol := false: generalised by c-2a-iii-2b-1` or `c-2a-iii-2c`. iii-2b removed every `c-2a-iii-2 M3` pin, generalising the site or renaming it to the slice that can. The names of the instances at `vol := false` (`SInv`, `GoodS`, `TInv`, `Inv` and the like) are not pins: the top-level statements use them, and stay at `vol := false` until c-2c.
 
 ## Before c-2c sets `vol := true`
-The first flip refuses volatile read-modify-writes (compound assignments and `++`/`--`, of integers and of pointers, on a volatile lvalue) at `vol := true`. A second flip, after iii-3, lifts that refusal.
-1. No site is fixed at the flag off: `git grep -n 'generalised by c-2a-iii-' -- '*.lean'` finds nothing.
+The first flip refuses at `vol := true` volatile read-modify-writes (compound assignments and `++`/`--`, of integers and of pointers, on a volatile lvalue), volatile parameters and volatile local initialisers. The parameter and initialiser refusal lands with the flip, in the same PR. A second flip, after iii-3, lifts the read-modify-write refusal; a later one, after iii-2d, lifts the other.
+1. No site is fixed at the flag off: `git grep -n 'generalised by c-2a-iii-' -- '*.lean' | grep -v 'generalised by c-2a-iii-2d'` finds nothing. The `c-2a-iii-2d` labels are excluded, since they mark the dismissals of the refused parameters and initialisers; every other label blocks the flip.
 2. No volatile load or store case of `TInvAt.cstep` is vacuous. Tests on main cover two parts, each with the progress premise `hsi` proved, not assumed: progress at a volatile load (iii-2b), and `TInvAt.cstep` and the lowering simulation at a volatile load step (iii-2c).
 2a. Before the second flip, also the read-modify-write parts (iii-3): progress at a volatile read-modify-write, and `TInvAt.cstep` and the lowering simulation at one.
 3. Pointers to volatile, including pointers to volatile structures and unions, stay refused, even though `sliceV?` admits them at `vol := true` (#1190 (a)).
@@ -83,6 +83,7 @@ The first flip refuses volatile read-modify-writes (compound assignments and `++
 
 ## Known limits
 - Volatile read-modify-writes: refused at `vol := true` until iii-3 and the second flip (a logged completeness limit).
+- Volatile parameters and volatile local initialisers: refused at `vol := true` until iii-2d and a later flip (a logged completeness limit).
 - Bit-fields, `va_list` and compound literals: `Typed` refuses them at every flag, so they are refused when volatile too. Extending the access coverage to them is #1225.
 - `extern volatile T a[];` (an array of unknown size): refused until its size can be taken from the linked definition (#1207).
 - Thread-local volatile objects: #1213.
