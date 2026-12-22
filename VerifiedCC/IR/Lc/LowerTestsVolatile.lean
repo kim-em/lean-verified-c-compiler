@@ -244,7 +244,7 @@ the value stored; of a postfix one, the value read. -/
 -- A designator with a side effect is evaluated once: `(*pp)++` updates
 -- `*pp` before the read, and the read and the write use its old value.
 #guard accBoth "void f(volatile int **pp) { *(*pp)++ += 1; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := load ptr @t0 al8", "t2 := ptrAdd t1 1:i64 x4 whole none",
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := load ptr @t0 al8 char", "t2 := ptrAdd t1 1:i64 x4 whole none",
    "store ptr @t0 t2 al8", "t3 := vload i32 @t1 al4 char", "t4 := i32(t3)", "t5 := (t4 + 1:i32)", "t6 := i32(t5)",
    "vstore i32 @t1 t6 al4", "end"]
 #guard accBoth "int f(volatile int *p) { return (*p)++; }" =
@@ -261,23 +261,23 @@ the value stored; of a postfix one, the value read. -/
    "t4 := u8(t3)", "vstore u8 @t0 t4 al1", "t5 := i32(t4)", "ret t5", "end"]
 -- On a volatile pointer object: the index is read before the object.
 #guard accBoth "int *f(int * volatile *pp) { return *pp += 2; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload ptr @t0 al8", "t2 := i64(2:i32)",
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload ptr @t0 al8 char", "t2 := i64(2:i32)",
    "t3 := ptrAdd t1 t2 x4 whole none", "vstore ptr @t0 t3 al8", "ret t3", "end"]
 #guard accBoth "int *f(int * volatile *pp, volatile int *i) { return *pp -= *i; }" =
   ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := load ptr @&slot1 al8 char", "t2 := vload i32 @t1 al4 char",
-   "t3 := vload ptr @t0 al8", "t4 := i64(t2)", "t5 := -t4", "t6 := ptrAdd t3 t5 x4 whole none", "vstore ptr @t0 t6 al8",
+   "t3 := vload ptr @t0 al8 char", "t4 := i64(t2)", "t5 := -t4", "t6 := ptrAdd t3 t5 x4 whole none", "vstore ptr @t0 t6 al8",
    "ret t6", "end"]
 #guard accBoth "int *f(int * volatile *pp) { return (*pp)++; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload ptr @t0 al8", "t2 := ptrAdd t1 1:i64 x4 whole none",
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload ptr @t0 al8 char", "t2 := ptrAdd t1 1:i64 x4 whole none",
    "vstore ptr @t0 t2 al8", "ret t1", "end"]
 #guard accBoth "int *f(int * volatile *pp) { return --*pp; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload ptr @t0 al8", "t2 := ptrAdd t1 -1:i64 x4 whole none",
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload ptr @t0 al8 char", "t2 := ptrAdd t1 -1:i64 x4 whole none",
    "vstore ptr @t0 t2 al8", "ret t2", "end"]
 #guard accBoth "int *f(int * volatile *pp) { return ++*pp; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload ptr @t0 al8", "t2 := ptrAdd t1 1:i64 x4 whole none",
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload ptr @t0 al8 char", "t2 := ptrAdd t1 1:i64 x4 whole none",
    "vstore ptr @t0 t2 al8", "ret t2", "end"]
 #guard accBoth "int *f(int * volatile *pp) { return (*pp)--; }" =
-  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload ptr @t0 al8", "t2 := ptrAdd t1 -1:i64 x4 whole none",
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := vload ptr @t0 al8 char", "t2 := ptrAdd t1 -1:i64 x4 whole none",
    "vstore ptr @t0 t2 al8", "ret t1", "end"]
 
 /-! ### Refused: floating, aggregate, function-pointer and bit-field

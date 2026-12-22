@@ -426,7 +426,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MLAt fl kl n cl a n₁ → MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cl ki → C.alignOf X.T lv.ty.ty = some al →
       PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOk i.ty (some vi) →
       MRAt fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
-        (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .plain)] ++ cx ++ [.instr (.store a x al)])
+        (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .char)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
   | incDec {fl pre inc lv ak ct ty kl n cl a n₁ wl sl wc sc al fe} :
       MLAt fl kl n cl a n₁ → styOf? X.T lv.ty.ty fl = some (.int wl sl) → styOf? X.T ct.ty fl = some (.int wc sc) →
@@ -442,7 +442,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | ptrIncDec {fl pre inc lv sz ty kl n cl a n₁ al} :
       MLAt fl kl n cl a n₁ → C.alignOf X.T lv.ty.ty = some al →
       MRAt fl (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
-        (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al .plain),
+        (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al .char),
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)

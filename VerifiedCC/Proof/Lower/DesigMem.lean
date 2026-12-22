@@ -319,11 +319,11 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | memcpy _ _ _ _ hb =>
     exact ((commit _ _ _).trans (commit _ _ _)).trans (setBytes (by rw [commit_blocks, commit_blocks]; exact hb) _ _)
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact (loadV hl).trans ((conv hc₁).trans ((conv hc₂).trans (store hs)))
-  | ptrCompound _ _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
+  | ptrCompound _ _ _ hl _ hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans (store hs))
   | incDec _ _ _ _ _ hl _ hs _ => exact (loadV hl).trans (store hs)
-  | ptrIncDec _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
-  | vmPtrCompound _ _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
-  | vmPtrIncDec _ _ hl _ hs _ => exact (load hl).trans ((commitAdd _ _ _).trans (store hs))
+  | ptrIncDec _ _ hl _ hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans (store hs))
+  | vmPtrCompound _ _ _ hl _ hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans (store hs))
+  | vmPtrIncDec _ _ hl _ hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans (store hs))
   | vlaBoundL _ _ _ _ _ _ hi => exact initialise hi
   | litStartAgg _ _ _ _ _ _ hb => exact setBytes hb _ _
   | litZero _ _ _ _ _ _ hb => exact setBytes hb _ _

@@ -161,6 +161,7 @@ theorem ptr_incdec_clash_ub (m' : Mem) (r' : RExpr) :
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrIncDec _ _ hl _ _ hcl =>
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with

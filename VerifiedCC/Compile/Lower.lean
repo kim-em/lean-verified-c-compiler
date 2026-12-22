@@ -807,7 +807,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let vi ← needVal (← rvalue X i fl)
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    loadI q a al .plain l.ty
+    loadI q a al .char l.ty
     let q' ← ptrAddFresh (.temp q) vi sz sub
     storeI X.T a q' al l.ty
     pure (some ⟨.ptr, q'⟩)
@@ -856,7 +856,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let a ← lvalue X l fl
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    loadI q a al .plain l.ty
+    loadI q a al .char l.ty
     let q' ← fresh .ptr
     emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz none)
     storeI X.T a (.temp q') al l.ty
