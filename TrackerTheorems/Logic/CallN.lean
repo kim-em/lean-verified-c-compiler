@@ -31,7 +31,7 @@ abbrev callNE (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : Sr
 evaluated (`ArgVals`). -/
 abbrev readyN (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos) (es : Array Ast.Expr)
     (fty : FunType) (gen : Bool) (ty : QualType) (bf : BlockId) (kas : List RExpr) : RExpr :=
-  .op (.call (decayE r t lv pT lf) es fty gen) ty (.val (.ptr (.blk bf 0)) [] :: kas)
+  .op (.call (decayE r t lv pT lf) es fty gen) ty (.val (.ptr (.blk bf 0 .whole)) [] :: kas)
 
 /-- **The value of a pure argument**: an integer (`pureVal`) or a
 pointer (`ptrVal`). -/

@@ -60,7 +60,7 @@ section
 variable {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat} {v : Int}
 
 theorem Asg.lhs_PE_done (h : Asg X m lhs rhs b n s al v) {kl : RExpr} (hk : PE X m lhs kl) (hd : kl.done.isSome) :
-    kl = .loc (.blk b 0) [] := by
+    kl = .loc (.blk b 0 .whole) [] := by
   obtain ⟨r, t, l, rfl, hb, -⟩ := h.var
   obtain ⟨b', hb', rfl⟩ := hk.var_done hd
   rw [hb] at hb'; cases hb'; rfl

@@ -8,7 +8,7 @@
 # Run from anywhere.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-here="$root/tests/fixtures/handoff-image"
+here="$root/tests/handoff-fixtures/handoff-image"
 # Scratch under $TMPDIR, as tests/run.sh's scratch lint asks, but never on
 # the RAM-backed /tmp (settled item 33): /var/tmp when TMPDIR is unset or
 # names /tmp.
