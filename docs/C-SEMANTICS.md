@@ -7369,6 +7369,31 @@ registers used up, reads `g` through a non-volatile lvalue
 slot is an ordinary load, as GCC's, which the target refuses on volatile
 bytes).
 
+*(Sketch; `RedUB.vaArgBad` and `VaArgRead` are normative.)* A `va_arg`
+is undefined, too, when at some placement of the addresses its reads
+reveal (`Mem.RevealMore`, as `RedUB.placed`) the values read fail the
+checks of the rule they select: no next argument of `T` there
+(7.16.1.1p2), for a list whose pointer members are pieces of pointers
+(`VaFragPtrs`; a list whose members hold integer addresses, as an
+environment's may, is not so judged, and the compiler's slice reaches
+none: a call in to a variadic definition is the environment's violation
+and a `va_list` parameter is refused, `slice.abi`). The reads, and so
+the checks, are the same at every placement for every list `va_start`
+or `va_copy` writes and every byte copy of one, reading an area a call
+laid out (`vaArgBad_harmless`: integer offsets, whole pointers, and a
+slot holding no piece of a pointer to an object without an address;
+then `vaArgBad` holds only where the redex has no `Red` step). They
+can differ only where the program wrote pieces of a pointer to an
+object that has no address yet into the list's offsets, into its
+pointer members other than as a whole pointer, or into an argument's
+slot in the register save or overflow area: `memcpy((char *)ap[0].reg_save_area + 8, &px, 4)`
+then `va_arg(ap, unsigned)` reads the low bytes of `px`'s address, which
+the placement chooses, and is undefined if one placement makes the value
+unrepresentable as an `int`. C17 gives that storage no meaning (7.16p3:
+the list is an object of an unspecified type that only the macros
+manage; 7.16.1.1p2 reads "the actual next argument"), so this is no
+departure from C17: a `va_arg` C17 defines is not made undefined.
+
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
 of them undefined). <a id="c17-48"></a>*More defined than C17 (7.16.1.1p2, 6.5p2): forbids* discarding an expression with two `va_arg` on the same `ap` that an implementation's unsequenced cursor updates would make undefined (`va_arg(ap, int) + va_arg(ap, int)` takes both steps: `Red.vaArgReg` updates the cursor and returns the operand's footprint unchanged).
