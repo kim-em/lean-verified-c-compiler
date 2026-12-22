@@ -371,13 +371,16 @@ theorem foreign_arities : True := by
   run_tac expectEq (foreignUnits.length, CUnit.foreignOf foreignUnits) (2, [{ name := "putchar", arity := 1 }])
   trivial
 
-/-- The units of the sources `ss`, each elaborated (`foreignUnits`). -/
-def unitsOf (ss : List String) : List LeanCFrontend.Ast.Program :=
-  ss.filterMap fun s => (VerifiedCC.IR.Lc.LowerTests.parse s).toOption
+/-- The contracts `CUnit.foreignOf` derives from the sources `ss`, or
+`none` if any of them fails to elaborate, so that a dropped unit cannot
+make an assertion pass. -/
+def foreignOfSrc (ss : List String) : Option (List VerifiedCC.Target.ImageCheck.ForeignFn) :=
+  (ss.mapM fun s => (VerifiedCC.IR.Lc.LowerTests.parse s).toOption).map CUnit.foreignOf
 
 def upPing : String := "void ping();\n"
 def upGet : String := "typedef void (*F)(int *);\nF get(void);\n"
 def upGet0 : String := "typedef void (*G)(void);\nG get(void);\n"
+def upH : String := "typedef int (*H)(int);\nH geth(void);\n"
 
 /-- Issue #1437: a declaration `T f();` gives the contract of arity zero
 (`ImageCheck.protosOf`) only when no unit has a call through a pointer
@@ -386,17 +389,28 @@ gives and pass `f`'s parameters (`ImageCheck.argCallInd`): with one, in
 the declaring unit or another, `ping` has no derived contract, and the
 prototyped `get` keeps its own. A call through a pointer with no
 argument and a direct call with arguments of a prototyped function do
-not count; a dormant call through a local pointer does. -/
+not count; a dormant call through a local pointer does, and so does one
+in either unit order, inside a direct call's argument or an automatic
+initialiser, or passing a `double`. A compatible prototype `void ping(int *);`
+used in another unit still gives `ping` its own contract. -/
 theorem foreign_unproto_arity : True := by
-  run_tac expectEq (CUnit.foreignOf (unitsOf [upPing ++ "int main(void) { ping(); return 0; }"])) ([{ name := "ping", arity := 0 }])
-  run_tac expectEq (CUnit.foreignOf (unitsOf [upPing ++ upGet ++
-    "int main(void) { int x = 0; if (x) ping(); get()(&x); return x != 5; }"])) ([{ name := "get", arity := 0 }])
-  run_tac expectEq (CUnit.foreignOf (unitsOf [upPing ++ "int main(void) { ping(); return 0; }",
-    upGet ++ "int use(void) { int x = 0; get()(&x); return x; }"])) ([{ name := "get", arity := 0 }])
-  run_tac expectEq (CUnit.foreignOf (unitsOf [upPing ++ upGet0 ++
-    "int main(void) { ping(); get()(); return 0; }"])) ([{ name := "ping", arity := 0 }, { name := "get", arity := 0 }])
-  run_tac expectEq (CUnit.foreignOf (unitsOf [upPing ++ "int put(int c);\nint main(void) { ping(); return put(1); }"])) ([{ name := "ping", arity := 0 }, { name := "put", arity := 1 }])
-  run_tac expectEq (CUnit.foreignOf (unitsOf [upPing ++ "int main(void) { int (*q)(int) = 0; if (q) return q(1); ping(); return 0; }"])) ([])
+  run_tac expectEq (foreignOfSrc [upPing ++ "int main(void) { ping(); return 0; }"]) (some [{ name := "ping", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upGet ++
+    "int main(void) { int x = 0; if (x) ping(); get()(&x); return x != 5; }"]) (some [{ name := "get", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ "int main(void) { ping(); return 0; }",
+    upGet ++ "int use(void) { int x = 0; get()(&x); return x; }"]) (some [{ name := "get", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upGet0 ++
+    "int main(void) { ping(); get()(); return 0; }"]) (some [{ name := "ping", arity := 0 }, { name := "get", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ "int put(int c);\nint main(void) { ping(); return put(1); }"]) (some [{ name := "ping", arity := 0 }, { name := "put", arity := 1 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ "int main(void) { int (*q)(int) = 0; if (q) return q(1); ping(); return 0; }"]) (some [])
+  run_tac expectEq (foreignOfSrc [upGet ++ "int use(void) { int x = 0; get()(&x); return x; }",
+    upPing ++ "int main(void) { ping(); return 0; }"]) (some [{ name := "get", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upGet ++ "int main(void) { int x = 0; ping(); get()(&x); return x; }",
+    "void ping(int *p);\nint use(void) { int x = 0; ping(&x); return x; }"]) (some [{ name := "get", arity := 0 }, { name := "ping", arity := 1 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upH ++ "int put(int c);\nint main(void) { ping(); return put(geth()(1)); }"]) (some [{ name := "geth", arity := 0 }, { name := "put", arity := 1 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upH ++ "int main(void) { int y = geth()(1); ping(); return y; }"]) (some [{ name := "geth", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upH ++ upGet0 ++ "int main(void) { ping(); get()(); return geth()(1); }"]) (some [{ name := "geth", arity := 0 }, { name := "get", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ "typedef double (*D)(double);\nD getd(void);\nint main(void) { ping(); return getd()(1.0) > 0; }"]) (some [{ name := "getd", arity := 0 }])
   trivial
 
 /-- The verified backend's refusals (`verifiedRefusal`): its frames are
