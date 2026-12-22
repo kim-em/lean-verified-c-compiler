@@ -193,13 +193,13 @@ def xObj : Mem := mem1 (blk0 (fixTy (fxQ .int128)) 16 16 (.object true) .unit no
 
 def zeros16 : List (BitVec 8) := List.replicate 16 0
 
-theorem al16 : Mem.Aligned xObj (.blk 0 0) 16 := aligned_of _ _ _ 0 16 rfl (Nat.dvd_refl 16) (Nat.dvd_zero 16)
+theorem al16 : Mem.Aligned xObj (.blk 0 0 .whole) 16 := aligned_of _ _ _ 0 16 rfl (Nat.dvd_refl 16) (Nat.dvd_zero 16)
 
-theorem load_x : xObj.Load (.int 16 true) 16 (.blk 0 0) 0 0 xObj (.int 0) :=
+theorem load_x : xObj.Load (.int 16 true) 16 (.blk 0 0 .whole) 0 0 xObj (.int 0) :=
   .mk (.blk rfl rfl rfl (by decide) al16) rfl (.int (ints := zeros16) (exposeInts _ zeros16) rfl)
 
 /-- Every `__int128` read of the object is that one. -/
-theorem load_x_det {al b off m₁ x} (h : xObj.LoadV (.int 16 true) al (.blk 0 0) b off m₁ x) :
+theorem load_x_det {al b off m₁ x} (h : xObj.LoadV (.int 16 true) al (.blk 0 0 .whole) b off m₁ x) :
     b = 0 ∧ off = 0 ∧ m₁ = xObj ∧ x = .int 0 := by
   cases h with
   | wide _ _ _ hp _ =>
@@ -232,9 +232,9 @@ theorem load_x_det {al b off m₁ x} (h : xObj.LoadV (.int 16 true) al (.blk 0 0
 sum is `2^64`, and it converts back to the `__int128` `2^64`, which the
 object then holds (beyond the low 64 bits). -/
 theorem fcompound_int128_step :
-    ∃ m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0) [], .val (.f64 two64d) []]) xObj
+    ∃ m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0 .whole) [], .val (.f64 two64d) []]) xObj
       (.val (.int (2 ^ 64)) ([] ++ [] ++ [⟨false, 0, 0, 16, false, false, false, .plain⟩, ⟨true, 0, 0, 16, false, false, false, .plain⟩])) m' ∧
-      ∃ m'', m'.Load (.int 16 true) 16 (.blk 0 0) 0 0 m'' (.int (2 ^ 64)) := by
+      ∃ m'', m'.Load (.int 16 true) 16 (.blk 0 0 .whole) 0 0 m'' (.int (2 ^ 64)) := by
   refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) (.ofLoad load_x (by simp))
     (.wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToWide (.inl rfl) rfl rfl rfl (by decide) (by decide +kernel))
@@ -247,8 +247,8 @@ theorem fcompound_int128_step :
 the range of `__int128`, so converting it back is undefined
 (6.3.1.4p1): the node is in the slice and has no step. -/
 theorem fcompound_int128_range_ub :
-    RedInSlice T #[] (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0) [], .val (.f64 two127d) []]) ∧
-      ¬ ∃ r' m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0) [], .val (.f64 two127d) []])
+    RedInSlice T #[] (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0 .whole) [], .val (.f64 two127d) []]) ∧
+      ¬ ∃ r' m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0 .whole) [], .val (.f64 two127d) []])
         xObj r' m' := by
   refine ⟨⟨fun k hk => ?_, fcompound_int128_inSlice⟩, ?_⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk

@@ -120,8 +120,8 @@ theorem AsgCnd.red_node (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {kl 
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+        have hlen : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [asgPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := h.cell

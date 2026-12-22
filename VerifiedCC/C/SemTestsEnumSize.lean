@@ -24,9 +24,10 @@ the table lacks, has none:
   with no table entry the fallback covers the eight up to the next
   member); a non-volatile `unsigned int` or member has none;
 * `enum_env_block_size` (#987, docs/C-SEMANTICS.md `c17-168`
-  withdrawn): the environment's block of `extern enum E a[4];` (object
-  alignment 16, the AMD64 rule for arrays of 16 bytes or more, as the
-  frontend records it) has exactly 16 bytes and that alignment
+  withdrawn): the environment's block of `extern enum E a[4];` (placement
+  alignment 16, the AMD64 rule for array variables of 16 bytes or more,
+  as the frontend records it; the type `enum E[4]` is aligned to 4) has
+  exactly 16 bytes and that alignment
   (`InitBlock.objEnv`), so the bytes 12 to 15 of `a[3]` are inside it
   and offset 16 (`a + 4`) is its end.
 -/

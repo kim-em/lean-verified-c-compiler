@@ -16,7 +16,7 @@ environment supplies (stored in an object it shares with the units) to
 a function the units neither refer to nor were given can be called. It
 has no block: an address with empty provenance (`Ptr.addr`), which
 `Mem.norm` leaves as it is. Every call step resolves its callee to the
-start of a block (`CallStep`: `m.norm p = .blk b 0`), so such a call
+start of a block (`CallStep`: `m.norm p = .blk b 0 .whole`), so such a call
 has none, and it is undefined (`Step.callUB`; docs/C-SEMANTICS.md,
 `c17-151`, *A call to an anonymous function of the environment*, not
 yet kept out until milestone 14's callback registration, #236):
@@ -83,7 +83,7 @@ theorem callStep_blk {L : Linked} {E : EnvSpec} {log : List Event} {e : RExpr} {
     {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
     (h : CallStep L E log e c k a stk m l s) :
     ∃ fn args fty gen ty kids r' e' p vs fps b, Plug e (.op (.call fn args fty gen) ty kids) r' e' ∧
-      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 := by
+      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 .whole := by
   cases h <;> exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, ‹_›, ‹_›, ‹_›⟩
 
 /-- The operands of a call whose callee and arguments are evaluated: the
@@ -134,16 +134,16 @@ theorem anon_call_wrong {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprC
     {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
     {ty : QualType} {a fp} {rest : List (Val × Footprint)} :
     Step L E log (.expr (.op (.call fn args fty gen) ty (callKids (.addr a) fp rest)) c k act stk m) none .wrong := by
-  have hn : ∀ b, m.norm (.addr a) ≠ .blk b 0 := by intro b; simp [Mem.norm]
+  have hn : ∀ b s, m.norm (.addr a) ≠ .blk b 0 s := by intro b s; simp [Mem.norm]
   have hv : ∀ p vs fps, valsOf (callKids (.addr a) fp rest) = some (.ptr p :: vs, fps) → p = .addr a :=
     fun _ _ _ h => callKids_ptr h
   refine Step.callUB (@Plug.here _ (.op (.call fn args fty gen) ty (callKids (.addr a) fp rest))) ?_ ?_ ?_ ?_
     anon_call_ub (by simp [RExpr.rmwOpen, heldRead, rmwOpenList, callKids, rmwOpen_vals])
-  · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
-  · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+  · rintro ⟨p, vs, fps, b, _, _, h1, -, h2, -⟩; exact hn b _ (hv p vs fps h1 ▸ h2)
+  · rintro ⟨p, vs, fps, b, _, _, _, _, _, _, h1, -, h2, -⟩; exact hn b _ (hv p vs fps h1 ▸ h2)
   · refine ⟨Or.inr ?_, ?_⟩
-    · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
-    · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+    · rintro ⟨p, vs, fps, b, _, _, h1, -, h2, -⟩; exact hn b _ (hv p vs fps h1 ▸ h2)
+    · rintro ⟨p, vs, fps, b, _, _, _, _, _, _, h1, -, h2, -⟩; exact hn b _ (hv p vs fps h1 ▸ h2)
   · intro x hx
     obtain ⟨v, f, rfl⟩ := callKids_val hx
     rfl
@@ -174,7 +174,7 @@ theorem noFunExposed_revealPtr {m m' : Mem} {p} (h : NoFunExposed m) (hr : Mem.R
 theorem noFunExposed_revealDead {m m' : Mem} {q : Ptr} (h : NoFunExposed m) (hr : Mem.RevealDead m q m') :
     NoFunExposed m' := by
   cases hr with
-  | @fresh b _ blk _ hb _ _ _ =>
+  | @fresh b _ _ blk _ hb _ _ _ =>
     intro b' blk' hb' ho
     simp only [Mem.update] at hb'
     split at hb'
@@ -238,7 +238,7 @@ def wMem : Mem :=
 /-- `p`'s bytes after the write: seven fragments of `f`'s pointer and the
 byte 0. -/
 def wBytes : List AByte :=
-  (List.range 7).map (fun i => (.frag (.blk 0 0) i : AByte)) ++ [.int 0]
+  (List.range 7).map (fun i => (.frag (.blk 0 0 .whole) i : AByte)) ++ [.int 0]
 
 theorem wMem_noFunExposed : NoFunExposed wMem := by
   intro b blk hb _
@@ -248,8 +248,8 @@ theorem wMem_noFunExposed : NoFunExposed wMem := by
   · cases hb
 
 theorem wReveal : Mem.RevealFrags wMem wBytes wMem := by
-  have hl : Mem.LivePtr wMem (wMem.norm (.blk 0 0)) := ⟨wBlk, by simp [wMem], rfl⟩
-  have hr : Mem.RevealPtr wMem (wMem.norm (.blk 0 0)) wMem :=
+  have hl : Mem.LivePtr wMem (wMem.norm (.blk 0 0 .whole)) := ⟨wBlk, by simp [wMem], rfl⟩
+  have hr : Mem.RevealPtr wMem (wMem.norm (.blk 0 0 .whole)) wMem :=
     .blk (.known (blk := wBlk) (by simp [wMem]) rfl rfl)
   simp only [wBytes, List.range, List.range.loop, List.map, List.cons_append, List.nil_append]
   exact .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <|

@@ -132,7 +132,7 @@ theorem decayExtent_buf (a : Act) (l : SrcPos) :
 
 /-- **`buf`, decayed**: the start of its block. -/
 theorem ptrVal_bufArg (hD : BufBlk b M) (l : List SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (bufArg l) = some (.blk b 0) := by
+    ptrVal ⟨L, mA u b⟩ M (bufArg l) = some (.blk b 0 .whole) := by
   obtain ⟨blk, hb, ha, hk, -, -, -⟩ := hD
   refine ptrVal_decay rfl (mA_buf u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
@@ -143,7 +143,7 @@ theorem ptrVal_bufArg (hD : BufBlk b M) (l : List SrcPos) :
 block. -/
 theorem argVals_rm (hD : BufBlk b M) {v : Int} (hn : cellVal M (b + 2) 4 true 4 = some v) (l : List SrcPos) :
     argVals ⟨L, mA u b⟩ M (#[rdL "n" l[2]! l[3]!, bufArg [l[4]!, l[5]!]] : Array Ast.Expr).toList =
-      some [.int v, .ptr (.blk b 0)] := by
+      some [.int v, .ptr (.blk b 0 .whole)] := by
   have hpv : pureVal ⟨L, mA u b⟩ M (bufArg [l[4]!, l[5]!]) = none := by simp [pureVal, intConvKind]
   simp only [argVals, argVal, pv_mrd hT (by simp) (mA_n u b) hn, hpv,
     ptrVal_bufArg hT hD, Option.map_some]

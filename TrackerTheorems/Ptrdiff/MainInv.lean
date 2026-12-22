@@ -37,7 +37,7 @@ structure MInv (L : Linked) (E : EnvSpec) (u bt bf bp bc N : Nat) (b : BlockId) 
   tb : TableBlock bt M
   hN : N ≤ b
   next : b + 1 < M.next
-  ce : ptrCellAt M b 0 8 = some (.blk bt 48)
+  ce : ptrCellAt M b 0 8 = some (.blk bt 48 .whole)
   eblk : ∃ blk, M.blocks b = some blk ∧ blk.alive = true
   cv : cellVal M (b + 1) 4 true 4 = some x
   vblk : ∃ blk, M.blocks (b + 1) = some blk ∧ blk.alive = true ∧ blk.shared = false
@@ -141,7 +141,7 @@ theorem decayExtent_table (l : SrcPos) :
 
 /-- **`table`**, decayed: the start of its block. -/
 theorem ptrVal_tableE (hr : refBlock (mX L a) (.global "table" none) = some bt) (htb : TableBlock bt M)
-    (l₁ l₂ : SrcPos) : ptrVal (mX L a) M (tableE l₁ l₂) = some (.blk bt 0) := by
+    (l₁ l₂ : SrcPos) : ptrVal (mX L a) M (tableE l₁ l₂) = some (.blk bt 0 .whole) := by
   obtain ⟨blk, hb, hin, hk, hal, -⟩ := htb
   refine ptrVal_decay rfl hr hb ?_
   show DecayOK blk (decayExtent L a M _).1 (decayExtent L a M _).2
@@ -150,7 +150,7 @@ theorem ptrVal_tableE (hr : refBlock (mX L a) (.global "table" none) = some bt) 
 
 /-- **`table + 12`**: 48 bytes on, one past its last element. -/
 theorem ptrVal_endE (hr : refBlock (mX L a) (.global "table" none) = some bt) (htb : TableBlock bt M)
-    (l : List SrcPos) : ptrVal (mX L a) M (endE l) = some (.blk bt 48) := by
+    (l : List SrcPos) : ptrVal (mX L a) M (endE l) = some (.blk bt 48 .whole) := by
   have h := htb
   obtain ⟨blk, hb, hin, hk, -, -⟩ := h
   have := ptrVal_ptrAdd (X := mX L a) (m := M) (sz := 4) (pt := tP) (cat := .rvalue) (l := l[3]!)
@@ -170,7 +170,7 @@ theorem ptrVal_rdEnd {b : BlockId} (ha : a.locals "end" = some b) (hd : declVol 
 theorem argVals_findArgs {u : Nat} {b c : BlockId} (hr : L.resolve u "table" = some bt) (htb : TableBlock bt M)
     {p : Ptr} (hce : ptrCellAt M b 0 8 = some p) {x : Int} (hcv : cellVal M (b + 1) 4 true 4 = some x)
     (l : List SrcPos) :
-    argVals (mX L (mAt u b c)) M (findArgs l).toList = some [.ptr (.blk bt 0), .ptr p, .int x] := by
+    argVals (mX L (mAt u b c)) M (findArgs l).toList = some [.ptr (.blk bt 0 .whole), .ptr p, .int x] := by
   have h₁ := ptrVal_tableE (a := mAt u b c) hT (refBlock_global hr) htb l[0]! l[1]!
   have h₂ := ptrVal_rdEnd (a := mAt u b c) hT (mAt_end u b c) (declVol_mAt (.inl rfl)) hce l[2]! l[3]!
   have h₃ := pv_rdV hT (mAt_v u b c) (declVol_mAt (.inr (.inl rfl))) hcv l[4]! l[5]!

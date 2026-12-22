@@ -31,7 +31,7 @@ theorem StrIn.unique {m : Mem} {p : Ptr}
   obtain ⟨hp, hb, -, -, hs, ht⟩ := h
   obtain ⟨hp', hb', -, -, hs', ht'⟩ := h'
   have hbo : b' = b ∧ o' = o := by
-    rcases hp with hp | ⟨b₁, i, hp, rfl⟩ <;> rcases hp' with hp' | ⟨b₁', i', hp', rfl⟩ <;>
+    rcases hp with ⟨_, hp⟩ | ⟨b₁, i, _, hp, rfl⟩ <;> rcases hp' with ⟨_, hp'⟩ | ⟨b₁', i', _, hp', rfl⟩ <;>
       rw [hp] at hp' <;> cases hp' <;> exact ⟨rfl, rfl⟩
   obtain ⟨rfl, rfl⟩ := hbo
   rw [hb] at hb'; cases hb'

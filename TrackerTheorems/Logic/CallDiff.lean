@@ -45,7 +45,7 @@ theorem red_ptrDiff_src (h : Red X (.src (.mk (.ptrDiff a b sz) ty cat loc)) m x
 (`SameObj.blk`, which checks the block live), in the memory as it is, at
 their offsets (any offsets: one past the end is a valid C operand). -/
 theorem sameObj_blk_inv {b₁ b₂ : BlockId} {o₁ o₂ o₁' o₂' : Nat} {bk : BlockId}
-    (h : m.SameObj (.blk b₁ o₁) (.blk b₂ o₂) m' bk o₁' o₂') : b₂ = b₁ ∧ m' = m ∧ bk = b₁ ∧ o₁' = o₁ ∧ o₂' = o₂ := by
+    (h : m.SameObj (.blk b₁ o₁ .whole) (.blk b₂ o₂ .whole) m' bk o₁' o₂') : b₂ = b₁ ∧ m' = m ∧ bk = b₁ ∧ o₁' = o₁ ∧ o₂' = o₂ := by
   cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **The steps of a pointer difference** whose operands, once values,
@@ -53,9 +53,9 @@ are pointers with the block `bk`, at the offsets `o₁` and `o₂`: its value
 `(o₁ - o₂) / sz`, the memory unchanged. -/
 theorem red_ptrDiff_blk {k₁ k₂ : RExpr} {bk : BlockId} {o₁ o₂ : Nat}
     (h₁ : ∀ st r, k₁ ≠ .pend st r) (h₂ : ∀ st r, k₂ ≠ .pend st r)
-    (hv₁ : ∀ v f, k₁ = .val v f → v = .ptr (.blk bk o₁)) (hv₂ : ∀ v f, k₂ = .val v f → v = .ptr (.blk bk o₂))
+    (hv₁ : ∀ v f, k₁ = .val v f → v = .ptr (.blk bk o₁ .whole)) (hv₂ : ∀ v f, k₂ = .val v f → v = .ptr (.blk bk o₂ .whole))
     (h : Red X (.op (.ptrDiff a b sz) ty [k₁, k₂]) m x m') :
-    ∃ f₁ f₂, k₁ = .val (.ptr (.blk bk o₁)) f₁ ∧ k₂ = .val (.ptr (.blk bk o₂)) f₂ ∧
+    ∃ f₁ f₂, k₁ = .val (.ptr (.blk bk o₁ .whole)) f₁ ∧ k₂ = .val (.ptr (.blk bk o₂ .whole)) f₂ ∧
       x = .val (.int (((o₁ : Int) - o₂) / sz)) (f₁ ++ f₂) ∧ m' = m := by
   cases h with
   | ptrDiff _ hs =>
@@ -85,7 +85,7 @@ theorem inert_ptrDiff_blk {L : Linked} {a₀ : Act} {m : Mem} {a b : Ast.Expr} {
     {k₁ k₂ : RExpr} {bk : BlockId} {o₁ o₂ : Nat} {ik : IntKind}
     (h₁ : ∀ st r, k₁ ≠ .pend st r) (h₂ : ∀ st r, k₂ ≠ .pend st r)
     (hv : ∀ f₁ f₂, k₁.done = some f₁ → k₂.done = some f₂ →
-      k₁ = .val (.ptr (.blk bk o₁)) f₁ ∧ k₂ = .val (.ptr (.blk bk o₂)) f₂ ∧ NoConflict [f₁, f₂])
+      k₁ = .val (.ptr (.blk bk o₁ .whole)) f₁ ∧ k₂ = .val (.ptr (.blk bk o₂ .whole)) f₂ ∧ NoConflict [f₁, f₂])
     (hl : m.isLiveObject bk) (hsz : 0 < sz) (hmod : ((o₁ : Int) - o₂) % (sz : Int) = 0) (hk : ty.ty = .int ik)
     (hr : InRange L.target ik (((o₁ : Int) - o₂) / sz)) :
     Inert L a₀ m (.op (.ptrDiff a b sz) ty [k₁, k₂]) where
@@ -146,7 +146,7 @@ pointer `bk + o₁`: the operands partly evaluated (`CallV`, `PE`), or
 its value. -/
 inductive DiffC : RExpr → Prop
   | src : DiffC (.src (diffCE rg tg lvg pTg lfg es ftyg geng tyg catg lg q sz ty cat loc))
-  | op {kg kq} : CallV X m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg (.ptr (.blk bk o₁)) kg → PE X m q kq →
+  | op {kg kq} : CallV X m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg (.ptr (.blk bk o₁ .whole)) kg → PE X m q kq →
       DiffC (.op (.ptrDiff (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) q sz) ty [kg, kq])
   | val {fp} : Reads fp → DiffC (.val (.int (((o₁ : Int) - o₂) / sz)) fp)
 end
@@ -174,7 +174,7 @@ theorem CallV.ptr_val {k : RExpr} {w : Ptr} (h : CallV X m rg tg lvg pTg lfg es 
 theorem DiffC.step {L : Linked} {a : Act} {k r₀ x' k' : RExpr}
     (h : DiffC ⟨L, a⟩ m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg q sz ty cat loc bk o₁ o₂ k)
     (hbg : refBlock ⟨L, a⟩ rg = some bg) (hv : argVals ⟨L, a⟩ m es.toList = some vs)
-    (hq : ptrVal ⟨L, a⟩ m q = some (.blk bk o₂))
+    (hq : ptrVal ⟨L, a⟩ m q = some (.blk bk o₂ .whole))
     (hp : Plug k r₀ x' k') (hi : Inert L a m r₀) (hr : Red ⟨L, a⟩ r₀ m x' m') :
     m' = m ∧ DiffC ⟨L, a⟩ m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg q sz ty cat loc bk o₁ o₂ k' ∧
       μ k' < μ k := by
@@ -198,8 +198,8 @@ theorem DiffC.step {L : Linked} {a : Act} {k r₀ x' k' : RExpr}
     cases hr
 
 theorem DiffC.inert_node {L : Linked} {a : Act} {kg kq : RExpr}
-    (hg : CallV ⟨L, a⟩ m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg (.ptr (.blk bk o₁)) kg)
-    (hpe : PE ⟨L, a⟩ m q kq) (hq : ptrVal ⟨L, a⟩ m q = some (.blk bk o₂)) (hl : m.isLiveObject bk) (hsz : 0 < sz)
+    (hg : CallV ⟨L, a⟩ m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg (.ptr (.blk bk o₁ .whole)) kg)
+    (hpe : PE ⟨L, a⟩ m q kq) (hq : ptrVal ⟨L, a⟩ m q = some (.blk bk o₂ .whole)) (hl : m.isLiveObject bk) (hsz : 0 < sz)
     (hmod : ((o₁ : Int) - o₂) % (sz : Int) = 0) (hk : ty.ty = .int ik)
     (hr : InRange L.target ik (((o₁ : Int) - o₂) / sz)) :
     Inert L a m (.op (.ptrDiff (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) q sz) ty [kg, kq]) := by
@@ -213,7 +213,7 @@ theorem DiffC.inert_node {L : Linked} {a : Act} {kg kq : RExpr}
 
 theorem DiffC.redexes {L : Linked} {a : Act} {k : RExpr}
     (h : DiffC ⟨L, a⟩ m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg q sz ty cat loc bk o₁ o₂ k)
-    (hq : ptrVal ⟨L, a⟩ m q = some (.blk bk o₂)) (hl : m.isLiveObject bk) (hsz : 0 < sz)
+    (hq : ptrVal ⟨L, a⟩ m q = some (.blk bk o₂ .whole)) (hl : m.isLiveObject bk) (hsz : 0 < sz)
     (hmod : ((o₁ : Int) - o₂) % (sz : Int) = 0) (hk : ty.ty = .int ik)
     (hr : InRange L.target ik (((o₁ : Int) - o₂) / sz)) :
     Redexes L a m k := by
@@ -274,7 +274,7 @@ theorem DiffC.call_pos {k y k' : RExpr} {fn args fty' gen' ty' kids}
 /-- The difference not done has a step, or a ready call of `g`. -/
 theorem DiffC.progress {L : Linked} {a : Act} {k : RExpr}
     (h : DiffC ⟨L, a⟩ m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg q sz ty cat loc bk o₁ o₂ k)
-    (hv : argVals ⟨L, a⟩ m es.toList = some vs) (hq : ptrVal ⟨L, a⟩ m q = some (.blk bk o₂))
+    (hv : argVals ⟨L, a⟩ m es.toList = some vs) (hq : ptrVal ⟨L, a⟩ m q = some (.blk bk o₂ .whole))
     (hl : m.isLiveObject bk) (hsz : 0 < sz) (hmod : ((o₁ : Int) - o₂) % (sz : Int) = 0) (hk : ty.ty = .int ik)
     (hr : InRange L.target ik (((o₁ : Int) - o₂) / sz)) (hd : k.done = none) :
     (∃ r₀ x' k', Plug k r₀ x' k' ∧ r₀.isBuiltin = false ∧ Red ⟨L, a⟩ r₀ m x' m) ∨
@@ -317,11 +317,11 @@ theorem exec_diffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
     {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId}
     {q : Ast.Expr} {sz : Nat} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {bk : BlockId} {o₁ o₂ : Nat}
     {ik : IntKind} {vs : List Val} {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem}
-    (hc : NotAsm c) (hs : CalleeSpecP L E log a I bg es ftyg vs (.ptr (.blk bk o₁)))
+    (hc : NotAsm c) (hs : CalleeSpecP L E log a I bg es ftyg vs (.ptr (.blk bk o₁ .whole)))
     (hI : ∀ M, KeepsP m₀ M → MemOK M → I M)
     (hok₀ : MemOK m₀)
     (hbg : refBlock ⟨L, a⟩ rg = some bg) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
-    (hq : ptrVal ⟨L, a⟩ m₀ q = some (.blk bk o₂)) (hbk : bk < m₀.next) (hl : m₀.isLiveObject bk)
+    (hq : ptrVal ⟨L, a⟩ m₀ q = some (.blk bk o₂ .whole)) (hbk : bk < m₀.next) (hl : m₀.isLiveObject bk)
     (hsz : 0 < sz) (hmod : ((o₁ : Int) - o₂) % (sz : Int) = 0) (hk : ty.ty = .int ik)
     (hr : InRange L.target ik (((o₁ : Int) - o₂) / sz)) :
     Exec L E log (fun s => ∃ M fp, KeepsP m₀ M ∧ MemOK M ∧
@@ -330,11 +330,11 @@ theorem exec_diffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
   have hRA : ∀ {M}, KeepsP m₀ M → ReadsAlike ⟨L, a⟩ M m₀ := fun hk => KeepsP.liveAlike hok₀.fresh hk
   have hpv : ∀ {M}, KeepsP m₀ M → argVals ⟨L, a⟩ M es.toList = some vs := fun hk => by
     rw [argVals_alike (hRA hk)]; exact hv
-  have hpq : ∀ {M}, KeepsP m₀ M → ptrVal ⟨L, a⟩ M q = some (.blk bk o₂) := fun hk => by
+  have hpq : ∀ {M}, KeepsP m₀ M → ptrVal ⟨L, a⟩ M q = some (.blk bk o₂ .whole) := fun hk => by
     rw [ptrVal_alike (hRA hk)]; exact hq
   have hlv : ∀ {M}, KeepsP m₀ M → M.isLiveObject bk := fun hk => by
     unfold Mem.isLiveObject; rw [KeepsP.old hk hbk]; exact hl
-  have hkids : ∀ {kas : List RExpr}, ArgVals kas vs → ∀ kd ∈ RExpr.val (.ptr (.blk bg 0)) [] :: kas, kd.done.isSome := by
+  have hkids : ∀ {kas : List RExpr}, ArgVals kas vs → ∀ kd ∈ RExpr.val (.ptr (.blk bg 0 .whole)) [] :: kas, kd.done.isSome := by
     intro kas hav kd hkd; simp at hkd; rcases hkd with rfl | hkd
     · simp [RExpr.done]
     · exact hav.done kd hkd
@@ -402,12 +402,12 @@ theorem exec_initDiffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Eve
     {bg : BlockId} {q : Ast.Expr} {sz : Nat} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {bk : BlockId}
     {o₁ o₂ : Nat} {ik : IntKind} {vs : List Val} {k : Cont} {stk : List Frame} {m₀ : Mem} {b : BlockId}
     {lv : LocalVar} {n : Nat} {sg : Bool}
-    (hs : CalleeSpecP L E log a I bg es ftyg vs (.ptr (.blk bk o₁))) (hI : ∀ M, KeepsP m₀ M → MemOK M → I M)
+    (hs : CalleeSpecP L E log a I bg es ftyg vs (.ptr (.blk bk o₁ .whole))) (hI : ∀ M, KeepsP m₀ M → MemOK M → I M)
     (hok₀ : MemOK m₀)
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hiv : IntVar L.target lv n sg)
     (hcb : CellAt m₀ b n n) (hbl : b < m₀.next)
     (hbg : refBlock ⟨L, a⟩ rg = some bg) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
-    (hq : ptrVal ⟨L, a⟩ m₀ q = some (.blk bk o₂)) (hbk : bk < m₀.next) (hl : m₀.isLiveObject bk)
+    (hq : ptrVal ⟨L, a⟩ m₀ q = some (.blk bk o₂ .whole)) (hbk : bk < m₀.next) (hl : m₀.isLiveObject bk)
     (hsz : 0 < sz) (hmod : ((o₁ : Int) - o₂) % (sz : Int) = 0) (hk : ty.ty = .int ik)
     (hr : InRange L.target ik (((o₁ : Int) - o₂) / sz))
     (h : ∀ M, KeepsP m₀ M → MemOK M →

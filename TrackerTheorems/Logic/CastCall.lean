@@ -22,7 +22,7 @@ another pointer type,
 the generic callee interface (`castCallee`, `CalleeSpec`): a call from
 an activation of the definition's unit `u` (a call from another
 translation unit, through a compatible prototype, is not covered) with
-the argument a block pointer `.blk b o` of a live block, `o` and the
+the argument a block pointer `.blk b o .whole` of a live block, `o` and the
 block's recorded alignment multiples of the alignment `ptrAlign` gives
 for the result's pointee type (`CastArg`; for an ordinary character
 pointee that is 1 on this target, so every offset qualifies), returns
@@ -39,7 +39,7 @@ the same pointer, silently, in a sound memory that keeps the caller's.
 * (Sketch; the definition is normative.) `ptrVal_castLocal`: `(T *)p`, elaborated as `.conv .pointerToPointer`
   (an identity cast, elaborated as `.conv .cast`, is not covered), for
   `p` such a local whose cell holds the fragments of one stored
-  `.blk b o`, is `.blk b o` when the block is live and `o` and its
+  `.blk b o .whole`, is `.blk b o .whole` when the block is live and `o` and its
   alignment are multiples of `T`'s alignment (`castPtr_aligned`).
 -/
 
@@ -65,7 +65,7 @@ theorem ptrVal_rdLocal {X : Ctx} {m : Mem} {x : String} {t : QualType} {l₁ l�
 cast is elaborated as `.conv .cast` and is not covered), for an
 unqualified object or `void` pointer local `x` (a `.ptr` access chunk,
 not a function pointer's `.fnPtr`) whose cell's eight bytes are the fragments
-of one stored `.blk b o` (`ptrCellAt`, as for `ptrVal_rdLocal`; zero
+of one stored `.blk b o .whole` (`ptrCellAt`, as for `ptrVal_rdLocal`; zero
 bytes are not covered), a block pointer of a live block with `o` and the
 block's recorded alignment multiples of the alignment `ptrAlign` gives
 for `T` (C17 6.3.2.3p7 between object pointer types): the same pointer.
@@ -73,13 +73,13 @@ No bounds are asked. -/
 theorem ptrVal_castLocal {X : Ctx} {m : Mem} {x : String} {t ty : QualType} {q₀ q : QualType} {l₁ l₂ l₃ : SrcPos}
     {f₁ f₂ : Bool} {b bx : BlockId} {o : Nat} {blk : Block}
     (ht : ptrTy t = true) (hd : declVol X (.local x) = false) (hbx : refBlock X (.local x) = some bx)
-    (ha : accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, 8)) (hq : ptrCellAt m bx 0 8 = some (.blk b o))
+    (ha : accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, 8)) (hq : ptrCellAt m bx 0 8 = some (.blk b o .whole))
     (htt : t.ty = .pointer q₀) (hty : ty.ty = .pointer q)
     (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ o)
     (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :
     ptrVal X m (.mk (.conv .pointerToPointer
       (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false []) t .rvalue l₂) f₁ f₂ []) ty .rvalue l₃) =
-      some (.blk b o) := by
+      some (.blk b o .whole) := by
   rw [ptrVal_pconv (ptrVal_rdLocal ht hd hbx ha hq)]
   simp only [Ast.Expr.ty, htt, hty]
   exact castPtr_aligned hblk hal hoff hba
@@ -121,7 +121,7 @@ structure CastFn (L : Linked) (u : Nat) (sym : String) (d : FunctionDecl) (body 
 
 /-- **What a call of the cast function needs of the memory**: `bf` the
 live block of the function `sym` defined in unit `u`
-(`.function (some u) sym`), and the argument `.blk b o` a block pointer of a live block,
+(`.function (some u) sym`), and the argument `.blk b o .whole` a block pointer of a live block,
 `o` and the block's recorded alignment multiples of the alignment
 `ptrAlign` gives for `q`, the result's pointee type. No size or bounds
 check: callers establish what a later access needs (C17 6.5.3.2p4,
@@ -147,11 +147,11 @@ variable {L : Linked} {E : EnvSpec} {u : Nat} {sym : String} {d : FunctionDecl} 
 /-- **A call of a cast function returns its argument**, as the generic
 callee interface says (`CalleeSpec`): the call is made from an
 activation of unit `u`, with one argument expression of type `tP` whose
-value is `.blk b o`, from a memory with `CastArg`. (Sketch; the definition is normative.) -/
+value is `.blk b o .whole`, from a memory with `CastArg`. (Sketch; the definition is normative.) -/
 theorem castCallee (hF : CastFn L u sym d body pn tP tR q₀ q) (log : List Event) {a : Act} (ha : a.unit = u)
     {bf b o : Nat} {es : Array Ast.Expr} (hty : es.toList.map (·.ty.ty) = [tP.ty]) :
-    CalleeSpec L E log a (CastArg L u sym bf b o q) bf es (.mk tR [tP] false true) [.ptr (.blk b o)]
-      (.ptr (.blk b o)) where
+    CalleeSpec L E log a (CastArg L u sym bf b o q) bf es (.mk tR [tP] false true) [.ptr (.blk b o .whole)]
+      (.ptr (.blk b o .whole)) where
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
@@ -163,9 +163,9 @@ theorem castCallee (hF : CastFn L u sym d body pn tP tR q₀ q) (log : List Even
     obtain ⟨p₁, hps, hpp, hpn, hinc⟩ := hF.param
     obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hp (.hole ([] :: fps).flatten)
     obtain ⟨⟨blk, hblk, hal, hkd⟩, blk', hb', hal', -⟩ := hI
-    have hfit : ArgsFit L.target body.params.toList [.ptr (.blk b o)] := by rw [hps]; exact .ptr hpp .nil
+    have hfit : ArgsFit L.target body.params.toList [.ptr (.blk b o .whole)] := by rw [hps]; exact .ptr hpp .nil
     have hc : L.CompatTy a.unit u tP.ty tP.ty := by rw [ha]; exact hF.argCompat
-    have hvs : valsOf (.val (.ptr (.blk bf 0)) [] :: kas) = some (.ptr (.blk bf 0) :: [.ptr (.blk b o)], [] :: fps) := by
+    have hvs : valsOf (.val (.ptr (.blk bf 0 .whole)) [] :: kas) = some (.ptr (.blk bf 0 .whole) :: [.ptr (.blk b o .whole)], [] :: fps) := by
       simp [valsOf, hv]
     refine ⟨_, .internal hp' hvs (noConflict_reads ?_) rfl hblk hal hkd hF.defn
       (by rw [hF.type]; rfl) (by rw [ha]; exact hF.compat) ?_ ?_ hF.hasVol (bindParams_args hfit hs)⟩
@@ -187,14 +187,14 @@ theorem castCallee (hF : CastFn L u sym d body pn tP tR q₀ q) (log : List Even
     rw [hk₀] at hkd; cases hkd
     rw [hF.defn] at hdef; cases hdef
     obtain ⟨p₁, hps, hpp, hpn, -⟩ := hF.param
-    have hfit : ArgsFit L.target body.params.toList [.ptr (.blk b o)] := by rw [hps]; exact .ptr hpp .nil
+    have hfit : ArgsFit L.target body.params.toList [.ptr (.blk b o .whole)] := by rw [hps]; exact .ptr hpp .nil
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_args_inv hfit hbind
     have hnames : body.params.toList.map (·.var.name) = [pn] := by rw [hps]; simp [hpn]
     rw [hnames]
     obtain ⟨l₁, l₂, l₃, f₁, f₂, hbody⟩ := hF.body_eq
     rw [hbody]
     have hbl : b < m.next := Nat.lt_of_not_le fun h' => by rw [hok.fresh _ h'] at hbq; cases hbq
-    have hbq' : (pushArgs (L.declTy u) m body.params.toList [.ptr (.blk b o)]).blocks b = some blkq := by
+    have hbq' : (pushArgs (L.declTy u) m body.params.toList [.ptr (.blk b o .whole)]).blocks b = some blkq := by
       rw [pushArgs_blocks_lt hfit hbl, hbq]
     have hcell := (pushArgs_ptr (dt := L.declTy u) hfit m 0 (by simp) rfl).1
     simp only [Nat.add_zero] at hcell
@@ -203,13 +203,13 @@ theorem castCallee (hF : CastFn L u sym d body pn tP tR q₀ q) (log : List Even
       hF.access hcell hF.tP_ty hF.tR_ty hbq' halq hoff hba
     refine exec_block_nil (exec_nullSeq (exec_retPtr hv ?_))
     have hpush := pushArgs_pushed (dt := L.declTy u) hfit m
-    have hokE : MemOK (pushArgs (L.declTy u) m body.params.toList [.ptr (.blk b o)]) := MemOK.pushArgs (dt := L.declTy u) hfit hok
-    have hsc : (Cont.seq [] (.endBlock [] (.endBlock (List.range' m.next [Val.ptr (.blk b o)].length) .stop))).scopes =
+    have hokE : MemOK (pushArgs (L.declTy u) m body.params.toList [.ptr (.blk b o .whole)]) := MemOK.pushArgs (dt := L.declTy u) hfit hok
+    have hsc : (Cont.seq [] (.endBlock [] (.endBlock (List.range' m.next [Val.ptr (.blk b o .whole)].length) .stop))).scopes =
         List.range' m.next 1 := by simp [Cont.scopes]
     have hK := Keeps.callN hok.fresh hpush (Keeps.refl hokE.fresh)
     obtain ⟨pl, hpl⟩ := hokE.minv.consistent
     have hC := Keeps.callN_consistent hpush (Keeps.refl hokE.fresh) hpl
-    have hpass : Passable (pushArgs (L.declTy u) m body.params.toList [.ptr (.blk b o)]) (.ptr (.blk b o)) := by
+    have hpass : Passable (pushArgs (L.declTy u) m body.params.toList [.ptr (.blk b o .whole)]) (.ptr (.blk b o .whole)) := by
       simpa [Passable, Val.Indet, Mem.norm, LivePtr, Mem.isAlive, hbq'] using halq
     refine exec_retInternal hpass hF.noret hex fun fp e' hpr => ?_
     rw [hsc]

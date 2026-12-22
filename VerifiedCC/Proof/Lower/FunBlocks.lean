@@ -117,7 +117,7 @@ theorem funBlocks_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') (hp : 
 
 theorem funBlocks_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp : FunBlocks L m) : FunBlocks L m' := by
   cases h with
-  | @fresh _ _ blk _ hb => exact funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk
+  | @fresh _ _ _ blk _ hb => exact funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk
   | _ => exact hp
 
 theorem funBlocks_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : FunBlocks L m) : FunBlocks L m' := by
@@ -406,7 +406,7 @@ theorem funBlocks_bindParams {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
   | consFlt _ _ _ _ _ _ _ _ _ hin _ ih => exact ih (funBlocks_initialise hin (funBlocks_alloc hp (notFn_object _)))
   | consAgg _ _ _ _ _ _ hin _ ih => exact ih (funBlocks_initAgg hin (funBlocks_alloc hp (notFn_object _)))
 
-theorem funBlocks_freeAll : ∀ (bs : List Spike.BlockId) {m : C.Mem}, FunBlocks L m → FunBlocks L (m.freeAll bs)
+theorem funBlocks_freeAll : ∀ (bs : List C.BlockId) {m : C.Mem}, FunBlocks L m → FunBlocks L (m.freeAll bs)
   | [], _, hp => hp
   | b :: bs, m, hp => by
     simp only [C.Mem.freeAll]

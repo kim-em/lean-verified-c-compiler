@@ -51,8 +51,8 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Committing a block pointer changes nothing (`Mem.commit` acts on an
 ambiguous pointer only), so `Mem.LoadAgg` and `Mem.StoreAgg` through
-`.blk b off` leave the memory's choices as they are. -/
-@[simp] theorem commit_blk (m : Mem) (b off : Nat) (second : Bool) : m.commit (.blk b off) second = m := rfl
+`.blk b off .whole` leave the memory's choices as they are. -/
+@[simp] theorem commit_blk (m : Mem) (b off : Nat) (second : Bool) : m.commit (.blk b off .whole) second = m := rfl
 
 /-- The `n` bytes at offset `off` of block `b`, if the block exists. -/
 def bytesAt (m : Mem) (b : BlockId) (off n : Nat) : Option (List AByte) :=
@@ -165,8 +165,8 @@ theorem namedObj_arrNoVol {X : Ctx} {e : Ast.Expr} (h : arrNoVol X e = true) :
 `n` bytes `bs` of the object at offset `off'` of block `b'` to the slot
 at offset `off` of block `b`, aligned to `al`. -/
 structure AsgAgg (X : Ctx) (m : Mem) (lhs src : Ast.Expr) (b off b' off' n al : Nat) (bs : List AByte) : Prop where
-  loc : locVal X m lhs = some (.blk b off)
-  srcLoc : locVal X m src = some (.blk b' off')
+  loc : locVal X m lhs = some (.blk b off .whole)
+  srcLoc : locVal X m src = some (.blk b' off' .whole)
   vol : volFree X lhs = true
   srcVol : volFree X src = true
   arrVol : arrNoVol X lhs = true
@@ -205,12 +205,12 @@ theorem AsgAgg.pos (h : AsgAgg X m lhs src b off b' off' n al bs) : 0 < n := by
   obtain ⟨_, _, hok⟩ := h.read; exact hok.1
 
 theorem AsgAgg.src_done (h : AsgAgg X m lhs src b off b' off' n al bs) {k : RExpr} (hk : PE X m src k)
-    (hd : k.done.isSome) : ∃ fp, Reads fp ∧ k = .loc (.blk b' off') fp := by
+    (hd : k.done.isSome) : ∃ fp, Reads fp ∧ k = .loc (.blk b' off' .whole) fp := by
   obtain ⟨q, fp, hq, hf, rfl⟩ := hk.done_loc hd (by simp [h.srcLoc])
   rw [h.srcLoc] at hq; cases hq; exact ⟨fp, hf, rfl⟩
 
 theorem AsgAgg.lhs_done (h : AsgAgg X m lhs src b off b' off' n al bs) {k : RExpr} (hk : PE X m lhs k)
-    (hd : k.done.isSome) : ∃ fp, Reads fp ∧ k = .loc (.blk b off) fp := by
+    (hd : k.done.isSome) : ∃ fp, Reads fp ∧ k = .loc (.blk b off .whole) fp := by
   obtain ⟨q, fp, hq, hf, rfl⟩ := hk.done_loc hd (by simp [h.loc])
   rw [h.loc] at hq; cases hq; exact ⟨fp, hf, rfl⟩
 
@@ -285,7 +285,7 @@ theorem AsgAgg.red_conv (h : AsgAgg X m lhs src b off b' off' n al bs) {ks : REx
 readable. -/
 theorem AsgAgg.red_conv_exists (h : AsgAgg X m lhs src b off b' off' n al bs) {fp : Footprint} (hf : Reads fp)
     {m₁ : Mem} (hr : ReadAt m₁ b' off' n al) :
-    ∃ r' m', Red X (.op (.conv .lvalue src cst fe rp) ty [.loc (.blk b' off') fp]) m₁ r' m' := by
+    ∃ r' m', Red X (.op (.conv .lvalue src cst fe rp) ty [.loc (.blk b' off' .whole) fp]) m₁ r' m' := by
   obtain ⟨c, hc⟩ := h.srcComp
   obtain ⟨blk, hb, hok⟩ := hr
   exact ⟨_, _, .loadAgg h.srcNonvol h.srcNoVolIn hc (by rw [h.sameTy]; exact h.size)
@@ -445,7 +445,7 @@ theorem AsgAgg.red_node (h : AsgAgg X m lhs src b off b' off' n al bs) {kl kr : 
 the destination is a slot. -/
 theorem AsgAgg.red_node_exists (h : AsgAgg X m lhs src b off b' off' n al bs) {f₁ fp : Footprint}
     (hf₁ : Reads f₁) (hf : Reads fp) {m₁ : Mem} (hs : SlotAt m₁ b off n al) :
-    ∃ r' m', Red X (.op (.assign lhs rhs) ty' [.loc (.blk b off) f₁, .val (.agg bs) (aggReadFp fp b' off' n)])
+    ∃ r' m', Red X (.op (.assign lhs rhs) ty' [.loc (.blk b off .whole) f₁, .val (.agg bs) (aggReadFp fp b' off' n)])
       m₁ r' m' := by
   obtain ⟨c, hc⟩ := h.comp
   obtain ⟨blk, hb, hok, hw⟩ := hs

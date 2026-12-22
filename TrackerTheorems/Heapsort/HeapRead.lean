@@ -74,7 +74,7 @@ include hH
 
 /-- **`heap`**, decayed: the start of its block. -/
 theorem ptrVal_heapD (l₀ l₁ : SrcPos) :
-    ptrVal X M (heapD l₀ l₁) = some (.blk bh 0) := by
+    ptrVal X M (heapD l₀ l₁) = some (.blk bh 0 .whole) := by
   obtain ⟨blk, hb, hok, -⟩ := hH
   refine ptrVal_decay rfl hX.resolve hb ?_
   show DecayOK blk (decayExtent X.L X.act M _).1 (decayExtent X.L X.act M _).2
@@ -87,7 +87,7 @@ include hk
 /-- **`heap + k`**, for `k`'s value `j ≤ 5000`: `8 j` bytes into the
 heap's block. -/
 theorem ptrVal_heapAdd (hj : j ≤ 5000) (l : List SrcPos) :
-    ptrVal X M (heapAdd k l) = some (.blk bh (8 * j)) := by
+    ptrVal X M (heapAdd k l) = some (.blk bh (8 * j) .whole) := by
   have hH' := hH
   obtain ⟨blk, hb, hok, -⟩ := hH'
   rw [ptrVal_ptrAdd (ptrVal_heapD hX hH l[0]! l[1]!) hk hb hok.alive hok.isObject (by omega) (by omega)
@@ -95,12 +95,12 @@ theorem ptrVal_heapAdd (hj : j ≤ 5000) (l : List SrcPos) :
   congr 2; omega
 
 /-- **`heap[k]`'s location**, for `j ≤ 5000`. -/
-theorem locVal_heapE (hj : j ≤ 5000) (l : List SrcPos) : locVal X M (heapE k l) = some (.blk bh (8 * j)) := by
+theorem locVal_heapE (hj : j ≤ 5000) (l : List SrcPos) : locVal X M (heapE k l) = some (.blk bh (8 * j) .whole) := by
   rw [heapE, locVal_deref, ptrVal_heapAdd hX hH hk hj]
 
 /-- **`heap[k].key`'s location**, for `j < 5000`. -/
 theorem locVal_keyH (hj : j < 5000) (l : List SrcPos) (t : QualType) (l' : SrcPos) :
-    locVal X M (.mk (.member (heapE k l) 10 0) t .lvalue l') = some (.blk bh (8 * j)) := by
+    locVal X M (.mk (.member (heapE k l) 10 0) t .lvalue l') = some (.blk bh (8 * j) .whole) := by
   have hH' := hH
   obtain ⟨blk, hb, hok, -⟩ := hH'
   rw [locVal_member, locVal_heapE hX hH hk (by omega)]
@@ -111,7 +111,7 @@ theorem locVal_keyH (hj : j < 5000) (l : List SrcPos) (t : QualType) (l' : SrcPo
 
 /-- **`heap[k].serial`'s location**, for `j < 5000`. -/
 theorem locVal_serialH (hj : j < 5000) (l : List SrcPos) (t : QualType) (l' : SrcPos) :
-    locVal X M (.mk (.member (heapE k l) 10 1) t .lvalue l') = some (.blk bh (8 * j + 4)) := by
+    locVal X M (.mk (.member (heapE k l) 10 1) t .lvalue l') = some (.blk bh (8 * j + 4) .whole) := by
   have hH' := hH
   obtain ⟨blk, hb, hok, -⟩ := hH'
   rw [locVal_member, locVal_heapE hX hH hk (by omega)]

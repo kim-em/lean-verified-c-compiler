@@ -43,7 +43,7 @@ def incTouch (lhs : Ast.Expr) (b n : Nat) (s : Bool) : Touch :=
 
 /-- The pending store of the operation (`Red.defer`, a read-modify-write). -/
 def incPend (b n : Nat) (w : Int) : PendStore :=
-  ⟨b, 0, (bytesOfInt n w).map VerifiedCC.Spike.AByte.int, true⟩
+  ⟨b, 0, (bytesOfInt n w).map VerifiedCC.C.AByte.int, true⟩
 
 /-- The forms of the evaluation. -/
 inductive IS (X : Ctx) (m : Mem) (pre inc : Bool) (lhs : Ast.Expr) (k : ArithKind) (ct : QualType) (fe : Bool)
@@ -213,9 +213,9 @@ theorem Inc.red_node (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool} 
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n (convInt X.L.target kl r)).map VerifiedCC.Spike.AByte.int).length = n := by
+        have hlen : ((bytesOfInt n (convInt X.L.target kl r)).map VerifiedCC.C.AByte.int).length = n := by
           simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl r)).map VerifiedCC.Spike.AByte.int)
+        have := getBytes_setBytes blk ((bytesOfInt n (convInt X.L.target kl r)).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [incPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := hcell

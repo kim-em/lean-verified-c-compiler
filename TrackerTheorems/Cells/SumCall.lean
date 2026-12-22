@@ -86,7 +86,7 @@ theorem callStep_sum (hL : SumLink L u bs) (ha : a.unit = u) {pl : BlockId → N
     (hs : CallSlot m pl X) (hI : SumInv u bs bp m) {r : RExpr} {c : ExprCont} {k : Cont}
     {stk : List Frame} {fn : Ast.Expr} {args : Array Ast.Expr} {gen : Bool} {ty : QualType} {kids : List RExpr}
     {x e' : RExpr} {fps : List Footprint} (hplug : Plug r (.op (.call fn args sumFty gen) ty kids) x e')
-    (hv : valsOf kids = some (.ptr (.blk bs 0) :: [.ptr (.blk bp (16 * i))], fps))
+    (hv : valsOf kids = some (.ptr (.blk bs 0 .whole) :: [.ptr (.blk bp (16 * i) .whole)], fps))
     (hfps : ∀ f ∈ fps, Reads f) (hty : args.toList.map (·.ty.ty) = [.pointer tCell]) :
     ∃ s, CallStep L E log r c k a stk m none s := by
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hplug (.hole fps.flatten)
@@ -109,7 +109,7 @@ the pointer `16 * i` bytes into the pool's block, `i ≤ 63`, from a
 sound memory (`MemOK`) with `SumInv`. -/
 theorem sumCallee (hL : SumLink L u bs) (hS : SumSpec L E u bp) (log : List Event) (ha : a.unit = u)
     (hi : i ≤ 63) {es : Array Ast.Expr} (hty : es.toList.map (·.ty.ty) = [.pointer tCell]) :
-    CalleeSpec L E log a (SumInv u bs bp) bs es sumFty [.ptr (.blk bp (16 * i))] (.int (chainSum i)) where
+    CalleeSpec L E log a (SumInv u bs bp) bs es sumFty [.ptr (.blk bp (16 * i) .whole)] (.int (chainSum i)) where
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'

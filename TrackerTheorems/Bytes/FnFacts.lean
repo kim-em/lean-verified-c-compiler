@@ -196,10 +196,10 @@ theorem pv_byteE {j : Nat} {w : Nat} (hi : cellVal M (b + 2) 4 true 4 = some (j 
     (hc : CellAt M b 8 8) (hw : cellValAt M b j 1 false 1 = some (w : Int)) (hw8 : w < 256) (l : List SrcPos) :
     pureVal ⟨L, fBAct u b⟩ M (byteE l) = some (w : Int) := by
   obtain ⟨blk, hb, hok⟩ := hc
-  have hkey : ptrVal ⟨L, fBAct u b⟩ M (.mk (.addrOf (lvV "key" tUL l[0]!)) tPUL .rvalue l[1]!) = some (.blk b 0) := by
+  have hkey : ptrVal ⟨L, fBAct u b⟩ M (.mk (.addrOf (lvV "key" tUL l[0]!)) tPUL .rvalue l[1]!) = some (.blk b 0 .whole) := by
     rw [ptrVal_addrOf, locVal_var (by simpa [refBlock] using fB_key)]
   have hcast : ptrVal ⟨L, fBAct u b⟩ M (.mk (.conv .pointerToPointer (.mk (.addrOf (lvV "key" tUL l[0]!)) tPUL .rvalue
-      l[1]!) true false []) tPcUC .rvalue l[2]!) = some (.blk b 0) := by
+      l[1]!) true false []) tPcUC .rvalue l[2]!) = some (.blk b 0 .whole) := by
     have ha1 : ptrAlign L.target (L.prog u) tcUC = 1 := by rw [hT]; rfl
     rw [ptrVal_pconv hkey]
     simp [castPtr, hb, hok.2.1, Ast.Expr.ty, QualType.ty, addsQuals, ha1, Act.bind, bindFrom, Act.start]

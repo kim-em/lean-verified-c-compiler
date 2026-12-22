@@ -1349,14 +1349,14 @@ def SameVmSize (X : Ctx) (m : Mem) (ta tb : CType) : Prop :=
 inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   /-- A local variable designates its object in the activation. -/
   | localVar {x ty cat loc b m} : X.act.locals x = some b →
-      Red X (.src (.mk (.var (.local x)) ty cat loc)) m (.loc (.blk b 0) []) m
+      Red X (.src (.mk (.var (.local x)) ty cat loc)) m (.loc (.blk b 0 .whole) []) m
   /-- A global designates its symbol's block (`Linked.resolve`), referred to
   through the symbol's own name (`name = none`). A reference through another
   `__asm__` name of the symbol (`some n`) has no rule yet: the intake refuses
   it in what it checks (`slice.asm-shared`; docs/C-SEMANTICS.md, *Names
   sharing a symbol*). -/
   | globalVar {s ty cat loc b m} : X.L.resolve X.act.unit s = some b →
-      Red X (.src (.mk (.var (.global s none)) ty cat loc)) m (.loc (.blk b 0) []) m
+      Red X (.src (.mk (.var (.global s none)) ty cat loc)) m (.loc (.blk b 0 .whole) []) m
   /-- An integer constant (its value is representable in its type). -/
   | intConst {v ty cat loc m} : Red X (.src (.mk (.intConst v) ty cat loc)) m (.val (.int v) []) m
   /-- `sizeof` of a type that is not a variable length array (C11
@@ -1917,7 +1917,7 @@ format has no rule). -/
   step's, whose write may follow at once (`Step.initEarly`; issue #812). -/
   | litPick {x steps hs ty fp m lv path e off sty} {i : Nat} : X.act.localVar x = some lv →
       steps.toList[i]? = some (InitStep.store path e) → hs[i]? = some (litOpen x ty) →
-      (∀ b, X.act.locals x = some b → ∃ c al, accessOf X.L.target (X.L.enums X.act.unit) sty = some (c, al) ∧ m.Aligned (.blk b off) al) →
+      (∀ b, X.act.locals x = some b → ∃ c al, accessOf X.L.target (X.L.enums X.act.unit) sty = some (c, al) ∧ m.Aligned (.blk b off .whole) al) →
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
       LitSlots x ty hs → (convAtWrite e = true → i = 0) →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m
@@ -1951,7 +1951,7 @@ format has no rule). -/
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) →
       accessOf X.L.target (X.L.enums X.act.unit) sty = some (c, al) → sty.quals.volatile = false →
-      m.Initialise c al (.blk b off) v b off m' →
+      m.Initialise c al (.blk b off .whole) v b off m' →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ [⟨true, b, off, c.size, true, false, false, if c.isCplx then .whole else .plain⟩]) :: hs)) m'
@@ -1970,7 +1970,7 @@ format has no rule). -/
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
       objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size → holdsComp sty.ty = false →
-      (∃ al, objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off) al) →
+      (∃ al, objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off .whole) al) →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ zeroWrites X.L.target sty.ty b off n) :: hs))
@@ -2009,7 +2009,7 @@ format has no rule). -/
       sty.ty = .array q (.fixed n) → q.ty = .int ek → hasVolatile sty = false →
       count = min n units.size → units.size ≤ n + 1 →
       m.blocks b = some blk → blk.alive → off + n * unitSize X.L.target ek ≤ blk.size →
-      (∃ al, objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off) al) →
+      (∃ al, objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off .whole) al) →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ byteWrites b off (n * unitSize X.L.target ek)) :: hs))
@@ -2017,7 +2017,7 @@ format has no rule). -/
   /-- Every step taken: the literal designates its object (an lvalue,
   6.5.2.5p4), with the footprint of its initialisation. -/
   | litDone {x ty fp m b} : X.act.locals x = some b →
-      Red X (.op (.compoundLit x ⟨[]⟩) ty [.val .void fp]) m (.loc (.blk b 0) fp) m
+      Red X (.op (.compoundLit x ⟨[]⟩) ty [.val .void fp]) m (.loc (.blk b 0 .whole) fp) m
   /- Bit-fields of compound literals (C17 6.5.2.5, 6.7.9, 6.7.2.1p10;
   docs/C-SEMANTICS.md, *Compound literals*, *Bit-fields*). The steps of
   a literal at a path that ends at a named bit-field member
@@ -2133,7 +2133,7 @@ format has no rule). -/
   the same literal designates the same object (it exists, and keeps its
   values, for the whole execution: 6.2.4p3). -/
   | stringLit {s ty cat loc b m} : X.L.strBlock X.act.unit s = some b →
-      Red X (.src (.mk (.stringLit s) ty cat loc)) m (.loc (.blk b 0) []) m
+      Red X (.src (.mk (.stringLit s) ty cat loc)) m (.loc (.blk b 0 .whole) []) m
   -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*): GNU `i += p`
   -- and C23 `nullptr_t` objects and comparisons.
   /-- GNU `l += p` on an integer lvalue `l` and a pointer `p`
@@ -2437,13 +2437,13 @@ format has no rule). -/
       VaCursor m₁ ovf bo oo →
       m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
       o' = vaOvfOff blo w oo →
-      (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
+      (m₁.commit ovf true).Load c 8 (.blk bo o' .whole) bq oq m₂ v →
       ((m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →
       (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →
         VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
-        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
+        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w) .whole)))
   /-- `va_arg(ap, T)` for `T` of the SSE class (`double` or `float`;
   `vaClass`), from the register save area, as the psABI's algorithm
   reads it (§3.5.7): with `fp_offset`, read as an `unsigned int` at
@@ -2485,12 +2485,12 @@ format has no rule). -/
       vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
       VaCursor m₁ ovf bo oo →
-      (m₁.commit ovf true).Load c 8 (.blk bo oo) bq oq m₂ v →
+      (m₁.commit ovf true).Load c 8 (.blk bo oo .whole) bq oq m₂ v →
       ((m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
-        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (oo + 8))))
+        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (oo + 8) .whole)))
 
   -- Structures and unions as values (milestone 4, the ABI step).
   /-- Lvalue conversion of a structure or union (C11 6.3.2.1p2): its
@@ -2709,7 +2709,7 @@ has a volatile member. -/
   model asks an integer value) has no step: undefined (`NodeInSlice`). -/
   | vlaBoundL {x size rest ty n fp m b lv kb c al m'} : X.act.locals x = some b → X.act.localVar x = some lv →
       0 < n → lv.type.ty = .int kb → InRange X.L.target kb n → accessOf X.L.target (X.L.enums X.act.unit) lv.type = some (c, al) →
-      m.Initialise c al (.blk b 0) (.int (convInt X.L.target kb n)) b 0 m' →
+      m.Initialise c al (.blk b 0 .whole) (.int (convInt X.L.target kb n)) b 0 m' →
       Red X (.op (.vlaBoundExpr x size rest) ty [.val (.int n) fp]) m
         (.seqd (.vlaBoundExpr x size rest) ty fp.settle (.src rest)) m'
   /-- The value of a `vlaBoundExpr`: that of its `rest`, as for the second
@@ -3759,7 +3759,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) →
       accessOf X.L.target (X.L.enums X.act.unit) sty = some (c, al) → sty.quals.volatile = false →
-      (¬ ∃ m', m.Initialise c al (.blk b off) v b off m') →
+      (¬ ∃ m', m.Initialise c al (.blk b off .whole) v b off m') →
       LitSlots x ty hs →
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
   /-- The held value of a compound literal's first pending step, a store
