@@ -3690,6 +3690,44 @@ inductive VaArgLoad (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Chunk → Bl
       VaCursor m₁ ovf bo oo → (m₁.commit ovf true).Load c 8 (.blk bo oo .whole) bq oq m₂ v →
       VaArgLoad X m p ty c bq oq m₂
 
+/-- The reads of `va_arg(ap, T)` (`VaArgLoad`'s) and the checks `Ck` the
+matching rule (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`)
+then asks of the values read: the slot's record (`Mem.vaSlots` at the
+cursor `VaCursor`) and the type check (`VaArgOK`), or an environment's
+area (`VaEnvArea`), and for an INTEGER `T` the shape check (`VaShape`). -/
+inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Prop
+  | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
+      m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
+      VaArgRead X m p ty
+        ((∃ bo oo u t sf, (VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧
+            VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) ∧
+          (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') → VaShape X.act m ty.ty t'))
+  | ovf {w c b off m₁ gp ovf reg bo oo blo o' bq oq m₂ v} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
+      VaCursor m₁ ovf bo oo → m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
+      o' = vaOvfOff blo w oo → (m₁.commit ovf true).Load c 8 (.blk bo o' .whole) bq oq m₂ v →
+      VaArgRead X m p ty
+        (((∃ u t sf, m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+            VaEnvArea m₁ bq) ∧
+          (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') → VaShape X.act m ty.ty t'))
+  | sse {c b off m₁ fo ovf reg q bq oq m₂ v} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
+      VaListGetFp m p b off m₁ fo ovf reg → fo + 16 ≤ vaFpEnd →
+      m₁.PtrAdd (m₁.norm reg) fo q → (m₁.commitAdd reg fo).Load c 8 q bq oq m₂ v →
+      VaArgRead X m p ty
+        (∃ bo oo u t sg, (VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧
+            VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq)
+  | sseOvf {c b off m₁ fo ovf reg bo oo bq oq m₂ v} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
+      VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
+      VaCursor m₁ ovf bo oo → (m₁.commit ovf true).Load c 8 (.blk bo oo .whole) bq oq m₂ v →
+      VaArgRead X m p ty
+        ((∃ u t sg, m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+          VaEnvArea m₁ bq)
+
 /-- A redex undefined in some execution (`Step.exprUBSome`); see the
 constructors. -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
@@ -3979,6 +4017,23 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   the rules apply (`RedInSlice`). -/
   | volVaArg {ap ty p fp m m₁ c bq oq m₂ blk} : Mem.RevealMore m m₁ → VaArgLoad X m₁ p ty c bq oq m₂ →
       m₂.blocks bq = some blk → VolTouch X none blk oq c.size (fun _ => 255) →
+      RedInSlice X.L.target (.op (.vaArg ap) ty [.val (.ptr p) fp]) →
+      RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m
+  /-- A `va_arg(ap, T)` whose reads (`VaArgRead`), at some placement of
+  the addresses they reveal (`Mem.RevealMore`, as `placed`: the placement
+  is the implementation's choice), give values that fail the matching
+  rule's checks: no next argument of `T` there (C17 7.16.1.1p2). The
+  reads are the same at every placement for a list whose offsets are
+  integer bytes and whose pointer members are whole pointers (as
+  `va_start` and `va_copy` write them, and a byte copy keeps them) or
+  integer bytes (as an environment writes them: every exposed block has
+  an address, so revealing more adds no candidate to `Mem.IntToPtr`),
+  reading a slot a call laid out. They can differ only for pieces of a
+  pointer to an object without an address in the list or in the
+  argument's slot, which only a program's writes produce (7.16p3 gives
+  that storage no meaning): such a `va_arg` is so judged at each
+  placement. -/
+  | vaArgBad {ap ty p fp m m₁ Ck} : Mem.RevealMore m m₁ → VaArgRead X m₁ p ty Ck → ¬ Ck →
       RedInSlice X.L.target (.op (.vaArg ap) ty [.val (.ptr p) fp]) →
       RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m
   /-- A whole read or store of a structure or union (`accessed`:

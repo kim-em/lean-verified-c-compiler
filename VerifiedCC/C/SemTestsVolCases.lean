@@ -1411,9 +1411,10 @@ theorem va_vol_long_double_not_ub :
   | placed _ hs => cases hs.2.2.1
   | volVa _ _ _ _ hs => cases hs.2.2.1
   | volVaArg _ _ _ _ hs => cases hs.2.2.1
+  | vaArgBad _ _ _ hs => cases hs.2.2.1
   | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | _ => (try cases ‹BFRedex _ _›) <;>
-    simp_all [NullptrRedex, accessed, bfAccessed, SemTestsVarargs.argR]
+    simp_all [NullptrRedex, accessed, SemTestsVarargs.argR]
 
 /-- `static volatile long g`'s type. -/
 def vgDeclTy : DeclTy :=
