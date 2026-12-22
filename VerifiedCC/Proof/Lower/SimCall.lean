@@ -332,9 +332,10 @@ theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (
   exact ⟨rfl, hk⟩
 
 /-- **The calls of `Lc`, from a ready call of C** (the calls of `stmtAt_reach`). -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
     (hms : MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt fl ps (.expr e c k a stk m)) (hR : CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m)
+    (hinv : InvAt fl false ps (.expr e c k a stk m)) (hR : CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m)
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t' := by
   rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
@@ -343,7 +344,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
-  have hinv₁ : InvAt fl ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hst hinv
+  have hinv₁ : InvAt fl false ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hst hinv
   obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
   -- The definition C enters is the one the call is checked against
   -- (`callTarget`): through the block of the callee's symbol.

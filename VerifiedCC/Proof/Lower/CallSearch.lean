@@ -171,8 +171,9 @@ theorem argList_abi {fl : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : List 
   | false => exact argList_abi_false h hv
   | true => exact argList_abi_true h hv
 
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem call_argList {fl : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
-    (h : SrcTAt Y fl (.mk (.call fn args fty gen) ty c l)) :
+    (h : SrcTAt Y fl false (.mk (.call fn args fty gen) ty c l)) :
     Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl = true := by
   cases fl with
   | false =>
@@ -208,6 +209,7 @@ theorem Wrongs.bad {e : C.RExpr} {m : C.Mem} (h : Wrongs L a e m) :
 end
 
 /-- **The call-node search.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem callSearch {fl : Bool} : CallSearchAt fl := by
   intro ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
@@ -256,7 +258,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   · exact .inl hbad
   by_cases hcf : C.ExprConflict (K₁ h')
   · exact .inl (silentBad_of_star hstar (silentBad_of_conflict hcf))
-  have hsrc : ∃ c l, SrcTAt _ fl (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
+  have hsrc : ∃ c l, SrcTAt _ fl false (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
   obtain ⟨cc, ll, hsrc⟩ := hsrc
   refine .inr ⟨K₁ h', m, fn, cargs, fty, gen, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
@@ -289,10 +291,11 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
       simpa [MRP, Lc.Act.setDst] using this
 
 /-- **`ExprFactsAt.call` for the expression match at the flag.** -/
+-- vol := false: generalised by c-2a-iii-2 M3
 theorem exprMatch_call {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt fl ps (.expr e c k a stk m)) :
+    (hinv : InvAt fl false ps (.expr e c k a stk m)) :
     CallReadyAt fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call_of callSearch hS hms hinv

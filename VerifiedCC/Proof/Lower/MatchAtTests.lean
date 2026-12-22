@@ -99,7 +99,8 @@ theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblF
     fun x s _ hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx⟩
 
 /-- `return 1.0;` typed at the flag. -/
-theorem ret_tinv (m : C.Mem) : TInvAt [dblUnit] true (.expr (.src oneD) .ret .stop dblAct [] m) :=
+-- vol := false: generalised by c-2a-iii-2 M3
+theorem ret_tinv (m : C.Mem) : TInvAt [dblUnit] true false (.expr (.src oneD) .ret .stop dblAct [] m) :=
   ⟨.inl ⟨dblUnit, rfl, .src (.inl (by decide)), fun e₀ h => by cases h; decide +kernel, trivial⟩, fun _ h => nomatch h⟩
 
 /-- **`return 1.0;` starts a full expression that matches at the flag**

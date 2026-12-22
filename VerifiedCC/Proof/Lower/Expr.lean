@@ -874,9 +874,9 @@ theorem valOk_ptrFn {ty : QualType} (h : (Typed.qIsPtr ty || Typed.qIsFnPtr ty) 
 /-- The result type of a pointer conversion `Typed` accepts: to an object
 pointer or `void *` from an object pointer, or between two pointers to
 functions (fn-ptr F3b-i). -/
-theorem ptrConvTy_of {e : Ast.Expr} {ty : QualType}
-    (h : (Typed.isPtr e && (Typed.qIsPtr ty || Typed.qIsVoidPtr ty) || Typed.isFnPtrE e && Typed.qIsFnPtr ty) = true) :
-    Typed.qIsPtr ty = true ∨ Typed.qIsVoidPtr ty = true ∨ Typed.qIsFnPtr ty = true := by
+theorem ptrConvTy_of {e : Ast.Expr} {ty : QualType} {vo : Bool}
+    (h : (Typed.isPtr e vo && (Typed.qIsPtr ty vo || Typed.qIsVoidPtr ty) || Typed.isFnPtrE e && Typed.qIsFnPtr ty) = true) :
+    Typed.qIsPtr ty vo = true ∨ Typed.qIsVoidPtr ty = true ∨ Typed.qIsFnPtr ty = true := by
   simp only [Bool.or_eq_true, Bool.and_eq_true] at h
   rcases h with ⟨-, h | h⟩ | ⟨-, h⟩
   · exact .inl h
@@ -885,10 +885,10 @@ theorem ptrConvTy_of {e : Ast.Expr} {ty : QualType}
 
 /-- The result type of an address `Typed` accepts: an object pointer, or a
 pointer to a function (`&f`, fn-ptr F3b-i). -/
-theorem addrOf_ty {e : Ast.Expr} {ty : QualType}
-    (h : (Typed.qIsPtr ty || Typed.fnDesignator e && Typed.qIsFnPtr ty &&
+theorem addrOf_ty {e : Ast.Expr} {ty : QualType} {vo : Bool}
+    (h : (Typed.qIsPtr ty vo || Typed.fnDesignator e && Typed.qIsFnPtr ty &&
       Slice.QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)) = true) :
-    (Typed.qIsPtr ty || Typed.qIsFnPtr ty) = true := by
+    (Typed.qIsPtr ty vo || Typed.qIsFnPtr ty) = true := by
   simp only [Bool.or_eq_true, Bool.and_eq_true] at h ⊢
   rcases h with h | ⟨⟨-, h⟩, -⟩
   · exact .inl h
