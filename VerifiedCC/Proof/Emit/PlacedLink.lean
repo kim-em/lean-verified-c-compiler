@@ -107,7 +107,8 @@ theorem emit_tag {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj 
     · cases h
   · cases h
 
-/-- Every definition of an emitted unit is strong. -/
+/-- Every definition of an emitted unit is nonweak (a common's
+included: its form is `.common`, its binding global). -/
 theorem emit_defs_strong {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : ∀ d ∈ obj.defs, d.weak = false := by
   rw [(emit_ok_eq h).2.2.1]

@@ -423,7 +423,7 @@ theorem globalKind_ne_text (g : Lc.Global) (items : Array LeanCFrontend.Ast.Data
   · simp
   · split <;> simp
 
-/-- A defined global is placed as `blank pad`, its label, then
+/-- A stored global (`stored`: one with storage in its unit's object) is placed as `blank pad`, its label, then
 `globalSds`, inside the model section of its kind. -/
 theorem section_of_global (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : stored g = some items) :
@@ -617,7 +617,7 @@ theorem sizeOf_globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Glo
 whose initial data memory is `mem` (`Link.InitMem`, part of
 `Link.LinkLoaded`), for a component `cs[i]` that is an emitted unit
 (`emit o u alloc = .ok obj`, its sections placed at `bases`) and a
-defined global `g` of the unit with initialiser `items`: `g`'s symbol is
+stored global `g` of the unit with initialiser `items` (`stored`): `g`'s symbol is
 at some address `A` of the flat layout (`symNat L`, which is
 `(Emit.layout L objs st F).symAddr`), and
 
@@ -820,7 +820,7 @@ theorem def_of_external {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.
 `Bridge.init`): under the loader assumption of a linked program
 (`Link.LinkLoaded L st s₀ prof`), for a component `cs[i]` that is an emitted
 unit (`emit o u alloc = .ok obj`, its sections all placed, at `bases`)
-and a defined global `g` of the unit with initialiser `items`, `g`'s
+and a stored global `g` of the unit with initialiser `items` (`stored`), `g`'s
 symbol has an address `A` in the flat layout (`symNat L`, which is
 `(Emit.layout L objs st F).symAddr`: `layout_symAddr`), and the initial
 machine memory from `A` is

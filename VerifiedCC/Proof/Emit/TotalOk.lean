@@ -11,9 +11,11 @@ import VerifiedCC.Proof.Emit.FrameFacts
 `Emit.total` (COMPILER-ARCH.md, section 3.5): emission succeeds on every
 `Mx.Ok` unit whose names and sizes are within the asm library's rules.
 By `emit_ok_iff` that is the asm library's checker accepting
-`(emitUnit o m al).asm`. `Program.check` is written imperatively
-(hash maps, loops) and has no proved specification yet (requested from
-the asm library). This file
+`(emitUnit o m al).asm`, with emission's checks (`unitChecks`) and no
+section label of a common symbol (`commLabelFree`). `Program.check` is
+written imperatively (hash maps, loops); its specification on emission's
+fragment is `CheckSpec`, proved in Proof/Asm/CheckSpec.lean
+(`checkSpec`). This file
 
 * states, declaratively, a sufficient condition `CheckOk p` for
   `p.check = []` on the fragment of programs emission produces, read off
@@ -21,8 +23,8 @@ the asm library). This file
   (`VerifiedAsm/Program/Check.lean`): standard sections only, `.loc`
   rows only in `.text`, each naming a file of the table at a line the
   checker accepts and followed at once by an instruction, file names
-  the checker accepts, common symbols only global objects of an
-  alignment the checker accepts (a label of the name is ruled out by the
+  the checker accepts, common symbols only global objects of a size
+  below 2^64 and an alignment the checker accepts (a label of the name is ruled out by the
   label and symbol tables), no thread-local symbols or
   relocation modifiers, and CFI
   directives only in `.text`, of the absolute forms emission writes with
@@ -30,8 +32,9 @@ the asm library). This file
   procedure closed, with its remembered states restored);
 * states the name and size conditions on the source unit, `NamesOk`;
 * proves `Emit.total_of_spec`: given the checker's specification on the
-  fragment (`CheckSpec`, the request), `CheckOk` of the emitted program
-  gives a successful `emit`;
+  fragment (`CheckSpec`), `CheckOk` of the emitted program, `unitChecks`
+  and `commLabelFree` give a successful `emit` (`Emit.total'` derives
+  `commLabelFree` from `NamesOk`);
 * proves five of the checker's seven passes against its code, on
   `CheckOk` programs (`sectionErrors_nil`, `itemErrors_nil`,
   `fileErrors_nil`, `locErrors_nil`, `CheckOk.labelDefs`, the last also
@@ -334,7 +337,7 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
 
 /-- **`Emit.total`, from the checker's specification**: if `CheckOk`
 programs pass the checker, emission succeeds whenever its program is
-`CheckOk`. -/
+`CheckOk` and the unit passes `unitChecks` and `commLabelFree`. -/
 theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment}
     (h : CheckOk (emitUnit o m al).asm) (hc : unitChecks m (emitUnit o m al).sections = true)
     (hl : commLabelFree o m (emitUnit o m al).sections = true) :
@@ -873,7 +876,7 @@ theorem mem_names_undef {A : List Symbol} {R : List String} {v : String → Veri
     simp only [List.mem_map, List.mem_filter, Function.comp_def]
     exact ⟨n, ⟨List.mem_eraseDups.mpr hn, by simpa using h⟩, rfl⟩
 
-/-- A name a defined object's initialiser refers to is a symbol of the
+/-- A name a stored object's (`stored`) initialiser refers to is a symbol of the
 emitted program. -/
 theorem emitUnit_ref_symbol {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
     {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ m.globals) (hi : stored g = some items)
@@ -1346,7 +1349,7 @@ theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} 
 /-- **`Emit.total`**, as far as it is proved: from the checker's
 specification on emission's fragment (`CheckSpec`, requested from the asm
 library) and the clauses of `EmitResidual` (owed), emission succeeds on
-every `Mx.Ok` unit satisfying `NamesOk` and emission's checks
+every `Mx.Ok` unit satisfying `NamesOk`, `commLabelFree` and emission's checks
 (`unitChecks`, owed: at most 22 INTEGER and eight SSE parameters from
 the source's `Bounds`, all INTEGER for flags-off lowering,
 the return widths from the pipeline's `progExtra`, the internal calls from

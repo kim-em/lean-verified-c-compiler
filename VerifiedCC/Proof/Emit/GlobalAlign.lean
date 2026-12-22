@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Emit.SecAlign
 /-!
 # `LayoutGaps.globalAlign`: every object of the units is aligned
 
-An object a unit defines lies at a multiple of its alignment: its label
+An object a unit stores (`stored`) lies at a multiple of its alignment: its label
 is at a multiple of `2 ^ Nat.log2 g.align` from its section's base
 (`global_run`), that is `g.align` (`unitChecks`' `globalAlignOk`), which
 divides the section's alignment (`secAlign_dvd`), a divisor of the

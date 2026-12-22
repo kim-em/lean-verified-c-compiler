@@ -154,9 +154,9 @@ theorem our_piece {objs : List Obj} {bases : List (List Nat)}
     exact ⟨(o.sections[j], b[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
   exact hL.mem hc rfl hpc
 
-/-! ## Our defined objects -/
+/-! ## Our stored objects -/
 
-/-- **A defined global's run**: in our piece of its kind (section `j` of
+/-- **A stored global's run** (`stored`): in our piece of its kind (section `j` of
 its unit's object, at base `base`), its label at an offset `sizeOf A`
 that is a multiple of `2 ^ Nat.log2 g.align`, followed by at least
 `g.size` bytes with no label. -/
@@ -185,7 +185,7 @@ theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
   · rw [sizeOf_globalSds]; omega
   · rw [sizeOf_append]; exact hpad
 
-/-- The defined global's label starts a run of `g.size` bytes in our
+/-- The stored global's (`stored`) label starts a run of `g.size` bytes in our
 piece of its kind, at an address `a` with `(a - base) % 2 ^ Nat.log2 g.align = 0`
 from the piece's base. -/
 theorem global_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}

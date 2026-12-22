@@ -194,8 +194,9 @@ theorem lcNoCommon_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q
     · rw [noCommon_of_lower h hg' hd]; simp
   · obtain ⟨d, -, rfl⟩ := List.mem_map.mp hy; rfl
 
-/-- A lowered unit's global is stored in its object as its initialiser
-says (`stored`): it is not common (`lcNoCommon_of_lower`). -/
+/-- A lowered unit's global has `stored y = y.init`, declarations
+included (whose both are `none`): it is not common
+(`lcNoCommon_of_lower`). -/
 theorem stored_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q) {y : Lc.Global}
     (hy : y ∈ q.globals) : stored y = y.init :=
   stored_of_not_comm (by simp [isComm, lcNoCommon_of_lower h y hy])

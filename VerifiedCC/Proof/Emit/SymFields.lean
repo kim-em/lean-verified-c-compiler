@@ -61,7 +61,7 @@ theorem labelRun_piece {L : Link.Linked} (hwf : L.wfErrors = []) {l : Kraken.Lab
     {p p' : Link.Piece} (h : LabelRunIn L l n p) (h' : LabelRunIn L l n' p') : p = p' :=
   eq_of_nodup_flatMap (wf_labels_nodup hwf) h.1 h'.1 (labelRun_mem h) (labelRun_mem h')
 
-/-- A defined global's label is among its unit's. -/
+/-- A stored global's (`stored`) label is among its unit's. -/
 theorem global_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u al = .ok obj) {g : Lc.Global}
     (hg : g ∈ u.globals) {items : Array LeanCFrontend.Ast.DataItem} (hi : stored g = some items) :
     symLabel o g.name ∈ obj.labels := by
@@ -140,8 +140,8 @@ theorem dirLabels_globals (o : Opts) (u : Mx.Unit) (bss : Bool) :
     simp only [dirLabels, List.filterMap_cons, Link.blank] at h0 ⊢
     rw [h0]; rfl
 
-/-- **The labels of a data section of a unit** include its defined
-objects' of that kind. -/
+/-- **The labels of a data section of a unit** include its stored
+objects' (`stored`) of that kind. -/
 theorem data_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) {s : ObjSection}
     (hs : s ∈ (emitUnit o u alloc).sections) (hk : s.kind ≠ .text) :
     (((u.globals.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)).filter
@@ -208,8 +208,8 @@ theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
   have := inj_of_nodup_map (hnd.sublist hsub) (hm hy hi hk.symm) (hm hy' hi' (by rw [← hk', hk2])) heq
   exact (Prod.mk.inj this).1
 
-/-- `r` is defined by the unit: one of its functions or of its objects
-with an initialiser. -/
+/-- `r` is defined by the unit with storage in its object: one of its
+functions or of its stored objects (`stored`; a common is not). -/
 def DefIn (un : Mx.Unit) (r : SymRef) : Prop :=
   (∃ fn ∈ un.funcs, fn.name = r) ∨ ∃ y ∈ un.globals, ∃ items, stored y = some items ∧ y.name = r
 
@@ -261,7 +261,7 @@ theorem defLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
 /-! ## The four kinds of symbol -/
 
 /-- **Where a symbol of the units is**, at address `a` with size `n`:
-(1) an object unit `u` defines, its label starting a run of `n` bytes
+(1) an object unit `u` stores (`DefIn`), its label starting a run of `n` bytes
 in our non-text piece `p`; (2) a function unit `u` defines, its label
 starting a run of a byte in our `.text` piece `p`; (3) a foreign object
 the units declare (`F.objs`, with the declarations' size `n`); (4) a

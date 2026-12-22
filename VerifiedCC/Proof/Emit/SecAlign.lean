@@ -40,7 +40,7 @@ theorem foldl_max_pow (f : Lc.Global → Nat) :
       · omega
       · exact h3 g' hg'
 
-/-- **A defined object's padding divides its section's alignment.** -/
+/-- **A stored object's (`stored`) padding divides its section's alignment.** -/
 theorem secAlign_dvd {u : Mx.Unit} {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem}
     (hg : g ∈ u.globals) (hi : stored g = some items) :
     2 ^ Nat.log2 g.align ∣ secAlign u (globalKind g items) := by

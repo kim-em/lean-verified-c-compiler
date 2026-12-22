@@ -326,8 +326,10 @@ structure Global where
   /-- A common definition (`GlobalVar.isCommonDef`; docs/design/COMMONS.md,
   section 2): a zero-initialised tentative definition the object requests
   as `.comm name, size, align`, with no storage of its own, so that the
-  link allocates it or preempts it by a strong definition. The unit's
-  code reads it as its `init`, the zeros of its startup block. -/
+  link allocates it or preempts it by a strong definition. Its `init`
+  is the tentative definition's zero initialisation (C17 6.9.2p2), the
+  record of the unit's startup block; the code reads the object the link
+  resolves the name to, whose bytes a strong provider may give. -/
   common : Bool := false
   deriving Repr
 

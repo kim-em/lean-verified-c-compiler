@@ -63,6 +63,41 @@ theorem rw_main_writable_link : True := by
     expectEq rw []
   trivial
 
+/-! ### A `const` common against a strong read-only provider
+
+A common definition `y` (`GlobalVar.isCommonDef`), lowered by
+`Lower.global` and emitted (`X64.emit`) as `.comm y, 4, 4`, linked
+(`linkWith`) with a foreign strong definition of `y` in `.rodata`: a
+`const int y;` is read-only in the unit's writable metadata (its flag is
+a declaration's), so the link accepts it; an `int y;` is listed writable,
+and the link refuses it (`LinkError.readOnlyObject "y"`), as for the
+declaration of `rw_main_writable_link`. The intake refuses common
+definitions until the intake lift (issue #1077), so the unit is built
+from the lowered global, not compiled from source. -/
+
+/-- The link errors of the common `y` of type `ty`, against a foreign
+`.rodata` `y`, with the unit's writable objects. -/
+def commonYLink (ty : LeanCFrontend.Ast.QualType) : IO (List (String × Nat) × List LinkError) := do
+  let g ← match Lower.global LeanCFrontend.Target.x86_64_linux #[] { IR.Lc.LowerTests.constDecl .tentative ty with common := true } with
+    | .ok g => pure g
+    | .error e => throw (IO.userError s!"y: Lower.global fails: {reprStr e}")
+  let u : Backend.X64.Mx.Unit := { target := "x86_64-linux", globals := [g], decls := [], funcs := [] }
+  let o ← match Backend.X64.emit { debugLines := false, debugPrefixMap := [], unitTag := "c", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u Backend.X64.spillAll with
+    | .ok o => pure o
+    | .error e => throw (IO.userError s!"y: emit fails: {reprStr e}")
+  let ours := o.toObject.component (o.sections.map fun _ => 0x401000)
+  return (o.writable, errors (linkWith [] [ours, foreignY .rodata 0x402000] envRetL))
+
+theorem const_common_rodata_link : True := by
+  run_tac do
+    let (ws, es) ← commonYLink IR.Lc.LowerTests.cintTy
+    expectEq ws []
+    expectEq es []
+    let (ws, es) ← commonYLink IR.Lc.LowerTests.intTy
+    expectEq (ws.map (·.1)) ["y"]
+    expectEq es [.readOnlyObject "y"]
+  trivial
+
 /-! ### A compiled unit and the main theorems' premises (PR 21's second review)
 
 `int f(int x) { return x; }` compiled by `compileUnit` (tag `u`), its one

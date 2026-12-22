@@ -1452,7 +1452,7 @@ theorem fullLoc_fi {fi : Nat} {f : Mx.Func} {x : LocalLbl} (h : x ∈ fullLoc fi
 section unit
 variable (o : Opts) (m : Mx.Unit) (a : Mx.Func → Assignment)
 
-/-- The unit's defined objects, with their initialisers and sections. -/
+/-- The unit's stored objects (`stored`), with their initialisers and sections. -/
 def uDefined : List (Lc.Global × Array LeanCFrontend.Ast.DataItem × Target.Link.SecKind) :=
   m.globals.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)
 

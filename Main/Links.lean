@@ -397,7 +397,7 @@ theorem comp_defs (h : emit o m al = .ok obj) : (obj.toObject.component b).defs 
   rw [(emit_fields h).2.1]; rfl
 
 /-- The definitions of a unit with no common global (`isComm`): its
-functions' and its stored objects'. -/
+external functions' and its external stored objects'. -/
 theorem comp_defs_noComm (h : emit o m al = .ok obj) (hnc : ∀ g ∈ m.globals, isComm g = false) :
     (obj.toObject.component b).defs =
     ((m.funcs.zipIdx.map fun q => (q.1, emitFunc o (funcNames m) q.2 q.1 (al q.1))).filter (!·.1.name.internal)).map
@@ -432,16 +432,16 @@ theorem comp_def_inv (h : emit o m al = .ok obj) (hnc : ∀ g ∈ m.globals, isC
   · exact .inr ⟨y, hy, hi, rfl⟩
 
 theorem comp_def_func' (h : emit o m al = .ok obj) {f : Mx.Func} (hf : f ∈ m.funcs) (hi : f.name.internal = false) :
-    ∃ d ∈ (obj.toObject.component b).defs, d.func = true ∧ d.name = f.name.name := by
+    ∃ d ∈ (obj.toObject.component b).defs, d.func = true ∧ d.name = f.name.name ∧ d.form = .regular := by
   rw [comp_defs h]
   obtain ⟨i, hfi⟩ := mem_zipIdx_of hf
   exact ⟨_, List.mem_append_left _ <| List.mem_append_left _ (List.mem_map_of_mem (List.mem_filter.mpr
     ⟨List.mem_map_of_mem (f := fun q : Mx.Func × Nat => (q.1, emitFunc o (funcNames m) q.2 q.1 (al q.1))) hfi, by simp [hi]⟩)),
-    rfl, rfl⟩
+    rfl, rfl, rfl⟩
 
 theorem comp_def_func (h : emit o m al = .ok obj) {f : Mx.Func} (hf : f ∈ m.funcs) (hi : f.name.internal = false) :
     ∃ d ∈ (obj.toObject.component b).defs, d.name = f.name.name := by
-  obtain ⟨d, hd, -, hn⟩ := comp_def_func' (b := b) h hf hi
+  obtain ⟨d, hd, -, hn, -⟩ := comp_def_func' (b := b) h hf hi
   exact ⟨d, hd, hn⟩
 
 /-- A function definition of an object is one of its unit's functions. -/
@@ -1285,7 +1285,8 @@ theorem constObj_of_decls {S : C.Linked} {u u' : Nat} {g g' : LeanCFrontend.Ast.
 
 theorem global_readOnly {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {g : LeanCFrontend.Ast.GlobalVar}
     {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
-    y.readOnly = (C.constObj g.type && ((g.readOnly && Compile.constCovered T cs g.type) || g.status == .declaration)) := by
+    y.readOnly = (C.constObj g.type &&
+      ((g.readOnly && Compile.constCovered T cs g.type) || g.status == .declaration || g.isCommonDef)) := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
@@ -1494,7 +1495,7 @@ theorem Setting.funcs_iff (hS : Setting units lcs objs bases) (n : String) :
       rw [mOf_funcs]; exact List.mem_map_of_mem hfn
     have hi : (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.internal = false := by
       rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact refOf_internal.mpr hext
-    obtain ⟨d, hd, hdf, hdn⟩ := comp_def_func' (b := b) hA.emit hm hi
+    obtain ⟨d, hd, hdf, hdn, -⟩ := comp_def_func' (b := b) hA.emit hm hi
     refine ⟨_, mem_placedComps hA.hobj hA.base, d, hd, hdf, ?_⟩
     rw [hdn, (funcA_post (opt := rulesFor o) o U fn).1, hname]; simp only [Lower.refOf]; exact hsn
 
@@ -1669,9 +1670,9 @@ theorem src_comp (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At un
       rw [mOf_funcs]; exact List.mem_map_of_mem hfn
     have hi : (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.internal = false := by
       rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact refOf_internal.mpr hl
-    obtain ⟨d, hd, hdf, hdn⟩ := comp_def_func' (b := b) hA.emit hm hi
+    obtain ⟨d, hd, hdf, hdn, hdr⟩ := comp_def_func' (b := b) hA.emit hm hi
     refine ⟨d, hd, ?_⟩
-    rw [comp_contribution hA.emit hd, comp_regular hA.emit hA.noComm hd, hdn, hdf,
+    rw [comp_contribution hA.emit hd, hdr, hdn, hdf,
       (funcA_post (opt := rulesFor o) o U fn).1, hname]
     simp only [Lower.refOf]
 

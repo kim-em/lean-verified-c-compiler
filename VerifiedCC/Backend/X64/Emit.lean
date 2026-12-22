@@ -42,8 +42,9 @@ line rows (`.loc` items, `funcLines`, with the program's file table,
 `lineFiles`: D1b2, `Backend/X64/Lines.lean`), and with those erased they
 are that list's items (`eraseLocs_textItems`, `eraseCfi_text`), which
 the model passes over (`itemsModel`). The asm library's checker (`Program.check`) is then run, then
-emission's checks (`unitChecks`) and the distinctness of the symbol
-definitions; each failure is an internal error (see `emit`). None
+emission's checks (`unitChecks`), the absence of a section label of a
+common symbol (`commLabelFree`) and the distinctness of the symbol
+definitions, in that order; each failure is an internal error (see `emit`). None
 happens under the premises of `Proof.Emit.Emit.total'` (see it),
 among them the checker's specification `CheckSpec` (proved by
 `Proof.Emit.checkSpec`).
@@ -419,9 +420,6 @@ theorem stored_some {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (
 
 theorem stored_of_not_comm {g : Lc.Global} (h : isComm g = false) : stored g = g.init := by
   simp [stored, h]
-
-theorem stored_isSome {g : Lc.Global} : (stored g).isSome = (g.init.isSome && !isComm g) := by
-  unfold stored; cases h : isComm g <;> simp
 
 /-- The items of one defined object: alignment, label, data, padding. -/
 def emitGlobal (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem)
@@ -1236,7 +1234,8 @@ theorem emitUnit_names (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
   simp [Function.comp_def, secName]
 
 /-- A common symbol of the emitted program is a common global's
-(`isComm`), at its label. -/
+(`isComm`), with the name `symLabel o g.name` (and no section label:
+`noCommonLabel_of_commLabelFree`). -/
 theorem emitUnit_common (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
     ∀ sym ∈ (emitUnit o u alloc).asm.symbols, sym.isCommon = true →
       ∃ g ∈ u.globals, isComm g = true ∧ sym.name = symLabel o g.name ∧ sym.binding = .global := by
@@ -1363,8 +1362,10 @@ theorem nodupB_iff {l : List String} : nodupB l ∅ = true ↔ l.Nodup :=
 
 theorem nodupB_nodup {l : List String} (h : nodupB l ∅ = true) : l.Nodup := nodupB_iff.mp h
 
-/-- **The emitted model is the emitted program's**, given that its
-definitions are named once (which `emit` checks). -/
+/-- **The emitted model is the emitted program's**, given emission's
+checks (`unitChecks`), no section label of a common symbol
+(`commLabelFree`) and definitions named once, all of which `emit`
+checks. -/
 theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     (h : unitChecks u (emitUnit o u alloc).sections = true)
     (hl : commLabelFree o u (emitUnit o u alloc).sections = true)
@@ -1385,8 +1386,8 @@ theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
 end Models
 
 /-- Emit one unit. The error branches: the asm library's checker
-rejects the program, the unit fails `unitChecks`, or a symbol
-definition is named twice (see `emitUnit_defNames`; `Object.Models`
+rejects the program, the unit fails `unitChecks`, a section labels a
+common symbol (`commLabelFree`), or a symbol definition is named twice (see `emitUnit_defNames`; `Object.Models`
 needs distinct names). None is taken under
 the premises of `Proof.Emit.Emit.total'` (see it). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
