@@ -29,39 +29,42 @@ history `hist` and the trace `log`, a derivation to the continuation
 of partial responses it allows. -/
 theorem reach_outWait {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q : State × List Event → Prop}
     {f : String} {args : List AbiVal} {rt : QualType} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
-    {stk : List Frame} {m : Mem} {R : Nat → Prop} (μ : List Event → Nat)
+    {stk : List Frame} {m : Mem} {R : Nat → Prop} {log₀ : List Event} (μ : List Event → Nat)
     (hshape : ∀ std hl args' hist' V₀ V ev, (E.contract f).allowed std hl args' hist' V₀ V ev → IsResp ev)
-    (hreads : ∀ log hist ev ops, (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log))
-      args (Event.eraseLog hist) m.lastView m.sharedView ev → envRespOps ev = some ops → Libc.OutOps R ops)
+    (hreads : ∀ hist ev ops, (E.contract f).allowed (L.profile a.unit).std
+      (Event.eraseLog (m.histView (log₀ ++ hist))) args (Event.eraseLog hist) m.lastView m.sharedView ev →
+      envRespOps ev = some ops → Libc.OutOps R ops)
     (hnr : ¬ ∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true)
     (hcl : m.EnvClosed) (hnf : NoFragsAt m R)
-    (hμ : ∀ log hist ops, (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args
-      (Event.eraseLog hist) m.lastView m.sharedView (.envStep ops) → μ (hist ++ [.envStep ops]) < μ hist)
-    (hW : ∀ hist log, P log → W (.wait (.pending f args hist rt e c k a :: stk) m, log))
-    (hP : ∀ log hist ops, P log → (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log))
-      args (Event.eraseLog hist) m.lastView m.sharedView (.envStep ops) → P (log ++ [.envStep ops]))
-    (hk : ∀ log hist r ops m₂ v fp e', P log →
-      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args
+    (hμ : ∀ hist ops, (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView (log₀ ++ hist)))
+      args (Event.eraseLog hist) m.lastView m.sharedView (.envStep ops) → μ (hist ++ [.envStep ops]) < μ hist)
+    (hW : ∀ hist, P (log₀ ++ hist) → W (.wait (.pending f args hist rt e c k a :: stk) m, log₀ ++ hist))
+    (hP : ∀ hist ops, P (log₀ ++ hist) → (E.contract f).allowed (L.profile a.unit).std
+      (Event.eraseLog (m.histView (log₀ ++ hist))) args (Event.eraseLog hist) m.lastView m.sharedView (.envStep ops) →
+      P (log₀ ++ hist ++ [.envStep ops]))
+    (hk : ∀ hist r ops m₂ v fp e', P (log₀ ++ hist) →
+      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView (log₀ ++ hist))) args
         (Event.eraseLog hist) m.lastView m.sharedView (.extRet r ops) →
       OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v →
       PlugRet e (.hole fp) (.val v fp.settleCall) e' →
-      Reach (openLTS L E) (fun c => P c.2) W Q (.expr e' c k a stk m₂.popView, log ++ [.extRet r ops])) :
-    ∀ hist log, P log →
-      Reach (openLTS L E) (fun c => P c.2) W Q (.wait (.pending f args hist rt e c k a :: stk) m, log) := by
+      Reach (openLTS L E) (fun c => P c.2) W Q (.expr e' c k a stk m₂.popView, log₀ ++ hist ++ [.extRet r ops])) :
+    ∀ hist, P (log₀ ++ hist) →
+      Reach (openLTS L E) (fun c => P c.2) W Q (.wait (.pending f args hist rt e c k a :: stk) m, log₀ ++ hist) := by
   intro hist
   induction hn : μ hist using Nat.strongRecOn generalizing hist with
   | _ n ih =>
-  intro log hl
-  refine .wait (hW hist log hl) hl (by simp [openLTS]) fun l s' hs hn' he => ?_
+  intro hl
+  refine .wait (hW hist hl) hl (by simp [openLTS]) fun l s' hs hn' he => ?_
   obtain ⟨hs, hlog⟩ := hs
   rcases s' with ⟨s', lg'⟩
   simp only at hs hlog; subst hlog
-  rcases step_outWait hshape (hreads log hist) hnr hcl hnf hs with
+  rcases step_outWait hshape (hreads hist) hnr hcl hnf hs with
     ⟨rfl, rfl⟩ | ⟨ev, rfl, rfl⟩ | ⟨ops, rfl, hal, rfl⟩ | ⟨r, ops, m₂, v, fp, e', rfl, hal, hof, hp, rfl⟩
   · exact absurd ⟨by simp, rfl⟩ hn'
   · exact absurd (by simp [openLTS]) he
-  · simpa using ih _ (hn ▸ hμ _ _ _ hal) _ rfl _ (hP _ _ _ hl hal)
-  · simpa using hk _ _ _ _ _ _ _ _ hl hal hof hp
+  · have := ih _ (hn ▸ hμ _ _ hal) (hist ++ [.envStep ops]) rfl (by simpa using hP _ _ hl hal)
+    simpa using this
+  · simpa using hk _ _ _ _ _ _ _ hl hal hof hp
 
 /-! ### The measure: bytes left to write -/
 

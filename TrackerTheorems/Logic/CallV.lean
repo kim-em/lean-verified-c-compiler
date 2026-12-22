@@ -1,0 +1,172 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Logic.Call1
+import TrackerTheorems.Logic.OutCall
+
+/-!
+# A call of the environment with one argument of any value
+
+`f(e)` ready to be made with the argument's value `x` of any kind
+(`readyV`: a pointer, for the string the stdio functions are passed),
+generalising `ready1`'s integer. Its steps are its call steps
+(`step_readyV`), where the preconditions of its call hold (`PreOK`,
+in place of `EnvSpec.PreTrue`). A call of a function of the
+environment (`CallStep.external`) is its event `extCall`, and then the
+environment waits in the call, in the memory after the argument was
+passed (`ToAbiList`) and what it reaches shared (`Mem.ExposeClosure`)
+(`callStep_readyV`). From there every execution reaches the call's
+continuation given for each such outcome (`reach_readyV`); a
+derivation of the wait itself is `reach_outWait`'s for an output call.
+
+Each outcome of passing the argument is a placement of its block, if
+it has no address yet (`Mem.PtrToInt`): that one exists is the call's
+exposure premise (docs/design/TRACKER-THEOREMS.md section 3.5), here
+`hex`.
+-/
+
+namespace VerifiedCC.Logic
+
+open VerifiedCC.C VerifiedCC.Sem TrackerTheorems.Run LeanCFrontend LeanCFrontend.Ast
+
+/-- The call ready to be made: `f`'s block `bf`, the argument's value `x`. -/
+abbrev readyV (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos) (e : Ast.Expr) (fty : FunType)
+    (gen : Bool) (ty : QualType) (bf : BlockId) (x : Val) (fpa : Footprint) : RExpr :=
+  .op (.call (decayE r t lv pT lf) #[e] fty gen) ty [.val (.ptr (.blk bf 0)) [], .val x fpa]
+
+section
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef} {t : QualType}
+  {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
+  {bf : BlockId} {x : Val} {fpa : Footprint} {c : ExprCont} {kk : Cont} {stk : List Frame}
+
+theorem readyV_plug {r₀ y r' : RExpr} (hp : Plug (readyV r t lv pT lf e fty gen ty bf x fpa) r₀ y r') :
+    (r₀ = readyV r t lv pT lf e fty gen ty bf x fpa ∧ r' = y) ∨ ∃ w fp, r₀ = .val w fp := by
+  rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
+  · exact .inl ⟨rfl, rfl⟩
+  · obtain ⟨rfl, -⟩ := plug_val hp₁; exact .inr ⟨_, _, rfl⟩
+  · obtain ⟨rfl, -⟩ := plug_val hp₁; exact .inr ⟨_, _, rfl⟩
+
+theorem readyV_redexes : Redexes L a m (readyV r t lv pT lf e fty gen ty bf x fpa) :=
+  .op (.inr ⟨_, _, _, _, _, _, rfl, fun i st r => by
+      match i with
+      | 0 => simp
+      | 1 => simp
+      | _ + 2 => simp⟩)
+    (fun k hk => by simp at hk; rcases hk with rfl | rfl <;> exact .val)
+
+/-- The ready call has no conflict, whatever its argument's footprint:
+its designator's is empty. -/
+theorem readyV_nc : ¬ ExprConflict (readyV r t lv pT lf e fty gen ty bf x fpa) := by
+  rintro ⟨n, ty', kids, r', e', hp, hc⟩
+  rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩
+  · cases he
+    obtain ⟨i, j, ki, kj, hij, hi, hj, y, hy, z, hz, -⟩ := hc.of_unseq
+    match i, j, hi, hj with
+    | 0, _, hi, _ => simp at hi; subst hi; simp [RExpr.touched] at hy
+    | _, 0, _, hj => simp at hj; subst hj; simp [RExpr.touched] at hz
+    | 1, 1, _, _ => exact hij rfl
+    | i + 2, _, hi, _ => simp at hi
+    | _, j + 2, _, hj => simp at hj
+  · cases he
+
+/-- **The steps of a call ready to be made** are its call steps, where
+its preconditions hold (`PreOK`). -/
+theorem step_readyV (hpre : PreOK L E log (readyV r t lv pT lf e fty gen ty bf x fpa) a m) (hc : NotAsm c)
+    (hcs : ∃ l s, CallStep L E log (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m l s)
+    {l : Option Event} {s : State} (hs : Step L E log (.expr (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m) l s) :
+    CallStep L E log (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m l s := by
+  have hx := readyV_redexes (L := L) (a := a) (m := m) (r := r) (t := t) (lv := lv) (pT := pT) (lf := lf) (e := e)
+    (fty := fty) (gen := gen) (ty := ty) (bf := bf) (x := x) (fpa := fpa)
+  rcases step_callsP hpre hx.plug hx.plugRet readyV_nc rfl hc
+      (fun _ _ _ _ _ _ _ _ _ _ _ => hcs) hs with ⟨-, r₀, y, r', m', hp, hi, hr, -⟩ | h
+  · rcases readyV_plug hp with ⟨rfl, -⟩ | ⟨w, fp, rfl⟩
+    · exact absurd rfl (hi.notCall _ _ _ _ _ _)
+    · cases hr
+  · exact h
+
+/-- A call step of the ready call gives a step. -/
+theorem step_of_readyV {l : Option Event} {s : State}
+    (hcs : CallStep L E log (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m l s) :
+    Step L E log (.expr (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m) l s :=
+  .call readyV_nc hcs (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
+
+/-- **A call of a function of the environment**, ready with the argument
+`x`: its call steps are `CallStep.external`'s, the event `extCall`, and
+then the environment waits in the call, in the memory after the
+argument was passed and what it reaches shared, its definition bound. -/
+theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.kind = .function none sym)
+    {l : Option Event} {s : State} (hs : CallStep L E log (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m l s) :
+    ∃ sp h t' knr m₁ abis m₂, l = some (.extCall sym abis sp) ∧
+      ExtCallOK L E m a.unit sym fty [e.ty.ty] [x] h t' knr ∧
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m [(e.ty.ty, x)] m₁ abis ∧ m₁.ExposeClosure [x] m₂ ∧
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) [m₂.argView x] m₂.sharedView ∧
+      s = .wait (.pending sym abis [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk) (m₂.bindExt sym h t' knr).pushView := by
+  obtain ⟨blk, hb, hkd⟩ := hblk
+  cases hs with
+  | internal hp hv _ hn hb' _ hk =>
+    rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
+    simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+  | internalVol hp hv _ hn hb' _ hk =>
+    rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
+    simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+  | internalVa hp hv _ hn hb' _ hk =>
+    rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
+    simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+  | external hp hv _ hn hb' _ hk hx _ _ hpre hta _ hxc =>
+    rcases readyV_plug hp with ⟨he, rfl⟩ | ⟨w, fp, he⟩
+    · cases he
+      simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
+      simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+      exact ⟨_, _, _, _, _, _, _, rfl, hx, by simpa using hta, hxc, by simpa using hpre, rfl⟩
+    · cases he
+
+end
+
+/-- **A call of a function of the environment, ready with the argument
+`x`** (module documentation): with its preconditions (`hpre`) and a
+first outcome of the call (`hex`, which needs a placement of the
+argument's block), every execution makes the call and reaches the wait
+the continuation `hk` gives for every outcome. -/
+theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef}
+    {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} {fty : FunType} {gen : Bool}
+    {ty : QualType} {bf : BlockId} {x : Val} {fpa : Footprint} {c : ExprCont} {kk : Cont} {stk : List Frame}
+    {sym : String} {P : List Event → Prop} {W Q : State × List Event → Prop}
+    (hc : NotAsm c)
+    (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none sym)
+    (hna : noAbiTy L.target fty.ret.ty = false)
+    (hpre : PreOK L E log (readyV r t lv pT lf e fty gen ty bf x fpa) a m)
+    (hex : ∃ h t' knr m₁ abis m₂, ExtCallOK L E m a.unit sym fty [e.ty.ty] [x] h t' knr ∧
+      ¬ VarAggs t'.params.length [e.ty.ty] ∧
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m [(e.ty.ty, x)] m₁ abis ∧ abis.length = 1 ∧
+      m₁.ExposeClosure [x] m₂ ∧
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) [m₂.argView x] m₂.sharedView)
+    (hP : P log)
+    (hk : ∀ sp h t' knr m₁ abis m₂, ExtCallOK L E m a.unit sym fty [e.ty.ty] [x] h t' knr →
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m [(e.ty.ty, x)] m₁ abis → m₁.ExposeClosure [x] m₂ →
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) [m₂.argView x] m₂.sharedView →
+      Reach (openLTS L E) (fun c => P c.2) W Q
+        (.wait (.pending sym abis [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk) (m₂.bindExt sym h t' knr).pushView,
+          log ++ [.extCall sym abis sp])) :
+    Reach (openLTS L E) (fun c => P c.2) W Q (.expr (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m, log) := by
+  obtain ⟨blk, hb, hal, hkd⟩ := hblk
+  obtain ⟨h₀, t₀, knr₀, m₁₀, abis₀, m₂₀, hx₀, hva₀, hta₀, hlen₀, hxc₀, hpre₀⟩ := hex
+  have hcs : CallStep L E log (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m
+      (some (.extCall sym abis₀ 0))
+      (.wait (.pending sym abis₀ [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
+        (m₂₀.bindExt sym h₀ t₀ knr₀).pushView) :=
+    .external .here rfl noConflict_nil_pair (by simp [Mem.norm]) hb hal hkd hx₀ hna (by simpa using hva₀)
+      (by simpa using hpre₀) (by simpa using hta₀) (by simpa using hlen₀) hxc₀ (sp := 0)
+  refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
+    (by simp [openLTS]) ⟨_, (_, _), step_of_readyV hcs, rfl⟩ fun l s hs => ?_
+  obtain ⟨hs, hlog⟩ := hs
+  obtain ⟨sp, h, t', knr, m₁, abis, m₂, rfl, hx, hta, hxc, hpr, hs1⟩ :=
+    callStep_readyV ⟨blk, hb, hkd⟩ (step_readyV hpre hc ⟨_, _, hcs⟩ hs)
+  rcases s with ⟨s, lg⟩
+  simp only at hs1 hlog; subst hs1; subst hlog
+  simpa using hk sp h t' knr m₁ abis m₂ hx hta hxc hpr
+
+end VerifiedCC.Logic

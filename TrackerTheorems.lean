@@ -11,6 +11,7 @@ import TrackerTheorems.Writes
 import TrackerTheorems.Math.Decimal
 import TrackerTheorems.Decimal
 import TrackerTheorems.Says
+import TrackerTheorems.OutSeg
 import TrackerTheorems.Stdio
 import TrackerTheorems.Place
 import TrackerTheorems.Logic.Bits
@@ -60,6 +61,7 @@ import TrackerTheorems.Logic.Putchar
 import TrackerTheorems.Logic.OutWait
 import TrackerTheorems.Logic.Fmt
 import TrackerTheorems.Logic.OutCall
+import TrackerTheorems.Logic.CallV
 import TrackerTheorems.Logic.PushedE
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Shape
